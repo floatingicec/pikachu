@@ -1,0 +1,449 @@
+# -*- coding: utf-8 -*-
+"""
+Portfolio and Position Management module
+
+Handles order execution, position tracking, and portfolio management
+"""
+
+import pandas as pd
+import numpy as np
+from enum import Enum
+from typing import Dict, List, Optional, Any
+from dataclasses import dataclass, field
+from datetime import datetime
+import copy
+
+
+class OrderType(Enum):
+    """Order types"""
+    MARKET = "market"
+    LIMIT = "limit"
+    STOP = "stop"
+    STOP_LIMIT = "stop_limit"
+
+
+class OrderSide(Enum):
+    """Order side"""
+    BUY = 1
+    SELL = -1
+
+
+class PositionStatus(Enum):
+    """Position status"""
+    OPEN = "open"
+    CLOSED = "closed"
+    PENDING = "pending"
+
+
+@dataclass
+class Order:
+    """
+    Order representation
+    """
+    symbol: str
+    side: OrderSide
+    quantity: float
+    order_type: OrderType = OrderType.MARKET
+    price: Optional[float] = None  # For limit orders
+    stop_price: Optional[float] = None  # For stop orders
+    timestamp: Optional[datetime] = None
+    status: str = "pending"  # pending, filled, cancelled
+    filled_price: Optional[float] = None
+    filled_quantity: float = 0.0
+    filled_time: Optional[datetime] = None
+    commission: float = 0.0
+    
+    def __post_init__(self):
+        if self.timestamp is None:
+            self.timestamp = datetime.now()
+            
+    @property
+    def is_buy(self) -> bool:
+        return self.side == OrderSide.BUY
+    
+    @property
+    def is_sell(self) -> bool:
+        return self.side == OrderSide.SELL
+    
+    @property
+    def is_filled(self) -> bool:
+        return self.status == "filled"
+    
+    @property
+    def value(self) -> float:
+        """Order value"""
+        if self.filled_price:
+            return abs(self.filled_price * self.filled_quantity)
+        return 0.0
+
+
+@dataclass
+class Position:
+    """
+    Position tracking
+    """
+    symbol: str
+    side: int  # 1 for long, -1 for short
+    quantity: float
+    entry_price: float
+    entry_time: datetime
+    current_price: float = 0.0
+    unrealized_pnl: float = 0.0
+    realized_pnl: float = 0.0
+    commission: float = 0.0
+    status: PositionStatus = PositionStatus.OPEN
+    exit_price: Optional[float] = None
+    exit_time: Optional[datetime] = None
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    
+    def update_price(self, price: float):
+        """Update current price and recalculate PnL"""
+        self.current_price = price
+        if self.side == 1:  # Long
+            self.unrealized_pnl = (price - self.entry_price) * self.quantity
+        else:  # Short
+            self.unrealized_pnl = (self.entry_price - price) * self.quantity
+            
+    def close(self, exit_price: float, exit_time: datetime, commission: float = 0.0):
+        """Close the position"""
+        self.exit_price = exit_price
+        self.exit_time = exit_time
+        self.commission += commission
+        self.status = PositionStatus.CLOSED
+        
+        # Calculate realized PnL
+        if self.side == 1:  # Long
+            self.realized_pnl = (exit_price - self.entry_price) * self.quantity - commission
+        else:  # Short
+            self.realized_pnl = (self.entry_price - exit_price) * self.quantity - commission
+            
+    @property
+    def is_open(self) -> bool:
+        return self.status == PositionStatus.OPEN
+    
+    @property
+    def total_pnl(self) -> float:
+        return self.realized_pnl + self.unrealized_pnl
+    
+    @property
+    def value(self) -> float:
+        """Current position value"""
+        return abs(self.current_price * self.quantity)
+    
+    @property
+    def return_pct(self) -> float:
+        """Return percentage"""
+        if self.entry_price == 0:
+            return 0.0
+        return (self.current_price - self.entry_price) / self.entry_price * self.side * 100
+
+
+class Portfolio:
+    """
+    Portfolio manager for tracking positions and cash
+    
+    Handles order execution, position management, and portfolio state
+    """
+    
+    def __init__(self, 
+                 initial_cash: float = 100000.0,
+                 commission_rate: float = 0.0,
+                 slippage: float = 0.0,
+                 allow_shorting: bool = True):
+        """
+        Initialize portfolio
+        
+        Args:
+            initial_cash: Starting cash
+            commission_rate: Commission as decimal (e.g., 0.001 for 0.1%)
+            slippage: Slippage as decimal
+            allow_shorting: Whether to allow short positions
+        """
+        self.initial_cash = initial_cash
+        self.cash = initial_cash
+        self.commission_rate = commission_rate
+        self.slippage = slippage
+        self.allow_shorting = allow_shorting
+        
+        self.positions: Dict[str, Position] = {}
+        self.closed_positions: List[Position] = []
+        self.pending_orders: List[Order] = []
+        self.order_history: List[Order] = []
+        self.trades: List[Dict] = []
+        
+        self.equity_curve: List[float] = []
+        self.cash_curve: List[float] = []
+        self.positions_value: List[float] = []
+        self.timestamps: List[datetime] = []
+        
+    @property
+    def equity(self) -> float:
+        """Current total equity"""
+        positions_value = sum(p.value for p in self.positions.values() if p.is_open)
+        return self.cash + positions_value + sum(p.realized_pnl for p in self.closed_positions)
+    
+    @property
+    def total_pnl(self) -> float:
+        """Total realized PnL"""
+        return sum(p.realized_pnl for p in self.closed_positions)
+    
+    @property
+    def total_return(self) -> float:
+        """Total return percentage"""
+        return (self.equity - self.initial_cash) / self.initial_cash * 100
+    
+    @property
+    def total_commission(self) -> float:
+        """Total commission paid"""
+        return sum(p.commission for p in self.closed_positions) + \
+               sum(p.commission for p in self.positions.values())
+    
+    def get_position(self, symbol: str) -> Optional[Position]:
+        """Get position for symbol"""
+        return self.positions.get(symbol)
+    
+    def has_position(self, symbol: str) -> bool:
+        """Check if has open position"""
+        pos = self.positions.get(symbol)
+        return pos is not None and pos.is_open
+    
+    def get_positions_value(self) -> float:
+        """Total value of open positions"""
+        return sum(p.value for p in self.positions.values() if p.is_open)
+    
+    def can_buy(self, quantity: float, price: float) -> bool:
+        """Check if can afford to buy"""
+        cost = price * quantity * (1 + self.commission_rate)
+        return self.cash >= cost
+    
+    def can_short(self, quantity: float, price: float) -> bool:
+        """Check if can short"""
+        if not self.allow_shorting:
+            return False
+        # For shorting, we need margin (simplified: just check if position exists)
+        return True
+    
+    def submit_order(self, order: Order) -> Order:
+        """
+        Submit an order for execution
+        
+        Args:
+            order: Order to submit
+            
+        Returns:
+            Updated order
+        """
+        self.pending_orders.append(order)
+        return order
+    
+    def execute_order(self, order: Order, current_price: float, 
+                      current_time: datetime) -> Order:
+        """
+        Execute an order at current price
+        
+        Args:
+            order: Order to execute
+            current_price: Current market price
+            current_time: Current time
+            
+        Returns:
+            Executed order
+        """
+        # Apply slippage
+        execution_price = current_price
+        if order.side == OrderSide.BUY:
+            execution_price *= (1 + self.slippage)
+        else:
+            execution_price *= (1 - self.slippage)
+            
+        order.filled_price = execution_price
+        order.filled_quantity = order.quantity
+        order.filled_time = current_time
+        order.status = "filled"
+        
+        # Calculate commission
+        commission = abs(execution_price * order.quantity * self.commission_rate)
+        order.commission = commission
+        
+        # Update positions
+        if order.is_buy:
+            self._execute_buy(order, commission)
+        else:
+            self._execute_sell(order, commission)
+            
+        # Remove from pending
+        if order in self.pending_orders:
+            self.pending_orders.remove(order)
+            
+        # Add to history
+        self.order_history.append(order)
+        
+        # Record trade
+        self.trades.append({
+            'timestamp': current_time,
+            'symbol': order.symbol,
+            'side': 'BUY' if order.is_buy else 'SELL',
+            'quantity': order.quantity,
+            'price': execution_price,
+            'commission': commission,
+            'order_type': order.order_type.value
+        })
+        
+        return order
+    
+    def _execute_buy(self, order: Order, commission: float):
+        """Execute a buy order"""
+        cost = order.filled_price * order.filled_quantity + commission
+        
+        if self.cash < cost:
+            order.status = "rejected"
+            return
+            
+        self.cash -= cost
+        
+        # Check if we have existing position
+        if order.symbol in self.positions:
+            pos = self.positions[order.symbol]
+            if pos.side == 1:  # Add to long
+                total_qty = pos.quantity + order.filled_quantity
+                avg_price = (pos.entry_price * pos.quantity + 
+                           order.filled_price * order.filled_quantity) / total_qty
+                pos.quantity = total_qty
+                pos.entry_price = avg_price
+                pos.commission += commission
+            else:  # Close short, go long
+                self._handle_short_cover(order, commission)
+        else:
+            # Open new long position
+            self.positions[order.symbol] = Position(
+                symbol=order.symbol,
+                side=1,  # Long
+                quantity=order.filled_quantity,
+                entry_price=order.filled_price,
+                entry_time=order.filled_time,
+                current_price=order.filled_price,
+                commission=commission
+            )
+            
+    def _execute_sell(self, order: Order, commission: float):
+        """Execute a sell order"""
+        if order.symbol not in self.positions:
+            # Open new short if allowed
+            if self.allow_shorting:
+                self.positions[order.symbol] = Position(
+                    symbol=order.symbol,
+                    side=-1,  # Short
+                    quantity=order.filled_quantity,
+                    entry_price=order.filled_price,
+                    entry_time=order.filled_time,
+                    current_price=order.filled_price,
+                    commission=commission
+                )
+            return
+            
+        pos = self.positions[order.symbol]
+        
+        if pos.side == 1:  # Close long
+            pos.close(order.filled_price, order.filled_time, commission)
+            self.closed_positions.append(pos)
+            del self.positions[order.symbol]
+            self.cash += order.filled_price * order.filled_quantity - commission
+        else:  # Add to short
+            total_qty = pos.quantity + order.filled_quantity
+            avg_price = (pos.entry_price * pos.quantity + 
+                       order.filled_price * order.filled_quantity) / total_qty
+            pos.quantity = total_qty
+            pos.entry_price = avg_price
+            pos.commission += commission
+            self.cash += order.filled_price * order.filled_quantity - commission
+            
+    def _handle_short_cover(self, order: Order, commission: float):
+        """Handle covering a short position"""
+        pos = self.positions[order.symbol]
+        
+        # Calculate cover quantity
+        cover_qty = min(order.filled_quantity, pos.quantity)
+        
+        # Realized PnL from cover
+        pnl = (pos.entry_price - order.filled_price) * cover_qty - commission * cover_qty / pos.quantity
+        pos.realized_pnl += pnl
+        pos.commission += commission
+        
+        # Update or close position
+        pos.quantity -= cover_qty
+        
+        if pos.quantity <= 0:
+            pos.close(order.filled_price, order.filled_time, commission)
+            self.closed_positions.append(pos)
+            del self.positions[order.symbol]
+            
+        self.cash += order.filled_price * cover_qty - commission * cover_qty / pos.quantity
+        
+    def update_prices(self, prices: Dict[str, float], current_time: datetime):
+        """
+        Update positions with current prices
+        
+        Args:
+            prices: Dictionary of symbol -> price
+            current_time: Current timestamp
+        """
+        for symbol, price in prices.items():
+            if symbol in self.positions:
+                self.positions[symbol].update_price(price)
+                
+    def record_state(self, current_time: datetime):
+        """Record current portfolio state"""
+        self.equity_curve.append(self.equity)
+        self.cash_curve.append(self.cash)
+        self.positions_value.append(self.get_positions_value())
+        self.timestamps.append(current_time)
+        
+    def get_equity_curve_df(self) -> pd.DataFrame:
+        """Get equity curve as DataFrame"""
+        return pd.DataFrame({
+            'datetime': self.timestamps,
+            'equity': self.equity_curve,
+            'cash': self.cash_curve,
+            'positions_value': self.positions_value
+        }).set_index('datetime')
+    
+    def get_trades_df(self) -> pd.DataFrame:
+        """Get trades as DataFrame"""
+        if not self.trades:
+            return pd.DataFrame()
+        return pd.DataFrame(self.trades)
+    
+    def get_positions_summary(self) -> pd.DataFrame:
+        """Get summary of closed positions"""
+        if not self.closed_positions:
+            return pd.DataFrame()
+            
+        data = []
+        for pos in self.closed_positions:
+            data.append({
+                'symbol': pos.symbol,
+                'side': 'LONG' if pos.side == 1 else 'SHORT',
+                'quantity': pos.quantity,
+                'entry_price': pos.entry_price,
+                'exit_price': pos.exit_price,
+                'entry_time': pos.entry_time,
+                'exit_time': pos.exit_time,
+                'realized_pnl': pos.realized_pnl,
+                'commission': pos.commission,
+                'return_pct': (pos.exit_price - pos.entry_price) / pos.entry_price * 100 * pos.side
+            })
+            
+        return pd.DataFrame(data)
+    
+    def reset(self):
+        """Reset portfolio to initial state"""
+        self.cash = self.initial_cash
+        self.positions.clear()
+        self.closed_positions.clear()
+        self.pending_orders.clear()
+        self.order_history.clear()
+        self.trades.clear()
+        self.equity_curve.clear()
+        self.cash_curve.clear()
+        self.positions_value.clear()
+        self.timestamps.clear()

@@ -1,0 +1,124 @@
+# -*- coding:utf-8 -*-
+
+
+#正常显示画图时出现的中文和负号
+from pylab import mpl
+mpl.rcParams['font.sans-serif']=['SimHei']
+import pandas as pd
+from datetime import datetime
+import backtrader as bt
+from backtrader_plotting import Bokeh
+from backtrader_plotting.schemes import Tradimo
+
+class GenericCSV(bt.feeds.GenericCSVData):
+
+    # 说明列名是northmoney
+    lines = ('exchange','diffinterest','northmoney',)
+    params = (('exchange',7),('diffinterest',8),('northmoney', 9),)
+
+def trend_detect(data,avgdata):
+    result=0
+    for i in range(60):
+        result= result+data[-i]*(i-29.5)
+    return result
+
+#策略
+class my_strategy1(bt.Strategy):
+    #全局设定交易策略的参数
+    params = {"iwindow":60,"ewindow":60,"long_window":5}
+
+    def log(self, txt, dt=None):
+        # 日记记录输出
+        dt = dt or self.datas[0].datetime.date(0)
+        print('%s, %s' % (dt.isoformat(), txt))
+
+    def __init__(self):
+        #指定价格序列
+        self.dataclose=self.datas[0].close
+        # 初始化交易指令、买卖价格和手续费
+        self.order = None
+        self.buyprice = None
+        self.buycomm = None
+
+        #添加移动均线指标，内置了talib模块
+
+        self.long_ma=bt.indicators.SMA(self.datas[0].northmoney, period=self.p.long_window,plot=False)
+        self.exchange_ma=bt.indicators.SMA(self.datas[0].exchange,period=self.p.ewindow,plot=False)
+        self.diff_ma=bt.indicators.SMA(self.datas[0].diffinterest,period=self.p.iwindow,plot=False)
+    def next(self):
+        #self.log(f"short_ma:{self.short_ma[0]},long_ma:{self.long_ma[0]}")
+        size = self.getposition(self.datas[0]).size
+        exchange_trend=trend_detect(self.datas[0].exchange,self.exchange_ma[0])
+        interest_trend=trend_detect(self.datas[0].diffinterest,self.diff_ma[0])
+        # 做多
+        if size == 0 and self.datas[0].northmoney < self.long_ma[-1] and self.datas[0].northmoney > self.long_ma[0]:
+            if exchange_trend > 0 and interest_trend < 0:  # 汇率贬值 息差减小
+                self.log('false signal')
+            else:
+                self.order_target_value(self.datas[0], target=50000)
+        # 平多
+        if size > 0 and self.datas[0].northmoney > self.long_ma[-1] and self.datas[0].northmoney < self.long_ma[0]:
+            if exchange_trend < 0 and interest_trend > 0 :  # 汇率升值 息差增大
+                    self.log('false signal')
+            else:
+                self.close(self.datas[0])
+
+
+
+if __name__ == "__main__":
+    start=datetime(2018, 2, 1)
+    end=datetime(2020, 12, 1)
+    # 加载数据
+    data = GenericCSV(
+        dataname='backtest_data.csv',
+
+        fromdate=datetime(2018, 2, 1),
+        todate=datetime(2020, 12, 1),
+
+        nullvalue=0.0,
+
+        dtformat=('%Y/%m/%d'),
+
+        datetime=0,
+        high=1,
+        low=2,
+        open=3,
+        close=4,
+        volume=5,
+        openinterest=6,
+        exchange=7,
+        diffinterest=8,
+        northmoney=9
+    )
+
+    # 初始化cerebro回测系统设置
+    cerebro = bt.Cerebro()
+
+    #将数据传入回测系统
+    cerebro.adddata(data)
+
+    # 将交易策略加载到回测系统中
+    cerebro.addstrategy(my_strategy1)
+
+    # 设置初始资本为10,000
+    startcash = 50000
+    cerebro.broker.setcash(startcash)
+
+    # 设置交易手续费为 0.2%
+    cerebro.broker.setcommission(commission=0.002)
+
+    d1=start.strftime('%Y%m%d')
+    d2=end.strftime('%Y%m%d')
+    print(f'初始资金: {startcash}\n回测期间：{d1}:{d2}')
+
+    #运行回测系统
+    cerebro.run()
+    #获取回测结束后的总资金
+    portvalue = cerebro.broker.getvalue()
+    pnl = portvalue - startcash
+    #打印结果
+    print(f'总资金: {round(portvalue,2)}')
+
+    b = Bokeh(style='bar', plot_mode='single', scheme=Tradimo())
+    cerebro.plot(b)
+

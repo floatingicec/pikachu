@@ -1,0 +1,1189 @@
+"""
+Interest Rate Curve Module using QuantLib
+
+Supports 5 currencies: HKD, USD, CNH, EUR, SGD
+Provides curve building via bootstrapping (deposits, FRAs, swaps),
+discount factor extraction, and forward rate calculations.
+
+Data Sources:
+- Bloomberg API (BAPI)
+- Bloomberg BQL 
+- SQL Database
+- CSV/Excel files
+- Sample/Hypothetical data for testing
+"""
+
+import pandas as pd
+import numpy as np
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from typing import Dict, List, Optional, Tuple, Union, Any
+from enum import Enum
+import warnings
+import os
+
+# Try to import QuantLib
+QUANTLIB_AVAILABLE = False
+ql = None
+
+try:
+    import QuantLib as ql
+    QUANTLIB_AVAILABLE = True
+except ImportError:
+    warnings.warn("QuantLib not installed. Curve building will not work. Install with: pip install QuantLib")
+
+# Try to import Bloomberg libraries
+BLOOMBERG_AVAILABLE = False
+try:
+    import blp
+    BLOOMBERG_AVAILABLE = True
+except ImportError:
+    try:
+        from bloomberg import Bloomberg
+        BLOOMBERG_AVAILABLE = True
+    except ImportError:
+        pass
+
+
+# =============================================================================
+# Currency Configuration
+# =============================================================================
+
+class Currency(Enum):
+    HKD = "HKD"
+    USD = "USD"
+    CNH = "CNH"
+    EUR = "EUR"
+    SGD = "SGD"
+
+
+@dataclass
+class CurrencyConfig:
+    """Currency-specific conventions for curve building"""
+    currency: Currency
+    calendar: Any  # ql.Calendar
+    day_counter: Any  # ql.DayCounter
+    settlement_days: int
+    frequency: Any  # ql.Frequency
+    convention: Any  # ql.BusinessDayConvention
+    eom: bool  # End of month flag
+    
+    # Bloomberg ticker mappings for each curve type
+    deposit_tickers: Dict[str, str] = field(default_factory=dict)
+    swap_tickers: Dict[str, str] = field(default_factory=dict)
+    
+    # Instrument tenors supported
+    deposit_tenors: List[str] = field(default_factory=lambda: ["ON", "TN", "1W", "1M", "3M", "6M", "12M"])
+    swap_tenors: List[str] = field(default_factory=lambda: ["1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"])
+
+
+def _get_currency_config(currency: Currency) -> CurrencyConfig:
+    """Get currency configuration with Bloomberg tickers"""
+    
+    if not QUANTLIB_AVAILABLE:
+        raise RuntimeError("QuantLib is required to use this module. Install with: pip install QuantLib")
+    
+    configs = {
+        Currency.HKD: CurrencyConfig(
+            currency=Currency.HKD,
+            calendar=ql.HongKong(),
+            day_counter=ql.Actual365Fixed(),
+            settlement_days=2,
+            frequency=ql.Semiannual,
+            convention=ql.ModifiedFollowing,
+            eom=True,
+            deposit_tickers={
+                "ON": "HKDRONDF", "TN": "HKDRTNTF", "1W": "HKD1WDF",
+                "1M": "HKD1MDF", "3M": "HKD3MDF", "6M": "HKD6MDF", "12M": "HKD12MDF"
+            },
+            swap_tickers={
+                "1Y": "HKD1YS", "2Y": "HKD2YS", "3Y": "HKD3YS",
+                "5Y": "HKD5YS", "7Y": "HKD7YS", "10Y": "HKD10YS",
+                "15Y": "HKD15YS", "20Y": "HKD20YS", "30Y": "HKD30YS"
+            },
+        ),
+        Currency.USD: CurrencyConfig(
+            currency=Currency.USD,
+            calendar=ql.UnitedStates(ql.UnitedStates.NYSE),
+            day_counter=ql.Actual360(),
+            settlement_days=2,
+            frequency=ql.Semiannual,
+            convention=ql.ModifiedFollowing,
+            eom=True,
+            deposit_tickers={
+                "ON": "USD0001W", "1M": "USD0001M", "2M": "USD0002M",
+                "3M": "USD0003M", "6M": "USD0006M", "12M": "USD0012M"
+            },
+            swap_tickers={
+                "1Y": "USDSRI1Y", "2Y": "USDSRI2Y", "3Y": "USDSRI3Y",
+                "5Y": "USDSRI5Y", "7Y": "USDSRI7Y", "10Y": "USDSRI10Y",
+                "15Y": "USDSRI15Y", "20Y": "USDSRI20Y", "30Y": "USDSRI30Y"
+            },
+        ),
+        Currency.CNH: CurrencyConfig(
+            currency=Currency.CNH,
+            calendar=ql.China(ql.China.IB),
+            day_counter=ql.Actual365Fixed(),
+            settlement_days=2,
+            frequency=ql.Annual,
+            convention=ql.ModifiedFollowing,
+            eom=True,
+            deposit_tickers={
+                "ON": "CNHRDON", "1W": "CNH1WDF", "1M": "CNH1MDF",
+                "3M": "CNH3MDF", "6M": "CNH6MDF", "12M": "CNH12MDF"
+            },
+            swap_tickers={
+                "1Y": "CNH1YS", "2Y": "CNH2YS", "3Y": "CNH3YS",
+                "5Y": "CNH5YS", "7Y": "CNH7YS", "10Y": "CNH10YS"
+            },
+        ),
+        Currency.EUR: CurrencyConfig(
+            currency=Currency.EUR,
+            calendar=ql.TARGET(),
+            day_counter=ql.Actual360(),
+            settlement_days=2,
+            frequency=ql.Annual,
+            convention=ql.ModifiedFollowing,
+            eom=True,
+            deposit_tickers={
+                "1W": "EUR001W", "1M": "EUR001M", "3M": "EUR003M",
+                "6M": "EUR006M", "12M": "EUR012M"
+            },
+            swap_tickers={
+                "1Y": "EURIBOR1Y", "2Y": "EURIBOR2Y", "3Y": "EURIBOR3Y",
+                "5Y": "EURIBOR5Y", "7Y": "EURIBOR7Y", "10Y": "EURIBOR10Y",
+                "15Y": "EURIBOR15Y", "20Y": "EURIBOR20Y", "30Y": "EURIBOR30Y"
+            },
+        ),
+        Currency.SGD: CurrencyConfig(
+            currency=Currency.SGD,
+            calendar=ql.Singapore(),
+            day_counter=ql.Actual365Fixed(),
+            settlement_days=2,
+            frequency=ql.Semiannual,
+            convention=ql.ModifiedFollowing,
+            eom=True,
+            deposit_tickers={
+                "1M": "SGD1M", "3M": "SGD3M", "6M": "SGD6M", "12M": "SGD12M"
+            },
+            swap_tickers={
+                "1Y": "SGD1YS", "2Y": "SGD2YS", "3Y": "SGD3YS",
+                "5Y": "SGD5YS", "7Y": "SGD7YS", "10Y": "SGD10YS",
+                "15Y": "SGD15YS", "20Y": "SGD20YS"
+            },
+        ),
+    }
+    return configs[currency]
+
+
+# Tenor to Period mapping
+def _tenor_to_period(tenor_str: str):
+    """Convert tenor string to QuantLib Period"""
+    if not QUANTLIB_AVAILABLE:
+        return None
+        
+    mapping = {
+        "ON": ql.Period(1, ql.Days),
+        "TN": ql.Period(1, ql.Days),
+        "1W": ql.Period(1, ql.Weeks),
+        "1M": ql.Period(1, ql.Months),
+        "2M": ql.Period(2, ql.Months),
+        "3M": ql.Period(3, ql.Months),
+        "6M": ql.Period(6, ql.Months),
+        "9M": ql.Period(9, ql.Months),
+        "12M": ql.Period(1, ql.Years),
+        "1Y": ql.Period(1, ql.Years),
+        "2Y": ql.Period(2, ql.Years),
+        "3Y": ql.Period(3, ql.Years),
+        "5Y": ql.Period(5, ql.Years),
+        "7Y": ql.Period(7, ql.Years),
+        "10Y": ql.Period(10, ql.Years),
+        "15Y": ql.Period(15, ql.Years),
+        "20Y": ql.Period(20, ql.Years),
+        "30Y": ql.Period(30, ql.Years),
+    }
+    return mapping.get(tenor_str, ql.Period(1, ql.Years))
+
+
+# =============================================================================
+# Data Source Interfaces
+# =============================================================================
+
+class DataSource(Enum):
+    BLOOMBERG_API = "bloomberg_api"
+    BLOOMBERG_BQL = "bloomberg_bql"
+    SQL = "sql"
+    CSV = "csv"
+    EXCEL = "excel"
+    SAMPLE = "sample"  # Hypothetical/sample data for testing
+
+
+@dataclass
+class MarketData:
+    """Container for all market data for a single currency"""
+    currency: Currency
+    valuation_date: date
+    source: DataSource = DataSource.SAMPLE
+    deposits: List[Tuple[str, float]] = field(default_factory=list)  # (tenor, rate)
+    fras: List[Tuple[str, str, float]] = field(default_factory=list)  # (start_tenor, end_tenor, rate)
+    swaps: List[Tuple[str, float]] = field(default_factory=list)  # (tenor, rate)
+    _deposit_df: pd.DataFrame = field(default_factory=pd.DataFrame, repr=False)
+    _swap_df: pd.DataFrame = field(default_factory=pd.DataFrame, repr=False)
+    
+    def add_deposit(self, tenor: str, rate: float):
+        self.deposits.append((tenor, rate))
+    
+    def add_fra(self, start_tenor: str, end_tenor: str, rate: float):
+        self.fras.append((start_tenor, end_tenor, rate))
+    
+    def add_swap(self, tenor: str, rate: float):
+        self.swaps.append((tenor, rate))
+    
+    def get_deposit_df(self) -> pd.DataFrame:
+        if self._deposit_df.empty and self.deposits:
+            self._deposit_df = pd.DataFrame(self.deposits, columns=["Tenor", "Rate"])
+        return self._deposit_df
+    
+    def get_swap_df(self) -> pd.DataFrame:
+        if self._swap_df.empty and self.swaps:
+            self._swap_df = pd.DataFrame(self.swaps, columns=["Tenor", "Rate"])
+        return self._swap_df
+
+
+# =============================================================================
+# Bloomberg Data Loaders
+# =============================================================================
+
+class BloombergDataLoader:
+    """
+    Load interest rate curve data from Bloomberg API.
+    """
+    
+    def __init__(self):
+        self.session = None
+        if BLOOMBERG_AVAILABLE:
+            try:
+                self.session = blp.BlpSession()
+                self.session.start()
+            except Exception as e:
+                warnings.warn(f"Could not connect to Bloomberg: {e}")
+    
+    def load_deposit_rates(self, tickers: Dict[str, str], 
+                           val_date: date) -> List[Tuple[str, float]]:
+        """
+        Load deposit rates from Bloomberg.
+        
+        Args:
+            tickers: Dict of tenor -> Bloomberg ticker
+            val_date: Valuation date
+            
+        Returns:
+            List of (tenor, rate) tuples
+        """
+        if not BLOOMBERG_AVAILABLE or self.session is None:
+            warnings.warn("Bloomberg not available")
+            return []
+        
+        results = []
+        for tenor, ticker in tickers.items():
+            try:
+                ref_data = self.session.referenceRequest(ticker, "PX_LAST")
+                if ref_data:
+                    rate = ref_data[0].get("PX_LAST", None)
+                    if rate is not None:
+                        results.append((tenor, rate / 100))  # Convert from percent
+            except Exception as e:
+                warnings.warn(f"Could not load {ticker}: {e}")
+        return results
+    
+    def load_swap_rates(self, tickers: Dict[str, str],
+                        val_date: date) -> List[Tuple[str, float]]:
+        """
+        Load swap rates from Bloomberg.
+        
+        Args:
+            tickers: Dict of tenor -> Bloomberg ticker
+            val_date: Valuation date
+            
+        Returns:
+            List of (tenor, rate) tuples
+        """
+        if not BLOOMBERG_AVAILABLE or self.session is None:
+            warnings.warn("Bloomberg not available")
+            return []
+        
+        results = []
+        for tenor, ticker in tickers.items():
+            try:
+                ref_data = self.session.referenceRequest(ticker, "PX_LAST")
+                if ref_data:
+                    rate = ref_data[0].get("PX_LAST", None)
+                    if rate is not None:
+                        results.append((tenor, rate / 100))
+            except Exception as e:
+                warnings.warn(f"Could not load {ticker}: {e}")
+        return results
+    
+    def load_curve_from_tickers(self, ccy_config: CurrencyConfig,
+                                val_date: date) -> MarketData:
+        """
+        Load full curve from Bloomberg tickers.
+        
+        Args:
+            ccy_config: CurrencyConfig with ticker mappings
+            val_date: Valuation date
+            
+        Returns:
+            MarketData object
+        """
+        md = MarketData(
+            currency=ccy_config.currency,
+            valuation_date=val_date,
+            source=DataSource.BLOOMBERG_API
+        )
+        
+        # Load deposits
+        deposits = self.load_deposit_rates(ccy_config.deposit_tickers, val_date)
+        for tenor, rate in deposits:
+            md.add_deposit(tenor, rate)
+        
+        # Load swaps
+        swaps = self.load_swap_rates(ccy_config.swap_tickers, val_date)
+        for tenor, rate in swaps:
+            md.add_swap(tenor, rate)
+        
+        return md
+    
+    def close(self):
+        if self.session:
+            self.session.stop()
+
+
+class BQLDataLoader:
+    """
+    Load interest rate curve data from Bloomberg BQL.
+    """
+    
+    def __init__(self):
+        self.connection = None
+        if BLOOMBERG_AVAILABLE:
+            try:
+                import bql
+                self.bqll = bql
+                self.connection = self.bqll.Service()
+            except Exception as e:
+                warnings.warn(f"Could not initialize BQL: {e}")
+    
+    def load_deposit_rates_bql(self, tickers: Dict[str, str],
+                               val_date: date) -> List[Tuple[str, float]]:
+        """Load deposit rates using BQL"""
+        if not BLOOMBERG_AVAILABLE or self.connection is None:
+            return []
+        
+        results = []
+        for tenor, ticker in tickers.items():
+            try:
+                query = f"GET PX_LAST FOR Securities('{ticker}')"
+                result = self.connection.execute(query)
+                if result and len(result) > 0:
+                    rate = result[0].get_value()
+                    if rate is not None:
+                        results.append((tenor, rate / 100))
+            except Exception as e:
+                warnings.warn(f"BQL error for {ticker}: {e}")
+        return results
+    
+    def load_swap_rates_bql(self, tickers: Dict[str, str],
+                           val_date: date) -> List[Tuple[str, float]]:
+        """Load swap rates using BQL"""
+        if not BLOOMBERG_AVAILABLE or self.connection is None:
+            return []
+        
+        results = []
+        for tenor, ticker in tickers.items():
+            try:
+                query = f"GET PX_LAST FOR Securities('{ticker}')"
+                result = self.connection.execute(query)
+                if result and len(result) > 0:
+                    rate = result[0].get_value()
+                    if rate is not None:
+                        results.append((tenor, rate / 100))
+            except Exception as e:
+                warnings.warn(f"BQL error for {ticker}: {e}")
+        return results
+
+
+# =============================================================================
+# SQL Data Loader
+# =============================================================================
+
+class SQLDataLoader:
+    """
+    Load interest rate curve data from SQL database.
+    """
+    
+    def __init__(self, connection_string: str = None):
+        """
+        Args:
+            connection_string: SQLAlchemy connection string or None for default
+        """
+        self.connection_string = connection_string
+        self.engine = None
+        
+        if connection_string:
+            try:
+                from sqlalchemy import create_engine
+                self.engine = create_engine(connection_string)
+            except ImportError:
+                warnings.warn("sqlalchemy not installed")
+            except Exception as e:
+                warnings.warn(f"Could not create SQL engine: {e}")
+    
+    def load_deposit_rates(self, ccy: Currency, val_date: date,
+                           table_name: str = "ir_deposits") -> List[Tuple[str, float]]:
+        """
+        Load deposit rates from SQL.
+        
+        Expected table schema:
+        - ccy (VARCHAR): Currency code
+        - tenor (VARCHAR): Tenor string
+        - rate (FLOAT): Rate
+        - val_date (DATE): Valuation date
+        """
+        if self.engine is None:
+            return []
+        
+        try:
+            query = f"""
+                SELECT tenor, rate FROM {table_name}
+                WHERE ccy = :ccy AND val_date = :val_date
+                ORDER BY tenor
+            """
+            df = pd.read_sql(query, self.engine, params={'ccy': ccy.value, 'val_date': val_date})
+            return list(zip(df["tenor"].tolist(), df["rate"].tolist()))
+        except Exception as e:
+            warnings.warn(f"SQL error loading deposits: {e}")
+            return []
+    
+    def load_swap_rates(self, ccy: Currency, val_date: date,
+                       table_name: str = "ir_swaps") -> List[Tuple[str, float]]:
+        """
+        Load swap rates from SQL.
+        
+        Expected table schema:
+        - ccy (VARCHAR): Currency code
+        - tenor (VARCHAR): Tenor string
+        - rate (FLOAT): Rate
+        - val_date (DATE): Valuation date
+        """
+        if self.engine is None:
+            return []
+        
+        try:
+            query = f"""
+                SELECT tenor, rate FROM {table_name}
+                WHERE ccy = :ccy AND val_date = :val_date
+                ORDER BY tenor
+            """
+            df = pd.read_sql(query, self.engine, params={'ccy': ccy.value, 'val_date': val_date})
+            return list(zip(df["tenor"].tolist(), df["rate"].tolist()))
+        except Exception as e:
+            warnings.warn(f"SQL error loading swaps: {e}")
+            return []
+    
+    def load_curve_from_db(self, ccy: Currency, val_date: date,
+                          deposit_table: str = "ir_deposits",
+                          swap_table: str = "ir_swaps") -> MarketData:
+        """Load full curve from SQL database"""
+        md = MarketData(
+            currency=ccy,
+            valuation_date=val_date,
+            source=DataSource.SQL
+        )
+        
+        deposits = self.load_deposit_rates(ccy, val_date, deposit_table)
+        for tenor, rate in deposits:
+            md.add_deposit(tenor, rate)
+        
+        swaps = self.load_swap_rates(ccy, val_date, swap_table)
+        for tenor, rate in swaps:
+            md.add_swap(tenor, rate)
+        
+        return md
+
+
+# =============================================================================
+# CSV/Excel Data Loader
+# =============================================================================
+
+class FileDataLoader:
+    """
+    Load interest rate curve data from CSV or Excel files.
+    """
+    
+    @staticmethod
+    def load_from_csv(filepath: str, tenor_col: str = "Tenor",
+                      rate_col: str = "Rate") -> List[Tuple[str, float]]:
+        """Load rates from CSV file"""
+        try:
+            df = pd.read_csv(filepath)
+            return list(zip(df[tenor_col].tolist(), df[rate_col].tolist()))
+        except Exception as e:
+            warnings.warn(f"CSV error: {e}")
+            return []
+    
+    @staticmethod
+    def load_from_excel(filepath: str, sheet_name: str = 0,
+                       tenor_col: str = "Tenor",
+                       rate_col: str = "Rate") -> List[Tuple[str, float]]:
+        """Load rates from Excel file"""
+        try:
+            df = pd.read_excel(filepath, sheet_name=sheet_name)
+            return list(zip(df[tenor_col].tolist(), df[rate_col].tolist()))
+        except Exception as e:
+            warnings.warn(f"Excel error: {e}")
+            return []
+    
+    @staticmethod
+    def load_deposit_curve(filepath: str, tenor_col: str = "Tenor",
+                          rate_col: str = "Rate") -> pd.DataFrame:
+        """Load deposit curve from file"""
+        data = FileDataLoader.load_from_csv(filepath, tenor_col, rate_col)
+        if not data:
+            data = FileDataLoader.load_from_excel(filepath, tenor_col, rate_col)
+        return pd.DataFrame(data, columns=["Tenor", "Rate"])
+    
+    @staticmethod
+    def load_swap_curve(filepath: str, tenor_col: str = "Tenor",
+                        rate_col: str = "Rate") -> pd.DataFrame:
+        """Load swap curve from file"""
+        data = FileDataLoader.load_from_csv(filepath, tenor_col, rate_col)
+        if not data:
+            data = FileDataLoader.load_from_excel(filepath, tenor_col, rate_col)
+        return pd.DataFrame(data, columns=["Tenor", "Rate"])
+
+
+# =============================================================================
+# Sample Data Builders
+# =============================================================================
+
+def create_sample_market_data(currency: Currency, val_date: date = None) -> MarketData:
+    """
+    Create sample/hypothetical market data for a currency.
+    Uses realistic rates based on typical market conditions.
+    """
+    if val_date is None:
+        val_date = date.today()
+    
+    md = MarketData(currency=currency, valuation_date=val_date, source=DataSource.SAMPLE)
+    
+    # Currency-specific sample data
+    sample_data = {
+        Currency.HKD: {
+            "deposits": [("ON", 0.0420), ("TN", 0.0421), ("1M", 0.0430), 
+                        ("3M", 0.0435), ("6M", 0.0440), ("12M", 0.0450)],
+            "swaps": [("1Y", 0.0445), ("2Y", 0.0440), ("3Y", 0.0435),
+                     ("5Y", 0.0440), ("7Y", 0.0445), ("10Y", 0.0455)]
+        },
+        Currency.USD: {
+            "deposits": [("ON", 0.0520), ("TN", 0.0521), ("1M", 0.0530),
+                        ("3M", 0.0515), ("6M", 0.0500), ("12M", 0.0480)],
+            "swaps": [("1Y", 0.0475), ("2Y", 0.0450), ("3Y", 0.0440),
+                     ("5Y", 0.0435), ("7Y", 0.0440), ("10Y", 0.0450),
+                     ("15Y", 0.0460), ("20Y", 0.0465), ("30Y", 0.0470)]
+        },
+        Currency.CNH: {
+            "deposits": [("ON", 0.0150), ("1M", 0.0200), ("3M", 0.0220),
+                        ("6M", 0.0240), ("12M", 0.0260)],
+            "swaps": [("1Y", 0.0250), ("2Y", 0.0260), ("3Y", 0.0270),
+                     ("5Y", 0.0280), ("7Y", 0.0290), ("10Y", 0.0300)]
+        },
+        Currency.EUR: {
+            "deposits": [("1M", 0.0380), ("3M", 0.0370), ("6M", 0.0360), ("12M", 0.0340)],
+            "swaps": [("1Y", 0.0330), ("2Y", 0.0320), ("3Y", 0.0315),
+                     ("5Y", 0.0310), ("7Y", 0.0320), ("10Y", 0.0330),
+                     ("15Y", 0.0340), ("20Y", 0.0345), ("30Y", 0.0350)]
+        },
+        Currency.SGD: {
+            "deposits": [("1M", 0.0350), ("3M", 0.0345), ("6M", 0.0340), ("12M", 0.0335)],
+            "swaps": [("1Y", 0.0330), ("2Y", 0.0325), ("3Y", 0.0320),
+                     ("5Y", 0.0325), ("7Y", 0.0330), ("10Y", 0.0340),
+                     ("15Y", 0.0350), ("20Y", 0.0355)]
+        },
+    }
+    
+    if currency in sample_data:
+        for tenor, rate in sample_data[currency]["deposits"]:
+            md.add_deposit(tenor, rate)
+        for tenor, rate in sample_data[currency]["swaps"]:
+            md.add_swap(tenor, rate)
+    
+    return md
+
+
+# =============================================================================
+# Curve Builder
+# =============================================================================
+
+class IRCurve:
+    """
+    Interest Rate Curve built using QuantLib.
+    Supports bootstrapping from deposits, FRAs, and swaps.
+    """
+    
+    def __init__(self, currency: Currency, market_data: MarketData):
+        self.currency = currency
+        self.config = _get_currency_config(currency)
+        self.market_data = market_data
+        self._curve = None
+        self._handle = None
+        
+    def _to_ql_date(self, d: date):
+        return ql.Date(d.day, d.month, d.year)
+    
+    def build_curve(self, interpolate: str = "log_linear"):
+        """
+        Build the yield curve using bootstrapping.
+        
+        Args:
+            interpolate: Interpolation method - "log_linear", "linear", "cubic"
+                         Default is log_linear for better forward rate stability.
+        
+        Returns:
+            QuantLib YieldTermStructureHandle
+        """
+        if not QUANTLIB_AVAILABLE:
+            raise RuntimeError("QuantLib is required to build curves. Install with: pip install QuantLib")
+        
+        ql.Settings.instance().evaluationDate = self._to_ql_date(self.market_data.valuation_date)
+        
+        # Build helpers based on available instruments
+        helpers = []
+        
+        # Deposit rate helpers
+        for tenor, rate in self.market_data.deposits:
+            period = _tenor_to_period(tenor)
+            helpers.append(ql.DepositRateHelper(
+                ql.QuoteHandle(ql.SimpleQuote(rate)),
+                period,
+                self.config.settlement_days,
+                self.config.calendar,
+                self.config.convention,
+                self.config.eom,
+                self.config.day_counter,
+            ))
+        
+        # FRA helpers (if any)
+        for start_tenor, end_tenor, rate in self.market_data.fras:
+            start_period = _tenor_to_period(start_tenor)
+            end_period = _tenor_to_period(end_tenor)
+            helpers.append(ql.FRARateHelper(
+                ql.QuoteHandle(ql.SimpleQuote(rate)),
+                int(start_period.length()),
+                int(end_period.length()),
+                self.config.settlement_days,
+                self.config.calendar,
+                self.config.convention,
+                self.config.eom,
+                self.config.day_counter,
+            ))
+        
+        # Swap rate helpers
+        for tenor, rate in self.market_data.swaps:
+            period = _tenor_to_period(tenor)
+            swap_helper = ql.SwapRateHelper(
+                ql.QuoteHandle(ql.SimpleQuote(rate)),
+                period,
+                self.config.calendar,
+                self.config.frequency,
+                self.config.convention,
+                self.config.eom,
+                self.config.day_counter,
+                self._get_ibor_index(),
+            )
+            helpers.append(swap_helper)
+        
+        # Build curve based on interpolation method
+        val_date_ql = ql.Date()
+        
+        if interpolate == "log_linear":
+            self._curve = ql.PiecewiseLogLinearDiscount(
+                val_date_ql, helpers, self.config.day_counter
+            )
+        elif interpolate == "linear":
+            self._curve = ql.PiecewiseLinearDiscount(
+                val_date_ql, helpers, self.config.day_counter
+            )
+        elif interpolate == "cubic":
+            self._curve = ql.PiecewiseCubicDiscount(
+                val_date_ql, helpers, self.config.day_counter
+            )
+        else:
+            raise ValueError(f"Unknown interpolation: {interpolate}")
+        
+        self._curve.enableExtrapolation()
+        self._handle = ql.YieldTermStructureHandle(self._curve)
+        
+        return self._handle
+    
+    def _get_ibor_index(self):
+        """Get the appropriate Ibor index for the currency"""
+        ibor_mapping = {
+            Currency.HKD: ql.HKDHibor,
+            Currency.USD: ql.USDLibor,
+            Currency.CNH: ql.CNHHibor,
+            Currency.EUR: ql.Euribor,
+            Currency.SGD: ql.SGDibor,
+        }
+        ibor_cls = ibor_mapping.get(self.currency, ql.Euribor)
+        return ibor_cls(self._handle if self._handle else None)
+    
+    def get_handle(self):
+        """Get the yield curve handle"""
+        return self._handle
+    
+    def get_discount_factor(self, d: date) -> float:
+        """Get discount factor for a given date"""
+        if self._handle is None:
+            raise ValueError("Curve not built. Call build_curve() first.")
+        ql_date = self._to_ql_date(d)
+        return self._handle.discount(ql_date)
+    
+    def get_discount_factor_years(self, years: float) -> float:
+        """Get discount factor for a given year fraction"""
+        if self._handle is None:
+            raise ValueError("Curve not built. Call build_curve() first.")
+        return self._handle.discount(years)
+    
+    def get_forward_rate(self, start_date: date, end_date: date) -> float:
+        """Get forward rate between two dates"""
+        if self._handle is None:
+            raise ValueError("Curve not built. Call build_curve() first.")
+        ql_start = self._to_ql_date(start_date)
+        ql_end = self._to_ql_date(end_date)
+        return self._handle.forwardRate(
+            ql_start, ql_end, self.config.day_counter, ql.Continuous
+        ).rate()
+    
+    def get_forward_rate_tenor(self, start_tenor: str, end_tenor: str) -> float:
+        """Get forward rate between two tenors"""
+        if self._handle is None:
+            raise ValueError("Curve not built. Call build_curve() first.")
+        
+        val_date = ql.Date()
+        start_date = self.config.calendar.advance(val_date, _tenor_to_period(start_tenor))
+        end_date = self.config.calendar.advance(val_date, _tenor_to_period(end_tenor))
+        
+        return self._handle.forwardRate(
+            start_date, end_date, self.config.day_counter, ql.Continuous
+        ).rate()
+    
+    def get_zero_rate(self, d: date, compounding=None) -> float:
+        """Get zero rate for a given date"""
+        if self._handle is None:
+            raise ValueError("Curve not built. Call build_curve() first.")
+        if compounding is None:
+            compounding = ql.Continuous
+        ql_date = self._to_ql_date(d)
+        year_fraction = self.config.day_counter.yearFraction(
+            self._to_ql_date(self.market_data.valuation_date), ql_date
+        )
+        return self._handle.zeroRate(year_fraction, compounding).rate()
+    
+    def get_zero_rate_tenor(self, tenor: str, compounding=None) -> float:
+        """Get zero rate for a given tenor"""
+        if self._handle is None:
+            raise ValueError("Curve not built. Call build_curve() first.")
+        if compounding is None:
+            compounding = ql.Continuous
+        
+        period = _tenor_to_period(tenor)
+        val_date = ql.Date()
+        end_date = self.config.calendar.advance(val_date, period)
+        year_fraction = self.config.day_counter.yearFraction(val_date, end_date)
+        
+        return self._handle.zeroRate(year_fraction, compounding).rate()
+    
+    def get_curve_dataframe(self, tenors: List[str] = None) -> pd.DataFrame:
+        """Get curve data as a DataFrame"""
+        if self._handle is None:
+            raise ValueError("Curve not built. Call build_curve() first.")
+        
+        if tenors is None:
+            tenors = ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"]
+        
+        val_date = ql.Date()
+        data = []
+        
+        for tenor in tenors:
+            period = _tenor_to_period(tenor)
+            maturity = self.config.calendar.advance(val_date, period)
+            year_frac = self.config.day_counter.yearFraction(val_date, maturity)
+            
+            zero_rate = self._handle.zeroRate(year_frac, ql.Continuous).rate()
+            df = self._handle.discount(maturity)
+            
+            # Forward rate approximation
+            next_period = ql.Period(max(1, period.length() // 2), period.units())
+            next_maturity = self.config.calendar.advance(maturity, next_period)
+            fwd_rate = self._handle.forwardRate(
+                maturity, next_maturity, self.config.day_counter, ql.Continuous
+            ).rate()
+            
+            data.append({
+                "Tenor": tenor,
+                "Maturity": maturity.ISO(),
+                "YearFrac": year_frac,
+                "ZeroRate": zero_rate,
+                "ZeroRatePct": zero_rate * 100,
+                "DiscountFactor": df,
+                "ForwardRate": fwd_rate,
+                "ForwardRatePct": fwd_rate * 100,
+            })
+        
+        return pd.DataFrame(data)
+
+
+# =============================================================================
+# Curve Container
+# =============================================================================
+
+class CurveSet:
+    """
+    Container for multiple currency curves.
+    Provides convenient access to all curves and cross-currency calculations.
+    """
+    
+    def __init__(self):
+        self.curves: Dict[Currency, IRCurve] = {}
+        self.market_data: Dict[Currency, MarketData] = {}
+    
+    def add_curve(self, currency: Currency, market_data: MarketData,
+                  interpolate: str = "log_linear") -> IRCurve:
+        """Add and build a curve for a currency"""
+        curve = IRCurve(currency, market_data)
+        curve.build_curve(interpolate=interpolate)
+        self.curves[currency] = curve
+        self.market_data[currency] = market_data
+        return curve
+    
+    def add_curve_from_source(self, currency: Currency, source: DataSource,
+                              val_date: date = None,
+                              interpolate: str = "log_linear",
+                              sql_connection: str = None,
+                              csv_path: str = None) -> IRCurve:
+        """
+        Add curve by loading data from specified source.
+        
+        Args:
+            currency: Currency to build curve for
+            source: Data source type
+            val_date: Valuation date
+            interpolate: Interpolation method
+            sql_connection: SQL connection string (for SQL source)
+            csv_path: Path to CSV file (for CSV source)
+        """
+        if val_date is None:
+            val_date = date.today()
+        
+        if source == DataSource.SAMPLE:
+            md = create_sample_market_data(currency, val_date)
+        elif source == DataSource.BLOOMBERG_API:
+            loader = BloombergDataLoader()
+            config = _get_currency_config(currency)
+            md = loader.load_curve_from_tickers(config, val_date)
+            loader.close()
+        elif source == DataSource.SQL:
+            loader = SQLDataLoader(sql_connection)
+            md = loader.load_curve_from_db(currency, val_date)
+        elif source == DataSource.CSV:
+            loader = FileDataLoader()
+            md = MarketData(currency=currency, valuation_date=val_date, source=source)
+            deposits = loader.load_deposit_curve(os.path.join(csv_path, f"{currency.value}_deposits.csv"))
+            swaps = loader.load_swap_curve(os.path.join(csv_path, f"{currency.value}_swaps.csv"))
+            for _, row in deposits.iterrows():
+                md.add_deposit(row["Tenor"], row["Rate"])
+            for _, row in swaps.iterrows():
+                md.add_swap(row["Tenor"], row["Rate"])
+        else:
+            raise ValueError(f"Unknown source: {source}")
+        
+        return self.add_curve(currency, md, interpolate)
+    
+    def get_curve(self, currency: Currency):
+        """Get curve for a currency"""
+        return self.curves.get(currency)
+    
+    def get_discount_factor(self, currency: Currency, d: date) -> float:
+        """Get discount factor for a currency"""
+        curve = self.curves.get(currency)
+        if curve is None:
+            raise ValueError(f"Curve not found for {currency}")
+        return curve.get_discount_factor(d)
+    
+    def get_forward_rate(self, currency: Currency, start_date: date,
+                         end_date: date) -> float:
+        """Get forward rate for a currency"""
+        curve = self.curves.get(currency)
+        if curve is None:
+            raise ValueError(f"Curve not found for {currency}")
+        return curve.get_forward_rate(start_date, end_date)
+    
+    def get_zero_rate(self, currency: Currency, d: date) -> float:
+        """Get zero rate for a currency"""
+        curve = self.curves.get(currency)
+        if curve is None:
+            raise ValueError(f"Curve not found for {currency}")
+        return curve.get_zero_rate(d)
+    
+    def get_all_curves_dataframe(self) -> pd.DataFrame:
+        """Get all curve data combined"""
+        all_data = []
+        for currency, curve in self.curves.items():
+            df = curve.get_curve_dataframe()
+            df["Currency"] = currency.value
+            all_data.append(df)
+        if all_data:
+            return pd.concat(all_data, ignore_index=True)
+        return pd.DataFrame()
+    
+    def get_forward_rates_matrix(self, tenors: List[str]) -> pd.DataFrame:
+        """Get forward rates matrix for all currencies and tenors"""
+        if not QUANTLIB_AVAILABLE or not self.curves:
+            return pd.DataFrame()
+        
+        val_date = ql.Date()
+        data = []
+        
+        for currency, curve in self.curves.items():
+            row = {"Currency": currency.value}
+            for tenor in tenors:
+                try:
+                    period = _tenor_to_period(tenor)
+                    maturity = curve.config.calendar.advance(val_date, period)
+                    fwd = curve._handle.forwardRate(
+                        val_date, maturity, curve.config.day_counter, ql.Continuous
+                    ).rate()
+                    row[f"Fwd_{tenor}"] = fwd * 100
+                except Exception:
+                    row[f"Fwd_{tenor}"] = None
+            data.append(row)
+        
+        return pd.DataFrame(data)
+    
+    def get_zero_rates_matrix(self, tenors: List[str]) -> pd.DataFrame:
+        """Get zero rates matrix for all currencies and tenors"""
+        if not QUANTLIB_AVAILABLE or not self.curves:
+            return pd.DataFrame()
+        
+        val_date = ql.Date()
+        data = []
+        
+        for currency, curve in self.curves.items():
+            row = {"Currency": currency.value}
+            for tenor in tenors:
+                try:
+                    period = _tenor_to_period(tenor)
+                    maturity = curve.config.calendar.advance(val_date, period)
+                    year_frac = curve.config.day_counter.yearFraction(val_date, maturity)
+                    zero = curve._handle.zeroRate(year_frac, ql.Continuous).rate()
+                    row[f"Zero_{tenor}"] = zero * 100
+                except Exception:
+                    row[f"Zero_{tenor}"] = None
+            data.append(row)
+        
+        return pd.DataFrame(data)
+
+
+# =============================================================================
+# Convenience Functions
+# =============================================================================
+
+def build_all_curves(source: DataSource = DataSource.SAMPLE,
+                     val_date: date = None,
+                     sql_connection: str = None,
+                     csv_path: str = None) -> CurveSet:
+    """
+    Build all 5 currency curves using specified data source.
+    
+    Args:
+        source: Data source (SAMPLE, BLOOMBERG_API, SQL, CSV)
+        val_date: Valuation date
+        sql_connection: SQL connection string
+        csv_path: Path to CSV files directory
+        
+    Returns:
+        CurveSet with all 5 currency curves
+    """
+    if not QUANTLIB_AVAILABLE:
+        raise RuntimeError("QuantLib is required to build curves. Install with: pip install QuantLib")
+    
+    if val_date is None:
+        val_date = date.today()
+    
+    cs = CurveSet()
+    
+    for ccy in [Currency.HKD, Currency.USD, Currency.CNH, Currency.EUR, Currency.SGD]:
+        try:
+            cs.add_curve_from_source(
+                ccy, source, val_date,
+                sql_connection=sql_connection,
+                csv_path=csv_path
+            )
+            print(f"Built {ccy.value} curve successfully")
+        except Exception as e:
+            print(f"Failed to build {ccy.value} curve: {e}")
+    
+    return cs
+
+
+def get_interest_rate_differential(cs: CurveSet, ccy1: Currency, ccy2: Currency,
+                                  tenor: str = "1Y") -> float:
+    """
+    Get interest rate differential between two currencies.
+    Used for carry trade analysis.
+    
+    Args:
+        cs: CurveSet containing both currencies
+        ccy1: First currency
+        ccy2: Second currency
+        tenor: Tenor for the differential
+        
+    Returns:
+        Interest rate differential (ccy1 - ccy2) in decimal
+    """
+    curve1 = cs.get_curve(ccy1)
+    curve2 = cs.get_curve(ccy2)
+    
+    if curve1 is None or curve2 is None:
+        raise ValueError("Both currencies must be in the CurveSet")
+    
+    rate1 = curve1.get_zero_rate_tenor(tenor)
+    rate2 = curve2.get_zero_rate_tenor(tenor)
+    
+    return rate1 - rate2
+
+
+def get_fx_forward_points(cs: CurveSet, domestic: Currency, foreign: Currency,
+                          tenor: str = "1Y", spot_rate: float = None) -> Tuple[float, float]:
+    """
+    Calculate FX forward points from interest rate differential.
+    
+    Args:
+        cs: CurveSet with both currencies
+        domestic: Domestic currency
+        foreign: Foreign currency
+        tenor: Forward tenor
+        spot_rate: Spot exchange rate (optional)
+        
+    Returns:
+        (forward_points, forward_rate)
+    """
+    ir_diff = get_interest_rate_differential(cs, domestic, foreign, tenor)
+    
+    # Approximate forward points using interest rate differential
+    # Forward = Spot * (1 + ir_dom) / (1 + ir_for)
+    # Or approximated as: points = spot * ir_diff * years
+    
+    period = _tenor_to_period(tenor)
+    years = period.length()
+    if period.units() == ql.Months:
+        years = period.length() / 12
+    elif period.units() == ql.Days:
+        years = period.length() / 365
+    
+    if spot_rate is not None:
+        forward_rate = spot_rate * np.exp(ir_diff * years)
+        forward_points = forward_rate - spot_rate
+        return forward_points, forward_rate
+    
+    return ir_diff, ir_diff * years
+
+
+# =============================================================================
+# Main Test
+# =============================================================================
+
+if __name__ == "__main__":
+    print("=" * 70)
+    print("Interest Rate Curve Module Test")
+    print("=" * 70)
+    
+    if not QUANTLIB_AVAILABLE:
+        print("WARNING: QuantLib not installed. Cannot build curves.")
+        print("Install with: pip install QuantLib")
+    else:
+        print(f"QuantLib version: {ql.__version__}")
+        
+        # Build all curves with sample data
+        print("\nBuilding curves for HKD, USD, CNH, EUR, SGD (Sample Data)...")
+        curves = build_all_curves(source=DataSource.SAMPLE)
+        
+        # Display curve summary
+        print("\n" + "=" * 70)
+        print("Zero Rates (%)")
+        print("=" * 70)
+        
+        tenors = ["1Y", "2Y", "5Y", "10Y", "30Y"]
+        for ccy in [Currency.HKD, Currency.USD, Currency.CNH, Currency.EUR, Currency.SGD]:
+            curve = curves.get_curve(ccy)
+            if curve:
+                print(f"\n{ccy.value}:")
+                for tenor in tenors:
+                    try:
+                        rate = curve.get_zero_rate_tenor(tenor)
+                        print(f"  {tenor}: {rate*100:.4f}%")
+                    except Exception as e:
+                        print(f"  {tenor}: N/A")
+        
+        # Display interest rate differentials
+        print("\n" + "=" * 70)
+        print("Interest Rate Differentials (vs USD)")
+        print("=" * 70)
+        
+        for ccy in [Currency.HKD, Currency.CNH, Currency.EUR, Currency.SGD]:
+            if ccy != Currency.USD:
+                try:
+                    diff_1y = get_interest_rate_differential(curves, Currency.USD, ccy, "1Y")
+                    diff_10y = get_interest_rate_differential(curves, Currency.USD, ccy, "10Y")
+                    print(f"{ccy.value}: 1Y={diff_1y*100:+.4f}%, 10Y={diff_10y*100:+.4f}%")
+                except Exception as e:
+                    print(f"{ccy.value}: Error - {e}")
+        
+        # Display full curve data
+        print("\n" + "=" * 70)
+        print("Full Curve Data (USD as example)")
+        print("=" * 70)
+        
+        usd_curve = curves.get_curve(Currency.USD)
+        if usd_curve:
+            df = usd_curve.get_curve_dataframe()
+            print(df.to_string(index=False))
+        
+        # Display forward rates matrix
+        print("\n" + "=" * 70)
+        print("Forward Rates Matrix (%)")
+        print("=" * 70)
+        
+        fwd_matrix = curves.get_forward_rates_matrix(["1Y", "5Y", "10Y"])
+        print(fwd_matrix.to_string(index=False))
+        
+        # Display zero rates matrix
+        print("\n" + "=" * 70)
+        print("Zero Rates Matrix (%)")
+        print("=" * 70)
+        
+        zero_matrix = curves.get_zero_rates_matrix(["1Y", "5Y", "10Y"])
+        print(zero_matrix.to_string(index=False))
+    
+    print("\n" + "=" * 70)
+    print("Available Data Sources:")
+    print("=" * 70)
+    print("  - SAMPLE: Hypothetical data for testing")
+    print("  - BLOOMBERG_API: Direct Bloomberg API connection")
+    print("  - BLOOMBERG_BQL: Bloomberg BQL queries")
+    print("  - SQL: SQL database connection")
+    print("  - CSV: CSV/Excel files")
+    print("\nUsage Example:")
+    print("  curves = build_all_curves(source=DataSource.BLOOMBERG_API)")
+    print("  curves = build_all_curves(source=DataSource.SQL, sql_connection='...')")

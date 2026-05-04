@@ -1,0 +1,52 @@
+from datetime import datetime, timedelta
+import os
+from sqlalchemy import create_engine, VARCHAR, TIMESTAMP
+import pandas as pd
+pd.set_option('display.max_rows', None)
+import numpy as np
+import warnings
+warnings.filterwarnings('ignore')
+from itertools import groupby
+import exchange_calendars as tc
+import re
+from s_data_prep import s_data_prep as sdp
+from c_vari import c_vari
+from s_data_analysis import s_data_analysis as sda
+from s_data_load import s_data_load as sdl
+from s_data_plot import s_data_plot as sdplot
+import seaborn as sns
+sns.set()
+import matplotlib.pyplot as plt
+import time as tm
+from cfg_base import (
+    Two_meeting_date,
+    Spring_Festival,
+    last_month_trading_day_df,
+    dates
+)
+pd.set_option('display.max_rows', None)
+pd.set_option('display.max_columns', None)
+"导出到excel+leg"
+
+
+if __name__ == "__main__":
+    
+    ###-------模块1：获取数据分析的df-----     加到前面去
+    tic = tm.time()
+    #analysis_set, source = core.data_collect()
+   
+
+
+    cnym=c_vari('CNY Curncy',period='m')
+    cnyd=c_vari('CNY Curncy',period='D')
+    cnhm=c_vari('CNH Curncy',period='m')
+    cnhd=c_vari('CNH Curncy',period='D')
+ 
+    cfetm=c_vari(".CFETRMH5 Index",period='m')
+    cfetd=c_vari(".CFETRMH5 Index",period='D')
+    
+    
+    #cnym.pvplot1()
+    toc = tm.time()
+    print ('time used(China_routine):  '+str(round((toc-tic),4)))
+    print("core class - end")
