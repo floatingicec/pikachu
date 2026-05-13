@@ -1,0 +1,262 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+import QuantLib as ql
+import datetime as dt
+import pandas as pd
+import numpy as np
+import scipy.stats as stats_sci
+from scipy.optimize import brentq
+from typing import Union, Optional
+import src.core.api_bloomberg as bw
+from src.core.cfg_base import get_fx_vol_ticker
+
+class ql_opt:
+    """
+    QuantLib Option Pricing Utility Class.
+    Supports Vanilla, Digital, and Barrier options.
+    """
+
+    @staticmethod
+    def _to_ql_date(d: Union[str, dt.date, dt.datetime, pd.Timestamp, ql.Date, None]) -> ql.Date:
+        if d is None:
+            return ql.Date.todaysDate()
+        if isinstance(d, ql.Date):
+            return d
+        if isinstance(d, str):
+            d = pd.to_datetime(d)
+        if hasattr(d, 'to_pydatetime'):
+            d = d.to_pydatetime()
+        if isinstance(d, (dt.datetime, dt.date)):
+            return ql.Date(d.day, d.month, d.year)
+        raise TypeError(f"Cannot convert {type(d)} to ql.Date")
+
+    @staticmethod
+    def _create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter):
+        ql_val_date = ql_opt._to_ql_date(val_date)
+        ql.Settings.instance().evaluation_date = ql_val_date
+        
+        spot_handle = ql.QuoteHandle(ql.SimpleQuote(spot))
+        rf_handle = ql.YieldTermStructureHandle(ql.FlatForward(ql_val_date, rf_rate, day_counter))
+        div_handle = ql.YieldTermStructureHandle(ql.FlatForward(ql_val_date, div_yield, day_counter))
+        
+        if isinstance(vol_structure, (float, int)):
+            vol_handle = ql.BlackVolTermStructureHandle(ql.BlackConstantVol(ql_val_date, ql.NullCalendar(), vol_structure, day_counter))
+        else:
+            vol_handle = ql.BlackVolTermStructureHandle(vol_structure)
+            
+        return ql.BlackScholesMertonProcess(spot_handle, div_handle, rf_handle, vol_handle)
+
+    @staticmethod
+    def solve_strike_for_delta(spot, expiry, val_date, rf_rate, div_yield, vol, target_delta, option_type='call'):
+        """
+        Solves for the strike price K that gives a specific Black-Scholes delta.
+        """
+        T = (ql_opt._to_ql_date(expiry) - ql_opt._to_ql_date(val_date)) / 365.0
+        if T <= 0: return spot
+        
+        is_call = 'call' in option_type.lower()
+        
+        def delta_diff(K):
+            d1 = (np.log(spot/K) + (rf_rate - div_yield + 0.5 * vol**2) * T) / (vol * np.sqrt(T))
+            if is_call:
+                delta = np.exp(-div_yield * T) * stats_sci.norm.cdf(d1)
+                return delta - target_delta
+            else:
+                delta = -np.exp(-div_yield * T) * stats_sci.norm.cdf(-d1)
+                return delta + target_delta # Delta is negative for puts, so delta + abs(target) = 0
+
+        # Brent's method to find strike
+        return brentq(delta_diff, spot*0.01, spot*100)
+
+    @staticmethod
+    def create_vol_curve(spot, expiry, val_date, rf_rate, div_yield, atm_vol, rr25, bf25, rr10=None, bf10=None):
+        """
+        Creates a BlackVarianceCurve from ATM, RR and BF quotes.
+        """
+        # Calculate vols at delta points
+        v_25c = atm_vol + bf25 + 0.5 * rr25
+        v_25p = atm_vol + bf25 - 0.5 * rr25
+        
+        vols = [v_25p, atm_vol, v_25c]
+        deltas = [-0.25, 0.5, 0.25] # Using 50 delta for ATM spot delta approximately
+        
+        if rr10 is not None and bf10 is not None:
+            v_10c = atm_vol + bf10 + 0.5 * rr10
+            v_10p = atm_vol + bf10 - 0.5 * rr10
+            vols = [v_10p] + vols + [v_10c]
+            deltas = [-0.10] + deltas + [0.10]
+
+        # Solve for strikes
+        strikes = []
+        for v, d in zip(vols, deltas):
+            opt_type = 'call' if d > 0 else 'put'
+            # Adjust delta for ATM
+            target_d = d if d != 0.5 else 0.5 * np.exp(-div_yield * ((ql_opt._to_ql_date(expiry) - ql_opt._to_ql_date(val_date)) / 365.0))
+            k = ql_opt.solve_strike_for_delta(spot, expiry, val_date, rf_rate, div_yield, v, abs(d) if d != 0.5 else target_d, opt_type)
+            strikes.append(k)
+
+        # Sort by strike for interpolation
+        sorted_data = sorted(zip(strikes, vols))
+        strikes, vols = zip(*sorted_data)
+        
+        day_counter = ql.Actual365Fixed()
+        ql_val_date = ql_opt._to_ql_date(val_date)
+        ql_exp_date = ql_opt._to_ql_date(expiry)
+        
+        # Build surface (Needs at least 1 date and 2 strikes)
+        dates = [ql_exp_date]
+        vol_matrix = ql.Matrix(len(strikes), 1)
+        for i in range(len(strikes)):
+            vol_matrix[i][0] = vols[i]
+            
+        surface = ql.BlackVarianceSurface(ql_val_date, ql.NullCalendar(), dates, strikes, vol_matrix, day_counter)
+        surface.setInterpolation("bicubic")
+        surface.enableExtrapolation()
+        return surface
+
+    @staticmethod
+    def create_vol_surface_from_market(pair, tenor, spot, expiry, val_date, rf_rate, div_yield, include_10d=False):
+        """
+        Fetches ATM, RR, and BF quotes from Bloomberg and creates a QuantLib Vol Surface.
+        """
+        atm_ticker = get_fx_vol_ticker(pair, tenor, 'ATM')
+        rr25_ticker = get_fx_vol_ticker(pair, tenor, 'RR', '25')
+        bf25_ticker = get_fx_vol_ticker(pair, tenor, 'BF', '25')
+        
+        tickers = [atm_ticker, rr25_ticker, bf25_ticker]
+        if include_10d:
+            rr10_ticker = get_fx_vol_ticker(pair, tenor, 'RR', '10')
+            bf10_ticker = get_fx_vol_ticker(pair, tenor, 'BF', '10')
+            tickers.extend([rr10_ticker, bf10_ticker])
+            
+        print(f"Fetching market vol for {pair} {tenor}...")
+        df = bw.bdp(tickers, "px_last")
+        
+        # Extract values (converting from percentage to decimal if needed, but BVOL is usually in percent)
+        # Standard convention for create_vol_curve expects decimal (e.g., 0.12 for 12%)
+        def get_val(t):
+            try:
+                val = df.loc[t, 'value']
+                return float(val) / 100.0
+            except Exception:
+                print(f"Warning: Could not fetch {t}")
+                return 0.0
+
+        v_atm = get_val(atm_ticker)
+        v_rr25 = get_val(rr25_ticker)
+        v_bf25 = get_val(bf25_ticker)
+        
+        v_rr10 = get_val(get_fx_vol_ticker(pair, tenor, 'RR', '10')) if include_10d else None
+        v_bf10 = get_val(get_fx_vol_ticker(pair, tenor, 'BF', '10')) if include_10d else None
+        
+        if v_atm == 0:
+            raise ValueError(f"Could not retrieve ATM volatility for {pair} {tenor}")
+            
+        return ql_opt.create_vol_curve(spot, expiry, val_date, rf_rate, div_yield, v_atm, v_rr25, v_bf25, v_rr10, v_bf10)
+
+    @staticmethod
+    def van_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0, exercise='european'):
+        """
+        Price a Vanilla Option and calculate Greeks.
+        vol_structure can be a float (constant vol) or a QuantLib Vol Term Structure.
+        """
+        day_counter = ql.Actual365Fixed()
+        ql_exp_date = ql_opt._to_ql_date(expiry)
+        ql_type = ql.Option.Call if 'call' in option_type.lower() else ql.Option.Put
+        
+        payoff = ql.PlainVanillaPayoff(ql_type, strike)
+        process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter)
+        
+        if exercise.lower() == 'european':
+            exercise_obj = ql.EuropeanExercise(ql_exp_date)
+            option = ql.VanillaOption(payoff, exercise_obj)
+            engine = ql.AnalyticEuropeanEngine(process)
+        else: # American
+            exercise_obj = ql.AmericanExercise(ql_opt._to_ql_date(val_date), ql_exp_date)
+            option = ql.VanillaOption(payoff, exercise_obj)
+            engine = ql.BaroneAdesiWhaleyEngine(process) # Fast approximation
+            
+        option.setPricingEngine(engine)
+        
+        results = {'price': option.NPV()}
+        try:
+            results.update({
+                'delta': option.delta(),
+                'gamma': option.gamma(),
+                'theta': option.theta() / 365.0,
+                'vega': option.vega() / 100.0,
+                'rho': option.rho() / 100.0
+            })
+        except Exception:
+            pass
+            
+        return results
+
+    @staticmethod
+    def digital_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0, cash_payoff=1.0):
+        """
+        Price a Digital (Binary) Option (Cash-or-Nothing).
+        """
+        day_counter = ql.Actual365Fixed()
+        ql_exp_date = ql_opt._to_ql_date(expiry)
+        ql_type = ql.Option.Call if 'call' in option_type.lower() else ql.Option.Put
+        
+        payoff = ql.CashOrNothingPayoff(ql_type, strike, cash_payoff)
+        exercise = ql.EuropeanExercise(ql_exp_date)
+        process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter)
+        
+        option = ql.VanillaOption(payoff, exercise)
+        engine = ql.AnalyticEuropeanEngine(process)
+        option.setPricingEngine(engine)
+        
+        return {'price': option.NPV()}
+
+    @staticmethod
+    def barrier_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, barrier, barrier_type, div_yield=0.0, rebate=0.0):
+        """
+        Price a Barrier Option.
+        barrier_type: 'DownIn', 'DownOut', 'UpIn', 'UpOut'
+        """
+        day_counter = ql.Actual365Fixed()
+        ql_exp_date = ql_opt._to_ql_date(expiry)
+        ql_type = ql.Option.Call if 'call' in option_type.lower() else ql.Option.Put
+        
+        barrier_map = {
+            'DownIn': ql.Barrier.DownIn,
+            'DownOut': ql.Barrier.DownOut,
+            'UpIn': ql.Barrier.UpIn,
+            'UpOut': ql.Barrier.UpOut
+        }
+        ql_barrier_type = barrier_map.get(barrier_type)
+        if ql_barrier_type is None:
+            raise ValueError(f"Invalid barrier_type: {barrier_type}. Choose from {list(barrier_map.keys())}")
+
+        payoff = ql.PlainVanillaPayoff(ql_type, strike)
+        exercise = ql.EuropeanExercise(ql_exp_date)
+        process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter)
+        
+        option = ql.BarrierOption(ql_barrier_type, barrier, rebate, payoff, exercise)
+        # Use a more sophisticated engine for smile if needed, but AnalyticBarrier is standard for BS
+        engine = ql.AnalyticBarrierEngine(process)
+        option.setPricingEngine(engine)
+        
+        return {'price': option.NPV()}
+
+    @staticmethod
+    def calc_iv(target_price, spot, strike, expiry, val_date, option_type, rf_rate, div_yield=0.0):
+        """
+        Calculate Implied Volatility.
+        """
+        day_counter = ql.Actual365Fixed()
+        ql_exp_date = ql_opt._to_ql_date(expiry)
+        ql_type = ql.Option.Call if 'call' in option_type.lower() else ql.Option.Put
+        
+        payoff = ql.PlainVanillaPayoff(ql_type, strike)
+        exercise = ql.EuropeanExercise(ql_exp_date)
+        
+        # Initial guess process with arbitrary vol
+        process = ql_opt._create_process(spot, rf_rate, 0.2, div_yield, val_date, day_counter)
+        option = ql.VanillaOption(payoff, exercise)
+        
+        return option.impliedVolatility(target_price, process)
+

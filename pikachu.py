@@ -105,17 +105,10 @@ if 'tables_cache' not in st.session_state:
 def load_data_from_db(db_name: str, table_name: str, limit: int = 2000) -> pd.DataFrame:
     """Load data from database table with optimized query."""
     try:
-        engine = create_engine(
-            f"{sql_maria}{db_name}",
-            echo=False,
-            pool_pre_ping=True,
-            pool_size=5,
-            max_overflow=10
-        )
-
+        engine = get_engine(db_name)  # use the @st.cache_resource singleton
         query = f"SELECT * FROM `{table_name}` ORDER BY datetime DESC LIMIT {limit}"
-        df = pd.read_sql(query, engine)
-        engine.dispose()
+        with engine.connect() as conn:
+            df = pd.read_sql(text(query), conn)
 
         if not df.empty and 'datetime' in df.columns:
             df['datetime'] = pd.to_datetime(df['datetime'], errors='coerce')
@@ -128,28 +121,29 @@ def load_data_from_db(db_name: str, table_name: str, limit: int = 2000) -> pd.Da
         st.error(f"Error loading from database: {e}")
         return pd.DataFrame()
 
+_TABLES_CACHE_TTL = 600  # seconds
+
 def get_cached_tables():
-    """Get tables with session state caching."""
-    if st.session_state.tables_cache is not None:
-        return st.session_state.tables_cache
-    
+    """Get tables with session state caching (TTL-aware)."""
+    import time as _t
+    now = _t.time()
+    cache = st.session_state.get('tables_cache')
+    ts = st.session_state.get('tables_cache_ts', 0)
+    if cache is not None and (now - ts) < _TABLES_CACHE_TTL:
+        return cache
+
     tables_dict = {}
     for db in ['daily_data', 'minute_data']:
         try:
-            engine = create_engine(
-                f"{sql_maria}{db}", 
-                echo=False,
-                pool_pre_ping=True
-            )
+            engine = get_engine(db)  # use the @st.cache_resource singleton
             inspector = inspect(engine)
             tables = inspector.get_table_names()
-            tables = [t for t in tables if not t.endswith('_1')]
-            tables_dict[db] = sorted(tables)
-            engine.dispose()
+            tables_dict[db] = sorted(t for t in tables if not t.endswith('_1'))
         except Exception:
             tables_dict[db] = []
-    
+
     st.session_state.tables_cache = tables_dict
+    st.session_state.tables_cache_ts = now
     return tables_dict
 
 # Keep old function for backward compatibility
@@ -172,13 +166,13 @@ def set_data_to_cache(db_name, table_name, df):
 
 def clear_cache():
     """Clear all cached data."""
-    st.session_state.db_cache = {}
-    st.session_state.tables_cache = None
-    st.session_state.da_data = None
-    st.session_state.da_source_val = None
-    st.session_state.dp_default_stage = None
-    st.session_state.dp_stage = "stage1"
-    st.session_state.hub_selection = "🗄️ Database Viewer"
+    # Use pop() to avoid AttributeError when keys don't exist yet (BUG-09)
+    st.session_state["db_cache"] = {}
+    st.session_state["tables_cache"] = None
+    for _k in ["da_data", "da_source_val", "dp_default_stage", "dp_stage", "hub_selection"]:
+        st.session_state.pop(_k, None)
+    st.session_state["dp_stage"] = "stage1"
+    st.session_state["hub_selection"] = "🗄️ Database Viewer"
     st.cache_data.clear()
 
 def clear_dp_data():
@@ -529,8 +523,16 @@ def _load_universes():
         return {"Custom": []}
 
 def _save_universes(data):
-    with open(UNIVERSE_FILE, "w") as f:
-        json.dump(data, f, indent=2)
+    # BUG-21: use filelock to prevent concurrent session corruption
+    try:
+        import filelock as _fl
+        _lock = _fl.FileLock(UNIVERSE_FILE + ".lock", timeout=5)
+        with _lock:
+            with open(UNIVERSE_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+    except ImportError:
+        with open(UNIVERSE_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
 
 def _load_custom_vars():
     try:
@@ -542,8 +544,16 @@ def _load_custom_vars():
 def _save_custom_var(name, meta):
     data = _load_custom_vars()
     data[name] = meta
-    with open(CUSTOM_VAR_FILE, "w") as f:
-        json.dump(data, f, indent=2)
+    # BUG-21: same filelock pattern for custom vars
+    try:
+        import filelock as _fl
+        _lock = _fl.FileLock(CUSTOM_VAR_FILE + ".lock", timeout=5)
+        with _lock:
+            with open(CUSTOM_VAR_FILE, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+    except ImportError:
+        with open(CUSTOM_VAR_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
 
 def _apply_transform(series: pd.Series, transform: str, params: dict) -> pd.Series:
     p = params.get("period", 30)
@@ -602,8 +612,12 @@ def render_data_prep_tab():
     import json
 
     # ── stage tabs ──
-    stage_labels = ["📚 Universe Manager", "📈 Chart Explorer", "⚗️ Transform & Save"]
-    s1, s2, s3 = st.tabs(stage_labels)
+    if st.session_state.get("dp_default_stage") == "stage3":
+        stage_labels = ["⚗️ Transform & Save", "📚 Universe Manager", "📈 Chart Explorer"]
+        s3, s1, s2 = st.tabs(stage_labels)
+    else:
+        stage_labels = ["📚 Universe Manager", "📈 Chart Explorer", "⚗️ Transform & Save"]
+        s1, s2, s3 = st.tabs(stage_labels)
 
     # =========================================================
     # STAGE 1 — Universe Manager
@@ -667,25 +681,31 @@ def render_data_prep_tab():
                             _save_universes(universes)
                             st.rerun()
 
-                # Show last price snapshot
+                # Show last price snapshot -- bulk load (single DB round-trip)
                 if tickers:
                     st.markdown("---")
                     st.markdown("**Quick Snapshot**")
+                    from s_data_load import s_data_load as sdl
+                    import datetime as _dt
+                    _snap_start = _dt.datetime.now() - _dt.timedelta(days=5)
+                    _snap_end = _dt.datetime.now()
+                    bulk = sdl.load_sql_bulk(tickers, _snap_start, _snap_end, 'D', 'OHLC')
                     snap_rows = []
                     for t in tickers:
                         try:
-                            from s_data_load import s_data_load as sdl
-                            import datetime as _dt
-                            df_snap = sdl.load_sql(t, _dt.datetime.now() - _dt.timedelta(days=5), _dt.datetime.now(), 'D')
+                            df_snap = bulk.get(t)
                             if df_snap is not None and not df_snap.empty:
                                 close = _get_close_from_df(df_snap)
-                                last = close.iloc[-1]
-                                chg = (close.iloc[-1] / close.iloc[-2] - 1) * 100 if len(close) > 1 else 0
-                                snap_rows.append({"Ticker": t, "Last": round(last, 4), "1d Chg %": round(chg, 3), "Source": "SQL"})
+                                if not close.empty:
+                                    last = close.iloc[-1]
+                                    chg = (close.iloc[-1] / close.iloc[-2] - 1) * 100 if len(close) > 1 else 0
+                                    snap_rows.append({"Ticker": t, "Last": round(last, 4), "1d Chg %": round(chg, 3), "Source": "SQL"})
+                                else:
+                                    snap_rows.append({"Ticker": t, "Last": "—", "1d Chg %": "—", "Source": "SQL (empty)"})
                             else:
-                                snap_rows.append({"Ticker": t, "Last": "—", "1d Chg %": "—", "Source": "BBG"})
+                                snap_rows.append({"Ticker": t, "Last": "—", "1d Chg %": "—", "Source": "not in DB"})
                         except Exception:
-                            snap_rows.append({"Ticker": t, "Last": "—", "1d Chg %": "—", "Source": "—"})
+                            snap_rows.append({"Ticker": t, "Last": "—", "1d Chg %": "—", "Source": "error"})
                     st.dataframe(pd.DataFrame(snap_rows), use_container_width=True, hide_index=True)
 
         # ── Diagnostics expander ─────────────────────────────────
@@ -1460,13 +1480,18 @@ def render_quantlib_tab():
     
     # ── Tab 4: XVA / Cost Base ────────────────────────────────────────────────
     with ql_t4:
-        from xva_engine import (
-            FXTrade, trades_from_dicts,
-            calc_saccr_portfolio, saccr_results_to_dicts,
-            calc_fva_portfolio, fva_results_to_dicts,
-            DEFAULT_SACCR_TRADES, DEFAULT_FVA_TRADES,
-            RATING_RW,
-        )
+        # BUG-04: lazy import — failure here should NOT crash other QL sub-tabs
+        try:
+            from xva_engine import (
+                FXTrade, trades_from_dicts,
+                calc_saccr_portfolio, saccr_results_to_dicts,
+                calc_fva_portfolio, fva_results_to_dicts,
+                DEFAULT_SACCR_TRADES, DEFAULT_FVA_TRADES,
+                RATING_RW,
+            )
+        except ImportError as _xva_err:
+            st.error(f"⚠️ xva_engine not available: {_xva_err}")
+            st.stop()
 
         st.subheader("⚖️ XVA / Cost Base")
         st.caption(
@@ -1738,7 +1763,12 @@ def render_quantlib_tab():
         st.subheader("🌐 Cross-Pair Forward Scanner")
         st.caption("Run the forward scanner across multiple FX pairs simultaneously and surface the best opportunities.")
 
-        from fwdscanner import run_cross_pair_scan
+        # BUG-05: lazy import — guard so a missing module only fails this sub-tab
+        try:
+            from fwdscanner import run_cross_pair_scan as _rcp_scan
+        except ImportError as _e:
+            st.error(f"⚠️ fwdscanner not available: {_e}")
+            st.stop()
 
         xp_pairs_input = st.text_input("FX Pairs (comma-separated)",
                                        value="USDCNH, USDHKD, USDJPY, USDSGD, USDKRW",
@@ -1748,7 +1778,7 @@ def render_quantlib_tab():
         if st.button("🚀 Run Cross-Pair Scan", key="xp_scan_btn", type="primary"):
             with st.spinner(f"Scanning {len(xp_pairs)} pairs... this may take a while."):
                 try:
-                    df_xp = run_cross_pair_scan(xp_pairs)
+                    df_xp = _rcp_scan(xp_pairs)
                     if df_xp is not None and not df_xp.empty:
                         # Color highlights
                         styled_xp = df_xp.style
@@ -1851,7 +1881,7 @@ def render_quantlib_tab():
                                    f"Period: spot → spot+{ {'SN':2,'1W':7,'2W':14,'1M':30,'3M':92,'6M':186,'12M':365}.get(rm_target, 30) }d")
 
                         # Only show COMPLETED periods (maturity ≤ now)
-                        df_complete = df_roll[df_roll['Maturity Date'] <= datetime.now()]
+                        df_complete = df_roll[df_roll['Maturity Date'] <= pd.Timestamp.now()]  # BUG-06: use Timestamp to handle both date and datetime columns
                         df_latest = df_complete.tail(20) if len(df_complete) > 20 else df_complete
 
                         # Summary metrics for latest complete period
@@ -1926,7 +1956,7 @@ def render_quantlib_tab():
                                 df_mt = scanner.compute_roll_monitor(roll_tenor=rm_roll, target_tenor=mt, lookback_days=rm_lookback)
                                 st.session_state[cache_key_mt] = df_mt
                             if df_mt is not None and not df_mt.empty:
-                                dc = df_mt[df_mt['Maturity Date'] <= datetime.now()]
+                                dc = df_mt[df_mt['Maturity Date'] <= pd.Timestamp.now()]  # BUG-06
                                 if not dc.empty:
                                     r = dc.iloc[-1]
                                     mt_rows.append({
@@ -2224,8 +2254,8 @@ def render_monte_carlo_tab():
     
     with mc_tabs[0]:
         st.subheader("Geometric Brownian Motion Paths")
-        import mc_price_paths
-        
+        # BUG-19: import inside button handler so a broken module only affects this sub-tab
+
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             ticker = st.text_input("Ticker Symbol", "SPX")
@@ -2245,6 +2275,7 @@ def render_monte_carlo_tab():
             
         if st.button("Run Path Simulation"):
             with st.spinner("Simulating..."):
+                import mc_price_paths  # BUG-19: deferred import
                 res = mc_price_paths.run_simulation(
                     ticker=ticker, S0=S0, mu=mu, sigma=sigma, T=T,
                     n_paths=int(n_paths), include_jumps=include_jumps, lam=lam
@@ -2256,7 +2287,7 @@ def render_monte_carlo_tab():
                 
     with mc_tabs[1]:
         st.subheader("Portfolio Risk (VaR & CVaR)")
-        import mc_portfolio_risk
+        # BUG-19: deferred import
         from s_data_load import s_data_load as sdl
 
         c1, c2 = st.columns(2)
@@ -2273,6 +2304,7 @@ def render_monte_carlo_tab():
         if st.button("▶ Run Portfolio Simulation", key="pr_run"):
             with st.spinner("Loading price data & simulating..."):
                 try:
+                    import mc_portfolio_risk  # BUG-19: deferred import
                     import datetime as _dt
                     _end = _dt.datetime.now()
                     _start = _end - _dt.timedelta(days=pr_lookback)
@@ -2311,7 +2343,7 @@ def render_monte_carlo_tab():
 
     with mc_tabs[2]:
         st.subheader("Options Pricer (Monte Carlo)")
-        import mc_options_pricer
+        # BUG-19: deferred import
 
         c1, c2, c3 = st.columns(3)
         with c1:
@@ -2337,6 +2369,7 @@ def render_monte_carlo_tab():
 
         if st.button("▶ Run Options Simulation", key="op_run"):
             with st.spinner("Simulating option paths..."):
+                import mc_options_pricer  # BUG-19: deferred import
                 try:
                     if op_style == "European":
                         res = mc_options_pricer.run_options_simulation(
@@ -2363,7 +2396,7 @@ def render_monte_carlo_tab():
 
     with mc_tabs[3]:
         st.subheader("FX Forward Monte Carlo")
-        import mc_fx_forward
+        # BUG-19: deferred import
 
         FX_PAIRS = {
             "USDCNH": ("USD", "CNH", 7.25),
@@ -2387,6 +2420,7 @@ def render_monte_carlo_tab():
 
         if st.button("▶ Run FX Forward Simulation", key="fx_run"):
             with st.spinner("Simulating FX forward paths..."):
+                import mc_fx_forward  # BUG-19: deferred import
                 try:
                     res = mc_fx_forward.run_fx_forward_simulation(
                         base_ccy=base_ccy, quote_ccy=quote_ccy,
@@ -2505,7 +2539,7 @@ def render_scenario_tab():
             total_prob = sum(s.probability for s in st.session_state.scenarios)
             normalized_scenarios = []
             for s in st.session_state.scenarios:
-                s_copy = copy.copy(s)
+                s_copy = copy.deepcopy(s)  # BUG-23: deepcopy prevents shared mutable shocks dict
                 s_copy.probability /= total_prob
                 normalized_scenarios.append(s_copy)
 
@@ -2859,9 +2893,10 @@ def _execute_llm_tool(user_msg: str) -> tuple[str, str]:
             result_parts.append("❌ Only SELECT queries are allowed.")
         else:
             try:
-                engine = create_engine(f"{sql_maria}market_data", echo=False)
-                df = pd.read_sql(sql, engine)
-                engine.dispose()
+                # BUG-01: was hardcoded 'market_data'; use cached engine on correct db
+                _q_engine = get_engine("daily_data")
+                with _q_engine.connect() as _q_conn:
+                    df = pd.read_sql(text(sql), _q_conn)
                 result_parts.append(f"**Query Result ({len(df)} rows):**\n```\n{df.head(20).to_string()}\n```")
             except Exception as e:
                 result_parts.append(f"SQL Error: {e}")
@@ -3056,10 +3091,13 @@ def render_obsidian_tab():
                     _delete_article(aid)
                     st.rerun()
 
-            if checked or aid in selected_ids:
-                if aid not in selected_ids:
-                    selected_ids.append(aid)
-                    st.session_state.obs_selected = selected_ids
+            # BUG-17: sync selected_ids with checkbox state (both directions)
+            if cb and aid not in selected_ids:
+                selected_ids.append(aid)
+            elif not cb and aid in selected_ids:
+                selected_ids.remove(aid)
+            st.session_state.obs_selected = selected_ids
+            if cb:
                 st.markdown(f"**📄 {article['title']}**")
                 st.markdown(f"`{article.get('date', 'N/A')}` · [Link]({article['url']})")
                 st.markdown(f"**Content:**\n{article.get('content', '')[:1000]}{'…' if len(article.get('content', '')) > 1000 else ''}")
@@ -3091,8 +3129,12 @@ def render_obsidian_tab():
 def render_cfets_tab():
     """Render the CFETS China Fixing Model tab with 3-component parity model."""
     import bfix_engine
-    from datetime import datetime, time
-    from scipy import stats as scipy_stats
+    try:
+        from datetime import datetime, time as dt_time
+        from scipy import stats as scipy_stats
+    except ImportError as _e:
+        st.error(f"⚠️ Required module not available: {_e}")
+        return
 
     st.title("🇨🇳 CFETS Model")
     st.caption("人民币兑美元中间价形成机制: 市场供需 + 篮子稳定 + 逆周期因子")
@@ -3207,7 +3249,7 @@ def render_cfets_tab():
 
         if st.button("Calculate Basket Change", key="cfets_calc_basket", type="primary"):
             basket_change = bfix_engine.calculate_basket_change(current_prices, base_prices)
-            st.session_state.cfets_basket_change = basket_change
+            st.session_state["cfets_basket_result"] = basket_change  # BUG-10: separate from widget key
             st.success(f"Basket Change: **{basket_change:+.2f} bps**")
 
             contrib_data = []
@@ -3237,8 +3279,9 @@ def render_cfets_tab():
         with col3:
             cfets_stable = st.number_input("CFETS Stable (篮子稳定汇率)", value=7.2400, format="%.4f", key="cfets_cfets_stable")
 
-        basket_change = st.session_state.get("cfets_basket_change", 0.0)
-        basket_change_input = st.number_input("Basket Change (bps)", value=float(basket_change), format="%.2f", key="cfets_basket_change")
+        # BUG-10: use separate keys — 'cfets_basket_result' stores computed value; widget key is 'cfets_basket_input'
+        basket_change = float(st.session_state.get("cfets_basket_result", 0.0))
+        basket_change_input = st.number_input("Basket Change (bps)", value=basket_change, format="%.2f", key="cfets_basket_input")
 
         st.markdown("---")
         st.markdown("**3-Component Coefficients**")
@@ -3371,53 +3414,62 @@ def render_cfets_tab():
                             'Rolling_R2': rolling_r2
                         }, index=dates_idx)
 
-                        st.markdown("---")
-                        st.markdown("**Rolling Regression Results**")
+                        if reg_df.dropna(how='all').empty:
+                            st.warning("Not enough overlapping data or missing required columns (Fixing_Change, Basket_Change) to compute regression.")
+                        else:
+                            st.markdown("---")
+                            st.markdown("**Rolling Regression Results**")
 
-                        fig_reg = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.05,
-                                               subplot_titles=["Rolling Beta (Basket Sensitivity)", "Rolling CCF (逆周期因子)", "Rolling R²"])
-                        fig_reg.add_trace(go.Scatter(x=reg_df.index, y=reg_df['Rolling_Beta'], mode='lines', name='Beta', line=dict(color='#00d2ff')), row=1, col=1)
-                        fig_reg.add_trace(go.Scatter(x=reg_df.index, y=reg_df['Rolling_CCF'], mode='lines', name='CCF', line=dict(color='#ff1744')), row=2, col=1)
-                        fig_reg.add_trace(go.Scatter(x=reg_df.index, y=reg_df['Rolling_R2'], mode='lines', name='R²', line=dict(color='#00c853')), row=3, col=1)
-                        fig_reg.update_layout(template="plotly_white", height=600, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-                        st.plotly_chart(fig_reg, use_container_width=True)
+                            fig_reg = make_subplots(rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.05,
+                                                   subplot_titles=["Rolling Beta (Basket Sensitivity)", "Rolling CCF (逆周期因子)", "Rolling R²"])
+                            fig_reg.add_trace(go.Scatter(x=reg_df.index, y=reg_df['Rolling_Beta'], mode='lines', name='Beta', line=dict(color='#00d2ff')), row=1, col=1)
+                            fig_reg.add_trace(go.Scatter(x=reg_df.index, y=reg_df['Rolling_CCF'], mode='lines', name='CCF', line=dict(color='#ff1744')), row=2, col=1)
+                            fig_reg.add_trace(go.Scatter(x=reg_df.index, y=reg_df['Rolling_R2'], mode='lines', name='R²', line=dict(color='#00c853')), row=3, col=1)
+                            fig_reg.update_layout(template="plotly_white", height=600, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                            st.plotly_chart(fig_reg, use_container_width=True)
 
-                        st.markdown("**CCF Statistics**")
-                        ccf_stats = pd.DataFrame({
-                            "Metric": ["Mean", "Std", "Min", "Max", "Latest"],
-                            "CCF (bps)": [
-                                f"{np.nanmean(rolling_ccf):.2f}",
-                                f"{np.nanstd(rolling_ccf):.2f}",
-                                f"{np.nanmin(rolling_ccf):.2f}",
-                                f"{np.nanmax(rolling_ccf):.2f}",
-                                f"{rolling_ccf[-1]:.2f}" if not np.isnan(rolling_ccf[-1]) else "N/A"
-                            ],
-                            "Beta": [
-                                f"{np.nanmean(rolling_beta):.4f}",
-                                f"{np.nanstd(rolling_beta):.4f}",
-                                f"{np.nanmin(rolling_beta):.4f}",
-                                f"{np.nanmax(rolling_beta):.4f}",
-                                f"{rolling_beta[-1]:.4f}" if not np.isnan(rolling_beta[-1]) else "N/A"
-                            ]
-                        }).set_index("Metric")
-                        st.dataframe(ccf_stats, use_container_width=True)
+                            st.markdown("**CCF Statistics**")
+                            
+                            # Filter NaNs for warnings/errors
+                            valid_ccf = [x for x in rolling_ccf if not np.isnan(x)]
+                            valid_beta = [x for x in rolling_beta if not np.isnan(x)]
+                            
+                            ccf_stats = pd.DataFrame({
+                                "Metric": ["Mean", "Std", "Min", "Max", "Latest"],
+                                "CCF (bps)": [
+                                    f"{np.mean(valid_ccf):.2f}" if valid_ccf else "N/A",
+                                    f"{np.std(valid_ccf):.2f}" if valid_ccf else "N/A",
+                                    f"{np.min(valid_ccf):.2f}" if valid_ccf else "N/A",
+                                    f"{np.max(valid_ccf):.2f}" if valid_ccf else "N/A",
+                                    f"{valid_ccf[-1]:.2f}" if valid_ccf else "N/A"
+                                ],
+                                "Beta": [
+                                    f"{np.mean(valid_beta):.4f}" if valid_beta else "N/A",
+                                    f"{np.std(valid_beta):.4f}" if valid_beta else "N/A",
+                                    f"{np.min(valid_beta):.4f}" if valid_beta else "N/A",
+                                    f"{np.max(valid_beta):.4f}" if valid_beta else "N/A",
+                                    f"{valid_beta[-1]:.4f}" if valid_beta else "N/A"
+                                ]
+                            }).set_index("Metric")
+                            st.dataframe(ccf_stats, use_container_width=True)
 
-                        st.markdown("---")
-                        st.markdown("**Shock Sensitivity Analysis**")
-                        shock_col1, shock_col2 = st.columns(2)
-                        with shock_col1:
-                            shock_basket = st.number_input("Basket Shock (bps)", value=10.0, format="%.1f", key="cfets_shock_basket")
-                        with shock_col2:
-                            shock_ccf = st.number_input("CCF Shock (bps)", value=5.0, format="%.1f", key="cfets_shock_ccf")
+                            st.markdown("---")
+                            st.markdown("**Shock Sensitivity Analysis**")
+                            shock_col1, shock_col2 = st.columns(2)
+                            with shock_col1:
+                                shock_basket = st.number_input("Basket Shock (bps)", value=10.0, format="%.1f", key="cfets_shock_basket")
+                            with shock_col2:
+                                shock_ccf = st.number_input("CCF Shock (bps)", value=5.0, format="%.1f", key="cfets_shock_ccf")
 
-                        shock_impact_basket = shock_basket * (np.nanmean(rolling_beta) if not np.isnan(np.nanmean(rolling_beta)) else 1.0)
-                        shock_impact_ccf = shock_ccf
+                            mean_beta = np.mean(valid_beta) if valid_beta else 1.0
+                            shock_impact_basket = shock_basket * mean_beta
+                            shock_impact_ccf = shock_ccf
 
-                        s1, s2 = st.columns(2)
-                        with s1:
-                            st.metric("Basket Shock Impact on Parity", f"{shock_impact_basket:+.2f} bps")
-                        with s2:
-                            st.metric("CCF Shock Impact on Parity", f"{shock_impact_ccf:+.2f} bps")
+                            s1, s2 = st.columns(2)
+                            with s1:
+                                st.metric("Basket Shock Impact on Parity", f"{shock_impact_basket:+.2f} bps")
+                            with s2:
+                                st.metric("CCF Shock Impact on Parity", f"{shock_impact_ccf:+.2f} bps")
                     else:
                         st.info(f"Need at least {rolling_window} data points for rolling regression. Loaded: {len(df_hist)}")
                 else:
@@ -3633,9 +3685,9 @@ def render_bond_issuance_tab():
 
     def _load_from_sql():
         try:
-            engine = create_engine(f"{sql_maria}{DB_NAME}", echo=False)
+            # BUG-12: use cached engine instead of creating a new pool each time
+            engine = get_engine(DB_NAME)
             df = pd.read_sql(f"SELECT * FROM {TABLE_NAME}", engine)
-            engine.dispose()
             if not df.empty and 'issue_dt' in df.columns:
                 df['issue_dt'] = pd.to_datetime(df['issue_dt'], errors='coerce')
                 df['maturity'] = pd.to_datetime(df['maturity'], errors='coerce')
@@ -3646,11 +3698,10 @@ def render_bond_issuance_tab():
 
     def _write_to_sql(df):
         try:
+            # BUG-13: removed manual DROP TABLE — to_sql(if_exists='replace') already does DROP+CREATE
+            # The double-drop was wasteful and risked data loss if write failed mid-way
             engine = create_engine(f"{sql_maria}{DB_NAME}", echo=False)
-            with engine.connect() as conn:
-                conn.execute(text(f"DROP TABLE IF EXISTS {TABLE_NAME}"))
-                conn.commit()
-            df.to_sql(TABLE_NAME, engine, if_exists='replace', index=False)
+            df.to_sql(TABLE_NAME, engine, if_exists='replace', index=False, chunksize=500)
             engine.dispose()
             return True
         except Exception as e:
@@ -4132,6 +4183,9 @@ def render_fxvol_tab():
 
     lookback = st.slider("Lookback (days)", 60, 730, 370, key="fxvol_lb")
 
+    # BUG-14: define analyzer ONCE before tabs open — all 4 sub-tabs need it
+    analyzer = get_vol_analyzer()
+
     vol_tabs = st.tabs(["📈 Vol Monitor", "📊 Curve Structure", "💹 Vol-Carry", "🔄 Correlation"])
 
     # ── Tab 1: Vol Monitor ──
@@ -4143,7 +4197,6 @@ def render_fxvol_tab():
             st.rerun()
 
         with st.spinner("Fetching vol data..."):
-            analyzer = get_vol_analyzer()
             df_mon = analyzer.compute_vol_monitor(sel_pairs, lookback)
 
         if df_mon.empty:
@@ -4594,7 +4647,7 @@ def render_economics_tab():
         return
 
     # Default: all 20 countries
-    countries = MACRO_COUNTRIES_LIST if 'MACRO_COUNTRIES_LIST' in dir() else ["CN", "KR", "US", "SG", "TH"]
+    countries = MACRO_COUNTRIES_LIST  # BUG-20: dir() check was always True after successful import; name is guaranteed at this point
 
     # Weights display
     st.markdown("**Angle Weights** (BOP prioritized):")
@@ -4629,9 +4682,16 @@ def render_economics_tab():
             with st.spinner("Fetching macro data..."):
                 runner = MacroRunner(countries=selected_countries)
                 try:
-                    scores, df = runner.run_full_pipeline()
-                    st.success(f"Updated {len(scores)} country scores")
+                    # BUG-08: run_full_pipeline() may return just a DataFrame; handle both cases
+                    _pipeline_result = runner.run_full_pipeline()
+                    if isinstance(_pipeline_result, tuple):
+                        scores, df = _pipeline_result
+                    else:
+                        df = _pipeline_result
+                        scores = df
+                    st.success(f"Updated {len(scores) if hasattr(scores, '__len__') else '?'} country scores")
                     st.session_state["macro_scores_df"] = df
+                    st.session_state["macro_last_run"] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
                 except Exception as e:
                     st.error(f"Refresh failed: {e}")
     with col3:
