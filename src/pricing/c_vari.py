@@ -4,6 +4,8 @@ Created on Sun May  9 20:30:22 2021
 
 @author: carso
 """
+from __future__ import annotations
+
 import pandas as pd
 import datetime as dt
 import numpy as np
@@ -43,7 +45,7 @@ class c_vari:
                  'period', 'time_end', 'time_start', 'feat_des', 'des', 'df_raw', 'df_feat',
                  '_feat_cache', '_last_feat_key')
     
-    def __init__(self,v=None,index1="X",code1=None,factor1="close_price",market1="HK_share",source1=None,period='D',p=None,fld=None,days1=0):
+    def __init__(self, v: Optional[Any] = None, index1: str = "X", code1: Optional[str] = None, factor1: str = "close_price", market1: str = "HK_share", source1: Optional[str] = None, period: str = 'D', p: Optional[str] = None, fld: Optional[str] = None, days1: int = 0):
         self.index=index1
         self.code=code1
         self.factor=[factor1]
@@ -97,7 +99,7 @@ class c_vari:
   
         
       
-    def load(self,code,sql=True,update=False,useDT=None,fld=None): #dt is another c vari .. extract dt of it... flds here if load wont be using bdp.
+    def load(self, code: str, sql: bool = True, update: bool = False, useDT: Optional[c_vari] = None, fld: Optional[str] = None) -> 'c_vari': #dt is another c vari .. extract dt of it... flds here if load wont be using bdp.
         if hasattr(code,'split'):
             code_list = re.split('\s+|\.',code)  #whitespace or .
             cp=0
@@ -178,7 +180,7 @@ class c_vari:
                 
         return self
     
-    def load_csv(self,fn,csv_path=default_csv_path):
+    def load_csv(self, fn: str, csv_path: str = default_csv_path) -> 'c_vari':
         self.df_raw = sdl.load_csv(fn)
         self.source = "CSV"
         self.code=fn
@@ -296,7 +298,7 @@ class c_vari:
         logger.info(f"upload1: return")
         return
     
-    def create(self,*args):  #1 df, #2 name
+    def create(self, *args) -> Optional['c_vari']:  #1 df, #2 name
         # Optimized: use tuple() instead of manual loop
         arg_list = tuple(args)
         #print(len(arg_list))
@@ -316,7 +318,7 @@ class c_vari:
             logger.error(e)
             return None
         
-    def feat(self,fs,*args):
+    def feat(self, fs: str, *args) -> Optional['c_vari']:
         #on call, save a new column on the local df_feat
         #return the called column
         #if column doens't exist return None

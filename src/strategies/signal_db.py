@@ -4,6 +4,8 @@ Signal DB — MariaDB CRUD operations for Quant Signal Tracking
 Handles persistence of signals, outcomes, and performance metrics.
 """
 
+from __future__ import annotations
+
 from sqlalchemy import create_engine, text
 import pandas as pd
 from datetime import datetime
@@ -173,7 +175,7 @@ def get_active_signals() -> pd.DataFrame:
         return pd.DataFrame()
 
 
-def get_signal_history(asset: str = None, strategy: str = None, days: int = 90) -> pd.DataFrame:
+def get_signal_history(asset: Optional[str] = None, strategy: Optional[str] = None, days: int = 90) -> pd.DataFrame:
     """Return signal history, optionally filtered by asset/strategy."""
     engine = create_engine(sql_maria, echo=False)
     try:
@@ -296,7 +298,7 @@ def get_strategy_performance() -> pd.DataFrame:
         return pd.DataFrame()
 
 
-def get_equity_curve(strategy: str = None, days: int = 90) -> pd.DataFrame:
+def get_equity_curve(strategy: Optional[str] = None, days: int = 90) -> pd.DataFrame:
     """
     Return cumulative P&L over time for equity curve charting.
     Returns DataFrame with 'date' and 'cum_pnl_bps' columns.

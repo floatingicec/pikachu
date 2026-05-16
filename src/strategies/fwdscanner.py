@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import pandas as pd
 import numpy as np
 import datetime as dt
@@ -9,6 +11,7 @@ import src.core.api_bloomberg as bw
 import logging
 from src.pricing.ql_rates import ql_rates
 import QuantLib as ql
+from typing import Tuple
 
 # ── Per-currency benchmark definitions ──────────────────────────────────────
 
@@ -36,13 +39,13 @@ CURVE_INFO = {
 
 LOCAL_RATE_NAMES = {k: v["name"] for k, v in CURVE_INFO.items()}
 
-def get_base_rate_name(ccy):
+def get_base_rate_name(ccy: str) -> str:
     return CURVE_INFO.get(ccy, {}).get("name", f"{ccy} OIS")
 
-def get_quote_rate_name(ccy):
+def get_quote_rate_name(ccy: str) -> str:
     return CURVE_INFO.get(ccy, {}).get("name", f"{ccy} Rate")
 
-def get_quote_tickers(ccy):
+def get_quote_tickers(ccy: str) -> str:
     info = CURVE_INFO.get(ccy, {})
     fb = info.get("fallback", {})
     base_ticker = fb.get("3M")
@@ -53,7 +56,7 @@ logger = logging.getLogger(__name__)
 sns.set()
 
 
-def _parse_pair(pair: str):
+def _parse_pair(pair: str) -> Tuple[str, str]:
     """Parse an FX pair into (base_ccy, quote_ccy). E.g. USDCNH → (USD, CNH)."""
     pair = pair.upper().strip()
     # Common 3-letter currency codes

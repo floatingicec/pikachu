@@ -13,6 +13,7 @@ from sqlalchemy import create_engine, text, MetaData, Table, VARCHAR, TIMESTAMP,
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 import sqlalchemy.orm as orm
+from typing import Optional, Any
 import mariadb
 
 Base = orm.declarative_base()
@@ -33,7 +34,7 @@ logger = logging.getLogger('s_sql')
 #sql_string = "mysql+mysqlconnector://Dbuser:Dbpw!23456@nas-cy:3307/"
 #sql_string  = sql_fast
 #sql_string = sql_maria
-def update_daily(code_, csv_=None, dfin_=None, mode_='i', fld_='OHLC'):
+def update_daily(code_: str, csv_: Optional[str] = None, dfin_: Optional[pd.DataFrame] = None, mode_: str = 'i', fld_: str = 'OHLC') -> None:
     """Update daily data to the database.
 
     Args:
@@ -126,7 +127,7 @@ def update_daily(code_, csv_=None, dfin_=None, mode_='i', fld_='OHLC'):
     return
 
 
-def update_minute(code_, csv_=None, dfin_=None, mode_='i', fld_='OHLC'):
+def update_minute(code_: str, csv_: Optional[str] = None, dfin_: Optional[pd.DataFrame] = None, mode_: str = 'i', fld_: str = 'OHLC') -> None:
     """Update minute-level data to the unified database table.
 
     Args:
@@ -223,7 +224,7 @@ def update_minute(code_, csv_=None, dfin_=None, mode_='i', fld_='OHLC'):
     engine.dispose()
     return
 
-def updateall(mode='D'):
+def updateall(mode: str = 'D') -> None:
     #for all in minute_data
     #find out the last row date
     #bbwrap get latest data
@@ -254,7 +255,7 @@ def updateall(mode='D'):
                 logger.error(f"Failed API pull during updateall loop for [{i}]: {e}")
     return
 
-def updateallm_csv():
+def updateallm_csv() -> None:
     #for all in minute_data
     #find out the last row date
     #bbwrap get latest data
@@ -269,7 +270,7 @@ def updateallm_csv():
         update_minute(bbg_code_dict[i],csv_="csv/"+i+"_bdbar.csv")
     return
 
-def sql_tbl(read_=False,update_=False,last_upd_=False,dbname_=None,tbname_=None,dfin_=None):   #mode read / update 
+def sql_tbl(read_: bool = False, update_: bool = False, last_upd_: bool = False, dbname_: Optional[str] = None, tbname_: Optional[str] = None, dfin_: Optional[pd.DataFrame] = None) -> Optional[pd.DataFrame]: 
     
     if dbname_ is None:
         return  

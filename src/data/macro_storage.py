@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 DUCKDB_PATH = "U:/pythonN/macro_framework.duckdb"
 
 
-def get_duckdb_connection():
+def get_duckdb_connection() -> Any:
     """Get DuckDB connection (singleton)."""
     import duckdb
     if not hasattr(get_duckdb_connection, "_conn"):
@@ -38,7 +38,7 @@ def get_duckdb_connection():
     return get_duckdb_connection._conn
 
 
-def init_duckdb_schema():
+def init_duckdb_schema() -> None:
     """Initialize DuckDB schema for macro framework."""
     con = get_duckdb_connection()
 

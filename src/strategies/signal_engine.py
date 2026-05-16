@@ -4,6 +4,8 @@ Signal Engine — Quantitative Signal Generation Framework
 Generates systematic trading signals across multiple strategies and asset classes.
 """
 
+from __future__ import annotations
+
 import logging
 import uuid
 import numpy as np

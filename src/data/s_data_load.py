@@ -13,6 +13,7 @@ from src.core.cfg_base import (bbg_dict, wind_dict, default_csv_path, sql_string
 import re
 import duckdb
 import logging
+from typing import Optional, Any
 logger = logging.getLogger(__name__)
 
 # ============================================================================
@@ -27,7 +28,7 @@ import threading as _ddb_threading
 _duckdb_write_lock = _ddb_threading.Lock()
 
 
-def _get_duckdb_write():
+def _get_duckdb_write() -> Any:
     """Write-mode DuckDB singleton -- used ONLY by sync_riskv_to_duckdb()."""
     with _duckdb_write_lock:
         if not hasattr(_get_duckdb_write, '_conn'):
@@ -51,11 +52,11 @@ def query_duckdb(sql: str, params: list = None) -> pd.DataFrame:
         return pd.DataFrame()
 
 
-def get_duckdb():
+def get_duckdb() -> Any:
     """DEPRECATED: use query_duckdb() for reads. Kept for backward compatibility."""
     return _get_duckdb_write()
 
-def sync_riskv_to_duckdb():
+def sync_riskv_to_duckdb() -> None:
     """Daily sync: MariaDB riskv tables → DuckDB file."""
     try:
         engine = create_engine(sql_maria, echo=False)
@@ -90,7 +91,7 @@ def load_from_duckdb(table: str, conditions: str = None, limit: int = 10000) -> 
         logger.info(f"[s_data_load] DuckDB load: {table} | {len(df)} rows")
     return df
 
-def load_ir_curves_duckdb(ccy=None, tenor=None, lookback_days=365):
+def load_ir_curves_duckdb(ccy: Optional[str] = None, tenor: Optional[str] = None, lookback_days: int = 365) -> pd.DataFrame:
     """Load IR curves from DuckDB for curve spread calculations."""
     con = get_duckdb()
     try:

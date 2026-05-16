@@ -179,7 +179,7 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
 
 
 # Tenor to Period mapping
-def _tenor_to_period(tenor_str: str):
+def _tenor_to_period(tenor_str: str) -> Optional[Any]:
     """Convert tenor string to QuantLib Period"""
     if not QUANTLIB_AVAILABLE:
         return None
@@ -1002,9 +1002,9 @@ class CurveSet:
 # =============================================================================
 
 def build_all_curves(source: DataSource = DataSource.SAMPLE,
-                     val_date: date = None,
-                     sql_connection: str = None,
-                     csv_path: str = None) -> CurveSet:
+                     val_date: Optional[date] = None,
+                     sql_connection: Optional[str] = None,
+                     csv_path: Optional[str] = None) -> CurveSet:
     """
     Build all 5 currency curves using specified data source.
     

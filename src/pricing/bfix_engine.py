@@ -1,3 +1,4 @@
+from typing import Optional, Any
 import pandas as pd
 import numpy as np
 from datetime import datetime, time
@@ -40,7 +41,7 @@ NDF_FALLBACK_MAPPING = {
     'INR': 'IRN+1M Curncy',
 }
 
-def get_bfix_tickers():
+def get_bfix_tickers() -> dict:
     """Return dictionary of F043 and F193 tickers for all basket currencies + RMB."""
     tickers = {}
     
@@ -53,7 +54,7 @@ def get_bfix_tickers():
         
     return tickers
 
-def update_bfix_db(target_date=None):
+def update_bfix_db(target_date: Optional[Any] = None) -> bool:
     """
     Fetch F043 (yesterday 16:30) and F193 (today 07:30) from Bloomberg and store in CFETS SQL DB.
     Includes NDF fallback if missing.
@@ -159,7 +160,7 @@ def update_bfix_db(target_date=None):
         logger.error(f"update_bfix_db Error: {e}")
         return False
 
-def load_bfix_from_db(target_date=None):
+def load_bfix_from_db(target_date: Optional[Any] = None) -> Optional[dict]:
     """
     Load F043 and F193 prices from the CFETS SQL DB for the given date.
     Returns: dict { 'EUR': {'base': X, 'curr': Y, 'ndf': bool}, ... }
@@ -193,7 +194,7 @@ def load_bfix_from_db(target_date=None):
         engine.dispose()
         return None
 
-def determine_market_status():
+def determine_market_status() -> str:
     """
     Determines the market status (PRE, OPEN, AFT) based on current time.
     - PRE: 03:00 to 09:30

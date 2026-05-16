@@ -13,6 +13,7 @@ import pandas as pd
 from datetime import datetime, date
 import duckdb
 import logging
+from typing import Any
 
 from src.core.cfg_base import sql_maria
 
@@ -96,7 +97,7 @@ BENCHMARK_RATES = [
     ("CHF", "LIBOR", "3M", "SF0003M Index", "Actual360"),
 ]
 
-def create_database():
+def create_database() -> None:
     """Create riskv database and all tables."""
     engine = create_engine(sql_maria, echo=False)
     
@@ -107,7 +108,7 @@ def create_database():
     logger.info(f"[riskv_db] Database '{DB_NAME}' created/verified.")
     return engine
 
-def create_tables(engine):
+def create_tables(engine: Any) -> None:
     """Create all tables in riskv database."""
     
     with engine.connect() as conn:
@@ -330,7 +331,7 @@ def seed_data(engine):
     
     logger.info(f"[riskv_db] Seeded {len(MARKET_CONVENTIONS)} market conventions and {len(BENCHMARK_RATES)} benchmark rates.")
 
-def init_duckdb():
+def init_duckdb() -> None:
     """Initialize DuckDB file with same schema."""
     con = duckdb.connect(DUCKDB_PATH)
     
@@ -350,7 +351,7 @@ def init_duckdb():
     con.close()
     logger.info(f"[riskv_db] DuckDB file initialized at {DUCKDB_PATH}")
 
-def sync_to_duckdb(engine):
+def sync_to_duckdb(engine: Any) -> None:
     """Sync historical data from MariaDB to DuckDB."""
     con = duckdb.connect(DUCKDB_PATH)
     
