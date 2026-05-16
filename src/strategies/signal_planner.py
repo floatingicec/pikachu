@@ -4,12 +4,15 @@ Signal Planner — Bridge from Quant Signals to Scenario Planner
 Converts active Signals into TradeIdea objects for scenario optimization.
 """
 
+import logging
 import sys
 sys.path.insert(0, 'U:/PythonN')
 
 from typing import List
 from src.risk.scenario_engine import TradeIdea
 from src.strategies.signal_engine import Signal
+
+logger = logging.getLogger(__name__)
 
 # Asset class mapping
 ASSET_CLASS_MAP = {

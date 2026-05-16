@@ -2,6 +2,9 @@ import pandas as pd
 import numpy as np
 from datetime import datetime, time
 import statsmodels.api as sm
+import logging
+
+logger = logging.getLogger(__name__)
 
 # CFETS Basket Weights (from the Excel Model)
 BASKET_WEIGHTS = {
@@ -85,7 +88,7 @@ def update_bfix_db(target_date=None):
         df_bbg = bw.bdh(tickers_list, 'PX_LAST', start_d, target_date)
         
         if df_bbg is None or df_bbg.empty:
-            print("update_bfix_db: Bloomberg BDH fetch failed or empty.")
+            logger.error("update_bfix_db: Bloomberg BDH fetch failed or empty.")
             return False
             
         # Get the most recent available price for each ticker
@@ -145,7 +148,7 @@ def update_bfix_db(target_date=None):
         # pd.to_sql does not support INSERT IGNORE ON DUPLICATE KEY UPDATE cleanly, 
         # so we delete the current day's records and insert
         with engine.connect() as conn:
-            conn.execute(text(f"DELETE FROM CFETS.bfix_prices WHERE date = '{target_date}'"))
+            conn.execute(text("DELETE FROM CFETS.bfix_prices WHERE date = :target_date"), {"target_date": target_date})
             conn.commit()
             
         df_save.to_sql('bfix_prices', engine, schema='CFETS', if_exists='append', index=False)
@@ -153,7 +156,7 @@ def update_bfix_db(target_date=None):
         return True
         
     except Exception as e:
-        print(f"update_bfix_db Error: {e}")
+        logger.error(f"update_bfix_db Error: {e}")
         return False
 
 def load_bfix_from_db(target_date=None):
@@ -170,25 +173,23 @@ def load_bfix_from_db(target_date=None):
         target_date = pd.Timestamp(target_date).date()
         
     engine = create_engine(sql_maria, echo=False)
-    query = f"SELECT currency, f043_base_price, f193_curr_price, is_ndf_fallback FROM CFETS.bfix_prices WHERE date = '{target_date}'"
-    
-    try:
-        df = pd.read_sql(query, engine)
-        engine.dispose()
-        
-        if df.empty:
-            return None
-            
-        result = {}
-        for _, row in df.iterrows():
-            result[row['currency']] = {
-                'base': float(row['f043_base_price']),
-                'curr': float(row['f193_curr_price']),
-                'ndf': bool(row['is_ndf_fallback'])
-            }
-        return result
+    query = text("SELECT currency, f043_base_price, f193_curr_price, is_ndf_fallback FROM CFETS.bfix_prices WHERE date = :target_date")
+    df = pd.read_sql(query, engine, params={"target_date": str(target_date)})
+    engine.dispose()
+
+    if df.empty:
+        return None
+
+    result = {}
+    for _, row in df.iterrows():
+        result[row['currency']] = {
+            'base': float(row['f043_base_price']),
+            'curr': float(row['f193_curr_price']),
+            'ndf': bool(row['is_ndf_fallback'])
+        }
+    return result
     except Exception as e:
-        print(f"load_bfix_from_db Error: {e}")
+        logger.error(f"load_bfix_from_db Error: {e}")
         engine.dispose()
         return None
 

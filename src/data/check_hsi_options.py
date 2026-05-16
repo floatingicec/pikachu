@@ -1,8 +1,11 @@
 
 import src.core.api_bloomberg as bw
+import logging
+
+logger = logging.getLogger(__name__)
 
 def check_hsi_options():
-    print("Checking HSI Options Metadata...")
+    logger.info("Checking HSI Options Metadata...")
     # Use one of the IDs found previously
     ticker = 'BBG0118LF442' 
     
@@ -13,23 +16,23 @@ def check_hsi_options():
     ]
     
     query = f"get({', '.join(fields)}) for('{ticker}')"
-    print(f"Query: {query}")
+    logger.info(f"Query: {query}")
     
     try:
         df = bw.bql(query)
         if df is not None:
-            print("\nOption Data Found:")
-            print(df.transpose())
+            logger.info("\nOption Data Found:")
+            logger.debug(f"Option Data:\n{df.transpose()}")
         else:
-            print("Failed to fetch option metadata. Trying broad get(ID) for options('HSI Index')...")
+            logger.warning("Failed to fetch option metadata. Trying broad get(ID) for options('HSI Index')...")
             # Simple check if options() function works for a single underlying
             q2 = "get(ID) for(options('HSI Index'))"
             df2 = bw.bql(q2)
             if df2 is not None:
-                print(f"Total HSI options found: {len(df2)}")
-                print(df2.head())
+                logger.info(f"Total HSI options found: {len(df2)}")
+                logger.debug(f"HSI Options:\n{df2.head()}")
     except Exception as e:
-        print(f"Error: {e}")
+        logger.error(f"Error: {e}")
 
 if __name__ == "__main__":
     check_hsi_options()

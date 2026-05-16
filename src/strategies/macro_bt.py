@@ -12,15 +12,18 @@ import talib as ta
 import pandas as pd
 import numpy as np
 import datetime as dt
+import logging
+
+logger = logging.getLogger(__name__)
 
 csv_date = "S:/python/csv/quadwitch.csv"
 date_list=""
 try:
     date_list = pd.read_csv(csv_date)
 except OSError as err:
-    print("OS error: {0}".format(err))
-except:
-    print("other error: date csv error")
+    logger.error("OS error: {0}".format(err))
+except Exception as e:
+    logger.error(f"other error: date csv error: {e}")
 
 time_end = dt.datetime.now()
 time_start = time_end - dt.timedelta(days=365*10)
@@ -74,4 +77,4 @@ df_target['CHG_F90']=(df_target.PX_LAST.shift(-90)/df_target.PX_LAST-1)*100
 
 #df = df_target.filter(df_filter1.index,axis=0).drop(df_target.columns[0:4],axis=1).round(2)
 df = df_target.filter(df_filter1.index,axis=0).round(2)
-print(df.describe())
+logger.info(df.describe())

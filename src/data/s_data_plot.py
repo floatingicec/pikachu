@@ -21,6 +21,9 @@ from scipy import stats
 import seaborn as sns
 import math
 np.set_printoptions(threshold=np.inf)
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 #import dash
@@ -317,7 +320,7 @@ class s_data_plot:
         return fig
             
     def graph_update(dropdown_value):
-        print(dropdown_value)
+        logger.debug(dropdown_value)
         fig = go.Figure([go.Scatter(x = df['date'], y = df['{}'.format(dropdown_value)],\
                          line = dict(color = 'firebrick', width = 4))
                          ])

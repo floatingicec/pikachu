@@ -7,6 +7,7 @@ This is a temporary script file.
 #import blpapi
 #from optparse import OptionParser
 import datetime as dt
+import logging
 import numpy as np
 import os
 #import bloombergapi as bapi
@@ -16,6 +17,8 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 import email.encoders
+
+logger = logging.getLogger(__name__)
 #downlaod the file to the current working directory
 link = "https://www.hkex.com.hk/eng/cbbc/search/cbbcFullList.csv"
 try:
@@ -24,7 +27,7 @@ try:
     with open(os.getcwd()+'\csv\cbbcFullList.csv', 'wb') as f:
         f.write(datatowrite)
 except Exception as e:
-    print(e)
+    logger.error(e)
 
 df = pd.read_csv("csv\cbbcFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
 dfnew = df[df["UL"] == "HSI"]

@@ -9,6 +9,9 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from typing import Optional, Dict, List, Tuple
 from scipy import stats
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def simulate_portfolio_returns(

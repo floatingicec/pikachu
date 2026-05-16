@@ -27,6 +27,9 @@ from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass, field
 
 import src.core.api_bloomberg as bw
+import logging
+
+logger = logging.getLogger(__name__)
 
 # =============================================================================
 # Event Definitions — Bloomberg Tickers
@@ -264,7 +267,7 @@ class EventPlaybook:
         Uses Bloomberg ECO_RELEASE_DT and ACTUAL_RELEASE fields.
         """
         if event_name not in EVENT_CATALOG:
-            print(f"[playbook] Unknown event: {event_name}")
+            logger.info(f"[playbook] Unknown event: {event_name}")
             return []
 
         info = EVENT_CATALOG[event_name]
@@ -280,22 +283,22 @@ class EventPlaybook:
                 import duckdb
                 con = duckdb.connect("U:/pythonN/riskv.duckdb")
                 con.execute("CREATE TABLE IF NOT EXISTS event_indicator_cache (ticker VARCHAR, date DATE, px_last DOUBLE, PRIMARY KEY (ticker, date))")
-                q = f"SELECT date, px_last FROM event_indicator_cache WHERE ticker = '{ticker}' AND date >= '{start.strftime('%Y-%m-%d')}' ORDER BY date"
-                cached_df = con.sql(q).df().set_index('date')
+                q = f"SELECT date, px_last FROM event_indicator_cache WHERE ticker = ? AND date >= ? ORDER BY date"
+                cached_df = con.sql(q, [ticker, start.strftime('%Y-%m-%d')]).df().set_index('date')
                 if not cached_df.empty and (end.date() - cached_df.index[-1].date()).days <= 3:
                     df = cached_df
                     df.index = pd.to_datetime(df.index)
                 else:
                     df = bw.bdh([ticker], fields, start, end)
                     if df is not None and not df.empty:
-                        con.execute(f"DELETE FROM event_indicator_cache WHERE ticker = '{ticker}'")
+                        con.execute("DELETE FROM event_indicator_cache WHERE ticker = ?", [ticker])
                         cache_df = pd.DataFrame({'ticker': ticker, 'date': df.index.date, 'px_last': df.iloc[:, 0].astype(float).values})
                         con.execute("INSERT INTO event_indicator_cache SELECT * FROM cache_df")
             except Exception:
                 df = bw.bdh([ticker], fields, start, end)
 
             if df is None or df.empty:
-                print(f"[playbook] No data for {event_name}")
+                logger.info(f"[playbook] No data for {event_name}")
                 return []
 
             # For economic indicators, PX_LAST gives the actual release value
@@ -344,7 +347,7 @@ class EventPlaybook:
             return releases
 
         except Exception as e:
-            print(f"[playbook] Error fetching releases for {event_name}: {e}")
+            logger.error(f"[playbook] Error fetching releases for {event_name}: {e}")
             return []
 
     # ─── Asset Reaction Analysis ─────────────────────────────────────────
@@ -363,8 +366,8 @@ class EventPlaybook:
             import duckdb
             con = duckdb.connect("U:/pythonN/riskv.duckdb")
             con.execute("CREATE TABLE IF NOT EXISTS event_price_cache (ticker VARCHAR, date DATE, px_last DOUBLE, PRIMARY KEY (ticker, date))")
-            q = f"SELECT date, px_last FROM event_price_cache WHERE ticker = '{asset_ticker}' AND date >= '{start.strftime('%Y-%m-%d')}' ORDER BY date"
-            cached_df = con.sql(q).df().set_index('date')
+            q = f"SELECT date, px_last FROM event_price_cache WHERE ticker = ? AND date >= ? ORDER BY date"
+            cached_df = con.sql(q, [asset_ticker, start.strftime('%Y-%m-%d')]).df().set_index('date')
             if not cached_df.empty and (end.date() - cached_df.index[-1].date()).days <= 3:
                 series = cached_df['px_last'].astype(float)
                 series.index = pd.to_datetime(series.index)
@@ -382,7 +385,7 @@ class EventPlaybook:
         try:
             import duckdb
             con = duckdb.connect("U:/pythonN/riskv.duckdb")
-            con.execute(f"DELETE FROM event_price_cache WHERE ticker = '{asset_ticker}'")
+                    con.execute("DELETE FROM event_price_cache WHERE ticker = ?", [asset_ticker])
             cache_df = pd.DataFrame({'ticker': asset_ticker, 'date': series.index.date, 'px_last': series.values})
             con.execute("INSERT INTO event_price_cache SELECT * FROM cache_df")
         except Exception:

@@ -5,6 +5,9 @@ import datetime as dt
 import pandas as pd
 from typing import Union, Dict, Optional, Any
 import src.core.api_bloomberg as bw
+import logging
+
+logger = logging.getLogger(__name__)
 
 class ql_rates:
     """
@@ -152,7 +155,7 @@ class ql_rates:
                     continue
             return curve_dict
         except Exception as e:
-            print(f"ql_rates: fetch_curve error for {curve_ticker}: {e}")
+            logger.error(f"ql_rates: fetch_curve error for {curve_ticker}: {e}")
             return None
 
     @staticmethod

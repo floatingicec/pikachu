@@ -4,8 +4,6 @@ Spyder Editor
 
 This is a temporary script file.
 """
-#import blpapi
-#from optparse import OptionParser
 import datetime as dt
 import time as tm
 import numpy as np
@@ -19,6 +17,9 @@ import email.encoders
 from src.core.cfg_base import sql_string
 import src.core.api_bloomberg as bw
 from src.pricing.c_vari import c_vari
+import logging
+
+logger = logging.getLogger(__name__)
 my_sql_string2 = 'mariadb+mariadbconnector://Cbbc:Admin!23456@100.96.182.94:3307/Cbbc'
 my_sql_string = 'mariadb+mariadbconnector://Cbbc:Admin!23456@192.168.8.113:3307/Cbbc'
 #this function first capture the new list from hkex
@@ -48,7 +49,7 @@ tic = tm.time()
 with open(os.getcwd()+'\csv\cbbcFullList.csv', 'wb') as f:
     f.write(datatowrite)
 toc = tm.time()
-print ('time used csv update:  '+str(round((toc-tic),2))+'s')
+logger.info('time used csv update:  '+str(round((toc-tic),2))+'s')
 
 df = pd.read_csv("csv\cbbcFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
 dbname = 'HKEX_CSV_RAW'
@@ -68,7 +69,7 @@ dfnew['Hedge']=(dfnew[dfnew.columns[12]]/dfnew[dfnew.columns[11]]*dfnew[dfnew.co
 dfnew = dfnew.sort_values([df.columns[2],df.columns[10]], ascending =True)
 dfnew["updated"]= np.datetime64(dt.date.today())
 
-print('csv updated...reading from sql')
+logger.info('csv updated...reading from sql')
 #sql
 #engine = sql.create_engine('mysql+mysqldb://Cbbc:Admin!23456@nassgcy.synology.me:9000/Cbbc')
 engine = sql.create_engine(my_sql_string)
@@ -77,7 +78,7 @@ connection = engine.connect()
 tic = tm.time()
 dfold= pd.read_sql_table("CBBC",connection, index_col='index')
 toc = tm.time()
-print ('CBBC_sql - time used maria(read):  '+str(round((toc-tic),2))+'s')
+logger.info('CBBC_sql - time used maria(read):  '+str(round((toc-tic),2))+'s')
 #print(engine.table_names())
 
 list_of_dates = list(dfold['updated'].unique())
@@ -89,15 +90,15 @@ dfcomb=pd.concat([dfold,dfnew])
 tic = tm.time()
 dfcomb.drop_duplicates(inplace=True)
 if (not dfcomb.equals(dfold)) and len(dfnew)>0:   #if new df 0, that probably is holiday
-    print('database need updating')
+    logger.warning('database need updating')
     dfcomb.to_sql("CBBC",connection,if_exists='replace')
     toc = tm.time()
-    print ('time used maria(write): '+str(round((toc-tic),2))+'s')
+    logger.info('time used maria(write): '+str(round((toc-tic),2))+'s')
 connection.close()
 engine.dispose()
 
 
-print('database operation ended')
+logger.info('database operation ended')
 #
 #
 # import yfinance as yf

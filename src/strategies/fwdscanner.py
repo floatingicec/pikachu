@@ -382,53 +382,53 @@ class ForwardScanner:
         base_col = f'{self.base_rate_name} Yield (%)'
         quote_col = f'{self.quote_rate_name} (%)'
 
-        print("\n" + "="*80)
-        print(f"FORWARD SCANNER REPORT: {self.pair} @ {self.spot:.4f}")
-        print(f"  Base: {self.base_ccy} ({self.base_rate_name})  Quote: {self.quote_ccy} ({self.quote_rate_name})")
-        print("="*80)
+        logger.info("\n" + "="*80)
+        logger.info(f"FORWARD SCANNER REPORT: {self.pair} @ {self.spot:.4f}")
+        logger.info(f"  Base: {self.base_ccy} ({self.base_rate_name})  Quote: {self.quote_ccy} ({self.quote_rate_name})")
+        logger.info("="*80)
 
-        print("\n--- Summary Table ---")
+        logger.info("\n--- Summary Table ---")
         cols_to_show = ['Days', 'Points', impl_col, base_col, 'Carry Spread',
                         'Z-Score (1Y)', quote_col, 'Basis (%)', 'Basis Z-Score',
                         'Carry-to-Risk', 'Roll-Down P&L', 'Composite Signal', 'Signal Label']
         available_cols = [c for c in cols_to_show if c in df.columns]
-        print(df[available_cols].to_string())
+        logger.info(df[available_cols].to_string())
 
-        print("\n--- Trade Opportunities ---")
+        logger.info("\n--- Trade Opportunities ---")
         top_carry = df.sort_values('Carry Spread', ascending=False).head(2)
-        print(f"  * TOP CARRY: {top_carry.index.tolist()} (Spread: {top_carry['Carry Spread'].max():.2f}%)")
+        logger.info(f"  * TOP CARRY: {top_carry.index.tolist()} (Spread: {top_carry['Carry Spread'].max():.2f}%)")
         cheap = df[df['Z-Score (1Y)'] < -1.5]
         rich = df[df['Z-Score (1Y)'] > 1.5]
         if not cheap.empty:
-            print(f"  * CHEAP (Z < -1.5): {cheap.index.tolist()}")
+            logger.info(f"  * CHEAP (Z < -1.5): {cheap.index.tolist()}")
         if not rich.empty:
-            print(f"  * RICH (Z > 1.5): {rich.index.tolist()}")
+            logger.info(f"  * RICH (Z > 1.5): {rich.index.tolist()}")
         if '1M' in df.index and '12M' in df.index:
             slope = df.loc['12M', impl_col] - df.loc['1M', impl_col]
-            print(f"  * CURVE SLOPE (12M-1M): {slope:.2f}%")
+            logger.info(f"  * CURVE SLOPE (12M-1M): {slope:.2f}%")
             if self.curve_signal:
-                print(f"  * CURVE TRADE: {self.curve_signal} (Z={self.slope_zscore})")
+                logger.info(f"  * CURVE TRADE: {self.curve_signal} (Z={self.slope_zscore})")
 
-        print("\n--- Composite Signal ---")
+        logger.info("\n--- Composite Signal ---")
         buys = df[df['Composite Signal'] >= 3]
         sells = df[df['Composite Signal'] <= -3]
         watches = df[(df['Composite Signal'] >= 1) & (df['Composite Signal'] < 3)]
         if not buys.empty:
-            print(f"  * BUY: {buys.index.tolist()}")
+            logger.info(f"  * BUY: {buys.index.tolist()}")
         if not watches.empty:
-            print(f"  * WATCH: {watches.index.tolist()}")
+            logger.info(f"  * WATCH: {watches.index.tolist()}")
         if not sells.empty:
-            print(f"  * SELL: {sells.index.tolist()}")
+            logger.info(f"  * SELL: {sells.index.tolist()}")
 
         if 'Basis Z-Score' in df.columns:
             bc = df[df['Basis Z-Score'] < -1.5]
             br = df[df['Basis Z-Score'] > 1.5]
             if not bc.empty or not br.empty:
-                print("\n--- Basis Opportunities ---")
+                logger.info("\n--- Basis Opportunities ---")
                 if not bc.empty:
-                    print(f"  * CHEAP vs {self.quote_rate_name}: {bc.index.tolist()}")
+                    logger.info(f"  * CHEAP vs {self.quote_rate_name}: {bc.index.tolist()}")
                 if not br.empty:
-                    print(f"  * RICH vs {self.quote_rate_name}: {br.index.tolist()}")
+                    logger.info(f"  * RICH vs {self.quote_rate_name}: {br.index.tolist()}")
 
     def plot_curve(self, output_path='png/fwd_scanner_chart.png'):
         df = self.df_res

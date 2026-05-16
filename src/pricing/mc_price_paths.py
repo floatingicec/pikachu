@@ -3,11 +3,14 @@ Monte Carlo Price Path Simulation Module
 Generate future price paths using Geometric Brownian Motion
 """
 
+import logging
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from typing import Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 
 def simulate_gbm_paths(

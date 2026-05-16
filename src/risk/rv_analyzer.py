@@ -16,20 +16,22 @@ import pandas as pd
 import numpy as np
 from datetime import datetime, date, timedelta
 from typing import Dict, List, Optional, Tuple
+import logging
+logger = logging.getLogger(__name__)
 
 try:
     from src.pricing.ir_curves import Currency, CurveSet, build_all_curves, get_interest_rate_differential
     HAS_IR = True
 except ImportError:
     HAS_IR = False
-    print("[rv_analyzer] Warning: ir_curves.py not available")
+    logger.warning("[rv_analyzer] Warning: ir_curves.py not available")
 
 try:
     from src.strategies.fwdscanner import ForwardScanner, LOCAL_RATE_NAMES
     HAS_FWDS = True
 except ImportError:
     HAS_FWDS = False
-    print("[rv_analyzer] Warning: fwdscanner.py not available")
+    logger.warning("[rv_analyzer] Warning: fwdscanner.py not available")
 
 try:
     import duckdb
@@ -37,7 +39,7 @@ try:
     HAS_DUCKDB = True
 except ImportError:
     HAS_DUCKDB = False
-    print("[rv_analyzer] Warning: DuckDB not available")
+    logger.warning("[rv_analyzer] Warning: DuckDB not available")
 
 try:
     from sklearn.decomposition import PCA
@@ -46,7 +48,7 @@ try:
     HAS_ADVANCED_STATS = True
 except ImportError:
     HAS_ADVANCED_STATS = False
-    print("[rv_analyzer] Warning: sklearn or statsmodels not available. PCA and Cointegration disabled.")
+    logger.warning("[rv_analyzer] Warning: sklearn or statsmodels not available. PCA and Cointegration disabled.")
 
 
 class RVAnalyzer:
@@ -61,7 +63,7 @@ class RVAnalyzer:
             try:
                 self.duckdb = duckdb.connect(DUCKDB_PATH)
             except Exception as e:
-                print(f"[rv_analyzer] Could not connect to DuckDB: {e}")
+                logger.error(f"[rv_analyzer] Could not connect to DuckDB: {e}")
     
     def get_duckdb(self):
         if self.duckdb is None and HAS_DUCKDB:
@@ -97,7 +99,7 @@ class RVAnalyzer:
                         'forward_rate': forward_rate
                     })
                 except Exception as e:
-                    print(f"[rv_analyzer] Error getting {tenor} for {ccy}: {e}")
+                    logger.error(f"[rv_analyzer] Error getting {tenor} for {ccy}: {e}")
             
             df = pd.DataFrame(results).set_index('tenor')
             
@@ -114,7 +116,7 @@ class RVAnalyzer:
             return df
             
         except Exception as e:
-            print(f"[rv_analyzer] compute_curve_spreads error: {e}")
+            logger.error(f"[rv_analyzer] compute_curve_spreads error: {e}")
             return pd.DataFrame()
     
     def compute_carry_to_risk(self, pair: str = "USDCNH") -> pd.DataFrame:
@@ -156,7 +158,7 @@ class RVAnalyzer:
             return df
             
         except Exception as e:
-            print(f"[rv_analyzer] compute_carry_to_risk error: {e}")
+            logger.error(f"[rv_analyzer] compute_carry_to_risk error: {e}")
             return pd.DataFrame()
     
     def compute_zscore_table(self, metric: str = "carry_bps", lookback: int = 252) -> pd.DataFrame:
@@ -198,7 +200,7 @@ class RVAnalyzer:
             return df
             
         except Exception as e:
-            print(f"[rv_analyzer] compute_zscore_table error: {e}")
+            logger.error(f"[rv_analyzer] compute_zscore_table error: {e}")
             return pd.DataFrame()
     
     def get_rv_heatmap_data(self) -> pd.DataFrame:
@@ -237,7 +239,7 @@ class RVAnalyzer:
             return df
             
         except Exception as e:
-            print(f"[rv_analyzer] get_rv_heatmap_data error: {e}")
+            logger.error(f"[rv_analyzer] get_rv_heatmap_data error: {e}")
             return pd.DataFrame()
     
     def compute_spread_zscore(self, spread_name: str, ccy: str = "USD", lookback: int = 252) -> Dict:
@@ -305,7 +307,7 @@ class RVAnalyzer:
             return {}
             
         except Exception as e:
-            print(f"[rv_analyzer] compute_spread_zscore error: {e}")
+            logger.error(f"[rv_analyzer] compute_spread_zscore error: {e}")
             return {}
     
     def get_forward_parity_deviation(self, pair: str = "USDCNH") -> Dict:
@@ -348,7 +350,7 @@ class RVAnalyzer:
             return {}
             
         except Exception as e:
-            print(f"[rv_analyzer] get_forward_parity_deviation error: {e}")
+            logger.error(f"[rv_analyzer] get_forward_parity_deviation error: {e}")
             return {}
     
     def get_carry_matrix(self) -> pd.DataFrame:
@@ -389,7 +391,7 @@ class RVAnalyzer:
             return df
             
         except Exception as e:
-            print(f"[rv_analyzer] get_carry_matrix error: {e}")
+            logger.error(f"[rv_analyzer] get_carry_matrix error: {e}")
             return pd.DataFrame()
     
     def get_risk_metrics_summary(self, portfolio_id: str = 'default') -> Dict:
@@ -431,7 +433,7 @@ class RVAnalyzer:
             return {}
             
         except Exception as e:
-            print(f"[rv_analyzer] get_risk_metrics_summary error: {e}")
+            logger.error(f"[rv_analyzer] get_risk_metrics_summary error: {e}")
             return {}
             
     def compute_yield_curve_pca(self, ccy: str = "USD", lookback: int = 252) -> Dict:
@@ -496,7 +498,7 @@ class RVAnalyzer:
                 "pc_timeseries": pd.DataFrame(pcs_ts, index=diffs.index, columns=col_names)
             }
         except Exception as e:
-            print(f"[rv_analyzer] PCA error: {e}")
+            logger.error(f"[rv_analyzer] PCA error: {e}")
             return {}
 
     def compute_pair_cointegration(self, pair1: str, pair2: str, table: str = "fx_carry_analysis", col: str = "carry_bps") -> Dict:
@@ -572,7 +574,7 @@ class RVAnalyzer:
                 "spread_timeseries": spread
             }
         except Exception as e:
-            print(f"[rv_analyzer] Cointegration error: {e}")
+            logger.error(f"[rv_analyzer] Cointegration error: {e}")
             return {}
     
     def __del__(self):

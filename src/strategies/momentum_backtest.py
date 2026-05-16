@@ -11,6 +11,9 @@ import pandas as pd
 from alpha_vantage.timeseries import TimeSeries
 import time
 import matplotlib.pyplot as plt
+import logging
+
+logger = logging.getLogger(__name__)
 
 api_key = '' # AlphaVantage API key
 ETFs = np.array(['XLY','XLP','XLE','XLF','XLV','XLI','XLB','XLK','XLU']) # all ETFs used
@@ -19,9 +22,9 @@ ts = TimeSeries(key = api_key, output_format = 'pandas', indexing_type='date')
     
 price_data = pd.DataFrame()
 # Loop through requested securities
-print('Querying Securities, Estimated time: ' + str(round(len(ETFs)/5)) + ' minutes')
+logger.info('Querying Securities, Estimated time: ' + str(round(len(ETFs)/5)) + ' minutes')
 for x in range(len(ETFs)):
-    print(str(ETFs[x]))
+    logger.debug(str(ETFs[x]))
 
     if (x + 1) % 5 == 0:
         time.sleep(60) # wait 1 minutes after every 5 API calls

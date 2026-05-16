@@ -6,6 +6,7 @@ computes US-differential series per variable per pair.
 Rebases spot to 100 at start of estimation window.
 """
 
+import logging
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
@@ -14,6 +15,8 @@ import warnings
 
 import src.core.api_bloomberg as bw
 from .fx_carry_tickers import FX_TICKERS, US_TICKERS, FXTicker
+
+logger = logging.getLogger(__name__)
 
 # Default: 10Y monthly
 DEFAULT_YEARS = 10

@@ -24,6 +24,7 @@ Author: Pikachu
 
 from __future__ import annotations
 
+import logging
 import pandas as pd
 import numpy as np
 from dataclasses import dataclass, field
@@ -31,6 +32,8 @@ from typing import Dict, List, Optional, Tuple
 from datetime import date, datetime
 from enum import Enum
 import json
+
+logger = logging.getLogger(__name__)
 
 
 # =============================================================================

@@ -19,6 +19,11 @@ import src.core.api_bloomberg as bw
 from queue import Queue
 from threading import Thread
 import builtins
+import logging
+import numpy as np
+import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 class c_ws: 
     
@@ -86,22 +91,22 @@ class c_ws:
             from src.data.s_data_hub import hub
             lookup_days = days if days > 0 else 7300
             all_preloaded_data = hub.get_bulk(self.tickers, days=lookup_days, period=self.period)
-            print(f"c_ws: hub.get_bulk returned {len(all_preloaded_data)}/{len(self.tickers)} tickers")
+            logger.info(f"c_ws: hub.get_bulk returned {len(all_preloaded_data)}/{len(self.tickers)} tickers")
         except ImportError:
             # Fallback to direct sdl calls if hub not available
-            print(f"c_ws: Bulk SQL fetch for {len(self.tickers)} tickers...")
+            logger.info(f"c_ws: Bulk SQL fetch for {len(self.tickers)} tickers...")
             sql_data = sdl.load_sql_bulk(self.tickers, time_start, time_end, self.period, fld='OHLC')
             all_preloaded_data.update(sql_data)
             missing_tickers = [t for t in self.tickers if t not in all_preloaded_data]
             if missing_tickers:
-                print(f"c_ws: Bulk BBG fetch for {len(missing_tickers)} missing tickers...")
+                logger.info(f"c_ws: Bulk BBG fetch for {len(missing_tickers)} missing tickers...")
                 bbg_data = sdl.load_bbg_bulk(missing_tickers, time_start, time_end, self.period)
                 all_preloaded_data.update(bbg_data)
         
         # Handle special fields (like IVOL_MID) if they are in self.fields
         special_flds = [f[0] for f in self.fields if len(f)==1 and f[0] not in ['close', 'open', 'high', 'low', 'volume']]
         for fld in special_flds:
-             print(f"c_ws: Bulk fetch for special field {fld}...")
+             logger.info(f"c_ws: Bulk fetch for special field {fld}...")
              # SQL Bulk
              sql_spec = sdl.load_sql_bulk(self.tickers, time_start, time_end, self.period, fld=fld)
              for t, df_s in sql_spec.items():
@@ -115,7 +120,7 @@ class c_ws:
              # We check if the field itself is missing from the data
              missing_spec = [t for t in self.tickers if t not in all_preloaded_data or fld not in all_preloaded_data[t].columns]
              if missing_spec:
-                 print(f"c_ws: Bulk BBG fetch for special field {fld} ({len(missing_spec)} tickers)...")
+                  logger.info(f"c_ws: Bulk BBG fetch for special field {fld} ({len(missing_spec)} tickers)...")
                  bbg_spec = sdl.load_bbg_bulk(missing_spec, time_start, time_end, self.period, fld=fld)
                  for t, df_b in bbg_spec.items():
                      if t in all_preloaded_data:
@@ -139,11 +144,11 @@ class c_ws:
                     h = result.copy() if isinstance(result, (pd.DataFrame, pd.Series)) else result
                     gls.extend([h])
                 except Exception as e:
-                    print(f"c_ws: Error computing feat {y} for {ticker}: {e}")
+                    logger.error(f"c_ws: Error computing feat {y} for {ticker}: {e}")
                     gls.extend([np.nan])
             self.sheet.loc[ticker] = gls.copy()
         
-        print(f"c_ws: Ref {self.name} completed.")
+        logger.info(f"c_ws: Ref {self.name} completed.")
 
     def res(self): #result
         # Use map instead of deprecated applymap
@@ -162,7 +167,7 @@ class c_ws:
         try:
             self.ressheet = self.sheet.map(_to_float, na_action="ignore")
         except TypeError as te:
-            print(f"CRITICAL: sheet.map failed with: {te}")
+            logger.critical(f"CRITICAL: sheet.map failed with: {te}")
             raise te
 
         #format the decimals print
@@ -171,7 +176,7 @@ class c_ws:
                 try:
                     self.ressheet.loc[r]=self.ressheet.loc[r].map(lambda x : ("{:,."+builtins.str(self.decdict[r])+"f}").format(x) if isinstance(x, (builtins.int, builtins.float, np.number)) and not pd.isna(x) else x)
                 except Exception as e:
-                    print(f"Formatting error for {r}: {e}")
+                    logger.error(f"Formatting error for {r}: {e}")
         return self.ressheet
     
     def reswd(self):  #result with date
@@ -183,11 +188,11 @@ class c_ws:
                     return val
                 try:
                     return builtins.float(val)
-                except:
+                except ValueError:
                     return val
             try:
                 return builtins.float(x)
-            except:
+            except ValueError:
                 return x
                 
         self.ressheet = self.sheet.map(_to_float_wd, na_action="ignore")
@@ -202,7 +207,7 @@ class c_ws:
         def _color(val):
             try:
                 return 'color: #00c853' if float(val) > 0 else ('color: #ff1744' if float(val) < 0 else '')
-            except: return ''
+            except ValueError: return ''
         return self.ressheet.style.map(_color)
     
     def to_plotly(self):
@@ -214,7 +219,7 @@ class c_ws:
             for v in col:
                 try:
                     colors.append('#1a4a1a' if float(v) > 0 else ('#4a1a1a' if float(v) < 0 else '#1a1a2e'))
-                except: colors.append('#1a1a2e')
+                except ValueError: colors.append('#1a1a2e')
             return colors
         fill = [_cell_colors(df[c]) for c in df.columns]
         fig = go.Figure(go.Table(
@@ -273,7 +278,7 @@ def register_worksheet(name: str, ws: c_ws) -> None:
 def refresh_all_worksheets(upload: bool = False) -> None:
     """Refresh all registered worksheets."""
     for name, ws in WORKSHEETS.items():
-        print(f"Refreshing {name}...")
+        logger.info(f"Refreshing {name}...")
         ws.ref(upload=upload)
 
 
@@ -408,7 +413,7 @@ if __name__ == "__main__":
             ivol = builtins.float(row["IVOL_MID"]) if not pd.isna(row["IVOL_MID"]) else move_idx
             price = builtins.float(row["close"])
             return (price * (ivol/10000.0) / 15.87)
-        except:
+        except Exception:
             return np.nan
 
     fut_vol.ressheet["implied_vol"] = fut_vol.ressheet["IVOL_MID"].fillna(move_idx)

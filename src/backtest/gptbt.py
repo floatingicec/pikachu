@@ -24,6 +24,9 @@ from src.core.cfg_base import (
     last_month_trading_day_df,
     dates
 )
+import logging
+
+logger = logging.getLogger(__name__)
 pd.set_option('display.max_rows', None)
 pd.set_option('display.max_columns', None)
 "导出到excel+leg"
@@ -48,8 +51,8 @@ def run_backtest(df):
     Returns:
         tuple: (df with trade data, performance metrics)
     """
-    print(f"--- Strategy: {PIPS}-Pip Breakout from Previous Day Close ---")
-    print(f"Total data points: {len(df)}")
+    logger.info(f"--- Strategy: {PIPS}-Pip Breakout from Previous Day Close ---")
+    logger.info(f"Total data points: {len(df)}")
 
     # 1. CALCULATE PREVIOUS DAY'S CLOSE (PDC)
     # ----------------------------------------------------------------------
@@ -65,7 +68,7 @@ def run_backtest(df):
 
     # Drop any rows where PDC is not available (likely the first trading day)
     df.dropna(subset=['Prev_Close'], inplace=True)
-    print(f"Data points after dropping initial NaNs: {len(df)}")
+    logger.info(f"Data points after dropping initial NaNs: {len(df)}")
 
 
     # 2. DETERMINE ENTRY LEVELS
@@ -177,7 +180,7 @@ def load_data():
     day_3_end = pd.to_datetime('2024-01-03 10:00:00')
     df.loc[day_3_start:day_3_end, 'Close'] += 0.0050 # +50 pips spike
 
-    print(f"Loaded synthetic data from {df.index.min()} to {df.index.max()}")
+    logger.info(f"Loaded synthetic data from {df.index.min()} to {df.index.max()}")
     return df
 
 # --- EXECUTION ---

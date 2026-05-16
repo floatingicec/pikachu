@@ -27,6 +27,9 @@ from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass, field
 
 import src.core.api_bloomberg as bw
+import logging
+
+logger = logging.getLogger(__name__)
 
 # =============================================================================
 # COT Ticker Mappings
@@ -220,7 +223,7 @@ class PositioningEngine:
 
         for ccy in currencies:
             if ccy not in COT_TICKERS:
-                print(f"[positioning] Unknown currency: {ccy}")
+                logger.warning(f"[positioning] Unknown currency: {ccy}")
                 continue
 
             info = COT_TICKERS[ccy]
@@ -233,8 +236,8 @@ class PositioningEngine:
                     import duckdb
                     con = duckdb.connect("U:/pythonN/riskv.duckdb")
                     con.execute("CREATE TABLE IF NOT EXISTS cot_cache (ccy VARCHAR, date DATE, net_contracts DOUBLE, total_oi DOUBLE, net_pct_oi DOUBLE, weekly_change DOUBLE, zscore_1y DOUBLE, zscore_3y DOUBLE)")
-                    q = f"SELECT * FROM cot_cache WHERE ccy = '{ccy}' AND date >= '{start.strftime('%Y-%m-%d')}' ORDER BY date"
-                    cached_df = con.sql(q).df().set_index('date')
+                    q = f"SELECT * FROM cot_cache WHERE ccy = ? AND date >= ? ORDER BY date"
+                    cached_df = con.sql(q, [ccy, start.strftime('%Y-%m-%d')]).df().set_index('date')
                     if not cached_df.empty and (end.date() - cached_df.index[-1].date()).days <= 3:
                         cached_df.index = pd.to_datetime(cached_df.index)
                         result[ccy] = cached_df
@@ -244,7 +247,7 @@ class PositioningEngine:
 
                 df = bw.bdh(tickers, "PX_LAST", start, end)
                 if df is None or df.empty:
-                    print(f"[positioning] No COT data for {ccy}")
+                    logger.info(f"[positioning] No COT data for {ccy}")
                     continue
 
                 # Build clean DataFrame
@@ -282,7 +285,7 @@ class PositioningEngine:
                 try:
                     import duckdb
                     con = duckdb.connect("U:/pythonN/riskv.duckdb")
-                    con.execute(f"DELETE FROM cot_cache WHERE ccy = '{ccy}'")
+                    con.execute("DELETE FROM cot_cache WHERE ccy = ?", [ccy])
                     cache_insert_df = cot_df.copy()
                     cache_insert_df['ccy'] = ccy
                     cache_insert_df['date'] = cache_insert_df.index.date
@@ -295,12 +298,12 @@ class PositioningEngine:
                             
                     con.execute("INSERT INTO cot_cache SELECT ccy, date, net_contracts, total_oi, net_pct_oi, weekly_change, zscore_1y, zscore_3y FROM cache_insert_df")
                 except Exception as e:
-                    print(f"[positioning] Cache update failed for {ccy}: {e}")
+                    logger.error(f"[positioning] Cache update failed for {ccy}: {e}")
 
                 result[ccy] = cot_df
 
             except Exception as e:
-                print(f"[positioning] Error fetching COT for {ccy}: {e}")
+                logger.error(f"[positioning] Error fetching COT for {ccy}: {e}")
 
         return result
 
@@ -338,7 +341,7 @@ class PositioningEngine:
                     )
                 result[commodity] = cot_df
             except Exception as e:
-                print(f"[positioning] Error fetching commodity COT for {commodity}: {e}")
+                logger.error(f"[positioning] Error fetching commodity COT for {commodity}: {e}")
 
         return result
 
@@ -517,7 +520,7 @@ class PositioningEngine:
                 ))
 
             except Exception as e:
-                print(f"[positioning] Gamma error for {ccy}: {e}")
+                logger.error(f"[positioning] Gamma error for {ccy}: {e}")
 
         results.sort(key=lambda g: abs(g.gamma_zscore), reverse=True)
         return results

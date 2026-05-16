@@ -1,4 +1,8 @@
 #v1 can send multiple png
+import logging
+
+logger = logging.getLogger(__name__)
+
 def send_gmail(data,to_email="carson.python@gmail.com,cyiu@capulaglobal.com"):
     import pandas as pd
     import smtplib
@@ -71,5 +75,5 @@ def send_gmail(data,to_email="carson.python@gmail.com,cyiu@capulaglobal.com"):
             server.sendmail(msg['From'],msg['To'].split(","),msg.as_string())
             server.quit()
     except Exception as e:
-        print(e)
+        logger.error(e)
 

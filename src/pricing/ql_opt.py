@@ -9,6 +9,9 @@ from scipy.optimize import brentq
 from typing import Union, Optional
 import src.core.api_bloomberg as bw
 from src.core.cfg_base import get_fx_vol_ticker
+import logging
+
+logger = logging.getLogger(__name__)
 
 class ql_opt:
     """
@@ -129,7 +132,7 @@ class ql_opt:
             bf10_ticker = get_fx_vol_ticker(pair, tenor, 'BF', '10')
             tickers.extend([rr10_ticker, bf10_ticker])
             
-        print(f"Fetching market vol for {pair} {tenor}...")
+        logger.info(f"Fetching market vol for {pair} {tenor}...")
         df = bw.bdp(tickers, "px_last")
         
         # Extract values (converting from percentage to decimal if needed, but BVOL is usually in percent)
@@ -139,7 +142,7 @@ class ql_opt:
                 val = df.loc[t, 'value']
                 return float(val) / 100.0
             except Exception:
-                print(f"Warning: Could not fetch {t}")
+                logger.warning(f"Warning: Could not fetch {t}")
                 return 0.0
 
         v_atm = get_val(atm_ticker)

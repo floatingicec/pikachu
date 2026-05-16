@@ -24,6 +24,7 @@ Usage:
 
 import pandas as pd
 import numpy as np
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, date
 from typing import Optional, List, Dict, Any, Tuple, Union, Protocol, TypeVar, Generic
@@ -35,6 +36,8 @@ import threading
 import warnings
 from functools import lru_cache
 import re
+
+logger = logging.getLogger(__name__)
 
 
 # =============================================================================

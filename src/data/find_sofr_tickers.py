@@ -1,6 +1,9 @@
 
+import logging
 import src.core.api_bloomberg as bw
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 def find_sofr_tickers():
     tenors = ["1W", "1M", "3M", "6M", "1Y", "2Y"]
@@ -26,17 +29,17 @@ def find_sofr_tickers():
                     df = bw.bdp(ticker, "PX_LAST")
                     val = df.iloc[0,0]
                     results.append({'Tenor': t, 'Ticker': ticker, 'Value': val, 'Status': 'OK'})
-                    print(f"FOUND: {ticker} = {val}")
+                    logger.info(f"FOUND: {ticker} = {val}")
                     break # Stop for this tenor if found
-                except:
+                except Exception:
                     pass
             else:
                 continue
             break
             
     df_found = pd.DataFrame(results)
-    print("\nFinal Working Tickers:")
-    print(df_found)
+    logger.info("\nFinal Working Tickers:")
+    logger.info(df_found)
 
 if __name__ == "__main__":
     find_sofr_tickers()

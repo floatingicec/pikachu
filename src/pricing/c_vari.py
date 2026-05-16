@@ -25,6 +25,8 @@ import copy
 from functools import lru_cache
 from typing import Optional, Union, Tuple, List, Dict, Any
 import warnings
+import logging
+logger = logging.getLogger(__name__)
 
 class c_vari:
     """
@@ -88,8 +90,8 @@ class c_vari:
                     self.des=""
                 
         except Exception as e:
-            print("c_vari initiation error : input not instance of c_vari")
-            print(e)
+            logger.error("c_vari initiation error : input not instance of c_vari")
+            logger.error(e)
         
  
   
@@ -109,7 +111,7 @@ class c_vari:
                             self.df_raw = df_sql.drop('INST',axis=1, errors='ignore')
                             self.source = "SQL"
                             self.des="| SQL:"+code+""
-                            print("sql data loaded - " + code)
+                            logger.info("sql data loaded - " + code)
                         else:#cannot find in sql
                             cp=2
                             if useDT is None: #use another c_vari's datetime
@@ -120,7 +122,7 @@ class c_vari:
                             self.des="| BBG:"+code
                             if self.period=='m':
                                 self.df_raw.index=self.df_raw.index.tz_localize(tz=None)
-                            print("bbg data loaded - " + code)
+                            logger.info("bbg data loaded - " + code)
                     elif sql and (fld is not None): # Special field caching
                         cp=1.5
                         df_sql = sdl.load_sql(code, self.time_start, self.time_end, self.period, fld=fld)
@@ -128,13 +130,13 @@ class c_vari:
                             self.df_raw = df_sql
                             self.source = "SQL"
                             self.des=f"| SQL:{code}:{fld}"
-                            print(f"sql special field loaded - {code}:{fld}")
+                            logger.info(f"sql special field loaded - {code}:{fld}")
                         else:
                             cp=2.5
                             self.df_raw=sdl.load_bbg(code, self.time_start, self.time_end, self.period, fld=fld)
                             self.source = "B"
                             self.des=f"| BBG:{code}:{fld}"
-                            print(f"bbg special field loaded - {code}:{fld}")
+                            logger.info(f"bbg special field loaded - {code}:{fld}")
                     else: #force no sql
                         cp=2
                         if useDT is None:
@@ -145,13 +147,13 @@ class c_vari:
                         self.des="| BBG:"+code+ "" if fld is None else fld
                         if self.period=='m':
                             self.df_raw.index=self.df_raw.index.tz_localize(tz=None)
-                        print("bbg data loaded - " + code)
+                        logger.info("bbg data loaded - " + code)
                 elif code_list[-1] in wind_dict["class"]:
                     cp=3
                     self.df_raw=sdl.load_wind(code,self.time_start,self.time_end,self.period)
                     self.source = "W"
                     self.des="| Wind:"+code
-                    print("wind data loaded - " + code)
+                    logger.info("wind data loaded - " + code)
                 else:
                     cp=4
                     self.df_raw = sdl.load_csv(code_list[-1])
@@ -159,14 +161,14 @@ class c_vari:
                     self.des="| CSV:"+code_list[-1]
                   
             except Exception as e:
-                print(f"c_vari.load : cp{cp} load error")
-                print(e)
+                logger.error(f"c_vari.load : cp{cp} load error")
+                logger.error(e)
             try:
                 assert not self.df_raw.empty   
                 self.code=code
                 self.feat('pct_chg')
             except Exception as e:
-                print("c_vari.load : empty df")
+                logger.error("c_vari.load : empty df")
             if update:
                 if self.period=='D':
                     update_daily(code_=code,dfin_=self.df_raw,mode_='i')
@@ -181,7 +183,7 @@ class c_vari:
         self.source = "CSV"
         self.code=fn
         self.des="| CSV: "+fn
-        print("csv loaded - " + self.code)
+        logger.info("csv loaded - " + self.code)
         return self
         
     def ref0(self,update=False,upload=False,force=False):
@@ -189,7 +191,7 @@ class c_vari:
             self.df_raw=sdl.load_bbg(self.code,self.time_start,dt.datetime.now(),self.period)
             if self.period=='m':
                 self.df_raw.index=self.df_raw.index.tz_localize(tz=None)
-            print("ref01:bbg data loaded - " + self.code)
+            logger.info("ref01:bbg data loaded - " + self.code)
             if upload:
                 if sdl.sql_need_upd(code_=self.code,period_=self.period):
                     upd_df = sdl.load_bbg(self.code,self.df_raw.index[-1].to_pydatetime(),dt.datetime.now(),self.period)
@@ -206,15 +208,15 @@ class c_vari:
                         self.df_raw = self.df_raw.combine_first(upd_df)
         elif self.source == "W":
             self.df_raw=sdl.load_wind(self.code,self.time_start,self.time_end,self.period)
-            print("wind data loaded - " + self.code)
+            logger.info("wind data loaded - " + self.code)
         elif self.source == "CSV":  #save c for custom
             self.load_csv(self.code)  #CSV case var code contains filename
-            print("CSV data loaded - " + self.code)
+            logger.info("CSV data loaded - " + self.code)
         else:
             #self.df_raw=sdl.load_sql(self.code,self.time_start,self.time_end,self.period).drop(['INST'],axis=1)
             if update:
                 if sdl.sql_need_upd(self.code,period_=self.period):
-                    print(f"ref2: sql need updating - {self.code}")
+                    logger.info(f"ref2: sql need updating - {self.code}")
                     upd_df = sdl.load_bbg(self.code,self.df_raw.index[-1],dt.datetime.now(),self.period)
                     if upd_df is None:
                         return
@@ -222,22 +224,22 @@ class c_vari:
                         upd_df.rename(columns={'volumee':'volume'},inplace=True)
                         upd_df.index=upd_df.index.tz_localize(tz=None)    
                         self.df_raw = self.df_raw.combine_first(upd_df)
-                        print(f"ref3: sql data updated - {self.code}")
+                        logger.info(f"ref3: sql data updated - {self.code}")
                         if upload: #update and #upload
                             if self.period=='D':
                                 update_daily(code_=self.code,dfin_=upd_df,mode_='i')
                             else:
                                 upd_df.index=upd_df.index.tz_localize(tz=None)
                                 upd_df.iloc[0:10,:]
-                                update_minute(code_=self.code,dfin_=upd_df,mode_='i')
-                            print(f"ref4: sql data uploaded - {self.code}")
+                            update_minute(code_=self.code,dfin_=upd_df,mode_='i')
+                        logger.info(f"ref4: sql data uploaded - {self.code}")
                         
             elif upload: #upload only. no update
                 if self.period=='D':
                     update_daily(code_=self.code,dfin_=self.df_raw,mode_='i')
                 else:
                     update_minute(code_=self.code,dfin_=self.df_raw,mode_='i')
-                print(f"ref5: sql data end - {self.code}")
+                logger.info(f"ref5: sql data end - {self.code}")
             
             
                 return
@@ -257,28 +259,28 @@ class c_vari:
                 dfi.index=dfi.index.tz_localize(tz=None)
             self.df_raw=dfi
             
-            print(f"ref1: bloomberg reloaded - {self.code}")
+            logger.info(f"ref1: bloomberg reloaded - {self.code}")
         elif src =='SQL':
             if update:
                 if sdl.sql_need_upd(self.code,period_=per):
-                    print(f"ref2: sql need updating - {self.code}")
+                    logger.info(f"ref2: sql need updating - {self.code}")
                     dfi = sdl.load_bbg(self.code,self.df_raw.index[-1],dt.datetime.now(),per)
                     if dfi is None:
-                        print(f"ref3: bbg query returned None - {self.code} .. return")
+                        logger.warning(f"ref3: bbg query returned None - {self.code} .. return")
                         return
                     if per =='m':
                         dfi.index=dfi.index.tz_localize(tz=None)
                     self.df_raw=self.df_raw.combine_first(dfi)
-                    print(f"ref4: sql combined with bbg - {self.code}")
+                    logger.info(f"ref4: sql combined with bbg - {self.code}")
             else: #not update but sql   
                  self.df_raw = sdl.load_sql(self.code,self.time_start,self.time_end,self.period).drop(['INST'],axis=1)
-                 print(f"ref5: reloaded from sql - {self.code}")
+                 logger.info(f"ref5: reloaded from sql - {self.code}")
         elif src == "CSV":  #save c for custom
             self.load_csv(self.code)  #CSV case var code contains filename
-            print(f"ref6: CSV data loaded - {self.code} ")
+            logger.info(f"ref6: CSV data loaded - {self.code} ")
         
         else:
-            print(f"ref7: empty variable..return")
+            logger.warning(f"ref7: empty variable..return")
         self.feat('diff')
         return
     
@@ -291,7 +293,7 @@ class c_vari:
                 update_daily(code_=cod,dfin_=self.df_raw,mode_=mode_1)
             elif per =='m':
                 update_minute(code_=cod,dfin_=self.df_raw,mode_=mode_1)
-        print(f"upload1: return")
+        logger.info(f"upload1: return")
         return
     
     def create(self,*args):  #1 df, #2 name
@@ -310,8 +312,8 @@ class c_vari:
             else: p.code = "New"
             return p
         except Exception as e:
-            print('c_vari.create : error')
-            print(e)
+            logger.error('c_vari.create : error')
+            logger.error(e)
             return None
         
     def feat(self,fs,*args):
@@ -322,7 +324,7 @@ class c_vari:
         try:
             assert not self.df_raw.empty
         except Exception as ae:
-            print(ae)
+            logger.error(ae)
             return
         # Use tuple() instead of loop for args - more efficient
         arg_list = tuple(args)
@@ -391,8 +393,8 @@ class c_vari:
                 self.df_feat = ((self.df_raw.loc[:,['close_price']]-mean)/std).round(4)
                 self.feat_des=" | " +fs+str(arg_list)+self.code if not(self.code is None) else ""
             except Exception as e:
-                print('c_vari.feat : Z score reading number fail')
-                print(e)
+                logger.error('c_vari.feat : Z score reading number fail')
+                logger.error(e)
                 
                 return None
         # elif fs=="fld":
@@ -415,7 +417,7 @@ class c_vari:
                 #check if nan
                 number_nan = self.df_raw.isnull().values.sum()
                 if number_nan>0:
-                    print(f"backfilling {number_nan} Nans for {self.code}")
+                    logger.info(f"backfilling {number_nan} Nans for {self.code}")
                     self.df_raw=self.df_raw.bfill()
                 tmp_raw = self.df_raw.rename(columns=ta_dict).astype('float64') #must - save time assigning columns. switch back to ohlc
                 
@@ -436,15 +438,15 @@ class c_vari:
                 
                 self.df_feat.columns=op_names
             except Exception as e:
-                print('c_vari.feat : error on TAlib function input')
-                print(e)
+                logger.error('c_vari.feat : error on TAlib function input')
+                logger.error(e)
                 return None  #if any exception return null
             self.feat_des=" | " +fs+str(arg_list)
         else: #special field
             try:
                 # Check SQL First for speed
                 if sdl.sql_need_upd(self.code, period_=self.period, fld=fs):
-                    print(f"c_vari: Special field [{fs}] needs update or is missing from SQL. Querying BBG.")
+                    logger.info(f"c_vari: Special field [{fs}] needs update or is missing from SQL. Querying BBG.")
                     self.df_feat=sdl.load_bbg(self.code,self.time_start,self.time_end,self.period,fld=fs)
                     # Optionally upload to SQL here for future speed
                     if not self.df_feat.empty:
@@ -455,21 +457,21 @@ class c_vari:
                         else:
                             update_minute(code_=self.code, dfin_=self.df_feat, fld_=fs)
                 else:
-                    print(f"c_vari: Special field [{fs}] found in SQL.")
+                    logger.info(f"c_vari: Special field [{fs}] found in SQL.")
                     self.df_feat = sdl.load_sql(self.code, self.time_start, self.time_end, self.period, fld=fs)
                 
                 self.feat_des=" | " +fs+str(arg_list)
                 return self
             except Exception as e:
-                print("c_vari:feat : load_bbg393 failed. try bdp")
+                logger.warning("c_vari:feat : load_bbg393 failed. try bdp")
                 pass
             
             try:
                 self.df_feat=sdl.load_bbg(self.code,self.time_start,self.time_end,fld=fs,bdp=True)
                 
             except Exception as e1:
-                print('c_vari.feat : unrecognized feat or feat param error')
-                print(e)
+                logger.error('c_vari.feat : unrecognized feat or feat param error')
+                logger.error(e)
                 return None  #if any exception return null
 
             return self    
@@ -479,7 +481,7 @@ class c_vari:
         return self
     def corr(self,target,window=0):
         if self.period != target.period:
-            print(f"period mismatch. return")
+            logger.warning(f"period mismatch. return")
             return
         if window == 0:
             output = self.df_feat.corrwith(target.df_feat,axis=0)
@@ -492,7 +494,7 @@ class c_vari:
             self.feat('pct_chg')
             self.df_feat= self.df_feat.dropna()
         except Exception as e:
-            print(e)
+            logger.error(e)
     
     
     @property
@@ -663,7 +665,7 @@ class c_vari:
     
     
     def ls(self):
-        print([ m for m in dir(self) if not m.startswith('__')])
+        logger.info([ m for m in dir(self) if not m.startswith('__')])
         return
     
     def rh(self,n=5):

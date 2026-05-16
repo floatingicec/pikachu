@@ -216,8 +216,8 @@ def update_minute(code_, csv_=None, dfin_=None, mode_='i', fld_='OHLC'):
         
     try:
         os.remove(temp_file)
-    except:
-        pass
+    except OSError:
+        logger.warning(f"Failed to remove temp file {temp_file}")
         
     logger.info(f"[{code_}:{fld_}] Appended {df_sql1.shape[0]} minute row(s) up to {df_sql1.index[-1].strftime('%Y-%m-%d %H:%M:%S')}")
     engine.dispose()
@@ -386,7 +386,7 @@ def show_tables():
     period_='D'
     engine = create_engine(f"{sql_string}{dbname_}",echo=False)
     x= engine.table_names()
-    print(x)
+    logger.info(x)
     return
 
 def show_tablesm():
@@ -394,7 +394,7 @@ def show_tablesm():
     period_='D'
     engine = create_engine(f"{sql_string}{dbname_}",echo=False)
     x= engine.table_names()
-    print(x)
+    logger.info(x)
     return
 
 def update_bbgd():

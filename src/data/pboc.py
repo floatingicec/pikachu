@@ -137,9 +137,9 @@ def main():
     content = scraper.get_page(target_url)
     
     if '银行卡清算机构管理办法' in content:
-        print("Success: Found target content!")
+        logger.info("Success: Found target content!")
     else:
-        print("Done: Fetched content length:", len(content))
+        logger.info("Done: Fetched content length: %d", len(content))
         # Optional: dump for debugging if failed
         # with open('pboc_output.html', 'w', encoding='utf-8') as f: f.write(content)
 

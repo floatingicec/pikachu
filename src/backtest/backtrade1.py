@@ -7,6 +7,9 @@ import os
 import plotly
 from backtrader_plotly.plotter import BacktraderPlotly
 from backtrader_plotly.scheme import PlotScheme
+import logging
+
+logger = logging.getLogger(__name__)
  
 # --- 1. Define the Trading Strategy ---
 class SimpleMovingAverageStrategy(bt.Strategy):
@@ -127,7 +130,7 @@ def create_dummy_data(filename='usdthb_data.csv'):
     
     df.set_index('Date', inplace=True)
     df.to_csv(filename)
-    print(f"Created dummy data file: {filename}")
+    logger.info(f"Created dummy data file: {filename}")
     return filename
 
 # --- 3. Main Backtesting Execution Function ---

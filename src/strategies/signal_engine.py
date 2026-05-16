@@ -4,12 +4,15 @@ Signal Engine — Quantitative Signal Generation Framework
 Generates systematic trading signals across multiple strategies and asset classes.
 """
 
+import logging
 import uuid
 import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
 from dataclasses import dataclass, field, asdict
 from typing import Optional, List, Dict
+
+logger = logging.getLogger(__name__)
 
 # =============================================================================
 # Data Classes
@@ -318,7 +321,8 @@ class MultiTimeframeMomentum(BaseStrategy):
                     try:
                         row = ts.loc[:target_date].iloc[-1]
                         date_val = ts.loc[:target_date].index[-1]
-                    except:
+                    except (KeyError, IndexError):
+                        logger.debug(f"SignalEngine: No data for asset {asset} at target_date {target_date}")
                         continue
                 else:
                     row = ts.iloc[-1]

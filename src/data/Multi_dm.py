@@ -15,6 +15,9 @@ import datetime as dt
 import matplotlib.pyplot as plt
 import os
 from typing import List, Optional, Dict, Union
+import logging
+
+logger = logging.getLogger(__name__)
 
 # Optional imports - gracefully handle if not available
 try:
@@ -367,7 +370,7 @@ class MultiDemarkAnalyzer:
         
         os.makedirs(os.path.dirname(filepath), exist_ok=True)
         self.results.to_csv(filepath)
-        print(f"Results saved to {filepath}")
+        logger.info(f"Results saved to {filepath}")
     
     def to_png(self, filepath: str = 'png/multi_dm.png'):
         """Save results table to PNG."""
@@ -412,7 +415,7 @@ class MultiDemarkAnalyzer:
         
         plt.savefig(filepath, dpi=100, bbox_inches='tight')
         plt.close()
-        print(f"Chart saved to {filepath}")
+        logger.info(f"Chart saved to {filepath}")
     
     def run(self, load_data: bool = True,
             output_csv: bool = True,

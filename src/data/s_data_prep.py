@@ -1,3 +1,4 @@
+import logging
 import warnings
 warnings.filterwarnings('ignore')
 import pandas as pd
@@ -10,6 +11,8 @@ from scipy.stats.mstats import gmean
 import talib as ta
 from talib import abstract
 import datetime as dt
+
+logger = logging.getLogger(__name__)
 
 
 class s_data_prep:
@@ -144,8 +147,8 @@ class s_data_prep:
             try:
                 res['date']=res.index.date
                 res['cumv']= res.groupby('date')['volume'].cumsum()
-            except:
-                print("unable to parse index as date, result without cumulative volume")
+            except Exception:
+                logger.warning("unable to parse index as date, result without cumulative volume")
                 return res
             
             

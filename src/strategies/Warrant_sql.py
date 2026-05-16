@@ -8,6 +8,7 @@ This is a temporary script file.
 #from optparse import OptionParser
 import datetime as dt
 import time as tm
+import logging
 import numpy as np
 import os
 import requests as req
@@ -16,6 +17,8 @@ import pandas as pd
 import sqlalchemy as sql
 import matplotlib.pyplot as plt
 import email.encoders
+
+logger = logging.getLogger(__name__)
 from src.pricing.ql_opt import ql_opt as qo
 
 #this function first capture the new list from hkex
@@ -32,7 +35,7 @@ tic = tm.time()
 with open(os.getcwd()+'\csv\dwFullList.csv', 'wb') as f:
     f.write(datatowrite)
 toc = tm.time()
-print ('time used csv update:  '+str(round((toc-tic),2))+'s')
+logger.info(f'time used csv update:  {str(round((toc-tic),2))}s')
 
 df = pd.read_csv("csv\dwFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
 dfnew = df[df["UL"] == "HSI"]
@@ -53,7 +56,7 @@ dfnew = dfnew[dfnew[dfnew.columns[9]] > 1]
 dfnew = dfnew.sort_values([df.columns[2],df.columns[10]], ascending =True)
 dfnew["updated"]= np.datetime64(dt.date.today())
 
-print('csv updated...reading from sql')
+logger.info('csv updated...reading from sql')
 #sql
 engine = sql.create_engine('mysql+mysqldb://Cbbc:Admin!23456@nassgcy.synology.me:9000/DW')
 
@@ -63,7 +66,7 @@ connection = engine.connect()
 tic = tm.time()
 dfold= pd.read_sql_table("dw",connection, index_col='index')
 toc = tm.time()
-print ('warrant_sql - time used maria(read):  '+str(round((toc-tic),2))+'s')
+logger.info(f'warrant_sql - time used maria(read):  {str(round((toc-tic),2))}s')
 #print(engine.table_names())
 
 list_of_dates = dfold['updated'].unique()
@@ -74,16 +77,16 @@ dfcomb=dfold.append(dfnew)
 
 tic = tm.time()
 dfcomb.drop_duplicates(inplace=True)
-if (not dfcomb.equals(dfold)) and len(dfnew)>0:   #if new df 0, that probably is holiday
-    print('database need updating')
-    dfcomb.to_sql("DW",connection,if_exists='replace')
-    toc = tm.time()
-    print ('time used maria(write): '+str(round((toc-tic),2))+'s')
-connection.close()
-engine.dispose()
+    if (not dfcomb.equals(dfold)) and len(dfnew)>0:
+        logger.info('database need updating')
+        dfcomb.to_sql("DW",connection,if_exists='replace')
+        toc = tm.time()
+        logger.info(f'time used maria(write): {str(round((toc-tic),2))}s')
+    connection.close()
+    engine.dispose()
 
 
-print('database operation ended')
+logger.info('database operation ended')
 #
 
 import src.core.api_bloomberg as bw

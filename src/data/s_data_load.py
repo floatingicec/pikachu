@@ -12,6 +12,8 @@ import src.core.api_bloomberg as bw
 from src.core.cfg_base import (bbg_dict, wind_dict, default_csv_path, sql_string, sql_maria)
 import re
 import duckdb
+import logging
+logger = logging.getLogger(__name__)
 
 # ============================================================================
 # DuckDB Configuration (File-based for RiskV analytics)
@@ -45,7 +47,7 @@ def query_duckdb(sql: str, params: list = None) -> pd.DataFrame:
         con.close()
         return result
     except Exception as e:
-        print(f"[s_data_load] query_duckdb error: {e}")
+        logger.error(f"[s_data_load] query_duckdb error: {e}")
         return pd.DataFrame()
 
 
@@ -68,14 +70,14 @@ def sync_riskv_to_duckdb():
                 df = pd.read_sql(f"SELECT * FROM {RISKV_DB}.{table}", engine)
                 if not df.empty:
                     con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM df")
-                    print(f"[s_data_load] Synced {len(df)} rows → DuckDB.{table}")
+                    logger.info(f"[s_data_load] Synced {len(df)} rows → DuckDB.{table}")
             except Exception as e:
-                print(f"[s_data_load] Sync warning for {table}: {e}")
+                logger.warning(f"[s_data_load] Sync warning for {table}: {e}")
         
         engine.dispose()
-        print("[s_data_load] RiskV sync to DuckDB complete.")
+        logger.info("[s_data_load] RiskV sync to DuckDB complete.")
     except Exception as e:
-        print(f"[s_data_load] DuckDB sync error: {e}")
+        logger.error(f"[s_data_load] DuckDB sync error: {e}")
 
 def load_from_duckdb(table: str, conditions: str = None, limit: int = 10000) -> pd.DataFrame:
     """Load data from DuckDB for fast analytical queries (thread-safe read-only)."""
@@ -85,7 +87,7 @@ def load_from_duckdb(table: str, conditions: str = None, limit: int = 10000) -> 
     sql += f" LIMIT {limit}"
     df = query_duckdb(sql)
     if not df.empty:
-        print(f"[s_data_load] DuckDB load: {table} | {len(df)} rows")
+        logger.info(f"[s_data_load] DuckDB load: {table} | {len(df)} rows")
     return df
 
 def load_ir_curves_duckdb(ccy=None, tenor=None, lookback_days=365):
@@ -110,7 +112,7 @@ def load_ir_curves_duckdb(ccy=None, tenor=None, lookback_days=365):
         df = con.sql(query, params).df()
         return df
     except Exception as e:
-        print(f"[s_data_load] load_ir_curves_duckdb error: {e}")
+        logger.error(f"[s_data_load] load_ir_curves_duckdb error: {e}")
         return pd.DataFrame()
 
 def load_fx_carry_duckdb(pair=None, lookback_days=252):
@@ -132,7 +134,7 @@ def load_fx_carry_duckdb(pair=None, lookback_days=252):
         df = con.sql(query, params).df()
         return df
     except Exception as e:
-        print(f"[s_data_load] load_fx_carry_duckdb error: {e}")
+        logger.error(f"[s_data_load] load_fx_carry_duckdb error: {e}")
         return pd.DataFrame()
 
 def load_risk_metrics_duckdb(portfolio_id='default', lookback_days=252):
@@ -149,7 +151,7 @@ def load_risk_metrics_duckdb(portfolio_id='default', lookback_days=252):
         df = con.sql(query, [portfolio_id, lookback_days]).df()
         return df
     except Exception as e:
-        print(f"[s_data_load] load_risk_metrics_duckdb error: {e}")
+        logger.error(f"[s_data_load] load_risk_metrics_duckdb error: {e}")
         return pd.DataFrame()
 
 # ============================================================================
@@ -197,7 +199,7 @@ class s_data_load:
                     df = pd.read_sql(text(query), conn, params={'symbol': code_, 'field': fld, 'start': sd, 'end': ed})
                     if not df.empty:
                         df = df.set_index('datetime').drop(columns=['symbol', 'INST', 'field'], errors='ignore')
-                        print(f"sdl: load_sql (unified) | symbol:{code_} | field:{fld} | shape:{df.shape} | last row: {df.index[-1]}")
+                        logger.info(f"sdl: load_sql (unified) | symbol:{code_} | field:{fld} | shape:{df.shape} | last row: {df.index[-1]}")
                         return df
             except Exception as e:
                 pass
@@ -209,13 +211,13 @@ class s_data_load:
                     df = pd.read_sql(text(legacy_q), conn, params={"start": sd, "end": ed})
                     if not df.empty:
                         df = df.set_index("datetime").drop(columns=["symbol", "INST", "field"], errors="ignore")
-                        print(f"sdl: load_sql (legacy) | code:{code_} | shape:{df.shape}")
+                        logger.info(f"sdl: load_sql (legacy) | code:{code_} | shape:{df.shape}")
                         return df
             except Exception:
                 pass
             return None
         except Exception as e:
-            print(f"sdl: load_sql error: {e}")
+            logger.error(f"sdl: load_sql error: {e}")
             return None
 
     @staticmethod
@@ -245,13 +247,13 @@ class s_data_load:
                             df_sym = df_bulk[df_bulk['symbol'] == sym].copy()
                             df_sym = df_sym.set_index('datetime').drop(columns=['symbol', 'INST', 'field'], errors='ignore')
                             result[sym] = df_sym
-                        print(f"sdl: load_sql_bulk | field:{fld} | tickers:{len(result)}/{len(codes)}")
+                        logger.info(f"sdl: load_sql_bulk | field:{fld} | tickers:{len(result)}/{len(codes)}")
                         return result
             except Exception as e:
-                print(f"sdl: load_sql_bulk error: {e}")
+                logger.error(f"sdl: load_sql_bulk error: {e}")
             return {}
         except Exception as e:
-            print(f"sdl: load_sql_bulk outer error: {e}")
+            logger.error(f"sdl: load_sql_bulk outer error: {e}")
             return {}
 
     @staticmethod
@@ -290,7 +292,7 @@ class s_data_load:
                     pass
             return True
         except Exception as e:
-            print(f"sdl: sql_need_upd error: {e}")
+            logger.error(f"sdl: sql_need_upd error: {e}")
             return True
     @staticmethod
     def load_bbg(code,start_date,end_date,period="D",fld=None,bdp=False):#cy  index has pytz
@@ -299,10 +301,10 @@ class s_data_load:
             s = re.split('\s+|\.',code)[-1]
             if period=="D" or period=='d':
                 if fld is None:
-                    print(f'Requesting daily data: {code}:OHLC')
+                    logger.info(f'Requesting daily data: {code}:OHLC')
                     df = bw.bdh(code, bbg_dict["flds"][s], start_date, end_date, [], [])
                 else:
-                    print(f'Requesting daily data: {code}:{fld}')
+                    logger.info(f'Requesting daily data: {code}:{fld}')
                     if not bdp:
                         df = bw.bdh(code, fld, start_date, end_date, [], [])
             if df is not None and not df.empty:
@@ -310,13 +312,13 @@ class s_data_load:
                     df.reset_index(inplace=True)
                     df.rename(columns=bbg_dict["column_dict"],inplace=True)
                     df.set_index('datetime',inplace=True)
-                    print(f"sdl: load_bbg | shape:{df.shape} | last row: {df.index[-1]}")
+                    logger.info(f"sdl: load_bbg | shape:{df.shape} | last row: {df.index[-1]}")
                 return df
             else:
-                print(f"sdl: load_bbg | ticker:{code} | field:{fld} | No data returned from BBG.")
+                logger.info(f"sdl: load_bbg | ticker:{code} | field:{fld} | No data returned from BBG.")
                 return None
         except Exception as e:
-            print(f"sdl: load bbg error for [{code}:{fld}]: {e}")
+            logger.error(f"sdl: load bbg error for [{code}:{fld}]: {e}")
             return None
     
     @staticmethod
@@ -332,7 +334,7 @@ class s_data_load:
             else:
                 flds = fld if isinstance(fld, list) else [fld]
             
-            print(f'Requesting bulk BBG data: {len(codes)} tickers | fields: {flds}')
+            logger.info(f'Requesting bulk BBG data: {len(codes)} tickers | fields: {flds}')
             df_bulk = bw.bdh(codes, flds, start_date, end_date, [], [])
             
             if df_bulk is not None and not df_bulk.empty:
@@ -359,13 +361,13 @@ class s_data_load:
                     df_copy.index.name = 'datetime'
                     result[codes[0]] = df_copy
                         
-                print(f"sdl: load_bbg_bulk | tickers found: {len(result)}/{len(codes)}")
+                logger.info(f"sdl: load_bbg_bulk | tickers found: {len(result)}/{len(codes)}")
                 return result
             else:
-                print(f"sdl: load_bbg_bulk | no data returned")
+                logger.info(f"sdl: load_bbg_bulk | no data returned")
                 return {}
         except Exception as e:
-            print(f"sdl: load_bbg_bulk error: {e}")
+            logger.error(f"sdl: load_bbg_bulk error: {e}")
             return {}
 
     @staticmethod
@@ -374,7 +376,7 @@ class s_data_load:
             w.start()  # 默认命令超时时间为120秒，如需设置超时时间可以加入waitTime参数，例如waitTime=60,即设置命令超时时间为60秒
             w.isconnected()  # 判断WindPy是否已经登录成功
         except Exception:
-            print("Pls connect Wind")
+            logger.warning("Pls connect Wind")
             return
         if period=="D":
             try:
@@ -389,8 +391,8 @@ class s_data_load:
                 dfw.index = pd.to_datetime(dfw.index)
                 return dfw
             except Exception as e:
-                print("sdl: load wind Error")
-                print(e)
+                logger.error("sdl: load wind Error")
+                logger.error(e)
                 return
     @staticmethod
     def load_csv(csv_fn,csv_path=default_csv_path):  #cy if index is pd datetime index. resampleing easier
@@ -399,8 +401,8 @@ class s_data_load:
             assert type(df.iloc[0,0])==pd.Timestamp
             df = df.dropna()
         except Exception as e:
-            print("sdl.load_csv: read csv failed from "+csv_path)
-            print(e)
+            logger.error("sdl.load_csv: read csv failed from "+csv_path)
+            logger.error(e)
             return
         #change all bbg/wind column names into vnpy column format but not vnpy table format
         df.rename(columns=bbg_dict["column_dict"],inplace=True)
@@ -417,8 +419,8 @@ class s_data_load:
                     result_df[name] = df.loc[:, y].iloc[:, 0]
                     df.drop(df.columns[y],axis=1,inplace=True) #to check
             except Exception as e:
-                print("read csv column allocation error")
-                print(e)
+                logger.error("read csv column allocation error")
+                logger.error(e)
                 return #只是防止CSV不具备某个参数的修正，所以不需要报错，并没有错
             # detect the freq of the file timeseries
         interval = result_df.index.to_series().diff().min()
@@ -481,7 +483,7 @@ class s_data_load:
         elif name == "X":
             data_set = self.X
         else:
-            print(f"Unknown dataset: {name}")
+            logger.warning(f"Unknown dataset: {name}")
             return None
 
         df = pd.read_csv(data_set['name'][number] + ".csv")
@@ -532,7 +534,7 @@ class s_data_load:
                 set_data['factor'][number].lower(): set_data['name'][number] + "_" + set_data['factor'][number] + "_" + set_data['index'][0]})
             return raw_data
         except (KeyError, TypeError, AttributeError) as e:
-            print(f"(warning): there is no the {getattr(self.Y, 'factor', [''])[0]} in your CSV - {e}")
+            logger.warning(f"(warning): there is no the {getattr(self.Y, 'factor', [''])[0]} in your CSV - {e}")
             return None
 
     @staticmethod

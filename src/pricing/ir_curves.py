@@ -21,6 +21,8 @@ from typing import Dict, List, Optional, Tuple, Union, Any
 from enum import Enum
 import warnings
 import os
+import logging
+logger = logging.getLogger(__name__)
 
 # Try to import QuantLib
 QUANTLIB_AVAILABLE = False
@@ -1030,9 +1032,9 @@ def build_all_curves(source: DataSource = DataSource.SAMPLE,
                 sql_connection=sql_connection,
                 csv_path=csv_path
             )
-            print(f"Built {ccy.value} curve successfully")
+            logger.info(f"Built {ccy.value} curve successfully")
         except Exception as e:
-            print(f"Failed to build {ccy.value} curve: {e}")
+            logger.error(f"Failed to build {ccy.value} curve: {e}")
     
     return cs
 

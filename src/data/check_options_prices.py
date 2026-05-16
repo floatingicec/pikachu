@@ -1,19 +1,22 @@
 
+import logging
 import src.core.api_bloomberg as bw
 
+logger = logging.getLogger(__name__)
+
 def check_options_prices():
-    print("Fetching PX_LAST for HSI Options chain...")
+    logger.info("Fetching PX_LAST for HSI Options chain...")
     query = "get(PX_LAST) for(options('HSI Index'))"
-    
+
     try:
         df = bw.bql(query)
         if df is not None:
-            print(f"Success! Retrieved prices for {len(df)} options.")
-            print(df.head(10))
+            logger.info(f"Success! Retrieved prices for {len(df)} options.")
+            logger.debug(df.head(10))
         else:
-            print("Query returned None.")
+            logger.error("Query returned None.")
     except Exception as e:
-        print(f"Error: {e}")
+        logger.error(f"Error: {e}")
 
 if __name__ == "__main__":
     check_options_prices()

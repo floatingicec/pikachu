@@ -3,11 +3,14 @@ Monte Carlo FX Forward Simulation Module
 Simulate FX forward curve scenarios with carry analysis
 """
 
+import logging
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from typing import Optional, Dict, List, Tuple
+
+logger = logging.getLogger(__name__)
 
 
 def simulate_fx_paths(

@@ -9,6 +9,7 @@ Usage:
 
 from __future__ import annotations
 
+import logging
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -25,6 +26,8 @@ from ir_curves import (
     CurveSet, DataSource, Currency,
     build_all_curves, get_interest_rate_differential
 )
+
+logger = logging.getLogger(__name__)
 
 
 # Set page config
@@ -3628,7 +3631,7 @@ def render_signal_radar_tab():
                         if v < 0: return 'color: #ff1744; font-weight: bold'
                         elif v > 0: return 'color: #00c853; font-weight: bold'
                         return ''
-                    except:
+                    except ValueError:
                         return ''
                 return df.style.map(color_val).format("{:+.1f}")
             
@@ -3871,7 +3874,7 @@ def render_bond_issuance_tab():
                     elif days < 2555: return "5-7Y"
                     elif days < 3650: return "7-10Y"
                     else: return "10Y+"
-                except:
+                except Exception:
                     return None
             df_f['tenor_bucket'] = df_f.apply(_tenor_bucket, axis=1)
             df_f = df_f[df_f['tenor_bucket'].isin(sel_tenor)]

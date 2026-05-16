@@ -15,9 +15,9 @@ import datetime as dt
 try:
     import bql as bql_module
     bq = bql_module.Service()
-    print("bql natively imported successfully and Service initialized.")
+    logger.info("bql natively imported successfully and Service initialized.")
 except ModuleNotFoundError:
-    print("Error: The native module 'bql' could not be found.")
+    logger.error("Error: The native module 'bql' could not be found.")
     bq = None
 
 try:
@@ -112,8 +112,8 @@ def bdh(tickers_,field,date1=dt.datetime.now()-dt.timedelta(days=365),date2=dt.d
         con = get_connection()
         quotes=con.bdh(tickers_, field,date1,date2,ovrds=overrides,elms=elements,longdata=False)
     except Exception as e:
-        print("bw: bdh error")
-        print(e)
+        logger.error("bw: bdh error")
+        logger.error(e)
         return None
     if type(tickers_)==list:
         if len(tickers_)>1:
@@ -212,7 +212,7 @@ def beqs(namew="Core Capital Ratios",screen_typew="GLOBAL",optionw={"Group": "Ge
     if bq is not None and hasattr(bq, 'beqs'):
         return bq.beqs(namew,screen_type=screen_typew,option=optionw)
     else:
-        print("Error: beqs is not supported by the native BQL service module.")
+        logger.error("Error: beqs is not supported by the native BQL service module.")
         return None
     
 def bql(bqlstr, timeout=120000):
@@ -227,11 +227,11 @@ def bql(bqlstr, timeout=120000):
             res = bquery.bql(bqlstr)
             return res
         except Exception as e:
-            print(f"blp BQL Error: {e}")
+            logger.error(f"blp BQL Error: {e}")
 
     if bq is not None:
         try:
-            print("Falling back to native BQL service...")
+            logger.info("Falling back to native BQL service...")
             response = bq.execute(bqlstr)
             try:
                 return bql_module.combined_df(response).reset_index()
@@ -240,7 +240,7 @@ def bql(bqlstr, timeout=120000):
                     return response.to_df()
                 return response
         except Exception as e:
-            print(f"Native BQL fallback error: {e}")
+            logger.error(f"Native BQL fallback error: {e}")
 
     return None
 

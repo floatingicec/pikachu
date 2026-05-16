@@ -12,6 +12,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 import warnings
+import logging
+
+logger = logging.getLogger(__name__)
 
 from src.pricing.fx_carry_data import fetch_fx_data, fetch_all_pairs
 from src.pricing.fx_carry_tickers import FX_TICKERS
@@ -165,12 +168,12 @@ def run_all_regressions(pairs: Optional[List[str]] = None) -> List[ForecastResul
     
     results = []
     for pair in pairs:
-        print(f"Running regression for {pair}...")
+        logger.info(f"Running regression for {pair}...")
         result = run_regression(pair)
         if result is not None:
             results.append(result)
         else:
-            print(f"  WARNING: Regression failed for {pair}")
+            logger.warning(f"Regression failed for {pair}")
     
     return results
 

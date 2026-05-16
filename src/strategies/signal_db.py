@@ -12,6 +12,9 @@ import json
 
 from src.core.cfg_base import sql_maria
 from .signal_engine import Signal
+import logging
+
+logger = logging.getLogger(__name__)
 
 DB_NAME = "quant_signals"
 
@@ -76,7 +79,7 @@ def init_db():
         conn.commit()
         
     engine.dispose()
-    print(f"[signal_db] Database '{DB_NAME}' initialized.")
+    logger.info(f"[signal_db] Database '{DB_NAME}' initialized.")
 
 # =============================================================================
 # Signal CRUD
@@ -112,7 +115,7 @@ def save_signal(sig: Signal) -> bool:
         engine.dispose()
         return True
     except Exception as e:
-        print(f"[signal_db] save_signal error: {e}")
+        logger.error(f"[signal_db] save_signal error: {e}")
         engine.dispose()
         return False
 
@@ -161,11 +164,11 @@ def get_active_signals() -> pd.DataFrame:
     """Return all active (non-closed) signals."""
     engine = create_engine(sql_maria, echo=False)
     try:
-        df = pd.read_sql(f"SELECT * FROM {DB_NAME}.signals WHERE status='active' ORDER BY timestamp DESC", engine)
+        df = pd.read_sql(text(f"SELECT * FROM {DB_NAME}.signals WHERE status='active' ORDER BY timestamp DESC"), engine)
         engine.dispose()
         return df
     except Exception as e:
-        print(f"[signal_db] get_active_signals error: {e}")
+        logger.error(f"[signal_db] get_active_signals error: {e}")
         engine.dispose()
         return pd.DataFrame()
 
@@ -187,7 +190,7 @@ def get_signal_history(asset: str = None, strategy: str = None, days: int = 90) 
         engine.dispose()
         return df
     except Exception as e:
-        print(f"[signal_db] get_signal_history error: {e}")
+        logger.error(f"[signal_db] get_signal_history error: {e}")
         engine.dispose()
         return pd.DataFrame()
 
@@ -239,7 +242,7 @@ def close_signal(signal_id: str, exit_price: float, exit_reason: str) -> bool:
         engine.dispose()
         return True
     except Exception as e:
-        print(f"[signal_db] close_signal error: {e}")
+        logger.error(f"[signal_db] close_signal error: {e}")
         engine.dispose()
         return False
 
@@ -276,7 +279,7 @@ def _update_performance(strategy: str):
         conn.commit()
         engine.dispose()
     except Exception as e:
-        print(f"[signal_db] _update_performance error: {e}")
+        logger.error(f"[signal_db] _update_performance error: {e}")
         engine.dispose()
 
 
@@ -284,11 +287,11 @@ def get_strategy_performance() -> pd.DataFrame:
     """Return performance stats for all strategies."""
     engine = create_engine(sql_maria, echo=False)
     try:
-        df = pd.read_sql(f"SELECT * FROM {DB_NAME}.signal_performance ORDER BY strategy", engine)
+        df = pd.read_sql(text(f"SELECT * FROM {DB_NAME}.signal_performance ORDER BY strategy"), engine)
         engine.dispose()
         return df
     except Exception as e:
-        print(f"[signal_db] get_strategy_performance error: {e}")
+        logger.error(f"[signal_db] get_strategy_performance error: {e}")
         engine.dispose()
         return pd.DataFrame()
 
@@ -319,7 +322,7 @@ def get_equity_curve(strategy: str = None, days: int = 90) -> pd.DataFrame:
         engine.dispose()
         return df
     except Exception as e:
-        print(f"[signal_db] get_equity_curve error: {e}")
+        logger.error(f"[signal_db] get_equity_curve error: {e}")
         engine.dispose()
         return pd.DataFrame()
 

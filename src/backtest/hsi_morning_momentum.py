@@ -22,6 +22,9 @@ import backtrader as bt
 from datetime import time, datetime
 import pandas as pd
 import numpy as np
+import logging
+
+logger = logging.getLogger(__name__)
 # For loading data from Bloomberg/CSV
 try:
     from src.pricing.c_vari import c_vari
@@ -433,7 +436,7 @@ def run_backtest(
     elif data_source == 'csv':
         if csv_path is None:
             # Generate sample data if no CSV
-            print("No CSV path provided, generating sample data...")
+            logger.info("No CSV path provided, generating sample data...")
             data = generate_sample_hsi_data()
         else:
             data = load_hsi_data_from_csv(csv_path)
@@ -450,7 +453,7 @@ def run_backtest(
     if end_date:
         data = data[data.index <= pd.Timestamp(end_date)]
     
-    print(f"Loaded {len(data)} bars from {data.index[0]} to {data.index[-1]}")
+    logger.info(f"Loaded {len(data)} bars from {data.index[0]} to {data.index[-1]}")
     
     # Create Cerebro
     cerebro = bt.Cerebro()
@@ -476,25 +479,25 @@ def run_backtest(
     cerebro.addanalyzer(bt.analyzers.TradeAnalyzer, _name='trades')
     
     # Run backtest
-    print(f'\nStarting Portfolio Value: {cerebro.broker.getvalue():,.2f}')
+    logger.info(f'\nStarting Portfolio Value: {cerebro.broker.getvalue():,.2f}')
     results = cerebro.run()
-    print(f'Final Portfolio Value: {cerebro.broker.getvalue():,.2f}')
+    logger.info(f'Final Portfolio Value: {cerebro.broker.getvalue():,.2f}')
     
     # Get analysis
     strat = results[0]
     
-    print('\n=== Backtest Results ===')
-    print(f"Sharpe Ratio: {strat.analyzers.sharpe.get_analysis().get('sharperatio', 'N/A')}")
-    print(f"Max Drawdown: {strat.analyzers.drawdown.get_analysis().get('max', {}).get('drawdown', 0):.2f}%")
-    print(f"Total Return: {strat.analyzers.returns.get_analysis().get('rtot', 0):.2%}")
+    logger.info('\n=== Backtest Results ===')
+    logger.info(f"Sharpe Ratio: {strat.analyzers.sharpe.get_analysis().get('sharperatio', 'N/A'):.4f}")
+    logger.info(f"Max Drawdown: {strat.analyzers.drawdown.get_analysis().get('max', {}).get('drawdown', 0):.2f}%")
+    logger.info(f"Total Return: {strat.analyzers.returns.get_analysis().get('rtot', 0):.2%}")
     
     # Trade analysis
     trade_analysis = strat.analyzers.trades.get_analysis()
     if 'total' in trade_analysis:
         total_trades = trade_analysis['total'].get('total', 0)
         won_trades = trade_analysis['won'].get('total', 0)
-        print(f"Total Trades: {total_trades}")
-        print(f"Win Rate: {won_trades/total_trades*100:.1f}%" if total_trades > 0 else "N/A")
+        logger.info(f"Total Trades: {total_trades}")
+        logger.info(f"Win Rate: {won_trades/total_trades*100:.1f}%" if total_trades > 0 else "N/A")
     
     return cerebro, results
 

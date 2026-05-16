@@ -11,6 +11,9 @@ import matplotlib.ticker as mticker
 import numpy as np
 import pandas as pd
 import datetime as dt
+import logging
+
+logger = logging.getLogger(__name__)
 #import talib as ta
 
 
@@ -105,5 +108,5 @@ def intra_plot(f_input : str ='csv/CNH_bdbar.csv',f_output='png/CNH.png',freq:in
     plt.gcf().savefig(f_output, dpi = 200)
     plt.show()
     
-    print("intra_plot end")     
+    logger.info("intra_plot end")     
 

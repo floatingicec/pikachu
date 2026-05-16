@@ -12,8 +12,11 @@ from sqlalchemy import create_engine, text
 import pandas as pd
 from datetime import datetime, date
 import duckdb
+import logging
 
 from src.core.cfg_base import sql_maria
+
+logger = logging.getLogger(__name__)
 
 DB_NAME = "riskv"
 DUCKDB_PATH = "U:/pythonN/riskv.duckdb"
@@ -101,7 +104,7 @@ def create_database():
         conn.execute(text(f"CREATE DATABASE IF NOT EXISTS {DB_NAME}"))
         conn.commit()
     
-    print(f"[riskv_db] Database '{DB_NAME}' created/verified.")
+    logger.info(f"[riskv_db] Database '{DB_NAME}' created/verified.")
     return engine
 
 def create_tables(engine):
@@ -303,7 +306,7 @@ def create_tables(engine):
         
         conn.commit()
     
-    print(f"[riskv_db] All tables created in '{DB_NAME}' database.")
+    logger.info(f"[riskv_db] All tables created in '{DB_NAME}' database.")
 
 def seed_data(engine):
     """Pre-populate reference data tables."""
@@ -325,7 +328,7 @@ def seed_data(engine):
         
         conn.commit()
     
-    print(f"[riskv_db] Seeded {len(MARKET_CONVENTIONS)} market conventions and {len(BENCHMARK_RATES)} benchmark rates.")
+    logger.info(f"[riskv_db] Seeded {len(MARKET_CONVENTIONS)} market conventions and {len(BENCHMARK_RATES)} benchmark rates.")
 
 def init_duckdb():
     """Initialize DuckDB file with same schema."""
@@ -345,31 +348,51 @@ def init_duckdb():
     con.execute("CREATE INDEX IF NOT EXISTS idx_risk_metrics_date ON risk_metrics(metric_date)")
     
     con.close()
-    print(f"[riskv_db] DuckDB file initialized at {DUCKDB_PATH}")
+    logger.info(f"[riskv_db] DuckDB file initialized at {DUCKDB_PATH}")
 
 def sync_to_duckdb(engine):
     """Sync historical data from MariaDB to DuckDB."""
     con = duckdb.connect(DUCKDB_PATH)
     
     tables = ['ir_deposits', 'ir_swaps', 'ir_curves', 'fx_forwards', 'fx_carry_analysis', 'risk_metrics', 'vol_surfaces']
-    
+    allowed_tables = set(tables)
+
     for table in tables:
+        if table not in allowed_tables:
+            continue
         try:
             df = pd.read_sql(f"SELECT * FROM {DB_NAME}.{table}", engine)
             if not df.empty:
                 con.execute(f"DELETE FROM {table}")
                 con.execute(f"INSERT INTO {table} SELECT * FROM df")
-                print(f"[riskv_db] Synced {len(df)} rows to DuckDB.{table}")
+                logger.info(f"[riskv_db] Synced {len(df)} rows to DuckDB.{table}")
         except Exception as e:
-            print(f"[riskv_db] Warning: Could not sync {table}: {e}")
+            logger.warning(f"[riskv_db] Could not sync {table}: {e}")
     
     con.close()
 
 def init_db():
     """Main initialization function."""
-    print("=" * 60)
-    print("RiskV Database Initialization")
-    print("=" * 60)
+    logger.info("=" * 60)
+    logger.info("RiskV Database Initialization")
+    logger.info("=" * 60)
+    
+    logger.info("\n[1/5] Creating database...")
+    
+    logger.info("\n[2/5] Creating tables...")
+    
+    logger.info("\n[3/5] Seeding reference data...")
+    
+    logger.info("\n[4/5] Initializing DuckDB...")
+    
+    logger.info("\n[5/5] Syncing to DuckDB...")
+    
+    
+    logger.info("\n" + "=" * 60)
+    logger.info("RiskV Database Initialization Complete!")
+    logger.info(f"MariaDB: {DB_NAME} database")
+    logger.info(f"DuckDB: {DUCKDB_PATH}")
+    logger.info("=" * 60)
     
     print("\n[1/5] Creating database...")
     engine = create_database()

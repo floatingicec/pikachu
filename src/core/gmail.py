@@ -1,4 +1,8 @@
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 def send_gmail(data,to_email="carson.python@gmail.com"):
     import pandas as pd
     import smtplib
@@ -62,5 +66,5 @@ def send_gmail(data,to_email="carson.python@gmail.com"):
             server.sendmail(msg['From'],msg['To'],msg.as_string())
             server.quit()
     except Exception as e:
-        print(e)
+        logger.error(e)
 

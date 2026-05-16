@@ -14,6 +14,8 @@ import re
 import scipy.stats as stats
 from scipy.stats import f_oneway
 import math
+import logging
+logger = logging.getLogger(__name__)
 
 class s_data_analysis:
 
@@ -45,7 +47,7 @@ class s_data_analysis:
             try:
                 result=df_in[df_in.columns[0]].apply(lambda y: eval(reconstruct))
             except Exception as e:
-                print(e)
+                logger.error(e)
                 return None
         return result
     
@@ -167,8 +169,8 @@ class s_data_analysis:
             res[str(t)] = pd.pivot_table(dfq,values='cumv',index='time',aggfunc='mean')
         
         pct = round(res.dropna().iloc[[-1]]/res.dropna().iloc[-1,3],3)
-        print(f"Nth average as a percentage of last 30 days average")
-        print(pct)
+        logger.info(f"Nth average as a percentage of last 30 days average")
+        logger.info(pct)
         
         
         #last24
@@ -381,7 +383,7 @@ class s_data_analysis:
             report_df['contrib_pct'] = (report_df['cum_return'] - 1) / (abs(report_df['cum_return'] - 1).sum())
             report_df = report_df.T
         except Exception as e:
-            print(f"Session analysis failed: {e}")
+            logger.error(f"Session analysis failed: {e}")
             return None
 
         # 1. Timeline of cumulative returns
@@ -412,7 +414,7 @@ class s_data_analysis:
             for other in other_cols:
                 stat, p = f_oneway(result_df[col_name], result_df[other])
                 if p > 0.05:
-                    print(f"Note: Session {col_name} is NOT significantly different from {other} (p={p:.2f})")
+                    logger.info(f"Note: Session {col_name} is NOT significantly different from {other} (p={p:.2f})")
 
         return round(final_report, 4)
     
@@ -430,14 +432,14 @@ class s_data_analysis:
         try:
             assert len(event_list) > 0  #如果event_list为空则返回，历史没有这一场景        
         except AssertionError as ae:
-            print("(error): sda.historical.event list is empty")
-            print(ae)
+            logger.error("(error): sda.historical.event list is empty")
+            logger.error(ae)
             return
         try:
             assert '[' in str(period) and ']' in str(period) #如果event_list为空则返回，历史没有这一场景        
         except AssertionError as ae1:
-            print("(error): sda.historical.period not a list")
-            print(ae1)
+            logger.error("(error): sda.historical.period not a list")
+            logger.error(ae1)
             return
         #parse the list as a string. find the numbers only
         try:
@@ -447,8 +449,8 @@ class s_data_analysis:
             ls_num = list(np.array(s.findall(str_p)).astype(int))
             assert len(ls_notnum)-1 == len(ls_num)
         except Exception as e:
-            print("(error) sda:historical parse period string error")
-            print(e)
+            logger.error("(error) sda:historical parse period string error")
+            logger.error(e)
             return
         for event_date in event_list: #pd.to_datetime(event_list, format='%Y-%m-%d'):
             try:
@@ -456,7 +458,7 @@ class s_data_analysis:
                 cur_i = dfsub[dfsub[lb] >= event_date].index.values[0]
                 dfsub['relative'] = dfsub.index-cur_i
             except Exception:
-                print(f"(prompt): target data no overlap with {event_date}")
+                logger.warning(f"(prompt): target data no overlap with {event_date}")
                 continue
             #each pass we get the list of forward dates  
             if ':' in str(period): #mode 1 period list otherwise mode 2 [1,2,3,4,5]
@@ -471,8 +473,8 @@ class s_data_analysis:
                 try:                
                     assert type(p)==np.int32 or type(p)==int
                 except Exception as e:
-                    print("(error) : sda:historical")
-                    print(e)
+                    logger.error("(error) : sda:historical")
+                    logger.error(e)
                 value=np.nan
                 try: #calculate the value by slicing
                     if p==0:
@@ -518,8 +520,8 @@ class s_data_analysis:
                         elif mode == "MIN":
                             value = tempdf[c1lb].min()
                 except Exception as e:
-                    print("(warning): sda:historical calculate sub performance error")
-                    print(e)
+                    logger.warning("(warning): sda:historical calculate sub performance error")
+                    logger.warning(e)
                 row_res.append(value)
             df_row=pd.DataFrame([row_res],index=[event_date],columns=ls_num) #list in will be a column. [[]] will be row
             dfres = pd.concat([dfres, df_row], axis=0)  #将每一次发生的列都concat到一起
@@ -544,14 +546,14 @@ class s_data_analysis:
         try:
             assert len(event_list) > 0  #如果event_list为空则返回，历史没有这一场景        
         except AssertionError as ae:
-            print("(error): sda.historical.event list is empty")
-            print(ae)
+            logger.error("(error): sda.historical.event list is empty")
+            logger.error(ae)
             return
         try:
             assert '[' in str(period) and ']' in str(period) #如果event_list为空则返回，历史没有这一场景        
         except AssertionError as ae1:
-            print("(error): sda.historical.period not a list")
-            print(ae1)
+            logger.error("(error): sda.historical.period not a list")
+            logger.error(ae1)
             return
         #parse the list as a string. find the numbers only
         try:
@@ -561,8 +563,8 @@ class s_data_analysis:
             ls_num = list(np.array(s.findall(str_p)).astype(int))
             assert len(ls_notnum)-1 == len(ls_num)
         except Exception as e:
-            print("(error) sda:historical parse period string error")
-            print(e)
+            logger.error("(error) sda:historical parse period string error")
+            logger.error(e)
             return
         
         for event_date in event_list: #pd.to_datetime(event_list, format='%Y-%m-%d'):
@@ -570,7 +572,7 @@ class s_data_analysis:
                 lb=dfsub.columns[0]
                 cur_i = dfsub[dfsub[lb] >= event_date].index.values[0]
             except Exception:
-                print(f"(prompt): target data no overlap with {event_date}")
+                logger.warning(f"(prompt): target data no overlap with {event_date}")
                 continue
             #each pass we get the list of forward dates  
             if ':' in str(period): #mode 1 period list otherwise mode 2 [1,2,3,4,5]
@@ -602,8 +604,8 @@ class s_data_analysis:
                         value = sdp.hist_ana(tempdf,mode)
                         #print(tempdf)
                 except Exception as e:
-                    print("(warning): sda:historical calculate sub performance error")
-                    print(e)
+                    logger.warning("(warning): sda:historical calculate sub performance error")
+                    logger.warning(e)
                 row_res.append(value)
             df_row=pd.DataFrame([row_res],index=[event_date],columns=ls_num) #list in will be a column. [[]] will be row
             dfres = pd.concat([dfres, df_row], axis=0)  #将每一次发生的列都concat到一起
@@ -1024,12 +1026,12 @@ class s_data_analysis:
     
     @staticmethod
     def info(A):
-        print('count :',A.count())
-        print('win rate :',int(sum(A>0)/A.count()*100))
-        print('median :',A.median())
-        print('mean :',round(A.mean(),4))
-        print('kurt :',round(A.kurt(),2))
-        print('skew :',round(A.skew(),2))
+        logger.info('count :',A.count())
+        logger.info('win rate :',int(sum(A>0)/A.count()*100))
+        logger.info('median :',A.median())
+        logger.info('mean :',round(A.mean(),4))
+        logger.info('kurt :',round(A.kurt(),2))
+        logger.info('skew :',round(A.skew(),2))
         return
 
     @staticmethod
@@ -1075,7 +1077,7 @@ class s_data_analysis:
             'Current Price': current_prices,
             'Return %': performance
         }).sort_values(by='Return %', ascending=False)
-        print(report)
+        logger.info(report)
         return data1
 
 

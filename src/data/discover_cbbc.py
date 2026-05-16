@@ -1,10 +1,12 @@
 
+import logging
 import src.core.api_bloomberg as bw
 
+logger = logging.getLogger(__name__)
+
 def discover_cbbc_fields():
-    # Ticker found from options('HSI Index') test
     sample_ticker = 'BBG0118LF442'
-    print(f"Discovering fields for sample CBBC: {sample_ticker}")
+    logger.info(f"Discovering fields for sample CBBC: {sample_ticker}")
     
     # Try to get common descriptive fields
     fields = [
@@ -14,17 +16,17 @@ def discover_cbbc_fields():
     ]
     
     query = f"get({', '.join(fields)}) for('{sample_ticker}')"
-    print(f"Query: {query}")
-    
+    logger.debug(f"Query: {query}")
+
     try:
         df = bw.bql(query)
         if df is not None:
-            print("\nMetadata found:")
-            print(df.transpose())
+            logger.info("\nMetadata found:")
+            logger.debug(df.transpose())
         else:
-            print("Failed to fetch metadata.")
+            logger.error("Failed to fetch metadata.")
     except Exception as e:
-        print(f"Error: {e}")
+        logger.error(f"Error: {e}")
 
 if __name__ == "__main__":
     discover_cbbc_fields()

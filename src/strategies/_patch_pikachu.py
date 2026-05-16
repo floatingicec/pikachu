@@ -1,5 +1,8 @@
 # Helper script to patch pikachu.py with new sections
 import os
+import logging
+
+logger = logging.getLogger(__name__)
 
 path = r'U:\PythonN\pikachu.py'
 with open(path, 'r', encoding='utf-8') as f:
@@ -34,9 +37,9 @@ except ImportError as e:\r
 if old_import in content:
     content = content.replace(old_import, new_import)
     changes += 1
-    print('OK: imports added')
-else:
-    print('SKIP: import block not found')
+        logger.info('OK: imports added')
+    else:
+        logger.debug('SKIP: import block not found')
 
 # 2. Add entries to SECTIONS list
 old_sections = '    ("\u2639\ufe0f RiskV",             "riskv"),\r\n    ("\U0001f916 AI",                  None),'
@@ -51,7 +54,7 @@ for old_s in [old_sections, old_sections2]:
         )
         content = content.replace(old_s, new_s)
         changes += 1
-        print('OK: SECTIONS updated')
+        logger.info('OK: SECTIONS updated')
         break
 else:
     # Try a simpler approach - find and replace
@@ -61,9 +64,9 @@ else:
             '("📈 RiskV",             "riskv"),\r\n    ("📡 COT Positioning",   "positioning"),\r\n    ("📅 Event Playbook",    "playbook"),\r\n    ("🤖 AI",'
         )
         changes += 1
-        print('OK: SECTIONS updated (alt)')
+        logger.info('OK: SECTIONS updated (alt)')
     else:
-        print('SKIP: SECTIONS not found')
+        logger.debug('SKIP: SECTIONS not found')
 
 # 3. Add SECTION_TITLES entries  
 old_titles = '    "cross_asset":  "📊 Cross-Asset Correlation",\r\n}'
@@ -72,9 +75,9 @@ new_titles = '    "cross_asset":  "📊 Cross-Asset Correlation",\r\n    "positi
 if old_titles in content:
     content = content.replace(old_titles, new_titles)
     changes += 1
-    print('OK: SECTION_TITLES updated')
-else:
-    print('SKIP: SECTION_TITLES not found')
+        logger.info('OK: SECTION_TITLES updated')
+    else:
+        logger.debug('SKIP: SECTION_TITLES not found')
 
 # 4. Add routing in _render_section
 old_routing = '    elif section == "cross_asset":\r\n        render_cross_asset_tab()'
@@ -83,11 +86,11 @@ new_routing = '    elif section == "cross_asset":\r\n        render_cross_asset_
 if old_routing in content:
     content = content.replace(old_routing, new_routing)
     changes += 1
-    print('OK: routing updated')
-else:
-    print('SKIP: routing not found')
+        logger.info('OK: routing updated')
+    else:
+        logger.debug('SKIP: routing not found')
 
 with open(path, 'w', encoding='utf-8') as f:
     f.write(content)
 
-print(f'Total changes: {changes}')
+logger.info(f'Total changes: {changes}')
