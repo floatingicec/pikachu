@@ -127,12 +127,13 @@ class s_data_analysis:
         #not using above cuz it calculate month start #1 - #30.. not mom
         dfsub1=pd.DataFrame()
         if ind=='year':
+            freq = 'ME' if pd.__version__ >= '2.2.0' else 'M'
             if agg=='mean':
-                dfsub1=dfsub.resample("M",on='datetime').last()
+                dfsub1=dfsub.resample(freq,on='datetime').last()
                 dfsub1['res']=dfsub1['close_price'].diff()
             elif agg=='range':
-                dfsub1=dfsub.resample("M",on='datetime').last()
-                dfsub1['res']=dfsub.resample("M",on='datetime')['high_price'].max()-dfsub.resample("M",on='datetime')['low_price'].min()
+                dfsub1=dfsub.resample(freq,on='datetime').last()
+                dfsub1['res']=dfsub.resample(freq,on='datetime')['high_price'].max()-dfsub.resample(freq,on='datetime')['low_price'].min()
                 
         else:
             ind='month'
@@ -1459,70 +1460,29 @@ class s_data_analysis:
             DataFrame with bubble regime labels
         """
         indicators = s_data_analysis.bubble_indicators(df, short_ma, long_ma, period)
-        
-        # Define regimes
-        regimes = []
-        
-        for idx, row in indicators.iterrows():
-            if pd.isna(row['price_ma_ratio']):
-                regimes.append('N/A')
-                continue
-            
-            # Calculate rolling bubble score
-            score = 0
-            
-            # MA crossover (price above both MAs)
-            if row['price_ma_ratio'] > 1.2:
-                score += 25
-            elif row['price_ma_ratio'] > 1.1:
-                score += 15
-            elif row['price_ma_ratio'] > 1.0:
-                score += 5
-            
-            # Momentum
-            if not pd.isna(row['momentum_3m']):
-                if row['momentum_3m'] > 0.3:
-                    score += 25
-                elif row['momentum_3m'] > 0.2:
-                    score += 15
-                elif row['momentum_3m'] > 0.1:
-                    score += 5
-            
-            # Distance from MA
-            if not pd.isna(row['distance_from_ma_pct']):
-                if row['distance_from_ma_pct'] > 50:
-                    score += 25
-                elif row['distance_from_ma_pct'] > 30:
-                    score += 15
-                elif row['distance_from_ma_pct'] > 10:
-                    score += 5
-            
-            # Volatility regime
-            if not pd.isna(row['volatility_annual']):
-                if row['volatility_annual'] < 0.1:
-                    score += 25
-                elif row['volatility_annual'] < 0.15:
-                    score += 15
-                elif row['volatility_annual'] < 0.2:
-                    score += 5
-            
-            # Classify regime
-            if score >= 80:
-                regime = 'Extreme Bubble'
-            elif score >= 60:
-                regime = 'Bubble Building'
-            elif score >= 40:
-                regime = 'Elevated'
-            elif score >= 20:
-                regime = 'Normal'
-            else:
-                regime = 'Undervalued'
-            
-            regimes.append(regime)
-        
+
+        pmr = indicators['price_ma_ratio']
+        mom = indicators['momentum_3m']
+        dist = indicators['distance_from_ma_pct']
+        vol = indicators['volatility_annual']
+
+        score = (
+            np.select([pmr > 1.2, pmr > 1.1, pmr > 1.0], [25, 15, 5], default=0) +
+            np.select([mom > 0.3, mom > 0.2, mom > 0.1], [25, 15, 5], default=0) +
+            np.select([dist > 50, dist > 30, dist > 10], [25, 15, 5], default=0) +
+            np.select([vol < 0.1, vol < 0.15, vol < 0.2], [25, 15, 5], default=0)
+        )
+
+        regimes = np.select(
+            [score >= 80, score >= 60, score >= 40, score >= 20],
+            ['Extreme Bubble', 'Bubble Building', 'Elevated', 'Normal'],
+            default='Undervalued'
+        )
+        regimes = np.where(pd.isna(pmr), 'N/A', regimes)
+
         result = indicators.copy()
         result['bubble_score'] = regimes
-        
+
         return result
     
     @staticmethod

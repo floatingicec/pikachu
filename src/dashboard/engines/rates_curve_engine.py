@@ -1,0 +1,179 @@
+import pandas as pd
+import plotly.graph_objects as go
+import datetime as _dt
+import logging
+
+logger = logging.getLogger(__name__)
+
+class RatesCurveEngine:
+    """
+    Engine for building QuantLib interest rate curves and generating presentation-ready charts.
+    """
+    
+    def __init__(self):
+        try:
+            import QuantLib as ql
+            from src.pricing.ir_curves import IRCurve, Currency, MarketData, create_sample_market_data
+            self.ql_available = True
+            self.IRCurve = IRCurve
+            self.Currency = Currency
+            self.MarketData = MarketData
+            self.create_sample_market_data = create_sample_market_data
+            self.ccy_map = {"USD": Currency.USD, "HKD": Currency.HKD, "CNH": Currency.CNH, "EUR": Currency.EUR, "SGD": Currency.SGD}
+            self.interp_map = {"Log-Linear (recommended)": "log_linear", "Linear": "linear", "Cubic": "cubic"}
+        except ImportError:
+            self.ql_available = False
+            logger.warning("[RatesCurveEngine] QuantLib not available.")
+
+    def build_manual_curve(self, sel_ccy: str, interp_label: str, manual_rows: list) -> dict:
+        if not self.ql_available:
+            return {'success': False, 'msg': 'QuantLib not installed.'}
+            
+        try:
+            currency = self.ccy_map[sel_ccy]
+            interp = self.interp_map[interp_label]
+
+            md = self.MarketData(
+                currency=currency,
+                valuation_date=_dt.date.today(),
+                source=1 # DataSource.SAMPLE = 1
+            )
+            for row in manual_rows:
+                tenor = str(row.get("tenor", "")).strip()
+                rate  = float(row.get("rate_pct", 0)) / 100.0
+                inst  = str(row.get("instrument", "Deposit"))
+                if not tenor:
+                    continue
+                if inst == "Deposit":
+                    md.add_deposit(tenor, rate)
+                else:
+                    md.add_swap(tenor, rate)
+
+            curve = self.IRCurve(currency, md)
+            curve.build_curve(interp)
+
+            _output_tenors = ["ON", "1M", "3M", "6M", "9M", "1Y", "18M",
+                              "2Y", "3Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"]
+
+            df_out = curve.get_curve_dataframe(_output_tenors)
+            display_df = df_out[["Tenor", "ZeroRatePct", "DiscountFactor", "ForwardRatePct"]].copy()
+            display_df.columns = ["Tenor", "Zero Rate (%)", "Discount Factor", "Forward Rate (%)"]
+            display_df["Zero Rate (%)"]   = display_df["Zero Rate (%)"].round(4)
+            display_df["Discount Factor"] = display_df["Discount Factor"].round(6)
+            display_df["Forward Rate (%)"] = display_df["Forward Rate (%)"].round(4)
+
+            # Zero rate chart
+            fig_z = go.Figure(go.Scatter(
+                x=display_df["Tenor"], y=display_df["Zero Rate (%)"],
+                mode="lines+markers", name="Zero Rate",
+                line=dict(color="#00d2ff", width=3, shape="spline"),
+                marker=dict(size=9, symbol="diamond"),
+            ))
+            fig_z.update_layout(
+                template="plotly_white", height=380,
+                title=f"{sel_ccy} Zero Rate Curve ({interp_label})",
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                xaxis_title="Tenor", yaxis_title="Zero Rate (%)",
+            )
+
+            # Discount factor chart
+            fig_d = go.Figure(go.Scatter(
+                x=display_df["Tenor"], y=display_df["Discount Factor"],
+                mode="lines+markers", name="Discount Factor",
+                line=dict(color="#f7971e", width=3, shape="spline"),
+                marker=dict(size=9, symbol="circle"),
+            ))
+            fig_d.update_layout(
+                template="plotly_white", height=340,
+                title=f"{sel_ccy} Discount Factor Curve",
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                xaxis_title="Tenor", yaxis_title="Discount Factor",
+            )
+            
+            return {
+                'success': True,
+                'df': display_df,
+                'fig_z': fig_z,
+                'fig_d': fig_d
+            }
+        except Exception as e:
+            return {'success': False, 'msg': str(e)}
+
+    def build_auto_curve(self, sel_ccy: str, interp_label: str, data_mode: str) -> dict:
+        if not self.ql_available:
+            return {'success': False, 'msg': 'QuantLib not installed.'}
+            
+        try:
+            currency = self.ccy_map[sel_ccy]
+            interp = self.interp_map[interp_label]
+
+            if data_mode == "Bloomberg Live":
+                from src.pricing.ql_rates import ql_rates
+                curve_ticker_map = {
+                    "USD": "YCSW0490 Index", "HKD": "YCSW0065 Index",
+                    "EUR": "YCSW0045 Index", "CNH": "YCSW0030 Index", "SGD": "YCSW0086 Index"
+                }
+                ct = curve_ticker_map.get(sel_ccy, "YCSW0490 Index")
+                curve_dict = ql_rates.fetch_curve(ct)
+                if curve_dict:
+                    md = self.create_sample_market_data(currency) 
+                    md.swaps = [(k, v / 100) for k, v in curve_dict.items()]
+                else:
+                    md = self.create_sample_market_data(currency)
+            else:
+                md = self.create_sample_market_data(currency)
+
+            curve = self.IRCurve(currency, md)
+            curve.build_curve(interp)
+
+            # Display curve table
+            tenors = ["1M", "3M", "6M", "12M", "2Y", "3Y", "5Y", "7Y", "10Y"]
+            rows = []
+            today = _dt.date.today()
+            for t in tenors:
+                try:
+                    years_map = {"1M": 1/12, "3M": 0.25, "6M": 0.5, "12M": 1,
+                                "2Y": 2, "3Y": 3, "5Y": 5, "7Y": 7, "10Y": 10}
+                    y = years_map[t]
+                    df_t = _dt.date.fromordinal(today.toordinal() + int(y * 365))
+                    zero = curve.get_zero_rate(df_t) * 100
+                    disc = curve.get_discount_factor(df_t)
+                    rows.append({"Tenor": t, "Zero Rate (%)": round(zero, 4), "Discount Factor": round(disc, 6)})
+                except Exception:
+                    pass
+
+            df_curve = pd.DataFrame(rows)
+
+            # Plot zero curve
+            fig_c = go.Figure(go.Scatter(
+                x=df_curve["Tenor"], y=df_curve["Zero Rate (%)"],
+                mode="lines+markers", name="Zero Rate",
+                line=dict(color="#00d2ff", width=3, shape="spline"),
+                marker=dict(size=10, symbol="diamond")
+            ))
+            fig_c.update_layout(
+                template="plotly_white", height=400, title=f"{sel_ccy} Zero Curve",
+                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                xaxis_title="Tenor", yaxis_title="Zero Rate (%)"
+            )
+
+            # Forward rate matrix
+            fwd_pairs = [("1M", "3M"), ("3M", "6M"), ("6M", "12M"), ("1Y", "2Y"), ("2Y", "5Y"), ("5Y", "10Y")]
+            fwd_rows = []
+            for s, e in fwd_pairs:
+                try:
+                    fwd = curve.get_forward_rate_tenor(s, e) * 100
+                    fwd_rows.append({"Period": f"{s}x{e}", "Forward Rate (%)": round(fwd, 4)})
+                except Exception:
+                    pass
+                    
+            df_fwd = pd.DataFrame(fwd_rows)
+
+            return {
+                'success': True,
+                'df_curve': df_curve,
+                'df_fwd': df_fwd,
+                'fig_c': fig_c
+            }
+        except Exception as e:
+            return {'success': False, 'msg': str(e)}
