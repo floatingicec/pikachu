@@ -19,8 +19,6 @@ INDEX_COLS = "curve_key, as_of_date"
 
 ADD_INDEX_SQL = f"ALTER TABLE `{TABLE}` ADD INDEX `{INDEX_NAME}` (`{INDEX_COLS.replace(', ', '`, `')}`)"
 
-DROP_INDEX_SQL = f"ALTER TABLE `{TABLE}` DROP INDEX IF EXISTS `{INDEX_NAME}`"
-
 
 def main():
     engine = create_engine(f"{sql_string}{DB}", echo=False)
