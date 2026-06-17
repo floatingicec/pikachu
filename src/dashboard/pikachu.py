@@ -9,6 +9,10 @@ Usage:
 
 from __future__ import annotations
 
+import sys, os
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
+if project_root not in sys.path: sys.path.insert(0, project_root)
+
 import logging
 import streamlit as st
 import pandas as pd
@@ -69,8 +73,10 @@ st.set_page_config(
 from sqlalchemy import create_engine, text, inspect
 import sys
 import os
-sys.path.append('U:/PythonN')
-os.chdir('U:/pythonN')
+from pathlib import Path
+PROJECT_ROOT = str(Path(__file__).resolve().parent.parent.parent)
+sys.path.append(PROJECT_ROOT)
+os.chdir(PROJECT_ROOT)
 from src.core.cfg_base import sql_string, sql_maria, sql_fast, MINIMAX_API_KEY, MINIMAX_BASE_URL, MINIMAX_MODEL
 from src.data.s_sql import sql_tbl
 
@@ -129,6 +135,14 @@ except ImportError as e:
     def render_macro_monitor_tab():
         st.warning("Macro Monitor tab not available. Check src/dashboard/macro_monitor_tab.py")
 
+# Macro Surprise Momentum
+try:
+    from src.dashboard.macro_surprise_tab import render_macro_surprise_tab
+except ImportError as e:
+    print(f"[pikachu] Macro Surprise tab not available: {e}")
+    def render_macro_surprise_tab():
+        st.warning("Macro Surprise tab not available. Check src/dashboard/macro_surprise_tab.py")
+
 # Seasonality Scanner
 try:
     from src.dashboard.seasonality_tab import render_seasonality_scanner
@@ -137,6 +151,14 @@ except ImportError as e:
     def render_seasonality_scanner():
         st.warning("Seasonality tab not available.")
 
+# Central Bank Policy Divergence
+try:
+    from src.dashboard.cb_policy_tab import render_cb_policy_tab
+except ImportError as e:
+    print(f"[pikachu] CB Policy tab not available: {e}")
+    def render_cb_policy_tab():
+        st.warning("CB Policy tab not available. Check src/dashboard/cb_policy_tab.py")
+
 # Strategy Backtester
 try:
     from src.dashboard.backtest_tab import render_backtest_tab
@@ -144,6 +166,14 @@ except ImportError as e:
     print(f"[pikachu] Backtest tab not available: {e}")
     def render_backtest_tab():
         st.warning("Backtest tab not available.")
+
+# Vision Quant Scorer
+try:
+    from src.dashboard.vision_quant_tab import render_vision_quant_tab
+except ImportError as e:
+    print(f"[pikachu] Vision Quant tab not available: {e}")
+    def render_vision_quant_tab():
+        st.warning("Vision Quant tab not available.")
 
 # Session state for caching data across tab switches (much faster than reloading)
 if 'db_cache' not in st.session_state:
@@ -174,6 +204,8 @@ from src.dashboard.utils import (
 )
 
 from src.dashboard.database_tab import render_database_tab
+from src.dashboard.curve_browser_tab import render_curve_browser_tab
+from src.dashboard.curve_monitor_tab import render_curve_monitor_tab
 
 
 # ============================================================================
@@ -184,129 +216,136 @@ def render_worksheet_tab():
     """Render the c_ws Worksheet Dashboard tab."""
     st.title("📋 Worksheet Dashboard")
     
-    # Option to load from database or Bloomberg
-    data_source = st.radio("Data Source", ["Database (Fast)", "Bloomberg (Slow)"], key="ws_source")
+    if not HAS_CWS:
+        st.warning("c_ws module not available")
+        return
+        
+    # Session state
+    if 'ws_initialized' not in st.session_state:
+        st.session_state.selected_worksheet = "China_macro"
+        st.session_state.selected_ticker = None
+        st.session_state.chart_tickers = []
+        st.session_state.ws_initialized = True
     
-    if data_source == "Database (Fast)":
-        # Load from database
-        with st.expander("📂 Select Data from Database", expanded=True):
-            tables_dict = get_cached_tables()
+    # Worksheet names
+    worksheet_names = [
+        "China_macro", "china_Cross_border_etf", "chinanat_team",
+        "robotics stocks", "Taiwan lifer", "hks", "USA",
+        "bond_futures", "onvol", "cpi_last6"
+    ]
+    
+    selected_worksheet = st.selectbox("Select Worksheet", worksheet_names, 
+                                       index=worksheet_names.index(st.session_state.selected_worksheet),
+                                       key="ws_selector")
+    st.session_state.selected_worksheet = selected_worksheet
+    
+    # Option to load from database or Bloomberg
+    data_source = st.radio("Data Source Options", ["Database Cache (Fast)", "Force Bloomberg Update (Slow)"], key="ws_source")
+    
+    # Date range
+    days_option = st.select_slider("Timeseries Period", options=[30, 60, 90, 180, 365, 730],
+                                    value=365, format_func=lambda x: f"{x} days")
+    
+    # Load Worksheet Configs from JSON
+    import json
+    import os
+    from pathlib import Path
+    PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+    worksheet_json_path = os.path.join(str(PROJECT_ROOT), "json", "worksheets.json")
+    
+    try:
+        with open(worksheet_json_path, "r") as f:
+            worksheet_configs = json.load(f)
+    except Exception:
+        worksheet_configs = {}
+        st.error("Could not load worksheets.json")
+
+    # Worksheet Configuration UI (Collapsible)
+    with st.expander("⚙️ Edit Worksheet Tickers", expanded=False):
+        st.write(f"Add, remove, or edit tickers for **{selected_worksheet}** directly in the grid below:")
+        current_tickers = worksheet_configs.get(selected_worksheet, [])
+        
+        # Use Streamlit's native data_editor for an Excel-like grid experience
+        ticker_df = pd.DataFrame({"Ticker": current_tickers})
+        
+        edited_df = st.data_editor(
+            ticker_df, 
+            num_rows="dynamic", 
+            width="stretch",
+            key=f"editor_{selected_worksheet}"
+        )
+        
+        if st.button("Save & Reload Worksheet"):
+            # Extract cleaned list from the edited dataframe
+            new_tickers = edited_df["Ticker"].dropna().astype(str).str.strip().tolist()
+            new_tickers = [t for t in new_tickers if t] # remove empty strings
             
-            col_ws1, col_ws2 = st.columns(2)
-            with col_ws1:
-                selected_db = st.selectbox("Database", list(tables_dict.keys()), key="ws_db")
-            with col_ws2:
-                tables = tables_dict.get(selected_db, [])
-                selected_table = st.selectbox("Table", tables, key="ws_table") if tables else st.warning("No tables")
+            worksheet_configs[selected_worksheet] = new_tickers
             
-            if tables and selected_table:
-                limit = st.number_input("Rows to load", 100, 10000, 2000, key="ws_limit")
-                
-                with st.spinner(f"Loading {selected_table}..."):
-                    df = load_data_from_db(selected_db, selected_table, limit)
-                
-                if not df.empty:
-                    st.success(f"Loaded {len(df)} rows")
-                    st.dataframe(df.head(20), use_container_width=True, height=300)
+            try:
+                with open(worksheet_json_path, "w") as f:
+                    json.dump(worksheet_configs, f, indent=4)
+                st.rerun() # Instantly reload the app with the new data
+            except Exception as e:
+                st.error(f"Failed to save: {e}")
+
+    # Load worksheet via a cached function
+    @st.cache_resource(show_spinner=False)
+    @st.cache_resource(ttl=3600, show_spinner=False)
+    def load_worksheet(worksheet_name, ds, days, tickers_tuple):
+        ws = c_ws(worksheet_name)
+        if tickers_tuple:
+            ws.tickers = list(tickers_tuple)
+            
+        if ds == "Force Bloomberg Update (Slow)":
+            ws.ref1(upload=True, days=days)
+        else:
+            ws.ref(upload=False, days=days)
+        ws.res()
+        return ws
+
+    try:
+        current_tickers_tuple = tuple(worksheet_configs.get(selected_worksheet, []))
+        
+        with st.spinner(f"Loading worksheet {selected_worksheet} ({data_source})..."):
+            ws = load_worksheet(selected_worksheet, data_source, days_option, current_tickers_tuple)
+        
+        if ws.ressheet is not None:
+            st.dataframe(ws.ressheet, width='stretch', height=300)
+            
+            # Simple chart
+            st.subheader("📈 Timeseries Chart")
+            
+            # Ticker input
+            ticker_input = st.text_input("Enter ticker for chart (e.g., CNH Curncy)")
+            
+            if ticker_input:
+                try:
+                    from src.pricing.c_vari import c_vari
+                    var = c_vari(ticker_input, days1=days_option)
+                    var.ref()
                     
-                    # Chart
-                    st.subheader("📈 Chart")
-                    if 'close_price' in df.columns:
+                    if var.df_raw is not None:
                         fig = go.Figure()
                         fig.add_trace(go.Scatter(
-                            x=df.index,
-                            y=df['close_price'],
+                            x=var.df_raw.index,
+                            y=var.df_raw['close'] if 'close' in var.df_raw.columns else var.df_raw.iloc[:, 0],
                             mode='lines',
-                            name='close_price'
+                            name=ticker_input
                         ))
                         fig.update_layout(
-                            title=f"{selected_table} - Price Chart",
+                            title=f"{ticker_input} - {days_option} days",
                             xaxis_title="Date",
                             yaxis_title="Price",
                             template="plotly_white",
                             paper_bgcolor="rgba(0,0,0,0)",
                             plot_bgcolor="rgba(0,0,0,0)"
                         )
-                        st.plotly_chart(fig, use_container_width=True)
-    else:
-        # Bloomberg (original slow method)
-        if not HAS_CWS:
-            st.warning("c_ws module not available")
-            return
-        
-        # Session state
-        if 'ws_initialized' not in st.session_state:
-            st.session_state.selected_worksheet = "China_macro"
-            st.session_state.selected_ticker = None
-            st.session_state.chart_tickers = []
-            st.session_state.ws_initialized = True
-        
-        # Worksheet names
-        worksheet_names = [
-            "China_macro", "china_Cross_border_etf", "chinanat_team",
-            "robotics stocks", "Taiwan lifer", "hks", "USA",
-            "bond_futures", "onvol", "cpi_last6"
-        ]
-        
-        selected_worksheet = st.selectbox("Select Worksheet", worksheet_names, 
-                                           index=worksheet_names.index(st.session_state.selected_worksheet),
-                                           key="ws_selector")
-        st.session_state.selected_worksheet = selected_worksheet
-        
-        # Date range
-        days_option = st.select_slider("Timeseries Period", options=[30, 60, 90, 180, 365, 730],
-                                        value=365, format_func=lambda x: f"{x} days")
-        
-        # Load worksheet
-        try:
-            ws = c_ws(selected_worksheet)
-            
-            # Configure tickers
-            if selected_worksheet == "China_macro":
-                ws.tickers = ["CNH Curncy","CNH+12M Curncy",".SCSBA Index","CNRR007 Index",
-                              "HI1 Index","FCCNYFIX Index","CNYMUSD Index",".CHGOLD Index"]
-            # Add other configs as needed...
-            
-            with st.spinner("Loading worksheet... (this may take a while)"):
-                ws.ref()
-                ws.res()
-            
-            if ws.ressheet is not None:
-                st.dataframe(ws.ressheet, use_container_width=True, height=300)
-                
-                # Simple chart
-                st.subheader("📈 Timeseries Chart")
-                
-                # Ticker input
-                ticker_input = st.text_input("Enter ticker for chart (e.g., CNH Curncy)")
-                
-                if ticker_input:
-                    try:
-                        from src.pricing.c_vari import c_vari
-                        var = c_vari(ticker_input, days1=days_option)
-                        var.ref()
-                        
-                        if var.df_raw is not None:
-                            fig = go.Figure()
-                            fig.add_trace(go.Scatter(
-                                x=var.df_raw.index,
-                                y=var.df_raw['close'] if 'close' in var.df_raw.columns else var.df_raw.iloc[:, 0],
-                                mode='lines',
-                                name=ticker_input
-                            ))
-                            fig.update_layout(
-                                title=f"{ticker_input} - {days_option} days",
-                                xaxis_title="Date",
-                                yaxis_title="Price",
-                                template="plotly_white",
-                                paper_bgcolor="rgba(0,0,0,0)",
-                                plot_bgcolor="rgba(0,0,0,0)"
-                            )
-                            st.plotly_chart(fig, use_container_width=True)
-                    except Exception as e:
-                        st.error(f"Error loading ticker: {e}")
-        except Exception as e:
-            st.error(f"Error loading worksheet: {e}")
+                        st.plotly_chart(fig, width='stretch')
+                except Exception as e:
+                    st.error(f"Error loading ticker: {e}")
+    except Exception as e:
+        st.error(f"Error loading worksheet: {e}")
 
 
 # ============================================================================
@@ -328,6 +367,7 @@ from src.dashboard.quantlib_tab import render_quantlib_tab
 # Tab 4: Data Analysis
 # ============================================================================
 
+@st.fragment
 def render_data_analysis_tab():
     """Render the Data Analysis tab."""
     st.title("📊 Data Analysis")
@@ -370,19 +410,32 @@ def render_data_analysis_tab():
                     df = st.session_state.da_data
     
     elif data_source == "Sample Data":
-        from src.dashboard.engines.data_analysis_engine import DataAnalysisEngine
-        engine = DataAnalysisEngine()
-        df = engine.generate_sample_data()
+        @st.cache_data
+        def load_sample_data():
+            from src.dashboard.engines.data_analysis_engine import DataAnalysisEngine
+            engine = DataAnalysisEngine()
+            return engine.generate_sample_data()
+        df = load_sample_data()
     else:
         uploaded = st.file_uploader("Upload CSV", type="csv", key="da_upload")
         if uploaded:
-            df = pd.read_csv(uploaded)
-            if 'datetime' in df.columns:
-                df['datetime'] = pd.to_datetime(df['datetime'])
-                df = df.set_index('datetime')
+            @st.cache_data
+            def load_uploaded_csv(uploaded_file):
+                df_up = pd.read_csv(uploaded_file)
+                if 'datetime' in df_up.columns:
+                    df_up['datetime'] = pd.to_datetime(df_up['datetime'])
+                    df_up = df_up.set_index('datetime')
+                return df_up
+            df = load_uploaded_csv(uploaded)
     
     if df is not None:
-        st.dataframe(df.head(5), use_container_width=True)
+        # PERFORMANCE FIX (Issue #6): Use proper dataframe pagination via column config
+        # This prevents Streamlit from trying to load 10,000+ DOM elements at once.
+        st.dataframe(
+            df, 
+            width='stretch', 
+            height=300, # Constrains height to enforce virtual scrolling
+        )
         
         # Analysis options
         st.subheader("2. Select Analysis")
@@ -408,27 +461,42 @@ def render_data_analysis_tab():
                 confidence = st.slider("Confidence Level", 0.90, 0.99, 0.95)
             
             if st.button("Calculate Risk Scores"):
-                try:
-                    from src.dashboard.engines.data_analysis_engine import DataAnalysisEngine
-                    engine = DataAnalysisEngine()
-                    result = engine.run_risk_scoring(df, periods, confidence)
-                    st.dataframe(result, use_container_width=True)
-                    
-                    # Visualize
-                    fig = go.Figure()
-                    fig.add_trace(go.Bar(
-                        x=result.index,
-                        y=result['VAR'],
-                        name='VAR Components'
-                    ))
-                    fig.update_layout(title="Risk Metrics", template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-                    st.plotly_chart(fig, use_container_width=True)
-                except Exception as e:
-                    st.error(f"Error: {e}")
+                with st.spinner("Calculating Risk Scores..."):
+                    try:
+                        from src.dashboard.engines.data_analysis_engine import DataAnalysisEngine
+                        engine = DataAnalysisEngine()
+                        result = engine.run_risk_scoring(df, periods, confidence)
+                        st.dataframe(result, width='stretch')
+                        
+                        # Visualize
+                        fig = go.Figure()
+                        fig.add_trace(go.Bar(
+                            x=result.index,
+                            y=result['VAR'],
+                            name='VAR Components'
+                        ))
+                        fig.update_layout(
+                            title="Risk Metrics", 
+                            template="plotly_white", 
+                            paper_bgcolor="rgba(0,0,0,0)", 
+                            plot_bgcolor="rgba(0,0,0,0)",
+                            margin=dict(l=20, r=20, t=40, b=20)
+                        )
+                        st.plotly_chart(fig, width='stretch')
+                    except Exception as e:
+                        st.error(f"Error calculating Risk Scores: {e}")
         
         elif analysis_type == "Bubble Detection":
             st.subheader("Market Bubble Detection")
             st.info("Bubble detection has been migrated to src/strategies/implementations")
+            try:
+                from src.strategies.implementations.bubble_detection import run_bubble_detection
+                if st.button("Run Bubble Detection"):
+                    with st.spinner("Running bubble detection..."):
+                        res = run_bubble_detection(df)
+                        st.dataframe(res, width='stretch')
+            except ImportError:
+                st.error("Bubble detection module not found in src/strategies/implementations/bubble_detection.py")
         
         elif analysis_type == "Historical Event Analysis":
             st.subheader("Historical Event Analysis")
@@ -447,7 +515,7 @@ def render_data_analysis_tab():
                     engine = DataAnalysisEngine()
                     dates_list = [d.strip() for d in event_dates.split(',')]
                     result = engine.run_historical_event_analysis(df, dates_list, ast.literal_eval(period), mode)
-                    st.dataframe(result, use_container_width=True)
+                    st.dataframe(result, width='stretch')
                 except Exception as e:
                     st.error(f"Error: {e}")
         
@@ -469,7 +537,7 @@ def render_data_analysis_tab():
                     result_css = engine.run_momentum_analysis(df, lb, zlb, avg)
                     
                     st.subheader("Cross-Sectional Z-Score")
-                    st.dataframe(result_css.tail(20), use_container_width=True)
+                    st.dataframe(result_css.tail(20), width='stretch')
                     
                     # Chart
                     if not result_css.empty:
@@ -481,7 +549,7 @@ def render_data_analysis_tab():
                                 name=col
                             ))
                         fig.update_layout(title="Momentum Signals", template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-                        st.plotly_chart(fig, use_container_width=True)
+                        st.plotly_chart(fig, width='stretch')
                 except Exception as e:
                     st.error(f"Error: {e}")
         
@@ -496,7 +564,7 @@ def render_data_analysis_tab():
                     engine = DataAnalysisEngine()
                     shock_list = [float(s.strip()) for s in shocks.split(',')]
                     result = engine.run_stress_test(df, shock_list)
-                    st.dataframe(result, use_container_width=True)
+                    st.dataframe(result, width='stretch')
                     
                     # Visualize
                     fig = go.Figure()
@@ -511,7 +579,7 @@ def render_data_analysis_tab():
                                      template="plotly_white",
                                      paper_bgcolor="rgba(0,0,0,0)",
                                      plot_bgcolor="rgba(0,0,0,0)")
-                    st.plotly_chart(fig, use_container_width=True)
+                    st.plotly_chart(fig, width='stretch')
                 except Exception as e:
                     st.error(f"Error: {e}")
 
@@ -524,363 +592,58 @@ from src.dashboard.monte_carlo_tab import render_monte_carlo_tab
 from src.dashboard.scenario_tab import render_scenario_tab
 from src.dashboard.fxvol_tab import render_fxvol_tab
 from src.dashboard.macro_scoring_tab import render_macro_scoring_tab
+from src.dashboard.vol_lab_tab import render_vol_lab_tab
+from src.dashboard.quantamental_tab import render_quantamental_tab
 
 
 # ============================================================================
 # Main App
 # ============================================================================
 
-DARK_THEME_CSS = """
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
+def load_css():
+    """Load custom CSS from assets file."""
+    css_path = os.path.join(os.path.dirname(__file__), "assets", "styles.css")
+    try:
+        with open(css_path, "r", encoding="utf-8") as f:
+            st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
+    except Exception as e:
+        logger.error(f"Failed to load CSS: {e}")
 
-/* ══════════════════════════════════════════════════════════════
-   PIKACHU DARK THEME — Premium Hedge-Fund Terminal Aesthetic
-   ══════════════════════════════════════════════════════════════ */
+load_css()
 
-/* ── CSS Custom Properties ── */
-:root {
-    --bg-primary:    #0f1117;
-    --bg-secondary:  #161b22;
-    --bg-tertiary:   #1c2333;
-    --bg-card:       rgba(255, 255, 255, 0.035);
-    --bg-card-hover: rgba(255, 255, 255, 0.06);
-    --border-subtle: rgba(255, 255, 255, 0.06);
-    --border-accent: rgba(67, 97, 238, 0.3);
-    --text-primary:  #e6edf3;
-    --text-secondary:#8b949e;
-    --text-muted:    #5a6370;
-    --accent-blue:   #4361ee;
-    --accent-cyan:   #00d4ff;
-    --accent-green:  #00f5d4;
-    --accent-red:    #ff6b6b;
-    --accent-amber:  #ffbe0b;
-    --glow-blue:     0 0 20px rgba(67, 97, 238, 0.15);
-    --glow-cyan:     0 0 15px rgba(0, 212, 255, 0.1);
-}
+from src.dashboard.theme_manager import get_theme_names, build_theme_css, DEFAULT_THEME
 
-/* ── Global Foundations ── */
-html, body, [class*="css"] {
-    font-family: 'Inter', -apple-system, 'Segoe UI', sans-serif !important;
-    color: var(--text-primary) !important;
-}
-.stApp {
-    background: var(--bg-primary) !important;
-}
+from src.dashboard.llm_tab import render_llm_assistant_tab
+from src.dashboard.kronos_tab import render_kronos_tab
+from src.dashboard.obsidian_tab import render_obsidian_tab
+from src.dashboard.tagents_tab import render_tagents_tab
+from src.dashboard.bond_issuance_tab import render_bond_issuance_tab
+from src.dashboard.signal_radar_tab import render_signal_radar_tab
+from src.dashboard.cfets_tab import render_cfets_tab
+from src.dashboard.cross_asset_tab import render_cross_asset_tab
+from src.dashboard.xva_tab import render_xva_tab
+from src.dashboard.bfix_tab import render_bfix_tab
+from src.dashboard.fx_carry_tab import render_fx_carry_tab
+from src.dashboard.demark_tab import render_demark_tab
+from src.dashboard.cbbc_tab import render_cbbc_tab
+from src.dashboard.commodity_tab import render_commodity_tab
+from src.dashboard.rates_tab import render_rates_tab
+from src.dashboard.portfolio_tab import render_portfolio_tab
+from src.dashboard.equity_tab import render_equity_tab
+from src.dashboard.trade_expression_tab import render_trade_expression_tab
 
-/* ── Compact Layout ── */
-section.main > div { padding-top: 0.5rem !important; padding-bottom: 0.2rem !important; }
-div.block-container { padding: 0.5rem 1.5rem 0.5rem !important; max-width: 100% !important; }
-.element-container { margin: 0 !important; }
-.row-widget.stButton { margin: 0 !important; }
-.stSelectbox, .stMultiSelect, .stSlider, .stTextInput, .stNumberInput { margin-bottom: 0.25rem !important; }
-div[data-testid="stExpander"] > details { margin-bottom: 0 !important; }
-.stAlert, div[data-testid="stNotification"] { margin-bottom: 0.2rem !important; }
-div[data-testid="column"] { gap: 0.5rem !important; }
-
-/* ── Hero Banner with Shimmer ── */
-@keyframes pika-shimmer {
-    0%   { background-position: -200% center; }
-    100% { background-position: 200% center; }
-}
-.pika-hero {
-    background: linear-gradient(135deg, #0d1b2a 0%, #1b2838 30%, #1a2744 60%, #0d1b2a 100%);
-    border: 1px solid var(--border-accent);
-    border-radius: 12px;
-    padding: 0.7rem 1.4rem 0.5rem 1.4rem;
-    margin-bottom: 0.6rem;
-    position: relative;
-    overflow: hidden;
-    box-shadow: var(--glow-blue);
-}
-.pika-hero::before {
-    content: '';
-    position: absolute; inset: 0;
-    background: linear-gradient(90deg, transparent 25%, rgba(67,97,238,0.06) 50%, transparent 75%);
-    background-size: 200% 100%;
-    animation: pika-shimmer 6s ease-in-out infinite;
-    pointer-events: none;
-}
-.pika-hero h1 {
-    font-size: 1.35rem; font-weight: 800;
-    background: linear-gradient(90deg, #ffffff, var(--accent-cyan));
-    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-    margin: 0; position: relative; z-index: 1;
-    letter-spacing: -0.01em;
-}
-.pika-hero p {
-    color: var(--text-secondary); font-size: 0.72rem;
-    margin: 0; letter-spacing: 0.04em; position: relative; z-index: 1;
-    text-transform: uppercase;
-}
-
-/* ── Glassmorphism Metric Cards ── */
-div[data-testid="metric-container"] {
-    background: var(--bg-card) !important;
-    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-    border: 1px solid var(--border-subtle) !important;
-    border-radius: 10px;
-    padding: 0.5rem 0.8rem !important;
-    box-shadow: var(--glow-cyan);
-    margin-bottom: 0.4rem !important;
-    transition: border-color 0.25s ease, box-shadow 0.25s ease;
-}
-div[data-testid="metric-container"]:hover {
-    border-color: var(--border-accent) !important;
-    box-shadow: var(--glow-blue);
-}
-div[data-testid="metric-container"] label {
-    color: var(--text-secondary) !important;
-    font-size: 0.66rem !important; font-weight: 500;
-    text-transform: uppercase; letter-spacing: 0.08em;
-}
-div[data-testid="metric-container"] div[data-testid="stMetricValue"] {
-    color: var(--accent-cyan) !important;
-    font-size: 1.25rem !important; font-weight: 700;
-}
-div[data-testid="metric-container"] div[data-testid="stMetricDelta"] {
-    font-size: 0.72rem !important;
-}
-div[data-testid="metric-container"] div[data-testid="stMetricDelta"] svg { display: inline; }
-div[data-testid="metric-container"] [data-testid="stMetricDelta"][style*="color: rgb(9, 171, 59)"],
-div[data-testid="metric-container"] [data-testid="stMetricDelta"][style*="color: green"] {
-    color: var(--accent-green) !important;
-}
-div[data-testid="metric-container"] [data-testid="stMetricDelta"][style*="color: rgb(255, 43, 43)"],
-div[data-testid="metric-container"] [data-testid="stMetricDelta"][style*="color: red"] {
-    color: var(--accent-red) !important;
-}
-
-/* ── Section Headers ── */
-.pika-section {
-    color: var(--text-primary); font-size: 0.88rem; font-weight: 600;
-    border-left: 3px solid var(--accent-blue);
-    padding-left: 0.6rem; margin: 0.5rem 0 0.3rem 0;
-}
-
-/* ── Sidebar ── */
-section[data-testid="stSidebar"] {
-    background: var(--bg-secondary) !important;
-    border-right: 1px solid var(--border-subtle) !important;
-}
-section[data-testid="stSidebar"] > div { padding: 0.3rem 0.6rem !important; }
-section[data-testid="stSidebar"] .stSelectbox label,
-section[data-testid="stSidebar"] .stMultiSelect label,
-section[data-testid="stSidebar"] .stTextInput label,
-section[data-testid="stSidebar"] .stNumberInput label,
-section[data-testid="stSidebar"] .stSlider label {
-    color: var(--text-secondary) !important;
-}
-
-/* ── Sidebar Brand ── */
-.pika-sidebar-brand {
-    text-align: center; padding: 0.6rem 0 0.5rem 0;
-    border-bottom: 1px solid var(--border-subtle);
-    margin-bottom: 0.4rem;
-}
-.pika-sidebar-brand .brand-icon {
-    font-size: 2rem; display: block; line-height: 1;
-    filter: drop-shadow(0 0 8px rgba(0, 212, 255, 0.5));
-    margin-bottom: 0.2rem;
-}
-.pika-sidebar-brand h2 {
-    color: var(--text-primary) !important; font-size: 1rem; font-weight: 800;
-    margin: 0; letter-spacing: 0.12em;
-}
-.pika-sidebar-brand p {
-    color: var(--text-muted); font-size: 0.6rem; margin: 0.1rem 0 0 0;
-    text-transform: uppercase; letter-spacing: 0.06em;
-}
-.pika-sidebar-brand .brand-version {
-    display: inline-block; background: var(--bg-card); border: 1px solid var(--border-subtle);
-    border-radius: 4px; padding: 0 5px; font-size: 0.55rem; color: var(--accent-cyan);
-    margin-top: 0.2rem; font-weight: 500;
-}
-
-/* ── Badges (Dark Mode) ── */
-.badge { display: inline-block; border-radius: 4px; padding: 2px 8px; font-size: 0.7rem; font-weight: 600; }
-.badge-pass { background: rgba(0,245,212,0.12); color: var(--accent-green); border: 1px solid rgba(0,245,212,0.3); }
-.badge-fail { background: rgba(255,107,107,0.12); color: var(--accent-red); border: 1px solid rgba(255,107,107,0.3); }
-.badge-warn { background: rgba(255,190,11,0.12); color: var(--accent-amber); border: 1px solid rgba(255,190,11,0.3); }
-
-/* ── Sidebar Labels ── */
-.sidebar-hub-label {
-    color: var(--text-secondary); font-size: 0.7rem !important; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.06em;
-    padding: 0.15rem 0 0.05rem 0; display: block;
-}
-.sidebar-section-header {
-    color: var(--text-muted); font-size: 0.58rem !important; font-weight: 700 !important;
-    text-transform: uppercase; letter-spacing: 0.1em;
-    padding: 0.3rem 0 0.1rem 0.2rem;
-    border-top: 1px solid var(--border-subtle); margin-top: 0.1rem;
-}
-.sidebar-section-header:first-of-type { border-top: none; margin-top: 0; }
-
-/* ── Tabs — Pill Style ── */
-.stTabs [data-baseweb="tab-list"] {
-    background: var(--bg-card); border-radius: 8px;
-    padding: 3px; gap: 2px;
-    border: 1px solid var(--border-subtle);
-}
-.stTabs [data-baseweb="tab"] {
-    font-size: 0.74rem !important; padding: 0.3rem 0.7rem !important;
-    border-radius: 6px !important;
-    color: var(--text-secondary) !important;
-    background: transparent !important;
-    border: none !important;
-    transition: all 0.2s ease;
-}
-.stTabs [data-baseweb="tab"]:hover {
-    color: var(--text-primary) !important;
-    background: rgba(255,255,255,0.04) !important;
-}
-.stTabs [data-baseweb="tab"][aria-selected="true"] {
-    color: var(--accent-cyan) !important;
-    background: rgba(67, 97, 238, 0.12) !important;
-    font-weight: 600;
-    box-shadow: 0 0 10px rgba(67, 97, 238, 0.08);
-}
-.stTabs [data-baseweb="tab-highlight"] {
-    background-color: var(--accent-blue) !important;
-    height: 2px !important; border-radius: 1px;
-}
-.stTabs { margin-bottom: 0 !important; }
-.stTabs > div:first-child { margin-bottom: 0 !important; }
-
-/* ── Buttons ── */
-button[kind="primary"], .stButton > button[kind="primary"],
-button[data-testid="stBaseButton-primary"] {
-    background: linear-gradient(135deg, var(--accent-blue), #6366f1) !important;
-    color: #ffffff !important; border: none !important;
-    border-radius: 8px; font-weight: 600; font-size: 0.78rem;
-    box-shadow: 0 2px 8px rgba(67, 97, 238, 0.25);
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-button[kind="primary"]:hover, .stButton > button[kind="primary"]:hover,
-button[data-testid="stBaseButton-primary"]:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 14px rgba(67, 97, 238, 0.35) !important;
-}
-button[kind="secondary"], .stButton > button[kind="secondary"],
-button[data-testid="stBaseButton-secondary"],
-.stButton > button {
-    background: var(--bg-card) !important;
-    color: var(--text-primary) !important;
-    border: 1px solid var(--border-subtle) !important;
-    border-radius: 8px; font-weight: 500; font-size: 0.76rem;
-    transition: border-color 0.2s ease, background 0.2s ease;
-}
-button[kind="secondary"]:hover, .stButton > button[kind="secondary"]:hover,
-button[data-testid="stBaseButton-secondary"]:hover,
-.stButton > button:hover {
-    border-color: var(--border-accent) !important;
-    background: var(--bg-card-hover) !important;
-}
-
-/* ── Form Inputs (Dark) ── */
-div[data-baseweb="select"] > div,
-div[data-baseweb="input"] > div,
-div[data-baseweb="textarea"] > div {
-    background-color: var(--bg-tertiary) !important;
-    border-color: var(--border-subtle) !important;
-    color: var(--text-primary) !important;
-    border-radius: 8px !important;
-}
-div[data-baseweb="select"] > div:focus-within,
-div[data-baseweb="input"] > div:focus-within {
-    border-color: var(--accent-blue) !important;
-    box-shadow: 0 0 0 1px var(--accent-blue) !important;
-}
-div[data-baseweb="popover"] > div {
-    background-color: var(--bg-secondary) !important;
-    border: 1px solid var(--border-subtle) !important;
-}
-li[role="option"] {
-    color: var(--text-primary) !important;
-}
-li[role="option"]:hover, li[role="option"][aria-selected="true"] {
-    background-color: rgba(67, 97, 238, 0.15) !important;
-}
-
-/* ── Slider (Dark) ── */
-div[data-baseweb="slider"] div[role="slider"] {
-    background-color: var(--accent-blue) !important;
-    border-color: var(--accent-blue) !important;
-}
-div[data-baseweb="slider"] div[data-testid="stTickBar"] > div {
-    background: var(--text-muted) !important;
-}
-
-/* ── Multiselect Tags ── */
-span[data-baseweb="tag"] {
-    background-color: rgba(67, 97, 238, 0.18) !important;
-    border: 1px solid rgba(67, 97, 238, 0.35) !important;
-    color: var(--accent-cyan) !important;
-    border-radius: 5px !important;
-}
-span[data-baseweb="tag"] span { color: var(--text-secondary) !important; }
-
-/* ── Expanders ── */
-div[data-testid="stExpander"] > details {
-    background: var(--bg-card) !important;
-    border: 1px solid var(--border-subtle) !important;
-    border-radius: 10px !important;
-}
-div[data-testid="stExpander"] > details > summary {
-    color: var(--text-primary) !important;
-    font-weight: 500;
-}
-div[data-testid="stExpander"] > details[open] {
-    border-color: var(--border-accent) !important;
-}
-
-/* ── Alerts & Notifications ── */
-div[data-testid="stNotification"],
-.stAlert {
-    background: var(--bg-card) !important;
-    border-radius: 8px !important;
-    color: var(--text-primary) !important;
-}
-
-/* ── Dataframes ── */
-div[data-testid="stDataFrame"] { font-size: 0.78rem !important; margin-bottom: 0 !important; }
-div[data-testid="stDataFrame"] td, div[data-testid="stDataFrame"] th { padding: 0.2rem 0.5rem !important; }
-
-/* ── Plotly Charts ── */
-.js-plotly-plot { margin-bottom: 0 !important; }
-
-/* ── Headings ── */
-h1, h2, h3 { margin: 0.3rem 0 0.2rem 0 !important; color: var(--text-primary) !important; }
-.stMarkdown p { margin: 0 0 0.1rem 0 !important; color: var(--text-primary) !important; }
-.stMarkdown a { color: var(--accent-cyan) !important; }
-
-/* ── Caption & Small Text ── */
-.stCaption, div[data-testid="stCaptionContainer"] span {
-    color: var(--text-muted) !important;
-}
-
-/* ── Custom Scrollbar ── */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: var(--bg-primary); }
-::-webkit-scrollbar-thumb { background: var(--text-muted); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: var(--text-secondary); }
-
-/* ── Dividers ── */
-hr { border-color: var(--border-subtle) !important; }
-
-/* ── Toast / Spinner ── */
-div[data-testid="stStatusWidget"] label {
-    color: var(--text-secondary) !important;
-}
-</style>
-"""
 
 SECTIONS = [
     ("🗄️ DATA HUB", None),
     ("🗄️ Database Viewer",   "db_viewer"),
+    ("📊 Curve Browser",     "curve_browser"),
+    ("🔋 Curve Cache",       "curve_cache"),
     ("📋 Worksheets",        "worksheet"),
     ("🔧 Variable & Universe Workshop", "var_workshop"),
+    ("📈 EQUITIES",            None),
+    ("📈 Equities Monitor",    "equities"),
+    ("📈 RATES",               None),
+    ("📈 Rates Analytics",     "rates"),
     ("💱 FX",                   None),
     ("📊 FX Volatility",       "fxvol"),
     ("📊 Cross-Asset Corr",    "cross_asset"),
@@ -890,7 +653,10 @@ SECTIONS = [
     ("📊 Data Analysis",      "data_analysis"),
     ("🌍 Economics",          "economics"),
     ("🌐 Macro Monitor",      "macro_monitor"),
+    ("📊 Macro Surprise",     "macro_surprise"),
+    ("🏦 CB Policy",           "cb_policy"),
     ("🎲 Monte Carlo",         "monte_carlo"),
+    ("📸 Vision Quant",        "vision_quant"),
     ("🔮 PLANNING",            None),
     ("🔮 Scenario Planner",   "scenario"),
     ("📅 Bond Issuance",      "bond_issuance"),
@@ -898,16 +664,30 @@ SECTIONS = [
     ("📈 RiskV",             "riskv"),
     ("📡 COT Positioning",   "positioning"),
     ("📅 Event Playbook",    "playbook"),
+    ("💡 Trade Expression",   "trade_expression"),
     ("🎯 Seasonality Scanner","seasonality"),
     ("🌎 Macro Scoring",     "macro_scoring"),
     ("🔄 Strategy Backtester", "backtest"),
-    ("🤖 AI",                  None),
+    ("🛢️ COMMODITIES",        None),
+    ("🛢️ Commodity Monitor",  "commodity_monitor"),
+    ("🤖 T-Agents (Quant Mind)", "tagents"),
+    ("🤖 AI", None),
+    ("🤖 Quantamental",           "quantamental"),
     ("🤖 LLM Assistant",        "llm"),
+    ("🤖 Kronos AI Forecast",   "kronos"),
     ("📓 Obsidian",            "obsidian"),
+    ("💻 OTHER ENGINES",        None),
+    ("⚖️ XVA",                 "xva"),
+    ("💹 BFIX",                "bfix"),
+    ("💱 FX Carry Model",      "fx_carry"),
+    ("📈 DeMark",              "demark"),
+    ("🐂 CBBC",                "cbbc"),
 ]
 
 SECTION_TITLES = {
     "db_viewer":    "🗄️ Database Viewer",
+    "curve_browser": "📊 Curve Browser",
+    "curve_cache":  "🔋 Curve Cache Monitor",
     "worksheet":    "📋 Worksheet Dashboard",
     "var_workshop": "🔧 Variable & Universe Workshop",
     "fxvol":        "📊 FX Volatility",
@@ -922,74 +702,33 @@ SECTION_TITLES = {
     "riskv":        "📈 RiskV Pre-Trade Analytics",
     "scenario":     "🔮 Scenario Planner",
     "llm":          "🤖 LLM Macro Assistant",
+    "kronos": "🤖 Kronos AI Forecast",
+    "tagents": "🤖 T-Agents (Quant Mind)",
     "obsidian":     "📓 Obsidian News Vault",
+    "vision_quant": "📸 Vision Quant Scorer",
     "cross_asset":  "📊 Cross-Asset Correlation",
     "positioning": "📡 CFTC COT Positioning",
     "playbook":    "📅 Event Playbook",
+    "trade_expression": "💡 Trade Expression Optimizer",
     "seasonality": "🎯 Seasonality Scanner",
     "macro_scoring": "🌎 9-Angle Macro Scoring",
     "backtest":    "🔄 Strategy Backtester & Optimizer",
+    "commodity_monitor": "🛢️ Commodity Monitor",
+    "xva":         "⚖️ XVA",
+    "bfix":        "💹 BFIX",
+    "fx_carry":    "💱 FX Carry Model",
+    "demark":      "📈 DeMark",
+    "cbbc":        "🐂 CBBC",
 }
-
-
-def main():
-    """Main function to render the unified dashboard."""
-    st.markdown(DARK_THEME_CSS, unsafe_allow_html=True)
-
-    # ── Sidebar navigation ─────────────────────────────────────
-    st.sidebar.markdown(
-        """<div class="pika-sidebar-brand">
-            <span class="brand-icon">⚡</span>
-            <h2>PIKACHU</h2>
-            <p>Quant Analytics Dashboard</p>
-            <span class="brand-version">v2.0</span>
-        </div>""",
-        unsafe_allow_html=True,
-    )
-
-    if "active_section" not in st.session_state:
-        st.session_state.active_section = "db_viewer"
-
-    _nav_options  = [label for label, val in SECTIONS if val is not None]
-    _label_to_val = {label: val for label, val in SECTIONS if val is not None}
-
-    chosen_label = st.sidebar.selectbox(
-        " ",
-        options=_nav_options,
-        label_visibility="collapsed",
-        key="section_sel",
-    ) or _nav_options[0]
-    chosen_val    = _label_to_val.get(chosen_label, "db_viewer")
-    st.session_state.active_section = chosen_val
-
-    if chosen_val == "var_workshop":
-        st.session_state.dp_default_stage = "stage1"
-
-    with st.sidebar.expander("⚙️ Cache", expanded=False):
-        st.caption(f"Tables: {'✓' if st.session_state.tables_cache else '✗'}  |  Entries: {len(st.session_state.db_cache)}")
-        if st.button("🗑️ Clear", key="clear_cache_btn"):
-            clear_cache()
-            st.rerun()
-
-    # ── Hero header ────────────────────────────────────────────
-    title = SECTION_TITLES.get(chosen_val, "Pikachu Dashboard")
-    st.markdown(
-        f"""
-        <div class="pika-hero">
-            <h1>⚡ {title}</h1>
-            <p>Quant Analytics Dashboard</p>
-        </div>""",
-        unsafe_allow_html=True,
-    )
-
-    # ── Render selected section ────────────────────────────────
-    _render_section(chosen_val)
-
 
 def _render_section(section: str):
     """Render exactly one section — only one is ever called per page load."""
     if section == "db_viewer":
         render_database_tab()
+    elif section == "curve_browser":
+        render_curve_browser_tab()
+    elif section == "curve_cache":
+        render_curve_monitor_tab()
     elif section == "worksheet":
         render_worksheet_tab()
     elif section == "var_workshop":
@@ -1006,10 +745,18 @@ def _render_section(section: str):
         render_monte_carlo_tab()
     elif section == "scenario":
         render_scenario_tab()
+    elif section == "quantamental":
+        render_quantamental_tab()
     elif section == "llm":
         render_llm_assistant_tab()
+    elif section == "kronos":
+        render_kronos_tab()
     elif section == "obsidian":
         render_obsidian_tab()
+    elif section == "tagents":
+        render_tagents_tab()
+    elif section == "vision_quant":
+        render_vision_quant_tab()
     elif section == "bond_issuance":
         render_bond_issuance_tab()
     elif section == "signal_radar":
@@ -1020,6 +767,10 @@ def _render_section(section: str):
         render_economics_tab()
     elif section == "macro_monitor":
         render_macro_monitor_tab()
+    elif section == "macro_surprise":
+        render_macro_surprise_tab()
+    elif section == "cb_policy":
+        render_cb_policy_tab()
     elif section == "cross_asset":
         render_cross_asset_tab()
     elif section == "positioning":
@@ -1032,6 +783,24 @@ def _render_section(section: str):
         render_macro_scoring_tab()
     elif section == "backtest":
         render_backtest_tab()
+    elif section == "xva":
+        render_xva_tab()
+    elif section == "bfix":
+        render_bfix_tab()
+    elif section == "fx_carry":
+        render_fx_carry_tab()
+    elif section == "demark":
+        render_demark_tab()
+    elif section == "cbbc":
+        render_cbbc_tab()
+    elif section == "commodity_monitor":
+        render_commodity_tab()
+    elif section == "rates":
+        render_rates_tab()
+    elif section == "equities":
+        render_equity_tab()
+    elif section == "portfolio":
+        render_portfolio_tab()
 
 # =============================================================================
 # Economics Tab - Macro Framework
@@ -1138,7 +907,7 @@ def render_economics_tab():
 
             st.dataframe(
                 display_df,
-                use_container_width=True,
+                width='stretch',
                 hide_index=True,
                 column_config={
                     "Score": st.column_config.NumberColumn(format="%.1f"),
@@ -1161,7 +930,7 @@ def render_economics_tab():
                         angle_df = scores_df[["country_code", "country_name", score_col]].copy()
                         angle_df = angle_df.sort_values(score_col, ascending=False)
                         angle_df.columns = ["Code", "Country", "Score"]
-                        st.dataframe(angle_df, use_container_width=True, hide_index=True)
+                        st.dataframe(angle_df, width='stretch', hide_index=True)
                     else:
                         st.info(f"No data for {angle}")
 
@@ -1233,6 +1002,7 @@ def render_riskv_tab():
         render_signal_ensemble()
 
 
+@st.fragment
 def render_rv_monitor():
     """Sub-tab 1: Relative Value Monitor - curve spreads and z-scores."""
     st.markdown("#### 📊 Relative Value Monitor")
@@ -1255,7 +1025,7 @@ def render_rv_monitor():
             
             if not zscore_df.empty:
                 st.markdown("**Z-Score Table:**")
-                st.dataframe(zscore_df, use_container_width=True)
+                st.dataframe(zscore_df, width='stretch')
                 
                 fig = go.Figure(data=[
                     go.Bar(x=zscore_df['pair'], y=zscore_df['zscore'],
@@ -1264,7 +1034,7 @@ def render_rv_monitor():
                 ])
                 fig.update_layout(title=f"{metric} Z-Scores by Pair",
                                  yaxis_title="Z-Score", height=300)
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width='stretch')
             else:
                 st.info("No data available. Run riskv_db.py to initialize database.")
         except Exception as e:
@@ -1279,7 +1049,7 @@ def render_rv_monitor():
             analyzer = get_rv_analyzer()
             carry_matrix = analyzer.get_carry_matrix()
             if not carry_matrix.empty:
-                st.dataframe(carry_matrix, use_container_width=True)
+                st.dataframe(carry_matrix, width='stretch')
             else:
                 st.info("No carry data available.")
         except Exception as e:
@@ -1290,7 +1060,7 @@ def render_rv_monitor():
         try:
             spreads = analyzer.compute_curve_spreads(ccy)
             if not spreads.empty:
-                st.dataframe(spreads, use_container_width=True)
+                st.dataframe(spreads, width='stretch')
             else:
                 st.info("No curve spread data available.")
         except Exception as e:
@@ -1326,15 +1096,16 @@ def render_rv_monitor():
                     c4.metric("Current Z-Score", m['zscore'], m['trade_dir'] if m['trade_dir'] != "N/A" else "")
                     c5.metric("Spread Percentile", f"{m['percentile']}%")
                     
-                    st.plotly_chart(res['fig_spread'], use_container_width=True)
+                    st.plotly_chart(res['fig_spread'], width='stretch')
                     
                     ch1, ch2 = st.columns(2)
-                    with ch1: st.plotly_chart(res['fig_hr'], use_container_width=True)
-                    with ch2: st.plotly_chart(res['fig_corr'], use_container_width=True)
+                    with ch1: st.plotly_chart(res['fig_hr'], width='stretch')
+                    with ch2: st.plotly_chart(res['fig_corr'], width='stretch')
             except Exception as e:
                 st.error(f"Pair analysis error: {e}")
 
 
+@st.fragment
 def render_carry_analyzer():
     """Sub-tab 2: Carry Analyzer - forward parity and carry-to-risk."""
     st.markdown("#### 💹 Carry Analyzer")
@@ -1374,7 +1145,7 @@ def render_carry_analyzer():
                 fig.add_trace(go.Scatter(x=carry_df['analysis_date'], y=carry_df['ma'],
                                         mode='lines', name='MA', line=dict(dash='dash')))
                 fig.update_layout(title=f"{pair} Carry (bps)", height=250)
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width='stretch')
             else:
                 st.info("No carry history available.")
         except Exception as e:
@@ -1389,7 +1160,7 @@ def render_carry_analyzer():
             analyzer = get_rv_analyzer()
             carry_matrix = analyzer.get_carry_matrix()
             if not carry_matrix.empty:
-                st.dataframe(carry_matrix, use_container_width=True)
+                st.dataframe(carry_matrix, width='stretch')
             else:
                 st.info("No carry matrix data.")
         except Exception as e:
@@ -1402,7 +1173,7 @@ def render_carry_analyzer():
             if not zscore_df.empty:
                 alerts = zscore_df[zscore_df['alert'] != 'NORMAL']
                 if not alerts.empty:
-                    st.dataframe(alerts, use_container_width=True)
+                    st.dataframe(alerts, width='stretch')
                 else:
                     st.success("All pairs within normal range (±2σ)")
             else:
@@ -1478,7 +1249,7 @@ def render_bucket_risk():
                 fig.add_trace(go.Scatter(x=risk_df['metric_date'], y=risk_df['cvar_95'],
                                         mode='lines', name='CVaR 95%'))
                 fig.update_layout(title="VaR/CVaR Over Time", height=300)
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width='stretch')
             else:
                 st.info("No risk metrics history available.")
         except Exception as e:
@@ -1492,7 +1263,7 @@ def render_bucket_risk():
                 fig.add_trace(go.Scatter(x=risk_df['metric_date'], y=risk_df['sharpe_ratio'],
                                         mode='lines', name='Sharpe Ratio'))
                 fig.update_layout(title="Sharpe Ratio Over Time", height=300)
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width='stretch')
             else:
                 st.info("No Sharpe data available.")
         except Exception as e:
@@ -1572,7 +1343,7 @@ def render_signal_ensemble():
             from src.strategies.signal_db import get_strategy_performance
             perf_df = get_strategy_performance()
             if not perf_df.empty:
-                st.dataframe(perf_df, use_container_width=True)
+                st.dataframe(perf_df, width='stretch')
             else:
                 st.info("No strategy performance data.")
         except Exception as e:
@@ -1585,7 +1356,7 @@ def render_signal_ensemble():
             from src.strategies.signal_db import get_active_signals
             signals_df = get_active_signals()
             if not signals_df.empty:
-                st.dataframe(signals_df.head(10), use_container_width=True)
+                st.dataframe(signals_df.head(10), width='stretch')
             else:
                 st.info("No active signals.")
         except Exception as e:
@@ -1615,7 +1386,7 @@ def render_signal_ensemble():
                     }
                 ))
                 fig.update_layout(height=250)
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width='stretch')
             else:
                 st.info("No signals for ensemble calculation.")
         except Exception as e:
@@ -1637,257 +1408,121 @@ def render_signal_ensemble():
 # =============================================================================
 # Cross-Asset Correlation / Regime Detection + Funding Monitor
 # =============================================================================
+# NOTE: render_cross_asset_tab is imported from src.dashboard.cross_asset_tab above.
+# The local duplicate was removed to avoid shadowing the import.
 
-def render_cross_asset_tab():
-    """Cross-asset rolling correlations, vol regime detection, and funding carry monitor."""
-    st.markdown("### 📊 Cross-Asset Correlation & Regime Detection")
-    st.markdown("*Rolling correlations, volatility regime classification, risk-on/off index, and funding monitor across standard tenors*")
-    st.markdown("---")
 
-    ca_t1, ca_t2, ca_t3 = st.tabs(["🔗 Correlation Matrix", "🌡️ Regime Detection", "💰 Funding Monitor"])
+# Initialize theme in session state
+if "theme" not in st.session_state:
+    st.session_state.theme = DEFAULT_THEME
 
-    # ── Shared: define asset universe ────────────────────────────────────────
-    ASSET_UNIVERSE = {
-        "FX": ["USDCNH Curncy", "EURUSD Curncy", "GBPUSD Curncy", "USDJPY Curncy", "AUDUSD Curncy", "USDSGD Curncy", "USDKRW Curncy", "NZDUSD Curncy"],
-        "Rates": ["USGG10YR Index", "USGG2YR Index", "GJGB10 Index", "GECU10YR Index", "GJGB2 Index", "GECU2YR Index"],
-        "Equity": ["SPX Index", "NKY Index", "HSI Index", "SHSZ300 Index", "SX5E Index", "AS51 Index"],
-        "Commodity": ["XAU Curncy", "XAG Curncy", "CO1 Comdty", "CL1 Comdty", "HG1 Comdty"],
-    }
+DARK_THEME_CSS = """
+<style>
+/* Pikachu Custom Dark Theme UI Optimizations */
+.pika-sidebar-brand {
+    padding: 10px;
+    margin-bottom: 20px;
+    background: rgba(255, 204, 0, 0.1);
+    border-left: 4px solid #ffcc00;
+    border-radius: 4px;
+}
+.pika-sidebar-brand h2 {
+    color: #ffcc00 !important;
+    margin: 0;
+    font-weight: 800;
+}
+.pika-sidebar-brand p {
+    color: #a0aec0;
+    margin: 0;
+    font-size: 0.8em;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+.brand-version {
+    font-size: 0.7em;
+    background: #ffcc00;
+    color: #1a202c;
+    padding: 2px 6px;
+    border-radius: 10px;
+    font-weight: bold;
+    float: right;
+    margin-top: -30px;
+}
+.stTabs [data-baseweb="tab-list"] {
+    gap: 2px;
+}
+.stTabs [data-baseweb="tab"] {
+    background-color: #2d3748;
+    border-radius: 4px 4px 0px 0px;
+    padding: 10px 16px;
+}
+.stTabs [aria-selected="true"] {
+    background-color: #4a5568 !important;
+    color: #ffcc00 !important;
+}
+/* Optimize tables and dataframes for faster rendering */
+div[data-testid="stDataFrame"] {
+    width: 100%;
+}
+</style>
+"""
+def main():
+    """Main execution block for the Streamlit app."""
+    # Inject selected theme CSS variables
+    theme_css = build_theme_css(st.session_state.theme)
+    st.markdown(theme_css, unsafe_allow_html=True)
+    # Custom CSS injection for dark theme (uses CSS vars from theme)
+    st.markdown(DARK_THEME_CSS, unsafe_allow_html=True)
+    
+    # Initialize session state for navigation
+    if "current_section" not in st.session_state:
+        st.session_state.current_section = "db_viewer"
+        
+    # Build Sidebar
+    with st.sidebar:
+        st.markdown("<div class='pika-sidebar-brand'><span class='brand-icon'>⚡</span><h2>PIKACHU</h2><p>Macro & Risk Terminal</p><span class='brand-version'>v2.5</span></div>", unsafe_allow_html=True)
 
-    # ── Correlation Tab ──────────────────────────────────────────────────────
-    with ca_t1:
-        col1, col2 = st.columns([1, 1])
-        with col1:
-            sel_classes = st.multiselect("Asset Classes", list(ASSET_UNIVERSE.keys()), default=["FX", "Rates"], key="ca_classes")
-        with col2:
-            lookback = st.select_slider("Lookback (days)", options=[30, 60, 90, 180, 365, 730], value=365, key="ca_lb")
-            roll_window = st.select_slider("Rolling Window (days)", options=[20, 30, 60, 90], value=60, key="ca_rollwin")
+        # ── Theme Selector ──
+        selected_theme = st.selectbox(
+            "🎨 Theme",
+            options=get_theme_names(),
+            index=get_theme_names().index(st.session_state.theme),
+            key="theme_selector",
+        )
+        if selected_theme != st.session_state.theme:
+            st.session_state.theme = selected_theme
+            st.rerun()
 
-        tickers = []
-        for cls in sel_classes:
-            tickers.extend(ASSET_UNIVERSE.get(cls, []))
-
-        if st.button("🔄 Fetch & Compute Correlations", key="ca_corr_btn", type="primary"):
-            with st.spinner(f"Fetching {len(tickers)} tickers ({lookback}d)..."):
-                try:
-                    from src.core import api_bloomberg as bw
-                    import datetime as _dt
-                    end = _dt.datetime.now().strftime("%Y%m%d")
-                    start = (_dt.datetime.now() - _dt.timedelta(days=lookback)).strftime("%Y%m%d")
-                    hist = bw.bdh(tickers, "PX_LAST", start, end)
-
-                    if hist is None or hist.empty:
-                        st.warning("No data returned. Check Bloomberg connection.")
-                    else:
-                        # Build price DataFrame
-                        prices = pd.DataFrame(index=hist.index)
-                        for t in tickers:
-                            if t in hist.columns:
-                                prices[t.split()[0]] = hist[t].astype(float)
-                        prices = prices.dropna(how='all', axis=1).dropna(how='any').ffill()
-                        if prices.empty or len(prices.columns) < 2:
-                            st.warning("Need at least 2 tickers with overlapping data.")
-                        else:
-                            # Rolling correlation matrix (latest)
-                            roll_corr = prices.rolling(roll_window).corr().iloc[-len(prices.columns):]
-                            latest_corr = prices.pct_change().rolling(roll_window).corr().iloc[-len(prices.columns):]
-                            # Latest pairwise correlation matrix
-                            corr_matrix = prices.pct_change().rolling(roll_window).corr().iloc[-len(prices.columns):].groupby(level=0).last()
-
-                            fig_corr = go.Figure(data=go.Heatmap(
-                                z=corr_matrix.values,
-                                x=corr_matrix.columns.tolist(),
-                                y=corr_matrix.columns.tolist(),
-                                colorscale="RdBu_r",
-                                zmin=-1, zmax=1,
-                                text=[[f"{v:.2f}" for v in row] for row in corr_matrix.values],
-                                texttemplate="%{text}",
-                                textfont=dict(size=9),
-                            ))
-                            fig_corr.update_layout(
-                                title=f"Rolling {roll_window}d Correlation Matrix (latest)",
-                                height=500, template="plotly_white",
-                                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                                xaxis=dict(tickangle=45),
-                            )
-                            st.plotly_chart(fig_corr, use_container_width=True)
-
-                            # Average correlation over time
-                            # For each date, get the rolling corr matrix, extract upper triangle, average
-                            def _avg_corr(df):
-                                vals = df.values
-                                n = vals.shape[0]
-                                tri = [vals[i, j] for i in range(n) for j in range(i+1, n)]
-                                return np.mean(tri) if tri else 0
-
-                            corr_over_time = prices.pct_change().rolling(roll_window).corr()
-                            dates = sorted(set(corr_over_time.index))
-                            avg_corrs = []
-                            for d in dates:
-                                m = corr_over_time.loc[d]
-                                avg_corrs.append(_avg_corr(m))
-
-                            fig_avg = go.Figure()
-                            fig_avg.add_trace(go.Scatter(x=dates, y=avg_corrs, mode='lines',
-                                                         name=f'Avg {roll_window}d Correlation',
-                                                         line=dict(color='#4a90d9', width=2)))
-                            fig_avg.update_layout(
-                                title=f"Average Pairwise Correlation ({roll_window}d rolling)",
-                                yaxis_title="Avg Correlation", yaxis_range=[-1, 1], height=300,
-                                template="plotly_white",
-                                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                            )
-                            fig_avg.add_hline(y=0, line_dash="dot", line_color="grey")
-                            st.plotly_chart(fig_avg, use_container_width=True)
-
-                except Exception as e:
-                    st.error(f"Correlation error: {e}")
-
-    # ── Regime Detection Tab ─────────────────────────────────────────────────
-    with ca_t2:
-        st.markdown("#### Volatility Regime Classification")
-        st.caption("Classifies each asset into LOW / MEDIUM / HIGH vol regime based on trailing volatility percentiles vs 1Y history.")
-
-        regime_tickers_input = st.text_input("Tickers (comma-separated, or leave blank for defaults)",
-                                             value="USDCNH Curncy, EURUSD Curncy, SPX Index, USGG10YR Index, XAU Curncy",
-                                             key="ca_regime_tickers")
-        regime_tickers = [t.strip() for t in regime_tickers_input.split(",") if t.strip()]
-
-        if st.button("🌡️ Detect Regimes", key="ca_regime_btn", type="primary"):
-            with st.spinner("Computing volatility regimes..."):
-                try:
-                    from src.core import api_bloomberg as bw
-                    import datetime as _dt
-                    end = _dt.datetime.now().strftime("%Y%m%d")
-                    start = (_dt.datetime.now() - _dt.timedelta(days=365)).strftime("%Y%m%d")
-                    hist = bw.bdh(regime_tickers, "PX_LAST", start, end)
-
-                    if hist is None or hist.empty:
-                        st.warning("No data returned.")
-                    else:
-                        prices = pd.DataFrame(index=hist.index)
-                        for t in regime_tickers:
-                            if t in hist.columns:
-                                prices[t.split()[0]] = hist[t].astype(float)
-                        prices = prices.dropna(how='all', axis=1).dropna(how='any').ffill()
-
-                        if prices.empty or len(prices.columns) < 1:
-                            st.warning("No valid data.")
-                        else:
-                            # Daily returns
-                            rets = prices.pct_change().dropna()
-                            # Rolling 21d vol (annualized)
-                            vol = rets.rolling(21).std() * (252 ** 0.5) * 100
-                            # Regime thresholds based on full-sample percentiles
-                            regimes = pd.DataFrame(index=vol.index)
-                            for c in vol.columns:
-                                lo = vol[c].quantile(0.33)
-                                hi = vol[c].quantile(0.67)
-                                regimes[c] = pd.cut(vol[c], bins=[-np.inf, lo, hi, np.inf],
-                                                    labels=["LOW", "MEDIUM", "HIGH"])
-
-                            # Latest regime state
-                            latest = regimes.iloc[-1].to_frame('Regime').reset_index()
-                            latest.columns = ['Asset', 'Regime']
-                            colors = {"LOW": "#00c853", "MEDIUM": "#ffa000", "HIGH": "#ff1744"}
-                            latest['Color'] = latest['Regime'].map(colors)
-                            st.dataframe(latest.style.apply(lambda row: [f"background: {row['Color']}; color: white" if row.name == row.name else '' for _ in row], axis=1),
-                                         use_container_width=True, hide_index=True)
-
-                            # Regime chart
-                            fig_reg = go.Figure()
-                            for c in regimes.columns:
-                                fig_reg.add_trace(go.Scatter(
-                                    x=regimes.index, y=vol[c], mode='lines',
-                                    name=f"{c} ({latest[latest['Asset']==c]['Regime'].values[0]})",
-                                    line=dict(width=2),
-                                ))
-                                # Add threshold lines
-                                lo = vol[c].quantile(0.33)
-                                hi = vol[c].quantile(0.67)
-                            fig_reg.update_layout(
-                                title="Rolling 21d Annualized Vol (%) with Regime Thresholds",
-                                yaxis_title="Vol %", height=400,
-                                template="plotly_white",
-                                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                            )
-                            st.plotly_chart(fig_reg, use_container_width=True)
-
-                            # Risk-on/off index
-                            st.markdown("#### Risk-On / Risk-Off Index")
-                            st.caption("Composite: positive = risk-on (equities up, FX vol down, rates up), negative = risk-off")
-
-                            # Simple risk index: equal-weight SPX return + inverse of avg vol
-                            risk_idx = pd.DataFrame(index=rets.index)
-                            has_spx = any('SPX' in c for c in rets.columns)
-                            if has_spx:
-                                spx_col = [c for c in rets.columns if 'SPX' in c][0]
-                                risk_idx['SPX Mom'] = rets[spx_col].rolling(21).mean() * 100
-                            # Inverse vol component
-                            vol_cols = [c for c in vol.columns if 'SPX' not in c]
-                            if vol_cols:
-                                avg_vol = vol[vol_cols].mean(axis=1)
-                                risk_idx['Vol Inv'] = -avg_vol / avg_vol.mean()
-                            risk_idx['Risk Index'] = risk_idx.sum(axis=1)
-                            risk_idx['Risk Label'] = pd.cut(risk_idx['Risk Index'],
-                                                            bins=[-np.inf, -0.5, 0.5, np.inf],
-                                                            labels=["RISK OFF", "NEUTRAL", "RISK ON"])
-
-                            r_colors = {"RISK OFF": "#ff1744", "NEUTRAL": "#ffa000", "RISK ON": "#00c853"}
-                            fig_ri = go.Figure()
-                            fig_ri.add_trace(go.Scatter(x=risk_idx.index, y=risk_idx['Risk Index'], mode='lines',
-                                                        name='Risk Index', line=dict(color='#4a90d9', width=2),
-                                                        fill='tozeroy'))
-                            fig_ri.add_hline(y=0.5, line_dash="dot", line_color="green")
-                            fig_ri.add_hline(y=-0.5, line_dash="dot", line_color="red")
-                            fig_ri.update_layout(
-                                title="Risk-On / Risk-Off Index", yaxis_title="Index", height=300,
-                                template="plotly_white",
-                                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                            )
-                            st.plotly_chart(fig_ri, use_container_width=True)
-
-                            latest_label = risk_idx['Risk Label'].iloc[-1]
-                            c = r_colors.get(latest_label, "#78909c")
-                            st.markdown(
-                                f"<div style='padding:8px 16px;background:{c};color:white;border-radius:6px;font-weight:bold;text-align:center'>"
-                                f"Current Regime: {latest_label}  |  Risk Index: {risk_idx['Risk Index'].iloc[-1]:.2f}</div>",
-                                unsafe_allow_html=True
-                            )
-
-                except Exception as e:
-                    st.error(f"Regime detection error: {e}")
-
-    # ── Funding Monitor (multi-tenor) ────────────────────────────────────────
-    with ca_t3:
-        st.markdown("#### 💰 Funding Monitor — All Standard Tenors")
-        st.caption("For each standard tenor (1W to 12M), compares the quoted forward points vs the realized cost of rolling a short-dated tenor "
-                   "(TN/ON) over the same period. Positive Diff(bps) = rolling is cheaper than locking in.")
-
-        fm_pair = st.selectbox("FX Pair", ["USDCNH", "EURUSD", "GBPUSD", "USDJPY", "USDSGD", "USDKRW", "USDHKD"], key="fm_pair")
-        fm_roll = st.selectbox("Roll Tenor", ["TN", "ON", "SN", "1W"], index=0, key="fm_roll")
-        fm_lookback = st.slider("Lookback (days)", 90, 365, 180, key="fm_lookback")
-
-        if st.button("💵 Run Funding Monitor", key="fm_btn", type="primary"):
-            with st.spinner(f"Computing roll analysis for all tenors..."):
-                try:
-                    from src.dashboard.engines.fx_points_engine import FXPointsEngine
-                    engine = FXPointsEngine()
-                    res = engine.get_funding_monitor(fm_pair, fm_roll, fm_lookback)
+        # Group sections for a collapsible menu
+        section_groups = {}
+        current_group = "Menu"
+        for name, key in SECTIONS:
+            if key is None:
+                current_group = name
+                section_groups[current_group] = []
+            else:
+                if current_group not in section_groups:
+                    section_groups[current_group] = []
+                section_groups[current_group].append((name, key))
+                
+        # Render each group inside an expander to save space
+        for group_name, items in section_groups.items():
+            # Automatically expand the group containing the currently active tab
+            is_group_active = any(st.session_state.current_section == key for _, key in items)
+            
+            with st.expander(group_name, expanded=is_group_active):
+                for name, key in items:
+                    is_active = st.session_state.current_section == key
+                    btn_type = "primary" if is_active else "secondary"
                     
-                    if not res['success']:
-                        st.warning(res['msg'])
-                    else:
-                        st.success(f"Spot: {res['spot']:.4f}  |  {res['quote_ccy']}  |  Roll: {fm_roll}  |  "
-                                   f"Latest completed period for each tenor")
+                    if st.button(name, key=f"nav_{key}", width='stretch', type=btn_type):
+                        st.session_state.current_section = key
+                        st.rerun()
 
-                        st.dataframe(res['df_styled'], use_container_width=True)
-                        st.plotly_chart(res['fig'], use_container_width=True)
-                        st.info("📌 " + res['insight'])
-
-                except Exception as e:
-                    st.error(f"Funding monitor error: {e}")
-
+    # Render main content
+    _render_section(st.session_state.current_section)
 
 if __name__ == "__main__":
     main()
+
+
