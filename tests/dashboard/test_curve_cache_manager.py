@@ -2,7 +2,7 @@
 import json
 import tempfile
 from datetime import date, timedelta
-from unittest.mock import patch, MagicMock, mock_open
+from unittest.mock import patch, MagicMock
 
 import pandas as pd
 import pytest

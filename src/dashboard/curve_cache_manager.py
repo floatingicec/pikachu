@@ -7,9 +7,9 @@ load history for the dashboard, and read/config preload settings.
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, timedelta
+from datetime import date
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import pandas as pd
 from sqlalchemy import create_engine, text
@@ -28,15 +28,22 @@ REGISTRY_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "curv
 
 
 def load_registry(registry_path: str | Path = REGISTRY_PATH) -> dict[str, Any]:
-    """Load the full curve_registry.json."""
-    with open(registry_path, encoding="utf-8") as f:
-        return json.load(f)
+    """Load the full curve_registry.json. Returns {} on error."""
+    try:
+        with open(registry_path, encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError, PermissionError) as e:
+        logger.warning("Failed to load registry from %s: %s", registry_path, e)
+        return {}
 
 
 def save_registry(registry: dict[str, Any], registry_path: str | Path = REGISTRY_PATH) -> None:
-    """Write back to curve_registry.json."""
-    with open(registry_path, "w", encoding="utf-8") as f:
-        json.dump(registry, f, indent=4, ensure_ascii=False)
+    """Write back to curve_registry.json. Logs warning on failure."""
+    try:
+        with open(registry_path, "w", encoding="utf-8") as f:
+            json.dump(registry, f, indent=4, ensure_ascii=False)
+    except (PermissionError, OSError) as e:
+        logger.warning("Failed to save registry to %s: %s", registry_path, e)
 
 
 def get_preloaded_curves(registry: dict[str, Any]) -> list[tuple[str, dict, int]]:
@@ -58,9 +65,13 @@ def toggle_preload(curve_key: str, new_state: bool,
                    registry_path: str | Path = REGISTRY_PATH) -> None:
     """Set preload flag for a curve in curve_registry.json."""
     registry = load_registry(registry_path)
+    if not registry:
+        return
     if curve_key in registry.get("curves", {}):
         registry["curves"][curve_key]["preload"] = new_state
         save_registry(registry, registry_path)
+    else:
+        logger.warning("toggle_preload: curve_key '%s' not found in registry", curve_key)
 
 
 # ── Database queries ────────────────────────────────────────────────────
@@ -167,13 +178,48 @@ def get_monitor_data(registry_path: str | Path = REGISTRY_PATH) -> pd.DataFrame:
 # ── Bloomberg fetch ──────────────────────────────────────────────────────
 
 
+def _find_rate_column(result: pd.DataFrame) -> str | None:
+    """Find the mid yield/rate column in a bulkref result DataFrame."""
+    for col in result.columns:
+        col_upper = col.strip().upper()
+        if "MID" in col_upper and ("YIELD" in col_upper or "RT" in col_upper or "RATE" in col_upper):
+            return col
+    for col in result.columns:
+        if col not in ("Tenor", "Tenor Ticker", "Ticker"):
+            return col
+    return None
+
+
+def _parse_bulkref_result(result: pd.DataFrame) -> dict[str, float] | None:
+    """
+    Parse Bloomberg bulkref DataFrame into {tenor: rate} dict.
+    Returns None if no rate column found or no valid tenors parsed.
+    """
+    if result is None or result.empty:
+        return None
+
+    tenor_col = _find_rate_column(result)
+    if tenor_col is None:
+        return None
+
+    tenors = {}
+    for _, row in result.iterrows():
+        label = str(row.get("Tenor", "")).strip()
+        rate = row.get(tenor_col)
+        if label and rate is not None:
+            try:
+                tenors[label] = round(float(rate), 6)
+            except (ValueError, TypeError):
+                continue
+    return tenors if tenors else None
+
+
 def fetch_and_store_curve(curve_key: str, bbg_ticker: str,
                           curve_id: int | None = None,
                           currency: str = "",
                           curve_type: str = "") -> bool:
     """
     Fetch today's curve via Bloomberg bulkref and INSERT into curve_objects.
-
     Returns True on success, False on failure (Bloomberg down, etc.).
     On conflict (already inserted today), does ON DUPLICATE KEY UPDATE.
     """
@@ -186,38 +232,9 @@ def fetch_and_store_curve(curve_key: str, bbg_ticker: str,
                        curve_key, bbg_ticker, e)
         return False
 
-    if result is None or result.empty:
-        logger.warning("Empty bulkref result for %s (%s)", curve_key, bbg_ticker)
-        return False
-
-    tenor_col = None
-    for col in result.columns:
-        col_upper = col.strip().upper()
-        if "MID" in col_upper and ("YIELD" in col_upper or "RT" in col_upper or "RATE" in col_upper):
-            tenor_col = col
-            break
-    if tenor_col is None:
-        for col in result.columns:
-            if col not in ("Tenor", "Tenor Ticker", "Ticker"):
-                tenor_col = col
-                break
-
-    if tenor_col is None:
-        logger.warning("No rate column found in bulkref result for %s", curve_key)
-        return False
-
-    tenors: dict[str, float] = {}
-    for _, row in result.iterrows():
-        label = str(row.get("Tenor", "")).strip()
-        rate = row.get(tenor_col)
-        if label and rate is not None:
-            try:
-                tenors[label] = round(float(rate), 6)
-            except (ValueError, TypeError):
-                continue
-
+    tenors = _parse_bulkref_result(result)
     if not tenors:
-        logger.warning("Empty tenor map after parsing for %s", curve_key)
+        logger.warning("No valid tenor data from bulkref for %s", curve_key)
         return False
 
     tenor_json = json.dumps(tenors)
@@ -262,19 +279,23 @@ def preload_curves(registry_path: str | Path = REGISTRY_PATH,
     fetched: list[str] = []
 
     def _process_one(curve_key: str, entry: dict) -> str | None:
-        status = check_curve_status(curve_key)
-        if status["has_today"]:
-            logger.debug("Curve %s is up to date (latest: %s)",
-                         curve_key, status["max_date"])
+        try:
+            status = check_curve_status(curve_key)
+            if status["has_today"]:
+                logger.debug("Curve %s is up to date (latest: %s)",
+                             curve_key, status["max_date"])
+                return None
+            ok = fetch_and_store_curve(
+                curve_key=curve_key,
+                bbg_ticker=entry["bbg_ticker"],
+                curve_id=entry.get("curve_id"),
+                currency=entry.get("currency", ""),
+                curve_type=entry.get("type", ""),
+            )
+            return curve_key if ok else None
+        except Exception as e:
+            logger.error("Preload failed for curve %s: %s", curve_key, e)
             return None
-        ok = fetch_and_store_curve(
-            curve_key=curve_key,
-            bbg_ticker=entry["bbg_ticker"],
-            curve_id=entry.get("curve_id"),
-            currency=entry.get("currency", ""),
-            curve_type=entry.get("type", ""),
-        )
-        return curve_key if ok else None
 
     if parallel:
         with ThreadPoolExecutor(max_workers=3) as pool:
