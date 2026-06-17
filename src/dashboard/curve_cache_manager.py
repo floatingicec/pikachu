@@ -1,0 +1,292 @@
+"""
+curve_cache_manager.py — Preload logic for Curve Browser.
+
+Provides functions to check curve status, fetch today's data from Bloomberg,
+load history for the dashboard, and read/config preload settings.
+"""
+import json
+import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Optional
+
+import pandas as pd
+from sqlalchemy import create_engine, text
+
+from src.core.api_bloomberg import bulkref
+from src.core.cfg_base import sql_string
+
+logger = logging.getLogger(__name__)
+
+ENGINE = create_engine(f"{sql_string}pikachu_v2", echo=False)
+
+REGISTRY_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "curve_registry.json"
+
+
+# ── Config ─────────────────────────────────────────────────────────────
+
+
+def load_registry(registry_path: str | Path = REGISTRY_PATH) -> dict[str, Any]:
+    """Load the full curve_registry.json."""
+    with open(registry_path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_registry(registry: dict[str, Any], registry_path: str | Path = REGISTRY_PATH) -> None:
+    """Write back to curve_registry.json."""
+    with open(registry_path, "w", encoding="utf-8") as f:
+        json.dump(registry, f, indent=4, ensure_ascii=False)
+
+
+def get_preloaded_curves(registry: dict[str, Any]) -> list[tuple[str, dict, int]]:
+    """
+    Return list of (curve_key, entry, priority) for curves with preload=true.
+    Sorted by refresh_priority (lower = first).
+    """
+    curves = registry.get("curves", {})
+    result = []
+    for key, entry in curves.items():
+        if entry.get("preload") and entry.get("bbg_ticker"):
+            priority = entry.get("refresh_priority") or 999
+            result.append((key, entry, priority))
+    result.sort(key=lambda x: x[2])
+    return result
+
+
+def toggle_preload(curve_key: str, new_state: bool,
+                   registry_path: str | Path = REGISTRY_PATH) -> None:
+    """Set preload flag for a curve in curve_registry.json."""
+    registry = load_registry(registry_path)
+    if curve_key in registry.get("curves", {}):
+        registry["curves"][curve_key]["preload"] = new_state
+        save_registry(registry, registry_path)
+
+
+# ── Database queries ────────────────────────────────────────────────────
+
+
+def check_curve_status(curve_key: str) -> dict[str, Any]:
+    """
+    Query curve_objects for cache status of one curve.
+
+    Returns:
+        {
+            "curve_key": str,
+            "has_today": bool,
+            "days_cached": int,
+            "max_date": date | None,
+            "staleness_days": int  # days since last snapshot (-1 if never)
+        }
+    """
+    with ENGINE.connect() as conn:
+        row = conn.execute(text("""
+            SELECT MAX(as_of_date), COUNT(*)
+            FROM curve_objects
+            WHERE curve_key = :ck
+        """), {"ck": curve_key}).fetchone()
+
+    max_date: date | None = row[0]
+    days_cached: int = row[1] or 0
+    today = date.today()
+
+    if max_date is None:
+        return {"curve_key": curve_key, "has_today": False,
+                "days_cached": 0, "max_date": None, "staleness_days": -1}
+
+    has_today = max_date >= today
+    staleness = (today - max_date).days if not has_today else 0
+    return {"curve_key": curve_key, "has_today": has_today,
+            "days_cached": days_cached, "max_date": max_date,
+            "staleness_days": staleness}
+
+
+def get_curve_history(curve_key: str, start_date: date, end_date: date) -> pd.DataFrame:
+    """
+    Return DataFrame of (as_of_date, tenor_rates) for a curve over a date range.
+    Wrapped in st.cache_data by the caller.
+    """
+    query = text("""
+        SELECT as_of_date, tenor_rates
+        FROM curve_objects
+        WHERE curve_key = :key
+          AND as_of_date BETWEEN :start AND :end
+        ORDER BY as_of_date
+    """)
+    with ENGINE.connect() as conn:
+        rows = conn.execute(query, {"key": curve_key,
+                                    "start": start_date, "end": end_date}).fetchall()
+
+    records = []
+    for r in rows:
+        tenor_data = json.loads(r[1]) if isinstance(r[1], str) else r[1]
+        records.append({"as_of_date": r[0], "tenor_rates": tenor_data})
+    return pd.DataFrame(records)
+
+
+def get_monitor_data(registry_path: str | Path = REGISTRY_PATH) -> pd.DataFrame:
+    """
+    Return one row per curve: preload, days_cached, max_date, staleness.
+    Combines curve_registry.json with a GROUP BY on curve_objects.
+    """
+    registry = load_registry(registry_path)
+    curves = registry.get("curves", {})
+
+    with ENGINE.connect() as conn:
+        rows = conn.execute(text("""
+            SELECT curve_key, MAX(as_of_date) AS max_date, COUNT(*) AS cnt
+            FROM curve_objects
+            GROUP BY curve_key
+        """)).fetchall()
+
+    db_map = {r[0]: {"max_date": r[1], "days_cached": r[2]} for r in rows}
+    today = date.today()
+    records = []
+
+    for ck, entry in curves.items():
+        db_info = db_map.get(ck, {})
+        max_d = db_info.get("max_date")
+        dc = db_info.get("days_cached", 0)
+        has_today = max_d is not None and max_d >= today
+        staleness = (today - max_d).days if max_d and not has_today else 0
+        records.append({
+            "curve_key": ck,
+            "currency": entry.get("currency", ""),
+            "type": entry.get("type", ""),
+            "preload": entry.get("preload", False),
+            "has_bbg_ticker": bool(entry.get("bbg_ticker")),
+            "days_cached": dc,
+            "max_date": max_d,
+            "staleness_days": staleness if not has_today else 0,
+            "up_to_date": has_today,
+        })
+
+    return pd.DataFrame(records)
+
+
+# ── Bloomberg fetch ──────────────────────────────────────────────────────
+
+
+def fetch_and_store_curve(curve_key: str, bbg_ticker: str,
+                          curve_id: int | None = None,
+                          currency: str = "",
+                          curve_type: str = "") -> bool:
+    """
+    Fetch today's curve via Bloomberg bulkref and INSERT into curve_objects.
+
+    Returns True on success, False on failure (Bloomberg down, etc.).
+    On conflict (already inserted today), does ON DUPLICATE KEY UPDATE.
+    """
+    today = date.today()
+
+    try:
+        result = bulkref(bbg_ticker, "CURVE_TENOR_RATES")
+    except Exception as e:
+        logger.warning("Bloomberg bulkref failed for %s (%s): %s",
+                       curve_key, bbg_ticker, e)
+        return False
+
+    if result is None or result.empty:
+        logger.warning("Empty bulkref result for %s (%s)", curve_key, bbg_ticker)
+        return False
+
+    tenor_col = None
+    for col in result.columns:
+        col_upper = col.strip().upper()
+        if "MID" in col_upper and ("YIELD" in col_upper or "RT" in col_upper or "RATE" in col_upper):
+            tenor_col = col
+            break
+    if tenor_col is None:
+        for col in result.columns:
+            if col not in ("Tenor", "Tenor Ticker", "Ticker"):
+                tenor_col = col
+                break
+
+    if tenor_col is None:
+        logger.warning("No rate column found in bulkref result for %s", curve_key)
+        return False
+
+    tenors: dict[str, float] = {}
+    for _, row in result.iterrows():
+        label = str(row.get("Tenor", "")).strip()
+        rate = row.get(tenor_col)
+        if label and rate is not None:
+            try:
+                tenors[label] = round(float(rate), 6)
+            except (ValueError, TypeError):
+                continue
+
+    if not tenors:
+        logger.warning("Empty tenor map after parsing for %s", curve_key)
+        return False
+
+    tenor_json = json.dumps(tenors)
+
+    with ENGINE.connect() as conn:
+        conn.execute(text("""
+            INSERT INTO curve_objects
+                (curve_key, currency, curve_type, as_of_date, source,
+                 bbg_ticker, curve_id, tenor_rates, created_at, updated_at)
+            VALUES
+                (:ck, :ccy, :ctype, :dt, 'bloomberg_swap_curve',
+                 :bbg, :cid, :tenors, NOW(), NOW())
+            ON DUPLICATE KEY UPDATE
+                tenor_rates = VALUES(tenor_rates),
+                updated_at = NOW()
+        """), {
+            "ck": curve_key,
+            "ccy": currency or "",
+            "ctype": curve_type or "",
+            "dt": today,
+            "bbg": bbg_ticker,
+            "cid": curve_id,
+            "tenors": tenor_json,
+        })
+        conn.commit()
+
+    logger.info("Stored curve %s @ %s (%d tenors)", curve_key, today, len(tenors))
+    return True
+
+
+def preload_curves(registry_path: str | Path = REGISTRY_PATH,
+                   parallel: bool = True) -> list[str]:
+    """
+    For each preload=true curve with a bbg_ticker:
+    1. Check MAX(as_of_date)
+    2. If today missing → bulkref → INSERT
+
+    Returns list of curve_keys that were actually fetched.
+    """
+    registry = load_registry(registry_path)
+    preloaded = get_preloaded_curves(registry)
+    fetched: list[str] = []
+
+    def _process_one(curve_key: str, entry: dict) -> str | None:
+        status = check_curve_status(curve_key)
+        if status["has_today"]:
+            logger.debug("Curve %s is up to date (latest: %s)",
+                         curve_key, status["max_date"])
+            return None
+        ok = fetch_and_store_curve(
+            curve_key=curve_key,
+            bbg_ticker=entry["bbg_ticker"],
+            curve_id=entry.get("curve_id"),
+            currency=entry.get("currency", ""),
+            curve_type=entry.get("type", ""),
+        )
+        return curve_key if ok else None
+
+    if parallel:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futures = {pool.submit(_process_one, k, e): k for k, e, _ in preloaded}
+            for future in as_completed(futures):
+                result = future.result()
+                if result:
+                    fetched.append(result)
+    else:
+        for curve_key, entry, _ in preloaded:
+            result = _process_one(curve_key, entry)
+            if result:
+                fetched.append(result)
+
+    return fetched
