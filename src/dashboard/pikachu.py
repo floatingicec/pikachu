@@ -206,6 +206,7 @@ from src.dashboard.utils import (
 from src.dashboard.database_tab import render_database_tab
 from src.dashboard.curve_browser_tab import render_curve_browser_tab
 from src.dashboard.curve_monitor_tab import render_curve_monitor_tab
+from src.dashboard.curve_cache_manager import preload_curves
 
 
 # ============================================================================
@@ -659,6 +660,7 @@ SECTIONS = [
     ("📸 Vision Quant",        "vision_quant"),
     ("🔮 PLANNING",            None),
     ("🔮 Scenario Planner",   "scenario"),
+    ("🔥 FX Trade Scanner", "trade_scanner"),
     ("📅 Bond Issuance",      "bond_issuance"),
     ("🎯 Signal Radar",       "signal_radar"),
     ("📈 RiskV",             "riskv"),
@@ -1473,6 +1475,16 @@ def main():
     st.markdown(theme_css, unsafe_allow_html=True)
     # Custom CSS injection for dark theme (uses CSS vars from theme)
     st.markdown(DARK_THEME_CSS, unsafe_allow_html=True)
+    
+    # ── One-shot curve cache preload (silent, non-blocking) ──
+    if "curves_preloaded" not in st.session_state:
+        try:
+            fetched = preload_curves(parallel=True)
+            if fetched:
+                logger.info("Curve cache preloaded: %s", fetched)
+        except Exception as e:
+            logger.warning("Curve cache preload failed: %s", e)
+        st.session_state.curves_preloaded = True
     
     # Initialize session state for navigation
     if "current_section" not in st.session_state:
