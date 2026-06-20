@@ -595,6 +595,7 @@ from src.dashboard.fxvol_tab import render_fxvol_tab
 from src.dashboard.macro_scoring_tab import render_macro_scoring_tab
 from src.dashboard.vol_lab_tab import render_vol_lab_tab
 from src.dashboard.quantamental_tab import render_quantamental_tab
+from src.dashboard.trade_scanner_tab import render as render_trade_scanner_tab
 
 
 # ============================================================================
@@ -747,6 +748,8 @@ def _render_section(section: str):
         render_monte_carlo_tab()
     elif section == "scenario":
         render_scenario_tab()
+    elif section == "trade_scanner":
+        render_trade_scanner_tab()
     elif section == "quantamental":
         render_quantamental_tab()
     elif section == "llm":
