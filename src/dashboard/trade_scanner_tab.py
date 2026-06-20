@@ -78,14 +78,34 @@ def load_active_trades() -> pd.DataFrame:
 
 
 def _compute_confidence(row: dict[str, Any]) -> float:
-    """Simple composite confidence score from z-scores."""
+    """
+    Composite confidence score.
+
+    Factors (all from fx_carry_analysis):
+      - carry_bps (±~37 bps): absolute carry level (annualised)
+      - carry_zscore (±~0.5): timing — is carry above/below its 60d norm?
+      - fwd_zscore   (±~0.6): forward points confirm/deny
+      - basis_zscore (±~1.2): model differential (funding stress proxy)
+
+    Scoring:
+      1. Absolute carry level → more bps = more potential
+      2. Timing alignment → carry_z and fwd_z same sign = confirm
+      3. Penalty for extreme basis (funding stress)
+    """
+    abs_carry: float = abs(row.get("carry_bps") or 0.0)
     cz: float = row.get("carry_zscore") or 0.0
     fz: float = row.get("fwd_zscore") or 0.0
     bz: float = row.get("basis_zscore") or 0.0
-    # Prefer higher carry_zscore, penalise extreme fwd/basis momentum
-    raw = cz - abs(fz) * 0.3 - abs(bz) * 0.2
-    # Normalise to [0, 100]: z-score range roughly [-3, +3] → 6 range
-    return max(0.0, min(100.0, (raw + 3.0) / 6.0 * 100.0))
+
+    # Normalised carry level: 50 bps ≈ 1.0
+    carry_norm = min(abs_carry / 50.0, 1.0)
+
+    # Alignment bonus: carry and fwd pointing same direction
+    alignment = 0.3 if (cz * fz) > 0 else -0.2
+
+    raw = carry_norm * 0.8 + cz * 1.5 + alignment - abs(fz) * 0.1 - abs(bz) * 0.05
+    # Normalise to [0, 100]: raw typically ∈ [-1.5, +2.5]
+    return max(0.0, min(100.0, (raw + 2.0) / 5.0 * 100.0))
 
 
 def _initiate_trade(
@@ -172,7 +192,8 @@ def render_trade_scanner_tab() -> None:
         conf = _compute_confidence(r.to_dict())
         ann_vol = 0.10  # placeholder — 10% annualised vol for notional sizing
         risk_size = calculate_risk_parity_size(ann_vol, target_risk_usd=100_000)
-        direction = "SHORT" if r["carry_zscore"] < 0 else "LONG"
+        # Direction: LONG if we receive carry, SHORT if we pay carry
+        direction = "LONG" if r["carry_bps"] > 0 else "SHORT"
         rows.append({
             "Pair": r["pair"],
             "Direction": direction,
