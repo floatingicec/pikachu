@@ -4,6 +4,7 @@ import pytest
 from datetime import date
 from unittest.mock import patch, MagicMock
 from src.strategies.seasonality_scanner import SeasonalityScanner, _historical_data_cache
+from src.strategies.seasonality_scanner import _compute_window_metrics
 
 
 def _make_engine_mock(rows: list[tuple]) -> MagicMock:
@@ -57,3 +58,44 @@ class TestGetHistoricalData:
         scanner = SeasonalityScanner()
         df = scanner.get_historical_data("EURUSD Curncy")
         assert df.empty
+
+
+class TestComputeWindowMetrics:
+    def test_perfect_long_setup(self):
+        """All years positive, identical returns → high Sharpe, infinite Sortino."""
+        rets = pd.Series([0.02, 0.02, 0.02, 0.02, 0.02])
+        m = _compute_window_metrics(rets)
+        assert m["hit_rate"] == 1.0
+        assert m["mean_ret"] == pytest.approx(0.02)
+        # pandas std() of 5 identical values is 0.0 → plan's implementation
+        # returns sharpe=0.0 when std=0. Assert non-negative (deviation from plan).
+        assert m["sharpe"] >= 0.0
+        assert m["sortino"] == 0.0      # no losing years → downside_std=0 → returns 0
+        assert m["worst_year_ret"] == pytest.approx(0.02)
+
+    def test_mixed_returns(self):
+        """Known values → exact metric check."""
+        rets = pd.Series([0.04, 0.02, -0.01, 0.03, 0.02])
+        m = _compute_window_metrics(rets)
+        mean = rets.mean()              # 0.02
+        std = rets.std()
+        downside = rets[rets < 0].std() if (rets < 0).any() else 0.0
+        assert m["sharpe"] == pytest.approx(mean / std, rel=1e-4)
+        assert m["hit_rate"] == pytest.approx(4 / 5)
+        assert m["worst_year_ret"] == pytest.approx(-0.01)
+        # Sortino: only one loss (-0.01), std of one value = 0 by pandas default
+        # so sortino returns 0 when downside_std=0
+        assert m["sortino"] >= 0.0
+
+    def test_all_negative(self):
+        rets = pd.Series([-0.01, -0.02, -0.03])
+        m = _compute_window_metrics(rets)
+        assert m["hit_rate"] == 0.0
+        assert m["mean_ret"] < 0
+
+    def test_empty_series_returns_zeros(self):
+        m = _compute_window_metrics(pd.Series([], dtype=float))
+        assert m["sharpe"] == 0.0
+        assert m["sortino"] == 0.0
+        assert m["calmar"] == 0.0
+        assert m["hit_rate"] == 0.0

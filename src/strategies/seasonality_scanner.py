@@ -29,6 +29,39 @@ _QUERY = (
 )
 
 
+def _compute_window_metrics(fwd_rets: pd.Series) -> dict:
+    """Compute Sharpe, Sortino, Calmar, hit_rate from a series of forward returns.
+
+    fwd_rets: one value per historical year for a given DOY window.
+    Returns dict with keys: sharpe, sortino, calmar, hit_rate, mean_ret, worst_year_ret.
+    """
+    if fwd_rets.empty:
+        return {"sharpe": 0.0, "sortino": 0.0, "calmar": 0.0,
+                "hit_rate": 0.0, "mean_ret": 0.0, "worst_year_ret": 0.0}
+
+    mean = float(fwd_rets.mean())
+    std = float(fwd_rets.std())
+    losses = fwd_rets[fwd_rets < 0]
+    downside_std = float(losses.std()) if len(losses) > 1 else 0.0
+    worst = float(fwd_rets.min())
+    # Calmar: use abs(worst) as proxy for max drawdown within window
+    max_dd = abs(worst) if worst < 0 else 0.0
+
+    sharpe = mean / std if std > 0 else 0.0
+    sortino = mean / downside_std if downside_std > 0 else 0.0
+    calmar = mean / max_dd if max_dd > 0 else 0.0
+    hit_rate = float((fwd_rets > 0).sum()) / len(fwd_rets)
+
+    return {
+        "sharpe": round(sharpe, 4),
+        "sortino": round(sortino, 4),
+        "calmar": round(calmar, 4),
+        "hit_rate": round(hit_rate, 4),
+        "mean_ret": round(mean, 6),
+        "worst_year_ret": round(worst, 6),
+    }
+
+
 class SeasonalityScanner:
     def __init__(self, db_name: str = "pikachu_v2", lookback_years: int = 5) -> None:
         self.db_name = db_name
