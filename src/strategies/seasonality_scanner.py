@@ -204,6 +204,38 @@ class SeasonalityScanner:
         final = final.sort_values(["_sort", "Sharpe"], ascending=[True, False])
         return final.drop(columns=["_sort"]).reset_index(drop=True)
 
+    def get_chart_data(self, ticker: str) -> pd.DataFrame:
+        """Cumulative return per calendar year, indexed by day-of-year 1–365.
+
+        Each column is a year string (e.g. '2022'). Final column 'Seasonal Avg'
+        is the mean of all historical years (excluding current year).
+        """
+        df = self.get_historical_data(ticker)
+        if df.empty:
+            return pd.DataFrame()
+
+        df = df.copy()
+        df["year"] = df.index.year
+        df["doy"] = df.index.dayofyear
+        chart = pd.DataFrame(index=range(1, 366))
+
+        for year, year_df in df.groupby("year"):
+            year_df = year_df.drop_duplicates(subset=["doy"])
+            if year_df.empty:
+                continue
+            base = year_df["close_price"].iloc[0]
+            if base == 0:
+                continue
+            cum_ret = (year_df["close_price"] / base - 1) * 100
+            chart[str(year)] = cum_ret.set_axis(year_df["doy"])
+
+        chart = chart.ffill()
+        current_year = str(datetime.now().year)
+        hist_cols = [c for c in chart.columns if c != current_year]
+        if hist_cols:
+            chart["Seasonal Avg"] = chart[hist_cols].mean(axis=1)
+        return chart
+
 
 def pick_best_per_ticker(df: pd.DataFrame, rank_col: str = "Sharpe") -> pd.DataFrame:
     """Return one row per ticker — the row with the highest rank_col value."""

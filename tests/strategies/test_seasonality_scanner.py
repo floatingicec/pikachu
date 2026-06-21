@@ -195,3 +195,29 @@ class TestStatusLogic:
                                      min_hit_rate=0.5, min_years=3)
         if not result.empty:
             assert set(result["Status"]).issubset({"Active", "Upcoming", "Past"})
+
+
+class TestGetChartData:
+    def setup_method(self):
+        _historical_data_cache.clear()
+
+    @patch("src.strategies.seasonality_scanner.get_pooled_engine")
+    def test_chart_data_has_year_columns(self, mock_engine):
+        rows = _make_price_rows(5)
+        mock_engine.return_value = _make_engine_mock(rows)
+        scanner = SeasonalityScanner()
+        result = scanner.get_chart_data("EURUSD Curncy")
+        assert not result.empty
+        # Should have at least one year column (e.g. "2021") and "Seasonal Avg"
+        year_cols = [c for c in result.columns if c.isdigit()]
+        assert len(year_cols) >= 1
+        assert "Seasonal Avg" in result.columns
+
+    @patch("src.strategies.seasonality_scanner.get_pooled_engine")
+    def test_chart_data_index_is_1_to_365(self, mock_engine):
+        rows = _make_price_rows(5)
+        mock_engine.return_value = _make_engine_mock(rows)
+        scanner = SeasonalityScanner()
+        result = scanner.get_chart_data("EURUSD Curncy")
+        assert result.index[0] == 1
+        assert result.index[-1] == 365
