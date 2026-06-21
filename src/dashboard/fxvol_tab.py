@@ -257,54 +257,80 @@ def render_fxvol_tab():
                                   xaxis_title="Tenor", yaxis_title="Volatility")
                 st.plotly_chart(fig3, width='stretch')
 
-    # ── Tab 3: Vol-Carry ──
+    # ── Tab 3: Vol-Carry (sectioned layout) ──
     with vol_tabs[2]:
-        st.subheader("Vol-Carry Analysis")
-        st.caption("Static carry, vol-carry ratio, Z-scores, and vol-carry correlation across FX pairs")
+        carry_tenor = st.selectbox(
+            "Tenor", [1, 2, 3, 6, 9], index=2, key="fxvol_carry_tenor",
+        )
 
-        carry_tenor = st.selectbox("Tenor", [1, 2, 3, 6, 9], index=2, key="fxvol_carry_tenor")
+        def _carry_compute():
+            df = analyzer.compute_vol_carry(sel_pairs, tenor=carry_tenor,
+                                            lookback=lookback)
+            if df.empty:
+                return None, "No carry data for selected pairs/tenor."
+            return df, None
 
-        if st.button("🔄 Compute Carry", key="fxvol_carry_refresh"):
-            st.rerun()
-
-        with st.spinner("Computing vol-carry..."):
-            df_carry = analyzer.compute_vol_carry(sel_pairs, tenor=carry_tenor, lookback=lookback)
-
-        if df_carry.empty:
-            st.warning("No carry data available for selected pairs/tenor.")
-        else:
+        def _carry_render(df):
             carry_cols = ["Pair", "Static Carry (bps)", "Vol-Carry Ratio",
                           "Z-Score Static Carry", "Z-Score Vol-Carry"]
-            display_carry = [c for c in carry_cols if c in df_carry.columns]
-            st.dataframe(df_carry[display_carry], width='stretch', hide_index=True)
+            display_carry = [c for c in carry_cols if c in df.columns]
 
-            if "Static Carry (bps)" in df_carry.columns and "Vol-Carry Ratio" in df_carry.columns:
-                sc = df_carry["Static Carry (bps)"].dropna()
-                vcr = df_carry["Vol-Carry Ratio"].dropna()
+            if "Static Carry (bps)" in df.columns:
+                idx_max = df["Static Carry (bps)"].idxmax()
+                idx_min = df["Static Carry (bps)"].idxmin()
+                tiles = [
+                    ("Highest Carry",
+                     f"{df.loc[idx_max, 'Static Carry (bps)']:+.1f} bps",
+                     df.loc[idx_max, "Pair"], None),
+                    ("Lowest Carry",
+                     f"{df.loc[idx_min, 'Static Carry (bps)']:+.1f} bps",
+                     df.loc[idx_min, "Pair"], None),
+                    ("Mean Vol-Carry",
+                     f"{df['Vol-Carry Ratio'].mean():.2f}", None, None),
+                    ("Pairs |Z|>1.5",
+                     f"{(df['Z-Score Static Carry'].abs() > 1.5).sum()}", None, None),
+                ]
+                styled_metric_row(tiles, columns=4)
+
+            st.dataframe(
+                format_dataframe(df, {
+                    "Pair":                    {"type": "text"},
+                    "Static Carry (bps)":      {"type": "number", "format": "%+.1f"},
+                    "Vol-Carry Ratio":         {"type": "number", "format": "%.2f"},
+                    "Z-Score Static Carry":    {"type": "progress", "min": -3, "max": 3,
+                                                 "format": "%+.2f"},
+                    "Z-Score Vol-Carry":       {"type": "progress", "min": -3, "max": 3,
+                                                 "format": "%+.2f"},
+                }),
+                hide_index=True, width="stretch",
+            )
+
+            if ("Static Carry (bps)" in df.columns
+                    and "Vol-Carry Ratio" in df.columns):
+                sc = df["Static Carry (bps)"].dropna()
+                vcr = df["Vol-Carry Ratio"].dropna()
                 if not sc.empty and not vcr.empty and len(sc) == len(vcr):
                     fig4 = go.Figure(data=[go.Scatter(
-                        x=sc, y=vcr,
-                        mode="markers+text",
-                        text=df_carry.loc[sc.index, "Pair"] if "Pair" in df_carry.columns else None,
+                        x=sc, y=vcr, mode="markers+text",
+                        text=df.loc[sc.index, "Pair"]
+                             if "Pair" in df.columns else None,
                         textposition="top center",
                         marker=dict(
-                            size=10,
-                            color=sc,
-                            colorscale="RdYlGn",
-                            showscale=True,
-                            colorbar=dict(title="Carry (bps)")
-                        )
+                            size=10, color=sc, colorscale="RdYlGn",
+                            showscale=True, colorbar=dict(title="Carry (bps)")
+                        ),
                     )])
-                    apply_plotly_theme(fig4)
                     fig4.update_layout(
+                        template="plotly_dark",
                         title=f"Vol-Carry Scatter ({carry_tenor}m)",
                         xaxis_title="Static Carry (bps)",
-                        yaxis_title="Vol-Carry Ratio",
-                        height=450
+                        yaxis_title="Vol-Carry Ratio", height=450,
                     )
                     fig4.add_hline(y=0, line_dash="dot", line_color="gray")
                     fig4.add_vline(x=0, line_dash="dot", line_color="gray")
-                    st.plotly_chart(fig4, width='stretch')
+                    st.plotly_chart(fig4, width="stretch")
+
+        render_panel("Vol-Carry", _carry_compute, _carry_render, panel_key="vol_carry")
 
         # ── Vol-Carry Correlation Heatmap ──
         st.markdown("---")
