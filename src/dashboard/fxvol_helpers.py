@@ -64,3 +64,25 @@ def format_dataframe(
             )
 
     return df.style
+# ── styled_metric_row ─────────────────────────────────────────────────────────
+
+
+def styled_metric_row(
+    metrics: list[tuple[str, str, str | None, list | None]],
+    columns: int = 4,
+) -> None:
+    """Render a row of st.metric tiles with optional sparkline chart_data.
+
+    metrics = [(label, value, delta, series), ...]
+    If series is None, no sparkline is rendered.
+    """
+    cols = st.columns(columns)
+    for idx, (label, value, delta, series) in enumerate(metrics):
+        with cols[idx % columns]:
+            st.metric(
+                label=label,
+                value=value,
+                delta=delta,
+                chart_data=series,
+                chart_type="line",
+            )

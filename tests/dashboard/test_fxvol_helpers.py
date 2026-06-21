@@ -39,3 +39,38 @@ class TestFormatDataframe:
             format_dataframe(sample_df, {
                 "Z-score": {"type": "banana", "format": "%.2f"},
             })
+class TestStyledMetricRow:
+    @patch("streamlit.metric")
+    @patch("streamlit.columns")
+    def test_creates_one_metric_per_tuple(self, mock_columns, mock_metric):
+        from src.dashboard.fxvol_helpers import styled_metric_row
+        mock_columns.return_value = [MagicMock() for _ in range(4)]
+        metrics = [
+            ("Label 1", "100", "+5%", [1, 2, 3, 4]),
+            ("Label 2", "200", None, None),
+            ("Label 3", "300", None, None),
+            ("Label 4", "400", None, None),
+        ]
+        styled_metric_row(metrics, columns=4)
+        assert mock_metric.call_count == 4
+
+    @patch("streamlit.metric")
+    @patch("streamlit.columns")
+    def test_sparkline_passed_as_chart_data(self, mock_columns, mock_metric):
+        from src.dashboard.fxvol_helpers import styled_metric_row
+        mock_columns.return_value = [MagicMock()]
+        series = [10, 12, 15, 18]
+        styled_metric_row([("Label", "100", None, series)], columns=1)
+        # First positional arg is the column context, second is the label, third is value
+        call_kwargs = mock_metric.call_args.kwargs
+        assert call_kwargs.get("chart_data") == series
+        assert call_kwargs.get("chart_type") == "line"
+
+    @patch("streamlit.metric")
+    @patch("streamlit.columns")
+    def test_no_sparkline_when_series_none(self, mock_columns, mock_metric):
+        from src.dashboard.fxvol_helpers import styled_metric_row
+        mock_columns.return_value = [MagicMock()]
+        styled_metric_row([("Label", "100", None, None)], columns=1)
+        call_kwargs = mock_metric.call_args.kwargs
+        assert call_kwargs.get("chart_data") is None
