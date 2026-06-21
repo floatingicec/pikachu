@@ -99,7 +99,8 @@ BENCHMARK_RATES = [
 
 def create_database() -> None:
     """Create riskv database and all tables."""
-    engine = create_engine(sql_maria, echo=False)
+    from src.core.db_pool import get_pooled_engine
+    engine = get_pooled_engine('', 'maria')
     
     with engine.connect() as conn:
         conn.execute(text(f"CREATE DATABASE IF NOT EXISTS {DB_NAME}"))

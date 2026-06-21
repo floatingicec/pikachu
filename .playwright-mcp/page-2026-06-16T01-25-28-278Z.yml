@@ -1,0 +1,115 @@
+- generic [ref=e2]:
+  - generic [ref=e7]:
+    - button "keyboard_double_arrow_left" [ref=e254] [cursor=pointer]:
+      - generic [ref=e256]: keyboard_double_arrow_left
+    - generic [ref=e11]:
+      - generic [ref=e16]:
+        - generic [ref=e17]: ⚡
+        - heading "PIKACHU" [level=2] [ref=e18]
+        - paragraph [ref=e19]: Macro & Risk Terminal
+        - generic [ref=e20]: v2.5
+      - generic [ref=e22]:
+        - paragraph [ref=e26]: 🎨 Theme
+        - generic [ref=e28]:
+          - generic [ref=e29]:
+            - generic [ref=e30]: Pikachu Dark
+            - combobox "Selected Pikachu Dark. 🎨 Theme" [ref=e32]
+          - img "open" [ref=e34]
+      - group [ref=e38]:
+        - generic "keyboard_arrow_down 🗄️ DATA HUB" [ref=e39] [cursor=pointer]:
+          - generic [ref=e40]:
+            - generic [ref=e42]: keyboard_arrow_down
+            - paragraph [ref=e45]: 🗄️ DATA HUB
+        - generic [ref=e47]:
+          - button "🗄️ Database Viewer" [ref=e50] [cursor=pointer]:
+            - paragraph [ref=e54]: 🗄️ Database Viewer
+          - button "📊 Curve Browser" [ref=e57] [cursor=pointer]:
+            - paragraph [ref=e61]: 📊 Curve Browser
+          - button "📋 Worksheets" [ref=e64] [cursor=pointer]:
+            - paragraph [ref=e68]: 📋 Worksheets
+          - button "🔧 Variable & Universe Workshop" [ref=e71] [cursor=pointer]:
+            - paragraph [ref=e75]: 🔧 Variable & Universe Workshop
+      - group [ref=e78]:
+        - generic "keyboard_arrow_right 📈 EQUITIES" [ref=e79] [cursor=pointer]:
+          - generic [ref=e80]:
+            - generic [ref=e82]: keyboard_arrow_right
+            - paragraph [ref=e85]: 📈 EQUITIES
+      - group [ref=e88]:
+        - generic "keyboard_arrow_right 📈 RATES" [ref=e89] [cursor=pointer]:
+          - generic [ref=e90]:
+            - generic [ref=e92]: keyboard_arrow_right
+            - paragraph [ref=e95]: 📈 RATES
+      - group [ref=e98]:
+        - generic "keyboard_arrow_right 💱 FX" [ref=e99] [cursor=pointer]:
+          - generic [ref=e100]:
+            - generic [ref=e102]: keyboard_arrow_right
+            - paragraph [ref=e105]: 💱 FX
+      - group [ref=e108]:
+        - generic "keyboard_arrow_right 📐 ANALYSIS" [ref=e109] [cursor=pointer]:
+          - generic [ref=e110]:
+            - generic [ref=e112]: keyboard_arrow_right
+            - paragraph [ref=e115]: 📐 ANALYSIS
+      - group [ref=e118]:
+        - generic "keyboard_arrow_right 🔮 PLANNING" [ref=e119] [cursor=pointer]:
+          - generic [ref=e120]:
+            - generic [ref=e122]: keyboard_arrow_right
+            - paragraph [ref=e125]: 🔮 PLANNING
+      - group [ref=e128]:
+        - generic "keyboard_arrow_right 🛢️ COMMODITIES" [ref=e129] [cursor=pointer]:
+          - generic [ref=e130]:
+            - generic [ref=e132]: keyboard_arrow_right
+            - paragraph [ref=e135]: 🛢️ COMMODITIES
+      - group [ref=e138]:
+        - generic "keyboard_arrow_right 🤖 AI" [ref=e139] [cursor=pointer]:
+          - generic [ref=e140]:
+            - generic [ref=e142]: keyboard_arrow_right
+            - paragraph [ref=e145]: 🤖 AI
+      - group [ref=e148]:
+        - generic "keyboard_arrow_down 💻 OTHER ENGINES" [active] [ref=e257] [cursor=pointer]:
+          - generic [ref=e150]:
+            - generic [ref=e259]: keyboard_arrow_down
+            - paragraph [ref=e155]: 💻 OTHER ENGINES
+        - generic [ref=e261]:
+          - button "⚖️ XVA" [ref=e264] [cursor=pointer]:
+            - paragraph [ref=e268]: ⚖️ XVA
+          - button "💹 BFIX" [ref=e271] [cursor=pointer]:
+            - paragraph [ref=e275]: 💹 BFIX
+          - button "💱 FX Carry Model" [ref=e278] [cursor=pointer]:
+            - paragraph [ref=e282]: 💱 FX Carry Model
+          - button "📈 DeMark" [ref=e285] [cursor=pointer]:
+            - paragraph [ref=e289]: 📈 DeMark
+          - button "🐂 CBBC" [ref=e292] [cursor=pointer]:
+            - paragraph [ref=e296]: 🐂 CBBC
+  - generic [ref=e3]:
+    - banner [ref=e159]:
+      - generic [ref=e162]:
+        - button "Deploy" [ref=e172] [cursor=pointer]:
+          - generic [ref=e174]: Deploy
+        - button "Main menu" [ref=e176] [cursor=pointer]:
+          - img [ref=e177]
+    - generic [ref=e180]:
+      - paragraph [ref=e185]: 🗄️ Database Viewer
+      - generic [ref=e187]:
+        - paragraph [ref=e191]: Database
+        - generic [ref=e193]:
+          - generic [ref=e194]:
+            - generic [ref=e195]: CFETS
+            - combobox "Selected CFETS. Database" [ref=e197]
+          - img "open" [ref=e199]
+      - generic [ref=e210]:
+        - paragraph [ref=e214]: Table
+        - generic [ref=e216]:
+          - generic [ref=e217]:
+            - generic [ref=e218]: bfix_prices
+            - combobox "Selected bfix_prices. Table" [ref=e220]
+          - img "open" [ref=e222]
+      - generic [ref=e225]:
+        - button "▶ Load Data" [ref=e230] [cursor=pointer]:
+          - paragraph [ref=e234]: ▶ Load Data
+        - button "🔄 Reset bfix_prices" [ref=e239] [cursor=pointer]:
+          - paragraph [ref=e243]: 🔄 Reset bfix_prices
+      - alert [ref=e246]:
+        - paragraph [ref=e251]:
+          - text: 👆 Select a database and table above, then click
+          - strong [ref=e252]: Load Data
+          - text: to fetch results.

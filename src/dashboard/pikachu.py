@@ -595,7 +595,7 @@ from src.dashboard.fxvol_tab import render_fxvol_tab
 from src.dashboard.macro_scoring_tab import render_macro_scoring_tab
 from src.dashboard.vol_lab_tab import render_vol_lab_tab
 from src.dashboard.quantamental_tab import render_quantamental_tab
-from src.dashboard.trade_scanner_tab import render as render_trade_scanner_tab
+from src.dashboard.trade_scanner_tab import render_trade_scanner_tab
 
 
 # ============================================================================
@@ -661,7 +661,7 @@ SECTIONS = [
     ("📸 Vision Quant",        "vision_quant"),
     ("🔮 PLANNING",            None),
     ("🔮 Scenario Planner",   "scenario"),
-    ("🔥 FX Trade Scanner", "trade_scanner"),
+    (">> FX Trade Scanner", "trade_scanner"),
     ("📅 Bond Issuance",      "bond_issuance"),
     ("🎯 Signal Radar",       "signal_radar"),
     ("📈 RiskV",             "riskv"),
@@ -1491,7 +1491,7 @@ def main():
     
     # Initialize session state for navigation
     if "current_section" not in st.session_state:
-        st.session_state.current_section = "db_viewer"
+        st.session_state.current_section = "fxvol"
         
     # Build Sidebar
     with st.sidebar:

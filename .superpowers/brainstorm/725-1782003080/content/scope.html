@@ -1,0 +1,47 @@
+<h2>Where should we focus the UI improvement?</h2>
+<p class="subtitle">Pikachu has 40+ tabs across a 1,543-line entry script. Trying to redesign everything at once would be a multi-week project. The realistic question is: what kind of work do you want this to be?</p>
+
+<div class="options">
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>Quick wins (1–2 days)</h3>
+      <p>Deprecation cleanup, modern widget upgrades, per-tab polish. No new features. Each tab keeps its current structure.</p>
+      <ul style="margin-top:0.5rem;font-size:0.85rem;color:#a3afbf">
+        <li>Fix all <code>use_container_width</code> deprecations → <code>width="stretch"</code></li>
+        <li>Replace <code>st.experimental_rerun</code> with <code>st.rerun</code></li>
+        <li>Add <code>column_config</code> to the heaviest dataframes (sparklines, deltas, formats)</li>
+        <li>Replace <code>st.metric</code> rows with <code>chart_data=</code> sparklines</li>
+        <li>Swap sidebar <code>st.button</code> nav for <code>st.page_link</code> / <code>st.navigation</code></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>One-tab redesign (3–5 days)</h3>
+      <p>Pick the single most-used or most-broken tab, redesign it fully using modern Streamlit features, prove the pattern, then expand later.</p>
+      <ul style="margin-top:0.5rem;font-size:0.85rem;color:#a3afbf">
+        <li>Candidate tabs: <strong>FX Volatility</strong>, <strong>Macro Scoring</strong>, <strong>Trade Scanner</strong>, or <strong>Database Viewer</strong></li>
+        <li>Use <code>st.fragment</code>, <code>st.status</code>, <code>st.popover</code>, <code>st.segmented_control</code>, rich dataframe config</li>
+        <li>Establish a new "tab standard" that other tabs can be migrated to over time</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="option" data-choice="c" onclick="toggleSelect(this)">
+    <div class="letter">C</div>
+    <div class="content">
+      <h3>Platform-wide overhaul (1–2 weeks)</h3>
+      <p>Migrate to <code>st.navigation</code> / <code>st.Page</code> multipage app, rebuild sidebar with grouped sections, refactor shared utilities, theme via <code>config.toml</code> not CSS injection.</p>
+      <ul style="margin-top:0.5rem;font-size:0.85rem;color:#a3afbf">
+        <li>Big bang: changes the entire entry point, nav, and every tab</li>
+        <li>Riskiest — could break working flows in any of the 40+ tabs</li>
+        <li>Highest long-term payoff: single source of truth for nav, theme, caching</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<p class="subtitle" style="margin-top:1.5rem">Click A, B, or C. You can also reply in the terminal with your own scope.</p>

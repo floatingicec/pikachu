@@ -1,0 +1,123 @@
+<h2>Section 4: PM Dashboard & Trade Initiation UI</h2>
+<p class="subtitle">Mockup of the "FX Trade scanner" tab in the Streamlit dashboard</p>
+
+<!-- 1. Global Controls -->
+<div class="mockup" style="margin-bottom: 1.5rem;">
+  <div class="mockup-header">Global Control Panel (Hybrid Dynamic Override)</div>
+  <div class="mockup-body" style="display: flex; gap: 1rem; flex-wrap: wrap;">
+    <div style="flex: 1; min-width: 150px;">
+      <label class="label">Universe</label>
+      <input class="mock-input" value="G10 FX, EM Asia FX" disabled>
+    </div>
+    <div style="flex: 1; min-width: 150px;">
+      <label class="label">Roll Model</label>
+      <input class="mock-input" value="Scheduled Roll (Default)" disabled>
+    </div>
+    <div style="flex: 1; min-width: 150px;">
+      <label class="label">Backtest Horizon</label>
+      <input class="mock-input" value="5 Years" disabled>
+    </div>
+    <div style="flex: 1; min-width: 150px; display: flex; align-items: flex-end;">
+      <button class="mock-button" style="background-color: #2196F3; color: white; width: 100%;">Run On-Demand Scan</button>
+    </div>
+  </div>
+</div>
+
+<div class="split">
+  <!-- 2. Recommended Trades Tab -->
+  <div class="mockup">
+    <div class="mockup-header">Tab 1: Recommended Trades (Optimal Signals Only)</div>
+    <div class="mockup-body">
+      <p class="subtitle">Signals with confidence &ge; 60% and positive Net Carry. Risk-Parity sizes pre-computed.</p>
+      
+      <table style="width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: 0.9rem;">
+        <thead>
+          <tr style="border-bottom: 2px solid #ccc; text-align: left;">
+            <th style="padding: 0.5rem;">Pair</th>
+            <th style="padding: 0.5rem;">Theme</th>
+            <th style="padding: 0.5rem;">Net Carry (bps)</th>
+            <th style="padding: 0.5rem;">Sharpe</th>
+            <th style="padding: 0.5rem;">Risk Size (USD)</th>
+            <th style="padding: 0.5rem;">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="border-bottom: 1px solid #eee;">
+            <td style="padding: 0.5rem;"><b>USDCNH</b></td>
+            <td style="padding: 0.5rem;"><span class="label" style="color: #4CAF50;">Carry</span></td>
+            <td style="padding: 0.5rem; color: #4CAF50;">+182 bps</td>
+            <td style="padding: 0.5rem;">1.6</td>
+            <td style="padding: 0.5rem;">$12.5M</td>
+            <td style="padding: 0.5rem;"><button class="mock-button" style="background-color: #4CAF50; color: white; padding: 2px 8px; font-size: 0.8rem;">Initiate</button></td>
+          </tr>
+          <tr style="border-bottom: 1px solid #eee;">
+            <td style="padding: 0.5rem;"><b>EURUSD</b></td>
+            <td style="padding: 0.5rem;"><span class="label" style="color: #607D8B;">Seasonal</span></td>
+            <td style="padding: 0.5rem; color: #4CAF50;">+41 bps</td>
+            <td style="padding: 0.5rem;">1.2</td>
+            <td style="padding: 0.5rem;">$8.2M</td>
+            <td style="padding: 0.5rem;"><button class="mock-button" style="background-color: #4CAF50; color: white; padding: 2px 8px; font-size: 0.8rem;">Initiate</button></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- Trade Ticket Overlay Mockup -->
+      <div class="placeholder" style="margin-top: 1.5rem; border-color: #4CAF50; background-color: #f9f9f9; padding: 1rem;">
+        <h4 style="margin: 0 0 0.5rem 0; color: #4CAF50;">One-Click Trade Ticket: USDCNH</h4>
+        <div style="display: flex; gap: 1rem; font-size: 0.85rem; margin-bottom: 0.5rem;">
+          <div><b>Legs:</b> Buy 3M Outright</div>
+          <div><b>Size:</b> $12,500,000</div>
+          <div><b>Entry:</b> Fwd Points +450</div>
+        </div>
+        <button class="mock-button" style="background-color: #4CAF50; color: white; font-size: 0.8rem;">Confirm Initiation</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Signal Log / Paper Trading Tab -->
+  <div class="mockup">
+    <div class="mockup-header">Tab 2: Paper Trading & Signal Log (All Signals)</div>
+    <div class="mockup-body">
+      <p class="subtitle">Complete audit log of every generated signal. Includes sub-optimal trades for out-of-sample monitoring.</p>
+      
+      <table style="width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: 0.85rem; color: #555;">
+        <thead>
+          <tr style="border-bottom: 2px solid #ccc; text-align: left;">
+            <th style="padding: 0.5rem;">Timestamp</th>
+            <th style="padding: 0.5rem;">Pair</th>
+            <th style="padding: 0.5rem;">Strategy</th>
+            <th style="padding: 0.5rem;">Type</th>
+            <th style="padding: 0.5rem;">Conf%</th>
+            <th style="padding: 0.5rem;">Forward PnL</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="border-bottom: 1px solid #eee;">
+            <td style="padding: 0.5rem;">14:12</td>
+            <td style="padding: 0.5rem;"><b>USDCNH</b></td>
+            <td style="padding: 0.5rem;">carry</td>
+            <td style="padding: 0.5rem;"><span class="label" style="color:#4CAF50;">Optimal</span></td>
+            <td style="padding: 0.5rem;">82%</td>
+            <td style="padding: 0.5rem; color: #4CAF50;">+140 pips</td>
+          </tr>
+          <tr style="border-bottom: 1px solid #eee; background-color: #fafafa;">
+            <td style="padding: 0.5rem;">14:12</td>
+            <td style="padding: 0.5rem;"><b>USDJPY</b></td>
+            <td style="padding: 0.5rem;">rsi</td>
+            <td style="padding: 0.5rem;"><span class="label" style="color:#aaa;">Sub-optimal</span></td>
+            <td style="padding: 0.5rem;">45%</td>
+            <td style="padding: 0.5rem; color: #FF9800;">-12 pips</td>
+          </tr>
+          <tr style="border-bottom: 1px solid #eee; background-color: #fafafa;">
+            <td style="padding: 0.5rem;">14:12</td>
+            <td style="padding: 0.5rem;"><b>USDZAR</b></td>
+            <td style="padding: 0.5rem;">carry</td>
+            <td style="padding: 0.5rem;"><span class="label" style="color:#aaa;">Sub-optimal</span></td>
+            <td style="padding: 0.5rem;">30%</td>
+            <td style="padding: 0.5rem; color: #f44336;">-250 pips</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>

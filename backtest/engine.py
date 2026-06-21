@@ -553,6 +553,16 @@ def run_backtest(data: BacktestData,
     """
     strategy_params = strategy_params or {}
     
+    kwargs_for_run = {}
+    if 'verbose' in kwargs:
+        kwargs_for_run['verbose'] = kwargs.pop('verbose')
+    if 'start_date' in kwargs:
+        kwargs_for_run['start_date'] = kwargs.pop('start_date')
+    if 'end_date' in kwargs:
+        kwargs_for_run['end_date'] = kwargs.pop('end_date')
+    if 'symbols' in kwargs:
+        kwargs_for_run['symbols'] = kwargs.pop('symbols')
+
     if mode == "vectorized":
         engine = VectorizedBacktestEngine(
             data=data,
@@ -570,4 +580,4 @@ def run_backtest(data: BacktestData,
             **kwargs
         )
         
-    return engine.run(**kwargs)
+    return engine.run(**kwargs_for_run)

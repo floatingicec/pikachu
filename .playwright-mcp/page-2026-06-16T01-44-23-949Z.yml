@@ -1,0 +1,383 @@
+- generic [active]:
+  - generic [ref=e2]:
+    - generic [ref=e15]:
+      - generic [ref=e20]:
+        - generic [ref=e21]: ⚡
+        - heading "PIKACHU" [level=2] [ref=e22]
+        - paragraph [ref=e23]: Macro & Risk Terminal
+        - generic [ref=e24]: v2.5
+      - generic [ref=e26]:
+        - paragraph [ref=e30]: 🎨 Theme
+        - generic [ref=e32]:
+          - generic [ref=e33]:
+            - generic [ref=e34]: Pikachu Dark
+            - combobox "Selected Pikachu Dark. 🎨 Theme" [ref=e36]
+          - img "open" [ref=e38]
+      - group [ref=e42]:
+        - generic "keyboard_arrow_right 🗄️ DATA HUB" [ref=e290] [cursor=pointer]:
+          - generic [ref=e44]:
+            - generic [ref=e292]: keyboard_arrow_right
+            - paragraph [ref=e49]: 🗄️ DATA HUB
+      - group [ref=e82]:
+        - generic "keyboard_arrow_right 📈 EQUITIES" [ref=e83] [cursor=pointer]:
+          - generic [ref=e84]:
+            - generic [ref=e86]: keyboard_arrow_right
+            - paragraph [ref=e89]: 📈 EQUITIES
+      - group [ref=e92]:
+        - generic "keyboard_arrow_right 📈 RATES" [ref=e93] [cursor=pointer]:
+          - generic [ref=e94]:
+            - generic [ref=e96]: keyboard_arrow_right
+            - paragraph [ref=e99]: 📈 RATES
+      - group [ref=e102]:
+        - generic "keyboard_arrow_right 💱 FX" [ref=e103] [cursor=pointer]:
+          - generic [ref=e104]:
+            - generic [ref=e106]: keyboard_arrow_right
+            - paragraph [ref=e109]: 💱 FX
+      - group [ref=e112]:
+        - generic "keyboard_arrow_right 📐 ANALYSIS" [ref=e113] [cursor=pointer]:
+          - generic [ref=e114]:
+            - generic [ref=e116]: keyboard_arrow_right
+            - paragraph [ref=e119]: 📐 ANALYSIS
+      - group [ref=e122]:
+        - generic "keyboard_arrow_right 🔮 PLANNING" [ref=e123] [cursor=pointer]:
+          - generic [ref=e124]:
+            - generic [ref=e126]: keyboard_arrow_right
+            - paragraph [ref=e129]: 🔮 PLANNING
+      - group [ref=e132]:
+        - generic "keyboard_arrow_right 🛢️ COMMODITIES" [ref=e133] [cursor=pointer]:
+          - generic [ref=e134]:
+            - generic [ref=e136]: keyboard_arrow_right
+            - paragraph [ref=e139]: 🛢️ COMMODITIES
+      - group [ref=e142]:
+        - generic "keyboard_arrow_right 🤖 AI" [ref=e143] [cursor=pointer]:
+          - generic [ref=e144]:
+            - generic [ref=e146]: keyboard_arrow_right
+            - paragraph [ref=e149]: 🤖 AI
+      - group [ref=e152]:
+        - generic "keyboard_arrow_down 💻 OTHER ENGINES" [ref=e206] [cursor=pointer]:
+          - generic [ref=e154]:
+            - generic [ref=e208]: keyboard_arrow_down
+            - paragraph [ref=e159]: 💻 OTHER ENGINES
+        - generic [ref=e210]:
+          - button "⚖️ XVA" [ref=e213] [cursor=pointer]:
+            - paragraph [ref=e217]: ⚖️ XVA
+          - button "💹 BFIX" [ref=e220] [cursor=pointer]:
+            - paragraph [ref=e224]: 💹 BFIX
+          - button "💱 FX Carry Model" [ref=e298] [cursor=pointer]:
+            - paragraph [ref=e302]: 💱 FX Carry Model
+          - button "📈 DeMark" [ref=e234] [cursor=pointer]:
+            - paragraph [ref=e238]: 📈 DeMark
+          - button "🐂 CBBC" [ref=e241] [cursor=pointer]:
+            - paragraph [ref=e245]: 🐂 CBBC
+    - generic [ref=e3]:
+      - banner [ref=e163]:
+        - generic [ref=e166]:
+          - button "Deploy" [ref=e177] [cursor=pointer]:
+            - generic [ref=e179]: Deploy
+          - button "Main menu" [ref=e181] [cursor=pointer]:
+            - img [ref=e182]
+      - generic [ref=e185]:
+        - heading "FX Carry Model" [level=3] [ref=e304]:
+          - text: FX Carry Model
+          - generic [ref=e305]:
+            - link "Link to heading":
+              - /url: "#fx-carry-model"
+              - img
+        - paragraph [ref=e310]:
+          - emphasis [ref=e311]: Carry analysis, z-score monitor, and carry trade drawdown tracking from the fx_carry_analysis table
+        - separator [ref=e316]
+        - button "Refresh Data" [ref=e319] [cursor=pointer]:
+          - paragraph [ref=e323]: Refresh Data
+        - alert [ref=e283]:
+          - paragraph [ref=e288]: "Loaded 14,360 rows across 11 pairs (latest: 2026-06-10)"
+        - heading "Key Metrics" [level=3] [ref=e329]:
+          - text: Key Metrics
+          - generic [ref=e330]:
+            - link "Link to heading":
+              - /url: "#key-metrics"
+              - img
+        - generic [ref=e332]:
+          - generic [ref=e334]:
+            - generic [ref=e337]:
+              - paragraph [ref=e340]: EURUSD
+              - paragraph [ref=e343]: "41.1"
+            - generic [ref=e346]:
+              - paragraph [ref=e349]: NZDUSD
+              - paragraph [ref=e352]: "41.1"
+            - generic [ref=e355]:
+              - paragraph [ref=e358]: USDSGD
+              - paragraph [ref=e361]: "41.1"
+          - generic [ref=e363]:
+            - generic [ref=e366]:
+              - paragraph [ref=e369]: GBPUSD
+              - paragraph [ref=e372]: "41.1"
+            - generic [ref=e375]:
+              - paragraph [ref=e378]: USDCAD
+              - paragraph [ref=e381]: "41.1"
+            - generic [ref=e384]:
+              - paragraph [ref=e387]: USDKRW
+              - paragraph [ref=e390]: —
+          - generic [ref=e392]:
+            - generic [ref=e395]:
+              - paragraph [ref=e398]: USDJPY
+              - paragraph [ref=e401]: "41.1"
+            - generic [ref=e404]:
+              - paragraph [ref=e407]: USDCHF
+              - paragraph [ref=e410]: "41.1"
+            - generic [ref=e413]:
+              - paragraph [ref=e416]: USDINR
+              - paragraph [ref=e419]: —
+          - generic [ref=e421]:
+            - generic [ref=e424]:
+              - paragraph [ref=e427]: AUDUSD
+              - paragraph [ref=e430]: "41.1"
+            - generic [ref=e433]:
+              - paragraph [ref=e436]: USDCNH
+              - paragraph [ref=e439]: "41.1"
+        - separator [ref=e444]
+        - generic [ref=e446]:
+          - generic [ref=e454]:
+            - img:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic:
+                      - generic:
+                        - generic:
+                          - generic:
+                            - generic:
+                              - generic: "-1.26"
+                            - generic:
+                              - generic: "-1.19"
+                            - generic:
+                              - generic: "-1.09"
+                            - generic:
+                              - generic: "-0.57"
+                            - generic:
+                              - generic: "-0.49"
+                            - generic:
+                              - generic: "-0.31"
+                            - generic:
+                              - generic: "0.04"
+                            - generic:
+                              - generic: "0.27"
+                            - generic:
+                              - generic: "1.1"
+                            - generic:
+                              - generic: "1.29"
+                            - generic:
+                              - generic: "1.45"
+                  - generic:
+                    - generic:
+                      - generic: USDCHF
+                    - generic:
+                      - generic: USDSGD
+                    - generic:
+                      - generic: AUDUSD
+                    - generic:
+                      - generic: USDCAD
+                    - generic:
+                      - generic: USDJPY
+                    - generic:
+                      - generic: GBPUSD
+                    - generic:
+                      - generic: USDMXN
+                    - generic:
+                      - generic: NZDUSD
+                    - generic:
+                      - generic: USDZAR
+                    - generic:
+                      - generic: USDCNH
+                    - generic:
+                      - generic: EURUSD
+                  - generic:
+                    - generic:
+                      - generic: −1
+                    - generic:
+                      - generic: −0.5
+                    - generic:
+                      - generic: "0"
+                    - generic:
+                      - generic: "0.5"
+                    - generic:
+                      - generic: "1"
+                    - generic:
+                      - generic: "1.5"
+            - img:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic: Latest Carry Z-Score by Pair
+                - generic:
+                  - generic: Carry Z-Score
+            - toolbar [ref=e468]:
+              - button "Download plot as a PNG" [ref=e470] [cursor=pointer]:
+                - img [ref=e471]
+              - generic [ref=e473]:
+                - button "Zoom" [ref=e474] [cursor=pointer]:
+                  - img [ref=e475]
+                - button "Pan" [ref=e477] [cursor=pointer]:
+                  - img [ref=e478]
+              - generic [ref=e480]:
+                - button "Zoom in" [ref=e481] [cursor=pointer]:
+                  - img [ref=e482]
+                - button "Zoom out" [ref=e484] [cursor=pointer]:
+                  - img [ref=e485]
+                - button "Autoscale" [ref=e487] [cursor=pointer]:
+                  - img [ref=e488]
+                - button "Reset axes" [ref=e490] [cursor=pointer]:
+                  - img [ref=e491]
+              - button "Fullscreen" [ref=e494] [cursor=pointer]:
+                - img [ref=e495]
+            - img
+          - generic [ref=e504]:
+            - img:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic:
+                      - generic: Jul 2025
+                    - generic:
+                      - generic: Sep 2025
+                    - generic:
+                      - generic: Nov 2025
+                    - generic:
+                      - generic: Jan 2026
+                    - generic:
+                      - generic: Mar 2026
+                    - generic:
+                      - generic: May 2026
+                  - generic:
+                    - generic:
+                      - generic: −2
+                    - generic:
+                      - generic: −1
+                    - generic:
+                      - generic: "0"
+                    - generic:
+                      - generic: "1"
+                    - generic:
+                      - generic: "2"
+            - img:
+              - generic:
+                - generic [ref=e521]:
+                  - generic [ref=e523]: EURUSD
+                  - generic [ref=e526]: GBPUSD
+                  - generic [ref=e529]: USDJPY
+                  - generic [ref=e532]: AUDUSD
+                  - generic [ref=e535]: NZDUSD
+                  - generic [ref=e538]: USDCAD
+                  - generic [ref=e541]: USDCHF
+                  - generic [ref=e544]: USDCNH
+                  - generic [ref=e547]: USDSGD
+                - generic:
+                  - generic:
+                    - generic: Carry Z-Score Time Series (Last 12 Months)
+                - generic:
+                  - generic: Carry Z-Score
+            - toolbar [ref=e549]:
+              - button "Download plot as a PNG" [ref=e551] [cursor=pointer]:
+                - img [ref=e552]
+              - generic [ref=e554]:
+                - button "Zoom" [ref=e555] [cursor=pointer]:
+                  - img [ref=e556]
+                - button "Pan" [ref=e558] [cursor=pointer]:
+                  - img [ref=e559]
+              - generic [ref=e561]:
+                - button "Zoom in" [ref=e562] [cursor=pointer]:
+                  - img [ref=e563]
+                - button "Zoom out" [ref=e565] [cursor=pointer]:
+                  - img [ref=e566]
+                - button "Autoscale" [ref=e568] [cursor=pointer]:
+                  - img [ref=e569]
+                - button "Reset axes" [ref=e571] [cursor=pointer]:
+                  - img [ref=e572]
+              - button "Fullscreen" [ref=e575] [cursor=pointer]:
+                - img [ref=e576]
+            - img
+        - separator [ref=e582]
+        - generic [ref=e588]:
+          - img:
+            - generic:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic: Jan 2022
+                  - generic:
+                    - generic: Jul 2022
+                  - generic:
+                    - generic: Jan 2023
+                  - generic:
+                    - generic: Jul 2023
+                  - generic:
+                    - generic: Jan 2024
+                  - generic:
+                    - generic: Jul 2024
+                  - generic:
+                    - generic: Jan 2025
+                  - generic:
+                    - generic: Jul 2025
+                  - generic:
+                    - generic: Jan 2026
+                - generic:
+                  - generic:
+                    - generic: "0"
+                  - generic:
+                    - generic: "500"
+                  - generic:
+                    - generic: "1000"
+                  - generic:
+                    - generic: "1500"
+                  - generic:
+                    - generic: "2000"
+                  - generic:
+                    - generic: "2500"
+                  - generic:
+                    - generic: "3000"
+          - img:
+            - generic:
+              - generic [ref=e605]:
+                - generic [ref=e607]: Cumulative P&L
+                - generic [ref=e610]: Drawdown
+              - generic:
+                - generic:
+                  - generic: Carry Trade Drawdown (Long Top-3 / Short Bottom-3)
+              - generic:
+                - generic: Cumulative Z-Score P&L
+          - toolbar [ref=e615]:
+            - button "Download plot as a PNG" [ref=e617] [cursor=pointer]:
+              - img [ref=e618]
+            - generic [ref=e620]:
+              - button "Zoom" [ref=e621] [cursor=pointer]:
+                - img [ref=e622]
+              - button "Pan" [ref=e624] [cursor=pointer]:
+                - img [ref=e625]
+            - generic [ref=e627]:
+              - button "Zoom in" [ref=e628] [cursor=pointer]:
+                - img [ref=e629]
+              - button "Zoom out" [ref=e631] [cursor=pointer]:
+                - img [ref=e632]
+              - button "Autoscale" [ref=e634] [cursor=pointer]:
+                - img [ref=e635]
+              - button "Reset axes" [ref=e637] [cursor=pointer]:
+                - img [ref=e638]
+            - button "Fullscreen" [ref=e641] [cursor=pointer]:
+              - img [ref=e642]
+          - img
+        - separator [ref=e648]
+        - heading "Full Data Table" [level=3] [ref=e654]:
+          - text: Full Data Table
+          - generic [ref=e655]:
+            - link "Link to heading":
+              - /url: "#full-data-table"
+              - img
+        - generic [ref=e660]:
+          - button "Show/hide columns" [ref=e664] [cursor=pointer]:
+            - img [ref=e665]
+          - button "Download as CSV" [ref=e670] [cursor=pointer]:
+            - img [ref=e671]
+          - button "Search" [ref=e676] [cursor=pointer]:
+            - img [ref=e677]
+          - button "Fullscreen" [ref=e682] [cursor=pointer]:
+            - img [ref=e683]
+  - img [ref=e694]

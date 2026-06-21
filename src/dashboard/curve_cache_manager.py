@@ -14,7 +14,7 @@ from typing import Any
 import pandas as pd
 from sqlalchemy import create_engine, text
 
-from src.core.api_bloomberg import bulkref
+from src.core.api_bloomberg import bdp, bulkref
 from src.core.cfg_base import sql_string
 
 logger = logging.getLogger(__name__)
@@ -178,34 +178,65 @@ def get_monitor_data(registry_path: str | Path = REGISTRY_PATH) -> pd.DataFrame:
 # ── Bloomberg fetch ──────────────────────────────────────────────────────
 
 
-def _find_rate_column(result: pd.DataFrame) -> str | None:
-    """Find the mid yield/rate column in a bulkref result DataFrame."""
-    for col in result.columns:
-        col_upper = col.strip().upper()
-        if "MID" in col_upper and ("YIELD" in col_upper or "RT" in col_upper or "RATE" in col_upper):
-            return col
-    for col in result.columns:
-        if col not in ("Tenor", "Tenor Ticker", "Ticker"):
-            return col
-    return None
-
-
 def _parse_bulkref_result(result: pd.DataFrame) -> dict[str, float] | None:
     """
     Parse Bloomberg bulkref DataFrame into {tenor: rate} dict.
-    Returns None if no rate column found or no valid tenors parsed.
+
+    Handles two data formats returned by pdblp:
+    - **Row format** (has 'name'/'value' columns with 'position' grouping):
+        Each tenor point is a group of rows sharing the same 'position':
+        name="Tenor"  → tenor label, name="Mid Yield" → rate
+    - **Column format** (has 'Tenor' as a column plus a yield column like 'Mid Yield'):
+        Direct columnar layout used by some Bloomberg data sets.
+
+    Returns None if no valid tenors parsed.
     """
     if result is None or result.empty:
         return None
 
-    tenor_col = _find_rate_column(result)
-    if tenor_col is None:
+    columns = list(result.columns)
+    tenors: dict[str, float] = {}
+
+    # ── Row format (name/value/position columns) ──
+    if "name" in columns and "value" in columns and "position" in columns:
+        groups = result.groupby("position")
+        for _pos, group in groups:
+            tenor_label: str | None = None
+            mid_rate: float | None = None
+            for _, row in group.iterrows():
+                row_name = str(row.get("name", "")).strip()
+                if row_name == "Tenor":
+                    tenor_label = str(row.get("value", "")).strip()
+                elif "MID" in row_name.upper() and \
+                     ("YIELD" in row_name.upper() or "RT" in row_name.upper()):
+                    val = row.get("value")
+                    if val is not None:
+                        try:
+                            mid_rate = float(val)
+                        except (ValueError, TypeError):
+                            pass
+            if tenor_label and mid_rate is not None:
+                tenors[tenor_label] = round(mid_rate, 6)
+        return tenors if tenors else None
+
+    # ── Column format (Tenor + yield column) ──
+    rate_col: str | None = None
+    for col in columns:
+        col_upper = col.strip().upper()
+        if "MID" in col_upper and ("YIELD" in col_upper or "RT" in col_upper or "RATE" in col_upper):
+            rate_col = col
+            break
+    if rate_col is None:
+        for col in columns:
+            if col not in ("Tenor", "Tenor Ticker", "Ticker"):
+                rate_col = col
+                break
+    if rate_col is None:
         return None
 
-    tenors = {}
     for _, row in result.iterrows():
         label = str(row.get("Tenor", "")).strip()
-        rate = row.get(tenor_col)
+        rate = row.get(rate_col)
         if label and rate is not None:
             try:
                 tenors[label] = round(float(rate), 6)
@@ -214,30 +245,89 @@ def _parse_bulkref_result(result: pd.DataFrame) -> dict[str, float] | None:
     return tenors if tenors else None
 
 
+def fetch_curve_by_bdp_tenors(entry: dict) -> dict[str, float] | None:
+    """
+    Fetch curve tenor points via individual BDP tickers.
+
+    Reads ``tenor_ticker_fallback`` from the curve entry dict, fetches all
+    tickers in a single ``bdp(tickers, "PX_LAST")`` call, and returns a
+    ``{tenor_label: rate}`` dict.
+
+    Returns None if no fallback is configured or if Bloomberg returns no data.
+    """
+    fallback = entry.get("tenor_ticker_fallback")
+    if not fallback:
+        return None
+
+    tickers = list(fallback.values())
+    try:
+        result = bdp(tickers, "PX_LAST")
+    except Exception as e:
+        logger.warning("BDP tenor fallback bdp() failed: %s", e)
+        return None
+
+    if result is None or result.empty:
+        return None
+
+    tenors: dict[str, float] = {}
+    for tenor_label, ticker in fallback.items():
+        if ticker not in result.index:
+            continue
+        row = result.loc[ticker]
+        # Single-field bdp returns a DataFrame; extract the scalar
+        if hasattr(row, "iloc"):
+            val = row.iloc[0]
+        else:
+            val = row
+        if val is not None and not (isinstance(val, float) and pd.isna(val)):
+            tenors[tenor_label] = round(float(val), 6)
+
+    return tenors if tenors else None
+
+
 def fetch_and_store_curve(curve_key: str, bbg_ticker: str,
                           curve_id: int | None = None,
                           currency: str = "",
-                          curve_type: str = "") -> bool:
+                          curve_type: str = "",
+                          entry: dict | None = None) -> bool:
     """
-    Fetch today's curve via Bloomberg bulkref and INSERT into curve_objects.
+    Fetch today's curve via Bloomberg and INSERT into curve_objects.
+
+    Tries two strategies in order:
+    1. ``bulkref(bbg_ticker, "CURVE_TENOR_RATES")``
+    2. If that returns no data and ``entry`` contains ``tenor_ticker_fallback``,
+       fetch individual tenor tickers via ``bdp()``.
+
     Returns True on success, False on failure (Bloomberg down, etc.).
     On conflict (already inserted today), does ON DUPLICATE KEY UPDATE.
     """
     today = date.today()
 
+    # Strategy 1: bulkref
     try:
         result = bulkref(bbg_ticker, "CURVE_TENOR_RATES")
     except Exception as e:
         logger.warning("Bloomberg bulkref failed for %s (%s): %s",
                        curve_key, bbg_ticker, e)
-        return False
+        result = pd.DataFrame()  # fall through to BDP
 
     tenors = _parse_bulkref_result(result)
+
+    # Strategy 2: BDP tenor fallback
+    if not tenors and entry:
+        tenors = fetch_curve_by_bdp_tenors(entry)
+        if tenors:
+            logger.info("BDP tenor fallback succeeded for %s (%d tenors)",
+                        curve_key, len(tenors))
+
     if not tenors:
-        logger.warning("No valid tenor data from bulkref for %s", curve_key)
+        logger.warning("No valid tenor data for %s", curve_key)
         return False
 
     tenor_json = json.dumps(tenors)
+
+    # curve_id column is NOT NULL; use 0 when not provided
+    safe_cid = 0 if curve_id is None else curve_id
 
     with ENGINE.connect() as conn:
         conn.execute(text("""
@@ -256,7 +346,7 @@ def fetch_and_store_curve(curve_key: str, bbg_ticker: str,
             "ctype": curve_type or "",
             "dt": today,
             "bbg": bbg_ticker,
-            "cid": curve_id,
+            "cid": safe_cid,
             "tenors": tenor_json,
         })
         conn.commit()
@@ -291,6 +381,7 @@ def preload_curves(registry_path: str | Path = REGISTRY_PATH,
                 curve_id=entry.get("curve_id"),
                 currency=entry.get("currency", ""),
                 curve_type=entry.get("type", ""),
+                entry=entry,
             )
             return curve_key if ok else None
         except Exception as e:

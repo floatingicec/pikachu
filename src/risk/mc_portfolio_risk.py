@@ -203,12 +203,12 @@ def compute_sortino_ratio(
     """
     # Annualized return
     annual_return = np.mean(returns, axis=1) * annualization
-    
-    # Downside returns
+
     downside_returns = np.minimum(returns - target_return / annualization, 0)
-    downside_std = np.std(np.sum(downside_returns, axis=1)) * np.sqrt(annualization)
-    
-    sortino = (annual_return - target_return) / downside_std
+    per_sim_dr_sq_mean = np.mean(downside_returns**2, axis=1)
+    annual_downside_dev = np.sqrt(per_sim_dr_sq_mean) * np.sqrt(annualization)
+
+    sortino = (annual_return - target_return) / annual_downside_dev
     
     return sortino
 

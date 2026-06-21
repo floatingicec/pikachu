@@ -10,6 +10,7 @@ from backtesting import Strategy
 from backtesting.lib import crossover
 from src.core.cfg_base import bt_dict
 import pandas as pd
+import numpy as np
 import talib as ta
 from src.pricing.c_vari import c_vari
 
@@ -68,7 +69,65 @@ from backtesting.test import GOOG
 
 
 cnhd=c_vari("CNH Curncy")
-bt = Backtest(cnhd.df_raw.rename(columns=bt_dict), SmaCross, cash=10_000, commission=0.0)
+bt = Backtest(cnhd.df_raw.rename(columns=bt_dict), SmaCross, cash=10_000, commission=0.0002)  # 2bps round-trip
 stats = bt.run()
 stats
 backtesting.set_bokeh_output(notebook=False)
+
+
+def walk_forward_validate(
+    df: pd.DataFrame,
+    strategy_class: type,
+    train_window: int = 250,
+    test_window: int = 60,
+    step: int = 20,
+    cash: float = 10_000,
+    commission: float = 0.0002,
+) -> pd.DataFrame:
+    """
+    Walk-forward validation: rolling train/test split.
+    Train on `train_window` bars, test on next `test_window` bars.
+    Step forward by `step` bars and repeat.
+    Returns a DataFrame of out-of-sample performance metrics per window.
+    """
+    df = df.dropna().reset_index(drop=True)
+    n = len(df)
+    results = []
+
+    for train_end in range(train_window, n - test_window, step):
+        train_start = max(0, train_end - train_window)
+        test_start = train_end
+        test_end = min(n, test_start + test_window)
+
+        train_df = df.iloc[train_start:train_end]
+        test_df = df.iloc[test_start:test_end]
+
+        bt_train = Backtest(train_df, strategy_class, cash=cash, commission=commission)
+        bt_test = Backtest(test_df, strategy_class, cash=cash, commission=commission)
+
+        train_stats = bt_train.run()
+        test_stats = bt_test.run()
+
+        results.append({
+            'train_start': train_df.index[0],
+            'train_end': train_df.index[-1],
+            'test_start': test_df.index[0],
+            'test_end': test_df.index[-1],
+            'train_return': train_stats['Return [%]'],
+            'test_return': test_stats['Return [%]'],
+            'train_trades': train_stats['# Trades'],
+            'test_trades': test_stats['# Trades'],
+            'train_winrate': train_stats['Win Rate [%]'] if '# Trades' in train_stats and train_stats['# Trades'] > 0 else 0,
+            'test_winrate': test_stats['Win Rate [%]'] if '# Trades' in test_stats and test_stats['# Trades'] > 0 else 0,
+        })
+
+    results_df = pd.DataFrame(results)
+    if not results_df.empty:
+        oos_mean = results_df['test_return'].mean()
+        oos_std = results_df['test_return'].std()
+        hit_ratio = (results_df['test_return'] > 0).sum() / len(results_df)
+        logger.info(f"\n=== Walk-Forward Summary ({len(results_df)} windows) ===")
+        logger.info(f"Mean OOS Return: {oos_mean:.2f}%  Std: {oos_std:.2f}%")
+        logger.info(f"OOS Hit Ratio (positive windows): {hit_ratio:.1%}")
+        logger.info(f"Mean Train Return: {results_df['train_return'].mean():.2f}%")
+    return results_df

@@ -20,8 +20,10 @@ from src.pricing.c_vari import c_vari
 import logging
 
 logger = logging.getLogger(__name__)
-my_sql_string2 = 'mariadb+mariadbconnector://Cbbc:Admin!23456@100.96.182.94:3307/Cbbc'
-my_sql_string = 'mariadb+mariadbconnector://Cbbc:Admin!23456@192.168.8.113:3307/Cbbc'
+import os
+
+my_sql_string2 = f'mariadb+mariadbconnector://{os.getenv("CBBC_USER", "Cbbc")}:{os.getenv("CBBC_PASSWORD", "")}@{os.getenv("CBBC_SERVER", "100.96.182.94")}:3307/Cbbc'
+my_sql_string = f'mariadb+mariadbconnector://{os.getenv("CBBC_USER", "Cbbc")}:{os.getenv("CBBC_PASSWORD", "")}@{os.getenv("DB_SERVER", "nas-cy")}:3307/Cbbc'
 #this function first capture the new list from hkex
 #merge with existing database
 #create a DF with 2 days of data
@@ -46,12 +48,12 @@ filedata = urllib.request.urlopen(link)
 datatowrite = filedata.read()
 
 tic = tm.time()
-with open(os.getcwd()+'\csv\cbbcFullList.csv', 'wb') as f:
+with open(os.getcwd()+r'\csv\cbbcFullList.csv', 'wb') as f:
     f.write(datatowrite)
 toc = tm.time()
 logger.info('time used csv update:  '+str(round((toc-tic),2))+'s')
 
-df = pd.read_csv("csv\cbbcFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
+df = pd.read_csv(r"csv\cbbcFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
 dbname = 'HKEX_CSV_RAW'
 engineR = sql.create_engine(sql_string+dbname)
 td = str(dt.date.today())

@@ -31,7 +31,7 @@ class c_ws:
 
         self.tickers=["CNH Curncy",".SCNBA Index",".SCSBA Index","CNRR007 Index","HIA Index","THB Curncy","XAUTHB Curncy"]
         self.dec=[4,0,0,2,0]
-        self.fields=[["close"],["EMA",10],["SMA",22],["SMA",100],["SMA",252],['mtdsum'],['ytdsum']]
+        self.fields=[["close"],["EMA",10],["SMA",22],["SMA",100],["SMA",252]]
         
         self.strfields = ["".join(map(str,x)) for x in self.fields]
         self.decdict= dict(zip(self.tickers,self.dec))
@@ -121,16 +121,26 @@ class c_ws:
              missing_spec = [t for t in self.tickers if t not in all_preloaded_data or fld not in all_preloaded_data[t].columns]
              if missing_spec:
                   logger.info(f"c_ws: Bulk BBG fetch for special field {fld} ({len(missing_spec)} tickers)...")
-                 bbg_spec = sdl.load_bbg_bulk(missing_spec, time_start, time_end, self.period, fld=fld)
-                 for t, df_b in bbg_spec.items():
-                     if t in all_preloaded_data:
-                         all_preloaded_data[t] = all_preloaded_data[t].combine_first(df_b)
-                     else:
-                         all_preloaded_data[t] = df_b
+                  bbg_spec = sdl.load_bbg_bulk(missing_spec, time_start, time_end, self.period, fld=fld)
+                  for t, df_b in bbg_spec.items():
+                      if t in all_preloaded_data:
+                          all_preloaded_data[t] = all_preloaded_data[t].combine_first(df_b)
+                      else:
+                          all_preloaded_data[t] = df_b
 
         # 4. Create c_vari objects and compute features
         for ticker in self.tickers:
             data = all_preloaded_data.get(ticker, pd.DataFrame())
+            
+            # Map Bloomberg standard fields to the specific c_vari expectations
+            if not data.empty:
+                if "close" in data.columns and "close_price" not in data.columns:
+                    data = data.rename(columns={"close": "close_price"})
+                elif "PX_LAST" in data.columns and "close_price" not in data.columns:
+                    data = data.rename(columns={"PX_LAST": "close_price"})
+                elif ticker in data.columns and "close_price" not in data.columns:
+                    data = data.rename(columns={ticker: "close_price"})
+            
             g = c_vari(v=data, code1=ticker, days1=days)
             
             # If upload is requested, we might still need individual checks or a bulk upload
@@ -155,11 +165,20 @@ class c_ws:
         def _to_float(x):
             try:
                 if isinstance(x, c_vari):
-                    val = x.lf
+                    val = x.lf  # Extract the last float value
                     if val is None: return np.nan
+                    if isinstance(val, pd.Series):
+                        if val.empty: return np.nan
+                        return builtins.float(val.iloc[-1])
                     if isinstance(val, (str, bytes)):
                         return val
                     return builtins.float(val)
+                elif isinstance(x, pd.Series):
+                    if x.empty: return np.nan
+                    return builtins.float(x.iloc[-1])
+                elif isinstance(x, pd.DataFrame):
+                    if x.empty: return np.nan
+                    return builtins.float(x.iloc[-1, -1])
                 return builtins.float(x)
             except Exception as e:
                 return np.nan # Return NaN instead of the object itself to allow calculations

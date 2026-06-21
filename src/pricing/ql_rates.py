@@ -140,17 +140,16 @@ class ql_rates:
             # Pivot to get clean Tenor and Mid Yield columns
             # CURVE_TENOR_RATES returns sub-fields like 'Tenor' and 'Mid Yield' in a 'name' column
             curve_data = df_bulk.pivot(index='position', columns='name', values='value')
-            
+
             curve_dict = {}
-            # Standard sub-fields in CURVE_TENOR_RATES
-            for _, row in curve_data.iterrows():
+            for tenor in curve_data.index:
                 try:
-                    tenor = str(row['Tenor'])
-                    # 'Mid Yield' is standard, but fallback to 'Market Yield' if needed
-                    yield_field = 'Mid Yield' if 'Mid Yield' in row else 'Yield'
+                    row = curve_data.loc[tenor]
+                    tenor_str = str(row['Tenor'])
+                    yield_field = 'Mid Yield' if 'Mid Yield' in curve_data.columns else 'Yield'
                     rate = float(row[yield_field])
-                    if tenor:
-                        curve_dict[tenor] = rate
+                    if tenor_str:
+                        curve_dict[tenor_str] = rate
                 except Exception:
                     continue
             return curve_dict

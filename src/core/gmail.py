@@ -1,4 +1,5 @@
 
+import os
 import logging
 
 logger = logging.getLogger(__name__)
@@ -20,7 +21,7 @@ def send_gmail(data,to_email="carson.python@gmail.com"):
     my_email = "carson.python@gmail.com"
     #to_email = "zilyau@gmail.com"
     port=465
-    password="Python!234"
+    password=os.getenv("GMAIL_PASSWORD", "")
     body=""
     context = ssl.create_default_context()
     attachment=['png/CBBC.png','png/multi_dm.png']

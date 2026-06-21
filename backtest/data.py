@@ -12,12 +12,17 @@ from typing import Optional, Dict, List, Union
 import warnings
 
 try:
-    from s_data_load import s_data_load
-    from cfg_base import bbg_dict, bt_dict, default_csv_path
+    from src.data.s_data_load import s_data_load
+    from src.core.cfg_base import bbg_dict, bt_dict, default_csv_path
     SQL_LOADER_AVAILABLE = True
 except ImportError:
-    SQL_LOADER_AVAILABLE = False
-    warnings.warn("s_data_load not available, using fallback data loading")
+    try:
+        from s_data_load import s_data_load
+        from cfg_base import bbg_dict, bt_dict, default_csv_path
+        SQL_LOADER_AVAILABLE = True
+    except ImportError:
+        SQL_LOADER_AVAILABLE = False
+        warnings.warn("s_data_load not available, using fallback data loading")
 
 
 class DataSource(Enum):

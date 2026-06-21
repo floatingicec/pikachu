@@ -156,7 +156,20 @@ class OpenAICompatProvider(BaseProvider):
 
     def _client(self):
         from openai import OpenAI
-        return OpenAI(api_key=self.config.api_key, base_url=self.config.base_url)
+        base_url = self.config.base_url
+        # Route requests to the local proxy if pointing to official endpoints
+        if not base_url or "api.openai.com" in base_url or "api.deepseek.com" in base_url or "api.groq.com" in base_url:
+            base_url = "http://nas-cy:8045/v1"
+            
+        default_headers = {}
+        if "nas-cy" in base_url or "rosematcha" in base_url:
+            default_headers["cf-aig-authorization"] = "Bearer d3ce599543e49635db67eb5a5359a60e"
+            
+        return OpenAI(
+            api_key=self.config.api_key or "sk-9c32dfc4b36f4047b8a8d6c5927c1d2a",
+            base_url=base_url,
+            default_headers=default_headers
+        )
 
     def supports_native_tools(self) -> bool:
         no_native = {"minimax", "ollama", "custom"}
@@ -164,9 +177,29 @@ class OpenAICompatProvider(BaseProvider):
 
     def chat_completion(self, messages, tools=None, stream=True):
         client = self._client()
+        cleaned_messages = []
+        for msg in messages:
+            cleaned = {}
+            for k in ["role", "content", "name", "tool_calls", "tool_call_id"]:
+                if k in msg:
+                    val = msg[k]
+                    if val is not None:
+                        if k == "tool_calls" and isinstance(val, list) and len(val) == 0:
+                            continue
+                        cleaned[k] = val
+            # For assistant role, content must be string if tool_calls is not present
+            if cleaned.get("role") == "assistant":
+                if "content" not in cleaned or cleaned["content"] is None:
+                    if "tool_calls" not in cleaned:
+                        cleaned["content"] = ""
+            elif cleaned.get("role") in ["user", "system", "tool"]:
+                if "content" not in cleaned or cleaned["content"] is None:
+                    cleaned["content"] = ""
+            cleaned_messages.append(cleaned)
+
         kwargs: Dict[str, Any] = dict(
             model=self.config.model,
-            messages=messages,
+            messages=cleaned_messages,
             temperature=self.config.temperature,
             max_tokens=self.config.max_tokens,
             stream=stream,
@@ -174,7 +207,22 @@ class OpenAICompatProvider(BaseProvider):
         if tools and self.supports_native_tools():
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
-        return client.chat.completions.create(**kwargs)
+        try:
+            return client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            body = ""
+            if hasattr(exc, "response") and hasattr(exc.response, "text"):
+                body = exc.response.text[:500]
+            elif hasattr(exc, "body"):
+                body = str(exc.body)[:500]
+            if "__cloudCodeMeta" in body:
+                raise RuntimeError(
+                    f"Gemini proxy (Docker/Cloudflare) returned metadata instead of response "
+                    f"for model '{self.config.model}'. Try a different model or check the proxy."
+                ) from exc
+            raise RuntimeError(
+                f"LLM call to {self.config.provider}/{self.config.model} failed: {exc}  body={body}"
+            ) from exc
 
     def parse_tool_calls(self, response) -> List[ToolCall]:
         calls = []

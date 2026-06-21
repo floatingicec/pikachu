@@ -1,0 +1,64 @@
+{
+  "ASIA_MACRO_CURVES": {
+    "CNH (Offshore China)": {
+      "IRS_Curve": "YCSW0368 Index",
+      "FX_Pair": "USDCNH",
+      "Market": "OFFSHORE"
+    },
+    "CNY (Onshore China)": {
+      "IRS_Curve": "YCSW0181 Index",
+      "FX_Pair": "USDCNY",
+      "Market": "ONSHORE"
+    },
+    "HKD (Hong Kong)": {
+      "IRS_Curve": "YCSW0010 Index",
+      "FX_Pair": "USDHKD",
+      "Market": "OFFSHORE"
+    },
+    "JPY (Japan)": {
+      "IRS_Curve": "YCSW0195 Index",
+      "FX_Pair": "USDJPY",
+      "Market": "OFFSHORE"
+    },
+    "SGD (Singapore)": {
+      "IRS_Curve": "YCSW0527 Index",
+      "FX_Pair": "USDSGD",
+      "Market": "OFFSHORE"
+    },
+    "KRW (South Korea)": {
+      "IRS_Curve": "YCSW0057 Index",
+      "FX_Pair": "USDKRW",
+      "Market": "OFFSHORE"
+    },
+    "TWD (Taiwan)": {
+      "IRS_Curve": "YCSW0386 Index",
+      "FX_Pair": "USDTWD",
+      "Market": "OFFSHORE"
+    },
+    "INR (India)": {
+      "IRS_Curve": "YCSW0046 Index",
+      "FX_Pair": "USDINR",
+      "Market": "OFFSHORE"
+    },
+    "IDR (Indonesia)": {
+      "IRS_Curve": "YCSW0038 Index",
+      "FX_Pair": "USDIDR",
+      "Market": "OFFSHORE"
+    },
+    "MYR (Malaysia)": {
+      "IRS_Curve": "YCSW0039 Index",
+      "FX_Pair": "USDMYR",
+      "Market": "OFFSHORE"
+    },
+    "THB (Thailand)": {
+      "IRS_Curve": "YCSW0172 Index",
+      "FX_Pair": "USDTHB",
+      "Market": "OFFSHORE"
+    },
+    "PHP (Philippines)": {
+      "IRS_Curve": "YCSW0081 Index",
+      "FX_Pair": "USDPHP",
+      "Market": "OFFSHORE"
+    }
+  }
+}

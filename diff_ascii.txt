@@ -1,0 +1,1222 @@
+diff --git a/src/backtest/backtest1.py b/src/backtest/backtest1.py
+index ee876b9..9293842 100644
+--- a/src/backtest/backtest1.py
++++ b/src/backtest/backtest1.py
+@@ -10,6 +10,7 @@ from backtesting import Strategy
+ from backtesting.lib import crossover
+ from src.core.cfg_base import bt_dict
+ import pandas as pd
++import numpy as np
+ import talib as ta
+ from src.pricing.c_vari import c_vari
+ 
+@@ -68,7 +69,65 @@ from backtesting.test import GOOG
+ 
+ 
+ cnhd=c_vari("CNH Curncy")
+-bt = Backtest(cnhd.df_raw.rename(columns=bt_dict), SmaCross, cash=10_000, commission=0.0)
++bt = Backtest(cnhd.df_raw.rename(columns=bt_dict), SmaCross, cash=10_000, commission=0.0002)  # 2bps round-trip
+ stats = bt.run()
+ stats
+ backtesting.set_bokeh_output(notebook=False)
++
++
++def walk_forward_validate(
++    df: pd.DataFrame,
++    strategy_class: type,
++    train_window: int = 250,
++    test_window: int = 60,
++    step: int = 20,
++    cash: float = 10_000,
++    commission: float = 0.0002,
++) -> pd.DataFrame:
++    """
++    Walk-forward validation: rolling train/test split.
++    Train on `train_window` bars, test on next `test_window` bars.
++    Step forward by `step` bars and repeat.
++    Returns a DataFrame of out-of-sample performance metrics per window.
++    """
++    df = df.dropna().reset_index(drop=True)
++    n = len(df)
++    results = []
++
++    for train_end in range(train_window, n - test_window, step):
++        train_start = max(0, train_end - train_window)
++        test_start = train_end
++        test_end = min(n, test_start + test_window)
++
++        train_df = df.iloc[train_start:train_end]
++        test_df = df.iloc[test_start:test_end]
++
++        bt_train = Backtest(train_df, strategy_class, cash=cash, commission=commission)
++        bt_test = Backtest(test_df, strategy_class, cash=cash, commission=commission)
++
++        train_stats = bt_train.run()
++        test_stats = bt_test.run()
++
++        results.append({
++            'train_start': train_df.index[0],
++            'train_end': train_df.index[-1],
++            'test_start': test_df.index[0],
++            'test_end': test_df.index[-1],
++            'train_return': train_stats['Return [%]'],
++            'test_return': test_stats['Return [%]'],
++            'train_trades': train_stats['# Trades'],
++            'test_trades': test_stats['# Trades'],
++            'train_winrate': train_stats['Win Rate [%]'] if '# Trades' in train_stats and train_stats['# Trades'] > 0 else 0,
++            'test_winrate': test_stats['Win Rate [%]'] if '# Trades' in test_stats and test_stats['# Trades'] > 0 else 0,
++        })
++
++    results_df = pd.DataFrame(results)
++    if not results_df.empty:
++        oos_mean = results_df['test_return'].mean()
++        oos_std = results_df['test_return'].std()
++        hit_ratio = (results_df['test_return'] > 0).sum() / len(results_df)
++        logger.info(f"\n=== Walk-Forward Summary ({len(results_df)} windows) ===")
++        logger.info(f"Mean OOS Return: {oos_mean:.2f}%  Std: {oos_std:.2f}%")
++        logger.info(f"OOS Hit Ratio (positive windows): {hit_ratio:.1%}")
++        logger.info(f"Mean Train Return: {results_df['train_return'].mean():.2f}%")
++    return results_df
+diff --git a/src/backtest/hsi_morning_momentum.py b/src/backtest/hsi_morning_momentum.py
+index 40fea08..8ab8e89 100644
+--- a/src/backtest/hsi_morning_momentum.py
++++ b/src/backtest/hsi_morning_momentum.py
+@@ -20,11 +20,19 @@ Ticker: HIA Index (Hang Seng Index Futures)
+ 
+ import backtrader as bt
+ from datetime import time, datetime
++from sqlalchemy import create_engine, text
+ import pandas as pd
+ import numpy as np
+ import logging
+ 
+ logger = logging.getLogger(__name__)
++
++_HSI_ALLOWED_TABLES = frozenset({'HIA Index', 'HSI Index', 'HSIF00', 'minute_prices', 'daily_prices'})
++
++def _validate_hsi_table(table_name: str) -> str:
++    if table_name not in _HSI_ALLOWED_TABLES:
++        raise ValueError(f"Table '{table_name}' not in allowlist for HSI data")
++    return table_name
+ # For loading data from Bloomberg/CSV
+ try:
+     from src.pricing.c_vari import c_vari
+@@ -395,11 +403,10 @@ def load_hsi_data_from_csv(filepath):
+ 
+ def load_hsi_data_from_database(table_name='HIA Index', limit=5000):
+     """Load HSI data from MariaDB"""
+-    from sqlalchemy import create_engine
+-    
++    safe_table = _validate_hsi_table(table_name)
+     engine = create_engine(f'{sql_maria}minute_data')
+-    query = f"SELECT * FROM `{table_name}` ORDER BY datetime DESC LIMIT {limit}"
+-    df = pd.read_sql(query, engine)
++    query = text(f"SELECT * FROM `{safe_table}` ORDER BY datetime DESC LIMIT :limit")
++    df = pd.read_sql(query, engine, params={"limit": limit})
+     engine.dispose()
+     
+     if not df.empty:
+diff --git a/src/core/api_bloomberg.py b/src/core/api_bloomberg.py
+index e033009..ae4f5c8 100644
+--- a/src/core/api_bloomberg.py
++++ b/src/core/api_bloomberg.py
+@@ -12,6 +12,9 @@ import pandas as pd
+ import numpy as np
+ 
+ import datetime as dt
++import logging
++logger = logging.getLogger('api_bloomberg')
++
+ try:
+     import bql as bql_module
+     bq = bql_module.Service()
+@@ -30,9 +33,6 @@ port_num=0
+ 
+ import pytz as tz
+ import threading
+-import logging
+-
+-logger = logging.getLogger('api_bloomberg')
+ 
+ # ============================================================================
+ # Singleton Bloomberg Connection Manager
+@@ -83,26 +83,36 @@ def close_connection():
+             _shared_con = None
+             logger.info("BCon closed.")
+ 
+-def bdp(tickers_,field_,overrides=[]):
+-        if type(field_)==str:
+-                field_ =[field_]
+-        if type(tickers_) == str:
+-                tickers_ =[tickers_]
+-        field = list(set(field_)) #set can remove dup
+-        tickers = list(set(tickers_))
+-        con = get_connection(timeout=30000)
+-        quotes = con.ref(tickers,field,ovrds=overrides)
+-        quotes = quotes.set_index('ticker')
+-        r = quotes.pivot(columns='field',values='value')[field]
+-        if len(r.columns)==1:
+-            r.columns=['value']
+-        else:
+-            r=r[field_]   #rearrange col names
+-        return r
++def bdp(tickers_,field_,overrides=None):
++    if overrides is None:
++        overrides = []
++    if type(field_)==str:
++            field_ =[field_]
++    if type(tickers_) == str:
++            tickers_ =[tickers_]
++    field = list(set(field_)) #set can remove dup
++    tickers = list(set(tickers_))
++    con = get_connection(timeout=30000)
++    quotes = con.ref(tickers,field,ovrds=overrides)
++    quotes = quotes.set_index('ticker')
++    r = quotes.pivot(columns='field',values='value')[field]
++    if len(r.columns)==1:
++        r.columns=['value']
++    else:
++        r=r[field_]   #rearrange col names
++    return r
+     
+     
+ #bdh 
+-def bdh(tickers_,field,date1=dt.datetime.now()-dt.timedelta(days=365),date2=dt.datetime.now(),dates=None,overrides=[],elements=[]):
++def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=None):
++    if date1 is None:
++        date1 = dt.datetime.now()-dt.timedelta(days=365)
++    if date2 is None:
++        date2 = dt.datetime.now()
++    if overrides is None:
++        overrides = []
++    if elements is None:
++        elements = []
+     quotes=pd.DataFrame()
+     if hasattr(date1, 'strftime'):
+         date1=date1.strftime('%Y%m%d')
+@@ -343,7 +353,9 @@ def clear_bbg_cache() -> None:
+     logger.info("Bloomberg response cache cleared.")
+ 
+ 
+-def bdp_cached(tickers_, field_, overrides=[], ttl: float = _BDP_TTL):
++def bdp_cached(tickers_, field_, overrides=None, ttl: float = _BDP_TTL):
++    if overrides is None:
++        overrides = []
+     """
+     Cached wrapper for bdp().
+     Identical requests within `ttl` seconds return the cached result without
+diff --git a/src/core/api_gmail.py b/src/core/api_gmail.py
+index 08243f4..772e8c4 100644
+--- a/src/core/api_gmail.py
++++ b/src/core/api_gmail.py
+@@ -1,4 +1,5 @@
+ #v1 can send multiple png
++import os
+ import logging
+ 
+ logger = logging.getLogger(__name__)
+@@ -19,7 +20,7 @@ def send_gmail(data,to_email="carson.python@gmail.com,cyiu@capulaglobal.com"):
+     my_email = "carson.python@gmail.com"
+     #to_email = "cyiu@capulaglobal.com"
+     port=465
+-    password="omsh idsr hkdo ahdc"
++    password=os.getenv("GMAIL_APP_PASSWORD", "")
+     body=""
+     context = ssl.create_default_context()
+     fn=[]
+diff --git a/src/core/cfg_base.py b/src/core/cfg_base.py
+index f377434..55e58a5 100644
+--- a/src/core/cfg_base.py
++++ b/src/core/cfg_base.py
+@@ -15,8 +15,8 @@ default_csv_path = "S:\\python/csv/"
+ sql_sg = "nas-cy"
+ sql_hk = "192.168.8.113"
+ sql_server = os.getenv("DB_SERVER", sql_sg)
+-db_user = os.getenv("DB_USER", "Dbuser")
+-db_password = os.getenv("DB_PASSWORD", "Dbpw!23456")
++db_user = os.getenv("DB_USER", "")
++db_password = os.getenv("DB_PASSWORD", "")
+ db_port = os.getenv("DB_PORT", "3307")
+ 
+ sql_string1 = f"mysql+mysqldb://{db_user}:{db_password}@{sql_server}:{db_port}/"
+diff --git a/src/core/gmail.py b/src/core/gmail.py
+index bf43bb4..5ff5ba8 100644
+--- a/src/core/gmail.py
++++ b/src/core/gmail.py
+@@ -1,4 +1,5 @@
+ 
++import os
+ import logging
+ 
+ logger = logging.getLogger(__name__)
+@@ -20,7 +21,7 @@ def send_gmail(data,to_email="carson.python@gmail.com"):
+     my_email = "carson.python@gmail.com"
+     #to_email = "zilyau@gmail.com"
+     port=465
+-    password="Python!234"
++    password=os.getenv("GMAIL_PASSWORD", "")
+     body=""
+     context = ssl.create_default_context()
+     attachment=['png/CBBC.png','png/multi_dm.png']
+diff --git a/src/dashboard/pikachu.py b/src/dashboard/pikachu.py
+index 78f68fc..8356e16 100644
+--- a/src/dashboard/pikachu.py
++++ b/src/dashboard/pikachu.py
+@@ -29,6 +29,22 @@ from ir_curves import (
+ 
+ logger = logging.getLogger(__name__)
+ 
++_ALLOWED_TABLES = frozenset({
++    'daily_prices', 'minute_prices', 'hourly_prices',
++    'ir_deposits', 'ir_swaps', 'ir_curves', 'fx_forwards',
++    'fx_carry_analysis', 'risk_metrics', 'vol_surfaces',
++    'signals', 'signal_performance', 'macro_data', 'macro_scores',
++    'event_price_cache', 'event_indicator_cache',
++    'cot_cache', 'bfix_prices', 'market_day_count_conventions',
++    'benchmark_rates', 'HIA Index',
++})
++
++def _validate_table(table_name: str) -> str:
++    """Validate table name against allowlist to prevent SQL injection."""
++    if table_name not in _ALLOWED_TABLES:
++        raise ValueError(f"Table '{table_name}' not in allowlist")
++    return table_name
++
+ 
+ # Set page config
+ st.set_page_config(
+@@ -124,8 +140,9 @@ def load_data_from_db(db_name: str, table_name: str, limit: int = 2000) -> pd.Da
+             max_overflow=10
+         )
+ 
+-        query = f"SELECT * FROM `{table_name}` ORDER BY datetime DESC LIMIT {limit}"
+-        df = pd.read_sql(query, engine)
++        safe_table = _validate_table(table_name)
++        query = text(f"SELECT * FROM `{safe_table}` ORDER BY datetime DESC LIMIT :limit")
++        df = pd.read_sql(query, engine, params={"limit": limit})
+         engine.dispose()
+ 
+         if not df.empty and 'datetime' in df.columns:
+@@ -247,8 +264,9 @@ def get_table_data(db_name: str, table_name: str, limit: int = 1000, offset: int
+     """Get data from a specific table."""
+     try:
+         engine = get_engine(db_name)
+-        query = f"SELECT * FROM `{table_name}` LIMIT {limit} OFFSET {offset}"
+-        df = pd.read_sql(query, engine)
++        safe_table = _validate_table(table_name)
++        query = text(f"SELECT * FROM `{safe_table}` LIMIT :limit OFFSET :offset")
++        df = pd.read_sql(query, engine, params={"limit": limit, "offset": offset})
+         engine.dispose()
+         return df
+     except Exception:
+@@ -271,10 +289,11 @@ def get_table_row_count(db_name: str, table_name: str) -> int:
+     """Get total row count for a table."""
+     try:
+         engine = get_engine(db_name)
+-        query = f"SELECT COUNT(*) as cnt FROM `{table_name}`"
++        safe_table = _validate_table(table_name)
++        query = text(f"SELECT COUNT(*) as cnt FROM `{safe_table}`")
+         result = pd.read_sql(query, engine)
+         engine.dispose()
+-        return result['cnt'].iloc[0] if not result.empty else 0
++        return int(result['cnt'].iloc[0]) if not result.empty else 0
+     except Exception:
+         return 0
+ 
+@@ -1804,12 +1823,12 @@ def render_quantlib_tab():
+                         if "Curve Signal" in df_xp.columns:
+                             cs_pairs = df_xp[df_xp["Curve Signal"].isin(["FLATTENER", "STEEPENER"])]
+                             if not cs_pairs.empty:
+-                                for _, row in cs_pairs.iterrows():
+-                                    c = "#00c853" if row["Curve Signal"] == "FLATTENER" else "#ff1744"
++                                for d in cs_pairs.to_dict(orient="records"):
++                                    c = "#00c853" if d["Curve Signal"] == "FLATTENER" else "#ff1744"
+                                     st.markdown(
+                                         f"<div style='padding:6px 14px;background:{c};color:white;"
+                                         f"border-radius:4px;margin:2px 0;font-weight:bold'>"
+-                                        f"CURVE {row['Curve Signal']}: {row['Pair']} (Slope={row['Curve Slope (12M-1M)']})</div>",
++                                        f"CURVE {d['Curve Signal']}: {d['Pair']} (Slope={d['Curve Slope (12M-1M)']})</div>",
+                                         unsafe_allow_html=True
+                                     )
+ 
+@@ -2550,10 +2569,10 @@ def render_scenario_tab():
+ 
+             # Heatmap: trades ?? scenarios
+             st.markdown("#### P&L Heatmap (Trades ?? Scenarios)")
+-            heatmap_data = []
+-            for _, row in df_results.iterrows():
+-                result = row["_result"]
+-                heatmap_data.append(list(result.pnl_by_scenario.values()))
++            heatmap_data = [
++                list(row._result.pnl_by_scenario.values())
++                for row in df_results.itertuples(index=False)
++            ]
+ 
+             fig = go.Figure(data=go.Heatmap(
+                 z=heatmap_data,
+@@ -3578,22 +3597,21 @@ def render_signal_radar_tab():
+         else:
+             st.markdown(f"**{len(active)} Active Signals Ready**")
+ 
+-            # Convert to Signal objects
+             signal_objs = []
+-            for _, row in active.iterrows():
++            for row in active.itertuples(index=False):
+                 import json
+-                meta = json.loads(row.get('meta_json', '{}'))
++                meta = json.loads(getattr(row, 'meta_json', '{}'))
+                 s = se.Signal(
+-                    signal_id=str(row['signal_id']),
+-                    timestamp=row['timestamp'],
+-                    asset=str(row['asset']),
+-                    direction=str(row['direction']),
+-                    strategy=str(row['strategy']),
+-                    confidence=float(row['confidence']),
+-                    entry_price=float(row['entry_price']),
+-                    target_price=float(row['target_price']) if row.get('target_price') else 0.0,
+-                    stop_price=float(row['stop_price']) if row.get('stop_price') else 0.0,
+-                    rationale=str(row['rationale']) if row.get('rationale') else '',
++                    signal_id=str(row.signal_id),
++                    timestamp=row.timestamp,
++                    asset=str(row.asset),
++                    direction=str(row.direction),
++                    strategy=str(row.strategy),
++                    confidence=float(row.confidence),
++                    entry_price=float(row.entry_price),
++                    target_price=float(row.target_price) if row.target_price else 0.0,
++                    stop_price=float(row.stop_price) if row.stop_price else 0.0,
++                    rationale=str(row.rationale) if row.rationale else '',
+                     meta=meta
+                 )
+                 signal_objs.append(s)
+diff --git a/src/data/example_bql_upsert.py b/src/data/example_bql_upsert.py
+index d9624a7..e3ab9a4 100644
+--- a/src/data/example_bql_upsert.py
++++ b/src/data/example_bql_upsert.py
+@@ -48,14 +48,14 @@ def run_mass_upsert_test():
+         accepted_columns = ['datetime', 'symbol', 'open_price', 'high_price', 'low_price', 'close_price', 'volume', 'open_int', 'volumee', 'close_yield']
+         final_df = df.reindex(columns=[c for c in df.columns if c in accepted_columns])
+         
+-         logger.info("\nFinal DB-ready layout:")
+-         logger.debug(f"Final DataFrame:\n{final_df.head(3)}")
++        logger.info("\nFinal DB-ready layout:")
++        logger.debug(f"Final DataFrame:\n{final_df.head(3)}")
+         
+         # 4. INSTANT UPSERT: Because we migrated to a Unified Long Database (one massive table), 
+         # we completely skip looping and upload all 500 stocks to MariaDB in ONE command.
+         
+-         logger.info("\n4. Mass uploading 500 records to `daily_prices` over testing server `nas-cy`...")
+-         logger.info("(Uncomment the SQL engine execution line in example_bql_upsert.py to execute the write!)")
++        logger.info("\n4. Mass uploading 500 records to `daily_prices` over testing server `nas-cy`...")
++        logger.info("(Uncomment the SQL engine execution line in example_bql_upsert.py to execute the write!)")
+         
+         # engine = create_engine(f"{s_sql.sql_string}daily_data", echo=False)
+         # final_df.to_sql('daily_prices', engine, if_exists='append', chunksize=5000, method='multi', index=False)
+diff --git a/src/data/macro_storage.py b/src/data/macro_storage.py
+index f24e927..3d9cf14 100644
+--- a/src/data/macro_storage.py
++++ b/src/data/macro_storage.py
+@@ -126,27 +126,29 @@ def save_macro_data_duckdb(data: Dict[str, pd.DataFrame]) -> int:
+         df_to_save = df.copy()
+         df_to_save["report_date"] = pd.to_datetime(df_to_save["report_date"]).dt.date
+ 
+-        # Use REPLACE to handle upserts
+-        for _, row in df_to_save.iterrows():
+-            try:
+-                con.execute("""
+-                    INSERT INTO macro_data
+-                    (country_code, report_date, angle, indicator_code, metric_name, metric_value, source)
+-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+-                    ON CONFLICT (country_code, report_date, angle, indicator_code)
+-                    DO UPDATE SET metric_value = EXCLUDED.metric_value, source = EXCLUDED.source
+-                """, [
+-                    row["country_code"],
+-                    row["report_date"],
+-                    row["angle"],
+-                    row.get("indicator_code", row["metric_name"]),
+-                    row["metric_name"],
+-                    float(row["value"]) if pd.notna(row["value"]) else None,
+-                    row.get("source", "unknown"),
+-                ])
+-                total_saved += 1
+-            except Exception as e:
+-                logger.warning(f"Failed to insert record for {country_code}: {e}")
++        params_list = [
++            [
++                row["country_code"],
++                row["report_date"],
++                row["angle"],
++                row.get("indicator_code", row["metric_name"]),
++                row["metric_name"],
++                float(row["value"]) if pd.notna(row["value"]) else None,
++                row.get("source", "unknown"),
++            ]
++            for _, row in df_to_save.iterrows()
++        ]
++        try:
++            con.executemany("""
++                INSERT INTO macro_data
++                (country_code, report_date, angle, indicator_code, metric_name, metric_value, source)
++                VALUES (?, ?, ?, ?, ?, ?, ?)
++                ON CONFLICT (country_code, report_date, angle, indicator_code)
++                DO UPDATE SET metric_value = EXCLUDED.metric_value, source = EXCLUDED.source
++            """, params_list)
++            total_saved += len(params_list)
++        except Exception as e:
++            logger.warning(f"Failed to bulk insert records for {country_code}: {e}")
+ 
+     logger.info(f"[macro_storage] Saved {total_saved} records to DuckDB")
+     return total_saved
+@@ -431,33 +433,61 @@ def sync_duckdb_to_maria() -> Dict[str, int]:
+         # Sync macro_data
+         data_df = con_duckdb.execute("SELECT * FROM macro_data").fetchdf()
+         if not data_df.empty:
+-            for _, row in data_df.iterrows():
+-                try:
+-                    engine_maria.execute(text("""
++            data_df = data_df.copy()
++            data_df['metric_value'] = data_df['metric_value'].apply(
++                lambda x: float(x) if pd.notna(x) else None
++            )
++            data_df['source'] = data_df.get('source', pd.Series(['unknown'] * len(data_df))).fillna('unknown')
++            data_params = [
++                {
++                    "cc": row["country_code"],
++                    "rd": row["report_date"],
++                    "a": row["angle"],
++                    "mn": row["metric_name"],
++                    "mv": float(row["metric_value"]) if pd.notna(row["metric_value"]) else None,
++                    "src": row.get("source", "unknown"),
++                }
++                for _, row in data_df.iterrows()
++            ]
++            try:
++                with engine_maria.connect() as conn:
++                    conn.execute(text("""
+                         INSERT INTO macro_data
+                         (country_code, report_date, angle, metric_name, metric_value, source)
+                         VALUES (:cc, :rd, :a, :mn, :mv, :src)
+                         ON DUPLICATE KEY UPDATE
+                             metric_value = VALUES(metric_value),
+                             source = VALUES(source)
+-                    """), {
+-                        "cc": row["country_code"],
+-                        "rd": row["report_date"],
+-                        "a": row["angle"],
+-                        "mn": row["metric_name"],
+-                        "mv": float(row["metric_value"]) if pd.notna(row["metric_value"]) else None,
+-                        "src": row.get("source", "unknown"),
+-                    })
+-                    results["data"] += 1
+-                except Exception:
+-                    pass
++                    """), data_params)
++                    conn.commit()
++                results["data"] = len(data_params)
++            except Exception as e:
++                logger.warning(f"Failed to sync macro_data: {e}")
+ 
+         # Sync macro_scores
+         scores_df = con_duckdb.execute("SELECT * FROM macro_scores").fetchdf()
+         if not scores_df.empty:
+-            for _, row in scores_df.iterrows():
+-                try:
+-                    engine_maria.execute(text("""
++            scores_params = [
++                {
++                    "cc": row["country_code"],
++                    "rd": row["report_date"],
++                    "bop": float(row["bop_score"]) if pd.notna(row.get("bop_score")) else None,
++                    "inf": float(row["inflation_score"]) if pd.notna(row.get("inflation_score")) else None,
++                    "grw": float(row["growth_score"]) if pd.notna(row.get("growth_score")) else None,
++                    "fin": float(row["financial_score"]) if pd.notna(row.get("financial_score")) else None,
++                    "mon": float(row["monetary_score"]) if pd.notna(row.get("monetary_score")) else None,
++                    "fsc": float(row["fiscal_score"]) if pd.notna(row.get("fiscal_score")) else None,
++                    "tot": float(row["tot_score"]) if pd.notna(row.get("tot_score")) else None,
++                    "cf": float(row["capital_flows_score"]) if pd.notna(row.get("capital_flows_score")) else None,
++                    "pol": float(row["political_score"]) if pd.notna(row.get("political_score")) else None,
++                    "comp": float(row["composite_score"]) if pd.notna(row.get("composite_score")) else None,
++                    "sent": float(row["overall_sentiment"]) if pd.notna(row.get("overall_sentiment")) else None,
++                }
++                for _, row in scores_df.iterrows()
++            ]
++            try:
++                with engine_maria.connect() as conn:
++                    conn.execute(text("""
+                         INSERT INTO macro_scores
+                         (country_code, report_date, bop_score, inflation_score, growth_score,
+                          financial_score, monetary_score, fiscal_score, tot_score,
+@@ -475,24 +505,11 @@ def sync_duckdb_to_maria() -> Dict[str, int]:
+                             political_score = VALUES(political_score),
+                             composite_score = VALUES(composite_score),
+                             overall_sentiment = VALUES(overall_sentiment)
+-                    """), {
+-                        "cc": row["country_code"],
+-                        "rd": row["report_date"],
+-                        "bop": row["bop_score"],
+-                        "inf": row["inflation_score"],
+-                        "grw": row["growth_score"],
+-                        "fin": row["financial_score"],
+-                        "mon": row["monetary_score"],
+-                        "fsc": row["fiscal_score"],
+-                        "tot": row["tot_score"],
+-                        "cf": row["capital_flows_score"],
+-                        "pol": row["political_score"],
+-                        "comp": row["composite_score"],
+-                        "sent": row["overall_sentiment"],
+-                    })
+-                    results["scores"] += 1
+-                except Exception:
+-                    pass
++                    """), scores_params)
++                    conn.commit()
++                results["scores"] = len(scores_params)
++            except Exception as e:
++                logger.warning(f"Failed to sync macro_scores: {e}")
+ 
+         engine_maria.dispose()
+         logger.info(f"[macro_storage] Synced to MariaDB: {results}")
+diff --git a/src/data/s_data_analysis.py b/src/data/s_data_analysis.py
+index 3be8312..4e7aada 100644
+--- a/src/data/s_data_analysis.py
++++ b/src/data/s_data_analysis.py
+@@ -1459,70 +1459,29 @@ class s_data_analysis:
+             DataFrame with bubble regime labels
+         """
+         indicators = s_data_analysis.bubble_indicators(df, short_ma, long_ma, period)
+-        
+-        # Define regimes
+-        regimes = []
+-        
+-        for idx, row in indicators.iterrows():
+-            if pd.isna(row['price_ma_ratio']):
+-                regimes.append('N/A')
+-                continue
+-            
+-            # Calculate rolling bubble score
+-            score = 0
+-            
+-            # MA crossover (price above both MAs)
+-            if row['price_ma_ratio'] > 1.2:
+-                score += 25
+-            elif row['price_ma_ratio'] > 1.1:
+-                score += 15
+-            elif row['price_ma_ratio'] > 1.0:
+-                score += 5
+-            
+-            # Momentum
+-            if not pd.isna(row['momentum_3m']):
+-                if row['momentum_3m'] > 0.3:
+-                    score += 25
+-                elif row['momentum_3m'] > 0.2:
+-                    score += 15
+-                elif row['momentum_3m'] > 0.1:
+-                    score += 5
+-            
+-            # Distance from MA
+-            if not pd.isna(row['distance_from_ma_pct']):
+-                if row['distance_from_ma_pct'] > 50:
+-                    score += 25
+-                elif row['distance_from_ma_pct'] > 30:
+-                    score += 15
+-                elif row['distance_from_ma_pct'] > 10:
+-                    score += 5
+-            
+-            # Volatility regime
+-            if not pd.isna(row['volatility_annual']):
+-                if row['volatility_annual'] < 0.1:
+-                    score += 25
+-                elif row['volatility_annual'] < 0.15:
+-                    score += 15
+-                elif row['volatility_annual'] < 0.2:
+-                    score += 5
+-            
+-            # Classify regime
+-            if score >= 80:
+-                regime = 'Extreme Bubble'
+-            elif score >= 60:
+-                regime = 'Bubble Building'
+-            elif score >= 40:
+-                regime = 'Elevated'
+-            elif score >= 20:
+-                regime = 'Normal'
+-            else:
+-                regime = 'Undervalued'
+-            
+-            regimes.append(regime)
+-        
++
++        pmr = indicators['price_ma_ratio']
++        mom = indicators['momentum_3m']
++        dist = indicators['distance_from_ma_pct']
++        vol = indicators['volatility_annual']
++
++        score = (
++            np.select([pmr > 1.2, pmr > 1.1, pmr > 1.0], [25, 15, 5], default=0) +
++            np.select([mom > 0.3, mom > 0.2, mom > 0.1], [25, 15, 5], default=0) +
++            np.select([dist > 50, dist > 30, dist > 10], [25, 15, 5], default=0) +
++            np.select([vol < 0.1, vol < 0.15, vol < 0.2], [25, 15, 5], default=0)
++        )
++
++        regimes = np.select(
++            [score >= 80, score >= 60, score >= 40, score >= 20],
++            ['Extreme Bubble', 'Bubble Building', 'Elevated', 'Normal'],
++            default='Undervalued'
++        )
++        regimes = np.where(pd.isna(pmr), 'N/A', regimes)
++
+         result = indicators.copy()
+         result['bubble_score'] = regimes
+-        
++
+         return result
+     
+     @staticmethod
+diff --git a/src/data/s_data_load.py b/src/data/s_data_load.py
+index 6935d4d..c49868a 100644
+--- a/src/data/s_data_load.py
++++ b/src/data/s_data_load.py
+@@ -446,7 +446,7 @@ class s_data_load:
+         ????????????1?????????????????????????????????
+         rawdata: dataframe: column[0]time, high low close volume
+         """
+-        raw_data = pd.read_sql(f"SELECT `datetime`,`high_price`,`low_price`,`close_price`,`volume` FROM `{dataset['name'][number]}` WHERE `datetime` > \'{start_date}\' AND `datetime` < \'{end_date}\';", engine)  #????????????????????????????????????
++        raw_data = pd.read_sql(text(f"SELECT `datetime`,`high_price`,`low_price`,`close_price`,`volume` FROM `{dataset['name'][number]}` WHERE `datetime` > :start_date AND `datetime` < :end_date"), engine, params={"start_date": start_date, "end_date": end_date})  #????????????????????????????????????
+         raw_data = raw_data.drop_duplicates()  #?????????
+         raw_data = c_data_prep.transform_period(raw_data, period)  #???????????????????????????????????????
+         if dataset["factor"][number] == "AMPLITUDE%":  #?????????????????????????????????????????????factor???????????????
+@@ -469,7 +469,7 @@ class s_data_load:
+         ????????????1?????????????????????????????????
+         rawdata: dataframe: column[0]time, high low close volume
+         """
+-        raw_data = pd.read_sql(f"SELECT `datetime`,`high_price`,`low_price`,`close_price`,`open_price`,`volume` FROM `{dataset['name'][number]}` WHERE `datetime` > \'{start_date}\' AND `datetime` < \'{end_date}\';", engine)  #????????????????????????????????????
++        raw_data = pd.read_sql(text(f"SELECT `datetime`,`high_price`,`low_price`,`close_price`,`open_price`,`volume` FROM `{dataset['name'][number]}` WHERE `datetime` > :start_date AND `datetime` < :end_date"), engine, params={"start_date": start_date, "end_date": end_date})  #????????????????????????????????????
+         raw_data = raw_data.drop_duplicates()  #?????????
+         raw_data = c_data_prep.transform_period(raw_data, period)  #???????????????????????????????????????
+         raw_data['datetime'] = raw_data['datetime'].apply(lambda x: x.to_pydatetime().date())
+diff --git a/src/data/s_data_prep.py b/src/data/s_data_prep.py
+index 23fb7c4..7714f24 100644
+--- a/src/data/s_data_prep.py
++++ b/src/data/s_data_prep.py
+@@ -883,32 +883,11 @@ class s_data_prep:
+             DataFrame with drawdown duration in periods
+         """
+         dd = s_data_prep.calculate_drawdown(df)
+-        
+-        # Duration in periods (days for daily data)
+-        duration = pd.Series(0, index=dd.index)
+-        in_drawdown = False
+-        current_duration = 0
+-        
+-        for i, (idx, row) in enumerate(dd.iterrows()):
+-            if row['drawdown'] < 0:
+-                in_drawdown = True
+-                current_duration += 1
+-            else:
+-                if in_drawdown:
+-                    # Assign duration to all points in drawdown
+-                    pass
+-                in_drawdown = False
+-                current_duration = 0
+-            
+-            duration.iloc[i] = current_duration
+-        
+-        # Also calculate consecutive drawdown periods
+-        dd['is_drawdown'] = dd['drawdown'] < 0
+-        dd['duration'] = dd['is_drawdown'].cumsum()
+-        
+-        # Get duration for each drawdown period
+-        drawdown_periods = dd[dd['is_drawdown']].groupby('duration').size()
+-        
++
++        is_dd = (dd['drawdown'] < 0).astype(int)
++        dd['is_drawdown'] = is_dd
++        dd['duration'] = is_dd.groupby((~is_dd.astype(bool)).cumsum()).cumsum()
++
+         return dd[['price', 'drawdown', 'duration']]
+     
+     @staticmethod
+diff --git a/src/pricing/bfix_engine.py b/src/pricing/bfix_engine.py
+index 8d74b77..f0eee95 100644
+--- a/src/pricing/bfix_engine.py
++++ b/src/pricing/bfix_engine.py
+@@ -181,18 +181,15 @@ def load_bfix_from_db(target_date: Optional[Any] = None) -> Optional[dict]:
+     if df.empty:
+         return None
+ 
+-    result = {}
+-    for _, row in df.iterrows():
+-        result[row['currency']] = {
++    result = {
++        row['currency']: {
+             'base': float(row['f043_base_price']),
+             'curr': float(row['f193_curr_price']),
+             'ndf': bool(row['is_ndf_fallback'])
+         }
++        for _, row in df.iterrows()
++    }
+     return result
+-    except Exception as e:
+-        logger.error(f"load_bfix_from_db Error: {e}")
+-        engine.dispose()
+-        return None
+ 
+ def determine_market_status() -> str:
+     """
+diff --git a/src/pricing/demark.py b/src/pricing/demark.py
+index 9f19ee5..f406e55 100644
+--- a/src/pricing/demark.py
++++ b/src/pricing/demark.py
+@@ -138,40 +138,21 @@ def td_sequential(close: list) -> np.array:
+ 
+ 
+ def calculate_TD_indicator(df):
+-    td_countdown = 0
+-    td_buy_setup = 0
+-    td_sell_setup = 0
+-    td_buy_setup_completed = False
+-    td_sell_setup_completed = False
+-    td_buy_signal = []
+-    td_sell_signal = []
+-
+-    for i, row in df.iterrows():
+-        ##if i > 0:
+-        if row['Close'] > df.loc[i-1, 'Close']:
+-            td_countdown += 1
+-        else:
+-            td_countdown = 0
+-
+-        if td_countdown == 9:
+-            if not td_sell_setup_completed and row['Close'] < df.loc[i-4, 'Close']:
+-                td_sell_setup = 1
+-                td_sell_setup_completed = True
+-            elif not td_buy_setup_completed and row['Close'] > df.loc[i-4, 'Close']:
+-                td_buy_setup = 1
+-                td_buy_setup_completed = True
+-            else:
+-                td_sell_setup = 0
+-                td_buy_setup = 0
+-                td_sell_setup_completed = False
+-                td_buy_setup_completed = False
+-                td_countdown = 0
++    close = df['Close']
++    close_prev = close.shift(1)
++    close_prev4 = close.shift(4)
++
++    up = (close > close_prev).astype(int)
++    dn = (close < close_prev).astype(int)
++
++    up_cum = up.groupby((up != up.shift()).cumsum()).cumsum()
++    dn_cum = dn.groupby((dn != dn.shift()).cumsum()).cumsum()
+ 
+-        td_buy_signal.append(td_buy_setup)
+-        td_sell_signal.append(td_sell_setup)
++    buy_setup = (up_cum == 9) & (close < close_prev4)
++    sell_setup = (dn_cum == 9) & (close > close_prev4)
+ 
+-    df['TD Buy Signal'] = td_buy_signal
+-    df['TD Sell Signal'] = td_sell_signal
++    df['TD Buy Signal'] = buy_setup.astype(int).where(buy_setup, 0)
++    df['TD Sell Signal'] = sell_setup.astype(int).where(sell_setup, 0)
+ 
+     return df
+ 
+diff --git a/src/pricing/ir_curves.py b/src/pricing/ir_curves.py
+index 4290a6e..d236f96 100644
+--- a/src/pricing/ir_curves.py
++++ b/src/pricing/ir_curves.py
+@@ -903,10 +903,8 @@ class CurveSet:
+             md = MarketData(currency=currency, valuation_date=val_date, source=source)
+             deposits = loader.load_deposit_curve(os.path.join(csv_path, f"{currency.value}_deposits.csv"))
+             swaps = loader.load_swap_curve(os.path.join(csv_path, f"{currency.value}_swaps.csv"))
+-            for _, row in deposits.iterrows():
+-                md.add_deposit(row["Tenor"], row["Rate"])
+-            for _, row in swaps.iterrows():
+-                md.add_swap(row["Tenor"], row["Rate"])
++            md.deposits.extend(zip(deposits["Tenor"].tolist(), deposits["Rate"].tolist()))
++            md.swaps.extend(zip(swaps["Tenor"].tolist(), swaps["Rate"].tolist()))
+         else:
+             raise ValueError(f"Unknown source: {source}")
+         
+diff --git a/src/pricing/ql_rates.py b/src/pricing/ql_rates.py
+index 1af0457..de77e80 100644
+--- a/src/pricing/ql_rates.py
++++ b/src/pricing/ql_rates.py
+@@ -140,17 +140,16 @@ class ql_rates:
+             # Pivot to get clean Tenor and Mid Yield columns
+             # CURVE_TENOR_RATES returns sub-fields like 'Tenor' and 'Mid Yield' in a 'name' column
+             curve_data = df_bulk.pivot(index='position', columns='name', values='value')
+-            
++
+             curve_dict = {}
+-            # Standard sub-fields in CURVE_TENOR_RATES
+-            for _, row in curve_data.iterrows():
++            for tenor in curve_data.index:
+                 try:
+-                    tenor = str(row['Tenor'])
+-                    # 'Mid Yield' is standard, but fallback to 'Market Yield' if needed
+-                    yield_field = 'Mid Yield' if 'Mid Yield' in row else 'Yield'
++                    row = curve_data.loc[tenor]
++                    tenor_str = str(row['Tenor'])
++                    yield_field = 'Mid Yield' if 'Mid Yield' in curve_data.columns else 'Yield'
+                     rate = float(row[yield_field])
+-                    if tenor:
+-                        curve_dict[tenor] = rate
++                    if tenor_str:
++                        curve_dict[tenor_str] = rate
+                 except Exception:
+                     continue
+             return curve_dict
+diff --git a/src/risk/mc_portfolio_risk.py b/src/risk/mc_portfolio_risk.py
+index 78077c5..d873d28 100644
+--- a/src/risk/mc_portfolio_risk.py
++++ b/src/risk/mc_portfolio_risk.py
+@@ -203,12 +203,12 @@ def compute_sortino_ratio(
+     """
+     # Annualized return
+     annual_return = np.mean(returns, axis=1) * annualization
+-    
+-    # Downside returns
++
+     downside_returns = np.minimum(returns - target_return / annualization, 0)
+-    downside_std = np.std(np.sum(downside_returns, axis=1)) * np.sqrt(annualization)
+-    
+-    sortino = (annual_return - target_return) / downside_std
++    per_sim_dr_sq_mean = np.mean(downside_returns**2, axis=1)
++    annual_downside_dev = np.sqrt(per_sim_dr_sq_mean) * np.sqrt(annualization)
++
++    sortino = (annual_return - target_return) / annual_downside_dev
+     
+     return sortino
+ 
+diff --git a/src/risk/rv_analyzer.py b/src/risk/rv_analyzer.py
+index 292c145..12d790a 100644
+--- a/src/risk/rv_analyzer.py
++++ b/src/risk/rv_analyzer.py
+@@ -403,23 +403,23 @@ class RVAnalyzer:
+             return {}
+         
+         try:
+-            query = f"""
++            query = """
+                 WITH latest AS (
+-                    SELECT 
++                    SELECT
+                         var_95, var_99, cvar_95, cvar_99,
+                         max_drawdown, sharpe_ratio, sortino_ratio,
+                         ROW_NUMBER() OVER (ORDER BY metric_date DESC) as rn
+                     FROM risk_metrics
+-                    WHERE portfolio_id = '{portfolio_id}'
++                    WHERE portfolio_id = ?
+                 )
+-                SELECT 
++                SELECT
+                     var_95, var_99, cvar_95, cvar_99,
+                     max_drawdown, sharpe_ratio, sortino_ratio
+                 FROM latest
+                 WHERE rn = 1
+             """
+-            
+-            result = con.sql(query).fetchone()
++
++            result = con.sql(query, params=[portfolio_id]).fetchone()
+             if result:
+                 return {
+                     'var_95': result[0],
+diff --git a/src/strategies/CBBC.py b/src/strategies/CBBC.py
+index 0e2c9b4..a9ebd57 100644
+--- a/src/strategies/CBBC.py
++++ b/src/strategies/CBBC.py
+@@ -20,10 +20,10 @@ link = "https://www.hkex.com.hk/eng/cbbc/search/cbbcFullList.csv"
+ filedata = urllib.request.urlopen(link)
+ 
+ datatowrite = filedata.read()
+-with open(os.getcwd()+'\csv\cbbcFullList.csv', 'wb') as f:
++with open(os.getcwd()+r'\csv\cbbcFullList.csv', 'wb') as f:
+     f.write(datatowrite)
+ 
+-df = pd.read_csv("csv\cbbcFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
++df = pd.read_csv(r"csv\cbbcFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
+ dfnew = df[df["UL"] == "HSI"]
+ dfnew= dfnew.drop(dfnew.columns[18:] ,axis=1)
+ dfnew= dfnew.drop(dfnew.columns[14:17] ,axis=1)
+diff --git a/src/strategies/CBBC_plt1.py b/src/strategies/CBBC_plt1.py
+index a05b694..5a3818c 100644
+--- a/src/strategies/CBBC_plt1.py
++++ b/src/strategies/CBBC_plt1.py
+@@ -24,12 +24,12 @@ link = "https://www.hkex.com.hk/eng/cbbc/search/cbbcFullList.csv"
+ try:
+     filedata = urllib.request.urlopen(link)
+     datatowrite = filedata.read()
+-    with open(os.getcwd()+'\csv\cbbcFullList.csv', 'wb') as f:
++    with open(os.getcwd()+r'\csv\cbbcFullList.csv', 'wb') as f:
+         f.write(datatowrite)
+ except Exception as e:
+     logger.error(e)
+ 
+-df = pd.read_csv("csv\cbbcFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
++df = pd.read_csv(r"csv\cbbcFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
+ dfnew = df[df["UL"] == "HSI"]
+ dfnew= dfnew.drop(dfnew.columns[14:] ,axis=1)
+ #casting
+diff --git a/src/strategies/CBBC_sql.py b/src/strategies/CBBC_sql.py
+index d14184a..0e07540 100644
+--- a/src/strategies/CBBC_sql.py
++++ b/src/strategies/CBBC_sql.py
+@@ -20,8 +20,8 @@ from src.pricing.c_vari import c_vari
+ import logging
+ 
+ logger = logging.getLogger(__name__)
+-my_sql_string2 = 'mariadb+mariadbconnector://Cbbc:Admin!23456@100.96.182.94:3307/Cbbc'
+-my_sql_string = 'mariadb+mariadbconnector://Cbbc:Admin!23456@192.168.8.113:3307/Cbbc'
++my_sql_string2 = f'mariadb+mariadbconnector://{os.getenv("CBBC_USER", "Cbbc")}:{os.getenv("CBBC_PASSWORD", "")}@100.96.182.94:3307/Cbbc'
++my_sql_string = f'mariadb+mariadbconnector://{os.getenv("CBBC_USER", "Cbbc")}:{os.getenv("CBBC_PASSWORD", "")}@192.168.8.113:3307/Cbbc'
+ #this function first capture the new list from hkex
+ #merge with existing database
+ #create a DF with 2 days of data
+@@ -46,12 +46,12 @@ filedata = urllib.request.urlopen(link)
+ datatowrite = filedata.read()
+ 
+ tic = tm.time()
+-with open(os.getcwd()+'\csv\cbbcFullList.csv', 'wb') as f:
++with open(os.getcwd()+r'\csv\cbbcFullList.csv', 'wb') as f:
+     f.write(datatowrite)
+ toc = tm.time()
+ logger.info('time used csv update:  '+str(round((toc-tic),2))+'s')
+ 
+-df = pd.read_csv("csv\cbbcFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
++df = pd.read_csv(r"csv\cbbcFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
+ dbname = 'HKEX_CSV_RAW'
+ engineR = sql.create_engine(sql_string+dbname)
+ td = str(dt.date.today())
+diff --git a/src/strategies/Warrant_sql.py b/src/strategies/Warrant_sql.py
+index b09971c..39b3de7 100644
+--- a/src/strategies/Warrant_sql.py
++++ b/src/strategies/Warrant_sql.py
+@@ -32,12 +32,12 @@ filedata = urllib.request.urlopen(link)
+ datatowrite = filedata.read()
+ 
+ tic = tm.time()
+-with open(os.getcwd()+'\csv\dwFullList.csv', 'wb') as f:
++with open(os.getcwd()+r'\csv\dwFullList.csv', 'wb') as f:
+     f.write(datatowrite)
+ toc = tm.time()
+ logger.info(f'time used csv update:  {str(round((toc-tic),2))}s')
+ 
+-df = pd.read_csv("csv\dwFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
++df = pd.read_csv(r"csv\dwFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
+ dfnew = df[df["UL"] == "HSI"]
+ dfnew= dfnew.drop(dfnew.columns[14:] ,axis=1)
+ 
+@@ -58,7 +58,7 @@ dfnew["updated"]= np.datetime64(dt.date.today())
+ 
+ logger.info('csv updated...reading from sql')
+ #sql
+-engine = sql.create_engine('mysql+mysqldb://Cbbc:Admin!23456@nassgcy.synology.me:9000/DW')
++engine = sql.create_engine(f'mysql+mysqldb://{os.getenv("CBBC_USER", "Cbbc")}:{os.getenv("CBBC_PASSWORD", "")}@nassgcy.synology.me:9000/DW')
+ 
+ #engine =sql.create_engine('mssql+pyodbc://Cbbc:Admin!23456@nassgcy.synology.me:9010/CBBC?driver=SQL Server')
+ connection = engine.connect()
+@@ -77,7 +77,7 @@ dfcomb=dfold.append(dfnew)
+ 
+ tic = tm.time()
+ dfcomb.drop_duplicates(inplace=True)
+-    if (not dfcomb.equals(dfold)) and len(dfnew)>0:
++if (not dfcomb.equals(dfold)) and len(dfnew)>0:
+         logger.info('database need updating')
+         dfcomb.to_sql("DW",connection,if_exists='replace')
+         toc = tm.time()
+diff --git a/src/strategies/_patch_pikachu.py b/src/strategies/_patch_pikachu.py
+index 0d5b8c9..b653c0b 100644
+--- a/src/strategies/_patch_pikachu.py
++++ b/src/strategies/_patch_pikachu.py
+@@ -37,9 +37,9 @@ except ImportError as e:\r
+ if old_import in content:
+     content = content.replace(old_import, new_import)
+     changes += 1
+-        logger.info('OK: imports added')
+-    else:
+-        logger.debug('SKIP: import block not found')
++    logger.info('OK: imports added')
++else:
++    logger.debug('SKIP: import block not found')
+ 
+ # 2. Add entries to SECTIONS list
+ old_sections = '    ("\u2639\ufe0f RiskV",             "riskv"),\r\n    ("\U0001f916 AI",                  None),'
+@@ -75,9 +75,9 @@ new_titles = '    "cross_asset":  "???? Cross-Asset Correlation",\r\n    "positi
+ if old_titles in content:
+     content = content.replace(old_titles, new_titles)
+     changes += 1
+-        logger.info('OK: SECTION_TITLES updated')
+-    else:
+-        logger.debug('SKIP: SECTION_TITLES not found')
++    logger.info('OK: SECTION_TITLES updated')
++else:
++    logger.debug('SKIP: SECTION_TITLES not found')
+ 
+ # 4. Add routing in _render_section
+ old_routing = '    elif section == "cross_asset":\r\n        render_cross_asset_tab()'
+@@ -86,9 +86,9 @@ new_routing = '    elif section == "cross_asset":\r\n        render_cross_asset_
+ if old_routing in content:
+     content = content.replace(old_routing, new_routing)
+     changes += 1
+-        logger.info('OK: routing updated')
+-    else:
+-        logger.debug('SKIP: routing not found')
++    logger.info('OK: routing updated')
++else:
++    logger.debug('SKIP: routing not found')
+ 
+ with open(path, 'w', encoding='utf-8') as f:
+     f.write(content)
+diff --git a/src/strategies/event_playbook.py b/src/strategies/event_playbook.py
+index e3eed17..dc3a507 100644
+--- a/src/strategies/event_playbook.py
++++ b/src/strategies/event_playbook.py
+@@ -385,7 +385,7 @@ class EventPlaybook:
+         try:
+             import duckdb
+             con = duckdb.connect("U:/pythonN/riskv.duckdb")
+-                    con.execute("DELETE FROM event_price_cache WHERE ticker = ?", [asset_ticker])
++            con.execute("DELETE FROM event_price_cache WHERE ticker = ?", [asset_ticker])
+             cache_df = pd.DataFrame({'ticker': asset_ticker, 'date': series.index.date, 'px_last': series.values})
+             con.execute("INSERT INTO event_price_cache SELECT * FROM cache_df")
+         except Exception:
+diff --git a/src/strategies/macro_bt.py b/src/strategies/macro_bt.py
+index f65f80d..27fc4e7 100644
+--- a/src/strategies/macro_bt.py
++++ b/src/strategies/macro_bt.py
+@@ -48,14 +48,6 @@ df_condition.columns = df_condition.columns.get_level_values(1)
+ #rename column
+ df_condition.rename(columns={"PR051":"CHG_NH1","PR052":"CHG_H1","PR058":"CHG_H5"},inplace=True)
+ 
+-
+-
+-df_condition['CHG_F1']=(df_condition.PX_LAST.shift(-1)/df_condition.PX_LAST-1)*100
+-df_condition['CHG_F5']=(df_condition.PX_LAST.shift(-5)/df_condition.PX_LAST-1)*100
+-df_condition['CHG_F10']=(df_condition.PX_LAST.shift(-10)/df_condition.PX_LAST-1)*100
+-df_condition['CHG_F30']=(df_condition.PX_LAST.shift(-30)/df_condition.PX_LAST-1)*100
+-df_condition['CHG_F90']=(df_condition.PX_LAST.shift(-90)/df_condition.PX_LAST-1)*100
+-
+ #filter
+ df_filter1 = df_condition[df_condition['CHG_H1']<=-0.7]
+ #df_filter1 = df_condition[df_condition.index.isin(date_list.iloc[:,0].tolist())]
+@@ -69,11 +61,6 @@ con.stop()
+ df_target.rename(columns={"PR051":"CHG_NH1","PR052":"CHG_H1","PR058":"CHG_H5"},inplace=True)
+ df_target['CHG_B2']=(df_target.PX_LAST/df_target.PX_LAST.shift(2)-1)*100
+ df_target['CHG_B1']=(df_target.PX_LAST/df_target.PX_LAST.shift(1)-1)*100
+-df_target['CHG_F1']=(df_target.PX_LAST.shift(-1)/df_target.PX_LAST-1)*100
+-df_target['CHG_F5']=(df_target.PX_LAST.shift(-5)/df_target.PX_LAST-1)*100
+-df_target['CHG_F10']=(df_target.PX_LAST.shift(-10)/df_target.PX_LAST-1)*100
+-df_target['CHG_F30']=(df_target.PX_LAST.shift(-30)/df_target.PX_LAST-1)*100
+-df_target['CHG_F90']=(df_target.PX_LAST.shift(-90)/df_target.PX_LAST-1)*100
+ 
+ #df = df_target.filter(df_filter1.index,axis=0).drop(df_target.columns[0:4],axis=1).round(2)
+ df = df_target.filter(df_filter1.index,axis=0).round(2)
+diff --git a/src/strategies/macro_scoring.py b/src/strategies/macro_scoring.py
+index bb2fe3d..4888020 100644
+--- a/src/strategies/macro_scoring.py
++++ b/src/strategies/macro_scoring.py
+@@ -622,17 +622,23 @@ def compute_fci_from_dataframe(
+         "FX_EFFECTIVE": "fx_appreciation",
+     }
+ 
+-    values = {}
+-    for _, row in df.iterrows():
+-        indicator = row.get("indicator", "")
++    def _map_indicator(row):
++        indicator = str(row.get("indicator", "")).upper()
+         value = row.get("value")
+         if value is None or pd.isna(value):
+-            continue
+-
++            return None
+         for pattern, key in indicator_map.items():
+-            if pattern in indicator.upper():
+-                values[key] = float(value)
+-                break
++            if pattern in indicator:
++                return (key, float(value))
++        return None
++
++    mapped = df.apply(_map_indicator, axis=1).dropna().tolist()
++    values = {}
++    for item in mapped:
++        if item is not None:
++            key, val = item
++            if key not in values:
++                values[key] = val
+ 
+     return model.compute_fci(**values)
+ 
+diff --git a/src/strategies/momentum_backtest.py b/src/strategies/momentum_backtest.py
+index 2bc9d73..f3de274 100644
+--- a/src/strategies/momentum_backtest.py
++++ b/src/strategies/momentum_backtest.py
+@@ -40,8 +40,7 @@ plt.plot(price_data)
+ plt.xticks([])
+ 
+ ### Calculate Returns ###
+-returns_data = price_data.copy()
+-returns_data = returns_data.apply(func = lambda x: x.shift(-1)/x - 1, axis = 0)
++returns_data = price_data.pct_change()  # historical 1-period returns (no look-ahead)
+ 
+ ### Calculate Momentum Signal ###
+ momentum_signal = price_data.copy()
+diff --git a/src/strategies/routine.py b/src/strategies/routine.py
+index f43a886..0bfffe5 100644
+--- a/src/strategies/routine.py
++++ b/src/strategies/routine.py
+@@ -4,23 +4,42 @@ Created on Wed Jun 10 23:32:18 2020
+ 
+ @author: carso
+ """
++import os
++import sys
++import importlib.util
++
+ import src.core.api_gmail
+ import src.pricing.Vol_curve_structure
+ import src.pricing.Vol_heatmap
+-#import Vol_carryc
+-exec(open('CBBC_plt1.py').read())
+-exec(open('CBBC_sql.py').read())
+-#FX Vol
+-exec(open('FX_vol.py').read())
++
++SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
++PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)  # U:\PythonN
++
++
++def _run_script(script_name: str) -> None:
++    """Execute a script file from the project root using importlib."""
++    script_path = os.path.join(PROJECT_ROOT, script_name)
++    if not os.path.exists(script_path):
++        logger.warning(f"[routine] Script not found: {script_path}")
++        return
++    spec = importlib.util.spec_from_file_location(script_name, script_path)
++    if spec and spec.loader:
++        module = importlib.util.module_from_spec(spec)
++        sys.modules[script_name] = module
++        spec.loader.exec_module(module)
++
++
++_run_script('CBBC_plt1.py')
++_run_script('CBBC_sql.py')
++_run_script('FX_vol.py')
+ Vol_curve_structure.vol_curve_structure()
+ Vol_heatmap.vol_heatmap()
+-#Vol_carryc.vol_carry()
+-exec(open('Vol_carry.py').read())  # merge the tables into 1 email without formatting color.
+-exec(open('c_ws.py',encoding='utf-8').read())
+-exec(open('c_core.py',encoding='utf-8').read())
++_run_script('Vol_carry.py')
++_run_script('c_ws.py')
++_run_script('c_core.py')
+ 
+ # Demark Indicators
+-exec(open('demark_runner.py').read())
++_run_script('demark_runner.py')
+ 
+ #bloomberg read
+ #exec(open('bbg_data_bdbars_t.py').read())

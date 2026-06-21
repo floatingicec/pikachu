@@ -1,0 +1,132 @@
+- generic [ref=e2]:
+  - generic [ref=e32]:
+    - generic [ref=e37]:
+      - generic [ref=e38]: ⚡
+      - heading "PIKACHU" [level=2] [ref=e39]
+      - paragraph [ref=e40]: Macro & Risk Terminal
+      - generic [ref=e41]: v2.5
+    - generic [ref=e43]:
+      - paragraph [ref=e47]: 🎨 Theme
+      - generic [ref=e49]:
+        - generic [ref=e50]:
+          - generic [ref=e51]: Pikachu Dark
+          - combobox "Selected Pikachu Dark. 🎨 Theme" [ref=e53]
+        - img "open" [ref=e55]
+    - group [ref=e59]:
+      - generic "keyboard_arrow_right 🗄️ DATA HUB" [ref=e315] [cursor=pointer]:
+        - generic [ref=e61]:
+          - generic [ref=e317]: keyboard_arrow_right
+          - paragraph [ref=e66]: 🗄️ DATA HUB
+    - group [ref=e99]:
+      - generic "keyboard_arrow_right 📈 EQUITIES" [ref=e100] [cursor=pointer]:
+        - generic [ref=e101]:
+          - generic [ref=e103]: keyboard_arrow_right
+          - paragraph [ref=e106]: 📈 EQUITIES
+    - group [ref=e109]:
+      - generic "keyboard_arrow_right 📈 RATES" [ref=e110] [cursor=pointer]:
+        - generic [ref=e111]:
+          - generic [ref=e113]: keyboard_arrow_right
+          - paragraph [ref=e116]: 📈 RATES
+    - group [ref=e119]:
+      - generic "keyboard_arrow_down 💱 FX" [ref=e249] [cursor=pointer]:
+        - generic [ref=e121]:
+          - generic [ref=e251]: keyboard_arrow_down
+          - paragraph [ref=e126]: 💱 FX
+      - generic [ref=e253]:
+        - button "📊 FX Volatility" [ref=e256] [cursor=pointer]:
+          - paragraph [ref=e260]: 📊 FX Volatility
+        - button "📊 Cross-Asset Corr" [ref=e263] [cursor=pointer]:
+          - paragraph [ref=e267]: 📊 Cross-Asset Corr
+        - button "🇨🇳 CFETS Model" [ref=e270] [cursor=pointer]:
+          - paragraph [ref=e274]: 🇨🇳 CFETS Model
+    - group [ref=e129]:
+      - generic "keyboard_arrow_right 📐 ANALYSIS" [ref=e130] [cursor=pointer]:
+        - generic [ref=e131]:
+          - generic [ref=e133]: keyboard_arrow_right
+          - paragraph [ref=e136]: 📐 ANALYSIS
+    - group [ref=e139]:
+      - generic "keyboard_arrow_right 🔮 PLANNING" [ref=e140] [cursor=pointer]:
+        - generic [ref=e141]:
+          - generic [ref=e143]: keyboard_arrow_right
+          - paragraph [ref=e146]: 🔮 PLANNING
+    - group [ref=e149]:
+      - generic "keyboard_arrow_right 🛢️ COMMODITIES" [ref=e150] [cursor=pointer]:
+        - generic [ref=e151]:
+          - generic [ref=e153]: keyboard_arrow_right
+          - paragraph [ref=e156]: 🛢️ COMMODITIES
+    - group [ref=e159]:
+      - generic "keyboard_arrow_right 🤖 AI" [ref=e160] [cursor=pointer]:
+        - generic [ref=e161]:
+          - generic [ref=e163]: keyboard_arrow_right
+          - paragraph [ref=e166]: 🤖 AI
+    - group [ref=e169]:
+      - generic "keyboard_arrow_down 💻 OTHER ENGINES" [ref=e275] [cursor=pointer]:
+        - generic [ref=e171]:
+          - generic [ref=e277]: keyboard_arrow_down
+          - paragraph [ref=e176]: 💻 OTHER ENGINES
+      - generic [ref=e279]:
+        - button "⚖️ XVA" [ref=e282] [cursor=pointer]:
+          - paragraph [ref=e286]: ⚖️ XVA
+        - button "💹 BFIX" [ref=e289] [cursor=pointer]:
+          - paragraph [ref=e293]: 💹 BFIX
+        - button "💱 FX Carry Model" [ref=e323] [cursor=pointer]:
+          - paragraph [ref=e327]: 💱 FX Carry Model
+        - button "📈 DeMark" [ref=e303] [cursor=pointer]:
+          - paragraph [ref=e307]: 📈 DeMark
+        - button "🐂 CBBC" [ref=e310] [cursor=pointer]:
+          - paragraph [ref=e314]: 🐂 CBBC
+  - generic [ref=e3]:
+    - banner [ref=e6]:
+      - generic [ref=e9]:
+        - button "Deploy" [ref=e19] [cursor=pointer]:
+          - generic [ref=e21]: Deploy
+        - button "Main menu" [ref=e23] [cursor=pointer]:
+          - img [ref=e24]
+    - generic [ref=e180]:
+      - heading "FX Carry Model" [level=3] [ref=e329]:
+        - text: FX Carry Model
+        - generic [ref=e330]:
+          - link "Link to heading":
+            - /url: "#fx-carry-model"
+            - img
+      - paragraph [ref=e335]:
+        - emphasis [ref=e336]: Carry analysis, z-score monitor, and carry trade drawdown tracking from the fx_carry_analysis table
+      - separator [ref=e341]
+      - button "Refresh Data" [active] [ref=e344] [cursor=pointer]:
+        - paragraph [ref=e348]: Refresh Data
+      - alert [ref=e358]:
+        - generic [ref=e361]:
+          - generic [ref=e362]: "sqlalchemy.exc.OperationalError: (pymysql.err.OperationalError) (1054, \"Unknown column 'trade_date' in 'field list'\") [SQL: SELECT pair, trade_date, carry, carry_zscore, fwd_zscore, basis_zscore FROM fx_carry_analysis ORDER BY trade_date, pair ] (Background on this error at: https://sqlalche.me/e/20/e3q8)"
+          - generic [ref=e363]:
+            - generic [ref=e364]: "Traceback:"
+            - code [ref=e367]:
+              - generic [ref=e368]: File "\\192.168.8.113\Prive\PythonN\src\dashboard\pikachu.py", line 1521, in <module> main()
+              - generic [ref=e369]: File "\\192.168.8.113\Prive\PythonN\src\dashboard\pikachu.py", line 1518, in main _render_section(st.session_state.current_section)
+              - generic [ref=e370]: File "\\192.168.8.113\Prive\PythonN\src\dashboard\pikachu.py", line 786, in _render_section render_fx_carry_tab()
+              - generic [ref=e371]: File "\\192.168.8.113\Prive\PythonN\src\dashboard\fx_carry_tab.py", line 233, in render_fx_carry_tab df = _fetch_fx_carry_data()
+              - generic [ref=e372]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\streamlit\runtime\caching\cache_utils.py", line 281, in __call__ return self._get_or_create_cached_value(args, kwargs, spinner_message)
+              - generic [ref=e373]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\streamlit\runtime\caching\cache_utils.py", line 326, in _get_or_create_cached_value return self._handle_cache_miss(cache, value_key, func_args, func_kwargs)
+              - generic [ref=e374]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\streamlit\runtime\caching\cache_utils.py", line 385, in _handle_cache_miss computed_value = self._info.func(*func_args, **func_kwargs)
+              - generic [ref=e375]: File "\\192.168.8.113\Prive\PythonN\src\dashboard\fx_carry_tab.py", line 38, in _fetch_fx_carry_data result = conn.execute(query)
+              - generic [ref=e376]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\sqlalchemy\engine\base.py", line 1419, in execute return meth(
+              - generic [ref=e377]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\sqlalchemy\sql\elements.py", line 527, in _execute_on_connection return connection._execute_clauseelement(
+              - generic [ref=e378]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\sqlalchemy\engine\base.py", line 1641, in _execute_clauseelement ret = self._execute_context(
+              - generic [ref=e379]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\sqlalchemy\engine\base.py", line 1846, in _execute_context return self._exec_single_context(
+              - generic [ref=e380]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\sqlalchemy\engine\base.py", line 1986, in _exec_single_context self._handle_dbapi_exception(
+              - generic [ref=e381]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\sqlalchemy\engine\base.py", line 2363, in _handle_dbapi_exception raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+              - generic [ref=e382]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\sqlalchemy\engine\base.py", line 1967, in _exec_single_context self.dialect.do_execute(
+              - generic [ref=e383]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\sqlalchemy\engine\default.py", line 952, in do_execute cursor.execute(statement, parameters)
+              - generic [ref=e384]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\pymysql\cursors.py", line 153, in execute result = self._query(query)
+              - generic [ref=e385]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\pymysql\cursors.py", line 322, in _query conn.query(q)
+              - generic [ref=e386]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\pymysql\connections.py", line 575, in query self._affected_rows = self._read_query_result(unbuffered=unbuffered)
+              - generic [ref=e387]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\pymysql\connections.py", line 826, in _read_query_result result.read()
+              - generic [ref=e388]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\pymysql\connections.py", line 1203, in read first_packet = self.connection._read_packet()
+              - generic [ref=e389]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\pymysql\connections.py", line 782, in _read_packet packet.raise_for_error()
+              - generic [ref=e390]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\pymysql\protocol.py", line 219, in raise_for_error err.raise_mysql_exception(self._data)
+              - generic [ref=e391]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\pymysql\err.py", line 150, in raise_mysql_exception raise errorclass(errno, errval)
+          - generic [ref=e392]:
+            - button "Copy" [ref=e393] [cursor=pointer]
+            - link "Ask Google" [ref=e394] [cursor=pointer]:
+              - /url: https://www.google.com/search?q=sqlalchemy.exc.OperationalError%3A%20(pymysql.err.OperationalError)%20(1054%2C%20%22Unknown%20column%20'trade_date'%20in%20'field%20list'%22)%0A%5BSQL%3A%20%0A%20%20%20%20%20%20%20%20SELECT%20pair%2C%20trade_date%2C%20carry%2C%20carry_zscore%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20fwd_zscore%2C%20basis_zscore%0A%20%20%20%20%20%20%20%20FROM%20fx_carry_analysis%0A%20%20%20%20%20%20%20%20ORDER%20BY%20trade_date%2C%20pair%0A%20%20%20%20%5D%0A(Background%20on%20this%20error%20at%3A%20https%3A%2F%2Fsqlalche.me%2Fe%2F20%2Fe3q8)
+            - link "Ask ChatGPT" [ref=e395] [cursor=pointer]:
+              - /url: https://chatgpt.com/?q=sqlalchemy.exc.OperationalError%3A%20(pymysql.err.OperationalError)%20(1054%2C%20%22Unknown%20column%20'trade_date'%20in%20'field%20list'%22)%0A%5BSQL%3A%20%0A%20%20%20%20%20%20%20%20SELECT%20pair%2C%20trade_date%2C%20carry%2C%20carry_zscore%2C%0A%20%20%20%20%20%20%20%20%20%20%20%20%20%20%20fwd_zscore%2C%20basis_zscore%0A%20%20%20%20%20%20%20%20FROM%20fx_carry_analysis%0A%20%20%20%20%20%20%20%20ORDER%20BY%20trade_date%2C%20pair%0A%20%20%20%20%5D%0A(Background%20on%20this%20error%20at%3A%20https%3A%2F%2Fsqlalche.me%2Fe%2F20%2Fe3q8)%0A%0AFile%20%22%5C%5C192.168.8.113%5CPrive%5CPythonN%5Csrc%5Cdashboard%5Cpikachu.py%22%2C%20line%201521%2C%20in%20%3Cmodule%3E%0A%20%20%20%20main()%0AFile%20%22%5C%5C192.168.8.113%5CPrive%5CPythonN%5Csrc%5Cdashboard%5Cpikachu.py%22%2C%20line%201518%2C%20in%20main%0A%20%20%20%20_render_section(st.session_state.current_section)%0AFile%20%22%5C%5C192.168.8.113%5CPrive%5CPythonN%5Csrc%5Cdashboard%5Cpikachu.py%22%2C%20line%20786%2C%20in%20_render_section%0A%20%20%20%20render_fx_carry_tab()%0AFile%20%22%5C%5C192.168.8.113%5CPrive%5CPythonN%5Csrc%5Cdashboard%5Cfx_carry_tab.py%22%2C%20line%20233%2C%20in%20render_fx_carry_tab%0A%20%20%20%20df%20%3D%20_fetch_fx_carry_data()%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Cstreamlit%5Cruntime%5Ccaching%5Ccache_utils.py%22%2C%20line%20281%2C%20in%20__call__%0A%20%20%20%20return%20self._get_or_create_cached_value(args%2C%20kwargs%2C%20spinner_message)%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Cstreamlit%5Cruntime%5Ccaching%5Ccache_utils.py%22%2C%20line%20326%2C%20in%20_get_or_create_cached_value%0A%20%20%20%20return%20self._handle_cache_miss(cache%2C%20value_key%2C%20func_args%2C%20func_kwargs)%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Cstreamlit%5Cruntime%5Ccaching%5Ccache_utils.py%22%2C%20line%20385%2C%20in%20_handle_cache_miss%0A%20%20%20%20computed_value%20%3D%20self._info.func(*func_args%2C%20**func_kwargs)%0AFile%20%22%5C%5C192.168.8.113%5CPrive%5CPythonN%5Csrc%5Cdashboard%5Cfx_carry_tab.py%22%2C%20line%2038%2C%20in%20_fetch_fx_carry_data%0A%20%20%20%20result%20%3D%20conn.execute(query)%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Csqlalchemy%5Cengine%5Cbase.py%22%2C%20line%201419%2C%20in%20execute%0A%20%20%20%20return%20meth(%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Csqlalchemy%5Csql%5Celements.py%22%2C%20line%20527%2C%20in%20_execute_on_connection%0A%20%20%20%20return%20connection._execute_clauseelement(%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Csqlalchemy%5Cengine%5Cbase.py%22%2C%20line%201641%2C%20in%20_execute_clauseelement%0A%20%20%20%20ret%20%3D%20self._execute_context(%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Csqlalchemy%5Cengine%5Cbase.py%22%2C%20line%201846%2C%20in%20_execute_context%0A%20%20%20%20return%20self._exec_single_context(%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Csqlalchemy%5Cengine%5Cbase.py%22%2C%20line%201986%2C%20in%20_exec_single_context%0A%20%20%20%20self._handle_dbapi_exception(%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Csqlalchemy%5Cengine%5Cbase.py%22%2C%20line%202363%2C%20in%20_handle_dbapi_exception%0A%20%20%20%20raise%20sqlalchemy_exception.with_traceback(exc_info%5B2%5D)%20from%20e%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Csqlalchemy%5Cengine%5Cbase.py%22%2C%20line%201967%2C%20in%20_exec_single_context%0A%20%20%20%20self.dialect.do_execute(%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Csqlalchemy%5Cengine%5Cdefault.py%22%2C%20line%20952%2C%20in%20do_execute%0A%20%20%20%20cursor.execute(statement%2C%20parameters)%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Cpymysql%5Ccursors.py%22%2C%20line%20153%2C%20in%20execute%0A%20%20%20%20result%20%3D%20self._query(query)%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Cpymysql%5Ccursors.py%22%2C%20line%20322%2C%20in%20_query%0A%20%20%20%20conn.query(q)%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Cpymysql%5Cconnections.py%22%2C%20line%20575%2C%20in%20query%0A%20%20%20%20self._affected_rows%20%3D%20self._read_query_result(unbuffered%3Dunbuffered)%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Cpymysql%5Cconnections.py%22%2C%20line%20826%2C%20in%20_read_query_result%0A%20%20%20%20result.read()%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Cpymysql%5Cconnections.py%22%2C%20line%201203%2C%20in%20read%0A%20%20%20%20first_packet%20%3D%20self.connection._read_packet()%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Cpymysql%5Cconnections.py%22%2C%20line%20782%2C%20in%20_read_packet%0A%20%20%20%20packet.raise_for_error()%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Cpymysql%5Cprotocol.py%22%2C%20line%20219%2C%20in%20raise_for_error%0A%20%20%20%20err.raise_mysql_exception(self._data)%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Cpymysql%5Cerr.py%22%2C%20line%20150%2C%20in%20raise_mysql_exception%0A%20%20%20%20raise%20errorclass(errno%2C%20errval)

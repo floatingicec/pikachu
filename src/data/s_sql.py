@@ -14,7 +14,10 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 import sqlalchemy.orm as orm
 from typing import Optional, Any
-import mariadb
+try:
+    import mariadb
+except ImportError:
+    mariadb = None
 
 Base = orm.declarative_base()
 import os.path
@@ -44,7 +47,7 @@ def update_daily(code_: str, csv_: Optional[str] = None, dfin_: Optional[pd.Data
         mode_: 'i' for insert (combine_first), 'u' for update
         fld_: The Bloomberg field being stored (default 'OHLC')
     """
-    dbname_ = 'daily_data'
+    dbname_ = 'pikachu_v2'
     tbname_ = 'daily_prices' # Unified Long Table name
 
     if dfin_ is None:
@@ -61,13 +64,14 @@ def update_daily(code_: str, csv_: Optional[str] = None, dfin_: Optional[pd.Data
     df_upd['symbol'] = code_
     df_upd['field'] = fld_
 
-    # Enable local_infile via connect_args for PyMySQL security rules
-    engine = create_engine(f"{sql_string}{dbname_}?local_infile=1", connect_args={'local_infile': 1}, echo=False)
+    # SECURITY FIX (Issue #3): Restrict local_infile to connect_args only (avoids URI injection risks).
+    # Consider refactoring to io.StringIO in-memory buffers in the future to completely disable local_infile.
+    engine = create_engine(f"{sql_string}{dbname_}", connect_args={'local_infile': 1}, echo=False)
     
     # Get the latest date from the database for this specific symbol and field
     try:
         from sqlalchemy import text
-        latest_date_query = f"SELECT MAX(`datetime`) FROM `{tbname_}` WHERE `symbol` = :symbol AND `field` = :field"
+        latest_date_query = f"SELECT MAX(`trade_date`) FROM `{tbname_}` WHERE `symbol` = :symbol AND `field` = :field"
         with engine.connect() as conn:
             latest_date_result = conn.execute(text(latest_date_query), {'symbol': code_, 'field': fld_}).scalar()
         
@@ -100,6 +104,8 @@ def update_daily(code_: str, csv_: Optional[str] = None, dfin_: Optional[pd.Data
     
     # Ensure columns match DB schema (datetime, symbol, field, ...)
     df_sql1_csv = df_sql1.reset_index()
+    if 'datetime' in df_sql1_csv.columns:
+        df_sql1_csv = df_sql1_csv.rename(columns={'datetime': 'trade_date'})
     temp_file = os.path.join(tempfile.gettempdir(), f'temp_{code_}_{fld_}_daily.csv')
     df_sql1_csv.to_csv(temp_file, index=False, header=False, na_rep='\\N', lineterminator='\\n')
     
@@ -162,13 +168,14 @@ def update_minute(code_: str, csv_: Optional[str] = None, dfin_: Optional[pd.Dat
     df_upd['symbol'] = code_
     df_upd['field'] = fld_
 
-    # Enable local_infile via connect_args for PyMySQL security rules
-    engine = create_engine(f"{sql_string}{dbname_}?local_infile=1", connect_args={'local_infile': 1}, echo=False)
+    # SECURITY FIX (Issue #3): Restrict local_infile to connect_args only (avoids URI injection risks).
+    # Consider refactoring to io.StringIO in-memory buffers in the future to completely disable local_infile.
+    engine = create_engine(f"{sql_string}{dbname_}", connect_args={'local_infile': 1}, echo=False)
     
     # Get the latest date from the database for this specific symbol and field
     try:
         from sqlalchemy import text
-        latest_date_query = f"SELECT MAX(`datetime`) FROM `{tbname_}` WHERE `symbol` = :symbol AND `field` = :field"
+        latest_date_query = f"SELECT MAX(`trade_date`) FROM `{tbname_}` WHERE `symbol` = :symbol AND `field` = :field"
         with engine.connect() as conn:
             latest_date_result = conn.execute(text(latest_date_query), {'symbol': code_, 'field': fld_}).scalar()
         
@@ -199,6 +206,8 @@ def update_minute(code_: str, csv_: Optional[str] = None, dfin_: Optional[pd.Dat
         df_sql1 = df_sql1.drop(columns=['INST'])
     
     df_sql1_csv = df_sql1.reset_index()
+    if 'datetime' in df_sql1_csv.columns:
+        df_sql1_csv = df_sql1_csv.rename(columns={'datetime': 'trade_date'})
     temp_file = os.path.join(tempfile.gettempdir(), f'temp_{code_}_{fld_}_minute.csv')
     df_sql1_csv.to_csv(temp_file, index=False, header=False, na_rep='\\N', lineterminator='\\n')
     
@@ -229,7 +238,7 @@ def updateall(mode: str = 'D') -> None:
     #find out the last row date
     #bbwrap get latest data
     #merge
-    dbname_ = 'daily_data'
+    dbname_ = 'pikachu_v2'
     l  = ['NQ1']
     #l = list(bbg_code_dict.keys())
     import src.core.api_bloomberg as bw
@@ -383,7 +392,7 @@ def remove_dup():
 
 
 def show_tables():
-    dbname_='daily_data'
+    dbname_='pikachu_v2'
     period_='D'
     engine = create_engine(f"{sql_string}{dbname_}",echo=False)
     x= engine.table_names()
@@ -400,7 +409,7 @@ def show_tablesm():
 
 def update_bbgd():
     from .s_data_load import s_data_load as sdl
-    dbname_='daily_data'
+    dbname_='pikachu_v2'
     tbname_='daily_prices'
     period_='D'
     engine = create_engine(f"{sql_string}{dbname_}",echo=False)

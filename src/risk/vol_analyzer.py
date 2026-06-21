@@ -25,12 +25,15 @@ COMMODITY_CCY = {"XAU", "XAG"}
 
 def _ticker_to_pair(ticker: str) -> Optional[str]:
     """Convert a Bloomberg spot ticker to an FX pair name.
-    'EUR Curncy' -> 'EURUSD', 'CNH Curncy' -> 'USDCNH', 'XAU Curncy' -> 'XAUUSD'
+    'EUR Curncy' -> 'EURUSD', 'CNH Curncy' -> 'USDCNH', 'XAU Curncy' -> 'XAUUSD',
+    'USDCAD Curncy' -> 'USDCAD', 'EURUSD Curncy' -> 'EURUSD'
     """
     parts = ticker.strip().split()
     if not parts or len(parts) < 2 or parts[1] != "Curncy":
         return None
     ccy = parts[0].upper()
+    if len(ccy) == 6:
+        return ccy
     if ccy in CROSS_CCY:
         return f"{ccy}USD"
     if ccy in COMMODITY_CCY:
@@ -38,17 +41,39 @@ def _ticker_to_pair(ticker: str) -> Optional[str]:
     return f"USD{ccy}"
 
 
+def _normalise_pair(pair: str) -> str:
+    """
+    Ensure the pair is a clean 6-character Bloomberg pair string.
+    Handles cases where the pair might already contain 'Curncy' suffix
+    or have been double-prefixed (e.g. 'USDEURUSD').
+    """
+    # Strip any trailing Bloomberg suffix
+    pair = pair.replace(" Curncy", "").strip()
+    # If somehow double-prefixed (e.g. 'USDEURUSD'), detect and clean
+    if len(pair) == 9 and pair.startswith("USD"):
+        inner = pair[3:]  # e.g. 'EURUSD'
+        if inner.endswith("USD") or inner.startswith("USD"):
+            pair = inner
+    return pair
+
+
 def _pair_to_vol_ticker(pair: str, tenor: int) -> str:
-    """e.g. ('USDCNH', 1) -> 'USDCNHV1M Curncy'"""
+    """e.g. ('EURUSD', 1) -> 'EURUSDV1M Curncy', ('USDCNH', 3) -> 'USDCNHV3M Curncy'"""
+    pair = _normalise_pair(pair)
     if tenor == 12:
         return f"{pair}V1Y Curncy"
+    elif tenor == 24:
+        return f"{pair}V2Y Curncy"
     return f"{pair}V{tenor}M Curncy"
 
 
 def _pair_to_hist_ticker(pair: str, tenor: int) -> str:
-    """e.g. ('USDCNH', 1) -> 'USDCNHH1M Curncy'"""
+    """e.g. ('EURUSD', 1) -> 'EURUSDH1M Curncy'"""
+    pair = _normalise_pair(pair)
     if tenor == 12:
         return f"{pair}H1Y Curncy"
+    elif tenor == 24:
+        return f"{pair}H2Y Curncy"
     return f"{pair}H{tenor}M Curncy"
 
 
@@ -59,20 +84,28 @@ def _pair_to_ndf_ticker(pair: str, tenor: int) -> str:
 
 
 def _pair_to_spot_ticker(pair: str) -> str:
-    """e.g. 'USDCNH' -> 'CNH Curncy', 'EURUSD' -> 'EUR Curncy'"""
+    """e.g. 'USDCNH' -> 'USDCNH Curncy', 'EURUSD' -> 'EURUSD Curncy'"""
     if pair in ("XAUUSD", "XAGUSD"):
-        return f"{pair[:3]} Curncy"
-    if pair.startswith("USD"):
-        return f"{pair[3:]} Curncy"
-    return f"{pair[:3]} Curncy"
+        return f"{pair} Curncy"
+    return f"{pair} Curncy"
 
+
+def _read_universe_file() -> dict:
+    try:
+        with open(UNIVERSE_FILE, "r") as f:
+            return json.load(f)
+    except Exception:
+        try:
+            fallback = r"U:\pythonN\config\data\universes.json"
+            with open(fallback, "r") as f:
+                return json.load(f)
+        except Exception:
+            return {}
 
 def load_fx_pairs_from_universes(uni_names: List[str] = None) -> List[str]:
     """Load FX pairs from universes.json, filtered by universe name(s)."""
-    try:
-        with open(UNIVERSE_FILE, "r") as f:
-            data = json.load(f)
-    except Exception:
+    data = _read_universe_file()
+    if not data:
         return []
 
     pairs = []
@@ -90,10 +123,8 @@ def load_fx_pairs_from_universes(uni_names: List[str] = None) -> List[str]:
 
 def get_available_fx_universes() -> List[str]:
     """Get universe names that contain FX Curncy tickers."""
-    try:
-        with open(UNIVERSE_FILE, "r") as f:
-            data = json.load(f)
-    except Exception:
+    data = _read_universe_file()
+    if not data:
         return []
     result = []
     for name, tickers in data.items():
@@ -115,46 +146,63 @@ class VolAnalyzer:
     def fetch_implied_vol(self, pairs: List[str], tenors: List[int],
                           lookback: int = 370) -> Dict[int, pd.DataFrame]:
         """Fetch implied vol for each tenor. Returns {tenor: df}."""
+        from src.data.data_loader import data_loader
+        
         result = {}
         for tenor in tenors:
             tikers = [_pair_to_vol_ticker(p, tenor) for p in pairs]
-            df = bw.bdh(tikers, ["PX_LAST"],
-                        _dt.datetime.now() - _dt.timedelta(days=lookback),
-                        _dt.datetime.now())
+            start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
+            end_date = _dt.datetime.now()
+            
+            df = data_loader.get_history(tikers, start_date, end_date)
+            
             if df is not None and not df.empty:
-                returned = [t for t in tikers if t in df.columns]
-                valid_pairs = [pairs[tikers.index(t)] for t in returned]
+                ticker_to_pair = {t: pairs[tikers.index(t)] for t in tikers if t in df.columns}
+                returned = list(ticker_to_pair.keys())
                 df = df[returned]
-                df.columns = valid_pairs
+                df = df.rename(columns=ticker_to_pair)
                 result[tenor] = df
         return result
 
     def fetch_realized_vol(self, pairs: List[str], tenors: List[int],
                            lookback: int = 370) -> Dict[int, pd.DataFrame]:
         """Fetch realized/historical vol for each tenor."""
+        from src.data.data_loader import data_loader
+        
         result = {}
         for tenor in tenors:
             tikers = [_pair_to_hist_ticker(p, tenor) for p in pairs]
-            df = bw.bdh(tikers, ["PX_LAST"],
-                        _dt.datetime.now() - _dt.timedelta(days=lookback),
-                        _dt.datetime.now())
+            start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
+            end_date = _dt.datetime.now()
+            
+            df = data_loader.get_history(tikers, start_date, end_date)
+            
             if df is not None and not df.empty:
-                returned = [t for t in tikers if t in df.columns]
-                valid_pairs = [pairs[tikers.index(t)] for t in returned]
+                ticker_to_pair = {t: pairs[tikers.index(t)] for t in tikers if t in df.columns}
+                returned = list(ticker_to_pair.keys())
                 df = df[returned]
-                df.columns = valid_pairs
+                df = df.rename(columns=ticker_to_pair)
                 result[tenor] = df
         return result
 
     def fetch_spot(self, pairs: List[str], lookback: int = 370) -> pd.DataFrame:
-        """Fetch spot prices for pairs."""
+        """Fetch spot prices for pairs using Universal DataLoader."""
+        from src.data.data_loader import data_loader
+        
         tikers = [_pair_to_spot_ticker(p) for p in pairs]
-        df = bw.bdh(tikers, ["PX_LAST"],
-                    _dt.datetime.now() - _dt.timedelta(days=lookback),
-                    _dt.datetime.now())
+        start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
+        end_date = _dt.datetime.now()
+        
+        # Use new dataloader - it will pull from pikachu_v2 DB instantly if available
+        df = data_loader.get_history(tikers, start_date, end_date)
+        
         if df is not None and not df.empty:
-            df.columns = pairs
-        return df
+            ticker_to_pair = {t: pairs[tikers.index(t)] for t in tikers if t in df.columns}
+            returned = list(ticker_to_pair.keys())
+            df = df[returned]
+            df = df.rename(columns=ticker_to_pair)
+            return df
+        return pd.DataFrame()
 
     def fetch_ndf_points(self, pairs: List[str], tenors: List[int],
                          lookback: int = 370) -> Dict[int, pd.DataFrame]:
@@ -398,15 +446,15 @@ class VolAnalyzer:
 
         return pd.DataFrame(rows)
 
-    def compute_correlation(self, pairs: List[str], lookback: int = 252) -> pd.DataFrame:
+    def compute_correlation(self, pairs: List[str], lookback: int = 252) -> Tuple[pd.DataFrame, pd.DataFrame]:
         """Correlation analysis: cross-pair correlation matrix + per-pair stats."""
         spot = self.fetch_spot(pairs, lookback)
         if spot.empty or spot.shape[1] < 2:
-            return pd.DataFrame()
+            return pd.DataFrame(), pd.DataFrame()
 
         returns = spot.pct_change().dropna()
         if returns.empty or returns.shape[1] < 2:
-            return pd.DataFrame()
+            return pd.DataFrame(), pd.DataFrame()
 
         n = len(pairs)
         corr_matrix = returns.corr()
@@ -474,6 +522,87 @@ class VolAnalyzer:
                 "Hist Vol": hv,
             })
         return pd.DataFrame(rows)
+
+
+    def compute_vol_cone(self, pair: str, lookback_years: int = 5) -> Dict[str, Any]:
+        """
+        Calculates data for a Volatility Cone.
+        Computes rolling realized vol over multiple windows and extracts percentiles.
+        Also fetches current implied and realized vols for the overlay.
+        """
+        import datetime as _dt
+        import math
+        
+        # Define windows (in calendar days approximately mapped to trading days)
+        # 1W(5), 1M(21), 2M(42), 3M(63), 6M(126), 9M(189), 1Y(252)
+        windows = {
+            "1W": 5, "1M": 21, "2M": 42, "3M": 63, 
+            "6M": 126, "9M": 189, "1Y": 252
+        }
+        
+        spot = self.fetch_spot([pair], lookback=lookback_years * 365)
+        if spot.empty or pair not in spot.columns:
+            return {}
+
+        returns = spot[pair].pct_change().dropna()
+        if returns.empty:
+            return {}
+
+        cone_data = []
+        for label, days in windows.items():
+            if len(returns) < days:
+                continue
+                
+            # Rolling annualized volatility
+            rolling_vol = returns.rolling(days).std() * math.sqrt(252) * 100
+            rolling_vol = rolling_vol.dropna()
+            
+            if rolling_vol.empty:
+                continue
+                
+            cone_data.append({
+                "Tenor": label,
+                "Days": days,
+                "Max": rolling_vol.max(),
+                "75th": rolling_vol.quantile(0.75),
+                "Median": rolling_vol.median(),
+                "25th": rolling_vol.quantile(0.25),
+                "Min": rolling_vol.min(),
+                "Current Realized": rolling_vol.iloc[-1]
+            })
+
+        if not cone_data:
+            return {}
+            
+        df_cone = pd.DataFrame(cone_data)
+        
+        # Fetch current implied vols to overlay
+        tenor_map = {"1W": 0.25, "1M": 1, "2M": 2, "3M": 3, "6M": 6, "9M": 9, "1Y": 12}
+        imp_vols = {}
+        try:
+            # Map labels to the integer tenors fetch_implied_vol expects (it expects months)
+            # For 1W we'll just skip or approximate, but fetch_implied_vol takes months
+            month_tenors = [1, 2, 3, 6, 9, 12]
+            imp = self.fetch_implied_vol([pair], month_tenors, lookback=10)
+            
+            for t_month in month_tenors:
+                t_label = f"{t_month}M" if t_month < 12 else "1Y"
+                df_imp = imp.get(t_month, pd.DataFrame())
+                if not df_imp.empty and pair in df_imp.columns:
+                    # Drop NA and get the last valid value
+                    valid_iv = df_imp[pair].dropna()
+                    if not valid_iv.empty:
+                        imp_vols[t_label] = valid_iv.iloc[-1]
+        except Exception as e:
+            pass # Ignore if IV fetch fails, we'll just plot without it
+
+        df_cone["Current Implied"] = df_cone["Tenor"].map(imp_vols)
+        
+        return {
+            "success": True,
+            "pair": pair,
+            "df_cone": df_cone
+        }
 
 
 def get_vol_analyzer() -> VolAnalyzer:

@@ -7,12 +7,13 @@
 
 ## 1. Core Architecture & Scope
 
-*   **Framework:** Streamlit — pikachu.py is the sole app (**~5000 lines**, May 2026).
-*   **Canonical Entry Point:** `src/dashboard/pikachu.py` (277 KB) is the **canonical copy**. A root-level `pikachu.py` (271 KB) also exists — the `conda run` launch command currently points to the root copy. **⚠️ These must be kept in sync or the root copy deprecated.**
+*   **Framework:** Streamlit — pikachu.py is the main View layer, utilizing an MVC architecture backed by `src/dashboard/engines/`.
+*   **Canonical Entry Point:** `src/dashboard/pikachu.py` is the **canonical copy**. To prevent version mismatch and ensure structural integrity, the root-level `pikachu.py` has been reconciled and is kept identical to `src/dashboard/pikachu.py`. Both run with the same dark-mode terminal layout, MVC engines, and tab integrations.
+*   **Engine Architecture (May 2026):** Heavy quantitative and presentation logic is fully abstracted into modular Engine controllers (e.g. `RatesCurveEngine`, `FXPointsEngine`, `OptionPricingEngine`, `BondPricingEngine`).
 *   **Data Layer:**
     *   Bloomberg: blp library (via api_bloomberg.py) — routes through blp.BlpQuery()
     *   Native bql module: **NOT installed** — bq = None. Falls back to blp.
-    *   MariaDB: s_sql.py + s_data_load.py — fully operational.
+    *   MariaDB: s_sql.py + s_data_load.py — fully operational. Background pre-computation (`precompute_dashboard.py`) handles heavy loads like Seasonality scanning.
 *   **Variable Class:** c_vari.py remains the production data class. financial_data.py is a cleaner ERV-pattern draft but **not yet wired** to s_data_load.
 
 ---
@@ -79,6 +80,23 @@
 *   Dual chart: raw + transformed preview
 *   Save as named Custom Variable → u:/PythonN/json/custom_variables.json
 *   Optionally add to universe as [custom] <name> pseudo-ticker
+
+---
+
+## 4. Backend Engine Architecture (NEW - May 2026)
+
+To prevent `pikachu.py` from becoming a monolithic bottleneck, heavy logic is now abstracted into a strict MVC pattern using `src/dashboard/engines/`.
+
+### The QuantLib Builder Pattern (`BaseQuantLibEngine`)
+*   **Stateful Validation:** Engines implement `add_data()`, `get_missing_data()`, and `is_ready()` lifecycle.
+*   **Strict Pricing:** If an engine attempts to price without all required parameters (e.g. `volatility`), it explicitly raises an `EngineNotReadyError` with the missing fields, preventing silent failures.
+
+### Active Engines:
+1.  **`RatesCurveEngine`**: Wraps QuantLib logic to bootstrap deposits and swaps into Zero Curves and Discount Factors. Outputs Plotly charts natively.
+2.  **`FXPointsEngine`**: Drives the FX Forward Scanner and Roll Monitor. Computes carry spreads, multi-tenor Yield Curve charts, and Composite Signals.
+3.  **`RelativeValueEngine`**: Powers Pair Trading (Statistical Arbitrage). Computes Cointegration (ADF), OLS Hedge Ratios, Mean-Reversion Half-Life, and Spread Z-Scores.
+4.  **`OptionPricingEngine`**: Wraps `BlackScholesMertonProcess` and European Analytics. Requires spot, strike, vol, rates. Outputs Theoretical NPV, Greeks (Delta, Gamma, Vega, Theta, Rho), and Payoff Charts.
+5.  **`BondPricingEngine`**: Prices Fixed-Rate bonds (`ql.FixedRateBond`). Computes Clean/Dirty Price, Accrued Interest, Macaulay Duration, Convexity, and Cashflow schedules.
 
 ---
 
@@ -448,7 +466,33 @@
 
 ---
 
-## 16. Remaining Roadmap
+## 16. Recent Bug Fixes & Stability Enhancements (May 2026)
+
+To resolve technical debt and ensure dashboard stability for live PM usage, a series of bug fixes and core enhancements were implemented:
+
+### 1. NumPy 2.0 Compatibility Patches
+*   **Problem:** NumPy 2.0 removed `np.NaN`, causing runtime failures in Bloomberg `pdblp` library and options scanner.
+*   **Resolution:** Implemented dynamic monkeypatching (`np.NaN = np.nan`) at the entry points of `pikachu.py` and `src/core/api_bloomberg.py` to maintain backwards compatibility.
+
+### 2. Scenario Planner Results Verification
+*   **Problem:** Crashes occurred in the Results tab during dataframe rendering due to pandas namedtuple column renaming clashes.
+*   **Resolution:** Modified column projection logic in `pikachu.py` to safely reference pandas row tuple values by position and name without renaming collisions.
+
+### 3. RiskV Interface Stability
+*   **Problem:** Duplicate Streamlit widget IDs caused app crashes when navigating between RiskV sub-tabs.
+*   **Resolution:** Assigned unique widget keys (e.g. `riskv_bucket_lookback`, `riskv_monitor_lookback`) to all lookback sliders across the RiskV monitor tabs.
+
+### 4. Strategy Backtester SQL Integration
+*   **Problem:** Missing package path qualifications in `backtest/data.py` prevented proper loading of data engine modules when launched from different working directories.
+*   **Resolution:** Upgraded imports in `backtest/data.py` to use fully qualified imports (`from src.data.s_data_load import s_data_load`) with local-import fallbacks.
+
+### 5. Funding Monitor Performance Caching
+*   **Problem:** Repeated Bloomberg BDP queries for Tom/TN settlement dates (`SETTLE_DT`) caused severe UI latency during user interactions.
+*   **Resolution:** Designed an on-disk settlement date caching layer (`settle_cache.json` in user home directory) in `fwdscanner.py` that records BDP outputs and stores lookup failures, bypassing redundant Bloomberg network queries.
+
+---
+
+## 17. Remaining Roadmap
 
 ### Short-term
 1. ✅ **Monte Carlo wiring** — Done: mc_portfolio_risk.py, mc_options_pricer.py, mc_fx_forward.py all wired into Monte Carlo tab (Apr 2026)
@@ -462,23 +506,58 @@
 9. ✅ **MTF Momentum & Cross-Sectional (May 2026)** — Upgraded Signal Engine with 6-horizon continuous MACD and group aggregations
 10. ✅ **Vanilla Options Scanner (May 2026)** — OTM Call/Put pricing matrices, percentiles, and halfway decay
 11. ✅ **Macro Monitor Board (May 2026)** — Fed Funds implied policy curve, inflation tables, Business Cycle trackers
+12. ✅ **Dashboard Architecture Refactoring (May 2026)** — Extracted heavy logic into MVC `src/dashboard/engines/` (`RatesCurveEngine`, `FXPointsEngine`, `RelativeValueEngine`, `OptionPricingEngine`, `BondPricingEngine`).
+13. ✅ **Pre-computation Engine (May 2026)** — Wired heavy scanners (Seasonality) into `precompute_dashboard.py` background hooks to improve UI load speeds.
+14. ✅ **UI/UX Beautification (May 2026)** — Replaced standard light-mode layouts with a premium dark-mode Bloomberg-terminal aesthetic, glassmorphic metric cards, custom active-tab pill selectors, gradient hero headers, custom scrollbars, and neon green/coral delta badges.
 
 ### Medium-term
-12. ✅ **Wire Positioning & Playbook to pikachu.py UI** — Done: added to sidebar and created `pikachu_pretrade_tabs.py` (May 2026)
-13. ✅ **LLM Assistant context injection** — Done: added `gather_llm_context()` for dynamic tab/data tracking (May 2026)
-14. ✅ **financial_data.py migration** — Done: repositories now use `s_data_load` backend (May 2026)
-15. ✅ **Parallel data loading** — Done: dashboard uses parallel loaders via `VariableContainer` (May 2026)
-16. ✅ **Yield buckets for Bond Issuance** — Done: added yield field and bucketing filters (May 2026)
-17. **Wire bfix_engine.py to CFETS tab** — integrate BFIX prediction panel into existing CFETS Model tab
-18. **Wire demark.py to Signal Radar** — add DeMark Sequential/Countdown as a 9th strategy option
-19. **Wire fx_carry_model.py** — expose FX Macro Carry regression forecast as a new sub-tab in FX Volatility or QuantLib tab
-20. **Wire xva_engine.py** — add XVA/Counterparty Risk sub-tab to RiskV Pre-Trade tab
-21. **Reconcile pikachu.py duplication** — make `src/dashboard/pikachu.py` the definitive copy; update `morning.bat` launch command
-22. **9-angle Macro Scoring tab** — expose `macro_framework.py` full country scorecard as a new PLANNING tab
+15. ✅ **Wire Positioning & Playbook to pikachu.py UI** — Done: added to sidebar and created `pikachu_pretrade_tabs.py` (May 2026)
+16. ✅ **LLM Assistant context injection** — Done: added `gather_llm_context()` for dynamic tab/data tracking (May 2026)
+17. ✅ **financial_data.py migration** — Done: repositories now use `s_data_load` backend (May 2026)
+18. ✅ **Parallel data loading** — Done: dashboard uses parallel loaders via `VariableContainer` (May 2026)
+19. ✅ **Yield buckets for Bond Issuance** — Done: added yield field and bucketing filters (May 2026)
+20. ✅ **System Hardening & SQL Safety** — Done: Enforced parameterized queries and table allowlists (`_validate_table`) to prevent SQL injection across data modules (May 2026)
+21. ✅ **Code Optimization (iterrows elimination)** — Done: Replaced slow `.iterrows()` with `np.select` vectorization, bulk SQL inserts (`executemany`), and comprehensions in `s_data_analysis`, `macro_storage`, and `pikachu` (May 2026)
+22. ✅ **Structural Integrity & Lazy Imports** — Done: Replaced fragile `exec(open())` patterns in `routine.py` with safe `importlib` execution (May 2026)
+23. ✅ **Core API Stability** — Done: Fixed mutable default arguments in `api_bloomberg.py` and improved connection caching (May 2026)
+24. ✅ **Backtest Walk-Forward Validation** — Done: Added `walk_forward_validate` to backtesting framework for rolling OOS evaluation (May 2026)
+25. **Wire bfix_engine.py to CFETS tab** — integrate BFIX prediction panel into existing CFETS Model tab
+26. **Wire demark.py to Signal Radar** — add DeMark Sequential/Countdown as a 9th strategy option
+27. **Wire fx_carry_model.py** — expose FX Macro Carry regression forecast as a new sub-tab in FX Volatility or QuantLib tab
+28. **Wire xva_engine.py** — add XVA/Counterparty Risk sub-tab to RiskV Pre-Trade tab
+29. ✅ **Reconcile pikachu.py duplication (May 2026)** — Overwrote root-level `pikachu.py` with `src/dashboard/pikachu.py` to keep them identical.
+30. **9-angle Macro Scoring tab** — expose `macro_framework.py` full country scorecard as a new PLANNING tab
 
 ### Long-term
-23. **Backtest tab** — expose `backtest/` package as a dashboard tab (Strategy Backtester)
-24. **Power user macros** — Save and replay tab configurations
-25. **PDF report export** — Generate branded macro PM one-pagers
-26. ✅ **Signal Radar enhancements** — Done: implemented ensemble strategies (Positioning + Playbook) (May 2026)
-27. **Trade Structuring Optimizer** — Given a view, rank expression structures (spot/fwd/options) by reward-to-risk and capital efficiency
+31. ✅ **Backtest tab (May 2026)** — Integrated the `backtest/` package as a dashboard tab (Strategy Backtester).
+32. **Power user macros** — Save and replay tab configurations
+33. **PDF report export** — Generate branded macro PM one-pagers
+34. ✅ **Signal Radar enhancements** — Done: implemented ensemble strategies (Positioning + Playbook) (May 2026)
+35. **Trade Structuring Optimizer** — Given a view, rank expression structures (spot/fwd/options) by reward-to-risk and capital efficiency
+
+---
+
+## 18. Top-Tier Hedge Fund PM Dashboard Features (NEW)
+
+To transition this system into a world-class terminal for a multi-asset hedge fund portfolio manager, the following core modules are recommended to be added to the roadmap:
+
+### 1. Portfolio Risk & Attribution Blotter (Live Risk)
+*   **Marginal VaR & Contribution**: Decompose current active portfolio risk by asset class, geography, and specific risk factors (inflation, curve slope, FX spot).
+*   **Greeks Attribution**: Aggregate multi-asset option portfolios to display net Delta, Gamma, Vega, and Theta exposures.
+*   **Limit Alerts**: Visual warnings and auto-generated alerts (email/slack via Gmail API) if VaR, leverage, or concentration exceed pre-set thresholds.
+
+### 2. Liquidity & Microstructure Monitor
+*   **Bid-Ask Spread Analytics**: Monitor real-time and historical spread widening/tightening across major FX pairs and interest rate swaps.
+*   **Market Depth & Order Flow**: Estimate order book liquidity and compute transaction cost analysis (TCA) to determine optimal execution size.
+
+### 3. Macro Regime Switching & Stress Engine
+*   **Regime Classification**: Markov regime-switching models to classify current market environments (e.g., Stagflationary, Growth Shock, Low-Vol Carry).
+*   **Historical Stress Shocks**: Apply historical macroeconomic shocks (2008 GFC, 2013 Taper Tantrum, 2020 COVID) directly to the active portfolio.
+
+### 4. Central Bank Sentiment Tracker (NLP/LLM)
+*   **Hawk-Dove Indexing**: Automatically scrape and score FOMC minutes, ECB press releases, and BOJ speeches using LLM assistants to assign a quantitative hawk/dove score (-10 to +10).
+*   **Policy Path Heatmaps**: Visualizes market-implied rate hike paths vs. central bank member dot plots.
+
+### 5. Trade Expression Optimizer
+*   **Vol-implied Structuring**: Given a macro view (e.g., long USDCNH), automatically rank trade structures (Cash Spot vs. Outright Fwd vs. Vanilla Option vs. Risk Reversal) based on cost, probability of success, and margin efficiency.
+

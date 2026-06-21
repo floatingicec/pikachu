@@ -40,8 +40,7 @@ plt.plot(price_data)
 plt.xticks([])
 
 ### Calculate Returns ###
-returns_data = price_data.copy()
-returns_data = returns_data.apply(func = lambda x: x.shift(-1)/x - 1, axis = 0)
+returns_data = price_data.pct_change()  # historical 1-period returns (no look-ahead)
 
 ### Calculate Momentum Signal ###
 momentum_signal = price_data.copy()

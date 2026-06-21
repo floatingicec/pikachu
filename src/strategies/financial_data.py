@@ -175,7 +175,7 @@ class BloombergRepository(DataRepository):
               period: str = "D") -> pd.DataFrame:
         """Fetch OHLCV data from Bloomberg using s_data_load"""
         try:
-            import s_data_load as sdl
+            from src.data import s_data_load as sdl
             df = sdl.s_data_load.load_bbg(ticker.symbol, start, end, period)
             return df if df is not None else pd.DataFrame()
         except Exception as e:
@@ -186,7 +186,7 @@ class BloombergRepository(DataRepository):
                     start: datetime, end: datetime, period: str = "D") -> pd.Series:
         """Fetch specific field from Bloomberg using s_data_load"""
         try:
-            import s_data_load as sdl
+            from src.data import s_data_load as sdl
             df = sdl.s_data_load.load_bbg(ticker.symbol, start, end, period, fld=field)
             if df is not None and not df.empty:
                 return df.iloc[:, 0]
@@ -209,7 +209,7 @@ class SQLRepository(DataRepository):
               period: str = "D") -> pd.DataFrame:
         """Fetch from SQL database"""
         try:
-            import s_data_load as sdl
+            from src.data import s_data_load as sdl
             df = sdl.s_data_load.load_sql(ticker.symbol, start, end, period, fld='OHLC')
             return df if df is not None else pd.DataFrame()
         except Exception as e:
@@ -220,7 +220,7 @@ class SQLRepository(DataRepository):
                     start: datetime, end: datetime, period: str = "D") -> pd.Series:
         """Fetch specific field from SQL"""
         try:
-            import s_data_load as sdl
+            from src.data import s_data_load as sdl
             df = sdl.s_data_load.load_sql(ticker.symbol, start, end, period, fld=field)
             if df is not None and not df.empty:
                 return df.iloc[:, 0]

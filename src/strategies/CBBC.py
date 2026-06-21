@@ -20,10 +20,10 @@ link = "https://www.hkex.com.hk/eng/cbbc/search/cbbcFullList.csv"
 filedata = urllib.request.urlopen(link)
 
 datatowrite = filedata.read()
-with open(os.getcwd()+'\csv\cbbcFullList.csv', 'wb') as f:
+with open(os.getcwd()+r'\csv\cbbcFullList.csv', 'wb') as f:
     f.write(datatowrite)
 
-df = pd.read_csv("csv\cbbcFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
+df = pd.read_csv(r"csv\cbbcFullList.csv", header = 1 , sep = '\t' , index_col=False , encoding = "utf_16" ,thousands =',', engine = 'python')
 dfnew = df[df["UL"] == "HSI"]
 dfnew= dfnew.drop(dfnew.columns[18:] ,axis=1)
 dfnew= dfnew.drop(dfnew.columns[14:17] ,axis=1)

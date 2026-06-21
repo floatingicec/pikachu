@@ -403,23 +403,23 @@ class RVAnalyzer:
             return {}
         
         try:
-            query = f"""
+            query = """
                 WITH latest AS (
-                    SELECT 
+                    SELECT
                         var_95, var_99, cvar_95, cvar_99,
                         max_drawdown, sharpe_ratio, sortino_ratio,
                         ROW_NUMBER() OVER (ORDER BY metric_date DESC) as rn
                     FROM risk_metrics
-                    WHERE portfolio_id = '{portfolio_id}'
+                    WHERE portfolio_id = ?
                 )
-                SELECT 
+                SELECT
                     var_95, var_99, cvar_95, cvar_99,
                     max_drawdown, sharpe_ratio, sortino_ratio
                 FROM latest
                 WHERE rn = 1
             """
-            
-            result = con.sql(query).fetchone()
+
+            result = con.sql(query, params=[portfolio_id]).fetchone()
             if result:
                 return {
                     'var_95': result[0],

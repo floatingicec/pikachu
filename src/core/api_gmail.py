@@ -1,4 +1,5 @@
 #v1 can send multiple png
+import os
 import logging
 
 logger = logging.getLogger(__name__)
@@ -19,7 +20,7 @@ def send_gmail(data,to_email="carson.python@gmail.com,cyiu@capulaglobal.com"):
     my_email = "carson.python@gmail.com"
     #to_email = "cyiu@capulaglobal.com"
     port=465
-    password="omsh idsr hkdo ahdc"
+    password=os.getenv("GMAIL_APP_PASSWORD", "")
     body=""
     context = ssl.create_default_context()
     fn=[]

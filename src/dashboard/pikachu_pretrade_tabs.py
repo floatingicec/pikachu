@@ -53,7 +53,7 @@ def render_positioning_tab():
 
         heatmap_df = st.session_state.get("pos_heatmap", pd.DataFrame())
         if not heatmap_df.empty:
-            st.dataframe(heatmap_df, use_container_width=True, hide_index=True)
+            st.dataframe(heatmap_df, width='stretch', hide_index=True)
 
             # Z-Score bar chart
             if "Z-Score (3Y)" in heatmap_df.columns:
@@ -70,7 +70,7 @@ def render_positioning_tab():
                 fig.add_hline(y=-2.0, line_dash="dot", line_color="red", annotation_text="Extreme Short")
                 fig.add_hline(y=1.5, line_dash="dot", line_color="orange")
                 fig.add_hline(y=-1.5, line_dash="dot", line_color="orange")
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width='stretch')
 
             if "Net Contracts" in heatmap_df.columns:
                 fig2 = go.Figure(data=[go.Bar(
@@ -82,7 +82,7 @@ def render_positioning_tab():
                     template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                 )
                 fig2.add_hline(y=0, line_dash="solid", line_color="grey")
-                st.plotly_chart(fig2, use_container_width=True)
+                st.plotly_chart(fig2, width='stretch')
 
     # ── Tab 2: Time Series ──
     with pos_tabs[1]:
@@ -117,7 +117,7 @@ def render_positioning_tab():
                 template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
             )
             fig.add_hline(y=0, line_dash="solid", line_color="grey")
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width='stretch')
 
             if "zscore_1y" in ts_df.columns:
                 fig2 = go.Figure()
@@ -131,7 +131,7 @@ def render_positioning_tab():
                 fig2.add_hline(y=2.0, line_dash="dot", line_color="red")
                 fig2.add_hline(y=-2.0, line_dash="dot", line_color="red")
                 fig2.add_hline(y=0, line_dash="solid", line_color="grey")
-                st.plotly_chart(fig2, use_container_width=True)
+                st.plotly_chart(fig2, width='stretch')
 
     # ── Tab 3: Gamma Exposure ──
     with pos_tabs[2]:
@@ -155,7 +155,7 @@ def render_positioning_tab():
 
         gamma_df = st.session_state.get("pos_gamma", pd.DataFrame())
         if not gamma_df.empty:
-            st.dataframe(gamma_df, use_container_width=True, hide_index=True)
+            st.dataframe(gamma_df, width='stretch', hide_index=True)
             if "Gamma Z-Score" in gamma_df.columns:
                 fig = go.Figure(data=[go.Bar(
                     x=gamma_df["Currency"], y=gamma_df["Gamma Z-Score"],
@@ -168,7 +168,7 @@ def render_positioning_tab():
                 )
                 fig.add_hline(y=2.0, line_dash="dot", line_color="red", annotation_text="High Pin Risk")
                 fig.add_hline(y=-2.0, line_dash="dot", line_color="red")
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width='stretch')
 
 
 # =============================================================================
@@ -220,7 +220,7 @@ def render_event_playbook_tab():
 
         summary_df = st.session_state.get("ep_summary", pd.DataFrame())
         if not summary_df.empty:
-            st.dataframe(summary_df, use_container_width=True, hide_index=True)
+            st.dataframe(summary_df, width='stretch', hide_index=True)
 
             # Avg return chart at T+1
             if "Avg Ret Beat (T+1)" in summary_df.columns and "Avg Ret Miss (T+1)" in summary_df.columns:
@@ -233,7 +233,7 @@ def render_event_playbook_tab():
                     paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                 )
                 fig.add_hline(y=0, line_dash="solid", line_color="grey")
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width='stretch')
 
             # T+5 chart
             if "Avg Ret Beat (T+5)" in summary_df.columns and "Avg Ret Miss (T+5)" in summary_df.columns:
@@ -246,7 +246,7 @@ def render_event_playbook_tab():
                     paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                 )
                 fig2.add_hline(y=0, line_dash="solid", line_color="grey")
-                st.plotly_chart(fig2, use_container_width=True)
+                st.plotly_chart(fig2, width='stretch')
 
     # ── Tab 2: Reaction Chart (Fan Chart) ──
     with ep_tabs[1]:
@@ -319,7 +319,7 @@ def render_event_playbook_tab():
                 height=500, template="plotly_white",
                 paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
             )
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width='stretch')
 
     # ── Tab 3: Release History ──
     with ep_tabs[2]:
@@ -332,13 +332,18 @@ def render_event_playbook_tab():
         if st.button("📋 Load Releases", key="ep_rel_btn", type="primary"):
             with st.spinner("Loading release history..."):
                 try:
+                    from src.strategies.event_playbook import get_event_playbook, EVENT_CATALOG
                     playbook = get_event_playbook()
                     releases = playbook.get_releases(rel_event, rel_years)
                     if releases:
                         rel_rows = [{
-                            "Date": r.release_date,
-                            "Actual": round(r.actual, 3),
+                            "Date": f"{r.release_date} {EVENT_CATALOG.get(rel_event, {}).get('release_time', '')} {EVENT_CATALOG.get(rel_event, {}).get('timezone', '')}".strip(),
+                            "Initial Print (PIT)": round(r.actual_pit, 3),
+                            "Revised Print": round(r.actual_revised, 3),
+                            "Prelim Revision": round(r.preliminary_revision, 3) if r.preliminary_revision is not None else None,
+                            "Final Revision": round(r.final_revision, 3) if r.final_revision is not None else None,
                             "Survey": round(r.survey, 3),
+                            "Whisper": round(r.whisper, 3) if r.whisper is not None else None,
                             "Surprise": round(r.surprise, 3),
                             "Surprise %": round(r.surprise_pct, 2),
                             "Bucket": r.bucket,
@@ -352,7 +357,7 @@ def render_event_playbook_tab():
 
         rel_df = st.session_state.get("ep_releases", pd.DataFrame())
         if not rel_df.empty:
-            st.dataframe(rel_df, use_container_width=True, hide_index=True)
+            st.dataframe(rel_df, width='stretch', hide_index=True)
 
             if "Surprise" in rel_df.columns:
                 fig = go.Figure(data=[go.Histogram(x=rel_df["Surprise"], nbinsx=20, marker_color="#4a90d9")])
@@ -364,4 +369,4 @@ def render_event_playbook_tab():
                     paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                 )
                 fig.add_vline(x=0, line_dash="dash", line_color="grey")
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width='stretch')

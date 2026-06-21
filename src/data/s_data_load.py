@@ -57,10 +57,20 @@ def get_duckdb() -> Any:
     return _get_duckdb_write()
 
 def sync_riskv_to_duckdb() -> None:
-    """Daily sync: MariaDB riskv tables → DuckDB file."""
+    """Daily sync: MariaDB riskv tables → DuckDB file (Zero-Copy via MySQL extension)."""
     try:
-        engine = create_engine(sql_maria, echo=False)
+        from src.core.cfg_base import sql_server, db_user, db_password, db_port
         con = _get_duckdb_write()  # write-mode for sync
+        
+        # Ensure MySQL extension is loaded
+        con.execute("INSTALL mysql;")
+        con.execute("LOAD mysql;")
+        
+        # Attach MariaDB via duckdb-mysql extension
+        # If user/pass are empty strings, format accordingly
+        u = db_user if db_user else ""
+        p = f":{db_password}" if db_password else ""
+        con.execute(f"ATTACH 'mysql://{u}{p}@{sql_server}:{db_port}/riskv' AS mariadb_riskv (TYPE MYSQL)")
         
         tables = ['ir_deposits', 'ir_swaps', 'ir_curves', 'fx_forwards', 
                   'fx_carry_analysis', 'risk_metrics', 'vol_surfaces',
@@ -68,17 +78,17 @@ def sync_riskv_to_duckdb() -> None:
         
         for table in tables:
             try:
-                df = pd.read_sql(f"SELECT * FROM {RISKV_DB}.{table}", engine)
-                if not df.empty:
-                    con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM df")
-                    logger.info(f"[s_data_load] Synced {len(df)} rows → DuckDB.{table}")
+                # Zero-copy transfer directly from MariaDB buffer into DuckDB file
+                con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM mariadb_riskv.{table}")
+                logger.info(f"[s_data_load] Zero-Copy Synced → DuckDB.{table}")
             except Exception as e:
                 logger.warning(f"[s_data_load] Sync warning for {table}: {e}")
         
-        engine.dispose()
-        logger.info("[s_data_load] RiskV sync to DuckDB complete.")
+        # Detach cleanly
+        con.execute("DETACH mariadb_riskv")
+        logger.info("[s_data_load] RiskV zero-copy sync to DuckDB complete.")
     except Exception as e:
-        logger.error(f"[s_data_load] DuckDB sync error: {e}")
+        logger.error(f"[s_data_load] DuckDB zero-copy sync error: {e}")
 
 def load_from_duckdb(table: str, conditions: str = None, limit: int = 10000) -> pd.DataFrame:
     """Load data from DuckDB for fast analytical queries (thread-safe read-only)."""
@@ -161,17 +171,10 @@ def load_risk_metrics_duckdb(portfolio_id='default', lookback_days=252):
 _engines = {}
 
 def _get_engine(period='D'):
-    """Return a long-lived, connection-pooled SQLAlchemy engine."""
-    dbname = 'daily_data' if period in ('D', 'd') else 'minute_data'
-    if dbname not in _engines:
-        _engines[dbname] = create_engine(
-            f"{sql_string}{dbname}",
-            pool_size=5,
-            pool_recycle=3600,
-            pool_pre_ping=True,
-            echo=False
-        )
-    return _engines[dbname]
+    """Return a long-lived, connection-pooled SQLAlchemy engine using global pool."""
+    from src.core.db_pool import get_pooled_engine
+    dbname = 'pikachu_v2' if period in ('D', 'd') else 'minute_data'
+    return get_pooled_engine(dbname, 'string')
 
 
 class s_data_load:
@@ -192,12 +195,25 @@ class s_data_load:
             ed = end_date_
 
         engine = _get_engine(period)
+        
+        # 1. Try Parquet Cache First
+        try:
+            from src.data.parquet_manager import load_sql_from_parquet
+            df_parquet = load_sql_from_parquet(tbname, code_, sd, ed)
+            if df_parquet is not None and not df_parquet.empty:
+                df_parquet = df_parquet.set_index('datetime').drop(columns=['symbol', 'INST', 'field'], errors='ignore')
+                return df_parquet
+        except Exception as e:
+            logger.debug(f"Parquet cache miss/error for {code_}: {e}")
+
+        # 2. Fallback to SQL Database
         try:
             from sqlalchemy import text
             query = f"SELECT * FROM `{tbname}` WHERE `symbol` = :symbol AND `field` = :field AND `datetime` >= :start AND `datetime` <= :end"
             try:
                 with engine.connect() as conn:
-                    df = pd.read_sql(text(query), conn, params={'symbol': code_, 'field': fld, 'start': sd, 'end': ed})
+                    res = conn.execute(text(query), {'symbol': code_, 'field': fld, 'start': sd, 'end': ed})
+                    df = pd.DataFrame(res.fetchall(), columns=res.keys())
                     if not df.empty:
                         df = df.set_index('datetime').drop(columns=['symbol', 'INST', 'field'], errors='ignore')
                         logger.info(f"sdl: load_sql (unified) | symbol:{code_} | field:{fld} | shape:{df.shape} | last row: {df.index[-1]}")
@@ -209,7 +225,8 @@ class s_data_load:
             try:
                 legacy_q = f"SELECT * FROM `{code_}` WHERE `datetime` >= :start AND `datetime` <= :end"
                 with engine.connect() as conn:
-                    df = pd.read_sql(text(legacy_q), conn, params={"start": sd, "end": ed})
+                    res = conn.execute(text(legacy_q), {"start": sd, "end": ed})
+                    df = pd.DataFrame(res.fetchall(), columns=res.keys())
                     if not df.empty:
                         df = df.set_index("datetime").drop(columns=["symbol", "INST", "field"], errors="ignore")
                         logger.info(f"sdl: load_sql (legacy) | code:{code_} | shape:{df.shape}")
@@ -240,7 +257,8 @@ class s_data_load:
             query = f"SELECT * FROM `{tbname}` WHERE `symbol` IN :symbols AND `field` = :field AND `datetime` >= :start AND `datetime` <= :end"
             try:
                 with engine.connect() as conn:
-                    df_bulk = pd.read_sql(text(query), conn, params={'symbols': tuple(codes), 'field': fld, 'start': sd, 'end': ed})
+                    res = conn.execute(text(query), {'symbols': tuple(codes), 'field': fld, 'start': sd, 'end': ed})
+                    df_bulk = pd.DataFrame(res.fetchall(), columns=res.keys())
                     if not df_bulk.empty:
                         # Return as a dictionary of dataframes keyed by symbol
                         result = {}
@@ -299,7 +317,7 @@ class s_data_load:
     def load_bbg(code,start_date,end_date,period="D",fld=None,bdp=False):#cy  index has pytz
         df = None
         try:
-            s = re.split('\s+|\.',code)[-1]
+            s = re.split(r'\s+|\.',code)[-1]
             if period=="D" or period=='d':
                 if fld is None:
                     logger.info(f'Requesting daily data: {code}:OHLC')
@@ -330,7 +348,7 @@ class s_data_load:
         try:
             if fld is None:
                 # Use standard OHLC fields from first ticker's suffix
-                s = re.split('\s+|\.', codes[0])[-1]
+                s = re.split(r'\s+|\.', codes[0])[-1]
                 flds = bbg_dict["flds"][s]
             else:
                 flds = fld if isinstance(fld, list) else [fld]
@@ -374,27 +392,44 @@ class s_data_load:
     @staticmethod
     def load_wind(code,start_date,end_date,period="D"):#cy
         try:
-            w.start()  # 默认命令超时时间为120秒，如需设置超时时间可以加入waitTime参数，例如waitTime=60,即设置命令超时时间为60秒
-            w.isconnected()  # 判断WindPy是否已经登录成功
-        except Exception:
-            logger.warning("Pls connect Wind")
+            # WindPy is run via subprocess wrapper to isolate C-library crashes
+            from src.data.windpy_wrapper import fetch_wsd_df
+        except ImportError:
+            logger.warning("WindPy wrapper not found.")
             return
+        except Exception as e:
+            logger.warning(f"WindPy wrapper error: {e}")
+            return
+            
         if period=="D":
             try:
                 if hasattr(start_date,'strftime'):
                     start_date=start_date.strftime("%Y-%m-%d")
                 if hasattr(end_date,'strftime'):
                     end_date=end_date.strftime("%Y-%m-%d")
-                df = w.wsd(code, "open,high,low,close,volume", start_date, end_date, usedf=True)
-                dfw = pd.DataFrame(df[1]).round(3).reset_index()
+                dfw = fetch_wsd_df(code, "open,high,low,close,volume", start_date, end_date)
+                if dfw.empty:
+                    logger.warning("Wind API returned no data")
+                    return None
+                
+                dfw = dfw.round(3).reset_index()
+                # Use wind_dict["column_dict"] which handles uppercase Wind fields
                 dfw.rename(columns=wind_dict["column_dict"],inplace=True)
+                # Some fields might not get mapped if Wind returns lowercase, so let's normalize
+                dfw.columns = [wind_dict["column_dict"].get(c.upper(), c) if isinstance(c, str) else c for c in dfw.columns]
+                
+                if 'datetime' not in dfw.columns and 'index' in dfw.columns:
+                    dfw.rename(columns={'index': 'datetime'}, inplace=True)
+                elif 'datetime' not in dfw.columns and len(dfw.columns) > 0:
+                    # Often the first column is the date index from Wind
+                    dfw.rename(columns={dfw.columns[0]: 'datetime'}, inplace=True)
+                
                 dfw.set_index('datetime',inplace=True)
                 dfw.index = pd.to_datetime(dfw.index)
                 return dfw
             except Exception as e:
-                logger.error("sdl: load wind Error")
-                logger.error(e)
-                return
+                logger.error(f"sdl: load wind Error: {e}")
+                return None
     @staticmethod
     def load_csv(csv_fn,csv_path=default_csv_path):  #cy if index is pd datetime index. resampleing easier
         try:
@@ -446,7 +481,9 @@ class s_data_load:
         预备工程1：从数据库获取价格数据
         rawdata: dataframe: column[0]time, high low close volume
         """
-        raw_data = pd.read_sql(f"SELECT `datetime`,`high_price`,`low_price`,`close_price`,`volume` FROM `{dataset['name'][number]}` WHERE `datetime` > \'{start_date}\' AND `datetime` < \'{end_date}\';", engine)  #从数据库调取标的所有数据
+        with engine.connect() as conn:
+            res = conn.execute(text(f"SELECT `datetime`,`high_price`,`low_price`,`close_price`,`volume` FROM `{dataset['name'][number]}` WHERE `datetime` > :start_date AND `datetime` < :end_date"), {"start_date": start_date, "end_date": end_date})
+            raw_data = pd.DataFrame(res.fetchall(), columns=res.keys())
         raw_data = raw_data.drop_duplicates()  #去重复
         raw_data = c_data_prep.transform_period(raw_data, period)  #将数据变成需要的时间段格式
         if dataset["factor"][number] == "AMPLITUDE%":  #计算对应的振幅数据，如果需要的factor为振幅的话
@@ -469,7 +506,9 @@ class s_data_load:
         预备工程1：从数据库获取价格数据
         rawdata: dataframe: column[0]time, high low close volume
         """
-        raw_data = pd.read_sql(f"SELECT `datetime`,`high_price`,`low_price`,`close_price`,`open_price`,`volume` FROM `{dataset['name'][number]}` WHERE `datetime` > \'{start_date}\' AND `datetime` < \'{end_date}\';", engine)  #从数据库调取标的所有数据
+        with engine.connect() as conn:
+            res = conn.execute(text(f"SELECT `datetime`,`high_price`,`low_price`,`close_price`,`open_price`,`volume` FROM `{dataset['name'][number]}` WHERE `datetime` > :start_date AND `datetime` < :end_date"), {"start_date": start_date, "end_date": end_date})
+            raw_data = pd.DataFrame(res.fetchall(), columns=res.keys())
         raw_data = raw_data.drop_duplicates()  #去重复
         raw_data = c_data_prep.transform_period(raw_data, period)  #将数据变成需要的时间段格式
         raw_data['datetime'] = raw_data['datetime'].apply(lambda x: x.to_pydatetime().date())
@@ -540,10 +579,7 @@ class s_data_load:
 
     @staticmethod
     def data_to_vnpy(data_set, symbol, interval):
-        VNPY_DB_URL = os.getenv(
-            "VNPY_DB_URL",
-            "mysql://yihang:Mariasql!23@nassgcy.synology.me:9000/vnpy"
-        )
+        from src.core.cfg_base import VNPY_DB_URL
 
         if len(data_set.columns) == 6:
             data_set['symbol'] = symbol.split('.')[0]
@@ -562,7 +598,8 @@ class s_data_load:
         info.loc[0, 'count'] = len(data_set)
         info.loc[0, 'start'] = data_set['datetime'].min()
         info.loc[0, 'end'] = data_set['datetime'].max()
-        engine = create_engine(VNPY_DB_URL)
+        from src.core.db_pool import get_pooled_engine
+        engine = get_pooled_engine(VNPY_DB_URL, 'custom')
         info.to_sql(name='dbbaroverview', con=engine, if_exists='append', index=False)
         data_set.to_sql(name='dbbardata', con=engine, if_exists='append', index=False)
 

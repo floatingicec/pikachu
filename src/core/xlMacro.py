@@ -5,10 +5,12 @@ Created on Sun Oct 22 00:34:39 2023
 @author: carso
 """
 import win32com.client
-xl= win32com.client.Dispatch("Excel.Application")
 
-
-wb = xl.Workbooks.Open("S:\\python/Excel/XPBC.xlsm")
+if __name__ == '__main__':
+    xl= win32com.client.Dispatch("Excel.Application")
+    
+    
+    wb = xl.Workbooks.Open("S:\\python/Excel/XPBC.xlsm")
 
 
 #run macro

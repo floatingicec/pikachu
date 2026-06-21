@@ -1,0 +1,226 @@
+- generic [active]:
+  - generic [ref=e2]:
+    - generic [ref=e7]:
+      - button "keyboard_double_arrow_left" [ref=e241] [cursor=pointer]:
+        - generic [ref=e243]: keyboard_double_arrow_left
+      - generic [ref=e11]:
+        - generic [ref=e16]:
+          - generic [ref=e17]: ⚡
+          - heading "PIKACHU" [level=2] [ref=e18]
+          - paragraph [ref=e19]: Macro & Risk Terminal
+          - generic [ref=e20]: v2.5
+        - generic [ref=e22]:
+          - paragraph [ref=e26]: 🎨 Theme
+          - generic [ref=e28]:
+            - generic [ref=e29]:
+              - generic [ref=e30]: Pikachu Dark
+              - combobox "Selected Pikachu Dark. 🎨 Theme" [ref=e32]
+            - img "open" [ref=e34]
+        - group [ref=e38]:
+          - generic "keyboard_arrow_down 🗄️ DATA HUB" [ref=e39] [cursor=pointer]:
+            - generic [ref=e40]:
+              - generic [ref=e42]: keyboard_arrow_down
+              - paragraph [ref=e45]: 🗄️ DATA HUB
+          - generic [ref=e47]:
+            - button "🗄️ Database Viewer" [ref=e244] [cursor=pointer]:
+              - paragraph [ref=e248]: 🗄️ Database Viewer
+            - button "📊 Curve Browser" [ref=e462] [cursor=pointer]:
+              - paragraph [ref=e466]: 📊 Curve Browser
+            - button "🔋 Curve Cache" [ref=e467] [cursor=pointer]:
+              - paragraph [ref=e471]: 🔋 Curve Cache
+            - button "📋 Worksheets" [ref=e71] [cursor=pointer]:
+              - paragraph [ref=e75]: 📋 Worksheets
+            - button "🔧 Variable & Universe Workshop" [ref=e78] [cursor=pointer]:
+              - paragraph [ref=e82]: 🔧 Variable & Universe Workshop
+        - group [ref=e85]:
+          - generic "keyboard_arrow_right 📈 EQUITIES" [ref=e86] [cursor=pointer]:
+            - generic [ref=e87]:
+              - generic [ref=e89]: keyboard_arrow_right
+              - paragraph [ref=e92]: 📈 EQUITIES
+        - group [ref=e95]:
+          - generic "keyboard_arrow_right 📈 RATES" [ref=e96] [cursor=pointer]:
+            - generic [ref=e97]:
+              - generic [ref=e99]: keyboard_arrow_right
+              - paragraph [ref=e102]: 📈 RATES
+        - group [ref=e105]:
+          - generic "keyboard_arrow_right 💱 FX" [ref=e106] [cursor=pointer]:
+            - generic [ref=e107]:
+              - generic [ref=e109]: keyboard_arrow_right
+              - paragraph [ref=e112]: 💱 FX
+        - group [ref=e115]:
+          - generic "keyboard_arrow_right 📐 ANALYSIS" [ref=e116] [cursor=pointer]:
+            - generic [ref=e117]:
+              - generic [ref=e119]: keyboard_arrow_right
+              - paragraph [ref=e122]: 📐 ANALYSIS
+        - group [ref=e125]:
+          - generic "keyboard_arrow_right 🔮 PLANNING" [ref=e126] [cursor=pointer]:
+            - generic [ref=e127]:
+              - generic [ref=e129]: keyboard_arrow_right
+              - paragraph [ref=e132]: 🔮 PLANNING
+        - group [ref=e135]:
+          - generic "keyboard_arrow_right 🛢️ COMMODITIES" [ref=e136] [cursor=pointer]:
+            - generic [ref=e137]:
+              - generic [ref=e139]: keyboard_arrow_right
+              - paragraph [ref=e142]: 🛢️ COMMODITIES
+        - group [ref=e145]:
+          - generic "keyboard_arrow_right 🤖 AI" [ref=e146] [cursor=pointer]:
+            - generic [ref=e147]:
+              - generic [ref=e149]: keyboard_arrow_right
+              - paragraph [ref=e152]: 🤖 AI
+        - group [ref=e155]:
+          - generic "keyboard_arrow_right 💻 OTHER ENGINES" [ref=e156] [cursor=pointer]:
+            - generic [ref=e157]:
+              - generic [ref=e159]: keyboard_arrow_right
+              - paragraph [ref=e162]: 💻 OTHER ENGINES
+    - generic [ref=e3]:
+      - banner [ref=e166]:
+        - button "Main menu" [ref=e171] [cursor=pointer]:
+          - img [ref=e172]
+      - generic [ref=e175]:
+        - paragraph [ref=e180]: Curve Cache Monitor
+        - paragraph [ref=e266]: Monitor preloaded curve data. Toggle checkboxes to enable/disable automatic daily refresh for each curve.
+        - generic [ref=e269]:
+          - button "🔄 Fetch Now (Preloaded)" [ref=e474] [cursor=pointer]:
+            - paragraph [ref=e478]: 🔄 Fetch Now (Preloaded)
+          - generic [ref=e290]:
+            - paragraph [ref=e294]: As of Date
+            - generic [ref=e296]:
+              - generic [ref=e297]:
+                - generic [ref=e298]: 2026-06-21
+                - combobox "Selected 2026-06-21. As of Date" [ref=e300]
+              - img "open" [ref=e302]
+        - paragraph [ref=e483]:
+          - strong [ref=e484]: "140"
+          - text: curves tracked ·
+          - strong [ref=e485]: "14"
+          - text: preloaded ·
+          - strong [ref=e486]: "36"
+          - text: have Bloomberg tickers ·
+          - strong [ref=e487]: "14"
+          - text: up to date with today's data
+        - heading "Curve Status" [level=3] [ref=e488]:
+          - text: Curve Status
+          - generic [ref=e349]:
+            - link "Link to heading":
+              - /url: "#tenor-rates"
+              - img
+        - generic [ref=e354]:
+          - button "Show/hide columns" [ref=e358] [cursor=pointer]:
+            - img [ref=e359]
+          - button "Download as CSV" [ref=e364] [cursor=pointer]:
+            - img [ref=e365]
+          - button "Search" [ref=e370] [cursor=pointer]:
+            - img [ref=e371]
+          - button "Fullscreen" [ref=e376] [cursor=pointer]:
+            - img [ref=e377]
+        - heading "Curve Shape" [level=3] [ref=e393]:
+          - text: Curve Shape
+          - generic [ref=e394]:
+            - link "Link to heading":
+              - /url: "#curve-shape"
+              - img
+        - generic [ref=e400]:
+          - img:
+            - generic:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic: 1W
+                  - generic:
+                    - generic: 1M
+                  - generic:
+                    - generic: 2M
+                  - generic:
+                    - generic: 3M
+                  - generic:
+                    - generic: 6M
+                  - generic:
+                    - generic: 9M
+                  - generic:
+                    - generic: 1Y
+                  - generic:
+                    - generic: 2Y
+                  - generic:
+                    - generic: 3Y
+                  - generic:
+                    - generic: 4Y
+                  - generic:
+                    - generic: 5Y
+                  - generic:
+                    - generic: 6Y
+                  - generic:
+                    - generic: 7Y
+                  - generic:
+                    - generic: 8Y
+                  - generic:
+                    - generic: 9Y
+                  - generic:
+                    - generic: 10Y
+                  - generic:
+                    - generic: 12Y
+                  - generic:
+                    - generic: 15Y
+                  - generic:
+                    - generic: 20Y
+                  - generic:
+                    - generic: 30Y
+                  - generic:
+                    - generic: 4M
+                  - generic:
+                    - generic: 5M
+                  - generic:
+                    - generic: 18M
+                  - generic:
+                    - generic: 25Y
+                - generic:
+                  - generic:
+                    - generic: "4.4"
+                  - generic:
+                    - generic: "4.5"
+                  - generic:
+                    - generic: "4.6"
+                  - generic:
+                    - generic: "4.7"
+                  - generic:
+                    - generic: "4.8"
+          - img:
+            - generic:
+              - generic:
+                - generic:
+                  - generic: AUD-3m — 2026-06-21
+              - generic:
+                - generic: Tenor
+              - generic:
+                - generic: Rate / Discount Factor
+          - toolbar [ref=e414]:
+            - button "Download plot as a PNG" [ref=e416] [cursor=pointer]:
+              - img [ref=e417]
+            - generic [ref=e419]:
+              - button "Zoom" [ref=e420] [cursor=pointer]:
+                - img [ref=e421]
+              - button "Pan" [ref=e423] [cursor=pointer]:
+                - img [ref=e424]
+            - generic [ref=e426]:
+              - button "Zoom in" [ref=e427] [cursor=pointer]:
+                - img [ref=e428]
+              - button "Zoom out" [ref=e430] [cursor=pointer]:
+                - img [ref=e431]
+              - button "Autoscale" [ref=e433] [cursor=pointer]:
+                - img [ref=e434]
+              - button "Reset axes" [ref=e436] [cursor=pointer]:
+                - img [ref=e437]
+            - button "Fullscreen" [ref=e440] [cursor=pointer]:
+              - img [ref=e441]
+          - img
+        - heading "Historical Tenor Comparison" [level=3] [ref=e448]:
+          - text: Historical Tenor Comparison
+          - generic [ref=e449]:
+            - link "Link to heading":
+              - /url: "#historical-tenor-comparison"
+              - img
+        - group [ref=e452]:
+          - generic "keyboard_arrow_right Compare across dates" [ref=e453] [cursor=pointer]:
+            - generic [ref=e454]:
+              - generic [ref=e456]: keyboard_arrow_right
+              - paragraph [ref=e459]: Compare across dates
+  - img [ref=e460]

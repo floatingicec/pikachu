@@ -419,7 +419,9 @@ class s_data_prep:
         info.loc[0, 'count'] = len(data_set)
         info.loc[0, 'start'] = data_set['datetime'].min()
         info.loc[0, 'end'] = data_set['datetime'].max()
-        engine = create_engine('mysql://yihang:Mariasql!23@nassgcy.synology.me:9000/vnpy')
+        from src.core.cfg_base import VNPY_DB_URL
+        from src.core.db_pool import get_pooled_engine
+        engine = get_pooled_engine(VNPY_DB_URL, 'custom')
         info.to_sql(name='dbbaroverview', con=engine, if_exists='append', index=False)
         data_set.to_sql(name='dbbardata', con=engine, if_exists='append', index=False)
 
@@ -883,32 +885,11 @@ class s_data_prep:
             DataFrame with drawdown duration in periods
         """
         dd = s_data_prep.calculate_drawdown(df)
-        
-        # Duration in periods (days for daily data)
-        duration = pd.Series(0, index=dd.index)
-        in_drawdown = False
-        current_duration = 0
-        
-        for i, (idx, row) in enumerate(dd.iterrows()):
-            if row['drawdown'] < 0:
-                in_drawdown = True
-                current_duration += 1
-            else:
-                if in_drawdown:
-                    # Assign duration to all points in drawdown
-                    pass
-                in_drawdown = False
-                current_duration = 0
-            
-            duration.iloc[i] = current_duration
-        
-        # Also calculate consecutive drawdown periods
-        dd['is_drawdown'] = dd['drawdown'] < 0
-        dd['duration'] = dd['is_drawdown'].cumsum()
-        
-        # Get duration for each drawdown period
-        drawdown_periods = dd[dd['is_drawdown']].groupby('duration').size()
-        
+
+        is_dd = (dd['drawdown'] < 0).astype(int)
+        dd['is_drawdown'] = is_dd
+        dd['duration'] = is_dd.groupby((~is_dd.astype(bool)).cumsum()).cumsum()
+
         return dd[['price', 'drawdown', 'duration']]
     
     @staticmethod
@@ -1090,4 +1071,163 @@ class s_data_prep:
             'z_score': z_scores,
             'is_outlier': abs(z_scores) > threshold
         }, index=data.index)
+
+    @staticmethod
+    def clean_missing_data(df, method='interpolate', fill_value=0.0, limit=None):
+        """
+        Clean missing data in DataFrame or Series.
+        
+        Args:
+            df: DataFrame or Series
+            method: 'interpolate', 'ffill', 'bfill', 'fill_value', or 'drop'
+            fill_value: Value to use if method is 'fill_value'
+            limit: Maximum number of consecutive NaNs to fill for ffill/bfill
+        
+        Returns:
+            Cleaned DataFrame or Series
+        """
+        if isinstance(df, pd.DataFrame):
+            df_cleaned = df.copy()
+            if method == 'interpolate':
+                num_cols = df_cleaned.select_dtypes(include=[np.number]).columns
+                df_cleaned[num_cols] = df_cleaned[num_cols].interpolate(method='linear', limit=limit)
+                df_cleaned[num_cols] = df_cleaned[num_cols].ffill(limit=limit).bfill(limit=limit)
+            elif method == 'ffill':
+                df_cleaned = df_cleaned.ffill(limit=limit)
+            elif method == 'bfill':
+                df_cleaned = df_cleaned.bfill(limit=limit)
+            elif method == 'fill_value':
+                df_cleaned = df_cleaned.fillna(fill_value)
+            elif method == 'drop':
+                df_cleaned = df_cleaned.dropna()
+            return df_cleaned
+        else:
+            series = df.copy()
+            if method == 'interpolate':
+                series = series.interpolate(method='linear', limit=limit).ffill(limit=limit).bfill(limit=limit)
+            elif method == 'ffill':
+                series = series.ffill(limit=limit)
+            elif method == 'bfill':
+                series = series.bfill(limit=limit)
+            elif method == 'fill_value':
+                series = series.fillna(fill_value)
+            elif method == 'drop':
+                series = series.dropna()
+            return series
+
+    @staticmethod
+    def clean_outliers(df, column='close_price', threshold=3.0, replacement='clip'):
+        """
+        Detect and handle outliers using Z-score method.
+        
+        Args:
+            df: DataFrame or Series
+            column: Column to clean (if DataFrame)
+            threshold: Z-score threshold (standard deviation multipliers)
+            replacement: 'clip' (winsorize to boundary), 'nan' (set to NaN), or 'drop' (remove rows)
+        
+        Returns:
+            Cleaned DataFrame or Series
+        """
+        if isinstance(df, pd.DataFrame):
+            df_cleaned = df.copy()
+            if column not in df_cleaned.columns:
+                col = df_cleaned.columns[0]
+            else:
+                col = column
+                
+            data = df_cleaned[col]
+            mean = data.mean()
+            std = data.std()
+            
+            if std == 0:
+                return df_cleaned
+                
+            z_scores = (data - mean) / std
+            
+            if replacement == 'clip':
+                lower_bound = mean - threshold * std
+                upper_bound = mean + threshold * std
+                df_cleaned[col] = data.clip(lower=lower_bound, upper=upper_bound)
+            elif replacement == 'nan':
+                df_cleaned.loc[abs(z_scores) > threshold, col] = np.nan
+            elif replacement == 'drop':
+                df_cleaned = df_cleaned[abs(z_scores) <= threshold]
+            
+            return df_cleaned
+        else:
+            series = df.copy()
+            mean = series.mean()
+            std = series.std()
+            
+            if std == 0:
+                return series
+                
+            z_scores = (series - mean) / std
+            
+            if replacement == 'clip':
+                lower_bound = mean - threshold * std
+                upper_bound = mean + threshold * std
+                series = series.clip(lower=lower_bound, upper=upper_bound)
+            elif replacement == 'nan':
+                series[abs(z_scores) > threshold] = np.nan
+            elif replacement == 'drop':
+                series = series[abs(z_scores) <= threshold]
+                
+            return series
+
+    @staticmethod
+    def winsorize(df, column='close_price', lower_quantile=0.01, upper_quantile=0.99):
+        """
+        Winsorize (clip/cap) values outside specified quantiles to prevent extreme outliers.
+        
+        Args:
+            df: DataFrame or Series
+            column: Column to winsorize (if DataFrame)
+            lower_quantile: Lower quantile threshold
+            upper_quantile: Upper quantile threshold
+        
+        Returns:
+            Winsorized DataFrame or Series
+        """
+        if isinstance(df, pd.DataFrame):
+            df_cleaned = df.copy()
+            if column not in df_cleaned.columns:
+                col = df_cleaned.columns[0]
+            else:
+                col = column
+            
+            q_low = df_cleaned[col].quantile(lower_quantile)
+            q_high = df_cleaned[col].quantile(upper_quantile)
+            df_cleaned[col] = df_cleaned[col].clip(lower=q_low, upper=q_high)
+            return df_cleaned
+        else:
+            series = df.copy()
+            q_low = series.quantile(lower_quantile)
+            q_high = series.quantile(upper_quantile)
+            return series.clip(lower=q_low, upper=q_high)
+
+    @staticmethod
+    def clean_duplicates(df, keep='last'):
+        """
+        Remove rows with duplicate timestamps/indices, keeping either 'first' or 'last'.
+        
+        Args:
+            df: DataFrame
+            keep: 'first', 'last', or False (drop all duplicates)
+        
+        Returns:
+            DataFrame with duplicate index entries removed
+        """
+        if isinstance(df, pd.DataFrame):
+            if df.index.duplicated().any():
+                df_reset = df.reset_index()
+                idx_name = df.index.name or 'index'
+                if idx_name not in df_reset.columns and 'datetime' in df_reset.columns:
+                    idx_name = 'datetime'
+                df_reset = df_reset.drop_duplicates(subset=[idx_name], keep=keep)
+                df_cleaned = df_reset.set_index(idx_name)
+                return df_cleaned
+        return df
+
     

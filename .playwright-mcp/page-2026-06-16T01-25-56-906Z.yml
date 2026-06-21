@@ -1,0 +1,157 @@
+- generic [ref=e2]:
+  - generic [ref=e7]:
+    - button "keyboard_double_arrow_left" [ref=e254] [cursor=pointer]:
+      - generic [ref=e256]: keyboard_double_arrow_left
+    - generic [ref=e11]:
+      - generic [ref=e16]:
+        - generic [ref=e17]: ⚡
+        - heading "PIKACHU" [level=2] [ref=e18]
+        - paragraph [ref=e19]: Macro & Risk Terminal
+        - generic [ref=e20]: v2.5
+      - generic [ref=e22]:
+        - paragraph [ref=e26]: 🎨 Theme
+        - generic [ref=e28]:
+          - generic [ref=e29]:
+            - generic [ref=e30]: Pikachu Dark
+            - combobox "Selected Pikachu Dark. 🎨 Theme" [ref=e32]
+          - img "open" [ref=e34]
+      - group [ref=e38]:
+        - generic "keyboard_arrow_right 🗄️ DATA HUB" [ref=e297] [cursor=pointer]:
+          - generic [ref=e40]:
+            - generic [ref=e299]: keyboard_arrow_right
+            - paragraph [ref=e45]: 🗄️ DATA HUB
+      - group [ref=e78]:
+        - generic "keyboard_arrow_right 📈 EQUITIES" [ref=e79] [cursor=pointer]:
+          - generic [ref=e80]:
+            - generic [ref=e82]: keyboard_arrow_right
+            - paragraph [ref=e85]: 📈 EQUITIES
+      - group [ref=e88]:
+        - generic "keyboard_arrow_right 📈 RATES" [ref=e89] [cursor=pointer]:
+          - generic [ref=e90]:
+            - generic [ref=e92]: keyboard_arrow_right
+            - paragraph [ref=e95]: 📈 RATES
+      - group [ref=e98]:
+        - generic "keyboard_arrow_right 💱 FX" [ref=e99] [cursor=pointer]:
+          - generic [ref=e100]:
+            - generic [ref=e102]: keyboard_arrow_right
+            - paragraph [ref=e105]: 💱 FX
+      - group [ref=e108]:
+        - generic "keyboard_arrow_right 📐 ANALYSIS" [ref=e109] [cursor=pointer]:
+          - generic [ref=e110]:
+            - generic [ref=e112]: keyboard_arrow_right
+            - paragraph [ref=e115]: 📐 ANALYSIS
+      - group [ref=e118]:
+        - generic "keyboard_arrow_right 🔮 PLANNING" [ref=e119] [cursor=pointer]:
+          - generic [ref=e120]:
+            - generic [ref=e122]: keyboard_arrow_right
+            - paragraph [ref=e125]: 🔮 PLANNING
+      - group [ref=e128]:
+        - generic "keyboard_arrow_right 🛢️ COMMODITIES" [ref=e129] [cursor=pointer]:
+          - generic [ref=e130]:
+            - generic [ref=e132]: keyboard_arrow_right
+            - paragraph [ref=e135]: 🛢️ COMMODITIES
+      - group [ref=e138]:
+        - generic "keyboard_arrow_right 🤖 AI" [ref=e139] [cursor=pointer]:
+          - generic [ref=e140]:
+            - generic [ref=e142]: keyboard_arrow_right
+            - paragraph [ref=e145]: 🤖 AI
+      - group [ref=e148]:
+        - generic "keyboard_arrow_down 💻 OTHER ENGINES" [ref=e257] [cursor=pointer]:
+          - generic [ref=e150]:
+            - generic [ref=e259]: keyboard_arrow_down
+            - paragraph [ref=e155]: 💻 OTHER ENGINES
+        - generic [ref=e261]:
+          - button "⚖️ XVA" [ref=e264] [cursor=pointer]:
+            - paragraph [ref=e268]: ⚖️ XVA
+          - button "💹 BFIX" [ref=e271] [cursor=pointer]:
+            - paragraph [ref=e275]: 💹 BFIX
+          - button "💱 FX Carry Model" [ref=e305] [cursor=pointer]:
+            - paragraph [ref=e309]: 💱 FX Carry Model
+          - button "📈 DeMark" [ref=e285] [cursor=pointer]:
+            - paragraph [ref=e289]: 📈 DeMark
+          - button "🐂 CBBC" [ref=e292] [cursor=pointer]:
+            - paragraph [ref=e296]: 🐂 CBBC
+  - generic [ref=e3]:
+    - banner [ref=e159]:
+      - generic [ref=e162]:
+        - button "Deploy" [ref=e172] [cursor=pointer]:
+          - generic [ref=e174]: Deploy
+        - button "Main menu" [ref=e176] [cursor=pointer]:
+          - img [ref=e177]
+    - generic [ref=e180]:
+      - heading "FX Carry Model" [level=3] [ref=e311]:
+        - text: FX Carry Model
+        - generic [ref=e312]:
+          - link "Link to heading":
+            - /url: "#fx-carry-model"
+            - img
+      - paragraph [ref=e317]:
+        - emphasis [ref=e318]: Carry analysis, z-score monitor, and carry trade drawdown tracking from the fx_carry_analysis table
+      - separator [ref=e323]
+      - button "Refresh Data" [ref=e326] [cursor=pointer]:
+        - paragraph [ref=e330]: Refresh Data
+      - alert [ref=e246]:
+        - paragraph [ref=e251]: "Loaded 14,360 rows across 11 pairs (latest: 2026-06-10)"
+      - heading "Key Metrics" [level=3] [ref=e336]:
+        - text: Key Metrics
+        - generic [ref=e337]:
+          - link "Link to heading":
+            - /url: "#key-metrics"
+            - img
+      - generic [ref=e339]:
+        - generic [ref=e341]:
+          - generic [ref=e344]:
+            - paragraph [ref=e347]: EURUSD
+            - paragraph [ref=e350]: "41.1"
+          - generic [ref=e353]:
+            - paragraph [ref=e356]: NZDUSD
+            - paragraph [ref=e359]: "41.1"
+          - generic [ref=e362]:
+            - paragraph [ref=e365]: USDSGD
+            - paragraph [ref=e368]: "41.1"
+        - generic [ref=e370]:
+          - generic [ref=e373]:
+            - paragraph [ref=e376]: GBPUSD
+            - paragraph [ref=e379]: "41.1"
+          - generic [ref=e382]:
+            - paragraph [ref=e385]: USDCAD
+            - paragraph [ref=e388]: "41.1"
+          - generic [ref=e391]:
+            - paragraph [ref=e394]: USDKRW
+            - paragraph [ref=e397]: —
+        - generic [ref=e399]:
+          - generic [ref=e402]:
+            - paragraph [ref=e405]: USDJPY
+            - paragraph [ref=e408]: "41.1"
+          - generic [ref=e411]:
+            - paragraph [ref=e414]: USDCHF
+            - paragraph [ref=e417]: "41.1"
+          - generic [ref=e420]:
+            - paragraph [ref=e423]: USDINR
+            - paragraph [ref=e426]: —
+        - generic [ref=e428]:
+          - generic [ref=e431]:
+            - paragraph [ref=e434]: AUDUSD
+            - paragraph [ref=e437]: "41.1"
+          - generic [ref=e440]:
+            - paragraph [ref=e443]: USDCNH
+            - paragraph [ref=e446]: "41.1"
+      - separator [ref=e451]
+      - alert [ref=e454]:
+        - generic [ref=e457]:
+          - generic [ref=e458]: "TypeError: Expected numeric dtype, got object instead."
+          - generic [ref=e459]:
+            - generic [ref=e460]: "Traceback:"
+            - code [ref=e463]:
+              - generic [ref=e464]: File "\\192.168.8.113\Prive\PythonN\src\dashboard\pikachu.py", line 1521, in <module> main()
+              - generic [ref=e465]: File "\\192.168.8.113\Prive\PythonN\src\dashboard\pikachu.py", line 1518, in main _render_section(st.session_state.current_section)
+              - generic [ref=e466]: File "\\192.168.8.113\Prive\PythonN\src\dashboard\pikachu.py", line 786, in _render_section render_fx_carry_tab()
+              - generic [ref=e467]: File "\\192.168.8.113\Prive\PythonN\src\dashboard\fx_carry_tab.py", line 249, in render_fx_carry_tab _render_zscore_bar_chart(df)
+              - generic [ref=e468]: File "\\192.168.8.113\Prive\PythonN\src\dashboard\fx_carry_tab.py", line 136, in _render_zscore_bar_chart text=latest["carry_zscore"].round(2),
+              - generic [ref=e469]: File "C:\Users\carso\anaconda3\envs\antig\lib\site-packages\pandas\core\series.py", line 2821, in round raise TypeError("Expected numeric dtype, got object instead.")
+          - generic [ref=e470]:
+            - button "Copy" [ref=e471] [cursor=pointer]
+            - link "Ask Google" [ref=e472] [cursor=pointer]:
+              - /url: https://www.google.com/search?q=TypeError%3A%20Expected%20numeric%20dtype%2C%20got%20object%20instead.
+            - link "Ask ChatGPT" [ref=e473] [cursor=pointer]:
+              - /url: https://chatgpt.com/?q=TypeError%3A%20Expected%20numeric%20dtype%2C%20got%20object%20instead.%0A%0AFile%20%22%5C%5C192.168.8.113%5CPrive%5CPythonN%5Csrc%5Cdashboard%5Cpikachu.py%22%2C%20line%201521%2C%20in%20%3Cmodule%3E%0A%20%20%20%20main()%0AFile%20%22%5C%5C192.168.8.113%5CPrive%5CPythonN%5Csrc%5Cdashboard%5Cpikachu.py%22%2C%20line%201518%2C%20in%20main%0A%20%20%20%20_render_section(st.session_state.current_section)%0AFile%20%22%5C%5C192.168.8.113%5CPrive%5CPythonN%5Csrc%5Cdashboard%5Cpikachu.py%22%2C%20line%20786%2C%20in%20_render_section%0A%20%20%20%20render_fx_carry_tab()%0AFile%20%22%5C%5C192.168.8.113%5CPrive%5CPythonN%5Csrc%5Cdashboard%5Cfx_carry_tab.py%22%2C%20line%20249%2C%20in%20render_fx_carry_tab%0A%20%20%20%20_render_zscore_bar_chart(df)%0AFile%20%22%5C%5C192.168.8.113%5CPrive%5CPythonN%5Csrc%5Cdashboard%5Cfx_carry_tab.py%22%2C%20line%20136%2C%20in%20_render_zscore_bar_chart%0A%20%20%20%20text%3Dlatest%5B%22carry_zscore%22%5D.round(2)%2C%0AFile%20%22C%3A%5CUsers%5Ccarso%5Canaconda3%5Cenvs%5Cantig%5Clib%5Csite-packages%5Cpandas%5Ccore%5Cseries.py%22%2C%20line%202821%2C%20in%20round%0A%20%20%20%20raise%20TypeError(%22Expected%20numeric%20dtype%2C%20got%20object%20instead.%22)

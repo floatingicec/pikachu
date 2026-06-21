@@ -3,10 +3,6 @@ from __future__ import annotations
 import pandas as pd
 import numpy as np
 import datetime as dt
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
-import seaborn as sns
 import src.core.api_bloomberg as bw
 import logging
 from src.pricing.ql_rates import ql_rates
@@ -48,12 +44,10 @@ def get_quote_rate_name(ccy: str) -> str:
 def get_quote_tickers(ccy: str) -> str:
     info = CURVE_INFO.get(ccy, {})
     fb = info.get("fallback", {})
-    base_ticker = fb.get("3M")
-    return base_ticker
+    return fb.get("3M")
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
-sns.set()
 
 
 def _parse_pair(pair: str) -> Tuple[str, str]:
@@ -103,6 +97,9 @@ def fetch_curve_for_ccy(ccy: str):
         logger.warning(f"Manual fallback fetch failed for {ccy}: {e}")
 
     return None
+
+
+_run_analysis_cache = {}
 
 
 class ForwardScanner:
@@ -179,6 +176,19 @@ class ForwardScanner:
         return curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, hist_quote
 
     def run_analysis(self):
+        # 1-hour cache key to prevent repetitive Bloomberg fetches during session interaction
+        import datetime as dt_mod
+        cache_key = (self.pair, dt_mod.date.today(), dt_mod.datetime.now().hour)
+        if cache_key in _run_analysis_cache:
+            logger.info(f"Returning cached run_analysis for {self.pair}")
+            cached_res = _run_analysis_cache[cache_key]
+            self.df_res = cached_res['df_res']
+            self.spot = cached_res['spot']
+            self.curve_slope = cached_res['curve_slope']
+            self.slope_zscore = cached_res['slope_zscore']
+            self.curve_signal = cached_res['curve_signal']
+            return self.df_res
+
         curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, hist_quote = self._fetch_data()
 
         logger.info(f"Building {self.base_rate_name} OIS Curve via QuantLib...")
@@ -377,6 +387,14 @@ class ForwardScanner:
             if self.slope_zscore is not None:
                 self.slope_zscore = round(self.slope_zscore, 2)
 
+        # Cache the results
+        _run_analysis_cache[cache_key] = {
+            'df_res': self.df_res,
+            'spot': self.spot,
+            'curve_slope': self.curve_slope,
+            'slope_zscore': self.slope_zscore,
+            'curve_signal': self.curve_signal
+        }
         return self.df_res
 
     def generate_report(self):
@@ -535,39 +553,69 @@ class ForwardScanner:
         tom_ticker = f"{self.pair}TOM Curncy"
         tn_settle_ticker = f"{self.pair}{roll_tenor} Curncy"
 
+        import json
+        import os
+        cache_dir = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity")
+        cache_path = os.path.join(cache_dir, "settle_cache.json")
+        
+        disk_cache = {}
+        if os.path.exists(cache_path):
+            try:
+                with open(cache_path, 'r') as f:
+                    disk_cache = json.load(f)
+            except Exception:
+                pass
+
+        cache_changed = False
+
+        def get_settle_dt(ticker, reference_date):
+            nonlocal cache_changed
+            cache_key = f"{ticker}:{reference_date}"
+            if cache_key in disk_cache:
+                val = disk_cache[cache_key]
+                return val if val != "" else None
+            try:
+                res = bw.bdp(ticker, "SETTLE_DT", overrides=[("REFERENCE_DATE", reference_date)])
+                val = str(res.iloc[0, 0])
+                if val and val != "nan" and val != "None":
+                    disk_cache[cache_key] = val
+                    cache_changed = True
+                    return val
+            except Exception as e:
+                logger.warning(f"Fetch failed for {ticker} override {reference_date}: {e}")
+            disk_cache[cache_key] = ""
+            cache_changed = True
+            return None
+
         # Forward period cache: entry_date → (spot_date, maturity_date, actual_days)
         fwd_period_cache = {}
         logger.info(f"Fetching forward settlement dates for {len(target_data)} entries...")
-        fwd_entry_dates = [d.strftime("%Y%m%d") for d in target_data.index]
-        for i in range(0, len(fwd_entry_dates), 20):
-            chunk = fwd_entry_dates[i:i+20]
-            for ds in chunk:
-                if ds not in fwd_period_cache:
-                    try:
-                        s_dt = bw.bdp(self.spot_ticker, "SETTLE_DT", overrides=[("REFERENCE_DATE", ds)])
-                        f_dt = bw.bdp(target_ticker, "SETTLE_DT", overrides=[("REFERENCE_DATE", ds)])
-                        spot_settle = str(s_dt.iloc[0, 0])
-                        fwd_mat = str(f_dt.iloc[0, 0])
-                        fwd_period_cache[ds] = (pd.Timestamp(spot_settle), pd.Timestamp(fwd_mat))
-                    except Exception as e:
-                        logger.warning(f"Fwd settle fetch failed for {ds}: {e}")
+        for entry_date in target_data.index:
+            ds = entry_date.strftime("%Y%m%d")
+            spot_settle = get_settle_dt(self.spot_ticker, ds)
+            fwd_mat = get_settle_dt(target_ticker, ds)
+            if spot_settle and fwd_mat:
+                fwd_period_cache[ds] = (pd.Timestamp(spot_settle), pd.Timestamp(fwd_mat))
 
         # TN settlement cache: quote_date → TOM date
         logger.info(f"Fetching TN settlement dates for {len(roll_data)} roll dates...")
-        roll_dates = [d.strftime("%Y%m%d") for d in roll_data.index]
-        for i in range(0, len(roll_dates), 20):
-            chunk = roll_dates[i:i+20]
-            for ds in chunk:
-                if ds not in self._settle_cache:
-                    try:
-                        tom = bw.bdp(tom_ticker, "SETTLE_DT", overrides=[("REFERENCE_DATE", ds)])
-                        tn  = bw.bdp(tn_settle_ticker, "SETTLE_DT", overrides=[("REFERENCE_DATE", ds)])
-                        tom_s = str(tom.iloc[0, 0])
-                        tn_s  = str(tn.iloc[0, 0])
-                        if tom_s and tn_s:
-                            self._settle_cache[ds] = (pd.Timestamp(tom_s), pd.Timestamp(tn_s))
-                    except Exception as e:
-                        logger.warning(f"TN settle fetch failed for {ds}: {e}")
+        for qdate in roll_data.index:
+            ds = qdate.strftime("%Y%m%d")
+            if ds not in self._settle_cache:
+                tom_s = get_settle_dt(tom_ticker, ds)
+                tn_s = get_settle_dt(tn_settle_ticker, ds)
+                if tom_s and tn_s:
+                    self._settle_cache[ds] = (pd.Timestamp(tom_s), pd.Timestamp(tn_s))
+
+        # Save cache if updated
+        if cache_changed:
+            try:
+                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                with open(cache_path, 'w') as f:
+                    json.dump(disk_cache, f)
+                logger.info(f"Saved {len(disk_cache)} keys to settlement cache: {cache_path}")
+            except Exception as e:
+                logger.warning(f"Failed to save settlement cache: {e}")
 
         # ── Build results ────────────────────────────────────────────
         results = []
@@ -682,7 +730,7 @@ if __name__ == "__main__":
         scanner = ForwardScanner()
         scanner.run_analysis()
         scanner.generate_report()
-        scanner.plot_curve()
+        # scanner.plot_curve() (not implemented)
         print("\nDEBUG: Execution Complete.")
     except Exception as e:
         logger.error(f"Execution failed: {e}")

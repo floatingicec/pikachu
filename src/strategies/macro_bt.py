@@ -48,14 +48,6 @@ df_condition.columns = df_condition.columns.get_level_values(1)
 #rename column
 df_condition.rename(columns={"PR051":"CHG_NH1","PR052":"CHG_H1","PR058":"CHG_H5"},inplace=True)
 
-
-
-df_condition['CHG_F1']=(df_condition.PX_LAST.shift(-1)/df_condition.PX_LAST-1)*100
-df_condition['CHG_F5']=(df_condition.PX_LAST.shift(-5)/df_condition.PX_LAST-1)*100
-df_condition['CHG_F10']=(df_condition.PX_LAST.shift(-10)/df_condition.PX_LAST-1)*100
-df_condition['CHG_F30']=(df_condition.PX_LAST.shift(-30)/df_condition.PX_LAST-1)*100
-df_condition['CHG_F90']=(df_condition.PX_LAST.shift(-90)/df_condition.PX_LAST-1)*100
-
 #filter
 df_filter1 = df_condition[df_condition['CHG_H1']<=-0.7]
 #df_filter1 = df_condition[df_condition.index.isin(date_list.iloc[:,0].tolist())]
@@ -69,11 +61,6 @@ con.stop()
 df_target.rename(columns={"PR051":"CHG_NH1","PR052":"CHG_H1","PR058":"CHG_H5"},inplace=True)
 df_target['CHG_B2']=(df_target.PX_LAST/df_target.PX_LAST.shift(2)-1)*100
 df_target['CHG_B1']=(df_target.PX_LAST/df_target.PX_LAST.shift(1)-1)*100
-df_target['CHG_F1']=(df_target.PX_LAST.shift(-1)/df_target.PX_LAST-1)*100
-df_target['CHG_F5']=(df_target.PX_LAST.shift(-5)/df_target.PX_LAST-1)*100
-df_target['CHG_F10']=(df_target.PX_LAST.shift(-10)/df_target.PX_LAST-1)*100
-df_target['CHG_F30']=(df_target.PX_LAST.shift(-30)/df_target.PX_LAST-1)*100
-df_target['CHG_F90']=(df_target.PX_LAST.shift(-90)/df_target.PX_LAST-1)*100
 
 #df = df_target.filter(df_filter1.index,axis=0).drop(df_target.columns[0:4],axis=1).round(2)
 df = df_target.filter(df_filter1.index,axis=0).round(2)

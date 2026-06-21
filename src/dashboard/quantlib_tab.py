@@ -39,7 +39,7 @@ def render_manual_curve_builder(sel_ccy, interp_label):
             "instrument": st.column_config.SelectboxColumn("Instrument", options=["Deposit", "Swap"]),
         },
         num_rows="dynamic",
-        use_container_width=True,
+        width='stretch',
         key="ql_manual_editor",
     )
     st.session_state["ql_manual_rows"] = edited_df.to_dict("records")
@@ -54,11 +54,11 @@ def render_manual_curve_builder(sel_ccy, interp_label):
                 st.error(f"Curve build error: {res['msg']}")
             else:
                 st.markdown(f"**{sel_ccy} Curve — {interp_label}**")
-                st.dataframe(res['df'], use_container_width=True, hide_index=True)
+                st.dataframe(res['df'], width='stretch', hide_index=True)
                 apply_plotly_theme(res['fig_z'])
                 apply_plotly_theme(res['fig_d'])
-                st.plotly_chart(res['fig_z'], use_container_width=True)
-                st.plotly_chart(res['fig_d'], use_container_width=True)
+                st.plotly_chart(res['fig_z'], width='stretch')
+                st.plotly_chart(res['fig_d'], width='stretch')
 
 
 @st.fragment
@@ -167,13 +167,13 @@ def render_quantlib_tab():
                     if not res['success']:
                         st.error(f"Curve build error: {res['msg']}")
                     else:
-                        st.dataframe(res['df_curve'], use_container_width=True, hide_index=True)
+                        st.dataframe(res['df_curve'], width='stretch', hide_index=True)
                         apply_plotly_theme(res['fig_c'])
-                        st.plotly_chart(res['fig_c'], use_container_width=True)
+                        st.plotly_chart(res['fig_c'], width='stretch')
                         
                         st.markdown("**Forward Rate Matrix**")
                         if not res['df_fwd'].empty:
-                            st.dataframe(res['df_fwd'], use_container_width=True, hide_index=True)
+                            st.dataframe(res['df_fwd'], width='stretch', hide_index=True)
 
     # ── Tab 2: FX Forward Scanner ─────────────────────────────────────────────
     with ql_t2:
@@ -205,7 +205,7 @@ def render_quantlib_tab():
                         best_tenor, best_val = res['best_carry']
                         m4.metric("Best Carry Tenor", best_tenor, f"{best_val:.2f}%")
 
-                        st.dataframe(res['df_styled'], use_container_width=True)
+                        st.dataframe(res['df_styled'], width='stretch')
 
                         if res['curve_signal'] and res['curve_signal'] != 'NEUTRAL':
                             sig_color = "#00c853" if res['curve_signal'] == 'FLATTENER' else "#ff1744"
@@ -218,10 +218,10 @@ def render_quantlib_tab():
 
                         if res['fig_comp']:
                             apply_plotly_theme(res['fig_comp'])
-                            st.plotly_chart(res['fig_comp'], use_container_width=True)
+                            st.plotly_chart(res['fig_comp'], width='stretch')
                             
                         apply_plotly_theme(res['fig_yld'])
-                        st.plotly_chart(res['fig_yld'], use_container_width=True)
+                        st.plotly_chart(res['fig_yld'], width='stretch')
 
                 except Exception as e:
                     st.error(f"Scanner error: {e}")
@@ -298,7 +298,7 @@ def render_quantlib_tab():
             edited_saccr = st.data_editor(
                 st.session_state["xva_saccr_trades"],
                 num_rows="dynamic",
-                use_container_width=True,
+                width='stretch',
                 key="saccr_editor",
                 column_config={
                     "pair": st.column_config.TextColumn("FX Pair", help="e.g. EURUSD"),
@@ -332,7 +332,7 @@ def render_quantlib_tab():
                         df_saccr.style.background_gradient(
                             cmap="Oranges", subset=["EAD (USDmm)", "Capital Charge (USDmm)"]
                         ),
-                        use_container_width=True,
+                        width='stretch',
                         hide_index=True,
                     )
 
@@ -354,7 +354,7 @@ def render_quantlib_tab():
                         xaxis_title="Counterparty",
                         yaxis_title="EAD (USDmm)"
                     )
-                    st.plotly_chart(fig_ead, use_container_width=True)
+                    st.plotly_chart(fig_ead, width='stretch')
 
                     fig_cap = go.Figure(go.Bar(
                         x=df_saccr["Counterparty"],
@@ -371,7 +371,7 @@ def render_quantlib_tab():
                         xaxis_title="Counterparty",
                         yaxis_title="Capital Charge (USDmm)"
                     )
-                    st.plotly_chart(fig_cap, use_container_width=True)
+                    st.plotly_chart(fig_cap, width='stretch')
 
                 except Exception as e:
                     st.error(f"SA-CCR error: {e}")
@@ -408,7 +408,7 @@ def render_quantlib_tab():
             edited_fva = st.data_editor(
                 st.session_state["xva_fva_trades"],
                 num_rows="dynamic",
-                use_container_width=True,
+                width='stretch',
                 key="fva_editor",
                 column_config={
                     "pair": st.column_config.TextColumn("FX Pair"),
@@ -455,7 +455,7 @@ def render_quantlib_tab():
                         df_fva.style.background_gradient(
                             cmap="RdYlGn", subset=["All-in P&L (USDmm)"]
                         ),
-                        use_container_width=True,
+                        width='stretch',
                         hide_index=True,
                     )
 
@@ -503,7 +503,7 @@ def render_quantlib_tab():
                         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
                     )
                     fig_fva.add_hline(y=0, line_dash="dash", line_color="grey", line_width=1)
-                    st.plotly_chart(fig_fva, use_container_width=True)
+                    st.plotly_chart(fig_fva, width='stretch')
 
                     st.markdown("**Break-even Carry Analysis**")
                     be_rows = [
@@ -516,7 +516,7 @@ def render_quantlib_tab():
                         }
                         for r in portfolio_fva.trades
                     ]
-                    st.dataframe(pd.DataFrame(be_rows), use_container_width=True, hide_index=True)
+                    st.dataframe(pd.DataFrame(be_rows), width='stretch', hide_index=True)
 
                 except Exception as e:
                     st.error(f"FVA error: {e}")
@@ -526,7 +526,7 @@ def render_quantlib_tab():
         st.subheader("🌐 Cross-Pair Forward Scanner")
         st.caption("Run the forward scanner across multiple FX pairs simultaneously and surface the best opportunities.")
 
-        from src.pricing.fwdscanner import run_cross_pair_scan
+        from src.strategies.fwdscanner import run_cross_pair_scan
 
         xp_pairs_input = st.text_input("FX Pairs (comma-separated)",
                                        value="USDCNH, USDHKD, USDJPY, USDSGD, USDKRW",
@@ -544,7 +544,7 @@ def render_quantlib_tab():
                         if "Best Carry-to-Risk" in df_xp.columns:
                             styled_xp = styled_xp.background_gradient(cmap="RdYlGn", subset=["Best Carry-to-Risk"])
 
-                        st.dataframe(styled_xp, use_container_width=True, hide_index=True)
+                        st.dataframe(styled_xp, width='stretch', hide_index=True)
 
                         xc1, xc2, xc3, xc4 = st.columns(4)
                         xc1.metric("Pairs Scanned", len(df_xp))
@@ -571,7 +571,7 @@ def render_quantlib_tab():
                                     title="Best Carry Spread by Pair", height=350,
                                     yaxis_title="Carry Spread (%)"
                                 )
-                                st.plotly_chart(fig_xp, use_container_width=True)
+                                st.plotly_chart(fig_xp, width='stretch')
 
                         if "Curve Signal" in df_xp.columns:
                             cs_pairs = df_xp[df_xp["Curve Signal"].isin(["FLATTENER", "STEEPENER"])]
@@ -588,7 +588,7 @@ def render_quantlib_tab():
                         errors = df_xp[df_xp.get("Error", "").astype(bool)]
                         if not errors.empty:
                             with st.expander(f"⚠️ Errors ({len(errors)} pairs)"):
-                                st.dataframe(errors[["Pair", "Error"]], use_container_width=True, hide_index=True)
+                                st.dataframe(errors[["Pair", "Error"]], width='stretch', hide_index=True)
                     else:
                         st.warning("No results returned.")
                 except Exception as e:
@@ -643,7 +643,7 @@ def render_quantlib_tab():
                         styled = df_latest[avail].style
                         if "Diff (bps)" in df_latest.columns:
                             styled = styled.background_gradient(cmap="RdYlGn", subset=["Diff (bps)"])
-                        st.dataframe(styled, use_container_width=True)
+                        st.dataframe(styled, width='stretch')
 
                         df_complete = res['df_complete']
                         if "Diff (bps)" in df_complete.columns and len(df_complete) > 1:
@@ -656,7 +656,7 @@ def render_quantlib_tab():
                                 yaxis_title="Diff (bps)", height=300,
                             )
                             fig_rm.add_hline(y=0, line_dash="dot", line_color="grey")
-                            st.plotly_chart(fig_rm, use_container_width=True)
+                            st.plotly_chart(fig_rm, width='stretch')
 
                             if len(d) >= 20:
                                 d_ma = d.rolling(20).mean()
@@ -671,7 +671,7 @@ def render_quantlib_tab():
                                     yaxis_title="Diff (bps)", height=300,
                                 )
                                 fig_ma.add_hline(y=0, line_dash="dot", line_color="grey")
-                                st.plotly_chart(fig_ma, use_container_width=True)
+                                st.plotly_chart(fig_ma, width='stretch')
 
                             avg_diff = d.mean()
                             pos_pct = (d > 0).mean() * 100
@@ -696,7 +696,7 @@ def render_quantlib_tab():
                                 title=f"{rm_pair} — Quoted vs Realized Premium by Tenor (Roll={rm_roll})",
                                 yaxis_title="Premium (%)", height=350, barmode='group',
                             )
-                            st.plotly_chart(fig_multi, use_container_width=True)
+                            st.plotly_chart(fig_multi, width='stretch')
 
                             fig_md = go.Figure(data=[go.Bar(
                                 x=df_multi.index, y=df_multi['Diff (bps)'],
@@ -708,10 +708,10 @@ def render_quantlib_tab():
                                 yaxis_title="Diff (bps)", height=280,
                             )
                             fig_md.add_hline(y=0, line_dash="dot", line_color="grey")
-                            st.plotly_chart(fig_md, use_container_width=True)
+                            st.plotly_chart(fig_md, width='stretch')
 
                             st.dataframe(df_multi.style.background_gradient(cmap="RdYlGn", subset=['Diff (bps)']),
-                                         use_container_width=True)
+                                         width='stretch')
                         else:
                             st.warning(multi_res['msg'])
 

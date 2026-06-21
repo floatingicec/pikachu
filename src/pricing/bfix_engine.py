@@ -175,24 +175,23 @@ def load_bfix_from_db(target_date: Optional[Any] = None) -> Optional[dict]:
         
     engine = create_engine(sql_maria, echo=False)
     query = text("SELECT currency, f043_base_price, f193_curr_price, is_ndf_fallback FROM CFETS.bfix_prices WHERE date = :target_date")
-    df = pd.read_sql(query, engine, params={"target_date": str(target_date)})
+    with engine.connect() as conn:
+        res = conn.execute(query, {"target_date": str(target_date)})
+        df = pd.DataFrame(res.fetchall(), columns=res.keys())
     engine.dispose()
 
     if df.empty:
         return None
 
-    result = {}
-    for _, row in df.iterrows():
-        result[row['currency']] = {
+    result = {
+        row['currency']: {
             'base': float(row['f043_base_price']),
             'curr': float(row['f193_curr_price']),
             'ndf': bool(row['is_ndf_fallback'])
         }
+        for _, row in df.iterrows()
+    }
     return result
-    except Exception as e:
-        logger.error(f"load_bfix_from_db Error: {e}")
-        engine.dispose()
-        return None
 
 def determine_market_status() -> str:
     """

@@ -118,7 +118,7 @@ def migrate_cross_server(dbname, unified_table_name):
 if __name__ == "__main__":
     print("WARNING: This transfers data physically over the network from 192.168.8.113 to nas-cy.")
     print("Running migration for daily_data -> daily_prices...")
-    migrate_cross_server("daily_data", "daily_prices")
+    migrate_cross_server('pikachu_v2', "daily_prices")
     
     # We will test daily_data first before running minute_data which could take a while
     print("\nRunning migration for minute_data -> minute_prices...")

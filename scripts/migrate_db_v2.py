@@ -57,7 +57,7 @@ def migrate_table(dbname, tbname):
 
 def run_migration():
     # Use transactional migration
-    for db, tb in [('daily_data', 'daily_prices'), ('minute_data', 'minute_prices')]:
+    for db, tb in [('pikachu_v2', 'daily_prices'), ('minute_data', 'minute_prices')]:
         engine = create_engine(f"{sql_string}{db}")
         with engine.begin() as conn: # Transaction starts here
              # Repeat logic inside transaction

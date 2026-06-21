@@ -205,7 +205,8 @@ def compute_angle_score(
 
     # Group by indicator_code and compute score
     metric_scores = []
-    for indicator_code, group in df.groupby("indicator_code"):
+    group_col = "indicator" if "indicator" in df.columns else "indicator_code"
+    for indicator_code, group in df.groupby(group_col):
         val_col = "value" if "value" in group.columns else "metric_value"
         values = group.set_index("country_code")[val_col]
         direction = METRIC_DIRECTIONALITY.get(indicator_code, True)
@@ -307,11 +308,12 @@ class MacroScoringEngine:
             # Create metrics list
             val_col = "value" if "value" in angle_df.columns else "metric_value"
             date_col = "report_date" if "report_date" in angle_df.columns else "date"
+            name_col = "metric_name" if "metric_name" in angle_df.columns else "indicator"
             metrics = [
                 dict(
                     country_code=row["country_code"],
                     angle=angle,
-                    metric_name=row["metric_name"],
+                    metric_name=row[name_col],
                     value=row[val_col],
                     report_date=row[date_col],
                     source=row.get("source", "unknown"),
@@ -622,17 +624,23 @@ def compute_fci_from_dataframe(
         "FX_EFFECTIVE": "fx_appreciation",
     }
 
-    values = {}
-    for _, row in df.iterrows():
-        indicator = row.get("indicator", "")
+    def _map_indicator(row):
+        indicator = str(row.get("indicator", "")).upper()
         value = row.get("value")
         if value is None or pd.isna(value):
-            continue
-
+            return None
         for pattern, key in indicator_map.items():
-            if pattern in indicator.upper():
-                values[key] = float(value)
-                break
+            if pattern in indicator:
+                return (key, float(value))
+        return None
+
+    mapped = df.apply(_map_indicator, axis=1).dropna().tolist()
+    values = {}
+    for item in mapped:
+        if item is not None:
+            key, val = item
+            if key not in values:
+                values[key] = val
 
     return model.compute_fci(**values)
 

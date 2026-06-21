@@ -1,0 +1,97 @@
+- generic [ref=e2]:
+  - generic [ref=e33]:
+    - generic [ref=e38]:
+      - generic [ref=e39]: ⚡
+      - heading "PIKACHU" [level=2] [ref=e40]
+      - paragraph [ref=e41]: Macro & Risk Terminal
+      - generic [ref=e42]: v2.5
+    - generic [ref=e44]:
+      - paragraph [ref=e48]: 🎨 Theme
+      - generic [ref=e50]:
+        - generic [ref=e51]:
+          - generic [ref=e52]: Pikachu Dark
+          - combobox "Selected Pikachu Dark. 🎨 Theme" [ref=e54]
+        - img "open" [ref=e56]
+    - group [ref=e60]:
+      - generic "keyboard_arrow_down 🗄️ DATA HUB" [ref=e61] [cursor=pointer]:
+        - generic [ref=e62]:
+          - generic [ref=e64]: keyboard_arrow_down
+          - paragraph [ref=e67]: 🗄️ DATA HUB
+      - generic [ref=e69]:
+        - button "🗄️ Database Viewer" [ref=e72] [cursor=pointer]:
+          - paragraph [ref=e76]: 🗄️ Database Viewer
+        - button "📊 Curve Browser" [ref=e79] [cursor=pointer]:
+          - paragraph [ref=e83]: 📊 Curve Browser
+        - button "🔋 Curve Cache" [ref=e86] [cursor=pointer]:
+          - paragraph [ref=e90]: 🔋 Curve Cache
+        - button "📋 Worksheets" [ref=e93] [cursor=pointer]:
+          - paragraph [ref=e97]: 📋 Worksheets
+        - button "🔧 Variable & Universe Workshop" [ref=e100] [cursor=pointer]:
+          - paragraph [ref=e104]: 🔧 Variable & Universe Workshop
+    - group [ref=e107]:
+      - generic "keyboard_arrow_right 📈 EQUITIES" [ref=e108] [cursor=pointer]:
+        - generic [ref=e109]:
+          - generic [ref=e111]: keyboard_arrow_right
+          - paragraph [ref=e114]: 📈 EQUITIES
+    - group [ref=e117]:
+      - generic "keyboard_arrow_right 📈 RATES" [ref=e118] [cursor=pointer]:
+        - generic [ref=e119]:
+          - generic [ref=e121]: keyboard_arrow_right
+          - paragraph [ref=e124]: 📈 RATES
+    - group [ref=e127]:
+      - generic "keyboard_arrow_right 💱 FX" [ref=e128] [cursor=pointer]:
+        - generic [ref=e129]:
+          - generic [ref=e131]: keyboard_arrow_right
+          - paragraph [ref=e134]: 💱 FX
+    - group [ref=e137]:
+      - generic "keyboard_arrow_right 📐 ANALYSIS" [ref=e138] [cursor=pointer]:
+        - generic [ref=e139]:
+          - generic [ref=e141]: keyboard_arrow_right
+          - paragraph [ref=e144]: 📐 ANALYSIS
+    - group [ref=e147]:
+      - generic "keyboard_arrow_right 🔮 PLANNING" [ref=e148] [cursor=pointer]:
+        - generic [ref=e149]:
+          - generic [ref=e151]: keyboard_arrow_right
+          - paragraph [ref=e154]: 🔮 PLANNING
+    - group [ref=e157]:
+      - generic "keyboard_arrow_right 🛢️ COMMODITIES" [ref=e158] [cursor=pointer]:
+        - generic [ref=e159]:
+          - generic [ref=e161]: keyboard_arrow_right
+          - paragraph [ref=e164]: 🛢️ COMMODITIES
+    - group [ref=e167]:
+      - generic "keyboard_arrow_right 🤖 AI" [ref=e168] [cursor=pointer]:
+        - generic [ref=e169]:
+          - generic [ref=e171]: keyboard_arrow_right
+          - paragraph [ref=e174]: 🤖 AI
+    - group [ref=e177]:
+      - generic "keyboard_arrow_right 💻 OTHER ENGINES" [ref=e178] [cursor=pointer]:
+        - generic [ref=e179]:
+          - generic [ref=e181]: keyboard_arrow_right
+          - paragraph [ref=e184]: 💻 OTHER ENGINES
+  - generic [ref=e3]:
+    - banner [ref=e6]:
+      - generic [ref=e9]:
+        - generic [ref=e11]:
+          - img "Running..." [ref=e12]:
+            - img [ref=e188]
+          - button "Stop" [ref=e17] [cursor=pointer]
+        - button "Deploy" [ref=e19] [cursor=pointer]:
+          - generic [ref=e21]: Deploy
+        - button "Main menu" [ref=e23] [cursor=pointer]:
+          - img [ref=e24]
+    - generic [ref=e27]:
+      - paragraph [ref=e195]: 🗄️ Database Viewer
+      - generic [ref=e197]:
+        - paragraph [ref=e201]: Database
+        - generic [ref=e203]:
+          - generic [ref=e204]:
+            - generic [ref=e205]: CFETS
+            - combobox "Selected CFETS. Database" [ref=e207]
+          - img "open" [ref=e209]
+      - generic [ref=e212]:
+        - paragraph [ref=e216]: Table
+        - generic [ref=e218]:
+          - generic [ref=e219]:
+            - generic [ref=e220]: bfix_prices
+            - combobox "Selected bfix_prices. Table" [ref=e222]
+          - img "open" [ref=e224]

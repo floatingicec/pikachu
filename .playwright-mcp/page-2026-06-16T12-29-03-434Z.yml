@@ -1,0 +1,220 @@
+- generic [active]:
+  - generic [ref=e2]:
+    - generic [ref=e7]:
+      - button "keyboard_double_arrow_left" [ref=e10] [cursor=pointer]:
+        - generic [ref=e12]: keyboard_double_arrow_left
+      - generic [ref=e15]:
+        - generic [ref=e20]:
+          - generic [ref=e21]: ⚡
+          - heading "PIKACHU" [level=2] [ref=e22]
+          - paragraph [ref=e23]: Macro & Risk Terminal
+          - generic [ref=e24]: v2.5
+        - generic [ref=e26]:
+          - paragraph [ref=e30]: 🎨 Theme
+          - generic [ref=e32]:
+            - generic [ref=e33]:
+              - generic [ref=e34]: Pikachu Dark
+              - combobox "Selected Pikachu Dark. 🎨 Theme" [ref=e36]
+            - img "open" [ref=e38]
+        - group [ref=e42]:
+          - generic "keyboard_arrow_right 🗄️ DATA HUB" [ref=e289] [cursor=pointer]:
+            - generic [ref=e44]:
+              - generic [ref=e291]: keyboard_arrow_right
+              - paragraph [ref=e49]: 🗄️ DATA HUB
+        - group [ref=e82]:
+          - generic "keyboard_arrow_right 📈 EQUITIES" [ref=e83] [cursor=pointer]:
+            - generic [ref=e84]:
+              - generic [ref=e86]: keyboard_arrow_right
+              - paragraph [ref=e89]: 📈 EQUITIES
+        - group [ref=e92]:
+          - generic "keyboard_arrow_right 📈 RATES" [ref=e93] [cursor=pointer]:
+            - generic [ref=e94]:
+              - generic [ref=e96]: keyboard_arrow_right
+              - paragraph [ref=e99]: 📈 RATES
+        - group [ref=e102]:
+          - generic "keyboard_arrow_right 💱 FX" [ref=e103] [cursor=pointer]:
+            - generic [ref=e104]:
+              - generic [ref=e106]: keyboard_arrow_right
+              - paragraph [ref=e109]: 💱 FX
+        - group [ref=e112]:
+          - generic "keyboard_arrow_right 📐 ANALYSIS" [ref=e113] [cursor=pointer]:
+            - generic [ref=e114]:
+              - generic [ref=e116]: keyboard_arrow_right
+              - paragraph [ref=e119]: 📐 ANALYSIS
+        - group [ref=e122]:
+          - generic "keyboard_arrow_right 🔮 PLANNING" [ref=e123] [cursor=pointer]:
+            - generic [ref=e124]:
+              - generic [ref=e126]: keyboard_arrow_right
+              - paragraph [ref=e129]: 🔮 PLANNING
+        - group [ref=e132]:
+          - generic "keyboard_arrow_right 🛢️ COMMODITIES" [ref=e133] [cursor=pointer]:
+            - generic [ref=e134]:
+              - generic [ref=e136]: keyboard_arrow_right
+              - paragraph [ref=e139]: 🛢️ COMMODITIES
+        - group [ref=e142]:
+          - generic "keyboard_arrow_right 🤖 AI" [ref=e143] [cursor=pointer]:
+            - generic [ref=e144]:
+              - generic [ref=e146]: keyboard_arrow_right
+              - paragraph [ref=e149]: 🤖 AI
+        - group [ref=e152]:
+          - generic "keyboard_arrow_down 💻 OTHER ENGINES" [ref=e205] [cursor=pointer]:
+            - generic [ref=e154]:
+              - generic [ref=e207]: keyboard_arrow_down
+              - paragraph [ref=e159]: 💻 OTHER ENGINES
+          - generic [ref=e209]:
+            - button "⚖️ XVA" [ref=e212] [cursor=pointer]:
+              - paragraph [ref=e216]: ⚖️ XVA
+            - button "💹 BFIX" [ref=e219] [cursor=pointer]:
+              - paragraph [ref=e223]: 💹 BFIX
+            - button "💱 FX Carry Model" [ref=e226] [cursor=pointer]:
+              - paragraph [ref=e230]: 💱 FX Carry Model
+            - button "📈 DeMark" [ref=e297] [cursor=pointer]:
+              - paragraph [ref=e301]: 📈 DeMark
+            - button "🐂 CBBC" [ref=e240] [cursor=pointer]:
+              - paragraph [ref=e244]: 🐂 CBBC
+    - generic [ref=e3]:
+      - banner [ref=e163]:
+        - generic [ref=e166]:
+          - button "Deploy" [ref=e176] [cursor=pointer]:
+            - generic [ref=e178]: Deploy
+          - button "Main menu" [ref=e180] [cursor=pointer]:
+            - img [ref=e181]
+      - generic [ref=e184]:
+        - heading "DeMark TD Sequential" [level=1] [ref=e305]:
+          - text: DeMark TD Sequential
+          - generic [ref=e306]:
+            - link "Link to heading":
+              - /url: "#de-mark-td-sequential"
+              - img
+        - paragraph [ref=e311]:
+          - emphasis [ref=e312]: TD Setup (9-bar perfection) and Countdown (13-bar exhaustion) on FX daily OHLC data
+        - generic [ref=e314]:
+          - paragraph [ref=e318]: Select FX Pair
+          - generic [ref=e320]:
+            - generic [ref=e321]:
+              - generic [ref=e322]: EURUSD
+              - combobox "Selected EURUSD. Select FX Pair" [ref=e324]
+            - img "open" [ref=e326]
+        - button "Refresh Data" [ref=e330] [cursor=pointer]:
+          - paragraph [ref=e334]: Refresh Data
+        - alert [ref=e282]:
+          - paragraph [ref=e287]: Loaded 300 rows for EURUSD (2025-04-17 → 2026-06-10)
+        - generic [ref=e336]:
+          - generic [ref=e341]:
+            - paragraph [ref=e344]: Latest Setup
+            - paragraph [ref=e347]: "-6"
+          - generic [ref=e352]:
+            - paragraph [ref=e355]: Latest Countdown
+            - paragraph [ref=e358]: "-6"
+          - generic [ref=e363]:
+            - paragraph [ref=e366]: Buy Signal
+            - paragraph [ref=e369]: None
+          - generic [ref=e374]:
+            - paragraph [ref=e377]: Sell Signal
+            - paragraph [ref=e380]: None
+        - separator [ref=e385]
+        - generic [ref=e391]:
+          - img:
+            - generic:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic:
+                      - generic:
+                        - generic:
+                          - generic:
+                            - generic: "13"
+                          - generic:
+                            - generic: "13"
+                          - generic:
+                            - generic: "13"
+                          - generic:
+                            - generic: "13"
+                - generic:
+                  - generic:
+                    - generic: May 2025
+                  - generic:
+                    - generic: Jul 2025
+                  - generic:
+                    - generic: Sep 2025
+                  - generic:
+                    - generic: Nov 2025
+                  - generic:
+                    - generic: Jan 2026
+                  - generic:
+                    - generic: Mar 2026
+                  - generic:
+                    - generic: May 2026
+                - generic:
+                  - generic:
+                    - generic: "1.12"
+                  - generic:
+                    - generic: "1.14"
+                  - generic:
+                    - generic: "1.16"
+                  - generic:
+                    - generic: "1.18"
+                  - generic:
+                    - generic: "1.2"
+          - img:
+            - generic:
+              - generic [ref=e412]:
+                - generic [ref=e414]: Close
+                - generic [ref=e417]: Bullish Setup
+                - generic [ref=e424]: Bearish Setup
+                - generic [ref=e431]: CD-13
+                - generic [ref=e438]: Sell Signal
+              - generic:
+                - generic:
+                  - generic: TD Sequential — Price, Setup & Countdown
+              - generic:
+                - generic: Price
+          - toolbar [ref=e444]:
+            - button "Download plot as a PNG" [ref=e446] [cursor=pointer]:
+              - img [ref=e447]
+            - generic [ref=e449]:
+              - button "Zoom" [ref=e450] [cursor=pointer]:
+                - img [ref=e451]
+              - button "Pan" [ref=e453] [cursor=pointer]:
+                - img [ref=e454]
+            - generic [ref=e456]:
+              - button "Zoom in" [ref=e457] [cursor=pointer]:
+                - img [ref=e458]
+              - button "Zoom out" [ref=e460] [cursor=pointer]:
+                - img [ref=e461]
+              - button "Autoscale" [ref=e463] [cursor=pointer]:
+                - img [ref=e464]
+              - button "Reset axes" [ref=e466] [cursor=pointer]:
+                - img [ref=e467]
+            - button "Fullscreen" [ref=e470] [cursor=pointer]:
+              - img [ref=e471]
+          - img
+        - separator [ref=e477]
+        - generic [ref=e479]:
+          - generic [ref=e481]:
+            - heading "Signal Table" [level=3] [ref=e487]:
+              - text: Signal Table
+              - generic [ref=e488]:
+                - link "Link to heading":
+                  - /url: "#signal-table"
+                  - img
+            - generic [ref=e493]:
+              - button "Show/hide columns" [ref=e497] [cursor=pointer]:
+                - img [ref=e498]
+              - button "Download as CSV" [ref=e503] [cursor=pointer]:
+                - img [ref=e504]
+              - button "Search" [ref=e509] [cursor=pointer]:
+                - img [ref=e510]
+              - button "Fullscreen" [ref=e515] [cursor=pointer]:
+                - img [ref=e516]
+          - generic [ref=e528]:
+            - heading "Signal Interpretation" [level=3] [ref=e534]:
+              - text: Signal Interpretation
+              - generic [ref=e535]:
+                - link "Link to heading":
+                  - /url: "#signal-interpretation"
+                  - img
+            - paragraph [ref=e540]:
+              - strong [ref=e541]: "Status:"
+              - text: Bearish Setup 6 — No completed setup or signal.
+  - img [ref=e542]

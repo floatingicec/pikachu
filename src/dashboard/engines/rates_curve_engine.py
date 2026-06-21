@@ -110,7 +110,7 @@ class RatesCurveEngine:
             if data_mode == "Bloomberg Live":
                 from src.pricing.ql_rates import ql_rates
                 curve_ticker_map = {
-                    "USD": "YCSW0490 Index", "HKD": "YCSW0065 Index",
+                    "USD": "YCSW0490 Index", "HKD": "YCSW0010 Index",
                     "EUR": "YCSW0045 Index", "CNH": "YCSW0030 Index", "SGD": "YCSW0086 Index"
                 }
                 ct = curve_ticker_map.get(sel_ccy, "YCSW0490 Index")

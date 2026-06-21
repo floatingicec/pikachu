@@ -138,40 +138,21 @@ def td_sequential(close: list) -> np.array:
 
 
 def calculate_TD_indicator(df):
-    td_countdown = 0
-    td_buy_setup = 0
-    td_sell_setup = 0
-    td_buy_setup_completed = False
-    td_sell_setup_completed = False
-    td_buy_signal = []
-    td_sell_signal = []
+    close = df['Close']
+    close_prev = close.shift(1)
+    close_prev4 = close.shift(4)
 
-    for i, row in df.iterrows():
-        ##if i > 0:
-        if row['Close'] > df.loc[i-1, 'Close']:
-            td_countdown += 1
-        else:
-            td_countdown = 0
+    up = (close > close_prev).astype(int)
+    dn = (close < close_prev).astype(int)
 
-        if td_countdown == 9:
-            if not td_sell_setup_completed and row['Close'] < df.loc[i-4, 'Close']:
-                td_sell_setup = 1
-                td_sell_setup_completed = True
-            elif not td_buy_setup_completed and row['Close'] > df.loc[i-4, 'Close']:
-                td_buy_setup = 1
-                td_buy_setup_completed = True
-            else:
-                td_sell_setup = 0
-                td_buy_setup = 0
-                td_sell_setup_completed = False
-                td_buy_setup_completed = False
-                td_countdown = 0
+    up_cum = up.groupby((up != up.shift()).cumsum()).cumsum()
+    dn_cum = dn.groupby((dn != dn.shift()).cumsum()).cumsum()
 
-        td_buy_signal.append(td_buy_setup)
-        td_sell_signal.append(td_sell_setup)
+    buy_setup = (up_cum == 9) & (close < close_prev4)
+    sell_setup = (dn_cum == 9) & (close > close_prev4)
 
-    df['TD Buy Signal'] = td_buy_signal
-    df['TD Sell Signal'] = td_sell_signal
+    df['TD Buy Signal'] = buy_setup.astype(int).where(buy_setup, 0)
+    df['TD Sell Signal'] = sell_setup.astype(int).where(sell_setup, 0)
 
     return df
 

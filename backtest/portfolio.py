@@ -180,7 +180,8 @@ class Portfolio:
     def equity(self) -> float:
         """Current total equity"""
         positions_value = sum(p.value for p in self.positions.values() if p.is_open)
-        return self.cash + positions_value + sum(p.realized_pnl for p in self.closed_positions)
+        # self.cash already includes realized PnL, do not double count
+        return self.cash + positions_value
     
     @property
     def total_pnl(self) -> float:
@@ -365,7 +366,8 @@ class Portfolio:
         cover_qty = min(order.filled_quantity, pos.quantity)
         
         # Realized PnL from cover
-        pnl = (pos.entry_price - order.filled_price) * cover_qty - commission * cover_qty / pos.quantity
+        commission_prorated = commission * cover_qty / pos.quantity
+        pnl = (pos.entry_price - order.filled_price) * cover_qty - commission_prorated
         pos.realized_pnl += pnl
         pos.commission += commission
         
@@ -377,7 +379,7 @@ class Portfolio:
             self.closed_positions.append(pos)
             del self.positions[order.symbol]
             
-        self.cash += order.filled_price * cover_qty - commission * cover_qty / pos.quantity
+        self.cash += order.filled_price * cover_qty - commission_prorated
         
     def update_prices(self, prices: Dict[str, float], current_time: datetime):
         """

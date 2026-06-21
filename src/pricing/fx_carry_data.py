@@ -41,7 +41,13 @@ def fetch_fx_data(
     - m1_growth_diff: M1 growth differential
     - debt_diff: private debt growth differential
     """
-    ticker_map = {t.pair: t for t in FX_TICKERS}
+    ticker_map = {t.pair.replace("-", ""): t for t in FX_TICKERS}
+    ticker_map.update({t.pair: t for t in FX_TICKERS})  # Support both with and without hyphen
+    
+    if pair not in ticker_map:
+        warnings.warn(f"Ticker mapping not found for {pair}")
+        return pd.DataFrame()
+        
     t = ticker_map[pair]
     
     if end_date is None:

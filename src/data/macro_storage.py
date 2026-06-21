@@ -21,6 +21,8 @@ from typing import Dict, List, Optional, Any
 import pandas as pd
 import numpy as np
 
+import os
+
 logger = logging.getLogger(__name__)
 
 # =============================================================================
@@ -28,6 +30,8 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 
 DUCKDB_PATH = "U:/pythonN/macro_framework.duckdb"
+if os.environ.get("USE_LOCAL_DUCKDB") == "1":
+    DUCKDB_PATH = "C:/Users/carso/AppData/Local/Temp/macro_framework.duckdb"
 
 
 def get_duckdb_connection() -> Any:
@@ -36,6 +40,16 @@ def get_duckdb_connection() -> Any:
     if not hasattr(get_duckdb_connection, "_conn"):
         get_duckdb_connection._conn = duckdb.connect(DUCKDB_PATH)
     return get_duckdb_connection._conn
+
+
+def close_duckdb_connection() -> None:
+    """Close the DuckDB connection if open, releasing the file lock."""
+    if hasattr(get_duckdb_connection, "_conn"):
+        try:
+            get_duckdb_connection._conn.close()
+        except Exception:
+            pass
+        delattr(get_duckdb_connection, "_conn")
 
 
 def init_duckdb_schema() -> None:
@@ -126,27 +140,32 @@ def save_macro_data_duckdb(data: Dict[str, pd.DataFrame]) -> int:
         df_to_save = df.copy()
         df_to_save["report_date"] = pd.to_datetime(df_to_save["report_date"]).dt.date
 
-        # Use REPLACE to handle upserts
+        params_list = []
         for _, row in df_to_save.iterrows():
-            try:
-                con.execute("""
-                    INSERT INTO macro_data
-                    (country_code, report_date, angle, indicator_code, metric_name, metric_value, source)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT (country_code, report_date, angle, indicator_code)
-                    DO UPDATE SET metric_value = EXCLUDED.metric_value, source = EXCLUDED.source
-                """, [
-                    row["country_code"],
-                    row["report_date"],
-                    row["angle"],
-                    row.get("indicator_code", row["metric_name"]),
-                    row["metric_name"],
-                    float(row["value"]) if pd.notna(row["value"]) else None,
-                    row.get("source", "unknown"),
-                ])
-                total_saved += 1
-            except Exception as e:
-                logger.warning(f"Failed to insert record for {country_code}: {e}")
+            ind_code = row.get("indicator_code", row.get("indicator", row.get("metric_name", "")))
+            name_val = row.get("metric_name", row.get("indicator", ""))
+            val_col = row.get("value", row.get("metric_value", None))
+            val_float = float(val_col) if pd.notna(val_col) else None
+            params_list.append([
+                row["country_code"],
+                row["report_date"],
+                row["angle"],
+                ind_code,
+                name_val,
+                val_float,
+                row.get("source", "unknown"),
+            ])
+        try:
+            con.executemany("""
+                INSERT INTO macro_data
+                (country_code, report_date, angle, indicator_code, metric_name, metric_value, source)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (country_code, report_date, angle, indicator_code)
+                DO UPDATE SET metric_value = EXCLUDED.metric_value, source = EXCLUDED.source
+            """, params_list)
+            total_saved += len(params_list)
+        except Exception as e:
+            logger.warning(f"Failed to bulk insert records for {country_code}: {e}")
 
     logger.info(f"[macro_storage] Saved {total_saved} records to DuckDB")
     return total_saved
@@ -286,23 +305,36 @@ def load_scores_duckdb(
     """
     con = get_duckdb_connection()
 
-    if latest_only and not start_date and not end_date:
+    if latest_only:
         query = """
             SELECT s.*
             FROM macro_scores s
             INNER JOIN (
                 SELECT country_code, MAX(report_date) as max_date
                 FROM macro_scores
-                GROUP BY country_code
-            ) latest ON s.country_code = latest.country_code AND s.report_date = latest.max_date
+                WHERE 1=1
         """
         params = []
+        if end_date:
+            query += " AND report_date <= ?"
+            params.append(end_date)
+        if start_date:
+            query += " AND report_date >= ?"
+            params.append(start_date)
+        if countries:
+            query += f" AND country_code IN ({','.join(['?' for _ in countries])})"
+            params.extend(countries)
+        query += """
+                GROUP BY country_code
+            ) latest ON s.country_code = latest.country_code AND s.report_date = latest.max_date
+            ORDER BY s.country_code
+        """
     else:
         query = "SELECT * FROM macro_scores WHERE 1=1"
         params = []
 
         if countries:
-            query += f" AND s.country_code IN ({','.join(['?' for _ in countries])})"
+            query += f" AND country_code IN ({','.join(['?' for _ in countries])})"
             params.extend(countries)
 
         if start_date:
@@ -351,59 +383,61 @@ def init_maria_schema():
         # Create tables
         engine = create_engine(f"{sql_maria}macro_data", echo=False)
 
-        # Countries table
-        engine.execute("""
-            CREATE TABLE IF NOT EXISTS countries (
-                country_code VARCHAR(10) PRIMARY KEY,
-                name VARCHAR(100),
-                currency VARCHAR(10),
-                bbg_ticker VARCHAR(50),
-                region VARCHAR(50),
-                world_bank_code VARCHAR(10),
-                imf_code VARCHAR(10),
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
+        with engine.connect() as conn:
+            # Countries table
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS countries (
+                    country_code VARCHAR(10) PRIMARY KEY,
+                    name VARCHAR(100),
+                    currency VARCHAR(10),
+                    bbg_ticker VARCHAR(50),
+                    region VARCHAR(50),
+                    world_bank_code VARCHAR(10),
+                    imf_code VARCHAR(10),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """))
 
-        # Macro data table
-        engine.execute("""
-            CREATE TABLE IF NOT EXISTS macro_data (
-                id BIGINT AUTO_INCREMENT PRIMARY KEY,
-                country_code VARCHAR(10),
-                report_date DATE,
-                angle VARCHAR(50),
-                metric_name VARCHAR(100),
-                metric_value DECIMAL(18, 6),
-                source VARCHAR(100),
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                INDEX idx_country_date (country_code, report_date),
-                INDEX idx_angle (angle),
-                UNIQUE KEY uk_data (country_code, report_date, angle, metric_name)
-            )
-        """)
+            # Macro data table
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS macro_data (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    country_code VARCHAR(10),
+                    report_date DATE,
+                    angle VARCHAR(50),
+                    metric_name VARCHAR(100),
+                    metric_value DECIMAL(18, 6),
+                    source VARCHAR(100),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    INDEX idx_country_date (country_code, report_date),
+                    INDEX idx_angle (angle),
+                    UNIQUE KEY uk_data (country_code, report_date, angle, metric_name)
+                )
+            """))
 
-        # Macro scores table
-        engine.execute("""
-            CREATE TABLE IF NOT EXISTS macro_scores (
-                id BIGINT AUTO_INCREMENT PRIMARY KEY,
-                country_code VARCHAR(10),
-                report_date DATE,
-                bop_score DECIMAL(8, 4),
-                inflation_score DECIMAL(8, 4),
-                growth_score DECIMAL(8, 4),
-                financial_score DECIMAL(8, 4),
-                monetary_score DECIMAL(8, 4),
-                fiscal_score DECIMAL(8, 4),
-                tot_score DECIMAL(8, 4),
-                capital_flows_score DECIMAL(8, 4),
-                political_score DECIMAL(8, 4),
-                composite_score DECIMAL(8, 4),
-                overall_sentiment VARCHAR(20),
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                INDEX idx_country_date (country_code, report_date),
-                UNIQUE KEY uk_scores (country_code, report_date)
-            )
-        """)
+            # Macro scores table
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS macro_scores (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    country_code VARCHAR(10),
+                    report_date DATE,
+                    bop_score DECIMAL(8, 4),
+                    inflation_score DECIMAL(8, 4),
+                    growth_score DECIMAL(8, 4),
+                    financial_score DECIMAL(8, 4),
+                    monetary_score DECIMAL(8, 4),
+                    fiscal_score DECIMAL(8, 4),
+                    tot_score DECIMAL(8, 4),
+                    capital_flows_score DECIMAL(8, 4),
+                    political_score DECIMAL(8, 4),
+                    composite_score DECIMAL(8, 4),
+                    overall_sentiment VARCHAR(20),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    INDEX idx_country_date (country_code, report_date),
+                    UNIQUE KEY uk_scores (country_code, report_date)
+                )
+            """))
+            conn.commit()
 
         engine.dispose()
         logger.info("[macro_storage] MariaDB schema initialized")
@@ -416,83 +450,192 @@ def sync_duckdb_to_maria() -> Dict[str, int]:
     """
     Sync data from DuckDB to MariaDB (backup).
 
+    Uses chunked inserts (500 rows/batch) and retries on connection drops.
+
     Returns:
         Dict with counts of synced records
     """
-    results = {"data": 0, "scores": 0}
+    results: Dict[str, int] = {"data": 0, "scores": 0}
+    _CHUNK = 500
 
     try:
         from sqlalchemy import create_engine, text
         from src.core.cfg_base import sql_maria
 
         con_duckdb = get_duckdb_connection()
-        engine_maria = create_engine(f"{sql_maria}macro_data", echo=False)
+        engine_maria = create_engine(
+            f"{sql_maria}macro_data",
+            echo=False,
+            pool_pre_ping=True,
+            pool_recycle=60,
+        )
+
+        def _chunked_execute(
+            query: str,
+            params_list: List[Dict],
+            engine,
+            chunk_size: int = _CHUNK,
+        ) -> int:
+            """Execute a parameterised INSERT in chunks, reconnecting if needed."""
+            inserted = 0
+            for i in range(0, len(params_list), chunk_size):
+                chunk = params_list[i : i + chunk_size]
+                for attempt in range(2):  # one retry
+                    try:
+                        with engine.connect() as conn:
+                            conn.execute(text(query), chunk)
+                            conn.commit()
+                        inserted += len(chunk)
+                        break
+                    except Exception as exc:
+                        if attempt == 0 and "gone away" in str(exc).lower():
+                            logger.warning(
+                                "MariaDB connection lost, reconnecting..."
+                            )
+                            engine.dispose()
+                            continue
+                        logger.warning(
+                            "Chunk %d-%d failed: %s", i, i + len(chunk), exc
+                        )
+                        break
+            return inserted
 
         # Sync macro_data
         data_df = con_duckdb.execute("SELECT * FROM macro_data").fetchdf()
         if not data_df.empty:
-            for _, row in data_df.iterrows():
-                try:
-                    engine_maria.execute(text("""
-                        INSERT INTO macro_data
-                        (country_code, report_date, angle, metric_name, metric_value, source)
-                        VALUES (:cc, :rd, :a, :mn, :mv, :src)
-                        ON DUPLICATE KEY UPDATE
-                            metric_value = VALUES(metric_value),
-                            source = VALUES(source)
-                    """), {
-                        "cc": row["country_code"],
-                        "rd": row["report_date"],
-                        "a": row["angle"],
-                        "mn": row["metric_name"],
-                        "mv": float(row["metric_value"]) if pd.notna(row["metric_value"]) else None,
-                        "src": row.get("source", "unknown"),
-                    })
-                    results["data"] += 1
-                except Exception:
-                    pass
+            data_df = data_df.copy()
+            data_df["metric_value"] = data_df["metric_value"].apply(
+                lambda x: float(x) if pd.notna(x) else None
+            )
+            data_df["source"] = (
+                data_df.get("source", pd.Series(["unknown"] * len(data_df)))
+                .fillna("unknown")
+            )
+            data_params = [
+                {
+                    "cc": row["country_code"],
+                    "rd": row["report_date"],
+                    "a": row["angle"],
+                    "mn": row["metric_name"],
+                    "mv": (
+                        float(row["metric_value"])
+                        if pd.notna(row["metric_value"])
+                        else None
+                    ),
+                    "src": row.get("source", "unknown"),
+                }
+                for _, row in data_df.iterrows()
+            ]
+            logger.info(
+                "Syncing %d macro_data rows to MariaDB...", len(data_params)
+            )
+            inserted = _chunked_execute(
+                """
+                INSERT INTO macro_data
+                (country_code, report_date, angle, metric_name, metric_value, source)
+                VALUES (:cc, :rd, :a, :mn, :mv, :src)
+                ON DUPLICATE KEY UPDATE
+                    metric_value = VALUES(metric_value),
+                    source = VALUES(source)
+                """,
+                data_params,
+                engine_maria,
+            )
+            results["data"] = inserted
 
         # Sync macro_scores
         scores_df = con_duckdb.execute("SELECT * FROM macro_scores").fetchdf()
         if not scores_df.empty:
-            for _, row in scores_df.iterrows():
-                try:
-                    engine_maria.execute(text("""
-                        INSERT INTO macro_scores
-                        (country_code, report_date, bop_score, inflation_score, growth_score,
-                         financial_score, monetary_score, fiscal_score, tot_score,
-                         capital_flows_score, political_score, composite_score, overall_sentiment)
-                        VALUES (:cc, :rd, :bop, :inf, :grw, :fin, :mon, :fsc, :tot, :cf, :pol, :comp, :sent)
-                        ON DUPLICATE KEY UPDATE
-                            bop_score = VALUES(bop_score),
-                            inflation_score = VALUES(inflation_score),
-                            growth_score = VALUES(growth_score),
-                            financial_score = VALUES(financial_score),
-                            monetary_score = VALUES(monetary_score),
-                            fiscal_score = VALUES(fiscal_score),
-                            tot_score = VALUES(tot_score),
-                            capital_flows_score = VALUES(capital_flows_score),
-                            political_score = VALUES(political_score),
-                            composite_score = VALUES(composite_score),
-                            overall_sentiment = VALUES(overall_sentiment)
-                    """), {
-                        "cc": row["country_code"],
-                        "rd": row["report_date"],
-                        "bop": row["bop_score"],
-                        "inf": row["inflation_score"],
-                        "grw": row["growth_score"],
-                        "fin": row["financial_score"],
-                        "mon": row["monetary_score"],
-                        "fsc": row["fiscal_score"],
-                        "tot": row["tot_score"],
-                        "cf": row["capital_flows_score"],
-                        "pol": row["political_score"],
-                        "comp": row["composite_score"],
-                        "sent": row["overall_sentiment"],
-                    })
-                    results["scores"] += 1
-                except Exception:
-                    pass
+            scores_params = [
+                {
+                    "cc": row["country_code"],
+                    "rd": row["report_date"],
+                    "bop": (
+                        float(row["CA_SCORE"])
+                        if pd.notna(row.get("CA_SCORE"))
+                        else None
+                    ),
+                    "inf": (
+                        float(row["CPI_SCORE"])
+                        if pd.notna(row.get("CPI_SCORE"))
+                        else None
+                    ),
+                    "grw": (
+                        float(row["GROWTH_SCORE"])
+                        if pd.notna(row.get("GROWTH_SCORE"))
+                        else None
+                    ),
+                    "fin": (
+                        float(row["FCI_SCORE"])
+                        if pd.notna(row.get("FCI_SCORE"))
+                        else None
+                    ),
+                    "mon": (
+                        float(row["MON_SCORE"])
+                        if pd.notna(row.get("MON_SCORE"))
+                        else None
+                    ),
+                    "fsc": (
+                        float(row["GFS_SCORE"])
+                        if pd.notna(row.get("GFS_SCORE"))
+                        else None
+                    ),
+                    "tot": (
+                        float(row["TOT_SCORE"])
+                        if pd.notna(row.get("TOT_SCORE"))
+                        else None
+                    ),
+                    "cf": (
+                        float(row["KA_SCORE"])
+                        if pd.notna(row.get("KA_SCORE"))
+                        else None
+                    ),
+                    "pol": (
+                        float(row["WGI_SCORE"])
+                        if pd.notna(row.get("WGI_SCORE"))
+                        else None
+                    ),
+                    "comp": (
+                        float(row["COMPOSITE_SCORE"])
+                        if pd.notna(row.get("COMPOSITE_SCORE"))
+                        else None
+                    ),
+                    "sent": (
+                        row["overall_sentiment"]
+                        if pd.notna(row.get("overall_sentiment"))
+                        else None
+                    ),
+                }
+                for _, row in scores_df.iterrows()
+            ]
+            logger.info(
+                "Syncing %d macro_scores rows to MariaDB...",
+                len(scores_params),
+            )
+            inserted = _chunked_execute(
+                """
+                INSERT INTO macro_scores
+                (country_code, report_date, bop_score, inflation_score, growth_score,
+                 financial_score, monetary_score, fiscal_score, tot_score,
+                 capital_flows_score, political_score, composite_score, overall_sentiment)
+                VALUES (:cc, :rd, :bop, :inf, :grw, :fin, :mon, :fsc, :tot, :cf, :pol, :comp, :sent)
+                ON DUPLICATE KEY UPDATE
+                    bop_score = VALUES(bop_score),
+                    inflation_score = VALUES(inflation_score),
+                    growth_score = VALUES(growth_score),
+                    financial_score = VALUES(financial_score),
+                    monetary_score = VALUES(monetary_score),
+                    fiscal_score = VALUES(fiscal_score),
+                    tot_score = VALUES(tot_score),
+                    capital_flows_score = VALUES(capital_flows_score),
+                    political_score = VALUES(political_score),
+                    composite_score = VALUES(composite_score),
+                    overall_sentiment = VALUES(overall_sentiment)
+                """,
+                scores_params,
+                engine_maria,
+            )
+            results["scores"] = inserted
 
         engine_maria.dispose()
         logger.info(f"[macro_storage] Synced to MariaDB: {results}")
@@ -555,7 +698,7 @@ def load_latest_data(
     con = get_duckdb_connection()
 
     if not countries:
-        countries = list(pd.read_sql("SELECT DISTINCT country_code FROM macro_data", con)["country_code"])
+        countries = list(con.execute("SELECT DISTINCT country_code FROM macro_data").fetchdf()["country_code"])
 
     if not countries:
         return pd.DataFrame()

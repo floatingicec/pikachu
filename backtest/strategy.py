@@ -83,7 +83,7 @@ class Indicator:
         Returns:
             Indicator values as Series
         """
-        func = getattr(ta, self.name.lower(), None)
+        func = getattr(ta, self.name.upper(), None)
         if func is None:
             raise ValueError(f"Indicator {self.name} not found in TA-Lib")
         
@@ -248,8 +248,8 @@ class SMACrossover(Strategy):
         signals = pd.Series(0, index=self.data.index, name='signal')
         
         # Crossover detection
-        fast_above = fast > slow
-        fast_above_prev = pd.Series(fast_above).shift(1).fillna(False)
+        fast_above = pd.Series(fast > slow, index=self.data.index)
+        fast_above_prev = fast_above.shift(1).fillna(False)
         
         # Buy signal: fast crosses above slow
         signals[fast_above & ~fast_above_prev] = SignalType.BUY.value
@@ -287,8 +287,6 @@ class RSIOscillator(Strategy):
         signals = pd.Series(0, index=self.data.index, name='signal')
         
         # Buy when RSI crosses below lower bound
-        rsi_above_lower = rsi > lower
-        rsi_below_lower_prev = pd.Series(rsi > lower).shift(1).fillna(True)
         signals[rsi <= lower] = SignalType.BUY.value
         
         # Sell when RSI crosses above upper bound

@@ -13,22 +13,26 @@ A comprehensive modular backtesting framework with:
 Author: carso
 """
 
-from .engine import BacktestEngine, BacktestResult
+from .engine import BacktestEngine, BacktestResult, run_backtest, VectorizedBacktestEngine
 from .data import BacktestData, DataSource
-from .strategy import Strategy, Signal, SignalType
+from .strategy import Strategy, Signal, SignalType, create_strategy, STRATEGY_REGISTRY
 from .portfolio import Portfolio, Position, Order, OrderType
 from .metrics import PerformanceMetrics, RiskMetrics
-from .optimization import ParameterOptimizer, GridSearch, WalkForwardAnalysis
-from .visualization import BacktestVisualizer
+from .optimization import ParameterOptimizer, GridSearch, WalkForwardAnalysis, RandomSearch
+from .visualization import BacktestVisualizer, plot_optimization_results, create_backtest_report
 
 __version__ = "1.0.0"
 
 __all__ = [
     "BacktestEngine",
+    "VectorizedBacktestEngine",
+    "run_backtest",
     "BacktestResult",
     "BacktestData",
     "DataSource",
     "Strategy",
+    "create_strategy",
+    "STRATEGY_REGISTRY",
     "Signal",
     "SignalType",
     "Portfolio",
@@ -40,5 +44,8 @@ __all__ = [
     "ParameterOptimizer",
     "GridSearch",
     "WalkForwardAnalysis",
+    "RandomSearch",
     "BacktestVisualizer",
+    "plot_optimization_results",
+    "create_backtest_report",
 ]

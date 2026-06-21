@@ -162,9 +162,13 @@ def _tool_query_db(args: Dict) -> str:
     sql = args.get("sql", "").strip().rstrip(";")
     if not sql:
         return "Error: sql is required"
-    blocked = ["DROP", "DELETE", "INSERT", "UPDATE", "ALTER", "CREATE", "GRANT", "TRUNCATE"]
-    if any(kw in sql.upper() for kw in blocked):
-        return "❌ Only SELECT queries are allowed."
+    import re
+    sql_upper = sql.upper()
+    blocked_patterns = [r"\bDROP\b", r"\bDELETE\b", r"\bINSERT\b", r"\bUPDATE\b", 
+                       r"\bALTER\b", r"\bCREATE\b", r"\bGRANT\b", r"\bTRUNCATE\b", 
+                       r"\bEXEC\b", r"\bEXECUTE\b", r"--", r";"]
+    if any(re.search(pat, sql_upper) for pat in blocked_patterns):
+        return "❌ Only simple SELECT queries are allowed. Modification commands and stacked queries are blocked."
     try:
         import pandas as pd
         from sqlalchemy import create_engine

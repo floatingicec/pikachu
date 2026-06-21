@@ -48,14 +48,14 @@ def run_mass_upsert_test():
         accepted_columns = ['datetime', 'symbol', 'open_price', 'high_price', 'low_price', 'close_price', 'volume', 'open_int', 'volumee', 'close_yield']
         final_df = df.reindex(columns=[c for c in df.columns if c in accepted_columns])
         
-         logger.info("\nFinal DB-ready layout:")
-         logger.debug(f"Final DataFrame:\n{final_df.head(3)}")
+        logger.info("\nFinal DB-ready layout:")
+        logger.debug(f"Final DataFrame:\n{final_df.head(3)}")
         
         # 4. INSTANT UPSERT: Because we migrated to a Unified Long Database (one massive table), 
         # we completely skip looping and upload all 500 stocks to MariaDB in ONE command.
         
-         logger.info("\n4. Mass uploading 500 records to `daily_prices` over testing server `nas-cy`...")
-         logger.info("(Uncomment the SQL engine execution line in example_bql_upsert.py to execute the write!)")
+        logger.info("\n4. Mass uploading 500 records to `daily_prices` over testing server `nas-cy`...")
+        logger.info("(Uncomment the SQL engine execution line in example_bql_upsert.py to execute the write!)")
         
         # engine = create_engine(f"{s_sql.sql_string}daily_data", echo=False)
         # final_df.to_sql('daily_prices', engine, if_exists='append', chunksize=5000, method='multi', index=False)

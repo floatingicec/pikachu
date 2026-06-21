@@ -37,9 +37,9 @@ except ImportError as e:\r
 if old_import in content:
     content = content.replace(old_import, new_import)
     changes += 1
-        logger.info('OK: imports added')
-    else:
-        logger.debug('SKIP: import block not found')
+    logger.info('OK: imports added')
+else:
+    logger.debug('SKIP: import block not found')
 
 # 2. Add entries to SECTIONS list
 old_sections = '    ("\u2639\ufe0f RiskV",             "riskv"),\r\n    ("\U0001f916 AI",                  None),'
@@ -75,9 +75,9 @@ new_titles = '    "cross_asset":  "📊 Cross-Asset Correlation",\r\n    "positi
 if old_titles in content:
     content = content.replace(old_titles, new_titles)
     changes += 1
-        logger.info('OK: SECTION_TITLES updated')
-    else:
-        logger.debug('SKIP: SECTION_TITLES not found')
+    logger.info('OK: SECTION_TITLES updated')
+else:
+    logger.debug('SKIP: SECTION_TITLES not found')
 
 # 4. Add routing in _render_section
 old_routing = '    elif section == "cross_asset":\r\n        render_cross_asset_tab()'
@@ -86,9 +86,9 @@ new_routing = '    elif section == "cross_asset":\r\n        render_cross_asset_
 if old_routing in content:
     content = content.replace(old_routing, new_routing)
     changes += 1
-        logger.info('OK: routing updated')
-    else:
-        logger.debug('SKIP: routing not found')
+    logger.info('OK: routing updated')
+else:
+    logger.debug('SKIP: routing not found')
 
 with open(path, 'w', encoding='utf-8') as f:
     f.write(content)

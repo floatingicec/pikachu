@@ -1,0 +1,1770 @@
+{
+  ".SCSBA Index": {
+    "wind_ticker": "S0057526",
+    "wind_last": 80.4,
+    "candidates_tried": [
+      ".SCSBA Index",
+      "S0057526",
+      "SCSBA"
+    ],
+    "result": "OK"
+  },
+  "AEX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "AEX Index",
+      "AEX.IDX"
+    ],
+    "result": "all null"
+  },
+  "AGG US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "AGG US Equity"
+    ],
+    "result": "all null"
+  },
+  "AS51 Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "AS51 Index",
+      "AS51.IDX",
+      "XJO.AX"
+    ],
+    "result": "all null"
+  },
+  "ASIADOLR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "ASIADOLR Index",
+      "ASIADOLR.IDX"
+    ],
+    "result": "all null"
+  },
+  "AUDJPY Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "AUDJPY Curncy",
+      "AUDJPY.EX"
+    ],
+    "result": "all null"
+  },
+  "AUDNZD Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "AUDNZD Curncy",
+      "AUDNZD.EX"
+    ],
+    "result": "all null"
+  },
+  "AUDUSD Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "AUDUSD Curncy",
+      "AUDUSD.EX"
+    ],
+    "result": "all null"
+  },
+  "AXY Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "AXY Curncy",
+      "AXY.IDX"
+    ],
+    "result": "all null"
+  },
+  "BKLN US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "BKLN US Equity"
+    ],
+    "result": "all null"
+  },
+  "BKX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "BKX Index",
+      "BKX.IDX"
+    ],
+    "result": "all null"
+  },
+  "BND US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "BND US Equity"
+    ],
+    "result": "all null"
+  },
+  "BO1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "BO1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "BXY Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "BXY Curncy",
+      "BXY.IDX"
+    ],
+    "result": "all null"
+  },
+  "C 1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "C 1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "CAC Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "CAC Index",
+      "CAC.IDX"
+    ],
+    "result": "all null"
+  },
+  "CADJPY Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "CADJPY Curncy",
+      "CADJPY.EX"
+    ],
+    "result": "all null"
+  },
+  "CC1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "CC1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "CHFJPY Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "CHFJPY Curncy",
+      "CHFJPY.EX"
+    ],
+    "result": "all null"
+  },
+  "CL1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "CL1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "CL2 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "CL2 Comdty"
+    ],
+    "result": "all null"
+  },
+  "CNH Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "CNH Curncy",
+      "USDCNH.EX",
+      "CNH.EX",
+      "USCNH.EX",
+      "CNH.FX"
+    ],
+    "result": "all null"
+  },
+  "CNH+12M Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "CNH+12M Curncy",
+      "CNH1Y.FX",
+      "USDCNH1Y.EX",
+      "CNHF12.EX"
+    ],
+    "result": "all null"
+  },
+  "CNRR007 Index": {
+    "wind_ticker": "M0066350",
+    "wind_last": 2323.0,
+    "candidates_tried": [
+      "CNRR007 Index",
+      "M0066350",
+      "CNRR007"
+    ],
+    "result": "OK"
+  },
+  "CO1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "CO1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "CO2 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "CO2 Comdty"
+    ],
+    "result": "all null"
+  },
+  "CT1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "CT1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "CVIX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "CVIX Index",
+      "CVIX.IDX"
+    ],
+    "result": "all null"
+  },
+  "DA1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "DA1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "DAX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "DAX Index",
+      "DAX.GI",
+      "DAX.IDX"
+    ],
+    "result": "all null"
+  },
+  "DXY Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "DXY Curncy",
+      "DXY.IDX",
+      "USDOLLAR.IDX"
+    ],
+    "result": "all null"
+  },
+  "EFBF3M Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "EFBF3M Index",
+      "EFBF3M.HK"
+    ],
+    "result": "all null"
+  },
+  "EMB US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "EMB US Equity"
+    ],
+    "result": "all null"
+  },
+  "EUA1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "EUA1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "EURCHF Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "EURCHF Curncy",
+      "EURCHF.EX"
+    ],
+    "result": "all null"
+  },
+  "EURGBP Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "EURGBP Curncy",
+      "EURGBP.EX"
+    ],
+    "result": "all null"
+  },
+  "EURJPY Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "EURJPY Curncy",
+      "EURJPY.EX"
+    ],
+    "result": "all null"
+  },
+  "EURNOK Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "EURNOK Curncy",
+      "EURNOK.EX"
+    ],
+    "result": "all null"
+  },
+  "EURSEK Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "EURSEK Curncy",
+      "EURSEK.EX"
+    ],
+    "result": "all null"
+  },
+  "EURUSD Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "EURUSD Curncy",
+      "EURUSD.EX"
+    ],
+    "result": "all null"
+  },
+  "EVZ Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "EVZ Curncy",
+      "EVZ.IDX"
+    ],
+    "result": "all null"
+  },
+  "FCCNYFIX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "FCCNYFIX Index",
+      "FCCNYFIX.FX",
+      "CNYFIX.FX"
+    ],
+    "result": "all null"
+  },
+  "FTSEMIB Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "FTSEMIB Index",
+      "FTSEMIB.IDX"
+    ],
+    "result": "all null"
+  },
+  "GACGB10 Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GACGB10 Index"
+    ],
+    "result": "all null"
+  },
+  "GACGB2YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GACGB2YR Index"
+    ],
+    "result": "all null"
+  },
+  "GBPJPY Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GBPJPY Curncy",
+      "GBPJPY.EX"
+    ],
+    "result": "all null"
+  },
+  "GBPUSD Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GBPUSD Curncy",
+      "GBPUSD.EX"
+    ],
+    "result": "all null"
+  },
+  "GC1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GC1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "GC2 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GC2 Comdty"
+    ],
+    "result": "all null"
+  },
+  "GCAN10YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GCAN10YR Index"
+    ],
+    "result": "all null"
+  },
+  "GCNY10YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GCNY10YR Index"
+    ],
+    "result": "all null"
+  },
+  "GCNY2YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GCNY2YR Index"
+    ],
+    "result": "all null"
+  },
+  "GDBR10 Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GDBR10 Index"
+    ],
+    "result": "all null"
+  },
+  "GDBR2YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GDBR2YR Index"
+    ],
+    "result": "all null"
+  },
+  "GIND10YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GIND10YR Index"
+    ],
+    "result": "all null"
+  },
+  "GJGB10 Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GJGB10 Index"
+    ],
+    "result": "all null"
+  },
+  "GJGB2YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GJGB2YR Index"
+    ],
+    "result": "all null"
+  },
+  "GSWISS10 Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GSWISS10 Index"
+    ],
+    "result": "all null"
+  },
+  "GUKG10 Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GUKG10 Index"
+    ],
+    "result": "all null"
+  },
+  "GUKG2YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GUKG2YR Index"
+    ],
+    "result": "all null"
+  },
+  "GVZ Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "GVZ Index",
+      "GVZ.IDX"
+    ],
+    "result": "all null"
+  },
+  "HDDR1T Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HDDR1T Curncy",
+      "HDDR1T.HK"
+    ],
+    "result": "all null"
+  },
+  "HG1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HG1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "HG2 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HG2 Comdty"
+    ],
+    "result": "all null"
+  },
+  "HI1 Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HI1 Index",
+      "HI1.IDX"
+    ],
+    "result": "all null"
+  },
+  "HIHD03M Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HIHD03M Index",
+      "HIHD03M.HK"
+    ],
+    "result": "all null"
+  },
+  "HKD CNR Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HKD CNR Curncy",
+      "HKDCNR.FX"
+    ],
+    "result": "all null"
+  },
+  "HKD+12M FMD Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HKD+12M FMD Curncy",
+      "HKD12M.FX"
+    ],
+    "result": "all null"
+  },
+  "HKD+3M FMD Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HKD+3M FMD Curncy",
+      "HKD3M.FX"
+    ],
+    "result": "all null"
+  },
+  "HKDCNY3M Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HKDCNY3M Curncy",
+      "HKDCNY3M.FX"
+    ],
+    "result": "all null"
+  },
+  "HKDI3M Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HKDI3M Index",
+      "HKDI3M.HK"
+    ],
+    "result": "all null"
+  },
+  "HKSCSH.WI": {
+    "wind_ticker": "M0017126",
+    "wind_last": 50.0,
+    "candidates_tried": [
+      "HKSCSH.WI",
+      "M0017126",
+      "HKSCSH"
+    ],
+    "result": "OK"
+  },
+  "HO1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HO1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "HO2 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HO2 Comdty"
+    ],
+    "result": "all null"
+  },
+  "HSCEI Index": {
+    "wind_ticker": "HSCEI.HI",
+    "wind_last": 8436.63,
+    "candidates_tried": [
+      "HSCEI Index",
+      "HSCEI.HI"
+    ],
+    "result": "OK"
+  },
+  "HSI Index": {
+    "wind_ticker": "HSI.HI",
+    "wind_last": 24961.95,
+    "candidates_tried": [
+      "HSI Index",
+      "HSI.HI",
+      "HSI.IDX"
+    ],
+    "result": "OK"
+  },
+  "HYG US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "HYG US Equity"
+    ],
+    "result": "all null"
+  },
+  "IBEX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "IBEX Index",
+      "IBEX.IDX"
+    ],
+    "result": "all null"
+  },
+  "JNK US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "JNK US Equity"
+    ],
+    "result": "all null"
+  },
+  "KC1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "KC1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "KOSPI Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "KOSPI Index",
+      "KS11.IDX",
+      "KOSPI.IDX"
+    ],
+    "result": "all null"
+  },
+  "LA1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "LA1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "LB1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "LB1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "LL1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "LL1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "LMAHDS03 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "LMAHDS03 Comdty"
+    ],
+    "result": "all null"
+  },
+  "LMCADS03 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "LMCADS03 Comdty"
+    ],
+    "result": "all null"
+  },
+  "LMNIS03 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "LMNIS03 Comdty"
+    ],
+    "result": "all null"
+  },
+  "LMZNS03 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "LMZNS03 Comdty"
+    ],
+    "result": "all null"
+  },
+  "LN1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "LN1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "LP1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "LP1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "LQD US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "LQD US Equity"
+    ],
+    "result": "all null"
+  },
+  "LT1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "LT1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "LX1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "LX1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "M0017126.WI": {
+    "wind_ticker": "M0017126",
+    "wind_last": 50.0,
+    "candidates_tried": [
+      "M0017126.WI",
+      "M0017126"
+    ],
+    "result": "OK"
+  },
+  "MOVE Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "MOVE Index",
+      "MOVE.IDX"
+    ],
+    "result": "all null"
+  },
+  "MUB US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "MUB US Equity"
+    ],
+    "result": "all null"
+  },
+  "NDX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "NDX Index",
+      "NDX.IDX"
+    ],
+    "result": "all null"
+  },
+  "NG1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "NG1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "NG2 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "NG2 Comdty"
+    ],
+    "result": "all null"
+  },
+  "NIFTY Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "NIFTY Index",
+      "NIFTY.BO"
+    ],
+    "result": "all null"
+  },
+  "NKY Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "NKY Index",
+      "N225.IDX",
+      "NKY.IDX"
+    ],
+    "result": "all null"
+  },
+  "NZDJPY Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "NZDJPY Curncy",
+      "NZDJPY.EX"
+    ],
+    "result": "all null"
+  },
+  "NZDUSD Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "NZDUSD Curncy",
+      "NZDUSD.EX"
+    ],
+    "result": "all null"
+  },
+  "OJ1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "OJ1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "OMX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "OMX Index",
+      "OMX.IDX"
+    ],
+    "result": "all null"
+  },
+  "OVX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "OVX Index",
+      "OVX.IDX"
+    ],
+    "result": "all null"
+  },
+  "PA1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "PA1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "PA2 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "PA2 Comdty"
+    ],
+    "result": "all null"
+  },
+  "PL1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "PL1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "PL2 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "PL2 Comdty"
+    ],
+    "result": "all null"
+  },
+  "QS1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "QS1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "QS2 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "QS2 Comdty"
+    ],
+    "result": "all null"
+  },
+  "RR1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "RR1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "RTY Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "RTY Index",
+      "RTY.IDX"
+    ],
+    "result": "all null"
+  },
+  "S 1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "S 1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "S2707371.WI": {
+    "wind_ticker": "S2707371",
+    "wind_last": 396970.0,
+    "candidates_tried": [
+      "S2707371.WI",
+      "S2707371"
+    ],
+    "result": "OK"
+  },
+  "SB1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "SB1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "SENSEX Index": {
+    "wind_ticker": "SENSEX.BO",
+    "wind_last": 74243.34,
+    "candidates_tried": [
+      "SENSEX Index",
+      "SENSEX.BO",
+      "BSE30.BO"
+    ],
+    "result": "OK"
+  },
+  "SET Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "SET Index",
+      "SET.BK",
+      "SETI.BK"
+    ],
+    "result": "all null"
+  },
+  "SF1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "SF1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "SHCOMP Index": {
+    "wind_ticker": "000001.SH",
+    "wind_last": 4027.7362,
+    "candidates_tried": [
+      "SHCOMP Index",
+      "000001.SH",
+      "SHCOMP.SS",
+      "SSE.A"
+    ],
+    "result": "OK"
+  },
+  "SHSCNC.WI": {
+    "wind_ticker": "S2707371",
+    "wind_last": 396970.0,
+    "candidates_tried": [
+      "SHSCNC.WI",
+      "S2707371",
+      "SHSCNC"
+    ],
+    "result": "OK"
+  },
+  "SHYG US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "SHYG US Equity"
+    ],
+    "result": "all null"
+  },
+  "SI1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "SI1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "SI2 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "SI2 Comdty"
+    ],
+    "result": "all null"
+  },
+  "SM1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "SM1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "SMI Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "SMI Index",
+      "SMI.IDX"
+    ],
+    "result": "all null"
+  },
+  "SOX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "SOX Index",
+      "SOX.IDX"
+    ],
+    "result": "all null"
+  },
+  "SPX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "SPX Index",
+      "SPX.IDX",
+      "GSPC.IDX"
+    ],
+    "result": "all null"
+  },
+  "STI Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "STI Index",
+      "STI.SI",
+      "FSSTI.SI"
+    ],
+    "result": "all null"
+  },
+  "SX5E Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "SX5E Index",
+      "SX5E.IDX",
+      "EURO50.IDX"
+    ],
+    "result": "all null"
+  },
+  "TIP US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "TIP US Equity"
+    ],
+    "result": "all null"
+  },
+  "TLT US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "TLT US Equity"
+    ],
+    "result": "all null"
+  },
+  "TOPIX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "TOPIX Index",
+      "TOPX.IDX"
+    ],
+    "result": "all null"
+  },
+  "TTF1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "TTF1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "TWSE Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "TWSE Index",
+      "TWSE.IDX",
+      "TWII.IDX"
+    ],
+    "result": "all null"
+  },
+  "UKG1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "UKG1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "UKX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "UKX Index",
+      "UKX.IDX",
+      "FTSE100.IDX"
+    ],
+    "result": "all null"
+  },
+  "USDARS Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDARS Curncy",
+      "USDARS.EX"
+    ],
+    "result": "all null"
+  },
+  "USDBRL Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDBRL Curncy",
+      "USDBRL.EX"
+    ],
+    "result": "all null"
+  },
+  "USDCAD Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDCAD Curncy",
+      "USDCAD.EX"
+    ],
+    "result": "all null"
+  },
+  "USDCHF Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDCHF Curncy",
+      "USDCHF.EX"
+    ],
+    "result": "all null"
+  },
+  "USDCLP Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDCLP Curncy",
+      "USDCLP.EX"
+    ],
+    "result": "all null"
+  },
+  "USDCNH Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDCNH Curncy",
+      "USDCNH.EX"
+    ],
+    "result": "all null"
+  },
+  "USDCOP Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDCOP Curncy",
+      "USDCOP.EX"
+    ],
+    "result": "all null"
+  },
+  "USDCZK Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDCZK Curncy",
+      "USDCZK.EX"
+    ],
+    "result": "all null"
+  },
+  "USDHUF Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDHUF Curncy",
+      "USDHUF.EX"
+    ],
+    "result": "all null"
+  },
+  "USDIDR Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDIDR Curncy",
+      "USDIDR.EX"
+    ],
+    "result": "all null"
+  },
+  "USDILS Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDILS Curncy",
+      "USDILS.EX"
+    ],
+    "result": "all null"
+  },
+  "USDINR Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDINR Curncy",
+      "USDINR.EX"
+    ],
+    "result": "all null"
+  },
+  "USDJPY Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDJPY Curncy",
+      "USDJPY.EX"
+    ],
+    "result": "all null"
+  },
+  "USDKRW Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDKRW Curncy",
+      "USDKRW.EX"
+    ],
+    "result": "all null"
+  },
+  "USDMXN Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDMXN Curncy",
+      "USDMXN.EX"
+    ],
+    "result": "all null"
+  },
+  "USDMYR Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDMYR Curncy",
+      "USDMYR.EX"
+    ],
+    "result": "all null"
+  },
+  "USDNOK Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDNOK Curncy",
+      "USDNOK.EX"
+    ],
+    "result": "all null"
+  },
+  "USDPEN Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDPEN Curncy",
+      "USDPEN.EX"
+    ],
+    "result": "all null"
+  },
+  "USDPHP Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDPHP Curncy",
+      "USDPHP.EX"
+    ],
+    "result": "all null"
+  },
+  "USDPLN Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDPLN Curncy",
+      "USDPLN.EX"
+    ],
+    "result": "all null"
+  },
+  "USDRON Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDRON Curncy",
+      "USDRON.EX"
+    ],
+    "result": "all null"
+  },
+  "USDSAR Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDSAR Curncy",
+      "USDSAR.EX"
+    ],
+    "result": "all null"
+  },
+  "USDSEK Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDSEK Curncy",
+      "USDSEK.EX"
+    ],
+    "result": "all null"
+  },
+  "USDSGD Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDSGD Curncy",
+      "USDSGD.EX"
+    ],
+    "result": "all null"
+  },
+  "USDTHB Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDTHB Curncy",
+      "USDTHB.EX"
+    ],
+    "result": "all null"
+  },
+  "USDTRY Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDTRY Curncy",
+      "USDTRY.EX"
+    ],
+    "result": "all null"
+  },
+  "USDTWD Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDTWD Curncy",
+      "USDTWD.EX"
+    ],
+    "result": "all null"
+  },
+  "USDVND Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDVND Curncy",
+      "USDVND.EX"
+    ],
+    "result": "all null"
+  },
+  "USDZAR Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USDZAR Curncy",
+      "USDZAR.EX"
+    ],
+    "result": "all null"
+  },
+  "USGG10YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USGG10YR Index"
+    ],
+    "result": "all null"
+  },
+  "USGG20YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USGG20YR Index"
+    ],
+    "result": "all null"
+  },
+  "USGG2YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USGG2YR Index"
+    ],
+    "result": "all null"
+  },
+  "USGG30YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USGG30YR Index"
+    ],
+    "result": "all null"
+  },
+  "USGG3YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USGG3YR Index"
+    ],
+    "result": "all null"
+  },
+  "USGG5YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USGG5YR Index"
+    ],
+    "result": "all null"
+  },
+  "USGG7YR Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USGG7YR Index"
+    ],
+    "result": "all null"
+  },
+  "USGGBE02 Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USGGBE02 Index"
+    ],
+    "result": "all null"
+  },
+  "USGGBE05 Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USGGBE05 Index"
+    ],
+    "result": "all null"
+  },
+  "USGGBE10 Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USGGBE10 Index"
+    ],
+    "result": "all null"
+  },
+  "USGGBE30 Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USGGBE30 Index"
+    ],
+    "result": "all null"
+  },
+  "USSW10 Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USSW10 Curncy"
+    ],
+    "result": "all null"
+  },
+  "USSW2 Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USSW2 Curncy"
+    ],
+    "result": "all null"
+  },
+  "USSW30 Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USSW30 Curncy"
+    ],
+    "result": "all null"
+  },
+  "USSW5 Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "USSW5 Curncy"
+    ],
+    "result": "all null"
+  },
+  "V2X Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "V2X Index",
+      "V2X.IDX"
+    ],
+    "result": "all null"
+  },
+  "VIX Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "VIX Index",
+      "VIX.IDX",
+      "VIX.FX"
+    ],
+    "result": "all null"
+  },
+  "VIX1Y Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "VIX1Y Index",
+      "VIX1Y.IDX"
+    ],
+    "result": "all null"
+  },
+  "VIX3M Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "VIX3M Index",
+      "VIX3M.IDX"
+    ],
+    "result": "all null"
+  },
+  "VIX6M Index": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "VIX6M Index",
+      "VIX6M.IDX"
+    ],
+    "result": "all null"
+  },
+  "W 1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "W 1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "XAG Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XAG Curncy"
+    ],
+    "result": "all null"
+  },
+  "XAU Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XAU Curncy"
+    ],
+    "result": "all null"
+  },
+  "XB1 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XB1 Comdty"
+    ],
+    "result": "all null"
+  },
+  "XB2 Comdty": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XB2 Comdty"
+    ],
+    "result": "all null"
+  },
+  "XLB US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XLB US Equity"
+    ],
+    "result": "all null"
+  },
+  "XLC US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XLC US Equity"
+    ],
+    "result": "all null"
+  },
+  "XLE US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XLE US Equity"
+    ],
+    "result": "all null"
+  },
+  "XLF US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XLF US Equity"
+    ],
+    "result": "all null"
+  },
+  "XLI US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XLI US Equity"
+    ],
+    "result": "all null"
+  },
+  "XLK US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XLK US Equity"
+    ],
+    "result": "all null"
+  },
+  "XLP US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XLP US Equity"
+    ],
+    "result": "all null"
+  },
+  "XLRE US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XLRE US Equity"
+    ],
+    "result": "all null"
+  },
+  "XLU US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XLU US Equity"
+    ],
+    "result": "all null"
+  },
+  "XLV US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XLV US Equity"
+    ],
+    "result": "all null"
+  },
+  "XLY US Equity": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XLY US Equity"
+    ],
+    "result": "all null"
+  },
+  "XPD Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XPD Curncy"
+    ],
+    "result": "all null"
+  },
+  "XPT Curncy": {
+    "wind_ticker": null,
+    "wind_last": null,
+    "candidates_tried": [
+      "XPT Curncy"
+    ],
+    "result": "all null"
+  }
+}

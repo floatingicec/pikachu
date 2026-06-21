@@ -1,0 +1,57 @@
+{
+    "KRW_Kalman_Flow": {
+        "strategy_type": "KRWFlowBasketSignal",
+        "target_ticker": "KWN+1M Curncy",
+        "params": {
+            "rolling_window": 60,
+            "method": "kalman",
+            "z_window": 20
+        },
+        "description": "Extracts idiosyncratic KRW flow against an Asian basket using a Kalman Filter."
+    },
+    "SPX_Vol_Premium": {
+        "strategy_type": "VolatilityRiskPremium",
+        "target_ticker": "SPX Index",
+        "params": {
+            "rv_window": 20,
+            "z_threshold": 1.5
+        },
+        "description": "Sells implied volatility when the premium over 20-day realized volatility exceeds 1.5 std devs."
+    },
+    "EM_FX_Carry_to_Vol": {
+        "strategy_type": "cross_sectional_carry",
+        "target_ticker": "EM_FX_BASKET",
+        "params": {
+            "yield_tenor": "3M",
+            "vol_type": "implied_ATM",
+            "vol_lookback_days": 90,
+            "top_n": 3,
+            "bottom_n": 3,
+            "weighting_scheme": "inverse_volatility"
+        },
+        "description": "Citi EM FX Sharpe Carry: Long top 3 and short bottom 3 EM currencies ranked by 3M yield divided by 3M ATM implied volatility."
+    },
+    "EM_Rates_US_Beta_Hedge": {
+        "strategy_type": "macro_beta_overlay",
+        "target_ticker": "EM_LOCAL_BOND_BASKET",
+        "params": {
+            "beta_benchmark": "US10Y",
+            "beta_lookback_days": 120,
+            "us_rates_trend_fast_sma": 21,
+            "us_rates_trend_slow_sma": 63,
+            "vulnerability_threshold": 0.6
+        },
+        "description": "Adjusts EM local duration exposure based on historical beta to US 10Y Treasury yields. Shorts high-beta EM curves when US rates are trending higher."
+    },
+    "EM_FX_Terms_Of_Trade_Mom": {
+        "strategy_type": "fundamental_momentum",
+        "target_ticker": "EM_FX_BASKET",
+        "params": {
+            "tot_proxy": "commodity_export_import_ratio",
+            "z_score_lookback_months": 36,
+            "entry_z_score": 1.5,
+            "exit_z_score": 0.5
+        },
+        "description": "Terms of Trade fundamental signal. Goes long EM currencies experiencing positive ToT shocks (Z-score > 1.5) and closes on mean reversion."
+    }
+}

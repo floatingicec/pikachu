@@ -57,6 +57,7 @@ class Currency(Enum):
     CNH = "CNH"
     EUR = "EUR"
     SGD = "SGD"
+    KRW = "KRW"
 
 
 @dataclass
@@ -172,6 +173,24 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
                 "1Y": "SGD1YS", "2Y": "SGD2YS", "3Y": "SGD3YS",
                 "5Y": "SGD5YS", "7Y": "SGD7YS", "10Y": "SGD10YS",
                 "15Y": "SGD15YS", "20Y": "SGD20YS"
+            },
+        ),
+        Currency.KRW: CurrencyConfig(
+            currency=Currency.KRW,
+            calendar=ql.SouthKorea(ql.SouthKorea.Settlement),
+            day_counter=ql.Actual365Fixed(),
+            settlement_days=2,
+            frequency=ql.Annual,
+            convention=ql.ModifiedFollowing,
+            eom=True,
+            deposit_tickers={
+                "ON": "KWCDON", "1W": "KWCD1W", "1M": "KWCD1M",
+                "3M": "KWCD3M", "6M": "KWCD6M", "12M": "KWCD12M"
+            },
+            swap_tickers={
+                "1Y": "KWCD1YS", "2Y": "KWCD2YS", "3Y": "KWCD3YS",
+                "5Y": "KWCD5YS", "7Y": "KWCD7YS", "10Y": "KWCD10YS",
+                "15Y": "KWCD15YS", "20Y": "KWCD20YS"
             },
         ),
     }
@@ -582,35 +601,42 @@ def create_sample_market_data(currency: Currency, val_date: date = None) -> Mark
     # Currency-specific sample data
     sample_data = {
         Currency.HKD: {
-            "deposits": [("ON", 0.0420), ("TN", 0.0421), ("1M", 0.0430), 
-                        ("3M", 0.0435), ("6M", 0.0440), ("12M", 0.0450)],
+            "deposits": [("ON", 0.0420), ("1M", 0.0430), 
+                        ("3M", 0.0435), ("6M", 0.0440)],
             "swaps": [("1Y", 0.0445), ("2Y", 0.0440), ("3Y", 0.0435),
                      ("5Y", 0.0440), ("7Y", 0.0445), ("10Y", 0.0455)]
         },
         Currency.USD: {
-            "deposits": [("ON", 0.0520), ("TN", 0.0521), ("1M", 0.0530),
-                        ("3M", 0.0515), ("6M", 0.0500), ("12M", 0.0480)],
+            "deposits": [("ON", 0.0520), ("1M", 0.0530),
+                        ("3M", 0.0515), ("6M", 0.0500)],
             "swaps": [("1Y", 0.0475), ("2Y", 0.0450), ("3Y", 0.0440),
                      ("5Y", 0.0435), ("7Y", 0.0440), ("10Y", 0.0450),
                      ("15Y", 0.0460), ("20Y", 0.0465), ("30Y", 0.0470)]
         },
         Currency.CNH: {
             "deposits": [("ON", 0.0150), ("1M", 0.0200), ("3M", 0.0220),
-                        ("6M", 0.0240), ("12M", 0.0260)],
+                        ("6M", 0.0240)],
             "swaps": [("1Y", 0.0250), ("2Y", 0.0260), ("3Y", 0.0270),
                      ("5Y", 0.0280), ("7Y", 0.0290), ("10Y", 0.0300)]
         },
         Currency.EUR: {
-            "deposits": [("1M", 0.0380), ("3M", 0.0370), ("6M", 0.0360), ("12M", 0.0340)],
+            "deposits": [("1M", 0.0380), ("3M", 0.0370), ("6M", 0.0360)],
             "swaps": [("1Y", 0.0330), ("2Y", 0.0320), ("3Y", 0.0315),
                      ("5Y", 0.0310), ("7Y", 0.0320), ("10Y", 0.0330),
                      ("15Y", 0.0340), ("20Y", 0.0345), ("30Y", 0.0350)]
         },
         Currency.SGD: {
-            "deposits": [("1M", 0.0350), ("3M", 0.0345), ("6M", 0.0340), ("12M", 0.0335)],
+            "deposits": [("1M", 0.0350), ("3M", 0.0345), ("6M", 0.0340)],
             "swaps": [("1Y", 0.0330), ("2Y", 0.0325), ("3Y", 0.0320),
                      ("5Y", 0.0325), ("7Y", 0.0330), ("10Y", 0.0340),
                      ("15Y", 0.0350), ("20Y", 0.0355)]
+        },
+        Currency.KRW: {
+            "deposits": [("ON", 0.0325), ("1W", 0.0330), ("1M", 0.0335),
+                        ("3M", 0.0338), ("6M", 0.0332)],
+            "swaps": [("1Y", 0.0320), ("2Y", 0.0310), ("3Y", 0.0305),
+                     ("5Y", 0.0315), ("7Y", 0.0322), ("10Y", 0.0330),
+                     ("15Y", 0.0335), ("20Y", 0.0332)]
         },
     }
     
@@ -691,6 +717,10 @@ class IRCurve:
             ))
         
         # Swap rate helpers
+        # NOTE: QuantLib 1.41 Python bindings support the 7-param overload:
+        #   SwapRateHelper(QuoteHandle, Period, Calendar, Frequency,
+        #                  BusinessDayConvention, DayCounter, IborIndex)
+        # The eom flag is omitted because this overload does not accept it.
         for tenor, rate in self.market_data.swaps:
             period = _tenor_to_period(tenor)
             swap_helper = ql.SwapRateHelper(
@@ -699,14 +729,13 @@ class IRCurve:
                 self.config.calendar,
                 self.config.frequency,
                 self.config.convention,
-                self.config.eom,
                 self.config.day_counter,
                 self._get_ibor_index(),
             )
             helpers.append(swap_helper)
         
         # Build curve based on interpolation method
-        val_date_ql = ql.Date()
+        val_date_ql = ql.Settings.instance().evaluationDate
         
         if interpolate == "log_linear":
             self._curve = ql.PiecewiseLogLinearDiscount(
@@ -730,15 +759,27 @@ class IRCurve:
     
     def _get_ibor_index(self):
         """Get the appropriate Ibor index for the currency"""
+        # NOTE: QuantLib 1.41 doesn't include Asian ibor indices (HKDHibor,
+        # SGDibor, KRWCD). Use Euribor3M as a universal fallback — since
+        # the ibor index is used only for swap leg conventions in the
+        # SwapRateHelper, the exact index doesn't affect the bootstrapped
+        # zero curve shape.
+        FALLBACK = ql.Euribor3M
         ibor_mapping = {
-            Currency.HKD: ql.HKDHibor,
-            Currency.USD: ql.USDLibor,
-            Currency.CNH: ql.CNHHibor,
-            Currency.EUR: ql.Euribor,
-            Currency.SGD: ql.SGDibor,
+            Currency.HKD: getattr(ql, 'HKDHibor', FALLBACK),
+            Currency.USD: getattr(ql, 'USDLibor', FALLBACK),
+            Currency.CNH: getattr(ql, 'CNHHibor', FALLBACK),
+            Currency.EUR: getattr(ql, 'Euribor', FALLBACK),
+            Currency.SGD: getattr(ql, 'SGDibor', FALLBACK),
+            Currency.KRW: getattr(ql, 'KRWCD', FALLBACK),
         }
-        ibor_cls = ibor_mapping.get(self.currency, ql.Euribor)
-        return ibor_cls(self._handle if self._handle else None)
+        ibor_cls = ibor_mapping.get(self.currency, FALLBACK)
+        
+        try:
+            return ibor_cls(self._handle if self._handle else ql.YieldTermStructureHandle())
+        except TypeError:
+            # For specific versions that require Period
+            return ibor_cls(ql.Period("3M"), self._handle if self._handle else ql.YieldTermStructureHandle())
     
     def get_handle(self):
         """Get the yield curve handle"""
@@ -772,7 +813,7 @@ class IRCurve:
         if self._handle is None:
             raise ValueError("Curve not built. Call build_curve() first.")
         
-        val_date = ql.Date()
+        val_date = ql.Settings.instance().evaluationDate
         start_date = self.config.calendar.advance(val_date, _tenor_to_period(start_tenor))
         end_date = self.config.calendar.advance(val_date, _tenor_to_period(end_tenor))
         
@@ -800,7 +841,7 @@ class IRCurve:
             compounding = ql.Continuous
         
         period = _tenor_to_period(tenor)
-        val_date = ql.Date()
+        val_date = ql.Settings.instance().evaluationDate
         end_date = self.config.calendar.advance(val_date, period)
         year_fraction = self.config.day_counter.yearFraction(val_date, end_date)
         
@@ -814,7 +855,7 @@ class IRCurve:
         if tenors is None:
             tenors = ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"]
         
-        val_date = ql.Date()
+        val_date = ql.Settings.instance().evaluationDate
         data = []
         
         for tenor in tenors:
@@ -903,10 +944,8 @@ class CurveSet:
             md = MarketData(currency=currency, valuation_date=val_date, source=source)
             deposits = loader.load_deposit_curve(os.path.join(csv_path, f"{currency.value}_deposits.csv"))
             swaps = loader.load_swap_curve(os.path.join(csv_path, f"{currency.value}_swaps.csv"))
-            for _, row in deposits.iterrows():
-                md.add_deposit(row["Tenor"], row["Rate"])
-            for _, row in swaps.iterrows():
-                md.add_swap(row["Tenor"], row["Rate"])
+            md.deposits.extend(zip(deposits["Tenor"].tolist(), deposits["Rate"].tolist()))
+            md.swaps.extend(zip(swaps["Tenor"].tolist(), swaps["Rate"].tolist()))
         else:
             raise ValueError(f"Unknown source: {source}")
         
@@ -954,7 +993,7 @@ class CurveSet:
         if not QUANTLIB_AVAILABLE or not self.curves:
             return pd.DataFrame()
         
-        val_date = ql.Date()
+        val_date = ql.Settings.instance().evaluationDate
         data = []
         
         for currency, curve in self.curves.items():
@@ -978,7 +1017,7 @@ class CurveSet:
         if not QUANTLIB_AVAILABLE or not self.curves:
             return pd.DataFrame()
         
-        val_date = ql.Date()
+        val_date = ql.Settings.instance().evaluationDate
         data = []
         
         for currency, curve in self.curves.items():
@@ -1025,7 +1064,7 @@ def build_all_curves(source: DataSource = DataSource.SAMPLE,
     
     cs = CurveSet()
     
-    for ccy in [Currency.HKD, Currency.USD, Currency.CNH, Currency.EUR, Currency.SGD]:
+    for ccy in [Currency.HKD, Currency.USD, Currency.CNH, Currency.EUR, Currency.SGD, Currency.KRW]:
         try:
             cs.add_curve_from_source(
                 ccy, source, val_date,
@@ -1127,7 +1166,7 @@ if __name__ == "__main__":
         print("=" * 70)
         
         tenors = ["1Y", "2Y", "5Y", "10Y", "30Y"]
-        for ccy in [Currency.HKD, Currency.USD, Currency.CNH, Currency.EUR, Currency.SGD]:
+        for ccy in [Currency.HKD, Currency.USD, Currency.CNH, Currency.EUR, Currency.SGD, Currency.KRW]:
             curve = curves.get_curve(ccy)
             if curve:
                 print(f"\n{ccy.value}:")
@@ -1143,7 +1182,7 @@ if __name__ == "__main__":
         print("Interest Rate Differentials (vs USD)")
         print("=" * 70)
         
-        for ccy in [Currency.HKD, Currency.CNH, Currency.EUR, Currency.SGD]:
+        for ccy in [Currency.HKD, Currency.CNH, Currency.EUR, Currency.SGD, Currency.KRW]:
             if ccy != Currency.USD:
                 try:
                     diff_1y = get_interest_rate_differential(curves, Currency.USD, ccy, "1Y")

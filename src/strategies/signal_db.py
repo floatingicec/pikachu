@@ -6,7 +6,7 @@ Handles persistence of signals, outcomes, and performance metrics.
 
 from __future__ import annotations
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 import pandas as pd
 from datetime import datetime
 from typing import Optional, List
@@ -18,7 +18,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-DB_NAME = "quant_signals"
+DB_NAME = 'pikachu_v2'
 
 # =============================================================================
 # Database Initialization
@@ -26,7 +26,8 @@ DB_NAME = "quant_signals"
 
 def init_db():
     """Create quant_signals database and all tables if they don't exist."""
-    engine = create_engine(sql_maria, echo=False)
+    from src.core.db_pool import get_pooled_engine
+    engine = get_pooled_engine('', 'maria')
     
     with engine.connect() as conn:
         conn.execute(text(f"CREATE DATABASE IF NOT EXISTS {DB_NAME}"))
@@ -80,7 +81,7 @@ def init_db():
         """))
         conn.commit()
         
-    engine.dispose()
+    # Engine managed by pool — no dispose needed
     logger.info(f"[signal_db] Database '{DB_NAME}' initialized.")
 
 # =============================================================================
@@ -89,7 +90,8 @@ def init_db():
 
 def save_signal(sig: Signal) -> bool:
     """Save a single Signal to the database."""
-    engine = create_engine(sql_maria, echo=False)
+    from src.core.db_pool import get_pooled_engine
+    engine = get_pooled_engine('', 'maria')
     try:
         meta_str = json.dumps(sig.meta, default=str)
         with engine.connect() as conn:
@@ -114,11 +116,11 @@ def save_signal(sig: Signal) -> bool:
                 "meta": meta_str,
             })
             conn.commit()
-        engine.dispose()
+        pass  # Engine managed by pool
         return True
     except Exception as e:
         logger.error(f"[signal_db] save_signal error: {e}")
-        engine.dispose()
+        pass  # Engine managed by pool
         return False
 
 
@@ -126,7 +128,8 @@ def save_signals_batch(signals: List[Signal]) -> int:
     """Save multiple signals. Returns count saved."""
     if not signals:
         return 0
-    engine = create_engine(sql_maria, echo=False)
+    from src.core.db_pool import get_pooled_engine
+    engine = get_pooled_engine('', 'maria')
     saved = 0
     try:
         for sig in signals:
@@ -158,26 +161,28 @@ def save_signals_batch(signals: List[Signal]) -> int:
             except Exception:
                 pass
     finally:
-        engine.dispose()
+        pass  # Engine managed by pool
     return saved
 
 
 def get_active_signals() -> pd.DataFrame:
     """Return all active (non-closed) signals."""
-    engine = create_engine(sql_maria, echo=False)
+    from src.core.db_pool import get_pooled_engine
+    engine = get_pooled_engine('', 'maria')
     try:
         df = pd.read_sql(text(f"SELECT * FROM {DB_NAME}.signals WHERE status='active' ORDER BY timestamp DESC"), engine)
-        engine.dispose()
+        pass  # Engine managed by pool
         return df
     except Exception as e:
         logger.error(f"[signal_db] get_active_signals error: {e}")
-        engine.dispose()
+        pass  # Engine managed by pool
         return pd.DataFrame()
 
 
 def get_signal_history(asset: Optional[str] = None, strategy: Optional[str] = None, days: int = 90) -> pd.DataFrame:
     """Return signal history, optionally filtered by asset/strategy."""
-    engine = create_engine(sql_maria, echo=False)
+    from src.core.db_pool import get_pooled_engine
+    engine = get_pooled_engine('', 'maria')
     try:
         query = f"SELECT * FROM {DB_NAME}.signals WHERE timestamp >= DATE_SUB(NOW(), INTERVAL :days DAY)"
         params = {"days": days}
@@ -189,11 +194,11 @@ def get_signal_history(asset: Optional[str] = None, strategy: Optional[str] = No
             params["strategy"] = strategy
         query += " ORDER BY timestamp DESC"
         df = pd.read_sql(text(query), engine, params=params)
-        engine.dispose()
+        pass  # Engine managed by pool
         return df
     except Exception as e:
         logger.error(f"[signal_db] get_signal_history error: {e}")
-        engine.dispose()
+        pass  # Engine managed by pool
         return pd.DataFrame()
 
 
@@ -202,7 +207,8 @@ def close_signal(signal_id: str, exit_price: float, exit_reason: str) -> bool:
     Close a signal: update status to 'closed', compute P&L, store outcome.
     exit_reason: 'target' | 'stop' | 'time' | 'manual'
     """
-    engine = create_engine(sql_maria, echo=False)
+    from src.core.db_pool import get_pooled_engine
+    engine = get_pooled_engine('', 'maria')
     try:
         # Get the signal
         with engine.connect() as conn:
@@ -241,17 +247,18 @@ def close_signal(signal_id: str, exit_price: float, exit_reason: str) -> bool:
         # Update performance stats
         _update_performance(row[4])  # row[4] = strategy
 
-        engine.dispose()
+        pass  # Engine managed by pool
         return True
     except Exception as e:
         logger.error(f"[signal_db] close_signal error: {e}")
-        engine.dispose()
+        pass  # Engine managed by pool
         return False
 
 
 def _update_performance(strategy: str):
     """Recompute rolling performance stats for a strategy."""
-    engine = create_engine(sql_maria, echo=False)
+    from src.core.db_pool import get_pooled_engine
+    engine = get_pooled_engine('', 'maria')
     try:
         with engine.connect() as conn:
             res = conn.execute(text(f"""
@@ -279,22 +286,23 @@ def _update_performance(strategy: str):
                 total_signals=:total, hit_rate=:hr, avg_pnl_bps=:avg, sharpe_ratio=:sh
         """), {"str": strategy, "total": total, "hr": hit_rate, "avg": avg_pnl, "sh": sharpe})
         conn.commit()
-        engine.dispose()
+        pass  # Engine managed by pool
     except Exception as e:
         logger.error(f"[signal_db] _update_performance error: {e}")
-        engine.dispose()
+        pass  # Engine managed by pool
 
 
 def get_strategy_performance() -> pd.DataFrame:
     """Return performance stats for all strategies."""
-    engine = create_engine(sql_maria, echo=False)
+    from src.core.db_pool import get_pooled_engine
+    engine = get_pooled_engine('', 'maria')
     try:
         df = pd.read_sql(text(f"SELECT * FROM {DB_NAME}.signal_performance ORDER BY strategy"), engine)
-        engine.dispose()
+        pass  # Engine managed by pool
         return df
     except Exception as e:
         logger.error(f"[signal_db] get_strategy_performance error: {e}")
-        engine.dispose()
+        pass  # Engine managed by pool
         return pd.DataFrame()
 
 
@@ -303,7 +311,8 @@ def get_equity_curve(strategy: Optional[str] = None, days: int = 90) -> pd.DataF
     Return cumulative P&L over time for equity curve charting.
     Returns DataFrame with 'date' and 'cum_pnl_bps' columns.
     """
-    engine = create_engine(sql_maria, echo=False)
+    from src.core.db_pool import get_pooled_engine
+    engine = get_pooled_engine('', 'maria')
     try:
         params = {"days": days}
         strat_filter = ""
@@ -321,11 +330,11 @@ def get_equity_curve(strategy: Optional[str] = None, days: int = 90) -> pd.DataF
         df = pd.read_sql(text(query), engine, params=params)
         if not df.empty:
             df['cum_pnl_bps'] = df['daily_pnl'].cumsum()
-        engine.dispose()
+        pass  # Engine managed by pool
         return df
     except Exception as e:
         logger.error(f"[signal_db] get_equity_curve error: {e}")
-        engine.dispose()
+        pass  # Engine managed by pool
         return pd.DataFrame()
 
 

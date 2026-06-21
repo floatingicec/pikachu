@@ -13,6 +13,8 @@ from src.dashboard.curve_cache_manager import (
     get_preloaded_curves,
     toggle_preload,
     check_curve_status,
+    _parse_bulkref_result,
+    fetch_curve_by_bdp_tenors,
 )
 
 
@@ -135,6 +137,41 @@ def test_fetch_and_store_bloomberg_down(mock_bulkref):
     assert result is False
 
 
+def test_parse_bulkref_row_format():
+    """_parse_bulkref_result handles the name/value/position row format from Bloomberg."""
+    df = pd.DataFrame({
+        "ticker": ["YCSW0010"] * 5,
+        "field": ["CURVE_TENOR_RATES"] * 5,
+        "name": ["Tenor", "Tenor Ticker", "Ask Yield", "Mid Yield", "Bid Yield"],
+        "value": ["3M", "HIHD03M", 2.988, 2.988, 2.988],
+        "position": [0] * 5,
+    })
+    result = _parse_bulkref_result(df)
+    assert result is not None
+    assert result["3M"] == 2.988
+
+
+def test_parse_bulkref_row_format_multi_tenor():
+    """_parse_bulkref_result handles multiple tenor points from Bloomberg."""
+    rows = []
+    for pos, (tenor, ticker, rate) in enumerate([
+        ("3M", "HIHD03M", 2.988),
+        ("1Y", "HIHD01Y", 3.25),
+        ("5Y", "HIHD05Y", 3.82),
+    ]):
+        for name, val in [("Tenor", tenor), ("Tenor Ticker", ticker),
+                          ("Mid Yield", rate)]:
+            rows.append({"ticker": "YCSW0010", "field": "CURVE_TENOR_RATES",
+                         "name": name, "value": val, "position": pos})
+    df = pd.DataFrame(rows)
+    result = _parse_bulkref_result(df)
+    assert result is not None
+    assert len(result) == 3
+    assert result["3M"] == 2.988
+    assert result["1Y"] == 3.25
+    assert result["5Y"] == 3.82
+
+
 @patch("src.dashboard.curve_cache_manager.bulkref")
 def test_fetch_and_store_empty_result(mock_bulkref):
     """fetch_and_store_curve returns False when bulkref returns empty."""
@@ -222,3 +259,135 @@ def test_preload_curves_fetches_missing(mock_load_registry, mock_check_status, m
     assert "USD-IRS" not in fetched  # was up to date
     assert "EUR-ESTR" not in fetched  # fetch failed
     assert len(fetched) == 1
+
+
+# ── BDP Tenor Fallback Tests ────────────────────────────────────────────────
+
+
+def test_fetch_curve_by_bdp_tenors_no_fallback():
+    """Returns None when entry has no tenor_ticker_fallback."""
+    result = fetch_curve_by_bdp_tenors({"preload": True, "bbg_ticker": "YCSW0010"})
+    assert result is None
+
+
+@patch("src.dashboard.curve_cache_manager.bdp")
+def test_fetch_curve_by_bdp_tenors_success(mock_bdp):
+    """fetch_curve_by_bdp_tenors parses single-field bdp result correctly."""
+    entry = {
+        "tenor_ticker_fallback": {
+            "3M": "USOSFRC Curncy",
+            "1Y": "USOSFR1 Curncy",
+            "5Y": "USOSFR5 Curncy",
+        }
+    }
+    # bdp returns a DataFrame with ticker as index, "PX_LAST" as column
+    mock_bdp.return_value = pd.DataFrame(
+        {"PX_LAST": [3.7315, 4.054, 3.954]},
+        index=pd.Index(["USOSFRC Curncy", "USOSFR1 Curncy", "USOSFR5 Curncy"], name="ticker"),
+    )
+    result = fetch_curve_by_bdp_tenors(entry)
+    assert result is not None
+    assert result["3M"] == 3.7315
+    assert result["1Y"] == 4.054
+    assert result["5Y"] == 3.954
+    assert len(result) == 3
+
+
+@patch("src.dashboard.curve_cache_manager.bdp")
+def test_fetch_curve_by_bdp_tenors_partial_data(mock_bdp):
+    """Handle case where some tickers return NaN."""
+    entry = {
+        "tenor_ticker_fallback": {
+            "3M": "USOSFRC Curncy",
+            "5Y": "USOSFR5 Curncy",
+            "10Y": "USOSFR10 Curncy",
+        }
+    }
+    mock_bdp.return_value = pd.DataFrame(
+        {"PX_LAST": [3.7315, None, 4.0495]},
+        index=pd.Index(["USOSFRC Curncy", "USOSFR5 Curncy", "USOSFR10 Curncy"], name="ticker"),
+    )
+    result = fetch_curve_by_bdp_tenors(entry)
+    assert result is not None
+    assert "3M" in result
+    assert "10Y" in result
+    assert "5Y" not in result
+
+
+@patch("src.dashboard.curve_cache_manager.bdp")
+def test_fetch_curve_by_bdp_tenors_bloomberg_down(mock_bdp):
+    """Returns None when bdp throws an exception."""
+    mock_bdp.side_effect = Exception("API not running")
+    entry = {"tenor_ticker_fallback": {"3M": "USOSFRC Curncy"}}
+    result = fetch_curve_by_bdp_tenors(entry)
+    assert result is None
+
+
+@patch("src.dashboard.curve_cache_manager.bdp")
+def test_fetch_curve_by_bdp_tenors_empty_result(mock_bdp):
+    """Returns None when bdp returns empty DataFrame."""
+    mock_bdp.return_value = pd.DataFrame()
+    entry = {"tenor_ticker_fallback": {"3M": "USOSFRC Curncy"}}
+    result = fetch_curve_by_bdp_tenors(entry)
+    assert result is None
+
+
+@patch("src.dashboard.curve_cache_manager.fetch_curve_by_bdp_tenors")
+@patch("src.dashboard.curve_cache_manager.bulkref")
+@patch("src.dashboard.curve_cache_manager.ENGINE")
+def test_fetch_and_store_uses_bdp_fallback(mock_engine, mock_bulkref, mock_bdp_fallback):
+    """fetch_and_store_curve calls BDP fallback when bulkref returns NaN."""
+    mock_conn = MagicMock()
+    mock_engine.connect.return_value.__enter__.return_value = mock_conn
+    mock_conn.execute.return_value.fetchone.return_value = (None, 0)
+
+    # bulkref returns 1 row of NaN (simulating broken bulkref)
+    mock_bulkref.return_value = pd.DataFrame({
+        "ticker": ["YCSW0049 Index"],
+        "field": ["CURVE_TENOR_RATES"],
+        "name": ["Tenor"],
+        "value": [None],
+        "position": [0],
+    })
+
+    # BDP fallback returns valid data
+    mock_bdp_fallback.return_value = {"1Y": 4.054, "5Y": 3.954}
+
+    entry = {"tenor_ticker_fallback": {"1Y": "USOSFR1 Curncy", "5Y": "USOSFR5 Curncy"}}
+
+    from src.dashboard.curve_cache_manager import fetch_and_store_curve
+    result = fetch_and_store_curve("USD-IRS", "YCSW0049 Index", entry=entry)
+    assert result is True
+
+    # Verify BDP fallback was called
+    mock_bdp_fallback.assert_called_once_with(entry)
+    # Verify INSERT was called with parsed tenors
+    call_kwargs = mock_conn.execute.call_args[0][1]
+    assert call_kwargs["ck"] == "USD-IRS"
+    assert "1Y" in call_kwargs["tenors"]
+    assert "5Y" in call_kwargs["tenors"]
+
+
+@patch("src.dashboard.curve_cache_manager.fetch_curve_by_bdp_tenors")
+@patch("src.dashboard.curve_cache_manager.bulkref")
+@patch("src.dashboard.curve_cache_manager.ENGINE")
+def test_fetch_and_store_bulkref_success_no_fallback_needed(mock_engine, mock_bulkref, mock_bdp_fallback):
+    """fetch_and_store_curve does NOT call BDP fallback when bulkref works."""
+    mock_conn = MagicMock()
+    mock_engine.connect.return_value.__enter__.return_value = mock_conn
+
+    # bulkref returns valid data
+    mock_bulkref.return_value = pd.DataFrame({
+        "Tenor": ["3M", "1Y", "5Y"],
+        "Tenor Ticker": ["HDSW3M", "HDSW1Y", "HDSW5Y"],
+        "Mid Yield": [2.988, 3.25, 3.82],
+    })
+
+    entry = {"tenor_ticker_fallback": {"1Y": "SOME_TICKER"}}
+
+    from src.dashboard.curve_cache_manager import fetch_and_store_curve
+    result = fetch_and_store_curve("HKD-3m", "YCSW0010", entry=entry)
+    assert result is True
+
+    # BDP fallback should NOT be called since bulkref succeeded
+    mock_bdp_fallback.assert_not_called()

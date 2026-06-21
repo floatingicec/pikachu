@@ -10,14 +10,20 @@ import pdblp
 
 import pandas as pd
 import numpy as np
+# Dynamic patch for NumPy 2.0 compatibility with pdblp library
+if not hasattr(np, "NaN"):
+    np.NaN = np.nan
 
 import datetime as dt
+import logging
+logger = logging.getLogger('api_bloomberg')
+
 try:
     import bql as bql_module
     bq = bql_module.Service()
     logger.info("bql natively imported successfully and Service initialized.")
 except ModuleNotFoundError:
-    logger.error("Error: The native module 'bql' could not be found.")
+    logger.debug("Notice: The native module 'bql' is not installed. Falling back to 'blp' wrapper.")
     bq = None
 
 try:
@@ -30,16 +36,16 @@ port_num=0
 
 import pytz as tz
 import threading
-import logging
-
-logger = logging.getLogger('api_bloomberg')
+import atexit
 
 # ============================================================================
 # Singleton Bloomberg Connection Manager
 # ============================================================================
 _shared_con = None
 _shared_bql_query = None
+_bloomberg_failed = False
 _con_lock = threading.Lock()
+_bbg_io_lock = threading.Lock()
 
 def _ensure_host_port():
     global host_name, port_num
@@ -57,19 +63,60 @@ def get_bql_query(timeout=60000):
         return _shared_bql_query
 
 def get_connection(timeout=60000):
-    """Return a persistent pdblp.BCon connection. Creates one if needed, reconnects if dead."""
-    global _shared_con
+    """Return a pdblp.BCon connection. Creates a fresh one each call for Streamlit compatibility."""
+    global _shared_con, _bloomberg_failed
     with _con_lock:
         _ensure_host_port()
+
+        # If previously failed, re-check the port before giving up
+        if _bloomberg_failed:
+            import socket
+            try:
+                with socket.create_connection((host_name, port_num), timeout=1.0):
+                    pass
+                # Port is now open — reset the flag and continue with fresh connection
+                logger.info("Bloomberg port is open again. Resetting failed flag.")
+                _bloomberg_failed = False
+            except Exception:
+                raise ConnectionError(
+                    f"Bloomberg connection previously failed and port {port_num} on "
+                    f"{host_name} is still closed."
+                )
+
         if _shared_con is not None:
-            # pdblp BCon doesn't expose is_connected(), so we trust the reference 
-            # If a call fails downstream, the function will catch and retry
             return _shared_con
+        
+        # Check if Bloomberg port is open to avoid long timeout hang
+        import socket
+        try:
+            with socket.create_connection((host_name, port_num), timeout=1.0):
+                pass
+        except Exception:
+            logger.warning(f"Bloomberg connection failed: Port {port_num} on {host_name} is closed.")
+            _bloomberg_failed = True
+            raise ConnectionError(f"Bloomberg port {port_num} on {host_name} is closed.")
+
         # Create new connection
-        logger.info(f"Opening new BCon → {host_name}:{port_num}")
+        logger.info(f"Opening new BCon -> {host_name}:{port_num}")
         _shared_con = pdblp.BCon(host=host_name, port=port_num, timeout=timeout)
         _shared_con.start()
         return _shared_con
+
+def reset_bloomberg():
+    """
+    Reset the 'failed' flag and close any stale connection so the next call
+    to get_connection() re-checks the Bloomberg port and creates a fresh session.
+    """
+    global _shared_con, _bloomberg_failed
+    with _con_lock:
+        _bloomberg_failed = False
+        if _shared_con is not None:
+            try:
+                _shared_con.stop()
+            except Exception:
+                pass
+            _shared_con = None
+            logger.info("Bloomberg flag reset and stale connection closed.")
 
 def close_connection():
     """Explicitly close the shared Bloomberg connection."""
@@ -83,26 +130,69 @@ def close_connection():
             _shared_con = None
             logger.info("BCon closed.")
 
-def bdp(tickers_,field_,overrides=[]):
-        if type(field_)==str:
-                field_ =[field_]
-        if type(tickers_) == str:
-                tickers_ =[tickers_]
-        field = list(set(field_)) #set can remove dup
-        tickers = list(set(tickers_))
+atexit.register(close_connection)
+
+def bdp(tickers_,field_,overrides=None):
+    if overrides is None:
+        overrides = []
+    if type(field_)==str:
+            field_ =[field_]
+    if type(tickers_) == str:
+            tickers_ =[tickers_]
+    field = list(set(field_)) #set can remove dup
+    tickers = list(set(tickers_))
+    try:
         con = get_connection(timeout=30000)
-        quotes = con.ref(tickers,field,ovrds=overrides)
+        with _bbg_io_lock:
+            quotes = con.ref(tickers,field,ovrds=overrides)
         quotes = quotes.set_index('ticker')
         r = quotes.pivot(columns='field',values='value')[field]
-        if len(r.columns)==1:
-            r.columns=['value']
-        else:
-            r=r[field_]   #rearrange col names
+        if len(r.columns) > 1:
+            r = r[field_]   # rearrange col names
         return r
+    except Exception as e:
+        logger.error("bw: bdp error")
+        logger.error(e)
+        global _bloomberg_failed
+        _bloomberg_failed = True
+        close_connection()  # Properly stop blpapi background threads
+        return pd.DataFrame()
     
     
 #bdh 
-def bdh(tickers_,field,date1=dt.datetime.now()-dt.timedelta(days=365),date2=dt.datetime.now(),dates=None,overrides=[],elements=[]):
+def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=None):
+    """
+    Core BDH Fetcher.
+    Now automatically checks Streamlit session cache first to prevent repeated slow API calls.
+    """
+    import streamlit as st
+    import datetime as dt
+    
+    if date1 is None:
+        date1 = dt.datetime.now()-dt.timedelta(days=365)
+    if date2 is None:
+        date2 = dt.datetime.now()
+    if overrides is None:
+        overrides = []
+    if elements is None:
+        elements = []
+        
+    d1_str = date1.strftime('%Y%m%d') if hasattr(date1, 'strftime') else str(date1)
+    d2_str = date2.strftime('%Y%m%d') if hasattr(date2, 'strftime') else str(date2)
+    
+    # Create a unique, deterministic cache key
+    cache_key = _bbg_key("bdh_st", tickers_, field, d1_str, d2_str, overrides)
+    
+    # 1. Check Streamlit's ultra-fast session state cache first
+    try:
+        if 'bbg_session_cache' not in st.session_state:
+            st.session_state['bbg_session_cache'] = {}
+        if cache_key in st.session_state['bbg_session_cache']:
+            logger.info(f"Loaded {tickers_} from Streamlit Session Cache (0.01s)")
+            return st.session_state['bbg_session_cache'][cache_key].copy()
+    except Exception:
+        pass # Not running inside a Streamlit context
+        
     quotes=pd.DataFrame()
     if hasattr(date1, 'strftime'):
         date1=date1.strftime('%Y%m%d')
@@ -110,42 +200,79 @@ def bdh(tickers_,field,date1=dt.datetime.now()-dt.timedelta(days=365),date2=dt.d
         date2=date2.strftime('%Y%m%d')
     try:
         con = get_connection()
-        quotes=con.bdh(tickers_, field,date1,date2,ovrds=overrides,elms=elements,longdata=False)
+        logger.info(f"Fetching {tickers_} from Live Bloomberg API...")
+        with _bbg_io_lock:
+            quotes=con.bdh(tickers_, field,date1,date2,ovrds=overrides,elms=elements,longdata=False)
     except Exception as e:
         logger.error("bw: bdh error")
         logger.error(e)
-        return None
+        global _bloomberg_failed
+        _bloomberg_failed = True
+        close_connection()  # Properly stop blpapi background threads
+        return pd.DataFrame()
+        
     if type(tickers_)==list:
         if len(tickers_)>1:
             if not isinstance(quotes.columns, pd.MultiIndex):
-                 # Case where it was already single-level, maybe only one field
                  pass
             elif len(field) == 1 if isinstance(field, list) else (not isinstance(field, list)):
-                 # Only drop if it's a single field request
                  quotes.columns=quotes.columns.droplevel(1)
             
-            quotes.set_index(pd.to_datetime(arg=quotes.index,dayfirst=False))
-            # Safe selection
+            quotes = quotes.set_index(pd.to_datetime(arg=quotes.index,dayfirst=False))
             if isinstance(quotes.columns, pd.MultiIndex):
                 quotes = quotes.loc[:, (tickers_, slice(None))]
             else:
                 quotes = quotes[[t for t in tickers_ if t in quotes.columns]]
             quotes.index.name = 'datetime'
-    elif type(field)==list: #only deal with one of them is list
+        elif type(field)==list and len(field)==1:
+            # Single ticker in list + single field in list
+            # pdblp returns field name as column, rename to ticker name
+            if isinstance(quotes.columns, pd.MultiIndex):
+                quotes.columns = quotes.columns.droplevel(1)
+            else:
+                for f in field:
+                    if f in quotes.columns:
+                        quotes = quotes.rename(columns={f: tickers_[0]})
+                        break
+            quotes = quotes.set_index(pd.to_datetime(arg=quotes.index,dayfirst=False))
+            quotes.index.name = 'datetime'
+    elif type(field)==list:
         if len(field)>1:
             if isinstance(quotes.columns, pd.MultiIndex):
                 quotes.columns=quotes.columns.droplevel(0)
-            quotes.set_index(pd.to_datetime(arg=quotes.index,dayfirst=False))
-            col=[x in field for x in quotes.columns] #for index the open_int is missing.
+            quotes = quotes.set_index(pd.to_datetime(arg=quotes.index,dayfirst=False))
+            col=[x in field for x in quotes.columns]
             quotes=quotes.loc[:,col]
-            #quotes = quotes[field]
             quotes.columns.name=''
             quotes.index.name = 'datetime'
-    else: #neither are list
+        else:
+            # single ticker (string) + single field in list
+            # pdblp returns field name as column for single ticker, or MultiIndex for multi
+            if isinstance(quotes.columns, pd.MultiIndex):
+                quotes.columns = quotes.columns.droplevel(1)
+            else:
+                for f in ([field] if isinstance(field, str) else field):
+                    if f in quotes.columns:
+                        ticker_name = tickers_ if isinstance(tickers_, str) else tickers_[0]
+                        quotes = quotes.rename(columns={f: ticker_name})
+                        break
+            quotes = quotes.set_index(pd.to_datetime(arg=quotes.index,dayfirst=False))
+            quotes.index.name = 'datetime'
+    else:
         if isinstance(quotes.columns, pd.MultiIndex):
             quotes.columns=quotes.columns.droplevel(1)
+            quotes = quotes.set_index(pd.to_datetime(arg=quotes.index,dayfirst=False))
+            quotes.index.name = 'datetime'
     if (dates != [] and dates is not None):
         quotes = quotes.reindex(index = dates).ffill()
+        
+    # 2. Store the result in the Streamlit Session Cache before returning
+    try:
+        if quotes is not None and not quotes.empty:
+            st.session_state['bbg_session_cache'][cache_key] = quotes.copy()
+    except Exception:
+        pass
+        
     return quotes
     
 
@@ -154,7 +281,8 @@ def bdih_hour(tickers_,date1=dt.datetime.now()-dt.timedelta(days=30),date2=dt.da
     con = get_connection(timeout=10000)
     if type(tickers_)==str:
         quotes=pd.DataFrame()
-        quotes = con.bdib(ticker=tickers_,start_datetime=date1.strftime("%Y-%m-%dT%H:%M:%S"),end_datetime=date2.strftime("%Y-%m-%dT%H:%M:%S"),event_type='TRADE',interval=60)
+        with _bbg_io_lock:
+            quotes = con.bdib(ticker=tickers_,start_datetime=date1.strftime("%Y-%m-%dT%H:%M:%S"),end_datetime=date2.strftime("%Y-%m-%dT%H:%M:%S"),event_type='TRADE',interval=60)
         local_time = quotes.index.tz_localize('UTC').tz_convert(timezone)
         quotes.index = local_time
         quotes=quotes[quotes.index.hour==h]
@@ -162,7 +290,8 @@ def bdih_hour(tickers_,date1=dt.datetime.now()-dt.timedelta(days=30),date2=dt.da
     elif type(tickers_)==list:
         quotes=pd.DataFrame()
         for t in tickers_:
-            res = con.bdib(ticker=t,start_datetime=date1.strftime("%Y-%m-%dT%H:%M:%S"),end_datetime=date2.strftime("%Y-%m-%dT%H:%M:%S"),event_type='TRADE',interval=60)
+            with _bbg_io_lock:
+                res = con.bdib(ticker=t,start_datetime=date1.strftime("%Y-%m-%dT%H:%M:%S"),end_datetime=date2.strftime("%Y-%m-%dT%H:%M:%S"),event_type='TRADE',interval=60)
             local_time = res.index.tz_localize('UTC').tz_convert(timezone)
             res.index = local_time
             res=res[res.index.hour==h][['close']]
@@ -192,7 +321,8 @@ def bdbars(tickers_,date1,date2,barsize=5,timezone='Asia/Singapore'):
 
     con = get_connection(timeout=8000)
     #print(f'bdbars: {date1} | {date2}')
-    quotes = con.bdib(ticker=tickers_, start_datetime=date1,end_datetime=date2,event_type='TRADE',interval=barsize)
+    with _bbg_io_lock:
+        quotes = con.bdib(ticker=tickers_, start_datetime=date1,end_datetime=date2,event_type='TRADE',interval=barsize)
     if len(quotes)==0:
         quotes=pd.DataFrame()
     else:
@@ -205,7 +335,8 @@ def bdbars(tickers_,date1,date2,barsize=5,timezone='Asia/Singapore'):
 
 def bulkref(tickers_,field,ovrds=None):
     con = get_connection(timeout=8000)
-    bkref = con.bulkref(tickers_,field,ovrds)
+    with _bbg_io_lock:
+        bkref = con.bulkref(tickers_,field,ovrds)
     return bkref
 
 def beqs(namew="Core Capital Ratios",screen_typew="GLOBAL",optionw={"Group": "General"}):
@@ -343,7 +474,9 @@ def clear_bbg_cache() -> None:
     logger.info("Bloomberg response cache cleared.")
 
 
-def bdp_cached(tickers_, field_, overrides=[], ttl: float = _BDP_TTL):
+def bdp_cached(tickers_, field_, overrides=None, ttl: float = _BDP_TTL):
+    if overrides is None:
+        overrides = []
     """
     Cached wrapper for bdp().
     Identical requests within `ttl` seconds return the cached result without

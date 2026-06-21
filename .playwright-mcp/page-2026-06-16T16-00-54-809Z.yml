@@ -1,0 +1,1303 @@
+- generic [active]:
+  - generic [ref=e2]:
+    - generic [ref=e7]:
+      - button "keyboard_double_arrow_left" [ref=e10] [cursor=pointer]:
+        - generic [ref=e12]: keyboard_double_arrow_left
+      - generic [ref=e15]:
+        - generic [ref=e20]:
+          - generic [ref=e21]: ⚡
+          - heading "PIKACHU" [level=2] [ref=e22]
+          - paragraph [ref=e23]: Macro & Risk Terminal
+          - generic [ref=e24]: v2.5
+        - generic [ref=e26]:
+          - paragraph [ref=e30]: 🎨 Theme
+          - generic [ref=e32]:
+            - generic [ref=e33]:
+              - generic [ref=e34]: Pikachu Dark
+              - combobox "Selected Pikachu Dark. 🎨 Theme" [ref=e36]
+            - img "open" [ref=e38]
+        - group [ref=e42]:
+          - generic "keyboard_arrow_right 🗄️ DATA HUB" [ref=e275] [cursor=pointer]:
+            - generic [ref=e44]:
+              - generic [ref=e277]: keyboard_arrow_right
+              - paragraph [ref=e49]: 🗄️ DATA HUB
+        - group [ref=e82]:
+          - generic "keyboard_arrow_right 📈 EQUITIES" [ref=e83] [cursor=pointer]:
+            - generic [ref=e84]:
+              - generic [ref=e86]: keyboard_arrow_right
+              - paragraph [ref=e89]: 📈 EQUITIES
+        - group [ref=e92]:
+          - generic "keyboard_arrow_right 📈 RATES" [ref=e93] [cursor=pointer]:
+            - generic [ref=e94]:
+              - generic [ref=e96]: keyboard_arrow_right
+              - paragraph [ref=e99]: 📈 RATES
+        - group [ref=e102]:
+          - generic "keyboard_arrow_down 💱 FX" [ref=e220] [cursor=pointer]:
+            - generic [ref=e104]:
+              - generic [ref=e222]: keyboard_arrow_down
+              - paragraph [ref=e109]: 💱 FX
+          - generic [ref=e224]:
+            - button "📊 FX Volatility" [ref=e227] [cursor=pointer]:
+              - paragraph [ref=e231]: 📊 FX Volatility
+            - button "📊 Cross-Asset Corr" [ref=e573] [cursor=pointer]:
+              - paragraph [ref=e577]: 📊 Cross-Asset Corr
+            - button "🇨🇳 CFETS Model" [ref=e578] [cursor=pointer]:
+              - paragraph [ref=e582]: 🇨🇳 CFETS Model
+        - group [ref=e112]:
+          - generic "keyboard_arrow_right 📐 ANALYSIS" [ref=e113] [cursor=pointer]:
+            - generic [ref=e114]:
+              - generic [ref=e116]: keyboard_arrow_right
+              - paragraph [ref=e119]: 📐 ANALYSIS
+        - group [ref=e122]:
+          - generic "keyboard_arrow_right 🔮 PLANNING" [ref=e123] [cursor=pointer]:
+            - generic [ref=e124]:
+              - generic [ref=e126]: keyboard_arrow_right
+              - paragraph [ref=e129]: 🔮 PLANNING
+        - group [ref=e132]:
+          - generic "keyboard_arrow_right 🛢️ COMMODITIES" [ref=e133] [cursor=pointer]:
+            - generic [ref=e134]:
+              - generic [ref=e136]: keyboard_arrow_right
+              - paragraph [ref=e139]: 🛢️ COMMODITIES
+        - group [ref=e142]:
+          - generic "keyboard_arrow_right 🤖 AI" [ref=e143] [cursor=pointer]:
+            - generic [ref=e144]:
+              - generic [ref=e146]: keyboard_arrow_right
+              - paragraph [ref=e149]: 🤖 AI
+        - group [ref=e152]:
+          - generic "keyboard_arrow_right 💻 OTHER ENGINES" [ref=e153] [cursor=pointer]:
+            - generic [ref=e154]:
+              - generic [ref=e156]: keyboard_arrow_right
+              - paragraph [ref=e159]: 💻 OTHER ENGINES
+    - generic [ref=e3]:
+      - banner [ref=e163]:
+        - generic [ref=e166]:
+          - button "Deploy" [ref=e176] [cursor=pointer]:
+            - generic [ref=e178]: Deploy
+          - button "Main menu" [ref=e180] [cursor=pointer]:
+            - img [ref=e181]
+      - generic [ref=e184]:
+        - heading "Cross-Asset Analytics" [level=3] [ref=e583]:
+          - text: Cross-Asset Analytics
+          - generic [ref=e290]:
+            - link "Link to heading":
+              - /url: "#cfets-basket-tracker"
+              - img
+        - paragraph [ref=e295]:
+          - emphasis [ref=e296]: Risk Regimes, CIP Basis Monitor, FX Correlation & Funding Stress Proxies
+        - separator [ref=e301]
+        - generic [ref=e585]:
+          - tablist [ref=e587]:
+            - tab "Risk Regime" [selected] [ref=e588] [cursor=pointer]:
+              - paragraph [ref=e590]: Risk Regime
+            - tab "CIP Basis Monitor" [ref=e591] [cursor=pointer]:
+              - paragraph [ref=e593]: CIP Basis Monitor
+            - tab "FX Correlation" [ref=e594] [cursor=pointer]:
+              - paragraph [ref=e596]: FX Correlation
+            - tab "Funding Stress" [ref=e597] [cursor=pointer]:
+              - paragraph [ref=e599]: Funding Stress
+          - tabpanel "Risk Regime" [ref=e602]:
+            - generic [ref=e603]:
+              - heading "PCA Risk Regime Classifier" [level=3] [ref=e608]:
+                - text: PCA Risk Regime Classifier
+                - generic [ref=e609]:
+                  - link "Link to heading":
+                    - /url: "#pca-risk-regime-classifier"
+                    - img
+              - paragraph [ref=e614]: Rolling 63-day PCA on SPX, US2Y, US10Y, DXY, EURUSD, XAU. Risk-On = PC1 positive + >60% assets aligned. Risk-Off = PC1 negative + >60% aligned. Divergent = mixed signals or PC2 explains >40% variance.
+              - button "Compute Regime" [ref=e617] [cursor=pointer]:
+                - paragraph [ref=e621]: Compute Regime
+        - heading "Key Metrics" [level=3] [ref=e314]:
+          - text: Key Metrics
+          - generic [ref=e315]:
+            - link "Link to heading":
+              - /url: "#key-metrics"
+              - img
+        - generic [ref=e317]:
+          - generic [ref=e322]:
+            - paragraph [ref=e325]: CFETS Index
+            - paragraph [ref=e328]: "107.97"
+            - generic [ref=e330]:
+              - img [ref=e331]
+              - paragraph [ref=e335]: "-0.09"
+          - generic [ref=e340]:
+            - paragraph [ref=e343]: Daily Change
+            - paragraph [ref=e346]: "-0.09"
+            - generic [ref=e348]:
+              - img [ref=e349]
+              - paragraph [ref=e353]: "-0.08%"
+          - generic [ref=e358]:
+            - paragraph [ref=e361]: YTD Change
+            - paragraph [ref=e364]: "+4.78"
+            - generic [ref=e366]:
+              - img [ref=e367]
+              - paragraph [ref=e371]: +4.63%
+        - separator [ref=e376]
+        - generic [ref=e378]:
+          - generic [ref=e386]:
+            - img:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic:
+                      - generic: EUR26%
+                  - generic:
+                    - generic:
+                      - generic: JPY14.9%
+                  - generic:
+                    - generic:
+                      - generic: KRW13.2%
+                  - generic:
+                    - generic:
+                      - generic: AUD5.88%
+                  - generic:
+                    - generic:
+                      - generic: THB5.29%
+                  - generic:
+                    - generic:
+                      - generic: MYR5.01%
+                  - generic:
+                    - generic:
+                      - generic: RUB4.61%
+                  - generic:
+                    - generic:
+                      - generic: SGD4.29%
+                  - generic:
+                    - generic:
+                      - generic: GBP3.67%
+                  - generic:
+                    - generic:
+                      - generic: CAD2.81%
+                  - generic:
+                    - generic:
+                      - generic: CHF2.29%
+                  - generic:
+                    - generic:
+                      - generic: MXN2.26%
+                  - generic:
+                    - generic:
+                      - generic: SAR1.95%
+                  - generic:
+                    - generic:
+                      - generic: AED1.94%
+                  - generic:
+                    - generic:
+                      - generic: ZAR1.35%
+                  - generic:
+                    - generic:
+                      - generic: TRY1.11%
+                  - generic:
+                    - generic:
+                      - generic: PLN0.882%
+                  - generic:
+                    - generic:
+                      - generic: SEK0.695%
+                  - generic:
+                    - generic:
+                      - generic: NZD0.588%
+                  - generic:
+                    - generic:
+                      - generic: DKK0.535%
+                  - generic:
+                    - generic:
+                      - generic: HUF0.414%
+                  - generic:
+                    - generic:
+                      - generic: NOK0.361%
+            - img:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic: CFETS Basket Weights
+            - toolbar [ref=e409]:
+              - button "Download plot as a PNG" [ref=e411] [cursor=pointer]:
+                - img [ref=e412]
+              - button "Fullscreen" [ref=e415] [cursor=pointer]:
+                - img [ref=e416]
+            - img
+          - generic [ref=e419]:
+            - heading "Currency Contributions" [level=3] [ref=e425]:
+              - text: Currency Contributions
+              - generic [ref=e426]:
+                - link "Link to heading":
+                  - /url: "#currency-contributions"
+                  - img
+            - generic [ref=e431]:
+              - button "Show/hide columns" [ref=e435] [cursor=pointer]:
+                - img [ref=e436]
+              - button "Download as CSV" [ref=e441] [cursor=pointer]:
+                - img [ref=e442]
+              - button "Search" [ref=e447] [cursor=pointer]:
+                - img [ref=e448]
+              - button "Fullscreen" [ref=e453] [cursor=pointer]:
+                - img [ref=e454]
+        - separator [ref=e469]
+        - generic [ref=e475]:
+          - img:
+            - generic:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic: Jul 2025
+                  - generic:
+                    - generic: Sep 2025
+                  - generic:
+                    - generic: Nov 2025
+                  - generic:
+                    - generic: Jan 2026
+                  - generic:
+                    - generic: Mar 2026
+                  - generic:
+                    - generic: May 2026
+                - generic:
+                  - generic:
+                    - generic: "100"
+                  - generic:
+                    - generic: "102"
+                  - generic:
+                    - generic: "104"
+                  - generic:
+                    - generic: "106"
+                  - generic:
+                    - generic: "108"
+          - img:
+            - generic:
+              - generic:
+                - generic:
+                  - generic: Implied CFETS Index Time Series
+              - generic:
+                - generic: Index Level
+          - toolbar [ref=e489]:
+            - button "Download plot as a PNG" [ref=e491] [cursor=pointer]:
+              - img [ref=e492]
+            - generic [ref=e494]:
+              - button "Zoom" [ref=e495] [cursor=pointer]:
+                - img [ref=e496]
+              - button "Pan" [ref=e498] [cursor=pointer]:
+                - img [ref=e499]
+            - generic [ref=e501]:
+              - button "Zoom in" [ref=e502] [cursor=pointer]:
+                - img [ref=e503]
+              - button "Zoom out" [ref=e505] [cursor=pointer]:
+                - img [ref=e506]
+              - button "Autoscale" [ref=e508] [cursor=pointer]:
+                - img [ref=e509]
+              - button "Reset axes" [ref=e511] [cursor=pointer]:
+                - img [ref=e512]
+            - button "Fullscreen" [ref=e515] [cursor=pointer]:
+              - img [ref=e516]
+          - img
+        - separator [ref=e522]
+        - generic [ref=e528]:
+          - img:
+            - generic:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic:
+                      - generic:
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "-0.71"
+                        - generic:
+                          - generic: "-0.27"
+                        - generic:
+                          - generic: "-0.4"
+                        - generic:
+                          - generic: "-0.67"
+                        - generic:
+                          - generic: "-0.65"
+                        - generic:
+                          - generic: "-0.89"
+                        - generic:
+                          - generic: "-0.63"
+                        - generic:
+                          - generic: "0.04"
+                        - generic:
+                          - generic: "-0.88"
+                        - generic:
+                          - generic: "-0.79"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "-0.73"
+                        - generic:
+                          - generic: "-0.87"
+                        - generic:
+                          - generic: "-0.67"
+                        - generic:
+                          - generic: "-0.33"
+                        - generic:
+                          - generic: "0.4"
+                        - generic:
+                          - generic: "-0.56"
+                        - generic:
+                          - generic: "0.03"
+                        - generic:
+                          - generic: "-0.2"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.71"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.24"
+                        - generic:
+                          - generic: "0.72"
+                        - generic:
+                          - generic: "0.57"
+                        - generic:
+                          - generic: "0.46"
+                        - generic:
+                          - generic: "0.63"
+                        - generic:
+                          - generic: "0.6"
+                        - generic:
+                          - generic: "0.05"
+                        - generic:
+                          - generic: "0.44"
+                        - generic:
+                          - generic: "0.48"
+                        - generic:
+                          - generic: "-0.35"
+                        - generic:
+                          - generic: "0.57"
+                        - generic:
+                          - generic: "0.77"
+                        - generic:
+                          - generic: "0.63"
+                        - generic:
+                          - generic: "0.62"
+                        - generic:
+                          - generic: "-0.34"
+                        - generic:
+                          - generic: "0.49"
+                        - generic:
+                          - generic: "-0.43"
+                        - generic:
+                          - generic: "-0.21"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.27"
+                        - generic:
+                          - generic: "0.24"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.23"
+                        - generic:
+                          - generic: "-0.2"
+                        - generic:
+                          - generic: "0"
+                        - generic:
+                          - generic: "0.45"
+                        - generic:
+                          - generic: "0.19"
+                        - generic:
+                          - generic: "0.41"
+                        - generic:
+                          - generic: "0.15"
+                        - generic:
+                          - generic: "-0.09"
+                        - generic:
+                          - generic: "0.48"
+                        - generic:
+                          - generic: "-0.1"
+                        - generic:
+                          - generic: "0.09"
+                        - generic:
+                          - generic: "0.2"
+                        - generic:
+                          - generic: "0.08"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "-0.1"
+                        - generic:
+                          - generic: "-0.06"
+                        - generic:
+                          - generic: "-0.08"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.4"
+                        - generic:
+                          - generic: "0.72"
+                        - generic:
+                          - generic: "0.23"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.39"
+                        - generic:
+                          - generic: "0.23"
+                        - generic:
+                          - generic: "0.38"
+                        - generic:
+                          - generic: "0.39"
+                        - generic:
+                          - generic: "0.01"
+                        - generic:
+                          - generic: "0.11"
+                        - generic:
+                          - generic: "0.37"
+                        - generic:
+                          - generic: "-0.22"
+                        - generic:
+                          - generic: "0.38"
+                        - generic:
+                          - generic: "0.47"
+                        - generic:
+                          - generic: "0.45"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "-0.3"
+                        - generic:
+                          - generic: "0.37"
+                        - generic:
+                          - generic: "-0.27"
+                        - generic:
+                          - generic: "-0.27"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.67"
+                        - generic:
+                          - generic: "0.57"
+                        - generic:
+                          - generic: "-0.2"
+                        - generic:
+                          - generic: "0.39"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.53"
+                        - generic:
+                          - generic: "0.44"
+                        - generic:
+                          - generic: "0.51"
+                        - generic:
+                          - generic: "-0.31"
+                        - generic:
+                          - generic: "0.46"
+                        - generic:
+                          - generic: "0.81"
+                        - generic:
+                          - generic: "-0.77"
+                        - generic:
+                          - generic: "0.7"
+                        - generic:
+                          - generic: "0.62"
+                        - generic:
+                          - generic: "0.58"
+                        - generic:
+                          - generic: "0.49"
+                        - generic:
+                          - generic: "-0.66"
+                        - generic:
+                          - generic: "0.63"
+                        - generic:
+                          - generic: "-0.04"
+                        - generic:
+                          - generic: "0.12"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.65"
+                        - generic:
+                          - generic: "0.46"
+                        - generic:
+                          - generic: "0"
+                        - generic:
+                          - generic: "0.23"
+                        - generic:
+                          - generic: "0.53"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "0.72"
+                        - generic:
+                          - generic: "0.11"
+                        - generic:
+                          - generic: "0.53"
+                        - generic:
+                          - generic: "0.61"
+                        - generic:
+                          - generic: "-0.69"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "0.57"
+                        - generic:
+                          - generic: "0.69"
+                        - generic:
+                          - generic: "0.45"
+                        - generic:
+                          - generic: "-0.28"
+                        - generic:
+                          - generic: "0.14"
+                        - generic:
+                          - generic: "0.01"
+                        - generic:
+                          - generic: "0.24"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.89"
+                        - generic:
+                          - generic: "0.63"
+                        - generic:
+                          - generic: "0.45"
+                        - generic:
+                          - generic: "0.38"
+                        - generic:
+                          - generic: "0.44"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "0.21"
+                        - generic:
+                          - generic: "0.79"
+                        - generic:
+                          - generic: "0.56"
+                        - generic:
+                          - generic: "-0.28"
+                        - generic:
+                          - generic: "0.49"
+                        - generic:
+                          - generic: "0.72"
+                        - generic:
+                          - generic: "0.63"
+                        - generic:
+                          - generic: "0.3"
+                        - generic:
+                          - generic: "-0.13"
+                        - generic:
+                          - generic: "0.31"
+                        - generic:
+                          - generic: "-0.13"
+                        - generic:
+                          - generic: "0.23"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.63"
+                        - generic:
+                          - generic: "0.6"
+                        - generic:
+                          - generic: "0.19"
+                        - generic:
+                          - generic: "0.39"
+                        - generic:
+                          - generic: "0.51"
+                        - generic:
+                          - generic: "0.72"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.08"
+                        - generic:
+                          - generic: "0.36"
+                        - generic:
+                          - generic: "0.49"
+                        - generic:
+                          - generic: "-0.45"
+                        - generic:
+                          - generic: "0.5"
+                        - generic:
+                          - generic: "0.62"
+                        - generic:
+                          - generic: "0.59"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "-0.22"
+                        - generic:
+                          - generic: "0.2"
+                        - generic:
+                          - generic: "-0.01"
+                        - generic:
+                          - generic: "0.29"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "0.04"
+                        - generic:
+                          - generic: "0.05"
+                        - generic:
+                          - generic: "0.41"
+                        - generic:
+                          - generic: "0.01"
+                        - generic:
+                          - generic: "-0.31"
+                        - generic:
+                          - generic: "0.11"
+                        - generic:
+                          - generic: "0.21"
+                        - generic:
+                          - generic: "0.08"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "-0.04"
+                        - generic:
+                          - generic: "-0.41"
+                        - generic:
+                          - generic: "0.46"
+                        - generic:
+                          - generic: "-0.5"
+                        - generic:
+                          - generic: "-0.23"
+                        - generic:
+                          - generic: "0.24"
+                        - generic:
+                          - generic: "0.32"
+                        - generic:
+                          - generic: "0.6"
+                        - generic:
+                          - generic: "-0.6"
+                        - generic:
+                          - generic: "-0.28"
+                        - generic:
+                          - generic: "-0.06"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.88"
+                        - generic:
+                          - generic: "0.44"
+                        - generic:
+                          - generic: "0.15"
+                        - generic:
+                          - generic: "0.11"
+                        - generic:
+                          - generic: "0.46"
+                        - generic:
+                          - generic: "0.53"
+                        - generic:
+                          - generic: "0.79"
+                        - generic:
+                          - generic: "0.36"
+                        - generic:
+                          - generic: "-0.04"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.68"
+                        - generic:
+                          - generic: "-0.48"
+                        - generic:
+                          - generic: "0.53"
+                        - generic:
+                          - generic: "0.72"
+                        - generic:
+                          - generic: "0.51"
+                        - generic:
+                          - generic: "0.03"
+                        - generic:
+                          - generic: "-0.37"
+                        - generic:
+                          - generic: "0.42"
+                        - generic:
+                          - generic: "-0.13"
+                        - generic:
+                          - generic: "0.05"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.79"
+                        - generic:
+                          - generic: "0.48"
+                        - generic:
+                          - generic: "-0.09"
+                        - generic:
+                          - generic: "0.37"
+                        - generic:
+                          - generic: "0.81"
+                        - generic:
+                          - generic: "0.61"
+                        - generic:
+                          - generic: "0.56"
+                        - generic:
+                          - generic: "0.49"
+                        - generic:
+                          - generic: "-0.41"
+                        - generic:
+                          - generic: "0.68"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "-0.78"
+                        - generic:
+                          - generic: "0.82"
+                        - generic:
+                          - generic: "0.78"
+                        - generic:
+                          - generic: "0.56"
+                        - generic:
+                          - generic: "0.23"
+                        - generic:
+                          - generic: "-0.65"
+                        - generic:
+                          - generic: "0.74"
+                        - generic:
+                          - generic: "0.09"
+                        - generic:
+                          - generic: "0.17"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "-0.35"
+                        - generic:
+                          - generic: "0.48"
+                        - generic:
+                          - generic: "-0.22"
+                        - generic:
+                          - generic: "-0.77"
+                        - generic:
+                          - generic: "-0.69"
+                        - generic:
+                          - generic: "-0.28"
+                        - generic:
+                          - generic: "-0.45"
+                        - generic:
+                          - generic: "0.46"
+                        - generic:
+                          - generic: "-0.48"
+                        - generic:
+                          - generic: "-0.78"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "-0.79"
+                        - generic:
+                          - generic: "-0.59"
+                        - generic:
+                          - generic: "-0.55"
+                        - generic:
+                          - generic: "-0.24"
+                        - generic:
+                          - generic: "0.82"
+                        - generic:
+                          - generic: "-0.48"
+                        - generic:
+                          - generic: "-0.09"
+                        - generic:
+                          - generic: "-0.14"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.73"
+                        - generic:
+                          - generic: "0.57"
+                        - generic:
+                          - generic: "-0.1"
+                        - generic:
+                          - generic: "0.38"
+                        - generic:
+                          - generic: "0.7"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "0.49"
+                        - generic:
+                          - generic: "0.5"
+                        - generic:
+                          - generic: "-0.5"
+                        - generic:
+                          - generic: "0.53"
+                        - generic:
+                          - generic: "0.82"
+                        - generic:
+                          - generic: "-0.79"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.81"
+                        - generic:
+                          - generic: "0.59"
+                        - generic:
+                          - generic: "0.22"
+                        - generic:
+                          - generic: "-0.74"
+                        - generic:
+                          - generic: "0.67"
+                        - generic:
+                          - generic: "0.25"
+                        - generic:
+                          - generic: "0.25"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.87"
+                        - generic:
+                          - generic: "0.77"
+                        - generic:
+                          - generic: "0.09"
+                        - generic:
+                          - generic: "0.47"
+                        - generic:
+                          - generic: "0.62"
+                        - generic:
+                          - generic: "0.57"
+                        - generic:
+                          - generic: "0.72"
+                        - generic:
+                          - generic: "0.62"
+                        - generic:
+                          - generic: "-0.23"
+                        - generic:
+                          - generic: "0.72"
+                        - generic:
+                          - generic: "0.78"
+                        - generic:
+                          - generic: "-0.59"
+                        - generic:
+                          - generic: "0.81"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.62"
+                        - generic:
+                          - generic: "0.27"
+                        - generic:
+                          - generic: "-0.54"
+                        - generic:
+                          - generic: "0.63"
+                        - generic:
+                          - generic: "-0.11"
+                        - generic:
+                          - generic: "0.12"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.67"
+                        - generic:
+                          - generic: "0.63"
+                        - generic:
+                          - generic: "0.2"
+                        - generic:
+                          - generic: "0.45"
+                        - generic:
+                          - generic: "0.58"
+                        - generic:
+                          - generic: "0.69"
+                        - generic:
+                          - generic: "0.63"
+                        - generic:
+                          - generic: "0.59"
+                        - generic:
+                          - generic: "0.24"
+                        - generic:
+                          - generic: "0.51"
+                        - generic:
+                          - generic: "0.56"
+                        - generic:
+                          - generic: "-0.55"
+                        - generic:
+                          - generic: "0.59"
+                        - generic:
+                          - generic: "0.62"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.55"
+                        - generic:
+                          - generic: "-0.36"
+                        - generic:
+                          - generic: "0.11"
+                        - generic:
+                          - generic: "-0.23"
+                        - generic:
+                          - generic: "-0.05"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.33"
+                        - generic:
+                          - generic: "0.62"
+                        - generic:
+                          - generic: "0.08"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "0.49"
+                        - generic:
+                          - generic: "0.45"
+                        - generic:
+                          - generic: "0.3"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "0.32"
+                        - generic:
+                          - generic: "0.03"
+                        - generic:
+                          - generic: "0.23"
+                        - generic:
+                          - generic: "-0.24"
+                        - generic:
+                          - generic: "0.22"
+                        - generic:
+                          - generic: "0.27"
+                        - generic:
+                          - generic: "0.55"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "-0.07"
+                        - generic:
+                          - generic: "0.2"
+                        - generic:
+                          - generic: "-0.27"
+                        - generic:
+                          - generic: "-0.1"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "0.4"
+                        - generic:
+                          - generic: "-0.34"
+                        - generic:
+                          - generic: "0.54"
+                        - generic:
+                          - generic: "-0.3"
+                        - generic:
+                          - generic: "-0.66"
+                        - generic:
+                          - generic: "-0.28"
+                        - generic:
+                          - generic: "-0.13"
+                        - generic:
+                          - generic: "-0.22"
+                        - generic:
+                          - generic: "0.6"
+                        - generic:
+                          - generic: "-0.37"
+                        - generic:
+                          - generic: "-0.65"
+                        - generic:
+                          - generic: "0.82"
+                        - generic:
+                          - generic: "-0.74"
+                        - generic:
+                          - generic: "-0.54"
+                        - generic:
+                          - generic: "-0.36"
+                        - generic:
+                          - generic: "-0.07"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "-0.51"
+                        - generic:
+                          - generic: "-0.01"
+                        - generic:
+                          - generic: "0.07"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.56"
+                        - generic:
+                          - generic: "0.49"
+                        - generic:
+                          - generic: "-0.1"
+                        - generic:
+                          - generic: "0.37"
+                        - generic:
+                          - generic: "0.63"
+                        - generic:
+                          - generic: "0.14"
+                        - generic:
+                          - generic: "0.31"
+                        - generic:
+                          - generic: "0.2"
+                        - generic:
+                          - generic: "-0.6"
+                        - generic:
+                          - generic: "0.42"
+                        - generic:
+                          - generic: "0.74"
+                        - generic:
+                          - generic: "-0.48"
+                        - generic:
+                          - generic: "0.67"
+                        - generic:
+                          - generic: "0.63"
+                        - generic:
+                          - generic: "0.11"
+                        - generic:
+                          - generic: "0.2"
+                        - generic:
+                          - generic: "-0.51"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.05"
+                        - generic:
+                          - generic: "0.01"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "0.03"
+                        - generic:
+                          - generic: "-0.43"
+                        - generic:
+                          - generic: "-0.06"
+                        - generic:
+                          - generic: "-0.27"
+                        - generic:
+                          - generic: "-0.04"
+                        - generic:
+                          - generic: "0.01"
+                        - generic:
+                          - generic: "-0.13"
+                        - generic:
+                          - generic: "-0.01"
+                        - generic:
+                          - generic: "-0.28"
+                        - generic:
+                          - generic: "-0.13"
+                        - generic:
+                          - generic: "0.09"
+                        - generic:
+                          - generic: "-0.09"
+                        - generic:
+                          - generic: "0.25"
+                        - generic:
+                          - generic: "-0.11"
+                        - generic:
+                          - generic: "-0.23"
+                        - generic:
+                          - generic: "-0.27"
+                        - generic:
+                          - generic: "-0.01"
+                        - generic:
+                          - generic: "0.05"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: "0.73"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: "-0.2"
+                        - generic:
+                          - generic: "-0.21"
+                        - generic:
+                          - generic: "-0.08"
+                        - generic:
+                          - generic: "-0.27"
+                        - generic:
+                          - generic: "0.12"
+                        - generic:
+                          - generic: "0.24"
+                        - generic:
+                          - generic: "0.23"
+                        - generic:
+                          - generic: "0.29"
+                        - generic:
+                          - generic: "-0.06"
+                        - generic:
+                          - generic: "0.05"
+                        - generic:
+                          - generic: "0.17"
+                        - generic:
+                          - generic: "-0.14"
+                        - generic:
+                          - generic: "0.25"
+                        - generic:
+                          - generic: "0.12"
+                        - generic:
+                          - generic: "-0.05"
+                        - generic:
+                          - generic: "-0.1"
+                        - generic:
+                          - generic: "0.07"
+                        - generic:
+                          - generic: "0.01"
+                        - generic:
+                          - generic: "0.73"
+                        - generic:
+                          - generic: "1"
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                        - generic:
+                          - generic: NaN
+                - generic:
+                  - generic:
+                    - generic: CFETS
+                  - generic:
+                    - generic: EUR
+                  - generic:
+                    - generic: JPY
+                  - generic:
+                    - generic: GBP
+                  - generic:
+                    - generic: AUD
+                  - generic:
+                    - generic: NZD
+                  - generic:
+                    - generic: SGD
+                  - generic:
+                    - generic: CHF
+                  - generic:
+                    - generic: CAD
+                  - generic:
+                    - generic: KRW
+                  - generic:
+                    - generic: ZAR
+                  - generic:
+                    - generic: SAR
+                  - generic:
+                    - generic: HUF
+                  - generic:
+                    - generic: PLN
+                  - generic:
+                    - generic: SEK
+                  - generic:
+                    - generic: NOK
+                  - generic:
+                    - generic: TRY
+                  - generic:
+                    - generic: MXN
+                  - generic:
+                    - generic: THB
+                  - generic:
+                    - generic: MYR
+                  - generic:
+                    - generic: CNY
+                - generic:
+                  - generic:
+                    - generic: CFETS
+                  - generic:
+                    - generic: EUR
+                  - generic:
+                    - generic: JPY
+                  - generic:
+                    - generic: GBP
+                  - generic:
+                    - generic: AUD
+                  - generic:
+                    - generic: NZD
+                  - generic:
+                    - generic: SGD
+                  - generic:
+                    - generic: CHF
+                  - generic:
+                    - generic: CAD
+                  - generic:
+                    - generic: KRW
+                  - generic:
+                    - generic: ZAR
+                  - generic:
+                    - generic: SAR
+                  - generic:
+                    - generic: HUF
+                  - generic:
+                    - generic: PLN
+                  - generic:
+                    - generic: SEK
+                  - generic:
+                    - generic: NOK
+                  - generic:
+                    - generic: TRY
+                  - generic:
+                    - generic: MXN
+                  - generic:
+                    - generic: THB
+                  - generic:
+                    - generic: MYR
+                  - generic:
+                    - generic: CNY
+          - img:
+            - generic:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic: −1
+                  - generic:
+                    - generic: −0.5
+                  - generic:
+                    - generic: "0"
+                  - generic:
+                    - generic: "0.5"
+                  - generic:
+                    - generic: "1"
+              - generic:
+                - generic:
+                  - generic: 21-Day Rolling Correlation Matrix
+          - toolbar [ref=e542]:
+            - button "Download plot as a PNG" [ref=e544] [cursor=pointer]:
+              - img [ref=e545]
+            - generic [ref=e547]:
+              - button "Zoom" [ref=e548] [cursor=pointer]:
+                - img [ref=e549]
+              - button "Pan" [ref=e551] [cursor=pointer]:
+                - img [ref=e552]
+            - generic [ref=e554]:
+              - button "Zoom in" [ref=e555] [cursor=pointer]:
+                - img [ref=e556]
+              - button "Zoom out" [ref=e558] [cursor=pointer]:
+                - img [ref=e559]
+              - button "Autoscale" [ref=e561] [cursor=pointer]:
+                - img [ref=e562]
+              - button "Reset axes" [ref=e564] [cursor=pointer]:
+                - img [ref=e565]
+            - button "Fullscreen" [ref=e568] [cursor=pointer]:
+              - img [ref=e569]
+          - img
+  - img [ref=e571]

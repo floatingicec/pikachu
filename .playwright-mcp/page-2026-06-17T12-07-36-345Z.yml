@@ -1,0 +1,243 @@
+- generic:
+  - generic:
+    - generic [ref=e2]:
+      - generic [ref=e11]:
+        - generic [ref=e16]:
+          - generic [ref=e17]: ⚡
+          - heading "PIKACHU" [level=2] [ref=e18]
+          - paragraph [ref=e19]: Macro & Risk Terminal
+          - generic [ref=e20]: v2.5
+        - generic [ref=e22]:
+          - paragraph [ref=e26]: 🎨 Theme
+          - generic [ref=e28]:
+            - generic [ref=e29]:
+              - generic [ref=e30]: Pikachu Dark
+              - combobox "Selected Pikachu Dark. 🎨 Theme" [ref=e32]
+            - img "open" [ref=e34]
+        - group [ref=e38]:
+          - generic "keyboard_arrow_down 🗄️ DATA HUB" [ref=e39] [cursor=pointer]:
+            - generic [ref=e40]:
+              - generic [ref=e42]: keyboard_arrow_down
+              - paragraph [ref=e45]: 🗄️ DATA HUB
+          - generic [ref=e47]:
+            - button "🗄️ Database Viewer" [ref=e241] [cursor=pointer]:
+              - paragraph [ref=e245]: 🗄️ Database Viewer
+            - button "📊 Curve Browser" [ref=e246] [cursor=pointer]:
+              - paragraph [ref=e250]: 📊 Curve Browser
+            - button "📋 Worksheets" [ref=e64] [cursor=pointer]:
+              - paragraph [ref=e68]: 📋 Worksheets
+            - button "🔧 Variable & Universe Workshop" [ref=e71] [cursor=pointer]:
+              - paragraph [ref=e75]: 🔧 Variable & Universe Workshop
+        - group [ref=e78]:
+          - generic "keyboard_arrow_right 📈 EQUITIES" [ref=e79] [cursor=pointer]:
+            - generic [ref=e80]:
+              - generic [ref=e82]: keyboard_arrow_right
+              - paragraph [ref=e85]: 📈 EQUITIES
+        - group [ref=e88]:
+          - generic "keyboard_arrow_right 📈 RATES" [ref=e89] [cursor=pointer]:
+            - generic [ref=e90]:
+              - generic [ref=e92]: keyboard_arrow_right
+              - paragraph [ref=e95]: 📈 RATES
+        - group [ref=e98]:
+          - generic "keyboard_arrow_right 💱 FX" [ref=e99] [cursor=pointer]:
+            - generic [ref=e100]:
+              - generic [ref=e102]: keyboard_arrow_right
+              - paragraph [ref=e105]: 💱 FX
+        - group [ref=e108]:
+          - generic "keyboard_arrow_right 📐 ANALYSIS" [ref=e109] [cursor=pointer]:
+            - generic [ref=e110]:
+              - generic [ref=e112]: keyboard_arrow_right
+              - paragraph [ref=e115]: 📐 ANALYSIS
+        - group [ref=e118]:
+          - generic "keyboard_arrow_right 🔮 PLANNING" [ref=e119] [cursor=pointer]:
+            - generic [ref=e120]:
+              - generic [ref=e122]: keyboard_arrow_right
+              - paragraph [ref=e125]: 🔮 PLANNING
+        - group [ref=e128]:
+          - generic "keyboard_arrow_right 🛢️ COMMODITIES" [ref=e129] [cursor=pointer]:
+            - generic [ref=e130]:
+              - generic [ref=e132]: keyboard_arrow_right
+              - paragraph [ref=e135]: 🛢️ COMMODITIES
+        - group [ref=e138]:
+          - generic "keyboard_arrow_right 🤖 AI" [ref=e139] [cursor=pointer]:
+            - generic [ref=e140]:
+              - generic [ref=e142]: keyboard_arrow_right
+              - paragraph [ref=e145]: 🤖 AI
+        - group [ref=e148]:
+          - generic "keyboard_arrow_right 💻 OTHER ENGINES" [ref=e149] [cursor=pointer]:
+            - generic [ref=e150]:
+              - generic [ref=e152]: keyboard_arrow_right
+              - paragraph [ref=e155]: 💻 OTHER ENGINES
+      - generic [ref=e3]:
+        - banner [ref=e159]:
+          - generic [ref=e162]:
+            - button "Deploy" [ref=e164] [cursor=pointer]:
+              - generic [ref=e166]: Deploy
+            - button "Main menu" [ref=e168] [cursor=pointer]:
+              - img [ref=e169]
+        - generic [ref=e172]:
+          - paragraph [ref=e177]: Curve Browser
+          - paragraph [ref=e263]:
+            - emphasis [ref=e264]: Browse interest rate curve snapshots from Pricer V5 data and Bloomberg YCSW tickers
+          - generic [ref=e266]:
+            - generic [ref=e270]:
+              - paragraph [ref=e274]: Select Curve
+              - generic [ref=e276]:
+                - generic [ref=e277]:
+                  - generic [ref=e278]: CNH-CCS (CNH CCS) [YCSW0404 Index] — 1 snapshots
+                  - combobox "Selected CNH-CCS (CNH CCS) [YCSW0404 Index] — 1 snapshots. Select Curve" [expanded] [active] [ref=e280]
+                - img "open" [ref=e282]
+            - generic [ref=e287]:
+              - paragraph [ref=e291]: As of Date
+              - generic [ref=e293]:
+                - generic [ref=e294]:
+                  - generic [ref=e295]: 2024-01-04
+                  - combobox "Selected 2024-01-04. As of Date" [ref=e297]
+                - img "open" [ref=e299]
+          - generic [ref=e209]:
+            - generic [ref=e303]:
+              - paragraph [ref=e306]: Source
+              - paragraph [ref=e309]: pricer_sheet
+            - generic [ref=e312]:
+              - paragraph [ref=e315]: Currency
+              - paragraph [ref=e318]: CNH
+            - generic [ref=e323]:
+              - paragraph [ref=e326]: Curve Type
+              - paragraph [ref=e329]: CCS
+            - generic [ref=e334]:
+              - paragraph [ref=e337]: BBG Ticker
+              - paragraph [ref=e340]: YCSW0404 Index
+          - heading "Tenor Rates" [level=3] [ref=e345]:
+            - text: Tenor Rates
+            - generic [ref=e346]:
+              - link "Link to heading":
+                - /url: "#tenor-rates"
+                - img
+          - generic [ref=e351]:
+            - button "Show/hide columns" [ref=e355] [cursor=pointer]:
+              - img [ref=e356]
+            - button "Download as CSV" [ref=e361] [cursor=pointer]:
+              - img [ref=e362]
+            - button "Search" [ref=e367] [cursor=pointer]:
+              - img [ref=e368]
+            - button "Fullscreen" [ref=e373] [cursor=pointer]:
+              - img [ref=e374]
+          - heading "Curve Shape" [level=3] [ref=e390]:
+            - text: Curve Shape
+            - generic [ref=e391]:
+              - link "Link to heading":
+                - /url: "#curve-shape"
+                - img
+          - generic [ref=e397]:
+            - img:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic:
+                      - generic: 0 DY
+                    - generic:
+                      - generic: 1 WK
+                    - generic:
+                      - generic: 3 WK
+                    - generic:
+                      - generic: 1 MO
+                    - generic:
+                      - generic: 2 MO
+                    - generic:
+                      - generic: 3 MO
+                    - generic:
+                      - generic: 4 MO
+                    - generic:
+                      - generic: 5 MO
+                    - generic:
+                      - generic: 6 MO
+                    - generic:
+                      - generic: 9 MO
+                    - generic:
+                      - generic: 18 MO
+                    - generic:
+                      - generic: 1 YR
+                    - generic:
+                      - generic: 2 YR
+                    - generic:
+                      - generic: 3 YR
+                    - generic:
+                      - generic: 4 YR
+                    - generic:
+                      - generic: 5 YR
+                    - generic:
+                      - generic: 7 YR
+                    - generic:
+                      - generic: 10 YR
+                  - generic:
+                    - generic:
+                      - generic: "1.8"
+                    - generic:
+                      - generic: "2"
+                    - generic:
+                      - generic: "2.2"
+                    - generic:
+                      - generic: "2.4"
+                    - generic:
+                      - generic: "2.6"
+                    - generic:
+                      - generic: "2.8"
+            - img:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic: CNH-CCS — 2024-01-04
+                - generic:
+                  - generic: Tenor
+                - generic:
+                  - generic: Rate / Discount Factor
+            - toolbar [ref=e411]:
+              - button "Download plot as a PNG" [ref=e413] [cursor=pointer]:
+                - img [ref=e414]
+              - generic [ref=e416]:
+                - button "Zoom" [ref=e417] [cursor=pointer]:
+                  - img [ref=e418]
+                - button "Pan" [ref=e420] [cursor=pointer]:
+                  - img [ref=e421]
+              - generic [ref=e423]:
+                - button "Zoom in" [ref=e424] [cursor=pointer]:
+                  - img [ref=e425]
+                - button "Zoom out" [ref=e427] [cursor=pointer]:
+                  - img [ref=e428]
+                - button "Autoscale" [ref=e430] [cursor=pointer]:
+                  - img [ref=e431]
+                - button "Reset axes" [ref=e433] [cursor=pointer]:
+                  - img [ref=e434]
+              - button "Fullscreen" [ref=e437] [cursor=pointer]:
+                - img [ref=e438]
+            - img
+          - heading "Historical Tenor Comparison" [level=3] [ref=e445]:
+            - text: Historical Tenor Comparison
+            - generic [ref=e446]:
+              - link "Link to heading":
+                - /url: "#historical-tenor-comparison"
+                - img
+          - group [ref=e449]:
+            - generic "keyboard_arrow_right Compare across dates" [ref=e450] [cursor=pointer]:
+              - generic [ref=e451]:
+                - generic [ref=e453]: keyboard_arrow_right
+                - paragraph [ref=e456]: Compare across dates
+    - list [ref=e462]:
+      - generic [ref=e464]:
+        - option "CNH-CCS (CNH CCS) [YCSW0404 Index] — 1 snapshots" [selected] [ref=e465] [cursor=pointer]:
+          - generic [ref=e469]: CNH-CCS (CNH CCS) [YCSW0404 Index] — 1 snapshots
+        - option "CNY-3m (CNY 3m) [YCSW0139 Index] — 442 snapshots" [ref=e470] [cursor=pointer]:
+          - generic [ref=e474]: CNY-3m (CNY 3m) [YCSW0139 Index] — 442 snapshots
+        - option "HKD-3m (HKD 3m) [YCSW0010 Index] — 1 snapshots" [ref=e475] [cursor=pointer]:
+          - generic [ref=e479]: HKD-3m (HKD 3m) [YCSW0010 Index] — 1 snapshots
+        - option "KRW-3m (KRW 3m) [YCSW0057 Index] — 1 snapshots" [ref=e480] [cursor=pointer]:
+          - generic [ref=e484]: KRW-3m (KRW 3m) [YCSW0057 Index] — 1 snapshots
+        - option "MYR-NDIRS (MYR NDIRS) [YCSW0224 Index] — 1 snapshots" [ref=e485] [cursor=pointer]:
+          - generic [ref=e489]: MYR-NDIRS (MYR NDIRS) [YCSW0224 Index] — 1 snapshots
+        - option "SGD-OIS (SGD OIS) [YCSW0527 Index] — 1 snapshots" [ref=e490] [cursor=pointer]:
+          - generic [ref=e494]: SGD-OIS (SGD OIS) [YCSW0527 Index] — 1 snapshots
+        - option "USD-IRS (USD IRS) [YCSW0049 Index] — 1305 snapshots" [ref=e495] [cursor=pointer]:
+          - generic [ref=e499]: USD-IRS (USD IRS) [YCSW0049 Index] — 1305 snapshots
+        - option "USD-OIS (USD OIS) [YCSW0490 Index] — 1 snapshots" [ref=e500] [cursor=pointer]:
+          - generic [ref=e504]: USD-OIS (USD OIS) [YCSW0490 Index] — 1 snapshots
+  - img [ref=e457]

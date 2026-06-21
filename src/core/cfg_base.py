@@ -4,19 +4,29 @@ base dictionary
 import os
 from datetime import datetime, timedelta
 import pandas as pd
-import exchange_calendars as tc
-import talib as ta
-from talib import abstract
-from src.data.s_data_prep import s_data_prep as sdp
-cme_calendar = tc.get_calendar('XSHG')
+# exchange_calendars, talib, and s_data_prep are now lazy-loaded via __getattr__ at the bottom of this file.
+
+try:
+    from dotenv import load_dotenv
+    # Load .env from root or config directory
+    for env_path in [".env", "config/.env", "../.env", "../../.env"]:
+        # Resolve absolute paths relative to this file
+        abs_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", env_path))
+        if os.path.exists(abs_path):
+            load_dotenv(abs_path)
+            break
+    else:
+        load_dotenv()
+except ImportError:
+    pass
 
 default_csv_path = "S:\\python/csv/"
 
 sql_sg = "nas-cy"
 sql_hk = "192.168.8.113"
 sql_server = os.getenv("DB_SERVER", sql_sg)
-db_user = os.getenv("DB_USER", "Dbuser")
-db_password = os.getenv("DB_PASSWORD", "Dbpw!23456")
+db_user = os.getenv("DB_USER", "")
+db_password = os.getenv("DB_PASSWORD", "")
 db_port = os.getenv("DB_PORT", "3307")
 
 sql_string1 = f"mysql+mysqldb://{db_user}:{db_password}@{sql_server}:{db_port}/"
@@ -25,6 +35,7 @@ sql_string = f"mysql+pymysql://{db_user}:{db_password}@{sql_server}:{db_port}/"
 sql_maria = f'mariadb+mariadbconnector://{db_user}:{db_password}@{sql_server}:{db_port}/'
 sql_fast = f'mssql+pymssql://{db_user}:{db_password}@{sql_server}:{db_port}/'
 sql_fast1 = f'mssql+pyodbc://{db_user}:{db_password}@{sql_server}:{db_port}/'
+VNPY_DB_URL = os.getenv("VNPY_DB_URL", f"{sql_string}vnpy")
 sql_flag = True
 SQL_REM_STR = "DELETE E FROM `{tbname}` as E INNER JOIN (SELECT *, RANK() OVER(PARTITION BY `datetime`,`open_price`, `high_price` ORDER BY `datetime`) as rank FROM `{tbname}`) AS T ON E.`datetime`=T.`datetime` WHERE rank >1"
 
@@ -109,8 +120,7 @@ bt_dict= {'open_price':'Open','high_price':'High','low_price':'Low','close_price
 feat_dict= {'SMA':['close_price'],'TRANGE':['high_price','low_price','close_price'],'STDDEV':['close_price']}
 
 
-#ta_input_dict= {n:list(ta.abstract.Function(n).input_names.values())[0] for n in ta.get_functions()}
-ta_input_dict= {n:(ta.abstract.Function(n).input_names) for n in ta.get_functions()}
+# ta_input_dict is lazy-loaded at the bottom of this file.
 
 mode_dict= {"A":"as is","C":"cumulative","M":"mean","MAX":"max","MIN":"min","Re":"Range","CRe":"Cumulative Range","Rn":"Return","CRn":"cumulative Return","SD":"stddev","SR":"Sharpe"}
 
@@ -200,7 +210,23 @@ def get_fx_vol_ticker(pair, tenor, quote_type='ATM', delta='25'):
 
 timezone = ['US/Eastern','Asia/Singapore','Europe/London']
 
-#其他没有完成的
-#美联储开会
-#期权期货到期
-#改进：1绘图 2拆分功能 3策略研究：日历（月度转换）（3 6 9 月周月第三个礼拜三（期货）IMM date （股票）是礼拜五）（美联储开会时间） 4检查格式函数
+# Lazy loading cache and __getattr__ implementation for heavy imports
+_lazy_attrs = {}
+
+def __getattr__(name):
+    if name == 'cme_calendar':
+        if 'cme_calendar' not in _lazy_attrs:
+            import exchange_calendars as tc
+            _lazy_attrs['cme_calendar'] = tc.get_calendar('XSHG')
+        return _lazy_attrs['cme_calendar']
+    elif name == 'ta_input_dict':
+        if 'ta_input_dict' not in _lazy_attrs:
+            import talib as ta
+            _lazy_attrs['ta_input_dict'] = {n: (ta.abstract.Function(n).input_names) for n in ta.get_functions()}
+        return _lazy_attrs['ta_input_dict']
+    elif name == 'sdp':
+        if 'sdp' not in _lazy_attrs:
+            from src.data.s_data_prep import s_data_prep as sdp
+            _lazy_attrs['sdp'] = sdp
+        return _lazy_attrs['sdp']
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")

@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "description": "HKD OIS curve (YCSW0145 Index) \u2014 Bloomberg backup",
+    "fetched": "2026-06-17"
+  },
+  "curve_object": {
+    "curve_id": 145,
+    "curve_key": "HKD-OIS",
+    "currency": "HKD",
+    "curve_type": "OIS",
+    "as_of_date": "2026-06-17",
+    "source": "bloomberg_swap_curve",
+    "bbg_ticker": "YCSW0145 Index",
+    "tenor_rates": {
+      "6M": 2.22,
+      "9M": 2.41,
+      "1Y": 2.47,
+      "2Y": 2.6,
+      "3Y": 2.64,
+      "4Y": 2.51,
+      "5Y": 2.42,
+      "7Y": 2.52,
+      "10Y": 2.78,
+      "12Y": 2.843,
+      "15Y": 2.915
+    }
+  }
+}

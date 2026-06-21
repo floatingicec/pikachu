@@ -470,14 +470,21 @@ Win Rate: {pm.win_rate:.1%}"""
             return
             
         # Save individual charts
-        self.plot_equity_curve().savefig(f"{filepath}_equity.{format}")
-        self.plot_returns().savefig(f"{filepath}_returns.{format}")
-        self.plot_drawdown().savefig(f"{filepath}_drawdown.{format}")
+        fig_eq = self.plot_equity_curve()
+        if fig_eq: fig_eq.savefig(f"{filepath}_equity.{format}")
+        
+        fig_ret = self.plot_returns()
+        if fig_ret: fig_ret.savefig(f"{filepath}_returns.{format}")
+        
+        fig_dd = self.plot_drawdown()
+        if fig_dd: fig_dd.savefig(f"{filepath}_drawdown.{format}")
         
         if self.results and self.results.trades is not None:
-            self.plot_trades().savefig(f"{filepath}_trades.{format}")
+            fig_tr = self.plot_trades()
+            if fig_tr: fig_tr.savefig(f"{filepath}_trades.{format}")
             
-        self.plot_metrics_summary().savefig(f"{filepath}_summary.{format}")
+        fig_sum = self.plot_metrics_summary()
+        if fig_sum: fig_sum.savefig(f"{filepath}_summary.{format}")
 
 
 def plot_optimization_results(opt_result, 

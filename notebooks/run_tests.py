@@ -27,7 +27,7 @@ print('=' * 55)
 
 # -- positioning_engine --
 try:
-    from positioning_engine import (
+    from src.risk.positioning_engine import (
         PositioningEngine, get_positioning_engine,
         COT_TICKERS, COMMODITY_COT_TICKERS, ZSCORE_THRESHOLDS,
         PositioningSnapshot, GammaExposure
@@ -38,7 +38,7 @@ except Exception as e:
 
 # -- event_playbook --
 try:
-    from event_playbook import (
+    from src.strategies.event_playbook import (
         EventPlaybook, get_event_playbook,
         list_available_events, list_available_assets,
         EVENT_CATALOG, DEFAULT_REACTION_ASSETS
@@ -49,7 +49,7 @@ except Exception as e:
 
 # -- pikachu_pretrade_tabs --
 try:
-    import pikachu_pretrade_tabs
+    from src.dashboard import pikachu_pretrade_tabs
     fns = [f for f in dir(pikachu_pretrade_tabs) if f.startswith('render_')]
     ok(f'pikachu_pretrade_tabs imported — functions: {fns}')
 except Exception as e:

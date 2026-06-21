@@ -5,13 +5,13 @@
 
 ## 1. Problem
 
-The Curve Browser tab loads from `curve_objects` on every render. Nine curves exist but only USD-IRS (1,305 rows) and CNY-3m (442 rows) have historical depth — the rest are single-day snapshots. There is no preloading, no 30-day window, and no monitoring page showing cache health.
+The Curve Browser tab loads from `curve_objects` on every render. Nine curves exist but only USD-IRS (1,305 rows) and CNY-3m (442 rows) have historical depth — the rest are single-day snapshots. There is no preloading and no monitoring page showing cache health.
 
 ## 2. Design Goals
 
 - **Fast**: Click a curve → sees data in <100ms (cache hit) or <2s (cache miss + Bloomberg fetch)
 - **Flexible**: Any curve shape, any tenors, no DDL changes to add tenors
-- **30-day window**: Recent data always available; one Bloomberg fetch per day keeps it current
+- **Full history**: All historical data retained (10-20 years); one Bloomberg fetch per day accumulates history
 - **Preload checkbox**: Per-curve control visible on a monitoring page
 - **All in pikachu_v2 schema**: No external services, no file caches, no Redis
 - **10-20 year scale**: Handles 10+ curves × 20 years × 252 trading days ≈ 50,000 rows
@@ -42,7 +42,7 @@ Current schema (11 columns):
 ALTER TABLE curve_objects ADD INDEX idx_curve_date (curve_key, as_of_date);
 ```
 
-This composite index is the only DDL. It makes all read queries for a single curve (30-day filter, max-date check, full history) use a narrow range scan on a secondary B-tree — ~200μs at 50k rows.
+This composite index is the only DDL. It makes all read queries for a single curve (date range filter, max-date check, full history) use a narrow range scan on a secondary B-tree — ~200μs at 50k rows.
 
 ### 3.2 Config (`curve_registry.json`) — preload flag added
 
@@ -99,51 +99,52 @@ When user opens a non-preloaded curve in the Curve Browser:
 
 Preloaded curves: user opens → instant (data already in cache or session state).
 
-### 4.3 30-day + full history reads
+### 4.3 Curve data reads
+
+User picks a date range from the dashboard (date picker or preset: 1M, 3M, 1Y, 5Y, Max).
 
 ```python
 @st.cache_data(ttl=300)
-def get_curve_data(curve_key: str, days: int = 30):
+def get_curve_data(curve_key: str, start_date: date, end_date: date):
     query = text("""
         SELECT as_of_date, tenor_rates
         FROM curve_objects
         WHERE curve_key = :key
-          AND as_of_date > CURDATE() - INTERVAL :days DAY
+          AND as_of_date BETWEEN :start AND :end
         ORDER BY as_of_date
     """)
     # returns DataFrame or dict
 ```
 
-- `days=30`: Default view (last month of daily curves)
-- `days=2520`: ~10 years of history
-- `days=0`: No filter (all available history)
-- `st.cache_data` ensures same-session repeat hits skip the DB entirely
+- Default range: last 1 month (controlled by UI, not hardcoded)
+- Max range: all available history (no WHERE clause on date)
+- `st.cache_data(ttl=300, key=f"curve_history_{curve_key}_{start_date}_{end_date}")` ensures same-session repeat hits skip the DB
 
-The `idx_curve_date` index makes every query a narrow PK-like range scan regardless of how many days or years are requested.
+The `idx_curve_date` index makes any date range query a narrow range scan regardless of window size.
 
 ## 5. Monitoring Page
 
 A dedicated page (or tab section) showing cache health:
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│  Curve Cache Monitor                                         🔄 │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  ☑  HKD-3m       1 days / 2520 max  Latest: 2026-06-17  ✅     │
-│  ☑  USD-IRS      5 days / 1305 max  Latest: 2026-06-10  ⏳ -7d  │
-│  ☐  EUR-ESTR     0 days             Never fetched        ⬜     │
-│  ☑  CNY-3m     442 days / 442 max  Latest: 2026-06-11  ✅     │
-│  ☑  HKD-OIS      1 day  /    1 max  Latest: 2026-06-17  ✅     │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│  Curve Cache Monitor                                      🔄 │
+├──────────────────────────────────────────────────────────────┤
+│                                                               │
+│  ☑  HKD-3m     1 trading days  Latest: 2026-06-17  ✅       │
+│  ☑  USD-IRS    1,305 days      Latest: 2026-06-10  ⏳ -7d   │
+│  ☐  EUR-ESTR   0 days          Never fetched         ⬜      │
+│  ☑  CNY-3m     442 days        Latest: 2026-06-11  ✅       │
+│  ☑  HKD-OIS    1 day           Latest: 2026-06-17  ✅       │
+│                                                               │
+└──────────────────────────────────────────────────────────────┘
 ```
 
 | Column | Source |
 |---|---|
 | Checkbox | `curve_registry.json` → `preload` field |
 | Curve name | `curve_registry.json` |
-| Days cached / max | `SELECT COUNT(*), MAX(as_of_date) FROM curve_objects WHERE curve_key = ?` |
+| Days cached (total) | `SELECT COUNT(*) FROM curve_objects WHERE curve_key = ?` |
 | Latest status | `MAX(as_of_date) == CURDATE()` → ✅, else "X days stale" |
 | Refresh all button | Calls the preload flow for all preloaded curves |
 
@@ -157,7 +158,7 @@ A dedicated page (or tab section) showing cache health:
 
 | File | Purpose |
 |---|---|
-| `src/dashboard/curve_cache_manager.py` | Core logic: preload check, Bloomberg fetch, 30-day query, monitor data |
+| `src/dashboard/curve_cache_manager.py` | Core logic: preload check, Bloomberg fetch, curve history query, monitor data |
 | `src/dashboard/curve_monitor_tab.py` | Streamlit tab showing the monitoring page |
 
 ### Files to Modify
@@ -197,11 +198,11 @@ def preload_curves(registry_path: str, parallel: bool = True) -> list[str]:
     Returns list of curves that were actually fetched (had missing data).
     """
 
-def get_curve_history(curve_key: str, days: int = 30) -> pd.DataFrame:
+def get_curve_history(curve_key: str, start_date: date, end_date: date) -> pd.DataFrame:
     """
-    Returns as_of_date → tenor_rates for the last N days.
-    @st.cache_data(ttl=300, key=f"curve_history_{curve_key}_{days}")
-    Cache key includes both curve_key and days so different windows don't collide.
+    Returns as_of_date → tenor_rates for the given date range.
+    @st.cache_data(ttl=300, key=f"curve_history_{curve_key}_{start_date}_{end_date}")
+    Cache key includes curve_key and date range so different windows don't collide.
     """
 
 def get_monitor_data(registry_path: str) -> pd.DataFrame:
@@ -229,7 +230,7 @@ def toggle_preload(curve_key: str, new_state: bool):
 - **Missing bbg_ticker in registry**: Skip that curve. Log a warning. Allow the user to complete startup.
 
 ## 8. Performance Budget
-| curve_objects query for 30-day window | < 2ms |
+| curve_objects query for arbitrary date range | < 2ms (1yr), < 5ms (full 20yr) |
 | curve_objects MAX(date) check | < 0.5ms |
 | Bloomberg bulkref (per curve) | < 1s |
 | st.cache_data hit | < 0.1ms |

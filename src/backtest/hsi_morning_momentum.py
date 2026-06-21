@@ -20,11 +20,19 @@ Ticker: HIA Index (Hang Seng Index Futures)
 
 import backtrader as bt
 from datetime import time, datetime
+from sqlalchemy import create_engine, text
 import pandas as pd
 import numpy as np
 import logging
 
 logger = logging.getLogger(__name__)
+
+_HSI_ALLOWED_TABLES = frozenset({'HIA Index', 'HSI Index', 'HSIF00', 'minute_prices', 'daily_prices'})
+
+def _validate_hsi_table(table_name: str) -> str:
+    if table_name not in _HSI_ALLOWED_TABLES:
+        raise ValueError(f"Table '{table_name}' not in allowlist for HSI data")
+    return table_name
 # For loading data from Bloomberg/CSV
 try:
     from src.pricing.c_vari import c_vari
@@ -395,11 +403,10 @@ def load_hsi_data_from_csv(filepath):
 
 def load_hsi_data_from_database(table_name='HIA Index', limit=5000):
     """Load HSI data from MariaDB"""
-    from sqlalchemy import create_engine
-    
+    safe_table = _validate_hsi_table(table_name)
     engine = create_engine(f'{sql_maria}minute_data')
-    query = f"SELECT * FROM `{table_name}` ORDER BY datetime DESC LIMIT {limit}"
-    df = pd.read_sql(query, engine)
+    query = text(f"SELECT * FROM `{safe_table}` ORDER BY datetime DESC LIMIT :limit")
+    df = pd.read_sql(query, engine, params={"limit": limit})
     engine.dispose()
     
     if not df.empty:

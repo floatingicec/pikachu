@@ -103,7 +103,7 @@ def render_panel(
     shows a warning. If compute_fn raises, shows an error + exception behind an expander.
     """
     if controls:
-        with st.popover("sT,? Settings", expanded=False):
+        with st.popover("⚙️ Settings"):
             for key, widget in controls.items():
                 # widgets are already-built Streamlit elements;
                 # controls dict is reserved for future API expansion.
