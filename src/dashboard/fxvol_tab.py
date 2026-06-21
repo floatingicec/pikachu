@@ -401,43 +401,95 @@ def render_fxvol_tab():
         else:
             st.info("No vol-carry correlation data available.")
 
-    # ── Tab 4: Correlation ──
+    # ── Tab 4: Correlation (sectioned layout, 4 modes) ──
     with vol_tabs[3]:
-        st.subheader("FX Correlation Analysis")
-        st.caption("Cross-pair correlation matrix and rolling correlation Z-scores")
+        from src.dashboard.fxvol_correlation import (
+            compute_corr_matrix,
+            _rv_series, _iv_series, _fwdvol_series, _cross_uni_series,
+        )
+        from src.dashboard.utils import (
+            get_available_fx_universes, load_fx_pairs_from_universes,
+        )
 
-        corr_lookback = st.slider("Correlation lookback (days)", 60, 500, 252, key="fxvol_corr_lb")
+        mode = st.segmented_control(
+            "Correlation Mode",
+            options=["Realized Vol", "Implied Vol", "Forward Vol", "Cross-Universe"],
+            default="Realized Vol",
+            key="fxvol_corr_mode",
+        )
 
-        if st.button("🔄 Compute Correlation", key="fxvol_corr_refresh"):
-            st.rerun()
+        # Cross-Universe second-universe picker
+        pairs_b = []
+        if mode == "Cross-Universe":
+            other_unis = [u for u in get_available_fx_universes() if u not in sel_unis]
+            with st.popover("⚙️ Cross-Universe Settings", expanded=True):
+                other_uni = st.selectbox(
+                    "Second universe", other_unis, key="fxvol_corr_uni2",
+                )
+                pairs_b = (load_fx_pairs_from_universes([other_uni])
+                           if other_uni else [])
 
-        with st.spinner("Computing correlations..."):
-            df_corr, corr_pivot = analyzer.compute_correlation(sel_pairs, corr_lookback)
+        # Mode-specific lookback / tenor controls
+        corr_lookback = 252
+        iv_tenor = 3
+        fv_tenors = [1, 3, 6, 12]
+        with st.popover("⚙️ Settings", expanded=False):
+            corr_lookback = st.slider(
+                "Lookback (days)", 60, 500, 252, key="fxvol_corr_lb",
+            )
+            if mode == "Implied Vol":
+                iv_tenor = st.selectbox(
+                    "IV tenor", [1, 2, 3, 6, 9, 12], index=0,
+                    format_func=lambda x: f"{x}M", key="fxvol_corr_iv_t",
+                )
+            elif mode == "Forward Vol":
+                fv_tenors = st.multiselect(
+                    "Tenors (months)", [1, 2, 3, 6, 9, 12, 18, 24],
+                    default=[1, 3, 6, 12], key="fxvol_corr_fv_t",
+                )
 
-        if df_corr is None or df_corr.empty:
-            st.warning("Not enough data for correlation. Need at least 2 pairs with sufficient history.")
-        else:
-            if corr_pivot is not None:
-                st.markdown("**Cross-Pair Correlation Matrix**")
+        def _corr_compute():
+            if mode == "Realized Vol":
+                series = _rv_series(sel_pairs, corr_lookback)
+            elif mode == "Implied Vol":
+                series = _iv_series(sel_pairs, iv_tenor, corr_lookback)
+            elif mode == "Forward Vol":
+                series = _fwdvol_series(sel_pairs, fv_tenors, corr_lookback)
+            else:  # Cross-Universe
+                series = _cross_uni_series(sel_pairs, pairs_b, corr_lookback)
+            if len(series) < 2:
+                return None, f"Need at least 2 series for correlation, got {len(series)}."
+            return compute_corr_matrix(series, corr_lookback)
+
+        def _corr_render(result):
+            df_corr, corr_pivot = result
+            if corr_pivot is not None and not corr_pivot.empty:
                 fig5 = go.Figure(data=go.Heatmap(
                     z=corr_pivot.values,
-                    x=list(corr_pivot.columns),
-                    y=list(corr_pivot.index),
-                    colorscale="RdBu_r",
-                    zmin=-1, zmax=1,
-                    text=corr_pivot.values,
-                    texttemplate="%{text:.2f}",
+                    x=list(corr_pivot.columns), y=list(corr_pivot.index),
+                    colorscale="RdBu_r", zmin=-1, zmax=1,
+                    text=corr_pivot.values, texttemplate="%{text:.2f}",
                     textfont={"size": 9},
                 ))
-                apply_plotly_theme(fig5)
-                fig5.update_layout(height=450)
-                st.plotly_chart(fig5, width='stretch')
+                fig5.update_layout(
+                    template="plotly_dark", height=450,
+                )
+                st.plotly_chart(fig5, width="stretch")
 
             st.markdown("**Pairwise Correlation Details**")
-            corr_display_cols = ["Pair 1", "Pair 2", "Hist Corr (all)", "Corr 30d",
-                                 "Corr 60d", "Corr 90d", "90d Z-score"]
-            display_corr_cols = [c for c in corr_display_cols if c in df_corr.columns]
-            st.dataframe(df_corr[display_corr_cols], width='stretch', hide_index=True)
+            st.dataframe(
+                format_dataframe(df_corr, {
+                    "Pair 1":       {"type": "text"},
+                    "Pair 2":       {"type": "text"},
+                    "Hist Corr":    {"type": "number", "format": "%+.2f"},
+                    "Corr 30d":     {"type": "number", "format": "%+.2f"},
+                    "Corr 60d":     {"type": "number", "format": "%+.2f"},
+                    "Corr 90d":     {"type": "number", "format": "%+.2f"},
+                    "90d Z-score":  {"type": "progress", "min": -3, "max": 3,
+                                     "format": "%+.2f"},
+                }),
+                hide_index=True, width="stretch",
+            )
 
             if "90d Z-score" in df_corr.columns:
                 valid_z = df_corr.dropna(subset=["90d Z-score"])
@@ -448,18 +500,22 @@ def render_fxvol_tab():
                     fig6 = go.Figure(data=[go.Bar(
                         x=labels, y=valid_z["90d Z-score"],
                         marker_color=[
-                            "#ff1744" if v < -2 else "#00c853" if v > 2 else "#78909c"
+                            "#ff1744" if v < -2 else "#00c853" if v > 2
+                            else "#78909c"
                             for v in valid_z["90d Z-score"]
-                        ]
+                        ],
                     )])
-                    apply_plotly_theme(fig6)
                     fig6.update_layout(
+                        template="plotly_dark",
                         title="Correlation Z-Score (90d rolling vs historical)",
-                        yaxis_title="Z-Score", height=350
+                        yaxis_title="Z-Score", height=350,
                     )
                     fig6.add_hline(y=2, line_dash="dot", line_color="red")
                     fig6.add_hline(y=-2, line_dash="dot", line_color="red")
-                    st.plotly_chart(fig6, width='stretch')
+                    st.plotly_chart(fig6, width="stretch")
+
+        render_panel(f"Correlation — {mode}", _corr_compute, _corr_render,
+                     panel_key="correlation")
 
     # ── Tab 5: Vanilla Scanner ──
     with vol_tabs[4]:
