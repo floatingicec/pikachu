@@ -108,6 +108,8 @@ def render_fxvol_tab():
     all_unis = get_available_fx_universes()
     if not all_unis:
         all_unis = ["G10 FX"]
+        
+    analyzer = get_vol_analyzer()
 
     with st.expander("⚙️ Global FX Controls", expanded=True):
         col_uni, col_pair, col_lb = st.columns([1, 2, 1])
@@ -155,9 +157,10 @@ def render_fxvol_tab():
             df = _build_mon_dataframe(imp_df, hist_df, sel_pairs, mon_tenor)
             if df.empty:
                 return None, "Insufficient data for monitor table."
-            return df, None
+            return (df, imp_df, hist_df), None
 
-        def _mon_render(df):
+        def _mon_render(result):
+            df, imp_df, hist_df = result
             z_col = "252d Z-score" if "252d Z-score" in df.columns else "70d Z-score"
             extreme = (
                 df.dropna(subset=[z_col]).sort_values(z_col, key=lambda s: s.abs(),
@@ -216,7 +219,7 @@ def render_fxvol_tab():
 
             st.markdown("---")
             pair_chart = st.selectbox("Chart pair", sel_pairs, key="fxvol_mon_pair")
-            _plot_iv_hv_chart(imp.get(mon_tenor), hist.get(mon_tenor),
+            _plot_iv_hv_chart({mon_tenor: imp_df}, {mon_tenor: hist_df},
                               pair_chart, mon_tenor)
 
         render_panel("Vol Monitor", _mon_compute, _mon_render, panel_key="vol_mon")
@@ -407,7 +410,7 @@ def render_fxvol_tab():
             compute_corr_matrix,
             _rv_series, _iv_series, _fwdvol_series, _cross_uni_series,
         )
-        from src.dashboard.utils import (
+        from src.risk.vol_analyzer import (
             get_available_fx_universes, load_fx_pairs_from_universes,
         )
 
@@ -422,7 +425,7 @@ def render_fxvol_tab():
         pairs_b = []
         if mode == "Cross-Universe":
             other_unis = [u for u in get_available_fx_universes() if u not in sel_unis]
-            with st.popover("⚙️ Cross-Universe Settings", expanded=True):
+            with st.popover("⚙️ Cross-Universe Settings"):
                 other_uni = st.selectbox(
                     "Second universe", other_unis, key="fxvol_corr_uni2",
                 )
@@ -433,7 +436,7 @@ def render_fxvol_tab():
         corr_lookback = 252
         iv_tenor = 3
         fv_tenors = [1, 3, 6, 12]
-        with st.popover("⚙️ Settings", expanded=False):
+        with st.popover("⚙️ Settings"):
             corr_lookback = st.slider(
                 "Lookback (days)", 60, 500, 252, key="fxvol_corr_lb",
             )
@@ -459,7 +462,9 @@ def render_fxvol_tab():
                 series = _cross_uni_series(sel_pairs, pairs_b, corr_lookback)
             if len(series) < 2:
                 return None, f"Need at least 2 series for correlation, got {len(series)}."
-            return compute_corr_matrix(series, corr_lookback)
+            
+            # compute_fn must return (result_data, error_string)
+            return compute_corr_matrix(series, corr_lookback), None
 
         def _corr_render(result):
             df_corr, corr_pivot = result
