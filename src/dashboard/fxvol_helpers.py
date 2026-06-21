@@ -86,3 +86,45 @@ def styled_metric_row(
                 chart_data=series,
                 chart_type="line",
             )
+
+# "?"? render_panel "?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?
+
+
+def render_panel(
+    title: str,
+    compute_fn: Callable[[], tuple["pd.DataFrame | None", str | None]],
+    render_fn: Callable[["pd.DataFrame"], None],
+    controls: dict | None = None,
+    panel_key: str = "",
+) -> None:
+    """Render a sectioned panel: optional controls popover, status-wrapped compute, render_fn.
+
+    compute_fn returns (df, error_message). If df is None and error_message is set,
+    shows a warning. If compute_fn raises, shows an error + exception behind an expander.
+    """
+    if controls:
+        with st.popover("sT,? Settings", expanded=False):
+            for key, widget in controls.items():
+                # widgets are already-built Streamlit elements;
+                # controls dict is reserved for future API expansion.
+                pass
+
+    with st.status(f"Loading {title}?", expanded=False, state="running") as status:
+        try:
+            df, error = compute_fn()
+        except Exception as exc:
+            logger.exception("panel %s failed", panel_key or title)
+            status.update(label=f"{title} failed", state="error")
+            st.error(f"{title} failed.")
+            with st.expander("Traceback", expanded=False):
+                st.exception(exc)
+            return
+
+        if df is None:
+            status.update(label=error or f"{title}: no data", state="error")
+            st.warning(error or "No data.")
+            return
+
+        status.update(label=f"{title} ready", state="complete")
+
+    render_fn(df)

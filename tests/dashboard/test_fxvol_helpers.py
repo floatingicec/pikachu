@@ -74,3 +74,69 @@ class TestStyledMetricRow:
         styled_metric_row([("Label", "100", None, None)], columns=1)
         call_kwargs = mock_metric.call_args.kwargs
         assert call_kwargs.get("chart_data") is None
+
+class TestRenderPanel:
+    @patch("streamlit.exception")
+    @patch("streamlit.error")
+    @patch("streamlit.status")
+    def test_calls_render_fn_on_success(self, mock_status, mock_error, mock_exception):
+        from src.dashboard.fxvol_helpers import render_panel
+        import pandas as pd
+
+        ctx = MagicMock()
+        ctx.__enter__ = MagicMock(return_value=ctx)
+        ctx.__exit__ = MagicMock(return_value=False)
+        mock_status.return_value = ctx
+
+        df = pd.DataFrame({"x": [1, 2]})
+        render_fn = MagicMock()
+
+        def compute():
+            return df, None
+
+        render_panel("Test", compute, render_fn)
+        render_fn.assert_called_once_with(df)
+
+    @patch("streamlit.exception")
+    @patch("streamlit.error")
+    @patch("streamlit.warning")
+    @patch("streamlit.status")
+    def test_shows_warning_on_empty_result(
+        self, mock_status, mock_warning, mock_error, mock_exception
+    ):
+        from src.dashboard.fxvol_helpers import render_panel
+        ctx = MagicMock()
+        ctx.__enter__ = MagicMock(return_value=ctx)
+        ctx.__exit__ = MagicMock(return_value=False)
+        mock_status.return_value = ctx
+
+        render_fn = MagicMock()
+
+        def compute():
+            return None, "no data"
+
+        render_panel("Test", compute, render_fn)
+        mock_warning.assert_called_once_with("no data")
+        render_fn.assert_not_called()
+
+    @patch("streamlit.exception")
+    @patch("streamlit.error")
+    @patch("streamlit.status")
+    def test_shows_exception_on_compute_error(
+        self, mock_status, mock_error, mock_exception
+    ):
+        from src.dashboard.fxvol_helpers import render_panel
+        ctx = MagicMock()
+        ctx.__enter__ = MagicMock(return_value=ctx)
+        ctx.__exit__ = MagicMock(return_value=False)
+        mock_status.return_value = ctx
+
+        render_fn = MagicMock()
+
+        def compute():
+            raise ValueError("boom")
+
+        render_panel("Test", compute, render_fn)
+        mock_error.assert_called_once()
+        mock_exception.assert_called_once()
+        render_fn.assert_not_called()
