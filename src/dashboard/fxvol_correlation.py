@@ -77,3 +77,44 @@ def compute_corr_matrix(
     df_long = pd.DataFrame(rows)
 
     return df_long, hist_corr
+
+
+# ── Series builders (one per mode) ───────────────────────────────────────────
+# These functions contain zero math — they just shape data into a
+# dict[str, pd.Series] and hand off to compute_corr_matrix.
+
+
+def _rv_series(pairs: list[str], lookback: int) -> dict[str, pd.Series]:
+    """1-month realized vol series per pair."""
+    from src.dashboard.fxvol_tab import cached_fetch_realized_vol
+    rv = cached_fetch_realized_vol(pairs, [1], lookback)
+    return {p: rv[1][p] for p in pairs if p in rv[1].columns}
+
+
+def _iv_series(pairs: list[str], tenor: int, lookback: int) -> dict[str, pd.Series]:
+    """Implied vol series per pair at the chosen tenor."""
+    from src.dashboard.fxvol_tab import cached_fetch_implied_vol
+    iv = cached_fetch_implied_vol(pairs, [tenor], lookback)
+    return {p: iv[tenor][p] for p in pairs if p in iv[tenor].columns}
+
+
+def _fwdvol_series(
+    pairs: list[str], tenors: list[int], lookback: int
+) -> dict[str, pd.Series]:
+    """One series per (pair, tenor) tuple. Term structure co-movement preserved."""
+    # Lazy import — the curve_structure function lives in the analyzer, not the tab.
+    from src.risk.vol_analyzer import get_vol_analyzer
+    cv = get_vol_analyzer().compute_curve_structure(pairs, tenors, lookback=lookback)
+    return {
+        f"{p}_{t}M": cv.loc[(cv["pair"] == p) & (cv["tenor"] == t), "implied_vol"]
+        for p in pairs for t in tenors
+    }
+
+
+def _cross_uni_series(
+    pairs_a: list[str], pairs_b: list[str], lookback: int
+) -> dict[str, pd.Series]:
+    """One big series_dict spanning both universe pair lists (uses RV)."""
+    s = _rv_series(pairs_a, lookback)
+    s.update(_rv_series(pairs_b, lookback))
+    return s
