@@ -1,0 +1,79 @@
+"""Correlation helpers for the FX Volatility tab.
+
+`compute_corr_matrix` is the single math function — it takes any dict of
+named series and returns the standard (df_long, df_pivot) result.
+
+Mode-specific data shaping (RV / IV / FwdVol / Cross-Universe) is done by
+the four thin `_xxx_series` builders below.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Optional
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+logger = logging.getLogger(__name__)
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def compute_corr_matrix(
+    series_dict: dict[str, pd.Series],
+    lookback: int = 252,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Generic correlation matrix from a dict of named series.
+
+    Correlates % changes of the series, not levels, to avoid contamination
+    from co-movement within the same regime.
+
+    Returns:
+        df_long: columns [Pair 1, Pair 2, Hist Corr, Corr 30d, Corr 60d,
+                  Corr 90d, 90d Z-score]
+        df_pivot: N×N matrix indexed by series name
+    """
+    if len(series_dict) < 2:
+        raise ValueError("Need at least 2 series for correlation.")
+
+    # Align all series on the date index (inner join)
+    df = pd.concat(series_dict.values(), axis=1, join="inner")
+    df.columns = list(series_dict.keys())
+
+    # Correlate % changes, not levels
+    returns = df.pct_change().dropna()
+
+    # Hist correlation — full period
+    hist_corr = returns.corr()
+
+    # Rolling correlations at multiple windows
+    # FIX: unstack() to convert MultiIndex (Date, Pair1) x Pair2 into Date x (Pair1, Pair2)
+    windows = {"Corr 30d": 30, "Corr 60d": 60, "Corr 90d": 90}
+    rolling = {name: returns.rolling(w).corr().unstack().iloc[-1] for name, w in windows.items()}
+
+    # Z-score: how unusual is Corr 90d vs trailing 252d mean/std?
+    # FIX: unstack before rolling to avoid mixing Pair1 rows across dates
+    rolling_90_ts = returns.rolling(90).corr().unstack()
+    z_90_ts = (rolling_90_ts - rolling_90_ts.rolling(252).mean()) / \
+              rolling_90_ts.rolling(252).std()
+    
+    # Get the last row (Series indexed by (Pair1, Pair2))
+    z_90 = z_90_ts.iloc[-1]
+
+    # Build long-form DataFrame
+    pairs = list(series_dict.keys())
+    rows = []
+    for i, p1 in enumerate(pairs):
+        for p2 in pairs[i + 1:]:
+            rows.append({
+                "Pair 1": p1,
+                "Pair 2": p2,
+                "Hist Corr": round(hist_corr.loc[p1, p2], 4),
+                "Corr 30d": round(rolling["Corr 30d"].loc[p1, p2], 4),
+                "Corr 60d": round(rolling["Corr 60d"].loc[p1, p2], 4),
+                "Corr 90d": round(rolling["Corr 90d"].loc[p1, p2], 4),
+                "90d Z-score": round(z_90.loc[p1, p2], 4),
+            })
+    df_long = pd.DataFrame(rows)
+
+    return df_long, hist_corr
