@@ -50,16 +50,16 @@
     "HKD+12M FMD Curncy"
   ],
   "Asian FX": [
-    "USDCNH Curncy",
-    "USDJPY Curncy",
-    "USDKRW Curncy",
-    "USDTWD Curncy",
-    "USDSGD Curncy",
-    "USDINR Curncy",
-    "USDIDR Curncy",
-    "USDPHP Curncy",
-    "USDTHB Curncy",
-    "USDMYR Curncy"
+    "CNH Curncy",
+    "JPY Curncy",
+    "KRW Curncy",
+    "TWD Curncy",
+    "SGD Curncy",
+    "INR Curncy",
+    "IDR Curncy",
+    "PHP Curncy",
+    "THB Curncy",
+    "MYR Curncy"
   ],
   "Asia 2 year rates": [
     "JYGG2YR Index",
