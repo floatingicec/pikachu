@@ -15,10 +15,30 @@ def render_macro_scoring_tab():
     st.markdown("*Comprehensive fundamental evaluation across 20 global economies (Asia + G7)*")
     st.markdown("---")
 
+    def standardize_df_scores(df: pd.DataFrame) -> pd.DataFrame:
+        if df.empty:
+            return df
+        rename_map = {}
+        for col in df.columns:
+            col_lower = col.lower()
+            if col_lower == 'country_code':
+                rename_map[col] = 'Country'
+            elif col_lower == 'composite_score':
+                rename_map[col] = 'Composite Score'
+            elif col_lower in ('overall_sentiment', 'sentiment'):
+                rename_map[col] = 'Sentiment'
+            elif col_lower in ('report_date', 'date'):
+                rename_map[col] = 'Date'
+            for angle in ['CA', 'CPI', 'GROWTH', 'FCI', 'MON', 'GFS', 'TOT', 'KA', 'WGI']:
+                if col_lower == f"{angle.lower()}_score":
+                    rename_map[col] = angle
+        return df.rename(columns=rename_map)
+
     # Load latest cached scores
     with st.spinner("Loading latest macro scores..."):
         try:
             df_scores = load_cached_scores()
+            df_scores = standardize_df_scores(df_scores)
         except Exception as e:
             st.error(f"Failed to load cached scores: {e}")
             df_scores = pd.DataFrame()
@@ -32,6 +52,7 @@ def render_macro_scoring_tab():
                 try:
                     mf = MacroFramework()
                     df_scores = mf.compute_all_scores()
+                    df_scores = standardize_df_scores(df_scores)
                     st.success("Live computation complete!")
                 except Exception as e:
                     st.error(f"Live computation failed: {e}")

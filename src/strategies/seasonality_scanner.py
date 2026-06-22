@@ -97,6 +97,7 @@ class SeasonalityScanner:
             if df.empty:
                 return pd.DataFrame()
             df["datetime"] = pd.to_datetime(df["datetime"])
+            df["close_price"] = df["close_price"].astype(float)
             df = df.set_index("datetime")
             _historical_data_cache[cache_key] = df
             return df
