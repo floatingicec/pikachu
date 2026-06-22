@@ -55,6 +55,21 @@ UNIVERSES = {
     ],
     "EM Asia FX": [
         "USDCNY", "USDINR", "USDIDR", "USDMYR", "USDTHB", "USDPHP"
+    ],
+    "Asian FX": [
+        "USDCNH", "USDJPY", "USDKRW", "USDTWD", "USDSGD", "USDINR", "USDIDR", "USDPHP", "USDTHB", "USDMYR"
+    ],
+    "Asia 2 year rates": [
+        "JYGG2YR", "CNGG2YR", "KRGG2YR", "SIGG2YR", "HKGG2YR", "INYG2YR"
+    ],
+    "Asia 5 year rates": [
+        "JYGG5YR", "CNGG5YR", "KRGG5YR", "SIGG5YR", "HKGG5YR", "INYG5YR"
+    ],
+    "Asia 10 year rates": [
+        "JYGG10YR", "CNGG10YR", "KRGG10YR", "SIGG10YR", "HKGG10YR", "INYG10YR"
+    ],
+    "Asia 5yr asset swaps": [
+        "CYSW5", "JYSW5", "KWSW5", "SFSW5", "HKSW5", "TWSW5"
     ]
 }
 
@@ -83,6 +98,32 @@ BBG_TICKERS = {
     "USDMYR": "USDMYR Curncy",
     "USDTHB": "USDTHB Curncy",
     "USDPHP": "USDPHP Curncy",
+    "USDCNH": "USDCNH Curncy",
+    "USDTWD": "USDTWD Curncy",
+    "JYGG2YR": "JYGG2YR Index",
+    "CNGG2YR": "CNGG2YR Index",
+    "KRGG2YR": "KRGG2YR Index",
+    "SIGG2YR": "SIGG2YR Index",
+    "HKGG2YR": "HKGG2YR Index",
+    "INYG2YR": "INYG2YR Index",
+    "JYGG5YR": "JYGG5YR Index",
+    "CNGG5YR": "CNGG5YR Index",
+    "KRGG5YR": "KRGG5YR Index",
+    "SIGG5YR": "SIGG5YR Index",
+    "HKGG5YR": "HKGG5YR Index",
+    "INYG5YR": "INYG5YR Index",
+    "JYGG10YR": "JYGG10YR Index",
+    "CNGG10YR": "CNGG10YR Index",
+    "KRGG10YR": "KRGG10YR Index",
+    "SIGG10YR": "SIGG10YR Index",
+    "HKGG10YR": "HKGG10YR Index",
+    "INYG10YR": "INYG10YR Index",
+    "CYSW5": "CYSW5 Curncy",
+    "JYSW5": "JYSW5 Curncy",
+    "KWSW5": "KWSW5 Curncy",
+    "SFSW5": "SFSW5 Curncy",
+    "HKSW5": "HKSW5 Curncy",
+    "TWSW5": "TWSW5 Curncy"
 }
 
 # =============================================================================
