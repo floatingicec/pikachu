@@ -108,3 +108,19 @@ def test_resolve_tickers_with_non_string_values():
     res = resolve_tickers(use_live=True, con=mock_con)
     assert res["JPY-OIS"]["2Y"] == "JYSOA2 Curncy"
     assert res["JPY-OIS"]["5Y"] == "JYSOA5 Curncy"
+
+def test_update_database_tables():
+    from scripts.sync_swap_tickers import update_database_tables
+    mock_engine = MagicMock()
+    mock_conn = MagicMock()
+    mock_engine.begin.return_value.__enter__.return_value = mock_conn
+    
+    mappings = {
+        "CNY-3m": {"2Y": "CCSWNI2 Curncy", "5Y": "CCSWNI5 Curncy"},
+        "SGD-OIS": {"2Y": "SDSOA2 Curncy", "5Y": "SDSOA5 Curncy"}
+    }
+    
+    update_database_tables(mappings, mock_engine)
+    
+    # Check that update queries were executed
+    assert mock_conn.execute.call_count >= 4

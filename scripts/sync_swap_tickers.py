@@ -3,6 +3,7 @@ import re
 import json
 from pathlib import Path
 from typing import Any, Dict, Optional
+from sqlalchemy import text
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(PROJECT_ROOT))
@@ -139,3 +140,23 @@ def update_config_files(
     _update_universes(mappings, universes_path)
     _update_signal_base(mappings, signal_base_path)
     _update_extract_rates(mappings, extract_path)
+
+def update_database_tables(mappings: Dict[str, Dict[str, str]], engine: Any) -> None:
+    """Update historical and universe tickers in database tables to match canonical tickers."""
+    with engine.begin() as conn:
+        for curve_key, tenor_map in mappings.items():
+            for tenor, canonical_ticker in tenor_map.items():
+                old_ticker = OLD_MAPPINGS[curve_key][tenor]
+                
+                # 1. Update daily_prices table: rename symbol to preserve historical prices
+                # We use IGNORE or insert-on-duplicate handling to avoid any constraint issues
+                print(f"Renaming historical database entries in daily_prices: {old_ticker} -> {canonical_ticker}")
+                conn.execute(text(
+                    "UPDATE IGNORE daily_prices SET symbol = :new_ticker WHERE symbol = :old_ticker"
+                ), {"new_ticker": canonical_ticker, "old_ticker": old_ticker})
+                
+                # 2. Update universe_tickers table: link new tickers to universes
+                print(f"Updating universe_tickers mapping: {old_ticker} -> {canonical_ticker}")
+                conn.execute(text(
+                    "UPDATE IGNORE universe_tickers SET symbol = :new_ticker WHERE symbol = :old_ticker"
+                ), {"new_ticker": canonical_ticker, "old_ticker": old_ticker})
