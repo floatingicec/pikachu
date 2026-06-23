@@ -124,3 +124,34 @@ def test_update_database_tables():
     
     # Check that update queries were executed
     assert mock_conn.execute.call_count >= 4
+
+def test_main_success(monkeypatch):
+    from scripts.sync_swap_tickers import main
+    import sys
+    
+    mock_resolve = MagicMock(return_value={})
+    mock_update_config = MagicMock()
+    mock_update_db = MagicMock()
+    mock_engine = MagicMock()
+    mock_run = MagicMock()
+    
+    monkeypatch.setattr("scripts.sync_swap_tickers.resolve_tickers", mock_resolve)
+    monkeypatch.setattr("scripts.sync_swap_tickers.update_config_files", mock_update_config)
+    monkeypatch.setattr("scripts.sync_swap_tickers.update_database_tables", mock_update_db)
+    monkeypatch.setattr("sqlalchemy.create_engine", lambda url: mock_engine)
+    monkeypatch.setattr("subprocess.run", mock_run)
+    
+    # Mock sys.argv to emulate calling script with --force-live
+    monkeypatch.setattr("sys.argv", ["sync_swap_tickers.py", "--force-live"])
+    
+    # Mock Bloomberg connection module
+    mock_bw = MagicMock()
+    mock_bw.get_connection.return_value = MagicMock()
+    sys.modules["src.core.api_bloomberg"] = mock_bw
+    
+    main()
+    
+    assert mock_resolve.called
+    assert mock_update_config.called
+    assert mock_update_db.called
+    assert mock_run.called

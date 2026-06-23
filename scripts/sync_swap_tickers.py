@@ -160,3 +160,52 @@ def update_database_tables(mappings: Dict[str, Dict[str, str]], engine: Any) -> 
                 conn.execute(text(
                     "UPDATE IGNORE universe_tickers SET symbol = :new_ticker WHERE symbol = :old_ticker"
                 ), {"new_ticker": canonical_ticker, "old_ticker": old_ticker})
+
+def main() -> None:
+    import argparse
+    import subprocess
+    from sqlalchemy import create_engine
+    from src.core.cfg_base import sql_string
+    
+    parser = argparse.ArgumentParser(description="Synchronize legacy swap tickers to default curve benchmarks.")
+    parser.add_argument("--force-live", action="store_true", help="Force querying Bloomberg API for live constituents.")
+    args = parser.parse_args()
+    
+    engine = create_engine(f"{sql_string}pikachu_v2")
+    
+    use_live = False
+    con = None
+    if args.force_live:
+        try:
+            import src.core.api_bloomberg as bw
+            con = bw.get_connection()
+            use_live = True
+            print("Successfully connected to Bloomberg API for live curve constituents query.")
+        except Exception as e:
+            print(f"Failed to connect to Bloomberg API: {e}. Falling back to pre-defined mapping.")
+            use_live = False
+            con = None
+            
+    print("Resolving tickers...")
+    mappings = resolve_tickers(use_live=use_live, con=con)
+    
+    print("Updating config and strategy files...")
+    update_config_files(mappings)
+    
+    print("Updating database tables...")
+    update_database_tables(mappings, engine)
+    
+    print("Re-seeding universes table...")
+    try:
+        subprocess.run(
+            [sys.executable, str(Path(PROJECT_ROOT) / "scripts" / "seed_new_universes.py")],
+            check=True
+        )
+        print("Universe table successfully re-seeded.")
+    except Exception as e:
+        print(f"Error seeding new universes: {e}")
+        
+    print("Sync complete.")
+
+if __name__ == "__main__":
+    main()
