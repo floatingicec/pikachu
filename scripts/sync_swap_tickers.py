@@ -45,7 +45,7 @@ def resolve_tickers(use_live: bool = False, con: Any = None) -> Dict[str, Dict[s
                 pattern = rf"^([A-Z]+){num_val}\s+Curncy$"
                 match_ticker = None
                 for t in tickers:
-                    if re.match(pattern, t, re.IGNORECASE):
+                    if isinstance(t, str) and re.match(pattern, t, re.IGNORECASE):
                         match_ticker = t
                         break
                 if match_ticker:
@@ -73,21 +73,22 @@ def _update_universes(mappings: Dict[str, Dict[str, str]], universes_path: Path)
     with open(universes_path, "r") as f:
         univ = json.load(f)
     
+    lookup_map = {}
+    for curve_key, tenor_map in mappings.items():
+        if curve_key in OLD_MAPPINGS:
+            for tenor, canonical_ticker in tenor_map.items():
+                if tenor in OLD_MAPPINGS[curve_key]:
+                    old_ticker = OLD_MAPPINGS[curve_key][tenor]
+                    lookup_map[old_ticker.upper()] = canonical_ticker
+    
     for group_name in ["Asia 2 year rates", "Asia 5 year rates", "Asia 10 year rates", "Asia 5yr asset swaps"]:
         if group_name in univ:
             new_list = []
             for item in univ[group_name]:
-                replaced = False
-                for curve_key, tenor_map in mappings.items():
-                    for tenor, canonical_ticker in tenor_map.items():
-                        old_ticker = OLD_MAPPINGS[curve_key][tenor]
-                        if item.strip().upper() == old_ticker.upper():
-                            new_list.append(canonical_ticker)
-                            replaced = True
-                            break
-                    if replaced:
-                        break
-                if not replaced:
+                key = item.strip().upper()
+                if key in lookup_map:
+                    new_list.append(lookup_map[key])
+                else:
                     new_list.append(item)
             univ[group_name] = new_list
     

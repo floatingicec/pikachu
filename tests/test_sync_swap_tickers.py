@@ -91,3 +91,20 @@ def test_update_config_files(tmp_path):
     updated_ex = ex_file.read_text()
     assert '"CNY-3m": "CCSWNI"' in updated_ex
     assert '"SGD-OIS": "SDSOA"' in updated_ex
+
+def test_resolve_tickers_with_non_string_values():
+    import numpy as np
+    mock_con = MagicMock()
+    
+    def side_effect(bbg_curve, field):
+        if bbg_curve == "YCSW0195 Index":
+            tickers = ["JYSOA2 Curncy", None, np.nan, "JYSOA5 Curncy", 12345]
+        else:
+            tickers = []
+        return pd.DataFrame({"value": tickers})
+        
+    mock_con.bulkref.side_effect = side_effect
+    
+    res = resolve_tickers(use_live=True, con=mock_con)
+    assert res["JPY-OIS"]["2Y"] == "JYSOA2 Curncy"
+    assert res["JPY-OIS"]["5Y"] == "JYSOA5 Curncy"
