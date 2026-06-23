@@ -1,7 +1,8 @@
 import sys
 import re
+import json
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(PROJECT_ROOT))
@@ -55,3 +56,85 @@ def resolve_tickers(use_live: bool = False, con: Any = None) -> Dict[str, Dict[s
         except Exception:
             resolved[curve_key] = FALLBACK_MAPPINGS[curve_key]
     return resolved
+
+OLD_MAPPINGS = {
+    "JPY-OIS": {"2Y": "JYYS2 Curncy", "5Y": "JYYS5 Curncy", "10Y": "JYYS10 Curncy"},
+    "CNY-3m": {"2Y": "CCNYS2 Curncy", "5Y": "CCNYS5 Curncy", "10Y": "CCNYS10 Curncy"},
+    "KRW-3m": {"2Y": "KWSYS2 Curncy", "5Y": "KWSYS5 Curncy", "10Y": "KWSYS10 Curncy"},
+    "SGD-OIS": {"2Y": "SDYS2 Curncy", "5Y": "SDYS5 Curncy", "10Y": "SDYS10 Curncy"},
+    "HKD-3m": {"2Y": "HDYS2 Curncy", "5Y": "HDYS5 Curncy", "10Y": "HDYS10 Curncy"},
+    "THB-OIS-Onsh": {"2Y": "THBYS2 Curncy", "5Y": "THBYS5 Curncy", "10Y": "THBYS10 Curncy"}
+}
+
+def _update_universes(mappings: Dict[str, Dict[str, str]], universes_path: Path) -> None:
+    """Update tickers in universes.json file."""
+    if not universes_path.exists():
+        return
+    with open(universes_path, "r") as f:
+        univ = json.load(f)
+    
+    for group_name in ["Asia 2 year rates", "Asia 5 year rates", "Asia 10 year rates", "Asia 5yr asset swaps"]:
+        if group_name in univ:
+            new_list = []
+            for item in univ[group_name]:
+                replaced = False
+                for curve_key, tenor_map in mappings.items():
+                    for tenor, canonical_ticker in tenor_map.items():
+                        old_ticker = OLD_MAPPINGS[curve_key][tenor]
+                        if item.strip().upper() == old_ticker.upper():
+                            new_list.append(canonical_ticker)
+                            replaced = True
+                            break
+                    if replaced:
+                        break
+                if not replaced:
+                    new_list.append(item)
+            univ[group_name] = new_list
+    
+    with open(universes_path, "w") as f:
+        json.dump(univ, f, indent=2)
+
+def _update_signal_base(mappings: Dict[str, Dict[str, str]], signal_base_path: Path) -> None:
+    """Update tickers in signal_base.py file."""
+    if not signal_base_path.exists():
+        return
+    sb_content = signal_base_path.read_text()
+    for curve_key, tenor_map in mappings.items():
+        for tenor, canonical_ticker in tenor_map.items():
+            old_ticker = OLD_MAPPINGS[curve_key][tenor]
+            old_short = old_ticker.split()[0]
+            new_short = canonical_ticker.split()[0]
+            sb_content = sb_content.replace(f'"{old_short}"', f'"{new_short}"')
+            sb_content = sb_content.replace(f'"{old_ticker}"', f'"{canonical_ticker}"')
+    signal_base_path.write_text(sb_content)
+
+def _update_extract_rates(mappings: Dict[str, Dict[str, str]], extract_path: Path) -> None:
+    """Update ticker prefixes in extract_swap_rates.py file."""
+    if not extract_path.exists():
+        return
+    ex_content = extract_path.read_text()
+    for curve_key, tenor_map in mappings.items():
+        rep_2y = tenor_map["2Y"].split()[0]
+        new_prefix = re.sub(r"\d+$", "", rep_2y)
+        old_prefix = OLD_MAPPINGS[curve_key]["2Y"].split()[0]
+        old_prefix = re.sub(r"\d+$", "", old_prefix)
+        ex_content = ex_content.replace(f'"{curve_key}": "{old_prefix}"', f'"{curve_key}": "{new_prefix}"')
+    extract_path.write_text(ex_content)
+
+def update_config_files(
+    mappings: Dict[str, Dict[str, str]],
+    universes_path: Optional[Path] = None,
+    signal_base_path: Optional[Path] = None,
+    extract_path: Optional[Path] = None
+) -> None:
+    """Update config/source files with newly resolved swap curve mappings."""
+    if universes_path is None:
+        universes_path = Path(PROJECT_ROOT) / "json" / "universes.json"
+    if signal_base_path is None:
+        signal_base_path = Path(PROJECT_ROOT) / "src" / "strategies" / "signal_base.py"
+    if extract_path is None:
+        extract_path = Path(PROJECT_ROOT) / "scripts" / "extract_swap_rates.py"
+
+    _update_universes(mappings, universes_path)
+    _update_signal_base(mappings, signal_base_path)
+    _update_extract_rates(mappings, extract_path)
