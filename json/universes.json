@@ -50,48 +50,48 @@
     "HKD+12M FMD Curncy"
   ],
   "Asian FX": [
-    "CNH Curncy",
-    "JPY Curncy",
-    "KRW Curncy",
-    "TWD Curncy",
-    "SGD Curncy",
-    "INR Curncy",
-    "IDR Curncy",
-    "PHP Curncy",
-    "THB Curncy",
-    "MYR Curncy"
+    "USDCNH Curncy",
+    "USDJPY Curncy",
+    "USDKRW Curncy",
+    "USDTWD Curncy",
+    "USDSGD Curncy",
+    "USDINR Curncy",
+    "USDIDR Curncy",
+    "USDPHP Curncy",
+    "USDTHB Curncy",
+    "USDMYR Curncy"
   ],
   "Asia 2 year rates": [
-    "JYGG2YR Index",
-    "CNGG2YR Index",
-    "KRGG2YR Index",
-    "SIGG2YR Index",
-    "HKGG2YR Index",
-    "INYG2YR Index"
+    "JYSOA2 Curncy",
+    "CCSWNI2 Curncy",
+    "KWSW2 Curncy",
+    "SDSOA2 Curncy",
+    "HDSW2 Curncy",
+    "THBOS2 Curncy"
   ],
   "Asia 5 year rates": [
-    "JYGG5YR Index",
-    "CNGG5YR Index",
-    "KRGG5YR Index",
-    "SIGG5YR Index",
-    "HKGG5YR Index",
-    "INYG5YR Index"
+    "JYSOA5 Curncy",
+    "CCSWNI5 Curncy",
+    "KWSW5 Curncy",
+    "SDSOA5 Curncy",
+    "HDSW5 Curncy",
+    "THBOS5 Curncy"
   ],
   "Asia 10 year rates": [
-    "JYGG10YR Index",
-    "CNGG10YR Index",
-    "KRGG10YR Index",
-    "SIGG10YR Index",
-    "HKGG10YR Index",
-    "INYG10YR Index"
+    "JYSOA10 Curncy",
+    "CCSWNI10 Curncy",
+    "KWSW10 Curncy",
+    "SDSOA10 Curncy",
+    "HDSW10 Curncy",
+    "THBOS10 Curncy"
   ],
   "Asia 5yr asset swaps": [
-    "CYSW5 Curncy",
-    "JYSW5 Curncy",
+    "JYSOA5 Curncy",
+    "CCSWNI5 Curncy",
     "KWSW5 Curncy",
-    "SFSW5 Curncy",
-    "HKSW5 Curncy",
-    "TWSW5 Curncy"
+    "SDSOA5 Curncy",
+    "HDSW5 Curncy",
+    "THBOS5 Curncy"
   ],
   "Custom": []
 }
