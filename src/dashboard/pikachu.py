@@ -9,6 +9,15 @@ Usage:
 
 from __future__ import annotations
 
+# Monkey patch sqlalchemy.create_engine to always include pool_pre_ping=True and pool_recycle=3600
+import sqlalchemy
+_orig_create_engine = sqlalchemy.create_engine
+def _patched_create_engine(*args, **kwargs):
+    kwargs.setdefault("pool_pre_ping", True)
+    kwargs.setdefault("pool_recycle", 3600)
+    return _orig_create_engine(*args, **kwargs)
+sqlalchemy.create_engine = _patched_create_engine
+
 import sys, os
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
 if project_root not in sys.path: sys.path.insert(0, project_root)
