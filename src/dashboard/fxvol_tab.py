@@ -70,8 +70,8 @@ def _build_mon_dataframe(imp_df, hist_df, sel_pairs, mon_tenor) -> pd.DataFrame:
 def _plot_iv_hv_chart(imp_s, hist_s, pair_chart, mon_tenor):
     """Plot IV (current and lagged), HV, and diff for one pair."""
     try:
-        iv_s = imp_s[pair_chart]
-        hv_s = hist_s[pair_chart]
+        iv_s = imp_s[mon_tenor][pair_chart]
+        hv_s = hist_s[mon_tenor][pair_chart]
         shift_days = int(mon_tenor * 21)
         iv_shifted = iv_s.shift(shift_days)
         diff_shifted = iv_shifted - hv_s
