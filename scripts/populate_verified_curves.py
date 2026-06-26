@@ -1,0 +1,188 @@
+"""
+populate_verified_curves.py — Idempotent loader for BQL-verified curves.
+
+Reads `config/data/verified_curves.json` (produced by
+`verify_curve_registry.py`) and upserts the latest available snapshot
+into the `curve_objects` MariaDB table.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import sys
+from datetime import date
+from pathlib import Path
+from typing import Any, Dict, List
+
+import pandas as pd
+from sqlalchemy import create_engine, text
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.append(str(PROJECT_ROOT))
+
+from src.core.cfg_base import sql_string
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_AUDIT = PROJECT_ROOT / "config" / "data" / "verified_curves.json"
+SOURCE_TAG = "bql_verified"
+DEFAULT_CURVE_TYPE = "OFFSHORE"
+
+
+def load_audit(audit_path: Path) -> List[dict]:
+    """Read the verified curves audit JSON."""
+    if not audit_path.exists():
+        return []
+    return json.loads(audit_path.read_text()).get("curves", [])
+
+
+def parse_curve_key(country: str) -> str:
+    """Convert a country label like 'BRL (Brazil)' to a curve_key."""
+    currency = country.split(" ")[0]
+    return f"{currency}-OIS"
+
+
+def fetch_latest_snapshot(ycsw: str, con: Any) -> Dict[str, float]:
+    """Pull the latest curve snapshot via pdblp `bulkref`."""
+    try:
+        df = con.bulkref(ycsw, "CURVE_TENOR_RATES")
+    except Exception as e:
+        logger.error("bulkref failed for %s: %s", ycsw, e)
+        return {}
+
+    if df is None or df.empty or "value" not in df.columns:
+        return {}
+
+    rates: Dict[str, float] = {}
+    values = df["value"].tolist()
+    if len(values) >= 2 and len(values) % 2 == 0:
+        half = len(values) // 2
+        first_half = values[:half]
+        second_half = values[half:]
+        if all(isinstance(v, str) for v in first_half) and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool)
+            for v in second_half
+        ):
+            for tenor, rate in zip(first_half, second_half):
+                rates[tenor] = float(rate)
+            return rates
+    for i in range(0, len(values) - 1, 2):
+        tenor_label = values[i]
+        rate = values[i + 1]
+        if isinstance(tenor_label, str) and isinstance(rate, (int, float)) and not isinstance(rate, bool):
+            rates[tenor_label] = float(rate)
+    return rates
+
+
+def upsert_curve_object(
+    engine: Any,
+    curve_id: int,
+    curve_key: str,
+    currency: str,
+    curve_type: str,
+    as_of_date: str,
+    source: str,
+    bbg_ticker: str,
+    tenor_rates: Dict[str, float],
+) -> None:
+    """Insert or update a single curve snapshot row. Idempotent via unique key."""
+    payload = {
+        "curve_id": curve_id,
+        "curve_key": curve_key,
+        "currency": currency,
+        "curve_type": curve_type,
+        "as_of_date": as_of_date,
+        "source": source,
+        "bbg_ticker": bbg_ticker,
+        "tenor_rates": json.dumps(tenor_rates),
+    }
+    with engine.begin() as conn:
+        conn.execute(
+            text("""
+                INSERT INTO curve_objects
+                    (curve_id, curve_key, currency, curve_type, as_of_date,
+                     source, bbg_ticker, tenor_rates, created_at, updated_at)
+                VALUES
+                    (:curve_id, :curve_key, :currency, :curve_type, :as_of_date,
+                     :source, :bbg_ticker, :tenor_rates, NOW(), NOW())
+                ON DUPLICATE KEY UPDATE
+                    tenor_rates = VALUES(tenor_rates),
+                    updated_at = NOW()
+            """),
+            payload,
+        )
+
+
+def _allocate_curve_id(conn: Any, currency: str, curve_type: str) -> int:
+    """Return a unique curve_id, allocating a new one if needed."""
+    res = conn.execute(
+        text("SELECT curve_id FROM curve_registry WHERE currency = :c AND type = :t"),
+        {"c": currency, "t": curve_type},
+    ).fetchone()
+    if res:
+        return res[0]
+    max_id = conn.execute(text("SELECT MAX(curve_id) FROM curve_registry")).fetchone()[0] or 0
+    new_id = max(max_id + 1, 1000)
+    conn.execute(
+        text("INSERT INTO curve_registry (curve_id, currency, type) VALUES (:i, :c, :t)"),
+        {"i": new_id, "c": currency, "t": curve_type},
+    )
+    return new_id
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    engine = create_engine(f"{sql_string}pikachu_v2", pool_pre_ping=True, pool_recycle=3600)
+
+    audit = DEFAULT_AUDIT
+    records = load_audit(audit)
+    if not records:
+        logger.error("No verified curves found in %s. Run verify_curve_registry.py first.", audit)
+        return 1
+
+    try:
+        import src.core.api_bloomberg as bw
+        con = bw.get_connection()
+    except Exception as e:
+        logger.error("Could not connect to Bloomberg: %s", e)
+        return 1
+
+    today = date.today().isoformat()
+    success = 0
+    failures = 0
+
+    for rec in records:
+        currency = rec["currency"]
+        ycsw = rec["IRS_Curve"]
+        curve_type = rec.get("type", DEFAULT_CURVE_TYPE)
+        curve_key = parse_curve_key(rec["country"])
+
+        snapshot = fetch_latest_snapshot(ycsw, con)
+        if not snapshot:
+            logger.warning("No snapshot for %s (%s) — skipping", rec["country"], ycsw)
+            failures += 1
+            continue
+
+        with engine.begin() as conn:
+            curve_id = _allocate_curve_id(conn, currency, curve_type)
+
+        upsert_curve_object(
+            engine=engine,
+            curve_id=curve_id,
+            curve_key=curve_key,
+            currency=currency,
+            curve_type=curve_type,
+            as_of_date=today,
+            source=SOURCE_TAG,
+            bbg_ticker=ycsw,
+            tenor_rates=snapshot,
+        )
+        logger.info("Upserted %s -> curve_id=%s tenors=%d", curve_key, curve_id, len(snapshot))
+        success += 1
+
+    logger.info("Done. success=%d failures=%d", success, failures)
+    return 0 if failures == 0 else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
