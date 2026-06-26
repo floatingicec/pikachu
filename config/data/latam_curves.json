@@ -1,0 +1,34 @@
+{
+  "LATAM_MACRO_CURVES": {
+    "BRL (Brazil)": {
+      "IRS_Curve": "YCSW0234 Index",
+      "FX_Pair": "USDBRL",
+      "Market": "OFFSHORE"
+    },
+    "MXN (Mexico)": {
+      "IRS_Curve": "YCSW0055 Index",
+      "FX_Pair": "USDMXN",
+      "Market": "OFFSHORE"
+    },
+    "CLP (Chile)": {
+      "IRS_Curve": "YCSW0095 Index",
+      "FX_Pair": "USDCLP",
+      "Market": "OFFSHORE"
+    },
+    "COP (Colombia)": {
+      "IRS_Curve": "YCSW0174 Index",
+      "FX_Pair": "USDCOP",
+      "Market": "OFFSHORE"
+    },
+    "PEN (Peru)": {
+      "IRS_Curve": "YCSW0184 Index",
+      "FX_Pair": "USDPEN",
+      "Market": "OFFSHORE"
+    },
+    "ARS (Argentina)": {
+      "IRS_Curve": "YCSW0240 Index",
+      "FX_Pair": "USDARS",
+      "Market": "OFFSHORE"
+    }
+  }
+}
