@@ -64,7 +64,7 @@ def main():
                 for tenor in ["2Y", "5Y", "10Y"]:
                     if tenor in rates:
                         rate_val = float(rates[tenor])
-                        # E.g. JYYS2 Curncy
+                        # E.g. CCSWNI2 Curncy (China 2Y swap)
                         symbol = f"{prefix}{tenor[:-1]} Curncy"
                         
                         all_records.append({
