@@ -1,0 +1,39 @@
+{
+  "CEEMEA_MACRO_CURVES": {
+    "CZK (Czech Republic)": {
+      "IRS_Curve": "YCSW0230 Index",
+      "FX_Pair": "USDCZK",
+      "Market": "OFFSHORE"
+    },
+    "PLN (Poland)": {
+      "IRS_Curve": "YCSW0162 Index",
+      "FX_Pair": "USDPLN",
+      "Market": "OFFSHORE"
+    },
+    "HUF (Hungary)": {
+      "IRS_Curve": "YCSW0097 Index",
+      "FX_Pair": "USDHUF",
+      "Market": "OFFSHORE"
+    },
+    "ZAR (South Africa)": {
+      "IRS_Curve": "YCSW0058 Index",
+      "FX_Pair": "USDZAR",
+      "Market": "OFFSHORE"
+    },
+    "TRY (Turkey)": {
+      "IRS_Curve": "YCSW0050 Index",
+      "FX_Pair": "USDTRY",
+      "Market": "OFFSHORE"
+    },
+    "ILS (Israel)": {
+      "IRS_Curve": "YCSW0043 Index",
+      "FX_Pair": "USDILS",
+      "Market": "OFFSHORE"
+    },
+    "RON (Romania)": {
+      "IRS_Curve": "YCSW0245 Index",
+      "FX_Pair": "USDRON",
+      "Market": "OFFSHORE"
+    }
+  }
+}
