@@ -75,7 +75,7 @@ def fetch_latest_snapshot(ycsw: str, con: Any) -> Dict[str, float]:
 
 
 def upsert_curve_object(
-    engine: Any,
+    conn: Any,
     curve_id: int,
     curve_key: str,
     currency: str,
@@ -96,21 +96,20 @@ def upsert_curve_object(
         "bbg_ticker": bbg_ticker,
         "tenor_rates": json.dumps(tenor_rates),
     }
-    with engine.begin() as conn:
-        conn.execute(
-            text("""
-                INSERT INTO curve_objects
-                    (curve_id, curve_key, currency, curve_type, as_of_date,
-                     source, bbg_ticker, tenor_rates, created_at, updated_at)
-                VALUES
-                    (:curve_id, :curve_key, :currency, :curve_type, :as_of_date,
-                     :source, :bbg_ticker, :tenor_rates, NOW(), NOW())
-                ON DUPLICATE KEY UPDATE
-                    tenor_rates = VALUES(tenor_rates),
-                    updated_at = NOW()
-            """),
-            payload,
-        )
+    conn.execute(
+        text("""
+            INSERT INTO curve_objects
+                (curve_id, curve_key, currency, curve_type, as_of_date,
+                 source, bbg_ticker, tenor_rates, created_at, updated_at)
+            VALUES
+                (:curve_id, :curve_key, :currency, :curve_type, :as_of_date,
+                 :source, :bbg_ticker, :tenor_rates, NOW(), NOW())
+            ON DUPLICATE KEY UPDATE
+                tenor_rates = VALUES(tenor_rates),
+                updated_at = NOW()
+        """),
+        payload,
+    )
 
 
 def _allocate_curve_id(conn: Any, currency: str, curve_type: str) -> int:
@@ -128,6 +127,39 @@ def _allocate_curve_id(conn: Any, currency: str, curve_type: str) -> int:
         {"i": new_id, "c": currency, "t": curve_type},
     )
     return new_id
+
+
+def process_record(
+    conn: Any,
+    con: Any,
+    rec: dict,
+    as_of_date: str,
+) -> bool:
+    """Process a single verified curve record. Returns True on success."""
+    currency = rec["currency"]
+    ycsw = rec["IRS_Curve"]
+    curve_type = rec.get("type", DEFAULT_CURVE_TYPE)
+    curve_key = parse_curve_key(rec["country"])
+
+    snapshot = fetch_latest_snapshot(ycsw, con)
+    if not snapshot:
+        logger.warning("No snapshot for %s (%s) — skipping", rec["country"], ycsw)
+        return False
+
+    curve_id = _allocate_curve_id(conn, currency, curve_type)
+    upsert_curve_object(
+        conn=conn,
+        curve_id=curve_id,
+        curve_key=curve_key,
+        currency=currency,
+        curve_type=curve_type,
+        as_of_date=as_of_date,
+        source=SOURCE_TAG,
+        bbg_ticker=ycsw,
+        tenor_rates=snapshot,
+    )
+    logger.info("Upserted %s -> curve_id=%s tenors=%d", curve_key, curve_id, len(snapshot))
+    return True
 
 
 def main() -> int:
@@ -152,33 +184,11 @@ def main() -> int:
     failures = 0
 
     for rec in records:
-        currency = rec["currency"]
-        ycsw = rec["IRS_Curve"]
-        curve_type = rec.get("type", DEFAULT_CURVE_TYPE)
-        curve_key = parse_curve_key(rec["country"])
-
-        snapshot = fetch_latest_snapshot(ycsw, con)
-        if not snapshot:
-            logger.warning("No snapshot for %s (%s) — skipping", rec["country"], ycsw)
-            failures += 1
-            continue
-
         with engine.begin() as conn:
-            curve_id = _allocate_curve_id(conn, currency, curve_type)
-
-        upsert_curve_object(
-            engine=engine,
-            curve_id=curve_id,
-            curve_key=curve_key,
-            currency=currency,
-            curve_type=curve_type,
-            as_of_date=today,
-            source=SOURCE_TAG,
-            bbg_ticker=ycsw,
-            tenor_rates=snapshot,
-        )
-        logger.info("Upserted %s -> curve_id=%s tenors=%d", curve_key, curve_id, len(snapshot))
-        success += 1
+            if process_record(conn, con, rec, today):
+                success += 1
+            else:
+                failures += 1
 
     logger.info("Done. success=%d failures=%d", success, failures)
     return 0 if failures == 0 else 2

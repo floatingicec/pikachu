@@ -22,7 +22,7 @@ def _mock_bql_with_curves(curve_tickers):
     return mock
 
 
-def test_verify_curves_all_pass(tmp_path):
+def test_verify_curves_all_pass(tmp_path: Path) -> None:
     latam_file = tmp_path / "latam.json"
     latam_file.write_text(json.dumps({
         "LATAM_MACRO_CURVES": {
@@ -38,7 +38,7 @@ def test_verify_curves_all_pass(tmp_path):
     assert len(failed) == 0
 
 
-def test_verify_curves_one_fails(tmp_path):
+def test_verify_curves_one_fails(tmp_path: Path) -> None:
     latam_file = tmp_path / "latam.json"
     latam_file.write_text(json.dumps({
         "LATAM_MACRO_CURVES": {
@@ -55,7 +55,7 @@ def test_verify_curves_one_fails(tmp_path):
     assert failed[0][1] == "YCSW9999 Index"
 
 
-def test_write_verified_curves_creates_audit_file(tmp_path):
+def test_write_verified_curves_creates_audit_file(tmp_path: Path) -> None:
     audit = tmp_path / "verified.json"
     verified_records = [
         {"region": "LATAM", "country": "BRL (Brazil)", "currency": "BRL",
@@ -67,7 +67,7 @@ def test_write_verified_curves_creates_audit_file(tmp_path):
     assert on_disk["curves"][0]["country"] == "BRL (Brazil)"
 
 
-def test_verify_curves_offline_mode_skips_bql(tmp_path):
+def test_verify_curves_offline_mode_skips_bql(tmp_path: Path) -> None:
     latam_file = tmp_path / "latam.json"
     latam_file.write_text(json.dumps({
         "LATAM_MACRO_CURVES": {
