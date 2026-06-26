@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import warnings
+from pathlib import Path
 
 warnings.filterwarnings('ignore')
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -163,35 +164,60 @@ def extract_from_excel() -> dict:
     return curves
 
 
-def merge_asia_config(curves: dict) -> dict:
-    """Merge asia_curves.json YCSW mappings."""
-    if not os.path.exists(ASIA_CURVES_PATH):
+def _curve_id_from_ycsw(ticker: str) -> int | None:
+    """Extract the numeric curve ID from a YCSW ticker like 'YCSW0387 Index'."""
+    if not ticker or not ticker.startswith('YCSW'):
+        return None
+    try:
+        return int(ticker[4:8])
+    except ValueError:
+        return None
+
+
+def _merge_macro_config(curves: dict, config_path: str | Path, group_key: str) -> dict:
+    """Merge a macro curve research file (LATAM/CEEMEA/asia) into the registry."""
+    config_path = Path(config_path)
+    if not config_path.exists():
         return curves
 
-    with open(ASIA_CURVES_PATH) as f:
-        asia = json.load(f)
+    with open(config_path) as f:
+        payload = json.load(f)
 
-    for label, info in asia.get('ASIA_MACRO_CURVES', {}).items():
+    for label, info in payload.get(group_key, {}).items():
         bbg = info.get('IRS_Curve')
         if not bbg:
             continue
         ccy_code = label.split(' ')[0]
-        # Try to find existing entry by currency
-        found = False
-        for rec in curves.values():
-            if rec['currency'] == ccy_code and rec.get('type') in ('3m', '6m', 'IRS'):
-                if not rec.get('bbg_ticker'):
-                    rec['bbg_ticker'] = bbg
-                found = True
-                break
-        if not found:
-            key = f'{ccy_code}-IRS'
-            curves[key] = {
-                "curve_id": None, "currency": ccy_code, "type": "IRS",
-                "name": label, "num_swap_points": None, "profile": "",
-                "bbg_ticker": bbg,
-            }
+        ctype = info.get('Market', 'OFFSHORE')
+        curve_id = _curve_id_from_ycsw(bbg)
+        key = f'{ccy_code}-{ctype}'
+        curves[key] = {
+            "curve_id": curve_id,
+            "currency": ccy_code,
+            "type": ctype,
+            "name": label,
+            "num_swap_points": None,
+            "profile": "",
+            "bbg_ticker": bbg,
+        }
     return curves
+
+
+def merge_asia_config(curves: dict) -> dict:
+    """Merge asia_curves.json YCSW mappings."""
+    return _merge_macro_config(curves, ASIA_CURVES_PATH, 'ASIA_MACRO_CURVES')
+
+
+def merge_latam_config(curves: dict) -> dict:
+    """Merge latam_curves.json YCSW mappings."""
+    latam_path = Path(ASIA_CURVES_PATH).parent / 'latam_curves.json'
+    return _merge_macro_config(curves, latam_path, 'LATAM_MACRO_CURVES')
+
+
+def merge_ceemea_config(curves: dict) -> dict:
+    """Merge ceemea_curves.json YCSW mappings."""
+    ceemea_path = Path(ASIA_CURVES_PATH).parent / 'ceemea_curves.json'
+    return _merge_macro_config(curves, ceemea_path, 'CEEMEA_MACRO_CURVES')
 
 
 def merge_g10(curves: dict) -> dict:
@@ -222,6 +248,12 @@ def main():
 
     curves = merge_asia_config(curves)
     print(f'  After asia_curves.json: {len(curves)} curves')
+
+    curves = merge_latam_config(curves)
+    print(f'  After latam_curves.json: {len(curves)} curves')
+
+    curves = merge_ceemea_config(curves)
+    print(f'  After ceemea_curves.json: {len(curves)} curves')
 
     curves = merge_g10(curves)
     print(f'  After G10: {len(curves)} curves')

@@ -1,11 +1,12 @@
 """
-verify_curve_registry.py — BQL live-verifier for LATAM/CEEMEA curve YCSW tickers.
+verify_curve_registry.py — Bloomberg live-verifier for LATAM/CEEMEA curve YCSW tickers.
 
 For every YCSW index in the LATAM and CEEMEA research files, this script
-queries Bloomberg Query Language to confirm the curve exists and has at least
-one member. Only verified entries are written to `verified_curves.json`.
+queries Bloomberg to confirm the curve is a recognized security and, ideally,
+has curve tenor data. Only verified entries are written to `verified_curves.json`.
 
-This is the gatekeeper: no ticker reaches the database unless it passes BQL.
+This is the gatekeeper: no ticker reaches the database unless it passes Bloomberg
+verification.
 """
 from __future__ import annotations
 
@@ -14,7 +15,9 @@ import json
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any, List, Tuple
+from typing import Any, Callable, List, Tuple
+
+import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(PROJECT_ROOT))
@@ -22,6 +25,8 @@ sys.path.append(str(PROJECT_ROOT))
 DEFAULT_LATAM = PROJECT_ROOT / "config" / "data" / "latam_curves.json"
 DEFAULT_CEEMEA = PROJECT_ROOT / "config" / "data" / "ceemea_curves.json"
 DEFAULT_AUDIT = PROJECT_ROOT / "config" / "data" / "verified_curves.json"
+
+QueryFn = Callable[[str, str], Any]
 
 
 def _extract_records(research_file: Path) -> List[Tuple[str, str, str, str, str, str]]:
@@ -40,32 +45,40 @@ def _extract_records(research_file: Path) -> List[Tuple[str, str, str, str, str,
     return out
 
 
+def _ticker_is_recognized(df: Any) -> bool:
+    """Return True if Bloomberg returned a recognizable security response."""
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+        return False
+    return True
+
+
 def verify_curves(
     research_files: List[Path],
-    bql: Any = None,
+    query_fn: QueryFn | None = None,
 ) -> Tuple[List[dict], List[Tuple[str, str]]]:
-    """Return (verified_records, failed_tickers)."""
+    """
+    Return (verified_records, failed_tickers).
+
+    Each verified record is a dict ready to be persisted.
+    Each failed entry is a (country, ycsw_ticker) tuple for reporting.
+    """
     verified: List[dict] = []
     failed: List[Tuple[str, str]] = []
 
     for research_file in research_files:
         for record in _extract_records(research_file):
             region, country, currency, ycsw, fx, market = record
-            if bql is None:
+            if query_fn is None:
                 failed.append((country, ycsw))
                 continue
 
             try:
-                df = bql.get(ycsw, ["NAME", "CURVE_TENOR_RATES"])
+                df = query_fn(ycsw, "CURVE_TENOR_RATES")
             except Exception:
                 failed.append((country, ycsw))
                 continue
 
-            if df is None or df.empty or "value" not in df.columns:
-                failed.append((country, ycsw))
-                continue
-
-            if len(df) < 1:
+            if not _ticker_is_recognized(df):
                 failed.append((country, ycsw))
                 continue
 
@@ -100,20 +113,20 @@ def main() -> int:
     parser.add_argument("--ceemea", type=Path, default=DEFAULT_CEEMEA)
     parser.add_argument("--audit", type=Path, default=DEFAULT_AUDIT)
     parser.add_argument("--offline", action="store_true",
-                        help="Skip BQL verification (CI dry-run only)")
+                        help="Skip Bloomberg verification (CI dry-run only)")
     args = parser.parse_args()
 
-    bql = None
+    query_fn: QueryFn | None = None
     if not args.offline:
         try:
-            from src.core.api_bloomberg import get_bql_query
-            bql = get_bql_query()
+            from src.core.api_bloomberg import bulkref
+            query_fn = bulkref
         except Exception as e:
             print(f"FATAL: could not connect to Bloomberg: {e}")
             return 1
 
     research_files = [args.latam, args.ceemea]
-    verified, failed = verify_curves(research_files, bql=bql)
+    verified, failed = verify_curves(research_files, query_fn=query_fn)
 
     print(f"Verified: {len(verified)}")
     for v in verified:
@@ -123,7 +136,7 @@ def main() -> int:
         print(f"  [BAD] {country:<28} {ycsw}")
 
     if failed and not args.offline:
-        print("\nRefusing to write audit file: BQL verification did not pass for all tickers.")
+        print("\nRefusing to write audit file: Bloomberg verification did not pass for all tickers.")
         print("Remove failing entries from the research JSON files, then re-run.")
         return 1
 

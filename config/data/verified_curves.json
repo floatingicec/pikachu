@@ -1,0 +1,126 @@
+{
+  "_meta": {
+    "generated_by": "verify_curve_registry.py",
+    "generated_at": "2026-06-26T18:52:49",
+    "total_verified": 13
+  },
+  "curves": [
+    {
+      "region": "LATAM_MACRO_CURVES",
+      "country": "BRL (Brazil)",
+      "currency": "BRL",
+      "IRS_Curve": "YCSW0387 Index",
+      "FX_Pair": "USDBRL",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:41"
+    },
+    {
+      "region": "LATAM_MACRO_CURVES",
+      "country": "MXN (Mexico)",
+      "currency": "MXN",
+      "IRS_Curve": "YCSW0083 Index",
+      "FX_Pair": "USDMXN",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:42"
+    },
+    {
+      "region": "LATAM_MACRO_CURVES",
+      "country": "CLP (Chile)",
+      "currency": "CLP",
+      "IRS_Curve": "YCSW0193 Index",
+      "FX_Pair": "USDCLP",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:43"
+    },
+    {
+      "region": "LATAM_MACRO_CURVES",
+      "country": "COP (Colombia)",
+      "currency": "COP",
+      "IRS_Curve": "YCSW0190 Index",
+      "FX_Pair": "USDCOP",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:43"
+    },
+    {
+      "region": "LATAM_MACRO_CURVES",
+      "country": "PEN (Peru)",
+      "currency": "PEN",
+      "IRS_Curve": "YCSW0374 Index",
+      "FX_Pair": "USDPEN",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:44"
+    },
+    {
+      "region": "LATAM_MACRO_CURVES",
+      "country": "ARS (Argentina)",
+      "currency": "ARS",
+      "IRS_Curve": "YCSW0571 Index",
+      "FX_Pair": "USDARS",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:44"
+    },
+    {
+      "region": "CEEMEA_MACRO_CURVES",
+      "country": "CZK (Czech Republic)",
+      "currency": "CZK",
+      "IRS_Curve": "YCSW0037 Index",
+      "FX_Pair": "USDCZK",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:45"
+    },
+    {
+      "region": "CEEMEA_MACRO_CURVES",
+      "country": "PLN (Poland)",
+      "currency": "PLN",
+      "IRS_Curve": "YCSW0048 Index",
+      "FX_Pair": "USDPLN",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:46"
+    },
+    {
+      "region": "CEEMEA_MACRO_CURVES",
+      "country": "HUF (Hungary)",
+      "currency": "HUF",
+      "IRS_Curve": "YCSW0124 Index",
+      "FX_Pair": "USDHUF",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:46"
+    },
+    {
+      "region": "CEEMEA_MACRO_CURVES",
+      "country": "ZAR (South Africa)",
+      "currency": "ZAR",
+      "IRS_Curve": "YCSW0018 Index",
+      "FX_Pair": "USDZAR",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:47"
+    },
+    {
+      "region": "CEEMEA_MACRO_CURVES",
+      "country": "TRY (Turkey)",
+      "currency": "TRY",
+      "IRS_Curve": "YCSW0164 Index",
+      "FX_Pair": "USDTRY",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:48"
+    },
+    {
+      "region": "CEEMEA_MACRO_CURVES",
+      "country": "ILS (Israel)",
+      "currency": "ILS",
+      "IRS_Curve": "YCSW0162 Index",
+      "FX_Pair": "USDILS",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:48"
+    },
+    {
+      "region": "CEEMEA_MACRO_CURVES",
+      "country": "RON (Romania)",
+      "currency": "RON",
+      "IRS_Curve": "YCSW0225 Index",
+      "FX_Pair": "USDRON",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-26T18:52:49"
+    }
+  ]
+}

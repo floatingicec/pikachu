@@ -25,8 +25,16 @@ from src.core.cfg_base import sql_string
 logger = logging.getLogger(__name__)
 
 DEFAULT_AUDIT = PROJECT_ROOT / "config" / "data" / "verified_curves.json"
+DEFAULT_REGISTRY = PROJECT_ROOT / "config" / "curve_registry.json"
 SOURCE_TAG = "bql_verified"
 DEFAULT_CURVE_TYPE = "OFFSHORE"
+
+
+def load_registry(registry_path: Path = DEFAULT_REGISTRY) -> dict:
+    """Load the curve registry JSON that maps curve_key to metadata including curve_id."""
+    if not registry_path.exists():
+        return {}
+    return json.loads(registry_path.read_text()).get("curves", {})
 
 
 def load_audit(audit_path: Path) -> List[dict]:
@@ -36,10 +44,10 @@ def load_audit(audit_path: Path) -> List[dict]:
     return json.loads(audit_path.read_text()).get("curves", [])
 
 
-def parse_curve_key(country: str) -> str:
+def parse_curve_key(country: str, curve_type: str = DEFAULT_CURVE_TYPE) -> str:
     """Convert a country label like 'BRL (Brazil)' to a curve_key."""
     currency = country.split(" ")[0]
-    return f"{currency}-OIS"
+    return f"{currency}-{curve_type}"
 
 
 def fetch_latest_snapshot(ycsw: str, con: Any) -> Dict[str, float]:
@@ -53,7 +61,25 @@ def fetch_latest_snapshot(ycsw: str, con: Any) -> Dict[str, float]:
     if df is None or df.empty or "value" not in df.columns:
         return {}
 
-    rates: Dict[str, float] = {}
+    # Real bulkref layout: columns [ticker, field, name, value, position]
+    # where each position has rows for Tenor, Tenor Ticker, Ask/Mid/Bid Yield, etc.
+    if "name" in df.columns and "position" in df.columns:
+        tenor_df = df[df["name"] == "Tenor"][["position", "value"]].rename(
+            columns={"value": "tenor"}
+        )
+        rate_df = df[df["name"] == "Mid Yield"][["position", "value"]].rename(
+            columns={"value": "rate"}
+        )
+        merged = tenor_df.merge(rate_df, on="position", how="inner")
+        rates: Dict[str, float] = {}
+        for _, row in merged.iterrows():
+            tenor, rate = row["tenor"], row["rate"]
+            if isinstance(tenor, str) and isinstance(rate, (int, float)) and not isinstance(rate, bool):
+                rates[tenor] = float(rate)
+        return rates
+
+    # Fallback for flat alternating-tenor/rate layouts
+    rates = {}
     values = df["value"].tolist()
     if len(values) >= 2 and len(values) % 2 == 0:
         half = len(values) // 2
@@ -112,21 +138,24 @@ def upsert_curve_object(
     )
 
 
-def _allocate_curve_id(conn: Any, currency: str, curve_type: str) -> int:
-    """Return a unique curve_id, allocating a new one if needed."""
-    res = conn.execute(
-        text("SELECT curve_id FROM curve_registry WHERE currency = :c AND type = :t"),
-        {"c": currency, "t": curve_type},
-    ).fetchone()
-    if res:
-        return res[0]
-    max_id = conn.execute(text("SELECT MAX(curve_id) FROM curve_registry")).fetchone()[0] or 0
-    new_id = max(max_id + 1, 1000)
-    conn.execute(
-        text("INSERT INTO curve_registry (curve_id, currency, type) VALUES (:i, :c, :t)"),
-        {"i": new_id, "c": currency, "t": curve_type},
-    )
-    return new_id
+def _curve_id_from_ycsw(ticker: str) -> int | None:
+    """Extract the numeric curve ID from a YCSW ticker like 'YCSW0387 Index'."""
+    if not ticker or not ticker.startswith("YCSW"):
+        return None
+    try:
+        return int(ticker[4:8])
+    except ValueError:
+        return None
+
+
+def _allocate_curve_id(registry: dict, curve_key: str, ycsw: str) -> int:
+    """Return a unique curve_id from the registry or derive it from the YCSW ticker."""
+    if curve_key in registry and registry[curve_key].get("curve_id") is not None:
+        return registry[curve_key]["curve_id"]
+    derived = _curve_id_from_ycsw(ycsw)
+    if derived is not None:
+        return derived
+    raise ValueError(f"Could not determine curve_id for {curve_key} ({ycsw})")
 
 
 def process_record(
@@ -134,19 +163,20 @@ def process_record(
     con: Any,
     rec: dict,
     as_of_date: str,
+    registry: dict,
 ) -> bool:
     """Process a single verified curve record. Returns True on success."""
     currency = rec["currency"]
     ycsw = rec["IRS_Curve"]
     curve_type = rec.get("type", DEFAULT_CURVE_TYPE)
-    curve_key = parse_curve_key(rec["country"])
+    curve_key = parse_curve_key(rec["country"], curve_type)
 
     snapshot = fetch_latest_snapshot(ycsw, con)
     if not snapshot:
         logger.warning("No snapshot for %s (%s) — skipping", rec["country"], ycsw)
         return False
 
-    curve_id = _allocate_curve_id(conn, currency, curve_type)
+    curve_id = _allocate_curve_id(registry, curve_key, ycsw)
     upsert_curve_object(
         conn=conn,
         curve_id=curve_id,
@@ -172,6 +202,8 @@ def main() -> int:
         logger.error("No verified curves found in %s. Run verify_curve_registry.py first.", audit)
         return 1
 
+    registry = load_registry()
+
     try:
         import src.core.api_bloomberg as bw
         con = bw.get_connection()
@@ -185,7 +217,7 @@ def main() -> int:
 
     for rec in records:
         with engine.begin() as conn:
-            if process_record(conn, con, rec, today):
+            if process_record(conn, con, rec, today, registry):
                 success += 1
             else:
                 failures += 1

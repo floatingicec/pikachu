@@ -65,6 +65,17 @@
       "preload": false,
       "refresh_priority": 999
     },
+    "ARS-OFFSHORE": {
+      "curve_id": 571,
+      "currency": "ARS",
+      "type": "OFFSHORE",
+      "name": "ARS (Argentina)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0571 Index",
+      "preload": false,
+      "refresh_priority": 999
+    },
     "AUD-1m": {
       "curve_id": 306,
       "currency": "AUD",
@@ -156,6 +167,17 @@
       "name": "Bahrain Dinar Swap vs 3m",
       "num_swap_points": 96,
       "profile": "BHD.3m",
+      "preload": false,
+      "refresh_priority": 999
+    },
+    "BRL-OFFSHORE": {
+      "curve_id": 387,
+      "currency": "BRL",
+      "type": "OFFSHORE",
+      "name": "BRL (Brazil)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0387 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -311,6 +333,17 @@
       "preload": false,
       "refresh_priority": 999
     },
+    "CLP-OFFSHORE": {
+      "curve_id": 193,
+      "currency": "CLP",
+      "type": "OFFSHORE",
+      "name": "CLP (Chile)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0193 Index",
+      "preload": false,
+      "refresh_priority": 999
+    },
     "CNH-CCS": {
       "curve_id": 535,
       "currency": "CNH",
@@ -321,10 +354,10 @@
       "preload": false,
       "refresh_priority": 999
     },
-    "CNH-IRS": {
-      "curve_id": null,
+    "CNH-OFFSHORE": {
+      "curve_id": 368,
       "currency": "CNH",
-      "type": "IRS",
+      "type": "OFFSHORE",
       "name": "CNH (Offshore China)",
       "num_swap_points": null,
       "profile": "",
@@ -359,7 +392,6 @@
       "name": "CNY Onshore Quarterly",
       "num_swap_points": 56,
       "profile": "CNY.3m",
-      "bbg_ticker": "YCSW0181 Index",
       "preload": true,
       "refresh_priority": 2
     },
@@ -404,6 +436,17 @@
       "preload": false,
       "refresh_priority": 999
     },
+    "CNY-ONSHORE": {
+      "curve_id": 181,
+      "currency": "CNY",
+      "type": "ONSHORE",
+      "name": "CNY (Onshore China)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0181 Index",
+      "preload": false,
+      "refresh_priority": 999
+    },
     "COP-NDCCS": {
       "curve_id": 191,
       "currency": "COP",
@@ -411,6 +454,17 @@
       "name": "COP/USD CCS Non-Deliverable Swap",
       "num_swap_points": 55,
       "profile": "COP.NDCCS.3m",
+      "preload": false,
+      "refresh_priority": 999
+    },
+    "COP-OFFSHORE": {
+      "curve_id": 190,
+      "currency": "COP",
+      "type": "OFFSHORE",
+      "name": "COP (Colombia)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0190 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -451,6 +505,17 @@
       "name": "CZK 3m vs EUR 3m Basis Swap",
       "num_swap_points": 76,
       "profile": "CZK.Basis.3m.EUR.3m",
+      "preload": false,
+      "refresh_priority": 999
+    },
+    "CZK-OFFSHORE": {
+      "curve_id": 37,
+      "currency": "CZK",
+      "type": "OFFSHORE",
+      "name": "CZK (Czech Republic)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0037 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -709,6 +774,17 @@
       "preload": false,
       "refresh_priority": 999
     },
+    "HKD-OFFSHORE": {
+      "curve_id": 10,
+      "currency": "HKD",
+      "type": "OFFSHORE",
+      "name": "HKD (Hong Kong)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0010 Index",
+      "preload": false,
+      "refresh_priority": 999
+    },
     "HKD-OIS": {
       "curve_id": 145,
       "currency": "HKD",
@@ -740,6 +816,17 @@
       "preload": false,
       "refresh_priority": 999
     },
+    "HUF-OFFSHORE": {
+      "curve_id": 124,
+      "currency": "HUF",
+      "type": "OFFSHORE",
+      "name": "HUF (Hungary)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0124 Index",
+      "preload": false,
+      "refresh_priority": 999
+    },
     "IDR-6m": {
       "curve_id": 38,
       "currency": "IDR",
@@ -747,6 +834,16 @@
       "name": "Indonesian Rupiah Onshore vs IDR Fix",
       "num_swap_points": 96,
       "profile": "IDR.6m",
+      "preload": false,
+      "refresh_priority": 999
+    },
+    "IDR-OFFSHORE": {
+      "curve_id": 38,
+      "currency": "IDR",
+      "type": "OFFSHORE",
+      "name": "IDR (Indonesia)",
+      "num_swap_points": null,
+      "profile": "",
       "bbg_ticker": "YCSW0038 Index",
       "preload": false,
       "refresh_priority": 999
@@ -771,6 +868,17 @@
       "preload": false,
       "refresh_priority": 999
     },
+    "ILS-OFFSHORE": {
+      "curve_id": 162,
+      "currency": "ILS",
+      "type": "OFFSHORE",
+      "name": "ILS (Israel)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0162 Index",
+      "preload": false,
+      "refresh_priority": 999
+    },
     "INR-6m": {
       "curve_id": 127,
       "currency": "INR",
@@ -778,7 +886,6 @@
       "name": "India Rupee MIFOR",
       "num_swap_points": 96,
       "profile": "INR.6m.Mifor",
-      "bbg_ticker": "YCSW0046 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -789,6 +896,17 @@
       "name": "INR/USD Onshore CCS Swap",
       "num_swap_points": 96,
       "profile": "INR.CCS.6m",
+      "preload": false,
+      "refresh_priority": 999
+    },
+    "INR-OFFSHORE": {
+      "curve_id": 46,
+      "currency": "INR",
+      "type": "OFFSHORE",
+      "name": "INR (India)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0046 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -829,7 +947,6 @@
       "name": "Japanese Yen Swap vs 3m",
       "num_swap_points": 96,
       "profile": "JPY.3m",
-      "bbg_ticker": "YCSW0195 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -874,6 +991,17 @@
       "preload": false,
       "refresh_priority": 999
     },
+    "JPY-OFFSHORE": {
+      "curve_id": 195,
+      "currency": "JPY",
+      "type": "OFFSHORE",
+      "name": "JPY (Japan)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0195 Index",
+      "preload": false,
+      "refresh_priority": 999
+    },
     "JPY-OIS": {
       "curve_id": 1195,
       "currency": "JPY",
@@ -892,7 +1020,6 @@
       "name": "South Korean Won Onshore Swap vs 3m",
       "num_swap_points": 60,
       "profile": "KRW.3m",
-      "bbg_ticker": "YCSW0057 Index",
       "preload": true,
       "refresh_priority": 5
     },
@@ -906,6 +1033,17 @@
       "bbg_ticker": "YCSW0205 Index",
       "preload": true,
       "refresh_priority": 12
+    },
+    "KRW-OFFSHORE": {
+      "curve_id": 57,
+      "currency": "KRW",
+      "type": "OFFSHORE",
+      "name": "KRW (South Korea)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0057 Index",
+      "preload": false,
+      "refresh_priority": 999
     },
     "KWD-3m": {
       "curve_id": 255,
@@ -927,6 +1065,17 @@
       "preload": false,
       "refresh_priority": 999
     },
+    "MXN-OFFSHORE": {
+      "curve_id": 83,
+      "currency": "MXN",
+      "type": "OFFSHORE",
+      "name": "MXN (Mexico)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0083 Index",
+      "preload": false,
+      "refresh_priority": 999
+    },
     "MYR-3m": {
       "curve_id": 39,
       "currency": "MYR",
@@ -934,6 +1083,16 @@
       "name": "Malaysian Ringgit Onshore Swap vs 3m",
       "num_swap_points": 52,
       "profile": "MYR.3m",
+      "preload": false,
+      "refresh_priority": 999
+    },
+    "MYR-OFFSHORE": {
+      "curve_id": 39,
+      "currency": "MYR",
+      "type": "OFFSHORE",
+      "name": "MYR (Malaysia)",
+      "num_swap_points": null,
+      "profile": "",
       "bbg_ticker": "YCSW0039 Index",
       "preload": false,
       "refresh_priority": 999
@@ -1021,6 +1180,17 @@
       "preload": false,
       "refresh_priority": 999
     },
+    "PEN-OFFSHORE": {
+      "curve_id": 374,
+      "currency": "PEN",
+      "type": "OFFSHORE",
+      "name": "PEN (Peru)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0374 Index",
+      "preload": false,
+      "refresh_priority": 999
+    },
     "PHP-3m": {
       "curve_id": 81,
       "currency": "PHP",
@@ -1028,6 +1198,16 @@
       "name": "Philippine Peso Onshore Swap vs 3m",
       "num_swap_points": 56,
       "profile": "PHP.3m",
+      "preload": false,
+      "refresh_priority": 999
+    },
+    "PHP-OFFSHORE": {
+      "curve_id": 81,
+      "currency": "PHP",
+      "type": "OFFSHORE",
+      "name": "PHP (Philippines)",
+      "num_swap_points": null,
+      "profile": "",
       "bbg_ticker": "YCSW0081 Index",
       "preload": false,
       "refresh_priority": 999
@@ -1072,6 +1252,17 @@
       "preload": false,
       "refresh_priority": 999
     },
+    "PLN-OFFSHORE": {
+      "curve_id": 48,
+      "currency": "PLN",
+      "type": "OFFSHORE",
+      "name": "PLN (Poland)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0048 Index",
+      "preload": false,
+      "refresh_priority": 999
+    },
     "PLN-OIS": {
       "curve_id": 327,
       "currency": "PLN",
@@ -1089,6 +1280,17 @@
       "name": "Romanian Leu Swap vs 6m",
       "num_swap_points": 66,
       "profile": "RON.6m",
+      "preload": false,
+      "refresh_priority": 999
+    },
+    "RON-OFFSHORE": {
+      "curve_id": 225,
+      "currency": "RON",
+      "type": "OFFSHORE",
+      "name": "RON (Romania)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0225 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -1220,7 +1422,6 @@
       "name": "Singapore Dollar Onshore Swap vs 3m",
       "num_swap_points": 96,
       "profile": "SGD.3m",
-      "bbg_ticker": "YCSW0527 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -1231,6 +1432,17 @@
       "name": "Singapore Dollar Onshore Swap vs 6m",
       "num_swap_points": 76,
       "profile": "SGD.6m",
+      "preload": false,
+      "refresh_priority": 999
+    },
+    "SGD-OFFSHORE": {
+      "curve_id": 527,
+      "currency": "SGD",
+      "type": "OFFSHORE",
+      "name": "SGD (Singapore)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0527 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -1252,7 +1464,6 @@
       "name": "Thai Baht Swap vs 6m",
       "num_swap_points": 64,
       "profile": "THB.6m",
-      "bbg_ticker": "YCSW0172 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -1263,6 +1474,17 @@
       "name": "THB 6m vs USD 6m Basis Swap",
       "num_swap_points": 96,
       "profile": "THB.Basis.6m.USD.6m",
+      "preload": false,
+      "refresh_priority": 999
+    },
+    "THB-OFFSHORE": {
+      "curve_id": 172,
+      "currency": "THB",
+      "type": "OFFSHORE",
+      "name": "THB (Thailand)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0172 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -1318,6 +1540,17 @@
       "preload": false,
       "refresh_priority": 999
     },
+    "TRY-OFFSHORE": {
+      "curve_id": 164,
+      "currency": "TRY",
+      "type": "OFFSHORE",
+      "name": "TRY (Turkey)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0164 Index",
+      "preload": false,
+      "refresh_priority": 999
+    },
     "TWD-3m": {
       "curve_id": 41,
       "currency": "TWD",
@@ -1325,7 +1558,6 @@
       "name": "Taiwan Dollar Swap vs 3m",
       "num_swap_points": 96,
       "profile": "TWD.3m",
-      "bbg_ticker": "YCSW0386 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -1346,6 +1578,17 @@
       "name": "TWD/USD Onshore CCS Swap",
       "num_swap_points": 96,
       "profile": "TWD.CCS.3m",
+      "preload": false,
+      "refresh_priority": 999
+    },
+    "TWD-OFFSHORE": {
+      "curve_id": 386,
+      "currency": "TWD",
+      "type": "OFFSHORE",
+      "name": "TWD (Taiwan)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0386 Index",
       "preload": false,
       "refresh_priority": 999
     },
@@ -1438,6 +1681,17 @@
       "name": "ZAR 3m vs EUR 3m Basis Swap",
       "num_swap_points": 74,
       "profile": "ZAR.Basis.3m.EUR.3m",
+      "preload": false,
+      "refresh_priority": 999
+    },
+    "ZAR-OFFSHORE": {
+      "curve_id": 18,
+      "currency": "ZAR",
+      "type": "OFFSHORE",
+      "name": "ZAR (South Africa)",
+      "num_swap_points": null,
+      "profile": "",
+      "bbg_ticker": "YCSW0018 Index",
       "preload": false,
       "refresh_priority": 999
     }

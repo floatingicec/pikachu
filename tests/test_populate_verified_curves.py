@@ -41,21 +41,29 @@ def test_load_audit(tmp_path: Path) -> None:
 
 
 def test_parse_curve_key_known() -> None:
-    assert parse_curve_key("BRL (Brazil)") == "BRL-OIS"
-    assert parse_curve_key("CZK (Czech Republic)") == "CZK-OIS"
+    assert parse_curve_key("BRL (Brazil)") == "BRL-OFFSHORE"
+    assert parse_curve_key("CZK (Czech Republic)") == "CZK-OFFSHORE"
 
 
 def test_parse_curve_key_unknown_returns_default() -> None:
-    assert parse_curve_key("ZZZ (Zed)") == "ZZZ-OIS"
+    assert parse_curve_key("ZZZ (Zed)") == "ZZZ-OFFSHORE"
+
+
+def test_parse_curve_key_accepts_type() -> None:
+    assert parse_curve_key("BRL (Brazil)", "OIS") == "BRL-OIS"
 
 
 def test_fetch_latest_snapshot_returns_dict() -> None:
     mock_bw = MagicMock()
     mock_bw.bulkref.return_value = pd.DataFrame({
-        "value": ["2Y", "5Y", "10Y", 5.0, 5.5, 6.0]
+        "ticker": ["YCSW0234 Index"] * 6,
+        "field": ["CURVE_TENOR_RATES"] * 6,
+        "name": ["Tenor", "Tenor Ticker", "Mid Yield", "Tenor", "Tenor Ticker", "Mid Yield"],
+        "value": ["2Y", "TK1", 5.0, "5Y", "TK2", 5.5],
+        "position": [0, 0, 0, 1, 1, 1],
     })
     snap = fetch_latest_snapshot("YCSW0234 Index", con=mock_bw)
-    assert snap == {"2Y": 5.0, "5Y": 5.5, "10Y": 6.0}
+    assert snap == {"2Y": 5.0, "5Y": 5.5}
 
 
 def test_fetch_latest_snapshot_alternating_layout() -> None:
@@ -79,7 +87,7 @@ def test_upsert_curve_object_executes_parameterized_sql() -> None:
     upsert_curve_object(
         conn=mock_conn,
         curve_id=999,
-        curve_key="BRL-OIS",
+        curve_key="BRL-OFFSHORE",
         currency="BRL",
         curve_type="OFFSHORE",
         as_of_date="2026-06-24",
@@ -98,33 +106,25 @@ def test_upsert_curve_object_executes_parameterized_sql() -> None:
     assert params["curve_id"] == 999
 
 
-def test_allocate_curve_id_returns_existing() -> None:
-    mock_conn = MagicMock()
-    mock_conn.execute.return_value.fetchone.return_value = (1234,)
-
-    curve_id = _allocate_curve_id(mock_conn, "BRL", "OFFSHORE")
-
+def test_allocate_curve_id_returns_registry_value() -> None:
+    registry = {
+        "BRL-OFFSHORE": {"curve_id": 1234, "currency": "BRL", "type": "OFFSHORE"},
+    }
+    curve_id = _allocate_curve_id(registry, "BRL-OFFSHORE", "YCSW0387 Index")
     assert curve_id == 1234
-    assert mock_conn.execute.call_count == 1
-    sql_text = str(mock_conn.execute.call_args[0][0])
-    assert "SELECT curve_id FROM curve_registry" in sql_text
-    params = mock_conn.execute.call_args[0][1]
-    assert params["c"] == "BRL"
-    assert params["t"] == "OFFSHORE"
 
 
-def test_allocate_curve_id_inserts_new_when_missing() -> None:
-    mock_conn = MagicMock()
-    mock_conn.execute.return_value.fetchone.side_effect = [None, (1500,)]
+def test_allocate_curve_id_derives_from_ycsw() -> None:
+    registry = {}
+    curve_id = _allocate_curve_id(registry, "CZK-OFFSHORE", "YCSW0037 Index")
+    assert curve_id == 37
 
-    curve_id = _allocate_curve_id(mock_conn, "CZK", "OFFSHORE")
 
-    assert curve_id == 1501
-    assert mock_conn.execute.call_count == 3
-    insert_call = mock_conn.execute.call_args_list[2]
-    sql_text = str(insert_call[0][0])
-    assert "INSERT INTO curve_registry" in sql_text
-    params = insert_call[0][1]
-    assert params["i"] == 1501
-    assert params["c"] == "CZK"
-    assert params["t"] == "OFFSHORE"
+def test_allocate_curve_id_raises_when_unknown() -> None:
+    registry = {}
+    try:
+        _allocate_curve_id(registry, "ZZZ-OFFSHORE", "INVALID Index")
+    except ValueError as e:
+        assert "Could not determine curve_id" in str(e)
+    else:
+        raise AssertionError("Expected ValueError")
