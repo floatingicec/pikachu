@@ -8,6 +8,7 @@ Outputs ForecastResult dataclass with level, pct_diff, r2, forecast_date.
 
 import pandas as pd
 import numpy as np
+import statsmodels.api as sm
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
@@ -105,20 +106,15 @@ def run_regression(pair: str, use_lags: bool = True) -> Optional[ForecastResult]
     # Add constant
     X = np.column_stack([np.ones(len(X)), X])
     
-    # OLS: beta = (X'X)^-1 X'y
     try:
-        XtX = X.T @ X
-        XtX_inv = np.linalg.inv(XtX)
-        beta = XtX_inv @ (X.T @ y)
-    except np.linalg.LinAlgError:
-        warnings.warn(f"Singular matrix for {pair}")
+        model = sm.OLS(y, X)
+        results = model.fit()
+        beta = results.params
+        r2 = results.rsquared
+        y_pred = results.predict(X)
+    except Exception as e:
+        warnings.warn(f"Regression failed for {pair}: {e}")
         return None
-    
-    # Compute predictions and R2
-    y_pred = X @ beta
-    ss_res = np.sum((y - y_pred) ** 2)
-    ss_tot = np.sum((y - np.mean(y)) ** 2)
-    r2 = 1 - (ss_res / ss_tot) if ss_tot > 0 else 0.0
     
     # Residuals std
     residuals_std = np.std(y - y_pred)
