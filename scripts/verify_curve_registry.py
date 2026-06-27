@@ -22,6 +22,7 @@ import pandas as pd
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(PROJECT_ROOT))
 
+DEFAULT_ASIA = PROJECT_ROOT / "config" / "data" / "asia_curves.json"
 DEFAULT_LATAM = PROJECT_ROOT / "config" / "data" / "latam_curves.json"
 DEFAULT_CEEMEA = PROJECT_ROOT / "config" / "data" / "ceemea_curves.json"
 DEFAULT_AUDIT = PROJECT_ROOT / "config" / "data" / "verified_curves.json"
@@ -109,6 +110,7 @@ def write_verified_curves(records: List[dict], audit_path: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--asia", type=Path, default=DEFAULT_ASIA)
     parser.add_argument("--latam", type=Path, default=DEFAULT_LATAM)
     parser.add_argument("--ceemea", type=Path, default=DEFAULT_CEEMEA)
     parser.add_argument("--audit", type=Path, default=DEFAULT_AUDIT)
@@ -125,7 +127,7 @@ def main() -> int:
             print(f"FATAL: could not connect to Bloomberg: {e}")
             return 1
 
-    research_files = [args.latam, args.ceemea]
+    research_files = [args.asia, args.latam, args.ceemea]
     verified, failed = verify_curves(research_files, query_fn=query_fn)
 
     print(f"Verified: {len(verified)}")

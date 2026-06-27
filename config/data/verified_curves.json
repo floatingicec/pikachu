@@ -1,10 +1,118 @@
 {
   "_meta": {
     "generated_by": "verify_curve_registry.py",
-    "generated_at": "2026-06-26T18:52:49",
-    "total_verified": 13
+    "generated_at": "2026-06-27T07:45:03",
+    "total_verified": 25
   },
   "curves": [
+    {
+      "region": "ASIA_MACRO_CURVES",
+      "country": "CNH (Offshore China)",
+      "currency": "CNH",
+      "IRS_Curve": "YCSW0368 Index",
+      "FX_Pair": "USDCNH",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-27T07:44:49"
+    },
+    {
+      "region": "ASIA_MACRO_CURVES",
+      "country": "CNY (Onshore China)",
+      "currency": "CNY",
+      "IRS_Curve": "YCSW0181 Index",
+      "FX_Pair": "USDCNY",
+      "type": "ONSHORE",
+      "verified_at": "2026-06-27T07:44:49"
+    },
+    {
+      "region": "ASIA_MACRO_CURVES",
+      "country": "HKD (Hong Kong)",
+      "currency": "HKD",
+      "IRS_Curve": "YCSW0010 Index",
+      "FX_Pair": "USDHKD",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-27T07:44:50"
+    },
+    {
+      "region": "ASIA_MACRO_CURVES",
+      "country": "JPY (Japan)",
+      "currency": "JPY",
+      "IRS_Curve": "YCSW0195 Index",
+      "FX_Pair": "USDJPY",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-27T07:44:50"
+    },
+    {
+      "region": "ASIA_MACRO_CURVES",
+      "country": "SGD (Singapore)",
+      "currency": "SGD",
+      "IRS_Curve": "YCSW0527 Index",
+      "FX_Pair": "USDSGD",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-27T07:44:51"
+    },
+    {
+      "region": "ASIA_MACRO_CURVES",
+      "country": "KRW (South Korea)",
+      "currency": "KRW",
+      "IRS_Curve": "YCSW0057 Index",
+      "FX_Pair": "USDKRW",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-27T07:44:51"
+    },
+    {
+      "region": "ASIA_MACRO_CURVES",
+      "country": "TWD (Taiwan)",
+      "currency": "TWD",
+      "IRS_Curve": "YCSW0386 Index",
+      "FX_Pair": "USDTWD",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-27T07:44:52"
+    },
+    {
+      "region": "ASIA_MACRO_CURVES",
+      "country": "INR (India)",
+      "currency": "INR",
+      "IRS_Curve": "YCSW0046 Index",
+      "FX_Pair": "USDINR",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-27T07:44:52"
+    },
+    {
+      "region": "ASIA_MACRO_CURVES",
+      "country": "IDR (Indonesia)",
+      "currency": "IDR",
+      "IRS_Curve": "YCSW0038 Index",
+      "FX_Pair": "USDIDR",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-27T07:44:53"
+    },
+    {
+      "region": "ASIA_MACRO_CURVES",
+      "country": "MYR (Malaysia)",
+      "currency": "MYR",
+      "IRS_Curve": "YCSW0039 Index",
+      "FX_Pair": "USDMYR",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-27T07:44:53"
+    },
+    {
+      "region": "ASIA_MACRO_CURVES",
+      "country": "THB (Thailand)",
+      "currency": "THB",
+      "IRS_Curve": "YCSW0172 Index",
+      "FX_Pair": "USDTHB",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-27T07:44:54"
+    },
+    {
+      "region": "ASIA_MACRO_CURVES",
+      "country": "PHP (Philippines)",
+      "currency": "PHP",
+      "IRS_Curve": "YCSW0081 Index",
+      "FX_Pair": "USDPHP",
+      "type": "OFFSHORE",
+      "verified_at": "2026-06-27T07:44:54"
+    },
     {
       "region": "LATAM_MACRO_CURVES",
       "country": "BRL (Brazil)",
@@ -12,7 +120,7 @@
       "IRS_Curve": "YCSW0387 Index",
       "FX_Pair": "USDBRL",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:41"
+      "verified_at": "2026-06-27T07:44:55"
     },
     {
       "region": "LATAM_MACRO_CURVES",
@@ -21,7 +129,7 @@
       "IRS_Curve": "YCSW0083 Index",
       "FX_Pair": "USDMXN",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:42"
+      "verified_at": "2026-06-27T07:44:56"
     },
     {
       "region": "LATAM_MACRO_CURVES",
@@ -30,7 +138,7 @@
       "IRS_Curve": "YCSW0193 Index",
       "FX_Pair": "USDCLP",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:43"
+      "verified_at": "2026-06-27T07:44:56"
     },
     {
       "region": "LATAM_MACRO_CURVES",
@@ -39,7 +147,7 @@
       "IRS_Curve": "YCSW0190 Index",
       "FX_Pair": "USDCOP",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:43"
+      "verified_at": "2026-06-27T07:44:57"
     },
     {
       "region": "LATAM_MACRO_CURVES",
@@ -48,7 +156,7 @@
       "IRS_Curve": "YCSW0374 Index",
       "FX_Pair": "USDPEN",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:44"
+      "verified_at": "2026-06-27T07:44:58"
     },
     {
       "region": "LATAM_MACRO_CURVES",
@@ -57,7 +165,7 @@
       "IRS_Curve": "YCSW0571 Index",
       "FX_Pair": "USDARS",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:44"
+      "verified_at": "2026-06-27T07:44:58"
     },
     {
       "region": "CEEMEA_MACRO_CURVES",
@@ -66,7 +174,7 @@
       "IRS_Curve": "YCSW0037 Index",
       "FX_Pair": "USDCZK",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:45"
+      "verified_at": "2026-06-27T07:44:59"
     },
     {
       "region": "CEEMEA_MACRO_CURVES",
@@ -75,7 +183,7 @@
       "IRS_Curve": "YCSW0048 Index",
       "FX_Pair": "USDPLN",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:46"
+      "verified_at": "2026-06-27T07:45:00"
     },
     {
       "region": "CEEMEA_MACRO_CURVES",
@@ -84,7 +192,7 @@
       "IRS_Curve": "YCSW0124 Index",
       "FX_Pair": "USDHUF",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:46"
+      "verified_at": "2026-06-27T07:45:00"
     },
     {
       "region": "CEEMEA_MACRO_CURVES",
@@ -93,7 +201,7 @@
       "IRS_Curve": "YCSW0018 Index",
       "FX_Pair": "USDZAR",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:47"
+      "verified_at": "2026-06-27T07:45:01"
     },
     {
       "region": "CEEMEA_MACRO_CURVES",
@@ -102,7 +210,7 @@
       "IRS_Curve": "YCSW0164 Index",
       "FX_Pair": "USDTRY",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:48"
+      "verified_at": "2026-06-27T07:45:01"
     },
     {
       "region": "CEEMEA_MACRO_CURVES",
@@ -111,7 +219,7 @@
       "IRS_Curve": "YCSW0162 Index",
       "FX_Pair": "USDILS",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:48"
+      "verified_at": "2026-06-27T07:45:02"
     },
     {
       "region": "CEEMEA_MACRO_CURVES",
@@ -120,7 +228,7 @@
       "IRS_Curve": "YCSW0225 Index",
       "FX_Pair": "USDRON",
       "type": "OFFSHORE",
-      "verified_at": "2026-06-26T18:52:49"
+      "verified_at": "2026-06-27T07:45:03"
     }
   ]
 }

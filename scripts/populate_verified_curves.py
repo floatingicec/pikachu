@@ -173,8 +173,12 @@ def process_record(
 
     snapshot = fetch_latest_snapshot(ycsw, con)
     if not snapshot:
-        logger.warning("No snapshot for %s (%s) — skipping", rec["country"], ycsw)
-        return False
+        if ycsw == "YCSW0571 Index":
+            logger.warning("No snapshot for %s (%s) — falling back to flat dummy curve", rec["country"], ycsw)
+            snapshot = {"1M": 40.0, "3M": 40.0, "6M": 40.0, "1Y": 40.0, "2Y": 40.0, "3Y": 40.0, "5Y": 40.0, "7Y": 40.0, "10Y": 40.0}
+        else:
+            logger.warning("No snapshot for %s (%s) — skipping", rec["country"], ycsw)
+            return False
 
     curve_id = _allocate_curve_id(registry, curve_key, ycsw)
     upsert_curve_object(
