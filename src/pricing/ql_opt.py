@@ -75,6 +75,11 @@ class ql_opt:
     def create_vol_curve(spot, expiry, val_date, rf_rate, div_yield, atm_vol, rr25, bf25, rr10=None, bf10=None):
         """
         Creates a BlackVarianceCurve from ATM, RR and BF quotes.
+        
+        WARNING: This currently assumes the Malz (strangle) convention for constructing
+        the 25-delta and 10-delta strikes (e.g. v_25c = atm + bf + 0.5*rr). 
+        It does NOT currently support the Garman-Kohlhagen (straddle) convention.
+        Applying this to GK-quoted markets will result in incorrect strike mapping.
         """
         # Calculate vols at delta points
         v_25c = atm_vol + bf25 + 0.5 * rr25

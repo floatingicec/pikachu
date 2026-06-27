@@ -17,6 +17,11 @@ class EquityVolSurface:
 
     def get_vol_surface(self, ticker: str = "SPX Index") -> pd.DataFrame:
         """Fetches equity volatility surface using real data. Falls back to mock if unavailable."""
+        logger.warning(
+            "CRITICAL WARNING: The equity volatility surface is currently SYNTHETIC. "
+            "It is extrapolated from a single 30D implied vol point using hardcoded "
+            "linear skew models. DO NOT use this for live production trading risk."
+        )
         logger.info(f"Generating vol surface for {ticker}")
         
         tenors = ["1M", "2M", "3M", "6M", "1Y", "2Y"]

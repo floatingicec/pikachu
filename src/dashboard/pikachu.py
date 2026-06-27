@@ -1539,7 +1539,7 @@ def main():
                     is_active = st.session_state.current_section == key
                     btn_type = "primary" if is_active else "secondary"
                     
-                    if st.button(name, key=f"nav_{key}", width='stretch', type=btn_type):
+                    if st.button(name, key=f"nav_{key}", use_container_width=True, type=btn_type):
                         st.session_state.current_section = key
                         st.rerun()
 

@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 QuantLib-powered Tab for Pikachu Dashboard.
 """
@@ -34,18 +34,18 @@ def render_manual_curve_builder(sel_ccy, interp_label):
     edited_df = st.data_editor(
         pd.DataFrame(st.session_state["ql_manual_rows"]),
         column_config={
-            "tenor":      st.column_config.TextColumn("Tenor", help="e.g. ON, 1M, 3M, 6M, 1Y, 2Y …"),
+            "tenor":      st.column_config.TextColumn("Tenor", help="e.g. ON, 1M, 3M, 6M, 1Y, 2Y â€¦"),
             "rate_pct":   st.column_config.NumberColumn("Rate (%)", min_value=0.0, max_value=50.0, step=0.01, format="%.4f"),
             "instrument": st.column_config.SelectboxColumn("Instrument", options=["Deposit", "Swap"]),
         },
         num_rows="dynamic",
-        width='stretch',
+        use_container_width=True,
         key="ql_manual_editor",
     )
     st.session_state["ql_manual_rows"] = edited_df.to_dict("records")
 
-    if st.button("🔨 Build Curve", key="ql_build_btn_manual", type="primary"):
-        with st.spinner("Building curve from manual input…"):
+    if st.button("ðŸ”¨ Build Curve", key="ql_build_btn_manual", type="primary"):
+        with st.spinner("Building curve from manual inputâ€¦"):
             from src.dashboard.engines.rates_curve_engine import RatesCurveEngine
             engine = RatesCurveEngine()
             res = engine.build_manual_curve(sel_ccy, interp_label, st.session_state["ql_manual_rows"])
@@ -53,12 +53,12 @@ def render_manual_curve_builder(sel_ccy, interp_label):
             if not res['success']:
                 st.error(f"Curve build error: {res['msg']}")
             else:
-                st.markdown(f"**{sel_ccy} Curve — {interp_label}**")
-                st.dataframe(res['df'], width='stretch', hide_index=True)
+                st.markdown(f"**{sel_ccy} Curve â€” {interp_label}**")
+                st.dataframe(res['df'], use_container_width=True, hide_index=True)
                 apply_plotly_theme(res['fig_z'])
                 apply_plotly_theme(res['fig_d'])
-                st.plotly_chart(res['fig_z'], width='stretch')
-                st.plotly_chart(res['fig_d'], width='stretch')
+                st.plotly_chart(res['fig_z'], use_container_width=True)
+                st.plotly_chart(res['fig_d'], use_container_width=True)
 
 
 @st.fragment
@@ -134,12 +134,12 @@ def render_quantlib_tab():
     from src.pricing.ir_curves import IRCurve, Currency, DataSource, MarketData, create_sample_market_data
     from src.core import api_bloomberg as bw
 
-    st.title("📐 QuantLib Pricer")
-    st.markdown("Interest rate curves, FX forward analytics, and options pricing — powered by QuantLib.")
+    st.title("ðŸ“ QuantLib Pricer")
+    st.markdown("Interest rate curves, FX forward analytics, and options pricing â€” powered by QuantLib.")
 
-    ql_t1, ql_t2, ql_t3, ql_t4, ql_t5, ql_t6 = st.tabs(["📉 IR Curves", "💱 FX Forward Scanner", "🎯 Options Pricer", "⚖️ XVA / Cost Base", "🌐 Cross-Pair Scanner", "🔄 Roll Monitor"])
+    ql_t1, ql_t2, ql_t3, ql_t4, ql_t5, ql_t6 = st.tabs(["ðŸ“‰ IR Curves", "ðŸ’± FX Forward Scanner", "ðŸŽ¯ Options Pricer", "âš–ï¸ XVA / Cost Base", "ðŸŒ Cross-Pair Scanner", "ðŸ”„ Roll Monitor"])
 
-    # ── Tab 1: IR Curves ──────────────────────────────────────────────────────
+    # â”€â”€ Tab 1: IR Curves â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     with ql_t1:
         st.subheader("Interest Rate Curve Builder")
         st.caption("Bootstrap deposit + swap rates into a QuantLib yield curve. Supports HKD, USD, CNH, EUR, SGD.")
@@ -158,7 +158,7 @@ def render_quantlib_tab():
         if data_mode == "Manual Input":
             render_manual_curve_builder(sel_ccy, interp_label)
         else:
-            if st.button("🔨 Build Curve", key="ql_build_btn", type="primary"):
+            if st.button("ðŸ”¨ Build Curve", key="ql_build_btn", type="primary"):
                 with st.spinner("Building curve..."):
                     from src.dashboard.engines.rates_curve_engine import RatesCurveEngine
                     engine = RatesCurveEngine()
@@ -169,15 +169,15 @@ def render_quantlib_tab():
                     else:
                         if res.get('fallback_msg'):
                             st.info(res['fallback_msg'])
-                        st.dataframe(res['df_curve'], width='stretch', hide_index=True)
+                        st.dataframe(res['df_curve'], use_container_width=True, hide_index=True)
                         apply_plotly_theme(res['fig_c'])
-                        st.plotly_chart(res['fig_c'], width='stretch')
+                        st.plotly_chart(res['fig_c'], use_container_width=True)
 
                         st.markdown("**Forward Rate Matrix**")
                         if not res['df_fwd'].empty:
-                            st.dataframe(res['df_fwd'], width='stretch', hide_index=True)
+                            st.dataframe(res['df_fwd'], use_container_width=True, hide_index=True)
 
-    # ── Tab 2: FX Forward Scanner ─────────────────────────────────────────────
+    # â”€â”€ Tab 2: FX Forward Scanner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     with ql_t2:
         st.subheader("FX Forward Scanner")
         st.caption("Fetch FX forward points, compute implied yields vs SOFR benchmark and local rate benchmarks (HIBOR, SORA, ESTR), and identify asymmetric opportunities.")
@@ -200,7 +200,7 @@ def render_quantlib_tab():
         with fs5:
             shock_rate_bps = st.slider("Base Rate Shock (bps)", -200, 200, 0, 10, key="fwd_shock_rate")
 
-        if st.button("🔍 Run Forward Scan", key="fwd_scan_btn", type="primary"):
+        if st.button("ðŸ” Run Forward Scan", key="fwd_scan_btn", type="primary"):
             with st.spinner("Fetching data and running QuantLib analysis..."):
                 try:
                     from src.dashboard.engines.fx_points_engine import FXPointsEngine
@@ -226,7 +226,7 @@ def render_quantlib_tab():
                         if res.get('turn_banner'):
                             st.info(res['turn_banner'])
 
-                        st.dataframe(res['df_styled'], width='stretch')
+                        st.dataframe(res['df_styled'], use_container_width=True)
 
                         # SN/TN/ON caption
                         st.caption(res['sn_caption'])
@@ -235,22 +235,22 @@ def render_quantlib_tab():
                             sig_color = "#00c853" if res['curve_signal'] == 'FLATTENER' else "#ff1744"
                             st.markdown(
                                 f"<div style='padding:8px 16px;background:{sig_color};color:white;border-radius:6px;"
-                                f"font-weight:bold'>CURVE TRADE: {res['curve_signal']} — {fwd_pair} "
+                                f"font-weight:bold'>CURVE TRADE: {res['curve_signal']} â€” {fwd_pair} "
                                 f"(Slope={res['curve_slope']}%, Z={res['slope_zscore']})</div>",
                                 unsafe_allow_html=True
                             )
 
                         if res['fig_comp']:
                             apply_plotly_theme(res['fig_comp'])
-                            st.plotly_chart(res['fig_comp'], width='stretch')
+                            st.plotly_chart(res['fig_comp'], use_container_width=True)
 
                         apply_plotly_theme(res['fig_yld'])
-                        st.plotly_chart(res['fig_yld'], width='stretch')
+                        st.plotly_chart(res['fig_yld'], use_container_width=True)
 
                 except Exception as e:
                     st.error(f"Scanner error: {e}")
 
-    # ── Tab 3: Options Pricer ─────────────────────────────────────────────────
+    # â”€â”€ Tab 3: Options Pricer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     with ql_t3:
         st.subheader("FX Options Pricer")
         st.caption("Price Vanilla, Digital, or Barrier FX options with QuantLib. Fetch live vol surface from Bloomberg.")
@@ -281,15 +281,15 @@ def render_quantlib_tab():
                             expiry=vs_expiry, val_date=_dt.date.today(),
                             rf_rate=vs_rf, div_yield=vs_div, include_10d=True
                         )
-                        st.success(f"✅ Vol surface built for {vol_pair} {vol_tenor}")
-                        st.info("Surface available — price options above by passing to ql_opt.van_opt()")
+                        st.success(f"âœ… Vol surface built for {vol_pair} {vol_tenor}")
+                        st.info("Surface available â€” price options above by passing to ql_opt.van_opt()")
                     except Exception as e:
                         st.error(f"Vol surface error: {e}")
 
         with opt_type_tabs[2]:  # Implied Volatility
             render_solved_iv(ql_opt)
 
-    # ── Tab 4: XVA / Cost Base ────────────────────────────────────────────────
+    # â”€â”€ Tab 4: XVA / Cost Base â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     with ql_t4:
         from src.risk.xva_engine import (
             trades_from_dicts,
@@ -299,19 +299,19 @@ def render_quantlib_tab():
             RATING_RW,
         )
 
-        st.subheader("⚖️ XVA / Cost Base")
+        st.subheader("âš–ï¸ XVA / Cost Base")
         st.caption(
             "SA-CCR (Basel III) capital charges and FVA (Funding Valuation Adjustment) "
             "for uncollateralised FX forwards and swaps. All values in USD millions."
         )
 
-        xva_sec_a, xva_sec_b = st.tabs(["🏦 SA-CCR Calculator", "💸 FVA Calculator"])
+        xva_sec_a, xva_sec_b = st.tabs(["ðŸ¦ SA-CCR Calculator", "ðŸ’¸ FVA Calculator"])
 
-        # ── Section A: SA-CCR ─────────────────────────────────────────────────
+        # â”€â”€ Section A: SA-CCR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         with xva_sec_a:
-            st.markdown("#### SA-CCR — Standardised Approach for Counterparty Credit Risk")
+            st.markdown("#### SA-CCR â€” Standardised Approach for Counterparty Credit Risk")
             st.caption(
-                "EAD = α × (RC + PFE)  |  α = 1.4  |  SF_FX = 4%  |  Capital = EAD × RW × 8%"
+                "EAD = Î± Ã— (RC + PFE)  |  Î± = 1.4  |  SF_FX = 4%  |  Capital = EAD Ã— RW Ã— 8%"
             )
 
             if "xva_saccr_trades" not in st.session_state:
@@ -322,7 +322,7 @@ def render_quantlib_tab():
             edited_saccr = st.data_editor(
                 st.session_state["xva_saccr_trades"],
                 num_rows="dynamic",
-                width='stretch',
+                use_container_width=True,
                 key="saccr_editor",
                 column_config={
                     "pair": st.column_config.TextColumn("FX Pair", help="e.g. EURUSD"),
@@ -339,7 +339,7 @@ def render_quantlib_tab():
             )
             st.session_state["xva_saccr_trades"] = edited_saccr
 
-            if st.button("▶ Run SA-CCR", key="run_saccr_btn", type="primary"):
+            if st.button("â–¶ Run SA-CCR", key="run_saccr_btn", type="primary"):
                 try:
                     trades = trades_from_dicts(edited_saccr)
                     portfolio = calc_saccr_portfolio(trades)
@@ -356,7 +356,7 @@ def render_quantlib_tab():
                         df_saccr.style.background_gradient(
                             cmap="Oranges", subset=["EAD (USDmm)", "Capital Charge (USDmm)"]
                         ),
-                        width='stretch',
+                        use_container_width=True,
                         hide_index=True,
                     )
 
@@ -378,7 +378,7 @@ def render_quantlib_tab():
                         xaxis_title="Counterparty",
                         yaxis_title="EAD (USDmm)"
                     )
-                    st.plotly_chart(fig_ead, width='stretch')
+                    st.plotly_chart(fig_ead, use_container_width=True)
 
                     fig_cap = go.Figure(go.Bar(
                         x=df_saccr["Counterparty"],
@@ -395,16 +395,16 @@ def render_quantlib_tab():
                         xaxis_title="Counterparty",
                         yaxis_title="Capital Charge (USDmm)"
                     )
-                    st.plotly_chart(fig_cap, width='stretch')
+                    st.plotly_chart(fig_cap, use_container_width=True)
 
                 except Exception as e:
                     st.error(f"SA-CCR error: {e}")
 
-        # ── Section B: FVA ────────────────────────────────────────────────────
+        # â”€â”€ Section B: FVA â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         with xva_sec_b:
-            st.markdown("#### FVA — Funding Valuation Adjustment")
+            st.markdown("#### FVA â€” Funding Valuation Adjustment")
             st.caption(
-                "FVA ≈ −funding_spread × EPE_integral  |  EPE ≈ |NPV| × duration  |  "
+                "FVA â‰ˆ âˆ’funding_spread Ã— EPE_integral  |  EPE â‰ˆ |NPV| Ã— duration  |  "
                 "All-in P&L = Carry + FVA"
             )
 
@@ -432,7 +432,7 @@ def render_quantlib_tab():
             edited_fva = st.data_editor(
                 st.session_state["xva_fva_trades"],
                 num_rows="dynamic",
-                width='stretch',
+                use_container_width=True,
                 key="fva_editor",
                 column_config={
                     "pair": st.column_config.TextColumn("FX Pair"),
@@ -449,7 +449,7 @@ def render_quantlib_tab():
             )
             st.session_state["xva_fva_trades"] = edited_fva
 
-            if st.button("▶ Run FVA", key="run_fva_btn", type="primary"):
+            if st.button("â–¶ Run FVA", key="run_fva_btn", type="primary"):
                 try:
                     trades = trades_from_dicts(edited_fva)
                     portfolio_fva = calc_fva_portfolio(trades, funding_spread_bps)
@@ -479,7 +479,7 @@ def render_quantlib_tab():
                         df_fva.style.background_gradient(
                             cmap="RdYlGn", subset=["All-in P&L (USDmm)"]
                         ),
-                        width='stretch',
+                        use_container_width=True,
                         hide_index=True,
                     )
 
@@ -527,7 +527,7 @@ def render_quantlib_tab():
                         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
                     )
                     fig_fva.add_hline(y=0, line_dash="dash", line_color="grey", line_width=1)
-                    st.plotly_chart(fig_fva, width='stretch')
+                    st.plotly_chart(fig_fva, use_container_width=True)
 
                     st.markdown("**Break-even Carry Analysis**")
                     be_rows = [
@@ -536,18 +536,18 @@ def render_quantlib_tab():
                             "Current Carry (bps)": round(r.carry_spread_bps, 1),
                             "Break-even Carry (bps)": round(r.breakeven_carry_bps, 1),
                             "Excess Carry (bps)": round(r.carry_spread_bps - r.breakeven_carry_bps, 1),
-                            "Status": "✅ Profitable" if r.carry_spread_bps >= r.breakeven_carry_bps else "❌ FVA exceeds carry",
+                            "Status": "âœ… Profitable" if r.carry_spread_bps >= r.breakeven_carry_bps else "âŒ FVA exceeds carry",
                         }
                         for r in portfolio_fva.trades
                     ]
-                    st.dataframe(pd.DataFrame(be_rows), width='stretch', hide_index=True)
+                    st.dataframe(pd.DataFrame(be_rows), use_container_width=True, hide_index=True)
 
                 except Exception as e:
                     st.error(f"FVA error: {e}")
 
-    # ── Tab 5: Cross-Pair Scanner ─────────────────────────────────────────────
+    # â”€â”€ Tab 5: Cross-Pair Scanner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     with ql_t5:
-        st.subheader("🌐 Cross-Pair Forward Scanner")
+        st.subheader("ðŸŒ Cross-Pair Forward Scanner")
         st.caption("Run the forward scanner across multiple FX pairs simultaneously and surface the best opportunities.")
 
         from src.strategies.fwdscanner import run_cross_pair_scan
@@ -557,7 +557,7 @@ def render_quantlib_tab():
                                        key="xp_pairs")
         xp_pairs = [p.strip() for p in xp_pairs_input.split(",") if p.strip()]
 
-        if st.button("🚀 Run Cross-Pair Scan", key="xp_scan_btn", type="primary"):
+        if st.button("ðŸš€ Run Cross-Pair Scan", key="xp_scan_btn", type="primary"):
             with st.spinner(f"Scanning {len(xp_pairs)} pairs... this may take a while."):
                 try:
                     df_xp = run_cross_pair_scan(xp_pairs)
@@ -568,7 +568,7 @@ def render_quantlib_tab():
                         if "Best Carry-to-Risk" in df_xp.columns:
                             styled_xp = styled_xp.background_gradient(cmap="RdYlGn", subset=["Best Carry-to-Risk"])
 
-                        st.dataframe(styled_xp, width='stretch', hide_index=True)
+                        st.dataframe(styled_xp, use_container_width=True, hide_index=True)
 
                         xc1, xc2, xc3, xc4 = st.columns(4)
                         xc1.metric("Pairs Scanned", len(df_xp))
@@ -595,7 +595,7 @@ def render_quantlib_tab():
                                     title="Best Carry Spread by Pair", height=350,
                                     yaxis_title="Carry Spread (%)"
                                 )
-                                st.plotly_chart(fig_xp, width='stretch')
+                                st.plotly_chart(fig_xp, use_container_width=True)
 
                         if "Curve Signal" in df_xp.columns:
                             cs_pairs = df_xp[df_xp["Curve Signal"].isin(["FLATTENER", "STEEPENER"])]
@@ -611,16 +611,16 @@ def render_quantlib_tab():
 
                         errors = df_xp[df_xp.get("Error", "").astype(bool)]
                         if not errors.empty:
-                            with st.expander(f"⚠️ Errors ({len(errors)} pairs)"):
-                                st.dataframe(errors[["Pair", "Error"]], width='stretch', hide_index=True)
+                            with st.expander(f"âš ï¸ Errors ({len(errors)} pairs)"):
+                                st.dataframe(errors[["Pair", "Error"]], use_container_width=True, hide_index=True)
                     else:
                         st.warning("No results returned.")
                 except Exception as e:
                     st.error(f"Cross-pair scan error: {e}")
 
-    # ── Tab 6: Roll Monitor ──────────────────────────────────────────────────
+    # â”€â”€ Tab 6: Roll Monitor â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     with ql_t6:
-        st.subheader("🔄 FX Roll Monitor")
+        st.subheader("ðŸ”„ FX Roll Monitor")
         st.caption("Time-series comparison: for each historical forward observation, sum the roll tenor points over the same calendar period "
                    "the forward covered. Shows when rolling short-dated tenors (TN, ON, SN) was cheaper or more expensive than locking in.")
 
@@ -634,7 +634,7 @@ def render_quantlib_tab():
         with rm4:
             rm_lookback = st.slider("Lookback", 90, 365, 180, key="rm_lookback")
 
-        if st.button("🔄 Compute Roll Analysis", key="rm_btn", type="primary"):
+        if st.button("ðŸ”„ Compute Roll Analysis", key="rm_btn", type="primary"):
             with st.spinner("Fetching historical forward & roll data + settlement dates..."):
                 try:
                     from src.dashboard.engines.roll_monitor_engine import RollMonitorEngine
@@ -648,7 +648,7 @@ def render_quantlib_tab():
                         st.success(f"Spot: {res['spot']:.4f}  |  {res['quote_ccy']}  |  "
                                    f"Target: {rm_target}  |  Roll: {rm_roll}  |  "
                                    f"Obs: {len(res['df_complete'])}  |  "
-                                   f"Period: spot → spot+{res['period_days']}d")
+                                   f"Period: spot â†’ spot+{res['period_days']}d")
 
                         if res['last_metrics']:
                             m = res['last_metrics']
@@ -667,7 +667,7 @@ def render_quantlib_tab():
                         styled = df_latest[avail].style
                         if "Diff (bps)" in df_latest.columns:
                             styled = styled.background_gradient(cmap="RdYlGn", subset=["Diff (bps)"])
-                        st.dataframe(styled, width='stretch')
+                        st.dataframe(styled, use_container_width=True)
 
                         df_complete = res['df_complete']
                         if "Diff (bps)" in df_complete.columns and len(df_complete) > 1:
@@ -676,11 +676,11 @@ def render_quantlib_tab():
                             fig_rm = go.Figure(data=[go.Bar(x=d.index, y=d.values, marker_color=colors)])
                             apply_plotly_theme(fig_rm)
                             fig_rm.update_layout(
-                                title=f"{rm_pair} {rm_target} — Diff (bps): {'positive = rolling cheaper' if rm_roll else ''}",
+                                title=f"{rm_pair} {rm_target} â€” Diff (bps): {'positive = rolling cheaper' if rm_roll else ''}",
                                 yaxis_title="Diff (bps)", height=300,
                             )
                             fig_rm.add_hline(y=0, line_dash="dot", line_color="grey")
-                            st.plotly_chart(fig_rm, width='stretch')
+                            st.plotly_chart(fig_rm, use_container_width=True)
 
                             if len(d) >= 20:
                                 d_ma = d.rolling(20).mean()
@@ -691,11 +691,11 @@ def render_quantlib_tab():
                                                             name='20-period MA', line=dict(color='#ff9f1c', width=2)))
                                 apply_plotly_theme(fig_ma)
                                 fig_ma.update_layout(
-                                    title=f"{rm_pair} {rm_target} — Diff (bps) with 20-period MA",
+                                    title=f"{rm_pair} {rm_target} â€” Diff (bps) with 20-period MA",
                                     yaxis_title="Diff (bps)", height=300,
                                 )
                                 fig_ma.add_hline(y=0, line_dash="dot", line_color="grey")
-                                st.plotly_chart(fig_ma, width='stretch')
+                                st.plotly_chart(fig_ma, use_container_width=True)
 
                             avg_diff = d.mean()
                             pos_pct = (d > 0).mean() * 100
@@ -704,7 +704,7 @@ def render_quantlib_tab():
 
                         st.markdown("---")
                         st.markdown("#### Multi-Tenor Roll Comparison")
-                        st.caption("Latest completed period for each tenor — Quoted vs Realized premium and profitability")
+                        st.caption("Latest completed period for each tenor â€” Quoted vs Realized premium and profitability")
 
                         multi_res = engine.get_multi_tenor_analysis(rm_pair, rm_roll, rm_lookback)
                         if multi_res['success']:
@@ -717,10 +717,10 @@ def render_quantlib_tab():
                                                        name=f'Realized via {rm_roll}', marker_color='#ff9f1c'))
                             apply_plotly_theme(fig_multi)
                             fig_multi.update_layout(
-                                title=f"{rm_pair} — Quoted vs Realized Premium by Tenor (Roll={rm_roll})",
+                                title=f"{rm_pair} â€” Quoted vs Realized Premium by Tenor (Roll={rm_roll})",
                                 yaxis_title="Premium (%)", height=350, barmode='group',
                             )
-                            st.plotly_chart(fig_multi, width='stretch')
+                            st.plotly_chart(fig_multi, use_container_width=True)
 
                             fig_md = go.Figure(data=[go.Bar(
                                 x=df_multi.index, y=df_multi['Diff (bps)'],
@@ -728,14 +728,14 @@ def render_quantlib_tab():
                             )])
                             apply_plotly_theme(fig_md)
                             fig_md.update_layout(
-                                title=f"Roll Profitability: Diff(bps) by Tenor — positive = rolling cheaper",
+                                title=f"Roll Profitability: Diff(bps) by Tenor â€” positive = rolling cheaper",
                                 yaxis_title="Diff (bps)", height=280,
                             )
                             fig_md.add_hline(y=0, line_dash="dot", line_color="grey")
-                            st.plotly_chart(fig_md, width='stretch')
+                            st.plotly_chart(fig_md, use_container_width=True)
 
                             st.dataframe(df_multi.style.background_gradient(cmap="RdYlGn", subset=['Diff (bps)']),
-                                         width='stretch')
+                                         use_container_width=True)
                         else:
                             st.warning(multi_res['msg'])
 
