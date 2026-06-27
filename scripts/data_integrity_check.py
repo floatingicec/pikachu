@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import sys
 
+import pandas as pd
+
 try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
@@ -119,6 +121,55 @@ def check_universe_membership(
         name="Universe membership (25 ccy)",
         status="PASS",
         details=[f"{len(countries)}/{len(countries)} currencies in ≥1 universe"],
+    )
+
+
+def check_universe_tickers_valid(
+    universes_path: Path = UNIVERSES_PATH,
+) -> CheckResult:
+    """Check 2: every ticker in every universe is recognized by Bloomberg."""
+    universes = _load_universes(universes_path)
+    all_tickers = sorted({t for tix in universes.values() for t in tix})
+    if not all_tickers:
+        return CheckResult(
+            name="Universe tickers valid",
+            status="WARN",
+            details=["no tickers found in universes.json"],
+        )
+
+    try:
+        from src.core.api_bloomberg import bdp
+    except Exception as e:
+        return CheckResult(
+            name="Universe tickers valid",
+            status="FAIL",
+            details=[f"could not import api_bloomberg: {e}"],
+        )
+
+    unrecognized: List[str] = []
+    for ticker in all_tickers:
+        try:
+            df = bdp(ticker, "NAME")
+        except Exception as e:
+            unrecognized.append(f"{ticker} (error: {e})")
+            continue
+        if df is None or df.empty:
+            unrecognized.append(f"{ticker} (empty)")
+            continue
+        name_value = df.iloc[0, 0] if df.shape[0] > 0 else None
+        if name_value is None or (isinstance(name_value, float) and pd.isna(name_value)):
+            unrecognized.append(f"{ticker} (no NAME)")
+
+    if unrecognized:
+        return CheckResult(
+            name="Universe tickers valid",
+            status="WARN",
+            details=[f"{len(unrecognized)} tickers unrecognized: {', '.join(unrecognized[:5])}"],
+        )
+    return CheckResult(
+        name="Universe tickers valid",
+        status="PASS",
+        details=[f"{len(all_tickers)}/{len(all_tickers)} tickers recognized"],
     )
 
 
