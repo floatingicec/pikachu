@@ -272,6 +272,62 @@ def check_default_irs_curve(
     )
 
 
+MIN_FORWARD_TENORS = 5
+
+
+def check_fx_forwards_saved(
+    countries: List[CountryRecord] | None = None,
+    recency_days: int = RECENCY_DAYS,
+    min_tenors: int = MIN_FORWARD_TENORS,
+) -> CheckResult:
+    """Check 5: each pair has ≥ min_tenors in fx_forwards and recent data."""
+    countries = countries or load_authoritative_countries()
+    engine = _make_engine()
+    from sqlalchemy import text
+
+    cutoff = (date.today() - pd.Timedelta(days=recency_days)).isoformat()
+    failing: List[str] = []
+    try:
+        with engine.connect() as conn:
+            for c in countries:
+                rows = conn.execute(
+                    text(
+                        "SELECT tenor, MAX(quote_date) AS latest "
+                        "FROM fx_forwards WHERE pair = :p "
+                        "GROUP BY tenor"
+                    ),
+                    {"p": c.fx_pair},
+                ).fetchall()
+                tenors = {r[0] for r in rows}
+                latest_dates = [r[1] for r in rows if r[1] is not None]
+                latest = max(latest_dates) if latest_dates else None
+                reasons = []
+                if len(tenors) < min_tenors:
+                    reasons.append(f"only {len(tenors)} tenors")
+                if latest is None or latest.isoformat() < cutoff:
+                    reasons.append(f"latest={latest}")
+                if reasons:
+                    failing.append(f"{c.fx_pair} ({'; '.join(reasons)})")
+    except Exception as e:
+        return CheckResult(
+            name=f"FX forwards saved (25 pairs, ≥{min_tenors} tenors)",
+            status="FAIL",
+            details=[f"SQL error: {e}"],
+        )
+
+    if failing:
+        return CheckResult(
+            name=f"FX forwards saved (25 pairs, ≥{min_tenors} tenors)",
+            status="FAIL",
+            details=[f"{len(failing)}/{len(countries)} failing: {', '.join(failing[:5])}"],
+        )
+    return CheckResult(
+        name=f"FX forwards saved (25 pairs, ≥{min_tenors} tenors)",
+        status="PASS",
+        details=[f"{len(countries)}/{len(countries)} pairs have ≥{min_tenors} tenors and recent data"],
+    )
+
+
 class Report:
     """Collects CheckResults and prints a final summary table."""
 
