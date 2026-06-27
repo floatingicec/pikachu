@@ -14,7 +14,7 @@ from typing import Tuple
 # FX forward ticker prefix: the currency used in Bloomberg forward tickers
 # e.g. USDCNH → CNH1M Curncy, EURUSD → EUR1M Curncy, GBPUSD → GBP1M Curncy
 FWD_TICKER_PREFIX = {
-    "USDCNH": "CNH", "EURUSD": "EUR", "GBPUSD": "GBP", "USDJPY": "JPY",
+    "USDCNH": "CNH", "USDCNY": "CNH", "EURUSD": "EUR", "GBPUSD": "GBP", "USDJPY": "JPY",
     "AUDUSD": "AUD", "NZDUSD": "NZD", "USDSGD": "SGD", "USDKRW": "KRW",
     "USDHKD": "HKD", "USDCAD": "CAD", "USDCHF": "CHF", "USDEUR": "EUR",
     "EURGBP": "EUR", "EURJPY": "EUR", "EURCHF": "EUR", "EURCNH": "EUR",
@@ -131,12 +131,47 @@ class ForwardScanner:
 
     def _fetch_data(self):
         """Fetches current and historical data."""
-        fwd_tickers = [f"{self.fwd_prefix}{t} Curncy" for t in self.terms]
+        fwd_tickers_all = [f"{self.fwd_prefix}{t} Curncy" for t in self.terms]
         fields = ["PX_LAST", "DS132"]
 
         logger.info(f"Fetching current data for {self.pair} ({self.base_ccy}/{self.quote_ccy})...")
         spot_df = bw.bdp(self.spot_ticker, "PX_LAST")
         self.spot = float(spot_df.iloc[0, 0])
+
+        # Filter to only valid tickers to prevent the entire batch call from failing
+        fwd_tickers = []
+        try:
+            bql_res = bw.bql(f"get(PX_LAST) for({fwd_tickers_all})")
+            if bql_res is not None and not bql_res.empty:
+                # Check for validity based on the secondary_value for 'DATE' being present
+                is_date = (bql_res["secondary_name"] == "DATE")
+                has_date_val = bql_res["secondary_value"].notna() & (bql_res["secondary_value"] != "None") & (bql_res["secondary_value"] != "")
+                valid_securities = bql_res[is_date & has_date_val]["security"].unique()
+                fwd_tickers = [tkr for tkr in fwd_tickers_all if tkr in valid_securities]
+        except Exception as e:
+            logger.warning(f"BQL validation failed, falling back to connection-reset checks: {e}")
+
+        # If BQL failed or returned nothing, fall back to testing via pdblp con.ref
+        if not fwd_tickers:
+            try:
+                con = bw.get_connection()
+                # Try batch ref first for speed
+                con.ref(fwd_tickers_all, ["PX_LAST"])
+                fwd_tickers = fwd_tickers_all
+            except Exception:
+                # If batch failed, we must reset the connection to clear the queue
+                bw.reset_bloomberg()
+                # Now check one-by-one, resetting the connection on any failure
+                for tkr in fwd_tickers_all:
+                    try:
+                        con = bw.get_connection()
+                        con.ref([tkr], ["PX_LAST"])
+                        fwd_tickers.append(tkr)
+                    except Exception:
+                        bw.reset_bloomberg()
+
+        if not fwd_tickers:
+            raise ValueError(f"No valid forward tickers found for prefix {self.fwd_prefix}")
 
         curr_fwd = bw.bdp(fwd_tickers, fields)
 
@@ -218,23 +253,31 @@ class ForwardScanner:
             fwd_prem = (pts / self._scale() / self.spot) * (360.0 / days) * 100.0
 
             # Historical premium for Z-score
-            h_pts = hist_pts[ticker]
-            h_spot = hist_spot[self.spot_ticker]
-            h_prem = (h_pts / self._scale() / h_spot) * (360.0 / days) * 100.0
+            if (hasattr(hist_pts, 'columns') and ticker in hist_pts.columns and 
+                    hasattr(hist_spot, 'columns') and self.spot_ticker in hist_spot.columns):
+                h_pts = hist_pts[ticker]
+                h_spot = hist_spot[self.spot_ticker]
+                h_prem = (h_pts / self._scale() / h_spot) * (360.0 / days) * 100.0
 
-            mean_prem = h_prem.mean()
-            std_prem = h_prem.std()
-            z_score = (fwd_prem - mean_prem) / std_prem if std_prem != 0 else 0
+                mean_prem = h_prem.mean()
+                std_prem = h_prem.std()
+                z_score = (fwd_prem - mean_prem) / std_prem if (std_prem != 0 and not pd.isna(std_prem)) else 0
 
-            # Momentum
-            mom_1m = 0.0
-            mom_3m = 0.0
-            if len(h_prem) >= 21:
-                pct_chg = h_prem.pct_change(21).dropna()
-                mom_1m = pct_chg.iloc[-1] if not pct_chg.empty else 0.0
-            if len(h_prem) >= 63:
-                pct_chg = h_prem.pct_change(63).dropna()
-                mom_3m = pct_chg.iloc[-1] if not pct_chg.empty else 0.0
+                # Momentum
+                mom_1m = 0.0
+                mom_3m = 0.0
+                if len(h_prem) >= 21:
+                    pct_chg = h_prem.pct_change(21).dropna()
+                    mom_1m = pct_chg.iloc[-1] if not pct_chg.empty else 0.0
+                if len(h_prem) >= 63:
+                    pct_chg = h_prem.pct_change(63).dropna()
+                    mom_3m = pct_chg.iloc[-1] if not pct_chg.empty else 0.0
+            else:
+                mean_prem = fwd_prem
+                std_prem = 0.0
+                z_score = 0.0
+                mom_1m = 0.0
+                mom_3m = 0.0
 
             T = days / 365.0
             # Base currency zero rate (SOFR/ESTR/etc.)
