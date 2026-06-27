@@ -407,9 +407,30 @@ class Report:
         return f"Summary: {n_pass} PASS, {n_warn} WARN, {n_fail} FAIL → exit code {self.exit_code()}"
 
 
+ALL_CHECKS = [
+    check_universe_membership,
+    check_universe_tickers_valid,
+    check_db_persistence,
+    check_default_irs_curve,
+    check_fx_forwards_saved,
+    check_asian_engine_runs,
+]
+
+
 def main() -> int:
-    """Stub entry point — will be filled in by later tasks."""
+    """Run all six integrity checks and print the report."""
+    countries = load_authoritative_countries()
     rep = Report()
+    for check in ALL_CHECKS:
+        try:
+            result = check(countries=countries)
+        except Exception as e:
+            result = CheckResult(
+                name=check.__name__.replace("check_", "").replace("_", " "),
+                status="FAIL",
+                details=[f"unhandled exception: {type(e).__name__}: {e}"],
+            )
+        rep.add(result)
     rep.print()
     rep.print_summary()
     return rep.exit_code()
