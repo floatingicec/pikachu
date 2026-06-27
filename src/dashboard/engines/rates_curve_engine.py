@@ -116,12 +116,18 @@ class RatesCurveEngine:
                 ct = curve_ticker_map.get(sel_ccy, "YCSW0490 Index")
                 curve_dict = ql_rates.fetch_curve(ct)
                 if curve_dict:
-                    md = self.create_sample_market_data(currency) 
+                    md = self.create_sample_market_data(currency)
                     md.swaps = [(k, v / 100) for k, v in curve_dict.items()]
+                    fallback_msg = None
                 else:
                     md = self.create_sample_market_data(currency)
+                    fallback_msg = (
+                        f"Bloomberg curve {ct} returned no data and no static override — "
+                        f"using sample data for {sel_ccy}"
+                    )
             else:
                 md = self.create_sample_market_data(currency)
+                fallback_msg = None
 
             curve = self.IRCurve(currency, md)
             curve.build_curve(interp)
@@ -173,7 +179,8 @@ class RatesCurveEngine:
                 'success': True,
                 'df_curve': df_curve,
                 'df_fwd': df_fwd,
-                'fig_c': fig_c
+                'fig_c': fig_c,
+                'fallback_msg': fallback_msg,
             }
         except Exception as e:
             return {'success': False, 'msg': str(e)}
