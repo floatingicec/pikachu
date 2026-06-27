@@ -165,12 +165,9 @@ def compute_greeks(
     # ∂V/∂S = E[I(S_T > K) * S_T / S0] for calls
     # Using path-wise estimation
     if option_type.lower() == 'call':
-        in_the_money = (S_T > K).astype(float)
-        # Regression-based delta estimate
-        delta = np.mean(in_the_money * S_T / S0) * discount
+        delta = np.mean(np.where(S_T > K, S_T / S0, 0.0)) * discount
     else:
-        in_the_money = (S_T < K).astype(float)
-        delta = -np.mean(in_the_money * S_T / S0) * discount
+        delta = np.mean(np.where(S_T < K, -S_T / S0, 0.0)) * discount
     
     # ============ GAMMA ============
     # Second derivative approximation using finite difference
@@ -779,6 +776,37 @@ def price_european_barrier_option(
     paths: np.ndarray,
     K: float,
     barrier: float,
+    option_type: str = 'call',
+    barrier_type: str = 'up-and-out',
+    r: float = 0.0,
+    T: float = 1.0
+) -> Tuple[float, float]:
+    """True European barrier: only monitored at maturity."""
+    S_T = paths[:, -1]
+    
+    if barrier_type == 'up-and-out':
+        active = S_T < barrier
+    elif barrier_type == 'down-and-out':
+        active = S_T > barrier
+    elif barrier_type == 'up-and-in':
+        active = S_T >= barrier
+    elif barrier_type == 'down-and-in':
+        active = S_T <= barrier
+    else:
+        raise ValueError("Invalid barrier type")
+        
+    payoff = np.maximum(S_T - K, 0) if option_type.lower() == 'call' else np.maximum(K - S_T, 0)
+    payoff = payoff * active
+    discount = np.exp(-r * T)
+    
+    discounted_payoffs = payoff * discount
+    return np.mean(discounted_payoffs), np.std(discounted_payoffs) / np.sqrt(len(discounted_payoffs))
+
+
+def price_continuous_barrier_option(
+    paths: np.ndarray,
+    K: float,
+    barrier: float,
     barrier_type: str = 'knockout',
     direction: str = 'up',
     option_type: str = 'call',
@@ -1194,28 +1222,28 @@ def run_exotic_options_simulation(
     elif exotic_type == 'european_barrier_up_knockout':
         if barrier is None:
             barrier = S0 * 1.1  # 10% above spot
-        price, std_error = price_european_barrier_option(
+        price, std_error = price_continuous_barrier_option(
             paths, K, barrier, 'knockout', 'up', option_type, r, T
         )
         
     elif exotic_type == 'european_barrier_down_knockout':
         if barrier is None:
             barrier = S0 * 0.9  # 10% below spot
-        price, std_error = price_european_barrier_option(
+        price, std_error = price_continuous_barrier_option(
             paths, K, barrier, 'knockout', 'down', option_type, r, T
         )
         
     elif exotic_type == 'european_barrier_up_knockin':
         if barrier is None:
             barrier = S0 * 1.1
-        price, std_error = price_european_barrier_option(
+        price, std_error = price_continuous_barrier_option(
             paths, K, barrier, 'knockin', 'up', option_type, r, T
         )
         
     elif exotic_type == 'european_barrier_down_knockin':
         if barrier is None:
             barrier = S0 * 0.9
-        price, std_error = price_european_barrier_option(
+        price, std_error = price_continuous_barrier_option(
             paths, K, barrier, 'knockin', 'down', option_type, r, T
         )
         
@@ -1256,7 +1284,10 @@ def run_exotic_options_simulation(
         )
     
     # Compute Greeks (approximate for exotics)
-    greeks = compute_greeks(paths, S0, K, r, sigma, T, option_type)
+    if exotic_type == 'vanilla':
+        greeks = compute_greeks(paths, S0, K, r, sigma, T, option_type)
+    else:
+        greeks = {'Delta': np.nan, 'Gamma': np.nan, 'Vega': np.nan, 'Theta': np.nan, 'Rho': np.nan}
     
     # Create visualization
     payoff_fig = create_payoff_diagram(paths, K, option_type, f"{option_name} Payoff Distribution")
