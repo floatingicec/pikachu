@@ -7,6 +7,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(PROJECT_ROOT))
 
 from scripts.data_integrity_check import CheckResult, Report  # noqa: E402
+from scripts.data_integrity_check import load_authoritative_countries  # noqa: E402
 
 Status = Literal["PASS", "FAIL", "WARN"]
 
@@ -62,3 +63,35 @@ def test_report_summary_counts() -> None:
     assert "2 PASS" in out_lines
     assert "1 WARN" in out_lines
     assert "1 FAIL" in out_lines
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    import json
+    path.write_text(json.dumps(payload))
+
+
+def test_load_authoritative_countries_merges_three_regions(tmp_path: Path) -> None:
+    asia = tmp_path / "asia.json"
+    latam = tmp_path / "latam.json"
+    ceemea = tmp_path / "ceemea.json"
+    _write_json(asia, {"ASIA_MACRO_CURVES": {
+        "CNH (Offshore China)": {"IRS_Curve": "YCSW0368 Index", "FX_Pair": "USDCNH", "Market": "OFFSHORE"},
+    }})
+    _write_json(latam, {"LATAM_MACRO_CURVES": {
+        "BRL (Brazil)": {"IRS_Curve": "YCSW0387 Index", "FX_Pair": "USDBRL", "Market": "OFFSHORE"},
+    }})
+    _write_json(ceemea, {"CEEMEA_MACRO_CURVES": {
+        "CZK (Czech Republic)": {"IRS_Curve": "YCSW0037 Index", "FX_Pair": "USDCZK", "Market": "OFFSHORE"},
+    }})
+
+    countries = load_authoritative_countries(
+        asia_path=asia, latam_path=latam, ceemea_path=ceemea
+    )
+    assert len(countries) == 3
+    ccys = {c["currency"] for c in countries}
+    assert ccys == {"CNH", "BRL", "CZK"}
+    brl = next(c for c in countries if c["currency"] == "BRL")
+    assert brl["country"] == "BRL (Brazil)"
+    assert brl["ycsw"] == "YCSW0387 Index"
+    assert brl["fx_pair"] == "USDBRL"
+    assert brl["region"] == "LATAM"

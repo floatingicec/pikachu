@@ -10,6 +10,7 @@ Usage:
 """
 from __future__ import annotations
 
+import json
 import sys
 
 try:
@@ -34,6 +35,63 @@ class CheckResult:
     name: str
     status: Status
     details: List[str] = field(default_factory=list)
+
+
+@dataclass
+class CountryRecord:
+    """One country's authoritative mapping derived from the curve configs."""
+    region: str           # "ASIA" | "LATAM" | "CEEMEA"
+    country: str          # e.g. "BRL (Brazil)"
+    currency: str         # e.g. "BRL"
+    curncy_ticker: str    # e.g. "BRL Curncy"
+    fx_pair: str          # e.g. "USDBRL"
+    ycsw: str             # e.g. "YCSW0387 Index"
+    market: str           # e.g. "OFFSHORE" or "ONSHORE"
+
+    def __getitem__(self, key: str):
+        return getattr(self, key)
+
+
+def _curncy_ticker(currency: str) -> str:
+    return f"{currency} Curncy"
+
+
+def _load_region(
+    config_path: Path,
+    group_key: str,
+    region: str,
+) -> List[CountryRecord]:
+    if not config_path.exists():
+        return []
+    payload = json.loads(config_path.read_text())
+    out: List[CountryRecord] = []
+    for country, attrs in payload.get(group_key, {}).items():
+        currency = country.split(" ")[0]
+        out.append(
+            CountryRecord(
+                region=region,
+                country=country,
+                currency=currency,
+                curncy_ticker=_curncy_ticker(currency),
+                fx_pair=attrs.get("FX_Pair", ""),
+                ycsw=attrs.get("IRS_Curve", ""),
+                market=attrs.get("Market", "OFFSHORE"),
+            )
+        )
+    return out
+
+
+def load_authoritative_countries(
+    asia_path: Path = PROJECT_ROOT / "config" / "data" / "asia_curves.json",
+    latam_path: Path = PROJECT_ROOT / "config" / "data" / "latam_curves.json",
+    ceemea_path: Path = PROJECT_ROOT / "config" / "data" / "ceemea_curves.json",
+) -> List[CountryRecord]:
+    """Merge the three regional curve configs into one list of 25 country records."""
+    return (
+        _load_region(asia_path, "ASIA_MACRO_CURVES", "ASIA")
+        + _load_region(latam_path, "LATAM_MACRO_CURVES", "LATAM")
+        + _load_region(ceemea_path, "CEEMEA_MACRO_CURVES", "CEEMEA")
+    )
 
 
 class Report:
