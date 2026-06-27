@@ -328,6 +328,51 @@ def check_fx_forwards_saved(
     )
 
 
+def check_asian_engine_runs(
+    countries: List[CountryRecord] | None = None,
+) -> CheckResult:
+    """Check 6: ForwardScanner returns non-empty data for each Asian pair."""
+    countries = countries or load_authoritative_countries()
+    asian = [c for c in countries if c.region == "ASIA"]
+    if not asian:
+        return CheckResult(
+            name="Asian FX engine smoke test",
+            status="WARN",
+            details=["no ASIA currencies in curve configs"],
+        )
+
+    try:
+        from src.strategies.fwdscanner import ForwardScanner
+    except Exception as e:
+        return CheckResult(
+            name="Asian FX engine smoke test",
+            status="FAIL",
+            details=[f"could not import ForwardScanner: {e}"],
+        )
+
+    failing: List[str] = []
+    for c in asian:
+        try:
+            scanner = ForwardScanner(ccy_pair=c.fx_pair)
+            df = scanner.run_analysis()
+            if df is None or df.empty:
+                failing.append(f"{c.fx_pair} (empty result)")
+        except Exception as e:
+            failing.append(f"{c.fx_pair} (error: {type(e).__name__}: {e})")
+
+    if failing:
+        return CheckResult(
+            name="Asian FX engine smoke test",
+            status="FAIL",
+            details=[f"{len(failing)}/{len(asian)} failing: {', '.join(failing[:5])}"],
+        )
+    return CheckResult(
+        name="Asian FX engine smoke test",
+        status="PASS",
+        details=[f"{len(asian)}/{len(asian)} Asian pairs return data"],
+    )
+
+
 class Report:
     """Collects CheckResults and prints a final summary table."""
 
