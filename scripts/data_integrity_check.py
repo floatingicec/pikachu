@@ -173,6 +173,63 @@ def check_universe_tickers_valid(
     )
 
 
+RECENCY_DAYS = 30
+
+
+def _make_engine():
+    from sqlalchemy import create_engine
+    from src.core.cfg_base import sql_string
+    return create_engine(
+        f"{sql_string}pikachu_v2",
+        pool_pre_ping=True,
+        pool_recycle=3600,
+    )
+
+
+def check_db_persistence(
+    countries: List[CountryRecord] | None = None,
+    recency_days: int = RECENCY_DAYS,
+) -> CheckResult:
+    """Check 3: each country's Curncy ticker has rows in daily_prices within `recency_days`."""
+    countries = countries or load_authoritative_countries()
+    engine = _make_engine()
+    from sqlalchemy import text
+
+    cutoff = (date.today() - pd.Timedelta(days=recency_days)).isoformat()
+    stale: List[str] = []
+    try:
+        with engine.connect() as conn:
+            for c in countries:
+                row = conn.execute(
+                    text(
+                        "SELECT MAX(trade_date) FROM daily_prices "
+                        "WHERE symbol = :t AND trade_date >= :cutoff"
+                    ),
+                    {"t": c.curncy_ticker, "cutoff": cutoff},
+                ).fetchone()
+                latest = row[0] if row else None
+                if latest is None:
+                    stale.append(f"{c.curncy_ticker} (no rows since {cutoff})")
+    except Exception as e:
+        return CheckResult(
+            name=f"DB persistence (daily_prices, last {recency_days}d)",
+            status="FAIL",
+            details=[f"SQL error: {e}"],
+        )
+
+    if stale:
+        return CheckResult(
+            name=f"DB persistence (daily_prices, last {recency_days}d)",
+            status="FAIL",
+            details=[f"{len(stale)}/{len(countries)} stale: {', '.join(stale[:5])}"],
+        )
+    return CheckResult(
+        name=f"DB persistence (daily_prices, last {recency_days}d)",
+        status="PASS",
+        details=[f"{len(countries)}/{len(countries)} currencies have recent data"],
+    )
+
+
 class Report:
     """Collects CheckResults and prints a final summary table."""
 
