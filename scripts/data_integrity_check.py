@@ -91,6 +91,37 @@ def load_authoritative_countries(
     )
 
 
+UNIVERSES_PATH = PROJECT_ROOT / "config" / "data" / "universes.json"
+
+
+def _load_universes(path: Path = UNIVERSES_PATH) -> dict:
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text())
+
+
+def check_universe_membership(
+    countries: List[CountryRecord] | None = None,
+    universes_path: Path = UNIVERSES_PATH,
+) -> CheckResult:
+    """Check 1: every country's Curncy ticker is in at least one universe."""
+    countries = countries or load_authoritative_countries()
+    universes = _load_universes(universes_path)
+    all_tickers = {t for tix in universes.values() for t in tix}
+    missing = [c.curncy_ticker for c in countries if c.curncy_ticker not in all_tickers]
+    if missing:
+        return CheckResult(
+            name="Universe membership (25 ccy)",
+            status="FAIL",
+            details=[f"missing in any universe: {', '.join(missing)}"],
+        )
+    return CheckResult(
+        name="Universe membership (25 ccy)",
+        status="PASS",
+        details=[f"{len(countries)}/{len(countries)} currencies in ≥1 universe"],
+    )
+
+
 class Report:
     """Collects CheckResults and prints a final summary table."""
 
