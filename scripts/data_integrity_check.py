@@ -230,6 +230,48 @@ def check_db_persistence(
     )
 
 
+def check_default_irs_curve(
+    countries: List[CountryRecord] | None = None,
+) -> CheckResult:
+    """Check 4: every country has at least one bql_verified row in curve_objects."""
+    countries = countries or load_authoritative_countries()
+    engine = _make_engine()
+    from sqlalchemy import text
+
+    missing: List[str] = []
+    try:
+        with engine.connect() as conn:
+            for c in countries:
+                row = conn.execute(
+                    text(
+                        "SELECT COUNT(*) FROM curve_objects "
+                        "WHERE bbg_ticker = :t AND source = 'bql_verified'"
+                    ),
+                    {"t": c.ycsw},
+                ).fetchone()
+                count = row[0] if row else 0
+                if count == 0:
+                    missing.append(f"{c.currency} ({c.ycsw})")
+    except Exception as e:
+        return CheckResult(
+            name="Default IRS curve (25 ccy)",
+            status="FAIL",
+            details=[f"SQL error: {e}"],
+        )
+
+    if missing:
+        return CheckResult(
+            name="Default IRS curve (25 ccy)",
+            status="FAIL",
+            details=[f"missing: {', '.join(missing)}"],
+        )
+    return CheckResult(
+        name="Default IRS curve (25 ccy)",
+        status="PASS",
+        details=[f"{len(countries)}/{len(countries)} countries have a verified curve"],
+    )
+
+
 class Report:
     """Collects CheckResults and prints a final summary table."""
 
