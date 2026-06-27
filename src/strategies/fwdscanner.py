@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-import pandas as pd
-import numpy as np
 import datetime as dt
-import src.core.api_bloomberg as bw
 import logging
-from src.pricing.ql_rates import ql_rates
-import QuantLib as ql
 from typing import Tuple
+
+import matplotlib.pyplot as plt
+import pandas as pd
+import QuantLib as ql
+
+import src.core.api_bloomberg as bw
+from src.pricing.ql_rates import ql_rates
+from src.strategies.turn_detector import detect_turn, next_turn
 
 # ── Per-currency benchmark definitions ──────────────────────────────────────
 
@@ -112,9 +115,20 @@ class ForwardScanner:
       - Forward tickers = CNH1M Curncy, CNH3M Curncy, ...
       - Implied CNH yield = SOFR zero rate + forward premium
     """
-    def __init__(self, ccy_pair="USDCNH"):
+    def __init__(
+        self,
+        ccy_pair: str = "USDCNH",
+        imply_leg: str = "quote",
+        turn_types: list[str] | None = None,
+    ):
+        if imply_leg not in ("quote", "base"):
+            raise ValueError(
+                f"imply_leg must be 'quote' or 'base', got {imply_leg!r}"
+            )
         self.pair = ccy_pair.upper().strip()
         self.base_ccy, self.quote_ccy = _parse_pair(self.pair)
+        self.imply_leg = imply_leg
+        self.turn_types = turn_types
         self.terms = ["SN","1W","2W","3W","1M","2M","3M","4M","5M","6M","7M","8M","9M","10M","11M","12M","18M","2Y"]
         self.spot_ticker = f"{self.pair} Curncy"
 
@@ -128,6 +142,31 @@ class ForwardScanner:
     def _scale(self):
         """Return the divisor for forward points: 100 for JPY pairs, 10000 otherwise."""
         return 100.0 if self._jpy_pair else 10000.0
+
+    def _implied_yield_col(self) -> str:
+        """Return the DataFrame column name for the implied yield."""
+        if self.imply_leg == "quote":
+            return f'{self.quote_ccy} Implied Yield (%)'
+        return f'{self.quote_ccy} Implied Yield (base leg) (%)'
+
+    def _build_turn_banner(self) -> str:
+        """Return a one-line banner showing the next upcoming turn, or '' if none."""
+        nd, ttype = next_turn(
+            dt.date.today(), pair=self.pair, types=self.turn_types
+        )
+        if not ttype:
+            return ""
+        delta = (nd - dt.date.today()).days
+        day_word = "day" if delta == 1 else "days"
+        return f"Next turn: {ttype} in {delta} {day_word} ({nd})"
+
+    def get_turn_flags(self, hist_index: pd.DatetimeIndex) -> pd.Series:
+        """Return a Series mapping each historical date to its turn type ('' if none)."""
+        return pd.Series(
+            [detect_turn(d.date(), pair=self.pair, types=self.turn_types) for d in hist_index],
+            index=hist_index,
+            name="Turn Type",
+        )
 
     def _fetch_data(self):
         """Fetches current and historical data."""
@@ -282,8 +321,21 @@ class ForwardScanner:
             T = days / 365.0
             # Base currency zero rate (SOFR/ESTR/etc.)
             base_zero = base_curve.zeroRate(T, ql.Continuous, ql.Annual).rate() * 100.0
-            # Implied quote currency yield = base rate + forward premium
-            imp_yld = base_zero + fwd_prem
+            # Implied currency yield depends on which leg we're implying
+            if self.imply_leg == "quote":
+                imp_yld = base_zero + fwd_prem
+            else:  # "base"
+                if quote_curve is not None:
+                    quote_zero = quote_curve.zeroRate(
+                        T, ql.Continuous, ql.Annual
+                    ).rate() * 100.0
+                elif quote_dict is not None and "3M" in quote_dict:
+                    quote_zero = float(quote_dict["3M"])
+                else:
+                    raise ValueError(
+                        "imply_leg='base' requires a quote curve or quote_dict 3M rate"
+                    )
+                imp_yld = quote_zero - fwd_prem
             carry_spread = fwd_prem
 
             # Quote currency rate & basis
@@ -315,11 +367,12 @@ class ForwardScanner:
                         std_basis = hist_basis.std()
                         basis_zscore = (basis - mean_basis) / std_basis if std_basis != 0 else 0.0
 
+            impl_col_name = self._implied_yield_col()
             results.append({
                 'Tenor': t,
                 'Days': days,
                 'Points': pts,
-                f'{self.quote_ccy} Implied Yield (%)': imp_yld,
+                impl_col_name: imp_yld,
                 f'{self.base_rate_name} Yield (%)': base_zero,
                 'Carry Spread': carry_spread,
                 'Z-Score (1Y)': z_score,
@@ -406,7 +459,8 @@ class ForwardScanner:
         self.slope_zscore = None
         self.curve_signal = None
         if '1M' in df.index and '12M' in df.index:
-            self.curve_slope = df.loc['12M', f'{self.quote_ccy} Implied Yield (%)'] - df.loc['1M', f'{self.quote_ccy} Implied Yield (%)']
+            impl_col = self._implied_yield_col()
+            self.curve_slope = df.loc['12M', impl_col] - df.loc['1M', impl_col]
             slope_series = None
             if hist_pts is not None and not hist_pts.empty:
                 try:
@@ -442,7 +496,7 @@ class ForwardScanner:
 
     def generate_report(self):
         df = self.df_res
-        impl_col = f'{self.quote_ccy} Implied Yield (%)'
+        impl_col = self._implied_yield_col()
         base_col = f'{self.base_rate_name} Yield (%)'
         quote_col = f'{self.quote_rate_name} (%)'
 
@@ -496,7 +550,7 @@ class ForwardScanner:
 
     def plot_curve(self, output_path='png/fwd_scanner_chart.png'):
         df = self.df_res
-        impl_col = f'{self.quote_ccy} Implied Yield (%)'
+        impl_col = self._implied_yield_col()
         base_col = f'{self.base_rate_name} Yield (%)'
         quote_col = f'{self.quote_rate_name} (%)'
 

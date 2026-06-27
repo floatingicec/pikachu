@@ -303,6 +303,18 @@ class VolAnalyzer:
 
         return pd.DataFrame(rows)
 
+    @staticmethod
+    def calc_fva(v1_pct, days1, v2_pct, days2):
+        if days1 == days2:
+            return np.nan
+        v1_dec = v1_pct / 100.0
+        v2_dec = v2_pct / 100.0
+        t1 = days1 / 365.0
+        t2 = days2 / 365.0
+        fwd_var = (t2 * (v2_dec**2) - t1 * (v1_dec**2)) / (t2 - t1)
+        fwd_var = np.clip(fwd_var, 0.0, None)
+        return np.sqrt(fwd_var) * 100.0
+
     def compute_curve_structure(self, pairs: List[str], tenors: List[int] = None,
                                 z_period: int = 90,
                                 lookback: int = 370) -> pd.DataFrame:
@@ -339,24 +351,11 @@ class VolAnalyzer:
             v1 = vols[1]; v2 = vols[2]; v3 = vols[3]
             v6 = vols[6]; v9 = vols[9]; v12 = vols[12]
 
-            def calc_fva(v1_pct, days1, v2_pct, days2):
-                if days1 == days2: return np.nan
-                v1_dec = v1_pct / 100.0
-                v2_dec = v2_pct / 100.0
-                t1 = days1 / 365.0
-                t2 = days2 / 365.0
-                fwd_var = (t2 * (v2_dec**2) - t1 * (v1_dec**2)) / (t2 - t1)
-                if isinstance(fwd_var, pd.Series):
-                    fwd_var = fwd_var.clip(lower=0.0)
-                else:
-                    if fwd_var < 0: return 0.0
-                return np.sqrt(fwd_var) * 100.0
-
-            fva_1x2 = calc_fva(v1, 30, v2, 60)
-            fva_2x3 = calc_fva(v2, 60, v3, 90)
-            fva_3x6 = calc_fva(v3, 90, v6, 180)
-            fva_3x9 = calc_fva(v3, 90, v9, 270)
-            fva_6x1Y = calc_fva(v6, 180, v12, 365)
+            fva_1x2 = self.calc_fva(v1, 30, v2, 60)
+            fva_2x3 = self.calc_fva(v2, 60, v3, 90)
+            fva_3x6 = self.calc_fva(v3, 90, v6, 180)
+            fva_3x9 = self.calc_fva(v3, 90, v9, 270)
+            fva_6x1Y = self.calc_fva(v6, 180, v12, 365)
             # Keeping these names as requested / expected in old code structure if needed
             fva_6x12 = fva_6x1Y
 

@@ -4,6 +4,8 @@ from plotly.subplots import make_subplots
 from datetime import datetime
 import logging
 
+from src.strategies.fwdscanner import ForwardScanner
+
 logger = logging.getLogger(__name__)
 
 class FXPointsEngine:
@@ -12,19 +14,28 @@ class FXPointsEngine:
     Provides ready-to-render DataFrames and Plotly Figures for the Streamlit frontend.
     """
     
-    def get_forward_scanner_analysis(self, pair: str, shock_spot_pct: float = 0.0, shock_rate_bps: int = 0) -> dict:
+    def get_forward_scanner_analysis(
+        self,
+        pair: str,
+        shock_spot_pct: float = 0.0,
+        shock_rate_bps: int = 0,
+        imply_leg: str = "quote",
+        turn_types: list | None = None,
+    ) -> dict:
         """
         Runs the FX Forward Scanner and returns styled DataFrame and figures.
         """
-        from src.strategies.fwdscanner import ForwardScanner
-        
-        scanner = ForwardScanner(ccy_pair=pair)
+        scanner = ForwardScanner(ccy_pair=pair, imply_leg=imply_leg, turn_types=turn_types)
         df_fwd = scanner.run_analysis()
-        
+
         if df_fwd.empty:
             return {'success': False, 'msg': 'No data returned from ForwardScanner.'}
 
-        impl_col = f'{scanner.quote_ccy} Implied Yield (%)'
+        impl_col = (
+            f'{scanner.quote_ccy} Implied Yield (%)'
+            if scanner.imply_leg == "quote"
+            else f'{scanner.quote_ccy} Implied Yield (base leg) (%)'
+        )
         base_col = f'{scanner.base_rate_name} Yield (%)'
         quote_col = f'{scanner.quote_rate_name} (%)'
 
@@ -35,6 +46,10 @@ class FXPointsEngine:
             df_fwd['Carry Spread'] = df_fwd['Carry Spread'] * shock_factor + shock_rate_bps / 100.0
             df_fwd[base_col] = df_fwd[base_col] + shock_rate_bps / 100.0
             df_fwd[impl_col] = df_fwd[base_col] + df_fwd['Carry Spread']
+
+        # Mark SN/TN/ON rows with *
+        df_fwd = df_fwd.copy()
+        df_fwd.index = [f"{t}*" if t in ("SN", "TN", "ON") else t for t in df_fwd.index]
 
         # Determine best carry
         best_carry = df_fwd["Carry Spread"].idxmax()
@@ -48,7 +63,7 @@ class FXPointsEngine:
             display_cols.extend([quote_col, "Basis (%)", "Basis Z-Score"])
 
         available_cols = [c for c in display_cols if c in df_fwd.columns]
-        
+
         # Style dataframe safely
         styled_df = df_fwd[available_cols].style
         grad_cols = ["Carry Spread", "Z-Score (1Y)", "Composite Signal"]
@@ -76,12 +91,12 @@ class FXPointsEngine:
         fig_yld = make_subplots(specs=[[{"secondary_y": True}]])
         fig_yld.add_trace(go.Scatter(x=df_fwd.index, y=df_fwd[impl_col], mode="lines+markers", name=f"{scanner.quote_ccy} Implied Yield", line=dict(color="#00d2ff", width=3)), secondary_y=False)
         fig_yld.add_trace(go.Scatter(x=df_fwd.index, y=df_fwd[base_col], mode="lines+markers", name=scanner.base_rate_name, line=dict(color="#ff9f1c", width=2, dash="dash")), secondary_y=False)
-        
+
         if quote_col in df_fwd.columns and df_fwd[quote_col].notna().any():
             fig_yld.add_trace(go.Scatter(x=df_fwd.index, y=df_fwd[quote_col], mode="lines+markers", name=scanner.quote_rate_name, line=dict(color="#00c853", width=2, dash="dash")), secondary_y=False)
-            
+
         fig_yld.add_trace(go.Bar(x=df_fwd.index, y=df_fwd["Carry Spread"], name="Carry Spread", marker_color="rgba(255, 159, 28, 0.3)"), secondary_y=True)
-        
+
         fig_yld.update_layout(
             title=f"Yield Comparison: {scanner.quote_ccy} Implied vs {scanner.base_rate_name}",
             height=400, template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
@@ -101,14 +116,15 @@ class FXPointsEngine:
             'curve_slope': getattr(scanner, 'curve_slope', 0),
             'slope_zscore': getattr(scanner, 'slope_zscore', 0),
             'fig_comp': fig_comp,
-            'fig_yld': fig_yld
+            'fig_yld': fig_yld,
+            'turn_banner': scanner._build_turn_banner(),
+            'sn_caption': "⚠️ SN/TN/ON rates are annualized — multiply by days/360 for period rate",
         }
 
     def get_funding_monitor(self, pair: str, roll_tenor: str, lookback_days: int) -> dict:
         """
         Runs the Funding Monitor and returns a styled DataFrame, Figure, and insights.
         """
-        from src.strategies.fwdscanner import ForwardScanner
         scanner = ForwardScanner(ccy_pair=pair)
         
         all_tenors = ["1W", "2W", "1M", "3M", "6M", "12M"]

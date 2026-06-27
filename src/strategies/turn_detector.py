@@ -9,7 +9,7 @@ for the academic grounding.
 """
 from __future__ import annotations
 import datetime as dt
-from typing import Literal
+from typing import Callable, Literal
 
 TurnType = Literal["Month-End", "Quarter-End", "Year-End", "IMM", "Holiday"]
 
@@ -451,6 +451,19 @@ HOLIDAYS_BY_REGION: dict[str, list[dt.date]] = {
 }
 
 
+# Map ISO currency codes to the region calendar used for settlement holidays.
+CURRENCY_TO_REGION: dict[str, str] = {
+    "USD": "US",
+    "EUR": "EU",
+    "GBP": "UK",
+    "JPY": "JP",
+    "CNY": "CN",
+    "CNH": "CN",
+    "HKD": "HK",
+    "SGD": "SG",
+}
+
+
 def _is_weekend(d: dt.date) -> bool:
     return d.weekday() >= 5  # Sat=5, Sun=6
 
@@ -468,3 +481,160 @@ def _all_holidays() -> list[dt.date]:
 
 
 _ALL_HOLIDAYS_FLAT: list[dt.date] = _all_holidays()
+
+
+# =============================================================================
+# Business day helpers
+# =============================================================================
+
+
+def _add_business_days(d: dt.date, n: int) -> dt.date:
+    """Add ``n`` business days to ``d``. ``n`` may be negative."""
+    step = 1 if n >= 0 else -1
+    remaining = abs(n)
+    cur = d
+    while remaining > 0:
+        cur = cur + dt.timedelta(days=step)
+        if not _is_weekend(cur):
+            remaining -= 1
+    return cur
+
+
+def _last_business_day_of_month(year: int, month: int) -> dt.date:
+    """Return the last business day of ``month`` in ``year``."""
+    if month == 12:
+        next_month = dt.date(year + 1, 1, 1)
+    else:
+        next_month = dt.date(year, month + 1, 1)
+    last_day = next_month - dt.timedelta(days=1)
+    while _is_weekend(last_day):
+        last_day -= dt.timedelta(days=1)
+    return last_day
+
+
+# =============================================================================
+# Detection functions
+# =============================================================================
+
+
+def is_month_end(d: dt.date, window_days: int = 3) -> bool:
+    """True if ``d`` is within the last ``window_days`` business days of the month."""
+    last_bday = _last_business_day_of_month(d.year, d.month)
+    window_start = _add_business_days(last_bday, -(window_days - 1))
+    return window_start <= d <= last_bday
+
+
+def is_quarter_end(d: dt.date, window_days: int = 3) -> bool:
+    """True if ``d`` is within the last ``window_days`` business days of a quarter-end month."""
+    if d.month not in (3, 6, 9, 12):
+        return False
+    return is_month_end(d, window_days)
+
+
+def is_year_end(d: dt.date, window_days: int = 5) -> bool:
+    """True if ``d`` is within the last ``window_days`` business days of December."""
+    if d.month != 12:
+        return False
+    last_bday = _last_business_day_of_month(d.year, 12)
+    window_start = _add_business_days(last_bday, -(window_days - 1))
+    return window_start <= d <= last_bday
+
+
+def is_imm(d: dt.date) -> bool:
+    """True if ``d`` is the 3rd Wednesday of Mar/Jun/Sep/Dec (IMM expiry)."""
+    if d.month not in (3, 6, 9, 12):
+        return False
+    if not (15 <= d.day <= 21):
+        return False
+    return d.weekday() == 2  # Wednesday
+
+
+def is_holiday_window(
+    d: dt.date,
+    pair: str | None = None,
+    pre_days: int = HOLIDAY_WINDOW_PRE,
+    post_days: int = HOLIDAY_WINDOW_POST,
+) -> bool:
+    """True if ``d`` is within ``pre_days``/+``post_days`` business days of a holiday.
+
+    When ``pair`` is supplied the holiday calendar is restricted to the two
+    currencies in the pair; otherwise the US calendar is used.
+    """
+    holidays = (
+        get_holidays_for_pair(pair)
+        if pair is not None
+        else get_holidays_for_regions(["US"])
+    )
+    for h in holidays:
+        if _add_business_days(h, -pre_days) <= d <= _add_business_days(h, post_days):
+            return True
+    return False
+
+
+TURN_CHECKS: dict[str, Callable[[dt.date], bool]] = {
+    "Month-End": is_month_end,
+    "Quarter-End": is_quarter_end,
+    "Year-End": is_year_end,
+    "IMM": is_imm,
+}
+
+
+def detect_turn(
+    d: dt.date, pair: str | None = None, types: list[str] | None = None
+) -> str:
+    """Return the highest-priority turn type matching ``d``, or ``""`` if none.
+
+    Priority: IMM > Year-End > Quarter-End > Month-End > Holiday.
+    ``types`` filters the set of considered types; ``None`` means all five.
+    """
+    active = set(types) if types is not None else set(TURN_PRIORITY)
+    for ttype in TURN_PRIORITY:
+        if ttype not in active:
+            continue
+        if ttype == "Holiday":
+            if is_holiday_window(d, pair=pair):
+                return ttype
+        elif TURN_CHECKS[ttype](d):
+            return ttype
+    return ""
+
+
+def next_turn(
+    from_date: dt.date,
+    pair: str | None = None,
+    types: list[str] | None = None,
+    lookahead_days: int = 60,
+) -> tuple[dt.date | None, str]:
+    """Return the next (turn_date, turn_type) within ``lookahead_days``, else (None, "")."""
+    for i in range(1, lookahead_days + 1):
+        d = from_date + dt.timedelta(days=i)
+        t = detect_turn(d, pair=pair, types=types)
+        if t:
+            return d, t
+    return None, ""
+
+
+
+def get_holidays_for_regions(regions: list[str]) -> set[dt.date]:
+    """Return the union of holidays for the requested ``regions``."""
+    return {d for region in regions for d in HOLIDAYS_BY_REGION.get(region, [])}
+
+
+def get_holidays_for_pair(pair: str) -> set[dt.date]:
+    """Return the union of holidays for the two currencies in ``pair``.
+
+    ``pair`` is expected to be a 6-character ISO FX pair such as ``EURUSD``.
+    If the pair is unknown or the currencies are not mapped, falls back to US.
+    """
+    pair = pair.upper().replace("/", "").replace("-", "").replace("_", "").strip()
+    if len(pair) == 6:
+        base_ccy = pair[:3]
+        quote_ccy = pair[3:]
+        regions = [
+            CURRENCY_TO_REGION[c]
+            for c in (base_ccy, quote_ccy)
+            if c in CURRENCY_TO_REGION
+        ]
+        if regions:
+            return get_holidays_for_regions(regions)
+    return get_holidays_for_regions(["US"])

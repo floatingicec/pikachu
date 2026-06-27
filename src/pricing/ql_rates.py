@@ -88,7 +88,7 @@ class ql_rates:
                 tenor = tenor_str # Assume ql.Period
                 
             # rate is usually in decimal or percent? Legacy scripts used both. 
-            # Standardizing on decimal for the dict, but handling typical percent values (>0.1 as percent if looks like one)
+            # Standardizing on strictly using percent for the dict and converting to decimal here.
             r = rate / 100.0
             
             # OISRateHelper(settlementDays, tenor, rateQuote, index)
@@ -136,7 +136,7 @@ class ql_rates:
         # Add fixings if provided
         if fixings is not None:
             for d, r in fixings.items():
-                index.addFixing(ql_rates._to_ql_date(d), r / 100.0 if r > 0.5 else r)
+                index.addFixing(ql_rates._to_ql_date(d), r / 100.0)
 
         bond = ql.FloatingRateBond(2, face_val, schedule, index, day_count, spreads=[spread])
         

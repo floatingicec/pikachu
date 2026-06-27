@@ -163,14 +163,16 @@ def render_quantlib_tab():
                     from src.dashboard.engines.rates_curve_engine import RatesCurveEngine
                     engine = RatesCurveEngine()
                     res = engine.build_auto_curve(sel_ccy, interp_label, data_mode)
-                    
+
                     if not res['success']:
                         st.error(f"Curve build error: {res['msg']}")
                     else:
+                        if res.get('fallback_msg'):
+                            st.info(res['fallback_msg'])
                         st.dataframe(res['df_curve'], width='stretch', hide_index=True)
                         apply_plotly_theme(res['fig_c'])
                         st.plotly_chart(res['fig_c'], width='stretch')
-                        
+
                         st.markdown("**Forward Rate Matrix**")
                         if not res['df_fwd'].empty:
                             st.dataframe(res['df_fwd'], width='stretch', hide_index=True)
@@ -180,11 +182,22 @@ def render_quantlib_tab():
         st.subheader("FX Forward Scanner")
         st.caption("Fetch FX forward points, compute implied yields vs SOFR benchmark and local rate benchmarks (HIBOR, SORA, ESTR), and identify asymmetric opportunities.")
 
-        fs1, fs2 = st.columns([1, 1])
+        fs1, fs2, fs3, fs4, fs5 = st.columns([1, 1, 1, 1, 1])
         with fs1:
             fwd_pair = st.selectbox("FX Pair", ["USDCNH", "EURUSD", "GBPUSD", "USDJPY", "USDSGD", "USDKRW", "USDHKD", "AUDUSD", "NZDUSD", "USDEUR"], key="fwd_pair")
         with fs2:
+            imply_leg = st.radio("Imply", ["quote", "base"], index=0, horizontal=True, key="fwd_imply", help="Which leg to imply the unknown rate for. 'quote' is standard (USD-quoted pairs). 'base' is for non-USD majors like EURGBP.")
+        with fs3:
+            turn_types_choice = st.multiselect(
+                "Show turn types",
+                options=["Month-End", "Quarter-End", "Year-End", "IMM", "Holiday"],
+                default=["Month-End", "Quarter-End", "Year-End", "IMM", "Holiday"],
+                key="fwd_turn_types",
+                help="Calendar windows where seasonal flows distort forward points.",
+            )
+        with fs4:
             shock_spot_pct = st.slider("Spot Shock (%)", -10.0, 10.0, 0.0, 0.5, key="fwd_shock_spot")
+        with fs5:
             shock_rate_bps = st.slider("Base Rate Shock (bps)", -200, 200, 0, 10, key="fwd_shock_rate")
 
         if st.button("🔍 Run Forward Scan", key="fwd_scan_btn", type="primary"):
@@ -192,8 +205,12 @@ def render_quantlib_tab():
                 try:
                     from src.dashboard.engines.fx_points_engine import FXPointsEngine
                     engine = FXPointsEngine()
-                    res = engine.get_forward_scanner_analysis(fwd_pair, shock_spot_pct, shock_rate_bps)
-                    
+                    res = engine.get_forward_scanner_analysis(
+                        fwd_pair, shock_spot_pct, shock_rate_bps,
+                        imply_leg=imply_leg,
+                        turn_types=turn_types_choice if turn_types_choice else None,
+                    )
+
                     if not res['success']:
                         st.warning(res['msg'])
                     else:
@@ -201,11 +218,18 @@ def render_quantlib_tab():
                         m1.metric("Spot", f"{res['spot']:.4f}" + (f" ({shock_spot_pct:+.1f}%)" if shock_spot_pct != 0 else ""))
                         m2.metric("Base", res['base_info'])
                         m3.metric("Quote", res['quote_info'])
-                        
+
                         best_tenor, best_val = res['best_carry']
                         m4.metric("Best Carry Tenor", best_tenor, f"{best_val:.2f}%")
 
+                        # Turn banner
+                        if res.get('turn_banner'):
+                            st.info(res['turn_banner'])
+
                         st.dataframe(res['df_styled'], width='stretch')
+
+                        # SN/TN/ON caption
+                        st.caption(res['sn_caption'])
 
                         if res['curve_signal'] and res['curve_signal'] != 'NEUTRAL':
                             sig_color = "#00c853" if res['curve_signal'] == 'FLATTENER' else "#ff1744"
@@ -219,7 +243,7 @@ def render_quantlib_tab():
                         if res['fig_comp']:
                             apply_plotly_theme(res['fig_comp'])
                             st.plotly_chart(res['fig_comp'], width='stretch')
-                            
+
                         apply_plotly_theme(res['fig_yld'])
                         st.plotly_chart(res['fig_yld'], width='stretch')
 
