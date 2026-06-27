@@ -88,10 +88,10 @@ def test_load_authoritative_countries_merges_three_regions(tmp_path: Path) -> No
         asia_path=asia, latam_path=latam, ceemea_path=ceemea
     )
     assert len(countries) == 3
-    ccys = {c["currency"] for c in countries}
+    ccys = {c.currency for c in countries}
     assert ccys == {"CNH", "BRL", "CZK"}
-    brl = next(c for c in countries if c["currency"] == "BRL")
-    assert brl["country"] == "BRL (Brazil)"
-    assert brl["ycsw"] == "YCSW0387 Index"
-    assert brl["fx_pair"] == "USDBRL"
-    assert brl["region"] == "LATAM"
+    brl = next(c for c in countries if c.currency == "BRL")
+    assert brl.country == "BRL (Brazil)"
+    assert brl.ycsw == "YCSW0387 Index"
+    assert brl.fx_pair == "USDBRL"
+    assert brl.region == "LATAM"

@@ -48,9 +48,6 @@ class CountryRecord:
     ycsw: str             # e.g. "YCSW0387 Index"
     market: str           # e.g. "OFFSHORE" or "ONSHORE"
 
-    def __getitem__(self, key: str):
-        return getattr(self, key)
-
 
 def _curncy_ticker(currency: str) -> str:
     return f"{currency} Curncy"
