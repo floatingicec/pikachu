@@ -125,6 +125,7 @@ def check_universe_membership(
 
 
 def check_universe_tickers_valid(
+    countries: List[CountryRecord] | None = None,  # noqa: ARG001
     universes_path: Path = UNIVERSES_PATH,
 ) -> CheckResult:
     """Check 2: every ticker in every universe is recognized by Bloomberg."""
