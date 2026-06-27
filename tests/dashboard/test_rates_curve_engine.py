@@ -41,3 +41,16 @@ def test_build_auto_curve_bloomberg_live_fallback(mock_fetch):
     assert res['fallback_msg'] is not None
     assert "Bloomberg curve" in res['fallback_msg']
     assert "sample data" in res['fallback_msg']
+
+
+def test_build_auto_curve_exception_includes_fallback_msg():
+    """When an exception occurs, fallback_msg is still present in the error dict."""
+    from src.dashboard.engines.rates_curve_engine import RatesCurveEngine
+    engine = RatesCurveEngine()
+    if not engine.ql_available:
+        pytest.skip("QuantLib not available")
+    # Invalid currency triggers KeyError inside the try block
+    res = engine.build_auto_curve("XXX", "Log-Linear (recommended)", "Bloomberg Live")
+    assert res['success'] is False
+    assert 'fallback_msg' in res
+    assert res['fallback_msg'] is None
