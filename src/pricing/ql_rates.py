@@ -3,6 +3,7 @@ from __future__ import annotations
 import QuantLib as ql
 import datetime as dt
 import json
+import math
 import pathlib
 import pandas as pd
 from typing import Union, Dict, Optional, Any
@@ -16,15 +17,16 @@ YIELD_FIELD_ALIASES = ["Mid Yield", "Yield", "Par Rate", "Rate", "Mid", "PX_LAST
 
 
 def _resolve_field(columns, aliases: list, fallback: str) -> str:
+    cols_lower = {str(c).lower(): str(c) for c in columns}
     for a in aliases:
-        if a in columns:
-            return a
+        if a.lower() in cols_lower:
+            return cols_lower[a.lower()]
     return fallback
 
 
 def _load_static_fallback(curve_ticker: str):
     """Load curve overrides from config/curve_overrides.json."""
-    p = pathlib.Path("config/curve_overrides.json")
+    p = pathlib.Path(__file__).resolve().parent.parent.parent / "config" / "curve_overrides.json"
     if not p.exists():
         return None
     try:
@@ -153,7 +155,7 @@ class ql_rates:
             return {'error': str(e)}
 
     @staticmethod
-    def fetch_curve(curve_ticker="YCSW0490 Index"):
+    def fetch_curve(curve_ticker: str = "YCSW0490 Index") -> Optional[Dict[str, float]]:
         """
         Fetches a full interest rate curve from Bloomberg using bulkref.
         Defensive: uses field alias maps, falls back to static JSON, returns None on failure.
@@ -170,12 +172,19 @@ class ql_rates:
 
             curve_dict = {}
             for pos in curve_data.index:
+                row = curve_data.loc[pos]
+                raw_t = row[tenor_col]
+                if raw_t is None or (isinstance(raw_t, float) and math.isnan(raw_t)):
+                    continue
+                t = str(raw_t).strip()
+                if not t or t.lower() in ("nan", "none", "null", "<na>"):
+                    continue
                 try:
-                    row = curve_data.loc[pos]
-                    t = str(row[tenor_col])
-                    if t and t != "nan":
-                        curve_dict[t] = float(row[yield_col])
-                except Exception:
+                    val = float(row[yield_col])
+                    if math.isnan(val):
+                        continue
+                    curve_dict[t] = val
+                except (ValueError, TypeError):
                     continue
 
             if not curve_dict:
@@ -188,7 +197,7 @@ class ql_rates:
             return _load_static_fallback(curve_ticker)
 
     @staticmethod
-    def get_market_swap_rates(curve_ticker="YCSW0490 Index"):
+    def get_market_swap_rates(curve_ticker: str = "YCSW0490 Index") -> Optional[Dict[str, float]]:
         """Legacy wrapper for fetch_curve."""
         return ql_rates.fetch_curve(curve_ticker)
 

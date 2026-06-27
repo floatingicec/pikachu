@@ -38,13 +38,13 @@ def test_fetch_curve_resolves_ticker_field_alias(mock_bulkref_ticker_field):
 
 
 def test_fetch_curve_returns_none_on_empty_bulkref(mock_bulkref_empty, monkeypatch):
-    """When bulkref returns empty, fetch_curve falls back to static JSON."""
+    """When bulkref returns empty and ticker has no fallback, returns None."""
     from src.pricing import ql_rates as mod
     import tempfile
     tmpdir = tempfile.mkdtemp()
     monkeypatch.chdir(tmpdir)
     with patch.object(mod.bw, "bulkref", return_value=mock_bulkref_empty):
-        result = mod.ql_rates.fetch_curve("YCSW0490 Index")
+        result = mod.ql_rates.fetch_curve("YCSW9999 Index")
     assert result is None
 
 
@@ -68,3 +68,16 @@ def test_fetch_curve_handles_exception(monkeypatch):
     with patch.object(mod.bw, "bulkref", side_effect=RuntimeError("network down")):
         result = mod.ql_rates.fetch_curve("YCSW9999 Index")
     assert result is None
+
+
+def test_fetch_curve_loads_fallback_data(mock_bulkref_empty, monkeypatch):
+    """When bulkref is empty, fetch_curve loads fallback data from source-relative config."""
+    from src.pricing import ql_rates as mod
+    import tempfile
+    tmpdir = tempfile.mkdtemp()
+    monkeypatch.chdir(tmpdir)
+    with patch.object(mod.bw, "bulkref", return_value=mock_bulkref_empty):
+        result = mod.ql_rates.fetch_curve("YCSW0490 Index")
+    assert isinstance(result, dict)
+    assert result.get("1M") == 5.33
+    assert result.get("3M") == 5.40
