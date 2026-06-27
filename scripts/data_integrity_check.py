@@ -52,7 +52,9 @@ class CountryRecord:
 
 
 def _curncy_ticker(currency: str) -> str:
-    return f"{currency} Curncy"
+    if currency in ("JPY", "SGD", "THB", "CNH"):
+        return f"{currency} Curncy"
+    return f"USD{currency} Curncy"
 
 
 def _load_region(
@@ -93,7 +95,7 @@ def load_authoritative_countries(
     )
 
 
-UNIVERSES_PATH = PROJECT_ROOT / "config" / "data" / "universes.json"
+UNIVERSES_PATH = PROJECT_ROOT / "json" / "universes.json"
 
 
 def _load_universes(path: Path = UNIVERSES_PATH) -> dict:

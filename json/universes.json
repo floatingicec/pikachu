@@ -59,7 +59,26 @@
     "USDIDR Curncy",
     "USDPHP Curncy",
     "USDTHB Curncy",
-    "USDMYR Curncy"
+    "USDMYR Curncy",
+    "USDHKD Curncy",
+    "USDCNY Curncy"
+  ],
+  "LATAM FX": [
+    "USDBRL Curncy",
+    "USDMXN Curncy",
+    "USDCLP Curncy",
+    "USDCOP Curncy",
+    "USDPEN Curncy",
+    "USDARS Curncy"
+  ],
+  "CEEMEA FX": [
+    "USDCZK Curncy",
+    "USDPLN Curncy",
+    "USDHUF Curncy",
+    "USDZAR Curncy",
+    "USDTRY Curncy",
+    "USDILS Curncy",
+    "USDRON Curncy"
   ],
   "Asia 2 year rates": [
     "JYSOA2 Curncy",
