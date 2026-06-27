@@ -1222,29 +1222,29 @@ def run_exotic_options_simulation(
     elif exotic_type == 'european_barrier_up_knockout':
         if barrier is None:
             barrier = S0 * 1.1  # 10% above spot
-        price, std_error = price_continuous_barrier_option(
-            paths, K, barrier, 'knockout', 'up', option_type, r, T
+        price, std_error = price_european_barrier_option(
+            paths, K, barrier, option_type, 'up-and-out', r, T
         )
         
     elif exotic_type == 'european_barrier_down_knockout':
         if barrier is None:
             barrier = S0 * 0.9  # 10% below spot
-        price, std_error = price_continuous_barrier_option(
-            paths, K, barrier, 'knockout', 'down', option_type, r, T
+        price, std_error = price_european_barrier_option(
+            paths, K, barrier, option_type, 'down-and-out', r, T
         )
         
     elif exotic_type == 'european_barrier_up_knockin':
         if barrier is None:
             barrier = S0 * 1.1
-        price, std_error = price_continuous_barrier_option(
-            paths, K, barrier, 'knockin', 'up', option_type, r, T
+        price, std_error = price_european_barrier_option(
+            paths, K, barrier, option_type, 'up-and-in', r, T
         )
         
     elif exotic_type == 'european_barrier_down_knockin':
         if barrier is None:
             barrier = S0 * 0.9
-        price, std_error = price_continuous_barrier_option(
-            paths, K, barrier, 'knockin', 'down', option_type, r, T
+        price, std_error = price_european_barrier_option(
+            paths, K, barrier, option_type, 'down-and-in', r, T
         )
         
     elif exotic_type == 'american_barrier_up_knockout':
@@ -1300,13 +1300,20 @@ def run_exotic_options_simulation(
                   option_type.upper(), exotic_type.replace('_', ' ').title(), f"{price:.4f}", f"{std_error:.6f}"]
     })
     
+    # Add Greeks to summary
+    greeks_df = pd.DataFrame({
+        'Greek': list(greeks.keys()),
+        'Value': [f"{v:.6f}" if not np.isnan(v) else "NaN" for v in greeks.values()]
+    })
+    
     return {
         'S0': S0, 'K': K, 'T': T, 'r': r, 'sigma': sigma,
         'option_type': option_type, 'exotic_type': exotic_type,
         'barrier': barrier, 'price': price, 'std_error': std_error,
         'greeks': greeks, 'paths': paths,
         'payoff_chart': payoff_fig, 'paths_chart': paths_fig,
-        'summary': summary
+        'summary': summary,
+        'greeks_df': greeks_df
     }
 
 
