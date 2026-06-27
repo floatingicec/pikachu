@@ -102,7 +102,8 @@ class RatesCurveEngine:
     def build_auto_curve(self, sel_ccy: str, interp_label: str, data_mode: str) -> dict:
         if not self.ql_available:
             return {'success': False, 'msg': 'QuantLib not installed.'}
-            
+
+        fallback_msg = None
         try:
             currency = self.ccy_map[sel_ccy]
             interp = self.interp_map[interp_label]
@@ -183,4 +184,4 @@ class RatesCurveEngine:
                 'fallback_msg': fallback_msg,
             }
         except Exception as e:
-            return {'success': False, 'msg': str(e)}
+            return {'success': False, 'msg': str(e), 'fallback_msg': fallback_msg}
