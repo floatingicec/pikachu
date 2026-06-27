@@ -89,7 +89,7 @@ class ql_rates:
                 
             # rate is usually in decimal or percent? Legacy scripts used both. 
             # Standardizing on decimal for the dict, but handling typical percent values (>0.1 as percent if looks like one)
-            r = rate / 100.0 if rate > 0.5 else rate # Heuristic for 5% vs 0.05
+            r = rate / 100.0
             
             # OISRateHelper(settlementDays, tenor, rateQuote, index)
             helper = ql.OISRateHelper(2, tenor, ql.QuoteHandle(ql.SimpleQuote(r)), index)
