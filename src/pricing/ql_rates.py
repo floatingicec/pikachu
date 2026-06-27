@@ -2,12 +2,38 @@
 from __future__ import annotations
 import QuantLib as ql
 import datetime as dt
+import json
+import pathlib
 import pandas as pd
 from typing import Union, Dict, Optional, Any
 import src.core.api_bloomberg as bw
 import logging
 
 logger = logging.getLogger(__name__)
+
+TENOR_FIELD_ALIASES = ["Tenor", "Tenor Ticker", "Ticker", "Tenor Code", "Period"]
+YIELD_FIELD_ALIASES = ["Mid Yield", "Yield", "Par Rate", "Rate", "Mid", "PX_LAST"]
+
+
+def _resolve_field(columns, aliases: list, fallback: str) -> str:
+    for a in aliases:
+        if a in columns:
+            return a
+    return fallback
+
+
+def _load_static_fallback(curve_ticker: str):
+    """Load curve overrides from config/curve_overrides.json."""
+    p = pathlib.Path("config/curve_overrides.json")
+    if not p.exists():
+        return None
+    try:
+        overrides = json.loads(p.read_text())
+        return overrides.get(curve_ticker)
+    except Exception as e:
+        logger.warning(f"Could not load static fallback {p}: {e}")
+        return None
+
 
 class ql_rates:
     """
@@ -130,32 +156,36 @@ class ql_rates:
     def fetch_curve(curve_ticker="YCSW0490 Index"):
         """
         Fetches a full interest rate curve from Bloomberg using bulkref.
-        curve_ticker: e.g., 'YCSW0490 Index' (S490 SOFR Curve)
-        Returns: Dictionary of {Tenor: Mid Yield}
+        Defensive: uses field alias maps, falls back to static JSON, returns None on failure.
         """
         try:
-            # S0490 is the standard SOFR curve index
             df_bulk = bw.bulkref(curve_ticker, "CURVE_TENOR_RATES")
-            
-            # Pivot to get clean Tenor and Mid Yield columns
-            # CURVE_TENOR_RATES returns sub-fields like 'Tenor' and 'Mid Yield' in a 'name' column
+            if df_bulk is None or df_bulk.empty:
+                logger.warning(f"bulkref returned empty for {curve_ticker}; trying static fallback")
+                return _load_static_fallback(curve_ticker)
+
             curve_data = df_bulk.pivot(index='position', columns='name', values='value')
+            tenor_col = _resolve_field(curve_data.columns, TENOR_FIELD_ALIASES, "Tenor")
+            yield_col = _resolve_field(curve_data.columns, YIELD_FIELD_ALIASES, "Mid Yield")
 
             curve_dict = {}
-            for tenor in curve_data.index:
+            for pos in curve_data.index:
                 try:
-                    row = curve_data.loc[tenor]
-                    tenor_str = str(row['Tenor'])
-                    yield_field = 'Mid Yield' if 'Mid Yield' in curve_data.columns else 'Yield'
-                    rate = float(row[yield_field])
-                    if tenor_str:
-                        curve_dict[tenor_str] = rate
+                    row = curve_data.loc[pos]
+                    t = str(row[tenor_col])
+                    if t and t != "nan":
+                        curve_dict[t] = float(row[yield_col])
                 except Exception:
                     continue
+
+            if not curve_dict:
+                logger.warning(f"Parsed curve empty for {curve_ticker}; trying static fallback")
+                return _load_static_fallback(curve_ticker)
             return curve_dict
+
         except Exception as e:
             logger.error(f"ql_rates: fetch_curve error for {curve_ticker}: {e}")
-            return None
+            return _load_static_fallback(curve_ticker)
 
     @staticmethod
     def get_market_swap_rates(curve_ticker="YCSW0490 Index"):
