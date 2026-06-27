@@ -11,6 +11,12 @@ Usage:
 from __future__ import annotations
 
 import sys
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
