@@ -24,6 +24,8 @@ warnings.filterwarnings('ignore')
 logging.basicConfig(level=logging.INFO, format='%(asctime)s | %(levelname)-8s | %(message)s')
 logger = logging.getLogger(__name__)
 
+WIND_AVAILABLE = False  # Set to False to bypass Wind EDB timeouts in environment without Wind terminal
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.core.cfg_base import db_user, db_password, sql_server, db_port
@@ -113,6 +115,8 @@ def query_daily_prices(tickers: list, field: str = 'close_price') -> pd.DataFram
 
 def fetch_via_wind_wsd(ticker: str, days: int = 730) -> pd.Series:
     """Fetch a time series from Wind wsd (subprocess wrapper)."""
+    if not WIND_AVAILABLE:
+        return pd.Series(dtype=float)
     from src.data.windpy_wrapper import fetch_wsd
     end = datetime.now()
     start = end - timedelta(days=days)
@@ -126,6 +130,8 @@ def fetch_via_wind_wsd(ticker: str, days: int = 730) -> pd.Series:
 
 def fetch_via_wind_edb(ticker: str, days: int = 1825) -> pd.DataFrame:
     """Fetch a Wind EDB time series (subprocess wrapper)."""
+    if not WIND_AVAILABLE:
+        return pd.DataFrame()
     from src.data.windpy_wrapper import fetch_edb
     end = datetime.now()
     start = end - timedelta(days=days)
@@ -296,10 +302,17 @@ def populate_fx_forwards():
         'USDINR': ('USD', 'INR'), 'USDKRW': ('USD', 'KRW'),
         'USDTWD': ('USD', 'TWD'), 'USDTRY': ('USD', 'TRY'),
         'USDNOK': ('USD', 'NOK'), 'USDSEK': ('USD', 'SEK'),
-        'USDPLN': ('USD', 'PLN'),
+        'USDPLN': ('USD', 'PLN'), 'USDCNY': ('USD', 'CNY'),
+        'USDHKD': ('USD', 'HKD'), 'USDHUF': ('USD', 'HUF'),
+        'USDCZK': ('USD', 'CZK'), 'USDRON': ('USD', 'RON'),
+        'USDILS': ('USD', 'ILS'), 'USDCOP': ('USD', 'COP'),
+        'USDCLP': ('USD', 'CLP'), 'USDPEN': ('USD', 'PEN'),
+        'USDARS': ('USD', 'ARS'), 'USDTHB': ('USD', 'THB'),
+        'USDIDR': ('USD', 'IDR'), 'USDMYR': ('USD', 'MYR'),
+        'USDPHP': ('USD', 'PHP'),
     }
 
-    tenors_days = {'1M': 30, '3M': 91, '6M': 182, '12M': 365}
+    tenors_days = {'1W': 7, '1M': 30, '3M': 91, '6M': 182, '12M': 365}
 
     now = datetime.now()
     rows = []
@@ -321,7 +334,11 @@ def populate_fx_forwards():
         'AUD': 0.02, 'NZD': 0.025, 'CAD': 0.005, 'CNH': 0.02,
         'MXN': 0.05, 'ZAR': 0.06, 'BRL': 0.08, 'SGD': 0.005,
         'INR': 0.04, 'KRW': 0.03, 'TWD': 0.015, 'TRY': 0.20,
-        'NOK': 0.025, 'SEK': 0.02, 'PLN': 0.03,
+        'NOK': 0.025, 'SEK': 0.02, 'PLN': 0.03, 'CNY': 0.02,
+        'HKD': 0.005, 'HUF': 0.05, 'CZK': 0.03, 'RON': 0.04,
+        'ILS': 0.02, 'COP': 0.06, 'CLP': 0.05, 'PEN': 0.04,
+        'ARS': 0.35, 'THB': 0.015, 'IDR': 0.04, 'MYR': 0.02,
+        'PHP': 0.03,
     }
 
     for pair_name, (ccy1, ccy2) in pairs.items():
