@@ -251,7 +251,79 @@ class ql_opt:
         return {'price': option.NPV()}
 
     @staticmethod
-    def calc_iv(target_price, spot, strike, expiry, val_date, option_type, rf_rate, div_yield=0.0):
+    def halfway_decay(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0):
+        """Calculate percentage of option premium lost exactly halfway to maturity."""
+        p_initial = ql_opt.van_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield)['price']
+        
+        # Advance valuation date halfway
+        ql_val = ql_opt._to_ql_date(val_date)
+        ql_exp = ql_opt._to_ql_date(expiry)
+        days_to_expiry = ql_exp - ql_val
+        half_days = int(days_to_expiry / 2)
+        
+        if half_days <= 0 or p_initial <= 0.0001:
+            return {'halfway_decay_pct': 0.0}
+            
+        half_date = ql_val + ql.Period(half_days, ql.Days)
+        
+        p_half = ql_opt.van_opt(spot, strike, expiry, half_date, option_type, rf_rate, vol_structure, div_yield)['price']
+        
+        # Reset eval date to original to avoid side effects
+        ql.Settings.instance().evaluation_date = ql_val
+        
+        decay_pct = max(0.0, (p_initial - p_half) / p_initial * 100.0)
+        return {'halfway_decay_pct': decay_pct}
+
+    @staticmethod
+    def solve_dnt_barrier(spot, expiry, val_date, rf_rate, vol_structure, div_yield=0.0, target_price=0.10):
+        """Solve for symmetric OTM percentage for a Double No-Touch option to hit target_price."""
+        day_counter = ql.Actual365Fixed()
+        ql_val_date = ql_opt._to_ql_date(val_date)
+        ql_exp_date = ql_opt._to_ql_date(expiry)
+        
+        def dnt_price(otms):
+            lower_bar = spot * (1.0 - otms)
+            upper_bar = spot * (1.0 + otms)
+            
+            # Using Call Spread to bypass CashOrNothingPayoff restriction in DoubleBarrierOption wrapper
+            k1 = lower_bar * 0.5
+            k2 = k1 + 0.0001
+            
+            payoff1 = ql.PlainVanillaPayoff(ql.Option.Call, k1)
+            payoff2 = ql.PlainVanillaPayoff(ql.Option.Call, k2)
+            
+            exercise = ql.EuropeanExercise(ql_exp_date)
+            opt1 = ql.DoubleBarrierOption(ql.DoubleBarrier.KnockOut, lower_bar, upper_bar, 0.0, payoff1, exercise)
+            opt2 = ql.DoubleBarrierOption(ql.DoubleBarrier.KnockOut, lower_bar, upper_bar, 0.0, payoff2, exercise)
+            
+            process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter)
+            engine = ql.AnalyticDoubleBarrierEngine(process)
+            
+            opt1.setPricingEngine(engine)
+            opt2.setPricingEngine(engine)
+            
+            price = (opt1.NPV() - opt2.NPV()) / 0.0001
+            return price - target_price
+            
+        try:
+            otms_solution = brentq(dnt_price, 0.001, 0.500)
+            lower_bar = spot * (1.0 - otms_solution)
+            upper_bar = spot * (1.0 + otms_solution)
+            return {
+                'otms_pct': otms_solution,
+                'lower_bar': lower_bar,
+                'upper_bar': upper_bar,
+                'price': target_price
+            }
+        except ValueError:
+            return {
+                'otms_pct': np.nan,
+                'lower_bar': np.nan,
+                'upper_bar': np.nan,
+                'price': np.nan
+            }
+
+
         """
         Calculate Implied Volatility.
         """
