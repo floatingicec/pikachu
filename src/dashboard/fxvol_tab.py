@@ -99,6 +99,8 @@ def _plot_iv_hv_chart(imp_s, hist_s, pair_chart, mon_tenor):
 def render_fxvol_tab():
     """📊 FX Volatility — Vol Monitor, Curve Structure, Vol-Carry, Correlation."""
     from src.risk.vol_analyzer import VolAnalyzer, get_vol_analyzer, get_available_fx_universes, load_fx_pairs_from_universes
+    from src.dashboard.widgets.regime_badge import render_regime_badge
+    render_regime_badge()
 
     st.markdown("### 📊 FX Volatility Suite")
     st.markdown("*Implied & Historical Vol, Forward Curve Structure, Vol-Carry, and Correlation Analysis*")
@@ -130,7 +132,7 @@ def render_fxvol_tab():
         "📊 Curve Structure", 
         "💹 Vol-Carry", 
         "🔗 Correlation", 
-        "🍦 Vanilla Scanner", 
+        "🍦 Options Scanners", 
         "🌍 Macro Carry Model",
         "🌪️ Vol Cone", 
         "💧 Microstructure",
@@ -524,43 +526,77 @@ def render_fxvol_tab():
 
     # ── Tab 5: Vanilla Scanner ──
     with vol_tabs[4]:
-        st.subheader("Vanilla Options Scanner")
-        st.caption("Pricing and metrics for OTM Call and Put options across 3m, 6m, and 1y tenors.")
+        st.subheader("Options Scanners")
+        st.caption("Vanilla, Digital, ERKO, RKO, and DNT pricing via QuantLib Engine.")
         
-        if st.button("🔄 Compute Vanilla Options", key="fxvol_vanilla_refresh"):
+        if st.button("🔄 Compute Options Matrices", key="fxvol_options_refresh"):
             st.rerun()
             
-        with st.spinner("Fetching vol surface and computing prices..."):
+        with st.spinner("Fetching vol surface, deriving implied yields, and computing prices..."):
             try:
-                from src.pricing.options_scanner import get_vanilla_options_scanner
-                scanner = get_vanilla_options_scanner()
-                df_calls_puts = scanner.calculate_scanner_metrics(sel_pairs)
+                from src.pricing.options_scanner import get_options_scanner
+                scanner = get_options_scanner()
+                matrices = scanner.calculate_scanner_metrics(sel_pairs)
             except Exception as e:
                 st.error(f"Error computing options: {e}")
-                df_calls_puts = {}
+                matrices = {}
                 
-        if not df_calls_puts or (df_calls_puts.get("CALL", pd.DataFrame()).empty and df_calls_puts.get("PUT", pd.DataFrame()).empty):
+        if not matrices:
             st.warning("Not enough data to calculate options pricing metrics.")
         else:
             def highlight_percentile(s):
-                if "%tile" in s.name:
+                if "%tile" in s.name or "Spot in range" in s.name:
                     return ['background-color: rgba(0, 128, 0, 0.4)' if type(v) in (float, int) and v > 75 else 
                             'background-color: rgba(255, 0, 0, 0.4)' if type(v) in (float, int) and v < 25 else '' for v in s]
                 return ['' for _ in s]
-                
-            st.markdown("### USD CALL Options")
-            st.markdown("3m (2.5% OTM) | 6m (5.0% OTM) | 1y (10.0% OTM)")
-            df_call = df_calls_puts.get("CALL", pd.DataFrame())
-            if not df_call.empty:
-                st.dataframe(df_call.style.apply(highlight_percentile), width='stretch', hide_index=True)
-                
-            st.markdown("---")
             
-            st.markdown("### USD PUT Options")
-            st.markdown("3m (2.5% OTM) | 6m (5.0% OTM) | 1y (10.0% OTM)")
-            df_put = df_calls_puts.get("PUT", pd.DataFrame())
-            if not df_put.empty:
-                st.dataframe(df_put.style.apply(highlight_percentile), width='stretch', hide_index=True)
+            # Format dictionaries
+            fmt_van = {c: "{:.2f}%" if "Price" in c or "decay" in c or "roll down" in c or "%tile" in c else "{:.4f}" for c in matrices["Vanilla"]["CALL"].columns if c != "CCY" and "Dir" not in c}
+            fmt_dnt = {c: "{:.2f}%" if "Price" in c or "OTMS" in c or "%tile" in c or "range" in c else "{:.4f}" for c in matrices["DNT"].columns if c != "Currency"}
+
+            st.markdown("### Vanilla Pricing")
+            c_van1, c_van2 = st.tabs(["USD Calls", "USD Puts"])
+            with c_van1:
+                if not matrices["Vanilla"]["CALL"].empty:
+                    st.dataframe(matrices["Vanilla"]["CALL"].style.apply(highlight_percentile).format(fmt_van), use_container_width=True, hide_index=True)
+            with c_van2:
+                if not matrices["Vanilla"]["PUT"].empty:
+                    st.dataframe(matrices["Vanilla"]["PUT"].style.apply(highlight_percentile).format(fmt_van), use_container_width=True, hide_index=True)
+
+            st.markdown("---")
+            st.markdown("### Digital Pricing")
+            c_dig1, c_dig2 = st.tabs(["USD Calls", "USD Puts"])
+            with c_dig1:
+                if not matrices["Digital"]["CALL"].empty:
+                    st.dataframe(matrices["Digital"]["CALL"].style.apply(highlight_percentile).format(fmt_van), use_container_width=True, hide_index=True)
+            with c_dig2:
+                if not matrices["Digital"]["PUT"].empty:
+                    st.dataframe(matrices["Digital"]["PUT"].style.apply(highlight_percentile).format(fmt_van), use_container_width=True, hide_index=True)
+
+            st.markdown("---")
+            st.markdown("### ERKO (European Reverse Knock-Out) Pricing")
+            c_erk1, c_erk2 = st.tabs(["USD Calls", "USD Puts"])
+            with c_erk1:
+                if not matrices["ERKO"]["CALL"].empty:
+                    st.dataframe(matrices["ERKO"]["CALL"].style.apply(highlight_percentile).format(fmt_van), use_container_width=True, hide_index=True)
+            with c_erk2:
+                if not matrices["ERKO"]["PUT"].empty:
+                    st.dataframe(matrices["ERKO"]["PUT"].style.apply(highlight_percentile).format(fmt_van), use_container_width=True, hide_index=True)
+
+            st.markdown("---")
+            st.markdown("### RKO (American Reverse Knock-Out) Pricing")
+            c_rko1, c_rko2 = st.tabs(["USD Calls", "USD Puts"])
+            with c_rko1:
+                if not matrices["RKO"]["CALL"].empty:
+                    st.dataframe(matrices["RKO"]["CALL"].style.apply(highlight_percentile).format(fmt_van), use_container_width=True, hide_index=True)
+            with c_rko2:
+                if not matrices["RKO"]["PUT"].empty:
+                    st.dataframe(matrices["RKO"]["PUT"].style.apply(highlight_percentile).format(fmt_van), use_container_width=True, hide_index=True)
+
+            st.markdown("---")
+            st.markdown("### DNT Pricing (Target Premium: 10%)")
+            if not matrices["DNT"].empty:
+                st.dataframe(matrices["DNT"].style.apply(highlight_percentile).format(fmt_dnt), use_container_width=True, hide_index=True)
 
     with vol_tabs[5]:
         st.subheader("FX Macro Carry Model")
