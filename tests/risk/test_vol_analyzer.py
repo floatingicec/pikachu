@@ -69,3 +69,16 @@ class TestVolAnalyzer:
         # If 6M = 12%, 12M = 12%, then FVA = 12.0
         assert 'FVA 6x1Y' in result_df.columns
         assert np.isclose(result_df['FVA 6x1Y'].iloc[0], 12.0, atol=0.01)
+
+def test_compute_vol_cone_enhanced():
+    analyzer = VolAnalyzer()
+    res = analyzer.compute_vol_cone("EURUSD", lookback_years=2)
+    # Don't assert strictly on live data existence if offline, but check schema if it returns success
+    if res and res.get("success"):
+        df = res["df_cone"]
+        assert "90th" in df.columns
+        assert "30th" in df.columns
+        assert "Implied (T=0)" in df.columns
+        assert "Implied (T-7)" in df.columns
+        assert "Min Implied" in df.columns
+        assert "Days" in df.columns

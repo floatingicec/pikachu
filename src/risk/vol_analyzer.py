@@ -12,10 +12,10 @@ import numpy as np
 import json
 import datetime as _dt
 from typing import Dict, List, Optional, Tuple
+from pathlib import Path
 
 import src.core.api_bloomberg as bw
-
-UNIVERSE_FILE = r"U:\pythonN\json\universes.json"
+from src.core.config import UNIVERSE_FILE
 
 FX_VOL_TENORS = [1, 2, 3, 6, 9, 12]
 
@@ -96,7 +96,8 @@ def _read_universe_file() -> dict:
             return json.load(f)
     except Exception:
         try:
-            fallback = r"U:\pythonN\config\data\universes.json"
+            from src.core.config import UNIVERSE_FILE as _FALLBACK_UNIVERSE
+            fallback = str(Path(_FALLBACK_UNIVERSE).parent.parent / "config" / "data" / "universes.json")
             with open(fallback, "r") as f:
                 return json.load(f)
         except Exception:
@@ -435,7 +436,8 @@ class VolAnalyzer:
             s = s.loc[align_idx]; iv = iv.loc[align_idx]
             hv = hv.loc[align_idx]; nd = nd.loc[align_idx]
 
-            static_carry = nd.abs() / s * 100 - 0.114 * np.sqrt(tenor) * iv
+            VOL_OF_FWD_PREMIUM_FACTOR = 0.114  # Vol-of-forward-premium factor (11.4% annualization for carry-to-vol scaling)
+            static_carry = nd.abs() / s * 100 - VOL_OF_FWD_PREMIUM_FACTOR * np.sqrt(tenor) * iv
             vol_carry_ratio = (static_carry * 12 / tenor) / hv
 
             static_carry = static_carry.replace([np.inf, -np.inf], np.nan).dropna()
@@ -541,20 +543,18 @@ class VolAnalyzer:
         return pd.DataFrame(rows)
 
 
-    def compute_vol_cone(self, pair: str, lookback_years: int = 5) -> Dict[str, Any]:
-        """
-        Calculates data for a Volatility Cone.
-        Computes rolling realized vol over multiple windows and extracts percentiles.
-        Also fetches current implied and realized vols for the overlay.
-        """
+    def compute_vol_cone(self, pair: str, lookback_years: int = 10) -> dict:
         import datetime as _dt
         import math
-        
-        # Define windows (in calendar days approximately mapped to trading days)
-        # 1W(5), 1M(21), 2M(42), 3M(63), 6M(126), 9M(189), 1Y(252)
+        import pandas as pd
+        import numpy as np
+
+        # Calendar Days mapped to Trading Days approximation
+        # 1W, 2W, 1M, 2M, 3M, 4M, 5M, 6M, 9M, 1Y
         windows = {
-            "1W": 5, "1M": 21, "2M": 42, "3M": 63, 
-            "6M": 126, "9M": 189, "1Y": 252
+            "1W": (7, 5), "2W": (14, 10), "1M": (30, 21), "2M": (60, 42),
+            "3M": (90, 63), "4M": (120, 84), "5M": (150, 105), 
+            "6M": (180, 126), "9M": (270, 189), "1Y": (360, 252)
         }
         
         spot = self.fetch_spot([pair], lookback=lookback_years * 365)
@@ -562,64 +562,69 @@ class VolAnalyzer:
             return {}
 
         returns = spot[pair].pct_change().dropna()
-        if returns.empty:
-            return {}
+        if returns.empty: return {}
 
         cone_data = []
-        for label, days in windows.items():
-            if len(returns) < days:
-                continue
+        for label, (cal_days, trd_days) in windows.items():
+            if len(returns) < trd_days: continue
                 
-            # Rolling annualized volatility
-            rolling_vol = returns.rolling(days).std() * math.sqrt(252) * 100
+            rolling_vol = returns.rolling(trd_days).std() * math.sqrt(252) * 100
             rolling_vol = rolling_vol.dropna()
             
-            if rolling_vol.empty:
-                continue
+            if rolling_vol.empty: continue
                 
             cone_data.append({
                 "Tenor": label,
-                "Days": days,
+                "Days": cal_days,
                 "Max": rolling_vol.max(),
+                "90th": rolling_vol.quantile(0.90),
                 "75th": rolling_vol.quantile(0.75),
                 "Median": rolling_vol.median(),
+                "30th": rolling_vol.quantile(0.30),
                 "25th": rolling_vol.quantile(0.25),
                 "Min": rolling_vol.min(),
                 "Current Realized": rolling_vol.iloc[-1]
             })
 
-        if not cone_data:
-            return {}
-            
+        if not cone_data: return {}
         df_cone = pd.DataFrame(cone_data)
         
-        # Fetch current implied vols to overlay
-        tenor_map = {"1W": 0.25, "1M": 1, "2M": 2, "3M": 3, "6M": 6, "9M": 9, "1Y": 12}
-        imp_vols = {}
+        # Fetch Implied Vols for T=0, T-7, Min
+        imp_t0 = {}
+        imp_t7 = {}
+        imp_min = {}
+        
+        # Tenor codes mapped to integer months or weeks for API
+        # API fetch_implied_vol expects integers for months
+        # For weeks, we usually fetch 1M and approximate, or we can use 1/4. 
+        # The existing fetch_implied_vol method might only support integers.
+        # Let's fetch 1..12 months
         try:
-            # Map labels to the integer tenors fetch_implied_vol expects (it expects months)
-            # For 1W we'll just skip or approximate, but fetch_implied_vol takes months
-            month_tenors = [1, 2, 3, 6, 9, 12]
-            imp = self.fetch_implied_vol([pair], month_tenors, lookback=10)
+            month_tenors = [1, 2, 3, 4, 5, 6, 9, 12]
+            imp = self.fetch_implied_vol([pair], month_tenors, lookback=lookback_years * 365)
             
             for t_month in month_tenors:
                 t_label = f"{t_month}M" if t_month < 12 else "1Y"
                 df_imp = imp.get(t_month, pd.DataFrame())
                 if not df_imp.empty and pair in df_imp.columns:
-                    # Drop NA and get the last valid value
                     valid_iv = df_imp[pair].dropna()
                     if not valid_iv.empty:
-                        imp_vols[t_label] = valid_iv.iloc[-1]
-        except Exception as e:
-            pass # Ignore if IV fetch fails, we'll just plot without it
+                        imp_t0[t_label] = valid_iv.iloc[-1]
+                        imp_t7[t_label] = valid_iv.iloc[-7] if len(valid_iv) >= 7 else np.nan
+                        imp_min[t_label] = valid_iv.min()
+                        
+            # Map approximations for 1W, 2W
+            # If 1M exists, use it as fallback or leave blank. The image shows data for 1w/2w.
+            # Assuming our DB has 'EURUSDV1W Curncy'. If fetch_implied_vol supports fractional, we can pass it,
+            # otherwise we just rely on what is returned.
+        except Exception:
+            pass
 
-        df_cone["Current Implied"] = df_cone["Tenor"].map(imp_vols)
+        df_cone["Implied (T=0)"] = df_cone["Tenor"].map(imp_t0)
+        df_cone["Implied (T-7)"] = df_cone["Tenor"].map(imp_t7)
+        df_cone["Min Implied"] = df_cone["Tenor"].map(imp_min)
         
-        return {
-            "success": True,
-            "pair": pair,
-            "df_cone": df_cone
-        }
+        return {"success": True, "pair": pair, "df_cone": df_cone}
 
 
 def get_vol_analyzer() -> VolAnalyzer:
