@@ -626,6 +626,42 @@ class VolAnalyzer:
         
         return {"success": True, "pair": pair, "df_cone": df_cone}
 
+    def compute_implied_vol_percentiles(self, pairs: list[str], lookback_years: int = 10) -> pd.DataFrame:
+        """
+        Computes the current implied vol percentile (0-100) vs full history for given pairs and tenors.
+        Returns a DataFrame indexed by pair, columns by tenor.
+        """
+        import pandas as pd
+        import numpy as np
+        
+        # Tenors: 1, 2, 3, 6, 9, 12 months
+        tenors = [1, 2, 3, 6, 9, 12]
+        labels = ["1m", "2m", "3m", "6m", "9m", "1y"]
+        
+        imp = self.fetch_implied_vol(pairs, tenors, lookback=lookback_years * 365)
+        
+        results = {}
+        for pair in pairs:
+            pair_data = {}
+            for t_idx, t_month in enumerate(tenors):
+                label = labels[t_idx]
+                df_imp = imp.get(t_month, pd.DataFrame())
+                if df_imp is not None and not df_imp.empty and pair in df_imp.columns:
+                    series = df_imp[pair].dropna()
+                    if len(series) > 30:
+                        current = series.iloc[-1]
+                        ptile = (series < current).mean() * 100.0
+                        pair_data[label] = ptile
+                    else:
+                        pair_data[label] = np.nan
+            if pair_data:
+                results[pair] = pair_data
+                
+        if not results:
+            return pd.DataFrame()
+            
+        return pd.DataFrame.from_dict(results, orient='index')
+
 
 def get_vol_analyzer() -> VolAnalyzer:
     """Get singleton VolAnalyzer instance."""

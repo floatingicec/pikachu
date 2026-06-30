@@ -82,3 +82,12 @@ def test_compute_vol_cone_enhanced():
         assert "Implied (T-7)" in df.columns
         assert "Min Implied" in df.columns
         assert "Days" in df.columns
+
+def test_compute_implied_vol_percentiles():
+    analyzer = VolAnalyzer()
+    res = analyzer.compute_implied_vol_percentiles(["EURUSD", "USDJPY"], lookback_years=2)
+    if not res.empty:
+        assert "1m" in res.columns
+        # Should be between 0 and 100
+        assert 0 <= res["1m"].iloc[0] <= 100
+
