@@ -673,82 +673,64 @@ def render_fxvol_tab():
                         # Plotly Chart
                         fig_cone = go.Figure()
                         
-                        # 1. Plot the Shaded Percentile Bands (Max to Min, 75th to 25th)
-                        # We use 'toself' fill for bands. Must trace upper bound, then lower bound backwards.
-                        x_vals = df_cone["Tenor"].tolist()
-                        x_rev = x_vals[::-1]
+                        x_vals = df_cone["Days"].tolist()
+                        x_labels = df_cone["Tenor"].tolist()
                         
-                        # Max-Min Band (Lightest)
-                        y_max = df_cone["Max"].tolist()
-                        y_min = df_cone["Min"].tolist()[::-1]
-                        fig_cone.add_trace(go.Scatter(
-                            x=x_vals + x_rev,
-                            y=y_max + y_min,
-                            fill='toself',
-                            fillcolor='rgba(163, 175, 191, 0.1)', # Muted grey
-                            line=dict(color='rgba(255,255,255,0)'),
-                            hoverinfo="skip",
-                            name='Max - Min Range'
-                        ))
+                        # Define traces exactly matching the specification
+                        traces = [
+                            ("Min RVol", "Min", "solid", "#1f77b4", 1),       # blue
+                            ("Max RVol", "Max", "solid", "#ff7f0e", 1),       # orange
+                            ("Median RVol", "Median", "solid", "#2ca02c", 3), # thick green
+                            ("90 Prctl RVol", "90th", "solid", "#d62728", 1), # red
+                            ("30 Prctl RVol", "30th", "solid", "#9467bd", 1), # purple
+                            ("Recent RVol", "Current Realized", "dashdot", "#bcbd22", 2), # gold/yellow
+                            ("Implied (T=0)", "Implied (T=0)", "dashdot", "#0000ff", 2),  # blue dash
+                            ("Implied (T-7)", "Implied (T-7)", "dashdot", "#m000ff", 2),  # magenta (approx)
+                            ("Min Implied (10y)", "Min Implied", "dashdot", "#008000", 2) # green dash
+                        ]
                         
-                        # 75th-25th Band (Darker)
-                        y_75 = df_cone["75th"].tolist()
-                        y_25 = df_cone["25th"].tolist()[::-1]
-                        fig_cone.add_trace(go.Scatter(
-                            x=x_vals + x_rev,
-                            y=y_75 + y_25,
-                            fill='toself',
-                            fillcolor='rgba(91, 122, 255, 0.2)', # Accent blue
-                            line=dict(color='rgba(255,255,255,0)'),
-                            hoverinfo="skip",
-                            name='25th - 75th Percentile'
-                        ))
+                        # Custom color map fix
+                        color_map = {
+                            "Min RVol": "#1f77b4", "Max RVol": "#ff7f0e", "Median RVol": "#2ca02c",
+                            "90 Prctl RVol": "#d62728", "30 Prctl RVol": "#9467bd",
+                            "Recent RVol": "#bcbd22", "Implied (T=0)": "#0000ff",
+                            "Implied (T-7)": "#ff00ff", "Min Implied (10y)": "#008000"
+                        }
                         
-                        # 2. Plot Median (Dashed line)
-                        fig_cone.add_trace(go.Scatter(
-                            x=x_vals, y=df_cone["Median"],
-                            mode='lines+markers',
-                            line=dict(color='#a3afbf', width=2, dash='dash'),
-                            name='Historical Median'
-                        ))
-                        
-                        # 3. Plot Current Realized (Solid Orange)
-                        fig_cone.add_trace(go.Scatter(
-                            x=x_vals, y=df_cone["Current Realized"],
-                            mode='lines+markers',
-                            line=dict(color='#ffbe0b', width=3),
-                            marker=dict(size=8),
-                            name='Current Realized Vol'
-                        ))
-                        
-                        # 4. Plot Current Implied (Solid Cyan)
-                        if "Current Implied" in df_cone.columns and not df_cone["Current Implied"].isna().all():
-                            fig_cone.add_trace(go.Scatter(
-                                x=x_vals, y=df_cone["Current Implied"],
-                                mode='lines+markers',
-                                line=dict(color='#00e5ff', width=3),
-                                marker=dict(size=8, symbol='diamond'),
-                                name='Current Implied Vol'
-                            ))
-                            
+                        for name, col, dash, color, width in traces:
+                            if col in df_cone.columns and not df_cone[col].isna().all():
+                                fig_cone.add_trace(go.Scatter(
+                                    x=x_vals, y=df_cone[col],
+                                    mode='lines+markers',
+                                    line=dict(color=color_map[name], width=width, dash=dash),
+                                    marker=dict(size=6),
+                                    name=name,
+                                    customdata=x_labels,
+                                    hovertemplate="<b>%{customdata}</b><br>%{y:.2f}%<extra></extra>"
+                                ))
+                                
                         apply_plotly_theme(fig_cone)
                         fig_cone.update_layout(
-                            title=f"{cone_pair} Volatility Cone ({cone_lookback}Y History)",
-                            xaxis_title="Tenor",
+                            title=f"{cone_pair} fx Vol Cone",
+                            xaxis_title="Days to Maturity",
                             yaxis_title="Volatility (%)",
-                            height=500,
+                            height=550,
                             hovermode="x unified",
-                            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+                            xaxis=dict(tickvals=x_vals, ticktext=x_labels),
+                            legend=dict(orientation="h", yanchor="bottom", y=-0.2, xanchor="center", x=0.5)
                         )
-                        st.plotly_chart(fig_cone, width='stretch')
                         
-                        # Data Table
-                        st.markdown(f"**Data Table: {cone_pair}**")
-                        display_df = df_cone.copy()
-                        for c in display_df.columns:
-                            if c not in ["Tenor", "Days"]:
-                                display_df[c] = display_df[c].apply(lambda x: f"{x:.2f}%" if pd.notnull(x) else "-")
-                        st.dataframe(display_df.drop(columns=["Days"]), width='stretch', hide_index=True)
+                        st.plotly_chart(fig_cone, use_container_width=True)
+                        
+                        # Embedded-style Table
+                        st.markdown(f"**{cone_pair} Volatility Summary**")
+                        # Format table matching the image
+                        cols_to_show = ["Tenor", "Implied (T=0)", "Implied (T-7)", "Min Implied", "Current Realized", "Min"]
+                        disp_df = df_cone[[c for c in cols_to_show if c in df_cone.columns]].copy()
+                        disp_df = disp_df.rename(columns={"Implied (T=0)": "I Vol", "Implied (T-7)": "I Vol T-7", 
+                                                          "Min Implied": "Min I Vol", "Current Realized": "R Vol", 
+                                                          "Min": "Min RVol"})
+                        st.dataframe(disp_df.set_index("Tenor").style.format("{:.2f}%"), use_container_width=True)
                         
                 except Exception as e:
                     st.error(f"Error generating Vol Cone: {e}")
