@@ -101,6 +101,25 @@ def _tenor_sort_key(tenor: str) -> tuple:
     return (5, 0)
 
 
+def _tenor_to_years(tenor: str) -> float:
+    """Convert tenor label to numerical years for proportional X-axis plotting."""
+    tenor = tenor.strip().upper()
+    if tenor in ['O/N', 'ON', 'O/NIGHT']: return 1/365.0
+    if tenor in ['T/N', 'TN']: return 2/365.0
+    if tenor in ['S/N', 'SN']: return 3/365.0
+    if tenor in ['1W', 'SW']: return 7/365.0
+
+    match = re.match(r'^(\d+)\s*([A-Z]+)$', tenor)
+    if match:
+        val = float(match.group(1))
+        unit = match.group(2)
+        if unit in ('D', 'DY', 'DAY', 'DAYS'): return val / 365.0
+        if unit in ('W', 'WK', 'WEEK', 'WEEKS'): return val * 7 / 365.0
+        if unit in ('M', 'MO', 'MONTH', 'MONTHS'): return val / 12.0
+        if unit in ('Y', 'YR', 'YEAR', 'YEARS'): return val
+    return 0.0
+
+
 def render_curve_browser_tab() -> None:
     """Render the Curve Browser tab in DATA HUB."""
     st.markdown('<p class="pika-section">Curve Browser</p>', unsafe_allow_html=True)
@@ -224,21 +243,30 @@ def render_curve_browser_tab() -> None:
     # --- Plot ---
     st.markdown("### Curve Shape")
 
+    numeric_x = [_tenor_to_years(t) for t in sorted_tenors]
+
     fig = go.Figure()
     fig.add_trace(go.Scatter(
-        x=sorted_tenors,
+        x=numeric_x,
         y=[tenors[t] for t in sorted_tenors],
         mode='lines+markers',
         name=f'{selected_key} @ {selected_date_str}',
         line=dict(width=3),
         marker=dict(size=10),
+        customdata=sorted_tenors,
+        hovertemplate="<b>%{customdata}</b><br>Rate: %{y:.4f}<extra></extra>"
     ))
     fig.update_layout(
         title=f'{selected_key} — {selected_date_str}',
-        xaxis_title='Tenor',
+        xaxis_title='Tenor (Years to Maturity)',
         yaxis_title='Rate / Discount Factor',
         height=450,
-        hovermode='x unified',
+        hovermode='closest',
+        xaxis=dict(
+            tickvals=numeric_x,
+            ticktext=sorted_tenors,
+            tickangle=-45
+        )
     )
     st.plotly_chart(fig, width='stretch')
 
@@ -256,23 +284,40 @@ def render_curve_browser_tab() -> None:
         if other_snap and other_snap.get('tenor_rates'):
             other_tenors = other_snap['tenor_rates']
             other_sorted = sorted(other_tenors.keys(), key=_tenor_sort_key)
+            other_numeric_x = [_tenor_to_years(t) for t in other_sorted]
 
             # Combined plot
             fig2 = go.Figure()
             fig2.add_trace(go.Scatter(
-                x=sorted_tenors, y=[tenors[t] for t in sorted_tenors],
+                x=numeric_x, y=[tenors[t] for t in sorted_tenors],
                 mode='lines+markers', name=selected_date_str,
                 line=dict(width=3),
+                customdata=sorted_tenors,
+                hovertemplate="<b>%{customdata}</b><br>Rate: %{y:.4f}<extra>%{name}</extra>"
             ))
             fig2.add_trace(go.Scatter(
-                x=other_sorted, y=[other_tenors[t] for t in other_sorted],
+                x=other_numeric_x, y=[other_tenors[t] for t in other_sorted],
                 mode='lines+markers', name=other_date_str,
                 line=dict(width=3, dash='dash'),
+                customdata=other_sorted,
+                hovertemplate="<b>%{customdata}</b><br>Rate: %{y:.4f}<extra>%{name}</extra>"
             ))
+            
+            # Combine tickvals for the dual axis
+            combined_x_dict = dict(zip(numeric_x, sorted_tenors))
+            combined_x_dict.update(dict(zip(other_numeric_x, other_sorted)))
+            combined_x_vals = sorted(list(combined_x_dict.keys()))
+            combined_x_labels = [combined_x_dict[x] for x in combined_x_vals]
+
             fig2.update_layout(
                 title=f'{selected_key} — {selected_date_str} vs {other_date_str}',
-                xaxis_title='Tenor', yaxis_title='Rate / Discount Factor',
-                height=450, hovermode='x unified',
+                xaxis_title='Tenor (Years to Maturity)', yaxis_title='Rate / Discount Factor',
+                height=450, hovermode='closest',
+                xaxis=dict(
+                    tickvals=combined_x_vals,
+                    ticktext=combined_x_labels,
+                    tickangle=-45
+                )
             )
             st.plotly_chart(fig2, width='stretch')
 
