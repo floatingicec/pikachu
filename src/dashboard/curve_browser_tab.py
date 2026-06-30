@@ -72,61 +72,32 @@ def _load_curve_snapshot(curve_key: str, as_of_date: date) -> dict:
     return {}
 
 
+import re
+
 def _tenor_sort_key(tenor: str) -> tuple:
     """Sort tenor labels in chronological order."""
     tenor = tenor.strip().upper()
-    if tenor.endswith('DY'):
-        return (1, int(tenor.replace('DY', '').strip()))
-    elif tenor.endswith('WK'):
-        return (2, int(tenor.replace('WK', '').strip()))
-    elif tenor.endswith('MO'):
-        return (3, int(tenor.replace('MO', '').strip()))
-    elif tenor.endswith('YR'):
-        return (4, int(tenor.replace('YR', '').strip()))
-    elif tenor == '1W':
-        return (2, 1)
-    elif tenor == '2W':
-        return (2, 2)
-    elif tenor == '3W':
-        return (2, 3)
-    elif tenor == '1M':
-        return (3, 1)
-    elif tenor == '2M':
-        return (3, 2)
-    elif tenor == '3M':
-        return (3, 3)
-    elif tenor == '6M':
-        return (3, 6)
-    elif tenor == '9M':
-        return (3, 9)
-    elif tenor == '1Y':
-        return (4, 1)
-    elif tenor == '2Y':
-        return (4, 2)
-    elif tenor == '3Y':
-        return (4, 3)
-    elif tenor == '4Y':
-        return (4, 4)
-    elif tenor == '5Y':
-        return (4, 5)
-    elif tenor == '6Y':
-        return (4, 6)
-    elif tenor == '7Y':
-        return (4, 7)
-    elif tenor == '8Y':
-        return (4, 8)
-    elif tenor == '9Y':
-        return (4, 9)
-    elif tenor == '10Y':
-        return (4, 10)
-    elif tenor == '12Y':
-        return (4, 12)
-    elif tenor == '15Y':
-        return (4, 15)
-    elif tenor == '20Y':
-        return (4, 20)
-    elif tenor == '30Y':
-        return (4, 30)
+    
+    # Handle overnight / special short-term rates
+    if tenor in ['O/N', 'ON', 'O/NIGHT']: return (0, 1)
+    if tenor in ['T/N', 'TN']: return (0, 2)
+    if tenor in ['S/N', 'SN']: return (0, 3)
+    if tenor in ['1W', 'SW']: return (2, 1)
+    
+    match = re.match(r'^(\d+)\s*([A-Z]+)$', tenor)
+    if match:
+        val = int(match.group(1))
+        unit = match.group(2)
+        
+        if unit in ('D', 'DY', 'DAY', 'DAYS'):
+            return (1, val)
+        elif unit in ('W', 'WK', 'WEEK', 'WEEKS'):
+            return (2, val)
+        elif unit in ('M', 'MO', 'MONTH', 'MONTHS'):
+            return (3, val)
+        elif unit in ('Y', 'YR', 'YEAR', 'YEARS'):
+            return (4, val)
+            
     return (5, 0)
 
 
