@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
+from types import MappingProxyType
 from typing import Any
 
 import pandas as pd
@@ -22,6 +23,9 @@ class HubRecord:
     filters: dict[str, Any]
     detail_text: str
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "filters", MappingProxyType(dict(self.filters)))
+
 
 @dataclass(frozen=True)
 class HubSnapshot:
@@ -34,6 +38,17 @@ class HubSnapshot:
     point_labels: list[str]
     series_name: str
     meta: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        x_points = tuple(self.x_points)
+        y_points = tuple(self.y_points)
+        point_labels = tuple(self.point_labels)
+        if len(x_points) != len(y_points) or len(y_points) != len(point_labels):
+            raise ValueError("x_points, y_points, and point_labels must have matching lengths")
+        object.__setattr__(self, "x_points", x_points)
+        object.__setattr__(self, "y_points", y_points)
+        object.__setattr__(self, "point_labels", point_labels)
+        object.__setattr__(self, "meta", MappingProxyType(dict(self.meta)))
 
 
 def build_snapshot_frame(snapshot: HubSnapshot) -> pd.DataFrame:
