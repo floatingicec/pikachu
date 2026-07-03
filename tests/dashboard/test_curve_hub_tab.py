@@ -43,6 +43,106 @@ class DummyRatesAdapter:
         )
 
 
+class DummyFxAdapter:
+    asset_class = "fx_forwards"
+    capabilities = HubAssetCapabilities(
+        supports_members=False,
+        supports_status=False,
+        supports_refresh=True,
+    )
+
+    def __init__(self):
+        self.list_records_calls = 0
+        self.load_dates_calls = []
+
+    def list_records(self):
+        self.list_records_calls += 1
+        return [
+            HubRecord(
+                asset_class="fx_forwards",
+                structure_key="USDCNH",
+                label="USDCNH",
+                filters={"region": "Asia", "currency": "CNH", "curve_type": "FX"},
+                detail_text="Asia | 12 snapshots",
+            )
+        ]
+
+    def load_dates(self, structure_key):
+        self.load_dates_calls.append(structure_key)
+        return [date(2026, 7, 3)]
+
+    def load_snapshot(self, structure_key, as_of_date, options=None):
+        return HubSnapshot(
+            asset_class="fx_forwards",
+            structure_key=structure_key,
+            label="USDCNH",
+            as_of_date=as_of_date,
+            x_points=[1 / 12, 0.25],
+            y_points=[7.21, 7.24],
+            point_labels=["1M", "3M"],
+            series_name="Forward Rate",
+            meta={"pair": "USDCNH"},
+        )
+
+
+class _FakeContext:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+class FakeStreamlit:
+    def __init__(self):
+        self.session_state = {}
+        self.selectbox_calls = []
+        self.tabs_calls = []
+
+    def markdown(self, *args, **kwargs):
+        return None
+
+    def warning(self, *args, **kwargs):
+        return None
+
+    def info(self, *args, **kwargs):
+        return None
+
+    def caption(self, *args, **kwargs):
+        return None
+
+    def columns(self, spec):
+        return [_FakeContext() for _ in spec]
+
+    def selectbox(self, label, options, index=0, key=None, format_func=None):
+        options = list(options)
+        self.selectbox_calls.append(
+            {
+                "label": label,
+                "options": options,
+                "index": index,
+                "key": key,
+            }
+        )
+        if key and key in self.session_state and self.session_state[key] in options:
+            return self.session_state[key]
+        return options[index]
+
+    def multiselect(self, *args, **kwargs):
+        return []
+
+    def text_input(self, *args, **kwargs):
+        return ""
+
+    def checkbox(self, *args, **kwargs):
+        return False
+
+    def tabs(self, labels):
+        labels = list(labels)
+        self.tabs_calls.append(labels)
+        return [_FakeContext() for _ in labels]
+
+
 def test_asset_class_options_start_with_rates():
     adapters = {"Rates": DummyRatesAdapter()}
 
@@ -69,3 +169,59 @@ def test_tabs_for_non_rates_hide_members_and_status():
     )
 
     assert hub._tab_labels_for_capabilities(caps) == ["View", "Refresh"]
+
+
+def test_render_curve_hub_defaults_to_rates_shell_with_full_rates_tabs(monkeypatch):
+    fake_st = FakeStreamlit()
+    rates_adapter = DummyRatesAdapter()
+    fx_adapter = DummyFxAdapter()
+
+    monkeypatch.setattr(hub, "st", fake_st)
+    monkeypatch.setattr(hub, "_build_adapters", lambda: {"FX Forwards": fx_adapter, "Rates": rates_adapter})
+    monkeypatch.setattr(hub, "_render_curve_browser_styles", lambda: None)
+    monkeypatch.setattr(hub, "_curve_select_label", lambda record: record["curve_key"])
+    monkeypatch.setattr(hub, "_curve_detail_text", lambda record: f"{record['curve_key']} detail")
+    monkeypatch.setattr(hub, "_render_curve_view", lambda *args, **kwargs: None)
+    monkeypatch.setattr(hub, "_render_member_editor", lambda *args, **kwargs: None)
+    monkeypatch.setattr(hub, "_render_refresh_controls", lambda *args, **kwargs: None)
+    monkeypatch.setattr(hub, "_render_status_panel", lambda *args, **kwargs: None)
+
+    hub.render_curve_hub_tab()
+
+    asset_call = fake_st.selectbox_calls[0]
+    assert asset_call == {
+        "label": "Asset Class",
+        "options": ["FX Forwards", "Rates"],
+        "index": 1,
+        "key": "curve_hub_asset_class",
+    }
+    assert fake_st.tabs_calls == [["View", "Members", "Refresh", "Status"]]
+
+
+def test_render_curve_hub_switches_to_selected_asset_class_tabs(monkeypatch):
+    fake_st = FakeStreamlit()
+    fake_st.session_state["curve_hub_asset_class"] = "FX Forwards"
+    rates_adapter = DummyRatesAdapter()
+    fx_adapter = DummyFxAdapter()
+    render_calls = []
+
+    monkeypatch.setattr(hub, "st", fake_st)
+    monkeypatch.setattr(hub, "_build_adapters", lambda: {"Rates": rates_adapter, "FX Forwards": fx_adapter})
+    monkeypatch.setattr(hub, "_render_curve_browser_styles", lambda: None)
+    monkeypatch.setattr(hub, "_curve_select_label", lambda record: record["curve_key"])
+    monkeypatch.setattr(hub, "_curve_detail_text", lambda record: f"{record['curve_key']} detail")
+    monkeypatch.setattr(
+        hub,
+        "_render_curve_view",
+        lambda adapter, selected_key, date_options, selected_date_str: render_calls.append(
+            (adapter.asset_class, selected_key, selected_date_str)
+        ),
+    )
+    monkeypatch.setattr(hub, "_render_refresh_controls", lambda *args, **kwargs: None)
+
+    hub.render_curve_hub_tab()
+
+    assert fake_st.tabs_calls == [["View", "Refresh"]]
+    assert fx_adapter.list_records_calls == 1
+    assert fx_adapter.load_dates_calls == ["USDCNH"]
+    assert render_calls == [("fx_forwards", "USDCNH", "2026-07-03")]
