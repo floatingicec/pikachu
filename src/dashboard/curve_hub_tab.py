@@ -11,12 +11,18 @@ from src.dashboard.curve_browser_tab import (
     _filter_curve_records,
     _render_curve_browser_styles,
 )
+from src.dashboard.curve_hub_commodity_adapter import CommodityCurveHubAdapter
+from src.dashboard.curve_hub_fx_forwards_adapter import FxForwardsCurveHubAdapter
 from src.dashboard.curve_hub_models import HubAssetCapabilities, HubRecord
 from src.dashboard.curve_hub_rates_adapter import RatesCurveHubAdapter
 
 
 def _build_adapters() -> dict[str, Any]:
-    return {"Rates": RatesCurveHubAdapter()}
+    return {
+        "Rates": RatesCurveHubAdapter(),
+        "FX Forwards": FxForwardsCurveHubAdapter(),
+        "Commodity": CommodityCurveHubAdapter(),
+    }
 
 
 def _asset_class_options(adapters: dict[str, Any]) -> list[str]:
@@ -51,6 +57,12 @@ def _shell_record(record: HubRecord) -> dict[str, Any]:
     }
 
 
+def _empty_records_message(asset_class: str) -> str:
+    if asset_class == "Rates":
+        return "No Rates curve data found. Run `scripts/populate_curve_objects.py` or refresh from Bloomberg."
+    return f"No {asset_class} curve definitions are available yet. Check the asset adapter or run its refresh workflow."
+
+
 def render_curve_hub_tab() -> None:
     """Render the unified curve hub."""
     _render_curve_browser_styles()
@@ -70,7 +82,7 @@ def render_curve_hub_tab() -> None:
 
     hub_records = adapter.list_records()
     if not hub_records:
-        st.warning("No curve data found. Run `scripts/populate_curve_objects.py` first.")
+        st.warning(_empty_records_message(selected_asset))
         return
     records = [_shell_record(record) for record in hub_records]
 
@@ -125,25 +137,27 @@ def render_curve_hub_tab() -> None:
         st.caption(curve_map[selected_key]["detail_text"])
 
     dates = adapter.load_dates(selected_key) if selected_key else []
-    if not dates:
-        st.info("No snapshots available for this curve yet.")
-        return
 
     with col2:
         date_options = {d.isoformat(): d for d in dates}
-        selected_date_str = st.selectbox(
-            "As of Date",
-            options=list(date_options.keys()),
-            index=0,
-            key="curve_hub_date",
-        )
+        selected_date_str = None
+        if date_options:
+            selected_date_str = st.selectbox(
+                "As of Date",
+                options=list(date_options.keys()),
+                index=0,
+                key="curve_hub_date",
+            )
 
     selected_record = curve_map[selected_key]
     tab_labels = _tab_labels_for_capabilities(adapter.capabilities)
     tabs = dict(zip(tab_labels, st.tabs(tab_labels)))
 
     with tabs["View"]:
-        adapter.render_view(selected_key, date_options, selected_date_str)
+        if selected_date_str is None:
+            st.info("No snapshots available for this curve yet. Use Refresh to load the first snapshot.")
+        else:
+            adapter.render_view(selected_key, date_options, selected_date_str)
 
     if "Members" in tabs:
         with tabs["Members"]:

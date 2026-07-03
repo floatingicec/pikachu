@@ -115,6 +115,12 @@ class DummyFxAdapter:
         )
 
 
+class DummyNoDateFxAdapter(DummyFxAdapter):
+    def load_dates(self, structure_key):
+        self.load_dates_calls.append(structure_key)
+        return []
+
+
 class _FakeContext:
     def __enter__(self):
         return self
@@ -181,6 +187,15 @@ def test_asset_class_options_start_with_rates():
     assert options == ["Rates"]
 
 
+def test_build_adapters_registers_rates_fx_forwards_and_commodities():
+    adapters = hub._build_adapters()
+
+    assert list(adapters.keys())[:3] == ["Rates", "FX Forwards", "Commodity"]
+    assert adapters["Rates"].asset_class == "rates"
+    assert adapters["FX Forwards"].asset_class == "fx_forwards"
+    assert adapters["Commodity"].asset_class == "commodity"
+
+
 def test_tabs_for_rates_include_members_and_status():
     caps = HubAssetCapabilities(
         supports_members=True,
@@ -199,6 +214,12 @@ def test_tabs_for_non_rates_hide_members_and_status():
     )
 
     assert hub._tab_labels_for_capabilities(caps) == ["View", "Refresh"]
+
+
+def test_empty_records_message_names_selected_asset():
+    assert "Rates" in hub._empty_records_message("Rates")
+    assert "FX Forwards" in hub._empty_records_message("FX Forwards")
+    assert "populate_curve_objects.py" not in hub._empty_records_message("FX Forwards")
 
 
 def test_render_curve_hub_defaults_to_rates_shell_with_full_rates_tabs(monkeypatch):
@@ -248,4 +269,20 @@ def test_render_curve_hub_switches_to_selected_asset_class_tabs(monkeypatch):
     assert fx_adapter.list_records_calls == 1
     assert fx_adapter.load_dates_calls == ["USDCNH"]
     assert fx_adapter.render_view_calls == [("USDCNH", {"2026-07-03": date(2026, 7, 3)}, "2026-07-03")]
+    assert len(fx_adapter.render_refresh_calls) == 1
+
+
+def test_render_curve_hub_keeps_refresh_available_without_snapshots(monkeypatch):
+    fake_st = FakeStreamlit()
+    fake_st.session_state["curve_hub_asset_class"] = "FX Forwards"
+    fx_adapter = DummyNoDateFxAdapter()
+
+    monkeypatch.setattr(hub, "st", fake_st)
+    monkeypatch.setattr(hub, "_build_adapters", lambda: {"FX Forwards": fx_adapter})
+    monkeypatch.setattr(hub, "_render_curve_browser_styles", lambda: None)
+
+    hub.render_curve_hub_tab()
+
+    assert fake_st.tabs_calls == [["View", "Refresh"]]
+    assert fx_adapter.render_view_calls == []
     assert len(fx_adapter.render_refresh_calls) == 1
