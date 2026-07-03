@@ -8,6 +8,16 @@ from typing import Any
 import pandas as pd
 
 
+def _freeze_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        return MappingProxyType({key: _freeze_value(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze_value(item) for item in value)
+    if isinstance(value, tuple):
+        return tuple(_freeze_value(item) for item in value)
+    return value
+
+
 @dataclass(frozen=True)
 class HubAssetCapabilities:
     supports_members: bool = False
@@ -24,7 +34,7 @@ class HubRecord:
     detail_text: str
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "filters", MappingProxyType(dict(self.filters)))
+        object.__setattr__(self, "filters", _freeze_value(self.filters))
 
 
 @dataclass(frozen=True)
@@ -48,7 +58,7 @@ class HubSnapshot:
         object.__setattr__(self, "x_points", x_points)
         object.__setattr__(self, "y_points", y_points)
         object.__setattr__(self, "point_labels", point_labels)
-        object.__setattr__(self, "meta", MappingProxyType(dict(self.meta)))
+        object.__setattr__(self, "meta", _freeze_value(self.meta))
 
 
 def build_snapshot_frame(snapshot: HubSnapshot) -> pd.DataFrame:

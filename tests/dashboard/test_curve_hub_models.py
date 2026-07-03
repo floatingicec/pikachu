@@ -96,6 +96,39 @@ def test_hub_record_stores_filter_metadata():
     assert record.detail_text == "Energy | 12 points"
 
 
+def test_hub_models_deep_freeze_nested_filter_and_meta_values():
+    filters = {"group": {"family": "Energy", "months": ["Aug", "Sep"]}}
+    meta = {"quotes": [{"tenor": "1M", "value": 7.21}]}
+
+    record = HubRecord(
+        asset_class="commodity",
+        structure_key="WTI",
+        label="WTI Futures",
+        filters=filters,
+        detail_text="Energy | 12 points",
+    )
+    snapshot = HubSnapshot(
+        asset_class="fx_forwards",
+        structure_key="USDCNH",
+        label="USDCNH",
+        as_of_date=date(2026, 7, 3),
+        x_points=[1 / 12],
+        y_points=[7.21],
+        point_labels=["1M"],
+        series_name="Forward Rate",
+        meta=meta,
+    )
+
+    filters["group"]["family"] = "Metals"
+    filters["group"]["months"].append("Oct")
+    meta["quotes"][0]["value"] = 7.31
+    meta["quotes"].append({"tenor": "3M", "value": 7.24})
+
+    assert record.filters["group"]["family"] == "Energy"
+    assert record.filters["group"]["months"] == ("Aug", "Sep")
+    assert snapshot.meta["quotes"] == ({"tenor": "1M", "value": 7.21},)
+
+
 def test_normalized_snapshot_meta_merges_snapshot_meta_values():
     snapshot = HubSnapshot(
         asset_class="fx_forwards",
