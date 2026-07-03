@@ -15,6 +15,12 @@ class DummyRatesAdapter:
         supports_refresh=True,
     )
 
+    def __init__(self):
+        self.render_view_calls = []
+        self.render_members_calls = []
+        self.render_refresh_calls = []
+        self.render_status_calls = []
+
     def list_records(self):
         return [
             HubRecord(
@@ -42,6 +48,20 @@ class DummyRatesAdapter:
             meta={"currency": "USD"},
         )
 
+    def render_view(self, selected_key, date_options, selected_date_str):
+        self.render_view_calls.append((selected_key, dict(date_options), selected_date_str))
+
+    def render_members(self, selected_record):
+        self.render_members_calls.append(dict(selected_record))
+
+    def render_refresh(self, selected_record, filtered_records, all_records):
+        self.render_refresh_calls.append(
+            (dict(selected_record), list(filtered_records), list(all_records))
+        )
+
+    def render_status(self, records):
+        self.render_status_calls.append(list(records))
+
 
 class DummyFxAdapter:
     asset_class = "fx_forwards"
@@ -54,6 +74,8 @@ class DummyFxAdapter:
     def __init__(self):
         self.list_records_calls = 0
         self.load_dates_calls = []
+        self.render_view_calls = []
+        self.render_refresh_calls = []
 
     def list_records(self):
         self.list_records_calls += 1
@@ -82,6 +104,14 @@ class DummyFxAdapter:
             point_labels=["1M", "3M"],
             series_name="Forward Rate",
             meta={"pair": "USDCNH"},
+        )
+
+    def render_view(self, selected_key, date_options, selected_date_str):
+        self.render_view_calls.append((selected_key, dict(date_options), selected_date_str))
+
+    def render_refresh(self, selected_record, filtered_records, all_records):
+        self.render_refresh_calls.append(
+            (dict(selected_record), list(filtered_records), list(all_records))
         )
 
 
@@ -179,12 +209,10 @@ def test_render_curve_hub_defaults_to_rates_shell_with_full_rates_tabs(monkeypat
     monkeypatch.setattr(hub, "st", fake_st)
     monkeypatch.setattr(hub, "_build_adapters", lambda: {"FX Forwards": fx_adapter, "Rates": rates_adapter})
     monkeypatch.setattr(hub, "_render_curve_browser_styles", lambda: None)
-    monkeypatch.setattr(hub, "_curve_select_label", lambda record: record["curve_key"])
-    monkeypatch.setattr(hub, "_curve_detail_text", lambda record: f"{record['curve_key']} detail")
-    monkeypatch.setattr(hub, "_render_curve_view", lambda *args, **kwargs: None)
-    monkeypatch.setattr(hub, "_render_member_editor", lambda *args, **kwargs: None)
-    monkeypatch.setattr(hub, "_render_refresh_controls", lambda *args, **kwargs: None)
-    monkeypatch.setattr(hub, "_render_status_panel", lambda *args, **kwargs: None)
+    monkeypatch.setattr(hub, "_render_curve_view", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("shell should delegate view rendering")), raising=False)
+    monkeypatch.setattr(hub, "_render_member_editor", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("shell should delegate members rendering")), raising=False)
+    monkeypatch.setattr(hub, "_render_refresh_controls", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("shell should delegate refresh rendering")), raising=False)
+    monkeypatch.setattr(hub, "_render_status_panel", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("shell should delegate status rendering")), raising=False)
 
     hub.render_curve_hub_tab()
 
@@ -196,6 +224,10 @@ def test_render_curve_hub_defaults_to_rates_shell_with_full_rates_tabs(monkeypat
         "key": "curve_hub_asset_class",
     }
     assert fake_st.tabs_calls == [["View", "Members", "Refresh", "Status"]]
+    assert rates_adapter.render_view_calls == [("USD-IRS", {"2026-07-03": date(2026, 7, 3)}, "2026-07-03")]
+    assert len(rates_adapter.render_members_calls) == 1
+    assert len(rates_adapter.render_refresh_calls) == 1
+    assert len(rates_adapter.render_status_calls) == 1
 
 
 def test_render_curve_hub_switches_to_selected_asset_class_tabs(monkeypatch):
@@ -203,25 +235,17 @@ def test_render_curve_hub_switches_to_selected_asset_class_tabs(monkeypatch):
     fake_st.session_state["curve_hub_asset_class"] = "FX Forwards"
     rates_adapter = DummyRatesAdapter()
     fx_adapter = DummyFxAdapter()
-    render_calls = []
 
     monkeypatch.setattr(hub, "st", fake_st)
     monkeypatch.setattr(hub, "_build_adapters", lambda: {"Rates": rates_adapter, "FX Forwards": fx_adapter})
     monkeypatch.setattr(hub, "_render_curve_browser_styles", lambda: None)
-    monkeypatch.setattr(hub, "_curve_select_label", lambda record: record["curve_key"])
-    monkeypatch.setattr(hub, "_curve_detail_text", lambda record: f"{record['curve_key']} detail")
-    monkeypatch.setattr(
-        hub,
-        "_render_curve_view",
-        lambda adapter, selected_key, date_options, selected_date_str: render_calls.append(
-            (adapter.asset_class, selected_key, selected_date_str)
-        ),
-    )
-    monkeypatch.setattr(hub, "_render_refresh_controls", lambda *args, **kwargs: None)
+    monkeypatch.setattr(hub, "_render_curve_view", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("shell should delegate view rendering")), raising=False)
+    monkeypatch.setattr(hub, "_render_refresh_controls", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("shell should delegate refresh rendering")), raising=False)
 
     hub.render_curve_hub_tab()
 
     assert fake_st.tabs_calls == [["View", "Refresh"]]
     assert fx_adapter.list_records_calls == 1
     assert fx_adapter.load_dates_calls == ["USDCNH"]
-    assert render_calls == [("fx_forwards", "USDCNH", "2026-07-03")]
+    assert fx_adapter.render_view_calls == [("USDCNH", {"2026-07-03": date(2026, 7, 3)}, "2026-07-03")]
+    assert len(fx_adapter.render_refresh_calls) == 1
