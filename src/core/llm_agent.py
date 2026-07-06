@@ -51,9 +51,16 @@ You have access to real-time market data (Bloomberg), historical data (MariaDB),
 - Commodities: XAU Curncy (gold), XAG Curncy (silver), CO1 Comdty (oil)
 """
 
+PLAIN_CHAT_SYSTEM_PROMPT = """You are a senior Macro Finance Analyst assistant embedded in the Pikachu dashboard.
+
+Answer clearly and concisely using the context provided by the user. Do not claim to have used live tools or database access unless tool results are explicitly shown in the conversation.
+"""
+
 
 def build_system_prompt(provider: BaseProvider) -> str:
     """Build system prompt, injecting tool catalog for non-native-tool providers."""
+    if not provider.config.agent_mode:
+        return PLAIN_CHAT_SYSTEM_PROMPT.strip()
     reg = get_registry()
     if provider.supports_native_tools():
         catalog = ""

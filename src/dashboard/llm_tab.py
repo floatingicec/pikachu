@@ -2,7 +2,7 @@ import streamlit as st
 import plotly.graph_objects as go
 from src.strategies.central_bank_nlp import get_central_bank_sentiment, get_rolling_sentiment_timeseries
 from src.core.llm_agent import run_agent, stream_agent, build_messages
-from src.core.llm_providers import load_provider_config
+from src.core.llm_providers import build_models_endpoint_url, list_provider_models, load_provider_config
 
 _HISTORY_KEY = "llm_chat_history"
 
@@ -18,13 +18,33 @@ def _render_chat_history() -> None:
             st.write(msg["content"])
 
 
-def _build_agent_config(provider: str, model: str, temperature: float, max_tokens: int):
+def _build_agent_config(
+    provider: str,
+    model: str,
+    temperature: float,
+    max_tokens: int,
+    custom_base_url: str = "",
+    custom_api_key: str = "",
+    agent_mode: bool = True,
+    streaming: bool = True,
+):
     return load_provider_config(
         provider=provider,
         model=model,
         temperature=temperature,
         max_tokens=max_tokens,
+        custom_base_url=custom_base_url,
+        custom_api_key=custom_api_key,
+        agent_mode=agent_mode,
+        streaming=streaming,
     )
+
+
+def _ensure_custom_provider_defaults() -> None:
+    st.session_state.setdefault("llm_custom_base_url", "http://localhost:11434/v1")
+    st.session_state.setdefault("llm_custom_api_key", "")
+    st.session_state.setdefault("llm_custom_agent_mode", False)
+    st.session_state.setdefault("llm_custom_streaming", False)
 
 
 def _call_agent_stream(messages, config):
@@ -32,6 +52,10 @@ def _call_agent_stream(messages, config):
     Stream an LLM response. Yields text chunks. Falls back to a non-streaming
     call if the provider / model does not support streaming.
     """
+    if not getattr(config, "streaming", True):
+        text, _ = run_agent(messages, config)
+        yield text
+        return
     try:
         for chunk in stream_agent(messages, config):
             yield chunk
@@ -51,14 +75,15 @@ def _active_provider_block() -> None:
     Render the provider/model/temperature controls and remember them in
     ``st.session_state`` so the chat input below can read them.
     """
-    providers = ["deepseek", "openai", "anthropic", "minimax", "groq", "ollama"]
+    providers = ["openai", "deepseek", "anthropic", "minimax", "groq", "ollama", "custom"]
     provider_labels = {
-        "deepseek": "DeepSeek",
         "openai": "OpenAI",
+        "deepseek": "DeepSeek",
         "anthropic": "Anthropic",
         "minimax": "MiniMax",
         "groq": "Groq",
         "ollama": "Ollama (local)",
+        "custom": "Custom",
     }
 
     c1, c2, c3 = st.columns([1, 1, 1])
@@ -69,22 +94,105 @@ def _active_provider_block() -> None:
             format_func=lambda k: provider_labels.get(k, k),
             key="llm_provider",
         )
+    custom_base_url = ""
+    custom_api_key = ""
+    agent_mode = True
+    streaming = True
     with c2:
         model = st.text_input("Model (optional)", value="", key="llm_model")
     with c3:
         temperature = st.slider("Temperature", 0.0, 1.5, 0.3, 0.05, key="llm_temperature")
+
+    if provider_key == "custom":
+        _ensure_custom_provider_defaults()
+        cc1, cc2, cc3 = st.columns([2, 1, 1])
+        with cc1:
+            custom_base_url = st.text_input(
+                "Base URL",
+                key="llm_custom_base_url",
+                help="OpenAI-compatible endpoint root, for example http://localhost:4000/v1",
+            )
+        with cc2:
+            st.selectbox(
+                "LLM format",
+                ["OpenAI-compatible"],
+                key="llm_custom_format",
+                help="Anthropic-compatible custom endpoints can be added later.",
+            )
+        with cc3:
+            custom_api_key = st.text_input(
+                "API key",
+                type="password",
+                key="llm_custom_api_key",
+            )
+
+        st.caption(f"Model discovery endpoint: `{build_models_endpoint_url(custom_base_url)}`")
+        agent_mode = st.checkbox(
+            "Agent tools",
+            key="llm_custom_agent_mode",
+            help="Enable dashboard tool-calling prompts. Leave off if the provider blocks agent/tool instructions.",
+        )
+        streaming = st.checkbox(
+            "Streaming",
+            key="llm_custom_streaming",
+            help="Enable token streaming. Leave off if the provider blocks streaming/SSE requests.",
+        )
+
+        fetch_cols = st.columns([1, 3])
+        with fetch_cols[0]:
+            fetch_models = st.button("Fetch Models", key="llm_fetch_models")
+        with fetch_cols[1]:
+            fetched_models = st.session_state.get("llm_custom_models", [])
+            if fetched_models:
+                model = st.selectbox(
+                    "Available models",
+                    fetched_models,
+                    index=fetched_models.index(model) if model in fetched_models else 0,
+                    key="llm_custom_model_select",
+                )
+
+        if fetch_models:
+            try:
+                probe_config = _build_agent_config(
+                    provider="custom",
+                    model=model,
+                    temperature=float(temperature),
+                    max_tokens=128,
+                    custom_base_url=custom_base_url,
+                    custom_api_key=custom_api_key,
+                    agent_mode=agent_mode,
+                    streaming=streaming,
+                )
+                models = list_provider_models(probe_config)
+                st.session_state["llm_custom_models"] = models
+                if models:
+                    st.success(f"Found {len(models)} model(s).")
+                    st.rerun()
+                else:
+                    st.warning("No models returned from the custom endpoint.")
+            except Exception as exc:
+                st.error(f"Could not fetch models: {exc}")
 
     max_tokens = st.number_input(
         "Max tokens", min_value=128, max_value=8192, value=2048, step=128, key="llm_max_tokens"
     )
 
     try:
-        config = _build_agent_config(provider_key, model, float(temperature), int(max_tokens))
+        config = _build_agent_config(
+            provider_key,
+            model,
+            float(temperature),
+            int(max_tokens),
+            custom_base_url=custom_base_url,
+            custom_api_key=custom_api_key,
+            agent_mode=agent_mode,
+            streaming=streaming,
+        )
     except Exception as exc:
         st.error(f"Failed to build provider config: {exc}")
         config = None
 
-    if config is not None and not config.api_key and provider_key not in ("ollama",):
+    if config is not None and not config.api_key and provider_key not in ("ollama", "custom"):
         st.warning(
             f"⚠️ No API key found in environment for **{provider_labels[provider_key]}**. "
             f"Set `{provider_key.upper()}_API_KEY` to enable live LLM responses."

@@ -16,9 +16,13 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any, Dict, Generator, List, Optional, Tuple
+
+import httpx
 
 from src.core.llm_tools import ToolCall, ToolResult
 
@@ -35,12 +39,14 @@ class ProviderConfig:
     model: str
     temperature: float = 0.3
     max_tokens: int = 2048
+    agent_mode: bool = True
+    streaming: bool = True
 
 
 # Default model lists per provider
 PROVIDER_MODELS: Dict[str, List[str]] = {
-    "openai":    ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo"],
-    "anthropic": ["claude-sonnet-4-5", "claude-3-5-haiku-20241022", "claude-3-opus-20240229"],
+    "openai":    ["claude-sonnet-4-6", "claude-opus-4-6", "gpt-oss-120b-medium", "gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo"],
+    "anthropic": ["claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022", "claude-3-opus-20240229"],
     "gemini":    ["gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash"],
     "groq":      ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"],
     "deepseek":  ["deepseek-chat", "deepseek-reasoner"],
@@ -63,7 +69,8 @@ PROVIDER_BASE_URLS: Dict[str, str] = {
 
 def load_provider_config(provider: str, model: str = "",
                          temperature: float = 0.3, max_tokens: int = 2048,
-                         custom_base_url: str = "", custom_api_key: str = "") -> ProviderConfig:
+                         custom_base_url: str = "", custom_api_key: str = "",
+                         agent_mode: bool = True, streaming: bool = True) -> ProviderConfig:
     """Build a ProviderConfig from environment variables.
 
     For 'custom' provider, use custom_base_url and custom_api_key overrides.
@@ -91,6 +98,8 @@ def load_provider_config(provider: str, model: str = "",
             model=model or "custom-model",
             temperature=temperature,
             max_tokens=max_tokens,
+            agent_mode=agent_mode,
+            streaming=streaming,
         )
 
     key_env = env_keys.get(provider, "")
@@ -107,7 +116,128 @@ def load_provider_config(provider: str, model: str = "",
         model=model or default_model,
         temperature=temperature,
         max_tokens=max_tokens,
+        agent_mode=True,
+        streaming=True,
     )
+
+
+def parse_model_list_response(payload: Any) -> List[str]:
+    """Extract model ids from OpenAI-compatible model-list payloads."""
+    if payload is None:
+        return []
+    if hasattr(payload, "model_dump"):
+        payload = payload.model_dump()
+    elif hasattr(payload, "dict"):
+        payload = payload.dict()
+
+    if isinstance(payload, dict):
+        data = payload.get("data", payload)
+    else:
+        data = getattr(payload, "data", payload)
+    models: List[str] = []
+    if not isinstance(data, list):
+        return models
+
+    for item in data:
+        model_id = ""
+        if isinstance(item, dict):
+            model_id = str(item.get("id") or item.get("name") or "").strip()
+        else:
+            model_id = str(getattr(item, "id", "") or getattr(item, "name", "") or "").strip()
+        if model_id:
+            models.append(model_id)
+    return models
+
+
+def explain_provider_error_body(body: str) -> str:
+    if not body:
+        return ""
+    if "密码错误" in body:
+        return "Remote gateway says password/API key is incorrect (密码错误)."
+    return ""
+
+
+def normalize_openai_compatible_base_url(base_url: str) -> str:
+    clean = (base_url or "").strip().rstrip("/")
+    for suffix in ("/chat/completions", "/models"):
+        if clean.endswith(suffix):
+            return clean[:-len(suffix)]
+    return clean
+
+
+def build_models_endpoint_url(base_url: str) -> str:
+    clean = normalize_openai_compatible_base_url(base_url)
+    if not clean:
+        return ""
+    if clean.endswith("/v1"):
+        return f"{clean}/models"
+    return f"{clean}/v1/models"
+
+
+def _load_windows_cert_store(context: ssl.SSLContext) -> None:
+    enum_certificates = getattr(ssl, "enum_certificates", None)
+    if enum_certificates is None:
+        return
+    for store in ("ROOT", "CA"):
+        try:
+            certificates = enum_certificates(store)
+        except Exception:
+            continue
+        for cert, encoding, _trust in certificates:
+            try:
+                if encoding == "x509_asn":
+                    context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(cert))
+                elif encoding == "x509_pem":
+                    pem = cert.decode("ascii") if isinstance(cert, bytes) else cert
+                    context.load_verify_locations(cadata=pem)
+            except Exception:
+                continue
+
+
+def _build_openai_compatible_ssl_context(base_url: str) -> ssl.SSLContext | bool:
+    if not (base_url or "").lower().startswith("https://"):
+        return True
+    context = ssl.create_default_context()
+    _load_windows_cert_store(context)
+    # Some Cloudflare-fronted OpenAI-compatible gateways fail with ASN1 errors
+    # on this conda/OpenSSL TLS 1.3 path; TLS 1.2 reaches the same endpoint cleanly.
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
+def build_openai_compatible_http_client(base_url: str, timeout: float = 20.0, **kwargs: Any) -> httpx.Client:
+    return httpx.Client(
+        verify=_build_openai_compatible_ssl_context(base_url),
+        timeout=timeout,
+        **kwargs,
+    )
+
+
+def list_provider_models(config: ProviderConfig, timeout: float = 5.0) -> List[str]:
+    """Fetch available model ids from OpenAI-compatible /models endpoints."""
+    endpoint = build_models_endpoint_url(config.base_url)
+    base_url = normalize_openai_compatible_base_url(config.base_url)
+    if endpoint:
+        headers = {"Accept": "application/json"}
+        if config.api_key:
+            headers["Authorization"] = f"Bearer {config.api_key}"
+        try:
+            with build_openai_compatible_http_client(base_url, timeout=timeout, headers=headers) as client:
+                response = client.get(endpoint)
+                response.raise_for_status()
+                payload = response.json()
+            return parse_model_list_response(payload)
+        except Exception as exc:
+            raise RuntimeError(f"Could not fetch models from {endpoint}: {exc}") from exc
+
+    provider = get_provider(config)
+    if not hasattr(provider, "_client"):
+        return []
+    client = provider._client()
+    if not hasattr(client, "models"):
+        return []
+    response = client.models.list()
+    return parse_model_list_response(response)
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +286,7 @@ class OpenAICompatProvider(BaseProvider):
 
     def _client(self):
         from openai import OpenAI
-        base_url = self.config.base_url
+        base_url = normalize_openai_compatible_base_url(self.config.base_url)
         # Route requests to the local proxy if pointing to official endpoints
         if not base_url or "api.openai.com" in base_url or "api.deepseek.com" in base_url or "api.groq.com" in base_url:
             base_url = "http://nas-cy:8045/v1"
@@ -164,19 +294,63 @@ class OpenAICompatProvider(BaseProvider):
         default_headers = {}
         if "nas-cy" in base_url or "rosematcha" in base_url:
             default_headers["cf-aig-authorization"] = "Bearer d3ce599543e49635db67eb5a5359a60e"
+
+        api_key = self.config.api_key
+        if not api_key:
+            if self.config.provider == "ollama":
+                api_key = "ollama"
+            elif self.config.provider == "custom":
+                raise RuntimeError("Custom provider API key is required.")
+            else:
+                raise RuntimeError(f"{self.config.provider} API key is required.")
             
         return OpenAI(
-            api_key=self.config.api_key or "sk-9c32dfc4b36f4047b8a8d6c5927c1d2a",
+            api_key=api_key,
             base_url=base_url,
-            default_headers=default_headers
+            default_headers=default_headers,
+            http_client=build_openai_compatible_http_client(base_url, timeout=20.0),
+            timeout=20.0,
+            max_retries=0,
         )
 
     def supports_native_tools(self) -> bool:
         no_native = {"minimax", "ollama", "custom"}
         return self.config.provider not in no_native
 
+    def _direct_chat_completion(self, messages: List[Dict], stream: bool) -> Any:
+        base_url = normalize_openai_compatible_base_url(self.config.base_url)
+        endpoint = f"{base_url}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self.config.api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "model": self.config.model,
+            "messages": messages,
+            "temperature": self.config.temperature,
+            "max_tokens": self.config.max_tokens,
+            "stream": stream,
+        }
+        with build_openai_compatible_http_client(base_url, timeout=20.0, headers=headers) as client:
+            response = client.post(endpoint, json=payload)
+            response.raise_for_status()
+            data = response.json()
+        choices = []
+        for choice in data.get("choices", []):
+            message = choice.get("message", {}) or {}
+            choices.append(
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        role=message.get("role", "assistant"),
+                        content=message.get("content") or "",
+                        tool_calls=message.get("tool_calls"),
+                    ),
+                    finish_reason=choice.get("finish_reason"),
+                )
+            )
+        return SimpleNamespace(choices=choices, raw=data)
+
     def chat_completion(self, messages, tools=None, stream=True):
-        client = self._client()
         cleaned_messages = []
         for msg in messages:
             cleaned = {}
@@ -196,6 +370,22 @@ class OpenAICompatProvider(BaseProvider):
                 if "content" not in cleaned or cleaned["content"] is None:
                     cleaned["content"] = ""
             cleaned_messages.append(cleaned)
+
+        if self.config.provider == "custom" and not stream:
+            try:
+                return self._direct_chat_completion(cleaned_messages, stream=False)
+            except Exception as exc:
+                body = ""
+                if hasattr(exc, "response") and hasattr(exc.response, "text"):
+                    body = exc.response.text[:500]
+                explanation = explain_provider_error_body(body)
+                if explanation:
+                    body = f"{body} | {explanation}"
+                raise RuntimeError(
+                    f"LLM call to {self.config.provider}/{self.config.model} failed: {exc}  body={body}"
+                ) from exc
+
+        client = self._client()
 
         kwargs: Dict[str, Any] = dict(
             model=self.config.model,
@@ -220,6 +410,9 @@ class OpenAICompatProvider(BaseProvider):
                     f"Gemini proxy (Docker/Cloudflare) returned metadata instead of response "
                     f"for model '{self.config.model}'. Try a different model or check the proxy."
                 ) from exc
+            explanation = explain_provider_error_body(body)
+            if explanation:
+                body = f"{body} | {explanation}"
             raise RuntimeError(
                 f"LLM call to {self.config.provider}/{self.config.model} failed: {exc}  body={body}"
             ) from exc
