@@ -40,6 +40,7 @@ class FuturesCurvePricer:
                 tickers = [f"{prefix}{i} Comdty" for i in range(1, 13)]
                 df_bbg = bw.bdp_cached(tickers, ["PX_LAST"])
                 if df_bbg is not None and not df_bbg.empty:
+                    df_bbg = df_bbg.reindex(tickers)
                     df_bbg = df_bbg.reset_index()
                     df_bbg.columns = ['Contract', 'Price']
                     df_bbg['Month_Offset'] = range(len(df_bbg))

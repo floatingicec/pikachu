@@ -14,6 +14,8 @@ from src.dashboard.utils import load_data_from_db
 
 def render_commodity_tab():
     """Render the Commodity Monitor Tab."""
+    from src.dashboard.widgets.regime_badge import render_regime_badge
+    render_regime_badge()
     st.markdown("### 🛢️ Commodity Monitor")
     st.markdown("*Futures Curves, Spreads, Fundamentals & Precious Metals Models*")
     st.markdown("---")
@@ -22,7 +24,9 @@ def render_commodity_tab():
         "📈 Futures Curves",
         "⚖️ Spreads & RV",
         "📊 Fundamentals",
-        "✨ Precious Metals"
+        "✨ Precious Metals",
+        "🫧 Gold Bubble",
+        "🧭 Dislocations"
     ])
     
     with sub_tabs[0]:
@@ -33,6 +37,10 @@ def render_commodity_tab():
         render_fundamentals_tab()
     with sub_tabs[3]:
         render_precious_metals_tab()
+    with sub_tabs[4]:
+        render_gold_bubble_monitor_tab()
+    with sub_tabs[5]:
+        render_commodity_dislocation_tab()
 
 def render_futures_curve_tab():
     st.markdown("#### 📈 Futures Curve Structure")
@@ -77,13 +85,8 @@ def render_futures_curve_tab():
                 if curve_df['Contract'].str.startswith('Month ').any():
                     curve_df['Contract'] = curve_df['Contract'].apply(get_rolling_month)
             except Exception as e:
-                st.error(f"Error loading {commodity} curve from DB: {e}. Using mock data fallback.")
-                import numpy as np
-                base_price = 70.0 if commodity == "WTI" else 100.0
-                curve_df = pd.DataFrame({
-                    'Contract': [f"Month {i}" for i in range(1, 13)],
-                    'Price': [base_price + np.random.normal(0, 2) + i * 0.5 for i in range(1, 13)]
-                })
+                st.warning(f"Error loading {commodity} curve from DB: {e}. Falling back to Bloomberg/Pricer curve.")
+                curve_df = pricer.get_futures_curve(commodity)
                 
             state = pricer.get_curve_state(curve_df)
             roll_yield = pricer.calculate_roll_yield(curve_df, months_out=3)
@@ -223,6 +226,7 @@ def render_fundamentals_tab():
         with st.spinner("Loading inventory data..."):
             try:
                 table_name = f"inventory_{inv_com.lower().replace(' ', '_')}_{inv_src.lower()}"
+                weeks = 104
                 raw_df = load_data_from_db('pikachu_v2', table_name, limit=weeks*7) # Assuming daily db for weekly data approx
                 
                 if raw_df.empty:
@@ -295,11 +299,18 @@ def render_fundamentals_tab():
         st.plotly_chart(fig2, width='stretch')
 
 def render_precious_metals_tab():
-    st.markdown("#### ✨ Precious Metals Macro Model")
-    
+    st.markdown("#### ? Precious Metals Macro Model")
+
     pricer = PreciousMetalsPricer()
-    df = pricer.get_macro_drivers(days=500)
-    
+    with st.spinner("Fetching macro model data..."):
+        try:
+            df = pricer.get_macro_drivers(days=500)
+            if df is None or df.empty:
+                raise ValueError("Macro drivers DataFrame is empty.")
+        except Exception as e:
+            st.error(f"Error loading Precious Metals Macro Model: {e}")
+            return
+
     st.markdown("##### Gold Fair Value vs Real Rates & DXY")
     
     col1, col2, col3 = st.columns(3)
@@ -326,4 +337,61 @@ def render_precious_metals_tab():
                          
     fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", 
                       plot_bgcolor="rgba(0,0,0,0.05)", height=500)
+    st.plotly_chart(fig, width='stretch')
+
+
+def render_gold_bubble_monitor_tab():
+    st.markdown("#### 🫧 Gold LPPLS Bubble Monitor")
+    st.caption("BNP-inspired Phase 1 proxy: rolling acceleration, trend extension, and volatility-adjusted bubble confidence.")
+
+    from src.risk.gold_lppls_monitor import get_gold_bubble_monitor
+
+    lookback = st.slider("History (days)", 252, 1500, 900, key="gold_bubble_days")
+    window = st.slider("Bubble window", 63, 252, 126, key="gold_bubble_window")
+
+    with st.spinner("Computing gold bubble confidence..."):
+        df = get_gold_bubble_monitor(days=lookback, window=window)
+
+    if df.empty:
+        st.info("Gold bubble monitor needs XAU Curncy price history in daily_prices. No usable data was found.")
+        return
+
+    latest = df.iloc[-1]
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Bubble Confidence", f"{latest['confidence']:.0%}")
+    col2.metric("Regime", latest["regime"])
+    col3.metric("Drawdown From Peak", f"{latest['drawdown_from_peak']:.1%}")
+
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.05, row_heights=[0.65, 0.35])
+    fig.add_trace(go.Scatter(x=df["date"], y=df["price"], name="Gold", line=dict(color="#ffbe0b")), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df["date"], y=df["confidence"], name="Confidence", line=dict(color="#00d4ff")), row=2, col=1)
+    fig.add_hline(y=0.1, line_dash="dot", line_color="#78909c", row=2, col=1)
+    fig.add_hline(y=0.7, line_dash="dot", line_color="#ff1744", row=2, col=1)
+    fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0.05)", height=520)
+    fig.update_yaxes(title_text="Price", row=1, col=1)
+    fig.update_yaxes(title_text="Confidence", tickformat=".0%", row=2, col=1)
+    st.plotly_chart(fig, width='stretch')
+
+
+def render_commodity_dislocation_tab():
+    st.markdown("#### 🧭 Commodity Dislocation Monitor")
+    st.caption("Latest relative-value z-scores across available gold, silver, copper, WTI, and Brent inputs.")
+
+    from src.risk.commodity_dislocation_monitor import get_commodity_dislocations
+
+    lookback = st.slider("Z-score lookback", 63, 500, 252, key="commodity_dislocation_lookback")
+    with st.spinner("Computing commodity dislocations..."):
+        df = get_commodity_dislocations(lookback=lookback)
+
+    if df.empty:
+        st.info("Commodity dislocation monitor needs at least two covered commodity histories in daily_prices. No usable data was found.")
+        return
+
+    st.dataframe(df, width='stretch', hide_index=True)
+    colors = ["#ff1744" if z > 1.5 else "#00c853" if z < -1.5 else "#78909c" for z in df["z_score"]]
+    fig = go.Figure()
+    fig.add_trace(go.Bar(x=df["metric"], y=df["z_score"], marker_color=colors, text=df["z_score"].round(2), textposition="outside"))
+    fig.add_hline(y=1.5, line_dash="dot", line_color="#ff1744")
+    fig.add_hline(y=-1.5, line_dash="dot", line_color="#00c853")
+    fig.update_layout(title="Commodity Relative-Value Z-Scores", template="plotly_dark", height=380, yaxis_title="Z-Score")
     st.plotly_chart(fig, width='stretch')

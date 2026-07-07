@@ -12,13 +12,25 @@ from sklearn.preprocessing import StandardScaler
 
 from src.core.cfg_base import sql_string
 
+# Improved PCA Universe (all available with data in daily_prices)
 SYMBOLS: List[str] = [
     "SPX Index",
-    "USGG10YR Index",
-    "DXY Curncy",
-    "XAU Curncy",
+    "RTY Index",
+    "TLT US Equity",
+    "HYG US Equity",
+    "VIX Index",
+    "MOVE Index",
+    "CL1 Comdty",
+    "HG1 Comdty",
     "EURUSD Curncy",
-    "USGG2YR Index",
+    "DXY Curncy"
+]
+
+# Safe-haven assets whose returns are inverted to align positive loadings to Risk-On
+INVERT_SYMBOLS: List[str] = [
+    "DXY Curncy",
+    "VIX Index",
+    "MOVE Index"
 ]
 
 PCA_WINDOW: int = 63
@@ -115,10 +127,10 @@ def compute_pca_regime(
         if divergent_ratio > 0.4:
             label = "Divergent"
             strength = 1.0 - divergent_ratio
-        elif pc1_val > 0 and alignment > 0.6:
+        elif pc1_val > 0 and alignment >= 0.6:
             label = "Risk-On"
             strength = min(pc1_val / 3.0, 1.0) * alignment
-        elif pc1_val < 0 and alignment > 0.6:
+        elif pc1_val < 0 and alignment >= 0.6:
             label = "Risk-Off"
             strength = min(abs(pc1_val) / 3.0, 1.0) * alignment
         else:
@@ -143,7 +155,9 @@ def get_regime_history(lookback_days: int = DEFAULT_LOOKBACK) -> pd.DataFrame:
 
     Returns columns: date, regime_label, pc1_score, pc1_explained_var, regime_strength.
     """
-    raw = fetch_regime_data(lookback_days * 2)
+    # Always fetch enough history to cover lookback_days + window buffer
+    fetch_days = max(lookback_days * 2, lookback_days + PCA_WINDOW + 30)
+    raw = fetch_regime_data(fetch_days)
     if raw.empty:
         return pd.DataFrame()
 
@@ -152,6 +166,14 @@ def get_regime_history(lookback_days: int = DEFAULT_LOOKBACK) -> pd.DataFrame:
         index="trade_date", columns="symbol", values="return"
     ).dropna(how="all")
     returns_wide = returns_wide[sorted(returns_wide.columns)]
+
+    # Invert returns of safe-haven/inverse assets to align loadings
+    for c in INVERT_SYMBOLS:
+        if c in returns_wide.columns:
+            returns_wide[c] = -returns_wide[c]
+
+    # Drop any rows with NaN to ensure standard scaling has no missing values
+    returns_wide = returns_wide.dropna(how="any")
 
     result = compute_pca_regime(returns_wide, window=PCA_WINDOW)
 

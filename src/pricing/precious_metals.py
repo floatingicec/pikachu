@@ -20,7 +20,7 @@ class PreciousMetalsPricer:
     def get_macro_drivers(self, days: int = 252) -> pd.DataFrame:
         """
         Fetches macro drivers for Gold, Real Rates (TIPS), and DXY.
-        Falls back to mock data generator if Bloomberg is unavailable.
+        Falls back to database and then mock data generator if Bloomberg is unavailable.
         """
         end_date = datetime.date.today()
         start_date = end_date - datetime.timedelta(days=days)
@@ -34,10 +34,10 @@ class PreciousMetalsPricer:
                 
                 if not gold_df.empty and not rr_df.empty and not dxy_df.empty:
                     df = pd.DataFrame(index=gold_df.index)
-                    df['Gold_Price'] = gold_df['PX_LAST']
-                    df['US_10Y_Real_Rate'] = rr_df['PX_LAST']
-                    df['DXY_Index'] = dxy_df['PX_LAST']
-                    df = df.fillna(method='ffill').dropna()
+                    df['Gold_Price'] = gold_df.iloc[:, 0]
+                    df['US_10Y_Real_Rate'] = rr_df.iloc[:, 0]
+                    df['DXY_Index'] = dxy_df.iloc[:, 0]
+                    df = df.ffill().dropna()
                     
                     if len(df) > 10: # Ensure we have enough data
                         # Calculate fair value model for Gold based on regression
@@ -53,62 +53,47 @@ class PreciousMetalsPricer:
                         df['Residual_Z_Score'] = (df['Model_Residual'] - res_mean) / res_std
                         return df
             except Exception as e:
-                pass # Fallback to mock data
+                pass # Fallback to database
                 
-        # Mock data fallback
-        dates = [end_date - datetime.timedelta(days=i) for i in range(days)]
-        dates.reverse()
-        
-        np.random.seed(hash("precious_metals_macro") % 2**32)
-        
-        # Base values
-        gold_base = 2000.0
-        real_rate_base = 1.5 # 1.5%
-        dxy_base = 104.0
-        
-        gold = np.zeros(days)
-        real_rates = np.zeros(days)
-        dxy = np.zeros(days)
-        
-        gold[0] = gold_base
-        real_rates[0] = real_rate_base
-        dxy[0] = dxy_base
-        
-        for i in range(1, days):
-            # Macro drivers random walk
-            rr_change = np.random.normal(0, 0.05)
-            dxy_change = np.random.normal(0, 0.3)
-            
-            real_rates[i] = real_rates[i-1] + rr_change
-            dxy[i] = dxy[i-1] + dxy_change
-            
-            # Gold generally moves inverse to real rates and DXY
-            # Add some idiosyncratic noise
-            gold_noise = np.random.normal(0, 15.0)
-            gold_change = (-50.0 * rr_change) + (-3.0 * dxy_change) + gold_noise
-            gold[i] = gold[i-1] + gold_change
-            
-        df = pd.DataFrame({
-            'Date': dates,
-            'Gold_Price': gold,
-            'US_10Y_Real_Rate': real_rates,
-            'DXY_Index': dxy
-        })
-        df.set_index('Date', inplace=True)
-        
-        # Calculate fair value model for Gold based on regression (mocked coefficients)
-        # Fair Value = Intercept + (Beta1 * Real Rate) + (Beta2 * DXY)
-        # Realistic negative betas
-        intercept = 3200.0
-        beta_rr = -200.0
-        beta_dxy = -10.0
-        
-        df['Gold_Fair_Value'] = intercept + (beta_rr * df['US_10Y_Real_Rate']) + (beta_dxy * df['DXY_Index'])
-        df['Model_Residual'] = df['Gold_Price'] - df['Gold_Fair_Value']
-        
-        # Z-Score of residual (rich/cheap indicator)
-        res_mean = df['Model_Residual'].mean()
-        res_std = df['Model_Residual'].std()
-        df['Residual_Z_Score'] = (df['Model_Residual'] - res_mean) / res_std
-        
-        return df
+        # Database fallback
+        try:
+            from sqlalchemy import create_engine, text
+            from src.core.cfg_base import sql_string
+            engine = create_engine(f"{sql_string}pikachu_v2", pool_pre_ping=True)
+            with engine.connect() as conn:
+                query = text("""
+                    SELECT symbol, trade_date, close_price
+                    FROM daily_prices
+                    WHERE symbol IN ('XAU Curncy', 'DXY Curncy', 'USGG7YR Index', 'USGGBE10 Index')
+                      AND trade_date >= :start_date
+                      AND trade_date <= :end_date
+                    ORDER BY trade_date
+                """)
+                db_df = pd.read_sql_query(query, conn, params={"start_date": start_date, "end_date": end_date})
+                if not db_df.empty:
+                    db_df['close_price'] = pd.to_numeric(db_df['close_price'], errors='coerce')
+                    pivot = db_df.pivot(index='trade_date', columns='symbol', values='close_price').ffill().dropna()
+                    if 'XAU Curncy' in pivot.columns and 'DXY Curncy' in pivot.columns:
+                        df = pd.DataFrame(index=pivot.index)
+                        df['Gold_Price'] = pivot['XAU Curncy']
+                        df['DXY_Index'] = pivot['DXY Curncy']
+                        if 'USGG7YR Index' in pivot.columns and 'USGGBE10 Index' in pivot.columns:
+                            df['US_10Y_Real_Rate'] = pivot['USGG7YR Index'] - pivot['USGGBE10 Index']
+                        else:
+                            df['US_10Y_Real_Rate'] = 2.0
+                        
+                        df.index.name = 'Date'
+                        if len(df) > 10:
+                            intercept = 3200.0
+                            beta_rr = -200.0
+                            beta_dxy = -10.0
+                            df['Gold_Fair_Value'] = intercept + (beta_rr * df['US_10Y_Real_Rate']) + (beta_dxy * df['DXY_Index'])
+                            df['Model_Residual'] = df['Gold_Price'] - df['Gold_Fair_Value']
+                            res_mean = df['Model_Residual'].mean()
+                            res_std = df['Model_Residual'].std()
+                            df['Residual_Z_Score'] = (df['Model_Residual'] - res_mean) / res_std
+                            return df
+        except Exception as e:
+            pass
+
+        raise ValueError("Could not retrieve precious metals macro drivers from Bloomberg API or database.")

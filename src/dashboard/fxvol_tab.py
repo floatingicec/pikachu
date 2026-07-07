@@ -15,6 +15,242 @@ from src.dashboard.fxvol_helpers import (
     styled_metric_row,
 )
 
+G10_CURRENCIES = {"USD", "EUR", "JPY", "GBP", "AUD", "NZD", "CAD", "CHF", "NOK", "SEK"}
+ASIA_FX_CURRENCIES = {"JPY", "CNH", "CNY", "HKD", "SGD", "KRW", "TWD", "INR", "IDR", "MYR", "THB", "PHP"}
+
+import math
+import numpy as np
+
+def norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+def garman_kohlhagen_price(spot: float, strike: float, vol: float, r_dom: float, r_for: float, t: float, option_type: str) -> float:
+    """
+    Calculate the Garman-Kohlhagen option price for foreign exchange options.
+    spot: current spot rate
+    strike: option strike
+    vol: volatility (e.g. 0.12 for 12%)
+    r_dom: domestic risk-free interest rate (e.g. 0.05 for 5%)
+    r_for: foreign risk-free interest rate (e.g. 0.03 for 3%)
+    t: time to maturity in years (e.g. 0.25 for 3 months)
+    option_type: 'call', 'put', 'digital_call', 'digital_put'
+    """
+    if t <= 0:
+        if option_type == 'call':
+            return max(spot - strike, 0.0)
+        elif option_type == 'put':
+            return max(strike - spot, 0.0)
+        elif option_type == 'digital_call':
+            return 100.0 if spot >= strike else 0.0
+        elif option_type == 'digital_put':
+            return 100.0 if spot <= strike else 0.0
+
+    d1 = (math.log(spot / strike) + (r_dom - r_for + 0.5 * vol**2) * t) / (vol * math.sqrt(t))
+    d2 = d1 - vol * math.sqrt(t)
+
+    if option_type == 'call':
+        price = spot * math.exp(-r_for * t) * norm_cdf(d1) - strike * math.exp(-r_dom * t) * norm_cdf(d2)
+    elif option_type == 'put':
+        price = strike * math.exp(-r_dom * t) * norm_cdf(-d2) - spot * math.exp(-r_for * t) * norm_cdf(-d1)
+    elif option_type == 'digital_call':
+        price = 100.0 * math.exp(-r_dom * t) * norm_cdf(d2)
+    elif option_type == 'digital_put':
+        price = 100.0 * math.exp(-r_dom * t) * norm_cdf(-d2)
+    else:
+        raise ValueError(f"Unknown option_type: {option_type}")
+    return price
+
+def _fxvol_tab_labels() -> list[str]:
+    return [
+        "Vol Monitor",
+        "RV Monitors",
+        "Curve Structure",
+        "Vol-Carry",
+        "Correlation",
+        "Options Scanners",
+        "Macro Carry Model",
+        "Vol Cone",
+        "Microstructure",
+    ]
+
+def _select_extreme_zscore_row(df: pd.DataFrame, z_col: str):
+    if z_col not in df.columns:
+        return None
+    valid = df.dropna(subset=[z_col])
+    if valid.empty:
+        return None
+    return valid.sort_values(z_col, key=lambda s: s.abs(), ascending=False).iloc[0]
+
+def _count_abs_zscore_above(values: pd.Series, threshold: float) -> int:
+    numeric = pd.to_numeric(values, errors="coerce")
+    return int((numeric.abs() > threshold).sum())
+
+def _pair_currencies(pair: str) -> set[str]:
+    clean = str(pair).upper().replace(" ", "").replace("CURNCY", "")
+    if len(clean) < 6:
+        return {clean}
+    return {clean[:3], clean[3:6]}
+
+def _filter_fx_pairs_by_group(pairs, group: str) -> list[str]:
+    if group == "All":
+        return list(pairs)
+    filtered = []
+    for pair in pairs:
+        currencies = _pair_currencies(pair)
+        is_g10 = currencies.issubset(G10_CURRENCIES)
+        is_asia = bool(currencies & ASIA_FX_CURRENCIES)
+        if group == "G10" and is_g10:
+            filtered.append(pair)
+        elif group == "EM" and not is_g10:
+            filtered.append(pair)
+        elif group == "Asia FX" and is_asia:
+            filtered.append(pair)
+    return filtered
+
+def _select_fx_cross_section_pairs(selected_pairs, all_pairs, group: str) -> list[str]:
+    if group == "All":
+        return list(selected_pairs)
+    source_pairs = list(all_pairs) or list(selected_pairs)
+    return _filter_fx_pairs_by_group(source_pairs, group)
+
+def _build_vol_cross_section_dataframe(
+    imp_df: pd.DataFrame,
+    hist_df: pd.DataFrame,
+    pairs,
+) -> pd.DataFrame:
+    rows = []
+    common_idx = imp_df.index.intersection(hist_df.index)
+    if common_idx.empty:
+        return pd.DataFrame()
+    imp_df = imp_df.loc[common_idx]
+    hist_df = hist_df.loc[common_idx]
+
+    import numpy as np
+    for pair in pairs:
+        if pair not in imp_df.columns or pair not in hist_df.columns:
+            continue
+        aligned = pd.DataFrame({
+            "implied": imp_df[pair],
+            "realized": hist_df[pair]
+        }).dropna()
+        if aligned.empty:
+            continue
+        latest_iv = aligned["implied"].iloc[-1]
+        latest_hv = aligned["realized"].iloc[-1]
+        ratio = latest_hv / latest_iv if latest_iv > 0 else np.nan
+        perf_days = (aligned["realized"] > aligned["implied"]).sum()
+        perf_pct = (perf_days / len(aligned)) * 100 if not aligned.empty else 0.0
+        
+        iv_mean = aligned["implied"].mean()
+        iv_std = aligned["implied"].std()
+        iv_z = (latest_iv - iv_mean) / iv_std if iv_std and iv_std > 0 else np.nan
+
+        rows.append({
+            "Pair": pair,
+            "Latest Implied Vol": round(latest_iv, 2),
+            "Latest Realized Vol": round(latest_hv, 2),
+            "Realized/Implied Ratio": round(ratio, 2) if not np.isnan(ratio) else np.nan,
+            "Performing Percent": round(perf_pct, 1),
+            "Implied Vol Z-Score": round(iv_z, 2) if not np.isnan(iv_z) else np.nan,
+        })
+    return pd.DataFrame(rows)
+
+def _summarize_vol_carry_history(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return pd.DataFrame()
+    # Sort by index (date) so the latest is last
+    df_sorted = df.sort_index()
+    # Drop duplicates keeping the last row per pair
+    pair_col = "pair" if "pair" in df_sorted.columns else "Pair"
+    summary = df_sorted.drop_duplicates(subset=[pair_col], keep="last").copy()
+    
+    def get_signal(val):
+        if pd.isna(val):
+            return "Neutral"
+        if val > 0.3:
+            return "Positive"
+        if val < -0.3:
+            return "Negative"
+        return "Neutral"
+        
+    summary["vol_carry_corr_signal"] = summary["vol_carry_corr"].apply(get_signal)
+    return summary
+
+def _build_fx_rv_pack(
+    fx_engine,
+    pairs,
+    selected_pair,
+    lookback,
+    lookback_years,
+    grid_starts,
+    grid_tenors,
+    fva_start,
+    fva_window,
+    fva_compare,
+    smile_tenor,
+    skew_tenor,
+    payoff_strike,
+    payoff_ko,
+    payoff_leverage,
+) -> dict:
+    """Run the full FX RV monitor pack from one user action."""
+    return {
+        "grid": fx_engine.compute_forward_vol_grid(
+            selected_pair,
+            start_months=grid_starts,
+            tenor_months=grid_tenors,
+            lookback=lookback,
+        ),
+        "fva": fx_engine.compute_fva_history(
+            selected_pair,
+            start_months=fva_start,
+            tenor_months=fva_window,
+            comparison_months=fva_compare,
+            lookback=lookback,
+        ),
+        "term": fx_engine.compute_term_structure_cross_section(
+            pairs,
+            lookback_years=lookback_years,
+        ),
+        "smile": fx_engine.compute_smile_percentile_heatmap(
+            pairs,
+            tenor=smile_tenor,
+            lookback_years=lookback_years,
+        ),
+        "butterfly": fx_engine.compute_butterfly_percentiles(
+            pairs,
+            lookback_years=lookback_years,
+        ),
+        "skew": fx_engine.compute_skew_dislocation_summary(
+            pairs,
+            tenor=skew_tenor,
+            lookback_years=lookback_years,
+        ),
+        "payoff": fx_engine.compute_vol_swap_payoff_profile(
+            strike_vol=payoff_strike,
+            realized_min=5.0,
+            realized_max=13.0,
+            leverage=payoff_leverage,
+            knockout_vol=payoff_ko,
+        ),
+    }
+
+def style_z_col(val):
+    if pd.isna(val): return ""
+    alpha = min(abs(val) / 3.0, 1.0) * 0.5
+    if val > 0:
+        return f"background-color: rgba(0, 200, 83, {alpha:.2f});"
+    else:
+        return f"background-color: rgba(255, 23, 72, {alpha:.2f});"
+
+def style_spread_col(val):
+    if pd.isna(val): return ""
+    alpha = min(abs(val) / 5.0, 1.0) * 0.5
+    if val > 0:
+        return f"background-color: rgba(255, 112, 67, {alpha:.2f});"
+    else:
+        return f"background-color: rgba(38, 166, 154, {alpha:.2f});"
+
 @st.cache_data(ttl=3600)
 def cached_fetch_implied_vol(pairs, tenors, lookback):
     from src.risk.vol_analyzer import get_vol_analyzer
@@ -129,22 +365,33 @@ def render_fxvol_tab():
 
     vol_tabs = st.tabs([
         "📈 Vol Monitor", 
-        "📊 Curve Structure", 
+        "📊 RV Monitors", 
         "💹 Vol-Carry", 
         "🔗 Correlation", 
         "🍦 Options Scanners", 
         "🌍 Macro Carry Model",
         "🌪️ Vol Cone", 
         "💧 Microstructure",
-        "🎯 Crowded Trade"
+        "ð¥ Crowded Trades"
     ])
 
     # ── Tab 1: Vol Monitor (sectioned layout) ──
     with vol_tabs[0]:
-        mon_tenor = st.selectbox(
-            "Tenor", [1, 2, 3, 6, 9, 12, 18, 24], index=0,
-            format_func=lambda x: f"{x}M", key="fxvol_mon_tenor",
-        )
+        st.subheader("Volatility Monitor")
+        st.caption("Cross-sectional view of implied vs. realized volatility across tenors.")
+
+        # Unified Tenor Control & Color coding Toggle
+        t_col1, t_col2 = st.columns([1, 1])
+        with t_col1:
+            mon_tenor = st.selectbox(
+                "Tenor", [1, 2, 3, 6, 9, 12, 18, 24], index=0,
+                format_func=lambda x: f"{x}M", key="fxvol_mon_tenor",
+            )
+        with t_col2:
+            color_by = st.radio(
+                "Color Table By", ["Z-score", "IV-HV Spread"], 
+                horizontal=True, key="fxvol_mon_color_by"
+            )
 
         def _mon_compute():
             imp = cached_fetch_implied_vol(sel_pairs, [mon_tenor], lookback)
@@ -159,55 +406,75 @@ def render_fxvol_tab():
             df = _build_mon_dataframe(imp_df, hist_df, sel_pairs, mon_tenor)
             if df.empty:
                 return None, "Insufficient data for monitor table."
-            return (df, imp_df, hist_df), None
+            
+            # Fetch Implied Vol Regime Heatmap data (10-year percentiles)
+            try:
+                regime_df = analyzer.compute_implied_vol_percentiles(sel_pairs, lookback_years=10)
+            except Exception:
+                regime_df = pd.DataFrame()
+
+            # Cross-section scatter data
+            cross_df = _build_vol_cross_section_dataframe(imp_df, hist_df, sel_pairs)
+
+            return (df, imp_df, hist_df, regime_df, cross_df), None
 
         def _mon_render(result):
-            df, imp_df, hist_df = result
+            import numpy as np
+            df, imp_df, hist_df, regime_df, cross_df = result
+            df = df.fillna(np.nan)
             z_col = "252d Z-score" if "252d Z-score" in df.columns else "70d Z-score"
-            extreme = (
-                df.dropna(subset=[z_col]).sort_values(z_col, key=lambda s: s.abs(),
-                                                     ascending=False).iloc[0]
-                if z_col in df.columns else None
-            )
+            extreme = _select_extreme_zscore_row(df, z_col)
+            
             tiles = [
                 (f"Most Extreme: {extreme['Pair']}",
                  f"Z={extreme[z_col]:+.2f}",
                  f"IV-HV={extreme['Diff (IV-HV)']:+.2f}",
                  None) if extreme is not None else ("Most Extreme", "—", None, None),
-                ("Mean IV", f"{df[f'Implied V{mon_tenor}M'].mean():.2f}", None, None),
-                ("Mean HV", f"{df[f'Hist V{mon_tenor}M'].mean():.2f}", None, None),
+                ("Mean IV", f"{df[f'Implied V{mon_tenor}M'].mean():.2f}%", None, None),
+                ("Mean HV", f"{df[f'Hist V{mon_tenor}M'].mean():.2f}%", None, None),
                 ("Pairs |Z|>2",
-                 f"{(df[z_col].abs() > 2).sum()}", None, None),
+                 f"{_count_abs_zscore_above(df[z_col], 2.0)}", None, None),
             ]
             styled_metric_row(tiles, columns=4)
 
+            # Styled Table & Z-score bar chart side by side
             data_col, chart_col = st.columns([1.2, 1])
             with data_col:
-                specs = {
-                    "Pair":               {"type": "text"},
-                    f"Implied V{mon_tenor}M": {"type": "number", "format": "%.2f"},
-                    f"Hist V{mon_tenor}M":    {"type": "number", "format": "%.2f"},
-                    "Diff (IV-HV)":       {"type": "number", "format": "%+.2f"},
-                    "70d Z-score":        {"type": "progress", "min": -3, "max": 3,
-                                           "format": "%+.2f"},
-                    "252d Z-score":       {"type": "progress", "min": -3, "max": 3,
-                                           "format": "%+.2f"},
-                }
+                # Apply styles based on toggle
+                styler = df.style
+                if color_by == "Z-score" and z_col in df.columns:
+                    styler = styler.map(style_z_col, subset=[z_col])
+                    if "70d Z-score" in df.columns:
+                        styler = styler.map(style_z_col, subset=["70d Z-score"])
+                elif color_by == "IV-HV Spread":
+                    styler = styler.map(style_spread_col, subset=["Diff (IV-HV)"])
+                
+                # Render formatted dataframe
                 st.dataframe(
-                    format_dataframe(df, specs),
-                    hide_index=True, width="stretch",
+                    styler.format({
+                        f"Implied V{mon_tenor}M": "{:.2f}%",
+                        f"Hist V{mon_tenor}M": "{:.2f}%",
+                        "Diff (IV-HV)": "{:+.2f}%",
+                        "70d Mean": "{:.2f}%",
+                        "70d SD": "{:.2f}%",
+                        "70d Z-score": "{:+.2f}",
+                        "252d Mean": "{:.2f}%",
+                        "252d SD": "{:.2f}%",
+                        "252d Z-score": "{:+.2f}",
+                    }),
+                    hide_index=True, use_container_width=True,
                 )
             with chart_col:
                 if z_col in df.columns:
                     valid = df.dropna(subset=[z_col])
                     if not valid.empty:
                         fig = go.Figure(data=[go.Bar(
-                            x=valid["Pair"], y=valid[z_col],
-                            marker_color=[
-                                "#ff1744" if v < -2 else "#00c853" if v > 2
-                                else "#78909c"
-                                for v in valid[z_col]
-                            ],
+                             x=valid["Pair"], y=valid[z_col],
+                             marker_color=[
+                                 "#ff1744" if v < -2 else "#00c853" if v > 2
+                                 else "#78909c"
+                                 for v in valid[z_col]
+                             ],
                         )])
                         fig.update_layout(
                             template="plotly_dark",
@@ -217,50 +484,225 @@ def render_fxvol_tab():
                         )
                         fig.add_hline(y=2, line_dash="dot", line_color="red")
                         fig.add_hline(y=-2, line_dash="dot", line_color="red")
-                        st.plotly_chart(fig, width="stretch")
+                        st.plotly_chart(fig, use_container_width=True)
 
-            st.markdown("---")
-            pair_chart = st.selectbox("Chart pair", sel_pairs, key="fxvol_mon_pair")
+            # Historical Line Chart for selected pair
+            st.markdown("### 📈 Historical Volatility Trend")
+            pair_chart = st.selectbox("Select Pair to Plot", sel_pairs, key="fxvol_mon_pair")
             _plot_iv_hv_chart({mon_tenor: imp_df}, {mon_tenor: hist_df},
                               pair_chart, mon_tenor)
 
+            # Cross-section scatter plot (Latest Implied vs Latest Realized)
+            if not cross_df.empty:
+                st.markdown("### 🎯 Implied vs. Realized Cross-Section")
+                fig_scatter = go.Figure()
+                
+                # Add scatter points
+                import numpy as np
+                fig_scatter.add_trace(go.Scatter(
+                    x=cross_df["Latest Implied Vol"],
+                    y=cross_df["Latest Realized Vol"],
+                    mode="markers+text",
+                    text=cross_df["Pair"],
+                    textposition="top center",
+                    marker=dict(size=10, color=cross_df["Realized/Implied Ratio"], 
+                                colorscale="Tealrose", showscale=True,
+                                colorbar=dict(title="HV/IV Ratio")),
+                    customdata=np.stack((cross_df["Pair"], cross_df["Realized/Implied Ratio"], cross_df["Implied Vol Z-Score"]), axis=-1),
+                    hovertemplate="<b>%{customdata[0]}</b><br>Implied: %{x}%<br>Realized: %{y}%<br>Ratio: %{customdata[1]:.2f}<br>IV Z-score: %{customdata[2]:.2f}<extra></extra>"
+                ))
+                
+                # Add Y=X identity line
+                min_val = min(cross_df["Latest Implied Vol"].min(), cross_df["Latest Realized Vol"].min()) * 0.9
+                max_val = max(cross_df["Latest Implied Vol"].max(), cross_df["Latest Realized Vol"].max()) * 1.1
+                fig_scatter.add_trace(go.Scatter(
+                    x=[min_val, max_val], y=[min_val, max_val],
+                    mode="lines", line=dict(color="rgba(255,255,255,0.3)", dash="dash"),
+                    name="HV = IV (VRP = 0)"
+                ))
+                
+                apply_plotly_theme(fig_scatter)
+                fig_scatter.update_layout(
+                    title=f"Cross-Section Scatter ({mon_tenor}M Tenor)",
+                    xaxis_title="Implied Volatility (%)",
+                    yaxis_title="Realized Volatility (%)",
+                    height=450,
+                    showlegend=False
+                )
+                st.plotly_chart(fig_scatter, use_container_width=True)
+
+            # Implied Vol Regime Heatmap
+            if not regime_df.empty:
+                st.markdown("### 🌡️ Implied Volatility Regime Heatmap")
+                st.caption("Current implied vol percentile relative to its 10-year history (red = rich/high, green = cheap/low).")
+                
+                fig_regime = go.Figure(data=go.Heatmap(
+                    x=regime_df.columns,
+                    y=regime_df.index,
+                    z=regime_df.values,
+                    colorscale="RdYlGn_r", # Green cheap, Red rich
+                    zmin=0, zmax=100,
+                    text=regime_df.values.round(0),
+                    texttemplate="%{text}%",
+                    hovertemplate="<b>%{y} %{x}</b><br>Percentile: %{z:.1f}%<extra></extra>"
+                ))
+                apply_plotly_theme(fig_regime)
+                fig_regime.update_layout(
+                    height=400,
+                    margin=dict(l=0, r=0, t=30, b=0),
+                    xaxis_title="Tenor",
+                    yaxis_title="Pair"
+                )
+                st.plotly_chart(fig_regime, use_container_width=True)
+
         render_panel("Vol Monitor", _mon_compute, _mon_render, panel_key="vol_mon")
 
-    # ── Tab 2: Curve Structure ──
+    # ── Tab 2: Relative Value (RV) Monitors ──
     with vol_tabs[1]:
-        st.subheader("Forward Vol Curve Structure")
-        st.caption("Implied vol curve across tenors with FVA forward vols and steepness Z-scores")
+        st.subheader("Relative Value (RV) Monitors")
+        st.caption("Cross-sectional RV tools: Forward Vol Grid, FVA, Term Structure, Skew, Smile, and Payoffs.")
 
-        # FIX: Expand the tenor dropdown to include 1M, 2M, 3M, 6M, 9M, 12M, 18M, 24M
-        tenors_sel = st.multiselect("Tenors (months)", [1, 2, 3, 6, 9, 12, 18, 24],
-                                    default=[1, 3, 6, 12], key="fxvol_tenors")
+        from src.risk.fx_analytics_engine import get_fx_analytics_engine
+        fx_engine = get_fx_analytics_engine()
 
-        if st.button("🔄 Build Curve", key="fxvol_curve_refresh"):
-            st.rerun()
+        def style_percentile_col(val):
+            if pd.isna(val): return ""
+            alpha = abs(val - 50) / 50.0 * 0.5
+            if val > 50:
+                return f"background-color: rgba(255, 23, 72, {alpha:.2f});" # red/rich
+            else:
+                return f"background-color: rgba(0, 200, 83, {alpha:.2f});" # green/cheap
 
-        with st.spinner("Building vol curves..."):
-            df_curve = analyzer.compute_curve_structure(sel_pairs, tenors_sel, lookback=lookback)
+        # Layout inputs for RV Pack
+        c1, c2, c3 = st.columns([1, 1, 2])
+        with c1:
+            rv_pair = st.selectbox("Select Pair", sel_pairs, key="fxvol_rv_pair")
+            lookback_years = st.slider("Percentile Lookback (Years)", 1, 10, 5, key="fxvol_rv_lb_y")
+            if st.button("🔄 Force Refresh Pack", key="fxvol_rv_refresh", use_container_width=True):
+                st.session_state["fxvol_rv_pack"] = None
+                st.rerun()
+        with c2:
+            smile_tenor = st.selectbox("Smile Tenor", ["1M", "3M", "6M", "1Y"], index=3, key="fxvol_rv_smile_t")
+            skew_tenor = st.selectbox("Skew Tenor", ["1M", "3M", "6M", "1Y"], index=3, key="fxvol_rv_skew_t")
+        with c3:
+            payoff_strike = st.slider("Payoff Strike Vol", 5.0, 20.0, 10.0, 0.1, key="fxvol_rv_payoff_strike")
+            payoff_ko = st.slider("Knock-Out Vol (0 to disable)", 0.0, 30.0, 15.0, 0.5, key="fxvol_rv_payoff_ko")
+            payoff_leverage = st.slider("Payoff Leverage", 0.5, 3.0, 1.0, 0.1, key="fxvol_rv_payoff_lev")
 
-        if df_curve.empty:
-            st.warning("No curve data available.")
-        else:
-            st.dataframe(df_curve, width='stretch', hide_index=True)
+        current_rv_params = {
+            "pairs": sorted(sel_pairs),
+            "selected_pair": rv_pair,
+            "lookback": lookback,
+            "lookback_years": lookback_years,
+            "smile_tenor": smile_tenor,
+            "skew_tenor": skew_tenor,
+            "payoff_strike": payoff_strike,
+            "payoff_ko": payoff_ko,
+            "payoff_leverage": payoff_leverage,
+        }
 
-            pair_curve = st.selectbox("Chart pair", sel_pairs, key="fxvol_curve_pair")
-            with st.spinner("Fetching curve data..."):
-                curve_df = analyzer.get_vol_curve_data(pair_curve, tenors_sel, lookback)
-            if not curve_df.empty:
-                fig3 = go.Figure()
-                fig3.add_trace(go.Scatter(x=curve_df["Tenor"], y=curve_df["Implied Vol"],
-                                          mode="lines+markers", name="Implied Vol",
-                                          line=dict(color="#00d2ff", width=3)))
-                fig3.add_trace(go.Scatter(x=curve_df["Tenor"], y=curve_df["Hist Vol"],
-                                          mode="lines+markers", name="Hist Vol",
-                                          line=dict(color="#ff9f1c", width=2, dash="dash")))
-                apply_plotly_theme(fig3)
-                fig3.update_layout(title=f"{pair_curve} Vol Curve", height=400,
-                                  xaxis_title="Tenor", yaxis_title="Volatility")
-                st.plotly_chart(fig3, width='stretch')
+        cached_rv_params = st.session_state.get("fxvol_rv_params")
+        pack = st.session_state.get("fxvol_rv_pack")
+
+        if pack is None or cached_rv_params != current_rv_params:
+            with st.spinner("Building Relative Value monitors..."):
+                try:
+                    pack = _build_fx_rv_pack(
+                        fx_engine,
+                        pairs=sel_pairs,
+                        selected_pair=rv_pair,
+                        lookback=lookback,
+                        lookback_years=lookback_years,
+                        grid_starts=[1, 2, 3],
+                        grid_tenors=[1, 3, 6],
+                        fva_start=6,
+                        fva_window=3,
+                        fva_compare=3,
+                        smile_tenor=smile_tenor,
+                        skew_tenor=skew_tenor,
+                        payoff_strike=payoff_strike,
+                        payoff_ko=payoff_ko if payoff_ko > 0 else None,
+                        payoff_leverage=payoff_leverage,
+                    )
+                    st.session_state["fxvol_rv_pack"] = pack
+                    st.session_state["fxvol_rv_params"] = current_rv_params
+                except Exception as e:
+                    st.error(f"Error building RV monitors: {e}")
+
+        if pack:
+            st.markdown("---")
+            # ── 1. Forward Vol Grid ──
+            st.markdown("### 🔲 Forward Implied Volatility Grid")
+            st.dataframe(pack["grid"].style.format("{:.2f}%"), use_container_width=True)
+
+            # ── 2. FVA History ──
+            st.markdown("### 📈 Forward Vol Agreement (FVA) History")
+            fva_data = pack["fva"]
+            if fva_data and "history" in fva_data:
+                fva_df = fva_data["history"]
+                if not fva_df.empty:
+                    fig_fva = go.Figure()
+                    col_name = [c for c in fva_df.columns if c != "date"][0]
+                    fig_fva.add_trace(go.Scatter(x=fva_df["date"], y=fva_df[col_name], mode="lines", name=col_name))
+                    apply_plotly_theme(fig_fva)
+                    fig_fva.update_layout(title=f"{rv_pair} {col_name} Trend (Current Ptile: {fva_data.get('current_percentile', 0.0):.1f}%)", height=300)
+                    st.plotly_chart(fig_fva, use_container_width=True)
+
+            # ── 3. Curve Structure Sub-section ──
+            st.markdown("### 📊 Forward Vol Curve Structure")
+            tenors_sel = st.multiselect("Tenors (months)", [1, 2, 3, 6, 9, 12, 18, 24],
+                                        default=[1, 3, 6, 12], key="fxvol_rv_curve_tenors")
+            with st.spinner("Building vol curves..."):
+                try:
+                    df_curve = analyzer.compute_curve_structure(sel_pairs, tenors_sel, lookback=lookback)
+                except Exception:
+                    df_curve = pd.DataFrame()
+            if not df_curve.empty:
+                st.dataframe(df_curve.style.format(precision=2), use_container_width=True, hide_index=True)
+                with st.spinner("Fetching curve data..."):
+                    curve_df = analyzer.get_vol_curve_data(rv_pair, tenors_sel, lookback)
+                if not curve_df.empty:
+                    fig_curve = go.Figure()
+                    fig_curve.add_trace(go.Scatter(x=curve_df["Tenor"], y=curve_df["Implied Vol"],
+                                              mode="lines+markers", name="Implied Vol",
+                                              line=dict(color="#00d2ff", width=3)))
+                    fig_curve.add_trace(go.Scatter(x=curve_df["Tenor"], y=curve_df["Hist Vol"],
+                                              mode="lines+markers", name="Hist Vol",
+                                              line=dict(color="#ff9f1c", width=2, dash="dash")))
+                    apply_plotly_theme(fig_curve)
+                    fig_curve.update_layout(title=f"{rv_pair} Vol Curve Structure", height=350,
+                                      xaxis_title="Tenor", yaxis_title="Volatility (%)")
+                    st.plotly_chart(fig_curve, use_container_width=True)
+
+            # ── 4. Smile & Butterfly Percentiles heatmaps ──
+            st.markdown("### 🌡️ Smile Curvature & Butterfly Percentiles")
+            col_smile, col_bf = st.columns([1, 1])
+            with col_smile:
+                st.markdown("#### Smile Percentile Heatmap")
+                st.dataframe(pack["smile"].style.format(precision=2), use_container_width=True, hide_index=True)
+            with col_bf:
+                st.markdown("#### Butterfly Curvature Heatmap")
+                bf_df = pack["butterfly"]
+                if not bf_df.empty:
+                    styler_bf = bf_df.style
+                    pct_cols = [c for c in bf_df.columns if "Pct" in c or "Ratio Pct" in c or "Percentile" in c]
+                    if pct_cols:
+                        styler_bf = styler_bf.map(style_percentile_col, subset=pct_cols)
+                    st.dataframe(styler_bf.format(precision=2), use_container_width=True, hide_index=True)
+                else:
+                    st.warning("No butterfly surface data available.")
+
+            # ── 5. Skew Dislocation Scatter ──
+            st.markdown("### 🎯 Skew Dislocation Summary")
+            st.dataframe(pack["skew"].style.format(precision=2), use_container_width=True, hide_index=True)
+
+            # ── 6. Payoff Profile ──
+            st.markdown("### 🍦 Volatility Swap Payoff Profile")
+            fig_payoff = go.Figure()
+            fig_payoff.add_trace(go.Scatter(x=pack["payoff"]["Realized Vol"], y=pack["payoff"]["Vol Payoff"], mode="lines", name="Vol Swap Payoff"))
+            apply_plotly_theme(fig_payoff)
+            fig_payoff.update_layout(title=f"Vol Swap Payoff (Strike Vol: {payoff_strike}%)", height=300, xaxis_title="Realized Vol (%)", yaxis_title="Payoff")
+            st.plotly_chart(fig_payoff, use_container_width=True)
 
     # ── Tab 3: Vol-Carry (sectioned layout) ──
     with vol_tabs[2]:
@@ -406,10 +848,87 @@ def render_fxvol_tab():
         else:
             st.info("No vol-carry correlation data available.")
 
+        # ── Merged Crowded Trade Monitor Sub-section ──
+        st.markdown("---")
+        st.subheader("🎯 Crowded Trade Detection & Positioning Proxy")
+        st.caption("Flags potential crowded trades using carry/fwd/basis z-scores from fx_carry_analysis.")
+
+        try:
+            from src.risk.crowded_trade_monitor import (
+                get_crowded_trade_dataframe,
+                compute_crowding_scores,
+            )
+        except ImportError:
+            st.warning("Crowded Trade Monitor module not available.")
+            return
+
+        if st.button("🔄 Refresh Crowding Signals", key="fxvol_crowded_refresh", type="primary"):
+            with st.spinner("Computing crowding scores..."):
+                df_crowd = get_crowded_trade_dataframe()
+                if not df_crowd.empty:
+                    st.session_state["crowded_df"] = df_crowd
+                    st.success(f"Loaded {len(df_crowd)} pairs")
+                else:
+                    st.warning("No crowding data available.")
+
+        df_crowd = st.session_state.get("crowded_df", pd.DataFrame())
+        if df_crowd.empty:
+            df_crowd = get_crowded_trade_dataframe()
+            if not df_crowd.empty:
+                st.session_state["crowded_df"] = df_crowd
+
+        if not df_crowd.empty:
+            def _crowd_color(val):
+                if val >= 70: return 'background: #ff1744; color: white'
+                if val >= 40: return 'background: #ffa000; color: white'
+                if val >= 20: return 'background: #fff3e0'
+                return ''
+
+            styled = df_crowd.style.map(
+                _crowd_color, subset=['Crowding Score']
+            ).map(
+                lambda v: 'background: #ff1744; color: white' if v in ('Extreme Long', 'Extreme Short') else (
+                    'background: #ffa000' if v == 'Moderate Crowding' else ''
+                ), subset=['Label']
+            )
+            st.dataframe(styled, width='stretch', hide_index=True)
+
+            fig_crowd = go.Figure()
+            colors = ['#ff1744' if s >= 70 else '#ffa000' if s >= 40 else '#78909c'
+                      for s in df_crowd['Crowding Score']]
+            fig_crowd.add_trace(go.Bar(
+                x=df_crowd['Pair'], y=df_crowd['Crowding Score'],
+                marker_color=colors,
+                text=df_crowd['Crowding Score'].round(1).astype(str),
+                textposition='outside',
+            ))
+            fig_crowd.update_layout(
+                template="plotly_dark",
+                title='FX Crowding Scores by Pair', height=350,
+                yaxis_title='Crowding Score (0-100)', xaxis_title='',
+            )
+            fig_crowd.add_hline(y=70, line_dash='dot', line_color='red',
+                          annotation_text='Extreme')
+            fig_crowd.add_hline(y=40, line_dash='dot', line_color='orange',
+                          annotation_text='Moderate')
+            st.plotly_chart(fig_crowd, width='stretch')
+
+            with st.expander("Detailed Signal Breakdown"):
+                scores = compute_crowding_scores()
+                for s in scores:
+                    if s.signals:
+                        st.markdown(f"**{s.pair}** — Score: {s.composite_score:.1f} — Label: *{s.label}*")
+                        for sig in s.signals:
+                            st.markdown(f"- {sig.signal_type}: {sig.value:.3f} "
+                                       f"(threshold={sig.threshold}) → {sig.direction}")
+        else:
+            st.info("No crowding signals detected. All pairs are within normal ranges.")
+
     # ── Tab 4: Correlation (sectioned layout, 4 modes) ──
     with vol_tabs[3]:
         from src.dashboard.fxvol_correlation import (
             compute_corr_matrix,
+            compute_implied_correlation,
             _rv_series, _iv_series, _fwdvol_series, _cross_uni_series,
         )
         from src.risk.vol_analyzer import (
@@ -418,12 +937,11 @@ def render_fxvol_tab():
 
         mode = st.segmented_control(
             "Correlation Mode",
-            options=["Realized Vol", "Implied Vol", "Forward Vol", "Cross-Universe"],
+            options=["Realized Vol", "Implied Vol", "Forward Vol", "Cross-Universe", "Implied Correlation"],
             default="Realized Vol",
             key="fxvol_corr_mode",
         )
 
-        # Cross-Universe second-universe picker
         pairs_b = []
         if mode == "Cross-Universe":
             other_unis = [u for u in get_available_fx_universes() if u not in sel_unis]
@@ -434,10 +952,12 @@ def render_fxvol_tab():
                 pairs_b = (load_fx_pairs_from_universes([other_uni])
                            if other_uni else [])
 
-        # Mode-specific lookback / tenor controls
         corr_lookback = 252
         iv_tenor = 3
         fv_tenors = [1, 3, 6, 12]
+        implied_base = "USD"
+        implied_tenor = 1
+
         with st.popover("⚙️ Settings"):
             corr_lookback = st.slider(
                 "Lookback (days)", 60, 500, 252, key="fxvol_corr_lb",
@@ -452,9 +972,21 @@ def render_fxvol_tab():
                     "Tenors (months)", [1, 2, 3, 6, 9, 12, 18, 24],
                     default=[1, 3, 6, 12], key="fxvol_corr_fv_t",
                 )
+            elif mode == "Implied Correlation":
+                implied_base = st.selectbox(
+                    "Base Currency", ["USD", "EUR", "JPY", "GBP"], index=0, key="fxvol_corr_imp_base"
+                )
+                implied_tenor = st.selectbox(
+                    "Tenor", [1, 3, 6, 12], index=0, format_func=lambda x: f"{x}M", key="fxvol_corr_imp_t"
+                )
 
         def _corr_compute():
-            if mode == "Realized Vol":
+            if mode == "Implied Correlation":
+                df_long, df_implied, df_spread, hist_series = compute_implied_correlation(
+                    sel_pairs, base_ccy=implied_base, tenor=implied_tenor, lookback=corr_lookback, all_pairs=pairs
+                )
+                return (df_long, df_implied, df_spread, hist_series), None
+            elif mode == "Realized Vol":
                 series = _rv_series(sel_pairs, corr_lookback)
             elif mode == "Implied Vol":
                 series = _iv_series(sel_pairs, iv_tenor, corr_lookback)
@@ -465,10 +997,54 @@ def render_fxvol_tab():
             if len(series) < 2:
                 return None, f"Need at least 2 series for correlation, got {len(series)}."
             
-            # compute_fn must return (result_data, error_string)
             return compute_corr_matrix(series, corr_lookback), None
 
         def _corr_render(result):
+            if mode == "Implied Correlation":
+                df_long, df_implied, df_spread, hist_series = result
+                if df_implied.empty:
+                    st.warning("No implied correlation data available.")
+                    return
+                
+                st.markdown("#### Implied Correlation Heatmap Matrix")
+                fig_implied = go.Figure(data=go.Heatmap(
+                    z=df_implied.values,
+                    x=list(df_implied.columns), y=list(df_implied.index),
+                    colorscale="RdBu_r", zmin=-1, zmax=1,
+                    text=df_implied.values, texttemplate="%{text:.2f}",
+                ))
+                apply_plotly_theme(fig_implied)
+                fig_implied.update_layout(height=450)
+                st.plotly_chart(fig_implied, use_container_width=True)
+
+                st.markdown("#### Implied - Realized Spread Heatmap Matrix")
+                fig_spread = go.Figure(data=go.Heatmap(
+                    z=df_spread.values,
+                    x=list(df_spread.columns), y=list(df_spread.index),
+                    colorscale="BrBG", zmin=-0.5, zmax=0.5,
+                    text=df_spread.values, texttemplate="%{text:.2f}",
+                ))
+                apply_plotly_theme(fig_spread)
+                fig_spread.update_layout(height=450)
+                st.plotly_chart(fig_spread, use_container_width=True)
+
+                st.markdown("#### Largest Spreads / Dislocations")
+                if not df_long.empty:
+                    df_sorted = df_long.sort_values(by="Spread (Im-Re)", key=lambda x: x.abs(), ascending=False).head(10)
+                    fig_top = go.Figure(data=[go.Bar(
+                        x=df_sorted["Pair 1"] + "-" + df_sorted["Pair 2"],
+                        y=df_sorted["Spread (Im-Re)"],
+                        marker_color=["#ff1744" if v > 0 else "#00c853" for v in df_sorted["Spread (Im-Re)"]],
+                        text=df_sorted["Spread (Im-Re)"].round(3),
+                        textposition="outside",
+                    )])
+                    apply_plotly_theme(fig_top)
+                    fig_top.update_layout(title="Top 10 Implied-Realized Correlation Spreads", yaxis_title="Spread", height=350)
+                    st.plotly_chart(fig_top, use_container_width=True)
+
+                    st.dataframe(df_sorted.round(4), hide_index=True, use_container_width=True)
+                return
+
             df_corr, corr_pivot = result
             if corr_pivot is not None and not corr_pivot.empty:
                 fig5 = go.Figure(data=go.Heatmap(
@@ -489,9 +1065,8 @@ def render_fxvol_tab():
                     "Pair 1":       {"type": "text"},
                     "Pair 2":       {"type": "text"},
                     "Hist Corr":    {"type": "number", "format": "%+.2f"},
-                    "Corr 30d":     {"type": "number", "format": "%+.2f"},
-                    "Corr 60d":     {"type": "number", "format": "%+.2f"},
-                    "Corr 90d":     {"type": "number", "format": "%+.2f"},
+                    "Min Corr":     {"type": "number", "format": "%+.2f"},
+                    "Max Corr":     {"type": "number", "format": "%+.2f"},
                     "90d Z-score":  {"type": "progress", "min": -3, "max": 3,
                                      "format": "%+.2f"},
                 }),
@@ -597,6 +1172,169 @@ def render_fxvol_tab():
             st.markdown("### DNT Pricing (Target Premium: 10%)")
             if not matrices["DNT"].empty:
                 st.dataframe(matrices["DNT"].style.apply(highlight_percentile).format(fmt_dnt), use_container_width=True, hide_index=True)
+
+            st.markdown("---")
+            st.markdown("### 🍦 Option Structure Payoff Builder")
+            st.caption("Build custom option structures and view their conditional payoff profiles.")
+
+            structure = st.selectbox(
+                "Select Structure",
+                ["Call Spread", "Put Spread", "Digital Call", "Digital Put", "Worst-Of Basket Digital"],
+                key="fxvol_opt_payoff_structure"
+            )
+
+            if structure != "Worst-Of Basket Digital":
+                payoff_pair = st.selectbox("Select Pair", sel_pairs, key="fxvol_opt_payoff_pair")
+                try:
+                    spot_val = float(st.number_input("Current Spot Price", value=1.0000, format="%.4f", step=0.0001, key="fxvol_opt_payoff_spot"))
+                except Exception:
+                    spot_val = 1.0000
+
+                col_p1, col_p2, col_p3 = st.columns(3)
+                with col_p1:
+                    if "Spread" in structure:
+                        lower_strike = st.number_input("Lower Strike", value=spot_val * 0.98, format="%.4f", step=0.0001, key="fxvol_opt_lower_k")
+                        upper_strike = st.number_input("Upper Strike", value=spot_val * 1.02, format="%.4f", step=0.0001, key="fxvol_opt_upper_k")
+                    else:
+                        strike = st.number_input("Strike", value=spot_val, format="%.4f", step=0.0001, key="fxvol_opt_k")
+                with col_p2:
+                    payout_pct = st.number_input("Payout (%)", value=100.0, step=5.0, key="fxvol_opt_payout")
+                    premium_input = st.number_input("Manual Premium Offset (%)", value=0.0, step=0.1, key="fxvol_opt_premium_offset")
+                with col_p3:
+                    vol_input = st.slider("Implied Volatility (%)", 2.0, 30.0, 10.0, 0.1, key="fxvol_opt_vol_input")
+                    days_input = st.number_input("Days to Expiry", value=90, step=1, key="fxvol_opt_days")
+
+                col_r1, col_r2 = st.columns(2)
+                with col_r1:
+                    r_dom_input = st.number_input("Domestic Risk-Free Rate (%)", value=5.25, step=0.1, key="fxvol_opt_r_dom")
+                with col_r2:
+                    r_for_input = st.number_input("Foreign Risk-Free Rate (%)", value=3.75, step=0.1, key="fxvol_opt_r_for")
+
+                t = days_input / 365.0
+                sig = vol_input / 100.0
+                rd = r_dom_input / 100.0
+                rf = r_for_input / 100.0
+
+                # Compute GK premium
+                gk_prem = 0.0
+                if structure == "Call Spread":
+                    p_low = garman_kohlhagen_price(spot_val, lower_strike, sig, rd, rf, t, 'call')
+                    p_high = garman_kohlhagen_price(spot_val, upper_strike, sig, rd, rf, t, 'call')
+                    gk_prem = p_low - p_high
+                elif structure == "Put Spread":
+                    p_high = garman_kohlhagen_price(spot_val, upper_strike, sig, rd, rf, t, 'put')
+                    p_low = garman_kohlhagen_price(spot_val, lower_strike, sig, rd, rf, t, 'put')
+                    gk_prem = p_high - p_low
+                elif structure == "Digital Call":
+                    gk_prem = garman_kohlhagen_price(spot_val, strike, sig, rd, rf, t, 'digital_call') * (payout_pct / 100.0)
+                elif structure == "Digital Put":
+                    gk_prem = garman_kohlhagen_price(spot_val, strike, sig, rd, rf, t, 'digital_put') * (payout_pct / 100.0)
+
+                gk_prem_pct = gk_prem / spot_val * 100.0
+                gk_prem_bps = gk_prem_pct * 100.0
+
+                st.markdown(f"""
+                <div style="background-color:#1e1e24; padding:15px; border-radius:8px; border-left: 5px solid #00d2ff; margin-bottom:15px;">
+                    <h4 style="margin:0; color:#00d2ff;">📊 Garman-Kohlhagen Pricing Result</h4>
+                    <p style="margin:5px 0 0 0; font-size:16px;">
+                        Option Premium: <b>{gk_prem:.5f}</b> (spot terms) &nbsp;|&nbsp; 
+                        <b>{gk_prem_pct:.3f}%</b> of Notional (<b>{gk_prem_bps:.1f} bps</b>)
+                    </p>
+                </div>
+                """, unsafe_allow_html=True)
+
+                if st.button("Generate Payoff Chart", key="fxvol_opt_payoff_gen"):
+                    try:
+                        opt_type = structure.lower().replace(" ", "_")
+                        df_payoff = fx_engine.compute_option_payoff_profile(
+                            option_type=opt_type,
+                            spot=spot_val,
+                            strike=strike if "Spread" not in structure else None,
+                            lower_strike=lower_strike if "Spread" in structure else None,
+                            upper_strike=upper_strike if "Spread" in structure else None,
+                            payout_pct=payout_pct,
+                            premium_pct=gk_prem_pct + premium_input
+                        )
+                        
+                        fig_opt = go.Figure()
+                        fig_opt.add_trace(go.Scatter(x=df_payoff["Spot"], y=df_payoff["Payoff"], name="Gross Payoff", line=dict(color="#00d2ff")))
+                        fig_opt.add_trace(go.Scatter(x=df_payoff["Spot"], y=df_payoff["Net Payoff"], name="Net Payoff (inc. GK Premium)", line=dict(color="#ff9f1c", dash="dash")))
+                        apply_plotly_theme(fig_opt)
+                        fig_opt.update_layout(title=f"{payoff_pair} {structure} Payoff Profile", xaxis_title="Spot Price at Expiry", yaxis_title="Payout (%)", height=350)
+                        st.plotly_chart(fig_opt, use_container_width=True)
+                    except Exception as e:
+                        st.error(f"Error calculating payoff: {e}")
+            else:
+                st.markdown("#### Worst-Of Conditional Basket Digital")
+                col_l1, col_l2 = st.columns(2)
+                with col_l1:
+                    st.markdown("**Leg 1**")
+                    leg1_pair = st.selectbox("Pair 1", sel_pairs, index=0, key="fxvol_worst_l1_pair")
+                    leg1_spot = st.number_input("Spot 1", value=1.0000, format="%.4f", key="fxvol_worst_l1_spot")
+                    leg1_strike = st.number_input("Strike 1", value=1.0000, format="%.4f", key="fxvol_worst_l1_k")
+                    leg1_dir = st.selectbox("Direction 1", ["Call", "Put"], key="fxvol_worst_l1_dir")
+                    leg1_vol = st.slider("Vol 1 (%)", 2.0, 30.0, 10.0, 0.1, key="fxvol_worst_l1_vol")
+                    leg1_r_for = st.number_input("Foreign Rate 1 (%)", value=3.75, step=0.1, key="fxvol_worst_l1_rf")
+                with col_l2:
+                    st.markdown("**Leg 2**")
+                    leg2_pair = st.selectbox("Pair 2", sel_pairs, index=1 if len(sel_pairs) > 1 else 0, key="fxvol_worst_l2_pair")
+                    leg2_spot = st.number_input("Spot 2", value=1.0000, format="%.4f", key="fxvol_worst_l2_spot")
+                    leg2_strike = st.number_input("Strike 2", value=1.0000, format="%.4f", key="fxvol_worst_l2_k")
+                    leg2_dir = st.selectbox("Direction 2", ["Call", "Put"], key="fxvol_worst_l2_dir")
+                    leg2_vol = st.slider("Vol 2 (%)", 2.0, 30.0, 10.0, 0.1, key="fxvol_worst_l2_vol")
+                    leg2_r_for = st.number_input("Foreign Rate 2 (%)", value=3.75, step=0.1, key="fxvol_worst_l2_rf")
+
+                col_w1, col_w2, col_w3 = st.columns(3)
+                with col_w1:
+                    payout_pct = st.number_input("Payout (%)", value=10.0, step=1.0, key="fxvol_worst_payout")
+                    premium_input = st.number_input("Manual Premium Offset (%)", value=0.0, step=0.1, key="fxvol_worst_premium_offset")
+                with col_w2:
+                    days_input = st.number_input("Days to Expiry", value=90, step=1, key="fxvol_worst_days")
+                    r_dom_input = st.number_input("Domestic Rate (%)", value=5.25, step=0.1, key="fxvol_worst_r_dom")
+                with col_w3:
+                    basket_corr = st.slider("Correlation", -1.0, 1.0, 0.5, 0.05, key="fxvol_worst_corr")
+
+                # Compute MC pricing
+                t = days_input / 365.0
+                sig1 = leg1_vol / 100.0
+                sig2 = leg2_vol / 100.0
+                rd = r_dom_input / 100.0
+                rf1 = leg1_r_for / 100.0
+                rf2 = leg2_r_for / 100.0
+
+                # Simple MC solver
+                np.random.seed(42) # determinism
+                cov = [[1.0, basket_corr], [basket_corr, 1.0]]
+                z = np.random.multivariate_normal([0.0, 0.0], cov, 10000)
+                s1_T = leg1_spot * np.exp((rd - rf1 - 0.5 * sig1**2) * t + sig1 * math.sqrt(t) * z[:, 0])
+                s2_T = leg2_spot * np.exp((rd - rf2 - 0.5 * sig2**2) * t + sig2 * math.sqrt(t) * z[:, 1])
+                cond1 = (s1_T >= leg1_strike) if leg1_dir.lower() == 'call' else (s1_T <= leg1_strike)
+                cond2 = (s2_T >= leg2_strike) if leg2_dir.lower() == 'call' else (s2_T <= leg2_strike)
+                payoffs = np.where(cond1 & cond2, payout_pct, 0.0)
+                gk_prem = float(np.mean(payoffs)) * math.exp(-rd * t)
+                gk_prem_bps = gk_prem * 100.0
+
+                st.markdown(f"""
+                <div style="background-color:#1e1e24; padding:15px; border-radius:8px; border-left: 5px solid #ff9f1c; margin-bottom:15px;">
+                    <h4 style="margin:0; color:#ff9f1c;">🎲 Bivariate Monte Carlo Pricing Result</h4>
+                    <p style="margin:5px 0 0 0; font-size:16px;">
+                        Option Premium: <b>{gk_prem_bps:.1f} bps</b> of Notional (pays {payout_pct:.1f}% if both conditions met)
+                    </p>
+                </div>
+                """, unsafe_allow_html=True)
+
+                if st.button("Generate Worst-Of Payoff Table", key="fxvol_worst_payoff_gen"):
+                    try:
+                        legs = [
+                            {"name": leg1_pair, "spot": leg1_spot, "strike": leg1_strike, "direction": leg1_dir.lower()},
+                            {"name": leg2_pair, "spot": leg2_spot, "strike": leg2_strike, "direction": leg2_dir.lower()}
+                        ]
+                        df_worst = fx_engine.compute_worst_of_payoff_grid(
+                            legs=legs, payout_pct=payout_pct, premium_pct=gk_prem + premium_input
+                        )
+                        st.dataframe(df_worst, use_container_width=True, hide_index=True)
+                    except Exception as e:
+                        st.error(f"Error calculating worst-of payoff: {e}")
 
     with vol_tabs[5]:
         st.subheader("FX Macro Carry Model")

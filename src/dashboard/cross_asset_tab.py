@@ -5,6 +5,102 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 from datetime import date
+from typing import Any, Dict
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PC2 Divergence Panel  (Marks / Druckenmiller priority signal)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _count_divergent_days(history: pd.DataFrame) -> int:
+    """Count how many rows in history have regime_label == 'Divergent'."""
+    if history.empty or "regime_label" not in history.columns:
+        return 0
+    return int((history["regime_label"] == "Divergent").sum())
+
+
+def _render_pc2_divergence_panel(
+    regime_label: str,
+    strength: float,
+    pc1_var: float,
+    history: pd.DataFrame,
+) -> None:
+    """Render the PC2 Divergence indicator, coherence trend, and PC1 sparkline.
+
+    Args:
+        regime_label: Current regime string ("Risk-On", "Risk-Off", "Divergent").
+        strength:     Regime strength 0-1.
+        pc1_var:      PC1 explained variance ratio (0-1).
+        history:      DataFrame with columns regime_label, pc1_explained_var (last 30 rows).
+    """
+    with st.container():
+        st.markdown("#### 🔎 PC2 Divergence Indicator *(Marks/Druckenmiller Priority)*")
+
+        # ── Badge ────────────────────────────────────────────────────────────
+        if regime_label == "Divergent":
+            badge_color, badge_text = "#ffa000", "⚠️ DIVERGENT — correlations breaking down"
+        elif regime_label == "Risk-On":
+            badge_color, badge_text = "#00c853", "✅ RISK-ON — unified direction"
+        else:
+            badge_color, badge_text = "#ff1744", "🔴 RISK-OFF — unified selloff"
+
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            st.markdown(
+                f"<div style='background:{badge_color}22;padding:12px;border-radius:8px;"
+                f"border-left:4px solid {badge_color}'>"
+                f"<div style='font-size:11px;color:#a0aec0'>PC2 REGIME SIGNAL</div>"
+                f"<div style='font-size:15px;font-weight:700;color:{badge_color}'>{badge_text}</div>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+        with c2:
+            st.markdown(
+                f"<div style='background:#1b1c23;padding:12px;border-radius:8px'>"
+                f"<div style='font-size:11px;color:#a0aec0'>PC1 VARIANCE</div>"
+                f"<div style='font-size:22px;font-weight:700;color:#d8dee6'>{pc1_var:.1%}</div>"
+                f"<div style='font-size:10px;color:#666'>PC2 ≈ {1-pc1_var:.1%} — threshold 40%</div>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+        with c3:
+            n_div = _count_divergent_days(history)
+            n_total = len(history) if not history.empty else 0
+            pct = n_div / n_total if n_total > 0 else 0.0
+            warn = " ⚠️" if pct > 0.50 else ""
+            st.markdown(
+                f"<div style='background:#1b1c23;padding:12px;border-radius:8px'>"
+                f"<div style='font-size:11px;color:#a0aec0'>DIVERGENT DAYS (last {n_total})</div>"
+                f"<div style='font-size:22px;font-weight:700;color:#d8dee6'>"
+                f"{n_div}/{n_total} ({pct:.0%}){warn}</div>"
+                f"<div style='font-size:10px;color:#666'>{'Regime transitioning' if pct>0.5 else 'Regime stable'}</div>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+
+        # ── PC1 sparkline ────────────────────────────────────────────────────
+        if not history.empty and "pc1_explained_var" in history.columns:
+            spark_df = history.copy()
+            x_vals = (
+                spark_df["date"].tolist()
+                if "date" in spark_df.columns
+                else list(range(len(spark_df)))
+            )
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(
+                x=x_vals, y=spark_df["pc1_explained_var"],
+                mode="lines", line=dict(color="#64b5f6", width=2), name="PC1 var",
+            ))
+            fig.add_hline(y=0.60, line_dash="dash", line_color="#ffa000",
+                          annotation_text="PC2 threshold (PC1<60%)")
+            fig.update_layout(
+                height=160, template="plotly_dark", margin=dict(l=40, r=20, t=20, b=20),
+                yaxis=dict(tickformat=".0%", title="PC1 Expl. Var"),
+                showlegend=False,
+            )
+            st.plotly_chart(fig, use_container_width=True)
+
+        st.markdown("---")
 
 
 def render_cross_asset_tab():
@@ -18,21 +114,28 @@ def render_cross_asset_tab():
         "CIP Basis Monitor",
         "FX Correlation",
         "Funding Stress",
+        "FX MarFA PCA",
+        "BNP Signals",
     ])
 
     # ── Tab 0: Risk Regime (PCA-based Risk-On/Off) ──
     with cross_tabs[0]:
         st.subheader("PCA Risk Regime Classifier")
-        st.caption("Rolling 63-day PCA on SPX, US2Y, US10Y, DXY, EURUSD, XAU. "
-                   "Risk-On = PC1 positive + >60% assets aligned. "
-                   "Risk-Off = PC1 negative + >60% aligned. "
+        st.caption("Rolling 63-day PCA on SPX, RTY, TLT, HYG, VIX, MOVE, CL1, HG1, EURUSD, DXY. "
+                   "Risk-On = PC1 positive + >=60% assets aligned. "
+                   "Risk-Off = PC1 negative + >=60% aligned. "
                    "Divergent = mixed signals or PC2 explains >40% variance.")
 
         try:
             from src.risk.regime_detector import RegimeDetector
         except ImportError:
             st.warning("Regime Detector module not available.")
-            return
+            class RegimeDetector:  # type: ignore[no-redef]
+                def refresh(self):
+                    return None
+
+                def get_regime(self):
+                    return {}
 
         if st.button("Compute Regime", key="regime_refresh", type="primary"):
             with st.spinner("Running PCA regime classification..."):
@@ -89,10 +192,14 @@ def render_cross_asset_tab():
                     unsafe_allow_html=True,
                 )
 
-            # Regime history chart
+            # ── PC2 Divergence Panel (Marks / Druckenmiller priority signal) ──
             history = regime.get("history", pd.DataFrame())
             if isinstance(history, list):
                 history = pd.DataFrame(history)
+
+            _render_pc2_divergence_panel(regime_label, strength, pc1_var, history)
+
+            # Regime history chart
             if isinstance(history, pd.DataFrame) and not history.empty:
                 fig = go.Figure()
                 colors_map = {"Risk-On": "#00c853", "Risk-Off": "#ff1744", "Divergent": "#ffa000"}
@@ -119,12 +226,12 @@ def render_cross_asset_tab():
                     yaxis=dict(tickvals=[-1, 0, 1], ticktext=["Risk-Off", "Divergent", "Risk-On"]),
                     margin=dict(l=40, r=20, t=30, b=20),
                 )
-                st.plotly_chart(fig, width='stretch')
+                st.plotly_chart(fig, use_container_width=True)
         else:
             st.info("Regime data not available — insufficient price history.")
 
     # ── Tab 1: CIP Basis Monitor ──
-    with cross_tabs[0]:
+    with cross_tabs[1]:
         st.subheader("Cross-Currency Basis (CIP Deviation)")
         st.caption("CIP basis = forward-implied rate - USD swap rate. "
                    "Negative = USD funding premium (dollar shortage). "
@@ -134,7 +241,8 @@ def render_cross_asset_tab():
             from src.risk.cip_basis_monitor import get_latest_cip_summary
         except ImportError:
             st.warning("CIP Basis Monitor module not available.")
-            return
+            def get_latest_cip_summary():  # type: ignore[no-redef]
+                return pd.DataFrame()
 
         if st.button("Compute CIP Basis", key="cip_refresh", type="primary"):
             with st.spinner("Computing CIP deviations from fx_forwards + ir_swaps..."):
@@ -206,7 +314,7 @@ def render_cross_asset_tab():
             """)
 
     # ── Tab 2: FX Correlation Matrix ──
-    with cross_tabs[1]:
+    with cross_tabs[2]:
         st.subheader("FX Correlation Matrix")
         st.caption("Rolling correlation of FX forward returns. "
                    "Under construction — will be driven by real returns data.")
@@ -217,7 +325,7 @@ def render_cross_asset_tab():
                 f"FX spot return data is available from daily_prices.")
 
     # ── Tab 3: Funding Stress ──
-    with cross_tabs[2]:
+    with cross_tabs[3]:
         st.subheader("Funding & Liquidity Stress Monitor")
         st.caption("Composite funding stress index from FX carry z-scores, "
                     "cross-sectional dispersion, and CIP basis deviations.")
@@ -369,4 +477,114 @@ def render_cross_asset_tab():
 
         except ImportError as e:
             st.warning(f"Funding Stress module not available: {e}")
+
+    # ── Tab 4: BNP MarFA-style FX PCA Screener ──
+    with cross_tabs[4]:
+        render_fx_marfa_pca_tab()
+
+    # ── Tab 5: Combined BNP signals and backtests ──
+    with cross_tabs[5]:
+        render_bnp_signals_tab()
+
+
+def render_fx_marfa_pca_tab():
+    st.subheader("FX MarFA PCA Screener")
+    st.caption("BNP-inspired fair-value residual screen: PCA explains common FX factors, residual z-scores flag rich/cheap currencies.")
+
+    from src.risk.fx_marfa_pca_screener import get_fx_marfa_screener
+
+    col_a, col_b = st.columns(2)
+    with col_a:
+        lookback = st.slider("PCA lookback", 126, 500, 252, key="fx_marfa_lookback")
+    with col_b:
+        components = st.slider("Components", 1, 5, 3, key="fx_marfa_components")
+
+    with st.spinner("Computing FX MarFA PCA residuals..."):
+        result = get_fx_marfa_screener(lookback=lookback, n_components=components)
+
+    summary = result.get("summary", {})
+    ranking = result.get("ranking", pd.DataFrame())
+    if not summary.get("available", False) or ranking.empty:
+        st.info("FX MarFA PCA needs covered FX price history in daily_prices. No usable data was found.")
+        return
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Assets", int(summary.get("n_assets", 0)))
+    c2.metric("PC Variance", f"{summary.get('pc_explained_variance', 0.0):.0%}")
+    c3.metric("Components", int(summary.get("n_components", components)))
+
+    display = ranking.copy()
+    display["residual_zscore"] = display["residual_zscore"].round(2)
+    display["abs_zscore"] = display["abs_zscore"].round(2)
+    st.dataframe(display, width='stretch', hide_index=True)
+
+    top = ranking.head(15)
+    colors = ["#ff1744" if z > 1.5 else "#00c853" if z < -1.5 else "#78909c" for z in top["residual_zscore"]]
+    fig = go.Figure()
+    fig.add_trace(go.Bar(x=top["ticker"], y=top["residual_zscore"], marker_color=colors, text=top["residual_zscore"].round(2), textposition="outside"))
+    fig.add_hline(y=1.5, line_dash="dot", line_color="#ff1744")
+    fig.add_hline(y=-1.5, line_dash="dot", line_color="#00c853")
+    fig.update_layout(title="Top FX PCA Residual Z-Scores", height=420, template="plotly_dark", yaxis_title="Residual Z-Score")
+    st.plotly_chart(fig, width='stretch')
+
+
+def _render_bnp_backtest(name: str, result: Dict[str, Any]) -> None:
+    stats = result.get("stats", pd.DataFrame()) if isinstance(result, dict) else pd.DataFrame()
+    returns = result.get("returns", pd.DataFrame()) if isinstance(result, dict) else pd.DataFrame()
+    if stats.empty or returns.empty or "strategy_return" not in returns.columns:
+        st.info(f"{name} backtest unavailable: insufficient live history or dependencies.")
+        return
+
+    row = stats.iloc[0]
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Ann. Return", f"{row.get('annual_return', 0.0):.1%}")
+    c2.metric("Sharpe", f"{row.get('sharpe', 0.0):.2f}")
+    c3.metric("Max Drawdown", f"{row.get('max_drawdown', 0.0):.1%}")
+    c4.metric("Hit Rate", f"{row.get('hit_rate', 0.0):.0%}")
+
+    chart_df = returns.copy()
+    chart_df["Strategy"] = (1.0 + chart_df["strategy_return"].fillna(0.0)).cumprod()
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=chart_df.index, y=chart_df["Strategy"], name="Strategy", line=dict(color="#00d4ff")))
+    if "benchmark_return" in chart_df.columns:
+        chart_df["Benchmark"] = (1.0 + chart_df["benchmark_return"].fillna(0.0)).cumprod()
+        fig.add_trace(go.Scatter(x=chart_df.index, y=chart_df["Benchmark"], name="Benchmark", line=dict(color="#ffbe0b", dash="dash")))
+    fig.update_layout(title=f"{name} Cumulative Return", height=280, template="plotly_dark", yaxis_title="Growth of $1")
+    st.plotly_chart(fig, width='stretch')
+
+
+def render_bnp_signals_tab():
+    st.subheader("BNP Signals & Backtests")
+    st.caption("Combined Phase 2 signal layer: Gold LPPLS regimes, FX MarFA residuals, and commodity dislocation pair strategies.")
+
+    from src.risk.bnp_signal_layer import get_bnp_signal_dashboard
+
+    with st.spinner("Computing BNP signals and backtests..."):
+        data = get_bnp_signal_dashboard()
+
+    signals = data.get("signals", pd.DataFrame())
+    backtests = data.get("backtests", {})
+
+    if signals.empty:
+        st.info("No active BNP signals are available from live data. Check Phase 1 tabs for data coverage diagnostics.")
+    else:
+        active = int(len(signals))
+        strongest = signals.sort_values("confidence", ascending=False).iloc[0]
+        warnings = int((signals["direction"] == "Risk Warning").sum())
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Active Signals", active)
+        c2.metric("Strongest", f"{strongest['instrument']} ({strongest['confidence']:.0%})")
+        c3.metric("Risk Warnings", warnings)
+
+        display = signals.copy()
+        display["score"] = display["score"].map(lambda x: f"{x:.2f}" if pd.notna(x) else "")
+        display["confidence"] = display["confidence"].map(lambda x: f"{x:.0%}" if pd.notna(x) else "")
+        st.dataframe(display, width='stretch', hide_index=True)
+
+    st.markdown("---")
+    st.markdown("#### Backtest Diagnostics")
+    for name in ["Gold", "FX MarFA", "Commodity"]:
+        with st.expander(name, expanded=(name == "Gold")):
+            _render_bnp_backtest(name, backtests.get(name, {}))
 
