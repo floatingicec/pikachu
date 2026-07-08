@@ -271,26 +271,249 @@ def render_worksheet_tab():
         st.error("Could not load worksheets.json")
 
     # Worksheet Configuration UI (Collapsible)
-    with st.expander("⚙️ Edit Worksheet Tickers", expanded=False):
-        st.write(f"Add, remove, or edit tickers for **{selected_worksheet}** directly in the grid below:")
-        current_tickers = worksheet_configs.get(selected_worksheet, [])
+    current_cfg = worksheet_configs.get(selected_worksheet, {})
+    if isinstance(current_cfg, dict):
+        current_tickers = current_cfg.get("tickers", [])
+        current_fields = current_cfg.get("fields", [])
+    else:
+        current_tickers = current_cfg
+        current_fields = []
+
+    with st.expander("?? Edit Worksheet Config (Tickers & Column Names/Fields)", expanded=False):
+        col1, col2 = st.columns(2)
         
-        # Use Streamlit's native data_editor for an Excel-like grid experience
-        ticker_df = pd.DataFrame({"Ticker": current_tickers})
-        
-        edited_df = st.data_editor(
-            ticker_df, 
-            num_rows="dynamic", 
-            width="stretch",
-            key=f"editor_{selected_worksheet}"
-        )
-        
+        with col1:
+            st.write(f"**Tickers for {selected_worksheet}**")
+            # Collect all tickers from all worksheets to populate dropdown options
+            all_cfg_tickers = []
+            for cfg in worksheet_configs.values():
+                if isinstance(cfg, dict):
+                    all_cfg_tickers.extend(cfg.get("tickers", []))
+                elif isinstance(cfg, list):
+                    all_cfg_tickers.extend(cfg)
+            
+            # Try to query additional symbols from daily_prices table
+            db_symbols = []
+            try:
+                from sqlalchemy import text
+                from src.dashboard.utils import get_engine
+                engine = get_engine("pikachu_v2")
+                with engine.connect() as conn:
+                    res = conn.execute(text("SELECT DISTINCT symbol FROM daily_prices")).fetchall()
+                    db_symbols = [r[0] for r in res]
+            except Exception:
+                pass
+                
+            allowed_tickers = sorted(list(set(all_cfg_tickers + db_symbols + current_tickers)))
+            if not allowed_tickers:
+                allowed_tickers = ["CNH Curncy"]
+                
+            # Use Streamlit's native data_editor for an Excel-like grid experience
+            ticker_df = pd.DataFrame({"Ticker": current_tickers})
+            
+            edited_df = st.data_editor(
+                ticker_df, 
+                num_rows="dynamic", 
+                width="stretch",
+                column_config={
+                    "Ticker": st.column_config.SelectboxColumn(
+                        "Ticker",
+                        help="Select Bloomberg/Wind Ticker from pool",
+                        options=allowed_tickers,
+                        required=True,
+                        width="large"
+                    )
+                },
+                key=f"editor_ticker_{selected_worksheet}"
+            )
+            
+        with col2:
+            st.write(f"**Column Names (Fields) for {selected_worksheet}**")
+            
+            # All transformation functions (parametric + non-parametric)
+            FUNCTIONS = {"SMA", "EMA", "pct_chg", "diff", "RSI", "MACD", "BBANDS", "STDDEV", "mtdsum", "ytdsum", "mtda", "ytda", "ATR", "ADX"}
+            
+            # Collect all ticker fields (simple fields) from all worksheets
+            all_cfg_ticker_fields = []
+            for cfg in worksheet_configs.values():
+                if isinstance(cfg, dict) and "fields" in cfg:
+                    for fld in cfg["fields"]:
+                        if isinstance(fld, list) and len(fld) > 0:
+                            func = str(fld[0]).strip()
+                            if func not in FUNCTIONS:
+                                all_cfg_ticker_fields.append(func)
+                        else:
+                            fld_str = str(fld).strip()
+                            if fld_str not in FUNCTIONS:
+                                all_cfg_ticker_fields.append(fld_str)
+            
+            # Common defaults for Ticker Field dropdown
+            common_ticker_fields = [
+                "close", "open", "high", "low", "volume", "Custom..."
+            ]
+            
+            allowed_ticker_fields = sorted(list(set(all_cfg_ticker_fields + common_ticker_fields)))
+            if "Custom..." not in allowed_ticker_fields:
+                allowed_ticker_fields.append("Custom...")
+                
+            allowed_transformations = [
+                "None", "SMA", "EMA", "pct_chg", "diff", "RSI", "MACD", "BBANDS", "STDDEV", "mtdsum", "ytdsum", "mtda", "ytda", "ATR", "ADX"
+            ]
+            
+            # Format current fields as rows for the split editor
+            field_rows = []
+            for fld in current_fields:
+                if isinstance(fld, list) and len(fld) > 0:
+                    func = str(fld[0]).strip()
+                    param = fld[1] if len(fld) > 1 else None
+                    
+                    if func in FUNCTIONS:
+                        field_rows.append({
+                            "Ticker Field": "close",
+                            "Custom Field": "",
+                            "Transformation": func,
+                            "Parameter": param
+                        })
+                    elif func in allowed_ticker_fields:
+                        if func == "Custom...":
+                            field_rows.append({
+                                "Ticker Field": "Custom...",
+                                "Custom Field": "Custom...",
+                                "Transformation": "None",
+                                "Parameter": param
+                            })
+                        else:
+                            field_rows.append({
+                                "Ticker Field": func,
+                                "Custom Field": "",
+                                "Transformation": "None",
+                                "Parameter": param
+                            })
+                    else:
+                        field_rows.append({
+                            "Ticker Field": "Custom...",
+                            "Custom Field": func,
+                            "Transformation": "None",
+                            "Parameter": param
+                        })
+                else:
+                    func = str(fld).strip()
+                    if func in FUNCTIONS:
+                        field_rows.append({
+                            "Ticker Field": "close",
+                            "Custom Field": "",
+                            "Transformation": func,
+                            "Parameter": None
+                        })
+                    elif func in allowed_ticker_fields:
+                        if func == "Custom...":
+                            field_rows.append({
+                                "Ticker Field": "Custom...",
+                                "Custom Field": "Custom...",
+                                "Transformation": "None",
+                                "Parameter": None
+                            })
+                        else:
+                            field_rows.append({
+                                "Ticker Field": func,
+                                "Custom Field": "",
+                                "Transformation": "None",
+                                "Parameter": None
+                            })
+                    else:
+                        field_rows.append({
+                            "Ticker Field": "Custom...",
+                            "Custom Field": func,
+                            "Transformation": "None",
+                            "Parameter": None
+                        })
+            
+            field_df = pd.DataFrame(field_rows)
+            if field_df.empty:
+                field_df = pd.DataFrame(columns=["Ticker Field", "Custom Field", "Transformation", "Parameter"])
+            else:
+                # Ensure columns are ordered correctly
+                for col in ["Ticker Field", "Custom Field", "Transformation", "Parameter"]:
+                    if col not in field_df.columns:
+                        field_df[col] = None
+                field_df = field_df[["Ticker Field", "Custom Field", "Transformation", "Parameter"]]
+                
+            edited_field_df = st.data_editor(
+                field_df,
+                num_rows="dynamic",
+                width="stretch",
+                column_config={
+                    "Ticker Field": st.column_config.SelectboxColumn(
+                        "Ticker Field",
+                        help="Select standard ticker field (e.g. close, open, volume) or 'Custom...'",
+                        options=allowed_ticker_fields,
+                        required=True,
+                        width="medium"
+                    ),
+                    "Custom Field": st.column_config.TextColumn(
+                        "Custom Field Name",
+                        help="Type custom field name if you selected 'Custom...'",
+                        width="medium"
+                    ),
+                    "Transformation": st.column_config.SelectboxColumn(
+                        "Transformation",
+                        help="Select calculation function to apply",
+                        options=allowed_transformations,
+                        required=True,
+                        width="medium"
+                    ),
+                    "Parameter": st.column_config.NumberColumn(
+                        "Parameter",
+                        help="Optional parameter for the transformation (e.g. window size)",
+                        min_value=1,
+                        max_value=1000,
+                        step=1,
+                        format="%d",
+                        width="small"
+                    )
+                },
+                key=f"editor_field_split_v5_{selected_worksheet}"
+            )
+            
         if st.button("Save & Reload Worksheet"):
             # Extract cleaned list from the edited dataframe
             new_tickers = edited_df["Ticker"].dropna().astype(str).str.strip().tolist()
             new_tickers = [t for t in new_tickers if t] # remove empty strings
             
-            worksheet_configs[selected_worksheet] = new_tickers
+            # Extract cleaned list of fields and parse back to list format
+            new_fields = []
+            for _, row in edited_field_df.iterrows():
+                ticker_field = row.get("Ticker Field")
+                custom_field = row.get("Custom Field")
+                transformation = row.get("Transformation")
+                parameter = row.get("Parameter")
+                
+                # Determine Ticker Field
+                if ticker_field == "Custom...":
+                    t_field = str(custom_field).strip() if not pd.isna(custom_field) else ""
+                else:
+                    t_field = str(ticker_field).strip() if not pd.isna(ticker_field) else ""
+                
+                # Try to parse parameter
+                try:
+                    p_val = int(float(parameter)) if parameter is not None and not pd.isna(parameter) else None
+                except (ValueError, TypeError):
+                    p_val = None
+                    
+                if transformation == "None" or pd.isna(transformation) or not str(transformation).strip():
+                    if t_field:
+                        new_fields.append([t_field])
+                else:
+                    trans = str(transformation).strip()
+                    if p_val is not None:
+                        new_fields.append([trans, p_val])
+                    else:
+                        new_fields.append([trans])
+            
+            worksheet_configs[selected_worksheet] = {
+                "tickers": new_tickers,
+                "fields": new_fields
+            }
             
             try:
                 with open(worksheet_json_path, "w") as f:
@@ -302,10 +525,12 @@ def render_worksheet_tab():
     # Load worksheet via a cached function
     @st.cache_resource(show_spinner=False)
     @st.cache_resource(ttl=3600, show_spinner=False)
-    def load_worksheet(worksheet_name, ds, days, tickers_tuple):
+    def load_worksheet(worksheet_name, ds, days, tickers_tuple, fields_tuple=None):
         ws = c_ws(worksheet_name)
         if tickers_tuple:
             ws.tickers = list(tickers_tuple)
+        if fields_tuple:
+            ws.fields = [list(f) for f in fields_tuple]
             
         if ds == "Force Bloomberg Update (Slow)":
             ws.ref1(upload=True, days=days)
@@ -315,10 +540,11 @@ def render_worksheet_tab():
         return ws
 
     try:
-        current_tickers_tuple = tuple(worksheet_configs.get(selected_worksheet, []))
+        current_tickers_tuple = tuple(current_tickers)
+        current_fields_tuple = tuple(tuple(f) for f in current_fields) if current_fields else None
         
         with st.spinner(f"Loading worksheet {selected_worksheet} ({data_source})..."):
-            ws = load_worksheet(selected_worksheet, data_source, days_option, current_tickers_tuple)
+            ws = load_worksheet(selected_worksheet, data_source, days_option, current_tickers_tuple, current_fields_tuple)
         
         if ws.ressheet is not None:
             st.dataframe(ws.ressheet, width='stretch', height=300)
@@ -605,6 +831,7 @@ from src.dashboard.macro_scoring_tab import render_macro_scoring_tab
 from src.dashboard.vol_lab_tab import render_vol_lab_tab
 from src.dashboard.quantamental_tab import render_quantamental_tab
 from src.dashboard.trade_scanner_tab import render_trade_scanner_tab
+from src.dashboard.event_study_tab import render_event_study_tab
 
 
 # ============================================================================
@@ -624,7 +851,7 @@ load_css()
 
 from src.dashboard.theme_manager import get_theme_names, build_theme_css, DEFAULT_THEME
 
-from src.dashboard.llm_tab import render_llm_assistant_tab
+from src.dashboard.llm_tab import render_llm_agent_tab
 from src.dashboard.kronos_tab import render_kronos_tab
 from src.dashboard.obsidian_tab import render_obsidian_tab
 from src.dashboard.tagents_tab import render_tagents_tab
@@ -671,6 +898,7 @@ SECTIONS = [
     ("🔮 PLANNING",            None),
     ("🔮 Scenario Planner",   "scenario"),
     (">> FX Trade Scanner", "trade_scanner"),
+    ("🎯 Event Study Analyzer", "event_study"),
     ("📅 Bond Issuance",      "bond_issuance"),
     ("🎯 Signal Radar",       "signal_radar"),
     ("📈 RiskV",             "riskv"),
@@ -759,10 +987,12 @@ def _render_section(section: str):
         render_scenario_tab()
     elif section == "trade_scanner":
         render_trade_scanner_tab()
+    elif section == "event_study":
+        render_event_study_tab()
     elif section == "quantamental":
         render_quantamental_tab()
     elif section == "llm":
-        render_llm_assistant_tab()
+        render_llm_agent_tab()
     elif section == "kronos":
         render_kronos_tab()
     elif section == "obsidian":
