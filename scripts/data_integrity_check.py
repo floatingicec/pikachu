@@ -141,7 +141,7 @@ def check_universe_tickers_valid(
         )
 
     try:
-        from src.core.api_bloomberg import get_connection
+        from src.core.api_bloomberg import get_connection, reset_bloomberg
         con = get_connection()
     except Exception as e:
         return CheckResult(
@@ -155,35 +155,41 @@ def check_universe_tickers_valid(
     unrecognized: List[str] = []
     tickers_to_query = list(all_tickers)
 
-    while tickers_to_query:
-        try:
-            quotes = con.ref(tickers_to_query, ["NAME"])
-            verified = set(quotes['ticker'])
-            for ticker in tickers_to_query:
-                if ticker not in verified:
-                    unrecognized.append(f"{ticker} (missing)")
-                    continue
-                ticker_rows = quotes[quotes['ticker'] == ticker]
-                name_val = ticker_rows.iloc[0]['value'] if not ticker_rows.empty else None
-                if name_val is None or (isinstance(name_val, float) and pd.isna(name_val)):
-                    unrecognized.append(f"{ticker} (no NAME)")
-            break
-        except Exception as e:
-            match = re.search(r"Unknow security '([^']+)'", str(e))
-            if match:
-                bad_ticker = match.group(1)
-                unrecognized.append(f"{bad_ticker} (unknown)")
-                if bad_ticker in tickers_to_query:
-                    tickers_to_query.remove(bad_ticker)
+    try:
+        while tickers_to_query:
+            try:
+                quotes = con.ref(tickers_to_query, ["NAME"])
+                verified = set(quotes['ticker'])
+                for ticker in tickers_to_query:
+                    if ticker not in verified:
+                        unrecognized.append(f"{ticker} (missing)")
+                        continue
+                    ticker_rows = quotes[quotes['ticker'] == ticker]
+                    name_val = ticker_rows.iloc[0]['value'] if not ticker_rows.empty else None
+                    if name_val is None or (isinstance(name_val, float) and pd.isna(name_val)):
+                        unrecognized.append(f"{ticker} (no NAME)")
+                break
+            except Exception as e:
+                match = re.search(r"Unknow security '([^']+)'", str(e))
+                if match:
+                    bad_ticker = match.group(1)
+                    unrecognized.append(f"{bad_ticker} (unknown)")
+                    if bad_ticker in tickers_to_query:
+                        tickers_to_query.remove(bad_ticker)
+                    else:
+                        unrecognized.append(f"could not resolve bad ticker: {e}")
+                        break
                 else:
-                    unrecognized.append(f"could not resolve bad ticker: {e}")
-                    break
-            else:
-                return CheckResult(
-                    name="Universe tickers valid",
-                    status="FAIL",
-                    details=[f"Bloomberg query failed: {e}"],
-                )
+                    return CheckResult(
+                        name="Universe tickers valid",
+                        status="FAIL",
+                        details=[f"Bloomberg query failed: {e}"],
+                    )
+    finally:
+        try:
+            reset_bloomberg()
+        except Exception:
+            pass
 
     if unrecognized:
         return CheckResult(

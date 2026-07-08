@@ -145,11 +145,11 @@ def bdp(tickers_,field_,overrides=None):
     except Exception as e:
         logger.error("bw: bdp error")
         logger.error(e)
-        # Only mark connection as failed if it's not a query-specific ValueError (like Unknown security)
-        if not (isinstance(e, ValueError) and "Unknow security" in str(e)):
+        # Only mark connection as failed if it's not a query-specific ValueError (like Unknown security or empty)
+        if not isinstance(e, ValueError):
             global _bloomberg_failed
             _bloomberg_failed = True
-            close_connection()  # Properly stop blpapi background threads
+        close_connection()  # Always close connection to prevent dirty state leakage
         return pd.DataFrame()
     
     
@@ -200,11 +200,11 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
     except Exception as e:
         logger.error("bw: bdh error")
         logger.error(e)
-        # Only mark connection as failed if it's not a query-specific ValueError (like Unknown security)
-        if not (isinstance(e, ValueError) and "Unknow security" in str(e)):
+        # Only mark connection as failed if it's not a query-specific ValueError (like Unknown security or empty)
+        if not isinstance(e, ValueError):
             global _bloomberg_failed
             _bloomberg_failed = True
-            close_connection()  # Properly stop blpapi background threads
+        close_connection()  # Always close connection to prevent dirty state leakage
         return pd.DataFrame()
         
     if type(tickers_)==list:
