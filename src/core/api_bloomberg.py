@@ -63,25 +63,17 @@ def get_bql_query(timeout=60000):
         return _shared_bql_query
 
 def get_connection(timeout=60000):
-    """Return a pdblp.BCon connection. Creates a fresh one each call for Streamlit compatibility."""
+    """Return the shared pdblp.BCon singleton, creating it on first call."""
     global _shared_con, _bloomberg_failed
     with _con_lock:
         _ensure_host_port()
 
-        # If previously failed, re-check the port before giving up
+        # If previously failed, do not retry connecting to avoid long hang in loops
         if _bloomberg_failed:
-            import socket
-            try:
-                with socket.create_connection((host_name, port_num), timeout=1.0):
-                    pass
-                # Port is now open — reset the flag and continue with fresh connection
-                logger.info("Bloomberg port is open again. Resetting failed flag.")
-                _bloomberg_failed = False
-            except Exception:
-                raise ConnectionError(
-                    f"Bloomberg connection previously failed and port {port_num} on "
-                    f"{host_name} is still closed."
-                )
+            raise ConnectionError(
+                f"Bloomberg connection previously failed and port {port_num} on "
+                f"{host_name} is still closed."
+            )
 
         if _shared_con is not None:
             return _shared_con
@@ -153,9 +145,11 @@ def bdp(tickers_,field_,overrides=None):
     except Exception as e:
         logger.error("bw: bdp error")
         logger.error(e)
-        global _bloomberg_failed
-        _bloomberg_failed = True
-        close_connection()  # Properly stop blpapi background threads
+        # Only mark connection as failed if it's not a query-specific ValueError (like Unknown security)
+        if not (isinstance(e, ValueError) and "Unknow security" in str(e)):
+            global _bloomberg_failed
+            _bloomberg_failed = True
+            close_connection()  # Properly stop blpapi background threads
         return pd.DataFrame()
     
     
@@ -206,9 +200,11 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
     except Exception as e:
         logger.error("bw: bdh error")
         logger.error(e)
-        global _bloomberg_failed
-        _bloomberg_failed = True
-        close_connection()  # Properly stop blpapi background threads
+        # Only mark connection as failed if it's not a query-specific ValueError (like Unknown security)
+        if not (isinstance(e, ValueError) and "Unknow security" in str(e)):
+            global _bloomberg_failed
+            _bloomberg_failed = True
+            close_connection()  # Properly stop blpapi background threads
         return pd.DataFrame()
         
     if type(tickers_)==list:
@@ -274,7 +270,37 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
         pass
         
     return quotes
-    
+
+
+# Maximum tickers per single bdh() call to avoid request-size limits
+MAX_TICKERS_PER_CALL = 10
+
+def batch_bdh(field_ticker_map: dict, date1=None, date2=None, overrides=None, elements=None) -> dict:
+    """Batch multiple field→ticker requests into fewer API calls.
+
+    Groups tickers by field, chunks into MAX_TICKERS_PER_CALL per call.
+
+    Args:
+        field_ticker_map:  {"PX_LAST": ["T1", "T2"], "PX_HIGH": ["T3"]}
+        date1, date2:      Optional date range (same for all)
+
+    Returns:
+        {"PX_LAST": DataFrame(cols=T1,T2), "PX_HIGH": DataFrame(cols=T3)}
+    """
+    result = {}
+    for field, tickers in field_ticker_map.items():
+        dfs = []
+        for i in range(0, len(tickers), MAX_TICKERS_PER_CALL):
+            chunk = tickers[i:i + MAX_TICKERS_PER_CALL]
+            df = bdh(chunk, field, date1, date2, overrides=overrides, elements=elements)
+            if df is not None and not df.empty:
+                dfs.append(df)
+        if dfs:
+            result[field] = pd.concat(dfs, axis=1) if len(dfs) > 1 else dfs[0]
+        else:
+            result[field] = pd.DataFrame()
+    return result
+
 
 def bdih_hour(tickers_,date1=dt.datetime.now()-dt.timedelta(days=30),date2=dt.datetime.now(),h=5,timezone='Asia/Singapore'):
     #only support single ticker

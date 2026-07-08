@@ -141,27 +141,49 @@ def check_universe_tickers_valid(
         )
 
     try:
-        from src.core.api_bloomberg import bdp
+        from src.core.api_bloomberg import get_connection
+        con = get_connection()
     except Exception as e:
         return CheckResult(
             name="Universe tickers valid",
             status="FAIL",
-            details=[f"could not import api_bloomberg: {e}"],
+            details=[f"could not connect to Bloomberg: {e}"],
         )
 
+    import re
+    import pandas as pd
     unrecognized: List[str] = []
-    for ticker in all_tickers:
+    tickers_to_query = list(all_tickers)
+
+    while tickers_to_query:
         try:
-            df = bdp(ticker, "NAME")
+            quotes = con.ref(tickers_to_query, ["NAME"])
+            verified = set(quotes['ticker'])
+            for ticker in tickers_to_query:
+                if ticker not in verified:
+                    unrecognized.append(f"{ticker} (missing)")
+                    continue
+                ticker_rows = quotes[quotes['ticker'] == ticker]
+                name_val = ticker_rows.iloc[0]['value'] if not ticker_rows.empty else None
+                if name_val is None or (isinstance(name_val, float) and pd.isna(name_val)):
+                    unrecognized.append(f"{ticker} (no NAME)")
+            break
         except Exception as e:
-            unrecognized.append(f"{ticker} (error: {e})")
-            continue
-        if df is None or df.empty:
-            unrecognized.append(f"{ticker} (empty)")
-            continue
-        name_value = df.iloc[0, 0] if df.shape[0] > 0 else None
-        if name_value is None or (isinstance(name_value, float) and pd.isna(name_value)):
-            unrecognized.append(f"{ticker} (no NAME)")
+            match = re.search(r"Unknow security '([^']+)'", str(e))
+            if match:
+                bad_ticker = match.group(1)
+                unrecognized.append(f"{bad_ticker} (unknown)")
+                if bad_ticker in tickers_to_query:
+                    tickers_to_query.remove(bad_ticker)
+                else:
+                    unrecognized.append(f"could not resolve bad ticker: {e}")
+                    break
+            else:
+                return CheckResult(
+                    name="Universe tickers valid",
+                    status="FAIL",
+                    details=[f"Bloomberg query failed: {e}"],
+                )
 
     if unrecognized:
         return CheckResult(
@@ -418,6 +440,40 @@ class Report:
         return f"Summary: {n_pass} PASS, {n_warn} WARN, {n_fail} FAIL → exit code {self.exit_code()}"
 
 
+def check_services_reachable() -> None:
+    """Assert SQL and Bloomberg are reachable at script start, else exit with code 2."""
+    import socket
+    import sys
+    # 1. Check SQL
+    try:
+        engine = _make_engine()
+        with engine.connect() as conn:
+            from sqlalchemy import text
+            conn.execute(text("SELECT 1")).fetchone()
+    except Exception as e:
+        sys.stderr.write(f"ERROR: SQL database is unreachable: {e}\n")
+        sys.exit(2)
+
+    # 2. Check Bloomberg
+    host = "localhost"
+    port = 8194
+    try:
+        from src.core.api_bloomberg import host_name, port_num
+        if host_name:
+            host = host_name
+        if port_num:
+            port = port_num
+    except Exception:
+        pass
+
+    try:
+        with socket.create_connection((host, port), timeout=1.0):
+            pass
+    except Exception as e:
+        sys.stderr.write(f"ERROR: Bloomberg is unreachable: Port {port} on {host} is closed.\n")
+        sys.exit(2)
+
+
 ALL_CHECKS = [
     check_universe_membership,
     check_universe_tickers_valid,
@@ -430,6 +486,7 @@ ALL_CHECKS = [
 
 def main() -> int:
     """Run all six integrity checks and print the report."""
+    check_services_reachable()
     countries = load_authoritative_countries()
     rep = Report()
     for check in ALL_CHECKS:
