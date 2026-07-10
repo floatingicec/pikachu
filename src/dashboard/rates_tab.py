@@ -2,15 +2,10 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 
-from src.pricing.swap_pricer import SwapPricer
-from src.pricing.swaption_pricer import SwaptionPricer
-from src.pricing.inflation_engine import InflationEngine
-from src.pricing.bond_rv import BondRVEngine
-from src.strategies.rate_decision import RateDecisionEngine
-
 def render_vanilla_swaps():
     st.subheader("Vanilla IRS & DV01 Ladder")
-    
+
+    from src.pricing.swap_pricer import SwapPricer
     pricer = SwapPricer()
     
     col1, col2 = st.columns(2)
@@ -37,14 +32,18 @@ def render_vanilla_swaps():
         {"maturity": "30Y", "dv01": pricer.price_vanilla_swap(10000000, 0.03, 30, "USD")['dv01'] * 0.12}
     ]
     ladder = pricer.generate_dv01_ladder(portfolio)
-    st.dataframe(ladder, width='stretch')
+    if not ladder.empty:
+        st.dataframe(ladder, use_container_width=True)
+    else:
+        st.info("DV01 ladder data not available.")
 
 def render_swaptions():
     st.subheader("Swaption Volatility Cube & Pricing")
     
+    from src.pricing.swaption_pricer import SwaptionPricer
     pricer = SwaptionPricer()
     st.write("### Implied Normal Volatility (bps)")
-    st.dataframe(pricer.vol_data, width='stretch')
+    st.dataframe(pricer.vol_data, use_container_width=True)
     
     st.divider()
     st.write("### Price Swaption (Normal/Bachelier)")
@@ -70,13 +69,31 @@ def render_swaptions():
 def render_inflation():
     st.subheader("Inflation Engine (Breakevens & ZCIS)")
     
+    from src.pricing.inflation_engine import InflationEngine
     engine = InflationEngine()
     
     col1, col2 = st.columns([2, 1])
     with col1:
         st.write("### Breakeven Curve")
         curve_df = engine.generate_breakeven_curve()
-        st.line_chart(curve_df.set_index("Tenor")[["Nominal", "Real", "Breakeven"]])
+        if not curve_df.empty and "Tenor" in curve_df.columns:
+            # Use Plotly instead of st.line_chart (Vega-Lite) to avoid
+            # "Infinite extent" warnings in certain environments.
+            import plotly.graph_objects as go
+            fig = go.Figure()
+            for col in ["Nominal", "Real", "Breakeven"]:
+                fig.add_trace(go.Scatter(
+                    x=curve_df["Tenor"], y=curve_df[col],
+                    mode='lines+markers', name=col,
+                ))
+            fig.update_layout(
+                title="Breakeven Curve", height=350,
+                template="plotly_white", yaxis_title="Rate (%)",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            )
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.info("Breakeven curve data not available (Bloomberg offline).")
     
     with col2:
         st.write("### Price ZCIS")
@@ -92,6 +109,7 @@ def render_inflation():
 def render_bond_rv():
     st.subheader("Bond Relative Value (ASW, CTD)")
     
+    from src.pricing.bond_rv import BondRVEngine
     engine = BondRVEngine()
     
     st.write("### Asset Swap Spread (ASW)")
@@ -109,6 +127,7 @@ def render_bond_rv():
     st.write("### Cheapest-to-Deliver (CTD) Analysis")
     fut_price = st.number_input("Futures Price", value=112.5)
     
+    st.caption("Sample CTD analysis using hardcoded bond data. Replace with real deliverable basket for production use.")
     bonds = [
         {"isin": "US1234567890", "coupon": 2.5, "maturity": "2030-05-15", "clean_price": 95.0, "cf": 0.85},
         {"isin": "US0987654321", "coupon": 3.0, "maturity": "2031-11-15", "clean_price": 98.0, "cf": 0.89},
@@ -116,11 +135,12 @@ def render_bond_rv():
     ]
     
     ctd_df = engine.analyze_ctd(fut_price, bonds)
-    st.dataframe(ctd_df, width='stretch')
+    st.dataframe(ctd_df, use_container_width=True)
 
 def render_cb_pricing():
     st.subheader("Central Bank Rate Decisions")
     
+    from src.strategies.rate_decision import RateDecisionEngine
     engine = RateDecisionEngine()
     
     col1, col2 = st.columns(2)
@@ -128,14 +148,27 @@ def render_cb_pricing():
     with col1:
         st.write("### FedWatch Probabilities (Mock)")
         probs = engine.get_cme_fedwatch_probs()
-        st.dataframe(probs, width='stretch')
+        st.dataframe(probs, use_container_width=True)
         
     with col2:
         st.write("### FOMC Dot Plot")
         dots = engine.get_fomc_dot_plot()
         if not dots.empty and "Year" in dots.columns:
-            st.dataframe(dots, width='stretch')
-            st.line_chart(dots.set_index("Year")[["Median", "High", "Low"]])
+            st.dataframe(dots, use_container_width=True)
+            if dots[["Median", "High", "Low"]].notna().any().any():
+                import plotly.graph_objects as go
+                fig = go.Figure()
+                for col_name in ["Median", "High", "Low"]:
+                    fig.add_trace(go.Scatter(
+                        x=dots["Year"], y=dots[col_name],
+                        mode='lines+markers', name=col_name,
+                    ))
+                fig.update_layout(
+                    title="FOMC Dot Plot Projections", height=300,
+                    template="plotly_white", yaxis_title="Rate (%)",
+                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                )
+                st.plotly_chart(fig, use_container_width=True)
         else:
             st.warning("FOMC Dot Plot data currently unavailable from Bloomberg.")
 
@@ -159,7 +192,7 @@ def render_cycle_regime():
         st.info("No yield curve data available for regime classification.")
         return
 
-    st.dataframe(df, width='stretch', hide_index=True)
+    st.dataframe(df, use_container_width=True, hide_index=True)
 
     # Regime color bar chart
     fig = go.Figure()
@@ -185,7 +218,7 @@ def render_cycle_regime():
         fig1.update_layout(title='2s10s Slope by Currency', height=300,
                            template='plotly_white', yaxis_title='Slope (%)')
         fig1.add_hline(y=0, line_dash='solid', line_color='grey')
-        st.plotly_chart(fig1, width='stretch')
+        st.plotly_chart(fig1, use_container_width=True)
 
     with col2:
         fig2 = go.Figure(data=[go.Bar(
@@ -196,11 +229,11 @@ def render_cycle_regime():
         fig2.update_layout(title='2Y Yield Percentile (1yr range) by Currency',
                            height=300, template='plotly_white',
                            yaxis_title='Percentile')
-        fig2.add_hline(y=0.75, line_dash='dot', line_color='red',
+        fig2.add_hline(y=75, line_dash='dot', line_color='red',
                        annotation_text='High')
-        fig2.add_hline(y=0.25, line_dash='dot', line_color='blue',
+        fig2.add_hline(y=25, line_dash='dot', line_color='blue',
                        annotation_text='Low')
-        st.plotly_chart(fig2, width='stretch')
+        st.plotly_chart(fig2, use_container_width=True)
 
     # Detailed view per currency
     with st.expander("Historical 2s10s Slope & Regime Changes"):
@@ -221,22 +254,31 @@ def render_cycle_regime():
                     template='plotly_white', yaxis_title='Slope (%)',
                 )
                 fig3.add_hline(y=0, line_dash='solid', line_color='grey')
-                st.plotly_chart(fig3, width='stretch')
+                st.plotly_chart(fig3, use_container_width=True)
         except Exception as e:
             st.warning(f"Could not load historical data: {e}")
 
 
 def render_rates_tab():
+    from src.dashboard.widgets.regime_badge import render_regime_badge
+    render_regime_badge()
     st.title("Rates Analytics")
     
-    tabs = st.tabs([
+    tab_names = [
         "Vanilla IRS", 
         "Swaptions", 
         "Inflation", 
         "Bond RV", 
         "CB Pricing",
         "Cycle Regime"
-    ])
+    ]
+    # Track active tab via session state key. Clicking a tab triggers a rerun
+    # via on_change="rerun", so only the active tab's content runs below.
+    tabs = st.tabs(tab_names, key="rates_tab", on_change="rerun")
+
+    # Determine active tab index from session state.
+    active_label = st.session_state.get("rates_tab", tab_names[0])
+    active_idx = tab_names.index(active_label) if active_label in tab_names else 0
     
     with tabs[0]: render_vanilla_swaps()
     with tabs[1]: render_swaptions()

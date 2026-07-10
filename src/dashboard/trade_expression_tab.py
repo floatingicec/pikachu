@@ -78,3 +78,49 @@ def render_trade_expression_tab():
                 yaxis_title="Percentage (%)"
             )
             st.plotly_chart(fig, width='stretch')
+            
+            st.divider()
+            st.markdown("#### ⚡ One-Click Portfolio Execution")
+            st.markdown("Select an optimized expression to automatically stage and execute it in your live portfolio journal.")
+            
+            try:
+                from src.dashboard.engines.portfolio_engine import PortfolioEngine
+                engine = PortfolioEngine()
+                ports = engine.get_portfolios()
+                port_names = ports['name'].tolist() if not ports.empty else ["Global Macro Fund"]
+                
+                col_e1, col_e2, col_e3, col_e4 = st.columns(4)
+                with col_e1:
+                    sel_port = st.selectbox("Target Portfolio", port_names)
+                with col_e2:
+                    sel_instr = st.selectbox("Instrument to Execute", df["Instrument"].tolist())
+                with col_e3:
+                    quantity = st.number_input("Position Size / Notional", min_value=1.0, value=100000.0, step=10000.0)
+                with col_e4:
+                    st.write("")
+                    st.write("")
+                    # Use a unique key for the button to avoid duplication if rerun
+                    if st.button("Execute Trade", type="primary", key="btn_execute_trade"):
+                        port_id = 1
+                        if not ports.empty:
+                            port_id = int(ports.loc[ports['name'] == sel_port, 'portfolio_id'].values[0])
+                            
+                        row = df[df["Instrument"] == sel_instr].iloc[0]
+                        exec_ticker = row["Execution Ticker"]
+                        exec_price = float(row["Execution Price"])
+                        trade_dir = "BUY" if view == "bullish" or "Option" in sel_instr else "SELL"
+                        
+                        ok = engine.add_trade(
+                            portfolio_id=port_id,
+                            ticker=exec_ticker,
+                            trade_type=trade_dir,
+                            quantity=float(quantity),
+                            price=exec_price,
+                            notes=f"Auto-executed from Trade Expression Optimizer ({view} view on {asset} over {horizon_days} days)"
+                        )
+                        if ok:
+                            st.success(f"✅ Successfully executed {trade_dir} {quantity:,.0f} {exec_ticker} @ {exec_price} into {sel_port}")
+                        else:
+                            st.error("❌ Execution failed (database offline or error).")
+            except Exception as e:
+                st.warning(f"Could not load portfolio engine for execution: {e}")
