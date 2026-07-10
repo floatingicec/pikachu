@@ -1750,12 +1750,19 @@ def get_services_status() -> dict[str, bool]:
     # 3. Check Wind
     wind_online = False
     try:
-        python_exe = sys.executable
-        cmd = [python_exe, "-c", "from WindPy import w; w.start(); print(w.isconnected())"]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3.0)
-        wind_online = "True" in proc.stdout
+        import psutil
+        wind_online = any(p.name().lower() in ("wmain.exe", "wbox.exe") for p in psutil.process_iter())
     except Exception:
         pass
+        
+    if not wind_online:
+        try:
+            python_exe = sys.executable
+            cmd = [python_exe, "-c", "from WindPy import w; w.start(); print(w.isconnected())"]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3.0)
+            wind_online = "True" in proc.stdout
+        except Exception:
+            pass
 
     return {
         "sql": sql_online,
