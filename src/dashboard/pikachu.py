@@ -1731,7 +1731,7 @@ def get_services_status() -> dict[str, bool]:
     # 2. Check Bloomberg
     bbg_online = False
     try:
-        with socket.create_connection(("localhost", 8194), timeout=0.2):
+        with socket.create_connection(("127.0.0.1", 8194), timeout=0.2):
             bbg_online = True
     except Exception:
         import os
@@ -1742,7 +1742,7 @@ def get_services_status() -> dict[str, bool]:
                 # CREATE_NO_WINDOW is 0x08000000
                 subprocess.Popen([bbcomm_path], creationflags=0x08000000)
                 time.sleep(0.5)
-                with socket.create_connection(("localhost", 8194), timeout=0.2):
+                with socket.create_connection(("127.0.0.1", 8194), timeout=0.2):
                     bbg_online = True
             except Exception:
                 pass

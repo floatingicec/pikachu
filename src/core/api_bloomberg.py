@@ -49,7 +49,7 @@ _bbg_io_lock = threading.Lock()
 
 def _ensure_host_port():
     global host_name, port_num
-    if host_name == "": host_name = 'localhost'
+    if host_name == "": host_name = '127.0.0.1'
     if port_num == 0: port_num = 8194
 
 def get_bql_query(timeout=60000):
