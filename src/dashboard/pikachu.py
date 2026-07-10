@@ -1710,6 +1710,59 @@ div[data-testid="stDataFrame"] {
 }
 </style>
 """
+@st.cache_data(ttl=30)
+def get_services_status() -> dict[str, bool]:
+    import socket
+    import subprocess
+    import sys
+    
+    # 1. Check SQL Server
+    sql_online = False
+    try:
+        from src.dashboard.utils import get_engine
+        from sqlalchemy import text
+        engine = get_engine("pikachu_v2")
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1")).fetchone()
+        sql_online = True
+    except Exception:
+        pass
+
+    # 2. Check Bloomberg
+    bbg_online = False
+    try:
+        with socket.create_connection(("localhost", 8194), timeout=0.2):
+            bbg_online = True
+    except Exception:
+        import os
+        import time
+        bbcomm_path = r"C:\blp\DAPI\bbcomm.exe"
+        if os.path.exists(bbcomm_path):
+            try:
+                # CREATE_NO_WINDOW is 0x08000000
+                subprocess.Popen([bbcomm_path], creationflags=0x08000000)
+                time.sleep(0.5)
+                with socket.create_connection(("localhost", 8194), timeout=0.2):
+                    bbg_online = True
+            except Exception:
+                pass
+
+    # 3. Check Wind
+    wind_online = False
+    try:
+        python_exe = sys.executable
+        cmd = [python_exe, "-c", "from WindPy import w; w.start(); print(w.isconnected())"]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3.0)
+        wind_online = "True" in proc.stdout
+    except Exception:
+        pass
+
+    return {
+        "sql": sql_online,
+        "bloomberg": bbg_online,
+        "wind": wind_online
+    }
+
 def main():
     """Main execution block for the Streamlit app."""
     # Inject selected theme CSS variables
@@ -1746,6 +1799,30 @@ def main():
         if selected_theme != st.session_state.theme:
             st.session_state.theme = selected_theme
             st.rerun()
+
+        # \U0001F4F6 DataHub Status ??
+        status = get_services_status()
+        sql_icon = "\U0001F7E2" if status["sql"] else "\U0001F534"
+        bbg_icon = "\U0001F7E2" if status["bloomberg"] else "\U0001F534"
+        wind_icon = "\U0001F7E2" if status["wind"] else "\U0001F534"
+        
+        st.markdown(
+            f"""
+            <div style='margin-bottom: 20px; padding: 12px; background-color: var(--bg-card); border-radius: 6px; border: 1px solid var(--border-subtle); color: var(--text-primary);'>
+                <div style='font-size: 0.85em; font-weight: bold; color: var(--accent-amber); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.5px;'>\U0001F4F6 DataHub Status</div>
+                <div style='font-size: 0.85em; display: flex; justify-content: space-between; margin-bottom: 4px; color: var(--text-secondary);'>
+                    <span>SQL Server</span> <span style='font-weight: bold;'>{sql_icon} {"Online" if status["sql"] else "Offline"}</span>
+                </div>
+                <div style='font-size: 0.85em; display: flex; justify-content: space-between; margin-bottom: 4px; color: var(--text-secondary);'>
+                    <span>Bloomberg</span> <span style='font-weight: bold;'>{bbg_icon} {"Online" if status["bloomberg"] else "Offline"}</span>
+                </div>
+                <div style='font-size: 0.85em; display: flex; justify-content: space-between; color: var(--text-secondary);'>
+                    <span>Wind API</span> <span style='font-weight: bold;'>{wind_icon} {"Online" if status["wind"] else "Offline"}</span>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
 
         # Group sections for a collapsible menu
         section_groups = {}

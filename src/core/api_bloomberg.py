@@ -68,22 +68,55 @@ def get_connection(timeout=60000):
     with _con_lock:
         _ensure_host_port()
 
-        # If previously failed, do not retry connecting to avoid long hang in loops
+        # If previously failed, check if the port is now open before raising ConnectionError
         if _bloomberg_failed:
-            raise ConnectionError(
-                f"Bloomberg connection previously failed and port {port_num} on "
-                f"{host_name} is still closed."
-            )
+            import socket
+            try:
+                with socket.create_connection((host_name, port_num), timeout=0.5):
+                    # Port is open now! Reset the failed flag
+                    _bloomberg_failed = False
+                    logger.info("Bloomberg port is now open. Resetting failed flag.")
+            except Exception:
+                raise ConnectionError(
+                    f"Bloomberg connection previously failed and port {port_num} on "
+                    f"{host_name} is still closed."
+                )
 
         if _shared_con is not None:
             return _shared_con
         
         # Check if Bloomberg port is open to avoid long timeout hang
         import socket
+        port_ok = False
         try:
             with socket.create_connection((host_name, port_num), timeout=1.0):
-                pass
+                port_ok = True
         except Exception:
+            pass
+
+        if not port_ok:
+            if host_name in ('localhost', '127.0.0.1') and port_num == 8194:
+                import os
+                import subprocess
+                import time
+                bbcomm_path = r"C:\blp\DAPI\bbcomm.exe"
+                if os.path.exists(bbcomm_path):
+                    logger.info("Attempting to auto-start bbcomm.exe...")
+                    try:
+                        # CREATE_NO_WINDOW is 0x08000000
+                        subprocess.Popen([bbcomm_path], creationflags=0x08000000)
+                        for _ in range(10):
+                            try:
+                                with socket.create_connection((host_name, port_num), timeout=0.2):
+                                    port_ok = True
+                                    _bloomberg_failed = False
+                                    break
+                            except Exception:
+                                time.sleep(0.5)
+                    except Exception as e:
+                        logger.error(f"Failed to auto-start bbcomm.exe: {e}")
+
+        if not port_ok:
             logger.warning(f"Bloomberg connection failed: Port {port_num} on {host_name} is closed.")
             _bloomberg_failed = True
             raise ConnectionError(f"Bloomberg port {port_num} on {host_name} is closed.")
