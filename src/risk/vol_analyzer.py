@@ -11,13 +11,15 @@ import pandas as pd
 import numpy as np
 import json
 import datetime as _dt
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 from pathlib import Path
 
 import src.core.api_bloomberg as bw
 from src.core.config import UNIVERSE_FILE
+from src.core.db_pool import get_pooled_engine
 
 FX_VOL_TENORS = [1, 2, 3, 6, 9, 12]
+_FORWARD_TENOR_LABELS = {1: "1M", 2: "2M", 3: "3M", 6: "6M", 9: "9M", 12: "12M"}
 
 CROSS_CCY = {"EUR", "GBP", "AUD", "NZD"}
 COMMODITY_CCY = {"XAU", "XAG"}
@@ -57,24 +59,35 @@ def _normalise_pair(pair: str) -> str:
     return pair
 
 
-def _pair_to_vol_ticker(pair: str, tenor: int) -> str:
+VolTenor = Union[int, str]
+
+
+def _tenor_to_bbg_label(tenor: VolTenor) -> str:
+    if isinstance(tenor, str):
+        clean = tenor.upper().strip()
+        if clean in {"1W", "2W", "1M", "2M", "3M", "6M", "9M", "1Y", "2Y"}:
+            return clean
+        if clean == "12M":
+            return "1Y"
+        if clean == "24M":
+            return "2Y"
+    if tenor == 12:
+        return "1Y"
+    if tenor == 24:
+        return "2Y"
+    return f"{tenor}M"
+
+
+def _pair_to_vol_ticker(pair: str, tenor: VolTenor) -> str:
     """e.g. ('EURUSD', 1) -> 'EURUSDV1M Curncy', ('USDCNH', 3) -> 'USDCNHV3M Curncy'"""
     pair = _normalise_pair(pair)
-    if tenor == 12:
-        return f"{pair}V1Y Curncy"
-    elif tenor == 24:
-        return f"{pair}V2Y Curncy"
-    return f"{pair}V{tenor}M Curncy"
+    return f"{pair}V{_tenor_to_bbg_label(tenor)} Curncy"
 
 
-def _pair_to_hist_ticker(pair: str, tenor: int) -> str:
+def _pair_to_hist_ticker(pair: str, tenor: VolTenor) -> str:
     """e.g. ('EURUSD', 1) -> 'EURUSDH1M Curncy'"""
     pair = _normalise_pair(pair)
-    if tenor == 12:
-        return f"{pair}H1Y Curncy"
-    elif tenor == 24:
-        return f"{pair}H2Y Curncy"
-    return f"{pair}H{tenor}M Curncy"
+    return f"{pair}H{_tenor_to_bbg_label(tenor)} Curncy"
 
 
 def _pair_to_ndf_ticker(pair: str, tenor: int) -> str:
@@ -85,6 +98,7 @@ def _pair_to_ndf_ticker(pair: str, tenor: int) -> str:
 
 def _pair_to_spot_ticker(pair: str) -> str:
     """e.g. 'USDCNH' -> 'USDCNH Curncy', 'EURUSD' -> 'EURUSD Curncy'"""
+    pair = _normalise_pair(pair)
     if pair in ("XAUUSD", "XAGUSD"):
         return f"{pair} Curncy"
     return f"{pair} Curncy"
@@ -207,6 +221,10 @@ class VolAnalyzer:
 
     def fetch_ndf_points(self, pairs: List[str], tenors: List[int],
                          lookback: int = 370) -> Dict[int, pd.DataFrame]:
+        """Fetch forward points for each tenor, preferring stored fx_forwards history."""
+        db_result = self._fetch_forward_points_from_db(pairs, tenors, lookback)
+        if db_result:
+            return db_result
         """Fetch NDF forward points for each tenor, properly scaled via FWD_SCALE."""
         # Get FWD_SCALE for all pairs
         spot_tickers = [_pair_to_spot_ticker(p) for p in pairs]
@@ -215,11 +233,21 @@ class VolAnalyzer:
             scaling = {}
             if scale_df is not None and "value" in scale_df.columns:
                 for idx in scale_df.index:
-                    scaling[idx.split()[0].upper()] = 10 ** float(scale_df.loc[idx, "value"])
+                    pair_key = idx.split()[0].upper()
+                    scale = 10 ** float(scale_df.loc[idx, "value"])
+                    scaling[pair_key] = scale
+                    if len(pair_key) == 6:
+                        ccy_key = pair_key[3:] if pair_key.startswith("USD") else pair_key[:3]
+                        scaling[ccy_key] = scale
             elif scale_df is not None and len(scale_df.columns) == 1:
                 col = scale_df.columns[0]
                 for idx in scale_df.index:
-                    scaling[idx.split()[0].upper()] = 10 ** float(scale_df.loc[idx, col])
+                    pair_key = idx.split()[0].upper()
+                    scale = 10 ** float(scale_df.loc[idx, col])
+                    scaling[pair_key] = scale
+                    if len(pair_key) == 6:
+                        ccy_key = pair_key[3:] if pair_key.startswith("USD") else pair_key[:3]
+                        scaling[ccy_key] = scale
         except Exception:
             scaling = {}
 
@@ -232,11 +260,68 @@ class VolAnalyzer:
             if df is not None and not df.empty:
                 df.columns = pairs
                 for pair in pairs:
+                    pair_key = _normalise_pair(pair).upper()
                     ccy = pair[3:] if pair.startswith("USD") else pair[:3]
-                    s = scaling.get(ccy, 1.0)
+                    s = scaling.get(pair_key, scaling.get(ccy, 1.0))
                     if s != 1.0 and pair in df.columns:
                         df[pair] = df[pair] / s
                 result[tenor] = df
+        return result
+
+    def _fetch_forward_points_from_db(
+        self,
+        pairs: List[str],
+        tenors: List[int],
+        lookback: int = 370,
+    ) -> Dict[int, pd.DataFrame]:
+        result: Dict[int, pd.DataFrame] = {}
+        tenor_labels = {
+            tenor: _FORWARD_TENOR_LABELS.get(tenor) for tenor in tenors
+            if _FORWARD_TENOR_LABELS.get(tenor)
+        }
+        if not tenor_labels:
+            return result
+
+        try:
+            engine = get_pooled_engine('pikachu_v2')
+            start_date = (_dt.datetime.now() - _dt.timedelta(days=lookback)).date()
+            pairs_sql = ", ".join(f"'{_normalise_pair(pair)}'" for pair in pairs)
+            tenor_sql = ", ".join(f"'{label}'" for label in tenor_labels.values())
+            query = f"""
+                SELECT pair, tenor, quote_date, fwd_points
+                FROM fx_forwards
+                WHERE pair IN ({pairs_sql})
+                  AND tenor IN ({tenor_sql})
+                  AND quote_date >= '{start_date.isoformat()}'
+                ORDER BY quote_date
+            """
+            with engine.connect() as conn:
+                df = pd.read_sql(query, conn)
+        except Exception:
+            return result
+
+        if df.empty:
+            return result
+
+        df["quote_date"] = pd.to_datetime(df["quote_date"], errors="coerce")
+        df["fwd_points"] = pd.to_numeric(df["fwd_points"], errors="coerce")
+        label_to_tenor = {label: tenor for tenor, label in tenor_labels.items()}
+
+        for tenor_label, tenor in label_to_tenor.items():
+            tenor_df = df[df["tenor"] == tenor_label].copy()
+            if tenor_df.empty:
+                continue
+            pivot = tenor_df.pivot_table(
+                index="quote_date",
+                columns="pair",
+                values="fwd_points",
+                aggfunc="last",
+            ).sort_index()
+            pivot.columns = [_normalise_pair(str(col)) for col in pivot.columns]
+            available = [pair for pair in pairs if pair in pivot.columns]
+            if not available:
+                continue
+            result[tenor] = pivot[available]
         return result
 
     # ==================================================================
@@ -430,15 +515,16 @@ class VolAnalyzer:
                 continue
 
             align_idx = s.index.intersection(iv.index).intersection(hv.index).intersection(nd.index)
-            if len(align_idx) < 10:
+            if len(align_idx) == 0:
                 continue
 
             s = s.loc[align_idx]; iv = iv.loc[align_idx]
             hv = hv.loc[align_idx]; nd = nd.loc[align_idx]
 
-            VOL_OF_FWD_PREMIUM_FACTOR = 0.114  # Vol-of-forward-premium factor (11.4% annualization for carry-to-vol scaling)
-            static_carry = nd.abs() / s * 100 - VOL_OF_FWD_PREMIUM_FACTOR * np.sqrt(tenor) * iv
-            vol_carry_ratio = (static_carry * 12 / tenor) / hv
+            static_carry = (nd / s) * 10000
+            # Carry is displayed in bps, while vol is in percent.
+            # Convert carry to percent before dividing so the ratio is unit-consistent.
+            vol_carry_ratio = (static_carry / 100.0) / hv
 
             static_carry = static_carry.replace([np.inf, -np.inf], np.nan).dropna()
             vol_carry_ratio = vol_carry_ratio.replace([np.inf, -np.inf], np.nan).dropna()
@@ -549,42 +635,75 @@ class VolAnalyzer:
         import pandas as pd
         import numpy as np
 
-        # Calendar Days mapped to Trading Days approximation
-        # 1W, 2W, 1M, 2M, 3M, 4M, 5M, 6M, 9M, 1Y
+        # Calendar days and Bloomberg tenor codes for the cone points shown in
+        # the dashboard. Prefer tenor-specific historical vol tickers; spot
+        # rolling windows are only a fallback when those histories are absent.
         windows = {
-            "1W": (7, 5), "2W": (14, 10), "1M": (30, 21), "2M": (60, 42),
-            "3M": (90, 63), "4M": (120, 84), "5M": (150, 105), 
-            "6M": (180, 126), "9M": (270, 189), "1Y": (360, 252)
+            "1W": (7, 5, "1W"), "2W": (14, 10, "2W"), "1M": (30, 21, 1),
+            "2M": (60, 42, 2), "3M": (90, 63, 3), "6M": (180, 126, 6),
+            "9M": (270, 189, 9), "1Y": (360, 252, 12),
         }
-        
-        spot = self.fetch_spot([pair], lookback=lookback_years * 365)
-        if spot.empty or pair not in spot.columns:
-            return {}
-
-        returns = spot[pair].pct_change().dropna()
-        if returns.empty: return {}
 
         cone_data = []
-        for label, (cal_days, trd_days) in windows.items():
-            if len(returns) < trd_days: continue
-                
-            rolling_vol = returns.rolling(trd_days).std() * math.sqrt(252) * 100
-            rolling_vol = rolling_vol.dropna()
-            
-            if rolling_vol.empty: continue
-                
+        hist_tenors = [tenor for _, _, tenor in windows.values()]
+        try:
+            hist = self.fetch_realized_vol([pair], hist_tenors, lookback=lookback_years * 365)
+        except Exception:
+            hist = {}
+
+        for label, (cal_days, _trd_days, hist_tenor) in windows.items():
+            hist_df = hist.get(hist_tenor, pd.DataFrame())
+            if hist_df.empty or pair not in hist_df.columns:
+                continue
+
+            rv_series = pd.to_numeric(hist_df[pair], errors="coerce").dropna()
+            if rv_series.empty:
+                continue
+
             cone_data.append({
                 "Tenor": label,
                 "Days": cal_days,
-                "Max": rolling_vol.max(),
-                "90th": rolling_vol.quantile(0.90),
-                "75th": rolling_vol.quantile(0.75),
-                "Median": rolling_vol.median(),
-                "30th": rolling_vol.quantile(0.30),
-                "25th": rolling_vol.quantile(0.25),
-                "Min": rolling_vol.min(),
-                "Current Realized": rolling_vol.iloc[-1]
+                "Max": rv_series.max(),
+                "90th": rv_series.quantile(0.90),
+                "75th": rv_series.quantile(0.75),
+                "Median": rv_series.median(),
+                "30th": rv_series.quantile(0.30),
+                "25th": rv_series.quantile(0.25),
+                "Min": rv_series.min(),
+                "Current Realized": rv_series.iloc[-1]
             })
+
+        if not cone_data:
+            spot = self.fetch_spot([pair], lookback=lookback_years * 365)
+            if spot.empty or pair not in spot.columns:
+                return {}
+
+            returns = spot[pair].pct_change().dropna()
+            if returns.empty:
+                return {}
+
+            for label, (cal_days, trd_days, _hist_tenor) in windows.items():
+                if len(returns) < trd_days:
+                    continue
+
+                rolling_vol = returns.rolling(trd_days).std() * math.sqrt(252) * 100
+                rolling_vol = rolling_vol.dropna()
+
+                if rolling_vol.empty:
+                    continue
+
+                cone_data.append({
+                    "Tenor": label,
+                    "Days": cal_days,
+                    "Max": rolling_vol.max(),
+                    "90th": rolling_vol.quantile(0.90),
+                    "75th": rolling_vol.quantile(0.75),
+                    "Median": rolling_vol.median(),
+                    "30th": rolling_vol.quantile(0.30),
+                    "25th": rolling_vol.quantile(0.25),
+                    "Min": rolling_vol.min(),
+                    "Current Realized": rolling_vol.iloc[-1]
+                })
 
         if not cone_data: return {}
         df_cone = pd.DataFrame(cone_data)
@@ -600,23 +719,17 @@ class VolAnalyzer:
         # The existing fetch_implied_vol method might only support integers.
         # Let's fetch 1..12 months
         try:
-            month_tenors = [1, 2, 3, 4, 5, 6, 9, 12]
-            imp = self.fetch_implied_vol([pair], month_tenors, lookback=lookback_years * 365)
-            
-            for t_month in month_tenors:
-                t_label = f"{t_month}M" if t_month < 12 else "1Y"
-                df_imp = imp.get(t_month, pd.DataFrame())
+            imp_tenors = hist_tenors
+            imp = self.fetch_implied_vol([pair], imp_tenors, lookback=lookback_years * 365)
+
+            for t_label, (_cal_days, _trd_days, imp_tenor) in windows.items():
+                df_imp = imp.get(imp_tenor, pd.DataFrame())
                 if not df_imp.empty and pair in df_imp.columns:
-                    valid_iv = df_imp[pair].dropna()
+                    valid_iv = pd.to_numeric(df_imp[pair], errors="coerce").dropna()
                     if not valid_iv.empty:
                         imp_t0[t_label] = valid_iv.iloc[-1]
                         imp_t7[t_label] = valid_iv.iloc[-7] if len(valid_iv) >= 7 else np.nan
                         imp_min[t_label] = valid_iv.min()
-                        
-            # Map approximations for 1W, 2W
-            # If 1M exists, use it as fallback or leave blank. The image shows data for 1w/2w.
-            # Assuming our DB has 'EURUSDV1W Curncy'. If fetch_implied_vol supports fractional, we can pass it,
-            # otherwise we just rely on what is returned.
         except Exception:
             pass
 
