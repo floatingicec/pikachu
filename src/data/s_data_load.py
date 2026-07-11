@@ -10,6 +10,9 @@ from datetime import datetime, timedelta
 np.set_printoptions(threshold=np.inf)
 import src.core.api_bloomberg as bw
 from src.core.cfg_base import (bbg_dict, wind_dict, default_csv_path, sql_string, sql_maria)
+from src.core.config import RISKV_DUCKDB_PATH
+from src.core.db_pool import get_duckdb as get_duckdb_connection
+from src.data.market_schema import market_date_col, normalize_market_frame, resolve_date_col
 import re
 import duckdb
 import logging
@@ -19,7 +22,7 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # DuckDB Configuration (File-based for RiskV analytics)
 # ============================================================================
-DUCKDB_PATH = "U:/pythonN/riskv.duckdb"
+DUCKDB_PATH = RISKV_DUCKDB_PATH
 RISKV_DB = "riskv"
 
 # --- Thread-safe DuckDB helpers ---
@@ -30,10 +33,7 @@ _duckdb_write_lock = _ddb_threading.Lock()
 
 def _get_duckdb_write() -> Any:
     """Write-mode DuckDB singleton -- used ONLY by sync_riskv_to_duckdb()."""
-    with _duckdb_write_lock:
-        if not hasattr(_get_duckdb_write, '_conn'):
-            _get_duckdb_write._conn = duckdb.connect(DUCKDB_PATH)
-        return _get_duckdb_write._conn
+    return get_duckdb_connection(DUCKDB_PATH)
 
 
 def query_duckdb(sql: str, params: list = None) -> pd.DataFrame:
@@ -43,9 +43,8 @@ def query_duckdb(sql: str, params: list = None) -> pd.DataFrame:
     multi-user / multi-tab concurrent access.
     """
     try:
-        con = duckdb.connect(DUCKDB_PATH, read_only=True)
+        con = get_duckdb_connection(DUCKDB_PATH)
         result = con.execute(sql, params or []).df()
-        con.close()
         return result
     except Exception as e:
         logger.error(f"[s_data_load] query_duckdb error: {e}")
@@ -177,6 +176,22 @@ def _get_engine(period='D'):
     return get_pooled_engine(dbname, 'string')
 
 
+_date_col_cache: dict[str, str] = {}
+
+
+def _resolve_sql_date_col(engine, table_name: str) -> str:
+    """Resolve the actual storage date column, cached per table."""
+    if table_name in _date_col_cache:
+        return _date_col_cache[table_name]
+    try:
+        columns = [c["name"] for c in inspect(engine).get_columns(table_name)]
+        date_col = resolve_date_col(table_name, columns)
+    except Exception:
+        date_col = market_date_col(table_name)
+    _date_col_cache[table_name] = date_col
+    return date_col
+
+
 class s_data_load:
 
     def __init__(self):
@@ -195,27 +210,27 @@ class s_data_load:
             ed = end_date_
 
         engine = _get_engine(period)
+        date_col = _resolve_sql_date_col(engine, tbname)
         
         # 1. Try Parquet Cache First
         try:
             from src.data.parquet_manager import load_sql_from_parquet
             df_parquet = load_sql_from_parquet(tbname, code_, sd, ed)
             if df_parquet is not None and not df_parquet.empty:
-                df_parquet = df_parquet.set_index('datetime').drop(columns=['symbol', 'INST', 'field'], errors='ignore')
-                return df_parquet
+                return normalize_market_frame(df_parquet, tbname)
         except Exception as e:
             logger.debug(f"Parquet cache miss/error for {code_}: {e}")
 
         # 2. Fallback to SQL Database
         try:
             from sqlalchemy import text
-            query = f"SELECT * FROM `{tbname}` WHERE `symbol` = :symbol AND `field` = :field AND `datetime` >= :start AND `datetime` <= :end"
+            query = f"SELECT * FROM `{tbname}` WHERE `symbol` = :symbol AND `field` = :field AND `{date_col}` >= :start AND `{date_col}` <= :end"
             try:
                 with engine.connect() as conn:
                     res = conn.execute(text(query), {'symbol': code_, 'field': fld, 'start': sd, 'end': ed})
                     df = pd.DataFrame(res.fetchall(), columns=res.keys())
                     if not df.empty:
-                        df = df.set_index('datetime').drop(columns=['symbol', 'INST', 'field'], errors='ignore')
+                        df = normalize_market_frame(df, tbname)
                         logger.info(f"sdl: load_sql (unified) | symbol:{code_} | field:{fld} | shape:{df.shape} | last row: {df.index[-1]}")
                         return df
             except Exception as e:
@@ -229,6 +244,8 @@ class s_data_load:
                     df = pd.DataFrame(res.fetchall(), columns=res.keys())
                     if not df.empty:
                         df = df.set_index("datetime").drop(columns=["symbol", "INST", "field"], errors="ignore")
+                        for col in df.select_dtypes(['object']).columns:
+                            df[col] = pd.to_numeric(df[col], errors='coerce')
                         logger.info(f"sdl: load_sql (legacy) | code:{code_} | shape:{df.shape}")
                         return df
             except Exception:
@@ -251,10 +268,11 @@ class s_data_load:
             ed = end_date_
 
         engine = _get_engine(period)
+        date_col = _resolve_sql_date_col(engine, tbname)
         try:
             from sqlalchemy import text
             # Bulk query using IN clause for symbols
-            query = f"SELECT * FROM `{tbname}` WHERE `symbol` IN :symbols AND `field` = :field AND `datetime` >= :start AND `datetime` <= :end"
+            query = f"SELECT * FROM `{tbname}` WHERE `symbol` IN :symbols AND `field` = :field AND `{date_col}` >= :start AND `{date_col}` <= :end"
             try:
                 with engine.connect() as conn:
                     res = conn.execute(text(query), {'symbols': tuple(codes), 'field': fld, 'start': sd, 'end': ed})
@@ -264,7 +282,7 @@ class s_data_load:
                         result = {}
                         for sym in df_bulk['symbol'].unique():
                             df_sym = df_bulk[df_bulk['symbol'] == sym].copy()
-                            df_sym = df_sym.set_index('datetime').drop(columns=['symbol', 'INST', 'field'], errors='ignore')
+                            df_sym = normalize_market_frame(df_sym, tbname)
                             result[sym] = df_sym
                         logger.info(f"sdl: load_sql_bulk | field:{fld} | tickers:{len(result)}/{len(codes)}")
                         return result
@@ -286,10 +304,11 @@ class s_data_load:
             tbname = 'minute_prices'
 
         engine = _get_engine(period_)
+        date_col = _resolve_sql_date_col(engine, tbname)
         try:
             from sqlalchemy import text
             # 1. Check Unified Table
-            query = f"SELECT MAX(`datetime`) FROM `{tbname}` WHERE `symbol` = :symbol AND `field` = :field"
+            query = f"SELECT MAX(`{date_col}`) FROM `{tbname}` WHERE `symbol` = :symbol AND `field` = :field"
             try:
                 with engine.connect() as conn:
                     last_date = conn.execute(text(query), {'symbol': code_, 'field': fld}).scalar()
@@ -320,8 +339,13 @@ class s_data_load:
             s = re.split(r'\s+|\.',code)[-1]
             if period=="D" or period=='d':
                 if fld is None:
+                    clean_code = code.replace(" Curncy", "").strip()
+                    if s == "Curncy" and len(clean_code) > 6:
+                        target_flds = ["PX_LAST"]
+                    else:
+                        target_flds = bbg_dict["flds"][s]
                     logger.info(f'Requesting daily data: {code}:OHLC')
-                    df = bw.bdh(code, bbg_dict["flds"][s], start_date, end_date, [], [])
+                    df = bw.bdh(code, target_flds, start_date, end_date, [], [])
                 else:
                     logger.info(f'Requesting daily data: {code}:{fld}')
                     if not bdp:
@@ -349,7 +373,11 @@ class s_data_load:
             if fld is None:
                 # Use standard OHLC fields from first ticker's suffix
                 s = re.split(r'\s+|\.', codes[0])[-1]
-                flds = bbg_dict["flds"][s]
+                clean_code = codes[0].replace(" Curncy", "").strip()
+                if s == "Curncy" and len(clean_code) > 6:
+                    flds = ["PX_LAST"]
+                else:
+                    flds = bbg_dict["flds"][s]
             else:
                 flds = fld if isinstance(fld, list) else [fld]
             
