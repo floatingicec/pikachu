@@ -854,6 +854,8 @@ from src.dashboard.theme_manager import get_theme_names, build_theme_css, DEFAUL
 from src.dashboard.llm_tab import render_llm_agent_tab
 from src.dashboard.kronos_tab import render_kronos_tab
 from src.dashboard.obsidian_tab import render_obsidian_tab
+from src.dashboard.ai_command_center_tab import render_ai_command_center_tab
+from src.dashboard.ai_reference_library_tab import render_ai_reference_library_tab
 from src.dashboard.tagents_tab import render_tagents_tab
 from src.dashboard.bond_issuance_tab import render_bond_issuance_tab
 from src.dashboard.signal_radar_tab import render_signal_radar_tab
@@ -869,6 +871,7 @@ from src.dashboard.rates_tab import render_rates_tab
 from src.dashboard.portfolio_tab import render_portfolio_tab
 from src.dashboard.equity_tab import render_equity_tab
 from src.dashboard.trade_expression_tab import render_trade_expression_tab
+from src.dashboard.trade_idea_funnel_tab import render_trade_idea_funnel_tab
 
 
 SECTIONS = [
@@ -924,6 +927,47 @@ SECTIONS = [
     ("🐂 CBBC",                "cbbc"),
 ]
 
+def _realign_sections(sections):
+    """Group existing dashboard pages by the PM workflow they support."""
+    by_key = {entry[1]: entry for entry in sections if entry[1] is not None}
+
+    def entries(*keys):
+        return [by_key[key] for key in keys]
+
+    return [
+        ("DATA HUB", None),
+        *entries("db_viewer", "curve_browser", "curve_cache", "worksheet", "var_workshop"),
+        ("EQUITIES", None),
+        *entries("equities"),
+        ("RATES", None),
+        *entries("rates"),
+        ("FX", None),
+        *entries("fxvol", "cfets"),
+        ("ANALYSIS: MACRO CONTEXT", None),
+        *entries("economics", "macro_monitor", "macro_surprise", "cb_policy", "macro_scoring"),
+        ("ANALYSIS: MARKET EVIDENCE", None),
+        *entries("data_analysis", "cross_asset", "positioning", "event_study", "bond_issuance", "seasonality", "vision_quant"),
+        ("PLANNING: IDEA SOURCING", None),
+        *entries("trade_scanner", "signal_radar", "playbook"),
+        ("PLANNING: TRADE DESIGN & RISK", None),
+        ("Trade Idea Funnel", "trade_funnel"),
+        *entries("trade_expression", "quantlib", "scenario", "riskv", "monte_carlo"),
+        ("PLANNING: VALIDATION", None),
+        *entries("backtest"),
+        ("COMMODITIES", None),
+        *entries("commodity_monitor", "tagents"),
+        ("AI", None),
+        ("AI Command Center", "ai_command_center"),
+        ("Reference Library", "ai_reference_library"),
+        *entries("quantamental", "llm", "kronos", "obsidian"),
+        ("OTHER ENGINES", None),
+        *entries("xva", "bfix", "fx_carry", "demark", "cbbc"),
+    ]
+
+
+SECTIONS = _realign_sections(SECTIONS)
+
+
 SECTION_TITLES = {
     "db_viewer":    "🗄️ Database Viewer",
     "curve_browser": "📊 Curve Browser",
@@ -941,6 +985,9 @@ SECTION_TITLES = {
     "signal_radar":  "🎯 Signal Radar",
     "riskv":        "📈 RiskV Pre-Trade Analytics",
     "scenario":     "🔮 Scenario Planner",
+    "trade_funnel": "Trade Idea Funnel",
+    "ai_command_center": "AI Command Center",
+    "ai_reference_library": "Reference Library",
     "llm":          "🤖 LLM Macro Assistant",
     "kronos": "🤖 Kronos AI Forecast",
     "tagents": "🤖 T-Agents (Quant Mind)",
@@ -985,10 +1032,18 @@ def _render_section(section: str):
         render_monte_carlo_tab()
     elif section == "scenario":
         render_scenario_tab()
+    elif section == "trade_funnel":
+        render_trade_idea_funnel_tab()
+    elif section == "trade_expression":
+        render_trade_expression_tab()
     elif section == "trade_scanner":
         render_trade_scanner_tab()
     elif section == "event_study":
         render_event_study_tab()
+    elif section == "ai_command_center":
+        render_ai_command_center_tab()
+    elif section == "ai_reference_library":
+        render_ai_reference_library_tab()
     elif section == "quantamental":
         render_quantamental_tab()
     elif section == "llm":
@@ -1731,7 +1786,7 @@ def get_services_status() -> dict[str, bool]:
     # 2. Check Bloomberg
     bbg_online = False
     try:
-        with socket.create_connection(("127.0.0.1", 8194), timeout=0.2):
+        with socket.create_connection(("127.0.0.1", 8194), timeout=2.0):
             bbg_online = True
     except Exception:
         import os
@@ -1742,7 +1797,7 @@ def get_services_status() -> dict[str, bool]:
                 # CREATE_NO_WINDOW is 0x08000000
                 subprocess.Popen([bbcomm_path], creationflags=0x08000000)
                 time.sleep(0.5)
-                with socket.create_connection(("127.0.0.1", 8194), timeout=0.2):
+                with socket.create_connection(("127.0.0.1", 8194), timeout=2.0):
                     bbg_online = True
             except Exception:
                 pass
@@ -1772,6 +1827,10 @@ def get_services_status() -> dict[str, bool]:
 
 def main():
     """Main execution block for the Streamlit app."""
+    # Initialize theme in session state
+    if "theme" not in st.session_state:
+        from src.dashboard.theme_manager import DEFAULT_THEME
+        st.session_state.theme = DEFAULT_THEME
     # Inject selected theme CSS variables
     theme_css = build_theme_css(st.session_state.theme)
     st.markdown(theme_css, unsafe_allow_html=True)
