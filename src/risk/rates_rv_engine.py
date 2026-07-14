@@ -208,8 +208,8 @@ class RatesRVEngine:
             if not hist.empty:
                 meta = hist.sort_values("date").iloc[-1].get("meta", {})
                 return meta.get("tenor_rates", {}) if isinstance(meta, dict) else {}
-        except Exception:
-            pass
+        except (KeyError, ValueError, TypeError, IndexError, AttributeError) as exc:
+            logger.warning("Failed to retrieve latest rates for %s: %s", curve_key, exc)
         return {}
 
     def _get_carry_by_tenor(self, currency: str, latest_rates: dict, forward_months: int) -> dict[str, float]:
@@ -222,7 +222,7 @@ class RatesRVEngine:
                     carry_by_tenor[str(r["Tenor"])] = float(r[carry_col_name])
         return carry_by_tenor
 
-    def _evaluate_idea(self, row: pd.Series, currency: str, spread_names: set, carry_by_tenor: dict, lookback_days: int) -> dict | None:
+    def _evaluate_idea(self, row: pd.Series, currency: str, spread_names: set[str], carry_by_tenor: dict[str, float], lookback_days: int) -> dict | None:
         tenor = str(row["Tenor"])
         z = row.get("3M Z-Score", np.nan)
         if not np.isfinite(z) or abs(z) < 1.5:
