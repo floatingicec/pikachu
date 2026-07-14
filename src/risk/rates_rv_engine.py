@@ -11,6 +11,15 @@ logger = logging.getLogger(__name__)
 
 _SUPPORTED_CURRENCIES: frozenset[str] = frozenset({"USD", "EUR", "HKD", "CNH", "SGD", "KRW"})
 
+DEFAULT_CURVE_SPREADS: list[dict] = [
+    {"name": "2Y5Y",          "long": "5Y",  "short": "2Y"},
+    {"name": "2Y10Y",         "long": "10Y", "short": "2Y"},
+    {"name": "5Y10Y",         "long": "10Y", "short": "5Y"},
+    {"name": "5Y30Y",         "long": "30Y", "short": "5Y"},
+    {"name": "10Y30Y",        "long": "30Y", "short": "10Y"},
+    {"name": "2Y5Y10Y_fly",   "long": "10Y", "belly": "5Y", "short": "2Y", "type": "fly"},
+]
+
 
 class RatesRVEngine:
     """Engine for Rates Relative Value analytics."""
@@ -119,3 +128,66 @@ class RatesRVEngine:
         except (ValueError, RuntimeError) as exc:
             logger.error("Failed to build curve for %s: %s", currency_str, exc)
             return pd.DataFrame([nan_row(t) for t in tenors_dict])
+
+    def compute_historical_zscores(
+        self,
+        curve_key: str,
+        as_of_date: datetime.date,
+        lookback_days: int = 65,
+        extra_spreads: list[dict] | None = None,
+    ) -> pd.DataFrame:
+        """
+        1D Change, Mean, StdDev, Z-Score for each tenor and key spreads.
+
+        extra_spreads: optional list of dicts with keys:
+          name (str), long (str), short (str), type (str, optional: 'fly' needs 'belly').
+        """
+        start_date = as_of_date - datetime.timedelta(days=lookback_days * 2)
+        hist_df = get_curve_history(curve_key, start_date=start_date, end_date=as_of_date)
+        if hist_df.empty:
+            return pd.DataFrame()
+
+        hist_df = hist_df.sort_values("date").tail(lookback_days)
+        if len(hist_df) < 2:
+            return pd.DataFrame()
+
+        wide_rows = []
+        for _, row in hist_df.iterrows():
+            meta = row["meta"] if isinstance(row["meta"], dict) else {}
+            tenors = meta.get("tenor_rates", {})
+            flat_row: dict = {"date": row["date"]}
+            flat_row.update(tenors)
+            wide_rows.append(flat_row)
+
+        wide_df = pd.DataFrame(wide_rows).set_index("date").sort_index()
+
+        for spread in list(DEFAULT_CURVE_SPREADS) + (extra_spreads or []):
+            name = spread["name"]
+            long_t = spread.get("long")
+            short_t = spread.get("short")
+            if spread.get("type") == "fly":
+                belly_t = spread.get("belly")
+                if {long_t, belly_t, short_t}.issubset(wide_df.columns):
+                    wide_df[name] = (wide_df[long_t] + wide_df[short_t]) / 2.0 - wide_df[belly_t]
+            else:
+                if long_t in wide_df.columns and short_t in wide_df.columns:
+                    wide_df[name] = wide_df[long_t] - wide_df[short_t]
+
+        latest = wide_df.iloc[-1]
+        prev = wide_df.iloc[-2]
+        mean = wide_df.mean()
+        std = wide_df.std().replace(0, np.nan)
+        zscores = (latest - mean) / std
+        changes = latest - prev
+
+        results = []
+        for col in wide_df.columns:
+            results.append({
+                "Tenor": col,
+                "Live": latest[col],
+                "1D Chg (bp)": changes[col] * 100 if pd.notna(changes[col]) else np.nan,
+                "3M Mean": mean[col],
+                "3M Std": std[col],
+                "3M Z-Score": zscores[col],
+            })
+        return pd.DataFrame(results)

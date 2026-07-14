@@ -1,4 +1,5 @@
 import sys
+import datetime
 from unittest.mock import MagicMock, patch
 import pandas as pd
 import numpy as np
@@ -39,3 +40,46 @@ def test_unsupported_currency_is_logged(caplog) -> None:
     with caplog.at_level(logging.WARNING, logger="src.risk.rates_rv_engine"):
         engine.compute_carry_and_roll("GBP", SAMPLE_TENORS, forward_months=3)
     assert any("GBP" in r.message for r in caplog.records)
+
+
+def _make_history_df(tenors: list) -> pd.DataFrame:
+    dates = pd.date_range("2025-01-01", periods=70, freq="B")
+    rows = []
+    base_rates = {t: 4.0 + i * 0.1 for i, t in enumerate(tenors)}
+    rng = np.random.default_rng(42)
+    for d in dates:
+        rates = {t: base_rates[t] + rng.normal(0, 0.05) for t in tenors}
+        rows.append({"date": d.date(), "meta": {"tenor_rates": rates}})
+    return pd.DataFrame(rows)
+
+
+def test_default_spreads_include_2s5s_and_5s10s() -> None:
+    from src.risk.rates_rv_engine import DEFAULT_CURVE_SPREADS
+    names = {s["name"] for s in DEFAULT_CURVE_SPREADS}
+    assert "2Y5Y" in names
+    assert "5Y10Y" in names
+    assert "10Y30Y" in names
+
+
+def test_historical_zscores_computes_default_spreads() -> None:
+    engine = RatesRVEngine()
+    history_df = _make_history_df(["2Y", "5Y", "10Y", "30Y"])
+    as_of = datetime.date(2025, 4, 1)
+    with patch("src.risk.rates_rv_engine.get_curve_history", return_value=history_df):
+        result = engine.compute_historical_zscores("USD-IRS", as_of, lookback_days=65)
+    assert isinstance(result, pd.DataFrame)
+    tenors = result["Tenor"].tolist()
+    assert "2Y5Y" in tenors, f"2Y5Y missing; got: {tenors}"
+    assert "5Y10Y" in tenors, f"5Y10Y missing; got: {tenors}"
+
+
+def test_historical_zscores_accepts_extra_spreads() -> None:
+    engine = RatesRVEngine()
+    history_df = _make_history_df(["1Y", "3Y", "5Y"])
+    as_of = datetime.date(2025, 4, 1)
+    extra = [{"name": "1Y3Y", "long": "3Y", "short": "1Y"}]
+    with patch("src.risk.rates_rv_engine.get_curve_history", return_value=history_df):
+        result = engine.compute_historical_zscores(
+            "USD-IRS", as_of, lookback_days=65, extra_spreads=extra
+        )
+    assert "1Y3Y" in result["Tenor"].tolist()
