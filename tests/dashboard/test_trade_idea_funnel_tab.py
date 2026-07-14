@@ -10,7 +10,9 @@ from src.dashboard.trade_idea_funnel_tab import (
     build_fx_carry_candidates,
     build_rates_rv_idea_candidates,
     candidate_to_scenario_prefill,
+    _load_candidates,
 )
+from unittest.mock import patch
 
 
 def test_build_fx_carry_candidates_normalizes_trade_scanner_rows():
@@ -93,3 +95,22 @@ def test_build_rates_rv_idea_candidates_empty_input() -> None:
 def test_build_rates_rv_idea_candidates_source_label() -> None:
     result = build_rates_rv_idea_candidates(_SAMPLE_IDEAS)
     assert (result["Source"] == "Rates RV Engine").all()
+
+
+def test_build_rates_rv_idea_candidates_missing_columns() -> None:
+    result = build_rates_rv_idea_candidates(pd.DataFrame({"Currency": ["USD"], "Tenor": ["10Y"]}))
+    assert result.empty
+    assert list(result.columns) == CANDIDATE_COLUMNS
+
+
+@patch("src.dashboard.trade_scanner_tab.load_latest_carry")
+@patch("src.risk.rates_rv_engine.RatesRVEngine")
+@patch("src.dashboard.trade_idea_funnel_tab.st")
+def test_load_candidates_graceful_degradation(mock_st, mock_engine_cls, mock_load_carry):
+    mock_load_carry.return_value = pd.DataFrame()
+    mock_st.session_state.get.return_value = None
+    mock_engine_cls.side_effect = ImportError("No QuantLib")
+    
+    candidates = _load_candidates()
+    assert candidates.empty
+    assert list(candidates.columns) == CANDIDATE_COLUMNS

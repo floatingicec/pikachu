@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+import logging
 
 import pandas as pd
 import streamlit as st
@@ -94,12 +95,15 @@ def _load_candidates() -> pd.DataFrame:
     try:
         engine = RatesRVEngine()
         for currency, curve_key in [("USD", "USD-IRS"), ("EUR", "EUR-IRS"), ("HKD", "HKD-OIS")]:
-            ideas = engine.generate_trade_ideas(
-                currency, curve_key, datetime.date.today(), lookback_days=65
-            )
-            frames.append(build_rates_rv_idea_candidates(ideas))
-    except Exception:
-        pass  # Rates RV engine unavailable - skip silently
+            try:
+                ideas = engine.generate_trade_ideas(
+                    currency, curve_key, datetime.date.today(), lookback_days=65
+                )
+                frames.append(build_rates_rv_idea_candidates(ideas))
+            except Exception as e:
+                logging.getLogger(__name__).warning("Failed to generate ideas for %s: %s", currency, e)
+    except (ImportError, RuntimeError) as e:
+        logging.getLogger(__name__).warning("RatesRVEngine unavailable: %s", e)
 
     return (
         pd.concat(frames, ignore_index=True)
@@ -153,7 +157,7 @@ def render_trade_idea_funnel_tab() -> None:
     candidates = _load_candidates()
     st.markdown("#### Candidate Queue")
     if candidates.empty:
-        st.info("No FX carry candidates are available. Refresh FX Carry data, then return here.")
+        st.info("No FX carry or Rates RV candidates are available. Refresh data, then return here.")
     else:
         st.dataframe(candidates, use_container_width=True, hide_index=True)
         selected_name = st.selectbox("Select candidate", candidates["Candidate"].tolist())
