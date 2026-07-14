@@ -25,6 +25,9 @@ env/
 *.swp
 *.swo
 
+# Local worktrees
+.worktrees/
+
 # Jupyter
 .ipynb_checkpoints/
 
