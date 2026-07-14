@@ -90,3 +90,62 @@ def test_historical_zscores_accepts_extra_spreads() -> None:
             "USD-IRS", as_of, lookback_days=65, extra_spreads=extra
         )
     assert "1Y3Y" in result["Tenor"].tolist()
+
+
+def test_generate_trade_ideas_returns_dataframe() -> None:
+    engine = RatesRVEngine()
+    history_df = _make_history_df(["2Y", "5Y", "10Y", "30Y"])
+    as_of = datetime.date(2025, 4, 1)
+    with patch("src.risk.rates_rv_engine.get_curve_history", return_value=history_df):
+        engine.compute_carry_and_roll = MagicMock(
+            return_value=pd.DataFrame({
+                "Tenor": ["2Y", "5Y", "10Y", "30Y"],
+                "3M Carry": [2.0, -5.0, 3.0, -8.0],
+                "3M Roll":  [1.0, -2.0, 1.5, -3.0],
+            })
+        )
+        result = engine.generate_trade_ideas("USD", "USD-IRS", as_of, lookback_days=65)
+    required = {"Currency", "Tenor", "Strategy", "Direction", "Conviction", "Rationale"}
+    assert required.issubset(result.columns), f"Missing: {required - set(result.columns)}"
+
+
+def test_generate_trade_ideas_conviction_range() -> None:
+    engine = RatesRVEngine()
+    history_df = _make_history_df(["2Y", "5Y", "10Y", "30Y"])
+    as_of = datetime.date(2025, 4, 1)
+    with patch("src.risk.rates_rv_engine.get_curve_history", return_value=history_df):
+        engine.compute_carry_and_roll = MagicMock(
+            return_value=pd.DataFrame({
+                "Tenor": ["2Y", "5Y", "10Y", "30Y"],
+                "3M Carry": [2.0, -5.0, 3.0, -8.0],
+                "3M Roll":  [1.0, -2.0, 1.5, -3.0],
+            })
+        )
+        result = engine.generate_trade_ideas("USD", "USD-IRS", as_of, lookback_days=65)
+    if not result.empty:
+        assert result["Conviction"].between(3, 5).all()
+
+
+def test_generate_trade_ideas_empty_on_no_history() -> None:
+    engine = RatesRVEngine()
+    with patch("src.risk.rates_rv_engine.get_curve_history", return_value=pd.DataFrame()):
+        result = engine.generate_trade_ideas("USD", "USD-IRS", datetime.date.today())
+    assert isinstance(result, pd.DataFrame) and result.empty
+
+
+def test_generate_trade_ideas_sorted_by_conviction() -> None:
+    engine = RatesRVEngine()
+    history_df = _make_history_df(["2Y", "5Y", "10Y", "30Y"])
+    as_of = datetime.date(2025, 4, 1)
+    with patch("src.risk.rates_rv_engine.get_curve_history", return_value=history_df):
+        engine.compute_carry_and_roll = MagicMock(
+            return_value=pd.DataFrame({
+                "Tenor": ["2Y", "5Y", "10Y", "30Y"],
+                "3M Carry": [2.0, -5.0, 3.0, -8.0],
+                "3M Roll":  [1.0, -2.0, 1.5, -3.0],
+            })
+        )
+        result = engine.generate_trade_ideas("USD", "USD-IRS", as_of, lookback_days=65)
+    if len(result) > 1:
+        convictions = result["Conviction"].tolist()
+        assert convictions == sorted(convictions, reverse=True)

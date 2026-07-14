@@ -197,3 +197,92 @@ class RatesRVEngine:
                 "3M Z-Score": zscores[col],
             })
         return pd.DataFrame(results)
+
+    def _get_latest_rates(self, curve_key: str, as_of_date: datetime.date, lookback_days: int) -> dict:
+        try:
+            hist = get_curve_history(
+                curve_key,
+                start_date=as_of_date - datetime.timedelta(days=lookback_days * 2),
+                end_date=as_of_date,
+            )
+            if not hist.empty:
+                meta = hist.sort_values("date").iloc[-1].get("meta", {})
+                return meta.get("tenor_rates", {}) if isinstance(meta, dict) else {}
+        except Exception:
+            pass
+        return {}
+
+    def _get_carry_by_tenor(self, currency: str, latest_rates: dict, forward_months: int) -> dict[str, float]:
+        carry_roll = self.compute_carry_and_roll(currency, latest_rates, forward_months)
+        carry_col_name = f"{forward_months}M Carry"
+        carry_by_tenor = {}
+        if not carry_roll.empty and carry_col_name in carry_roll.columns:
+            for _, r in carry_roll.iterrows():
+                if pd.notna(r[carry_col_name]):
+                    carry_by_tenor[str(r["Tenor"])] = float(r[carry_col_name])
+        return carry_by_tenor
+
+    def _evaluate_idea(self, row: pd.Series, currency: str, spread_names: set, carry_by_tenor: dict, lookback_days: int) -> dict | None:
+        tenor = str(row["Tenor"])
+        z = row.get("3M Z-Score", np.nan)
+        if not np.isfinite(z) or abs(z) < 1.5:
+            return None
+
+        abs_z = abs(z)
+        conviction = 5 if abs_z >= 2.5 else 4 if abs_z >= 2.0 else 3
+
+        if tenor in spread_names:
+            direction = "FLATTENER" if z > 0 else "STEEPENER"
+            rationale = (
+                f"{currency} {tenor} z={z:+.2f} "
+                f"({'wide' if z > 0 else 'tight'} vs {lookback_days}d history). "
+                f"{direction}."
+            )
+            return {"Currency": currency, "Tenor": tenor, "Strategy": "Curve Trade", "Direction": direction, "Conviction": conviction, "Rationale": rationale}
+        
+        direction = "RECEIVE" if z > 0 else "PAY"
+        carry_bps = carry_by_tenor.get(tenor, np.nan)
+        carry_note = ""
+        if np.isfinite(carry_bps):
+            aligned = (z > 0 and carry_bps > 0) or (z < 0 and carry_bps < 0)
+            carry_note = f" Carry {carry_bps:+.1f} bps ({'confirms' if aligned else 'contradicts'})."
+            if not aligned:
+                conviction = max(3, conviction - 1)
+        live = row.get("Live", np.nan)
+        rationale = f"{currency} {tenor} at {live:.3f}% (z={z:+.2f} vs {lookback_days}d mean).{carry_note}"
+        return {"Currency": currency, "Tenor": tenor, "Strategy": "Outright", "Direction": direction, "Conviction": conviction, "Rationale": rationale}
+
+    def generate_trade_ideas(
+        self,
+        currency: str,
+        curve_key: str,
+        as_of_date: datetime.date,
+        lookback_days: int = 65,
+        forward_months: int = 3,
+    ) -> pd.DataFrame:
+        """
+        Scan z-scores, carry, roll, and curve spreads to produce ranked ideas.
+        Returns DataFrame with columns:
+          Currency, Tenor, Strategy, Direction, Conviction (3-5), Rationale.
+        """
+        _COLS = ["Currency", "Tenor", "Strategy", "Direction", "Conviction", "Rationale"]
+        _EMPTY = pd.DataFrame(columns=_COLS)
+
+        snapshot = self.compute_historical_zscores(curve_key, as_of_date, lookback_days)
+        if snapshot.empty:
+            return _EMPTY
+
+        latest_rates = self._get_latest_rates(curve_key, as_of_date, lookback_days)
+        carry_by_tenor = self._get_carry_by_tenor(currency, latest_rates, forward_months)
+        spread_names = {s["name"] for s in DEFAULT_CURVE_SPREADS}
+        
+        ideas = []
+        for _, row in snapshot.iterrows():
+            idea = self._evaluate_idea(row, currency, spread_names, carry_by_tenor, lookback_days)
+            if idea:
+                ideas.append(idea)
+
+        if not ideas:
+            return _EMPTY
+        return pd.DataFrame(ideas, columns=_COLS).sort_values("Conviction", ascending=False).reset_index(drop=True)
+
