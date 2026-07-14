@@ -129,6 +129,31 @@ class RatesRVEngine:
             logger.error("Failed to build curve for %s: %s", currency_str, exc)
             return pd.DataFrame([nan_row(t) for t in tenors_dict])
 
+    def _reshape_history_to_wide(self, hist_df: pd.DataFrame) -> pd.DataFrame:
+        """Helper to reshape history dataframe to wide format."""
+        wide_rows = []
+        for _, row in hist_df.iterrows():
+            meta = row["meta"] if isinstance(row["meta"], dict) else {}
+            tenors = meta.get("tenor_rates", {})
+            flat_row: dict = {"date": row["date"]}
+            flat_row.update(tenors)
+            wide_rows.append(flat_row)
+        return pd.DataFrame(wide_rows).set_index("date").sort_index()
+
+    def _compute_spreads(self, wide_df: pd.DataFrame, extra_spreads: list[dict] | None = None) -> None:
+        """Helper to compute curve spreads in-place."""
+        for spread in list(DEFAULT_CURVE_SPREADS) + (extra_spreads or []):
+            name = spread["name"]
+            long_t = spread.get("long")
+            short_t = spread.get("short")
+            if spread.get("type") == "fly":
+                belly_t = spread.get("belly")
+                if {long_t, belly_t, short_t}.issubset(wide_df.columns):
+                    wide_df[name] = (wide_df[long_t] + wide_df[short_t]) / 2.0 - wide_df[belly_t]
+            else:
+                if long_t in wide_df.columns and short_t in wide_df.columns:
+                    wide_df[name] = wide_df[long_t] - wide_df[short_t]
+
     def compute_historical_zscores(
         self,
         curve_key: str,
@@ -151,27 +176,8 @@ class RatesRVEngine:
         if len(hist_df) < 2:
             return pd.DataFrame()
 
-        wide_rows = []
-        for _, row in hist_df.iterrows():
-            meta = row["meta"] if isinstance(row["meta"], dict) else {}
-            tenors = meta.get("tenor_rates", {})
-            flat_row: dict = {"date": row["date"]}
-            flat_row.update(tenors)
-            wide_rows.append(flat_row)
-
-        wide_df = pd.DataFrame(wide_rows).set_index("date").sort_index()
-
-        for spread in list(DEFAULT_CURVE_SPREADS) + (extra_spreads or []):
-            name = spread["name"]
-            long_t = spread.get("long")
-            short_t = spread.get("short")
-            if spread.get("type") == "fly":
-                belly_t = spread.get("belly")
-                if {long_t, belly_t, short_t}.issubset(wide_df.columns):
-                    wide_df[name] = (wide_df[long_t] + wide_df[short_t]) / 2.0 - wide_df[belly_t]
-            else:
-                if long_t in wide_df.columns and short_t in wide_df.columns:
-                    wide_df[name] = wide_df[long_t] - wide_df[short_t]
+        wide_df = self._reshape_history_to_wide(hist_df)
+        self._compute_spreads(wide_df, extra_spreads)
 
         latest = wide_df.iloc[-1]
         prev = wide_df.iloc[-2]
