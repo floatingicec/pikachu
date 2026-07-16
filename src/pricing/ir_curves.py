@@ -58,6 +58,8 @@ class Currency(Enum):
     EUR = "EUR"
     SGD = "SGD"
     KRW = "KRW"
+    GBP = "GBP"
+    JPY = "JPY"
 
 
 @dataclass
@@ -205,7 +207,7 @@ def _tenor_to_period(tenor_str: str) -> Optional[Any]:
         
     mapping = {
         "ON": ql.Period(1, ql.Days),
-        "TN": ql.Period(1, ql.Days),
+        "TN": ql.Period(2, ql.Days),  # Tomorrow-next: 2 days (spot+1 to spot+2)
         "1W": ql.Period(1, ql.Weeks),
         "1M": ql.Period(1, ql.Months),
         "2M": ql.Period(2, ql.Months),
@@ -289,48 +291,16 @@ class BloombergDataLoader:
             except Exception as e:
                 warnings.warn(f"Could not connect to Bloomberg: {e}")
     
-    def load_deposit_rates(self, tickers: Dict[str, str], 
-                           val_date: date) -> List[Tuple[str, float]]:
-        """
-        Load deposit rates from Bloomberg.
-        
-        Args:
-            tickers: Dict of tenor -> Bloomberg ticker
-            val_date: Valuation date
-            
-        Returns:
-            List of (tenor, rate) tuples
-        """
-        if not BLOOMBERG_AVAILABLE or self.session is None:
-            warnings.warn("Bloomberg not available")
-            return []
-        
-        results = []
-        for tenor, ticker in tickers.items():
-            try:
-                ref_data = self.session.referenceRequest(ticker, "PX_LAST")
-                if ref_data:
-                    rate = ref_data[0].get("PX_LAST", None)
-                    if rate is not None:
-                        results.append((tenor, rate / 100))  # Convert from percent
-            except Exception as e:
-                warnings.warn(f"Could not load {ticker}: {e}")
-        return results
+    def __enter__(self):
+        return self
     
-    def load_swap_rates(self, tickers: Dict[str, str],
-                        val_date: date) -> List[Tuple[str, float]]:
-        """
-        Load swap rates from Bloomberg.
-        
-        Args:
-            tickers: Dict of tenor -> Bloomberg ticker
-            val_date: Valuation date
-            
-        Returns:
-            List of (tenor, rate) tuples
-        """
+    def __exit__(self, *args):
+        self.close()
+    
+    def _load_rates(self, tickers: Dict[str, str], label: str) -> List[Tuple[str, float]]:
+        """Load rates from Bloomberg for a set of tickers."""
         if not BLOOMBERG_AVAILABLE or self.session is None:
-            warnings.warn("Bloomberg not available")
+            warnings.warn(f"Bloomberg not available for {label}")
             return []
         
         results = []
@@ -345,30 +315,26 @@ class BloombergDataLoader:
                 warnings.warn(f"Could not load {ticker}: {e}")
         return results
     
+    def load_deposit_rates(self, tickers: Dict[str, str], 
+                           val_date: date) -> List[Tuple[str, float]]:
+        return self._load_rates(tickers, "deposits")
+    
+    def load_swap_rates(self, tickers: Dict[str, str],
+                        val_date: date) -> List[Tuple[str, float]]:
+        return self._load_rates(tickers, "swaps")
+    
     def load_curve_from_tickers(self, ccy_config: CurrencyConfig,
                                 val_date: date) -> MarketData:
-        """
-        Load full curve from Bloomberg tickers.
-        
-        Args:
-            ccy_config: CurrencyConfig with ticker mappings
-            val_date: Valuation date
-            
-        Returns:
-            MarketData object
-        """
         md = MarketData(
             currency=ccy_config.currency,
             valuation_date=val_date,
             source=DataSource.BLOOMBERG_API
         )
         
-        # Load deposits
         deposits = self.load_deposit_rates(ccy_config.deposit_tickers, val_date)
         for tenor, rate in deposits:
             md.add_deposit(tenor, rate)
         
-        # Load swaps
         swaps = self.load_swap_rates(ccy_config.swap_tickers, val_date)
         for tenor, rate in swaps:
             md.add_swap(tenor, rate)
@@ -395,9 +361,8 @@ class BQLDataLoader:
             except Exception as e:
                 warnings.warn(f"Could not initialize BQL: {e}")
     
-    def load_deposit_rates_bql(self, tickers: Dict[str, str],
-                               val_date: date) -> List[Tuple[str, float]]:
-        """Load deposit rates using BQL"""
+    def _load_rates_bql(self, tickers: Dict[str, str], label: str) -> List[Tuple[str, float]]:
+        """Load rates using BQL for a set of tickers."""
         if not BLOOMBERG_AVAILABLE or self.connection is None:
             return []
         
@@ -414,24 +379,13 @@ class BQLDataLoader:
                 warnings.warn(f"BQL error for {ticker}: {e}")
         return results
     
+    def load_deposit_rates_bql(self, tickers: Dict[str, str],
+                               val_date: date) -> List[Tuple[str, float]]:
+        return self._load_rates_bql(tickers, "deposits")
+    
     def load_swap_rates_bql(self, tickers: Dict[str, str],
                            val_date: date) -> List[Tuple[str, float]]:
-        """Load swap rates using BQL"""
-        if not BLOOMBERG_AVAILABLE or self.connection is None:
-            return []
-        
-        results = []
-        for tenor, ticker in tickers.items():
-            try:
-                query = f"GET PX_LAST FOR Securities('{ticker}')"
-                result = self.connection.execute(query)
-                if result and len(result) > 0:
-                    rate = result[0].get_value()
-                    if rate is not None:
-                        results.append((tenor, rate / 100))
-            except Exception as e:
-                warnings.warn(f"BQL error for {ticker}: {e}")
-        return results
+        return self._load_rates_bql(tickers, "swaps")
 
 
 # =============================================================================
@@ -758,27 +712,28 @@ class IRCurve:
         return self._handle
     
     def _get_ibor_index(self):
-        """Get the appropriate Ibor index for the currency"""
-        # NOTE: QuantLib 1.41 doesn't include Asian ibor indices (HKDHibor,
-        # SGDibor, KRWCD). Use Euribor3M as a universal fallback — since
-        # the ibor index is used only for swap leg conventions in the
-        # SwapRateHelper, the exact index doesn't affect the bootstrapped
-        # zero curve shape.
+        """Get the appropriate Ibor index for the currency.
+        
+        Uses QuantLib's OIS-based / benchmark indices appropriate for each
+        currency. Since QuantLib 1.41 removed USDLibor (replaced by SOFR),
+        we map to the correct available index per currency.
+        """
         FALLBACK = ql.Euribor3M
         ibor_mapping = {
             Currency.HKD: getattr(ql, 'HKDHibor', FALLBACK),
-            Currency.USD: getattr(ql, 'USDLibor', FALLBACK),
+            Currency.USD: getattr(ql, 'SOFR', getattr(ql, 'USDSOFR', FALLBACK)),
             Currency.CNH: getattr(ql, 'CNHHibor', FALLBACK),
-            Currency.EUR: getattr(ql, 'Euribor', FALLBACK),
+            Currency.EUR: getattr(ql, 'EURESTR', getattr(ql, 'ESTR', FALLBACK)),
             Currency.SGD: getattr(ql, 'SGDibor', FALLBACK),
             Currency.KRW: getattr(ql, 'KRWCD', FALLBACK),
+            Currency.GBP: getattr(ql, 'SONIA', FALLBACK),
+            Currency.JPY: getattr(ql, 'TONAR', getattr(ql, 'JPYTONAR', FALLBACK)),
         }
         ibor_cls = ibor_mapping.get(self.currency, FALLBACK)
         
         try:
             return ibor_cls(self._handle if self._handle else ql.YieldTermStructureHandle())
         except TypeError:
-            # For specific versions that require Period
             return ibor_cls(ql.Period("3M"), self._handle if self._handle else ql.YieldTermStructureHandle())
     
     def get_handle(self):
@@ -821,6 +776,59 @@ class IRCurve:
             start_date, end_date, self.config.day_counter, ql.Continuous
         ).rate()
     
+    def get_forward_swap_rate(self, start_tenor: str, swap_tenor: str) -> float:
+        """
+        Approximate forward-starting par swap rate using the discount curve.
+        """
+        if self._handle is None:
+            raise ValueError("Curve not built. Call build_curve() first.")
+        
+        val_date = ql.Settings.instance().evaluationDate
+        start_date = self.config.calendar.advance(val_date, _tenor_to_period(start_tenor))
+        end_date = self.config.calendar.advance(start_date, _tenor_to_period(swap_tenor))
+        
+        freq = self.config.frequency
+        if freq == ql.Annual:
+            months = 12
+        elif freq == ql.Semiannual:
+            months = 6
+        elif freq == ql.Quarterly:
+            months = 3
+        else:
+            months = 6 # Default fallback
+            
+        # Build payment schedule from start_date to end_date
+        payment_dates = []
+        curr_date = start_date
+        while curr_date < end_date:
+            curr_date = self.config.calendar.advance(curr_date, ql.Period(months, ql.Months))
+            if curr_date > end_date:
+                curr_date = end_date
+            payment_dates.append(curr_date)
+            
+        if not payment_dates:
+            return 0.0
+            
+        def _to_py_date(qd):
+            return date(qd.year(), qd.month(), qd.dayOfMonth())
+            
+        df_start = self.get_discount_factor(_to_py_date(start_date))
+        df_end = self.get_discount_factor(_to_py_date(end_date))
+        
+        # Calculate annuity (PV01)
+        pv01 = 0.0
+        prev_date = start_date
+        for p_date in payment_dates:
+            dt = self.config.day_counter.yearFraction(prev_date, p_date)
+            df_p = self.get_discount_factor(_to_py_date(p_date))
+            pv01 += dt * df_p
+            prev_date = p_date
+            
+        if pv01 == 0:
+            return 0.0
+            
+        return (df_start - df_end) / pv01
+
     def get_zero_rate(self, d: date, compounding=None) -> float:
         """Get zero rate for a given date"""
         if self._handle is None:
