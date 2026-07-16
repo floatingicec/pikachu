@@ -463,9 +463,14 @@ def run_options_simulation(
     r: float,
     sigma: float,
     option_type: str = 'call',
+    option_style: str = 'european',
+    engine: str = 'monte_carlo',
     n_paths: int = 50000,
     n_steps: int = 100,
-    seed: Optional[int] = None
+    seed: Optional[int] = None,
+    barrier: Optional[float] = None,
+    barrier_type: str = 'knockout',
+    barrier_direction: str = 'up'
 ) -> dict:
     """
     Run full Monte Carlo options pricing simulation.
@@ -490,13 +495,19 @@ def run_options_simulation(
         Number of time steps per path
     seed : int, optional
         Random seed
+    barrier : float, optional
+        Barrier level
+    barrier_type : str
+        'knockout' or 'knockin'
+    barrier_direction : str
+        'up' or 'down'
         
     Returns:
     --------
     dict
         Results containing price, Greeks, and figures
     """
-    # Simulate paths
+    # Simulate paths (needed for charts even if pricing via QuantLib)
     paths = simulate_underlying_paths(
         S0=S0,
         r=r,
@@ -507,25 +518,78 @@ def run_options_simulation(
         seed=seed
     )
     
-    # Price option
-    price, std_error = price_european_option(
-        paths=paths,
-        K=K,
-        option_type=option_type,
-        r=r,
-        T=T
-    )
-    
-    # Compute Greeks
-    greeks = compute_greeks(
-        paths=paths,
-        S0=S0,
-        K=K,
-        r=r,
-        sigma=sigma,
-        T=T,
-        option_type=option_type
-    )
+    if engine.lower() == 'quantlib':
+        try:
+            from src.pricing import ql_opt
+            import datetime as dt
+            val_date = dt.date.today()
+            expiry = val_date + dt.timedelta(days=int(T * 365))
+            
+            if barrier is not None:
+                if barrier_direction.lower() == 'up':
+                    ql_b_type = 'UpOut' if barrier_type.lower() == 'knockout' else 'UpIn'
+                else:
+                    ql_b_type = 'DownOut' if barrier_type.lower() == 'knockout' else 'DownIn'
+                    
+                ql_res = ql_opt.barrier_opt(
+                    spot=S0, strike=K, expiry=expiry, val_date=val_date,
+                    option_type=option_type, rf_rate=r, vol_structure=sigma,
+                    barrier=barrier, barrier_type=ql_b_type,
+                    div_yield=0.0, rebate=0.0
+                )
+            else:
+                ql_res = ql_opt.van_opt(
+                    spot=S0, strike=K, expiry=expiry, val_date=val_date,
+                    option_type=option_type, rf_rate=r, vol_structure=sigma,
+                    div_yield=0.0, exercise=option_style
+                )
+                
+            price = ql_res.get('NPV', ql_res.get('price', 0.0))
+            std_error = 0.0
+            greeks = {
+                'Delta': ql_res.get('Delta', ql_res.get('delta', 0.0)),
+                'Gamma': ql_res.get('Gamma', ql_res.get('gamma', 0.0)),
+                'Vega': ql_res.get('Vega', ql_res.get('vega', 0.0)),
+                'Theta': ql_res.get('Theta', ql_res.get('theta', 0.0)),
+                'Rho': ql_res.get('Rho', ql_res.get('rho', 0.0))
+            }
+        except Exception as e:
+            # Fallback to Monte Carlo
+            engine = 'monte_carlo'
+            
+    if engine.lower() == 'monte_carlo':
+        # Price option
+        if barrier is not None:
+            if option_style.lower() == 'american':
+                price, std_error = price_american_barrier_option(
+                    paths=paths, K=K, option_type=option_type, r=r, T=T,
+                    barrier=barrier, barrier_type=barrier_type, direction=barrier_direction
+                )
+            else:
+                price, std_error = price_continuous_barrier_option(
+                    paths=paths, K=K, option_type=option_type, r=r, T=T,
+                    barrier=barrier, barrier_type=barrier_type, direction=barrier_direction
+                )
+        else:
+            if option_style.lower() == 'american':
+                price, std_error = price_american_option_ls(
+                    paths=paths, K=K, option_type=option_type, r=r, T=T
+                )
+            else:
+                price, std_error = price_european_option(
+                    paths=paths, K=K, option_type=option_type, r=r, T=T
+                )
+            
+        # Compute Greeks via Finite Difference
+        greeks = compute_greeks(
+            paths=paths,
+            S0=S0,
+            K=K,
+            r=r,
+            sigma=sigma,
+            T=T,
+            option_type=option_type
+        )
     
     # Create figures
     payoff_fig = create_payoff_diagram(paths, K, option_type, f"{option_type.capitalize()} Payoff Distribution")
@@ -616,20 +680,25 @@ def price_american_option_ls(
         else:
             intrinsic = np.maximum(K - paths[:, t], 0)
         
-        # Continuation value via regression
-        # Use basis functions: 1, S, S^2
-        S = paths[:, t]
-        
-        # Regress current cash flows (discounted) on (S, S^2)
-        Y = cash_flows * discount
-        X = np.column_stack([np.ones(n_paths), S, S**2])
+        # Only regress on ITM paths
+        itm = intrinsic > 0
+        if not np.any(itm):
+            cash_flows = cash_flows * discount
+            continue
+            
+        # Continuation value via regression for ITM paths
+        S_itm = paths[itm, t]
+        Y_itm = cash_flows[itm] * discount
+        X_itm = np.column_stack([np.ones(len(S_itm)), S_itm, S_itm**2])
         
         # Fit regression
-        coeffs = np.linalg.lstsq(X, Y, rcond=None)[0]
-        continuation_value = X @ coeffs
+        coeffs = np.linalg.lstsq(X_itm, Y_itm, rcond=None)[0]
+        
+        continuation_value = np.zeros(n_paths)
+        continuation_value[itm] = X_itm @ coeffs
         
         # Choose optimal strategy
-        exercise = intrinsic > continuation_value
+        exercise = (intrinsic > continuation_value) & itm
         cash_flows = np.where(exercise, intrinsic, cash_flows * discount)
     
     # Final discount

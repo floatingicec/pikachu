@@ -6,6 +6,7 @@ import pandas as pd
 
 from src.dashboard.curve_cache_manager import get_curve_history
 from src.pricing.ir_curves import IRCurve, Currency, MarketData, DataSource
+import src.core.config_ideas as cfg
 
 logger = logging.getLogger(__name__)
 
@@ -131,13 +132,12 @@ class RatesRVEngine:
 
     def _reshape_history_to_wide(self, hist_df: pd.DataFrame) -> pd.DataFrame:
         """Helper to reshape history dataframe to wide format."""
-        wide_rows = []
-        for _, row in hist_df.iterrows():
-            meta = row["meta"] if isinstance(row["meta"], dict) else {}
-            tenors = meta.get("tenor_rates", {})
-            flat_row: dict = {"date": row["date"]}
-            flat_row.update(tenors)
-            wide_rows.append(flat_row)
+        dates = hist_df["date"].values
+        metas = hist_df["meta"].values
+        wide_rows = [
+            {"date": d, **(m.get("tenor_rates", {}) if isinstance(m, dict) else {})}
+            for d, m in zip(dates, metas)
+        ]
         return pd.DataFrame(wide_rows).set_index("date").sort_index()
 
     def _compute_spreads(self, wide_df: pd.DataFrame, extra_spreads: list[dict] | None = None) -> None:
@@ -215,21 +215,19 @@ class RatesRVEngine:
     def _get_carry_by_tenor(self, currency: str, latest_rates: dict, forward_months: int) -> dict[str, float]:
         carry_roll = self.compute_carry_and_roll(currency, latest_rates, forward_months)
         carry_col_name = f"{forward_months}M Carry"
-        carry_by_tenor = {}
         if not carry_roll.empty and carry_col_name in carry_roll.columns:
-            for _, r in carry_roll.iterrows():
-                if pd.notna(r[carry_col_name]):
-                    carry_by_tenor[str(r["Tenor"])] = float(r[carry_col_name])
-        return carry_by_tenor
+            valid = carry_roll.dropna(subset=[carry_col_name])
+            return dict(zip(valid["Tenor"].astype(str), valid[carry_col_name]))
+        return {}
 
-    def _evaluate_idea(self, row: pd.Series, currency: str, spread_names: set[str], carry_by_tenor: dict[str, float], lookback_days: int) -> dict | None:
+    def _evaluate_idea(self, row: dict | pd.Series, currency: str, spread_names: set[str], carry_by_tenor: dict[str, float], lookback_days: int) -> dict | None:
         tenor = str(row["Tenor"])
         z = row.get("3M Z-Score", np.nan)
-        if not np.isfinite(z) or abs(z) < 1.5:
+        if not np.isfinite(z) or abs(z) < cfg.RATES_ZSCORE_MIN:
             return None
 
         abs_z = abs(z)
-        conviction = 5 if abs_z >= 2.5 else 4 if abs_z >= 2.0 else 3
+        conviction = 5 if abs_z >= cfg.RATES_ZSCORE_CONVICTION_5 else 4 if abs_z >= cfg.RATES_ZSCORE_CONVICTION_4 else 3
 
         if tenor in spread_names:
             direction = "FLATTENER" if z > 0 else "STEEPENER"
@@ -277,8 +275,10 @@ class RatesRVEngine:
         spread_names = {s["name"] for s in DEFAULT_CURVE_SPREADS}
         
         ideas = []
-        for _, row in snapshot.iterrows():
-            idea = self._evaluate_idea(row, currency, spread_names, carry_by_tenor, lookback_days)
+        for row_dict in snapshot.to_dict("records"):
+            idea = self._evaluate_idea(
+                row_dict, currency, spread_names, carry_by_tenor, lookback_days
+            )
             if idea:
                 ideas.append(idea)
 

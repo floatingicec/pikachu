@@ -18,7 +18,8 @@ import sys
 sys.path.append('U:/PythonN')
 
 # Import database connection
-from src.core.db_pool import get_pooled_engine
+from src.core.dao import get_dashboard_dao
+dao = get_dashboard_dao()
 
 # Import backtest package
 try:
@@ -34,21 +35,8 @@ except ImportError as e:
 
 @st.cache_data(ttl=3600)
 def get_available_symbols():
-    """Retrieve unique tickers/symbols from the daily prices database table."""
-    try:
-        engine = get_pooled_engine('pikachu_v2')
-        with engine.connect() as conn:
-            from sqlalchemy import text
-            res = conn.execute(text("SELECT DISTINCT symbol FROM daily_prices ORDER BY symbol ASC"))
-            symbols = [row[0] for row in res.fetchall() if row[0]]
-        if not symbols:
-            return ['EURUSD Curncy', 'GBPUSD Curncy', 'USDJPY Curncy', 'AUDUSD Curncy', 'SPX Index', 'XAU Curncy']
-        return symbols
-    except Exception as e:
-        # Fallback to standard tickers if DB query fails
-        return ['EURUSD Curncy', 'GBPUSD Curncy', 'USDJPY Curncy', 'AUDUSD Curncy', 'SPX Index', 'XAU Curncy', 'USGG10YR Index', 'USGG2YR Index']
+    return dao.get_available_symbols()
 
-from src.data.data_loader import data_loader
 
 def render_backtest_tab():
     """Main rendering entrypoint for the Strategy Backtester Tab."""

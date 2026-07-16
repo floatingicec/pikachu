@@ -9,7 +9,8 @@ import re
 import streamlit as st
 import pandas as pd
 import numpy as np
-from sqlalchemy import create_engine, text, inspect
+from src.core.dao import get_dashboard_dao
+dao = get_dashboard_dao()
 from typing import List, Dict, Any, Optional
 
 # Constants
@@ -52,98 +53,27 @@ def get_engine(db_name: str, conn_type: str = 'maria'):
 
 @st.cache_data(ttl=120)
 def get_databases() -> List[str]:
-    """Get list of all databases on the server."""
-    try:
-        engine = get_engine('', 'maria')
-        with engine.connect() as conn:
-            result = conn.execute(text("SHOW DATABASES"))
-            dbs = [row[0] for row in result]
-        return [db for db in dbs if db not in ['information_schema', 'mysql', 'performance_schema', 'sys']]
-    except Exception:
-        return DATABASES
+    return dao.get_databases()
 
 @st.cache_data(ttl=60)
 def get_tables(db_name: str) -> List[str]:
-    """Get list of tables in the selected database."""
-    try:
-        engine = get_engine(db_name)
-        inspector = inspect(engine)
-        tables = inspector.get_table_names()
-        tables = [t for t in tables if not t.endswith('_1')]
-        return tables
-    except Exception:
-        return []
+    return dao.get_tables(db_name)
 
 @st.cache_data(ttl=60)
 def get_table_data(db_name: str, table_name: str, limit: int = 1000, offset: int = 0, last_seen_date: str = None) -> pd.DataFrame:
-    """Get data from a specific table. Uses Keyset Pagination if last_seen_date is provided."""
-    try:
-        engine = get_engine(db_name)
-        safe_table = _validate_table(table_name)
-        if last_seen_date:
-            dc = _date_col(safe_table)
-            query = text(f"SELECT * FROM `{safe_table}` WHERE `{dc}` < :last_seen ORDER BY `{dc}` DESC LIMIT :limit")
-            params = {"limit": limit, "last_seen": last_seen_date}
-        else:
-            query = text(f"SELECT * FROM `{safe_table}` LIMIT :limit OFFSET :offset")
-            params = {"limit": limit, "offset": offset}
-            
-        with engine.connect() as conn:
-            res = conn.execute(query, params)
-            df = pd.DataFrame(res.fetchall(), columns=res.keys())
-        return df
-    except Exception:
-        return pd.DataFrame()
+    return dao.get_table_data(db_name, table_name, limit, offset, last_seen_date)
 
 @st.cache_data(ttl=60)
 def get_table_info(db_name: str, table_name: str) -> pd.DataFrame:
-    """Get table column information."""
-    try:
-        engine = get_engine(db_name)
-        safe_table = _validate_table(table_name)
-        query = text(f"SHOW COLUMNS FROM `{safe_table}`")
-        with engine.connect() as conn:
-            res = conn.execute(query)
-            df = pd.DataFrame(res.fetchall(), columns=res.keys())
-        return df
-    except Exception:
-        return pd.DataFrame()
+    return dao.get_table_info(db_name, table_name)
 
 @st.cache_data(ttl=60)
 def get_table_row_count(db_name: str, table_name: str) -> int:
-    """Get total row count for a table."""
-    try:
-        engine = get_engine(db_name)
-        safe_table = _validate_table(table_name)
-        query = text(f"SELECT COUNT(*) as cnt FROM `{safe_table}`")
-        with engine.connect() as conn:
-            cnt = conn.execute(query).scalar()
-        return int(cnt) if cnt else 0
-    except Exception:
-        return 0
+    return dao.get_table_row_count(db_name, table_name)
 
 @st.cache_data(ttl=600)
 def load_data_from_db(db_name: str, table_name: str, limit: int = 2000) -> pd.DataFrame:
-    """Load data from database table with optimized query."""
-    try:
-        engine = get_engine(db_name)
-        safe_table = _validate_table(table_name)
-        dc = _date_col(safe_table)
-        query = text(f"SELECT * FROM `{safe_table}` ORDER BY `{dc}` DESC LIMIT :limit")
-        with engine.connect() as conn:
-            res = conn.execute(query, {"limit": limit})
-            df = pd.DataFrame(res.fetchall(), columns=res.keys())
-
-        if not df.empty and dc in df.columns:
-            df[dc] = pd.to_datetime(df[dc], errors='coerce')
-            df = df.set_index(dc)
-            df = df.sort_index()
-            df = df[df.index.notna()]
-
-        return df
-    except Exception as e:
-        st.error(f"Error loading from database: {e}")
-        return pd.DataFrame()
+    return dao.load_data_from_db(db_name, table_name, limit)
 
 def get_cached_tables():
     """Get tables with session state caching."""
@@ -234,6 +164,20 @@ UNIVERSE_FILE = r"u:\PythonN\json\universes.json"
 CUSTOM_VAR_FILE = r"u:\PythonN\json\custom_variables.json"
 import os
 import json
+
+WORKSHEET_TRANSFORM_OPTIONS = [
+    "None", "close", "SMA", "EMA", "pct_chg", "diff", "mtdsum", "ytdsum", "Custom..."
+]
+
+def worksheet_transform_options_for(existing_rows: list[list]) -> list[str]:
+    opts = list(WORKSHEET_TRANSFORM_OPTIONS)
+    for row in existing_rows:
+        if not row:
+            continue
+        val = str(row[0]).strip()
+        if val and val not in opts:
+            opts.append(val)
+    return opts
 
 TRANSFORM_OPTIONS = [
     "Z-Score", "Pct Change", "Log Returns", "Momentum",

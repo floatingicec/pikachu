@@ -27,7 +27,6 @@ from src.core.cfg_base import sql_string
 
 logger = logging.getLogger(__name__)
 
-ENGINE = create_engine(f"{sql_string}pikachu_v2", echo=False)
 
 # Tenors we can compute CIP for (must exist in fx_forwards)
 CIP_TENORS = ['1M', '3M', '6M', '12M']
@@ -67,7 +66,8 @@ class CIPSnapshot:
 
 def load_fx_forwards(pair: str, lookback_days: int = 756) -> pd.DataFrame:
     """Load forward points for a pair."""
-    with ENGINE.connect() as conn:
+    from src.core.db_pool import get_pooled_engine
+    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
         df = pd.read_sql(text("""
             SELECT quote_date, tenor, fwd_points, outright
             FROM fx_forwards
@@ -83,7 +83,8 @@ def load_fx_forwards(pair: str, lookback_days: int = 756) -> pd.DataFrame:
 
 def load_spot_from_forwards(pair: str) -> Optional[pd.DataFrame]:
     """Infer spot from the 1D forward (negligible fwd points) or from daily_prices."""
-    with ENGINE.connect() as conn:
+    from src.core.db_pool import get_pooled_engine
+    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
         # Try daily_prices first
         ccy = pair[:3] if pair.startswith('USD') else pair[3:]
         ticker = f"{ccy} Curncy"
@@ -101,7 +102,8 @@ def load_spot_from_forwards(pair: str) -> Optional[pd.DataFrame]:
 
 def load_usd_swap_rates() -> pd.DataFrame:
     """Load USD swap rates from ir_swaps."""
-    with ENGINE.connect() as conn:
+    from src.core.db_pool import get_pooled_engine
+    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
         df = pd.read_sql(text("""
             SELECT quote_date as date, tenor, rate
             FROM ir_swaps

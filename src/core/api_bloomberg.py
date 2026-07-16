@@ -5,8 +5,14 @@ Created on Fri Jul 31 14:24:09 2020
 @author: carso
 """
 
-import blpapi
-import pdblp
+try:
+    import blpapi
+    import pdblp
+    HAS_BLP = True
+except ImportError:
+    blpapi = None
+    pdblp = None
+    HAS_BLP = False
 
 import pandas as pd
 import numpy as np
@@ -63,6 +69,9 @@ def get_bql_query(timeout=60000):
         return _shared_bql_query
 
 def get_connection(timeout=60000):
+    if not HAS_BLP:
+        logger.warning('Bloomberg API (pdblp/blpapi) is not installed. Running in mock/offline mode.')
+        return None
     """Return the shared pdblp.BCon singleton, creating it on first call."""
     global _shared_con, _bloomberg_failed
     with _con_lock:
@@ -574,3 +583,7 @@ def bdh_cached(tickers_, field, date1=None, date2=None,
     if result is not None and not (hasattr(result, 'empty') and result.empty):
         _cache_set(key, result)
     return result
+
+
+
+

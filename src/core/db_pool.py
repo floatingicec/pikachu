@@ -9,6 +9,11 @@ logger = logging.getLogger(__name__)
 _engine_pool = {}
 _pool_lock = threading.Lock()
 
+def get_duckdb(read_only: bool = True):
+    import duckdb
+    from src.core.config import RISKV_DUCKDB_PATH
+    return duckdb.connect(str(RISKV_DUCKDB_PATH), read_only=read_only)
+
 def get_pooled_engine(db_name: str, conn_type: str = 'maria', pool_size: int = 5, max_overflow: int = 10, pool_recycle: int = 3600):
     """
     Returns a connection-pooled SQLAlchemy engine.

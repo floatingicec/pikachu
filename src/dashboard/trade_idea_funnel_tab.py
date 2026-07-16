@@ -78,37 +78,130 @@ def build_rates_rv_idea_candidates(ideas: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=CANDIDATE_COLUMNS)
 
 
-def _load_candidates() -> pd.DataFrame:
-    """Load source outputs without coupling the funnel to their UI."""
+def build_fx_vol_candidates(ideas: pd.DataFrame) -> pd.DataFrame:
+    """Convert FXAnalyticsEngine.generate_trade_ideas() output to CANDIDATE_COLUMNS format."""
+    if ideas.empty:
+        return pd.DataFrame(columns=CANDIDATE_COLUMNS)
+
+    required = {"Pair", "Strategy", "Direction", "Conviction", "Rationale"}
+    if not required.issubset(ideas.columns):
+        return pd.DataFrame(columns=CANDIDATE_COLUMNS)
+
+    rows: list[dict[str, str]] = []
+    for row in ideas.itertuples(index=False):
+        conviction = int(row.Conviction)
+        rows.append({
+            "Candidate": f"{row.Pair} {row.Direction}",
+            "Asset Class": "FX",
+            "Source": "FX Vol Engine",
+            "Expression": row.Strategy,
+            "Priority": "High" if conviction >= 4 else "Watch",
+            "Evidence": str(row.Rationale),
+        })
+    return pd.DataFrame(rows, columns=CANDIDATE_COLUMNS)
+
+
+def build_asymmetry_candidates(ideas: list) -> pd.DataFrame:
+    """Convert AsymmetryScanner.get_all_opportunities() output to CANDIDATE_COLUMNS format."""
+    if not ideas:
+        return pd.DataFrame(columns=CANDIDATE_COLUMNS)
+
+    rows: list[dict[str, str]] = []
+    for opp in ideas:
+        rows.append({
+            "Candidate": f"{opp.instrument} {opp.direction}",
+            "Asset Class": "Cross-Asset",
+            "Source": f"Asymmetry ({opp.scanner})",
+            "Expression": "Asymmetry Trade",
+            "Priority": "High" if opp.confidence == "High" else "Watch",
+            "Evidence": opp.rationale,
+        })
+    return pd.DataFrame(rows, columns=CANDIDATE_COLUMNS)
+
+
+def build_signal_candidates(ideas: list) -> pd.DataFrame:
+    """Convert SignalEngine.run_all_strategies() output to CANDIDATE_COLUMNS format."""
+    if not ideas:
+        return pd.DataFrame(columns=CANDIDATE_COLUMNS)
+        
+    rows: list[dict[str, str]] = []
+    for sig in ideas:
+        direction = "LONG" if sig.direction > 0 else "SHORT"
+        rows.append({
+            "Candidate": f"{sig.asset} {direction}",
+            "Asset Class": "Cross-Asset",
+            "Source": f"Signal ({sig.strategy})",
+            "Expression": "Quantitative Signal",
+            "Priority": "High" if sig.confidence >= 0.8 else "Watch",
+            "Evidence": sig.rationale,
+        })
+    return pd.DataFrame(rows, columns=CANDIDATE_COLUMNS)
+
+
+def _generate_and_save_all_ideas() -> None:
+    """Run all scanners and engines to generate ideas and save them to the DB."""
     import datetime
-    from src.dashboard.trade_scanner_tab import load_latest_carry
-    from src.risk.rates_rv_engine import RatesRVEngine
-
-    frames = [build_fx_carry_candidates(load_latest_carry())]
-
-    # Rates RV session-state candidates (populated by rates_rv_scanner_tab)
-    rates_session = st.session_state.get("rates_rv_candidates")
-    if isinstance(rates_session, pd.DataFrame) and not rates_session.empty:
-        frames.append(rates_session.reindex(columns=CANDIDATE_COLUMNS))
-
-    # Rates RV engine ideas - proactive scan for common curves
+    from src.core.trade_ideas_db import save_candidates
+    
+    frames = []
+    
+    # 1. FX Carry
     try:
+        from src.dashboard.trade_scanner_tab import load_latest_carry
+        frames.append(build_fx_carry_candidates(load_latest_carry()))
+    except Exception as e:
+        logging.getLogger(__name__).warning("Failed to generate FX Carry ideas: %s", e)
+        
+    # 2. Rates RV
+    try:
+        from src.risk.rates_rv_engine import RatesRVEngine
         engine = RatesRVEngine()
         for currency, curve_key in [("USD", "USD-IRS"), ("EUR", "EUR-IRS"), ("HKD", "HKD-OIS")]:
-            try:
-                ideas = engine.generate_trade_ideas(
-                    currency, curve_key, datetime.date.today(), lookback_days=65
-                )
-                frames.append(build_rates_rv_idea_candidates(ideas))
-            except Exception as e:
-                logging.getLogger(__name__).warning("Failed to generate ideas for %s: %s", currency, e)
-    except (ImportError, RuntimeError) as e:
-        logging.getLogger(__name__).warning("RatesRVEngine unavailable: %s", e)
+            ideas = engine.generate_trade_ideas(currency, curve_key, datetime.date.today(), lookback_days=cfg.RATES_RV_LOOKBACK_DAYS)
+            frames.append(build_rates_rv_idea_candidates(ideas))
+    except Exception as e:
+        logging.getLogger(__name__).warning("Failed to generate Rates RV ideas: %s", e)
 
-    return (
-        pd.concat(frames, ignore_index=True)
-        .drop_duplicates(subset=["Candidate", "Source"])
-    )
+    # 3. FX Vol
+    try:
+        from src.risk.fx_analytics_engine import get_fx_analytics_engine
+        fx_engine = get_fx_analytics_engine()
+        pairs = ["EURUSD", "USDJPY", "GBPUSD", "AUDUSD", "USDCAD", "USDCNH", "USDCHF"]
+        ideas = fx_engine.generate_trade_ideas(pairs, tenor="3M", lookback_years=cfg.FX_VOL_LOOKBACK_YEARS)
+        frames.append(build_fx_vol_candidates(ideas))
+    except Exception as e:
+        logging.getLogger(__name__).warning("Failed to generate FX Vol ideas: %s", e)
+
+    # 4. Asymmetry Scanner
+    try:
+        from src.risk.asymmetry_scanner import get_all_opportunities
+        frames.append(build_asymmetry_candidates(get_all_opportunities()))
+    except Exception as e:
+        logging.getLogger(__name__).warning("Failed to generate Asymmetry ideas: %s", e)
+        
+    # 5. Signal Engine
+    try:
+        from src.strategies.signal_engine import SignalEngine
+        import src.core.config_ideas as cfg
+        signal_engine = SignalEngine(min_confidence=cfg.SIGNAL_MIN_CONFIDENCE)
+        frames.append(build_signal_candidates(signal_engine.run_all_strategies()))
+    except Exception as e:
+        logging.getLogger(__name__).warning("Failed to generate Signal Engine ideas: %s", e)
+
+    if frames:
+        all_candidates = pd.concat(frames, ignore_index=True)
+        if not all_candidates.empty:
+            save_candidates(all_candidates)
+
+
+def _load_candidates() -> pd.DataFrame:
+    """Load active candidates from the database."""
+    try:
+        from src.core.trade_ideas_db import load_active_candidates
+        return load_active_candidates()
+    except Exception as e:
+        logging.getLogger(__name__).error(f"Failed to load ideas from DB: {e}")
+        return pd.DataFrame(columns=CANDIDATE_COLUMNS)
 
 
 def candidate_to_scenario_prefill(candidate: dict[str, Any]) -> dict[str, str]:
@@ -154,10 +247,18 @@ def render_trade_idea_funnel_tab() -> None:
     render_regime_badge()
     st.info("Research and staging only. This page cannot execute a trade.")
 
+    col1, col2 = st.columns([3, 1])
+    with col1:
+        st.markdown("#### Candidate Queue")
+    with col2:
+        if st.button("Generate New Ideas", type="primary", use_container_width=True):
+            with st.spinner("Running all strategy engines..."):
+                _generate_and_save_all_ideas()
+                st.rerun()
+
     candidates = _load_candidates()
-    st.markdown("#### Candidate Queue")
     if candidates.empty:
-        st.info("No FX carry or Rates RV candidates are available. Refresh data, then return here.")
+        st.info("No candidates are available in the database. Click 'Generate New Ideas' to scan.")
     else:
         st.dataframe(candidates, use_container_width=True, hide_index=True)
         selected_name = st.selectbox("Select candidate", candidates["Candidate"].tolist())

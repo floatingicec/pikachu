@@ -3,6 +3,8 @@ import numpy as np
 import datetime as dt
 from typing import Dict, List, Optional, Tuple
 import logging
+import functools
+
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +63,7 @@ class RatesFXSignalModel:
         self.ccys = ASIAN_CCYS
         self.use_mock_data = use_mock_data
 
+    @functools.lru_cache(maxsize=None)
     def _load_prices(self, symbol: str) -> pd.Series:
         """Load price series from daily_prices database."""
         try:
@@ -79,6 +82,7 @@ class RatesFXSignalModel:
             logger.warning(f"RatesFXSignalModel: Error loading price series for {symbol}: {e}")
         return pd.Series(dtype=float)
 
+    @functools.lru_cache(maxsize=None)
     def _load_macro_score(self, country: str, score_type: str = "COMPOSITE_SCORE", as_of_date: Optional[dt.datetime] = None) -> float:
         """Load latest macro score from DuckDB up to as_of_date."""
         try:

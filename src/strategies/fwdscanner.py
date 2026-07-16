@@ -17,7 +17,7 @@ from src.strategies.turn_detector import detect_turn, next_turn
 # FX forward ticker prefix: the currency used in Bloomberg forward tickers
 # e.g. USDCNH → CNH1M Curncy, EURUSD → EUR1M Curncy, GBPUSD → GBP1M Curncy
 FWD_TICKER_PREFIX = {
-    "USDCNH": "CNH", "USDCNY": "CNH", "EURUSD": "EUR", "GBPUSD": "GBP", "USDJPY": "JPY",
+    "USDCNH": "CNH", "USDCNY": "CCN", "EURUSD": "EUR", "GBPUSD": "GBP", "USDJPY": "JPY",
     "AUDUSD": "AUD", "NZDUSD": "NZD", "USDSGD": "SGD", "USDKRW": "KRW",
     "USDHKD": "HKD", "USDCAD": "CAD", "USDCHF": "CHF", "USDEUR": "EUR",
     "EURGBP": "EUR", "EURJPY": "EUR", "EURCHF": "EUR", "EURCNH": "EUR",
@@ -607,6 +607,9 @@ class ForwardScanner:
         Then sums the roll_tenor quotes whose TOM settlement falls within that
         period, deduplicating by TOM date (earliest TN wins).
         """
+        import re
+        from pandas.tseries.offsets import BDay
+
         target_ticker = f"{self.fwd_prefix}{target_tenor} Curncy"
         roll_ticker = f"{self.fwd_prefix}{roll_tenor} Curncy"
 
@@ -644,130 +647,99 @@ class ForwardScanner:
         target_data = hist_target[target_col].dropna().sort_index()
         roll_data   = hist_roll[roll_col].dropna().sort_index()
 
-        # ── Fetch settlement dates ───────────────────────────────────
-        # For each ENTRY date, get spot settlement + forward maturity
-        # For each TN quote date, get TOM settlement
-        tom_ticker = f"{self.pair}TOM Curncy"
-        tn_settle_ticker = f"{self.pair}{roll_tenor} Curncy"
-
-        import json
-        import os
-        cache_dir = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity")
-        cache_path = os.path.join(cache_dir, "settle_cache.json")
+        target_df = target_data.to_frame(name='quoted_pts')
+        target_df.index = pd.to_datetime(target_df.index)
         
-        disk_cache = {}
-        if os.path.exists(cache_path):
-            try:
-                with open(cache_path, 'r') as f:
-                    disk_cache = json.load(f)
-            except Exception:
-                pass
+        target_df['spot_date'] = pd.to_datetime((target_df.index + BDay(2)).date)
+        
+        def add_tenor(d, tenor):
+            match = re.match(r'(\d+)([WMY])', tenor)
+            if match:
+                val, unit = int(match.group(1)), match.group(2)
+                if unit == 'W':
+                    new_d = d + pd.Timedelta(days=val*7)
+                elif unit == 'M':
+                    new_d = d + pd.DateOffset(months=val)
+                elif unit == 'Y':
+                    new_d = d + pd.DateOffset(years=val)
+                # roll to next business day if it lands on weekend
+                if new_d.weekday() >= 5:
+                    new_d = new_d + BDay(1)
+                return new_d
+            return d + BDay(1)
 
-        cache_changed = False
+        target_df['period_end'] = pd.to_datetime(target_df['spot_date'].apply(lambda d: add_tenor(d, target_tenor)).dt.date)
+        target_df['actual_days'] = (target_df['period_end'] - target_df['spot_date']).dt.days
+        target_df = target_df[target_df['actual_days'] > 0]
 
-        def get_settle_dt(ticker, reference_date):
-            nonlocal cache_changed
-            cache_key = f"{ticker}:{reference_date}"
-            if cache_key in disk_cache:
-                val = disk_cache[cache_key]
-                return val if val != "" else None
-            try:
-                res = bw.bdp(ticker, "SETTLE_DT", overrides=[("REFERENCE_DATE", reference_date)])
-                val = str(res.iloc[0, 0])
-                if val and val != "nan" and val != "None":
-                    disk_cache[cache_key] = val
-                    cache_changed = True
-                    return val
-            except Exception as e:
-                logger.warning(f"Fetch failed for {ticker} override {reference_date}: {e}")
-            disk_cache[cache_key] = ""
-            cache_changed = True
-            return None
+        roll_df = roll_data.to_frame(name='roll_pts')
+        roll_df.index = pd.to_datetime(roll_df.index)
+        roll_df['tom_date'] = pd.to_datetime((roll_df.index + BDay(1)).date)
+        
+        roll_df = roll_df.sort_index().drop_duplicates(subset=['tom_date'], keep='first')
+        roll_df = roll_df.sort_values('tom_date')
+        
+        roll_df['cum_pts'] = roll_df['roll_pts'].cumsum()
+        roll_df['cum_rolls'] = 1
+        roll_df['cum_rolls'] = roll_df['cum_rolls'].cumsum()
 
-        # Forward period cache: entry_date → (spot_date, maturity_date, actual_days)
-        fwd_period_cache = {}
-        logger.info(f"Fetching forward settlement dates for {len(target_data)} entries...")
-        for entry_date in target_data.index:
-            ds = entry_date.strftime("%Y%m%d")
-            spot_settle = get_settle_dt(self.spot_ticker, ds)
-            fwd_mat = get_settle_dt(target_ticker, ds)
-            if spot_settle and fwd_mat:
-                fwd_period_cache[ds] = (pd.Timestamp(spot_settle), pd.Timestamp(fwd_mat))
+        spot_match = pd.merge_asof(
+            target_df[['spot_date']].sort_values('spot_date'), 
+            roll_df[['tom_date', 'cum_pts', 'cum_rolls']], 
+            left_on='spot_date', right_on='tom_date', 
+            direction='backward',
+            allow_exact_matches=False
+        ).fillna(0)
 
-        # TN settlement cache: quote_date → TOM date
-        logger.info(f"Fetching TN settlement dates for {len(roll_data)} roll dates...")
-        for qdate in roll_data.index:
-            ds = qdate.strftime("%Y%m%d")
-            if ds not in self._settle_cache:
-                tom_s = get_settle_dt(tom_ticker, ds)
-                tn_s = get_settle_dt(tn_settle_ticker, ds)
-                if tom_s and tn_s:
-                    self._settle_cache[ds] = (pd.Timestamp(tom_s), pd.Timestamp(tn_s))
+        end_match = pd.merge_asof(
+            target_df[['period_end']].sort_values('period_end'), 
+            roll_df[['tom_date', 'cum_pts', 'cum_rolls']], 
+            left_on='period_end', right_on='tom_date', 
+            direction='backward',
+            allow_exact_matches=False
+        ).fillna(0)
 
-        # Save cache if updated
-        if cache_changed:
-            try:
-                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-                with open(cache_path, 'w') as f:
-                    json.dump(disk_cache, f)
-                logger.info(f"Saved {len(disk_cache)} keys to settlement cache: {cache_path}")
-            except Exception as e:
-                logger.warning(f"Failed to save settlement cache: {e}")
+        target_df = target_df.reset_index().rename(columns={'index': 'Entry Date'})
+        
+        spot_match = spot_match.rename(columns={'cum_pts': 'start_pts', 'cum_rolls': 'start_rolls'}).drop_duplicates('spot_date')
+        end_match = end_match.rename(columns={'cum_pts': 'end_pts', 'cum_rolls': 'end_rolls'}).drop_duplicates('period_end')
 
-        # ── Build results ────────────────────────────────────────────
-        results = []
-        for entry_date in target_data.index:
-            key = entry_date.strftime("%Y%m%d")
-            if key not in fwd_period_cache:
-                continue
-            spot_date, period_end = fwd_period_cache[key]
-            actual_days = (period_end - spot_date).days
-            if actual_days <= 0:
-                continue
+        target_df = target_df.merge(spot_match[['spot_date', 'start_pts', 'start_rolls']], on='spot_date', how='left')
+        target_df = target_df.merge(end_match[['period_end', 'end_pts', 'end_rolls']], on='period_end', how='left')
 
-            pts = float(target_data.loc[entry_date])
+        target_df['realized_pts'] = target_df['end_pts'] - target_df['start_pts']
+        target_df['N Roll Obs'] = target_df['end_rolls'] - target_df['start_rolls']
+        
+        target_df = target_df[target_df['N Roll Obs'] > 0].copy()
 
-            # Sum TN quotes with unique TOM dates within the forward period
-            realized_pts = 0.0
-            n_rolls = 0
-            seen_toms = set()
-            for qdate in roll_data.index:
-                ds = qdate.strftime("%Y%m%d")
-                if ds not in self._settle_cache:
-                    continue
-                tom_d, tn_d = self._settle_cache[ds]
-                tom_key = tom_d.date()
-                if spot_date <= tom_d < period_end and tom_key not in seen_toms:
-                    realized_pts += float(roll_data.loc[qdate])
-                    n_rolls += 1
-                    seen_toms.add(tom_key)
+        target_df['Quoted Pts'] = target_df['quoted_pts']
+        target_df['Realized Pts'] = target_df['realized_pts']
+        
+        target_df['Quoted Prem (%)'] = (target_df['Quoted Pts'] / self._scale() / self.spot) * (360.0 / target_df['actual_days']) * 100.0
+        target_df['Realized Prem (%)'] = (target_df['Realized Pts'] / self._scale() / self.spot) * (360.0 / target_df['actual_days']) * 100.0
+        target_df['Diff (bps)'] = (target_df['Realized Prem (%)'] - target_df['Quoted Prem (%)']) * 100
+        target_df['Roll Adv (pts)'] = target_df['Quoted Pts'] - target_df['Realized Pts']
 
-            if n_rolls == 0:
-                continue
+        results = target_df[[
+            'Entry Date', 'spot_date', 'period_end', 'actual_days', 'N Roll Obs',
+            'Quoted Pts', 'Quoted Prem (%)', 'Realized Pts', 'Realized Prem (%)',
+            'Diff (bps)', 'Roll Adv (pts)'
+        ]].copy()
+        
+        results.rename(columns={
+            'spot_date': 'Spot Date',
+            'period_end': 'Maturity Date',
+            'actual_days': 'Days'
+        }, inplace=True)
 
-            quoted_prem = (pts / self._scale() / self.spot) * (360.0 / actual_days) * 100.0
-            realized_prem = (realized_pts / self._scale() / self.spot) * (360.0 / actual_days) * 100.0
-            diff_bps = (realized_prem - quoted_prem) * 100
-            roll_adv = pts - realized_pts
+        for col in ['Quoted Pts', 'Quoted Prem (%)', 'Realized Pts', 'Realized Prem (%)', 'Roll Adv (pts)']:
+            results[col] = results[col].round(4)
+        results['Diff (bps)'] = results['Diff (bps)'].round(2)
 
-            results.append({
-                'Entry Date': entry_date,
-                'Spot Date': spot_date,
-                'Maturity Date': period_end,
-                'Days': actual_days,
-                'N Roll Obs': n_rolls,
-                'Quoted Pts': round(pts, 4),
-                'Quoted Prem (%)': round(quoted_prem, 4),
-                'Realized Pts': round(realized_pts, 4),
-                'Realized Prem (%)': round(realized_prem, 4),
-                'Diff (bps)': round(diff_bps, 2),
-                'Roll Adv (pts)': round(roll_adv, 4),
-            })
-
-        if not results:
+        if results.empty:
             return pd.DataFrame()
 
-        df = pd.DataFrame(results).set_index('Entry Date').sort_index()
+        df = results.set_index('Entry Date').sort_index()
         return df
 
 

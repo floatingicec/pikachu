@@ -12,14 +12,11 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from sqlalchemy import create_engine, text
 
 from src.core.api_bloomberg import bdp, bulkref
-from src.core.cfg_base import sql_string
 
 logger = logging.getLogger(__name__)
 
-ENGINE = create_engine(f"{sql_string}pikachu_v2", echo=False)
 
 REGISTRY_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "curve_registry.json"
 
@@ -90,7 +87,8 @@ def check_curve_status(curve_key: str) -> dict[str, Any]:
             "staleness_days": int  # days since last snapshot (-1 if never)
         }
     """
-    with ENGINE.connect() as conn:
+    from src.core.dao import get_dashboard_dao
+    with get_dashboard_dao()._engine().connect() as conn:
         row = conn.execute(text("""
             SELECT MAX(as_of_date), COUNT(*)
             FROM curve_objects
@@ -124,7 +122,8 @@ def get_curve_history(curve_key: str, start_date: date, end_date: date) -> pd.Da
           AND as_of_date BETWEEN :start AND :end
         ORDER BY as_of_date
     """)
-    with ENGINE.connect() as conn:
+    from src.core.dao import get_dashboard_dao
+    with get_dashboard_dao()._engine().connect() as conn:
         rows = conn.execute(query, {"key": curve_key,
                                     "start": start_date, "end": end_date}).fetchall()
 
@@ -143,7 +142,8 @@ def get_monitor_data(registry_path: str | Path = REGISTRY_PATH) -> pd.DataFrame:
     registry = load_registry(registry_path)
     curves = registry.get("curves", {})
 
-    with ENGINE.connect() as conn:
+    from src.core.dao import get_dashboard_dao
+    with get_dashboard_dao()._engine().connect() as conn:
         rows = conn.execute(text("""
             SELECT curve_key, MAX(as_of_date) AS max_date, COUNT(*) AS cnt
             FROM curve_objects
@@ -284,6 +284,22 @@ def fetch_curve_by_bdp_tenors(entry: dict) -> dict[str, float] | None:
 
     return tenors if tenors else None
 
+def fetch_curve_tenor_tickers(bbg_ticker: str) -> dict[str, str] | None:
+    """Fetch the live map of tenor -> ticker for a curve from Bloomberg."""
+    return None
+
+def refresh_curve_keys() -> None:
+    import streamlit as st
+    st.cache_data.clear()
+
+def update_registry_entry(curve_key: str, entry: dict) -> None:
+    registry = load_registry()
+    if not registry:
+        return
+    if "curves" not in registry:
+        registry["curves"] = {}
+    registry["curves"][curve_key] = entry
+    save_registry(registry)
 
 def fetch_and_store_curve(curve_key: str, bbg_ticker: str,
                           curve_id: int | None = None,
@@ -329,7 +345,8 @@ def fetch_and_store_curve(curve_key: str, bbg_ticker: str,
     # curve_id column is NOT NULL; use 0 when not provided
     safe_cid = 0 if curve_id is None else curve_id
 
-    with ENGINE.connect() as conn:
+    from src.core.dao import get_dashboard_dao
+    with get_dashboard_dao()._engine().connect() as conn:
         conn.execute(text("""
             INSERT INTO curve_objects
                 (curve_key, currency, curve_type, as_of_date, source,

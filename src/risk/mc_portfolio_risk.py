@@ -47,12 +47,8 @@ def simulate_portfolio_returns(
     n_assets, n_days = returns.shape
 
     if method == 'bootstrap':
-        sim_returns = np.zeros((n_simulations, time_horizon))
-
-        for t in range(time_horizon):
-            idx = rng.integers(0, n_days, size=n_simulations)
-            daily_returns = returns[:, idx]
-            sim_returns[:, t] = np.mean(daily_returns, axis=0)
+        idx = rng.integers(0, n_days, size=(n_simulations, time_horizon))
+        sim_returns = np.mean(returns[:, idx], axis=0)
 
     elif method == 'parametric':
         mean = np.mean(returns, axis=1)
@@ -60,16 +56,14 @@ def simulate_portfolio_returns(
 
         try:
             L = np.linalg.cholesky(cov)
-            for t in range(time_horizon):
-                Z = rng.standard_normal(n_assets)
-                sim_returns[:, t] = np.mean(L @ Z + mean)
         except np.linalg.LinAlgError:
             eigval, eigvec = np.linalg.eigh(cov)
             eigval = np.maximum(eigval, 0)
             L = eigvec @ np.diag(np.sqrt(eigval))
-            for t in range(time_horizon):
-                Z = rng.standard_normal(n_assets)
-                sim_returns[:, t] = np.mean(L @ Z + mean)
+            
+        Z = rng.standard_normal((n_assets, n_simulations, time_horizon))
+        paths = np.einsum('ij,jkl->ikl', L, Z) + mean[:, None, None]
+        sim_returns = np.mean(paths, axis=0)
 
     return sim_returns
 
@@ -492,11 +486,7 @@ def run_portfolio_simulation(
     returns_matrix = np.array([r[:min_len] for r in returns_list])
     
     # Calculate portfolio returns
-    portfolio_returns = np.zeros((min_len, len(tickers)))
-    for i in range(len(tickers)):
-        portfolio_returns[:, i] = returns_matrix[i, :] * weights[i]
-    
-    portfolio_returns = np.sum(portfolio_returns, axis=1).reshape(1, -1)
+    portfolio_returns = (returns_matrix.T * weights).sum(axis=1).reshape(1, -1)
     
     # Run simulation
     simulated_returns = simulate_portfolio_returns(

@@ -353,6 +353,12 @@ class VolAnalyzer:
         imp_df = imp_df.loc[common_idx]
         hist_df = hist_df.loc[common_idx]
 
+        diff_df = imp_df - hist_df
+        ma70_df = diff_df.rolling(70).mean().iloc[-1] if len(diff_df) >= 70 else pd.Series(dtype=float)
+        sd70_df = diff_df.rolling(70).std().iloc[-1] if len(diff_df) >= 70 else pd.Series(dtype=float)
+        ma252_df = diff_df.rolling(252).mean().iloc[-1] if len(diff_df) >= 252 else pd.Series(dtype=float)
+        sd252_df = diff_df.rolling(252).std().iloc[-1] if len(diff_df) >= 252 else pd.Series(dtype=float)
+
         rows = []
         for pair in pairs:
             if pair not in imp_df.columns or pair not in hist_df.columns:
@@ -364,15 +370,18 @@ class VolAnalyzer:
             diff = (iv - hv).dropna()
             if diff.empty:
                 continue
+            
             latest_iv = iv.iloc[-1]
             latest_hv = hv.iloc[-1]
             latest_diff = diff.iloc[-1]
-            ma70 = diff.rolling(70).mean().iloc[-1] if len(diff) >= 70 else np.nan
-            sd70 = diff.rolling(70).std().iloc[-1] if len(diff) >= 70 else np.nan
-            ma252 = diff.rolling(252).mean().iloc[-1] if len(diff) >= 252 else np.nan
-            sd252 = diff.rolling(252).std().iloc[-1] if len(diff) >= 252 else np.nan
-            z70 = (latest_diff - ma70) / sd70 if sd70 and sd70 > 0 else np.nan
-            z252 = (latest_diff - ma252) / sd252 if sd252 and sd252 > 0 else np.nan
+            
+            ma70 = ma70_df.get(pair, np.nan)
+            sd70 = sd70_df.get(pair, np.nan)
+            ma252 = ma252_df.get(pair, np.nan)
+            sd252 = sd252_df.get(pair, np.nan)
+            
+            z70 = (latest_diff - ma70) / sd70 if pd.notna(sd70) and sd70 > 0 else np.nan
+            z252 = (latest_diff - ma252) / sd252 if pd.notna(sd252) and sd252 > 0 else np.nan
 
             rows.append({
                 "Pair": pair,
@@ -564,6 +573,31 @@ class VolAnalyzer:
         n = len(pairs)
         corr_matrix = returns.corr()
 
+        if not returns.empty:
+            rolling_30_all = returns.rolling(30).corr()
+            rolling_60_all = returns.rolling(60).corr()
+            rolling_90_all = returns.rolling(90).corr()
+
+            mean_90_all = rolling_90_all.groupby(level=1).mean()
+            std_90_all = rolling_90_all.groupby(level=1).std()
+
+            last_date = returns.index[-1]
+            try:
+                curr_30_all = rolling_30_all.loc[last_date]
+            except (KeyError, TypeError):
+                curr_30_all = None
+            try:
+                curr_60_all = rolling_60_all.loc[last_date]
+            except (KeyError, TypeError):
+                curr_60_all = None
+            try:
+                curr_90_all = rolling_90_all.loc[last_date]
+            except (KeyError, TypeError):
+                curr_90_all = None
+        else:
+            curr_30_all = curr_60_all = curr_90_all = None
+            mean_90_all = std_90_all = None
+
         rows = []
         for i, p1 in enumerate(pairs):
             for p2 in pairs[i + 1:]:
@@ -571,17 +605,19 @@ class VolAnalyzer:
                     continue
                 hist_corr = corr_matrix.loc[p1, p2]
 
-                rolling_30 = returns[p1].rolling(30).corr(returns[p2])
-                rolling_60 = returns[p1].rolling(60).corr(returns[p2])
-                rolling_90 = returns[p1].rolling(90).corr(returns[p2])
+                def get_val(df, row, col):
+                    if df is not None and row in df.index and col in df.columns:
+                        v = df.loc[row, col]
+                        return v if pd.notna(v) else np.nan
+                    return np.nan
 
-                curr_30 = rolling_30.iloc[-1] if not rolling_30.empty else np.nan
-                curr_60 = rolling_60.iloc[-1] if not rolling_60.empty else np.nan
-                curr_90 = rolling_90.iloc[-1] if not rolling_90.empty else np.nan
+                curr_30 = get_val(curr_30_all, p1, p2)
+                curr_60 = get_val(curr_60_all, p1, p2)
+                curr_90 = get_val(curr_90_all, p1, p2)
 
-                mean_90 = rolling_90.mean() if not rolling_90.empty else np.nan
-                std_90 = rolling_90.std() if not rolling_90.empty else np.nan
-                z_90 = (curr_90 - mean_90) / std_90 if std_90 and std_90 > 0 else np.nan
+                mean_90 = get_val(mean_90_all, p1, p2)
+                std_90 = get_val(std_90_all, p1, p2)
+                z_90 = (curr_90 - mean_90) / std_90 if pd.notna(std_90) and std_90 > 0 else np.nan
 
                 def _r(v, d=3):
                     return round(v, d) if not np.isnan(v) else None

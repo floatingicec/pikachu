@@ -66,9 +66,11 @@ class RVAnalyzer:
                 logger.error(f"[rv_analyzer] Could not connect to DuckDB: {e}")
     
     def get_duckdb(self):
-        if self.duckdb is None and HAS_DUCKDB:
+        if hasattr(self, '_duckdb_con') and self._duckdb_con is not None:
+            return self._duckdb_con
+        if not hasattr(self, 'duckdb') or (self.duckdb is None and HAS_DUCKDB):
             self.duckdb = duckdb.connect(DUCKDB_PATH)
-        return self.duckdb
+        return getattr(self, 'duckdb', None)
     
     def compute_curve_spreads(self, ccy: str = "USD", data_date: date = None) -> pd.DataFrame:
         """
@@ -363,29 +365,55 @@ class RVAnalyzer:
             return pd.DataFrame()
         
         try:
-            query = """
-                WITH latest_carry AS (
+            columns_df = con.sql("DESCRIBE fx_carry_analysis").df()
+            has_tenor = 'tenor' in columns_df['column_name'].values
+            
+            if has_tenor:
+                query = """
+                    WITH latest_carry AS (
+                        SELECT 
+                            pair,
+                            tenor,
+                            carry_bps,
+                            carry_zscore,
+                            analysis_date,
+                            ROW_NUMBER() OVER (PARTITION BY pair, tenor ORDER BY analysis_date DESC) as rn
+                        FROM fx_carry_analysis
+                    )
                     SELECT 
                         pair,
                         tenor,
                         carry_bps,
                         carry_zscore,
-                        analysis_date,
-                        ROW_NUMBER() OVER (PARTITION BY pair, tenor ORDER BY analysis_date DESC) as rn
-                    FROM fx_carry_analysis
-                )
-                SELECT 
-                    pair,
-                    tenor,
-                    carry_bps,
-                    carry_zscore,
-                    CASE WHEN carry_zscore > 2 THEN 'OVERvalued'
-                         WHEN carry_zscore < -2 THEN 'UNDERvalued'
-                         ELSE 'FAIR' END as valuation
-                FROM latest_carry
-                WHERE rn = 1
-                ORDER BY carry_zscore
-            """
+                        CASE WHEN carry_zscore > 2 THEN 'OVERvalued'
+                             WHEN carry_zscore < -2 THEN 'UNDERvalued'
+                             ELSE 'FAIR' END as valuation
+                    FROM latest_carry
+                    WHERE rn = 1
+                    ORDER BY carry_zscore
+                """
+            else:
+                query = """
+                    WITH latest_carry AS (
+                        SELECT 
+                            pair,
+                            carry_bps,
+                            carry_zscore,
+                            analysis_date,
+                            ROW_NUMBER() OVER (PARTITION BY pair ORDER BY analysis_date DESC) as rn
+                        FROM fx_carry_analysis
+                    )
+                    SELECT 
+                        pair,
+                        carry_bps,
+                        carry_zscore,
+                        CASE WHEN carry_zscore > 2 THEN 'OVERvalued'
+                             WHEN carry_zscore < -2 THEN 'UNDERvalued'
+                             ELSE 'FAIR' END as valuation
+                    FROM latest_carry
+                    WHERE rn = 1
+                    ORDER BY carry_zscore
+                """
             
             df = con.sql(query).df()
             return df
@@ -578,7 +606,7 @@ class RVAnalyzer:
             return {}
     
     def __del__(self):
-        if self.duckdb:
+        if hasattr(self, 'duckdb') and self.duckdb is not None:
             self.duckdb.close()
 
 

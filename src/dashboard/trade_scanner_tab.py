@@ -15,66 +15,29 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy import text as sa_text
 
-from src.core.db_pool import get_pooled_engine
 from src.strategies.risk_overlays import calculate_risk_parity_size
+from src.core.dao import get_dashboard_dao
+from src.core.oms import get_oms
+
+dao = get_dashboard_dao()
+oms = get_oms()
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 
-def _engine():
-    return get_pooled_engine("pikachu_v2", "maria")
-
-
 @st.cache_data(ttl=120)
 def load_latest_carry() -> pd.DataFrame:
-    """Return one row per pair with latest carry, z-scores (cached 2 min)."""
-    q = """
-        WITH ranked AS (
-            SELECT pair, analysis_date, carry_bps, carry_zscore,
-                   fwd_zscore, basis_zscore,
-                   ROW_NUMBER() OVER (PARTITION BY pair ORDER BY analysis_date DESC) AS rn
-            FROM fx_carry_analysis
-        )
-        SELECT pair, analysis_date, carry_bps, carry_zscore,
-               fwd_zscore, basis_zscore
-        FROM ranked WHERE rn = 1
-        ORDER BY carry_zscore DESC
-    """
-    try:
-        return pd.read_sql(q, _engine())
-    except Exception:
-        return pd.DataFrame()
+    return dao.load_latest_carry()
 
 
 @st.cache_data(ttl=60)
 def load_signal_log(limit: int = 200) -> pd.DataFrame:
-    """Return recent signal log entries (cached 1 min)."""
-    q = """
-        SELECT timestamp, pair, direction, strategy, confidence,
-               entry_price, is_optimal, forward_pips_pnl
-        FROM fx_signal_log
-        ORDER BY timestamp DESC
-        LIMIT :lim
-    """
-    try:
-        return pd.read_sql(q, _engine(), params={"lim": limit})
-    except Exception:
-        return pd.DataFrame()
+    return dao.load_signal_log(limit)
 
 
 @st.cache_data(ttl=60)
 def load_active_trades() -> pd.DataFrame:
-    """Return active paper trades (cached 1 min)."""
-    q = """
-        SELECT trade_id, pair, direction, entry_date, status,
-               current_mtm_pips, realised_pnl_pips
-        FROM fx_active_trades
-        ORDER BY entry_date DESC
-    """
-    try:
-        return pd.read_sql(q, _engine())
-    except Exception:
-        return pd.DataFrame()
+    return dao.load_active_trades()
 
 
 def _compute_confidence(row: dict[str, Any]) -> float:
@@ -112,45 +75,7 @@ def _initiate_trade(
     pair: str, direction: str, carry_z: float,
     fwd_z: float, basis_z: float,
 ) -> str | None:
-    """Insert signal + active_trade row. Returns trade_id on success."""
-    signal_id = str(uuid.uuid4())
-    trade_id = str(uuid.uuid4())
-    ts = datetime.utcnow()
-
-    q_sig = """
-        INSERT INTO fx_signal_log
-            (signal_id, timestamp, pair, direction, strategy,
-             confidence, entry_price, target_price, stop_price,
-             rationale, is_optimal)
-        VALUES (:sid, :ts, :pair, :dir, 'carry',
-                60.0, 0.0, 0.0, 0.0,
-                :rationale, 1)
-    """
-    q_trd = """
-        INSERT INTO fx_active_trades
-            (trade_id, signal_id, pair, direction, entry_date,
-             entry_rate, current_mtm_pips, status, realised_pnl_pips)
-        VALUES (:tid, :sid, :pair, :dir, CURDATE(),
-                0.0, 0.0, 'open', 0.0)
-    """
-    rationale = f"Auto-initiate: Carry Z={carry_z:.2f}, Fwd Z={fwd_z:.2f}, Basis Z={basis_z:.2f}"
-    try:
-        eng = _engine()
-        with eng.begin() as conn:
-            conn.execute(
-                sa_text(q_sig),
-                {
-                    "sid": signal_id, "ts": ts, "pair": pair, "dir": direction,
-                    "rationale": rationale,
-                },
-            )
-            conn.execute(
-                sa_text(q_trd),
-                {"tid": trade_id, "sid": signal_id, "pair": pair, "dir": direction},
-            )
-        return trade_id
-    except Exception:
-        return None
+    return oms.initiate_trade(pair, direction, carry_z, fwd_z, basis_z)
 
 
 # ── render ───────────────────────────────────────────────────────────────────
@@ -190,7 +115,8 @@ def render_trade_scanner_tab() -> None:
     rows: list[dict[str, Any]] = []
     for _, r in carry_df.iterrows():
         conf = _compute_confidence(r.to_dict())
-        ann_vol = 0.10  # placeholder — 10% annualised vol for notional sizing
+        import src.core.config_ideas as cfg
+        ann_vol = cfg.DEFAULT_ANNUALISED_VOL
         risk_size = calculate_risk_parity_size(ann_vol, target_risk_usd=100_000)
         # Direction: LONG if we receive carry, SHORT if we pay carry
         direction = "LONG" if r["carry_bps"] > 0 else "SHORT"

@@ -18,6 +18,8 @@ MODELS_DIR = PROJECT_ROOT / "json" / "quant_lab" / "models"
 KNOWLEDGE_BASE_DIR = PROJECT_ROOT / "json" / "knowledge_base"
 SCRIPTS_DIR = PROJECT_ROOT / "scripts"
 OUTPUTS_DIR = PROJECT_ROOT / "outputs"
+UNIVERSE_FILE = PROJECT_ROOT / "json" / "universes.json"
+RISKV_DUCKDB_PATH = PROJECT_ROOT / "riskv.duckdb"
 
 # Ensure essential directories exist
 for directory in [DATA_DIR, CACHE_DIR, PARQUET_DIR, MODELS_DIR, KNOWLEDGE_BASE_DIR, OUTPUTS_DIR]:

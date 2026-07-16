@@ -361,13 +361,26 @@ class PortfolioEngine:
                 'p3m_ticker': 'CNH3M Curncy',
                 'entry_date': date_val - dt.timedelta(days=1)
             }
-        elif ticker_clean.startswith('FX_FWD_'):
-            # E.g. FX_FWD_USDCNH_2026-08-10_6.8
+        elif ticker_clean.startswith('FX_FWD_') or ticker_clean.startswith('FX_NDF_'):
+            # E.g. FX_FWD_USDCNH_2026-08-10_6.8 or FX_NDF_USDCNY_2026-08-10_7.2
             parts = ticker_clean.split('_')
             if len(parts) >= 5:
+                trade_group = parts[1] # 'FWD' or 'NDF'
                 pair = parts[2]
                 expiry_str = parts[3]
                 contract_rate = float(parts[4])
+                
+                # NDF vs Deliverable points mapping
+                if trade_group == 'NDF' and pair == 'USDCNY':
+                    p1m_ticker = 'CCN1M Curncy'
+                    p3m_ticker = 'CCN3M Curncy'
+                elif pair == 'USDCNH':
+                    p1m_ticker = 'CNH1M Curncy'
+                    p3m_ticker = 'CNH3M Curncy'
+                else:
+                    base_ccy = pair[3:] if len(pair) == 6 else 'CNH'
+                    p1m_ticker = f'{base_ccy}1M Curncy'
+                    p3m_ticker = f'{base_ccy}3M Curncy'
                 
                 trade_spec = {
                     'trade_id': ticker,
@@ -376,11 +389,11 @@ class PortfolioEngine:
                     'expiry': dt.datetime.strptime(expiry_str, "%Y-%m-%d").date(),
                     'notional': abs(quantity),
                     'spot_ticker': f'{pair} Curncy',
-                    'p1m_ticker': 'CNH1M Curncy',
-                    'p3m_ticker': 'CNH3M Curncy',
+                    'p1m_ticker': p1m_ticker,
+                    'p3m_ticker': p3m_ticker,
                     'entry_date': date_val - dt.timedelta(days=1)
                 }
-                
+
         # 5. Predefined Future names
         elif ticker_clean in ('FUTURES_TRADE', 'ES1_TRADE'):
             trade_spec = {

@@ -33,7 +33,6 @@ from src.core.cfg_base import sql_string
 
 logger = logging.getLogger(__name__)
 
-ENGINE = create_engine(f"{sql_string}pikachu_v2", echo=False)
 
 # ── Chinese indicator metadata ──────────────────────────────────────────────
 CN_INDICATORS = {

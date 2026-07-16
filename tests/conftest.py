@@ -1,7 +1,28 @@
+import sys
+from unittest.mock import MagicMock
+for _mod in ("blpapi", "pdblp", "blp", "bql"):
+    if _mod not in sys.modules:
+        sys.modules[_mod] = MagicMock()
+
 import pytest
 import pandas as pd
 import numpy as np
 from unittest.mock import patch, MagicMock
+
+import sqlalchemy
+orig_create_engine = sqlalchemy.create_engine
+def fake_create_engine(url, *args, **kwargs):
+    if 'sqlite' in str(url):
+        return orig_create_engine(url, *args, **kwargs)
+    mock_eng = MagicMock()
+    # If anything calls connect or begin, it raises
+    mock_eng.connect.side_effect = Exception("DB Connection Mocked for tests")
+    mock_eng.begin.side_effect = Exception("DB Connection Mocked for tests")
+    return mock_eng
+
+sqlalchemy.create_engine = fake_create_engine
+
+
 
 @pytest.fixture(autouse=True)
 def mock_bloomberg_api():
@@ -33,3 +54,39 @@ def mock_db_engine():
     """Provides a mocked database engine for tests."""
     engine = MagicMock()
     return engine
+
+@pytest.fixture(autouse=True)
+def mock_sql_engines(monkeypatch):
+    '''
+    Globally mock database connections to prevent tests from hanging on unreachable network IPs.
+    Returns empty DataFrames or raises exceptions to trigger graceful degradation paths.
+    '''
+    import sqlalchemy
+    import pandas as pd
+    
+    # Store original create_engine to allow sqlite memory db
+    orig_create_engine = sqlalchemy.create_engine
+    
+    def fake_create_engine(url, *args, **kwargs):
+        if 'sqlite' in str(url):
+            return orig_create_engine(url, *args, **kwargs)
+        
+        # For remote DBs, return a MagicMock that raises an exception when connect is called
+        mock_eng = MagicMock()
+        mock_eng.connect.side_effect = Exception("DB Connection Mocked for tests")
+        return mock_eng
+
+    monkeypatch.setattr(sqlalchemy, "create_engine", fake_create_engine)
+    
+    try:
+        from src.core import db_pool
+        monkeypatch.setattr(db_pool, "get_pooled_engine", lambda *args, **kwargs: fake_create_engine("mysql://mock"))
+    except ImportError:
+        pass
+        
+    def fake_read_sql(*args, **kwargs):
+        raise Exception("Mock read_sql")
+        
+    # We patch pd.read_sql to raise an error so functions using it gracefully fallback
+    monkeypatch.setattr(pd, "read_sql", fake_read_sql)
+    monkeypatch.setattr(pd, "read_sql_query", fake_read_sql)

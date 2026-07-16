@@ -10,9 +10,7 @@ from datetime import date, datetime
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from sqlalchemy import create_engine, text
 
-from src.core.cfg_base import sql_string
 from src.dashboard.curve_cache_manager import (
     REGISTRY_PATH,
     check_curve_status,
@@ -20,12 +18,12 @@ from src.dashboard.curve_cache_manager import (
     load_registry,
 )
 
-ENGINE = create_engine(f"{sql_string}pikachu_v2", echo=False)
 
 
 def _load_curve_keys() -> list[str]:
     """Load available curve keys from curve_objects."""
-    with ENGINE.connect() as conn:
+    from src.core.dao import get_dashboard_dao
+    with get_dashboard_dao()._engine().connect() as conn:
         rows = conn.execute(text("""
             SELECT DISTINCT curve_key, currency, curve_type, bbg_ticker,
                    COUNT(DISTINCT as_of_date) as snapshots
@@ -38,7 +36,8 @@ def _load_curve_keys() -> list[str]:
 
 def _load_curve_dates(curve_key: str) -> list[date]:
     """Load available dates for a given curve key."""
-    with ENGINE.connect() as conn:
+    from src.core.dao import get_dashboard_dao
+    with get_dashboard_dao()._engine().connect() as conn:
         rows = conn.execute(text("""
             SELECT DISTINCT as_of_date
             FROM curve_objects
@@ -50,7 +49,8 @@ def _load_curve_dates(curve_key: str) -> list[date]:
 
 def _load_curve_snapshot(curve_key: str, as_of_date: date) -> dict:
     """Load the curve snapshot for a given key and date."""
-    with ENGINE.connect() as conn:
+    from src.core.dao import get_dashboard_dao
+    with get_dashboard_dao()._engine().connect() as conn:
         row = conn.execute(text("""
             SELECT curve_id, curve_key, currency, curve_type, as_of_date,
                    source, bbg_ticker, tenor_rates
@@ -118,6 +118,87 @@ def _tenor_to_years(tenor: str) -> float:
         if unit in ('M', 'MO', 'MONTH', 'MONTHS'): return val / 12.0
         if unit in ('Y', 'YR', 'YEAR', 'YEARS'): return val
     return 0.0
+
+
+def _filter_curve_records(records: list[dict], selected_region: str, selected_currency: str, selected_types: list[str], search_text: str, live_only: bool) -> list[dict]:
+    res = records
+    if selected_region != "All":
+        res = [r for r in res if r.get("region") == selected_region]
+    if selected_currency != "All":
+        res = [r for r in res if r.get("currency") == selected_currency]
+    if selected_types:
+        res = [r for r in res if r.get("curve_type") in selected_types]
+    if search_text:
+        s = search_text.lower()
+        res = [r for r in res if s in r.get("label", "").lower() or s in r.get("bbg_ticker", "").lower() or s in r.get("curve_key", "").lower()]
+    if live_only:
+        res = [r for r in res if r.get("bbg_ticker")]
+    return res
+
+
+def _curve_detail_text(record: dict) -> str:
+    parts = []
+    if record.get("bbg_ticker"):
+        parts.append(f"[{record['bbg_ticker']}]")
+    parts.append(f"{record.get('snapshots', 0)} snapshots")
+    if record.get("preload"):
+        parts.append("✨ auto-refresh")
+    return " · ".join(parts)
+
+
+def _curve_select_label(record: dict) -> str:
+    return f"{record.get('curve_key', '')} ({record.get('currency', '')} {record.get('curve_type', '')})"
+
+
+def _curve_records(keys: list[tuple]) -> list[dict]:
+    registry = load_registry().get("curves", {})
+    records = []
+    for row in keys:
+        ck, ccy, ctype, bbg, snaps = row
+        entry = registry.get(ck, {})
+        records.append({
+            "curve_key": ck,
+            "currency": ccy,
+            "curve_type": ctype,
+            "bbg_ticker": bbg,
+            "snapshots": snaps,
+            "region": entry.get("region", "Other"),
+            "name": entry.get("name", ck),
+            "preload": entry.get("preload", False),
+            "refresh_priority": entry.get("refresh_priority", 999),
+        })
+    return records
+
+
+def _render_meta_strip(meta: dict, selected_date_str: str) -> None:
+    col_a, col_b, col_c, col_d = st.columns(4)
+    col_a.metric("Source", meta.get('source', '-'))
+    col_b.metric("Currency", meta.get('currency', '-'))
+    col_c.metric("Curve Type", meta.get('curve_type', '-'))
+    col_d.metric("BBG Ticker", meta.get('bbg_ticker', '-') or 'N/A')
+
+
+def _tenor_rates_display_frame(tenors: dict, tenor_tickers: dict | None = None) -> pd.DataFrame:
+    sorted_tenors = sorted(tenors.keys(), key=_tenor_sort_key)
+    data = {
+        'Tenor': sorted_tenors,
+        'Rate': [tenors[t] for t in sorted_tenors],
+    }
+    if tenor_tickers is not None:
+        data['Ticker'] = [tenor_tickers.get(t, "") for t in sorted_tenors]
+        
+    df = pd.DataFrame(data)
+    if 'Ticker' in df.columns:
+        df = df[['Tenor', 'Ticker', 'Rate']]
+    return df
+
+
+def _render_curve_browser_styles() -> None:
+    st.markdown('''
+        <style>
+        .curve-browser-kicker { font-size: 0.9em; font-weight: 600; color: #888; text-transform: uppercase; margin-top: 1rem; margin-bottom: 0.5rem; }
+        </style>
+    ''', unsafe_allow_html=True)
 
 
 def render_curve_browser_tab() -> None:

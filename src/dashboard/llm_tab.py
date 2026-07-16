@@ -311,3 +311,6 @@ def render_llm_assistant_tab():
                 events_df.style.applymap(highlight_sentiment, subset=["Sentiment"]),
                 width="stretch",
             )
+
+
+render_llm_agent_tab = render_llm_assistant_tab

@@ -24,7 +24,6 @@ from src.core.cfg_base import sql_string
 
 logger = logging.getLogger(__name__)
 
-ENGINE = create_engine(f"{sql_string}pikachu_v2", echo=False)
 
 # Z-score thresholds for flagging
 CARRY_Z_THRESHOLD = 2.0  # |z| > 2.0 = crowded
@@ -74,7 +73,8 @@ def fetch_carry_z_scores(as_of: Optional[date] = None) -> pd.DataFrame:
     if as_of is None:
         as_of = date.today()
 
-    with ENGINE.connect() as conn:
+    from src.core.db_pool import get_pooled_engine
+    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
         df = pd.read_sql(text("""
             SELECT pair, analysis_date, carry_zscore, fwd_zscore, basis_zscore
             FROM fx_carry_analysis
@@ -100,7 +100,8 @@ def compute_vol_percentiles(
     to a vol shock. Uses daily_prices with symbol/field structure.
     """
     result = {}
-    with ENGINE.connect() as conn:
+    from src.core.db_pool import get_pooled_engine
+    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
         for pair in pairs:
             ccy = pair[:3] if pair.startswith('USD') else pair[3:]
             symbol = f"{ccy} Curncy"

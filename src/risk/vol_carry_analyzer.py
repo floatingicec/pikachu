@@ -18,7 +18,6 @@ from src.core.cfg_base import sql_string
 
 logger = logging.getLogger(__name__)
 
-ENGINE = create_engine(f"{sql_string}pikachu_v2", echo=False)
 
 FX_PAIRS = [
     "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD",
@@ -50,7 +49,8 @@ def fetch_carry_data() -> pd.DataFrame:
     -------
     pd.DataFrame with columns: pair, analysis_date, carry_bps, carry_zscore
     """
-    with ENGINE.connect() as conn:
+    from src.core.db_pool import get_pooled_engine
+    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
         df = pd.read_sql(text("""
             SELECT pair, analysis_date, carry_bps, carry_zscore
             FROM fx_carry_analysis
@@ -85,7 +85,8 @@ def fetch_spot_returns(
     symbols = [_pair_to_symbol(p) for p in pairs]
 
     all_dfs: List[pd.DataFrame] = []
-    with ENGINE.connect() as conn:
+    from src.core.db_pool import get_pooled_engine
+    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
         for pair, symbol in zip(pairs, symbols):
             df = pd.read_sql(text("""
                 SELECT trade_date, close_price

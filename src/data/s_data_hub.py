@@ -263,6 +263,27 @@ class DataHub:
     def cache_stats(self) -> Dict[str, Any]:
         """Return cache performance statistics."""
         return self._cache.stats
+        
+    def create_basket(self, name: str, weights: Dict[str, float], base_ccy: str = "USD") -> 'FXBasket':
+        """
+        Creates a custom FXBasket tied to this DataHub.
+        
+        Parameters:
+        -----------
+        name : str
+            Name of the basket.
+        weights : Dict[str, float]
+            Weights for each currency against the base currency.
+        base_ccy : str
+            Base currency (e.g., 'USD', 'CNY').
+            
+        Returns:
+        --------
+        FXBasket
+            Configured FXBasket object.
+        """
+        from .fx_basket import FXBasket
+        return FXBasket(name, weights, base_ccy)
 
 
 # ============================================================================

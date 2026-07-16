@@ -33,7 +33,7 @@ _duckdb_write_lock = _ddb_threading.Lock()
 
 def _get_duckdb_write() -> Any:
     """Write-mode DuckDB singleton -- used ONLY by sync_riskv_to_duckdb()."""
-    return get_duckdb_connection(DUCKDB_PATH)
+    return get_duckdb_connection(read_only=False)
 
 
 def query_duckdb(sql: str, params: list = None) -> pd.DataFrame:
@@ -141,7 +141,7 @@ def load_fx_carry_duckdb(pair=None, lookback_days=252):
             params.append(pair)
 
         query += " ORDER BY pair, analysis_date"
-        df = con.sql(query, params).df()
+        df = con.execute(query, params).df()
         return df
     except Exception as e:
         logger.error(f"[s_data_load] load_fx_carry_duckdb error: {e}")
