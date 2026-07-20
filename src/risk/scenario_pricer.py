@@ -6,12 +6,26 @@ def price_trade(trade: TradeIdea, scenarios: list[ScenarioShock]) -> ScenarioRes
     pnl_by_scenario = {}
     
     for scenario in scenarios:
-        shock = scenario.shocks.get(trade.instrument, 0.0)
+        # Exact match first
+        shock = scenario.shocks.get(trade.instrument, None)
+        
+        # Fallback mapping if not exact match
+        if shock is None:
+            if trade.asset_class == "equity":
+                shock = scenario.shocks.get("SPX", 0.0)
+            elif trade.asset_class == "fx":
+                shock = scenario.shocks.get("EURUSD", 0.0)
+            elif trade.asset_class == "rates":
+                shock = scenario.shocks.get("US10Y_bps", 0.0)
+            elif trade.asset_class == "commodity":
+                shock = scenario.shocks.get("XAU", 0.0)
+            else:
+                shock = 0.0
         
         if trade.asset_class in ["fx", "equity", "commodity"]:
-            pnl = trade.direction * trade.notional * shock
+            pnl = trade.direction * trade.notional * (shock / 100.0) * trade.sensitivity
         elif trade.asset_class == "rates":
-            pnl = trade.direction * trade.sensitivity * shock * trade.notional / 10000
+            pnl = trade.direction * trade.sensitivity * shock * trade.notional / 10000.0
         else:
             pnl = 0.0
         

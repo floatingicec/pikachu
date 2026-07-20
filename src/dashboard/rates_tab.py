@@ -26,16 +26,7 @@ def render_vanilla_swaps():
     st.write("### Portfolio DV01 Ladder")
     
     # Generate calculated portfolio using pricer
-    portfolio = [
-        {"maturity": "5Y", "dv01": pricer.price_vanilla_swap(10000000, 0.03, 5, "USD")['dv01'] * 0.5},
-        {"maturity": "10Y", "dv01": pricer.price_vanilla_swap(10000000, 0.03, 10, "USD")['dv01'] * -0.25},
-        {"maturity": "30Y", "dv01": pricer.price_vanilla_swap(10000000, 0.03, 30, "USD")['dv01'] * 0.12}
-    ]
-    ladder = pricer.generate_dv01_ladder(portfolio)
-    if not ladder.empty:
-        st.dataframe(ladder, use_container_width=True)
-    else:
-        st.info("DV01 ladder data not available.")
+    st.info("Live portfolio DV01 ladder requires database connection and real positions.")
 
 def render_swaptions():
     st.subheader("Swaption Volatility Cube & Pricing")
@@ -127,15 +118,9 @@ def render_bond_rv():
     st.write("### Cheapest-to-Deliver (CTD) Analysis")
     fut_price = st.number_input("Futures Price", value=112.5)
     
-    st.caption("Sample CTD analysis using hardcoded bond data. Replace with real deliverable basket for production use.")
-    bonds = [
-        {"isin": "US1234567890", "coupon": 2.5, "maturity": "2030-05-15", "clean_price": 95.0, "cf": 0.85},
-        {"isin": "US0987654321", "coupon": 3.0, "maturity": "2031-11-15", "clean_price": 98.0, "cf": 0.89},
-        {"isin": "US1122334455", "coupon": 4.5, "maturity": "2032-02-15", "clean_price": 105.0, "cf": 0.95},
-    ]
-    
-    ctd_df = engine.analyze_ctd(fut_price, bonds)
-    st.dataframe(ctd_df, use_container_width=True)
+    st.caption("Live CTD analysis requires real deliverable basket from database.")
+    # bonds = engine.get_deliverable_basket(fut_price)
+    st.info("Real deliverable basket not yet connected.")
 
 def render_cb_pricing():
     st.subheader("Central Bank Rate Decisions")

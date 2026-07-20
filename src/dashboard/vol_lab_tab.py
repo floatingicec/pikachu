@@ -4,7 +4,7 @@ import numpy as np
 import plotly.graph_objects as go
 
 from src.risk.vol_surface_fitting import fit_sabr, fit_svi, interpolate_vol, compute_local_vol, render_fitted_vs_market
-from src.pricing.option_strategy_builder import build_strategy, compute_net_premium, compute_strategy_greeks, compute_breakevens, render_payoff_diagram, preset_strategy
+from src.pricing.option_strategy_builder import build_strategy, compute_net_premium, compute_strategy_greeks, compute_breakevens, render_payoff_diagram, preset_strategy, AVAILABLE_STRATEGIES
 from src.pricing.variance_swap import compute_fair_var_strike, compute_var_swap_mtm, compute_vol_swap_convexity
 from src.risk.cross_asset_vol import normalize_vol_across_assets, compute_vol_of_vol, compute_vol_correlation_matrix, detect_vol_regime
 
@@ -44,11 +44,9 @@ def render_vol_lab_tab():
                     atm_vol = 0.15
                     market_vols = pd.Series([atm_vol + 0.5 * (s/forward - 1)**2 for s in strikes])
                     expiry = 1.0
-                except Exception:
-                    market_vols = pd.Series([0.18, 0.16, 0.15, 0.145, 0.155, 0.165, 0.185])
-                    strikes = pd.Series([85, 90, 95, 100, 105, 110, 115])
-                    forward = 100.0
-                    expiry = 1.0
+                except Exception as e:
+                    st.error(f"Failed to load market data: {e}")
+                    st.stop()
                 
                 if model_type == "SABR":
                     params = fit_sabr(market_vols, strikes, forward, expiry)
@@ -70,17 +68,14 @@ def render_vol_lab_tab():
         col1, col2 = st.columns([1, 2])
         
         with col1:
-            preset = st.selectbox("Preset Strategy", ["Custom", "Straddle", "Risk Reversal"])
+            preset = st.selectbox("Preset Strategy", AVAILABLE_STRATEGIES)
             spot_price = st.number_input("Spot Price", value=100.0)
             
             if preset != "Custom":
                 legs = preset_strategy(preset, spot_price)
             else:
-                legs = [
-                    {"type": "call", "direction": "buy", "strike": 105.0, "quantity": 1, "premium": 2.0},
-                    {"type": "call", "direction": "sell", "strike": 110.0, "quantity": 1, "premium": 0.5}
-                ]
-                st.write("Using default mock custom legs: Bull Call Spread")
+                st.error("Custom strategy builder requires real user input, mock defaults removed.")
+                st.stop()
             
             strategy = build_strategy(legs)
             st.write("**Net Premium:**", f"{compute_net_premium(strategy):.2f}")
@@ -127,12 +122,9 @@ def render_vol_lab_tab():
             rates_vols = df_vols["MOVE Index"].ffill().fillna(100.0) / 1000 if "MOVE Index" in df_vols.columns else pd.Series(0.10, index=df_vols.index)
             cmd_vols = df_vols["GVZ Index"].ffill().fillna(20.0) / 100 if "GVZ Index" in df_vols.columns else pd.Series(0.20, index=df_vols.index)
             dates = df_vols.index
-        except Exception:
-            dates = pd.date_range("2025-01-01", periods=100)
-            fx_vols = pd.Series(0.08, index=dates)
-            eq_vols = pd.Series(0.15, index=dates)
-            rates_vols = pd.Series(0.05, index=dates)
-            cmd_vols = pd.Series(0.20, index=dates)
+        except Exception as e:
+            st.error(f"Failed to load volatility trackers: {e}")
+            st.stop()
         
         norm_vols = normalize_vol_across_assets(fx_vols, eq_vols, rates_vols, cmd_vols)
         
@@ -148,13 +140,12 @@ def render_vol_lab_tab():
             
         with col2:
             st.subheader("Composite Volatility Regime")
-            composite = eq_vols # mock composite
+            composite = eq_vols # Using equity vols as proxy for now
             regime = detect_vol_regime(composite)
             
             fig = go.Figure()
             fig.add_trace(go.Scatter(x=dates, y=composite, mode='lines', name='Composite Vol'))
             
-            # Add regime shading mock
             fig.update_layout(title=f"Current Regime: {regime.iloc[-1]}")
             st.plotly_chart(fig, width='stretch')
 

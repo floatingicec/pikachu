@@ -111,6 +111,12 @@ class ql_opt:
         ql_val_date = ql_opt._to_ql_date(val_date)
         ql_exp_date = ql_opt._to_ql_date(expiry)
         
+        # Ensure positive TTM
+        if ql_exp_date <= ql_val_date:
+            ql_exp_date = ql_val_date + ql.Period(1, ql.Days)
+            
+        ql.Settings.instance().evaluation_date = ql_val_date
+        
         # Build surface (Needs at least 1 date and 2 strikes)
         dates = [ql_exp_date]
         vol_matrix = ql.Matrix(len(strikes), 1)
@@ -164,6 +170,9 @@ class ql_opt:
 
     @staticmethod
     def van_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0, exercise='european'):
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
         """
         Price a Vanilla Option and calculate Greeks.
         vol_structure can be a float (constant vol) or a QuantLib Vol Term Structure.
@@ -172,6 +181,10 @@ class ql_opt:
         ql_exp_date = ql_opt._to_ql_date(expiry)
         ql_type = ql.Option.Call if 'call' in option_type.lower() else ql.Option.Put
         
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate) or np.isnan(div_yield):
+                return {}
+            
         payoff = ql.PlainVanillaPayoff(ql_type, strike)
         process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter)
         
@@ -186,7 +199,10 @@ class ql_opt:
             
         option.setPricingEngine(engine)
         
-        results = {'price': option.NPV()}
+        try:
+            results = {'price': option.NPV()}
+        except Exception:
+            results = {}
         try:
             results.update({
                 'delta': option.delta(),
@@ -202,12 +218,18 @@ class ql_opt:
 
     @staticmethod
     def digital_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0, cash_payoff=1.0):
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
         """
         Price a Digital (Binary) Option (Cash-or-Nothing).
         """
         day_counter = ql.Actual365Fixed()
         ql_exp_date = ql_opt._to_ql_date(expiry)
-        ql_type = ql.Option.Call if 'call' in option_type.lower() else ql.Option.Put
+        ql_type = ql.Option.Call if option_type.lower() in ['c', 'call'] else ql.Option.Put
         
         payoff = ql.CashOrNothingPayoff(ql_type, strike, cash_payoff)
         exercise = ql.EuropeanExercise(ql_exp_date)
@@ -217,17 +239,26 @@ class ql_opt:
         engine = ql.AnalyticEuropeanEngine(process)
         option.setPricingEngine(engine)
         
-        return {'price': option.NPV()}
+        try:
+            return {'price': option.NPV()}
+        except Exception:
+            return {}
 
     @staticmethod
     def barrier_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, barrier, barrier_type, div_yield=0.0, rebate=0.0):
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
         """
         Price a Barrier Option.
         barrier_type: 'DownIn', 'DownOut', 'UpIn', 'UpOut'
         """
         day_counter = ql.Actual365Fixed()
         ql_exp_date = ql_opt._to_ql_date(expiry)
-        ql_type = ql.Option.Call if 'call' in option_type.lower() else ql.Option.Put
+        ql_type = ql.Option.Call if option_type.lower() in ['c', 'call'] else ql.Option.Put
         
         barrier_map = {
             'DownIn': ql.Barrier.DownIn,
@@ -248,16 +279,28 @@ class ql_opt:
         engine = ql.AnalyticBarrierEngine(process)
         option.setPricingEngine(engine)
         
-        return {'price': option.NPV()}
+        try:
+            return {'price': option.NPV()}
+        except Exception:
+            return {}
 
     @staticmethod
     def erko_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, barrier, div_yield=0.0):
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
         """
         Price a European Reverse Knock-Out (ERKO) option using static replication.
         ERKO Call = VanillaCall(K) - VanillaCall(B) - (B - K) * DigitalCall(B)
         ERKO Put = VanillaPut(K) - VanillaPut(B) - (K - B) * DigitalPut(B)
         """
-        is_call = 'call' in option_type.lower()
+        is_call = option_type.lower() in ['c', 'call']
         
         p_vanilla_k = ql_opt.van_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield)['price']
         p_vanilla_b = ql_opt.van_opt(spot, barrier, expiry, val_date, option_type, rf_rate, vol_structure, div_yield)['price']
@@ -270,17 +313,32 @@ class ql_opt:
 
     @staticmethod
     def rko_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, barrier, div_yield=0.0):
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
         """
         Price an American-style Reverse Knock-Out (RKO) option (continuous barrier).
         For Call: UpOut where Barrier > Strike
         For Put: DownOut where Barrier < Strike
         """
-        is_call = 'call' in option_type.lower()
+        is_call = option_type.lower() in ['c', 'call']
         b_type = 'UpOut' if is_call else 'DownOut'
         return ql_opt.barrier_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, barrier, b_type, div_yield)
 
     @staticmethod
     def monthly_roll_down(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0, opt_class='vanilla', barrier=None):
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
         """
         Calculate 1-month roll down: Price(t) - Price(t + 1 month), keeping spot/vol constant.
         (Advance valuation date by 30 days and re-price).
@@ -323,8 +381,14 @@ class ql_opt:
 
     @staticmethod
     def halfway_decay(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0):
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {}
         """Calculate percentage of option premium lost exactly halfway to maturity."""
-        p_initial = ql_opt.van_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield)['price']
+        res = ql_opt.van_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield)
+        if "price" not in res:
+            return {}
+        p_initial = res["price"]
         
         # Advance valuation date halfway
         ql_val = ql_opt._to_ql_date(val_date)
@@ -347,10 +411,19 @@ class ql_opt:
 
     @staticmethod
     def solve_dnt_barrier(spot, expiry, val_date, rf_rate, vol_structure, div_yield=0.0, target_price=0.10):
+        import numpy as np
+        if np.isnan(spot) or np.isnan(rf_rate):
+            return {"otms_pct": np.nan, "lower_bar": np.nan, "upper_bar": np.nan}
         """Solve for symmetric OTM percentage for a Double No-Touch option to hit target_price."""
         day_counter = ql.Actual365Fixed()
         ql_val_date = ql_opt._to_ql_date(val_date)
         ql_exp_date = ql_opt._to_ql_date(expiry)
+        
+        # Ensure positive TTM
+        if ql_exp_date <= ql_val_date:
+            ql_exp_date = ql_val_date + ql.Period(1, ql.Days)
+            
+        ql.Settings.instance().evaluation_date = ql_val_date
         
         def dnt_price(otms):
             lower_bar = spot * (1.0 - otms)
@@ -373,7 +446,10 @@ class ql_opt:
             opt1.setPricingEngine(engine)
             opt2.setPricingEngine(engine)
             
-            price = (opt1.NPV() - opt2.NPV()) / 0.0001
+            try:
+                price = (opt1.NPV() - opt2.NPV()) / 0.0001
+            except Exception:
+                price = 0.0
             return price - target_price
             
         try:
@@ -387,12 +463,46 @@ class ql_opt:
                 'price': target_price
             }
         except ValueError:
-            return {
-                'otms_pct': np.nan,
-                'lower_bar': np.nan,
-                'upper_bar': np.nan,
-                'price': np.nan
-            }
+            try:
+                ttm = max((ql_exp_date - ql_val_date) / 365.0, 1.0 / 365.0)
+                vol = float(vol_structure) if isinstance(vol_structure, (float, int)) else np.nan
+                if np.isnan(vol) or vol <= 0.0:
+                    raise ValueError("DNT fallback requires a positive flat volatility")
+
+                discounted_target = float(target_price)
+
+                def survival_probability(log_barrier_width):
+                    width = max(float(log_barrier_width), 1e-6)
+                    total = 0.0
+                    for n in range(80):
+                        k = 2 * n + 1
+                        total += ((-1.0) ** n) / k * np.exp(
+                            -((k * np.pi * vol) ** 2) * ttm / (8.0 * width * width)
+                        )
+                    return float(np.clip((4.0 / np.pi) * total, 0.0, 1.0))
+
+                def fallback_price_diff(log_barrier_width):
+                    return np.exp(-float(rf_rate) * ttm) * survival_probability(log_barrier_width) - discounted_target
+
+                low, high = 1e-4, 2.0
+                if fallback_price_diff(low) * fallback_price_diff(high) > 0:
+                    raise ValueError("DNT fallback could not bracket target")
+                width_solution = brentq(fallback_price_diff, low, high)
+                lower_bar = spot * np.exp(-width_solution)
+                upper_bar = spot * np.exp(width_solution)
+                return {
+                    'otms_pct': upper_bar / spot - 1.0,
+                    'lower_bar': lower_bar,
+                    'upper_bar': upper_bar,
+                    'price': target_price
+                }
+            except Exception:
+                return {
+                    'otms_pct': np.nan,
+                    'lower_bar': np.nan,
+                    'upper_bar': np.nan,
+                    'price': np.nan
+                }
 
 
         """

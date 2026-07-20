@@ -6,7 +6,9 @@ from src.core.db_pool import get_pooled_engine
 
 logger = logging.getLogger(__name__)
 
-PARQUET_DIR = "U:/pythonN/data/parquet"
+from src.core.config import PARQUET_DIR as _PARQUET_DIR
+
+PARQUET_DIR = str(_PARQUET_DIR)
 
 def init_parquet_dir():
     if not os.path.exists(PARQUET_DIR):

@@ -27,12 +27,14 @@ try:
 except ImportError:
     ML_AVAILABLE = False
 
+from src.core.config import MODELS_DIR
+
 
 class MLSignalService:
     """
     Service for training machine learning models to forecast forward returns and generate trading signals.
     """
-    def __init__(self, model_dir: str = "U:/PythonN/json/quant_lab/models"):
+    def __init__(self, model_dir: str = str(MODELS_DIR)):
         self.model_dir = model_dir
         os.makedirs(self.model_dir, exist_ok=True)
         

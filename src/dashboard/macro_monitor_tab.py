@@ -10,44 +10,9 @@ import numpy as np
 import datetime as _dt
 import plotly.graph_objects as go
 import src.core.api_bloomberg as bw
-from src.strategies.regime_model import get_regime_probabilities
-from src.strategies.fci_model import get_fci_data
 from src.risk.market_driver_engine import MarketDriverEngine
 
-@st.cache_data(ttl=3600)
-def fetch_fed_funds_futures(*args, **kwargs):
-    """Fetch Fed Funds Futures implied policy rates."""
-    # FF1 Comdty through FF12 Comdty
-    tickers = [f"FF{i} Comdty" for i in range(1, 13)]
-    
-    # 100 - Price = Implied Rate for Fed Funds
-    df = bw.bdp(tickers, ["PX_LAST"])
-    if df is not None and not df.empty:
-        df["Implied Rate"] = 100 - df["PX_LAST"]
-        df["Contract"] = df.index
-        # Try to parse contract month/year if possible, or just keep ticker
-        return df[["Contract", "Implied Rate", "PX_LAST"]]
-    return pd.DataFrame()
-
-@st.cache_data(ttl=3600)
-def fetch_inflation_metrics():
-    """Fetch US CPI and Wage Growth metrics."""
-    # USCPI YoY Index, USURTOT Index, etc.
-    tickers = [
-        "USCPI YoY Index",    # US CPI YoY
-        "USCPCore YoY Index", # US Core CPI YoY
-        "AHE YOY% Index",     # Average Hourly Earnings YoY
-        "ECCPEYOY Index",     # Eurozone CPI YoY
-    ]
-    df = bw.bdh(tickers, ["PX_LAST"], 
-                _dt.datetime.now() - _dt.timedelta(days=730), 
-                _dt.datetime.now())
-    if df is not None and not df.empty:
-        # Resample to monthly end to align prints
-        freq = 'ME' if pd.__version__ >= '2.2.0' else 'M'
-        df = df.resample(freq).last().dropna(how='all')
-        return df.tail(12).sort_index(ascending=False) # Last 12 months
-    return pd.DataFrame()
+from src.dashboard.engines.macro_monitor_engine import MacroMonitorEngine
 
 def render_macro_monitor_tab():
     st.markdown('<p class="pika-section">🌐 Macro Monitor</p>', unsafe_allow_html=True)
@@ -60,7 +25,7 @@ def render_macro_monitor_tab():
         with col1:
             st.subheader("🏦 Fed Funds Implied Policy Rate")
             with st.spinner("Fetching Fed Funds Futures..."):
-                ff_df = fetch_fed_funds_futures()
+                ff_df = MacroMonitorEngine.fetch_fed_funds_futures()
             
             if not ff_df.empty:
                 # Chart
@@ -90,7 +55,7 @@ def render_macro_monitor_tab():
         with col2:
             st.subheader("📈 Inflation & Wage Monitor")
             with st.spinner("Fetching CPI Data..."):
-                inf_df = fetch_inflation_metrics()
+                inf_df = MacroMonitorEngine.fetch_inflation_metrics()
                 
             if not inf_df.empty:
                 # Format datetime index to string for nicer display
@@ -124,7 +89,7 @@ def render_macro_monitor_tab():
         cycle_df = pd.DataFrame(cycle_data).set_index("Business Cycle")
         
         # Use regime model to find the actual current phase
-        regime_df = get_regime_probabilities(30)
+        regime_df = MacroMonitorEngine.get_regime_probabilities(30)
         current_phase = regime_df['Dominant_Regime'].iloc[-1] if not regime_df.empty else "Slowdown"
         
         def highlight_current_phase(s):
@@ -139,7 +104,7 @@ def render_macro_monitor_tab():
 
     with tab2:
         st.subheader("Markov Regime-Switching Model")
-        regime_df = get_regime_probabilities(365)
+        regime_df = MacroMonitorEngine.get_regime_probabilities(365)
         
         # Plot probabilities
         fig = go.Figure()
@@ -165,7 +130,7 @@ def render_macro_monitor_tab():
 
     with tab3:
         st.subheader("Global Financial Conditions Index (FCI)")
-        fci_df = get_fci_data(365)
+        fci_df = MacroMonitorEngine.get_fci_data(365)
         
         fig2 = go.Figure()
         fig2.add_trace(go.Scatter(
@@ -208,74 +173,24 @@ def render_macro_monitor_tab():
         if decompose_btn and target_asset:
             with st.spinner(f"Decomposing drivers for {target_asset}..."):
                 try:
-                    engine = MarketDriverEngine()
-                    
-                    # Fetch Target Data
-                    end_date = _dt.datetime.now()
-                    start_date = end_date - _dt.timedelta(days=730)  # 2 years back
-                    
-                    df_target_raw = bw.bdh(target_asset, ["PX_LAST"], start_date, end_date)
-                    if df_target_raw is None or df_target_raw.empty:
-                        st.error(f"Could not fetch data for target: {target_asset}")
-                        st.stop()
-                        
-                    # Calculate returns
-                    df_target = df_target_raw["PX_LAST"].pct_change().dropna()
-                    
-                    # Fetch Factor Data
-                    factors = engine.default_factors
-                    factor_tickers = list(factors.values())
-                    df_factors_raw = bw.bdh(factor_tickers, ["PX_LAST"], start_date, end_date)
-                    
-                    if df_factors_raw is None or df_factors_raw.empty:
-                        st.error("Could not fetch data for macro factors.")
-                        st.stop()
-                    
-                    # Process Factor Data (Handling multi-index if returned by bdh, or standard columns)
-                    # bw.bdh returns a DataFrame where columns might be (Ticker, Field)
-                    factor_returns = pd.DataFrame()
-                    for name, ticker in factors.items():
-                        if ticker in df_factors_raw.columns.get_level_values(0):
-                            # Handle MultiIndex: (Ticker, PX_LAST)
-                            if isinstance(df_factors_raw.columns, pd.MultiIndex):
-                                price_series = df_factors_raw[ticker]["PX_LAST"]
-                            else:
-                                price_series = df_factors_raw[ticker] # simplified return
-                        elif ticker in df_factors_raw.columns:
-                            price_series = df_factors_raw[ticker]
-                        else:
-                            st.warning(f"Factor {ticker} missing from data.")
-                            continue
-                            
-                        # VIX/Yields: absolute change, others: pct_change
-                        if "USGG" in ticker or "VIX" in ticker:
-                            factor_returns[name] = price_series.diff()
-                        else:
-                            factor_returns[name] = price_series.pct_change()
-                            
-                    factor_returns = factor_returns.dropna()
-                    
-                    # Run Decomposition
-                    decomposition_df = engine.decompose_drivers(df_target, factor_returns, window=window_size)
+                    decomposition_df = MacroMonitorEngine.compute_market_drivers(target_asset, window_size)
                     
                     # Render Chart
                     fig3 = go.Figure()
                     
                     # Add trace for each component
                     for col in decomposition_df.columns:
-                        fig3.add_trace(go.Scatter(
+                        fig3.add_trace(go.Bar(
                             x=decomposition_df.index,
                             y=decomposition_df[col] * 100,  # Convert to percentage
-                            mode='none',
-                            name=col,
-                            stackgroup='one',
-                            groupnorm='percent' if col != "Unexplained" else '' # Stack normally, data already sums to 1
+                            name=col
                         ))
                     
                     fig3.update_layout(
                         title=f"{target_asset} - Variance Decomposition (Rolling {window_size}d)",
                         yaxis_title="% Variance Explained",
                         xaxis_title="Date",
+                        barmode="relative",
                         template="plotly_dark" if st.get_option("theme.base") == "dark" else "plotly_white",
                         hovermode="x unified",
                         height=500

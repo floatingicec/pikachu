@@ -46,6 +46,18 @@ class TestComputeCorrMatrix:
                     "Corr 60d", "Corr 90d", "90d Z-score"}
         assert required.issubset(set(df_long.columns))
 
+    def test_short_lookback_populates_rolling_columns(self):
+        s1 = _make_series(n=60, seed=1)
+        s2 = _make_series(n=60, seed=2)
+
+        df_long, _ = compute_corr_matrix({"A": s1, "B": s2}, lookback=60)
+        row = df_long.iloc[0]
+
+        assert pd.notna(row["Corr 30d"])
+        assert pd.notna(row["Corr 60d"])
+        assert pd.notna(row["Corr 90d"])
+        assert pd.notna(row["90d Z-score"])
+
 
 class TestSeriesBuilders:
     def test_rv_series_returns_one_per_pair(self):
@@ -80,6 +92,23 @@ class TestSeriesBuilders:
 
         assert "EURUSD" in result
         assert isinstance(result["EURUSD"], pd.Series)
+
+    def test_spot_series_fetches_pair_prices(self):
+        from src.dashboard.fxvol_correlation import _spot_series
+        from unittest.mock import patch, MagicMock
+
+        fake_spot = pd.DataFrame(
+            {"EURUSD": [1.1, 1.2], "USDJPY": [150.0, 151.0]},
+            index=pd.date_range("2025-01-01", periods=2, freq="B"),
+        )
+        mock_analyzer = MagicMock()
+        mock_analyzer.fetch_spot.return_value = fake_spot
+
+        with patch("src.risk.vol_analyzer.get_vol_analyzer", return_value=mock_analyzer):
+            result = _spot_series(["EURUSD", "USDJPY"], 252)
+
+        assert set(result) == {"EURUSD", "USDJPY"}
+        assert result["EURUSD"].iloc[-1] == 1.2
 
     def test_fwdvol_series_keys_are_pair_tenor(self):
         from src.dashboard.fxvol_correlation import _fwdvol_series
@@ -124,3 +153,44 @@ class TestSeriesBuilders:
             result = _cross_uni_series(["EURUSD"], ["USDCNH"], 252)
 
         assert set(result.keys()) == {"EURUSD", "USDCNH"}
+
+
+class TestComputeImpliedCorrelation:
+    def test_triangulates_cross_pair_and_returns_implied_matrix(self):
+        from src.dashboard.fxvol_correlation import compute_implied_correlation
+        from unittest.mock import patch
+
+        dates = pd.date_range("2025-01-01", periods=260, freq="B")
+        iv = pd.DataFrame(
+            {
+                "EURUSD": np.full(len(dates), 10.0),
+                "USDJPY": np.full(len(dates), 8.0),
+                "EURJPY": np.full(len(dates), 12.0),
+            },
+            index=dates,
+        )
+        rv = pd.DataFrame(
+            {
+                "EURUSD": np.linspace(100, 120, len(dates)),
+                "USDJPY": np.linspace(80, 95, len(dates)),
+                "EURJPY": np.linspace(100, 125, len(dates)),
+            },
+            index=dates,
+        )
+
+        with patch("src.dashboard.fxvol_tab.cached_fetch_implied_vol", return_value={3: iv}), \
+             patch("src.dashboard.fxvol_tab.cached_fetch_realized_vol", return_value={1: rv}):
+            df_long, df_implied, df_spread, hist_series = compute_implied_correlation(
+                ["EURUSD", "USDJPY"],
+                base_ccy="USD",
+                tenor=3,
+                lookback=252,
+                all_pairs=["EURUSD", "USDJPY", "EURJPY"],
+            )
+
+        assert df_implied.loc["EURUSD", "USDJPY"] == pytest.approx(0.125)
+        assert df_long.loc[0, "Cross Pair"] == "EURJPY"
+        assert "Spread (Im-Re)" in df_long.columns
+        assert df_spread.loc["EURUSD", "USDJPY"] == pytest.approx(
+            df_implied.loc["EURUSD", "USDJPY"] - hist_series.loc["EURUSD", "USDJPY"]
+        )

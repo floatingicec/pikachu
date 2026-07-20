@@ -234,7 +234,7 @@ class PositioningEngine:
                 cached_df = None
                 try:
                     import duckdb
-                    con = duckdb.connect("U:/pythonN/riskv.duckdb")
+                    con = duckdb.connect("U:/pythonN/data/db/riskv.duckdb")
                     con.execute("CREATE TABLE IF NOT EXISTS cot_cache (ccy VARCHAR, date DATE, net_contracts DOUBLE, total_oi DOUBLE, net_pct_oi DOUBLE, weekly_change DOUBLE, zscore_1y DOUBLE, zscore_3y DOUBLE)")
                     q = f"SELECT * FROM cot_cache WHERE ccy = ? AND date >= ? ORDER BY date"
                     cached_df = con.sql(q, [ccy, start.strftime('%Y-%m-%d')]).df().set_index('date')
@@ -284,7 +284,7 @@ class PositioningEngine:
                 # Update Cache
                 try:
                     import duckdb
-                    con = duckdb.connect("U:/pythonN/riskv.duckdb")
+                    con = duckdb.connect("U:/pythonN/data/db/riskv.duckdb")
                     con.execute("DELETE FROM cot_cache WHERE ccy = ?", [ccy])
                     cache_insert_df = cot_df.copy()
                     cache_insert_df['ccy'] = ccy

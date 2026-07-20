@@ -1,0 +1,149 @@
+import pandas as pd
+from backtest.strategy import Strategy
+
+class KRWFlowAdapter(Strategy):
+    def __init__(self, p):
+        super().__init__("KRWFlowBasket", p)
+        from src.strategies.krw_flow_basket import KRWFlowBasketSignal
+        self.krw_model = KRWFlowBasketSignal(rolling_window=p.get("rolling_window", 60))
+        self.method = p.get("method", "ridge")
+        self.z_window = p.get("z_window", 21)
+        
+    def generate_signals(self, data=None):
+        df = data if data is not None else self.data
+        from src.dashboard.utils import get_table_data
+        flow_data = get_table_data('pikachu_v2', 'macro_data', limit=2000)
+        if not flow_data.empty and "KOSPFNET Index" in flow_data.columns:
+            if 'datetime' in flow_data.columns:
+                flow_data = flow_data.set_index('datetime')
+            df_kospfnet = flow_data["KOSPFNET Index"].reindex(df.index).ffill().fillna(0)
+        else:
+            df_kospfnet = pd.Series(0, index=df.index)
+            
+        df_sig = self.krw_model.generate_flow_signal(df, df_kospfnet, method=self.method, z_window=self.z_window)
+        signals = pd.DataFrame(index=df.index)
+        signals['signal'] = 0
+        if 'target_position' in df_sig.columns:
+            pos_change = df_sig['target_position'].diff().fillna(0)
+            signals.loc[pos_change > 0, 'signal'] = 1
+            signals.loc[pos_change < 0, 'signal'] = -1
+        self.signals = signals
+        return signals
+
+class VRPAdapter(Strategy):
+    def __init__(self, p):
+        super().__init__("VolRiskPremium", p)
+        from src.strategies.vol_risk_premium import VolatilityRiskPremium
+        self.vrp_model = VolatilityRiskPremium(rv_window=p.get("rv_window", 20), z_threshold=p.get("z_threshold", 1.5))
+        
+    def generate_signals(self, data=None):
+        df = data if data is not None else self.data
+        from src.data.data_loader import data_loader
+        vol_data = data_loader.get_history(["VIX Index"], df.index[0], df.index[-1], return_clean_names=False)
+        if "VIX Index" in vol_data.columns:
+            df_implied_vol = vol_data["VIX Index"].reindex(df.index).ffill().fillna(15.0)
+        else:
+            df_implied_vol = pd.Series(15.0, index=df.index)
+            
+        df_sig = self.vrp_model.generate_signal(df['close_price'], df_implied_vol)
+        signals = pd.DataFrame(index=df.index)
+        signals['signal'] = 0
+        if 'target_position' in df_sig.columns:
+            pos_change = df_sig['target_position'].diff().fillna(0)
+            signals.loc[pos_change > 0, 'signal'] = 1
+            signals.loc[pos_change < 0, 'signal'] = -1
+        self.signals = signals
+        return signals
+
+class GlobalRatesPCAAdapter(Strategy):
+    def __init__(self, p):
+        super().__init__("GlobalRatesPCA", p)
+        from src.strategies.global_rates_pca import GlobalRatesPCA
+        self.pca_model = GlobalRatesPCA(rolling_window=p.get("rolling_window", 120), variance_threshold=p.get("variance_threshold", 0.95), z_window=p.get("z_window", 60))
+        
+    def generate_signals(self, data=None):
+        df = data if data is not None else self.data
+        from src.data.data_loader import data_loader
+        tenors = ['1Y', '2Y', '3Y', '5Y', '7Y', '10Y', '30Y']
+        tickers = [f"USGG{t} Index" for t in tenors]
+        yields_data = data_loader.get_history(tickers, df.index[0], df.index[-1], return_clean_names=False)
+        df_yields = yields_data.reindex(df.index).ffill().fillna(0)
+        df_yields.columns = [f"yield_{t}" for t in tenors]
+        
+        df_sig = self.pca_model.generate_signal(df_yields)
+        signals = pd.DataFrame(index=df.index)
+        signals['signal'] = 0
+        if 'target_position' in df_sig.columns:
+            pos_change = df_sig['target_position'].diff().fillna(0)
+            signals.loc[pos_change > 0, 'signal'] = 1
+            signals.loc[pos_change < 0, 'signal'] = -1
+        self.signals = signals
+        return signals
+
+class CrossFXVECMAdapter(Strategy):
+    def __init__(self, p):
+        super().__init__("CrossFXVECM", p)
+        from src.strategies.cross_fx_vecm import CrossFXCointegration
+        self.vecm_model = CrossFXCointegration(window=p.get("window", 90), z_threshold=p.get("z_threshold", 2.0))
+        self.leg2_symbol = p.get("leg2")
+        self.leg1_symbol = p.get("symbol", "DEFAULT")
+        self._bt_data = p.get("bt_data") 
+        
+    def generate_signals(self, data=None):
+        df_leg1 = data if data is not None else self.data
+        
+        df_aligned = pd.DataFrame(index=df_leg1.index)
+        df_aligned[self.leg1_symbol] = df_leg1['close_price']
+        
+        if self._bt_data and self.leg2_symbol:
+            df_leg2 = self._bt_data.get_symbol_data(self.leg2_symbol)
+            if not df_leg2.empty:
+                df_aligned[self.leg2_symbol] = df_leg2['close_price']
+        
+        if self.leg2_symbol not in df_aligned.columns:
+            df_aligned[self.leg2_symbol] = df_aligned[self.leg1_symbol]
+            
+        df_aligned = df_aligned.ffill().dropna()
+        df_sig = self.vecm_model.generate_signal(df_aligned, leg1=self.leg1_symbol, leg2=self.leg2_symbol)
+        
+        signals = pd.DataFrame(index=df_leg1.index)
+        signals['signal'] = 0
+        if 'target_position' in df_sig.columns:
+            pos = df_sig['target_position'].reindex(signals.index).ffill().fillna(0)
+            pos_change = pos.diff().fillna(0)
+            signals.loc[pos_change > 0, 'signal'] = 1
+            signals.loc[pos_change < 0, 'signal'] = -1
+        self.signals = signals
+        return signals
+
+def create_strategy_with_adapters(strategy_type: str, parameters: dict, bt_data=None, symbol=None) -> Strategy:
+    """Factory including custom adapters."""
+    from backtest.strategy import create_strategy
+    parameters = parameters or {}
+    
+    if strategy_type == "krw_flow":
+        return KRWFlowAdapter(parameters)
+    elif strategy_type == "vol_risk":
+        return VRPAdapter(parameters)
+    elif strategy_type == "global_rates_pca":
+        return GlobalRatesPCAAdapter(parameters)
+    elif strategy_type == "cross_fx_vecm":
+        parameters['bt_data'] = bt_data
+        parameters['symbol'] = symbol
+        return CrossFXVECMAdapter(parameters)
+    
+    return create_strategy(strategy_type, parameters)
+
+def get_strategy_grid(strategy: str) -> dict:
+    """Returns the default parameter sweep grid for a given strategy."""
+    if strategy == "sma_crossover":
+        return {"fast_period": [5, 10, 15, 20], "slow_period": [20, 30, 50, 100]}
+    elif strategy == "rsi_oscillator":
+        return {"rsi_period": [7, 14, 21], "upper_bound": [65, 70, 75, 80], "lower_bound": [20, 25, 30, 35]}
+    elif strategy == "momentum":
+        return {"mom_period": [5, 10, 15, 20], "threshold": [0.001, 0.002, 0.005, 0.010]}
+    elif strategy == "mean_reversion":
+        return {"bb_period": [10, 20, 30, 50], "bb_std": [1.5, 2.0, 2.5]}
+    elif strategy == "breakout":
+        return {"lookback": [10, 20, 30, 50]}
+    return {}

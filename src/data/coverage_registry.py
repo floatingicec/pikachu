@@ -7,11 +7,13 @@ from typing import Literal
 import duckdb
 import pandas as pd
 
+from src.core.config import TICKER_REGISTRY_PATH, CACHE_DIR
+
 CoverageStatus = Literal["hit", "partial", "miss"]
 
-REGISTRY_PATH = "U:/pythonN/ticker_registry.duckdb"
+REGISTRY_PATH = str(TICKER_REGISTRY_PATH)
 REGISTRY_FALLBACK = "C:/Users/carso/AppData/Local/Temp/ticker_registry.duckdb"
-CACHE_DIR = "cache/tickers"
+CACHE_DIR_PATH = str(CACHE_DIR / "tickers")
 
 class CoverageRegistry:
     def __init__(self, db_path: str = REGISTRY_PATH):

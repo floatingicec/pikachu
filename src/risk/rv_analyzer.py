@@ -35,7 +35,7 @@ except ImportError:
 
 try:
     import duckdb
-    DUCKDB_PATH = "U:/pythonN/riskv.duckdb"
+    DUCKDB_PATH = "U:/pythonN/data/db/riskv.duckdb"
     HAS_DUCKDB = True
 except ImportError:
     HAS_DUCKDB = False

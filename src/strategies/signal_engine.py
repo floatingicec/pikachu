@@ -40,7 +40,7 @@ class SignalEngine:
         all_signals = []
 
         # Standard strategies (can run on any asset)
-        std_strategies = [s for s in self.strategies if s.name != 'correlation']
+        std_strategies = [s for s in self.strategies if s.name not in ('correlation', 'kronos_ai', 'event_playbook')]
 
         for universe_name, assets in universes.items():
             for asset in assets:

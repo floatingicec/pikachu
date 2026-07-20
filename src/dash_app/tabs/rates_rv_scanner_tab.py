@@ -1,0 +1,142 @@
+import dash
+from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+import dash_bootstrap_components as dbc
+import pandas as pd
+import plotly.graph_objects as go
+import plotly.express as px
+from src.dashboard.engines.rates_rv_scanner_engine import RatesRVScannerEngine
+from src.dash_app.app import cache
+
+def _parse_tenor_to_days(t):
+    t = str(t).upper()
+    if 'Y' in t:
+        parts = t.split('Y')
+        if len(parts) > 1 and parts[1]: 
+            try: return float(parts[-2]) * 365 # Actually if it's 5Y30Y, split gives ['5', '30', ''] so parts[-2] is 30
+            except: pass
+        try: return float(parts[0]) * 365
+        except: pass
+    elif 'M' in t:
+        parts = t.split('M')
+        if len(parts) > 1 and parts[1]:
+            try: return float(parts[-2]) * 30
+            except: pass
+        try: return float(parts[0]) * 30
+        except: pass
+    return 0
+
+@cache.memoize(timeout=300)
+def cached_load_rates_rv_scan(currency, curve_key, lookback, forward_months):
+    return RatesRVScannerEngine.load_rates_rv_scan(currency, curve_key, lookback, forward_months)
+
+def layout():
+    return dbc.Container([
+        html.H2("🔍 Rates Relative Value Scanner", className="mb-4 text-primary"),
+        html.P("Cross-sectional RV scanner identifying anomalies across global fixed income using PCA residuals, z-scores, and carry.", className="lead text-muted"),
+        
+        dbc.Row([
+            dbc.Col([
+                html.Label("Currency"),
+                dcc.Dropdown(id="rrv-currency", options=[{"label": k, "value": k} for k in ["USD", "EUR", "HKD", "CNH", "SGD", "KRW"]], value="USD")
+            ], width=3),
+            dbc.Col([
+                html.Label("Curve Key"),
+                dbc.Input(id="rrv-curve-key", value="USD-IRS")
+            ], width=3),
+            dbc.Col([
+                html.Label("Lookback (Days)"),
+                dcc.Slider(id="rrv-lookback", min=21, max=252, step=21, value=65, marks={21:"21d", 65:"65d", 252:"252d"})
+            ], width=3),
+            dbc.Col([
+                html.Label("Carry Horizon"),
+                dcc.Dropdown(id="rrv-forward-months", options=[{"label": f"{m}M", "value": m} for m in [1, 3, 6]], value=3)
+            ], width=3),
+        ], className="mb-4"),
+        
+        dbc.Button("▶ Run RV Scan", id="rrv-scan-btn", color="primary", className="mb-4"),
+        
+        dcc.Loading([
+            html.Div(id="rrv-output-container")
+        ])
+    ], fluid=True, className="mt-4")
+
+@callback(
+    Output("rrv-output-container", "children"),
+    Input("rrv-scan-btn", "n_clicks"),
+    State("rrv-currency", "value"),
+    State("rrv-curve-key", "value"),
+    State("rrv-lookback", "value"),
+    State("rrv-forward-months", "value"),
+    prevent_initial_call=True
+)
+def compute_rates_rv(n_clicks, currency, curve_key, lookback, forward_months):
+    try:
+        snapshot, carry_roll, candidates = cached_load_rates_rv_scan(currency, curve_key, lookback, forward_months)
+    except Exception as e:
+        return html.Div(f"Error computing RV scan: {e}", className="text-danger")
+
+    if snapshot.empty:
+        return html.Div("No cached history available.", className="text-warning")
+
+    import datetime as dt
+    # Format dataframe for display
+    display_df = snapshot.copy()
+    
+    # Insert End Date
+    today = dt.date.today()
+    display_df.insert(1, "End Date", display_df["Tenor"].apply(lambda x: (today + dt.timedelta(days=_parse_tenor_to_days(x))).strftime('%Y-%m-%d')))
+    
+    for c in display_df.columns:
+        if "bp" in c or "Z-Score" in c or "Live" in c:
+            display_df[c] = display_df[c].round(4)
+            
+    table = dash_table.DataTable(
+        data=display_df.to_dict('records'),
+        columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in display_df.columns
+        ],
+        style_table={'overflowX': 'auto', 'maxHeight': '500px', 'overflowY': 'auto'},
+        style_cell={'textAlign': 'left'},
+        style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
+        style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
+        sort_action="native",
+        filter_action="native",
+        style_data_conditional=[
+            {'if': {'filter_query': '{Z-Score} > 1.5', 'column_id': 'Z-Score'}, 'color': '#ff1744', 'fontWeight': 'bold'},
+            {'if': {'filter_query': '{Z-Score} < -1.5', 'column_id': 'Z-Score'}, 'color': '#00c853', 'fontWeight': 'bold'}
+        ]
+    )
+    
+    # Scatter plot: Z-Score
+    fig = go.Figure()
+    colors = ["#ff1744" if z > 1.5 else "#00c853" if z < -1.5 else "#78909c" for z in snapshot["Z-Score"]]
+    fig.add_trace(go.Bar(
+        x=snapshot["Tenor"], 
+        y=snapshot["Z-Score"],
+        marker_color=colors
+    ))
+    fig.add_hline(y=1.5, line_dash="dash", line_color="#ff1744")
+    fig.add_hline(y=-1.5, line_dash="dash", line_color="#00c853")
+    fig.update_layout(
+        title=f"{currency} Curve Dislocations",
+        xaxis_title="Tenor",
+        yaxis_title="Z-Score",
+        height=450,
+        template="plotly_dark"
+    )
+    plot_div = dcc.Graph(figure=fig)
+
+    metrics = dbc.Row([
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("TOTAL TENORS", className="text-muted"), html.H4(len(snapshot))])), width=4),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("EXTREME RECEIVE (Z > 1.5)", className="text-muted"), html.H4(len(snapshot[snapshot["Z-Score"] > 1.5]))])), width=4),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("EXTREME PAY (Z < -1.5)", className="text-muted"), html.H4(len(snapshot[snapshot["Z-Score"] < -1.5]))])), width=4),
+    ], className="mb-4")
+
+    return html.Div([
+        metrics,
+        plot_div,
+        html.Br(),
+        html.H5("Outright & Curve RV Snapshot"),
+        table
+    ])

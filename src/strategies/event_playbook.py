@@ -476,7 +476,7 @@ class EventPlaybook:
 
         try:
             import duckdb
-            con = duckdb.connect("U:/pythonN/riskv.duckdb")
+            con = duckdb.connect("U:/pythonN/data/db/riskv.duckdb")
             con.execute("CREATE TABLE IF NOT EXISTS event_price_cache (ticker VARCHAR, date DATE, px_last DOUBLE, PRIMARY KEY (ticker, date))")
             q = f"SELECT date, px_last FROM event_price_cache WHERE ticker = ? AND date >= ? ORDER BY date"
             cached_df = con.sql(q, [asset_ticker, start.strftime('%Y-%m-%d')]).df().set_index('date')
@@ -488,7 +488,10 @@ class EventPlaybook:
         except Exception:
             pass
 
-        df = bw.bdh([asset_ticker], "PX_LAST", start, end)
+        try:
+            df = bw.bdh([asset_ticker], "PX_LAST", start, end)
+        except Exception:
+            df = None
         if df is None or df.empty:
             return pd.Series(dtype=float)
 
@@ -496,7 +499,7 @@ class EventPlaybook:
         
         try:
             import duckdb
-            con = duckdb.connect("U:/pythonN/riskv.duckdb")
+            con = duckdb.connect("U:/pythonN/data/db/riskv.duckdb")
             con.execute("DELETE FROM event_price_cache WHERE ticker = ?", [asset_ticker])
             cache_df = pd.DataFrame({'ticker': asset_ticker, 'date': series.index.date, 'px_last': series.values})
             con.execute("INSERT INTO event_price_cache SELECT * FROM cache_df")

@@ -159,11 +159,41 @@ def apply_plotly_theme(fig):
     )
     return fig
 
-# Universe & Custom Variables Helpers
-UNIVERSE_FILE = r"u:\PythonN\json\universes.json"
-CUSTOM_VAR_FILE = r"u:\PythonN\json\custom_variables.json"
-import os
-import json
+# Universe & Custom Variables Helpers have been moved to src.dashboard.engines.variable_workshop_engine.VariableWorkshopEngine
+# The shims below keep backward-compatible imports working for tabs that still use `from src.dashboard.utils import _load_universes` etc.
+
+def _get_vw_engine():
+    from src.dashboard.engines.variable_workshop_engine import VariableWorkshopEngine
+    return VariableWorkshopEngine()
+
+def _load_universes() -> dict:
+    """Shim: delegates to VariableWorkshopEngine.load_universes()."""
+    return _get_vw_engine().load_universes()
+
+def _save_universes(data: dict) -> None:
+    """Shim: delegates to VariableWorkshopEngine.save_universes()."""
+    _get_vw_engine().save_universes(data)
+
+def _load_custom_vars() -> dict:
+    """Shim: delegates to VariableWorkshopEngine.load_custom_vars()."""
+    return _get_vw_engine().load_custom_vars()
+
+def _save_custom_var(name: str, meta: dict) -> None:
+    """Shim: delegates to VariableWorkshopEngine.save_custom_var()."""
+    _get_vw_engine().save_custom_var(name, meta)
+
+def _apply_transform(series, transform: str, params: dict):
+    """Shim: delegates to VariableWorkshopEngine.apply_transform()."""
+    return _get_vw_engine().apply_transform(series, transform, params)
+
+# TRANSFORM_OPTIONS alias for backward compatibility
+TRANSFORM_OPTIONS = [
+    "Z-Score", "Pct Change", "Log Returns", "Momentum",
+    "Rolling Sharpe", "Drawdown", "RSI", "MA Crossover Signal",
+    "Mean Reversion Signal", "Percentile Rank", "Cumulative Return",
+    "Min-Max Normalization", "Log Transform", "Standardize",
+    "Winsorize", "Forward Returns"
+]
 
 WORKSHEET_TRANSFORM_OPTIONS = [
     "None", "close", "SMA", "EMA", "pct_chg", "diff", "mtdsum", "ytdsum", "Custom..."
@@ -179,99 +209,266 @@ def worksheet_transform_options_for(existing_rows: list[list]) -> list[str]:
             opts.append(val)
     return opts
 
-TRANSFORM_OPTIONS = [
-    "Z-Score", "Pct Change", "Log Returns", "Momentum",
-    "Rolling Sharpe", "Drawdown", "RSI", "MA Crossover Signal",
-    "Mean Reversion Signal", "Percentile Rank", "Cumulative Return",
-    "Min-Max Normalization", "Log Transform", "Standardize",
-    "Winsorize", "Forward Returns"
-]
-
-def _load_universes():
-    try:
-        with open(UNIVERSE_FILE, "r") as f:
-            return json.load(f)
-    except Exception:
-        try:
-            fallback_path = r"u:\PythonN\config\data\universes.json"
-            with open(fallback_path, "r") as f:
-                data = json.load(f)
-            try:
-                os.makedirs(os.path.dirname(UNIVERSE_FILE), exist_ok=True)
-                with open(UNIVERSE_FILE, "w") as f:
-                    json.dump(data, f, indent=2)
-            except Exception:
-                pass
-            return data
-        except Exception:
-            return {"Custom": []}
-
-def _save_universes(data):
-    with open(UNIVERSE_FILE, "w") as f:
-        json.dump(data, f, indent=2)
-
-def _load_custom_vars():
-    try:
-        with open(CUSTOM_VAR_FILE, "r") as f:
-            return json.load(f)
-    except Exception:
-        return {}
-
-def _save_custom_var(name, meta):
-    data = _load_custom_vars()
-    data[name] = meta
-    with open(CUSTOM_VAR_FILE, "w") as f:
-        json.dump(data, f, indent=2)
-
-def _apply_transform(series: pd.Series, transform: str, params: dict) -> pd.Series:
-    p = params.get("period", 30)
-    if transform == "Z-Score":
-        return ((series - series.rolling(p).mean()) / series.rolling(p).std()).round(4)
-    elif transform == "Pct Change":
-        return series.pct_change(params.get("period", 1)).round(4)
-    elif transform == "Log Returns":
-        return np.log(series / series.shift(1)).round(4)
-    elif transform == "Momentum":
-        return (series.rolling(params.get("long", 30)).mean() - series.rolling(params.get("short", 10)).mean()).round(4)
-    elif transform == "Rolling Sharpe":
-        ret = series.pct_change()
-        return (ret.rolling(p).mean() / ret.rolling(p).std()).round(4)
-    elif transform == "Drawdown":
-        return ((series - series.expanding().max()) / series.expanding().max() * 100).round(4)
-    elif transform == "RSI":
-        delta = series.diff()
-        gain = delta.where(delta > 0, 0).rolling(p).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(p).mean()
-        rs = gain / loss
-        return (100 - (100 / (1 + rs))).round(2)
-    elif transform == "MA Crossover Signal":
-        sma = series.rolling(params.get("short", 10)).mean()
-        lma = series.rolling(params.get("long", 30)).mean()
-        return pd.Series(np.where(sma > lma, 1, np.where(sma < lma, -1, 0)), index=series.index)
-    elif transform == "Mean Reversion Signal":
-        z = ((series - series.rolling(p).mean()) / series.rolling(p).std())
-        return pd.Series(np.where(z < -2, 1, np.where(z > 2, -1, 0)), index=series.index)
-    elif transform == "Percentile Rank":
-        return series.rolling(p).apply(lambda x: pd.Series(x).rank(pct=True).iloc[-1] * 100, raw=False).round(2)
-    elif transform == "Cumulative Return":
-        return ((1 + series.pct_change()).cumprod() - 1).round(4)
-    elif transform == "Min-Max Normalization":
-        mn = series.rolling(p).min(); mx = series.rolling(p).max()
-        return ((series - mn) / (mx - mn)).round(4)
-    elif transform == "Log Transform":
-        return np.log(series).round(4)
-    elif transform == "Standardize":
-        return ((series - series.rolling(p).mean()) / series.rolling(p).std()).round(4)
-    elif transform == "Winsorize":
-        lo, hi = params.get("lower", 0.01), params.get("upper", 0.99)
-        return series.clip(series.quantile(lo), series.quantile(hi)).round(4)
-    elif transform == "Forward Returns":
-        return series.pct_change(params.get("fwd", 5)).shift(-params.get("fwd", 5)).round(4)
-    return series
-
 def _get_close_from_df(df: pd.DataFrame) -> pd.Series:
     for col in ["close_price", "close", "Close", "CLOSE"]:
         if col in df.columns:
             return df[col]
     return df.iloc[:, 0]
 
+
+
+def get_services_status() -> dict[str, bool]:
+    import socket
+    
+    # 1. Check SQL Server
+    sql_online = False
+    try:
+        from src.dashboard.utils import get_engine
+        from sqlalchemy import text
+        engine = get_engine("pikachu_v2")
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1")).fetchone()
+        sql_online = True
+    except Exception:
+        pass
+
+    # 2. Check Bloomberg
+    bbg_online = False
+    try:
+        with socket.create_connection(("127.0.0.1", 8194), timeout=1.0):
+            bbg_online = True
+    except Exception:
+        pass
+
+    # 3. Check Wind
+    wind_online = False
+    try:
+        from WindPy import w
+        if w.isconnected():
+            wind_online = True
+        else:
+            w.start(waitTime=1)
+            wind_online = w.isconnected()
+    except Exception:
+        pass
+
+    return {
+        "sql": sql_online,
+        "bloomberg": bbg_online,
+        "wind": wind_online
+    }
+
+
+# ---------------------------------------------------------------------------
+# Economic Event Label Annotations
+# ---------------------------------------------------------------------------
+
+#: Default event types shown on charts (user can expand).
+DEFAULT_EVENT_TYPES = ["FOMC", "NFP"]
+
+#: All available event types the user can select.
+ALL_EVENT_TYPES = [
+    "FOMC", "NFP", "CPI", "PPI", "PCE", "ECB", "BOJ", "BOE", "RBA", "PBOC", 
+    "BOC", "RBNZ", "BOK", "BCB", "BANXICO", "CBRT", "SARB", "CN_DATA", "CN_PMI", 
+    "OPEC", "QEND", "CME", "FME", "USELEC"
+]
+
+_EVENT_EMOJI = {
+    "FOMC": "🏛", "NFP": "💼", "CPI": "📊", "PPI": "🏭", "PCE": "🛒",
+    "ECB": "🇪🇺", "BOJ": "🗾", "BOE": "🇬🇧", "RBA": "🇦🇺",
+    "PBOC": "🇨🇳", "OPEC": "🛢", "QEND": "📅", "CME": "🏢", 
+    "FME": "🏦", "USELEC": "🗳️",
+    "BOC": "🇨🇦", "RBNZ": "🇳🇿", "BOK": "🇰🇷", "BCB": "🇧🇷",
+    "BANXICO": "🇲🇽", "CBRT": "🇹🇷", "SARB": "🇿🇦", "CN_DATA": "📈", "CN_PMI": "🏭"
+}
+
+
+def add_event_labels(
+    fig,
+    start_date=None,
+    end_date=None,
+    event_types=None,
+    custom_events=None,
+    opacity: float = 0.75,
+    show_labels: bool = True,
+    line_width: float = 1.2,
+    stagger_levels: int = 3,
+    annotation_y: float = 1.02,
+) -> None:
+    """
+    Annotate a Plotly figure with economic event markers.
+
+    Adds vertical dashed lines + floating text flags at exact event
+    datetimes. Color-coded by central bank / release type.
+
+    Parameters
+    ----------
+    fig : plotly.graph_objects.Figure
+        The figure to annotate. Modified in-place.
+    start_date : str or date-like, optional
+        Start of window to fetch events (inferred from fig.data if None).
+    end_date : str or date-like, optional
+        End of window (inferred from fig.data if None).
+    event_types : list[str], optional
+        Event type keys to display, e.g. ["FOMC", "NFP"].
+        Defaults to DEFAULT_EVENT_TYPES.
+    custom_events : list[dict], optional
+        User-defined events: [{"date": "YYYY-MM-DD", "label": "...", "color": "#hex"}]
+    opacity : float
+        Line and annotation opacity (0–1).
+    show_labels : bool
+        Whether to show text labels; if False only draws vertical lines.
+    line_width : float
+        Width of the vertical lines.
+    stagger_levels : int
+        Number of vertical offsets to cycle through for label staggering.
+    annotation_y : float
+        Base y position for annotations (paper coordinates, >1 = above plot).
+    """
+    import datetime as _dt
+
+    if event_types is None:
+        event_types = DEFAULT_EVENT_TYPES
+
+    if not event_types and not custom_events:
+        return
+
+    # Auto-detect date range from figure data if not provided
+    if start_date is None or end_date is None:
+        all_x = []
+        for trace in fig.data:
+            x = getattr(trace, "x", None)
+            if x is not None and len(x) > 0:
+                try:
+                    all_x.extend([xi for xi in x if xi is not None])
+                except Exception:
+                    pass
+        if all_x:
+            try:
+                xs = pd.to_datetime(all_x)
+                if start_date is None:
+                    start_date = xs.min().date()
+                if end_date is None:
+                    end_date = xs.max().date()
+            except Exception:
+                pass
+
+    if start_date is None:
+        import datetime as _dt2
+        start_date = _dt2.date.today() - _dt2.timedelta(days=730)
+    if end_date is None:
+        import datetime as _dt3
+        end_date = _dt3.date.today() + _dt3.timedelta(days=365)
+
+    try:
+        from src.core.economic_calendar import get_events
+        events = get_events(
+            start=start_date,
+            end=end_date,
+            types=event_types if event_types else None,
+            include_custom=custom_events,
+            try_bloomberg=False,  # Sync call — keep fast
+        )
+    except Exception as exc:
+        logger.warning(f"add_event_labels: could not fetch events: {exc}")
+        return
+
+    if not events:
+        return
+
+    # Stagger annotation y positions to reduce overlap when events cluster
+    stagger_offsets = [annotation_y + 0.04 * i for i in range(stagger_levels)]
+
+    for idx, ev in enumerate(events):
+        ev_dt_str = ev.dt.strftime("%Y-%m-%d %H:%M")
+        stagger_y = stagger_offsets[idx % stagger_levels]
+        rgba_line = _hex_to_rgba(ev.color, opacity)
+        rgba_text = _hex_to_rgba(ev.color, min(opacity + 0.2, 1.0))
+
+        # Vertical dashed line
+        fig.add_vline(
+            x=ev_dt_str,
+            line=dict(color=rgba_line, width=line_width, dash="dot"),
+            annotation=None,
+        )
+
+        # Floating text flag
+        if show_labels:
+            fig.add_annotation(
+                x=ev_dt_str,
+                y=stagger_y,
+                xref="x",
+                yref="paper",
+                text=f"{ev.emoji} {ev.short_label}",
+                showarrow=False,
+                font=dict(size=9, color=rgba_text),
+                bgcolor="rgba(13,17,23,0.7)",
+                bordercolor=rgba_line,
+                borderwidth=1,
+                borderpad=2,
+                xanchor="center",
+                yanchor="bottom",
+            )
+
+
+def _hex_to_rgba(hex_color: str, alpha: float = 1.0) -> str:
+    """Convert a hex color string to rgba(r,g,b,a) for Plotly."""
+    h = hex_color.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    try:
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except Exception:
+        r, g, b = 255, 255, 255
+    return f"rgba({r},{g},{b},{alpha:.2f})"
+
+
+def event_label_controls(
+    key_prefix: str = "evlbl",
+    default_types=None,
+    label: str = "📅 Event Markers",
+    collapsed: bool = True,
+) -> tuple[bool, list[str], list[dict]]:
+    """
+    Streamlit widget block for event label configuration.
+
+    Returns
+    -------
+    (show_events, selected_types, custom_events)
+        show_events   : bool  — master toggle
+        selected_types: list  — e.g. ["FOMC","NFP"]
+        custom_events : list  — user-defined [{date, label, color}]
+
+    Usage
+    -----
+        show, types, custom = event_label_controls("fxvol")
+        if show:
+            add_event_labels(fig, event_types=types, custom_events=custom)
+    """
+    if default_types is None:
+        default_types = DEFAULT_EVENT_TYPES
+
+    with st.expander(label, expanded=not collapsed):
+        show = st.checkbox(
+            "Show event markers on charts",
+            value=True,
+            key=f"{key_prefix}_show",
+        )
+        if show:
+            selected = st.multiselect(
+                "Event types",
+                options=ALL_EVENT_TYPES,
+                default=[t for t in default_types if t in ALL_EVENT_TYPES],
+                format_func=lambda t: f"{_EVENT_EMOJI.get(t, '')} {t}",
+                key=f"{key_prefix}_types",
+            )
+            with st.expander("➕ Add custom event", expanded=False):
+                c1, c2, c3 = st.columns([2, 2, 1])
+                custom_date = c1.text_input("Date (YYYY-MM-DD)", key=f"{key_prefix}_cdate")
+                custom_label = c2.text_input("Label", key=f"{key_prefix}_clabel")
+                custom_color = c3.color_picker("Color", value="#ffffff", key=f"{key_prefix}_ccolor")
+                custom_events = []
+                if custom_date and custom_label:
+                    custom_events = [{"date": custom_date, "label": custom_label, "color": custom_color}]
+            return show, selected, custom_events
+    return False, [], []

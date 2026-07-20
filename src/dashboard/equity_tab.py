@@ -7,56 +7,33 @@ import datetime as _dt
 import sys
 
 # Import new modules
+from src.dashboard.engines.equity_engine import EquityEngine
 from src.strategies.equity_decomposition import get_equity_decomposition
 from src.risk.equity_vol_surface import get_equity_vol_surface
 from src.data.etf_flows import get_etf_flows_monitor
 from src.strategies.em_equity_screen import get_em_equity_screen
 from src.data.data_loader import data_loader
 
+engine = EquityEngine()
 
 # ---------------------------------------------------------------------------
 # Live-data helpers for China A-share / EDB / AkShare / Qlib tabs
 # ---------------------------------------------------------------------------
 
 def _wind_edb_indicator(ticker: str, start_date, end_date) -> pd.DataFrame:
-    """
-    Pull a single Wind EDB macro series (e.g. M2 YoY, TSF, 30-City sales).
-
-    Returns a DataFrame indexed by date with a single ``value`` column,
-    or an empty DataFrame on failure.  Runs WindPy in an isolated subprocess
-    to prevent C-library crashes from killing the Streamlit server.
-    """
-    try:
-        from src.data.windpy_wrapper import fetch_edb
-        return fetch_edb(ticker, start_date, end_date)
-    except Exception as exc:
-        st.warning(f"Wind EDB fetch failed for {ticker}: {exc}")
-        return pd.DataFrame()
+    """Wrapper for EquityEngine EDB fetch"""
+    return engine.fetch_edb_indicator(ticker, start_date, end_date)
 
 
 def _akshare_call(method_name: str, **kwargs):
-    """
-    Dynamic AkShare call. Returns None if the library is not installed.
-    """
-    try:
-        import akshare as ak
-        method = getattr(ak, method_name, None)
-        if method is None:
-            return None
-        return method(**kwargs)
-    except ImportError:
-        return None
-    except Exception as exc:
-        st.warning(f"ak.{method_name} failed: {exc}")
-        return None
+    """Wrapper for EquityEngine AKShare call"""
+    return engine.execute_akshare(method_name, **kwargs)
 
 
 def _akshare_available() -> bool:
-    try:
-        import akshare  # noqa: F401
-        return True
-    except ImportError:
-        return False
+    """Wrapper for EquityEngine akshare availability"""
+    return engine.is_akshare_available()
+
 
 
 def _safe_strip(df: pd.DataFrame) -> pd.DataFrame:

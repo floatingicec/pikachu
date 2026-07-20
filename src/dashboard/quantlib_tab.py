@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 QuantLib-powered Tab for Pikachu Dashboard.
 """
@@ -134,12 +134,12 @@ def render_quantlib_tab():
     from src.pricing.ir_curves import IRCurve, Currency, DataSource, MarketData, create_sample_market_data
     from src.core import api_bloomberg as bw
 
-    st.title("ðŸ“ QuantLib Pricer")
-    st.markdown("Interest rate curves, FX forward analytics, and options pricing â€” powered by QuantLib.")
+    st.title("🧮 QuantLib Pricer")
+    st.markdown("Interest rate curves, FX forward analytics, and options pricing — powered by QuantLib.")
 
-    ql_t1, ql_t2, ql_t3, ql_t4, ql_t5, ql_t6 = st.tabs(["ðŸ“‰ IR Curves", "ðŸ’± FX Forward Scanner", "ðŸŽ¯ Options Pricer", "âš–ï¸ XVA / Cost Base", "ðŸŒ Cross-Pair Scanner", "ðŸ”„ Roll Monitor"])
+    ql_t1, ql_t2, ql_t3, ql_t4, ql_t5 = st.tabs(["📉 IR Curves", "💲 FX Forward Scanner", "🎯 Options Pricer", "🌍 Cross-Pair Scanner", "🔄 Roll Monitor"])
 
-    # â”€â”€ Tab 1: IR Curves â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ————————————————————————————————————————————————————————————————————————————————
     with ql_t1:
         st.subheader("Interest Rate Curve Builder")
         st.caption("Bootstrap deposit + swap rates into a QuantLib yield curve. Supports HKD, USD, CNH, EUR, SGD.")
@@ -158,7 +158,7 @@ def render_quantlib_tab():
         if data_mode == "Manual Input":
             render_manual_curve_builder(sel_ccy, interp_label)
         else:
-            if st.button("ðŸ”¨ Build Curve", key="ql_build_btn", type="primary"):
+            if st.button("🔨 Build Curve", key="ql_build_btn", type="primary"):
                 with st.spinner("Building curve..."):
                     from src.dashboard.engines.rates_curve_engine import RatesCurveEngine
                     engine = RatesCurveEngine()
@@ -177,7 +177,7 @@ def render_quantlib_tab():
                         if not res['df_fwd'].empty:
                             st.dataframe(res['df_fwd'], use_container_width=True, hide_index=True)
 
-    # â”€â”€ Tab 2: FX Forward Scanner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ————————————————————————————————————————————————————————————————————————————————
     with ql_t2:
         st.subheader("FX Forward Scanner")
         st.caption("Fetch FX forward points, compute implied yields vs SOFR benchmark and local rate benchmarks (HIBOR, SORA, ESTR), and identify asymmetric opportunities.")
@@ -200,7 +200,7 @@ def render_quantlib_tab():
         with fs5:
             shock_rate_bps = st.slider("Base Rate Shock (bps)", -200, 200, 0, 10, key="fwd_shock_rate")
 
-        if st.button("ðŸ” Run Forward Scan", key="fwd_scan_btn", type="primary"):
+        if st.button("🚀 Run Forward Scan", key="fwd_scan_btn", type="primary"):
             with st.spinner("Fetching data and running QuantLib analysis..."):
                 try:
                     from src.dashboard.engines.fx_points_engine import FXPointsEngine
@@ -235,7 +235,7 @@ def render_quantlib_tab():
                             sig_color = "#00c853" if res['curve_signal'] == 'FLATTENER' else "#ff1744"
                             st.markdown(
                                 f"<div style='padding:8px 16px;background:{sig_color};color:white;border-radius:6px;"
-                                f"font-weight:bold'>CURVE TRADE: {res['curve_signal']} â€” {fwd_pair} "
+                                f"font-weight:bold'>CURVE TRADE: {res['curve_signal']} — {fwd_pair} "
                                 f"(Slope={res['curve_slope']}%, Z={res['slope_zscore']})</div>",
                                 unsafe_allow_html=True
                             )
@@ -250,7 +250,7 @@ def render_quantlib_tab():
                 except Exception as e:
                     st.error(f"Scanner error: {e}")
 
-    # â”€â”€ Tab 3: Options Pricer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ————————————————————————————————————————————————————————————————————————————————
     with ql_t3:
         st.subheader("FX Options Pricer")
         st.caption("Price Vanilla, Digital, or Barrier FX options with QuantLib. Fetch live vol surface from Bloomberg.")
@@ -281,273 +281,17 @@ def render_quantlib_tab():
                             expiry=vs_expiry, val_date=_dt.date.today(),
                             rf_rate=vs_rf, div_yield=vs_div, include_10d=True
                         )
-                        st.success(f"âœ… Vol surface built for {vol_pair} {vol_tenor}")
-                        st.info("Surface available â€” price options above by passing to ql_opt.van_opt()")
+                        st.success(f"✅ Vol surface built for {vol_pair} {vol_tenor}")
+                        st.info("Surface available — price options above by passing to ql_opt.van_opt()")
                     except Exception as e:
                         st.error(f"Vol surface error: {e}")
 
         with opt_type_tabs[2]:  # Implied Volatility
             render_solved_iv(ql_opt)
 
-    # â”€â”€ Tab 4: XVA / Cost Base â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ————————————————————————————————————————————————————————————————————————————————
     with ql_t4:
-        from src.risk.xva_engine import (
-            trades_from_dicts,
-            calc_saccr_portfolio, saccr_results_to_dicts,
-            calc_fva_portfolio, fva_results_to_dicts,
-            DEFAULT_SACCR_TRADES, DEFAULT_FVA_TRADES,
-            RATING_RW,
-        )
-
-        st.subheader("âš–ï¸ XVA / Cost Base")
-        st.caption(
-            "SA-CCR (Basel III) capital charges and FVA (Funding Valuation Adjustment) "
-            "for uncollateralised FX forwards and swaps. All values in USD millions."
-        )
-
-        xva_sec_a, xva_sec_b = st.tabs(["ðŸ¦ SA-CCR Calculator", "ðŸ’¸ FVA Calculator"])
-
-        # â”€â”€ Section A: SA-CCR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        with xva_sec_a:
-            st.markdown("#### SA-CCR â€” Standardised Approach for Counterparty Credit Risk")
-            st.caption(
-                "EAD = Î± Ã— (RC + PFE)  |  Î± = 1.4  |  SF_FX = 4%  |  Capital = EAD Ã— RW Ã— 8%"
-            )
-
-            if "xva_saccr_trades" not in st.session_state:
-                st.session_state["xva_saccr_trades"] = DEFAULT_SACCR_TRADES.copy()
-
-            rating_options = list(RATING_RW.keys())
-
-            edited_saccr = st.data_editor(
-                st.session_state["xva_saccr_trades"],
-                num_rows="dynamic",
-                use_container_width=True,
-                key="saccr_editor",
-                column_config={
-                    "pair": st.column_config.TextColumn("FX Pair", help="e.g. EURUSD"),
-                    "notional_usd": st.column_config.NumberColumn("Notional (USDmm)", min_value=0.0, format="%.2f"),
-                    "maturity_days": st.column_config.NumberColumn("Maturity (days)", min_value=1, step=1),
-                    "mtm": st.column_config.NumberColumn("MTM (USDmm)", format="%.4f"),
-                    "collateral": st.column_config.NumberColumn("Collateral (USDmm)", min_value=0.0, format="%.4f"),
-                    "counterparty_name": st.column_config.TextColumn("Counterparty"),
-                    "counterparty_rating": st.column_config.SelectboxColumn(
-                        "Rating", options=rating_options
-                    ),
-                    "carry_spread_bps": st.column_config.NumberColumn("Carry (bps)", format="%.1f"),
-                },
-            )
-            st.session_state["xva_saccr_trades"] = edited_saccr
-
-            if st.button("â–¶ Run SA-CCR", key="run_saccr_btn", type="primary"):
-                try:
-                    trades = trades_from_dicts(edited_saccr)
-                    portfolio = calc_saccr_portfolio(trades)
-
-                    sm1, sm2, sm3, sm4 = st.columns(4)
-                    sm1.metric("Total RC (USDmm)", f"{portfolio.total_rc:.4f}")
-                    sm2.metric("Total PFE (USDmm)", f"{portfolio.total_pfe:.4f}")
-                    sm3.metric("Total EAD (USDmm)", f"{portfolio.total_ead:.4f}")
-                    sm4.metric("Total Capital (USDmm)", f"{portfolio.total_capital:.4f}")
-
-                    st.markdown("**Per-Trade Results**")
-                    df_saccr = pd.DataFrame(saccr_results_to_dicts(portfolio.trades))
-                    st.dataframe(
-                        df_saccr.style.background_gradient(
-                            cmap="Oranges", subset=["EAD (USDmm)", "Capital Charge (USDmm)"]
-                        ),
-                        use_container_width=True,
-                        hide_index=True,
-                    )
-
-                    st.markdown("**EAD by Counterparty**")
-                    fig_ead = go.Figure(go.Bar(
-                        x=df_saccr["Counterparty"],
-                        y=df_saccr["EAD (USDmm)"],
-                        marker_color=[
-                            "#ff1744" if v > 5 else "#ff9f1c" if v > 2 else "#00d2ff"
-                            for v in df_saccr["EAD (USDmm)"]
-                        ],
-                        text=df_saccr["EAD (USDmm)"].apply(lambda x: f"{x:.3f}"),
-                        textposition="outside",
-                    ))
-                    apply_plotly_theme(fig_ead)
-                    fig_ead.update_layout(
-                        height=380,
-                        title="EAD by Counterparty (USDmm)",
-                        xaxis_title="Counterparty",
-                        yaxis_title="EAD (USDmm)"
-                    )
-                    st.plotly_chart(fig_ead, use_container_width=True)
-
-                    fig_cap = go.Figure(go.Bar(
-                        x=df_saccr["Counterparty"],
-                        y=df_saccr["Capital Charge (USDmm)"],
-                        marker_color="#7c4dff",
-                        text=df_saccr["Capital Charge (USDmm)"].apply(lambda x: f"{x:.4f}"),
-                        textposition="outside",
-                        name="Capital Charge",
-                    ))
-                    apply_plotly_theme(fig_cap)
-                    fig_cap.update_layout(
-                        height=340,
-                        title="Capital Charge by Counterparty (USDmm)",
-                        xaxis_title="Counterparty",
-                        yaxis_title="Capital Charge (USDmm)"
-                    )
-                    st.plotly_chart(fig_cap, use_container_width=True)
-
-                except Exception as e:
-                    st.error(f"SA-CCR error: {e}")
-
-        # â”€â”€ Section B: FVA â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        with xva_sec_b:
-            st.markdown("#### FVA â€” Funding Valuation Adjustment")
-            st.caption(
-                "FVA â‰ˆ âˆ’funding_spread Ã— EPE_integral  |  EPE â‰ˆ |NPV| Ã— duration  |  "
-                "All-in P&L = Carry + FVA"
-            )
-
-            fva_col1, fva_col2 = st.columns([1, 3])
-            with fva_col1:
-                funding_spread_bps = st.number_input(
-                    "Funding Spread (bps)",
-                    min_value=0.0,
-                    max_value=500.0,
-                    value=st.session_state.get("xva_funding_spread", 80.0),
-                    step=5.0,
-                    format="%.1f",
-                    key="xva_funding_spread_input",
-                    help="Own CDS spread + liquidity premium (bps)",
-                )
-                st.session_state["xva_funding_spread"] = funding_spread_bps
-                st.caption(f"= {funding_spread_bps/100:.2f}% p.a. funding cost")
-
-            if "xva_fva_trades" not in st.session_state:
-                st.session_state["xva_fva_trades"] = DEFAULT_FVA_TRADES.copy()
-
-            with fva_col2:
-                st.markdown("**FX Forward Book**")
-
-            edited_fva = st.data_editor(
-                st.session_state["xva_fva_trades"],
-                num_rows="dynamic",
-                use_container_width=True,
-                key="fva_editor",
-                column_config={
-                    "pair": st.column_config.TextColumn("FX Pair"),
-                    "notional_usd": st.column_config.NumberColumn("Notional (USDmm)", min_value=0.0, format="%.2f"),
-                    "maturity_days": st.column_config.NumberColumn("Tenor (days)", min_value=1, step=1),
-                    "mtm": st.column_config.NumberColumn("MTM (USDmm)", format="%.4f"),
-                    "collateral": st.column_config.NumberColumn("Collateral (USDmm)", min_value=0.0, format="%.4f"),
-                    "counterparty_name": st.column_config.TextColumn("Counterparty"),
-                    "counterparty_rating": st.column_config.SelectboxColumn(
-                        "Rating", options=list(RATING_RW.keys())
-                    ),
-                    "carry_spread_bps": st.column_config.NumberColumn("Carry (bps)", format="%.1f"),
-                },
-            )
-            st.session_state["xva_fva_trades"] = edited_fva
-
-            if st.button("â–¶ Run FVA", key="run_fva_btn", type="primary"):
-                try:
-                    trades = trades_from_dicts(edited_fva)
-                    portfolio_fva = calc_fva_portfolio(trades, funding_spread_bps)
-
-                    fm1, fm2, fm3 = st.columns(3)
-                    fm1.metric(
-                        "Total Carry (USDmm)",
-                        f"{portfolio_fva.total_carry:.4f}",
-                        help="Gross carry P&L before funding cost",
-                    )
-                    fm2.metric(
-                        "Total FVA (USDmm)",
-                        f"{portfolio_fva.total_fva:.4f}",
-                        delta=f"{portfolio_fva.total_fva:.4f}",
-                        delta_color="inverse",
-                        help="Funding cost (negative = cost to fund)",
-                    )
-                    fm3.metric(
-                        "All-in P&L (USDmm)",
-                        f"{portfolio_fva.total_allin:.4f}",
-                        delta_color="normal",
-                    )
-
-                    st.markdown("**Per-Trade FVA Results**")
-                    df_fva = pd.DataFrame(fva_results_to_dicts(portfolio_fva.trades))
-                    st.dataframe(
-                        df_fva.style.background_gradient(
-                            cmap="RdYlGn", subset=["All-in P&L (USDmm)"]
-                        ),
-                        use_container_width=True,
-                        hide_index=True,
-                    )
-
-                    st.markdown("**Carry vs FVA by Trade**")
-                    bar_colors_carry = ["#00c853" if r.carry_usd >= 0 else "#ff1744"
-                                        for r in portfolio_fva.trades]
-                    bar_colors_fva   = ["#ff6d00"] * len(portfolio_fva.trades)
-                    bar_colors_allin = ["#00c853" if r.allin_pnl >= 0 else "#ff1744"
-                                        for r in portfolio_fva.trades]
-
-                    labels = [r.pair for r in portfolio_fva.trades]
-
-                    fig_fva = go.Figure()
-                    fig_fva.add_trace(go.Bar(
-                        name="Carry P&L",
-                        x=labels,
-                        y=[r.carry_usd for r in portfolio_fva.trades],
-                        marker_color=bar_colors_carry,
-                        text=[f"{r.carry_usd:.4f}" for r in portfolio_fva.trades],
-                        textposition="outside",
-                    ))
-                    fig_fva.add_trace(go.Bar(
-                        name="FVA Cost",
-                        x=labels,
-                        y=[r.fva_usd for r in portfolio_fva.trades],
-                        marker_color=bar_colors_fva,
-                        text=[f"{r.fva_usd:.4f}" for r in portfolio_fva.trades],
-                        textposition="outside",
-                    ))
-                    fig_fva.add_trace(go.Bar(
-                        name="All-in P&L",
-                        x=labels,
-                        y=[r.allin_pnl for r in portfolio_fva.trades],
-                        marker_color=bar_colors_allin,
-                        text=[f"{r.allin_pnl:.4f}" for r in portfolio_fva.trades],
-                        textposition="outside",
-                    ))
-                    apply_plotly_theme(fig_fva)
-                    fig_fva.update_layout(
-                        barmode="group",
-                        height=420,
-                        title=f"Carry vs FVA vs All-in P&L (funding spread = {funding_spread_bps:.0f} bps)",
-                        xaxis_title="FX Pair",
-                        yaxis_title="P&L (USDmm)",
-                        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-                    )
-                    fig_fva.add_hline(y=0, line_dash="dash", line_color="grey", line_width=1)
-                    st.plotly_chart(fig_fva, use_container_width=True)
-
-                    st.markdown("**Break-even Carry Analysis**")
-                    be_rows = [
-                        {
-                            "Pair": r.pair,
-                            "Current Carry (bps)": round(r.carry_spread_bps, 1),
-                            "Break-even Carry (bps)": round(r.breakeven_carry_bps, 1),
-                            "Excess Carry (bps)": round(r.carry_spread_bps - r.breakeven_carry_bps, 1),
-                            "Status": "âœ… Profitable" if r.carry_spread_bps >= r.breakeven_carry_bps else "âŒ FVA exceeds carry",
-                        }
-                        for r in portfolio_fva.trades
-                    ]
-                    st.dataframe(pd.DataFrame(be_rows), use_container_width=True, hide_index=True)
-
-                except Exception as e:
-                    st.error(f"FVA error: {e}")
-
-    # â”€â”€ Tab 5: Cross-Pair Scanner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    with ql_t5:
-        st.subheader("ðŸŒ Cross-Pair Forward Scanner")
+        st.subheader("🌍 Cross-Pair Forward Scanner")
         st.caption("Run the forward scanner across multiple FX pairs simultaneously and surface the best opportunities.")
 
         from src.strategies.fwdscanner import run_cross_pair_scan
@@ -557,7 +301,7 @@ def render_quantlib_tab():
                                        key="xp_pairs")
         xp_pairs = [p.strip() for p in xp_pairs_input.split(",") if p.strip()]
 
-        if st.button("ðŸš€ Run Cross-Pair Scan", key="xp_scan_btn", type="primary"):
+        if st.button("🚀 Run Cross-Pair Scan", key="xp_scan_btn", type="primary"):
             with st.spinner(f"Scanning {len(xp_pairs)} pairs... this may take a while."):
                 try:
                     df_xp = run_cross_pair_scan(xp_pairs)
@@ -611,16 +355,16 @@ def render_quantlib_tab():
 
                         errors = df_xp[df_xp.get("Error", "").astype(bool)]
                         if not errors.empty:
-                            with st.expander(f"âš ï¸ Errors ({len(errors)} pairs)"):
+                            with st.expander(f"⚠️ Errors ({len(errors)} pairs)"):
                                 st.dataframe(errors[["Pair", "Error"]], use_container_width=True, hide_index=True)
                     else:
                         st.warning("No results returned.")
                 except Exception as e:
                     st.error(f"Cross-pair scan error: {e}")
 
-    # â”€â”€ Tab 6: Roll Monitor â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    with ql_t6:
-        st.subheader("ðŸ”„ FX Roll Monitor")
+    # ————————————————————————————————————————————————————————————————————————————————
+    with ql_t5:
+        st.subheader("🔄 FX Roll Monitor")
         st.caption("Time-series comparison: for each historical forward observation, sum the roll tenor points over the same calendar period "
                    "the forward covered. Shows when rolling short-dated tenors (TN, ON, SN) was cheaper or more expensive than locking in.")
 
@@ -634,7 +378,7 @@ def render_quantlib_tab():
         with rm4:
             rm_lookback = st.slider("Lookback", 90, 365, 180, key="rm_lookback")
 
-        if st.button("ðŸ”„ Compute Roll Analysis", key="rm_btn", type="primary"):
+        if st.button("🔄 Compute Roll Analysis", key="rm_btn", type="primary"):
             with st.spinner("Fetching historical forward & roll data + settlement dates..."):
                 try:
                     from src.dashboard.engines.roll_monitor_engine import RollMonitorEngine

@@ -24,8 +24,8 @@ _PYTHON = sys.executable
 def _call_windpy(action: str, ticker: str, start: _dt.datetime, end: _dt.datetime,
                   fields: str = "close") -> dict:
     """Run a WindPy call in a subprocess and return the JSON result."""
-    start_s = start.strftime("%Y-%m-%d")
-    end_s = end.strftime("%Y-%m-%d")
+    start_s = start.strftime("%Y-%m-%d") if hasattr(start, 'strftime') else str(start)
+    end_s = end.strftime("%Y-%m-%d") if hasattr(end, 'strftime') else str(end)
 
     proc = None
     try:

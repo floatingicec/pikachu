@@ -1,0 +1,276 @@
+import dash
+from dash import html, dcc, dash_table
+from dash.dependencies import Input, Output, State
+import dash_bootstrap_components as dbc
+import pandas as pd
+import plotly.graph_objects as go
+import plotly.express as px
+
+from src.dash_app.app import app
+from src.strategies.macro_framework import COUNTRY_INFO, DEFAULT_WEIGHTS, ANGLE_INFO, ANGLE_DISPLAY_NAMES, MacroFramework
+from src.strategies.macro_runner import load_cached_scores
+from src.dashboard.utils import apply_plotly_theme
+
+def standardize_df_scores(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return df
+    rename_map = {}
+    for col in df.columns:
+        col_lower = col.lower()
+        if col_lower == 'country_code':
+            rename_map[col] = 'Country'
+        elif col_lower == 'composite_score':
+            rename_map[col] = 'Composite Score'
+        elif col_lower in ('overall_sentiment', 'sentiment'):
+            rename_map[col] = 'Sentiment'
+        elif col_lower in ('report_date', 'date'):
+            rename_map[col] = 'Date'
+        for angle in ['CA', 'CPI', 'GROWTH', 'FCI', 'MON', 'GFS', 'TOT', 'KA', 'WGI']:
+            if col_lower == f"{angle.lower()}_score":
+                rename_map[col] = angle
+    return df.rename(columns=rename_map)
+
+# Static content for Framework Weights
+w_df = pd.DataFrame([
+    {"Angle": ANGLE_DISPLAY_NAMES.get(k, k), "Weight (%)": v * 100}
+    for k, v in DEFAULT_WEIGHTS.items()
+]).sort_values("Weight (%)", ascending=False)
+
+fig_pie = px.pie(w_df, values='Weight (%)', names='Angle', hole=0.4, 
+                color_discrete_sequence=px.colors.qualitative.Prism)
+fig_pie.update_layout(
+    paper_bgcolor='rgba(0,0,0,0)',
+    plot_bgcolor='rgba(0,0,0,0)',
+    font=dict(color='#e6edf3'),
+    showlegend=False
+)
+fig_pie.update_traces(textposition='inside', textinfo='percent+label')
+
+angle_defs = [html.P([html.Strong(f"{ANGLE_DISPLAY_NAMES.get(k, k)}: "), v]) for k, v in ANGLE_INFO.items()]
+
+layout = html.Div([
+    html.H3("🌎 9-Angle Macro Scoring Framework"),
+    html.P("Comprehensive fundamental evaluation across 20 global economies (Asia + G7)"),
+    html.Hr(),
+    
+    dbc.Button("Load / Refresh Scores", id="macro-scoring-refresh", color="primary", className="mb-3"),
+    html.Div(id="macro-scoring-status", className="mb-3"),
+    dcc.Store(id="macro-scoring-store"),
+    
+    dbc.Tabs([
+        dbc.Tab(label="🏆 Global Leaderboard", tab_id="tab-leaderboard"),
+        dbc.Tab(label="🕸️ Country Radar", tab_id="tab-radar"),
+        dbc.Tab(label="⚖️ Framework Weights", tab_id="tab-weights"),
+        dbc.Tab(label="📊 Detailed Breakdown", tab_id="tab-details"),
+    ], id="macro-scoring-tabs", active_tab="tab-leaderboard"),
+    
+    html.Div(id="macro-scoring-tab-content", className="mt-4")
+])
+
+@app.callback(
+    [Output("macro-scoring-status", "children"), Output("macro-scoring-store", "data")],
+    [Input("macro-scoring-refresh", "n_clicks")],
+    prevent_initial_call=True
+)
+def fetch_macro_scores(n_clicks):
+    try:
+        df_scores = load_cached_scores()
+        df_scores = standardize_df_scores(df_scores)
+        if df_scores.empty:
+            return dbc.Alert("No pre-computed macro scores found.", color="warning"), None
+        return dbc.Alert("Scores loaded successfully.", color="success", duration=3000), df_scores.to_dict('records')
+    except Exception as e:
+        return dbc.Alert(f"Failed to load cached scores: {e}", color="danger"), None
+
+@app.callback(
+    Output("macro-scoring-tab-content", "children"),
+    [Input("macro-scoring-tabs", "active_tab"), Input("macro-scoring-store", "data")]
+)
+def render_tab_content(active_tab, data):
+    if active_tab == "tab-weights":
+        return html.Div([
+            html.H4("Scoring Framework Configuration"),
+            html.P("How the 9 angles are weighted into the final Composite Score.", className="text-muted"),
+            dbc.Row([
+                dbc.Col([
+                    dash_table.DataTable(
+                        data=w_df.to_dict('records'),
+                        columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if w_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in w_df.columns
+        ],
+                        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+                        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
+                    )
+                ], md=6),
+                dbc.Col([dcc.Graph(figure=fig_pie)], md=6)
+            ]),
+            html.Hr(),
+            html.H4("Angle Definitions"),
+            html.Div(angle_defs)
+        ])
+        
+    if data is None:
+        return html.Div("Click 'Load / Refresh Scores' to fetch data.")
+        
+    df_scores = pd.DataFrame(data)
+    
+    if active_tab == "tab-leaderboard":
+        regions = list(set([info.get("region", "Unknown") for info in COUNTRY_INFO.values()]))
+        
+        return html.Div([
+            html.H4("Global Macro Leaderboard"),
+            html.P("Countries ranked by composite macro score (0-100, higher is stronger fundamentals)", className="text-muted"),
+            dcc.Dropdown(
+                id="macro-scoring-region-filter",
+                options=[{"label": r, "value": r} for r in regions],
+                value=regions,
+                multi=True,
+                className="mb-4 text-dark"
+            ),
+            dcc.Graph(id="macro-scoring-leaderboard-chart"),
+            html.H5("Leaderboard Data", className="mt-4"),
+            html.Div(id="macro-scoring-leaderboard-table")
+        ])
+        
+    elif active_tab == "tab-radar":
+        all_countries = df_scores["Country"].tolist()
+        return html.Div([
+            html.H4("Country Radar Comparison"),
+            html.P("Compare the 9 fundamental angles between two countries.", className="text-muted"),
+            dbc.Row([
+                dbc.Col([
+                    html.Label("Country A"),
+                    dcc.Dropdown(id="radar-country-a", options=[{"label": c, "value": c} for c in all_countries], value=all_countries[0] if all_countries else None, className="text-dark")
+                ], md=6),
+                dbc.Col([
+                    html.Label("Country B"),
+                    dcc.Dropdown(id="radar-country-b", options=[{"label": c, "value": c} for c in all_countries], value=all_countries[1] if len(all_countries)>1 else None, className="text-dark")
+                ], md=6)
+            ], className="mb-4"),
+            dcc.Graph(id="macro-scoring-radar-chart")
+        ])
+        
+    elif active_tab == "tab-details":
+        return html.Div([
+            html.H4("Detailed Angle Scores"),
+            html.P("All individual angle scores (0-100) per country.", className="text-muted"),
+            dash_table.DataTable(
+                data=df_scores.to_dict('records'),
+                columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df_scores[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in df_scores.columns
+        ],
+                style_table={'overflowX': 'auto'},
+                style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+                style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'},
+                style_data_conditional=[
+                    {
+                        'if': {'filter_query': f'{{{col}}} >= 50', 'column_id': col},
+                        'backgroundColor': 'rgba(0, 255, 0, 0.2)'
+                    } for col in df_scores.columns if col not in ['Country', 'Date', 'Sentiment']
+                ] + [
+                    {
+                        'if': {'filter_query': f'{{{col}}} < 50', 'column_id': col},
+                        'backgroundColor': 'rgba(255, 0, 0, 0.2)'
+                    } for col in df_scores.columns if col not in ['Country', 'Date', 'Sentiment']
+                ]
+            )
+        ])
+
+@app.callback(
+    [Output("macro-scoring-leaderboard-chart", "figure"), Output("macro-scoring-leaderboard-table", "children")],
+    [Input("macro-scoring-region-filter", "value")],
+    [State("macro-scoring-store", "data")],
+    prevent_initial_call=True
+)
+def update_leaderboard(selected_regions, data):
+    if not data or not selected_regions:
+        return go.Figure(), html.Div()
+        
+    df_scores = pd.DataFrame(data)
+    df_scores["Region"] = df_scores["Country"].apply(lambda x: COUNTRY_INFO.get(x, {}).get("region", "Unknown"))
+    disp_df = df_scores[df_scores["Region"].isin(selected_regions)]
+    disp_df = disp_df.sort_values("Composite Score", ascending=False).reset_index(drop=True)
+    
+    fig = go.Figure()
+    color_map = {"Asia": "#4361ee", "G7": "#f72585"}
+    colors = [color_map.get(r, "#00d2ff") for r in disp_df["Region"]]
+    
+    fig.add_trace(go.Bar(
+        x=disp_df["Country"],
+        y=disp_df["Composite Score"],
+        marker_color=colors,
+        text=disp_df["Composite Score"].round(1),
+        textposition='auto',
+    ))
+    
+    fig.update_layout(
+        title="Composite Macro Score by Country",
+        yaxis_title="Composite Score (0-100)",
+        height=450,
+        xaxis={'categoryorder':'total descending'},
+        template="plotly_dark",
+        plot_bgcolor='rgba(0,0,0,0)',
+        paper_bgcolor='rgba(0,0,0,0)'
+    )
+    
+    cols_to_show = ["Country", "Composite Score", "Sentiment"]
+    table = dash_table.DataTable(
+        data=disp_df[cols_to_show].to_dict('records'),
+        columns=[{"name": i, "id": i} for i in cols_to_show],
+        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
+    )
+    
+    return fig, table
+
+@app.callback(
+    Output("macro-scoring-radar-chart", "figure"),
+    [Input("radar-country-a", "value"), Input("radar-country-b", "value")],
+    [State("macro-scoring-store", "data")],
+    prevent_initial_call=True
+)
+def update_radar(country_a, country_b, data):
+    if not data or not country_a or not country_b:
+        return go.Figure()
+        
+    df_scores = pd.DataFrame(data)
+    data_a = df_scores[df_scores["Country"] == country_a].iloc[0] if not df_scores[df_scores["Country"] == country_a].empty else None
+    data_b = df_scores[df_scores["Country"] == country_b].iloc[0] if not df_scores[df_scores["Country"] == country_b].empty else None
+    
+    if data_a is None or data_b is None:
+        return go.Figure()
+        
+    angles = list(DEFAULT_WEIGHTS.keys())
+    display_angles = [ANGLE_DISPLAY_NAMES.get(a, a) for a in angles]
+    
+    scores_a = [data_a.get(a, 0) for a in angles]
+    scores_b = [data_b.get(a, 0) for a in angles]
+    
+    display_angles.append(display_angles[0])
+    scores_a.append(scores_a[0])
+    scores_b.append(scores_b[0])
+    
+    fig_radar = go.Figure()
+    
+    fig_radar.add_trace(go.Scatterpolar(
+        r=scores_a, theta=display_angles, fill='toself', name=country_a,
+        line_color='#00d2ff', fillcolor='rgba(0, 210, 255, 0.2)'
+    ))
+    
+    fig_radar.add_trace(go.Scatterpolar(
+        r=scores_b, theta=display_angles, fill='toself', name=country_b,
+        line_color='#f72585', fillcolor='rgba(247, 37, 133, 0.2)'
+    ))
+    
+    fig_radar.update_layout(
+        polar=dict(
+            radialaxis=dict(visible=True, range=[0, 100], gridcolor='rgba(255, 255, 255, 0.1)', linecolor='rgba(255, 255, 255, 0.1)'),
+            angularaxis=dict(gridcolor='rgba(255, 255, 255, 0.1)', linecolor='rgba(255, 255, 255, 0.1)'),
+            bgcolor='rgba(0,0,0,0)'
+        ),
+        showlegend=True, height=550, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#e6edf3')
+    )
+    
+    return fig_radar

@@ -1,0 +1,501 @@
+import dash
+from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+import dash_bootstrap_components as dbc
+import pandas as pd
+import plotly.graph_objects as go
+import copy
+
+from src.dashboard.utils import apply_plotly_theme
+from src.risk.scenario_engine import ScenarioShock, TradeIdea, PREDEFINED_SCENARIOS
+from src.risk.scenario_optimizer import rank_trades
+from src.dashboard.engines.portfolio_engine import PortfolioEngine
+from src.dashboard.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
+
+engine = PortfolioEngine()
+
+
+def _normalize_scenario_instrument(ticker: str) -> str:
+    clean = str(ticker).upper().replace(" CURNCY", "").replace(" ", "")
+    if clean == "USDCNH":
+        return "USD_CNH"
+    if clean in {"USD10Y", "US10Y"}:
+        return "US10Y_bps"
+    return clean or str(ticker)
+
+
+def parse_scenario_prefill(search):
+    """Decode a Trade Idea Funnel scenario handoff into manual trade idea values."""
+    payload = TradeIdeaFunnelEngine.decode_prefill_payload(search)
+    if not payload:
+        return {}
+
+    direction = str(payload.get("idea_direction", "LONG")).upper()
+    return {
+        "name": str(payload.get("idea_name", "")),
+        "instrument": _normalize_scenario_instrument(str(payload.get("idea_ticker", ""))),
+        "direction": 1 if direction == "LONG" else -1,
+        "thesis": str(payload.get("idea_thesis", "")),
+    }
+
+
+def render_scenario_prefill_context(search):
+    values = parse_scenario_prefill(search)
+    if not values:
+        return html.Div()
+
+    direction = "LONG" if values.get("direction") == 1 else "SHORT"
+    summary = f"{values.get('name', 'Trade idea')} | {direction} {values.get('instrument', 'instrument')}"
+    thesis = values.get("thesis", "")
+    return dbc.Alert(
+        [
+            html.Strong("Trade Idea Funnel handoff: "),
+            html.Span(summary),
+            html.Div(thesis, className="small mt-1") if thesis else html.Div(),
+        ],
+        color="info",
+        className="mb-3",
+    )
+
+def _create_scenario_builder_layout():
+    presets = [{"label": p.name} for p in PREDEFINED_SCENARIOS]
+    
+    return html.Div([
+        html.H5("📋 Pre-Loaded Tail Scenarios"),
+        html.P("Click to instantly load a predefined tail risk scenario.", className="text-muted"),
+        dbc.Row([
+            dbc.Col(dbc.Button(p["label"], id={"type": "preset-scen-btn", "index": i}, color="outline-primary", className="w-100"), width=3)
+            for i, p in enumerate(presets)
+        ], className="mb-4"),
+        
+        html.Hr(),
+        
+        html.H5("Custom Scenario"),
+        dbc.Row([
+            dbc.Col([
+                html.Label("Scenario Name"),
+                dbc.Input(id="scen-name", type="text", placeholder="e.g. Rate Hike Surprise")
+            ], width=4),
+            dbc.Col([
+                html.Label("Probability"),
+                dcc.Slider(id="scen-prob", min=0.0, max=1.0, step=0.05, value=0.25, marks={0:"0%", 1:"100%"})
+            ], width=4)
+        ], className="mb-3"),
+        
+        html.H6("Asset Shocks"),
+        dbc.Row([
+            dbc.Col([
+                html.Label("USD_CNH (%)"),
+                dbc.Input(id="scen-shock-usdcnh", type="number", value=0.0, step=0.1)
+            ], width=2),
+            dbc.Col([
+                html.Label("US10Y (bps)"),
+                dbc.Input(id="scen-shock-us10y", type="number", value=0.0, step=1.0)
+            ], width=2),
+            dbc.Col([
+                html.Label("SPX (%)"),
+                dbc.Input(id="scen-shock-spx", type="number", value=0.0, step=1.0)
+            ], width=2),
+            dbc.Col([
+                html.Label("XAU (%)"),
+                dbc.Input(id="scen-shock-xau", type="number", value=0.0, step=1.0)
+            ], width=2),
+            dbc.Col([
+                html.Label("EURUSD (%)"),
+                dbc.Input(id="scen-shock-eurusd", type="number", value=0.0, step=0.1)
+            ], width=2),
+            dbc.Col([
+                html.Label("USDJPY (%)"),
+                dbc.Input(id="scen-shock-usdjpy", type="number", value=0.0, step=0.1)
+            ], width=2),
+        ], className="mb-3"),
+        
+        dbc.Row([
+            dbc.Col([
+                html.Label("Custom Shocks (JSON)"),
+                dbc.Textarea(id="scen-shock-custom", placeholder='{"AAPL": -5.0, "EURUSD": 2.0}', rows=2)
+            ], width=12)
+        ], className="mb-4"),
+        
+        dbc.Button("Add Scenario", id="add-scen-btn", color="primary", className="mb-4"),
+        
+        html.H5("Active Scenarios"),
+        html.Div(id="active-scenarios-container")
+    ])
+
+def _create_trade_ideas_layout():
+    return html.Div([
+        html.H5("Load Portfolio Trades"),
+        dbc.Row([
+            dbc.Col([
+                html.Label("Select Portfolio"),
+                dcc.Dropdown(
+                    id="scen-portfolio-select", 
+                    placeholder="Select Portfolio to Load", 
+                    className="text-dark",
+                    options=[{"label": row["name"], "value": row["portfolio_id"]} for _, row in engine.get_portfolios().iterrows()] if engine.get_portfolios() is not None else []
+                )
+            ], width=6),
+            dbc.Col([
+                dbc.Button("Load Trades", id="load-portfolio-btn", color="secondary", className="mt-4")
+            ], width=4)
+        ], className="mb-4"),
+        html.Hr(),
+        
+        html.H5("Add Manual Trade Idea"),
+        html.Div(id="scenario-prefill-context"),
+        dbc.Row([
+            dbc.Col([
+                html.Label("Trade Name"),
+                dbc.Input(id="trade-name", type="text")
+            ], width=4),
+            dbc.Col([
+                html.Label("Instrument"),
+                dbc.Select(id="trade-instrument", options=[
+                    {"label": i, "value": i} for i in ["USD_CNH", "US10Y_bps", "SPX", "XAU", "EURUSD", "USDJPY"]
+                ], value="USD_CNH")
+            ], width=4),
+            dbc.Col([
+                html.Label("Asset Class"),
+                dbc.Select(id="trade-asset-class", options=[
+                    {"label": c, "value": c} for c in ["fx", "rates", "equity", "commodity"]
+                ], value="fx")
+            ], width=4),
+        ], className="mb-3"),
+        
+        dbc.Row([
+            dbc.Col([
+                html.Label("Direction"),
+                dbc.RadioItems(id="trade-dir", options=[
+                    {"label": "Long", "value": 1},
+                    {"label": "Short", "value": -1}
+                ], value=1, inline=True)
+            ], width=4),
+            dbc.Col([
+                html.Label("Notional (USD)"),
+                dbc.Input(id="trade-notional", type="number", value=1000000, step=100000)
+            ], width=4),
+            dbc.Col([
+                html.Label("Sensitivity"),
+                dbc.Input(id="trade-sensitivity", type="number", value=1.0, step=0.1)
+            ], width=4),
+        ], className="mb-3"),
+        
+        dbc.Button("Add Trade", id="add-trade-btn", color="primary", className="mb-4"),
+        
+        html.H5("Active Trades"),
+        html.Div(id="active-trades-container")
+    ])
+
+def _create_results_layout():
+    return html.Div([
+        html.P("Trade Rankings across active scenarios", className="text-muted"),
+        dbc.Button("Calculate Rankings", id="calc-rankings-btn", color="primary", className="mb-4"),
+        
+        dcc.Loading([
+            html.Div(id="scen-results-metrics", className="mb-4"),
+            html.H5("Ranked Trades"),
+            html.Div(id="scen-results-table", className="mb-4"),
+            dbc.Row([
+                dbc.Col(dcc.Graph(id="scen-pnl-heatmap"), width=6),
+                dbc.Col(dcc.Graph(id="scen-sharpe-bar"), width=6),
+            ])
+        ])
+    ])
+
+def layout():
+    return dbc.Container([
+        html.H2("🔮 Scenario Planning & Trade Optimization", className="mb-4 text-primary"),
+        dcc.Store(id='scenarios-store', data=[], storage_type="session"),
+        dcc.Store(id='trades-store', data=[], storage_type="session"),
+        
+        dbc.Tabs(
+            [
+                dbc.Tab(label="Scenario Builder", tab_id="scenario-builder", children=[html.Div(_create_scenario_builder_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                dbc.Tab(label="Trade Ideas", tab_id="trade-ideas", children=[html.Div(_create_trade_ideas_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                dbc.Tab(label="Results", tab_id="results", children=[html.Div(_create_results_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            ],
+            id="scenario-tabs",
+            active_tab="scenario-builder",
+        )
+    ], fluid=True, className="mt-4")
+
+
+# --- Callbacks ---
+
+import json
+
+@callback(
+    Output("scenario-prefill-context", "children"),
+    Input("url", "search"),
+)
+def update_scenario_prefill_context(search):
+    return render_scenario_prefill_context(search)
+
+
+@callback(
+    Output("trade-name", "value"),
+    Output("trade-instrument", "value"),
+    Output("trade-dir", "value"),
+    Output("scenario-tabs", "active_tab"),
+    Input("url", "search"),
+)
+def apply_scenario_prefill(search):
+    values = parse_scenario_prefill(search)
+    if not values:
+        return no_update, no_update, no_update, no_update
+    return (
+        values.get("name") or no_update,
+        values.get("instrument") or no_update,
+        values.get("direction") or no_update,
+        "trade-ideas",
+    )
+
+
+@callback(
+    Output("scenarios-store", "data"),
+    Input("add-scen-btn", "n_clicks"),
+    Input({"type": "preset-scen-btn", "index": dash.ALL}, "n_clicks"),
+    Input({"type": "del-scen-btn", "index": dash.ALL}, "n_clicks"),
+    State("scenarios-store", "data"),
+    State("scen-name", "value"),
+    State("scen-prob", "value"),
+    State("scen-shock-usdcnh", "value"),
+    State("scen-shock-us10y", "value"),
+    State("scen-shock-spx", "value"),
+    State("scen-shock-xau", "value"),
+    State("scen-shock-eurusd", "value"),
+    State("scen-shock-usdjpy", "value"),
+    State("scen-shock-custom", "value"),
+    prevent_initial_call=True
+)
+def manage_scenarios(add_n, preset_ns, del_ns, store_data, name, prob, shock_usdcnh, shock_us10y, shock_spx, shock_xau, shock_eurusd, shock_usdjpy, shock_custom):
+    ctx = dash.callback_context
+    if not ctx.triggered:
+        return no_update
+        
+    trigger_id = ctx.triggered[0]['prop_id'].split('.')[0]
+    
+    if trigger_id == "add-scen-btn" and name:
+        custom_dict = {}
+        if shock_custom:
+            try:
+                custom_dict = json.loads(shock_custom)
+            except:
+                pass
+                
+        shocks_dict = {
+            "USD_CNH": shock_usdcnh or 0.0,
+            "US10Y_bps": shock_us10y or 0.0,
+            "SPX": shock_spx or 0.0,
+            "XAU": shock_xau or 0.0,
+            "EURUSD": shock_eurusd or 0.0,
+            "USDJPY": shock_usdjpy or 0.0
+        }
+        shocks_dict.update(custom_dict)
+        
+        store_data.append({
+            "name": name,
+            "probability": prob,
+            "shocks": shocks_dict
+        })
+    elif "preset-scen-btn" in trigger_id:
+        try:
+            trigger_dict = json.loads(trigger_id)
+            idx = trigger_dict["index"]
+            presets = [
+                {"name": p.name, "probability": p.probability, "shocks": p.shocks}
+                for p in PREDEFINED_SCENARIOS
+            ]
+            if preset_ns[idx] and preset_ns[idx] > 0:
+                store_data.append(presets[idx])
+        except:
+            pass
+    elif "del-scen-btn" in trigger_id:
+        try:
+            trigger_dict = json.loads(trigger_id)
+            idx = trigger_dict["index"]
+            if idx < len(store_data):
+                store_data.pop(idx)
+        except:
+            pass
+            
+    return store_data
+
+@callback(
+    Output("active-scenarios-container", "children"),
+    Input("scenarios-store", "data")
+)
+def render_active_scenarios(scenarios):
+    if not scenarios:
+        return html.P("No active scenarios.", className="text-muted")
+        
+    total_prob = sum(s["probability"] for s in scenarios)
+    prob_warning = f"⚠️ Total probability: {total_prob:.2f}" if abs(total_prob - 1.0) > 0.01 else f"✅ Total probability: {total_prob:.2f}"
+    
+    items = []
+    items.append(html.P(prob_warning, className="text-muted"))
+    
+    for i, s in enumerate(scenarios):
+        items.append(
+            dbc.Row([
+                dbc.Col(html.Span([html.Strong(s["name"]), f" ({s['probability']:.1%}) — {s['shocks']}"])),
+                dbc.Col(dbc.Button("Delete", id={"type": "del-scen-btn", "index": i}, color="danger", size="sm"), width=1)
+            ], className="mb-2 align-items-center")
+        )
+        
+    return html.Div(items)
+
+
+@callback(
+    Output("trades-store", "data"),
+    Input("add-trade-btn", "n_clicks"),
+    Input({"type": "del-trade-btn", "index": dash.ALL}, "n_clicks"),
+    Input("load-portfolio-btn", "n_clicks"),
+    State("scen-portfolio-select", "value"),
+    State("trades-store", "data"),
+    State("trade-name", "value"),
+    State("trade-instrument", "value"),
+    State("trade-asset-class", "value"),
+    State("trade-dir", "value"),
+    State("trade-notional", "value"),
+    State("trade-sensitivity", "value"),
+    prevent_initial_call=True
+)
+def manage_trades(add_n, del_ns, load_n, portfolio_id, store_data, name, instrument, asset_class, direction, notional, sensitivity):
+    ctx = dash.callback_context
+    if not ctx.triggered:
+        return no_update
+        
+    trigger_id = ctx.triggered[0]['prop_id'].split('.')[0]
+    
+    if trigger_id == "add-trade-btn" and name:
+        store_data.append({
+            "name": name,
+            "instrument": instrument,
+            "asset_class": asset_class,
+            "direction": direction,
+            "notional": notional,
+            "sensitivity": sensitivity
+        })
+    elif trigger_id == "load-portfolio-btn" and portfolio_id:
+        mtm = engine.mark_to_market(portfolio_id)
+        if not mtm.empty:
+            for _, row in mtm.iterrows():
+                mv = float(row.get("market_value", row["quantity"] * row["average_cost"]))
+                store_data.append({
+                    "name": row["ticker"],
+                    "instrument": row["ticker"],
+                    "asset_class": str(row["asset_class"]).lower() if pd.notna(row["asset_class"]) else "equity",
+                    "direction": 1 if row["quantity"] >= 0 else -1,
+                    "notional": abs(mv),
+                    "sensitivity": float(row.get("beta", 1.0) if pd.notna(row.get("beta", 1.0)) else 1.0)
+                })
+    elif "del-trade-btn" in trigger_id:
+        try:
+            trigger_dict = json.loads(trigger_id)
+            idx = trigger_dict["index"]
+            if idx < len(store_data):
+                store_data.pop(idx)
+        except:
+            pass
+            
+    return store_data
+
+@callback(
+    Output("active-trades-container", "children"),
+    Input("trades-store", "data")
+)
+def render_active_trades(trades):
+    if not trades:
+        return html.P("No active trades.", className="text-muted")
+        
+    items = []
+    for i, t in enumerate(trades):
+        dir_str = "Long" if t["direction"] == 1 else "Short"
+        items.append(
+            dbc.Row([
+                dbc.Col(html.Span([html.Strong(t["name"]), f" — {dir_str} {t['instrument']} @ ${t['notional']:,.0f}"])),
+                dbc.Col(dbc.Button("Delete", id={"type": "del-trade-btn", "index": i}, color="danger", size="sm"), width=1)
+            ], className="mb-2 align-items-center")
+        )
+        
+    return html.Div(items)
+
+
+@callback(
+    Output("scen-results-metrics", "children"),
+    Output("scen-results-table", "children"),
+    Output("scen-pnl-heatmap", "figure"),
+    Output("scen-sharpe-bar", "figure"),
+    Input("calc-rankings-btn", "n_clicks"),
+    State("scenarios-store", "data"),
+    State("trades-store", "data"),
+    prevent_initial_call=True
+)
+def run_scenario_optimizer(n_clicks, scenarios_data, trades_data):
+    if not scenarios_data or not trades_data:
+        return html.Div("Please add at least one scenario and one trade.", className="text-warning"), no_update, no_update, no_update
+        
+    # Reconstruct objects
+    scenarios = [ScenarioShock(**s) for s in scenarios_data]
+    trades = [TradeIdea(**t) for t in trades_data]
+    
+    total_prob = sum(s.probability for s in scenarios)
+    normalized_scenarios = []
+    for s in scenarios:
+        s_copy = copy.copy(s)
+        s_copy.probability /= total_prob
+        normalized_scenarios.append(s_copy)
+
+    df_results = rank_trades(trades, normalized_scenarios)
+    
+    if df_results.empty:
+        return html.Div("Error ranking trades."), no_update, no_update, no_update
+        
+    best_trade = df_results.iloc[0]
+    metrics = dbc.Row([
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Best Trade"), html.H4(best_trade["Trade"]), html.Small(f"Sharpe: {best_trade['Scenario Sharpe']:.2f}")])), width=4),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("E[P&L]"), html.H4(f"${best_trade['E[P&L]']:,.0f}")])), width=4),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("P&L Std"), html.H4(f"${best_trade['P&L Std']:,.0f}")])), width=4),
+    ], className="mb-3")
+    
+    display_df = df_results[["Trade", "E[P&L]", "P&L Std", "Scenario Sharpe", "Best Scenario"]].copy()
+    display_df["E[P&L]"] = display_df["E[P&L]"].apply(lambda x: f"${x:,.0f}")
+    display_df["P&L Std"] = display_df["P&L Std"].apply(lambda x: f"${x:,.0f}")
+    display_df["Scenario Sharpe"] = display_df["Scenario Sharpe"].apply(lambda x: f"{x:.2f}")
+    
+    table = dash_table.DataTable(
+        data=display_df.to_dict('records'),
+        columns=[{"name": str(i), "id": str(i)} for i in display_df.columns],
+        style_table={'overflowX': 'auto'},
+        style_cell={'textAlign': 'left'},
+        style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
+        style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
+    )
+    
+    heatmap_data = [
+        list(res.pnl_by_scenario.values())
+        for res in df_results["_result"]
+    ]
+
+    fig_heat = go.Figure(data=go.Heatmap(
+        z=heatmap_data,
+        x=[s.name for s in scenarios],
+        y=df_results["Trade"],
+        colorscale="RdYlGn",
+        text=[[f"${v:,.0f}" for v in row] for row in heatmap_data],
+        texttemplate="%{text}",
+        textfont={"size": 10}
+    ))
+    apply_plotly_theme(fig_heat)
+    fig_heat.update_layout(height=400, xaxis_title="Scenario", yaxis_title="Trade", title="P&L Heatmap (Trades x Scenarios)")
+    
+    fig_bar = go.Figure(data=go.Bar(
+        x=df_results["Trade"],
+        y=df_results["Scenario Sharpe"],
+        marker_color=["green" if x > 0 else "red" for x in df_results["Scenario Sharpe"]]
+    ))
+    apply_plotly_theme(fig_bar)
+    fig_bar.update_layout(height=400, xaxis_title="Trade", yaxis_title="Scenario Sharpe", title="Scenario Sharpe Ranking")
+    
+    return metrics, table, fig_heat, fig_bar

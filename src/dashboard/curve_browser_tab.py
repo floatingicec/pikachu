@@ -20,85 +20,32 @@ from src.dashboard.curve_cache_manager import (
 
 
 
-def _load_curve_keys() -> list[str]:
+from functools import lru_cache
+from src.dashboard.engines.curve_browser_engine import CurveBrowserEngine
+
+engine = CurveBrowserEngine()
+
+@lru_cache(maxsize=1)
+def _load_curve_keys() -> list[tuple]:
     """Load available curve keys from curve_objects."""
-    from src.core.dao import get_dashboard_dao
-    with get_dashboard_dao()._engine().connect() as conn:
-        rows = conn.execute(text("""
-            SELECT DISTINCT curve_key, currency, curve_type, bbg_ticker,
-                   COUNT(DISTINCT as_of_date) as snapshots
-            FROM curve_objects
-            GROUP BY curve_key, currency, curve_type, bbg_ticker
-            ORDER BY currency, curve_type
-        """)).fetchall()
-    return rows
+    return engine.load_curve_keys()
 
 
 def _load_curve_dates(curve_key: str) -> list[date]:
     """Load available dates for a given curve key."""
-    from src.core.dao import get_dashboard_dao
-    with get_dashboard_dao()._engine().connect() as conn:
-        rows = conn.execute(text("""
-            SELECT DISTINCT as_of_date
-            FROM curve_objects
-            WHERE curve_key = :ck
-            ORDER BY as_of_date DESC
-        """), {'ck': curve_key}).fetchall()
-    return [r[0] for r in rows]
+    return engine.load_curve_dates(curve_key)
 
 
 def _load_curve_snapshot(curve_key: str, as_of_date: date) -> dict:
     """Load the curve snapshot for a given key and date."""
-    from src.core.dao import get_dashboard_dao
-    with get_dashboard_dao()._engine().connect() as conn:
-        row = conn.execute(text("""
-            SELECT curve_id, curve_key, currency, curve_type, as_of_date,
-                   source, bbg_ticker, tenor_rates
-            FROM curve_objects
-            WHERE curve_key = :ck AND as_of_date = :ad
-            LIMIT 1
-        """), {'ck': curve_key, 'ad': as_of_date}).fetchone()
-    if row:
-        return {
-            'curve_id': row[0],
-            'curve_key': row[1],
-            'currency': row[2],
-            'curve_type': row[3],
-            'as_of_date': row[4],
-            'source': row[5],
-            'bbg_ticker': row[6],
-            'tenor_rates': json.loads(row[7]) if isinstance(row[7], str) else row[7],
-        }
-    return {}
+    return engine.load_curve_snapshot(curve_key, as_of_date)
 
 
 import re
 
-def _tenor_sort_key(tenor: str) -> tuple:
-    """Sort tenor labels in chronological order."""
-    tenor = tenor.strip().upper()
-    
-    # Handle overnight / special short-term rates
-    if tenor in ['O/N', 'ON', 'O/NIGHT']: return (0, 1)
-    if tenor in ['T/N', 'TN']: return (0, 2)
-    if tenor in ['S/N', 'SN']: return (0, 3)
-    if tenor in ['1W', 'SW']: return (2, 1)
-    
-    match = re.match(r'^(\d+)\s*([A-Z]+)$', tenor)
-    if match:
-        val = int(match.group(1))
-        unit = match.group(2)
-        
-        if unit in ('D', 'DY', 'DAY', 'DAYS'):
-            return (1, val)
-        elif unit in ('W', 'WK', 'WEEK', 'WEEKS'):
-            return (2, val)
-        elif unit in ('M', 'MO', 'MONTH', 'MONTHS'):
-            return (3, val)
-        elif unit in ('Y', 'YR', 'YEAR', 'YEARS'):
-            return (4, val)
-            
-    return (5, 0)
+def _tenor_sort_key(tenor: str) -> float:
+    """Sort tenor labels in true chronological order using absolute year fractions."""
+    return _tenor_to_years(tenor)
 
 
 def _tenor_to_years(tenor: str) -> float:

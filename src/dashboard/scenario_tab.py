@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import copy
 from datetime import datetime, date
 
-from src.risk.scenario_engine import ScenarioShock, TradeIdea
+from src.risk.scenario_engine import ScenarioShock, TradeIdea, PREDEFINED_SCENARIOS
 from src.risk.scenario_optimizer import rank_trades
 from src.pricing.ir_curves import (
     CurveSet, DataSource, Currency,
@@ -41,34 +41,13 @@ def render_scenario_tab():
         st.caption("Click to instantly load a predefined tail risk scenario.")
 
         preset_cols = st.columns(4)
-        presets = [
-            {
-                "label": "🇨🇳 China Hard Landing",
-                "prob": 0.15,
-                "shocks": {"USD_CNH": 5.0, "US10Y_bps": -50.0, "SPX": -15.0, "XAU": 10.0},
-            },
-            {
-                "label": "🏦 Fed Panic Easing",
-                "prob": 0.20,
-                "shocks": {"USD_CNH": -3.0, "US10Y_bps": -80.0, "SPX": 8.0, "XAU": 15.0},
-            },
-            {
-                "label": "🌍 Global Recession",
-                "prob": 0.25,
-                "shocks": {"USD_CNH": 2.0, "US10Y_bps": -100.0, "SPX": -20.0, "XAU": 12.0},
-            },
-            {
-                "label": "💥 FX Liquidity Crisis",
-                "prob": 0.10,
-                "shocks": {"USD_CNH": 8.0, "US10Y_bps": 30.0, "SPX": -25.0, "XAU": 20.0},
-            },
-        ]
+        presets = PREDEFINED_SCENARIOS
         for idx, preset in enumerate(presets):
             with preset_cols[idx]:
-                if st.button(preset["label"], key=f"preset_{idx}", use_container_width=True):
-                    scenario = ScenarioShock(name=preset["label"], probability=preset["prob"], shocks=preset["shocks"])
+                if st.button(preset.name, key=f"preset_{idx}", use_container_width=True):
+                    scenario = ScenarioShock(name=preset.name, probability=preset.probability, shocks=preset.shocks)
                     st.session_state.scenarios.append(scenario)
-                    st.success(f"Loaded: {preset['label']}")
+                    st.success(f"Loaded: {preset.name}")
 
         st.markdown("---")
 

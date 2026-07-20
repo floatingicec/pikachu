@@ -14,68 +14,13 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from sqlalchemy import create_engine, text
 
-from src.core.cfg_base import sql_string
 from src.dashboard.utils import apply_plotly_theme
-from src.pricing.demark import (
-    get_signal_summary,
-    td_buy_signals,
-    td_countdown,
-    td_sell_signals,
-    td_setup,
-)
-
-_PAIRS: list[str] = [
-    "EURUSD", "USDJPY", "GBPUSD", "USDCNH", "AUDUSD",
-    "USDCAD", "NZDUSD", "USDCHF",
-]
-
+from src.dashboard.engines.demark_engine import DeMarkEngine
 
 @st.cache_data(ttl=600)
 def _fetch_data(pair: str) -> pd.DataFrame:
-    engine = create_engine(f"{sql_string}pikachu_v2")
-    symbol = f"{pair} Curncy"
-    query = text("""
-        SELECT trade_date, close_price, high_price, low_price
-        FROM daily_prices
-        WHERE symbol = :symbol
-          AND field LIKE '%OHLC%'
-        ORDER BY trade_date DESC
-        LIMIT 300
-    """)
-    with engine.connect() as conn:
-        result = conn.execute(query, {"symbol": symbol})
-        df = pd.DataFrame(result.fetchall(), columns=result.keys())
-    if df.empty:
-        return df
-    df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
-    # Convert decimal columns to float (DB returns decimal.Decimal)
-    for col in ["close_price", "high_price", "low_price"]:
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
-    df = df.sort_values("trade_date").reset_index(drop=True)
-    df = df.drop_duplicates(subset=["trade_date"]).tail(300)
-    return df
-
-
-def _run_demark_analysis(
-    df: pd.DataFrame,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict] | None:
-    close_vals = df["close_price"].values.astype(float)
-    high_vals = df["high_price"].values.astype(float)
-    low_vals = df["low_price"].values.astype(float)
-
-    if len(close_vals) < 10:
-        return None
-
-    setup = td_setup(close_vals)
-    countdown = td_countdown(high_vals, low_vals, close_vals)
-    buy = td_buy_signals(close_vals, high_vals, low_vals)
-    sell = td_sell_signals(close_vals, high_vals, low_vals)
-    summary = get_signal_summary(close_vals, high_vals, low_vals)
-
-    return setup, countdown, buy, sell, summary
+    return DeMarkEngine.fetch_data(pair)
 
 
 def _render_kpi_cards(summary: dict) -> None:
@@ -262,7 +207,7 @@ def render_demark_tab() -> None:
         "on FX daily OHLC data*"
     )
 
-    pair = st.selectbox("Select FX Pair", _PAIRS, index=0)
+    pair = st.selectbox("Select FX Pair", DeMarkEngine.PAIRS, index=0)
     st.button("Refresh Data", type="primary", key="demark_refresh")
 
     with st.spinner(f"Loading data for {pair}..."):
@@ -277,7 +222,7 @@ def render_demark_tab() -> None:
         f"({df['trade_date'].min().date()} → {df['trade_date'].max().date()})"
     )
 
-    result = _run_demark_analysis(df)
+    result = DeMarkEngine.run_demark_analysis(df)
     if result is None:
         st.warning("Insufficient data — need at least 10 bars for DeMark analysis.")
         return

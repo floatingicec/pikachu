@@ -13,81 +13,9 @@ from __future__ import annotations
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from sqlalchemy import create_engine, text
 
-from src.core.cfg_base import sql_string
 from src.dashboard.utils import apply_plotly_theme
-
-_PAIRS: list[str] = [
-    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD",
-    "USDCAD", "USDCHF", "USDCNH", "USDSGD", "USDKRW", "USDINR",
-]
-
-
-@st.cache_data(ttl=600)
-def _fetch_fx_carry_data() -> pd.DataFrame:
-    """Load all fx_carry_analysis data from the database."""
-    engine = create_engine(f"{sql_string}pikachu_v2")
-    query = text("""
-        SELECT pair, analysis_date, carry_bps, carry_zscore,
-               fwd_zscore, basis_zscore
-        FROM fx_carry_analysis
-        ORDER BY analysis_date, pair
-    """)
-    with engine.connect() as conn:
-        result = conn.execute(query)
-        df = pd.DataFrame(result.fetchall(), columns=result.keys())
-    if df.empty:
-        return df
-    df["analysis_date"] = pd.to_datetime(df["analysis_date"], errors="coerce")
-    # Convert decimal columns to numeric (DB returns decimal.Decimal / NULL objects)
-    for col in ["carry_bps", "carry_zscore", "fwd_zscore", "basis_zscore"]:
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
-    return df
-
-
-def _compute_basket_pnl(
-    df: pd.DataFrame,
-    top_n: int = 3,
-    bottom_n: int = 3,
-) -> pd.Series:
-    """Compute cumulative basket P&L: long top-N / short bottom-N by carry_zscore.
-
-    Each day, go long the *top_n* pairs with highest carry_zscore and short
-    the *bottom_n* with lowest. Equal-weight, daily rebalance.
-    Uses z-score level as a proxy for pair ranking signal strength.
-    """
-    pivot = df.pivot_table(
-        index="analysis_date", columns="pair", values="carry_zscore"
-    )
-    daily_pnl = pd.Series(0.0, index=pivot.index)
-
-    for date, row in pivot.iterrows():
-        valid = row.dropna().sort_values()
-        if len(valid) < top_n + bottom_n:
-            continue
-        short_pairs = valid.head(bottom_n)
-        long_pairs = valid.tail(top_n)
-        weights = pd.Series(0.0, index=row.index)
-        for p in long_pairs.index:
-            weights[p] = 1.0 / top_n
-        for p in short_pairs.index:
-            weights[p] = -1.0 / bottom_n
-        daily_pnl[date] = (weights * row).sum()
-
-    return daily_pnl.cumsum()
-
-
-def _compute_drawdowns(pnl: pd.Series) -> pd.DataFrame:
-    """Compute drawdown series from cumulative P&L."""
-    running_max = pnl.expanding().max()
-    drawdown = pnl - running_max
-    return pd.DataFrame({
-        "cumulative_pnl": pnl,
-        "running_max": running_max,
-        "drawdown": drawdown,
-    })
+from src.dashboard.engines.fx_carry_engine import FXCarryEngine
 
 
 def _render_kpi_panel(df: pd.DataFrame) -> None:
@@ -95,7 +23,7 @@ def _render_kpi_panel(df: pd.DataFrame) -> None:
     latest = df.loc[df.groupby("pair")["analysis_date"].idxmax()].copy()
     latest = latest.set_index("pair")
 
-    for pair in _PAIRS:
+    for pair in FXCarryEngine.PAIRS:
         if pair not in latest.index:
             continue
         pair_df = df[df["pair"] == pair]["carry_bps"].dropna()
@@ -108,7 +36,7 @@ def _render_kpi_panel(df: pd.DataFrame) -> None:
 
     st.markdown("### Key Metrics")
     cols = st.columns(4)
-    for i, pair in enumerate(_PAIRS):
+    for i, pair in enumerate(FXCarryEngine.PAIRS):
         if pair not in latest.index:
             with cols[i % 4]:
                 st.metric(pair, "—")
@@ -162,7 +90,7 @@ def _render_zscore_time_series(df: pd.DataFrame) -> None:
     fig = go.Figure()
     colors = ["#4361ee", "#00d4ff", "#00f5d4", "#ff6b6b", "#ffbe0b",
               "#a3afbf", "#f72585", "#4cc9f0", "#f8961e", "#90be6d", "#7209b7"]
-    for idx, pair in enumerate(_PAIRS):
+    for idx, pair in enumerate(FXCarryEngine.PAIRS):
         pair_df = recent[recent["pair"] == pair].dropna(subset=["carry_zscore"])
         if pair_df.empty:
             continue
@@ -187,12 +115,12 @@ def _render_zscore_time_series(df: pd.DataFrame) -> None:
 
 def _render_drawdown_monitor(df: pd.DataFrame) -> None:
     """Carry trade drawdown with peak-to-trough shading."""
-    pnl = _compute_basket_pnl(df)
+    pnl = FXCarryEngine.compute_basket_pnl(df)
     if pnl.empty:
         st.info("Insufficient data to compute drawdown.")
         return
 
-    dd_df = _compute_drawdowns(pnl)
+    dd_df = FXCarryEngine.compute_drawdowns(pnl)
 
     fig = go.Figure()
     fig.add_trace(go.Scatter(
@@ -234,7 +162,7 @@ def render_fx_carry_tab() -> None:
     refresh = st.button("Refresh Data", type="primary", key="fx_carry_refresh")
 
     with st.spinner("Loading FX carry data..."):
-        df = _fetch_fx_carry_data()
+        df = FXCarryEngine.fetch_fx_carry_data()
 
     if df.empty:
         st.warning("No data available in `fx_carry_analysis` table.")

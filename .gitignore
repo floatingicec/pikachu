@@ -18,6 +18,7 @@ build/
 .venv/
 venv/
 env/
+.venv312/
 
 # IDE
 .vscode/
@@ -59,3 +60,24 @@ ping_result.txt
 plugins.txt
 network_dhcp.txt
 usb_diag.txt
+ 
+.dash_background_cache/
+.dash_cache/
+.numpy_build/
+tmp_*.py
+tmp_*.png
+tmp_*.txt
+test_*.py
+fix_*.py
+trace_*.txt
+true_*.txt
+ux_*.txt
+verify_*.py
+append_*.py
+patch_*.py
+check_*.py
+output*.txt
+walk_*.py
+.playwright-mcp/
+__pycache__/
+*.pyc

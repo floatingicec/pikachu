@@ -22,6 +22,7 @@ import pandas as pd
 import numpy as np
 
 import os
+from src.core.config import MACRO_DUCKDB_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ logger = logging.getLogger(__name__)
 # DuckDB Storage
 # =============================================================================
 
-DUCKDB_PATH = "U:/pythonN/macro_framework.duckdb"
+DUCKDB_PATH = str(MACRO_DUCKDB_PATH)
 if os.environ.get("USE_LOCAL_DUCKDB") == "1":
     DUCKDB_PATH = "C:/Users/carso/AppData/Local/Temp/macro_framework.duckdb"
 

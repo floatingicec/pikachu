@@ -46,68 +46,10 @@ class FuturesCurvePricer:
                     df_bbg['Month_Offset'] = range(len(df_bbg))
                     return df_bbg
             except Exception as e:
-                logger.warning(f"Failed to fetch real futures curve for {commodity}: {e}. Falling back to mock data.")
+                logger.error(f"Failed to fetch real futures curve for {commodity}: {e}")
 
-        if date is None:
-            date = datetime.date.today()
-            
-        contracts = []
-        prices = []
-        
-        # Base prices for realistic mock data
-        base_prices = {
-            'WTI': 80.0,
-            'Brent': 84.0,
-            'Gold': 2350.0,
-            'Silver': 30.0,
-            'Copper': 4.5,
-            'Natural Gas': 2.8,
-            'Corn': 450.0,
-            'Soybeans': 1200.0
-        }
-        
-        base_price = base_prices.get(commodity, 100.0)
-        
-        # Simulate curve structure (contango or backwardation)
-        # Randomly choose state for variety
-        np.random.seed(hash(commodity + str(date)) % 2**32)
-        curve_state = np.random.choice(['contango', 'backwardation', 'flat', 'humped'])
-        
-        current_month = date.month
-        current_year = date.year
-        
-        for i in range(12): # 12 months out
-            month_offset = i
-            c_month = (current_month + month_offset - 1) % 12 + 1
-            c_year = current_year + (current_month + month_offset - 1) // 12
-            
-            contract_str = f"{datetime.date(c_year, c_month, 1).strftime('%b')} {c_year}"
-            contracts.append(contract_str)
-            
-            if curve_state == 'contango':
-                # Prices go up over time
-                price = base_price * (1 + (i * 0.005)) + np.random.normal(0, base_price * 0.002)
-            elif curve_state == 'backwardation':
-                # Prices go down over time
-                price = base_price * (1 - (i * 0.005)) + np.random.normal(0, base_price * 0.002)
-            elif curve_state == 'humped':
-                # Up then down
-                if i < 4:
-                    price = base_price * (1 + (i * 0.008)) + np.random.normal(0, base_price * 0.002)
-                else:
-                    price = base_price * (1 + (3 * 0.008) - ((i-3) * 0.004)) + np.random.normal(0, base_price * 0.002)
-            else: # flat
-                price = base_price + np.random.normal(0, base_price * 0.005)
-                
-            prices.append(price)
-            
-        df = pd.DataFrame({
-            'Contract': contracts,
-            'Price': prices,
-            'Month_Offset': range(12)
-        })
-        
-        return df
+        # If data is unavailable or date is in the past (which isn't supported here yet)
+        return pd.DataFrame(columns=['Contract', 'Price', 'Month_Offset'])
 
     def calculate_roll_yield(self, curve_df: pd.DataFrame, months_out: int = 1) -> float:
         """

@@ -19,21 +19,12 @@ def compute_fair_var_strike(vol_surface: pd.DataFrame, ticker: str = "SPX Index"
         except Exception:
             pass
             
-    # Mock fair variance swap strike calculation.
-    return 0.045  # roughly 21.2% vol squared
+    raise ValueError(f"Unable to fetch fair variance swap strike for {ticker}")
 
 def compute_var_swap_mtm(strike: float, realized_var: float, notional: float, days_elapsed: int, total_days: int) -> float:
     """Mark-to-market of an existing var swap."""
-    implied_var_remaining = strike * 1.05 # Mock expected variance for remaining term
-    weight_realized = days_elapsed / total_days
-    weight_implied = (total_days - days_elapsed) / total_days
-    
-    expected_total_var = (realized_var * weight_realized) + (implied_var_remaining * weight_implied)
-    mtm = (expected_total_var - strike) * notional
-    return mtm
+    raise NotImplementedError("Requires real implied variance surface to compute mark-to-market.")
 
 def compute_vol_swap_convexity(fair_var_strike: float) -> float:
-    """Mock vol swap vs var swap convexity adjustment."""
-    fair_vol = np.sqrt(fair_var_strike)
-    convexity_adj = fair_vol * 0.02 # mock adjustment 
-    return convexity_adj
+    """Vol swap vs var swap convexity adjustment."""
+    raise NotImplementedError("Convexity adjustment requires full volatility surface.")

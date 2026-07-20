@@ -21,7 +21,6 @@ class ETFFlowsMonitor:
     def get_etf_flows(self, category: str = "Broad Market") -> pd.DataFrame:
         """
         Fetches REAL historical volume and pricing data to calculate ETF trading flows.
-        Replaces legacy np.random mock data.
         """
         logger.info(f"Fetching real ETF flows for {category}")
         

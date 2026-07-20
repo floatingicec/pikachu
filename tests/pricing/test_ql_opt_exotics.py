@@ -27,3 +27,17 @@ def test_solve_dnt_barrier():
     assert 0.001 < res['otms_pct'] < 0.500
     assert np.isclose(res['lower_bar'], 100.0 * (1 - res['otms_pct']))
     assert np.isclose(res['upper_bar'], 100.0 * (1 + res['otms_pct']))
+
+
+def test_solve_dnt_barrier_handles_low_fx_vol():
+    val_date = dt.date(2026, 7, 19)
+    expiry = val_date + dt.timedelta(days=91)
+
+    res = ql_opt.solve_dnt_barrier(
+        spot=6.7774, expiry=expiry, val_date=val_date,
+        rf_rate=0.05, vol_structure=0.0445, div_yield=0.05, target_price=0.10
+    )
+
+    assert not np.isnan(res["otms_pct"])
+    assert res["lower_bar"] < 6.7774 < res["upper_bar"]
+    assert np.isclose(res["price"], 0.10)

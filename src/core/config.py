@@ -12,17 +12,29 @@ load_dotenv(PROJECT_ROOT / ".env")
 # 2. Centralized Path Configuration
 # All directory references should use these variables instead of hardcoding 'U:/' or 'C:/'
 DATA_DIR = PROJECT_ROOT / "data"
+DB_DIR = DATA_DIR / "db"
 CACHE_DIR = DATA_DIR / "cache"
 PARQUET_DIR = DATA_DIR / "parquet"
-MODELS_DIR = PROJECT_ROOT / "json" / "quant_lab" / "models"
-KNOWLEDGE_BASE_DIR = PROJECT_ROOT / "json" / "knowledge_base"
+JSON_DIR = PROJECT_ROOT / "json"
+MODELS_DIR = JSON_DIR / "quant_lab" / "models"
+KNOWLEDGE_BASE_DIR = JSON_DIR / "knowledge_base"
 SCRIPTS_DIR = PROJECT_ROOT / "scripts"
 OUTPUTS_DIR = PROJECT_ROOT / "outputs"
-UNIVERSE_FILE = PROJECT_ROOT / "json" / "universes.json"
-RISKV_DUCKDB_PATH = PROJECT_ROOT / "riskv.duckdb"
+OBSIDIAN_DIR = PROJECT_ROOT / "obsidian"
+VISION_QUANT_DIR = JSON_DIR / "vision_quant"
+
+# Key file paths
+UNIVERSE_FILE = JSON_DIR / "universes.json"
+CUSTOM_VAR_FILE = JSON_DIR / "custom_variables.json"
+TRADE_IDEAS_FALLBACK = JSON_DIR / "trade_ideas_fallback.json"
+
+# DuckDB file paths (all databases are under data/db/)
+MACRO_DUCKDB_PATH = DB_DIR / "macro_framework.duckdb"
+RISKV_DUCKDB_PATH = DB_DIR / "riskv.duckdb"
+TICKER_REGISTRY_PATH = DB_DIR / "ticker_registry.duckdb"
 
 # Ensure essential directories exist
-for directory in [DATA_DIR, CACHE_DIR, PARQUET_DIR, MODELS_DIR, KNOWLEDGE_BASE_DIR, OUTPUTS_DIR]:
+for directory in [DATA_DIR, DB_DIR, CACHE_DIR, PARQUET_DIR, MODELS_DIR, KNOWLEDGE_BASE_DIR, OUTPUTS_DIR, VISION_QUANT_DIR]:
     directory.mkdir(parents=True, exist_ok=True)
 
 # 3. Environment Configs (Databases, APIs)

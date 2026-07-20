@@ -20,7 +20,7 @@ class PreciousMetalsPricer:
     def get_macro_drivers(self, days: int = 252) -> pd.DataFrame:
         """
         Fetches macro drivers for Gold, Real Rates (TIPS), and DXY.
-        Falls back to database and then mock data generator if Bloomberg is unavailable.
+        Falls back to database if Bloomberg is unavailable.
         """
         end_date = datetime.date.today()
         start_date = end_date - datetime.timedelta(days=days)

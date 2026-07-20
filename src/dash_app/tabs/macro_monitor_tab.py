@@ -1,0 +1,351 @@
+import dash
+from dash import html, dcc, dash_table
+from dash.dependencies import Input, Output, State
+import dash_bootstrap_components as dbc
+import pandas as pd
+import numpy as np
+import datetime as _dt
+import plotly.graph_objects as go
+
+from src.dash_app.app import app, background_callback_manager
+from src.dashboard.engines.macro_monitor_engine import MacroMonitorEngine
+import src.core.api_bloomberg as bw
+from src.dashboard.utils import apply_plotly_theme
+
+# Business cycle static data
+cycle_data = {
+    "Business Cycle": ["Growth", "Inflation", "Capacity Utilization", "Liquidity", "Valuations", "Risk Aversion", "Policy"],
+    "Recovery": ["Low but Improving", "Low", "Low", "Improving", "Cheap", "High", "Fiscal and Monetary Easing"],
+    "Expansion": ["Accelerating", "Medium", "Rising", "Abundant", "Moderate", "Low", "Easy"],
+    "Slowdown": ["High but Slowing", "Elevated", "High", "Abundant", "Rich", "Medium", "Tightening Commences"],
+    "Contraction": ["Low and Falling", "Low", "Falling", "Scarce", "Falling", "High", "Tight But Calls For Easing"]
+}
+cycle_df = pd.DataFrame(cycle_data)
+
+layout = html.Div([
+    html.H3("🌐 Macro Monitor"),
+    html.P("Tracks Fed policy expectations, inflation metrics, and business cycle."),
+    html.Hr(),
+    
+    dbc.Tabs([
+        dbc.Tab(label="Macro Data", tab_id="tab-macro-data"),
+        dbc.Tab(label="Cycle Map", tab_id="tab-cycle-map"),
+        dbc.Tab(label="Regime Model", tab_id="tab-regime-model"),
+        dbc.Tab(label="FCI Model", tab_id="tab-fci-model"),
+        dbc.Tab(label="🧠 Market Driver Attribution", tab_id="tab-attribution"),
+    ], id="macro-monitor-tabs", active_tab="tab-macro-data"),
+
+    dbc.Row([
+        dbc.Col([
+            html.Label("Cycle Map Country / Region"),
+            dcc.Dropdown(
+                id="cycle-map-country",
+                options=MacroMonitorEngine.get_cycle_country_options(),
+                value="US",
+                clearable=False,
+                className="text-dark",
+            ),
+        ], md=4),
+    ], className="mt-3"),
+
+    dcc.Loading(html.Div(id="macro-monitor-tab-content", className="mt-4"))
+])
+
+@app.callback(
+    Output("macro-monitor-tab-content", "children"),
+    [Input("macro-monitor-tabs", "active_tab"), Input("cycle-map-country", "value")]
+)
+def render_macro_monitor_content(active_tab, cycle_country="US"):
+    if active_tab == "tab-macro-data":
+        # Fed Funds Data
+        ff_df = MacroMonitorEngine.fetch_fed_funds_futures()
+        ff_fig = go.Figure()
+        ff_table = html.Div("No data")
+        if not ff_df.empty:
+            ff_fig.add_trace(go.Scatter(
+                x=[f"Month {i}" for i in range(1, len(ff_df)+1)],
+                y=ff_df["Implied Rate"],
+                mode='lines+markers', name='Implied Rate',
+                line=dict(color='#4361ee', width=3), marker=dict(size=8)
+            ))
+            ff_fig.update_layout(
+                title="Fed Funds Futures Curve", yaxis_title="Implied Rate (%)", xaxis_title="Contract Horizon",
+                template="plotly_dark", height=350, margin=dict(l=0, r=0, t=40, b=0),
+                plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)'
+            )
+            ff_table = dash_table.DataTable(
+                data=ff_df.to_dict('records'),
+                columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if ff_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in ff_df.columns
+        ],
+                style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+                style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
+            )
+            
+        # Inflation Data
+        inf_df = MacroMonitorEngine.fetch_inflation_metrics()
+        inf_table = html.Div("No data")
+        if not inf_df.empty:
+            display_df = inf_df.copy()
+            display_df.index = display_df.index.strftime('%Y-%b')
+            display_df = display_df.reset_index().rename(columns={'index': 'Date'})
+            # Format high inflation conditionally
+            inf_table = dash_table.DataTable(
+                data=display_df.to_dict('records'),
+                columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in display_df.columns
+        ],
+                style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+                style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
+                style_data_conditional=[
+                    {
+                        'if': {'filter_query': f'{{{col}}} > 3.0', 'column_id': col},
+                        'backgroundColor': 'rgba(255, 0, 0, 0.2)'
+                    } for col in display_df.columns if col != 'Date'
+                ]
+            )
+            
+        # Business Cycle Tracker
+        regime_df = MacroMonitorEngine.get_regime_probabilities(30)
+        current_phase = regime_df['Dominant_Regime'].iloc[-1] if not regime_df.empty else "Slowdown"
+        
+        cycle_table = dash_table.DataTable(
+            data=cycle_df.to_dict('records'),
+            columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if cycle_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in cycle_df.columns
+        ],
+            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
+            style_data_conditional=[
+                {
+                    'if': {'column_id': current_phase},
+                    'backgroundColor': 'rgba(255, 165, 0, 0.3)',
+                    'border': '2px solid orange'
+                }
+            ]
+        )
+            
+        return html.Div([
+            dbc.Row([
+                dbc.Col([html.H5("🏦 Fed Funds Implied Policy Rate"), dcc.Graph(figure=ff_fig), html.Div(ff_table, className="mt-3")], md=6),
+                dbc.Col([html.H5("📈 Inflation & Wage Monitor"), html.Div(inf_table)], md=6)
+            ]),
+            html.Hr(),
+            html.H5("🔄 Business Cycle Tracker"),
+            cycle_table,
+            html.P(f"Current Estimated Phase (from Regime Model): {current_phase}", className="mt-2 fw-bold text-warning")
+        ])
+        
+    elif active_tab == "tab-cycle-map":
+        cycle_country = cycle_country or "US"
+        cycle_result = MacroMonitorEngine.get_cycle_map_data(365, country_code=cycle_country)
+        summary_df = cycle_result["summary"]
+        history_df = cycle_result["history"]
+
+        if summary_df.empty or history_df.empty:
+            return dbc.Alert("Cycle map data unavailable. FCI or regime data is missing.", color="warning")
+
+        score_colors = [
+            "#00c853" if score >= 0.75 else "#ff5252" if score <= -0.75 else "#ffb300"
+            for score in summary_df["Score"]
+        ]
+        score_fig = go.Figure(go.Bar(
+            x=summary_df["Score"],
+            y=summary_df["Cycle"],
+            orientation="h",
+            marker_color=score_colors,
+            text=summary_df["Phase"],
+            textposition="auto",
+            hovertemplate="<b>%{y}</b><br>Score: %{x:.2f}<br>%{text}<extra></extra>",
+        ))
+        score_fig.add_vline(x=0, line_color="#888", line_dash="dash")
+        score_fig.update_layout(
+            title="Current Cycle Scores",
+            xaxis_title="Supportive (+) / Tightening (-)",
+            yaxis_title="",
+            template="plotly_dark",
+            height=420,
+            margin=dict(l=20, r=20, t=50, b=40),
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+        )
+
+        trend_fig = go.Figure()
+        for cycle in history_df.columns:
+            trend_fig.add_trace(go.Scatter(
+                x=history_df.index,
+                y=history_df[cycle],
+                mode="lines",
+                name=cycle,
+            ))
+        trend_fig.add_hline(y=0, line_color="#888", line_dash="dash")
+        trend_fig.update_layout(
+            title="Cycle Score Trends",
+            yaxis_title="Supportive (+) / Tightening (-)",
+            template="plotly_dark",
+            height=460,
+            hovermode="x unified",
+            margin=dict(l=20, r=20, t=50, b=40),
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+        )
+
+        table = dash_table.DataTable(
+            data=summary_df.to_dict("records"),
+            columns=[
+                {"name": "Country", "id": "Country"},
+                {"name": "Cycle", "id": "Cycle"},
+                {"name": "Score", "id": "Score", "type": "numeric", "format": {"specifier": ".2f"}},
+                {"name": "Phase", "id": "Phase"},
+                {"name": "Direction", "id": "Direction"},
+                {"name": "Key Evidence", "id": "Key Evidence"},
+                {"name": "Market Bias", "id": "Market Bias"},
+                {"name": "Confidence", "id": "Confidence"},
+            ],
+            style_table={'overflowX': 'auto'},
+            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+            style_cell={
+                'backgroundColor': '#111111',
+                'color': 'white',
+                'textAlign': 'left',
+                'whiteSpace': 'normal',
+                'height': 'auto',
+                'minWidth': '120px',
+                'maxWidth': '360px',
+            },
+            sort_action="native",
+            style_data_conditional=[
+                {'if': {'filter_query': '{Score} >= 0.75', 'column_id': 'Score'}, 'color': '#00c853', 'fontWeight': 'bold'},
+                {'if': {'filter_query': '{Score} <= -0.75', 'column_id': 'Score'}, 'color': '#ff5252', 'fontWeight': 'bold'},
+                {'if': {'filter_query': '{Confidence} = "Low"', 'column_id': 'Confidence'}, 'color': '#ffb300'},
+            ]
+        )
+
+        return html.Div([
+            html.H4("Howard Marks-Style Cycle Map"),
+            html.P(
+                "Maps available macro, credit, liquidity, policy, valuation, psychology and capital-market proxies into comparable cycle scores.",
+                className="text-muted"
+            ),
+            dbc.Row([
+                dbc.Col(dcc.Graph(figure=score_fig), md=5),
+                dbc.Col(dcc.Graph(figure=trend_fig), md=7),
+            ]),
+            html.H5("Cycle Evidence"),
+            table,
+            html.P(
+                "Low-confidence cycles use indirect proxies until dedicated issuance, defaults, earnings or sentiment series are added.",
+                className="mt-2 text-muted"
+            )
+        ])
+
+    elif active_tab == "tab-regime-model":
+        regime_df = MacroMonitorEngine.get_regime_probabilities(365)
+        fig = go.Figure()
+        colors = {'Recovery': 'blue', 'Expansion': 'green', 'Slowdown': 'orange', 'Contraction': 'red'}
+        for col in ['Recovery', 'Expansion', 'Slowdown', 'Contraction']:
+            fig.add_trace(go.Scatter(
+                x=regime_df.index, y=regime_df[col], mode='lines', name=col,
+                line=dict(color=colors[col]), stackgroup='one'
+            ))
+        fig.update_layout(
+            title="Regime Probabilities (1Y Lookback)", yaxis_title="Probability",
+            template="plotly_dark", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', height=500
+        )
+        return html.Div([
+            html.H4("Markov Regime-Switching Model"),
+            dcc.Graph(figure=fig),
+            html.H5(f"Current Dominant Regime: {regime_df['Dominant_Regime'].iloc[-1]}", className="text-info")
+        ])
+        
+    elif active_tab == "tab-fci-model":
+        fci_df = MacroMonitorEngine.get_fci_data(365)
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(
+            x=fci_df.index, y=fci_df['FCI'], mode='lines', name='FCI (Total)',
+            line=dict(color='white', width=3)
+        ))
+        for col in ['Short_Rates_Contrib', 'Long_Rates_Contrib', 'Credit_Contrib', 'Equity_Contrib', 'FX_Contrib']:
+            fig.add_trace(go.Bar(x=fci_df.index, y=fci_df[col], name=col))
+        fig.update_layout(
+            title="FCI and Component Contributions", yaxis_title="Standard Deviations (Tight+ / Loose-)",
+            barmode='relative', template="plotly_dark", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', height=600
+        )
+        return html.Div([
+            html.H4("Global Financial Conditions Index (FCI)"),
+            dcc.Graph(figure=fig)
+        ])
+        
+    elif active_tab == "tab-attribution":
+        return html.Div([
+            html.H4("🧠 Market Driver Attribution"),
+            html.P("Decompose daily asset movements into macroeconomic drivers using ElasticNet regression.", className="text-muted"),
+            dbc.Row([
+                dbc.Col([
+                    html.Label("Target Asset Ticker (e.g., KRW Curncy, SPX Index)"),
+                    dbc.Input(id="attribution-target", value="KRW Curncy", type="text")
+                ], md=5),
+                dbc.Col([
+                    html.Label("Rolling Window (Days)"),
+                    dbc.Input(id="attribution-window", value=60, type="number", min=30, max=252, step=10)
+                ], md=4),
+                dbc.Col([
+                    html.Label(" "),
+                    dbc.Button("Decompose Drivers", id="attribution-btn", color="primary", className="w-100 mt-4")
+                ], md=3)
+            ]),
+            html.Div(id="attribution-status", className="mt-3"),
+            dcc.Loading(html.Div([
+                dcc.Graph(id="attribution-chart", className="mt-4"),
+                html.H5("Latest Attribution Snapshot", className="mt-4"),
+                html.Div(id="attribution-table")
+            ]))
+        ])
+
+@app.callback(
+    [Output("attribution-status", "children"), Output("attribution-chart", "figure"), Output("attribution-table", "children")],
+    [Input("attribution-btn", "n_clicks")],
+    [State("attribution-target", "value"), State("attribution-window", "value")]
+)
+def decompose_drivers(n_clicks, target_asset, window_size):
+    if not n_clicks or not target_asset:
+        return html.Div(), go.Figure(), html.Div()
+        
+    try:
+        decomposition_df = MacroMonitorEngine.compute_market_drivers(target_asset, window_size)
+        
+        fig = go.Figure()
+        for col in decomposition_df.columns:
+            fig.add_trace(go.Bar(
+                x=decomposition_df.index, y=decomposition_df[col] * 100,
+                name=col
+            ))
+            
+        fig.update_layout(
+            title=f"{target_asset} - Variance Decomposition (Rolling {window_size}d)",
+            yaxis_title="% Variance Explained", xaxis_title="Date",
+            barmode='relative', template="plotly_dark", hovermode="x unified", height=500,
+            plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)'
+        )
+        
+        latest = (decomposition_df.iloc[-1].sort_values(ascending=False) * 100).to_frame(name="% Attribution").reset_index()
+        latest.columns = ["Driver", "% Attribution"]
+        latest["% Attribution"] = latest["% Attribution"].round(1).astype(str) + "%"
+        
+        table = dash_table.DataTable(
+            data=latest.to_dict('records'),
+            columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if latest[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in latest.columns
+        ],
+            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
+        )
+        
+        return html.Div(), fig, table
+        
+    except Exception as e:
+        return dbc.Alert(f"Error during decomposition: {str(e)}", color="danger"), go.Figure(), html.Div()

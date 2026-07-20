@@ -9,7 +9,7 @@ sys.path.insert(0, r"U:\PythonN")
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
 logger = logging.getLogger("shadow_macro")
 
-SRC_PATH = r"U:\PythonN\macro_framework.duckdb"
+SRC_PATH = r"U:\PythonN\data\db\macro_framework.duckdb"
 LOCAL_PATH = r"C:\Users\carso\AppData\Local\Temp\macro_framework.duckdb"
 
 try:

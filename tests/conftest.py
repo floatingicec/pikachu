@@ -23,13 +23,24 @@ def fake_create_engine(url, *args, **kwargs):
 sqlalchemy.create_engine = fake_create_engine
 
 
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "real_bloomberg_wrapper: exercise api_bloomberg wrapper code with test fakes instead of the global Bloomberg API mock",
+    )
+
+
 
 @pytest.fixture(autouse=True)
-def mock_bloomberg_api():
+def mock_bloomberg_api(request):
     """
     Autouse fixture to mock Bloomberg API calls globally.
     Ensures that running tests without a physical Bloomberg Terminal will not hang or fail.
     """
+    if request.node.get_closest_marker("real_bloomberg_wrapper"):
+        yield {}
+        return
+
     with patch("src.core.api_bloomberg.bdh") as mock_bdh, \
          patch("src.core.api_bloomberg.bdp") as mock_bdp:
         

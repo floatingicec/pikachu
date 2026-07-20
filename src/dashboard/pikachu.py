@@ -588,7 +588,7 @@ def render_worksheet_tab():
 # Tab 3: Data Prep — Variable Workshop
 # ============================================================================
 
-from src.dashboard.data_prep_tab import render_data_prep_tab
+from src.dashboard.variable_workshop_tab import render_variable_workshop_tab
 
 
 
@@ -1019,7 +1019,7 @@ def _render_section(section: str):
     elif section == "worksheet":
         render_worksheet_tab()
     elif section == "var_workshop":
-        render_data_prep_tab()
+        render_variable_workshop_tab()
     elif section == "cfets":
         render_cfets_tab()
     elif section == "fxvol":

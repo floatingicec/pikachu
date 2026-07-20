@@ -86,10 +86,8 @@ def get_connection(timeout=60000):
                     _bloomberg_failed = False
                     logger.info("Bloomberg port is now open. Resetting failed flag.")
             except Exception:
-                raise ConnectionError(
-                    f"Bloomberg connection previously failed and port {port_num} on "
-                    f"{host_name} is still closed."
-                )
+                _shared_con = None
+                return None
 
         if _shared_con is not None:
             return _shared_con
@@ -128,7 +126,8 @@ def get_connection(timeout=60000):
         if not port_ok:
             logger.warning(f"Bloomberg connection failed: Port {port_num} on {host_name} is closed.")
             _bloomberg_failed = True
-            raise ConnectionError(f"Bloomberg port {port_num} on {host_name} is closed.")
+            _shared_con = None
+            return None
 
         # Create new connection
         logger.info(f"Opening new BCon -> {host_name}:{port_num}")
@@ -173,14 +172,15 @@ def bdp(tickers_,field_,overrides=None):
             field_ =[field_]
     if type(tickers_) == str:
             tickers_ =[tickers_]
-    field = list(set(field_)) #set can remove dup
-    tickers = list(set(tickers_))
+    field = list(dict.fromkeys(field_))
+    tickers = list(dict.fromkeys(tickers_))
     try:
         con = get_connection(timeout=30000)
         with _bbg_io_lock:
             quotes = con.ref(tickers,field,ovrds=overrides)
         quotes = quotes.set_index('ticker')
         r = quotes.pivot(columns='field',values='value')[field]
+        r = r.reindex(tickers)
         if len(r.columns) > 1:
             r = r[field_]   # rearrange col names
         return r

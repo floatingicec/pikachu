@@ -132,13 +132,13 @@ class RatesRVEngine:
 
     def _reshape_history_to_wide(self, hist_df: pd.DataFrame) -> pd.DataFrame:
         """Helper to reshape history dataframe to wide format."""
-        dates = hist_df["date"].values
-        metas = hist_df["meta"].values
+        dates = hist_df["as_of_date"].values
+        metas = hist_df["tenor_rates"].values
         wide_rows = [
-            {"date": d, **(m.get("tenor_rates", {}) if isinstance(m, dict) else {})}
+            {"as_of_date": d, **(m.get("tenor_rates", {}) if isinstance(m, dict) else {})}
             for d, m in zip(dates, metas)
         ]
-        return pd.DataFrame(wide_rows).set_index("date").sort_index()
+        return pd.DataFrame(wide_rows).set_index("as_of_date").sort_index()
 
     def _compute_spreads(self, wide_df: pd.DataFrame, extra_spreads: list[dict] | None = None) -> None:
         """Helper to compute curve spreads in-place."""
@@ -172,7 +172,7 @@ class RatesRVEngine:
         if hist_df.empty:
             return pd.DataFrame()
 
-        hist_df = hist_df.sort_values("date").tail(lookback_days)
+        hist_df = hist_df.sort_values("as_of_date").tail(lookback_days)
         if len(hist_df) < 2:
             return pd.DataFrame()
 
@@ -206,8 +206,8 @@ class RatesRVEngine:
                 end_date=as_of_date,
             )
             if not hist.empty:
-                meta = hist.sort_values("date").iloc[-1].get("meta", {})
-                return meta.get("tenor_rates", {}) if isinstance(meta, dict) else {}
+                meta = hist.sort_values("as_of_date").iloc[-1].get("tenor_rates", {})
+                return meta if isinstance(meta, dict) else {}
         except (KeyError, ValueError, TypeError, IndexError, AttributeError) as exc:
             logger.warning("Failed to retrieve latest rates for %s: %s", curve_key, exc)
         return {}

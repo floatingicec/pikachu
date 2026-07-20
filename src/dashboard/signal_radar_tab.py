@@ -30,6 +30,16 @@ def save_signals(signals_dict):
         st.error(f"Error saving signals config: {e}")
         return False
 
+def _signal_prefill_defaults() -> dict:
+    params = st.session_state.get("sig_params", {"rolling_window": 60, "z_threshold": 2.0})
+    return {
+        "name": st.session_state.get("sig_name", ""),
+        "target": st.session_state.get("sig_target", ""),
+        "engine": st.session_state.get("sig_engine", "KRWFlowBasketSignal"),
+        "description": st.session_state.get("sig_desc", ""),
+        "params": json.dumps(params, indent=2),
+    }
+
 def render_signal_radar_tab():
     st.title("🎯 Quantitative Signal Radar")
     st.markdown("Monitor live trading signals and configure new algorithmic strategies.")
@@ -110,13 +120,14 @@ def render_signal_radar_tab():
 
     with tab_create:
         st.subheader("Configure New Strategy")
+        prefill = _signal_prefill_defaults()
         
         with st.form("create_signal_form", clear_on_submit=True):
             col1, col2 = st.columns(2)
             
             with col1:
-                sig_name = st.text_input("Signal Name (e.g., 'KRW_Kalman_Flow')")
-                strat_type = st.selectbox("Strategy Engine", [
+                sig_name = st.text_input("Signal Name (e.g., 'KRW_Kalman_Flow')", value=prefill["name"])
+                engines = [
                     "KRWFlowBasketSignal",
                     "VolatilityRiskPremium",
                     "TermStructureCarry",
@@ -125,15 +136,16 @@ def render_signal_radar_tab():
                     "SpeculativePositioningExhaustion",
                     "MacroRegimeTrend",
                     "FXSkewReversion"
-                ])
+                ]
+                engine_index = engines.index(prefill["engine"]) if prefill["engine"] in engines else 0
+                strat_type = st.selectbox("Strategy Engine", engines, index=engine_index)
             
             with col2:
-                target_ticker = st.text_input("Target Ticker (e.g., 'KWN+1M Curncy')")
-                description = st.text_area("Description / Strategy Thesis")
+                target_ticker = st.text_input("Target Ticker (e.g., 'KWN+1M Curncy')", value=prefill["target"])
+                description = st.text_area("Description / Strategy Thesis", value=prefill["description"])
                 
             st.markdown("**Key Parameters (JSON format)**")
-            default_params = '{\n  "rolling_window": 60,\n  "z_threshold": 2.0\n}'
-            params_str = st.text_area("Parameters Map", value=default_params, height=100)
+            params_str = st.text_area("Parameters Map", value=prefill["params"], height=100)
             
             submitted = st.form_submit_button("Deploy Signal")
             

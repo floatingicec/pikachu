@@ -1,0 +1,409 @@
+import dash
+from dash import html, dcc, dash_table, callback_context
+from dash.dependencies import Input, Output, State, ALL
+import dash_bootstrap_components as dbc
+import pandas as pd
+import plotly.express as px
+import datetime as _dt
+
+from src.dash_app.app import app, background_callback_manager
+from src.dashboard.engines.portfolio_engine import PortfolioEngine
+from src.core.alert_engine import AlertEngine
+from src.core.llm_providers import ProviderConfig
+from src.core.agent_graph import run_agent_graph
+
+engine = PortfolioEngine()
+alert_engine = AlertEngine()
+
+def _fmt_money(x):
+    try:
+        return f"${x:,.2f}"
+    except Exception:
+        return x
+
+layout = html.Div([
+    html.H3("💼 Portfolio Management"),
+    html.Hr(),
+    
+    dbc.Row([
+        dbc.Col([
+            html.Label("Select Portfolio"),
+            dcc.Dropdown(id="portfolio-select", className="text-dark")
+        ], md=4),
+        dbc.Col([
+            dbc.Button("Refresh Market Data 🔄", id="portfolio-refresh-btn", color="secondary", className="mt-4")
+        ], md=3)
+    ], className="mb-4"),
+    
+    dbc.Tabs([
+        dbc.Tab(label="Blotter", tab_id="tab-blotter"),
+        dbc.Tab(label="P&L Dashboard", tab_id="tab-pnl"),
+        dbc.Tab(label="Risk Monitor", tab_id="tab-risk"),
+        dbc.Tab(label="Trade Journal", tab_id="tab-journal"),
+        dbc.Tab(label="Optimizer", tab_id="tab-opt"),
+        dbc.Tab(label="AI Analyst", tab_id="tab-ai"),
+    ], id="portfolio-tabs", active_tab="tab-blotter"),
+    
+    dcc.Loading(html.Div(id="portfolio-tab-content", className="mt-4"))
+])
+
+@app.callback(
+    Output("portfolio-select", "options"),
+    Output("portfolio-select", "value"),
+    Input("portfolio-tabs", "id") # Dummy input to trigger on load
+)
+def populate_portfolios(_):
+    portfolios_df = engine.get_portfolios()
+    if portfolios_df is None or portfolios_df.empty:
+        return [], None
+    options = [{"label": row["name"], "value": row["portfolio_id"]} for _, row in portfolios_df.iterrows()]
+    return options, options[0]["value"] if options else None
+
+@app.callback(
+    Output("portfolio-tab-content", "children"),
+    [Input("portfolio-tabs", "active_tab"), Input("portfolio-select", "value"), Input("portfolio-refresh-btn", "n_clicks")]
+)
+def render_portfolio_content(active_tab, portfolio_id, n_clicks):
+    if not portfolio_id:
+        return dbc.Alert("No portfolio selected or available.", color="warning")
+        
+    if active_tab == "tab-blotter":
+        mtm_df = engine.mark_to_market(portfolio_id)
+        if mtm_df.empty:
+            return dbc.Alert("No positions in this portfolio — add a trade in the Trade Journal tab to start.", color="info")
+            
+        display_cols = ["ticker", "asset_class", "quantity", "average_cost", "current_price", "price_source", "market_value", "unrealized_pnl", "realized_pnl"]
+        display_df = mtm_df[[c for c in display_cols if c in mtm_df.columns]].copy()
+        
+        missing = display_df.loc[display_df["current_price"].fillna(0) == 0, "ticker"].tolist()
+        missing_alert = dbc.Alert(f"⚠️ No live price for: {', '.join(missing)} — these rows show cost basis only.", color="warning") if missing else html.Div()
+        
+        for col in ["average_cost", "current_price", "market_value", "unrealized_pnl", "realized_pnl"]:
+            if col in display_df.columns:
+                display_df[col] = display_df[col].apply(lambda x: f"${x:,.2f}" if pd.notna(x) else "")
+        
+        table = dash_table.DataTable(
+            data=display_df.to_dict('records'),
+            columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in display_df.columns
+        ],
+            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
+            style_data_conditional=[
+                {'if': {'filter_query': '{unrealized_pnl} contains "-"', 'column_id': 'unrealized_pnl'}, 'color': 'red'},
+                {'if': {'filter_query': '{unrealized_pnl} > 0', 'column_id': 'unrealized_pnl'}, 'color': 'green'},
+                {'if': {'filter_query': '{realized_pnl} contains "-"', 'column_id': 'realized_pnl'}, 'color': 'red'},
+                {'if': {'filter_query': '{realized_pnl} > 0', 'column_id': 'realized_pnl'}, 'color': 'green'}
+            ]
+        )
+        
+        metrics = dbc.Row([
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Market Value", className="card-subtitle"), html.H4(_fmt_money(mtm_df["market_value"].sum()), className="text-primary")]))),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Unrealized PnL", className="card-subtitle"), html.H4(_fmt_money(mtm_df["unrealized_pnl"].sum()), className="text-success" if mtm_df["unrealized_pnl"].sum() >= 0 else "text-danger")]))),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Realized PnL", className="card-subtitle"), html.H4(_fmt_money(mtm_df["realized_pnl"].sum()), className="text-success" if mtm_df["realized_pnl"].sum() >= 0 else "text-danger")])))
+        ], className="mb-4")
+        
+        return html.Div([missing_alert, metrics, table])
+        
+    elif active_tab == "tab-pnl":
+        attribution = engine.get_pnl_attribution(portfolio_id)
+        if attribution:
+            attr_df = pd.DataFrame(list(attribution.items()), columns=["Asset Class", "Unrealized PnL"])
+            fig = px.bar(
+                attr_df, x="Asset Class", y="Unrealized PnL",
+                title="PnL by Asset Class", color="Unrealized PnL",
+                color_continuous_scale=px.colors.diverging.RdYlGn
+            )
+            fig.update_layout(template="plotly_dark", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
+            return html.Div([html.H4("PnL Attribution"), dcc.Graph(figure=fig)])
+        else:
+            return dbc.Alert("Not enough data for PnL attribution.", color="info")
+            
+    elif active_tab == "tab-risk":
+        current_positions = engine.mark_to_market(portfolio_id)
+        breaches = alert_engine.check_limits(portfolio_id, current_positions)
+        limits_div = dcc.Markdown(alert_engine.format_breach_report(breaches)) if breaches else dbc.Alert("✅ All risk limits are currently within acceptable bounds.", color="success")
+        
+        var_df = engine.compute_marginal_var(portfolio_id)
+        var_table = html.Div()
+        if var_df is not None and not var_df.empty:
+            show_cols = [c for c in ["ticker", "market_value", "Volatility (ann)", "Marginal_VaR"] if c in var_df.columns]
+            v_df = var_df[show_cols].copy()
+            for col in ["market_value", "Marginal_VaR"]:
+                if col in v_df.columns:
+                    v_df[col] = v_df[col].apply(lambda x: f"${x:,.2f}" if pd.notna(x) else "")
+            if "Volatility (ann)" in v_df.columns:
+                v_df["Volatility (ann)"] = v_df["Volatility (ann)"].apply(lambda x: f"{x:.2%}" if pd.notna(x) else "")
+                
+            var_table = dash_table.DataTable(
+                data=v_df.to_dict('records'), columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if v_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in v_df.columns
+        ],
+                style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
+            )
+        else:
+            var_table = dbc.Alert("No VaR data — add positions with market data to enable.", color="info")
+            
+        greeks_df = engine.compute_greeks(portfolio_id)
+        greeks_table = html.Div()
+        if greeks_df is not None and not greeks_df.empty:
+            g_df = greeks_df.copy()
+            for col in ["Delta", "Theta_Drift", "Vega"]:
+                if col in g_df.columns: g_df[col] = g_df[col].apply(lambda x: f"${x:,.2f}" if pd.notna(x) else "")
+            if "Beta" in g_df.columns: g_df["Beta"] = g_df["Beta"].apply(lambda x: f"{x:.3f}" if pd.notna(x) else "")
+            greeks_table = dash_table.DataTable(
+                data=g_df.to_dict('records'), columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if g_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in g_df.columns
+        ],
+                style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
+            )
+            
+        stress_div = html.Div([
+            html.H5("Interactive Stress Testing"),
+            html.P("Apply macro shock scenarios directly to the active portfolio to compute stressed PnL."),
+            dbc.Row([
+                dbc.Col([
+                    html.Label("Select Macro Scenario"),
+                    dcc.Dropdown(
+                        id="portfolio-stress-select",
+                        options=[
+                            {"label": "1987 Black Monday", "value": "1987"},
+                            {"label": "2008 Lehman Collapse", "value": "2008"},
+                            {"label": "COVID-19 Shock", "value": "covid"},
+                            {"label": "Inflation / +100bps Rates", "value": "inflation"},
+                            {"label": "Soft Landing / Base Case", "value": "soft_landing"}
+                        ],
+                        value="2008",
+                        className="text-dark"
+                    )
+                ], md=6),
+                dbc.Col([
+                    dbc.Button("Run Stress Test", id="portfolio-stress-btn", color="primary", className="mt-4")
+                ], md=4)
+            ]),
+            dcc.Loading(html.Div(id="portfolio-stress-results", className="mt-4"))
+        ])
+            
+        return html.Div([
+            html.H4("Risk & Limits"), limits_div, html.Hr(),
+            html.H5("Marginal VaR (1-day, 95%)"), var_table, html.Br(),
+            html.H5("Position Sensitivities"), greeks_table, html.Hr(),
+            stress_div
+        ])
+        
+    elif active_tab == "tab-journal":
+        trades_df = engine.get_trades(portfolio_id, limit=100)
+        trades_table = dbc.Alert("No trades recorded for this portfolio yet.", color="info")
+        if trades_df is not None and not trades_df.empty:
+            t_df = trades_df.copy()
+            if "quantity" in t_df.columns: t_df["quantity"] = t_df["quantity"].apply(lambda x: f"{x:,.2f}" if pd.notna(x) else "")
+            if "price" in t_df.columns: t_df["price"] = t_df["price"].apply(lambda x: f"${x:,.4f}" if pd.notna(x) else "")
+            trades_table = dash_table.DataTable(
+                data=t_df.to_dict('records'), columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if t_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in t_df.columns
+        ],
+                style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
+            )
+            
+        return html.Div([
+            html.H4("Enter New Trade"),
+            dbc.Row([
+                dbc.Col([html.Label("Ticker"), dbc.Input(id="tj-ticker", type="text")]),
+                dbc.Col([html.Label("Type"), dcc.Dropdown(id="tj-type", options=[{"label": x, "value": x} for x in ["BUY", "SELL", "SHORT", "COVER"]], value="BUY", className="text-dark")]),
+                dbc.Col([html.Label("Quantity"), dbc.Input(id="tj-qty", type="number", min=0, step=1)]),
+                dbc.Col([html.Label("Price"), dbc.Input(id="tj-price", type="number", min=0, step=0.01)])
+            ]),
+            dbc.Row([
+                dbc.Col([html.Label("Notes"), dbc.Textarea(id="tj-notes")]),
+                dbc.Col([dbc.Button("Record Trade", id="tj-submit", color="primary", className="w-100 mt-4")])
+            ], className="mt-2"),
+            html.Div(id="tj-status", className="mt-2"),
+            html.Hr(),
+            html.H4("Recent Trades"),
+            trades_table
+        ])
+        
+    elif active_tab == "tab-opt":
+        return html.Div([
+            html.H4("Algorithmic Portfolio Rebalancing"),
+            html.P("Run Mean-Variance (Markowitz) optimization to compute optimal position weights."),
+            html.Label("Target Portfolio Volatility (%)"),
+            dcc.Slider(id="opt-vol", min=5, max=30, value=10, step=1, className="mb-4"),
+            dbc.Button("Generate Rebalancing Plan", id="opt-gen-btn", color="primary"),
+            dcc.Loading(html.Div(id="opt-results", className="mt-4"))
+        ])
+        
+    elif active_tab == "tab-ai":
+        return html.Div([
+            html.H4("Agentic Research Synthesis"),
+            html.P("Synthesize macro news and current portfolio positions using the LLM Analyst."),
+            dbc.Textarea(id="ai-news-input", placeholder="e.g. Fed unexpectedly cuts rates by 50bps.", value="Fed unexpectedly cuts rates by 50bps.", style={"height": "100px"}),
+            dbc.Button("Generate Impact Alert", id="ai-generate-btn", color="primary", className="mt-3"),
+            dcc.Loading(html.Div(id="ai-results", className="mt-4"))
+        ])
+
+@app.callback(
+    Output("tj-status", "children"),
+    Input("tj-submit", "n_clicks"),
+    [State("portfolio-select", "value"), State("tj-ticker", "value"), State("tj-type", "value"), State("tj-qty", "value"), State("tj-price", "value"), State("tj-notes", "value")]
+)
+def submit_trade(n_clicks, portfolio_id, ticker, trade_type, quantity, price, notes):
+    if not n_clicks: return html.Div()
+    if not ticker: return dbc.Alert("Ticker is required.", color="danger")
+    if not quantity or not price: return dbc.Alert("Quantity and Price are required.", color="danger")
+    
+    ok = engine.add_trade(portfolio_id, ticker, trade_type, quantity, price, notes or "")
+    if ok:
+        return dbc.Alert(f"Trade for {quantity} {ticker} @ {price} recorded.", color="success")
+    return dbc.Alert("Failed to record trade — database unavailable.", color="danger")
+
+@app.callback(
+    Output("opt-results", "children"),
+    Input("opt-gen-btn", "n_clicks"),
+    [State("portfolio-select", "value"), State("opt-vol", "value")]
+)
+def generate_rebalance(n_clicks, portfolio_id, target_vol):
+    if not n_clicks: return html.Div()
+    rebal_df = engine.generate_rebalance_trades(portfolio_id, target_vol / 100.0)
+    if rebal_df is not None and not rebal_df.empty:
+        r_df = rebal_df.copy()
+        r_df["target_weight"] = r_df["target_weight"].apply(lambda x: f"{x:.2%}")
+        r_df["current_weight"] = r_df["current_weight"].apply(lambda x: f"{x:.2%}")
+        r_df["estimated_value"] = r_df["estimated_value"].apply(lambda x: f"${x:,.2f}")
+        table = dash_table.DataTable(
+            data=r_df.to_dict('records'), columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if r_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in r_df.columns
+        ],
+            style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
+        )
+        return html.Div([
+            dbc.Alert("Optimization Complete.", color="success"), table,
+            dbc.Alert("Note: Execution from UI not implemented in Dash MVP yet.", color="warning", className="mt-2")
+        ])
+    return dbc.Alert("Portfolio is already optimal or insufficient data for covariance matrix.", color="info")
+
+@app.callback(
+    Output("ai-results", "children"),
+    Input("ai-generate-btn", "n_clicks"),
+    [State("portfolio-select", "value"), State("ai-news-input", "value")]
+)
+def generate_ai_alert(n_clicks, portfolio_id, news_input):
+    if not n_clicks: return html.Div()
+    if not news_input: return dbc.Alert("News input is empty.", color="danger")
+    try:
+        mtm_df = engine.mark_to_market(portfolio_id)
+        positions_str = "Empty Portfolio"
+        if not mtm_df.empty:
+            positions_str = mtm_df[["ticker", "quantity", "market_value"]].to_string()
+            
+        system_prompt = "You are a portfolio management AI analyst. Evaluate the market news against the current portfolio positions and provide a concise, bulleted Impact Alert summarizing risks and recommended actions."
+        user_prompt = f"News: {news_input}\n\nCurrent Positions:\n{positions_str}"
+        
+        config = ProviderConfig(provider="openai", model="gpt-4o")
+        messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
+        final_text, _ = run_agent_graph(messages, config)
+        return html.Div([dbc.Alert("Synthesis Complete", color="success"), dcc.Markdown(final_text)])
+    except Exception as e:
+        return dbc.Alert(f"Failed to generate alert: {e}", color="danger")
+
+@app.callback(
+    Output("portfolio-stress-results", "children"),
+    Input("portfolio-stress-btn", "n_clicks"),
+    [State("portfolio-select", "value"), State("portfolio-stress-select", "value")],
+    prevent_initial_call=True
+)
+def run_portfolio_stress_test(n_clicks, portfolio_id, scen_val):
+    if not n_clicks: return dash.no_update
+    
+    current_positions = engine.mark_to_market(portfolio_id)
+    if current_positions.empty:
+        return dbc.Alert("Portfolio is empty.", color="warning")
+        
+    try:
+        from src.risk.scenario_engine import ScenarioShock, TradeIdea
+        from src.risk.scenario_pricer import price_trade
+        from src.dashboard.engines.portfolio_engine import parse_option_ticker
+
+        st_scenarios = [
+            ScenarioShock("1987", 0.05, {"Equity": -20.0, "Fixed Income": -100.0, "FX": 5.0}),
+            ScenarioShock("2008", 0.10, {"Equity": -30.0, "Fixed Income": -200.0, "FX": 10.0}),
+            ScenarioShock("covid", 0.10, {"Equity": -15.0, "Fixed Income": -150.0, "FX": 8.0}),
+            ScenarioShock("inflation", 0.30, {"Equity": -5.0, "Fixed Income": 100.0, "FX": -2.0}),
+            ScenarioShock("soft_landing", 0.45, {"Equity": 5.0, "Fixed Income": 10.0, "FX": 1.0})
+        ]
+        
+        sel_scen = next(s for s in st_scenarios if s.name == scen_val)
+        
+        total_stress_pnl = 0.0
+        stress_details = []
+
+        for _, row in current_positions.iterrows():
+            tk = row["ticker"]
+            ac = str(row["asset_class"]).title() if pd.notna(row["asset_class"]) else "Equity"
+            mv = float(row["market_value"])
+            qty = float(row["quantity"])
+            
+            shock_val = sel_scen.shocks.get(ac, sel_scen.shocks.get("Equity", 0.0))
+            
+            opt_data = parse_option_ticker(tk)
+            if opt_data:
+                trade = TradeIdea(
+                    name=tk, instrument=opt_data["underlying"], asset_class=ac.lower(),
+                    direction=1.0 if qty >= 0 else -1.0, notional=abs(qty * opt_data["strike"]),
+                    instrument_type="Option", strike=opt_data["strike"],
+                    expiry=opt_data["expiry"], option_type=opt_data["type"]
+                )
+                s_custom = ScenarioShock(sel_scen.name, sel_scen.probability, {opt_data["underlying"]: shock_val})
+            else:
+                trade = TradeIdea(
+                    name=tk, instrument=tk, asset_class=ac.lower(),
+                    direction=1.0 if qty >= 0 else -1.0, notional=abs(mv),
+                    instrument_type="Spot", sensitivity=1.0
+                )
+                s_custom = ScenarioShock(sel_scen.name, sel_scen.probability, {tk: shock_val})
+
+            res = price_trade(trade, [s_custom])
+            pnl = res.pnl_by_scenario.get(sel_scen.name, 0.0)
+            
+            if ac == "Fixed Income":
+                duration = float(row.get("duration", 5.0)) if pd.notna(row.get("duration", 5.0)) else 5.0
+                pnl = (mv * (shock_val / 100.0) * -duration)
+                
+            total_stress_pnl += pnl
+            stress_details.append({
+                "Position": tk,
+                "Asset Class": ac,
+                "Market Value": mv,
+                "Applied Shock (%)": shock_val,
+                "Stressed PnL": pnl
+            })
+            
+        df_stress = pd.DataFrame(stress_details)
+        total_mv = df_stress["Market Value"].sum()
+        
+        for col in ["Market Value", "Stressed PnL"]:
+            df_stress[col] = df_stress[col].apply(lambda x: f"${x:,.2f}")
+            
+        table = dash_table.DataTable(
+            data=df_stress.to_dict('records'), columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df_stress[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in df_stress.columns
+        ],
+            style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
+        )
+        
+        pct_change = (total_stress_pnl/total_mv)*100 if total_mv else 0
+        summary_div = dbc.Alert([
+            html.H5(f"Stressed PnL: ${total_stress_pnl:,.2f} ({pct_change:.1f}%)"),
+            html.H6(f"Post-Shock NPV: ${(total_mv + total_stress_pnl):,.2f}")
+        ], color="danger" if total_stress_pnl < 0 else "success")
+        
+        return html.Div([summary_div, table])
+
+    except Exception as e:
+        return dbc.Alert(f"Stress test failed: {e}", color="danger")

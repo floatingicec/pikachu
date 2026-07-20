@@ -56,10 +56,16 @@ def render_backtest_tab():
         
         # 1. Asset selection
         available_symbols = get_available_symbols()
+        prefill_symbol = st.session_state.get("bt_symbol")
+        symbol_index = 0
+        if prefill_symbol in available_symbols:
+            symbol_index = available_symbols.index(prefill_symbol)
+        elif "EURUSD Curncy" in available_symbols:
+            symbol_index = available_symbols.index("EURUSD Curncy")
         selected_symbol = st.selectbox(
             "Ticker Symbol",
             options=available_symbols,
-            index=available_symbols.index('EURUSD Curncy') if 'EURUSD Curncy' in available_symbols else 0,
+            index=symbol_index,
             help="Select historical pricing series from MariaDB daily_prices table."
         )
         
@@ -71,13 +77,8 @@ def render_backtest_tab():
         end_date = st.date_input("End Date", value=max_end_date, min_value=start_date, max_value=max_end_date)
         
         # 3. Strategy Selection
-        strategy_display = st.selectbox(
-            "Strategy Type",
-            options=["SMA Crossover", "RSI Oscillator", "Momentum", "Mean Reversion", "Price Breakout", "KRW Idiosyncratic Flow Basket", "Volatility Risk Premium", "Global Rates PCA (Yield Curve)", "Cross-FX Cointegration (VECM)"],
-            index=0,
-            help="SMA Crossover: trend following | RSI: counter-trend mean reversion | Momentum: trend strength | Mean Reversion: Bollinger Bands | Price Breakout: channel breakout | KRW Flow Basket: Idiosyncratic flow residual | Vol Risk Premium: VRP strategies | Global Rates PCA: Yield curve level/slope changes | Cross-FX VECM: Statistical arbitrage between two cointegrated pairs."
-        )
-        
+        prefill_strategy = st.session_state.get("bt_strategy")
+        strategy_display_options = ["SMA Crossover", "RSI Oscillator", "Momentum", "Mean Reversion", "Price Breakout", "KRW Idiosyncratic Flow Basket", "Volatility Risk Premium", "Global Rates PCA (Yield Curve)", "Cross-FX Cointegration (VECM)"]
         strategy_mapping = {
             "SMA Crossover": "sma_crossover",
             "RSI Oscillator": "rsi_oscillator",
@@ -89,40 +90,57 @@ def render_backtest_tab():
             "Global Rates PCA (Yield Curve)": "global_rates_pca",
             "Cross-FX Cointegration (VECM)": "cross_fx_vecm"
         }
+        strategy_index = next(
+            (
+                idx
+                for idx, label in enumerate(strategy_display_options)
+                if strategy_mapping[label] == prefill_strategy
+            ),
+            0,
+        )
+        strategy_display = st.selectbox(
+            "Strategy Type",
+            options=strategy_display_options,
+            index=strategy_index,
+            help="SMA Crossover: trend following | RSI: counter-trend mean reversion | Momentum: trend strength | Mean Reversion: Bollinger Bands | Price Breakout: channel breakout | KRW Flow Basket: Idiosyncratic flow residual | Vol Risk Premium: VRP strategies | Global Rates PCA: Yield curve level/slope changes | Cross-FX VECM: Statistical arbitrage between two cointegrated pairs."
+        )
         internal_strategy = strategy_mapping[strategy_display]
+        prefill_params = st.session_state.get("bt_params", {}) if internal_strategy == prefill_strategy else {}
+        if st.session_state.get("bt_validation_note"):
+            st.info(st.session_state["bt_validation_note"])
         
         # 4. Strategy Parameters (Dynamic Sliders)
         st.markdown("##### Parameters")
         params = {}
         if strategy_display == "SMA Crossover":
-            params["fast_period"] = st.slider("Fast SMA Period", min_value=2, max_value=100, value=10)
-            params["slow_period"] = st.slider("Slow SMA Period", min_value=5, max_value=200, value=20)
+            params["fast_period"] = st.slider("Fast SMA Period", min_value=2, max_value=100, value=int(prefill_params.get("fast_period", 10)))
+            params["slow_period"] = st.slider("Slow SMA Period", min_value=5, max_value=200, value=int(prefill_params.get("slow_period", 20)))
             if params["fast_period"] >= params["slow_period"]:
                 st.warning("Fast period should be less than Slow period.")
         elif strategy_display == "RSI Oscillator":
-            params["rsi_period"] = st.slider("RSI Lookback Period", min_value=2, max_value=50, value=14)
-            params["upper_bound"] = st.slider("Overbought Threshold", min_value=50, max_value=95, value=70)
-            params["lower_bound"] = st.slider("Oversold Threshold", min_value=5, max_value=50, value=30)
+            params["rsi_period"] = st.slider("RSI Lookback Period", min_value=2, max_value=50, value=int(prefill_params.get("rsi_period", 14)))
+            params["upper_bound"] = st.slider("Overbought Threshold", min_value=50, max_value=95, value=int(prefill_params.get("upper_bound", 70)))
+            params["lower_bound"] = st.slider("Oversold Threshold", min_value=5, max_value=50, value=int(prefill_params.get("lower_bound", 30)))
         elif strategy_display == "Momentum":
-            params["mom_period"] = st.slider("Momentum Lookback Period", min_value=2, max_value=50, value=10)
-            params["threshold"] = st.slider("Momentum Threshold (%)", min_value=0.0, max_value=5.0, value=0.2, step=0.1) / 100.0
+            params["mom_period"] = st.slider("Momentum Lookback Period", min_value=2, max_value=50, value=int(prefill_params.get("mom_period", 10)))
+            params["threshold"] = st.slider("Momentum Threshold (%)", min_value=0.0, max_value=5.0, value=float(prefill_params.get("threshold", 0.002)) * 100.0, step=0.1) / 100.0
             st.caption("Note: Lower price assets like EURUSD require smaller thresholds.")
         elif strategy_display == "Mean Reversion":
-            params["bb_period"] = st.slider("Bollinger Band Period", min_value=5, max_value=100, value=20)
-            params["bb_std"] = st.slider("Band Width (Std Dev)", min_value=0.5, max_value=4.0, value=2.0, step=0.1)
+            params["bb_period"] = st.slider("Bollinger Band Period", min_value=5, max_value=100, value=int(prefill_params.get("bb_period", 20)))
+            params["bb_std"] = st.slider("Band Width (Std Dev)", min_value=0.5, max_value=4.0, value=float(prefill_params.get("bb_std", 2.0)), step=0.1)
         elif strategy_display == "Price Breakout":
-            params["lookback"] = st.slider("Channel Lookback Period", min_value=5, max_value=100, value=20)
+            params["lookback"] = st.slider("Channel Lookback Period", min_value=5, max_value=100, value=int(prefill_params.get("lookback", 20)))
         elif strategy_display == "KRW Idiosyncratic Flow Basket":
             params["method"] = st.selectbox("Residual Engine", options=["ridge", "pca", "kalman"], index=0)
             params["rolling_window"] = st.slider("Beta Rolling Window", min_value=20, max_value=252, value=60)
             params["z_window"] = st.slider("Z-Score Window", min_value=10, max_value=100, value=21)
         elif strategy_display == "Volatility Risk Premium":
-            params["rv_window"] = st.slider("Realized Vol Window", min_value=10, max_value=100, value=20)
-            params["z_threshold"] = st.slider("Z-Score Entry Threshold", min_value=1.0, max_value=4.0, value=1.5, step=0.1)
+            params["rv_window"] = st.slider("Realized Vol Window", min_value=10, max_value=100, value=int(prefill_params.get("rv_window", 20)))
+            params["z_threshold"] = st.slider("Z-Score Entry Threshold", min_value=1.0, max_value=4.0, value=float(prefill_params.get("z_threshold", 1.5)), step=0.1)
         elif strategy_display == "Global Rates PCA (Yield Curve)":
-            params["rolling_window"] = st.slider("Rolling Window", min_value=30, max_value=252, value=120)
-            params["variance_threshold"] = st.slider("Variance Threshold", min_value=0.80, max_value=0.99, value=0.95, step=0.01)
-            params["z_window"] = st.slider("Z-Score Window", min_value=20, max_value=120, value=60)
+            params["rolling_window"] = st.slider("Rolling Window", min_value=30, max_value=252, value=int(prefill_params.get("rolling_window", 120)))
+            params["variance_threshold"] = st.slider("Variance Threshold", min_value=0.80, max_value=0.99, value=float(prefill_params.get("variance_threshold", 0.95)), step=0.01)
+            params["z_window"] = st.slider("Z-Score Window", min_value=20, max_value=120, value=int(prefill_params.get("z_window", 60)))
         elif strategy_display == "Cross-FX Cointegration (VECM)":
             params["window"] = st.slider("Cointegration Lookback Window", min_value=30, max_value=252, value=90)
             params["z_threshold"] = st.slider("Z-Score Threshold", min_value=1.0, max_value=3.0, value=2.0, step=0.1)
@@ -181,194 +199,8 @@ def render_backtest_tab():
         if run_clicked or result_key not in st.session_state:
             # Recreate strategy instance with selected parameters to bypass engine parameter binding limit
             try:
-                # Patch custom strategies if they are not in the registry
-                if internal_strategy == "krw_flow":
-                    # For custom strategies that don't inherit from backtest.strategy.Strategy,
-                    # we must adapt them to output a compatible signal dataframe.
-                    from src.strategies.krw_flow_basket import KRWFlowBasketSignal
-                    
-                    # Create a wrapper that acts like a proper Strategy
-                    from backtest.strategy import Strategy
-                    
-                    class KRWFlowAdapter(Strategy):
-                        def __init__(self, params):
-                            super().__init__("KRWFlowBasket", params)
-                            self.krw_model = KRWFlowBasketSignal(rolling_window=params.get("rolling_window", 60))
-                            self.method = params.get("method", "ridge")
-                            self.z_window = params.get("z_window", 21)
-                            
-                        def generate_signals(self, data=None):
-                            # In real life, we would use data to fetch kospfnet too
-                            # For the mock/UAT, we will fake a kospfnet flow with random normal distribution
-                            # if it's not present in the data
-                            df = data if data is not None else self.data
-                            try:
-                                from src.dashboard.utils import get_table_data
-                                flow_data = get_table_data('pikachu_v2', 'macro_data', limit=2000)
-                                if not flow_data.empty and "KOSPFNET Index" in flow_data.columns:
-                                    if 'datetime' in flow_data.columns:
-                                        flow_data = flow_data.set_index('datetime')
-                                    df_kospfnet = flow_data["KOSPFNET Index"].reindex(df.index).ffill().fillna(0)
-                                else:
-                                    raise ValueError("Missing data")
-                            except Exception:
-                                # Fallback zero series
-                                df_kospfnet = pd.Series(np.random.normal(0, 100, len(df.index)), index=df.index)
-                            
-                            # Generate the signal
-                            df_sig = self.krw_model.generate_flow_signal(df, df_kospfnet, 
-                                                                         method=self.method, 
-                                                                         z_window=self.z_window)
-                            
-                            # Convert target_position back into a signal series the backtester expects
-                            signals = pd.DataFrame(index=df.index)
-                            signals['signal'] = 0
-                            
-                            if 'target_position' in df_sig.columns:
-                                pos = df_sig['target_position']
-                                # Simple logic: diff the target position to find buys/sells
-                                pos_change = pos.diff().fillna(0)
-                                signals.loc[pos_change > 0, 'signal'] = 1  # Buy
-                                signals.loc[pos_change < 0, 'signal'] = -1 # Sell
-                                
-                            self.signals = signals
-                            return signals
-                            
-                    strategy_instance = KRWFlowAdapter(params)
-                elif internal_strategy == "vol_risk":
-                    from backtest.strategy import Strategy
-                    from src.strategies.vol_risk_premium import VolatilityRiskPremium
-                    
-                    class VRPAdapter(Strategy):
-                        def __init__(self, params):
-                            super().__init__("VolRiskPremium", params)
-                            self.vrp_model = VolatilityRiskPremium(
-                                rv_window=params.get("rv_window", 20), 
-                                z_threshold=params.get("z_threshold", 1.5)
-                            )
-                            
-                        def generate_signals(self, data=None):
-                            df = data if data is not None else self.data
-                            try:
-                                # Example proxy for implied vol
-                                vol_data = data_loader.get_history(["VIX Index"], df.index[0], df.index[-1], return_clean_names=False)
-                                if "VIX Index" in vol_data.columns:
-                                    df_implied_vol = vol_data["VIX Index"].reindex(df.index).ffill().fillna(15.0)
-                                else:
-                                    raise ValueError("Missing data")
-                            except Exception:
-                                df_implied_vol = df['close_price'].pct_change().rolling(20).std() * np.sqrt(252) * 100
-                                df_implied_vol = df_implied_vol.fillna(15.0)
-                            
-                            df_sig = self.vrp_model.generate_signal(df['close_price'], df_implied_vol)
-                            
-                            signals = pd.DataFrame(index=df.index)
-                            signals['signal'] = 0
-                            
-                            if 'target_position' in df_sig.columns:
-                                pos = df_sig['target_position']
-                                pos_change = pos.diff().fillna(0)
-                                signals.loc[pos_change > 0, 'signal'] = 1  # Buy
-                                signals.loc[pos_change < 0, 'signal'] = -1 # Sell
-                                
-                            self.signals = signals
-                            return signals
-                            
-                    strategy_instance = VRPAdapter(params)
-                elif internal_strategy == "global_rates_pca":
-                    from backtest.strategy import Strategy
-                    from src.strategies.global_rates_pca import GlobalRatesPCA
-                    
-                    class GlobalRatesPCAAdapter(Strategy):
-                        def __init__(self, params):
-                            super().__init__("GlobalRatesPCA", params)
-                            self.pca_model = GlobalRatesPCA(
-                                rolling_window=params.get("rolling_window", 120),
-                                variance_threshold=params.get("variance_threshold", 0.95),
-                                z_window=params.get("z_window", 60)
-                            )
-                            
-                        def generate_signals(self, data=None):
-                            df = data if data is not None else self.data
-                            
-                            # Fetch actual US Treasury yield curve data
-                            tenors = ['1Y', '2Y', '3Y', '5Y', '7Y', '10Y', '30Y']
-                            tickers = [f"USGG{t} Index" for t in tenors]
-                            try:
-                                yields_data = data_loader.get_history(tickers, df.index[0], df.index[-1], return_clean_names=False)
-                                df_yields = yields_data.reindex(df.index).ffill().fillna(0)
-                                df_yields.columns = [f"yield_{t}" for t in tenors]
-                            except Exception:
-                                # Fallback proxy if data is unavailable
-                                df_yields = pd.DataFrame(0.0, index=df.index, columns=[f"yield_{t}" for t in tenors])
-                            
-                            # Generate the signal
-                            df_sig = self.pca_model.generate_signal(df_yields)
-                            
-                            signals = pd.DataFrame(index=df.index)
-                            signals['signal'] = 0
-                            
-                            if 'target_position' in df_sig.columns:
-                                pos = df_sig['target_position']
-                                pos_change = pos.diff().fillna(0)
-                                signals.loc[pos_change > 0, 'signal'] = 1  # Buy
-                                signals.loc[pos_change < 0, 'signal'] = -1 # Sell
-                                
-                            self.signals = signals
-                            return signals
-                            
-                    strategy_instance = GlobalRatesPCAAdapter(params)
-                elif internal_strategy == "cross_fx_vecm":
-                    from backtest.strategy import Strategy
-                    from src.strategies.cross_fx_vecm import CrossFXCointegration
-                    
-                    class CrossFXVECMAdapter(Strategy):
-                        def __init__(self, params):
-                            super().__init__("CrossFXVECM", params)
-                            self.vecm_model = CrossFXCointegration(
-                                window=params.get("window", 90),
-                                z_threshold=params.get("z_threshold", 2.0)
-                            )
-                            self.leg2_symbol = params.get("leg2")
-                            self.leg1_symbol = selected_symbol
-                            
-                        def generate_signals(self, data=None):
-                            # We need both legs' data
-                            df_leg1 = data if data is not None else self.data
-                            df_leg2 = bt_data.get_symbol_data(self.leg2_symbol)
-                            
-                            # Align data
-                            df_aligned = pd.DataFrame(index=df_leg1.index)
-                            df_aligned[self.leg1_symbol] = df_leg1['close_price']
-                            df_aligned[self.leg2_symbol] = df_leg2['close_price']
-                            
-                            # Forward fill any missing prices in the hedge leg
-                            df_aligned = df_aligned.ffill().dropna()
-                            
-                            # Generate signal
-                            df_sig = self.vecm_model.generate_signal(
-                                df_aligned, 
-                                leg1=self.leg1_symbol, 
-                                leg2=self.leg2_symbol
-                            )
-                            
-                            signals = pd.DataFrame(index=df_leg1.index)
-                            signals['signal'] = 0
-                            
-                            if 'target_position' in df_sig.columns:
-                                pos = df_sig['target_position']
-                                # Re-index back to match data
-                                pos = pos.reindex(signals.index).ffill().fillna(0)
-                                pos_change = pos.diff().fillna(0)
-                                signals.loc[pos_change > 0, 'signal'] = 1  # Buy
-                                signals.loc[pos_change < 0, 'signal'] = -1 # Sell
-                                
-                            self.signals = signals
-                            return signals
-                            
-                    strategy_instance = CrossFXVECMAdapter(params)
-                else:
-                    strategy_instance = create_strategy(internal_strategy, params)
+                from src.strategies.backtest_adapters import create_strategy_with_adapters
+                strategy_instance = create_strategy_with_adapters(internal_strategy, params, bt_data, selected_symbol)
                 
                 # Perform backtest run
                 with st.spinner("Executing backtest calculations..."):
@@ -497,32 +329,8 @@ def render_backtest_tab():
             
             if opt_run:
                 # Define grids based on Strategy
-                grid = {}
-                if internal_strategy == "sma_crossover":
-                    grid = {
-                        "fast_period": [5, 10, 15, 20],
-                        "slow_period": [20, 30, 50, 100]
-                    }
-                elif internal_strategy == "rsi_oscillator":
-                    grid = {
-                        "rsi_period": [7, 14, 21],
-                        "upper_bound": [65, 70, 75, 80],
-                        "lower_bound": [20, 25, 30, 35]
-                    }
-                elif internal_strategy == "momentum":
-                    grid = {
-                        "mom_period": [5, 10, 15, 20],
-                        "threshold": [0.001, 0.002, 0.005, 0.010]
-                    }
-                elif internal_strategy == "mean_reversion":
-                    grid = {
-                        "bb_period": [10, 20, 30, 50],
-                        "bb_std": [1.5, 2.0, 2.5]
-                    }
-                elif internal_strategy == "breakout":
-                    grid = {
-                        "lookback": [10, 20, 30, 50]
-                    }
+                from src.strategies.backtest_adapters import get_strategy_grid
+                grid = get_strategy_grid(internal_strategy)
                     
                 st.markdown(f"Running grid search sweep over **{np.prod([len(v) for v in grid.values()])} configurations**...")
                 

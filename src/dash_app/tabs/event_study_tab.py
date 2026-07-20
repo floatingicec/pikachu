@@ -1,0 +1,192 @@
+import dash
+from dash import html, dcc, dash_table, callback_context
+from dash.dependencies import Input, Output, State
+import dash_bootstrap_components as dbc
+import plotly.graph_objects as go
+import pandas as pd
+from datetime import datetime
+
+from src.dash_app.app import app
+from src.backtest.event_study_engine import EventStudyEngine
+from src.dashboard.utils import apply_plotly_theme
+
+layout = html.Div([
+    html.H3("🎯 World-Class Multi-Asset Trade P&L Vector Analyzer"),
+    html.P("Quantify complete realized Spot + Carry/Roll P&L vectors across asset classes following historical events.", className="text-muted"),
+    html.Hr(),
+    
+    dbc.Row([
+        dbc.Col([
+            html.Label("Asset Class"),
+            dcc.Dropdown(id="ev-asset-class", options=[
+                {"label": "FX", "value": "FX"},
+                {"label": "Commodities", "value": "Commodities"},
+                {"label": "Equities", "value": "Equities"}
+            ], value="FX", className="text-dark mb-3"),
+            
+            html.Label("Ticker"),
+            dcc.Dropdown(id="ev-ticker", options=[], className="text-dark mb-3")
+        ], md=4),
+        dbc.Col([
+            html.Label("Direction"),
+            dcc.RadioItems(id="ev-dir", options=[
+                {"label": " Long", "value": "Long"},
+                {"label": " Short", "value": "Short"}
+            ], value="Long", className="mb-3", inputStyle={"margin-right": "5px"}),
+            
+            html.Label("Holding Horizon (Months)"),
+            dcc.Slider(id="ev-horizon", min=1, max=6, step=1, value=3, marks={i: str(i) for i in range(1, 7)})
+        ], md=4),
+        dbc.Col([
+            html.Label("Trigger Event Type"),
+            dcc.Dropdown(id="ev-type", options=[
+                {"label": "Central Bank Rate Changes", "value": "Central Bank Rate Changes"},
+                {"label": "Macro Surprise Peak (>1.5)", "value": "Macro Surprise Peak (>1.5)"},
+                {"label": "Custom Event Dates", "value": "Custom Event Dates"}
+            ], value="Central Bank Rate Changes", className="text-dark mb-3"),
+            
+            html.Div(id="ev-custom-input-container"),
+            
+            html.Label("Daily Roll pricing Cut", className="mt-2"),
+            dcc.Dropdown(id="ev-cut", options=[
+                {"label": "9am_london", "value": "9am_london"},
+                {"label": "4pm_london", "value": "4pm_london"},
+                {"label": "5pm_ny", "value": "5pm_ny"}
+            ], value="5pm_ny", className="text-dark mb-3")
+        ], md=4)
+    ]),
+    
+    dbc.Button("🚀 Run Vector Backtest", id="ev-run-btn", color="primary", className="w-100 my-4"),
+    
+    html.Div(id="ev-results-container", children=dbc.Alert("Select configuration and Run Backtest.", color="info"))
+])
+
+@app.callback(
+    [Output("ev-ticker", "options"), Output("ev-ticker", "value")],
+    Input("ev-asset-class", "value")
+)
+def update_tickers(asset_class):
+    if asset_class == "FX":
+        opts = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "NZDUSD", "USDSGD", "USDKRW"]
+        return [{"label": t, "value": t} for t in opts], "USDJPY"
+    elif asset_class == "Commodities":
+        opts = ["GOLD", "SILVER", "COPPER", "ALUMINUM", "CO2"]
+        return [{"label": t, "value": t} for t in opts], "GOLD"
+    else:
+        opts = ["SPX", "NASDAQ", "HSI", "KOSPI"]
+        return [{"label": t, "value": t} for t in opts], "SPX"
+
+@app.callback(
+    Output("ev-custom-input-container", "children"),
+    Input("ev-type", "value")
+)
+def update_custom_input(event_type):
+    if event_type == "Custom Event Dates":
+        return html.Div([
+            html.Label("Custom Dates (YYYY-MM-DD, comma separated)"),
+            dbc.Textarea(id="ev-custom-dates", value="2022-06-15, 2023-05-03, 2024-01-19", className="mb-2")
+        ])
+    return html.Div()
+
+@app.callback(
+    Output("ev-results-container", "children"),
+    Input("ev-run-btn", "n_clicks"),
+    [State("ev-asset-class", "value"), State("ev-ticker", "value"),
+     State("ev-dir", "value"), State("ev-horizon", "value"),
+     State("ev-type", "value"), State("ev-cut", "value"),
+     State("ev-custom-dates", "value")]
+)
+def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, cut, custom_dates):
+    if not n_clicks:
+        return dash.no_update
+        
+    if ev_type == "Central Bank Rate Changes":
+        trigger_dates = [
+            "2022-03-16", "2022-05-04", "2022-06-15", "2022-07-27", 
+            "2022-09-21", "2022-11-02", "2022-12-14", "2023-02-01", 
+            "2023-03-22", "2023-05-03", "2023-07-26"
+        ]
+    elif ev_type == "Macro Surprise Peak (>1.5)":
+        trigger_dates = [
+            "2021-02-15", "2021-06-18", "2022-04-12", "2023-01-27",
+            "2023-07-14", "2024-01-19", "2024-05-10"
+        ]
+    else:
+        trigger_dates = [d.strip() for d in (custom_dates or "").split(",") if d.strip()]
+        
+    try:
+        engine = EventStudyEngine()
+        res = engine.run_event_study(
+            asset_class=asset_class,
+            ticker=ticker,
+            trigger_dates=trigger_dates,
+            direction=direction.lower(),
+            holding_months=horizon,
+            roll_time_cut=cut
+        )
+        
+        if not res.get("success", False):
+            return dbc.Alert(res.get("msg", "Backtest failed."), color="danger")
+            
+        summary = res["summary"]
+        results_df = res["results_df"]
+        avg_path = res["avg_path"]
+        std_path = res["std_path"]
+        drawdown_path = res["drawdown_path"]
+        
+        # Build layout
+        stat_rows = dbc.Row([
+            dbc.Col([html.H6("Total Trades", className="text-muted"), html.H4(f"{summary.get('Total Trades', 0)}")]),
+            dbc.Col([html.H6("Win Rate", className="text-muted"), html.H4(f"{summary.get('Hit Rate (%)', 0)}%")]),
+            dbc.Col([html.H6("Avg P&L", className="text-muted"), html.H4(f"{summary.get('Average Return (bps)', 0)} bps")]),
+            dbc.Col([html.H6("Sharpe", className="text-muted"), html.H4(f"{summary.get('Sharpe Ratio', 0)}")]),
+            dbc.Col([html.H6("VaR (95%)", className="text-muted"), html.H4(f"{summary.get('Historical VaR (95%, bps)', 0)} bps")])
+        ], className="mb-4")
+        
+        x_days = list(range(len(avg_path)))
+        
+        # Mean Path chart
+        fig1 = go.Figure()
+        y_upper = [avg_path[i] + std_path[i] for i in range(len(avg_path))]
+        y_lower = [avg_path[i] - std_path[i] for i in range(len(avg_path))]
+        fig1.add_trace(go.Scatter(x=x_days + x_days[::-1], y=y_upper + y_lower[::-1], fill='toself', fillcolor='rgba(0, 210, 255, 0.1)', line=dict(color='rgba(255,255,255,0)'), hoverinfo="skip", name='1 Std Dev'))
+        fig1.add_trace(go.Scatter(x=x_days, y=avg_path, mode='lines', line=dict(color='#00d2ff', width=3), name='Mean Return Path'))
+        fig1.update_layout(template="plotly_dark", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", xaxis_title="Trading Days", yaxis_title="Total Return (bps)", height=350, margin=dict(l=0, r=0, t=30, b=0))
+        
+        # Drawdown chart
+        fig2 = go.Figure()
+        fig2.add_trace(go.Scatter(x=x_days, y=drawdown_path, fill='tozeroy', fillcolor='rgba(255, 50, 50, 0.15)', line=dict(color='#ff3232', width=2), name='Drawdown'))
+        fig2.update_layout(template="plotly_dark", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", xaxis_title="Trading Days", yaxis_title="Drawdown (bps)", height=350, margin=dict(l=0, r=0, t=30, b=0))
+        
+        # DataTable for logs
+        display_df = results_df.drop(columns=["P&L Path"]) if "P&L Path" in results_df.columns else results_df
+        # format display df floats
+        for col in display_df.select_dtypes(include=['float']).columns:
+            display_df[col] = display_df[col].round(4)
+            
+        table = dash_table.DataTable(
+            data=display_df.to_dict('records'), 
+            columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in display_df.columns
+        ],
+            style_header={'backgroundColor': '#222222', 'color': 'white'},
+            style_cell={'backgroundColor': '#111111', 'color': 'white'},
+            page_size=15
+        )
+        
+        return html.Div([
+            html.H4("📊 Performance & Risk Metrics"),
+            stat_rows,
+            html.Hr(),
+            html.H4("📈 Return Profile"),
+            dbc.Tabs([
+                dbc.Tab(dcc.Graph(figure=fig1), label="Mean Return Path"),
+                dbc.Tab(dcc.Graph(figure=fig2), label="Underwater Drawdowns")
+            ]),
+            html.Hr(),
+            html.H4("📋 Simulated Trades Blotter"),
+            table
+        ])
+    except Exception as e:
+        return dbc.Alert(f"Execution Error: {e}", color="danger")

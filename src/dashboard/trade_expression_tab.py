@@ -1,7 +1,7 @@
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
-from src.strategies.trade_expression import TradeExpressionOptimizer
+from src.dashboard.engines.trade_expression_engine import TradeExpressionEngine
 from src.dashboard.macro_configs import MacroConfigs
 import datetime
 
@@ -51,7 +51,7 @@ def render_trade_expression_tab():
                 
     if st.button("Evaluate Expressions", type="primary"):
         with st.spinner("Optimizing trade expressions..."):
-            optimizer = TradeExpressionOptimizer()
+            optimizer = TradeExpressionEngine()
             df = optimizer.evaluate_expressions(view, asset, target_price, horizon_days)
             
             st.markdown("#### 📊 Expected Return vs Cost Profile")

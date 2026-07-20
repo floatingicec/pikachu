@@ -65,11 +65,16 @@ def get_implied_rates(pairs: List[str], val_date: _dt.datetime, tenors: List[int
                                          val_date - _dt.timedelta(days=10), val_date)
     if usd_ois_df is not None and not usd_ois_df.empty:
         latest = usd_ois_df.iloc[-1]
-        usd_rates[1] = latest.get("USSO1Z Curncy", 5.0) / 100.0
-        usd_rates[2] = latest.get("USSO2Z Curncy", 5.0) / 100.0
-        usd_rates[3] = latest.get("USSO3Z Curncy", 5.0) / 100.0
-        usd_rates[6] = latest.get("USSO6Z Curncy", 5.0) / 100.0
-        usd_rates[12] = latest.get("USSO1 Curncy", 5.0) / 100.0
+
+        def _rate_or_default(ticker: str, default_pct: float = 5.0) -> float:
+            val = pd.to_numeric(pd.Series([latest.get(ticker, default_pct)]), errors="coerce").iloc[0]
+            return float(default_pct if pd.isna(val) else val) / 100.0
+
+        usd_rates[1] = _rate_or_default("USSO1Z Curncy")
+        usd_rates[2] = _rate_or_default("USSO2Z Curncy")
+        usd_rates[3] = _rate_or_default("USSO3Z Curncy")
+        usd_rates[6] = _rate_or_default("USSO6Z Curncy")
+        usd_rates[12] = _rate_or_default("USSO1 Curncy")
     else:
         # Fallback flat 5%
         for t in [1, 2, 3, 6, 12]: usd_rates[t] = 0.05

@@ -1,0 +1,214 @@
+import dash
+from dash import html, dcc, dash_table
+from dash.dependencies import Input, Output, State
+import dash_bootstrap_components as dbc
+import pandas as pd
+import plotly.graph_objects as go
+
+from src.dash_app.app import app, cache
+from src.dashboard.engines.fx_carry_engine import FXCarryEngine
+from src.dashboard.utils import apply_plotly_theme
+
+@cache.memoize(timeout=300)
+def cached_fetch_fx_carry_data():
+    return FXCarryEngine.fetch_fx_carry_data()
+
+layout = html.Div([
+    html.H3("FX Carry Model"),
+    html.P("Carry analysis, z-score monitor, and carry trade drawdown tracking from the fx_carry_analysis table"),
+    html.Hr(),
+    dbc.Button("Refresh Data", id="fx-carry-refresh", color="primary", className="mb-3"),
+    dcc.Store(id="fx-carry-load-trigger", data=True),
+    html.Div(id="fx-carry-status-msg", className="mb-3"),
+    
+    html.H4("Key Metrics"),
+    html.Div(id="fx-carry-kpi-container", className="row mb-4"),
+    html.Hr(),
+    
+    html.Div([
+        html.Div([dcc.Graph(id="fx-carry-zscore-bar")], className="col-md-6"),
+        html.Div([dcc.Graph(id="fx-carry-zscore-ts")], className="col-md-6"),
+    ], className="row mb-4"),
+    
+    html.Hr(),
+    dcc.Graph(id="fx-carry-drawdown-chart", className="mb-4"),
+    
+    html.Hr(),
+    html.H4("Full Data Table"),
+    html.Div(id="fx-carry-table-container")
+])
+
+@app.callback(
+    [
+        Output("fx-carry-status-msg", "children"),
+        Output("fx-carry-kpi-container", "children"),
+        Output("fx-carry-zscore-bar", "figure"),
+        Output("fx-carry-zscore-ts", "figure"),
+        Output("fx-carry-drawdown-chart", "figure"),
+        Output("fx-carry-table-container", "children")
+    ],
+    [Input("fx-carry-refresh", "n_clicks"),
+     Input("fx-carry-load-trigger", "data")]
+)
+def update_fx_carry(n_clicks, load_trigger):
+    ctx = dash.callback_context
+    if not ctx.triggered:
+        return dash.no_update, [], go.Figure(), go.Figure(), go.Figure(), html.Div()
+    df = cached_fetch_fx_carry_data()
+    
+    if df.empty:
+        return dbc.Alert("No data available in fx_carry_analysis table.", color="warning"), [], go.Figure(), go.Figure(), go.Figure(), html.Div()
+    
+    status_msg = dbc.Alert(f"Loaded {len(df):,} rows across {df['pair'].nunique()} pairs (latest: {df['analysis_date'].max().date()})", color="success")
+    
+    # 1. KPI Cards
+    latest = df.loc[df.groupby("pair")["analysis_date"].idxmax()].copy()
+    latest = latest.set_index("pair")
+    
+    for pair in FXCarryEngine.PAIRS:
+        if pair not in latest.index:
+            continue
+        pair_df = df[df["pair"] == pair]["carry_bps"].dropna()
+        if len(pair_df) < 21:
+            continue
+        carry_vol = pair_df.diff().rolling(21).std().iloc[-1]
+        latest.loc[pair, "vol_adj_carry_ratio"] = (
+            latest.loc[pair, "carry_bps"] / carry_vol if pd.notna(carry_vol) and carry_vol != 0 else None
+        )
+        
+    kpi_cards = []
+    for pair in FXCarryEngine.PAIRS:
+        if pair not in latest.index:
+            continue
+        row = latest.loc[pair]
+        carry = row.get("carry_bps")
+        vol_adj = row.get("vol_adj_carry_ratio")
+        carry_str = f"{carry:.1f}" if pd.notna(carry) else "—"
+        delta_str = f"vol-adj: {vol_adj:.2f}" if pd.notna(vol_adj) else ""
+        
+        card = html.Div(
+            dbc.Card([
+                dbc.CardBody([
+                    html.H5(pair, className="card-title"),
+                    html.H3(carry_str, className="card-text text-primary"),
+                    html.Small(delta_str, className="text-muted")
+                ])
+            ]),
+            className="col-md-3 mb-3"
+        )
+        kpi_cards.append(card)
+
+    # 2. Z-Score Bar Chart
+    bar_latest = latest.dropna(subset=["carry_zscore"]).sort_values("carry_zscore")
+    bar_fig = go.Figure()
+    if not bar_latest.empty:
+        colors = ["#00c853" if v >= 0 else "#ff1744" for v in bar_latest["carry_zscore"]]
+        bar_fig.add_trace(go.Bar(
+            x=bar_latest.index,
+            y=bar_latest["carry_zscore"],
+            marker_color=colors,
+            text=bar_latest["carry_zscore"].round(4),
+            textposition="outside",
+        ))
+        apply_plotly_theme(bar_fig)
+        bar_fig.update_layout(
+            title="Latest Carry Z-Score by Pair",
+            yaxis_title="Carry Z-Score",
+            height=350,
+            margin=dict(l=40, r=20, t=30, b=40),
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)'
+        )
+        bar_fig.add_hline(y=0, line_dash="solid", line_color="#78909c")
+
+    # 3. Z-Score Time Series
+    ts_fig = go.Figure()
+    cutoff = df["analysis_date"].max() - pd.DateOffset(years=1)
+    recent = df[df["analysis_date"] >= cutoff].copy()
+    if not recent.empty:
+        colors = ["#4361ee", "#00d4ff", "#00f5d4", "#ff6b6b", "#ffbe0b",
+                  "#a3afbf", "#f72585", "#4cc9f0", "#f8961e", "#90be6d", "#7209b7"]
+        for idx, pair in enumerate(FXCarryEngine.PAIRS):
+            pair_df = recent[recent["pair"] == pair].dropna(subset=["carry_zscore"])
+            if pair_df.empty:
+                continue
+            ts_fig.add_trace(go.Scatter(
+                x=pair_df["analysis_date"],
+                y=pair_df["carry_zscore"],
+                mode="lines",
+                name=pair,
+                line=dict(width=1.5, color=colors[idx % len(colors)]),
+            ))
+        apply_plotly_theme(ts_fig)
+        ts_fig.update_layout(
+            title="Carry Z-Score Time Series (Last 12 Months)",
+            yaxis_title="Carry Z-Score",
+            height=400,
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            margin=dict(l=40, r=20, t=30, b=40),
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)'
+        )
+        ts_fig.add_hline(y=0, line_dash="solid", line_color="#78909c")
+
+    # 4. Drawdown Chart
+    dd_fig = go.Figure()
+    pnl = FXCarryEngine.compute_basket_pnl(df)
+    if not pnl.empty:
+        dd_df = FXCarryEngine.compute_drawdowns(pnl)
+        dd_fig.add_trace(go.Scatter(
+            x=dd_df.index,
+            y=dd_df["cumulative_pnl"],
+            mode="lines",
+            name="Cumulative P&L",
+            line=dict(color="#4361ee", width=2),
+        ))
+        dd_fig.add_trace(go.Scatter(
+            x=dd_df.index,
+            y=dd_df["drawdown"],
+            mode="lines",
+            name="Drawdown",
+            line=dict(color="#ff1744", width=1),
+            fill="tozeroy",
+            fillcolor="rgba(255, 23, 68, 0.15)",
+        ))
+        apply_plotly_theme(dd_fig)
+        dd_fig.update_layout(
+            title="Carry Trade Drawdown (Long Top-3 / Short Bottom-3)",
+            yaxis_title="Cumulative Z-Score P&L",
+            height=400,
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            margin=dict(l=40, r=20, t=30, b=40),
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)'
+        )
+
+    # 5. Data Table
+    display = df.sort_values(["analysis_date", "pair"], ascending=[False, True])
+    display["analysis_date"] = display["analysis_date"].dt.strftime("%Y-%m-%d")
+    
+    for col in ["carry_bps", "carry_zscore", "fwd_zscore", "basis_zscore"]:
+        if col in display.columns:
+            display[col] = display[col].round(4)
+            
+    table = dash_table.DataTable(
+        data=display.to_dict('records'),
+        columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in display.columns
+        ],
+        page_size=15,
+        style_table={'overflowX': 'auto'},
+        style_header={
+            'backgroundColor': '#222222',
+            'color': 'white',
+            'fontWeight': 'bold'
+        },
+        style_cell={
+            'backgroundColor': '#111111',
+            'color': 'white',
+            'textAlign': 'left'
+        }
+    )
+
+    return status_msg, kpi_cards, bar_fig, ts_fig, dd_fig, table

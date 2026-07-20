@@ -137,14 +137,8 @@ def render_bond_issuance_tab():
                 if df.empty:
                     raise ValueError()
                 st.dataframe(df, width="stretch")
-            except Exception:
-                import numpy as np
-                mock_df = pd.DataFrame({
-                    'date': pd.date_range(start='today', periods=5).strftime('%Y-%m-%d'),
-                    'bond': [f"Mock Bond {i}" for i in range(5)],
-                    'volume': np.random.randint(100, 1000, 5)
-                })
-                st.dataframe(mock_df, width="stretch")
+            except Exception as e:
+                st.error(f"Failed to fetch bond calendar from database: {e}")
         else:
             date_cols = [c for c in df.columns if "date" in c.lower() or "时间" in c or "日期" in c]
             for c in date_cols:
@@ -180,20 +174,8 @@ def render_bond_issuance_tab():
                 vol_df = get_table_data('pikachu_v2', 'bond_issuance_volume', limit=days)
                 if vol_df.empty:
                     raise ValueError()
-            except Exception:
-                import numpy as np
-                vol_df = pd.DataFrame({
-                    'M0048494': np.random.randint(500, 5000, days)
-                }, index=pd.date_range(end='today', periods=days))
-            
-            value_col = vol_df.columns[0]
-            st.line_chart(vol_df[value_col], height=320)
-            c1, c2, c3 = st.columns(3)
-            series = vol_df[value_col].dropna()
-            c1.metric("Latest", f"{series.iloc[-1]:,.0f}" if len(series) > 0 else "?")
-            c2.metric("30d Mean", f"{series.tail(30).mean():,.0f}" if len(series) > 0 else "?")
-            c3.metric("30d Max", f"{series.tail(30).max():,.0f}" if len(series) > 0 else "?")
-            st.dataframe(vol_df.tail(30), width="stretch")
+            except Exception as e:
+                st.error(f"Failed to fetch bond issuance volume from database: {e}")
         else:
             value_col = vol_df.columns[0]
             st.line_chart(vol_df[value_col], height=320)

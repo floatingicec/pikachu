@@ -11,13 +11,13 @@ except ImportError:
 class SwapPricer:
     """
     Prices vanilla Interest Rate Swaps (IRS), Basis Swaps, and generates DV01 ladders.
-    Uses mock data or QuantLib logic if available.
+    Uses QuantLib logic or Bloomberg data if available.
     """
     def __init__(self, curve_data: Optional[Dict] = None):
         self.curve_data = curve_data or {}
         
     def get_par_rate(self, maturity_years: int, currency: str = "USD") -> float:
-        """Fetches par rate from Bloomberg. Falls back to mock if unavailable."""
+        """Fetches par rate from Bloomberg."""
         if bdp is not None:
             ticker_map = {
                 "USD": f"USOSFR{maturity_years} Curncy", # SOFR swap
@@ -33,10 +33,7 @@ class SwapPricer:
                 except Exception:
                     pass
                     
-        # Mock par rate calculation.
-        base_rate = {"USD": 0.04, "EUR": 0.03, "GBP": 0.045}.get(currency, 0.03)
-        curve_steepness = 0.001 * np.log(maturity_years + 1)
-        return base_rate + curve_steepness
+        raise ValueError(f"Unable to fetch par rate for {currency} {maturity_years}Y")
 
     def price_vanilla_swap(self, notional: float, fixed_rate: float, maturity_years: int, currency: str = "USD") -> Dict:
         """Prices a vanilla fixed-vs-floating IRS."""
@@ -56,8 +53,7 @@ class SwapPricer:
 
     def price_basis_swap(self, notional: float, maturity_years: int, index1: str, index2: str, currency: str = "USD") -> Dict:
         """Prices a basis swap (e.g., SOFR vs FF, 3M vs 6M)."""
-        # Mock basis spread in bps
-        basis_spread = np.random.uniform(5, 20)
+        raise NotImplementedError("Basis swap pricing requires real basis spread data.")
         dv01 = notional * maturity_years * 0.0001
         
         return {

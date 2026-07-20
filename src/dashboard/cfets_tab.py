@@ -10,110 +10,14 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 import streamlit as st
-from sqlalchemy import create_engine, text
 
-from src.core.cfg_base import sql_string
 from src.dashboard.utils import apply_plotly_theme
 from src.pricing.bfix_engine import BASKET_WEIGHTS
-
-_LOOKBACK_DAYS: int = 365  # Reduced from 730 for query performance
-
-_CURRENCIES: list[str] = list(BASKET_WEIGHTS.keys())
-
-_SYMBOL_MAP: dict[str, str] = {
-    ccy: f"{ccy}USD Curncy" if ccy in ("EUR", "GBP", "AUD", "NZD") else f"USD{ccy} Curncy"
-    for ccy in _CURRENCIES
-}
-# Override: DB uses USDCNH (offshore), not USDCNY (onshore)
-_SYMBOL_MAP["CNY"] = "USDCNH Curncy"
-# Remove currencies not available in daily_prices
-for _missing in ["AED", "DKK", "RUB"]:
-    if _missing in _SYMBOL_MAP:
-        del _SYMBOL_MAP[_missing]
-
-_BASE_CCY: set[str] = {"EUR", "GBP", "AUD", "NZD"}
-
+from src.dashboard.engines.cfets_engine import CFETSEngine
 
 @st.cache_data(ttl=600)
 def _fetch_raw_prices() -> pd.DataFrame:
-    """Fetch all FX spot rates from daily_prices for basket currencies + USDCNH."""
-    engine = create_engine(f"{sql_string}pikachu_v2")
-    symbols = list(_SYMBOL_MAP.values())
-    start_date = (pd.Timestamp.today() - pd.DateOffset(days=_LOOKBACK_DAYS)).strftime("%Y-%m-%d")
-
-    query = text("""
-        SELECT symbol, trade_date, close_price
-        FROM daily_prices
-        WHERE symbol IN :symbols
-          AND field = 'OHLC'
-          AND trade_date >= :start_date
-    """)
-
-    with engine.connect() as conn:
-        df = pd.read_sql(query, conn, params={
-            "symbols": tuple(symbols),
-            "start_date": start_date,
-        })
-
-    if not df.empty:
-        df["trade_date"] = pd.to_datetime(df["trade_date"])
-        # Convert decimal to float (DB returns decimal.Decimal)
-        if "close_price" in df.columns:
-            df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
-
-    return df
-
-
-def _pivot_and_convert(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Pivot raw data and convert all rates to CNY per foreign currency.
-
-    Returns (rates_cny, pivot_original) where:
-    - rates_cny:      dates x currencies, values in CNY per unit of foreign currency
-    - pivot_original: dates x symbols, values in original quote terms
-    """
-    pivot = df.pivot_table(
-        index="trade_date", columns="symbol", values="close_price", aggfunc="first",
-    )
-    pivot = pivot.sort_index()
-
-    if "USDCNH Curncy" not in pivot.columns:
-        return pd.DataFrame(), pivot
-
-    usdcny = pivot["USDCNH Curncy"]
-    rates_cny = pd.DataFrame(index=pivot.index)
-
-    for ccy in _SYMBOL_MAP:
-        symbol = _SYMBOL_MAP[ccy]
-        if symbol not in pivot.columns:
-            continue
-        if ccy in _BASE_CCY:
-            rates_cny[ccy] = pivot[symbol] * usdcny
-        else:
-            rates_cny[ccy] = usdcny / pivot[symbol]
-
-    return rates_cny, pivot
-
-
-def _compute_cfets_index(rates_cny: pd.DataFrame) -> pd.Series:
-    """Compute implied CFETS index from CNY-denominated rates.
-
-    CFETS = 100 / sum(weight_c * rate_c_today / rate_c_base) * sum(weights)
-    """
-    weights = pd.Series(BASKET_WEIGHTS)
-    # Only use currencies actually present in rates_cny
-    common = [c for c in rates_cny.columns if c in weights.index]
-    if not common:
-        return pd.Series(dtype=float)
-    weights = weights[common]
-    valid = rates_cny[common].dropna(how="any")
-    if valid.empty:
-        return pd.Series(dtype=float)
-
-    base = valid.iloc[0]
-    contributions = valid.div(base) * weights
-    index = 100.0 / contributions.sum(axis=1) * weights.sum()
-    index.name = "CFETS Index"
-    return index
+    return CFETSEngine.fetch_raw_prices()
 
 
 def _render_kpi_cards(index: pd.Series) -> None:
@@ -201,7 +105,8 @@ def _render_contribution_table(
 
     rows = []
     for ccy in common:
-        symbol = _SYMBOL_MAP.get(ccy)
+        symbol_map = CFETSEngine._get_symbol_map()
+        symbol = symbol_map.get(ccy)
         rate_today = pivot.loc[latest_date, symbol] if symbol and symbol in pivot.columns else np.nan
         cny_rate = latest_cny[ccy]
         cny_prev = prev_cny[ccy]
@@ -255,8 +160,10 @@ def _render_correlation_heatmap(
         return
 
     returns = pd.DataFrame({"CFETS": index.pct_change()})
-    for ccy in _SYMBOL_MAP:
-        returns[ccy] = valid[ccy].pct_change()
+    symbol_map = CFETSEngine._get_symbol_map()
+    for ccy in symbol_map:
+        if ccy in valid.columns:
+            returns[ccy] = valid[ccy].pct_change()
     returns = returns.dropna()
 
     recent = returns.tail(21)
@@ -301,8 +208,8 @@ def render_cfets_tab() -> None:
         )
         return
 
-    rates_cny, pivot = _pivot_and_convert(df)
-    index = _compute_cfets_index(rates_cny)
+    rates_cny, pivot = CFETSEngine.pivot_and_convert(df)
+    index = CFETSEngine.compute_cfets_index(rates_cny)
 
     if index.empty:
         st.warning(

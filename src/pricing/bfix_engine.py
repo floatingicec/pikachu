@@ -61,7 +61,7 @@ def update_bfix_db(target_date: Optional[Any] = None) -> bool:
     """
     import src.core.api_bloomberg as bw
     from sqlalchemy import create_engine, text
-    from src.core.cfg_base import sql_maria
+    from src.core.cfg_base import sql_string
     
     if target_date is None:
         target_date = datetime.now().date()
@@ -130,7 +130,7 @@ def update_bfix_db(target_date: Optional[Any] = None) -> bool:
             
         # Save to DB
         df_save = pd.DataFrame(records)
-        engine = create_engine(sql_maria, echo=False)
+        engine = create_engine(sql_string, echo=False)
         with engine.connect() as conn:
             # Create DB/Table if missing
             conn.execute(text('CREATE DATABASE IF NOT EXISTS CFETS'))
@@ -166,14 +166,14 @@ def load_bfix_from_db(target_date: Optional[Any] = None) -> Optional[dict]:
     Returns: dict { 'EUR': {'base': X, 'curr': Y, 'ndf': bool}, ... }
     """
     from sqlalchemy import create_engine, text
-    from src.core.cfg_base import sql_maria
+    from src.core.cfg_base import sql_string
     
     if target_date is None:
         target_date = datetime.now().date()
     else:
         target_date = pd.Timestamp(target_date).date()
         
-    engine = create_engine(sql_maria, echo=False)
+    engine = create_engine(sql_string, echo=False)
     query = text("SELECT currency, f043_base_price, f193_curr_price, is_ndf_fallback FROM CFETS.bfix_prices WHERE date = :target_date")
     with engine.connect() as conn:
         res = conn.execute(query, {"target_date": str(target_date)})

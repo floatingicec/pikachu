@@ -1,0 +1,5 @@
+Testing Database Viewer...
+Error: Locator.inner_text: Timeout 30000ms exceeded.
+Call log:
+  - waiting for locator("h2, h3").first
+

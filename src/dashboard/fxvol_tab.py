@@ -7,58 +7,19 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 
-from src.dashboard.utils import apply_plotly_theme
+from src.dashboard.utils import apply_plotly_theme, add_event_labels, event_label_controls
 
 from src.dashboard.fxvol_helpers import (
     format_dataframe,
     render_panel,
     styled_metric_row,
 )
-
-G10_CURRENCIES = {"USD", "EUR", "JPY", "GBP", "AUD", "NZD", "CAD", "CHF", "NOK", "SEK"}
-ASIA_FX_CURRENCIES = {"JPY", "CNH", "CNY", "HKD", "SGD", "KRW", "TWD", "INR", "IDR", "MYR", "THB", "PHP"}
+from src.pricing.option_strategy_builder import AVAILABLE_STRATEGIES
+from src.dashboard.engines.fxvol_engine import FxVolEngine
 
 import math
 import numpy as np
 
-def norm_cdf(x: float) -> float:
-    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
-
-def garman_kohlhagen_price(spot: float, strike: float, vol: float, r_dom: float, r_for: float, t: float, option_type: str) -> float:
-    """
-    Calculate the Garman-Kohlhagen option price for foreign exchange options.
-    spot: current spot rate
-    strike: option strike
-    vol: volatility (e.g. 0.12 for 12%)
-    r_dom: domestic risk-free interest rate (e.g. 0.05 for 5%)
-    r_for: foreign risk-free interest rate (e.g. 0.03 for 3%)
-    t: time to maturity in years (e.g. 0.25 for 3 months)
-    option_type: 'call', 'put', 'digital_call', 'digital_put'
-    """
-    if t <= 0:
-        if option_type == 'call':
-            return max(spot - strike, 0.0)
-        elif option_type == 'put':
-            return max(strike - spot, 0.0)
-        elif option_type == 'digital_call':
-            return 100.0 if spot >= strike else 0.0
-        elif option_type == 'digital_put':
-            return 100.0 if spot <= strike else 0.0
-
-    d1 = (math.log(spot / strike) + (r_dom - r_for + 0.5 * vol**2) * t) / (vol * math.sqrt(t))
-    d2 = d1 - vol * math.sqrt(t)
-
-    if option_type == 'call':
-        price = spot * math.exp(-r_for * t) * norm_cdf(d1) - strike * math.exp(-r_dom * t) * norm_cdf(d2)
-    elif option_type == 'put':
-        price = strike * math.exp(-r_dom * t) * norm_cdf(-d2) - spot * math.exp(-r_for * t) * norm_cdf(-d1)
-    elif option_type == 'digital_call':
-        price = 100.0 * math.exp(-r_dom * t) * norm_cdf(d2)
-    elif option_type == 'digital_put':
-        price = 100.0 * math.exp(-r_dom * t) * norm_cdf(-d2)
-    else:
-        raise ValueError(f"Unknown option_type: {option_type}")
-    return price
 
 def _fxvol_tab_labels() -> list[str]:
     return [
@@ -73,167 +34,7 @@ def _fxvol_tab_labels() -> list[str]:
         "Microstructure",
     ]
 
-def _select_extreme_zscore_row(df: pd.DataFrame, z_col: str):
-    if z_col not in df.columns:
-        return None
-    valid = df.dropna(subset=[z_col])
-    if valid.empty:
-        return None
-    return valid.sort_values(z_col, key=lambda s: s.abs(), ascending=False).iloc[0]
 
-def _count_abs_zscore_above(values: pd.Series, threshold: float) -> int:
-    numeric = pd.to_numeric(values, errors="coerce")
-    return int((numeric.abs() > threshold).sum())
-
-def _pair_currencies(pair: str) -> set[str]:
-    clean = str(pair).upper().replace(" ", "").replace("CURNCY", "")
-    if len(clean) < 6:
-        return {clean}
-    return {clean[:3], clean[3:6]}
-
-def _filter_fx_pairs_by_group(pairs, group: str) -> list[str]:
-    if group == "All":
-        return list(pairs)
-    filtered = []
-    for pair in pairs:
-        currencies = _pair_currencies(pair)
-        is_g10 = currencies.issubset(G10_CURRENCIES)
-        is_asia = bool(currencies & ASIA_FX_CURRENCIES)
-        if group == "G10" and is_g10:
-            filtered.append(pair)
-        elif group == "EM" and not is_g10:
-            filtered.append(pair)
-        elif group == "Asia FX" and is_asia:
-            filtered.append(pair)
-    return filtered
-
-def _select_fx_cross_section_pairs(selected_pairs, all_pairs, group: str) -> list[str]:
-    if group == "All":
-        return list(selected_pairs)
-    source_pairs = list(all_pairs) or list(selected_pairs)
-    return _filter_fx_pairs_by_group(source_pairs, group)
-
-def _build_vol_cross_section_dataframe(
-    imp_df: pd.DataFrame,
-    hist_df: pd.DataFrame,
-    pairs,
-) -> pd.DataFrame:
-    rows = []
-    common_idx = imp_df.index.intersection(hist_df.index)
-    if common_idx.empty:
-        return pd.DataFrame()
-    imp_df = imp_df.loc[common_idx]
-    hist_df = hist_df.loc[common_idx]
-
-    import numpy as np
-    for pair in pairs:
-        if pair not in imp_df.columns or pair not in hist_df.columns:
-            continue
-        aligned = pd.DataFrame({
-            "implied": imp_df[pair],
-            "realized": hist_df[pair]
-        }).dropna()
-        if aligned.empty:
-            continue
-        latest_iv = aligned["implied"].iloc[-1]
-        latest_hv = aligned["realized"].iloc[-1]
-        ratio = latest_hv / latest_iv if latest_iv > 0 else np.nan
-        perf_days = (aligned["realized"] > aligned["implied"]).sum()
-        perf_pct = (perf_days / len(aligned)) * 100 if not aligned.empty else 0.0
-        
-        iv_mean = aligned["implied"].mean()
-        iv_std = aligned["implied"].std()
-        iv_z = (latest_iv - iv_mean) / iv_std if iv_std and iv_std > 0 else np.nan
-
-        rows.append({
-            "Pair": pair,
-            "Latest Implied Vol": round(latest_iv, 2),
-            "Latest Realized Vol": round(latest_hv, 2),
-            "Realized/Implied Ratio": round(ratio, 2) if not np.isnan(ratio) else np.nan,
-            "Performing Percent": round(perf_pct, 1),
-            "Implied Vol Z-Score": round(iv_z, 2) if not np.isnan(iv_z) else np.nan,
-        })
-    return pd.DataFrame(rows)
-
-def _summarize_vol_carry_history(df: pd.DataFrame) -> pd.DataFrame:
-    if df.empty:
-        return pd.DataFrame()
-    # Sort by index (date) so the latest is last
-    df_sorted = df.sort_index()
-    # Drop duplicates keeping the last row per pair
-    pair_col = "pair" if "pair" in df_sorted.columns else "Pair"
-    summary = df_sorted.drop_duplicates(subset=[pair_col], keep="last").copy()
-    
-    def get_signal(val):
-        if pd.isna(val):
-            return "Neutral"
-        if val > 0.3:
-            return "Positive"
-        if val < -0.3:
-            return "Negative"
-        return "Neutral"
-        
-    summary["vol_carry_corr_signal"] = summary["vol_carry_corr"].apply(get_signal)
-    return summary
-
-def _build_fx_rv_pack(
-    fx_engine,
-    pairs,
-    selected_pair,
-    lookback,
-    lookback_years,
-    grid_starts,
-    grid_tenors,
-    fva_start,
-    fva_window,
-    fva_compare,
-    smile_tenor,
-    skew_tenor,
-    payoff_strike,
-    payoff_ko,
-    payoff_leverage,
-) -> dict:
-    """Run the full FX RV monitor pack from one user action."""
-    return {
-        "grid": fx_engine.compute_forward_vol_grid(
-            selected_pair,
-            start_months=grid_starts,
-            tenor_months=grid_tenors,
-            lookback=lookback,
-        ),
-        "fva": fx_engine.compute_fva_history(
-            selected_pair,
-            start_months=fva_start,
-            tenor_months=fva_window,
-            comparison_months=fva_compare,
-            lookback=lookback,
-        ),
-        "term": fx_engine.compute_term_structure_cross_section(
-            pairs,
-            lookback_years=lookback_years,
-        ),
-        "smile": fx_engine.compute_smile_percentile_heatmap(
-            pairs,
-            tenor=smile_tenor,
-            lookback_years=lookback_years,
-        ),
-        "butterfly": fx_engine.compute_butterfly_percentiles(
-            pairs,
-            lookback_years=lookback_years,
-        ),
-        "skew": fx_engine.compute_skew_dislocation_summary(
-            pairs,
-            tenor=skew_tenor,
-            lookback_years=lookback_years,
-        ),
-        "payoff": fx_engine.compute_vol_swap_payoff_profile(
-            strike_vol=payoff_strike,
-            realized_min=5.0,
-            realized_max=13.0,
-            leverage=payoff_leverage,
-            knockout_vol=payoff_ko,
-        ),
-    }
 
 def style_z_col(val):
     if pd.isna(val): return ""
@@ -261,50 +62,12 @@ def cached_fetch_realized_vol(pairs, tenors, lookback):
     from src.risk.vol_analyzer import get_vol_analyzer
     return get_vol_analyzer().fetch_realized_vol(pairs, tenors, lookback)
 
-def _build_mon_dataframe(imp_df, hist_df, sel_pairs, mon_tenor) -> pd.DataFrame:
-    """Build the per-pair Z-score DataFrame for the Vol Monitor table."""
-    import numpy as np
-    rows = []
-    for pair in sel_pairs:
-        if pair not in imp_df.columns or pair not in hist_df.columns:
-            continue
-        iv = imp_df[pair].dropna()
-        hv = hist_df[pair].dropna()
-        if iv.empty or hv.empty:
-            continue
-        diff = (iv - hv).dropna()
-        if diff.empty:
-            continue
-        latest_iv = iv.iloc[-1]
-        latest_hv = hv.iloc[-1]
-        latest_diff = diff.iloc[-1]
-        ma70 = diff.rolling(70).mean().iloc[-1] if len(diff) >= 70 else np.nan
-        sd70 = diff.rolling(70).std().iloc[-1] if len(diff) >= 70 else np.nan
-        ma252 = diff.rolling(252).mean().iloc[-1] if len(diff) >= 252 else np.nan
-        sd252 = diff.rolling(252).std().iloc[-1] if len(diff) >= 252 else np.nan
-        z70 = (latest_diff - ma70) / sd70 if sd70 and sd70 > 0 else np.nan
-        z252 = (latest_diff - ma252) / sd252 if sd252 and sd252 > 0 else np.nan
-
-        def _r(v, d=2):
-            return round(v, d) if not np.isnan(v) else None
-
-        rows.append({
-            "Pair": pair,
-            f"Implied V{mon_tenor}M": _r(latest_iv),
-            f"Hist V{mon_tenor}M": _r(latest_hv),
-            "Diff (IV-HV)": _r(latest_diff),
-            "70d Mean": _r(ma70),
-            "70d SD": _r(sd70),
-            "70d Z-score": _r(z70),
-            "252d Mean": _r(ma252),
-            "252d SD": _r(sd252),
-            "252d Z-score": _r(z252),
-        })
-    return pd.DataFrame(rows)
 
 
-def _plot_iv_hv_chart(imp_s, hist_s, pair_chart, mon_tenor):
-    """Plot IV (current and lagged), HV, and diff for one pair."""
+
+def _plot_iv_hv_chart(imp_s, hist_s, pair_chart, mon_tenor,
+                      ev_show=False, ev_types=None, ev_custom=None):
+    """Plot IV (current and lagged), HV, and diff for one pair, with optional event labels."""
     try:
         iv_s = imp_s[mon_tenor][pair_chart]
         hv_s = hist_s[mon_tenor][pair_chart]
@@ -324,9 +87,11 @@ def _plot_iv_hv_chart(imp_s, hist_s, pair_chart, mon_tenor):
         fig2.update_layout(
             template="plotly_dark",
             title=f"{pair_chart} — {mon_tenor}M Implied vs Hist Vol",
-            height=400,
+            height=420,
         )
-        st.plotly_chart(fig2, width="stretch")
+        if ev_show:
+            add_event_labels(fig2, event_types=ev_types, custom_events=ev_custom)
+        st.plotly_chart(fig2, use_container_width=True)
     except Exception as e:
         st.error(f"Chart error: {e}")
 
@@ -358,6 +123,14 @@ def render_fxvol_tab():
             sel_pairs = st.multiselect("FX Pairs", pairs, default=pairs[:6] if len(pairs) > 6 else pairs, key="fxvol_pairs")
         with col_lb:
             lookback = st.slider("Lookback (days)", 60, 730, 370, key="fxvol_lb")
+
+    # Event label controls (shown once, applied to all charts)
+    ev_show, ev_types, ev_custom = event_label_controls(
+        key_prefix="fxvol",
+        default_types=["FOMC", "NFP"],
+        label="📅 Event Markers",
+        collapsed=True,
+    )
 
     if not sel_pairs:
         st.info("Select at least one FX pair to begin.")
@@ -403,7 +176,7 @@ def render_fxvol_tab():
             common_idx = imp_df.index.intersection(hist_df.index)
             imp_df = imp_df.loc[common_idx]
             hist_df = hist_df.loc[common_idx]
-            df = _build_mon_dataframe(imp_df, hist_df, sel_pairs, mon_tenor)
+            df = FxVolEngine.build_mon_dataframe(imp_df, hist_df, sel_pairs, mon_tenor)
             if df.empty:
                 return None, "Insufficient data for monitor table."
             
@@ -414,7 +187,7 @@ def render_fxvol_tab():
                 regime_df = pd.DataFrame()
 
             # Cross-section scatter data
-            cross_df = _build_vol_cross_section_dataframe(imp_df, hist_df, sel_pairs)
+            cross_df = FxVolEngine.build_vol_cross_section_dataframe(imp_df, hist_df, sel_pairs)
 
             return (df, imp_df, hist_df, regime_df, cross_df), None
 
@@ -423,7 +196,7 @@ def render_fxvol_tab():
             df, imp_df, hist_df, regime_df, cross_df = result
             df = df.fillna(np.nan)
             z_col = "252d Z-score" if "252d Z-score" in df.columns else "70d Z-score"
-            extreme = _select_extreme_zscore_row(df, z_col)
+            extreme = FxVolEngine.select_extreme_zscore_row(df, z_col)
             
             tiles = [
                 (f"Most Extreme: {extreme['Pair']}",
@@ -433,7 +206,7 @@ def render_fxvol_tab():
                 ("Mean IV", f"{df[f'Implied V{mon_tenor}M'].mean():.2f}%", None, None),
                 ("Mean HV", f"{df[f'Hist V{mon_tenor}M'].mean():.2f}%", None, None),
                 ("Pairs |Z|>2",
-                 f"{_count_abs_zscore_above(df[z_col], 2.0)}", None, None),
+                 f"{FxVolEngine.count_abs_zscore_above(df[z_col], 2.0)}", None, None),
             ]
             styled_metric_row(tiles, columns=4)
 
@@ -490,7 +263,8 @@ def render_fxvol_tab():
             st.markdown("### 📈 Historical Volatility Trend")
             pair_chart = st.selectbox("Select Pair to Plot", sel_pairs, key="fxvol_mon_pair")
             _plot_iv_hv_chart({mon_tenor: imp_df}, {mon_tenor: hist_df},
-                              pair_chart, mon_tenor)
+                              pair_chart, mon_tenor,
+                              ev_show=ev_show, ev_types=ev_types, ev_custom=ev_custom)
 
             # Cross-section scatter plot (Latest Implied vs Latest Realized)
             if not cross_df.empty:
@@ -607,8 +381,8 @@ def render_fxvol_tab():
         if pack is None or cached_rv_params != current_rv_params:
             with st.spinner("Building Relative Value monitors..."):
                 try:
-                    pack = _build_fx_rv_pack(
-                        fx_engine,
+                    engine = FxVolEngine()
+                    pack = engine.build_fx_rv_pack(
                         pairs=sel_pairs,
                         selected_pair=rv_pair,
                         lookback=lookback,
@@ -1179,7 +953,7 @@ def render_fxvol_tab():
 
             structure = st.selectbox(
                 "Select Structure",
-                ["Call Spread", "Put Spread", "Digital Call", "Digital Put", "Worst-Of Basket Digital"],
+                AVAILABLE_STRATEGIES,
                 key="fxvol_opt_payoff_structure"
             )
 
@@ -1190,16 +964,48 @@ def render_fxvol_tab():
                 except Exception:
                     spot_val = 1.0000
 
+                from src.pricing.option_strategy_builder import preset_strategy
+                legs = preset_strategy(structure, spot_val)
+
+                # Determine strategy characteristics
+                num_legs = len(legs)
+                has_barrier = any("barrier" in leg for leg in legs)
+                is_digital = any("digital" in leg.get("type", "") for leg in legs)
+
                 col_p1, col_p2, col_p3 = st.columns(3)
+                
+                # Render inputs based on number of legs and barriers
                 with col_p1:
-                    if "Spread" in structure:
-                        lower_strike = st.number_input("Lower Strike", value=spot_val * 0.98, format="%.4f", step=0.0001, key="fxvol_opt_lower_k")
-                        upper_strike = st.number_input("Upper Strike", value=spot_val * 1.02, format="%.4f", step=0.0001, key="fxvol_opt_upper_k")
-                    else:
-                        strike = st.number_input("Strike", value=spot_val, format="%.4f", step=0.0001, key="fxvol_opt_k")
+                    # Collect strike inputs and update legs
+                    if num_legs == 1:
+                        # Single strike
+                        new_k = st.number_input("Strike", value=legs[0]["strike"], format="%.4f", step=0.0001, key="fxvol_opt_k1")
+                        legs[0]["strike"] = new_k
+                        if has_barrier:
+                            new_b = st.number_input("Barrier Level", value=legs[0].get("barrier", spot_val * 1.05), format="%.4f", step=0.0001, key="fxvol_opt_b1")
+                            legs[0]["barrier"] = new_b
+                    elif num_legs == 2:
+                        k1 = st.number_input("Leg 1 Strike", value=legs[0]["strike"], format="%.4f", step=0.0001, key="fxvol_opt_k1")
+                        k2 = st.number_input("Leg 2 Strike", value=legs[1]["strike"], format="%.4f", step=0.0001, key="fxvol_opt_k2")
+                        legs[0]["strike"] = k1
+                        legs[1]["strike"] = k2
+                        if has_barrier:
+                            new_b = st.number_input("Barrier Level", value=spot_val * 1.05, format="%.4f", step=0.0001, key="fxvol_opt_b1")
+                            for leg in legs:
+                                if "barrier" in leg: leg["barrier"] = new_b
+                    elif num_legs >= 3:
+                        for i, leg in enumerate(legs):
+                            new_k = st.number_input(f"Leg {i+1} Strike", value=leg["strike"], format="%.4f", step=0.0001, key=f"fxvol_opt_k{i}")
+                            leg["strike"] = new_k
+
                 with col_p2:
-                    payout_pct = st.number_input("Payout (%)", value=100.0, step=5.0, key="fxvol_opt_payout")
+                    payout_pct = 100.0
+                    if is_digital:
+                        payout_pct = st.number_input("Payout (%)", value=100.0, step=5.0, key="fxvol_opt_payout")
+                        for leg in legs:
+                            if "payout" in leg: leg["payout"] = payout_pct
                     premium_input = st.number_input("Manual Premium Offset (%)", value=0.0, step=0.1, key="fxvol_opt_premium_offset")
+                
                 with col_p3:
                     vol_input = st.slider("Implied Volatility (%)", 2.0, 30.0, 10.0, 0.1, key="fxvol_opt_vol_input")
                     days_input = st.number_input("Days to Expiry", value=90, step=1, key="fxvol_opt_days")
@@ -1217,20 +1023,25 @@ def render_fxvol_tab():
 
                 # Compute GK premium
                 gk_prem = 0.0
-                if structure == "Call Spread":
-                    p_low = garman_kohlhagen_price(spot_val, lower_strike, sig, rd, rf, t, 'call')
-                    p_high = garman_kohlhagen_price(spot_val, upper_strike, sig, rd, rf, t, 'call')
-                    gk_prem = p_low - p_high
-                elif structure == "Put Spread":
-                    p_high = garman_kohlhagen_price(spot_val, upper_strike, sig, rd, rf, t, 'put')
-                    p_low = garman_kohlhagen_price(spot_val, lower_strike, sig, rd, rf, t, 'put')
-                    gk_prem = p_high - p_low
-                elif structure == "Digital Call":
-                    gk_prem = garman_kohlhagen_price(spot_val, strike, sig, rd, rf, t, 'digital_call') * (payout_pct / 100.0)
-                elif structure == "Digital Put":
-                    gk_prem = garman_kohlhagen_price(spot_val, strike, sig, rd, rf, t, 'digital_put') * (payout_pct / 100.0)
+                for leg in legs:
+                    opt_type = leg.get("type", "call").split("_")[0] # Simplified mapping (e.g. call_ko -> call)
+                    if opt_type not in ["call", "put", "digital"]:
+                        opt_type = "call" if "call" in leg.get("type", "") else "put"
+                    if "digital" in leg.get("type", "") or "binary" in leg.get("type", ""):
+                        opt_type = "digital_call" if "call" in leg.get("type", "") else "digital_put"
+                        
+                    # Approximation for barriers using standard vanilla premium (visual purposes)
+                    try:
+                        p = garman_kohlhagen_price(spot_val, leg["strike"], sig, rd, rf, t, opt_type)
+                        if "digital" in opt_type:
+                            p *= (leg.get("payout", 100.0) / 100.0)
+                        
+                        qty = leg.get("quantity", 1) * (1 if leg.get("direction") == "buy" else -1)
+                        gk_prem += p * qty
+                    except Exception:
+                        pass # Ignore pricing failures for unsupported legs like long_forward
 
-                gk_prem_pct = gk_prem / spot_val * 100.0
+                gk_prem_pct = (gk_prem / spot_val) * 100.0
                 gk_prem_bps = gk_prem_pct * 100.0
 
                 st.markdown(f"""
@@ -1245,14 +1056,9 @@ def render_fxvol_tab():
 
                 if st.button("Generate Payoff Chart", key="fxvol_opt_payoff_gen"):
                     try:
-                        opt_type = structure.lower().replace(" ", "_")
                         df_payoff = fx_engine.compute_option_payoff_profile(
-                            option_type=opt_type,
+                            legs=legs,
                             spot=spot_val,
-                            strike=strike if "Spread" not in structure else None,
-                            lower_strike=lower_strike if "Spread" in structure else None,
-                            upper_strike=upper_strike if "Spread" in structure else None,
-                            payout_pct=payout_pct,
                             premium_pct=gk_prem_pct + premium_input
                         )
                         

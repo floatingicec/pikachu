@@ -15,8 +15,9 @@ def get_data_dir():
     fincept_dir = os.environ.get("FINCEPT_DATA_DIR", "")
     if fincept_dir:
         return os.path.join(fincept_dir, "vision_quant")
-    # Fallback to PythonN data folder
-    return "U:/PythonN/json/vision_quant"
+    # Fallback to centralised config path
+    from src.core.config import VISION_QUANT_DIR
+    return str(VISION_QUANT_DIR)
 
 
 def ensure_dirs():

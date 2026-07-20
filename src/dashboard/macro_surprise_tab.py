@@ -17,14 +17,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.risk.macro_surprise_monitor import (
-    MacroSurpriseMonitor,
-    fetch_chinese_macro_momentum,
-    fetch_breakeven_momentum,
-    fetch_yield_curve_momentum,
-    fetch_fx_sentiment_momentum,
-    compute_composite_score,
-)
+from src.dashboard.engines.macro_surprise_engine import MacroSurpriseEngine
 
 logger = logging.getLogger(__name__)
 
@@ -37,38 +30,9 @@ SIGNAL_COLORS = {
     "Strong Negative": "#ff1744",
 }
 
-_COMPOSITE_THRESHOLDS = [
-    (-float("inf"), -1.5, "Strong Negative", "#ff1744"),
-    (-1.5, -0.5, "Negative", "#ffa000"),
-    (-0.5, 0.5, "Neutral", "#78909c"),
-    (0.5, 1.5, "Positive", "#8bc34a"),
-    (1.5, float("inf"), "Strong Positive", "#00c853"),
-]
-
-
-def _classify_composite(z: float) -> tuple:
-    """Return (label, color) for a composite z-score."""
-    for lo, hi, label, color in _COMPOSITE_THRESHOLDS:
-        if lo < z <= hi:
-            return label, color
-    return "Neutral", "#78909c"
-
-
 @st.cache_data(ttl=600)
 def _fetch_all_data() -> tuple:
-    """Fetch all macro momentum data with caching."""
-    cn = fetch_chinese_macro_momentum()
-    be = fetch_breakeven_momentum()
-    yc = fetch_yield_curve_momentum()
-    fx = fetch_fx_sentiment_momentum()
-    composite = compute_composite_score(cn_df=cn, be_df=be, yc_df=yc, fx_df=fx)
-
-    # Combine all detailed signals
-    details = pd.concat(
-        [d for d in [cn, be, yc, fx] if not d.empty],
-        ignore_index=True,
-    )
-    return composite, details, cn, be, yc, fx
+    return MacroSurpriseEngine.fetch_all_data()
 
 
 def _render_gauge(composite: pd.DataFrame) -> None:
@@ -78,7 +42,7 @@ def _render_gauge(composite: pd.DataFrame) -> None:
         return
 
     z = float(comp_row["avg_z_score"].iloc[0])
-    label, color = _classify_composite(z)
+    label, color = MacroSurpriseEngine.classify_composite(z)
     coherence = float(comp_row["coherence"].iloc[0]) if "coherence" in comp_row.columns else 0.0
 
     # Coherence qualifier
@@ -131,12 +95,12 @@ def _render_component_table(composite: pd.DataFrame) -> None:
         return
 
     comps["color"] = comps["avg_z_score"].apply(
-        lambda z: _classify_composite(z)[1]
+        lambda z: MacroSurpriseEngine.classify_composite(z)[1]
     )
 
     rows_html = ""
     for _, row in comps.iterrows():
-        label, _ = _classify_composite(row["avg_z_score"])
+        label, _ = MacroSurpriseEngine.classify_composite(row["avg_z_score"])
         c = row["color"]
         rows_html += f"""
         <tr>
@@ -219,7 +183,7 @@ def _render_detailed_signals(details: pd.DataFrame) -> None:
     # Bar chart of z-scores
     fig = go.Figure()
     colors = [
-        _classify_composite(v)[1] if pd.notna(v) else "#78909c"
+        MacroSurpriseEngine.classify_composite(v)[1] if pd.notna(v) else "#78909c"
         for v in details["z_score"]
     ]
     fig.add_trace(go.Bar(

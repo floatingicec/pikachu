@@ -20,7 +20,7 @@ from src.core.cfg_base import sql_maria
 logger = logging.getLogger(__name__)
 
 DB_NAME = "riskv"
-DUCKDB_PATH = "U:/pythonN/riskv.duckdb"
+DUCKDB_PATH = "U:/pythonN/data/db/riskv.duckdb"
 
 MARKET_CONVENTIONS = [
     ("USD", "DEPOSIT", "SHORT", "Actual360", "Annual", "ModifiedFollowing", "UnitedStates"),
