@@ -1,4 +1,4 @@
-import dash
+﻿import dash
 from dash import html, dcc, dash_table, callback_context
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
@@ -14,7 +14,7 @@ from src.dashboard.curve_cache_manager import load_registry
 engine = CurveBrowserEngine()
 
 layout = html.Div([
-    html.H3("📈 Curve Hub (Data Hub)"),
+    html.H3("ðŸ“ˆ Curve Hub (Data Hub)"),
     html.P("Browse interest rate curve snapshots from Pricer V5 data and Bloomberg YCSW tickers", className="text-muted"),
     html.Hr(),
     
@@ -125,7 +125,7 @@ def filter_curves(region, currency, types, search, live_only):
             "region": entry.get("region", "Other"), "name": entry.get("name", ck), "refresh_priority": entry.get("refresh_priority", 999),
         })
         
-    res = records
+    res = sorted(records, key=lambda r: (r.get("refresh_priority", 999), r.get("curve_key", "")))
     if region and region != "All": res = [r for r in res if r["region"] == region]
     if currency and currency != "All": res = [r for r in res if r["currency"] == currency]
     if types: res = [r for r in res if r["curve_type"] in types]
@@ -139,7 +139,7 @@ def filter_curves(region, currency, types, search, live_only):
     for r in res:
         label = f"{r['curve_key']} ({r['currency']} {r['curve_type']})"
         if r.get("bbg_ticker"): label += f" [{r['bbg_ticker']}]"
-        label += f" — {r['snapshots']} snapshots"
+        label += f" â€” {r['snapshots']} snapshots"
         options.append({"label": label, "value": r['curve_key']})
         
     default_val = options[0]["value"] if options else None
@@ -174,7 +174,7 @@ def render_curve_snapshot(curve_key, date_str):
     ], className="mb-4")
     
     tenors = snap.get('tenor_rates', {})
-    if not tenors: return html.Div([meta_row, dbc.Alert("Empty tenor_rates for this snapshot.", color="info")])
+    if not tenors: return html.Div([dbc.Alert(f"? Error: No tenor rate records found in database snapshot for curve key '{curve_key}'. No mock curve generated.", color="danger"), meta_row])
     
     sorted_tenors = sorted(tenors.keys(), key=_tenor_sort_key)
     df = pd.DataFrame({'Tenor': sorted_tenors, 'Rate': [tenors[t] for t in sorted_tenors]})
@@ -194,7 +194,7 @@ def render_curve_snapshot(curve_key, date_str):
     numeric_x = [_tenor_to_years(t) for t in sorted_tenors]
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=numeric_x, y=df['Rate'], mode='lines+markers', name=f'{curve_key} @ {date_str}', customdata=sorted_tenors, hovertemplate="<b>%{customdata}</b><br>Rate: %{y:.4f}<extra></extra>"))
-    fig.update_layout(title=f'{curve_key} — {date_str}', xaxis_title='Tenor (Years to Maturity)', yaxis_title='Rate / Discount Factor', height=450, hovermode='closest', xaxis=dict(tickvals=numeric_x, ticktext=sorted_tenors, tickangle=-45), template='plotly_dark', plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
+    fig.update_layout(title=f'{curve_key} â€” {date_str}', xaxis_title='Tenor (Years to Maturity)', yaxis_title='Rate / Discount Factor', height=450, hovermode='closest', xaxis=dict(tickvals=numeric_x, ticktext=sorted_tenors, tickangle=-45), template='plotly_dark', plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
     
     return html.Div([
         meta_row,

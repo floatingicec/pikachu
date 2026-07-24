@@ -63,21 +63,23 @@ def run_kronos_forecast(n_clicks, ticker, model_size, lookback, predict_days, te
         return html.Div("Please enter a ticker symbol.", className="text-warning")
         
     try:
-        from sqlalchemy import create_engine
+        from src.core.dao import get_dashboard_dao
         from src.dashboard.engines.kronos_engine import KronosEngine
         
-        sql_string_daily = "mysql+pymysql://Dbuser:Dbpw!23456@nas-cy:3307/daily_data"
-        engine = create_engine(sql_string_daily)
-        
+        dao = get_dashboard_dao()
         try:
-            df = pd.read_sql(f"SELECT datetime, open_price as open, high_price as high, low_price as low, close_price as close FROM `{ticker}` ORDER BY datetime DESC LIMIT {lookback+50}", engine)
+            df = dao.get_recent_ohlc(ticker, limit=lookback+50)
+            if not df.empty:
+                df = df.rename(columns={
+                    "trade_date": "datetime",
+                    "open_price": "open",
+                    "high_price": "high",
+                    "low_price": "low",
+                    "close_price": "close"
+                })
         except Exception as db_e:
-            try:
-                sql_fallback = "mysql+pymysql://Dbuser:Dbpw!23456@nas-cy:3306/string_daily_data"
-                eng2 = create_engine(sql_fallback)
-                df = pd.read_sql(f"SELECT datetime, open, high, low, close FROM daily_prices WHERE ticker='{ticker}' ORDER BY datetime DESC LIMIT {lookback+50}", eng2)
-            except:
-                return html.Div(f"Could not load data for '{ticker}' from the database.", className="text-danger")
+            return html.Div(f"Could not load data for '{ticker}' from the database.", className="text-danger")
+
                 
         if df.empty:
             return html.Div(f"No historical data found for {ticker}", className="text-warning")

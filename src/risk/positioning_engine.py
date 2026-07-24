@@ -1,3 +1,4 @@
+from __future__ import annotations
 # -*- coding: utf-8 -*-
 """
 positioning_engine.py — CFTC COT Positioning & Crowded Trade Detector
@@ -18,7 +19,6 @@ Reuses:
   - vol_analyzer.py: ATM vol data for gamma proxy
 """
 
-from __future__ import annotations
 
 import pandas as pd
 import numpy as np

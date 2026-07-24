@@ -18,7 +18,7 @@ app = dash.Dash(
     external_stylesheets=[
         dbc.themes.CYBORG,
         "https://unpkg.com/@mantine/core@7.13.4/styles.css",
-        "/assets/custom_theme.css"
+        "assets/custom_theme.css"
     ] + dmc.styles.ALL,
     background_callback_manager=background_callback_manager,
     title="Pikachu Dashboard (Dash)"

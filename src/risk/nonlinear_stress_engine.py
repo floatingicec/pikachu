@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 nonlinear_stress_engine.py — Nonlinear Multi-Factor Stress Testing
 
@@ -15,7 +16,6 @@ Usage:
     results = engine.run_stress_test(trades, scenarios)
     blows = engine.find_blow_up_scenarios(results)
 """
-from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field

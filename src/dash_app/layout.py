@@ -1,14 +1,177 @@
-from dash import html, dcc
+from dash import html, dcc, Input, Output, callback
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 
+from src.dash_app.app import app
+
+SIDEBAR_GROUPS = [
+    {
+        "value": "data-hub",
+        "label": "DATA HUB",
+        "links": [
+            ("Database Viewer", "/database", "akar-icons:server"),
+            ("Curve Hub", "/curve-hub", "akar-icons:statistic-up"),
+            ("Curve Cache Monitor", "/curve-monitor", "akar-icons:arrow-cycle"),
+            ("Variable & Universe Workshop", "/variable-workshop", "akar-icons:settings-horizontal"),
+            ("Data Ingestion Pipeline", "/data-ingestion", "akar-icons:download"),
+        ],
+    },
+    {
+        "value": "equities",
+        "label": "EQUITIES",
+        "links": [
+            ("Equities Monitor", "/equity", "akar-icons:graph"),
+        ],
+    },
+    {
+        "value": "rates",
+        "label": "RATES",
+        "links": [
+            ("Rates Analytics", "/rates", "akar-icons:statistic-up"),
+        ],
+    },
+    {
+        "value": "fx",
+        "label": "FX",
+        "links": [
+            ("FX Volatility", "/fxvol", "akar-icons:arrow-right-left"),
+            ("CFETS Model", "/cfets", "akar-icons:flag"),
+            ("BFIX Prediction", "/bfix", "akar-icons:money"),
+        ],
+    },
+    {
+        "value": "macro-context",
+        "label": "ANALYSIS: MACRO CONTEXT",
+        "links": [
+            ("Economics", "/macro-monitor", "akar-icons:book"),
+            ("Macro Monitor Board", "/macro-monitor", "akar-icons:globe"),
+            ("Macro Surprise", "/macro-surprise", "akar-icons:bell"),
+            ("CB Policy Tracker", "/cb-policy", "akar-icons:bank"),
+            ("9-Angle Macro Scoring", "/macro-scoring", "akar-icons:star"),
+        ],
+    },
+    {
+        "value": "market-evidence",
+        "label": "ANALYSIS: MARKET EVIDENCE",
+        "links": [
+            ("Data Analysis", "/data-analysis", "akar-icons:search"),
+            ("Cross-Asset Correlation", "/cross-asset", "akar-icons:network"),
+            ("CFTC COT Positioning", "/cross-asset", "akar-icons:people-group"),
+            ("Event Study Analyzer", "/event-study", "akar-icons:book"),
+            ("Bond Issuance Monitor", "/bond-issuance", "akar-icons:money"),
+            ("Seasonality Scanner", "/seasonality", "akar-icons:calendar"),
+            ("Vision Quant Scorer", "/vision-quant", "akar-icons:eye"),
+        ],
+    },
+    {
+        "value": "idea-sourcing",
+        "label": "PLANNING: IDEA SOURCING",
+        "links": [
+            ("FX Trade Scanner", "/trade-scanner", "akar-icons:search"),
+            ("Signal Radar", "/signal-radar", "akar-icons:radar"),
+            ("Event Playbook", "/pretrade", "akar-icons:clipboard"),
+        ],
+    },
+    {
+        "value": "trade-design",
+        "label": "PLANNING: TRADE DESIGN & RISK",
+        "links": [
+            ("Trade Idea Funnel", "/funnel", "akar-icons:filter"),
+            ("Trade Expression Optimizer", "/trade-expression", "akar-icons:pencil"),
+            ("QuantLib Pricer", "/quantlib", "akar-icons:calculator"),
+            ("Scenario Planner", "/scenario", "akar-icons:calendar"),
+            ("RiskV Pre-Trade Analytics", "/rates-rv", "akar-icons:shield"),
+            ("Monte Carlo", "/monte-carlo", "akar-icons:random"),
+        ],
+    },
+    {
+        "value": "validation",
+        "label": "PLANNING: VALIDATION",
+        "links": [
+            ("Strategy Backtester", "/backtest", "akar-icons:history"),
+        ],
+    },
+    {
+        "value": "commodities",
+        "label": "COMMODITIES",
+        "links": [
+            ("Commodity Monitor", "/commodity", "akar-icons:shopping-bag"),
+            ("T-Agents (Quant Mind)", "/tagents", "akar-icons:robot"),
+        ],
+    },
+    {
+        "value": "ai",
+        "label": "AI",
+        "links": [
+            ("AI Command Center", "/ai-command", "akar-icons:dashboard"),
+            ("Reference Library", "/ai-reference", "akar-icons:book"),
+            ("Quantamental Engine", "/quantamental", "akar-icons:cpu"),
+            ("LLM Macro Assistant", "/llm", "akar-icons:chat-dots"),
+            ("Kronos AI Forecast", "/kronos", "akar-icons:clock"),
+            ("Obsidian News Vault", "/obsidian", "akar-icons:folder"),
+        ],
+    },
+    {
+        "value": "other-engines",
+        "label": "OTHER ENGINES",
+        "links": [
+            ("FX Carry Model", "/fx-carry", "akar-icons:dollar"),
+            ("DeMark", "/demark", "akar-icons:arrow-up-right"),
+        ],
+    },
+    {
+        "value": "system",
+        "label": "SYSTEM (DASH-ONLY LINKS)",
+        "links": [
+            ("PDF Parser", "/pdf-parser", "akar-icons:file"),
+            ("Portfolio Manager", "/portfolio", "akar-icons:briefcase"),
+            ("CTA Analysis", "/cta", "akar-icons:trend-up"),
+            ("Vol Lab", "/vol-lab", "akar-icons:flask"),
+        ],
+    },
+]
+
+PATH_TO_GROUP = {}
+for group in SIDEBAR_GROUPS:
+    for label, href, icon in group["links"]:
+        PATH_TO_GROUP[href] = group["value"]
+
+
+def _build_accordion():
+    items = []
+    for group in SIDEBAR_GROUPS:
+        links = [
+            dmc.NavLink(label=label, href=href, leftSection=DashIconify(icon=icon))
+            for label, href, icon in group["links"]
+        ]
+        items.append(
+            dmc.AccordionItem(
+                value=group["value"],
+                children=[
+                    dmc.AccordionControl(
+                        dmc.Text(group["label"], size="xs", fw=700, c="dimmed")
+                    ),
+                    dmc.AccordionPanel(
+                        dmc.Stack(links, gap={})
+                    ),
+                ],
+            )
+        )
+    return dmc.Accordion(
+        id="sidebar-accordion",
+        chevronPosition="right",
+        multiple=False,
+        children=items,
+    )
+
+
 def get_layout():
-    """Return the main layout of the Dash app using Mantine AppShell, mirroring the Streamlit Pikachy UI groupings."""
-    
     sidebar = dmc.AppShellNavbar(
         p="md",
         children=[
             dmc.ScrollArea([
+                html.Div(id="sidebar-status-card", style={"marginBottom": "15px"}),
+                dcc.Interval(id="status-interval", interval=60000, n_intervals=0),
                 dmc.Select(
                     id="theme-selector",
                     label="Theme",
@@ -21,109 +184,19 @@ def get_layout():
                     ],
                     value="cyborg",
                     mb="xl",
-                    size="sm"
+                    size="sm",
                 ),
-                
                 dmc.TextInput(
                     id="master-ticker",
                     label="Global Context",
                     placeholder="Master Ticker (e.g. SPX)",
                     mb="xl",
                     size="sm",
-                    leftSection=DashIconify(icon="akar-icons:search")
+                    leftSection=DashIconify(icon="akar-icons:search"),
                 ),
-                
                 dmc.NavLink(label="Home", href="/", leftSection=DashIconify(icon="akar-icons:home")),
-                
-                html.Div(id="sidebar-status-card", className="mt-4 mb-2"),
-                dcc.Interval(id="status-interval", interval=60000, n_intervals=0),
-                
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("DATA HUB", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="Database Viewer", href="/database", leftSection=DashIconify(icon="akar-icons:server")),
-                dmc.NavLink(label="Curve Hub", href="/curve-hub", leftSection=DashIconify(icon="akar-icons:statistic-up")),
-                dmc.NavLink(label="Curve Cache Monitor", href="/curve-monitor", leftSection=DashIconify(icon="akar-icons:arrow-cycle")),
-                dmc.NavLink(label="Worksheet Dashboard", href="/database", leftSection=DashIconify(icon="akar-icons:file")),      # Mapped to Database
-                dmc.NavLink(label="Variable & Universe Workshop", href="/variable-workshop", leftSection=DashIconify(icon="akar-icons:settings-horizontal")),
-                dmc.NavLink(label="Data Ingestion Pipeline", href="/data-ingestion", leftSection=DashIconify(icon="akar-icons:download")),
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("EQUITIES", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="Equities Monitor", href="/equity", leftSection=DashIconify(icon="akar-icons:graph")),
-                
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("RATES", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="Rates Analytics", href="/rates", leftSection=DashIconify(icon="akar-icons:statistic-up")),
-                
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("FX", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="FX Volatility", href="/fxvol", leftSection=DashIconify(icon="akar-icons:arrow-right-left")),
-                dmc.NavLink(label="CFETS Model", href="/cfets", leftSection=DashIconify(icon="akar-icons:flag")),
-                dmc.NavLink(label="BFIX Prediction", href="/bfix", leftSection=DashIconify(icon="akar-icons:money")),
-                
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("ANALYSIS: MACRO CONTEXT", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="Economics", href="/macro-monitor", leftSection=DashIconify(icon="akar-icons:book")),
-                dmc.NavLink(label="Macro Monitor Board", href="/macro-monitor", leftSection=DashIconify(icon="akar-icons:globe")),
-                dmc.NavLink(label="Macro Surprise", href="/macro-surprise", leftSection=DashIconify(icon="akar-icons:bell")),
-                dmc.NavLink(label="CB Policy Tracker", href="/cb-policy", leftSection=DashIconify(icon="akar-icons:bank")),
-                dmc.NavLink(label="9-Angle Macro Scoring", href="/macro-scoring", leftSection=DashIconify(icon="akar-icons:star")),
-                
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("ANALYSIS: MARKET EVIDENCE", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="Data Analysis", href="/database", leftSection=DashIconify(icon="akar-icons:search")),
-                dmc.NavLink(label="Cross-Asset Correlation", href="/cross-asset", leftSection=DashIconify(icon="akar-icons:network")),
-                dmc.NavLink(label="CFTC COT Positioning", href="/cross-asset", leftSection=DashIconify(icon="akar-icons:people-group")),
-                dmc.NavLink(label="Event Study Analyzer", href="/event-study", leftSection=DashIconify(icon="akar-icons:book")),
-                dmc.NavLink(label="Bond Issuance Monitor", href="/bond-issuance", leftSection=DashIconify(icon="akar-icons:money")),
-                dmc.NavLink(label="Seasonality Scanner", href="/seasonality", leftSection=DashIconify(icon="akar-icons:calendar")),
-                dmc.NavLink(label="Vision Quant Scorer", href="/vision", leftSection=DashIconify(icon="akar-icons:eye")),
-                
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("PLANNING: IDEA SOURCING", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="FX Trade Scanner", href="/trade-scanner", leftSection=DashIconify(icon="akar-icons:search")),
-                dmc.NavLink(label="Signal Radar", href="/signals", leftSection=DashIconify(icon="akar-icons:radar")),
-                dmc.NavLink(label="Event Playbook", href="/pretrade", leftSection=DashIconify(icon="akar-icons:clipboard")),
-                
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("PLANNING: TRADE DESIGN & RISK", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="Trade Idea Funnel", href="/idea-funnel", leftSection=DashIconify(icon="akar-icons:filter")),
-                dmc.NavLink(label="Trade Expression Optimizer", href="/trade-expression", leftSection=DashIconify(icon="akar-icons:pencil")),
-                dmc.NavLink(label="QuantLib Pricer", href="/quantlib", leftSection=DashIconify(icon="akar-icons:calculator")),
-                dmc.NavLink(label="Scenario Planner", href="/scenario", leftSection=DashIconify(icon="akar-icons:calendar")),
-                dmc.NavLink(label="RiskV Pre-Trade Analytics", href="/rates-rv", leftSection=DashIconify(icon="akar-icons:shield")),
-                dmc.NavLink(label="Monte Carlo", href="/monte-carlo", leftSection=DashIconify(icon="akar-icons:random")),
-                
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("PLANNING: VALIDATION", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="Strategy Backtester", href="/backtest", leftSection=DashIconify(icon="akar-icons:history")),
-                
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("COMMODITIES", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="Commodity Monitor", href="/commodity", leftSection=DashIconify(icon="akar-icons:shopping-bag")),
-                dmc.NavLink(label="T-Agents (Quant Mind)", href="/tagents", leftSection=DashIconify(icon="akar-icons:robot")),
-                
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("AI", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="AI Command Center", href="/ai-command", leftSection=DashIconify(icon="akar-icons:dashboard")),
-                dmc.NavLink(label="Reference Library", href="/ai-reference", leftSection=DashIconify(icon="akar-icons:book")),
-                dmc.NavLink(label="Quantamental Engine", href="/quantamental", leftSection=DashIconify(icon="akar-icons:cpu")),
-                dmc.NavLink(label="LLM Macro Assistant", href="/llm", leftSection=DashIconify(icon="akar-icons:chat-dots")),
-                dmc.NavLink(label="Kronos AI Forecast", href="/kronos", leftSection=DashIconify(icon="akar-icons:clock")),
-                dmc.NavLink(label="Obsidian News Vault", href="/obsidian", leftSection=DashIconify(icon="akar-icons:folder")),
-                
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("OTHER ENGINES", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="FX Carry Model", href="/fx-carry", leftSection=DashIconify(icon="akar-icons:dollar")),
-                dmc.NavLink(label="DeMark", href="/demark", leftSection=DashIconify(icon="akar-icons:arrow-up-right")),
-                
-                
-                dmc.Divider(my="sm", variant="dashed"),
-                dmc.Text("SYSTEM (DASH-ONLY LINKS)", size="xs", fw=700, c="dimmed", mb="sm", mt="md"),
-                dmc.NavLink(label="PDF Parser", href="/pdf-parser", leftSection=DashIconify(icon="akar-icons:file")),
-                dmc.NavLink(label="Portfolio Manager", href="/portfolio", leftSection=DashIconify(icon="akar-icons:briefcase")),
-                dmc.NavLink(label="CTA Analysis", href="/cta", leftSection=DashIconify(icon="akar-icons:trend-up")),
-                dmc.NavLink(label="Vol Lab", href="/vol-lab", leftSection=DashIconify(icon="akar-icons:flask")),
-            ], offsetScrollbars=True, style={"height": "100%"})
+                html.Div(id="sidebar-nav", children=_build_accordion()),
+            ], offsetScrollbars=True, style={"height": "100%"}),
         ],
     )
 
@@ -131,22 +204,25 @@ def get_layout():
         px="md",
         children=[
             dmc.Group([
-                DashIconify(icon="fluent-emoji:high-voltage", width=30),
-                dmc.Title("Pikachu Command Center", order=3, c="yellow")
-            ], align="center", h="100%")
-        ]
+                dmc.Group([
+                    DashIconify(icon="fluent-emoji:high-voltage", width=30),
+                    dmc.Title("Pikachu Command Center", order=3, c="yellow"),
+                ], align="center"),
+                html.Div(id="header-datafeed-status", style={"display": "flex", "gap": "6px", "alignItems": "center"}),
+            ], align="center", h="100%", justify="space-between"),
+        ],
     )
-    
+
     main = dmc.AppShellMain(
         children=[
             dcc.Loading(
                 id="global-loading",
                 type="dot",
                 color="#00d4ff",
-                overlay_style={"visibility":"visible", "filter": "blur(2px)", "backgroundColor": "rgba(0, 0, 0, 0.5)"},
-                children=html.Div(id="page-content", style={"padding": "20px"})
-            )
-        ]
+                overlay_style={"visibility": "visible", "filter": "blur(2px)", "backgroundColor": "rgba(0, 0, 0, 0.5)"},
+                children=html.Div(id="page-content", style={"padding": "20px"}),
+            ),
+        ],
     )
 
     return dmc.MantineProvider(
@@ -156,16 +232,108 @@ def get_layout():
             dcc.Location(id="url"),
             dcc.Store(id="global-state", storage_type="session"),
             html.Div(id="global-notifications"),
-            
             dmc.AppShell(
-                navbar={"width": 280, "breakpoint": "sm"},
+                navbar={"width": 255, "breakpoint": "sm"},
                 header={"height": 60},
                 padding="md",
+                children=[header, sidebar, main],
+            ),
+        ],
+    )
+
+
+@callback(
+    Output("sidebar-accordion", "value"),
+    Input("url", "pathname"),
+)
+def expand_active_group(pathname):
+    if not pathname:
+        return "data-hub"
+    group = PATH_TO_GROUP.get(pathname)
+    if group:
+        return group
+    for prefix, g in PATH_TO_GROUP.items():
+        if pathname.startswith(prefix):
+            return g
+    for group in SIDEBAR_GROUPS:
+        for label, href, icon in group["links"]:
+            if pathname.startswith(href) and href != "/":
+                return group["value"]
+    return "data-hub"
+
+
+@callback(
+    Output("header-datafeed-status", "children"),
+    Output("sidebar-status-card", "children"),
+    Input("url", "pathname"),
+    Input("status-interval", "n_intervals")
+)
+def update_datafeed_status(pathname, n_intervals):
+    from src.data.s_data_hub import hub, get_menu_status
+    import dash_mantine_components as dmc
+
+    pathname = pathname or "/"
+    info = get_menu_status(pathname)
+    st = info["status"]
+    avail = info["availability"]
+    feeds = info.get("feeds", {})
+
+    color = "green" if st == "READY" else ("yellow" if st == "DEGRADED" else "red")
+    source_str = str(avail["source"])
+    lbl = str(info.get('label', 'Active View'))
+    badge_label = lbl + ': ' + st + ' (' + source_str + ')'
+
+    sql_ok = feeds.get("SQL DB (pikachu_v2)", True)
+    cache_ok = feeds.get("Cache", True)
+    bbg_ok = feeds.get("Bloomberg", False)
+    wind_ok = feeds.get("Wind", False)
+
+    header_children = [
+        dmc.Group(
+            gap="xs",
+            align="center",
+            children=[
+                dmc.Badge("SQL DB (pikachu_v2): " + ("ONLINE" if sql_ok else "OFFLINE"), c="cyan" if sql_ok else "red", variant="filled", size="xs"),
+                dmc.Badge("Cache Layer: ACTIVE", c="blue", variant="filled", size="xs"),
+                dmc.Badge("Bloomberg: " + ("ONLINE" if bbg_ok else "OFFLINE"), c="green" if bbg_ok else "gray", variant="filled" if bbg_ok else "outline", size="xs"),
+                dmc.Badge("Wind: " + ("ONLINE" if wind_ok else "OFFLINE"), c="green" if wind_ok else "gray", variant="filled" if wind_ok else "outline", size="xs"),
+                dmc.Badge(badge_label, c=color, variant="filled", size="sm"),
+            ]
+        )
+    ]
+
+    stats = hub.cache_stats
+    sidebar_card = dmc.Card(
+        withBorder=True,
+        shadow="xs",
+        padding="xs",
+        mb="sm",
+        style={"backgroundColor": "#1a1b1e", "borderColor": "#2C2E33"},
+        children=[
+            dmc.Group(
+                justify="space-between",
+                align="center",
+                mb=4,
                 children=[
-                    header,
-                    sidebar,
-                    main
+                    dmc.Text("DataHub Live Status", size="xs", fw=700, c="#FFFFFF"),
+                    dmc.Badge(st, c=color, size="xs", variant="filled"),
                 ]
-            )
+            ),
+            dmc.Text("Active View: " + lbl, size="xs", c="#C1C2C5"),
+            dmc.Group(
+                gap="4px",
+                mt=2,
+                mb=2,
+                children=[
+                    dmc.Badge("SQL", c="cyan" if sql_ok else "red", size="xs"),
+                    dmc.Badge("Cache", c="blue", size="xs"),
+                    dmc.Badge("BBG", c="green" if bbg_ok else "gray", size="xs"),
+                    dmc.Badge("Wind", c="green" if wind_ok else "gray", size="xs"),
+                ]
+            ),
+            dmc.Text("Source: " + source_str, size="xs", c="#909296"),
+            dmc.Text("Cache Stats: " + str(stats.get('hits', 0)) + " hits / " + str(stats.get('misses', 0)) + " misses", size="xs", c="#909296"),
         ]
     )
+
+    return header_children, sidebar_card

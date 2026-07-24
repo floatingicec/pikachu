@@ -1,5 +1,5 @@
-"""BNP MarFA-style FX PCA residual screener."""
 from __future__ import annotations
+"""BNP MarFA-style FX PCA residual screener."""
 
 from datetime import datetime, timedelta
 from typing import Any

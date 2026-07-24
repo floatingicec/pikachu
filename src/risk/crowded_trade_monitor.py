@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 crowded_trade_monitor.py — Crowded Trade Detection & Positioning Proxy
 
@@ -9,7 +10,6 @@ Provides a non-Bloomberg proxy for crowded trade detection using available data:
 
 When Bloomberg reconnects, CFTC COT data from positioning_engine.py will supplement this.
 """
-from __future__ import annotations
 
 import logging
 from dataclasses import dataclass

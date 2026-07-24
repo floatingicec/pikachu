@@ -34,6 +34,7 @@ class FXTicker:
 
 # 25 USDXXX pairs with Bloomberg tickers
 FX_TICKERS: List[FXTicker] = [
+    FXTicker("USD-EUR", "EUR Curncy", "EUPSW2Y Index", "BCPIEUR Index", "ECGDEU 1Y Index", "M1VTTL EU Index", "M1 EU Index", "CREDITFA EU Index"),
     FXTicker("USD-ZAR", "ZAR Curncy", "ZARSW2Y Index", "BCPIZAR Index", "ECGDZA 1Y Index", "M1VTTL ZA Index", "M1 ZA Index", "CREDITFA ZA Index"),
     FXTicker("USD-GBP", "GBP Curncy", "GBPSW2Y Index", "BCPIGBP Index", "ECGDUK 1Y Index", "M1VTTL UK Index", "M1 UK Index", "CREDITFA UK Index"),
     FXTicker("USD-JPY", "JPY Curncy", "JPYSW2Y Index", "BCPIJPY Index", "ECGDJP 1Y Index", "M1VTTL JP Index", "M1 JP Index", "CREDITFA JP Index"),

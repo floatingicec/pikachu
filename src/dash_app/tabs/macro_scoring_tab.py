@@ -1,3 +1,4 @@
+from src.risk.regional_regime_detector import RegionalRegimeDetector
 import dash
 from dash import html, dcc, dash_table
 from dash.dependencies import Input, Output, State
@@ -87,6 +88,93 @@ def fetch_macro_scores(n_clicks):
     [Input("macro-scoring-tabs", "active_tab"), Input("macro-scoring-store", "data")]
 )
 def render_tab_content(active_tab, data):
+    if active_tab == "tab-regional-regimes":
+        detector = RegionalRegimeDetector()
+        usa = detector.compute_region_regime(pd.DataFrame(), "USA")
+        chn = detector.compute_region_regime(pd.DataFrame(), "China")
+        kor = detector.compute_region_regime(pd.DataFrame(), "Korea")
+        
+        rot_df = detector.compute_etf_rotations()
+        style_df = detector.compute_style_shifts()
+        ideas = detector.generate_pm_trade_ideas()
+        
+        def make_card(reg):
+            badge_color = "success" if "Risk-On" in reg['regime_label'] else ("warning" if "Neutral" in reg['regime_label'] else "danger")
+            return dbc.Card([
+                dbc.CardHeader(html.H5(f"{reg['region']} Market Regime", className="mb-0")),
+                dbc.CardBody([
+                    dbc.Badge(reg['regime_label'], color=badge_color, className="p-2 mb-2 fs-6"),
+                    html.P(f"PC1 Score: {reg['pc1_score']}", className="mb-1 text-muted"),
+                    html.P(f"Explained Var: {reg['explained_variance']}%", className="mb-1 text-muted"),
+                    html.P(f"Conviction: {reg['conviction']}%", className="mb-0 font-weight-bold")
+                ])
+            ], className="shadow-sm border-secondary")
+
+        idea_cards = []
+        for item in ideas:
+            p_color = "danger" if item['Priority'] == "High" else "warning"
+            idea_cards.append(dbc.Card([
+                dbc.CardHeader([
+                    dbc.Badge(item['Priority'], color=p_color, className="float-end"),
+                    html.B(f"[{item['Idea ID']}] {item['Theme']}")
+                ]),
+                dbc.CardBody([
+                    html.P(f"Target: {item['Target Asset']} ({item['Direction']})", className="font-weight-bold mb-1"),
+                    html.P(f"Expression: {item['Expression']}", className="text-info mb-2"),
+                    html.P(f"Rationale: {item['Rationale']}", className="small text-muted mb-2"),
+                    html.P(f"Risk Management: {item['Risk Review']}", className="small text-warning mb-0")
+                ])
+            ], className="mb-3 border-primary"))
+
+        return html.Div([
+            html.H4("??? Hedge Fund PM Macro Dashboard: USA, China & Korea"),
+            html.P("Country-specific risk regimes, ETF sector rotation trends, factor style shifts, and AI-assisted trade ideas.", className="text-muted"),
+            html.Hr(),
+            dbc.Row([
+                dbc.Col(make_card(usa), md=4),
+                dbc.Col(make_card(chn), md=4),
+                dbc.Col(make_card(kor), md=4)
+            ], className="mb-4"),
+            
+            dbc.Row([
+                dbc.Col([
+                    html.H5("?? ETF Sector Rotation Momentum"),
+                    dash_table.DataTable(
+                        data=rot_df.to_dict('records'),
+                        columns=[
+                            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if rot_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+                            for i in rot_df.columns
+                        ],
+                        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+                        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'},
+                        style_data_conditional=[
+                            {'if': {'filter_query': '{1M Return (%)} > 0', 'column_id': '1M Return (%)'}, 'color': '#00c853'},
+                            {'if': {'filter_query': '{1M Return (%)} < 0', 'column_id': '1M Return (%)'}, 'color': '#ff5252'}
+                        ]
+                    )
+                ], md=6),
+                dbc.Col([
+                    html.H5("?? Market Style Factor Shifts"),
+                    dash_table.DataTable(
+                        data=style_df.to_dict('records'),
+                        columns=[
+                            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if style_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+                            for i in style_df.columns
+                        ],
+                        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+                        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'},
+                        style_data_conditional=[
+                            {'if': {'filter_query': '{Spread 1M (%)} > 0', 'column_id': 'Spread 1M (%)'}, 'color': '#00c853'},
+                            {'if': {'filter_query': '{Spread 1M (%)} < 0', 'column_id': 'Spread 1M (%)'}, 'color': '#ff5252'}
+                        ]
+                    )
+                ], md=6)
+            ], className="mb-4"),
+            
+            html.H5("?? Actionable PM Trade Ideas Generator"),
+            html.Div(idea_cards)
+        ])
+
     if active_tab == "tab-weights":
         return html.Div([
             html.H4("Scoring Framework Configuration"),

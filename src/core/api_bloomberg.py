@@ -22,7 +22,21 @@ if not hasattr(np, "NaN"):
 
 import datetime as dt
 import logging
+import copy
+import json
 logger = logging.getLogger('api_bloomberg')
+
+
+class BloombergError(RuntimeError):
+    """Base error for Bloomberg wrapper failures."""
+
+
+class BloombergUnavailable(BloombergError):
+    """Raised when Bloomberg libraries, port, or connection are unavailable."""
+
+
+class BloombergQueryError(BloombergError):
+    """Raised when Bloomberg accepts the connection but rejects/fails a query."""
 
 try:
     import bql as bql_module
@@ -57,6 +71,50 @@ def _ensure_host_port():
     global host_name, port_num
     if host_name == "": host_name = '127.0.0.1'
     if port_num == 0: port_num = 8194
+
+
+def _as_list(value):
+    if isinstance(value, list):
+        return value
+    if isinstance(value, tuple):
+        return list(value)
+    return [value]
+
+
+def _copy_result(value):
+    if hasattr(value, "copy"):
+        return value.copy()
+    return copy.deepcopy(value)
+
+
+def healthcheck(timeout=0.5):
+    """Return Bloomberg connectivity status without creating a pdblp session."""
+    _ensure_host_port()
+    if not HAS_BLP:
+        return {
+            "available": False,
+            "reason": "missing_libraries",
+            "host": host_name,
+            "port": port_num,
+        }
+
+    import socket
+    try:
+        with socket.create_connection((host_name, port_num), timeout=timeout):
+            return {
+                "available": True,
+                "reason": "ok",
+                "host": host_name,
+                "port": port_num,
+            }
+    except Exception as exc:
+        return {
+            "available": False,
+            "reason": "port_closed",
+            "host": host_name,
+            "port": port_num,
+            "error": str(exc),
+        }
 
 def get_bql_query(timeout=60000):
     """Return a persistent BlpQuery session for BQL queries. Creates one if needed."""
@@ -165,17 +223,17 @@ def close_connection():
 
 atexit.register(close_connection)
 
-def bdp(tickers_,field_,overrides=None):
+def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
     if overrides is None:
         overrides = []
-    if type(field_)==str:
-            field_ =[field_]
-    if type(tickers_) == str:
-            tickers_ =[tickers_]
+    field_ = _as_list(field_)
+    tickers_ = _as_list(tickers_)
     field = list(dict.fromkeys(field_))
     tickers = list(dict.fromkeys(tickers_))
     try:
         con = get_connection(timeout=30000)
+        if con is None:
+            raise BloombergUnavailable("Bloomberg connection is unavailable.")
         with _bbg_io_lock:
             quotes = con.ref(tickers,field,ovrds=overrides)
         quotes = quotes.set_index('ticker')
@@ -192,16 +250,18 @@ def bdp(tickers_,field_,overrides=None):
             global _bloomberg_failed
             _bloomberg_failed = True
         close_connection()  # Always close connection to prevent dirty state leakage
+        if raise_errors:
+            if isinstance(e, BloombergError):
+                raise
+            raise BloombergQueryError(str(e)) from e
         return pd.DataFrame()
     
     
 #bdh 
-def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=None):
+def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=None, *, raise_errors=False):
     """
     Core BDH Fetcher.
-    Now automatically checks Streamlit session cache first to prevent repeated slow API calls.
     """
-    import streamlit as st
     import datetime as dt
     
     if date1 is None:
@@ -213,22 +273,6 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
     if elements is None:
         elements = []
         
-    d1_str = date1.strftime('%Y%m%d') if hasattr(date1, 'strftime') else str(date1)
-    d2_str = date2.strftime('%Y%m%d') if hasattr(date2, 'strftime') else str(date2)
-    
-    # Create a unique, deterministic cache key
-    cache_key = _bbg_key("bdh_st", tickers_, field, d1_str, d2_str, overrides)
-    
-    # 1. Check Streamlit's ultra-fast session state cache first
-    try:
-        if 'bbg_session_cache' not in st.session_state:
-            st.session_state['bbg_session_cache'] = {}
-        if cache_key in st.session_state['bbg_session_cache']:
-            logger.info(f"Loaded {tickers_} from Streamlit Session Cache (0.01s)")
-            return st.session_state['bbg_session_cache'][cache_key].copy()
-    except Exception:
-        pass # Not running inside a Streamlit context
-        
     quotes=pd.DataFrame()
     if hasattr(date1, 'strftime'):
         date1=date1.strftime('%Y%m%d')
@@ -236,6 +280,8 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
         date2=date2.strftime('%Y%m%d')
     try:
         con = get_connection()
+        if con is None:
+            raise BloombergUnavailable("Bloomberg connection is unavailable.")
         logger.info(f"Fetching {tickers_} from Live Bloomberg API...")
         with _bbg_io_lock:
             quotes=con.bdh(tickers_, field,date1,date2,ovrds=overrides,elms=elements,longdata=False)
@@ -247,6 +293,10 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
             global _bloomberg_failed
             _bloomberg_failed = True
         close_connection()  # Always close connection to prevent dirty state leakage
+        if raise_errors:
+            if isinstance(e, BloombergError):
+                raise
+            raise BloombergQueryError(str(e)) from e
         return pd.DataFrame()
         
     if type(tickers_)==list:
@@ -304,13 +354,6 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
     if (dates != [] and dates is not None):
         quotes = quotes.reindex(index = dates).ffill()
         
-    # 2. Store the result in the Streamlit Session Cache before returning
-    try:
-        if quotes is not None and not quotes.empty:
-            st.session_state['bbg_session_cache'][cache_key] = quotes.copy()
-    except Exception:
-        pass
-        
     return quotes
 
 
@@ -344,8 +387,12 @@ def batch_bdh(field_ticker_map: dict, date1=None, date2=None, overrides=None, el
     return result
 
 
-def bdih_hour(tickers_,date1=dt.datetime.now()-dt.timedelta(days=30),date2=dt.datetime.now(),h=5,timezone='Asia/Singapore'):
+def bdih_hour(tickers_,date1=None,date2=None,h=5,timezone='Asia/Singapore'):
     #only support single ticker
+    if date1 is None:
+        date1 = dt.datetime.now()-dt.timedelta(days=30)
+    if date2 is None:
+        date2 = dt.datetime.now()
     con = get_connection(timeout=10000)
     if type(tickers_)==str:
         quotes=pd.DataFrame()
@@ -388,6 +435,8 @@ def bdbars(tickers_,date1,date2,barsize=5,timezone='Asia/Singapore'):
         date2=date2.strftime("%Y-%m-%dT%H:%M:%S")
 
     con = get_connection(timeout=8000)
+    if con is None:
+        return pd.DataFrame()
     #print(f'bdbars: {date1} | {date2}')
     with _bbg_io_lock:
         quotes = con.bdib(ticker=tickers_, start_datetime=date1,end_datetime=date2,event_type='TRADE',interval=barsize)
@@ -414,6 +463,11 @@ def beqs(namew="Core Capital Ratios",screen_typew="GLOBAL",optionw={"Group": "Ge
         logger.error("Error: beqs is not supported by the native BQL service module.")
         return None
     
+import concurrent.futures
+
+_bql_executor = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="bql_worker")
+
+
 def bql(bqlstr, timeout=120000):
     """
     Executes a Bloomberg BQL string query and returns a Pandas DataFrame.
@@ -431,17 +485,40 @@ def bql(bqlstr, timeout=120000):
     if bq is not None:
         try:
             logger.info("Falling back to native BQL service...")
-            response = bq.execute(bqlstr)
+            timeout_sec = (timeout / 1000.0) if timeout else None
+            # Offload blocking native bq.execute call via thread pool executor with timeout
+            fut = _bql_executor.submit(bq.execute, bqlstr)
+            response = fut.result(timeout=timeout_sec)
             try:
                 return bql_module.combined_df(response).reset_index()
             except AttributeError:
                 if hasattr(response, 'to_df'):
                     return response.to_df()
                 return response
+        except concurrent.futures.TimeoutError:
+            logger.error(f"Native BQL execution timed out after {timeout_sec}s")
+            return None
         except Exception as e:
             logger.error(f"Native BQL fallback error: {e}")
 
     return None
+
+
+def bql_async(bqlstr: str, timeout: int = 120000) -> concurrent.futures.Future:
+    """
+    Asynchronously offload BQL query execution to a background thread pool.
+    Returns a concurrent.futures.Future object without blocking the calling thread.
+    """
+    return _bql_executor.submit(bql, bqlstr, timeout)
+
+
+async def async_bql(bqlstr: str, timeout: int = 120000):
+    """
+    Async coroutine wrapper for BQL query execution using asyncio.to_thread.
+    Allows UI and async pipelines to await BQL results without blocking event loops.
+    """
+    import asyncio
+    return await asyncio.to_thread(bql, bqlstr, timeout)
 
 def bql_list(tickers, fields):
     """
@@ -456,6 +533,11 @@ def bql_list(tickers, fields):
     field_str = ", ".join(fields)
     query = f"get({field_str}) for({ticker_str})"
     return bql(query)
+
+
+def bql_list_async(tickers, fields) -> concurrent.futures.Future:
+    """Asynchronously fetch BQL list data using thread pool."""
+    return _bql_executor.submit(bql_list, tickers, fields)
 
 def bql_members(universe_ticker, fields):
     """
@@ -479,7 +561,7 @@ def bql_fx_fwd_curve(currency_pair, tenors=["SN","1W","1M","3M","6M","1Y"], quot
     query = f"get(PX_LAST) for(curveMembers(symbols='{currency_pair}', curve_type=FX, tenors={tenor_str}, quote_type='{quote_type}', market_type='{market_type}'))"
     return bql(query)
 
-def bql_historical(tickers, fields, start_date, end_date=dt.datetime.now()):
+def bql_historical(tickers, fields, start_date, end_date=None):
     """
     Fetches historical time-series data using BQL.
     Faster than BDH for large datasets.
@@ -487,23 +569,9 @@ def bql_historical(tickers, fields, start_date, end_date=dt.datetime.now()):
     if isinstance(fields, str): fields = [fields]
     if isinstance(tickers, str): tickers = [tickers]
     
+    if end_date is None:
+        end_date = dt.datetime.now()
     if hasattr(start_date, 'strftime'): start_date = start_date.strftime('%Y-%m-%d')
-    if hasattr(end_date, 'strftime'): end_date = end_date.strftime('%Y-%m-%d')
-    
-    ticker_str = str(tickers).replace("'", '"')
-    # Use range() for historical data in BQL
-    # Example: get(PX_LAST(start='2023-01-01', end='2023-12-31'))
-    field_exprs = [f"{f}(start='{start_date}', end='{end_date}')" for f in fields]
-    field_str = ", ".join(field_exprs)
-    
-    query = f"get({field_str}) for({ticker_str})"
-    return bql(query)
-
-# ============================================================================
-# Bloomberg Response Cache (in-process, TTL-based)
-# Eliminates repeated live BBG calls within the same Streamlit session.
-# Uses a module-level dict with timestamps; thread-safe via Lock.
-# ============================================================================
 import hashlib as _hashlib
 import time as _time
 import threading as _threading
@@ -516,8 +584,18 @@ _BDH_TTL = 3600     # seconds: historical series (changes at most once per day)
 
 
 def _bbg_key(*args) -> str:
-    raw = "|".join(str(a) for a in args)
+    raw = json.dumps([_canonicalize(a) for a in args], sort_keys=True, default=str)
     return _hashlib.md5(raw.encode()).hexdigest()
+
+
+def _canonicalize(value):
+    if isinstance(value, dict):
+        return {str(k): _canonicalize(v) for k, v in sorted(value.items(), key=lambda item: str(item[0]))}
+    if isinstance(value, (list, tuple)):
+        return [_canonicalize(v) for v in value]
+    if isinstance(value, set):
+        return sorted(_canonicalize(v) for v in value)
+    return value
 
 
 def _cache_get(key: str, ttl: float):
@@ -526,13 +604,13 @@ def _cache_get(key: str, ttl: float):
         if entry is not None:
             ts, val = entry
             if _time.time() - ts < ttl:
-                return val
+                return _copy_result(val)
     return None
 
 
 def _cache_set(key: str, val) -> None:
     with _bbg_cache_lock:
-        _bbg_cache[key] = (_time.time(), val)
+        _bbg_cache[key] = (_time.time(), _copy_result(val))
 
 
 def clear_bbg_cache() -> None:
@@ -561,7 +639,7 @@ def bdp_cached(tickers_, field_, overrides=None, ttl: float = _BDP_TTL):
 
 
 def bdh_cached(tickers_, field, date1=None, date2=None,
-               dates=None, overrides=[], elements=[],
+               dates=None, overrides=None, elements=None,
                ttl: float = _BDH_TTL):
     """
     Cached wrapper for bdh().
@@ -573,9 +651,13 @@ def bdh_cached(tickers_, field, date1=None, date2=None,
         date1 = _dt.datetime.now() - _dt.timedelta(days=365)
     if date2 is None:
         date2 = _dt.datetime.now()
+    if overrides is None:
+        overrides = []
+    if elements is None:
+        elements = []
     d1_str = date1.strftime('%Y%m%d') if hasattr(date1, 'strftime') else str(date1)
     d2_str = date2.strftime('%Y%m%d') if hasattr(date2, 'strftime') else str(date2)
-    key = _bbg_key("bdh", tickers_, field, d1_str, d2_str, overrides)
+    key = _bbg_key("bdh", tickers_, field, d1_str, d2_str, overrides, elements)
     cached = _cache_get(key, ttl)
     if cached is not None:
         return cached

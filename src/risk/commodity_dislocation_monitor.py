@@ -1,5 +1,5 @@
-"""Commodity relative-value dislocation monitor."""
 from __future__ import annotations
+"""Commodity relative-value dislocation monitor."""
 
 from datetime import datetime, timedelta
 from typing import Any, Callable

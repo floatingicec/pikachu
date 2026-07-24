@@ -8,7 +8,11 @@ def layout():
         html.H2("🗄️ Database Health Monitor", className="mb-4 text-primary"),
         html.P("System status monitor for the SQLite/PostgreSQL pikachu_v2 database.", className="lead text-muted"),
         
-        dbc.Button("Ping Database", id="db-ping-btn", color="primary", className="mb-4"),
+        html.Div([
+            dbc.Button("Manual Refresh", id="db-ping-btn", color="secondary", size="sm", className="mb-2"),
+            html.Span(" (Auto-refreshing every 15s)", className="text-muted ms-2")
+        ]),
+        dcc.Interval(id="db-poll-interval", interval=15000, n_intervals=0),
         dcc.Store(id="db-load-trigger", data=True),
         dcc.Loading(html.Div(id="db-ping-output"))
     ], fluid=True, className="mt-4")
@@ -17,37 +21,24 @@ def layout():
 @callback(
     Output("db-ping-output", "children"),
     Input("db-ping-btn", "n_clicks"),
+    Input("db-poll-interval", "n_intervals"),
     Input("db-load-trigger", "data")
 )
-def ping_database(n_clicks, load_trigger):
+def ping_database(n_clicks, n_intervals, load_trigger):
     from dash import ctx
-    trigger = ctx.triggered_id
+    try:
+        trigger = ctx.triggered_id
+    except Exception:
+        trigger = None
         
     try:
         from src.core.dao import get_dashboard_dao
-        from sqlalchemy import text
-        
         dao = get_dashboard_dao()
-        engine = dao._engine()
+        count_prices, count_llm, df_sample = dao.get_database_health_summary()
         
-        with engine.connect() as conn:
-            # Check daily_prices
-            res_prices = conn.execute(text("SELECT COUNT(*) FROM daily_prices")).fetchone()
-            count_prices = res_prices[0] if res_prices else 0
-            
-            # Check llm_runs (if exists, without suppressing real errors)
-            try:
-                res_llm = conn.execute(text("SELECT COUNT(*) FROM llm_runs")).fetchone()
-                count_llm = res_llm[0] if res_llm else 0
-            except Exception as e:
-                # If table actually doesn't exist, fine, but log it explicitly
-                if "no such table" in str(e).lower() or "doesn't exist" in str(e).lower():
-                    count_llm = "Table missing"
-                else:
-                    raise e
-                
-            # Sample data
-            df_sample = pd.DataFrame(conn.execute(text("SELECT * FROM daily_prices ORDER BY trade_date DESC LIMIT 5")).fetchall())
+        if count_prices == 0:
+            return dbc.Alert("⚠️ Warning: Table 'daily_prices' contains 0 records. Database is empty.", color="warning")
+
             
         metrics = dbc.Row([
             dbc.Col(dbc.Card(dbc.CardBody([html.Small("DAILY PRICES ROWS", className="text-muted"), html.H4(f"{count_prices:,}")])), width=4),
@@ -71,6 +62,5 @@ def ping_database(n_clicks, load_trigger):
         ])
     except Exception as e:
         return html.Div([
-            dbc.Alert("Database Connection Failed", color="danger"),
-            html.Pre(str(e))
+            dbc.Alert(f"❌ Error: Database Connection Failed ({e}). No mock data displayed.", color="danger")
         ])

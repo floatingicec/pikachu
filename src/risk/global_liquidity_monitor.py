@@ -1,3 +1,6 @@
+from __future__ import annotations
+from src.core.db_pool import get_pooled_engine
+ENGINE = get_pooled_engine('pikachu_v2')
 """
 global_liquidity_monitor.py — G4 Central Bank Liquidity & Policy Momentum Tracker
 
@@ -12,7 +15,6 @@ Data sources (same as cb_policy_monitor):
   - daily_prices: breakeven inflation rates (USD)
   - central_bank_nlp: hawkish/dovish communication sentiment
 """
-from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field

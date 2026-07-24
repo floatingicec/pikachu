@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 tail_hedge_advisor.py — Tail-Risk Hedging Module
 
@@ -15,7 +16,6 @@ Hedging structures:
 All data from `asymmetry_scanner`, `macro_surprise_monitor`, `regime_detector`.
 """
 
-from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field

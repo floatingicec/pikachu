@@ -1,5 +1,5 @@
-"""BNP-inspired normalized signals and backtests."""
 from __future__ import annotations
+"""BNP-inspired normalized signals and backtests."""
 
 from typing import Any
 

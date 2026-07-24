@@ -1,4 +1,4 @@
-import dash
+﻿import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
 import pandas as pd
@@ -8,11 +8,20 @@ from src.dashboard.engines.rates_rv_scanner_engine import RatesRVScannerEngine
 from src.dash_app.app import cache
 
 def _parse_tenor_to_days(t):
+    try:
+        from src.dashboard.curve_browser_tab import _tenor_to_years
+        years = _tenor_to_years(str(t))
+        if years > 0:
+            return years * 365.0
+    except:
+        pass
+    
+    # Fallback
     t = str(t).upper()
     if 'Y' in t:
         parts = t.split('Y')
         if len(parts) > 1 and parts[1]: 
-            try: return float(parts[-2]) * 365 # Actually if it's 5Y30Y, split gives ['5', '30', ''] so parts[-2] is 30
+            try: return float(parts[-2]) * 365
             except: pass
         try: return float(parts[0]) * 365
         except: pass
@@ -31,7 +40,7 @@ def cached_load_rates_rv_scan(currency, curve_key, lookback, forward_months):
 
 def layout():
     return dbc.Container([
-        html.H2("🔍 Rates Relative Value Scanner", className="mb-4 text-primary"),
+        html.H2("ðŸ” Rates Relative Value Scanner", className="mb-4 text-primary"),
         html.P("Cross-sectional RV scanner identifying anomalies across global fixed income using PCA residuals, z-scores, and carry.", className="lead text-muted"),
         
         dbc.Row([
@@ -53,7 +62,7 @@ def layout():
             ], width=3),
         ], className="mb-4"),
         
-        dbc.Button("▶ Run RV Scan", id="rrv-scan-btn", color="primary", className="mb-4"),
+        dbc.Button("â–¶ Run RV Scan", id="rrv-scan-btn", color="primary", className="mb-4"),
         
         dcc.Loading([
             html.Div(id="rrv-output-container")
@@ -67,7 +76,7 @@ def layout():
     State("rrv-curve-key", "value"),
     State("rrv-lookback", "value"),
     State("rrv-forward-months", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def compute_rates_rv(n_clicks, currency, curve_key, lookback, forward_months):
     try:
@@ -76,7 +85,7 @@ def compute_rates_rv(n_clicks, currency, curve_key, lookback, forward_months):
         return html.Div(f"Error computing RV scan: {e}", className="text-danger")
 
     if snapshot.empty:
-        return html.Div("No cached history available.", className="text-warning")
+        return dbc.Alert(f"? Error: No yield curve price history found in database for currency '{currency}' (Curve Key: '{curve_key}'). No mock data generated.", color="danger")
 
     import datetime as dt
     # Format dataframe for display
@@ -140,3 +149,4 @@ def compute_rates_rv(n_clicks, currency, curve_key, lookback, forward_months):
         html.H5("Outright & Curve RV Snapshot"),
         table
     ])
+

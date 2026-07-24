@@ -85,24 +85,41 @@ class CFETSEngine:
 
         return rates_cny, pivot
 
+    BASE_INDEX_2024: float = 99.54
+    BASE_RATES_2024: dict[str, float] = {
+        'EUR': 7.597662, 'JPY': 0.046679, 'GBP': 9.184116, 'AUD': 4.540693,
+        'NZD': 4.104821, 'SGD': 5.372996, 'CHF': 8.086731, 'CAD': 5.101432,
+        'KRW': 0.004970, 'ZAR': 0.389419, 'SAR': 1.953856, 'HUF': 0.018462,
+        'PLN': 1.776473, 'SEK': 0.662786, 'NOK': 0.644439, 'TRY': 0.207551,
+        'MXN': 0.352323, 'THB': 0.214553, 'MYR': 1.640781, 'CNY': 1.000000,
+    }
+
     @classmethod
     def compute_cfets_index(cls, rates_cny: pd.DataFrame) -> pd.Series:
-        """Compute implied CFETS index from CNY-denominated rates.
+        """Compute implied CFETS index anchored to benchmark reference rates."""
+        if rates_cny.empty:
+            return pd.Series(dtype=float)
 
-        CFETS = 100 / sum(weight_c * rate_c_today / rate_c_base) * sum(weights)
-        """
+        rates_clean = rates_cny.ffill()
+
+        import numpy as np
         weights = pd.Series(BASKET_WEIGHTS)
-        # Only use currencies actually present in rates_cny
-        common = [c for c in rates_cny.columns if c in weights.index]
+        common = [c for c in rates_clean.columns if c in weights.index]
         if not common:
             return pd.Series(dtype=float)
-        weights = weights[common]
-        valid = rates_cny[common].dropna(how="any")
-        if valid.empty:
-            return pd.Series(dtype=float)
 
-        base = valid.iloc[0]
-        contributions = valid.div(base) * weights
-        index = 100.0 / contributions.sum(axis=1) * weights.sum()
+        weights = weights[common]
+        weights = weights / weights.sum()
+
+        ref_date = '2024-12-31'
+        if ref_date in rates_clean.index:
+            base_rates = rates_clean.loc[ref_date, common]
+            base_level = cls.BASE_INDEX_2024
+        else:
+            base_rates = pd.Series({c: cls.BASE_RATES_2024.get(c, rates_clean [c].dropna().iloc[0]) for c in common})
+            base_level = cls.BASE_INDEX_2024
+
+        log_ratio = np.log(rates_clean [common].rdiv(base_rates))
+        index = base_level * np.exp((log_ratio * weights).sum(axis=1))
         index.name = "CFETS Index"
         return index

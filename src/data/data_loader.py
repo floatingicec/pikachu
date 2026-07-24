@@ -33,6 +33,7 @@ class DataLoader:
         from src.data.s_data_load import _get_engine
         self.engine = _get_engine('D')
         self.instrument_master = self._load_instrument_master()
+        self._ram_cache = {}
 
     def _load_instrument_master(self):
         if os.path.exists(INSTRUMENT_MASTER_FILE):
@@ -192,6 +193,9 @@ class DataLoader:
         return final_res
 
     def _save_to_cache(self, key, df):
+        if not hasattr(self, "_ram_cache"):
+            self._ram_cache = {}
+        self._ram_cache[key] = df.copy()
         """Helper to safely save to Streamlit's session state"""
         try:
             import streamlit as st
@@ -238,9 +242,18 @@ class DataLoader:
                     logger.info(f"BBG failed for {bbg_tkr}. Cross-routing to Wind Py: {wind_tkr}...")
                     try:
                         from src.data.windpy_wrapper import fetch_wsd
-                        with _wind_lock:  # serialise — Wind terminal allows one connection
-                            df_single = fetch_wsd(wind_tkr, start_date, end_date)
-                        if not df_single.empty:
+                        # Bounded lock acquire to avoid thread starvation when Wind is busy or unresponsive
+                        acquired = _wind_lock.acquire(timeout=30.0)
+                        if acquired:
+                            try:
+                                df_single = fetch_wsd(wind_tkr, start_date, end_date)
+                            finally:
+                                _wind_lock.release()
+                        else:
+                            logger.warning(f"Could not acquire _wind_lock for {wind_tkr} within 30s timeout")
+                            df_single = pd.DataFrame()
+
+                        if df_single is not None and not df_single.empty:
                             df_single.columns = [bbg_tkr]
                             return df_single
                     except Exception as e:
@@ -259,6 +272,35 @@ class DataLoader:
             return pd.DataFrame()
             
         return df_api
+
+    def fetch_wind_async(self, wind_tkr: str, start_date, end_date, timeout: float = 30.0):
+        """
+        Asynchronously fetch data from Wind API without blocking the caller thread.
+        Returns a concurrent.futures.Future object.
+        """
+        import concurrent.futures
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="wind_fetch")
+
+        def _do_fetch():
+            from src.data.windpy_wrapper import fetch_wsd
+            acquired = _wind_lock.acquire(timeout=timeout)
+            if acquired:
+                try:
+                    return fetch_wsd(wind_tkr, start_date, end_date)
+                finally:
+                    _wind_lock.release()
+            else:
+                logger.warning(f"Async Wind fetch timed out waiting for _wind_lock ({wind_tkr})")
+                return pd.DataFrame()
+
+        return executor.submit(_do_fetch)
+
+    async def get_history_async(self, identifiers, start_date, end_date, use_sql_cache=True, return_clean_names=False):
+        """
+        Async coroutine wrapper for get_history using asyncio.to_thread.
+        """
+        import asyncio
+        return await asyncio.to_thread(self.get_history, identifiers, start_date, end_date, use_sql_cache, return_clean_names)
 
     def _format_output(self, df, resolved_list, return_clean_names):
         """Converts the dataframe columns to clean human names if requested."""

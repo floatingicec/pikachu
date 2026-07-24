@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 regime_transition_detector.py — Integrated Regime-Transition Probability Engine
 
@@ -7,7 +8,6 @@ Combines 4 existing signals into a single transition probability score:
   3. Macro composite coherence drops (macro_surprise_monitor)
   4. CUSUM change-point detection on composite_z
 """
-from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field

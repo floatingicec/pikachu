@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 xva_engine.py — SA-CCR + FVA calculation engine for Pikachu macro hedge fund dashboard.
 
@@ -9,7 +10,6 @@ No QuantLib or ORE dependency — pure Python + numpy.
 All monetary values in USD millions.
 """
 
-from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from typing import List, Optional

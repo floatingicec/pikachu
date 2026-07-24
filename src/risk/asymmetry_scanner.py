@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 asymmetry_scanner.py — Asymmetry Opportunity Scanner
 
@@ -12,7 +13,6 @@ Scanners:
 
 All data from SQL (no Bloomberg). Returns empty lists gracefully on failure.
 """
-from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field

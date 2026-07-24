@@ -7,15 +7,12 @@ logger = logging.getLogger(__name__)
 
 def load_ohlc_series(asset: str, days: int = 300) -> Optional[pd.DataFrame]:
     """Load OHLC price series (High, Low, Close) for a given asset."""
+    ticker = BBG_TICKERS.get(asset, asset)
+    
+    # 1. Fetch via Data Hub (src.data.s_data_hub) per ARCHITECTURE.md
     try:
-        import src.core.api_bloomberg as bw
-        import datetime as dt
-        ticker = BBG_TICKERS.get(asset, asset)
-        end = dt.datetime.now()
-        start = end - dt.timedelta(days=days)
-        
-        # Fetch High, Low, Close
-        df = bw.bdh([ticker], ['PX_HIGH', 'PX_LOW', 'PX_LAST'], start, end)
+        from src.data.s_data_hub import hub
+        df = hub.get(ticker, days=days)
         if df is not None and not df.empty:
             df = df.copy()
             if isinstance(df.columns, pd.MultiIndex):
@@ -23,35 +20,35 @@ def load_ohlc_series(asset: str, days: int = 300) -> Optional[pd.DataFrame]:
             
             rename_dict = {}
             for col in df.columns:
-                if 'HIGH' in col.upper():
+                c_str = str(col).upper()
+                if 'HIGH' in c_str:
                     rename_dict[col] = 'high'
-                elif 'LOW' in col.upper():
+                elif 'LOW' in c_str:
                     rename_dict[col] = 'low'
-                elif 'LAST' in col.upper() or 'CLOSE' in col.upper():
+                elif 'LAST' in c_str or 'CLOSE' in c_str:
                     rename_dict[col] = 'close'
             
             df = df.rename(columns=rename_dict)
             if 'high' in df.columns and 'low' in df.columns and 'close' in df.columns:
                 return df[['high', 'low', 'close']]
     except Exception as e:
-        logger.warning(f"Failed to load Bloomberg OHLC for {asset}: {e}")
+        logger.warning(f"Failed to load DataHub OHLC for {asset}: {e}")
     
-    # Fallback to local SQL daily_prices table
+    # 2. Fallback to local SQL daily_prices table using pooled engine and parameterized query
     try:
-        from sqlalchemy import create_engine
-        from src.core.cfg_base import sql_maria
-        engine = create_engine(sql_maria, echo=False)
-        ticker = BBG_TICKERS.get(asset, asset)
-        query = f"SELECT datetime, high, low, close FROM daily_prices WHERE ticker = '{ticker}' ORDER BY datetime DESC LIMIT {days}"
-        df = pd.read_sql(query, engine)
-        engine.dispose()
-        if not df.empty:
+        from sqlalchemy import text
+        from src.core.db_pool import get_pooled_engine
+        engine = get_pooled_engine('pikachu_v2', 'maria')
+        query = text("SELECT datetime, high, low, close FROM daily_prices WHERE ticker = :ticker ORDER BY datetime DESC LIMIT :limit")
+        with engine.connect() as conn:
+            df = pd.read_sql(query, conn, params={"ticker": ticker, "limit": days})
+        if df is not None and not df.empty:
             df = df.sort_values('datetime').set_index('datetime')
             return df[['high', 'low', 'close']]
     except Exception as e:
-        pass
+        logger.warning(f"Failed to load SQL daily_prices for {asset}: {e}")
         
-    # Double fallback to close price with mock high/low
+    # 3. Double fallback to close price with mock high/low
     from src.strategies.signal_base import load_price_series
     df_close = load_price_series(asset, days=days)
     if df_close is not None and not df_close.empty:

@@ -31,6 +31,13 @@ import threading as _ddb_threading
 _duckdb_write_lock = _ddb_threading.Lock()
 
 
+def validate_identifier(name: str) -> str:
+    """Validate SQL identifier (table/column name) against allowed character pattern."""
+    if not isinstance(name, str) or not re.match(r'^[a-zA-Z0-9_\.]+$', name):
+        raise ValueError(f"Invalid identifier name: {name}")
+    return name
+
+
 def _get_duckdb_write() -> Any:
     """Write-mode DuckDB singleton -- used ONLY by sync_riskv_to_duckdb()."""
     return get_duckdb_connection(read_only=False)
@@ -59,17 +66,19 @@ def sync_riskv_to_duckdb() -> None:
     """Daily sync: MariaDB riskv tables → DuckDB file (Zero-Copy via MySQL extension)."""
     try:
         from src.core.cfg_base import sql_server, db_user, db_password, db_port
+        from urllib.parse import quote_plus
         con = _get_duckdb_write()  # write-mode for sync
         
         # Ensure MySQL extension is loaded
         con.execute("INSTALL mysql;")
         con.execute("LOAD mysql;")
         
-        # Attach MariaDB via duckdb-mysql extension
-        # If user/pass are empty strings, format accordingly
-        u = db_user if db_user else ""
-        p = f":{db_password}" if db_password else ""
-        con.execute(f"ATTACH 'mysql://{u}{p}@{sql_server}:{db_port}/riskv' AS mariadb_riskv (TYPE MYSQL)")
+        # Attach MariaDB via duckdb-mysql extension safely
+        u = quote_plus(str(db_user)) if db_user else ""
+        p = f":{quote_plus(str(db_password))}" if db_password else ""
+        server_clean = re.sub(r'[^a-zA-Z0-9_.-]', '', str(sql_server)) if sql_server else 'localhost'
+        port_clean = int(db_port) if db_port else 3306
+        con.execute(f"ATTACH 'mysql://{u}{p}@{server_clean}:{port_clean}/riskv' AS mariadb_riskv (TYPE MYSQL)")
         
         tables = ['ir_deposits', 'ir_swaps', 'ir_curves', 'fx_forwards', 
                   'fx_carry_analysis', 'risk_metrics', 'vol_surfaces',
@@ -78,8 +87,9 @@ def sync_riskv_to_duckdb() -> None:
         for table in tables:
             try:
                 # Zero-copy transfer directly from MariaDB buffer into DuckDB file
-                con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT * FROM mariadb_riskv.{table}")
-                logger.info(f"[s_data_load] Zero-Copy Synced → DuckDB.{table}")
+                clean_table = validate_identifier(table)
+                con.execute(f"CREATE OR REPLACE TABLE {clean_table} AS SELECT * FROM mariadb_riskv.{clean_table}")
+                logger.info(f"[s_data_load] Zero-Copy Synced → DuckDB.{clean_table}")
             except Exception as e:
                 logger.warning(f"[s_data_load] Sync warning for {table}: {e}")
         
@@ -89,15 +99,18 @@ def sync_riskv_to_duckdb() -> None:
     except Exception as e:
         logger.error(f"[s_data_load] DuckDB zero-copy sync error: {e}")
 
-def load_from_duckdb(table: str, conditions: str = None, limit: int = 10000) -> pd.DataFrame:
+def load_from_duckdb(table: str, conditions: str = None, params: list = None, limit: int = 10000) -> pd.DataFrame:
     """Load data from DuckDB for fast analytical queries (thread-safe read-only)."""
-    sql = f"SELECT * FROM {table}"
+    clean_table = validate_identifier(table)
+    sql = f"SELECT * FROM {clean_table}"
+    query_params = list(params) if params else []
     if conditions:
         sql += f" WHERE {conditions}"
-    sql += f" LIMIT {limit}"
-    df = query_duckdb(sql)
+    sql += " LIMIT ?"
+    query_params.append(int(limit))
+    df = query_duckdb(sql, params=query_params)
     if not df.empty:
-        logger.info(f"[s_data_load] DuckDB load: {table} | {len(df)} rows")
+        logger.info(f"[s_data_load] DuckDB load: {clean_table} | {len(df)} rows")
     return df
 
 def load_ir_curves_duckdb(ccy: Optional[str] = None, tenor: Optional[str] = None, lookback_days: int = 365) -> pd.DataFrame:
@@ -210,27 +223,29 @@ class s_data_load:
             ed = end_date_
 
         engine = _get_engine(period)
-        date_col = _resolve_sql_date_col(engine, tbname)
+        raw_date_col = _resolve_sql_date_col(engine, tbname)
+        date_col = validate_identifier(raw_date_col)
+        clean_tbname = validate_identifier(tbname)
         
         # 1. Try Parquet Cache First
         try:
             from src.data.parquet_manager import load_sql_from_parquet
-            df_parquet = load_sql_from_parquet(tbname, code_, sd, ed)
+            df_parquet = load_sql_from_parquet(clean_tbname, code_, sd, ed)
             if df_parquet is not None and not df_parquet.empty:
-                return normalize_market_frame(df_parquet, tbname)
+                return normalize_market_frame(df_parquet, clean_tbname)
         except Exception as e:
             logger.debug(f"Parquet cache miss/error for {code_}: {e}")
 
         # 2. Fallback to SQL Database
         try:
             from sqlalchemy import text
-            query = f"SELECT * FROM `{tbname}` WHERE `symbol` = :symbol AND `field` = :field AND `{date_col}` >= :start AND `{date_col}` <= :end"
+            query = f"SELECT * FROM `{clean_tbname}` WHERE `symbol` = :symbol AND `field` = :field AND `{date_col}` >= :start AND `{date_col}` <= :end"
             try:
                 with engine.connect() as conn:
                     res = conn.execute(text(query), {'symbol': code_, 'field': fld, 'start': sd, 'end': ed})
                     df = pd.DataFrame(res.fetchall(), columns=res.keys())
                     if not df.empty:
-                        df = normalize_market_frame(df, tbname)
+                        df = normalize_market_frame(df, clean_tbname)
                         logger.info(f"sdl: load_sql (unified) | symbol:{code_} | field:{fld} | shape:{df.shape} | last row: {df.index[-1]}")
                         return df
             except Exception as e:
@@ -238,7 +253,8 @@ class s_data_load:
 
             # Legacy table-per-ticker fallback -- date-bounded to avoid full-table-scan
             try:
-                legacy_q = f"SELECT * FROM `{code_}` WHERE `datetime` >= :start AND `datetime` <= :end"
+                clean_code = validate_identifier(code_)
+                legacy_q = f"SELECT * FROM `{clean_code}` WHERE `datetime` >= :start AND `datetime` <= :end"
                 with engine.connect() as conn:
                     res = conn.execute(text(legacy_q), {"start": sd, "end": ed})
                     df = pd.DataFrame(res.fetchall(), columns=res.keys())
@@ -268,11 +284,13 @@ class s_data_load:
             ed = end_date_
 
         engine = _get_engine(period)
-        date_col = _resolve_sql_date_col(engine, tbname)
+        raw_date_col = _resolve_sql_date_col(engine, tbname)
+        date_col = validate_identifier(raw_date_col)
+        clean_tbname = validate_identifier(tbname)
         try:
             from sqlalchemy import text
             # Bulk query using IN clause for symbols
-            query = f"SELECT * FROM `{tbname}` WHERE `symbol` IN :symbols AND `field` = :field AND `{date_col}` >= :start AND `{date_col}` <= :end"
+            query = f"SELECT * FROM `{clean_tbname}` WHERE `symbol` IN :symbols AND `field` = :field AND `{date_col}` >= :start AND `{date_col}` <= :end"
             try:
                 with engine.connect() as conn:
                     res = conn.execute(text(query), {'symbols': tuple(codes), 'field': fld, 'start': sd, 'end': ed})
@@ -282,7 +300,7 @@ class s_data_load:
                         result = {}
                         for sym in df_bulk['symbol'].unique():
                             df_sym = df_bulk[df_bulk['symbol'] == sym].copy()
-                            df_sym = normalize_market_frame(df_sym, tbname)
+                            df_sym = normalize_market_frame(df_sym, clean_tbname)
                             result[sym] = df_sym
                         logger.info(f"sdl: load_sql_bulk | field:{fld} | tickers:{len(result)}/{len(codes)}")
                         return result
@@ -304,11 +322,13 @@ class s_data_load:
             tbname = 'minute_prices'
 
         engine = _get_engine(period_)
-        date_col = _resolve_sql_date_col(engine, tbname)
+        raw_date_col = _resolve_sql_date_col(engine, tbname)
+        date_col = validate_identifier(raw_date_col)
+        clean_tbname = validate_identifier(tbname)
         try:
             from sqlalchemy import text
             # 1. Check Unified Table
-            query = f"SELECT MAX(`{date_col}`) FROM `{tbname}` WHERE `symbol` = :symbol AND `field` = :field"
+            query = f"SELECT MAX(`{date_col}`) FROM `{clean_tbname}` WHERE `symbol` = :symbol AND `field` = :field"
             try:
                 with engine.connect() as conn:
                     last_date = conn.execute(text(query), {'symbol': code_, 'field': fld}).scalar()
@@ -320,7 +340,8 @@ class s_data_load:
             # 2. Legacy Check — use MAX query, not full table load
             inspection = inspect(engine)
             if code_ in inspection.get_table_names():
-                max_q = f"SELECT MAX(`datetime`) FROM `{code_}`"
+                clean_code = validate_identifier(code_)
+                max_q = f"SELECT MAX(`datetime`) FROM `{clean_code}`"
                 try:
                     with engine.connect() as conn:
                         last_date = conn.execute(text(max_q)).scalar()
@@ -509,8 +530,9 @@ class s_data_load:
         预备工程1：从数据库获取价格数据
         rawdata: dataframe: column[0]time, high low close volume
         """
+        clean_tbname = validate_identifier(dataset['name'][number])
         with engine.connect() as conn:
-            res = conn.execute(text(f"SELECT `datetime`,`high_price`,`low_price`,`close_price`,`volume` FROM `{dataset['name'][number]}` WHERE `datetime` > :start_date AND `datetime` < :end_date"), {"start_date": start_date, "end_date": end_date})
+            res = conn.execute(text(f"SELECT `datetime`,`high_price`,`low_price`,`close_price`,`volume` FROM `{clean_tbname}` WHERE `datetime` > :start_date AND `datetime` < :end_date"), {"start_date": start_date, "end_date": end_date})
             raw_data = pd.DataFrame(res.fetchall(), columns=res.keys())
         raw_data = raw_data.drop_duplicates()  #去重复
         raw_data = c_data_prep.transform_period(raw_data, period)  #将数据变成需要的时间段格式
@@ -534,8 +556,9 @@ class s_data_load:
         预备工程1：从数据库获取价格数据
         rawdata: dataframe: column[0]time, high low close volume
         """
+        clean_tbname = validate_identifier(dataset['name'][number])
         with engine.connect() as conn:
-            res = conn.execute(text(f"SELECT `datetime`,`high_price`,`low_price`,`close_price`,`open_price`,`volume` FROM `{dataset['name'][number]}` WHERE `datetime` > :start_date AND `datetime` < :end_date"), {"start_date": start_date, "end_date": end_date})
+            res = conn.execute(text(f"SELECT `datetime`,`high_price`,`low_price`,`close_price`,`open_price`,`volume` FROM `{clean_tbname}` WHERE `datetime` > :start_date AND `datetime` < :end_date"), {"start_date": start_date, "end_date": end_date})
             raw_data = pd.DataFrame(res.fetchall(), columns=res.keys())
         raw_data = raw_data.drop_duplicates()  #去重复
         raw_data = c_data_prep.transform_period(raw_data, period)  #将数据变成需要的时间段格式

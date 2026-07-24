@@ -136,7 +136,11 @@ class OptionsScanner:
             for t in tenors:
                 all_tickers.append(_pair_to_vol_ticker(p, t))
                 
-        df_hist = bw.bdh(all_tickers, ["PX_LAST"], val_date - _dt.timedelta(days=self.lookback), val_date)
+        try:
+            from src.data.data_loader import data_loader
+            df_hist = data_loader.get_history(all_tickers, val_date - _dt.timedelta(days=self.lookback), val_date)
+        except Exception:
+            df_hist = bw.bdh(all_tickers, ["PX_LAST"], val_date - _dt.timedelta(days=self.lookback), val_date)
         
         res_vanilla = {"CALL": [], "PUT": []}
         res_digital = {"CALL": [], "PUT": []}

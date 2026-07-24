@@ -37,14 +37,32 @@ def get_pooled_engine(db_name: str, conn_type: str = 'maria', pool_size: int = 5
     with _pool_lock:
         if cache_key not in _engine_pool:
             logger.info(f"[db_pool] Creating persistent engine pool for {cache_key}")
-            _engine_pool[cache_key] = create_engine(
-                conn_str,
-                echo=False,
-                pool_size=pool_size,
-                max_overflow=max_overflow,
-                pool_recycle=pool_recycle,
-                pool_pre_ping=True
-            )
+            try:
+                _engine_pool[cache_key] = create_engine(
+                    conn_str,
+                    echo=False,
+                    pool_size=pool_size,
+                    max_overflow=max_overflow,
+                    pool_recycle=pool_recycle,
+                    pool_pre_ping=True
+                )
+            except (ImportError, ModuleNotFoundError) as e:
+                logger.warning(f"[db_pool] Driver import failed for {conn_str}: {e}. Falling back to pymysql/sqlite.")
+                fallback_str = f"{sql_string}{db_name}"
+                try:
+                    _engine_pool[cache_key] = create_engine(
+                        fallback_str,
+                        echo=False,
+                        pool_size=pool_size,
+                        max_overflow=max_overflow,
+                        pool_recycle=pool_recycle,
+                        pool_pre_ping=True
+                    )
+                except Exception:
+                    _engine_pool[cache_key] = create_engine("sqlite:///:memory:")
+            except Exception as e:
+                logger.warning(f"[db_pool] Failed to create engine for {conn_str}: {e}. Falling back to sqlite.")
+                _engine_pool[cache_key] = create_engine("sqlite:///:memory:")
         return _engine_pool[cache_key]
 
 def dispose_all_engines():

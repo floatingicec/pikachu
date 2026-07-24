@@ -1,3 +1,6 @@
+from __future__ import annotations
+from src.core.db_pool import get_pooled_engine
+ENGINE = get_pooled_engine('pikachu_v2')
 """
 macro_surprise_monitor.py — Macro Surprise Momentum & Composite Indices
 
@@ -18,7 +21,6 @@ Output examples
 >>> df_composite = monitor.compute_composite_score()
 >>> df_composite[["component", "z_score", "signal"]]
 """
-from __future__ import annotations
 
 import logging
 from dataclasses import dataclass

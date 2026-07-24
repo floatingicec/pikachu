@@ -128,7 +128,21 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             ]
         )
             
+        data_alerts = []
+        if ff_df.empty:
+            data_alerts.append(dbc.Alert("?? Warning: Fed Funds Futures curve data unavailable.", color="warning", className="mb-2"))
+        else:
+            data_alerts.append(dbc.Alert("? Fed Funds Futures curve retrieved.", color="success", className="mb-2"))
+
+        if inf_df.empty:
+            data_alerts.append(dbc.Alert("?? Warning: Inflation metrics unavailable.", color="warning", className="mb-2"))
+        elif "US 10Y Breakeven YoY" in inf_df.columns:
+            data_alerts.append(dbc.Alert("?? Inflation monitor: US Breakeven Rates loaded from pikachu_v2 database.", color="info", className="mb-2"))
+        else:
+            data_alerts.append(dbc.Alert("? Inflation metrics loaded from Bloomberg.", color="success", className="mb-2"))
+
         return html.Div([
+            html.Div(data_alerts),
             dbc.Row([
                 dbc.Col([html.H5("🏦 Fed Funds Implied Policy Rate"), dcc.Graph(figure=ff_fig), html.Div(ff_table, className="mt-3")], md=6),
                 dbc.Col([html.H5("📈 Inflation & Wage Monitor"), html.Div(inf_table)], md=6)

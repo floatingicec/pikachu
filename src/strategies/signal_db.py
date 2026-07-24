@@ -12,13 +12,20 @@ from datetime import datetime
 from typing import Optional, List
 import json
 
+import re
 from src.core.cfg_base import sql_maria
 from .signal_engine import Signal
 import logging
 
 logger = logging.getLogger(__name__)
 
-DB_NAME = 'pikachu_v2'
+def validate_identifier(name: str) -> str:
+    """Validate SQL identifier (database/table name) against allowed character pattern."""
+    if not isinstance(name, str) or not re.match(r'^[a-zA-Z0-9_]+$', name):
+        raise ValueError(f"Invalid SQL identifier: {name}")
+    return name
+
+DB_NAME = validate_identifier('pikachu_v2')
 
 # =============================================================================
 # Database Initialization
@@ -116,11 +123,9 @@ def save_signal(sig: Signal) -> bool:
                 "meta": meta_str,
             })
             conn.commit()
-        pass  # Engine managed by pool
         return True
     except Exception as e:
         logger.error(f"[signal_db] save_signal error: {e}")
-        pass  # Engine managed by pool
         return False
 
 
@@ -161,7 +166,7 @@ def save_signals_batch(signals: List[Signal]) -> int:
             except Exception:
                 pass
     finally:
-        pass  # Engine managed by pool
+        pass
     return saved
 
 
@@ -171,11 +176,9 @@ def get_active_signals() -> pd.DataFrame:
     engine = get_pooled_engine('', 'maria')
     try:
         df = pd.read_sql(text(f"SELECT * FROM {DB_NAME}.signals WHERE status='active' ORDER BY timestamp DESC"), engine)
-        pass  # Engine managed by pool
         return df
     except Exception as e:
         logger.error(f"[signal_db] get_active_signals error: {e}")
-        pass  # Engine managed by pool
         return pd.DataFrame()
 
 
@@ -194,11 +197,9 @@ def get_signal_history(asset: Optional[str] = None, strategy: Optional[str] = No
             params["strategy"] = strategy
         query += " ORDER BY timestamp DESC"
         df = pd.read_sql(text(query), engine, params=params)
-        pass  # Engine managed by pool
         return df
     except Exception as e:
         logger.error(f"[signal_db] get_signal_history error: {e}")
-        pass  # Engine managed by pool
         return pd.DataFrame()
 
 
@@ -215,7 +216,6 @@ def close_signal(signal_id: str, exit_price: float, exit_reason: str) -> bool:
             row = conn.execute(text(f"SELECT * FROM {DB_NAME}.signals WHERE signal_id = :sid"), {"sid": signal_id}).fetchone()
             
         if row is None:
-            engine.dispose()
             return False
 
         # Compute P&L
@@ -247,11 +247,9 @@ def close_signal(signal_id: str, exit_price: float, exit_reason: str) -> bool:
         # Update performance stats
         _update_performance(row[4])  # row[4] = strategy
 
-        pass  # Engine managed by pool
         return True
     except Exception as e:
         logger.error(f"[signal_db] close_signal error: {e}")
-        pass  # Engine managed by pool
         return False
 
 
@@ -271,25 +269,23 @@ def _update_performance(strategy: str):
                 WHERE s.strategy = :str
             """), {"str": strategy}).fetchone()
 
-        total = res[0] if res else 0
-        hits = res[1] if res and res[1] else 0
-        avg_pnl = res[2] if res and res[2] else 0
-        std_pnl = res[3] if res and res[3] else 0
+            total = res[0] if res else 0
+            hits = res[1] if res and res[1] else 0
+            avg_pnl = res[2] if res and res[2] else 0
+            std_pnl = res[3] if res and res[3] else 0
 
-        hit_rate = (hits / total) if total > 0 else 0
-        sharpe = (avg_pnl / std_pnl) if std_pnl and std_pnl > 0 else 0
+            hit_rate = (hits / total) if total > 0 else 0
+            sharpe = (avg_pnl / std_pnl) if std_pnl and std_pnl > 0 else 0
 
-        conn.execute(text(f"""
-            INSERT INTO {DB_NAME}.signal_performance (strategy, total_signals, hit_rate, avg_pnl_bps, sharpe_ratio)
-            VALUES (:str, :total, :hr, :avg, :sh)
-            ON DUPLICATE KEY UPDATE
-                total_signals=:total, hit_rate=:hr, avg_pnl_bps=:avg, sharpe_ratio=:sh
-        """), {"str": strategy, "total": total, "hr": hit_rate, "avg": avg_pnl, "sh": sharpe})
-        conn.commit()
-        pass  # Engine managed by pool
+            conn.execute(text(f"""
+                INSERT INTO {DB_NAME}.signal_performance (strategy, total_signals, hit_rate, avg_pnl_bps, sharpe_ratio)
+                VALUES (:str, :total, :hr, :avg, :sh)
+                ON DUPLICATE KEY UPDATE
+                    total_signals=:total, hit_rate=:hr, avg_pnl_bps=:avg, sharpe_ratio=:sh
+            """), {"str": strategy, "total": total, "hr": hit_rate, "avg": avg_pnl, "sh": sharpe})
+            conn.commit()
     except Exception as e:
         logger.error(f"[signal_db] _update_performance error: {e}")
-        pass  # Engine managed by pool
 
 
 def get_strategy_performance() -> pd.DataFrame:

@@ -43,7 +43,15 @@ def fetch_fx_data(
     """
     ticker_map = {t.pair.replace("-", ""): t for t in FX_TICKERS}
     ticker_map.update({t.pair: t for t in FX_TICKERS})  # Support both with and without hyphen
-    
+    aliases = {
+        'EURUSD': 'USD-EUR', 'GBPUSD': 'USD-GBP', 'AUDUSD': 'USD-AUD', 'NZDUSD': 'USD-NZD',
+        'USDEUR': 'USD-EUR', 'USDGBP': 'USD-GBP', 'USDAUD': 'USD-AUD', 'USDNZD': 'USD-NZD'
+    }
+    for p_alias, p_target in aliases.items():
+        if p_target in ticker_map:
+            ticker_map[p_alias] = ticker_map[p_target]
+            ticker_map[f"{p_alias} Curncy"] = ticker_map[p_target]
+            
     if pair not in ticker_map:
         warnings.warn(f"Ticker mapping not found for {pair}")
         return pd.DataFrame()

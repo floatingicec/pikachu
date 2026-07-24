@@ -1,4 +1,4 @@
-import pandas as pd
+﻿import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from typing import List, Dict, Any
@@ -15,8 +15,13 @@ AVAILABLE_STRATEGIES = [
     "Call EKI", "Put EKO", "Put EKI", "Binary Call Spread", "Binary Put Spread",
     "Covered Call", "Call KO", "Call KI", "Call WKO", "Call WKI",
     "Put KO", "Put KI", "Put WKO", "Put WKI", "Call Calendar Spread",
-    "Put Calendar Spread", "Strangle", "Straddle", "Fly",
-    "Digital Call", "Digital Put", "Worst-Of Basket Digital", "Custom"
+        "Put Calendar Spread", "Strangle", "Straddle", "Fly",
+        "Digital Call", "Digital Put", "Dual Digital", "DNT", "Worst-Of Basket Digital", "Custom",
+        "UBS Sample 1: 4m EURUSD Call Fly",
+    "UBS Sample 2: 6M XAUUSD Digital Call KO",
+    "UBS Sample 3: 3m Dual Digital AUDUSD/USDJPY",
+    "UBS Sample 4: 3M USDCNH Call RKO",
+    "UBS Sample 5: 3M USDKRW Call EKO"
 ]
 
 def build_strategy(legs: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -50,6 +55,19 @@ def compute_leg_payoff(leg: Dict[str, Any], spots: np.ndarray) -> np.ndarray:
         payoff = np.maximum(spots - strike, 0.0)
     elif option_type == "put" or option_type == "put_ko" or option_type == "put_ki" or option_type == "put_eko" or option_type == "put_eki":
         payoff = np.maximum(strike - spots, 0.0)
+    elif option_type == "dual_digital":
+        strike1 = leg.get("strike1", 100)
+        strike2 = leg.get("strike2", 100)
+        payout = leg.get("payout", 100.0)
+        payoff = np.where((spots >= strike1) & (spots >= strike2), payout, 0.0)
+    elif option_type == "dnt":
+        lower_bar = leg.get("lower_bar", 90)
+        upper_bar = leg.get("upper_bar", 110)
+        payout = leg.get("payout", 100.0)
+        payoff = np.where((spots > lower_bar) & (spots < upper_bar), payout, 0.0)
+    elif option_type == "digital_call_ko":
+        payout = leg.get("payout", 100.0)
+        payoff = np.where((spots >= strike) & (spots < barrier), payout, 0.0)
     elif option_type == "digital_call" or option_type == "binary_call":
         payout = leg.get("payout", 100.0)
         payoff = np.where(spots >= strike, payout, 0.0)
@@ -212,6 +230,20 @@ def preset_strategy(name: str, spot: float = None, ticker: str = None) -> List[D
             {"type": "digital_put", "direction": "buy", "strike": spot, "payout": 100.0, "quantity": 1},
             {"type": "digital_put", "direction": "sell", "strike": spot * ITM, "payout": 100.0, "quantity": 1}
         ]
+    elif name == "UBS Sample 1: 4m EURUSD Call Fly":
+        legs = [
+            {"type": "call", "direction": "buy", "strike": 1.15, "quantity": 1},
+            {"type": "call", "direction": "sell", "strike": 1.1637, "quantity": 2},
+            {"type": "call", "direction": "buy", "strike": 1.1882, "quantity": 1}
+        ]
+    elif name == "UBS Sample 2: 6M XAUUSD Digital Call KO":
+        legs = [{"type": "digital_call_ko", "direction": "buy", "strike": 4100.0, "barrier": 4520.0, "quantity": 1, "payout": 100.0}]
+    elif name == "UBS Sample 3: 3m Dual Digital AUDUSD/USDJPY":
+        legs = [{"type": "dual_digital", "direction": "buy", "strike1": 0.7096, "strike2": 164.85, "quantity": 1, "payout": 100.0}]
+    elif name == "UBS Sample 4: 3M USDCNH Call RKO":
+        legs = [{"type": "call_ko", "direction": "buy", "strike": 6.7299, "barrier": 6.8780, "quantity": 1}]
+    elif name == "UBS Sample 5: 3M USDKRW Call EKO":
+        legs = [{"type": "call_eko", "direction": "buy", "strike": 1495.73, "barrier": 1548.94, "quantity": 1}]
     elif name == "Worst-Of Basket Digital":
         # Simplified as a standard digital for visual payoff purposes on single asset
         legs = [{"type": "digital_call", "direction": "buy", "strike": spot, "payout": 100.0, "quantity": 1}]
@@ -250,3 +282,13 @@ def preset_strategy(name: str, spot: float = None, ticker: str = None) -> List[D
         ]
     
     return legs
+
+
+
+
+
+
+
+
+
+

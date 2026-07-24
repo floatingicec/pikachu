@@ -8,7 +8,37 @@ from typing import Any, Iterable
 from src.dash_app.app import app
 
 _REFERENCE_PROJECTS = (
+        {
+        "name": "Daily Stock Analysis",
+        "repository": "ZhuLinsen/daily_stock_analysis",
+        "url": "https://github.com/ZhuLinsen/daily_stock_analysis",
+        "category": "Market Data and Terminal",
+        "why_useful": "LLM-powered multi-market stock analysis system with multi-source data, real-time news, and automated decision dashboard.",
+        "borrowable_patterns": ["multi-source data aggregator", "automated daily PM summary", "LLM decision dashboard", "scheduled background runs"],
+        "fit_for_project": "Equities tab, daily equity intelligence report, and multi-market PM summaries.",
+        "status": "Primary reference",
+    },
     {
+        "name": "AgriQuant AI",
+        "repository": "AgriQuantAI/AgriQuant-AI",
+        "url": "https://github.com/AgriQuantAI/AgriQuant-AI",
+        "category": "Quant Research Platform",
+        "why_useful": "AI-powered weather intelligence predicting price moves 48-72h early across agricultural commodity futures (OJ, Coffee, Cocoa, Sugar, Corn, Wheat).",
+        "borrowable_patterns": ["weather/satellite data signals", "drought stress indices", "48h forward lead indicators", "soft commodity pricing"],
+        "fit_for_project": "Commodities tab, agricultural futures intelligence, and physical weather shocks.",
+        "status": "Primary reference",
+    },
+    {
+        "name": "QuantGPT",
+        "repository": "Miasyster/QuantGPT",
+        "url": "https://github.com/Miasyster/QuantGPT",
+        "category": "Quant Research Platform",
+        "why_useful": "Agent-driven alpha factory where LLM autonomously designs, backtests, and submits symbolic mathematical factors (WorldQuant BRAIN format).",
+        "borrowable_patterns": ["symbolic factor mining", "automatic backtest & IC scoring", "turnover penalty optimization", "BRAIN formula format"],
+        "fit_for_project": "Quantamental tab, AI factor factory, and symbolic alpha formula generation.",
+        "status": "Primary reference",
+    },
+{
         "name": "Vibe-Trading",
         "repository": "HKUDS/Vibe-Trading",
         "url": "https://github.com/HKUDS/Vibe-Trading",

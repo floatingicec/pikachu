@@ -84,7 +84,7 @@ def load_curve_data(
 ) -> pd.DataFrame:
     """Load discount factors and convert to yields for a currency."""
     from src.core.db_pool import get_pooled_engine
-    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
+    with get_pooled_engine('pikachu_v2').connect() as conn:
         query = text("""
             SELECT curve_date as date, tenor, discount_factor
             FROM ir_curves
@@ -268,7 +268,7 @@ def get_current_regime(ccy: str) -> Optional[CycleRegimeSnapshot]:
 def get_all_regimes() -> List[CycleRegimeSnapshot]:
     """Get current regime for all available currencies."""
     from src.core.db_pool import get_pooled_engine
-    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
+    with get_pooled_engine('pikachu_v2').connect() as conn:
         ccys = conn.execute(
             text("SELECT DISTINCT ccy FROM ir_curves ORDER BY ccy")
         ).fetchall()

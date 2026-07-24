@@ -1,5 +1,5 @@
-"""Gold bubble confidence monitor inspired by BNP LPPLS regimes."""
 from __future__ import annotations
+"""Gold bubble confidence monitor inspired by BNP LPPLS regimes."""
 
 from datetime import datetime, timedelta
 from typing import Any

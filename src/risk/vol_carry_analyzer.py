@@ -1,10 +1,10 @@
+from __future__ import annotations
 """
 vol_carry_analyzer.py — Vol-Carry Correlation Analyzer
 
 Computes rolling correlation between FX spot volatility changes and
 FX carry changes for macro risk analytics.
 """
-from __future__ import annotations
 
 import logging
 from datetime import date, timedelta
@@ -50,6 +50,7 @@ def fetch_carry_data() -> pd.DataFrame:
     pd.DataFrame with columns: pair, analysis_date, carry_bps, carry_zscore
     """
     from src.core.db_pool import get_pooled_engine
+    engine = get_pooled_engine('pikachu_v2')
     with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
         df = pd.read_sql(text("""
             SELECT pair, analysis_date, carry_bps, carry_zscore
@@ -86,6 +87,7 @@ def fetch_spot_returns(
 
     all_dfs: List[pd.DataFrame] = []
     from src.core.db_pool import get_pooled_engine
+    engine = get_pooled_engine('pikachu_v2')
     with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
         for pair, symbol in zip(pairs, symbols):
             df = pd.read_sql(text("""

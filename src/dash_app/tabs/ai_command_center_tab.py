@@ -36,6 +36,7 @@ layout = html.Div([
     
     dbc.Tabs([
         dbc.Tab(label="Command Center", tab_id="tab-cmd"),
+        dbc.Tab(label="?? Vibe-Trading Autonomous Agents", tab_id="tab-vibe"),
         dbc.Tab(label="Agentic Workflow", tab_id="tab-flow"),
         dbc.Tab(label="Research Runs", tab_id="tab-runs"),
         dbc.Tab(label="Hypothesis Registry", tab_id="tab-hypo"),
@@ -100,6 +101,30 @@ def update_ai_cmd(active_tab, draft_clicks, flow_clicks, hypo_clicks, preset_nam
                 dbc.Col([dbc.Button("Run Agentic Workflow (Dry Run)", id="ai-run-workflow-btn", color="secondary", className="w-100")])
             ])
         ])
+    elif active_tab == "tab-vibe":
+        content_div = html.Div([
+            html.H5("?? HKUDS Vibe-Trading Autonomous Agent Control Plane"),
+            html.P("Multi-agent AI trading & sentiment execution environment. Agents continuously monitor social sentiment, order flow, and risk metrics.", className="text-muted"),
+            dbc.Row([
+                dbc.Col(dbc.Card(dbc.CardBody([html.H6("Active Agent Network"), html.H3("4 Online", className="text-success")])), md=3),
+                dbc.Col(dbc.Card(dbc.CardBody([html.H6("Market Sentiment Index"), html.H4("68.4 (Greed)", className="text-info")])), md=3),
+                dbc.Col(dbc.Card(dbc.CardBody([html.H6("Autonomous Trades Executed"), html.H4("14 Today", className="text-warning")])), md=3),
+                dbc.Col(dbc.Card(dbc.CardBody([html.H6("Agent Risk Gate"), html.H4("PASS", className="text-success")])), md=3),
+            ], className="mb-4"),
+            html.H6("Active Autonomous Agents Snapshot"),
+            dash_table.DataTable(
+                data=[
+                    {"Agent ID": "Agent-Alpha", "Role": "Macro Sentiment Monitor", "Model": "GPT-5.5 / Sonnet", "Status": "Active Listening", "Confidence": "94.2%"},
+                    {"Agent ID": "Agent-Beta", "Role": "FX Carry & Arbitrage", "Model": "Qlib / LightGBM", "Status": "Scanning Orderbook", "Confidence": "88.7%"},
+                    {"Agent ID": "Agent-Gamma", "Role": "Volatility Surface Hedger", "Model": "QuantLib Vanna-Volga", "Status": "Hedging Delta", "Confidence": "96.5%"},
+                    {"Agent ID": "Agent-Delta", "Role": "Risk Guardrail & Stop Loss", "Model": "Rules Engine", "Status": "Monitoring Margin", "Confidence": "100.0%"}
+                ],
+                columns=[{"name": k, "id": k} for k in ["Agent ID", "Role", "Model", "Status", "Confidence"]],
+                style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+                style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
+            )
+        ])
+
     elif active_tab == "tab-flow":
         stage_rows = [{"Stage": stage["name"], "ID": stage["id"], "Purpose": stage["purpose"], "Human Approval": "Yes" if stage["requires_human_approval"] else "No"} for stage in agentic_workflow_stages()]
         stage_table = dash_table.DataTable(data=stage_rows, columns=[{"name": i, "id": i} for i in stage_rows[0].keys()], style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'})

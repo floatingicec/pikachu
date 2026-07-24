@@ -1,3 +1,6 @@
+from __future__ import annotations
+from src.core.db_pool import get_pooled_engine
+ENGINE = get_pooled_engine('pikachu_v2')
 """
 cb_policy_monitor.py — Central Bank Policy Divergence Monitor
 
@@ -12,7 +15,6 @@ Data sources
 - ``daily_prices``: US Treasury yields and breakeven inflation rates
 - Hard-coded FedWatch probabilities from prediction market aggregation
 """
-from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timedelta

@@ -1,3 +1,6 @@
+from __future__ import annotations
+from src.core.db_pool import get_pooled_engine
+ENGINE = get_pooled_engine('pikachu_v2')
 """
 funding_stress_composite.py — Funding & Liquidity Stress Composite Index
 
@@ -13,7 +16,6 @@ Components
    (high = divergence = fragmentation stress)
 4. **Composite Score** — equal-weight of all normalized components
 """
-from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timedelta

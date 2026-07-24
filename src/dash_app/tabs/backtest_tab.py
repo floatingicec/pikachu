@@ -8,9 +8,10 @@ import numpy as np
 from datetime import datetime, timedelta, date
 import time
 
-from src.dash_app.app import app
+from src.dash_app.app import app, background_callback_manager
 from src.core.dao import get_dashboard_dao
 from src.dashboard.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
+
 
 dao = get_dashboard_dao()
 
@@ -230,8 +231,14 @@ def render_params(strategy, search=None):
     [State("bt-symbol", "value"), State("bt-start", "value"), State("bt-end", "value"), State("bt-strategy", "value"),
      State("bt-mode", "value"), State("bt-capital", "value"), State("bt-comm", "value"),
      State({"type": "bt-param", "name": ALL}, "value"), State({"type": "bt-param", "name": ALL}, "id"),
-     State({"type": "bt-param-str", "name": ALL}, "value"), State({"type": "bt-param-str", "name": ALL}, "id")]
+     State({"type": "bt-param-str", "name": ALL}, "value"), State({"type": "bt-param-str", "name": ALL}, "id")],
+    background=True,
+    manager=background_callback_manager,
+    running=[
+        (Output("bt-run-btn", "disabled"), True, False),
+    ]
 )
+
 def run_backtest_callback(n_clicks, symbol, start_date, end_date, strategy_name, mode, capital, comm_bps, param_values, param_ids, param_str_values, param_str_ids):
     ctx = dash.callback_context
     trigger_id = ctx.triggered[0]["prop_id"].split(".")[0] if ctx.triggered else ""

@@ -1,10 +1,10 @@
+from __future__ import annotations
 """
 FXAnalyticsEngine - unified FX analytics engine.
 
 This module is the long-term home for FX spot, forwards, vol, carry, and
 vol-carry analytics.
 """
-from __future__ import annotations
 
 import datetime as _dt
 import itertools

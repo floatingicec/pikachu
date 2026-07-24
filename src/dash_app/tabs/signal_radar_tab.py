@@ -1,4 +1,4 @@
-import dash
+﻿import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
 import pandas as pd
@@ -132,7 +132,7 @@ def _create_new_signal_layout():
 
 def layout():
     return dbc.Container([
-        html.H2("🎯 Quantitative Signal Radar", className="mb-4 text-primary"),
+        html.H2("ðŸŽ¯ Quantitative Signal Radar", className="mb-4 text-primary"),
         html.P("Monitor live trading signals and configure new algorithmic strategies.", className="lead text-muted"),
         
         dbc.Tabs(
@@ -236,16 +236,16 @@ def render_live_signals(n_clicks):
                 pass
         
         if pd.isna(z_score):
-            status = "🔴 ERROR"
+            status = "ðŸ”´ ERROR"
             z_score_str = "N/A"
         elif z_score > threshold:
-            status = "🔴 SHORT"
+            status = "ðŸ”´ SHORT"
             z_score_str = f"{z_score:+.2f}"
         elif z_score < -threshold:
-            status = "🟢 LONG"
+            status = "ðŸŸ¢ LONG"
             z_score_str = f"{z_score:+.2f}"
         else:
-            status = "⚪ NEUTRAL"
+            status = "âšª NEUTRAL"
             z_score_str = f"{z_score:+.2f}"
             
         display_data.append({

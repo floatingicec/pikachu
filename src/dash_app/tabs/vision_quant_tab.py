@@ -67,6 +67,8 @@ from src.dash_app.app import background_callback_manager
     Input("vision-submit-btn", "n_clicks"),
     State("vision-upload", "contents"),
     State("vision-prompt", "value"),
+    background=True,
+    manager=background_callback_manager,
     prevent_initial_call=True
 )
 def analyze_image(n_clicks, contents, prompt):

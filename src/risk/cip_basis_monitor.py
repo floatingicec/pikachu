@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 cip_basis_monitor.py — Cross-Currency Basis & CIP Deviation Monitor
 
@@ -12,7 +13,6 @@ Sources:
 - USD swap rates from ir_swaps or ir_curves
 - Foreign swap rates from ir_curves (when available)
 """
-from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
@@ -67,6 +67,7 @@ class CIPSnapshot:
 def load_fx_forwards(pair: str, lookback_days: int = 756) -> pd.DataFrame:
     """Load forward points for a pair."""
     from src.core.db_pool import get_pooled_engine
+ENGINE = get_pooled_engine('pikachu_v2')
     with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
         df = pd.read_sql(text("""
             SELECT quote_date, tenor, fwd_points, outright
@@ -84,6 +85,7 @@ def load_fx_forwards(pair: str, lookback_days: int = 756) -> pd.DataFrame:
 def load_spot_from_forwards(pair: str) -> Optional[pd.DataFrame]:
     """Infer spot from the 1D forward (negligible fwd points) or from daily_prices."""
     from src.core.db_pool import get_pooled_engine
+ENGINE = get_pooled_engine('pikachu_v2')
     with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
         # Try daily_prices first
         ccy = pair[:3] if pair.startswith('USD') else pair[3:]
@@ -103,6 +105,7 @@ def load_spot_from_forwards(pair: str) -> Optional[pd.DataFrame]:
 def load_usd_swap_rates() -> pd.DataFrame:
     """Load USD swap rates from ir_swaps."""
     from src.core.db_pool import get_pooled_engine
+ENGINE = get_pooled_engine('pikachu_v2')
     with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
         df = pd.read_sql(text("""
             SELECT quote_date as date, tenor, rate

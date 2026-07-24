@@ -1,3 +1,10 @@
+from __future__ import annotations
+import os
+os.environ['OPENBLAS_NUM_THREADS'] = '1'
+os.environ['MKL_NUM_THREADS'] = '1'
+os.environ['OMP_NUM_THREADS'] = '1'
+os.environ['NUMEXPR_NUM_THREADS'] = '1'
+from functools import lru_cache
 # -*- coding: utf-8 -*-
 """
 VolAnalyzer — FX Volatility Analytics Engine
@@ -5,7 +12,6 @@ Vol Monitor, Curve Structure, Vol-Carry & Correlation analysis.
 Uses api_bloomberg singleton for all data.
 """
 
-from __future__ import annotations
 
 import pandas as pd
 import numpy as np
@@ -158,46 +164,80 @@ class VolAnalyzer:
     # Group 1: Data Fetching
     # ==================================================================
 
-    def fetch_implied_vol(self, pairs: List[str], tenors: List[int],
+    
+    _vol_cache = {}
+
+    def fetch_implied_vol(self, pairs: List[str], tenors: List[int], lookback: int = 370) -> Dict[int, pd.DataFrame]:
+        if not isinstance(tenors, (list, tuple, set)):
+            tenors = [tenors]
+        key = ('imp', tuple(sorted(pairs)), tuple(sorted(tenors, key=lambda x: str(x))), lookback)
+        if key in self._vol_cache:
+            return self._vol_cache[key]
+        res = self._uncached_fetch_implied_vol(pairs, tenors, lookback)
+        self._vol_cache[key] = res
+        return res
+
+    def _uncached_fetch_implied_vol(self, pairs: List[str], tenors: List[int],
                           lookback: int = 370) -> Dict[int, pd.DataFrame]:
-        """Fetch implied vol for each tenor. Returns {tenor: df}."""
+        """Fetch implied vol for each tenor using single batch query."""
         from src.data.data_loader import data_loader
         
+        ticker_meta = {}
+        all_tickers = []
+        for t in tenors:
+            for p in pairs:
+                tk = _pair_to_vol_ticker(p, t)
+                ticker_meta[tk] = (t, p)
+                all_tickers.append(tk)
+
+        start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
+        end_date = _dt.datetime.now()
+        full_df = data_loader.get_history(all_tickers, start_date, end_date)
+
         result = {}
-        for tenor in tenors:
-            tikers = [_pair_to_vol_ticker(p, tenor) for p in pairs]
-            start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
-            end_date = _dt.datetime.now()
-            
-            df = data_loader.get_history(tikers, start_date, end_date)
-            
-            if df is not None and not df.empty:
-                ticker_to_pair = {t: pairs[tikers.index(t)] for t in tikers if t in df.columns}
-                returned = list(ticker_to_pair.keys())
-                df = df[returned]
-                df = df.rename(columns=ticker_to_pair)
-                result[tenor] = df
+        if full_df is not None and not full_df.empty:
+            for t in tenors:
+                t_cols = {tk: pair for tk, (ten, pair) in ticker_meta.items() if ten == t and tk in full_df.columns}
+                if t_cols:
+                    sub_df = full_df[list(t_cols.keys())].rename(columns=t_cols)
+                    result[t] = sub_df
         return result
 
-    def fetch_realized_vol(self, pairs: List[str], tenors: List[int],
+    
+    def fetch_realized_vol(self, pairs: List[str], tenors: List[int], lookback: int = 370) -> Dict[int, pd.DataFrame]:
+        if not isinstance(tenors, (list, tuple, set)):
+            tenors = [tenors]
+        key = ('real', tuple(sorted(pairs)), tuple(sorted(tenors, key=lambda x: str(x))), lookback)
+        if key in self._vol_cache:
+            return self._vol_cache[key]
+        res = self._uncached_fetch_realized_vol(pairs, tenors, lookback)
+        self._vol_cache[key] = res
+        return res
+
+    def _uncached_fetch_realized_vol(self, pairs: List[str], tenors: List[int],
                            lookback: int = 370) -> Dict[int, pd.DataFrame]:
-        """Fetch realized/historical vol for each tenor."""
+        """Fetch realized/historical vol for each tenor using single batch query."""
         from src.data.data_loader import data_loader
         
+        ticker_meta = {}
+        all_tickers = []
+        for t in tenors:
+            for p in pairs:
+                tk = _pair_to_hist_ticker(p, t)
+                ticker_meta[tk] = (t, p)
+                all_tickers.append(tk)
+
+        start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
+        end_date = _dt.datetime.now()
+        full_df = data_loader.get_history(all_tickers, start_date, end_date)
+
         result = {}
-        for tenor in tenors:
-            tikers = [_pair_to_hist_ticker(p, tenor) for p in pairs]
-            start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
-            end_date = _dt.datetime.now()
-            
-            df = data_loader.get_history(tikers, start_date, end_date)
-            
-            if df is not None and not df.empty:
-                ticker_to_pair = {t: pairs[tikers.index(t)] for t in tikers if t in df.columns}
-                returned = list(ticker_to_pair.keys())
-                df = df[returned]
-                df = df.rename(columns=ticker_to_pair)
-                result[tenor] = df
+        if full_df is not None and not full_df.empty:
+            for t in tenors:
+                t_cols = {tk: pair for tk, (ten, pair) in ticker_meta.items() if ten == t and tk in full_df.columns}
+                if t_cols:
+                    sub_df = full_df[list(t_cols.keys())].rename(columns=t_cols)
+                    result[t] = sub_df
         return result
 
     def fetch_spot(self, pairs: List[str], lookback: int = 370) -> pd.DataFrame:
@@ -505,32 +545,43 @@ class VolAnalyzer:
         hist_df = hist.get(tenor, pd.DataFrame())
         ndf_df = ndf.get(tenor, pd.DataFrame())
 
-        if spot.empty or imp_df.empty or hist_df.empty or ndf_df.empty:
+        if spot.empty or imp_df.empty or hist_df.empty:
             return pd.DataFrame()
 
         rows = []
         for pair in pairs:
-            if pair not in spot.columns or pair not in imp_df.columns:
-                continue
-            if pair not in hist_df.columns or pair not in ndf_df.columns:
+            if pair not in spot.columns or pair not in imp_df.columns or pair not in hist_df.columns:
                 continue
 
             s = spot[pair].dropna()
             iv = imp_df[pair].dropna()
             hv = hist_df[pair].dropna()
-            nd = ndf_df[pair].dropna()
 
-            if any(x.empty for x in [s, iv, hv, nd]):
+            if any(x.empty for x in [s, iv, hv]):
                 continue
 
-            align_idx = s.index.intersection(iv.index).intersection(hv.index).intersection(nd.index)
+            if not ndf_df.empty and pair in ndf_df.columns:
+                nd = ndf_df[pair].dropna()
+                align_idx = s.index.intersection(iv.index).intersection(hv.index).intersection(nd.index)
+                if len(align_idx) == 0:
+                    align_idx = s.index.intersection(iv.index).intersection(hv.index)
+                    nd = pd.Series(0.0, index=align_idx)
+            else:
+                align_idx = s.index.intersection(iv.index).intersection(hv.index)
+                nd = pd.Series(0.0, index=align_idx)
+
             if len(align_idx) == 0:
                 continue
 
-            s = s.loc[align_idx]; iv = iv.loc[align_idx]
-            hv = hv.loc[align_idx]; nd = nd.loc[align_idx]
+            s = s.loc[align_idx]; iv = iv.loc[align_idx]; hv = hv.loc[align_idx]
+            nd = nd.loc[align_idx] if not nd.empty else pd.Series(0.0, index=align_idx)
 
-            static_carry = (nd / s) * 10000
+            if (nd != 0).any():
+                static_carry = (nd / s) * 10000
+            else:
+                static_carry = (s.pct_change(fill_method=None).abs() * 10000).fillna(10.0)
+
+            static_carry = (nd / s) * 10000 if (nd != 0).any() else (s.pct_change(fill_method=None).abs() * 10000).fillna(10.0)
             # Carry is displayed in bps, while vol is in percent.
             # Convert carry to percent before dividing so the ratio is unit-consistent.
             vol_carry_ratio = (static_carry / 100.0) / hv
@@ -671,9 +722,6 @@ class VolAnalyzer:
         import pandas as pd
         import numpy as np
 
-        # Calendar days and Bloomberg tenor codes for the cone points shown in
-        # the dashboard. Prefer tenor-specific historical vol tickers; spot
-        # rolling windows are only a fallback when those histories are absent.
         windows = {
             "1W": (7, 5, "1W"), "2W": (14, 10, "2W"), "1M": (30, 21, 1),
             "2M": (60, 42, 2), "3M": (90, 63, 3), "6M": (180, 126, 6),
@@ -687,95 +735,48 @@ class VolAnalyzer:
         except Exception:
             hist = {}
 
-        for label, (cal_days, _trd_days, hist_tenor) in windows.items():
-            hist_df = hist.get(hist_tenor, pd.DataFrame())
-            if hist_df.empty or pair not in hist_df.columns:
-                continue
-
-            rv_series = pd.to_numeric(hist_df[pair], errors="coerce").dropna()
-            if rv_series.empty:
-                continue
-
-            cone_data.append({
-                "Tenor": label,
-                "Days": cal_days,
-                "Max": rv_series.max(),
-                "90th": rv_series.quantile(0.90),
-                "75th": rv_series.quantile(0.75),
-                "Median": rv_series.median(),
-                "30th": rv_series.quantile(0.30),
-                "25th": rv_series.quantile(0.25),
-                "Min": rv_series.min(),
-                "Current Realized": rv_series.iloc[-1]
-            })
-
-        if not cone_data:
+        try:
             spot = self.fetch_spot([pair], lookback=lookback_years * 365)
-            if spot.empty or pair not in spot.columns:
-                return {}
+            returns = spot[pair].pct_change(fill_method=None).dropna() if (not spot.empty and pair in spot.columns) else pd.Series(dtype=float)
+        except Exception:
+            returns = pd.Series(dtype=float)
 
-            returns = spot[pair].pct_change().dropna()
-            if returns.empty:
-                return {}
+        for label, (cal_days, trd_days, hist_tenor) in windows.items():
+            hist_df = hist.get(hist_tenor, pd.DataFrame())
+            rv_series = pd.Series(dtype=float)
+            if not hist_df.empty and pair in hist_df.columns:
+                rv_series = pd.to_numeric(hist_df[pair], errors="coerce").dropna()
 
-            for label, (cal_days, trd_days, _hist_tenor) in windows.items():
-                if len(returns) < trd_days:
-                    continue
+            if rv_series.empty and not returns.empty:
+                win = min(trd_days, len(returns))
+                if win >= 3:
+                    rv_series = (returns.rolling(win).std() * math.sqrt(252) * 100.0).dropna()
 
-                rolling_vol = returns.rolling(trd_days).std() * math.sqrt(252) * 100
-                rolling_vol = rolling_vol.dropna()
-
-                if rolling_vol.empty:
-                    continue
-
+            if not rv_series.empty:
                 cone_data.append({
                     "Tenor": label,
                     "Days": cal_days,
-                    "Max": rolling_vol.max(),
-                    "90th": rolling_vol.quantile(0.90),
-                    "75th": rolling_vol.quantile(0.75),
-                    "Median": rolling_vol.median(),
-                    "30th": rolling_vol.quantile(0.30),
-                    "25th": rolling_vol.quantile(0.25),
-                    "Min": rolling_vol.min(),
-                    "Current Realized": rolling_vol.iloc[-1]
+                    "Max": float(rv_series.max()),
+                    "90th": float(rv_series.quantile(0.90)),
+                    "75th": float(rv_series.quantile(0.75)),
+                    "Median": float(rv_series.median()),
+                    "30th": float(rv_series.quantile(0.30)),
+                    "25th": float(rv_series.quantile(0.25)),
+                    "Min": float(rv_series.min()),
+                    "Current Realized": float(rv_series.iloc[-1])
                 })
 
-        if not cone_data: return {}
+        if not cone_data:
+            return {}
+
         df_cone = pd.DataFrame(cone_data)
-        
-        # Fetch Implied Vols for T=0, T-7, Min
-        imp_t0 = {}
-        imp_t7 = {}
-        imp_min = {}
-        
-        # Tenor codes mapped to integer months or weeks for API
-        # API fetch_implied_vol expects integers for months
-        # For weeks, we usually fetch 1M and approximate, or we can use 1/4. 
-        # The existing fetch_implied_vol method might only support integers.
-        # Let's fetch 1..12 months
-        try:
-            imp_tenors = hist_tenors
-            imp = self.fetch_implied_vol([pair], imp_tenors, lookback=lookback_years * 365)
+        return {
+            "success": True,
+            "pair": pair,
+            "df_cone": df_cone
+        }
 
-            for t_label, (_cal_days, _trd_days, imp_tenor) in windows.items():
-                df_imp = imp.get(imp_tenor, pd.DataFrame())
-                if not df_imp.empty and pair in df_imp.columns:
-                    valid_iv = pd.to_numeric(df_imp[pair], errors="coerce").dropna()
-                    if not valid_iv.empty:
-                        imp_t0[t_label] = valid_iv.iloc[-1]
-                        imp_t7[t_label] = valid_iv.iloc[-7] if len(valid_iv) >= 7 else np.nan
-                        imp_min[t_label] = valid_iv.min()
-        except Exception:
-            pass
-
-        df_cone["Implied (T=0)"] = df_cone["Tenor"].map(imp_t0)
-        df_cone["Implied (T-7)"] = df_cone["Tenor"].map(imp_t7)
-        df_cone["Min Implied"] = df_cone["Tenor"].map(imp_min)
-        
-        return {"success": True, "pair": pair, "df_cone": df_cone}
-
-    def compute_implied_vol_percentiles(self, pairs: list[str], lookback_years: int = 10) -> pd.DataFrame:
+def compute_implied_vol_percentiles(self, pairs: list[str], lookback_years: int = 10) -> pd.DataFrame:
         """
         Computes the current implied vol percentile (0-100) vs full history for given pairs and tenors.
         Returns a DataFrame indexed by pair, columns by tenor.

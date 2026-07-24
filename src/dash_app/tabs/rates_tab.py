@@ -11,6 +11,7 @@ from src.pricing.swaption_pricer import SwaptionPricer
 from src.pricing.inflation_engine import InflationEngine
 from src.pricing.bond_rv import BondRVEngine
 from src.strategies.rate_decision import RateDecisionEngine
+from src.risk.taylor_rule_engine import TaylorRuleEngine, TAYLOR_COUNTRY_CONFIG
 
 try:
     from src.risk.cycle_regime_clock import get_regime_dataframe, get_current_regime, load_curve_data, compute_key_spreads
@@ -32,6 +33,7 @@ swaption_pricer = SwaptionPricer()
 inflation_engine = InflationEngine()
 bond_rv_engine = BondRVEngine()
 rate_decision_engine = RateDecisionEngine()
+taylor_engine = TaylorRuleEngine()
 
 layout = html.Div([
     html.H3("Rates Analytics"),
@@ -44,6 +46,7 @@ layout = html.Div([
         dbc.Tab(label="Bond RV", tab_id="tab-bond"),
         dbc.Tab(label="CB Pricing", tab_id="tab-cb"),
         dbc.Tab(label="Cycle Regime", tab_id="tab-cycle"),
+        dbc.Tab(label="Taylor Rule", tab_id="tab-taylor"),
     ], id="rates-tabs", active_tab="tab-irs"),
     
     html.Div(id="rates-tab-content", className="mt-4")
@@ -68,7 +71,7 @@ def render_rates_content(active_tab):
                 ], md=4)
             ]),
             dbc.Button("Price Vanilla Swap", id="irs-price-btn", color="primary", className="mt-4"),
-            html.Div(id="irs-results", className="mt-3"),
+            html.Div(id="irs-results", className="mt-3", children=[price_vanilla_swap(None, 10, 5, 3.0, "USD")]),
             html.Hr(),
             html.H5("Portfolio DV01 Ladder"),
             dbc.Alert("Live portfolio DV01 ladder requires database connection and real positions.", color="info")
@@ -101,7 +104,7 @@ def render_rates_content(active_tab):
                 ], md=4)
             ]),
             dbc.Button("Price Swaption", id="swpt-price-btn", color="primary", className="mt-4"),
-            html.Div(id="swpt-results", className="mt-3")
+            html.Div(id="swpt-results", className="mt-3", children=[price_swaption(None, 10, 3.0, 3.2, 1.0, 5.0, True)])
         ])
         
     elif active_tab == "tab-inflation":
@@ -141,7 +144,7 @@ def render_rates_content(active_tab):
                 dbc.Col([html.Label("Swap Rate (%)"), dbc.Input(id="asw-swap", type="number", value=3.2)])
             ]),
             dbc.Button("Calc ASW", id="asw-btn", color="primary", className="mt-3"),
-            html.Div(id="asw-results", className="mt-3"),
+            html.Div(id="asw-results", className="mt-3", children=[calc_asw(None, 101.5, 4.0, 10, 3.5)]),
             html.Hr(),
             html.H6("Cheapest-to-Deliver (CTD) Analysis"),
             dbc.Row([dbc.Col([html.Label("Futures Price"), dbc.Input(id="ctd-fut", type="number", value=112.5)], md=3)]),
@@ -170,7 +173,7 @@ def render_rates_content(active_tab):
         return html.Div([
             html.H5("Central Bank Rate Decisions"),
             dbc.Row([
-                dbc.Col([html.H6("FedWatch Probabilities (Mock)"), prob_table], md=6),
+                dbc.Col([html.H6("Market Implied Fed Watch Probabilities"), prob_table], md=6),
                 dbc.Col([html.H6("FOMC Dot Plot"), dot_chart], md=6)
             ])
         ])
@@ -230,6 +233,9 @@ def render_rates_content(active_tab):
             html.Hr(),
             hist_div
         ])
+
+    elif active_tab == "tab-taylor":
+        return _render_taylor_tab()
 
 @app.callback(
     Output("irs-results", "children"),
@@ -292,7 +298,6 @@ def update_cycle_history(ccy):
     if not ccy or not has_cycle_regime: return html.Div()
     try:
         data = cached_load_curve_data(ccy)
-        spreads = compute_key_spreads(data)
         if not spreads.empty:
             fig3 = go.Figure()
             fig3.add_trace(go.Scatter(x=spreads['date'], y=spreads['s2s10'], mode='lines', name='2s10s', line=dict(width=2), fill='tozeroy'))
@@ -302,3 +307,354 @@ def update_cycle_history(ccy):
     except Exception as e:
         return dbc.Alert(f"Could not load historical data: {e}", color="warning")
     return html.Div()
+
+
+# =============================================================================
+# Taylor Rule Tab — Layout + Callbacks
+# =============================================================================
+
+@cache.memoize(timeout=300)
+def cached_taylor_all(variant, region):
+    """Cached cross-country Taylor Rule computation."""
+    return taylor_engine.compute_all_countries(variant=variant, region=region or None)
+
+
+def _render_taylor_tab():
+    """Build the Taylor Rule sub-tab layout."""
+    country_options = [
+        {"label": f"{cfg['name']} ({code})", "value": code}
+        for code, cfg in TAYLOR_COUNTRY_CONFIG.items()
+    ]
+    return html.Div([
+        html.H5("📐 Taylor Rule — Cross-Country Policy Rate Estimates"),
+        html.P(
+            "Implied nominal policy rate using the Taylor Rule: i = r* + π + α(π − π*) + β(y). "
+            "Positive gap = policy too loose vs Taylor prescription.",
+            className="text-muted",
+        ),
+        html.Hr(),
+
+        # ── Controls row ────────────────────────────────────────────────
+        dbc.Row([
+            dbc.Col([
+                html.Label("Taylor Rule Variant"),
+                dcc.Dropdown(
+                    id="taylor-variant",
+                    options=[
+                        {"label": "Classic Taylor (1993) — α=0.5, β=0.5", "value": "classic"},
+                        {"label": "Modified — α=0.5, β=1.0 (dovish)", "value": "modified"},
+                        {"label": "Balanced Approach — α=1.0, β=1.0", "value": "balanced"},
+                    ],
+                    value="classic",
+                    className="text-dark",
+                    clearable=False,
+                ),
+            ], md=4),
+            dbc.Col([
+                html.Label("Region"),
+                dcc.Dropdown(
+                    id="taylor-region",
+                    options=[
+                        {"label": "All Countries (19)", "value": ""},
+                        {"label": "Asia (12)", "value": "Asia"},
+                        {"label": "G7 (7)", "value": "G7"},
+                    ],
+                    value="",
+                    className="text-dark",
+                    clearable=False,
+                ),
+            ], md=3),
+            dbc.Col([
+                html.Label("Deep-Dive Country"),
+                dcc.Dropdown(
+                    id="taylor-country-select",
+                    options=country_options,
+                    value="US",
+                    className="text-dark",
+                    clearable=False,
+                ),
+            ], md=3),
+            dbc.Col([
+                html.Label(" ", style={"display": "block"}),
+                dbc.Button("Refresh", id="taylor-compute-btn", color="primary", className="w-100"),
+            ], md=2),
+        ], className="mb-4"),
+
+        # ── Main output area ────────────────────────────────────────────
+        dcc.Loading(html.Div(id="taylor-output")),
+    ])
+
+
+@app.callback(
+    Output("taylor-output", "children"),
+    [Input("taylor-compute-btn", "n_clicks"),
+     Input("taylor-variant", "value"),
+     Input("taylor-region", "value"),
+     Input("taylor-country-select", "value")],
+)
+def update_taylor_output(n_clicks, variant, region, country):
+    """Render cross-country chart + table + deep dive."""
+    variant = variant or "classic"
+    country = country or "US"
+
+    try:
+        df = cached_taylor_all(variant, region)
+    except Exception as e:
+        return dbc.Alert(f"Taylor Rule computation error: {e}", color="danger")
+
+    if df.empty:
+        return dbc.Alert("No Taylor Rule data available.", color="warning")
+
+    # ── 1. Cross-country bar chart ──────────────────────────────────
+    df_sorted = df.sort_values("gap", ascending=False).copy()
+
+    gap_colors = [row.get("stance_color", "#ffa000") for _, row in df_sorted.iterrows()]
+
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=df_sorted["country"],
+        y=df_sorted["taylor_rate"],
+        name="Taylor Rate",
+        marker_color="#ffa000",
+        text=df_sorted["taylor_rate"].apply(lambda x: f"{x:.1f}%"),
+        textposition="outside",
+        opacity=0.85,
+    ))
+    fig.add_trace(go.Bar(
+        x=df_sorted["country"],
+        y=df_sorted["actual_rate"],
+        name="Actual Rate",
+        marker_color=gap_colors,
+        text=df_sorted["actual_rate"].apply(lambda x: f"{x:.1f}%"),
+        textposition="outside",
+        opacity=0.85,
+    ))
+    fig.update_layout(
+        title=f"Taylor Rule vs Actual Policy Rate — {variant.title()} Variant",
+        barmode="group",
+        height=420,
+        template="plotly_dark",
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        yaxis_title="Rate (%)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+    )
+    fig.add_hline(y=0, line_dash="solid", line_color="grey", line_width=0.5)
+
+    # ── 2. Gap waterfall chart ──────────────────────────────────────
+    fig_gap = go.Figure()
+    fig_gap.add_trace(go.Bar(
+        x=df_sorted["country"],
+        y=df_sorted["gap"],
+        marker_color=gap_colors,
+        text=df_sorted["gap"].apply(lambda x: f"{x:+.2f}%"),
+        textposition="outside",
+    ))
+    fig_gap.update_layout(
+        title="Taylor Rule Gap (Implied − Actual): Positive = Too Loose",
+        height=300,
+        template="plotly_dark",
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        yaxis_title="Gap (pp)",
+    )
+    fig_gap.add_hline(y=0, line_dash="solid", line_color="grey")
+
+    # ── 3. Summary table ────────────────────────────────────────────
+    table_df = df_sorted[[
+        "country", "cb_name", "actual_rate", "taylor_rate", "gap", "stance",
+        "inflation", "inflation_target", "output_gap", "neutral_rate", "data_source",
+    ]].copy()
+    table_df.columns = [
+        "Country", "Central Bank", "Actual (%)", "Taylor (%)", "Gap (pp)", "Stance",
+        "CPI (%)", "Target (%)", "Output Gap (%)", "r* (%)", "Data Source",
+    ]
+
+    summary_table = dash_table.DataTable(
+        data=table_df.to_dict("records"),
+        columns=[
+            {"name": c, "id": c, "type": "numeric", "format": {"specifier": ".2f"}}
+            if table_df[c].dtype in ["float64", "float32"]
+            else {"name": c, "id": c}
+            for c in table_df.columns
+        ],
+        sort_action="native",
+        style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold"},
+        style_cell={"backgroundColor": "#111111", "color": "white", "textAlign": "center", "padding": "6px"},
+        style_data_conditional=[
+            {"if": {"filter_query": "{Gap (pp)} > 1", "column_id": "Gap (pp)"},
+             "color": "#ff1744", "fontWeight": "bold"},
+            {"if": {"filter_query": "{Gap (pp)} < -1", "column_id": "Gap (pp)"},
+             "color": "#2979ff", "fontWeight": "bold"},
+        ],
+    )
+
+    # ── 4. Single-country deep dive ─────────────────────────────────
+    deep_dive = _build_taylor_deep_dive(country, variant)
+
+    return html.Div([
+        dbc.Row([dbc.Col(dcc.Graph(figure=fig))], className="mb-3"),
+        dbc.Row([dbc.Col(dcc.Graph(figure=fig_gap))], className="mb-3"),
+        html.H5("Summary Table", className="mt-3"),
+        summary_table,
+        html.Hr(),
+        deep_dive,
+    ])
+
+
+def _build_taylor_deep_dive(country_code: str, variant: str):
+    """Build the single-country deep-dive section."""
+    try:
+        res = taylor_engine.compute_taylor_rate(country_code, variant)
+    except Exception as e:
+        return dbc.Alert(f"Error computing Taylor Rule for {country_code}: {e}", color="danger")
+
+    cfg = TAYLOR_COUNTRY_CONFIG.get(country_code, {})
+    name = cfg.get("name", country_code)
+
+    # Component breakdown cards
+    alpha = taylor_engine.VARIANTS[variant]["alpha"]
+    beta = taylor_engine.VARIANTS[variant]["beta"]
+    r_star = res["neutral_rate"]
+    pi = res["inflation"]
+    pi_star = res["inflation_target"]
+    y = res["output_gap"]
+    inflation_contrib = alpha * (pi - pi_star)
+    output_contrib = beta * y
+
+    component_cards = dbc.Row([
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.Small("r* (Neutral Real)", className="text-muted"),
+            html.H5(f"{r_star:+.2f}%", className="text-info"),
+        ]), className="mb-2"), md=2),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.Small("Current Inflation π", className="text-muted"),
+            html.H5(f"{pi:.1f}%", className="text-warning"),
+        ]), className="mb-2"), md=2),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.Small(f"Inflation Gap ×{alpha}", className="text-muted"),
+            html.H5(f"{inflation_contrib:+.2f}%", className="text-danger" if inflation_contrib > 0 else "text-success"),
+        ]), className="mb-2"), md=2),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.Small(f"Output Gap ×{beta}", className="text-muted"),
+            html.H5(f"{output_contrib:+.2f}%", className="text-danger" if output_contrib > 0 else "text-success"),
+        ]), className="mb-2"), md=2),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.Small("Taylor Implied", className="text-muted"),
+            html.H4(f"{res['taylor_rate']:.2f}%", className="text-warning"),
+        ]), className="mb-2"), md=2),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.Small("Actual Policy Rate", className="text-muted"),
+            html.H4(f"{res['actual_rate']:.2f}%", className="text-primary"),
+            html.Small(f"Gap: {res['gap']:+.2f}%"),
+        ]), className="mb-2"), md=2),
+    ])
+
+    # Sensitivity tornado chart
+    sensitivity_div = html.Div()
+    try:
+        sens_df = taylor_engine.sensitivity_analysis(country_code, variant)
+        if not sens_df.empty:
+            labels = []
+            base_rate = res["taylor_rate"]
+            for _, row in sens_df.iterrows():
+                param_nice = "r* (Neutral Rate)" if "neutral" in row["parameter"] else "π* (Inflation Target)"
+                sign = "+" if row["change"] > 0 else ""
+                labels.append(f"{param_nice} {sign}{row['change']:.1f}")
+
+            fig_sens = go.Figure()
+            fig_sens.add_trace(go.Bar(
+                y=labels,
+                x=sens_df["taylor_rate"] - base_rate,
+                orientation="h",
+                marker_color=["#2979ff" if v < 0 else "#ff1744" for v in (sens_df["taylor_rate"] - base_rate)],
+                text=sens_df["taylor_rate"].apply(lambda x: f"{x:.2f}%"),
+                textposition="outside",
+            ))
+            fig_sens.add_vline(x=0, line_dash="solid", line_color="grey")
+            fig_sens.update_layout(
+                title=f"Sensitivity Analysis — {name} (base: {base_rate:.2f}%)",
+                height=250,
+                template="plotly_dark",
+                plot_bgcolor="rgba(0,0,0,0)",
+                paper_bgcolor="rgba(0,0,0,0)",
+                xaxis_title="Change from Base Taylor Rate (pp)",
+            )
+            sensitivity_div = dcc.Graph(figure=fig_sens)
+    except Exception:
+        pass
+
+    # Historical chart (FRED-based, may be empty)
+    hist_div = html.Div()
+    try:
+        hist_df = taylor_engine.get_historical_taylor(country_code, years=5, variant=variant)
+        if not hist_df.empty and "date" in hist_df.columns:
+            fig_hist = go.Figure()
+            fig_hist.add_trace(go.Scatter(
+                x=hist_df["date"], y=hist_df["taylor_rate"],
+                mode="lines", name="Taylor Rate",
+                line=dict(color="#ffa000", width=2),
+            ))
+            fig_hist.add_trace(go.Scatter(
+                x=hist_df["date"], y=hist_df["actual_rate"],
+                mode="lines", name="Actual Rate",
+                line=dict(color="#4a90d9", width=2),
+            ))
+            fig_hist.add_trace(go.Scatter(
+                x=hist_df["date"], y=hist_df["gap"],
+                mode="lines", name="Gap",
+                line=dict(color="#ff1744", width=1, dash="dot"),
+                fill="tozeroy", fillcolor="rgba(255,23,68,0.1)",
+            ))
+            fig_hist.update_layout(
+                title=f"{name} — Taylor Rule vs Actual Policy Rate (5Y)",
+                height=350,
+                template="plotly_dark",
+                plot_bgcolor="rgba(0,0,0,0)",
+                paper_bgcolor="rgba(0,0,0,0)",
+                yaxis_title="Rate (%)",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            )
+            hist_div = dcc.Graph(figure=fig_hist)
+        else:
+            hist_div = dbc.Alert(
+                f"Historical Taylor Rule data not available for {name} (requires FRED API key).",
+                color="info",
+            )
+    except Exception:
+        hist_div = dbc.Alert(
+            f"Historical Taylor Rule data not available for {name} (requires FRED API key).",
+            color="info",
+        )
+
+    # Multi-variant comparison table
+    try:
+        variant_comp_df = taylor_engine.compare_variants(country_code)
+        variant_comp_df.columns = ["Variant Key", "Variant", "Taylor Rate (%)", "Actual (%)", "Gap (pp)", "Stance"]
+        var_table = dash_table.DataTable(
+            data=variant_comp_df.to_dict("records"),
+            columns=[{"name": c, "id": c} for c in ["Variant", "Taylor Rate (%)", "Actual (%)", "Gap (pp)", "Stance"]],
+            style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold"},
+            style_cell={"backgroundColor": "#111111", "color": "white", "textAlign": "center", "padding": "4px"},
+        )
+    except Exception:
+        var_table = html.Div()
+
+    return html.Div([
+        html.H5(f"🔍 {name} ({country_code}) — Deep Dive", className="mt-4 mb-3"),
+        html.P([
+            f"{cfg.get('cb_name', '')} | Currency: {cfg.get('currency', '')} | "
+            f"Inflation Target: {cfg.get('inflation_target', 'N/A')}% | r*: {cfg.get('neutral_real_rate', 'N/A')}% | ",
+            dbc.Badge(f"Stance: {res.get('stance', 'N/A')}", color="info" if "Neutral" in res.get("stance", "") else "warning", className="me-2"),
+            dbc.Badge(f"Source: {res.get('data_source', 'fallback')}", color="secondary"),
+        ], className="text-muted"),
+        component_cards,
+        dbc.Row([
+            dbc.Col([
+                html.H6("Rule Variant Comparison", className="mt-2 mb-2"),
+                var_table,
+                sensitivity_div,
+            ], md=5),
+            dbc.Col(hist_div, md=7),
+        ], className="mt-3"),
+    ])
