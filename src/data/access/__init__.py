@@ -7,6 +7,7 @@ from .requests import (
     RefreshRequest,
     TableBrowseRequest,
 )
+from .contracts import DatasetContract, DatasetRegistry
 from .types import (
     AccessPolicy,
     DataAccessError,
@@ -28,6 +29,8 @@ __all__ = [
     "DataUnavailableError",
     "DataWarning",
     "DatasetRequest",
+    "DatasetContract",
+    "DatasetRegistry",
     "EditRequest",
     "HistoryRequest",
     "RefreshRequest",
