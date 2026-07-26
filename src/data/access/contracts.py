@@ -55,6 +55,30 @@ class DatasetContract:
     timezone: str
     manual_override_allowed: bool
 
+    def __post_init__(self) -> None:
+        """Validate and defensively normalize every public construction path."""
+        values = _normalised_contract_values(
+            {
+                "dataset_id": self.dataset_id,
+                "version": self.version,
+                "canonical_fields": self.canonical_fields,
+                "required_fields": self.required_fields,
+                "natural_key": self.natural_key,
+                "frequency": self.frequency,
+                "freshness_target_seconds": self.freshness_target_seconds,
+                "maximum_usable_age_seconds": self.maximum_usable_age_seconds,
+                "minimum_coverage": self.minimum_coverage,
+                "duplicate_policy": self.duplicate_policy,
+                "null_limits": self.null_limits,
+                "provider_priority": self.provider_priority,
+                "reconciliation_tolerance_bps": self.reconciliation_tolerance_bps,
+                "timezone": self.timezone,
+                "manual_override_allowed": self.manual_override_allowed,
+            }
+        )
+        for name, value in values.items():
+            object.__setattr__(self, name, value)
+
 
 class DatasetRegistry:
     """Explicitly loaded collection of versioned :class:`DatasetContract` values."""
@@ -101,13 +125,18 @@ class DatasetRegistry:
             raise TypeError("request must be a HistoryRequest")
         if request.frequency != "DAILY":
             raise ValueError(f"unsupported history frequency: {request.frequency!r}")
-        return self.get("market.daily_prices")
+        contract = self.get("market.daily_prices")
+        if contract.frequency != "business_daily":
+            raise ValueError(
+                "market.daily_prices must declare frequency 'business_daily' for history"
+            )
+        return contract
 
 
 def _load_contract(path: Path) -> DatasetContract:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise ValueError(f"invalid contract JSON: {path}") from exc
     if not isinstance(payload, dict):
         raise ValueError("contract must be a JSON object")
@@ -130,6 +159,10 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _contract_from_payload(payload: Mapping[str, object]) -> DatasetContract:
+    return DatasetContract(**payload)  # type: ignore[arg-type]
+
+
+def _normalised_contract_values(payload: Mapping[str, object]) -> dict[str, object]:
     dataset_id = _string(payload["dataset_id"], "dataset_id")
     if not _DATASET_ID.fullmatch(dataset_id):
         raise ValueError(f"invalid dataset_id: {dataset_id!r}")
@@ -151,17 +184,27 @@ def _contract_from_payload(payload: Mapping[str, object]) -> DatasetContract:
     duplicate_policy = _string(payload["duplicate_policy"], "duplicate_policy")
     if duplicate_policy != "reject":
         raise ValueError("duplicate_policy must be 'reject'")
-    return DatasetContract(
-        dataset_id=dataset_id, version=version, canonical_fields=canonical_fields,
-        required_fields=required_fields, natural_key=natural_key,
-        frequency=_string(payload["frequency"], "frequency"),
-        freshness_target_seconds=freshness, maximum_usable_age_seconds=maximum_age,
-        minimum_coverage=coverage, duplicate_policy=duplicate_policy,
-        null_limits=MappingProxyType(null_limits), provider_priority=provider_priority,
-        reconciliation_tolerance_bps=_nonnegative_number(payload["reconciliation_tolerance_bps"], "reconciliation_tolerance_bps"),
-        timezone=_string(payload["timezone"], "timezone"),
-        manual_override_allowed=_boolean(payload["manual_override_allowed"], "manual_override_allowed"),
-    )
+    return {
+        "dataset_id": dataset_id,
+        "version": version,
+        "canonical_fields": canonical_fields,
+        "required_fields": required_fields,
+        "natural_key": natural_key,
+        "frequency": _string(payload["frequency"], "frequency"),
+        "freshness_target_seconds": freshness,
+        "maximum_usable_age_seconds": maximum_age,
+        "minimum_coverage": coverage,
+        "duplicate_policy": duplicate_policy,
+        "null_limits": MappingProxyType(null_limits),
+        "provider_priority": provider_priority,
+        "reconciliation_tolerance_bps": _nonnegative_number(
+            payload["reconciliation_tolerance_bps"], "reconciliation_tolerance_bps"
+        ),
+        "timezone": _string(payload["timezone"], "timezone"),
+        "manual_override_allowed": _boolean(
+            payload["manual_override_allowed"], "manual_override_allowed"
+        ),
+    }
 
 
 def _string(value: object, label: str) -> str:
@@ -171,8 +214,8 @@ def _string(value: object, label: str) -> str:
 
 
 def _string_tuple(value: object, label: str) -> tuple[str, ...]:
-    if not isinstance(value, list) or not value:
-        raise ValueError(f"{label} must be a non-empty list")
+    if not isinstance(value, (list, tuple)) or not value:
+        raise ValueError(f"{label} must be a non-empty sequence")
     result = tuple(_string(item, label) for item in value)
     if len(set(result)) != len(result):
         raise ValueError(f"{label} must not contain duplicates")
@@ -204,7 +247,7 @@ def _nonnegative_number(value: object, label: str) -> float:
 
 
 def _null_limits(value: object, canonical_fields: tuple[str, ...]) -> dict[str, float]:
-    if not isinstance(value, dict):
+    if not isinstance(value, Mapping):
         raise ValueError("null_limits must be an object")
     if not set(value).issubset(canonical_fields):
         raise ValueError("null_limits keys must be canonical_fields")

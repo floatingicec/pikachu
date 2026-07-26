@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from src.data.access.contracts import DatasetRegistry
+from src.data.access.contracts import DatasetContract, DatasetRegistry
 from src.data.access.requests import HistoryRequest
 
 
@@ -45,6 +45,28 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 def _write_contract(directory: Path, name: str, payload: dict[str, object]) -> None:
     (directory / name).write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _direct_contract(**updates: object) -> DatasetContract:
+    values: dict[str, object] = {
+        "dataset_id": CONTRACT["dataset_id"],
+        "version": CONTRACT["version"],
+        "canonical_fields": tuple(CONTRACT["canonical_fields"]),
+        "required_fields": tuple(CONTRACT["required_fields"]),
+        "natural_key": tuple(CONTRACT["natural_key"]),
+        "frequency": CONTRACT["frequency"],
+        "freshness_target_seconds": CONTRACT["freshness_target_seconds"],
+        "maximum_usable_age_seconds": CONTRACT["maximum_usable_age_seconds"],
+        "minimum_coverage": CONTRACT["minimum_coverage"],
+        "duplicate_policy": CONTRACT["duplicate_policy"],
+        "null_limits": dict(CONTRACT["null_limits"]),
+        "provider_priority": tuple(CONTRACT["provider_priority"]),
+        "reconciliation_tolerance_bps": CONTRACT["reconciliation_tolerance_bps"],
+        "timezone": CONTRACT["timezone"],
+        "manual_override_allowed": CONTRACT["manual_override_allowed"],
+    }
+    values.update(updates)
+    return DatasetContract(**values)  # type: ignore[arg-type]
 
 
 @pytest.fixture
@@ -90,11 +112,64 @@ def test_history_request_maps_daily_history_to_daily_prices(registry: DatasetReg
     assert registry.for_history(request) == registry.get("market.daily_prices")
 
 
+def test_direct_contract_normalizes_and_freezes_null_limits():
+    null_limits = {"close_price": 0.0}
+    contract = _direct_contract(null_limits=null_limits)
+    registry = DatasetRegistry((contract,))
+
+    null_limits["close_price"] = 1.0
+
+    registered = registry.get("market.daily_prices")
+    assert registered.null_limits == {"close_price": 0.0}
+    with pytest.raises(TypeError):
+        registered.null_limits["close_price"] = 1.0  # type: ignore[index]
+
+
+def test_direct_contract_rejects_contradictory_required_fields():
+    with pytest.raises(ValueError, match="required_fields"):
+        _direct_contract(required_fields=("settle_price",))
+
+
+def test_history_mapping_rejects_a_non_daily_daily_prices_contract(contract_directory: Path):
+    _write_contract(
+        contract_directory,
+        "market_daily_prices.v1.json",
+        dict(CONTRACT, frequency="monthly"),
+    )
+    registry = DatasetRegistry.from_directory(contract_directory)
+    request = HistoryRequest(
+        symbols=("SPX Index",),
+        start=date(2026, 7, 20),
+        end=date(2026, 7, 21),
+        frequency="DAILY",
+    )
+
+    with pytest.raises(ValueError, match="business_daily"):
+        registry.for_history(request)
+
+
 def test_loader_rejects_unknown_contract_keys(contract_directory: Path):
     payload = dict(CONTRACT, undocumented=True)
     _write_contract(contract_directory, "unknown.json", payload)
 
     with pytest.raises(ValueError, match="unknown keys"):
+        DatasetRegistry.from_directory(contract_directory)
+
+
+def test_loader_rejects_malformed_json(contract_directory: Path):
+    (contract_directory / "malformed.json").write_text("{", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="invalid contract JSON"):
+        DatasetRegistry.from_directory(contract_directory)
+
+
+def test_loader_reports_duplicate_json_keys_as_invalid_json(contract_directory: Path):
+    (contract_directory / "duplicate_key.json").write_text(
+        '{"dataset_id": "market.daily_prices", "dataset_id": "market.other"}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="invalid contract JSON"):
         DatasetRegistry.from_directory(contract_directory)
 
 
