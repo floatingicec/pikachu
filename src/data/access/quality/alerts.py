@@ -15,6 +15,10 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+IssueMutation = Callable[[DataIssue | None], DataIssue]
+ExistingIssueMutation = Callable[[DataIssue], DataIssue]
+
+
 @runtime_checkable
 class IssueStore(Protocol):
     """Persistence boundary for alert state; implementations may be database-backed."""
@@ -24,6 +28,14 @@ class IssueStore(Protocol):
     def get_by_issue_id(self, issue_id: str) -> DataIssue | None: ...
 
     def upsert(self, issue: DataIssue) -> DataIssue: ...
+
+    def mutate_by_fingerprint(
+        self, fingerprint: str, mutation: IssueMutation
+    ) -> DataIssue: ...
+
+    def mutate_by_issue_id(
+        self, issue_id: str, mutation: ExistingIssueMutation
+    ) -> DataIssue: ...
 
     def report(self, *, dataset_id: str | None, include_resolved: bool) -> tuple[DataIssue, ...]: ...
 
@@ -47,13 +59,36 @@ class InMemoryIssueStore:
 
     def upsert(self, issue: DataIssue) -> DataIssue:
         with self._lock:
-            fingerprint = issue.fingerprint
-            prior = self._by_issue_id.get(issue.issue_id)
-            if prior is not None and prior != fingerprint:
-                raise ValueError("issue_id cannot be reassigned to another fingerprint")
-            self._by_fingerprint[fingerprint] = issue
-            self._by_issue_id[issue.issue_id] = fingerprint
-            return issue
+            return self._upsert_locked(issue)
+
+    def mutate_by_fingerprint(
+        self, fingerprint: str, mutation: IssueMutation
+    ) -> DataIssue:
+        """Atomically read, transform, and persist one fingerprint."""
+        with self._lock:
+            existing = self._by_fingerprint.get(fingerprint)
+            issue = mutation(existing)
+            if not isinstance(issue, DataIssue) or issue.fingerprint != fingerprint:
+                raise ValueError("fingerprint mutation must preserve fingerprint identity")
+            if existing is not None and issue.issue_id != existing.issue_id:
+                raise ValueError("fingerprint mutation must preserve issue_id")
+            return self._upsert_locked(issue)
+
+    def mutate_by_issue_id(
+        self, issue_id: str, mutation: ExistingIssueMutation
+    ) -> DataIssue:
+        """Atomically transform a persisted issue without changing its identity."""
+        with self._lock:
+            fingerprint = self._by_issue_id.get(issue_id)
+            if fingerprint is None:
+                raise KeyError(issue_id)
+            existing = self._by_fingerprint[fingerprint]
+            issue = mutation(existing)
+            if not isinstance(issue, DataIssue):
+                raise TypeError("issue mutation must return a DataIssue")
+            if issue.issue_id != issue_id or issue.fingerprint != fingerprint:
+                raise ValueError("issue mutation must preserve issue identity")
+            return self._upsert_locked(issue)
 
     def report(self, *, dataset_id: str | None, include_resolved: bool) -> tuple[DataIssue, ...]:
         with self._lock:
@@ -64,6 +99,15 @@ class InMemoryIssueStore:
             and (include_resolved or issue.resolved_at is None)
         )
         return tuple(sorted(filtered, key=lambda issue: issue.issue_id))
+
+    def _upsert_locked(self, issue: DataIssue) -> DataIssue:
+        fingerprint = issue.fingerprint
+        prior = self._by_issue_id.get(issue.issue_id)
+        if prior is not None and prior != fingerprint:
+            raise ValueError("issue_id cannot be reassigned to another fingerprint")
+        self._by_fingerprint[fingerprint] = issue
+        self._by_issue_id[issue.issue_id] = fingerprint
+        return issue
 
 
 class AlertManager:
@@ -82,9 +126,10 @@ class AlertManager:
         """Persist an issue, coalescing repeat observations by deterministic fingerprint."""
         if not isinstance(issue, DataIssue):
             raise TypeError("issue must be a DataIssue")
-        existing = self._store.get_by_fingerprint(issue.fingerprint)
-        stored = issue if existing is None else _coalesce(existing, issue)
-        return self._store.upsert(stored)
+        return self._store.mutate_by_fingerprint(
+            issue.fingerprint,
+            lambda existing: issue if existing is None else _coalesce(existing, issue),
+        )
 
     def report(
         self, *, dataset_id: str | None = None, include_resolved: bool = False
@@ -106,14 +151,29 @@ class AlertManager:
             raise ValueError("issue_id must be a non-empty string")
         if not isinstance(actor, str) or not actor.strip():
             raise ValueError("actor must be a non-empty string")
-        issue = self._store.get_by_issue_id(issue_id)
-        if issue is None:
-            raise KeyError(issue_id)
         timestamp = acknowledged_at if acknowledged_at is not None else self._clock()
         _require_aware(timestamp, "acknowledged_at")
-        return self._store.upsert(replace(
-            issue, acknowledged_by=actor.strip(), acknowledged_at=timestamp
-        ))
+        return self._store.mutate_by_issue_id(
+            issue_id.strip(),
+            lambda issue: replace(
+                issue, acknowledged_by=actor.strip(), acknowledged_at=timestamp
+            ),
+        )
+
+    def resolve(
+        self,
+        issue_id: str,
+        *,
+        resolved_at: datetime | None = None,
+    ) -> DataIssue:
+        """Resolve an issue while retaining it for history and recurrence detection."""
+        if not isinstance(issue_id, str) or not issue_id.strip():
+            raise ValueError("issue_id must be a non-empty string")
+        timestamp = resolved_at if resolved_at is not None else self._clock()
+        _require_aware(timestamp, "resolved_at")
+        return self._store.mutate_by_issue_id(
+            issue_id.strip(), lambda issue: replace(issue, resolved_at=timestamp)
+        )
 
 
 def _coalesce(existing: DataIssue, observed: DataIssue) -> DataIssue:
@@ -127,5 +187,5 @@ def _coalesce(existing: DataIssue, observed: DataIssue) -> DataIssue:
 
 
 def _require_aware(value: datetime, label: str) -> None:
-    if value.tzinfo is None or value.utcoffset() is None:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{label} must be timezone-aware")

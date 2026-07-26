@@ -61,6 +61,7 @@ class QualityEngine:
         if coverage_issue is not None:
             issues.append(coverage_issue)
         issues.extend(self._null_issues(frame, contract, now, correlation_id))
+        issues.extend(self._numeric_issues(frame, contract, now, correlation_id))
         issues.extend(self._range_issues(frame, contract, now, correlation_id))
         issues.extend(self._discontinuity_issues(frame, contract, now, correlation_id))
         issues.extend(self._reconciliation_issues(frame, comparison_frame, contract, now, correlation_id))
@@ -182,13 +183,41 @@ class QualityEngine:
             if field not in frame.columns:
                 continue
             numeric = pd.to_numeric(frame[field], errors="coerce")
-            invalid = frame.loc[numeric.notna() & ((numeric < minimum) | (numeric > maximum))]
+            finite = numeric.map(_is_finite_numeric)
+            invalid = frame.loc[finite & ((numeric < minimum) | (numeric > maximum))]
             if not invalid.empty:
                 issues.append(_issue_from_rows(
                     contract, "VALUE_OUT_OF_RANGE", "critical",
                     f"{field} falls outside configured range [{minimum}, {maximum}]",
                     invalid, now, correlation_id, fields=(field,),
                 ))
+        return issues
+
+    def _numeric_issues(
+        self, frame: pd.DataFrame, contract: DatasetContract, now: datetime, correlation_id: str
+    ) -> list[DataIssue]:
+        """Reject non-null values that cannot participate in configured numeric checks."""
+        issues: list[DataIssue] = []
+        configured_fields = tuple(sorted(
+            set(self._value_ranges) | set(self._discontinuity_limits)
+        ))
+        for field in configured_fields:
+            if field not in frame.columns:
+                continue
+            numeric = pd.to_numeric(frame[field], errors="coerce")
+            malformed = frame.loc[frame[field].notna() & ~numeric.map(_is_finite_numeric)]
+            if malformed.empty:
+                continue
+            issues.append(_issue_from_rows(
+                contract,
+                "INVALID_NUMERIC_VALUE",
+                "critical",
+                f"{field} contains non-null values that are not finite numbers",
+                malformed,
+                now,
+                correlation_id,
+                fields=(field,),
+            ))
         return issues
 
     def _discontinuity_issues(
@@ -364,9 +393,20 @@ def _report(
     issues: tuple[DataIssue, ...], coverage: float, missing: tuple[str, ...]
 ) -> ValidationReport:
     status = DataStatus.INVALID if any(issue.severity == "critical" for issue in issues) else (
-        DataStatus.DEGRADED if issues else DataStatus.VALID
+        DataStatus.DEGRADED
+        if any(issue.severity == "warning" for issue in issues)
+        else DataStatus.VALID
     )
     return ValidationReport(status=status, coverage=coverage, missing=missing, issues=issues)
+
+
+def _is_finite_numeric(value: object) -> bool:
+    if pd.isna(value):
+        return False
+    try:
+        return isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def _discontinuous_rows(frame: pd.DataFrame, field: str, limit: float) -> pd.DataFrame:

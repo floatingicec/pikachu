@@ -8,7 +8,8 @@ import pandas as pd
 import pytest
 
 from src.data.access import DataStatus, DatasetContract
-from src.data.access.quality import QualityEngine
+from src.data.access.quality import DataIssue, QualityEngine
+from src.data.access.quality.engine import _report
 
 
 UTC = timezone.utc
@@ -165,6 +166,33 @@ def test_explicit_range_and_discontinuity_limits_emit_invalid_issues(
     ]
 
 
+@pytest.mark.parametrize(
+    ("engine_settings", "field"),
+    [
+        ({"value_ranges": {"close_price": (0.0, 6_400.0)}}, "close_price"),
+        ({"discontinuity_limits": {"volume": 0.25}}, "volume"),
+    ],
+)
+def test_malformed_non_null_configured_numeric_value_is_invalid(
+    contract: DatasetContract,
+    engine_settings: dict[str, object],
+    field: str,
+):
+    """Catches malformed vendor text being silently coerced out of numeric checks."""
+    engine = QualityEngine(clock=lambda: NOW, **engine_settings)
+    frame = _frame()
+    frame[field] = frame[field].astype(object)
+    frame.loc[1, field] = "not-a-number"
+
+    report = engine.validate(frame, contract, CALENDAR)
+
+    assert report.status is DataStatus.INVALID
+    issue = next(issue for issue in report.issues if issue.code == "INVALID_NUMERIC_VALUE")
+    assert issue.severity == "critical"
+    assert issue.fields == (field,)
+    assert issue.affected_dates == ("2026-07-21",)
+
+
 def test_reconciliation_uses_the_contract_tolerance(
     quality_engine: QualityEngine, contract: DatasetContract
 ):
@@ -178,3 +206,32 @@ def test_reconciliation_uses_the_contract_tolerance(
 
     assert report.status is DataStatus.INVALID
     assert [issue.code for issue in report.issues] == ["RECONCILIATION_TOLERANCE_EXCEEDED"]
+
+
+@pytest.mark.parametrize(
+    ("severity", "expected_status"),
+    [
+        ("critical", DataStatus.INVALID),
+        ("warning", DataStatus.DEGRADED),
+        ("info", DataStatus.VALID),
+    ],
+)
+def test_report_status_is_the_highest_issue_severity(
+    severity: str,
+    expected_status: DataStatus,
+):
+    """Catches informational diagnostics making otherwise usable data look degraded."""
+    issue = DataIssue(
+        issue_id=f"{severity}-issue",
+        dataset_id="market.daily_prices",
+        code="QUALITY_DIAGNOSTIC",
+        severity=severity,  # type: ignore[arg-type]
+        message="quality diagnostic",
+        symbols=(),
+        affected_dates=(),
+        first_seen=NOW,
+        last_seen=NOW,
+        correlation_id="request-status",
+    )
+
+    assert _report((issue,), 1.0, ()).status is expected_status
