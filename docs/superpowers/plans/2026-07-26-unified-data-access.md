@@ -336,7 +336,7 @@ class RefreshRequest:
     force: bool = False
 ```
 
-`HistoryRequest.__post_init__` rejects empty symbols, empty fields, or `end < start`; `TableBrowseRequest.__post_init__` bounds `limit` to `1..10_000`; and identifier-bearing requests validate names against the registry rather than interpolating them into SQL.
+`HistoryRequest.__post_init__` strips and de-duplicates symbols/fields while preserving order, rejects empty symbols, empty fields, or `end < start`, and rejects a naive `knowledge_cutoff`. `TableBrowseRequest.__post_init__` bounds `limit` to `1..10_000`. In this task, identifier-bearing requests enforce a conservative syntax (`^[A-Za-z][A-Za-z0-9_.-]*$` for dataset IDs and `^[A-Za-z_][A-Za-z0-9_]*$` for database/table/column identifiers); Task 3 performs registry membership resolution before any storage call. Defensively copy every input mapping to `MappingProxyType(dict(value))` in `__post_init__` so frozen requests and warnings cannot be mutated through caller-owned dictionaries.
 
 - [ ] **Step 4: Run the result and request tests**
 
