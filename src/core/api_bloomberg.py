@@ -260,10 +260,8 @@ def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
 #bdh 
 def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=None, *, raise_errors=False):
     """
-    Core BDH Fetcher.
+    Compatibility facade for the provider-owned Bloomberg BDH client.
     """
-    import datetime as dt
-    
     if date1 is None:
         date1 = dt.datetime.now()-dt.timedelta(days=365)
     if date2 is None:
@@ -273,88 +271,44 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
     if elements is None:
         elements = []
         
-    quotes=pd.DataFrame()
-    if hasattr(date1, 'strftime'):
-        date1=date1.strftime('%Y%m%d')
-    if hasattr(date2, 'strftime'):
-        date2=date2.strftime('%Y%m%d')
+    from src.data.access.providers.bloomberg import (
+        BloombergQueryFailure,
+        BloombergSessionUnavailable,
+        LegacyBloombergHistoryClient,
+    )
+
+    client = LegacyBloombergHistoryClient(
+        connection_factory=get_connection,
+        io_lock=_bbg_io_lock,
+    )
     try:
-        con = get_connection()
-        if con is None:
-            raise BloombergUnavailable("Bloomberg connection is unavailable.")
         logger.info(f"Fetching {tickers_} from Live Bloomberg API...")
-        with _bbg_io_lock:
-            quotes=con.bdh(tickers_, field,date1,date2,ovrds=overrides,elms=elements,longdata=False)
-    except Exception as e:
+        return client.bdh(
+            tickers_,
+            field,
+            date1,
+            date2,
+            ovrds=overrides,
+            elms=elements,
+            longdata=False,
+            dates=dates,
+        )
+    except BloombergSessionUnavailable as e:
         logger.error("bw: bdh error")
         logger.error(e)
-        # Only mark connection as failed if it's not a query-specific ValueError (like Unknown security or empty)
-        if not isinstance(e, ValueError):
-            global _bloomberg_failed
-            _bloomberg_failed = True
-        close_connection()  # Always close connection to prevent dirty state leakage
+        global _bloomberg_failed
+        _bloomberg_failed = True
+        close_connection()
         if raise_errors:
-            if isinstance(e, BloombergError):
-                raise
+            raise BloombergUnavailable(str(e)) from e
+        return pd.DataFrame()
+    except BloombergQueryFailure as e:
+        logger.error("bw: bdh error")
+        logger.error(e)
+        close_connection()
+        if raise_errors:
             raise BloombergQueryError(str(e)) from e
         return pd.DataFrame()
-        
-    if type(tickers_)==list:
-        if len(tickers_)>1:
-            if not isinstance(quotes.columns, pd.MultiIndex):
-                 pass
-            elif len(field) == 1 if isinstance(field, list) else (not isinstance(field, list)):
-                 quotes.columns=quotes.columns.droplevel(1)
-            
-            quotes = quotes.set_index(pd.to_datetime(arg=quotes.index,dayfirst=False))
-            if isinstance(quotes.columns, pd.MultiIndex):
-                quotes = quotes.loc[:, (tickers_, slice(None))]
-            else:
-                quotes = quotes[[t for t in tickers_ if t in quotes.columns]]
-            quotes.index.name = 'datetime'
-        elif type(field)==list and len(field)==1:
-            # Single ticker in list + single field in list
-            # pdblp returns field name as column, rename to ticker name
-            if isinstance(quotes.columns, pd.MultiIndex):
-                quotes.columns = quotes.columns.droplevel(1)
-            else:
-                for f in field:
-                    if f in quotes.columns:
-                        quotes = quotes.rename(columns={f: tickers_[0]})
-                        break
-            quotes = quotes.set_index(pd.to_datetime(arg=quotes.index,dayfirst=False))
-            quotes.index.name = 'datetime'
-    elif type(field)==list:
-        if len(field)>1:
-            if isinstance(quotes.columns, pd.MultiIndex):
-                quotes.columns=quotes.columns.droplevel(0)
-            quotes = quotes.set_index(pd.to_datetime(arg=quotes.index,dayfirst=False))
-            col=[x in field for x in quotes.columns]
-            quotes=quotes.loc[:,col]
-            quotes.columns.name=''
-            quotes.index.name = 'datetime'
-        else:
-            # single ticker (string) + single field in list
-            # pdblp returns field name as column for single ticker, or MultiIndex for multi
-            if isinstance(quotes.columns, pd.MultiIndex):
-                quotes.columns = quotes.columns.droplevel(1)
-            else:
-                for f in ([field] if isinstance(field, str) else field):
-                    if f in quotes.columns:
-                        ticker_name = tickers_ if isinstance(tickers_, str) else tickers_[0]
-                        quotes = quotes.rename(columns={f: ticker_name})
-                        break
-            quotes = quotes.set_index(pd.to_datetime(arg=quotes.index,dayfirst=False))
-            quotes.index.name = 'datetime'
-    else:
-        if isinstance(quotes.columns, pd.MultiIndex):
-            quotes.columns=quotes.columns.droplevel(1)
-            quotes = quotes.set_index(pd.to_datetime(arg=quotes.index,dayfirst=False))
-            quotes.index.name = 'datetime'
-    if (dates != [] and dates is not None):
-        quotes = quotes.reindex(index = dates).ffill()
-        
-    return quotes
 
 
 # Maximum tickers per single bdh() call to avoid request-size limits

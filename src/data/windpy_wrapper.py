@@ -18,14 +18,18 @@ def _call_windpy(action: str, ticker: str, start: _dt.datetime, end: _dt.datetim
     """Lazily delegate subprocess lifecycle to the provider-owned client."""
     try:
         from src.data.access.providers import ProviderError
+        from src.data.access.providers.wind import run_serialized_wind_operation
         from src.data.access.providers.wind_worker import WindWorkerClient
 
-        return WindWorkerClient().call(
-            action,
-            ticker,
-            start,
-            end,
-            fields=fields,
+        client = WindWorkerClient()
+        return run_serialized_wind_operation(
+            lambda: client.call(
+                action,
+                ticker,
+                start,
+                end,
+                fields=fields,
+            )
         )
     except ProviderError as exc:
         logger.warning("WindPy worker error for %s %s: %s", action, ticker, exc)

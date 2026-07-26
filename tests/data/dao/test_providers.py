@@ -19,10 +19,13 @@ from src.data.access.providers import (
     BloombergProvider,
     ProviderBatch,
     ProviderConfigurationError,
+    ProviderHealth,
     ProviderResponseError,
     ProviderTimeoutError,
+    ProviderUnavailableError,
     WindProvider,
 )
+from src.data.access.providers.bloomberg import LegacyBloombergHistoryClient
 
 
 START = date(2026, 7, 20)
@@ -178,6 +181,62 @@ def test_bloomberg_adapter_maps_vendor_timeout_to_typed_error(
         provider.fetch_history(history_request)
 
 
+def test_bloomberg_legacy_client_owns_request_execution_and_response_shaping():
+    """Catches Bloomberg request/shaping logic leaking back into the legacy facade."""
+
+    class FakeConnection:
+        def bdh(self, *args, **kwargs):
+            assert args == (
+                ["SPX Index"],
+                ["PX_LAST"],
+                "20260720",
+                "20260721",
+            )
+            assert kwargs == {"ovrds": [], "elms": [], "longdata": False}
+            return pd.DataFrame(
+                {"PX_LAST": [6335.0]}, index=pd.to_datetime(["2026-07-21"])
+            )
+
+    client = LegacyBloombergHistoryClient(connection_factory=lambda: FakeConnection())
+
+    result = client.bdh(
+        ["SPX Index"],
+        ["PX_LAST"],
+        "20260720",
+        "20260721",
+        ovrds=[],
+        elms=[],
+        longdata=False,
+    )
+
+    assert result.columns.tolist() == ["SPX Index"]
+    assert result.index.name == "datetime"
+    assert result.iloc[0, 0] == 6335.0
+
+
+def test_bloomberg_adapter_maps_connection_failure_to_unavailable(
+    history_request: HistoryRequest,
+):
+    """Catches a disconnected Bloomberg session being mislabeled as bad data."""
+    provider = BloombergProvider(client=FakeBloombergClient(ConnectionError("terminal down")))
+
+    with pytest.raises(ProviderUnavailableError, match="bloomberg"):
+        provider.fetch_history(history_request)
+
+
+@pytest.mark.real_bloomberg_wrapper
+def test_default_bloomberg_adapter_maps_legacy_session_unavailable(
+    history_request: HistoryRequest, monkeypatch
+):
+    """Catches the compatibility facade's unavailable error becoming response error."""
+    from src.core import api_bloomberg
+
+    monkeypatch.setattr(api_bloomberg, "get_connection", lambda *args, **kwargs: None)
+
+    with pytest.raises(ProviderUnavailableError, match="bloomberg"):
+        BloombergProvider().fetch_history(history_request)
+
+
 def test_wind_adapter_uses_frozen_instrument_mapping(history_request: HistoryRequest):
     """Catches a Wind adapter that fetches request symbols rather than vendor symbols."""
     instrument_map = {"SPX Index": "SPX.GI"}
@@ -213,6 +272,124 @@ def test_wind_adapter_fails_with_typed_timeout_when_its_lock_is_busy(
         lock.release()
 
     assert time.monotonic() - started < 0.5
+
+
+def test_wind_legacy_wrapper_and_adapter_share_one_serialization_coordinator(
+    history_request: HistoryRequest, monkeypatch
+):
+    """Catches legacy and typed Wind calls entering the native worker concurrently."""
+    from src.data import windpy_wrapper
+    from src.data.access.providers import wind_worker
+
+    provider_entered = threading.Event()
+    release_provider = threading.Event()
+    legacy_entered = threading.Event()
+    results: list[object] = []
+
+    class BlockingProviderClient:
+        def fetch_history(self, symbols, fields, start, end):
+            provider_entered.set()
+            assert release_provider.wait(timeout=1.0)
+            return _frame()
+
+    class TrackingLegacyClient:
+        def call(self, action, ticker, start, end, fields="close"):
+            legacy_entered.set()
+            return {"ErrorCode": 0, "Data": [[6335.0]], "Times": ["2026-07-21"]}
+
+    monkeypatch.setattr(wind_worker, "WindWorkerClient", TrackingLegacyClient)
+    provider = WindProvider(client=BlockingProviderClient(), lock_timeout=0.5)
+    provider_thread = threading.Thread(
+        target=lambda: results.append(provider.fetch_history(history_request))
+    )
+    legacy_thread = threading.Thread(
+        target=lambda: results.append(
+            windpy_wrapper.fetch_wsd(
+                "SPX.GI",
+                datetime(2026, 7, 20),
+                datetime(2026, 7, 21),
+            )
+        )
+    )
+
+    provider_thread.start()
+    assert provider_entered.wait(timeout=1.0)
+    legacy_thread.start()
+    assert not legacy_entered.wait(timeout=0.05)
+    release_provider.set()
+    provider_thread.join(timeout=1.0)
+    legacy_thread.join(timeout=1.0)
+
+    assert legacy_entered.is_set()
+    assert not provider_thread.is_alive()
+    assert not legacy_thread.is_alive()
+    assert len(results) == 2
+
+
+def test_wind_health_preserves_provider_health_result():
+    """Catches a rich unavailable health result being collapsed to truthy availability."""
+    observation = ProviderHealth(
+        provider="wind",
+        available=False,
+        checked_at=datetime(2026, 7, 21, 12, tzinfo=timezone.utc),
+        message="terminal unavailable",
+        details={"reason": "not_started"},
+    )
+
+    class HealthClient:
+        def health(self):
+            return observation
+
+    assert WindProvider(client=HealthClient()).health() is observation
+
+
+def test_wind_health_reports_unestablished_client_as_unavailable():
+    """Catches an unprobed client being advertised as healthy by default."""
+    health = WindProvider(client=FakeWindClient(_frame())).health()
+
+    assert health.available is False
+    assert health.message is not None
+
+
+def test_wind_health_honours_explicit_unavailable_mapping():
+    """Catches a non-empty unavailable health mapping being treated as truthy."""
+
+    class HealthClient:
+        def health(self):
+            return {"available": False, "reason": "worker_missing"}
+
+    health = WindProvider(client=HealthClient()).health()
+
+    assert health.available is False
+    assert health.message == "worker_missing"
+
+
+def test_wind_adapter_maps_worker_startup_failure_to_unavailable(
+    history_request: HistoryRequest,
+):
+    """Catches Wind runtime/startup failure being mislabeled as bad response data."""
+    provider = WindProvider(client=FakeWindClient(OSError("WindPy missing")))
+
+    with pytest.raises(ProviderUnavailableError, match="wind"):
+        provider.fetch_history(history_request)
+
+
+def test_wind_worker_maps_process_startup_failure_to_unavailable(monkeypatch):
+    """Catches a missing worker executable being reported as malformed data."""
+    from src.data.access.providers import wind_worker
+
+    def fail_to_start(*args, **kwargs):
+        raise OSError("python executable missing")
+
+    monkeypatch.setattr(wind_worker.subprocess, "Popen", fail_to_start)
+
+    with pytest.raises(ProviderUnavailableError, match="could not start"):
+        wind_worker.WindWorkerClient().call(
+            "wsd",
+            "SPX.GI",
+            START,
+            END,
+        )
 
 
 class FakeSocket:

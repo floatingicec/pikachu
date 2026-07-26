@@ -11,7 +11,7 @@ import sys
 
 import pandas as pd
 
-from .base import ProviderResponseError, ProviderTimeoutError
+from .base import ProviderResponseError, ProviderTimeoutError, ProviderUnavailableError
 
 
 logger = logging.getLogger("wind_provider_worker")
@@ -65,11 +65,11 @@ class WindWorkerClient:
                 process.communicate()
             raise ProviderTimeoutError(f"wind worker timed out after {self._timeout:g}s") from exc
         except OSError as exc:
-            raise ProviderResponseError(f"wind worker could not start: {exc}") from exc
+            raise ProviderUnavailableError(f"wind worker could not start: {exc}") from exc
 
         if process.returncode != 0 and not stdout:
             detail = stderr.decode("utf-8", errors="replace")[:500]
-            raise ProviderResponseError(
+            raise ProviderUnavailableError(
                 f"wind worker exited with code {process.returncode}: {detail}"
             )
         try:
