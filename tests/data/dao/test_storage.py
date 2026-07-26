@@ -1,0 +1,325 @@
+"""Contract tests for canonical and immutable-raw storage adapters."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
+
+import pandas as pd
+import pytest
+from sqlalchemy import create_engine, text
+
+from src.core.db_pool import dispose_all_engines, get_pooled_engine
+from src.data.access import DataStatus, HistoryRequest
+from src.data.access.providers import ProviderBatch
+from src.data.access.storage import (
+    CanonicalBatch,
+    DataStoreConfigurationError,
+    MariaDBMarketStore,
+    RawDataConflictError,
+    RawParquetStore,
+    create_database_engine,
+)
+
+
+UTC = timezone.utc
+RECEIVED_AT = datetime(2026, 7, 21, 12, tzinfo=UTC)
+
+
+@pytest.fixture
+def history_request() -> HistoryRequest:
+    return HistoryRequest(
+        symbols=("SPX Index",),
+        fields=("close_price",),
+        start=date(2026, 7, 20),
+        end=date(2026, 7, 21),
+    )
+
+
+@pytest.fixture
+def canonical_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "symbol": ["SPX Index", "SPX Index"],
+            "field": ["close_price", "close_price"],
+            "trade_date": pd.to_datetime(["2026-07-20", "2026-07-21"]),
+            "open_price": [6300.0, 6310.0],
+            "high_price": [6320.0, 6340.0],
+            "low_price": [6290.0, 6305.0],
+            "close_price": [6310.0, 6335.0],
+            "sett_price": [float("nan"), float("nan")],
+            "volume": [100, 110],
+        }
+    )
+
+
+@pytest.fixture
+def valid_canonical_batch(
+    history_request: HistoryRequest, canonical_frame: pd.DataFrame
+) -> CanonicalBatch:
+    return CanonicalBatch(
+        request=history_request,
+        frame=canonical_frame,
+        source="bloomberg",
+        contract_version=1,
+        provider_timestamp=RECEIVED_AT,
+        available_at=RECEIVED_AT,
+        ingested_at=RECEIVED_AT,
+        quality_status=DataStatus.VALID,
+        coverage=1.0,
+        raw_uri="raw://bloomberg/market/daily_prices/request-1.parquet",
+        content_hash="a" * 64,
+    )
+
+
+@pytest.fixture
+def mariadb_store() -> MariaDBMarketStore:
+    """A local SQLAlchemy engine exercises transaction behavior without a database server."""
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE daily_prices (
+                    symbol TEXT NOT NULL,
+                    field TEXT NOT NULL,
+                    trade_date DATETIME NOT NULL,
+                    open_price REAL,
+                    high_price REAL,
+                    low_price REAL,
+                    close_price REAL,
+                    sett_price REAL,
+                    volume INTEGER,
+                    dataset_version TEXT,
+                    provider_timestamp DATETIME,
+                    available_at DATETIME,
+                    ingested_at DATETIME,
+                    is_manual_override BOOLEAN NOT NULL DEFAULT 0,
+                    UNIQUE (symbol, field, trade_date, dataset_version)
+                )
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
+                CREATE TABLE dataset_versions (
+                    version_id TEXT PRIMARY KEY,
+                    dataset_id TEXT NOT NULL,
+                    contract_version INTEGER NOT NULL,
+                    source TEXT NOT NULL,
+                    provider_timestamp DATETIME,
+                    available_at DATETIME NOT NULL,
+                    ingested_at DATETIME NOT NULL,
+                    quality_status TEXT NOT NULL,
+                    coverage REAL NOT NULL,
+                    raw_uri TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    published BOOLEAN NOT NULL DEFAULT 0
+                )
+                """
+            )
+        )
+    return MariaDBMarketStore(engine)
+
+
+def test_publish_version_is_atomic(
+    mariadb_store: MariaDBMarketStore, valid_canonical_batch: CanonicalBatch
+):
+    """Catches a publication that exposes a version before its rows are complete."""
+    version = mariadb_store.publish_version(valid_canonical_batch)
+
+    loaded = mariadb_store.read_history(valid_canonical_batch.request)
+
+    assert loaded is not None
+    assert loaded.version_id == version.version_id
+    assert loaded.frame.equals(valid_canonical_batch.frame)
+    assert version.published is True
+
+
+def test_read_history_excludes_unpublished_versions(
+    mariadb_store: MariaDBMarketStore, valid_canonical_batch: CanonicalBatch
+):
+    """Catches readers selecting staging metadata that was never committed as usable."""
+    engine = mariadb_store.engine
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                INSERT INTO dataset_versions (
+                    version_id, dataset_id, contract_version, source,
+                    available_at, ingested_at, quality_status, coverage,
+                    raw_uri, content_hash, published
+                ) VALUES (
+                    'unfinished', 'market.daily_prices', 1, 'bloomberg',
+                    :available_at, :ingested_at, 'VALID', 1.0,
+                    'raw://unfinished', 'u', 0
+                )
+                """
+            ),
+            {"available_at": RECEIVED_AT, "ingested_at": RECEIVED_AT},
+        )
+        connection.execute(
+            text(
+                """
+                INSERT INTO daily_prices (
+                    symbol, field, trade_date, close_price, dataset_version,
+                    available_at, ingested_at, is_manual_override
+                ) VALUES (
+                    'SPX Index', 'close_price', '2026-07-21', 1.0,
+                    'unfinished', :available_at, :ingested_at, 0
+                )
+                """
+            ),
+            {"available_at": RECEIVED_AT, "ingested_at": RECEIVED_AT},
+        )
+
+    assert mariadb_store.read_history(valid_canonical_batch.request) is None
+
+
+def test_read_history_preserves_manual_override_metadata(
+    mariadb_store: MariaDBMarketStore, valid_canonical_batch: CanonicalBatch
+):
+    """Catches a canonical read that loses the audit flag attached to its version rows."""
+    batch = replace(valid_canonical_batch, is_manual_override=True)
+    mariadb_store.publish_version(batch)
+
+    loaded = mariadb_store.read_history(batch.request)
+
+    assert loaded is not None
+    assert loaded.is_manual_override is True
+
+
+def test_publish_version_retains_prior_rows_under_the_versioned_natural_key(
+    mariadb_store: MariaDBMarketStore, valid_canonical_batch: CanonicalBatch
+):
+    """Catches a revised canonical version overwriting the rows needed for audit replay."""
+    first = mariadb_store.publish_version(valid_canonical_batch)
+    revised_frame = valid_canonical_batch.frame.copy()
+    revised_frame.loc[1, "close_price"] = 6400.0
+    revised = replace(
+        valid_canonical_batch,
+        frame=revised_frame,
+        version_id="b" * 32,
+        available_at=RECEIVED_AT + timedelta(seconds=1),
+        ingested_at=RECEIVED_AT + timedelta(seconds=1),
+    )
+
+    second = mariadb_store.publish_version(revised)
+    loaded = mariadb_store.read_history(revised.request)
+    with mariadb_store.engine.connect() as connection:
+        stored_rows = connection.execute(text("SELECT COUNT(*) FROM daily_prices")).scalar_one()
+
+    assert loaded is not None
+    assert loaded.version_id == second.version_id
+    assert loaded.frame.loc[1, "close_price"] == 6400.0
+    assert stored_rows == 4
+    assert first.version_id != second.version_id
+
+
+@pytest.fixture
+def provider_batch(history_request: HistoryRequest) -> ProviderBatch:
+    return ProviderBatch(
+        request_id="request-1",
+        provider="bloomberg",
+        request=history_request,
+        frame=pd.DataFrame(
+            {"SPX Index": [6310.0, 6335.0]},
+            index=pd.to_datetime(["2026-07-20", "2026-07-21"]),
+        ),
+        received_at=RECEIVED_AT,
+        provider_timestamp=RECEIVED_AT,
+    )
+
+
+def test_raw_store_is_append_only(
+    tmp_path, provider_batch: ProviderBatch
+):
+    """Catches an idempotent replay that rewrites or relocates a raw provider payload."""
+    raw_store = RawParquetStore(tmp_path)
+
+    first = raw_store.write_batch(provider_batch)
+    second = raw_store.write_batch(provider_batch)
+
+    assert first.path == second.path
+    assert first.content_hash == second.content_hash
+    assert first.path == (
+        tmp_path
+        / "bloomberg"
+        / "market"
+        / "daily_prices"
+        / "2026-07-21"
+        / "request-1.parquet"
+    )
+    assert first.path.exists()
+    pd.testing.assert_frame_equal(pd.read_parquet(first.path), provider_batch.frame)
+
+
+def test_raw_store_rejects_different_content_for_the_same_deterministic_target(
+    tmp_path, provider_batch: ProviderBatch
+):
+    """Catches a replay that would overwrite immutable audit evidence."""
+    raw_store = RawParquetStore(tmp_path)
+    raw_store.write_batch(provider_batch)
+    conflicting = ProviderBatch(
+        request_id=provider_batch.request_id,
+        provider=provider_batch.provider,
+        request=provider_batch.request,
+        frame=pd.DataFrame(
+            {"SPX Index": [1.0]}, index=pd.to_datetime(["2026-07-21"])
+        ),
+        received_at=provider_batch.received_at,
+        provider_timestamp=provider_batch.provider_timestamp,
+    )
+
+    with pytest.raises(RawDataConflictError):
+        raw_store.write_batch(conflicting)
+
+
+def test_canonical_batch_defensively_copies_captured_rows(
+    valid_canonical_batch: CanonicalBatch,
+):
+    """Catches caller-side mutation changing a batch after validation but before publication."""
+    source = valid_canonical_batch.frame.copy()
+    captured = CanonicalBatch(
+        request=valid_canonical_batch.request,
+        frame=source,
+        source=valid_canonical_batch.source,
+        contract_version=valid_canonical_batch.contract_version,
+        provider_timestamp=valid_canonical_batch.provider_timestamp,
+        available_at=valid_canonical_batch.available_at,
+        ingested_at=valid_canonical_batch.ingested_at,
+        quality_status=valid_canonical_batch.quality_status,
+        coverage=valid_canonical_batch.coverage,
+        raw_uri=valid_canonical_batch.raw_uri,
+        content_hash=valid_canonical_batch.content_hash,
+    )
+    source.loc[0, "close_price"] = 1.0
+
+    assert captured.frame.loc[0, "close_price"] == 6310.0
+
+
+def test_driver_configuration_error_is_typed_without_a_network_connection():
+    """Catches an unavailable SQLAlchemy driver being hidden behind a fallback database."""
+    def missing_driver(*args, **kwargs):
+        raise ModuleNotFoundError("mariadb driver is not installed")
+
+    with pytest.raises(DataStoreConfigurationError):
+        create_database_engine(
+            "mariadb+missing_driver://user:secret@db.example/data",
+            engine_factory=missing_driver,
+        )
+
+
+def test_legacy_db_pool_does_not_fall_back_to_sqlite_for_a_bad_driver(monkeypatch):
+    """Catches legacy callers silently receiving an empty in-memory database."""
+    from src.data.access.storage import connections
+
+    def missing_driver(*args, **kwargs):
+        raise ModuleNotFoundError("mariadb driver is not installed")
+
+    monkeypatch.setattr(connections.sqlalchemy, "create_engine", missing_driver)
+    dispose_all_engines()
+
+    with pytest.raises(DataStoreConfigurationError):
+        get_pooled_engine("mariadb+missing_driver://user:secret@db.example/data", "custom")
