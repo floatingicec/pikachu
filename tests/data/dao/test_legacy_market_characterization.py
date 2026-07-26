@@ -107,3 +107,31 @@ def test_legacy_loader_uses_cache_then_sql_then_provider_for_missing_symbols(leg
     assert calls[2][1] == ["VIX Index"]
     assert result.loc[pd.Timestamp("2026-07-21"), "SPX Index"] == 6335.0
     assert result.loc[pd.Timestamp("2026-07-21"), "VIX Index"] == 16.8
+
+
+def test_legacy_loader_uses_provider_value_when_all_sources_overlap(monkeypatch):
+    """Catches a migration that reverses the legacy provider/SQL/cache merge order."""
+    loader = DataLoader.__new__(DataLoader)
+    loader.instrument_master = {}
+    loader._ram_cache = {}
+    index = pd.to_datetime(["2026-07-21"])
+
+    # Each layer supplies a deliberately different literal for SPX Index.
+    monkeypatch.setattr(
+        cache_manager, "read_cache", lambda *args, **kwargs: pd.DataFrame({"SPX Index": [6300.0]}, index=index)
+    )
+    monkeypatch.setattr(cache_manager, "update_cache", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        loader, "_fetch_from_sql", lambda *args, **kwargs: pd.DataFrame({"SPX Index": [6335.0]}, index=index)
+    )
+    monkeypatch.setattr(
+        loader,
+        "_fetch_from_api_with_fallback",
+        lambda *args, **kwargs: pd.DataFrame({"SPX Index": [6400.0], "VIX Index": [16.8]}, index=index),
+    )
+    monkeypatch.setitem(sys.modules, "streamlit", SimpleNamespace(session_state={}))
+
+    result = loader.get_history(["SPX Index", "VIX Index"], START, END)
+
+    assert result.loc[pd.Timestamp("2026-07-21"), "SPX Index"] == 6400.0
+    assert result.loc[pd.Timestamp("2026-07-21"), "VIX Index"] == 16.8
