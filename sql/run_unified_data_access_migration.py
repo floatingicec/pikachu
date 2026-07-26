@@ -23,6 +23,7 @@ DAILY_PRICE_COLUMNS = (
 )
 LEGACY_DAILY_PRICE_KEY = "uk_symbol_field_date"
 VERSIONED_DAILY_PRICE_KEY = "uk_symbol_field_date_version"
+LEGACY_SNAPSHOT_NATURAL_KEY = "uk_snapshot_dataset_version"
 
 
 class MigrationError(RuntimeError):
@@ -53,14 +54,14 @@ def _column_exists(connection: Any, column_name: str) -> bool:
     return result.scalar_one_or_none() is not None
 
 
-def _index_exists(connection: Any, index_name: str) -> bool:
+def _index_exists(connection: Any, index_name: str, *, table_name: str = "daily_prices") -> bool:
     result = connection.execute(
         text(
             "SELECT 1 FROM information_schema.statistics "
             "WHERE table_schema = DATABASE() "
             "AND table_name = :table_name AND index_name = :index_name"
         ),
-        {"table_name": "daily_prices", "index_name": index_name},
+        {"table_name": table_name, "index_name": index_name},
     )
     return result.scalar_one_or_none() is not None
 
@@ -76,6 +77,16 @@ def _ensure_versioned_daily_price_key(connection: Any) -> None:
         )
     if _index_exists(connection, LEGACY_DAILY_PRICE_KEY):
         connection.execute(text("ALTER TABLE daily_prices DROP INDEX uk_symbol_field_date"))
+
+
+def _remove_legacy_snapshot_natural_key(connection: Any) -> None:
+    """Leave snapshot_id as the sole uniqueness boundary for semantic evidence."""
+    if _index_exists(
+        connection, LEGACY_SNAPSHOT_NATURAL_KEY, table_name="dataset_snapshots"
+    ):
+        connection.execute(
+            text("ALTER TABLE dataset_snapshots DROP INDEX uk_snapshot_dataset_version")
+        )
 
 
 def run_migration(
@@ -100,6 +111,7 @@ def run_migration(
                         text(f"ALTER TABLE daily_prices ADD COLUMN {column_name} {definition}")
                     )
             _ensure_versioned_daily_price_key(connection)
+            _remove_legacy_snapshot_natural_key(connection)
     except DataStoreConfigurationError:
         raise
     except Exception as exc:

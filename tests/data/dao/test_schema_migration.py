@@ -58,8 +58,8 @@ class _RecordingConnection:
             self.existing_columns.add(sql.split()[5])
         if sql.startswith("ALTER TABLE daily_prices ADD UNIQUE INDEX"):
             self.existing_indexes.add(sql.split()[6])
-        if sql.startswith("ALTER TABLE daily_prices DROP INDEX"):
-            self.existing_indexes.remove(sql.split()[5])
+        if sql.startswith("ALTER TABLE") and " DROP INDEX " in sql:
+            self.existing_indexes.remove(sql.split()[-1])
         return _Result(None)
 
 
@@ -136,6 +136,22 @@ def test_migration_replaces_the_legacy_natural_key_with_a_version_aware_key():
     assert connection.existing_indexes == {"uk_symbol_field_date_version"}
     assert "ALTER TABLE daily_prices ADD UNIQUE INDEX uk_symbol_field_date_version (symbol, field, trade_date, dataset_version)" in connection.statements
     assert "ALTER TABLE daily_prices DROP INDEX uk_symbol_field_date" in connection.statements
+
+
+def test_migration_removes_snapshot_natural_key_that_omits_contract_version():
+    """Catches snapshot versions being blocked when only the contract changes."""
+    connection = _RecordingConnection(
+        set(), existing_indexes={"uk_snapshot_dataset_version"}
+    )
+    engine = _RecordingEngine(connection)
+
+    migration.run_migration("mariadb://example", engine_factory=lambda _: engine)
+
+    assert "uk_snapshot_dataset_version" not in connection.existing_indexes
+    assert (
+        "ALTER TABLE dataset_snapshots DROP INDEX uk_snapshot_dataset_version"
+        in connection.statements
+    )
 
 
 def test_migration_cli_returns_nonzero_when_any_statement_fails(monkeypatch, capsys):

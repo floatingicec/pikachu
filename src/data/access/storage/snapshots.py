@@ -307,6 +307,16 @@ class SnapshotStore:
             raise DataStoreReadError(f"snapshot manifest {snapshot_id!r} does not exist")
         if manifest.snapshot_id != snapshot_id:
             raise SnapshotIntegrityError("snapshot manifest identity differs from lookup key")
+        expected_snapshot_id = self._snapshot_id_for_values(
+            dataset_id=manifest.dataset_id,
+            dataset_version=manifest.dataset_version,
+            contract_version=manifest.contract_version,
+            content_hash=manifest.content_hash,
+        )
+        if manifest.snapshot_id != expected_snapshot_id:
+            raise SnapshotIntegrityError(
+                "snapshot manifest semantic identity differs from its evidence"
+            )
         expected_path = self._snapshot_path(manifest.dataset_id, snapshot_id).resolve()
         if manifest.path.resolve() != expected_path:
             raise SnapshotIntegrityError("snapshot manifest path differs from its derived identity")
@@ -353,9 +363,19 @@ class SnapshotStore:
 
     @staticmethod
     def _snapshot_id(canonical_version: CanonicalVersion, content_hash: str) -> str:
+        return SnapshotStore._snapshot_id_for_values(
+            dataset_id=canonical_version.dataset_id,
+            dataset_version=canonical_version.version_id,
+            contract_version=canonical_version.contract_version,
+            content_hash=content_hash,
+        )
+
+    @staticmethod
+    def _snapshot_id_for_values(
+        *, dataset_id: str, dataset_version: str, contract_version: int, content_hash: str
+    ) -> str:
         payload = "\x00".join(
-            (canonical_version.dataset_id, canonical_version.version_id,
-             str(canonical_version.contract_version), content_hash)
+            (dataset_id, dataset_version, str(contract_version), content_hash)
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

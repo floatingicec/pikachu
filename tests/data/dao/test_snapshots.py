@@ -157,6 +157,21 @@ def test_resolve_binds_repository_record_to_lookup_key_and_derived_path(
         store.resolve(manifest.snapshot_id)
 
 
+def test_resolve_rejects_manifest_with_a_nonsemantic_snapshot_id(
+    tmp_path, canonical_version: CanonicalVersion
+):
+    """Catches a repository record whose lookup key/path hide changed semantics."""
+    repository = InMemorySnapshotManifestRepository()
+    store = SnapshotStore(tmp_path, manifest_repository=repository)
+    manifest = store.create(canonical_version)
+    repository._records[manifest.snapshot_id] = replace(
+        manifest, dataset_version="canonical-002"
+    )
+
+    with pytest.raises(SnapshotIntegrityError, match="semantic identity"):
+        store.resolve(manifest.snapshot_id)
+
+
 def test_snapshot_identity_and_rows_ignore_dataframe_index_metadata(
     tmp_path, canonical_version: CanonicalVersion, history_request: HistoryRequest
 ):
@@ -193,7 +208,8 @@ def _snapshot_schema(engine) -> None:
                     created_at DATETIME NOT NULL,
                     row_count INTEGER NOT NULL,
                     minimum_datetime DATETIME NOT NULL,
-                    maximum_datetime DATETIME NOT NULL
+                    maximum_datetime DATETIME NOT NULL,
+                    UNIQUE (dataset_id, dataset_version, contract_version, content_hash)
                 )
                 """
             )
@@ -217,6 +233,22 @@ def test_sqlalchemy_repository_persists_manifest_for_a_new_store_instance(
 
     assert resolved == manifest
     assert retried == manifest
+
+
+def test_sqlalchemy_repository_allows_contract_versions_of_the_same_content(
+    tmp_path, canonical_version: CanonicalVersion
+):
+    """Catches a natural key that blocks distinct contract semantics."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'metadata.db'}")
+    _snapshot_schema(engine)
+    repository = SQLAlchemySnapshotManifestRepository(engine)
+    store = SnapshotStore(tmp_path, manifest_repository=repository)
+
+    first = store.create(canonical_version)
+    second = store.create(replace(canonical_version, contract_version=2))
+
+    assert first.snapshot_id != second.snapshot_id
+    assert store.resolve(second.snapshot_id) == second
 
 
 def test_create_recovers_orphan_after_manifest_publication_failure(

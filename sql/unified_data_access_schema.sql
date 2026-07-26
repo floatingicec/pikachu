@@ -39,6 +39,5 @@ CREATE TABLE IF NOT EXISTS dataset_snapshots (
     row_count BIGINT NOT NULL,
     minimum_datetime DATETIME NOT NULL,
     maximum_datetime DATETIME NOT NULL,
-    UNIQUE KEY uk_snapshot_dataset_version (dataset_id, dataset_version, content_hash),
     INDEX idx_snapshot_dataset_created (dataset_id, created_at)
 );
