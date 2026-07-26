@@ -373,6 +373,14 @@ def test_raw_hash_includes_ordered_column_labels_and_dtypes():
     assert frame_content_hash(baseline) != frame_content_hash(retyped)
 
 
+def test_raw_hash_includes_column_axis_name():
+    """Catches audit hashes conflating payloads with different Parquet column metadata."""
+    baseline = pd.DataFrame({"close": [1.0]})
+    named_axis = baseline.rename_axis("field", axis="columns")
+
+    assert frame_content_hash(baseline) != frame_content_hash(named_axis)
+
+
 def test_raw_store_cross_process_conflict_never_overwrites_the_winner(tmp_path):
     """Catches two processes both succeeding by replacing the same immutable target."""
     context = multiprocessing.get_context("spawn")

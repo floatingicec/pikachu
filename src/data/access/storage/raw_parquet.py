@@ -39,6 +39,11 @@ def frame_content_hash(frame: pd.DataFrame) -> str:
         (type(column).__module__, type(column).__qualname__, repr(column))
         for column in frame.columns
     )
+    column_axis_name = (
+        type(frame.columns.name).__module__,
+        type(frame.columns.name).__qualname__,
+        repr(frame.columns.name),
+    )
     if isinstance(frame.index, pd.MultiIndex):
         index_dtypes = tuple(str(level.dtype) for level in frame.index.levels)
     else:
@@ -53,6 +58,7 @@ def frame_content_hash(frame: pd.DataFrame) -> str:
 
     update_component("shape", repr(frame.shape).encode("utf-8"))
     update_component("column-schema", repr(column_schema).encode("utf-8"))
+    update_component("column-axis-name", repr(column_axis_name).encode("utf-8"))
     update_component(
         "column-labels",
         pd.util.hash_pandas_object(frame.columns, index=True).values.tobytes(),
