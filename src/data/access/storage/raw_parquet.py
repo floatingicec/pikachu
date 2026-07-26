@@ -44,8 +44,6 @@ def frame_content_hash(frame: pd.DataFrame) -> str:
     else:
         index_dtypes = (str(frame.index.dtype),)
     index_schema = (
-        type(frame.index).__module__,
-        type(frame.index).__qualname__,
         tuple(
             (type(name).__module__, type(name).__qualname__, repr(name))
             for name in frame.index.names
@@ -88,6 +86,7 @@ class RawParquetStore:
 
     def write_batch(self, batch: ProviderBatch) -> RawWriteReceipt:
         """Atomically persist a provider batch or verify an identical prior publication."""
+        self._validate_frame_schema(batch.frame)
         target = self._target_path(batch)
         content_hash = frame_content_hash(batch.frame)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -119,6 +118,16 @@ class RawParquetStore:
         if not _PATH_COMPONENT.fullmatch(value):
             raise DataStoreConfigurationError(f"{label} must be safe for a deterministic path")
         return value
+
+    @staticmethod
+    def _validate_frame_schema(frame: pd.DataFrame) -> None:
+        """Reject labels whose types Parquet cannot faithfully round-trip."""
+        if not all(isinstance(column, str) for column in frame.columns):
+            raise DataStoreWriteError(
+                "raw batches require string column labels for deterministic Parquet replay"
+            )
+        if not frame.columns.is_unique:
+            raise DataStoreWriteError("raw batches require unique column labels")
 
     @classmethod
     def _lock_for(cls, target: Path) -> threading.Lock:

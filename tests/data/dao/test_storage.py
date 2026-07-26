@@ -18,6 +18,7 @@ from src.data.access.providers import ProviderBatch
 from src.data.access.storage import (
     CanonicalBatch,
     DataStoreConfigurationError,
+    DataStoreWriteError,
     MariaDBMarketStore,
     RawDataConflictError,
     RawParquetStore,
@@ -301,6 +302,43 @@ def test_raw_store_is_append_only(
     )
     assert first.path.exists()
     pd.testing.assert_frame_equal(pd.read_parquet(first.path), provider_batch.frame)
+
+
+def test_raw_store_replays_a_default_range_index_after_parquet_round_trip(
+    tmp_path, history_request: HistoryRequest
+):
+    """Catches a persisted RangeIndex changing its audit hash during replay."""
+    batch = ProviderBatch(
+        request_id="range-index-request",
+        provider="bloomberg",
+        request=history_request,
+        frame=pd.DataFrame({"SPX Index": [6310.0, 6335.0]}),
+        received_at=RECEIVED_AT,
+        provider_timestamp=RECEIVED_AT,
+    )
+    store = RawParquetStore(tmp_path)
+
+    first = store.write_batch(batch)
+    second = store.write_batch(batch)
+
+    assert second.content_hash == first.content_hash
+
+
+def test_raw_store_rejects_non_string_columns_before_persisting(
+    tmp_path, history_request: HistoryRequest
+):
+    """Catches Parquet coercing typed labels and creating false replay conflicts."""
+    batch = ProviderBatch(
+        request_id="typed-column-request",
+        provider="bloomberg",
+        request=history_request,
+        frame=pd.DataFrame({1: [6310.0]}),
+        received_at=RECEIVED_AT,
+        provider_timestamp=RECEIVED_AT,
+    )
+
+    with pytest.raises(DataStoreWriteError, match="string column labels"):
+        RawParquetStore(tmp_path).write_batch(batch)
 
 
 def test_raw_store_rejects_different_content_for_the_same_deterministic_target(
