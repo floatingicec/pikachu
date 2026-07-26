@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
+import multiprocessing
+from pathlib import Path
+import time
 
 import pandas as pd
 import pytest
@@ -20,10 +23,55 @@ from src.data.access.storage import (
     RawParquetStore,
     create_database_engine,
 )
+from src.data.access.storage.raw_parquet import frame_content_hash
 
 
 UTC = timezone.utc
 RECEIVED_AT = datetime(2026, 7, 21, 12, tzinfo=UTC)
+
+
+def _write_conflicting_raw_batch(
+    root: Path,
+    column: str,
+) -> None:
+    """Run one real competing publisher in an independent interpreter process."""
+    original_replace = Path.replace
+
+    def synchronized_replace(source: Path, target: Path):
+        (root / f"ready-{column}").touch()
+        deadline = time.monotonic() + 120
+        while len(tuple(root.glob("ready-*"))) < 2:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("competing raw publisher did not reach publication")
+            time.sleep(0.01)
+        return original_replace(source, target)
+
+    Path.replace = synchronized_replace
+    request = HistoryRequest(
+        symbols=("SPX Index",),
+        fields=("close_price",),
+        start=date(2026, 7, 21),
+        end=date(2026, 7, 21),
+    )
+    batch = ProviderBatch(
+        request_id="cross-process-request",
+        provider="bloomberg",
+        request=request,
+        frame=pd.DataFrame(
+            {column: [6335.0]},
+            index=pd.to_datetime(["2026-07-21"]),
+        ),
+        received_at=RECEIVED_AT,
+        provider_timestamp=RECEIVED_AT,
+    )
+    try:
+        receipt = RawParquetStore(root).write_batch(batch)
+        outcome = f"published:{receipt.content_hash}"
+    except RawDataConflictError:
+        outcome = "conflict:"
+    except Exception as exc:  # pragma: no cover - failure detail crosses process boundary
+        outcome = f"error:{exc!r}"
+    (root / f"outcome-{column}.txt").write_text(outcome, encoding="utf-8")
 
 
 @pytest.fixture
@@ -276,6 +324,56 @@ def test_raw_store_rejects_different_content_for_the_same_deterministic_target(
         raw_store.write_batch(conflicting)
 
 
+def test_raw_hash_includes_ordered_column_labels_and_dtypes():
+    """Catches equal cell values with a different schema being treated as one payload."""
+    index = pd.to_datetime(["2026-07-21"])
+    baseline = pd.DataFrame({"close": [1.0]}, index=index).astype({"close": "float64"})
+    renamed = baseline.rename(columns={"close": "settle"})
+    retyped = baseline.astype({"close": "float32"})
+
+    assert frame_content_hash(baseline) != frame_content_hash(renamed)
+    assert frame_content_hash(baseline) != frame_content_hash(retyped)
+
+
+def test_raw_store_cross_process_conflict_never_overwrites_the_winner(tmp_path):
+    """Catches two processes both succeeding by replacing the same immutable target."""
+    context = multiprocessing.get_context("spawn")
+    processes = [
+        context.Process(
+            target=_write_conflicting_raw_batch,
+            args=(tmp_path, column),
+        )
+        for column in ("close", "settle")
+    ]
+
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(timeout=180)
+
+    assert all(not process.is_alive() for process in processes)
+    assert all(process.exitcode == 0 for process in processes)
+    results = []
+    for column in ("close", "settle"):
+        status, value = (tmp_path / f"outcome-{column}.txt").read_text(
+            encoding="utf-8"
+        ).split(":", maxsplit=1)
+        results.append((status, value or None))
+    assert sorted(status for status, _ in results) == ["conflict", "published"]
+
+    target = (
+        tmp_path
+        / "bloomberg"
+        / "market"
+        / "daily_prices"
+        / "2026-07-21"
+        / "cross-process-request.parquet"
+    )
+    stored_hash = frame_content_hash(pd.read_parquet(target))
+    published_hash = next(value for status, value in results if status == "published")
+    assert stored_hash == published_hash
+
+
 def test_canonical_batch_defensively_copies_captured_rows(
     valid_canonical_batch: CanonicalBatch,
 ):
@@ -297,6 +395,36 @@ def test_canonical_batch_defensively_copies_captured_rows(
     source.loc[0, "close_price"] = 1.0
 
     assert captured.frame.loc[0, "close_price"] == 6310.0
+
+
+def test_canonical_batch_does_not_expose_mutable_rows_before_publication(
+    mariadb_store: MariaDBMarketStore,
+    valid_canonical_batch: CanonicalBatch,
+):
+    """Catches a frame returned to a caller mutating the rows later published."""
+    exposed = valid_canonical_batch.frame
+    exposed.loc[0, "close_price"] = 1.0
+
+    mariadb_store.publish_version(valid_canonical_batch)
+    loaded = mariadb_store.read_history(valid_canonical_batch.request)
+
+    assert loaded is not None
+    assert loaded.frame.loc[0, "close_price"] == 6310.0
+
+
+def test_canonical_version_does_not_expose_mutable_rows_after_read(
+    mariadb_store: MariaDBMarketStore,
+    valid_canonical_batch: CanonicalBatch,
+):
+    """Catches a canonical read object whose captured provenance can be changed in-place."""
+    mariadb_store.publish_version(valid_canonical_batch)
+    loaded = mariadb_store.read_history(valid_canonical_batch.request)
+    assert loaded is not None
+
+    exposed = loaded.frame
+    exposed.loc[0, "close_price"] = 1.0
+
+    assert loaded.frame.loc[0, "close_price"] == 6310.0
 
 
 def test_driver_configuration_error_is_typed_without_a_network_connection():

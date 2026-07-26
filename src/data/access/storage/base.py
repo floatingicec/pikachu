@@ -53,12 +53,34 @@ def _copy_frame(value: pd.DataFrame, label: str) -> pd.DataFrame:
     return value.copy(deep=True)
 
 
+class _DefensiveFrame:
+    """DataFrame descriptor that owns one private snapshot and exposes copies only."""
+
+    def __set_name__(self, owner: type[object], name: str) -> None:
+        self._storage_name = f"_{owner.__name__}__{name}"
+
+    def __get__(
+        self, instance: object | None, owner: type[object] | None = None
+    ) -> pd.DataFrame:
+        if instance is None:
+            raise AttributeError
+        captured = object.__getattribute__(instance, self._storage_name)
+        return captured.copy(deep=True)
+
+    def __set__(self, instance: object, value: pd.DataFrame) -> None:
+        object.__setattr__(
+            instance,
+            self._storage_name,
+            _copy_frame(value, "frame"),
+        )
+
+
 @dataclass(frozen=True)
 class CanonicalBatch:
     """Validated canonical rows ready for one transactional publication."""
 
     request: HistoryRequest
-    frame: pd.DataFrame
+    frame: pd.DataFrame = _DefensiveFrame()
     source: str
     contract_version: int
     provider_timestamp: datetime | None
@@ -90,7 +112,6 @@ class CanonicalBatch:
         _require_aware(self.provider_timestamp, "provider_timestamp", optional=True)
         _require_aware(self.available_at, "available_at")
         _require_aware(self.ingested_at, "ingested_at")
-        object.__setattr__(self, "frame", _copy_frame(self.frame, "frame"))
         object.__setattr__(self, "coverage", float(self.coverage))
 
 
@@ -105,7 +126,7 @@ class CanonicalVersion:
     dataset_id: str
     contract_version: int
     request: HistoryRequest
-    frame: pd.DataFrame
+    frame: pd.DataFrame = _DefensiveFrame()
     source: str
     provider_timestamp: datetime | None
     available_at: datetime
@@ -122,7 +143,6 @@ class CanonicalVersion:
             raise TypeError("request must be a HistoryRequest")
         if not self.published:
             raise ValueError("CanonicalVersion must represent a published version")
-        object.__setattr__(self, "frame", _copy_frame(self.frame, "frame"))
 
 
 @dataclass(frozen=True)

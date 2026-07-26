@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 import re
 import threading
@@ -25,8 +26,50 @@ _PATH_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 def frame_content_hash(frame: pd.DataFrame) -> str:
     """Return the deterministic content hash used for raw and snapshot immutability."""
-    values = pd.util.hash_pandas_object(frame, index=True).values.tobytes()
-    return hashlib.sha256(values).hexdigest()
+    digest = hashlib.sha256()
+
+    def update_component(label: str, payload: bytes) -> None:
+        label_bytes = label.encode("utf-8")
+        digest.update(len(label_bytes).to_bytes(4, "big"))
+        digest.update(label_bytes)
+        digest.update(len(payload).to_bytes(8, "big"))
+        digest.update(payload)
+
+    column_schema = tuple(
+        (type(column).__module__, type(column).__qualname__, repr(column))
+        for column in frame.columns
+    )
+    if isinstance(frame.index, pd.MultiIndex):
+        index_dtypes = tuple(str(level.dtype) for level in frame.index.levels)
+    else:
+        index_dtypes = (str(frame.index.dtype),)
+    index_schema = (
+        type(frame.index).__module__,
+        type(frame.index).__qualname__,
+        tuple(
+            (type(name).__module__, type(name).__qualname__, repr(name))
+            for name in frame.index.names
+        ),
+        index_dtypes,
+    )
+
+    update_component("shape", repr(frame.shape).encode("utf-8"))
+    update_component("column-schema", repr(column_schema).encode("utf-8"))
+    update_component(
+        "column-labels",
+        pd.util.hash_pandas_object(frame.columns, index=True).values.tobytes(),
+    )
+    update_component("dtypes", repr(tuple(map(str, frame.dtypes))).encode("utf-8"))
+    update_component("index-schema", repr(index_schema).encode("utf-8"))
+    update_component(
+        "index",
+        pd.util.hash_pandas_object(frame.index, index=True).values.tobytes(),
+    )
+    update_component(
+        "values",
+        pd.util.hash_pandas_object(frame, index=False).values.tobytes(),
+    )
+    return digest.hexdigest()
 
 
 class RawParquetStore:
@@ -54,9 +97,10 @@ class RawParquetStore:
             temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
             try:
                 batch.frame.to_parquet(temporary, engine="pyarrow", index=True)
-                if target.exists():
+                try:
+                    os.link(temporary, target)
+                except FileExistsError:
                     return self._existing_receipt(target, batch, content_hash)
-                temporary.replace(target)
             except RawDataConflictError:
                 raise
             except Exception as exc:
