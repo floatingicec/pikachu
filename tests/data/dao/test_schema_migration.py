@@ -92,9 +92,10 @@ def test_migration_creates_metadata_and_adds_only_missing_columns():
     creates = [sql for sql in connection.statements if sql.startswith("CREATE TABLE")]
     alters = [sql for sql in connection.statements if sql.startswith("ALTER TABLE")]
     checks = [sql for sql in connection.statements if "information_schema.columns" in sql]
-    assert len(creates) == 2
+    assert len(creates) == 3
     assert any("dataset_versions" in statement for statement in creates)
     assert any("data_issues" in statement for statement in creates)
+    assert any("dataset_snapshots" in statement for statement in creates)
     assert len(checks) == len(migration.DAILY_PRICE_COLUMNS)
     assert [sql for sql in alters if "ADD COLUMN" in sql] == [
         "ALTER TABLE daily_prices ADD COLUMN provider_timestamp DATETIME NULL",

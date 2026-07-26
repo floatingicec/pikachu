@@ -27,3 +27,18 @@ CREATE TABLE IF NOT EXISTS data_issues (
     acknowledged_at DATETIME NULL,
     resolved_at DATETIME NULL
 );
+
+CREATE TABLE IF NOT EXISTS dataset_snapshots (
+    snapshot_id VARCHAR(64) PRIMARY KEY,
+    dataset_id VARCHAR(128) NOT NULL,
+    dataset_version VARCHAR(64) NOT NULL,
+    contract_version INT NOT NULL,
+    snapshot_uri TEXT NOT NULL,
+    content_hash VARCHAR(128) NOT NULL,
+    created_at DATETIME NOT NULL,
+    row_count BIGINT NOT NULL,
+    minimum_datetime DATETIME NOT NULL,
+    maximum_datetime DATETIME NOT NULL,
+    UNIQUE KEY uk_snapshot_dataset_version (dataset_id, dataset_version, content_hash),
+    INDEX idx_snapshot_dataset_created (dataset_id, created_at)
+);
