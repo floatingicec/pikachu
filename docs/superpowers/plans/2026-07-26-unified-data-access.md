@@ -61,6 +61,56 @@ Existing provider and storage modules are retained only until their logic is ext
 
 ---
 
+### Task 0: Restore a Compilable Baseline
+
+**Files:**
+- Delete: `src/core/timedate.py` (unreferenced scratch/notebook statements; repository search has no callers)
+- Modify: `src/risk/cip_basis_monitor.py`
+- Modify: `src/strategies/Warrant_sql.py`
+- Create: `tests/architecture/test_python_sources_compile.py`
+
+**Interfaces:**
+- Produces: a source tree that Python can compile before architectural refactoring begins; makes no runtime or data-access behavior changes.
+
+- [ ] **Step 1: Write the repository compilation regression test**
+
+```python
+def test_every_python_source_compiles():
+    failures = []
+    for root in (Path("src"), Path("tests"), Path("sql"), Path("scripts")):
+        for path in root.rglob("*.py"):
+            try:
+                py_compile.compile(str(path), doraise=True)
+            except py_compile.PyCompileError as exc:
+                failures.append(f"{path}: {exc.msg}")
+    assert failures == []
+```
+
+- [ ] **Step 2: Verify RED**
+
+Run: `U:\PythonN\.venv312\Scripts\python.exe -m pytest tests/architecture/test_python_sources_compile.py -v`
+
+Expected: FAIL naming `src/core/timedate.py`, `src/risk/cip_basis_monitor.py`, and `src/strategies/Warrant_sql.py`.
+
+- [ ] **Step 3: Apply only baseline syntax repairs**
+
+Delete `src/core/timedate.py` after re-confirming it has no importers. In `cip_basis_monitor.py`, restore the three `ENGINE`/`with` blocks to the function indentation already implied by their surrounding code. In `Warrant_sql.py`, align `connection.close()` and `engine.dispose()` with their owning top-level database workflow. Do not migrate data access in this task; Tasks 11–12 own those behavioral changes.
+
+- [ ] **Step 4: Verify GREEN**
+
+Run: `U:\PythonN\.venv312\Scripts\python.exe -m pytest tests/architecture/test_python_sources_compile.py -v`
+
+Expected: PASS with no compilation errors. Record existing `SyntaxWarning` output as a baseline concern for Task 16 rather than suppressing it.
+
+- [ ] **Step 5: Commit**
+
+```powershell
+git add -A src/core/timedate.py src/risk/cip_basis_monitor.py src/strategies/Warrant_sql.py tests/architecture/test_python_sources_compile.py
+git commit -m "fix: restore compilable Python baseline"
+```
+
+---
+
 ### Task 1: Freeze Legacy Behavior with Characterization Tests
 
 **Files:**
@@ -1330,8 +1380,10 @@ git commit -m "refactor(data): remove legacy data access paths"
 ### Task 16: Final Migration, Reliability, and UI Verification
 
 **Files:**
-- Modify: `src/risk/cip_basis_monitor.py` (repair the already-observed line-71 syntax error so repository-wide compilation can run)
-- Create: `tests/risk/test_cip_basis_monitor.py`
+- Modify: `src/data/s_data_analysis.py`
+- Modify: `src/pricing/c_vari.py`
+- Modify: `scripts/force_bind.py`
+- Modify: `scripts/populate_ir_fx.py`
 - Record: `outputs/data_access_parity.json` as a generated, ignored artifact rather than committing it.
 
 If verification exposes another defect, return to the task that owns that exact file, add the path and a failing test there, then rerun this task; do not make unplanned catch-all edits here.
@@ -1345,11 +1397,11 @@ Run: `\.venv312\Scripts\python.exe sql/run_unified_data_access_migration.py --da
 
 Expected: Exit 0 after applying the schema twice inside the runner; table/column counts are unchanged on the second pass and no data is removed.
 
-- [ ] **Step 2: Compile every tracked Python file**
+- [ ] **Step 2: Compile every Python source and fail on warnings**
 
-First add a regression import test for `src.risk.cip_basis_monitor`, repair the mismatched bracket at line 71, then run: `\.venv312\Scripts\python.exe -m compileall -q src tests sql scripts`
+Run: `U:\PythonN\.venv312\Scripts\python.exe -W error -m pytest tests/architecture/test_python_sources_compile.py -v`
 
-Expected: Exit 0 with no syntax errors.
+Expected initially: FAIL on any remaining invalid escape sequence. Convert only the affected regex/path literals to raw strings, rerun, and require exit 0 with no syntax errors or warnings.
 
 - [ ] **Step 3: Run focused DAO and architecture verification**
 
@@ -1405,14 +1457,14 @@ rg -n "from src\.data import dao" src --glob "*.py"
 
 Expected: All three `Test-Path` commands print `False`; application consumers import the unified `dao`.
 
-- [ ] **Step 8: Commit the known compile repair**
+- [ ] **Step 8: Commit warning repairs, if the RED run required them**
 
 ```powershell
-git add src/risk/cip_basis_monitor.py tests/risk/test_cip_basis_monitor.py
-git commit -m "fix(risk): restore CIP basis monitor importability"
+git add src/data/s_data_analysis.py src/pricing/c_vari.py scripts/force_bind.py scripts/populate_ir_fx.py
+git commit -m "fix: make Python compilation warning-clean"
 ```
 
-If the file was repaired in an earlier task, skip this commit.
+Skip this commit if earlier migrations already removed every warning. If verification exposes any other defect, return to its owning task, add a failing regression test, implement the fix, review it, and rerun Task 16.
 
 ---
 
