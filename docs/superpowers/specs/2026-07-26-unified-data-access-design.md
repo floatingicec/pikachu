@@ -74,6 +74,8 @@ flowchart LR
 
 Internal components remain focused and independently testable even though callers receive one public object.
 
+The private implementation lives under `src/data/access/`. It must not be named `src/data/dao/`, because importing a `src.data.dao` submodule would overwrite the parent package's public `dao` attribute. Application code imports only `dao` from `src.data`; it does not import the private implementation package.
+
 ## 6. Public API
 
 The DAO is a composed facade with domain namespaces:
@@ -126,7 +128,7 @@ DataResult(
 
 - `INTERACTIVE`: Make a bounded attempt to refresh stale data, then return the newest usable version with warnings while refresh state remains visible.
 - `ANALYSIS`: Refresh and validate all required inputs, attach every degradation warning to the analysis context, and reject unusable inputs.
-- `BACKTEST`: Resolve and pin immutable point-in-time snapshots. A run may not silently mix dataset versions.
+- `BACKTEST`: Resolve and pin immutable point-in-time snapshots. Version resolution is bounded by a knowledge cutoff so a run cannot see revisions or observations that were unavailable at that time. A run may not silently mix dataset versions.
 - `ADMIN_EDIT`: Create audited corrections and a new canonical version without modifying raw provider data or existing snapshots.
 
 ## 7. Retrieval and Publication Flow
@@ -162,6 +164,7 @@ MariaDB `pikachu_v2` remains the authoritative operational database. It supports
 
 - source
 - provider timestamp
+- availability timestamp used for point-in-time selection
 - ingestion timestamp
 - dataset version
 - quality status
