@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timezone
 
 import pandas as pd
 import pytest
+from sqlalchemy import create_engine, text
 
 from src.data.access import DataStatus, HistoryRequest
-from src.data.access.storage import CanonicalVersion
+from src.data.access.storage import CanonicalVersion, DataStoreWriteError
 from src.data.access.storage.raw_parquet import frame_content_hash
-from src.data.access.storage.snapshots import SnapshotIntegrityError, SnapshotStore
+from src.data.access.storage.snapshots import (
+    InMemorySnapshotManifestRepository,
+    SQLAlchemySnapshotManifestRepository,
+    SnapshotConflictError,
+    SnapshotIntegrityError,
+    SnapshotStore,
+)
 
 
 UTC = timezone.utc
@@ -113,3 +121,124 @@ def test_manifest_and_returned_frames_are_immutable_copies(
 
     assert first == manifest
     assert store.read_history(manifest.snapshot_id, history_request).loc[0, "close_price"] == 6310.0
+
+
+def test_create_rejects_conflicting_bytes_at_deterministic_target(
+    tmp_path, canonical_version: CanonicalVersion
+):
+    repository = InMemorySnapshotManifestRepository()
+    store = SnapshotStore(tmp_path, manifest_repository=repository)
+    manifest = store.create(canonical_version)
+    conflicting = canonical_version.frame
+    conflicting.loc[0, "close_price"] = 1.0
+    conflicting.reset_index(drop=True).to_parquet(manifest.path, index=False)
+
+    with pytest.raises(SnapshotConflictError, match="conflict"):
+        store.create(canonical_version)
+
+
+@pytest.mark.parametrize("tamper", ["snapshot_id", "path"])
+def test_resolve_binds_repository_record_to_lookup_key_and_derived_path(
+    tmp_path, canonical_version: CanonicalVersion, tamper: str
+):
+    repository = InMemorySnapshotManifestRepository()
+    store = SnapshotStore(tmp_path, manifest_repository=repository)
+    manifest = store.create(canonical_version)
+    repository._records[manifest.snapshot_id] = replace(
+        manifest,
+        **(
+            {"snapshot_id": "f" * 64}
+            if tamper == "snapshot_id"
+            else {"path": tmp_path / "snapshots" / "elsewhere.parquet"}
+        ),
+    )
+
+    with pytest.raises(SnapshotIntegrityError):
+        store.resolve(manifest.snapshot_id)
+
+
+def test_snapshot_identity_and_rows_ignore_dataframe_index_metadata(
+    tmp_path, canonical_version: CanonicalVersion, history_request: HistoryRequest
+):
+    first_frame = canonical_version.frame
+    first_frame.index = pd.Index([10, 20, 30], name="source_row")
+    second_frame = canonical_version.frame
+    second_frame.index = pd.Index(["a", "b", "c"], name="other_source_row")
+    first = replace(canonical_version, frame=first_frame)
+    second = replace(canonical_version, frame=second_frame)
+    store = SnapshotStore(tmp_path)
+
+    first_manifest = store.create(first)
+    second_manifest = store.create(second)
+    replay = store.read_history(first_manifest.snapshot_id, history_request)
+
+    assert first_manifest.snapshot_id == second_manifest.snapshot_id
+    assert first_manifest.content_hash == second_manifest.content_hash
+    assert isinstance(replay.index, pd.RangeIndex)
+    assert replay.index.name is None
+
+
+def _snapshot_schema(engine) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                """
+                CREATE TABLE dataset_snapshots (
+                    snapshot_id TEXT PRIMARY KEY,
+                    dataset_id TEXT NOT NULL,
+                    dataset_version TEXT NOT NULL,
+                    contract_version INTEGER NOT NULL,
+                    snapshot_uri TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    created_at DATETIME NOT NULL,
+                    row_count INTEGER NOT NULL,
+                    minimum_datetime DATETIME NOT NULL,
+                    maximum_datetime DATETIME NOT NULL
+                )
+                """
+            )
+        )
+
+
+def test_sqlalchemy_repository_persists_manifest_for_a_new_store_instance(
+    tmp_path, canonical_version: CanonicalVersion
+):
+    engine = create_engine(f"sqlite:///{tmp_path / 'metadata.db'}")
+    _snapshot_schema(engine)
+    repository = SQLAlchemySnapshotManifestRepository(engine)
+    manifest = SnapshotStore(tmp_path, manifest_repository=repository).create(canonical_version)
+
+    resolved = SnapshotStore(
+        tmp_path, manifest_repository=SQLAlchemySnapshotManifestRepository(engine)
+    ).resolve(manifest.snapshot_id)
+    retried = SnapshotStore(
+        tmp_path, manifest_repository=SQLAlchemySnapshotManifestRepository(engine)
+    ).create(canonical_version)
+
+    assert resolved == manifest
+    assert retried == manifest
+
+
+def test_create_recovers_orphan_after_manifest_publication_failure(
+    tmp_path, canonical_version: CanonicalVersion
+):
+    class FailOnceRepository(InMemorySnapshotManifestRepository):
+        def __init__(self):
+            super().__init__()
+            self.fail = True
+
+        def publish(self, manifest):
+            if self.fail:
+                self.fail = False
+                raise RuntimeError("fault after parquet publication")
+            return super().publish(manifest)
+
+    repository = FailOnceRepository()
+    store = SnapshotStore(tmp_path, manifest_repository=repository)
+
+    with pytest.raises(DataStoreWriteError, match="manifest"):
+        store.create(canonical_version)
+    manifest = store.create(canonical_version)
+
+    assert store.resolve(manifest.snapshot_id) == manifest
+    assert not tuple(tmp_path.rglob("*.tmp"))
