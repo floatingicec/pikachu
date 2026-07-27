@@ -14,7 +14,10 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from typing import Any, Callable, Dict, List, Optional
+
+from src.data import dao
 
 
 # ---------------------------------------------------------------------------
@@ -130,10 +133,9 @@ class ToolRegistry:
 # ---------------------------------------------------------------------------
 
 def _tool_list_tables(args: Dict) -> str:
-    from src.dashboard.pikachu import get_cached_tables  # lazy import to avoid circular
-    tables = get_cached_tables()
     lines = ["**Databases & Tables:**"]
-    for db, tabs in tables.items():
+    for db in dao.admin.databases().require_usable():
+        tabs = dao.admin.tables(db).require_usable()
         preview = ", ".join(tabs[:20])
         suffix = " ..." if len(tabs) > 20 else ""
         lines.append(f"- **{db}**: {preview}{suffix}")
@@ -146,39 +148,38 @@ def _tool_load_series(args: Dict) -> str:
     if not ticker:
         return "Error: ticker is required"
     try:
-        import datetime as _dt
-        from src.data.s_data_load import s_data_load as sdl
-        end = _dt.datetime.now()
-        start = end - _dt.timedelta(days=days)
-        df = sdl.load_sql(ticker, start, end, "D")
-        if df is None or df.empty:
-            return f"No data returned for {ticker}"
+        end = date.today()
+        start = end - timedelta(days=days)
+        df = dao.market.history(
+            symbols=(ticker,),
+            start=start,
+            end=end,
+            fields=("open_price", "high_price", "low_price", "close_price", "volume"),
+        ).require_usable()
         return f"**{ticker} (last {days}d, {len(df)} rows):**\n```\n{df.tail(10).to_string()}\n```"
     except Exception as e:
         return f"Error loading {ticker}: {e}"
 
 
 def _tool_query_db(args: Dict) -> str:
-    sql = args.get("sql", "").strip().rstrip(";")
-    if not sql:
-        return "Error: sql is required"
-    import re
-    sql_upper = sql.upper()
-    blocked_patterns = [r"\bDROP\b", r"\bDELETE\b", r"\bINSERT\b", r"\bUPDATE\b", 
-                       r"\bALTER\b", r"\bCREATE\b", r"\bGRANT\b", r"\bTRUNCATE\b", 
-                       r"\bEXEC\b", r"\bEXECUTE\b", r"--", r";"]
-    if any(re.search(pat, sql_upper) for pat in blocked_patterns):
-        return "❌ Only simple SELECT queries are allowed. Modification commands and stacked queries are blocked."
+    database = str(args.get("database", "")).strip()
+    table = str(args.get("table", "")).strip()
+    if not database or not table:
+        return "Error: database and table are required"
     try:
-        import pandas as pd
-        from sqlalchemy import create_engine
-        from src.core.cfg_base import sql_maria
-        engine = create_engine(f"{sql_maria}market_data", echo=False)
-        df = pd.read_sql(sql, engine)
-        engine.dispose()
+        limit = int(args.get("limit", 20))
+        filters = args.get("filters", {})
+        if not isinstance(filters, dict):
+            return "Error: filters must be an object"
+        df = dao.admin.browse(
+            database=database,
+            table=table,
+            filters=filters,
+            limit=limit,
+        ).require_usable()
         return f"**Query result ({len(df)} rows):**\n```\n{df.head(20).to_string()}\n```"
     except Exception as e:
-        return f"SQL Error: {e}"
+        return f"Data query error: {e}"
 
 
 def _tool_navigate_to_tab(args: Dict) -> str:
@@ -232,15 +233,16 @@ def _tool_get_fx_rate(args: Dict) -> str:
     pair = args.get("pair", "CNH Curncy").strip()
     days = int(args.get("days", 5))
     try:
-        import datetime as _dt
-        from src.data.s_data_load import s_data_load as sdl
-        end = _dt.datetime.now()
-        start = end - _dt.timedelta(days=days)
-        df = sdl.load_sql(pair, start, end, "D")
-        if df is None or df.empty:
-            return f"No FX data for {pair}"
-        last = df.iloc[-1]
-        close_col = next((c for c in df.columns if "close" in c.lower()), df.columns[-1])
+        end = date.today()
+        start = end - timedelta(days=days)
+        df = dao.market.history(
+            symbols=(pair,),
+            start=start,
+            end=end,
+            fields=("close_price",),
+        ).require_usable()
+        last = df.sort_values("trade_date").iloc[-1]
+        close_col = "close_price"
         return f"**{pair}** last {days}d — latest close: {last[close_col]:.4f}\n```\n{df.tail(5).to_string()}\n```"
     except Exception as e:
         return f"Error fetching {pair}: {e}"
@@ -382,13 +384,16 @@ def _build_registry() -> ToolRegistry:
 
     reg.register(ToolDefinition(
         name="query_db",
-        description="Run a SELECT SQL query against the MariaDB market_data database",
+        description="Browse a bounded, read-only table through the governed data-access layer",
         parameters={
             "type": "object",
             "properties": {
-                "sql": {"type": "string", "description": "SELECT SQL query"},
+                "database": {"type": "string", "description": "Approved database name"},
+                "table": {"type": "string", "description": "Approved table name"},
+                "filters": {"type": "object", "description": "Exact-match column filters"},
+                "limit": {"type": "integer", "description": "Maximum rows, up to 10,000", "default": 20},
             },
-            "required": ["sql"],
+            "required": ["database", "table"],
         },
         handler=_tool_query_db,
         category="data",
