@@ -76,6 +76,17 @@ _DATASET_QUERIES = {
         FROM curve_objects
         GROUP BY curve_key
     """,
+    "macro.scores.latest": """
+        SELECT country_code, report_date, bop_score, inflation_score,
+               growth_score, financial_score, monetary_score, fiscal_score,
+               tot_score, capital_flows_score, political_score,
+               composite_score, overall_sentiment
+        FROM macro_data.macro_scores
+        WHERE country_code = :country_code
+          AND (:end_date IS NULL OR report_date <= :end_date)
+        ORDER BY report_date DESC
+        LIMIT 1
+    """,
 }
 
 
@@ -108,6 +119,9 @@ class SQLDatasetRepository:
             elif request.dataset_id == "curves.history":
                 params["start_date"] = _required_filter(request, "start_date")
                 params["end_date"] = _required_filter(request, "end_date")
+        elif request.dataset_id == "macro.scores.latest":
+            params["country_code"] = _required_filter(request, "country_code")
+            params["end_date"] = request.filters.get("end_date")
         return pd.read_sql(text(statement), self._engine, params=params)
 
 
