@@ -1,6 +1,4 @@
 from __future__ import annotations
-from src.core.db_pool import get_pooled_engine
-ENGINE = get_pooled_engine('pikachu_v2')
 """
 macro_surprise_monitor.py — Macro Surprise Momentum & Composite Indices
 
@@ -24,14 +22,13 @@ Output examples
 
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import create_engine, text
 
-from src.core.cfg_base import sql_string
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
@@ -104,19 +101,11 @@ def fetch_chinese_macro_momentum(
     Returns a DataFrame with one row per indicator containing current value,
     prior value, MoM change, and z-score.
     """
-    query = text("""
-        SELECT indicator_code, report_date, metric_value
-        FROM macro_data
-        WHERE country_code = 'CN'
-          AND angle = 'actual'
-          AND report_date >= :min_date
-        ORDER BY indicator_code, report_date
-    """)
     min_date = date.today() - timedelta(days=lookback_days)
-    df = pd.read_sql(query, ENGINE, params={"min_date": min_date})
-
-    if df.empty:
-        return pd.DataFrame()
+    df = dao.datasets.load(
+        "macro.indicators.history",
+        filters={"country_code": "CN", "start_date": min_date},
+    ).require_usable()
 
     # Pivot: each indicator_code -> column
     pivot = df.pivot_table(
@@ -160,22 +149,12 @@ def fetch_chinese_macro_momentum(
 def fetch_breakeven_momentum(lookback_days: int = 365) -> pd.DataFrame:
     """Fetch US breakeven inflation rates & compute 1M momentum."""
     tickers = list(BREAKEVEN_TICKERS.keys())
-    placeholders = ",".join([f":t{i}" for i in range(len(tickers))])
-    params = {f"t{i}": t for i, t in enumerate(tickers)}
-    params["min_date"] = date.today() - timedelta(days=lookback_days)
-
-    query = text(f"""
-        SELECT symbol, trade_date, close_price
-        FROM daily_prices
-        WHERE symbol IN ({placeholders})
-          AND field LIKE '%OHLC%'
-          AND trade_date >= :min_date
-        ORDER BY symbol, trade_date
-    """)
-    df = pd.read_sql(query, ENGINE, params=params)
-
-    if df.empty:
-        return pd.DataFrame()
+    df = dao.market.history(
+        symbols=tuple(tickers),
+        start=date.today() - timedelta(days=lookback_days),
+        end=date.today(),
+        fields=("close_price",),
+    ).require_usable()
 
     # Convert decimal to float (DB returns decimal.Decimal)
     if "close_price" in df.columns:
@@ -217,20 +196,12 @@ def fetch_breakeven_momentum(lookback_days: int = 365) -> pd.DataFrame:
 
 def fetch_yield_curve_momentum(lookback_days: int = 365) -> pd.DataFrame:
     """Fetch US 2s10s yield curve slope & compute 1M momentum."""
-    params = {"min_date": date.today() - timedelta(days=lookback_days)}
-
-    query = text("""
-        SELECT symbol, trade_date, close_price
-        FROM daily_prices
-        WHERE symbol IN ('USGG2YR Index', 'USGG10YR Index')
-          AND field LIKE '%OHLC%'
-          AND trade_date >= :min_date
-        ORDER BY symbol, trade_date
-    """)
-    df = pd.read_sql(query, ENGINE, params=params)
-
-    if df.empty:
-        return pd.DataFrame()
+    df = dao.market.history(
+        symbols=("USGG2YR Index", "USGG10YR Index"),
+        start=date.today() - timedelta(days=lookback_days),
+        end=date.today(),
+        fields=("close_price",),
+    ).require_usable()
 
     if "close_price" in df.columns:
         df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
@@ -282,22 +253,12 @@ def fetch_yield_curve_momentum(lookback_days: int = 365) -> pd.DataFrame:
 def fetch_fx_sentiment_momentum(lookback_days: int = 365) -> pd.DataFrame:
     """Fetch DXY & ASIADOLR and compute 1M momentum."""
     tickers = list(FX_SENTIMENT_TICKERS.keys())
-    placeholders = ",".join([f":t{i}" for i in range(len(tickers))])
-    params = {f"t{i}": t for i, t in enumerate(tickers)}
-    params["min_date"] = date.today() - timedelta(days=lookback_days)
-
-    query = text(f"""
-        SELECT symbol, trade_date, close_price
-        FROM daily_prices
-        WHERE symbol IN ({placeholders})
-          AND field LIKE '%OHLC%'
-          AND trade_date >= :min_date
-        ORDER BY symbol, trade_date
-    """)
-    df = pd.read_sql(query, ENGINE, params=params)
-
-    if df.empty:
-        return pd.DataFrame()
+    df = dao.market.history(
+        symbols=tuple(tickers),
+        start=date.today() - timedelta(days=lookback_days),
+        end=date.today(),
+        fields=("close_price",),
+    ).require_usable()
 
     if "close_price" in df.columns:
         df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")

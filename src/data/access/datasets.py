@@ -113,6 +113,14 @@ _DATASET_QUERIES = {
         WHERE portfolio_id = :portfolio_id
         ORDER BY asset_class
     """,
+    "macro.indicators.history": """
+        SELECT indicator_code, report_date, metric_value
+        FROM macro_data
+        WHERE country_code = :country_code
+          AND angle = 'actual'
+          AND report_date >= :start_date
+        ORDER BY indicator_code, report_date
+    """,
 }
 
 
@@ -156,6 +164,9 @@ class SQLDatasetRepository:
                 params["as_of_date"] = _required_filter(request, "as_of_date")
         elif request.dataset_id == "risk.limits.by_portfolio":
             params["portfolio_id"] = _required_filter(request, "portfolio_id")
+        elif request.dataset_id == "macro.indicators.history":
+            params["country_code"] = _required_filter(request, "country_code")
+            params["start_date"] = _required_filter(request, "start_date")
         return pd.read_sql(text(statement), self._engine, params=params)
 
 
