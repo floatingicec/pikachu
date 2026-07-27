@@ -18,9 +18,8 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import create_engine, text
 
-from src.core.cfg_base import sql_string
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
@@ -73,15 +72,12 @@ def fetch_carry_z_scores(as_of: Optional[date] = None) -> pd.DataFrame:
     if as_of is None:
         as_of = date.today()
 
-    from src.core.db_pool import get_pooled_engine
-    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
-        df = pd.read_sql(text("""
-            SELECT pair, analysis_date, carry_zscore, fwd_zscore, basis_zscore
-            FROM fx_carry_analysis
-            WHERE analysis_date <= :ad
-              AND analysis_date >= :ad - INTERVAL 7 DAY
-            ORDER BY pair, analysis_date DESC
-        """), conn, params={'ad': as_of})
+    df = dao.datasets.load("analytics.fx_carry.history").require_usable().copy()
+    df["analysis_date"] = pd.to_datetime(df["analysis_date"]).dt.date
+    df = df.loc[
+        (df["analysis_date"] <= as_of)
+        & (df["analysis_date"] >= as_of - timedelta(days=7))
+    ].sort_values(["pair", "analysis_date"], ascending=[True, False])
 
     if df.empty:
         return pd.DataFrame()
@@ -100,38 +96,35 @@ def compute_vol_percentiles(
     to a vol shock. Uses daily_prices with symbol/field structure.
     """
     result = {}
-    from src.core.db_pool import get_pooled_engine
-    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
-        for pair in pairs:
-            ccy = pair[:3] if pair.startswith('USD') else pair[3:]
-            symbol = f"{ccy} Curncy"
-            if pair == 'EURJPY':
-                symbol = 'EURJPY Curncy'
-            elif pair == 'GBPJPY':
-                symbol = 'GBPJPY Curncy'
-
-            df = pd.read_sql(text("""
-                SELECT trade_date, close_price
-                FROM daily_prices
-                WHERE symbol = :sym
-                  AND field LIKE 'OHLC%'
-                  AND trade_date >= :start
-                ORDER BY trade_date
-            """), conn, params={
-                'sym': symbol,
-                'start': date.today() - timedelta(days=lookback_days),
-            })
-            if df.empty:
-                continue
-            df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
-            df['return'] = df['close_price'].pct_change().dropna()
-            if len(df['return']) < 60:
-                continue
-            current_vol = df['return'].tail(21).std() * np.sqrt(252)
-            hist_vols = df['return'].rolling(21).std().dropna() * np.sqrt(252)
-            if len(hist_vols) > 20:
-                percentile = (hist_vols < current_vol).mean()
-                result[pair] = float(percentile)
+    pair_symbols = {}
+    for pair in pairs:
+        ccy = pair[:3] if pair.startswith("USD") else pair[3:]
+        symbol = f"{ccy} Curncy"
+        if pair in {"EURJPY", "GBPJPY"}:
+            symbol = f"{pair} Curncy"
+        pair_symbols[pair] = symbol
+    raw = dao.market.history(
+        symbols=tuple(dict.fromkeys(pair_symbols.values())),
+        start=date.today() - timedelta(days=lookback_days),
+        end=date.today(),
+        fields=("close_price",),
+    ).require_usable()
+    for pair, symbol in pair_symbols.items():
+        df = raw.loc[
+            raw["symbol"] == symbol,
+            ["trade_date", "close_price"],
+        ].copy()
+        if df.empty:
+            continue
+        df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
+        df["return"] = df["close_price"].pct_change().dropna()
+        if len(df["return"]) < 60:
+            continue
+        current_vol = df["return"].tail(21).std() * np.sqrt(252)
+        hist_vols = df["return"].rolling(21).std().dropna() * np.sqrt(252)
+        if len(hist_vols) > 20:
+            percentile = (hist_vols < current_vol).mean()
+            result[pair] = float(percentile)
     return result
 
 
