@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 from threading import RLock
 from typing import Protocol, runtime_checkable
 
-from .models import DataIssue
+from ..types import DataStatus
+from .models import DataIssue, ValidationReport
 
 
 def _utc_now() -> datetime:
@@ -138,6 +139,37 @@ class AlertManager:
         if dataset_id is not None and (not isinstance(dataset_id, str) or not dataset_id.strip()):
             raise ValueError("dataset_id must be a non-empty string")
         return self._store.report(dataset_id=dataset_id, include_resolved=include_resolved)
+
+    def get_quality_report(self, dataset_id: str | None = None) -> ValidationReport:
+        """Return the active issue set in the Data Hub quality-report contract."""
+        issues = self.report(dataset_id=dataset_id)
+        if not issues:
+            return ValidationReport(
+                status=DataStatus.VALID,
+                coverage=1.0,
+                missing=(),
+                issues=(),
+            )
+        has_critical = any(issue.severity == "critical" for issue in issues)
+        missing = tuple(
+            sorted(
+                {
+                    affected_date
+                    for issue in issues
+                    for affected_date in issue.affected_dates
+                }
+            )
+        )
+        return ValidationReport(
+            status=DataStatus.INVALID if has_critical else DataStatus.DEGRADED,
+            coverage=0.0 if has_critical else 1.0,
+            missing=missing,
+            issues=issues,
+        )
+
+    def acknowledge_issue(self, issue_id: str, actor: str) -> DataIssue:
+        """Acknowledge an issue through the Data Hub admin service contract."""
+        return self.acknowledge(issue_id, actor=actor)
 
     def acknowledge(
         self,

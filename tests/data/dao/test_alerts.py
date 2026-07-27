@@ -9,6 +9,7 @@ from threading import Event, Lock
 
 import pytest
 
+from src.data.access import DataStatus
 from src.data.access.quality import AlertManager, DataIssue, InMemoryIssueStore
 
 
@@ -104,6 +105,32 @@ def test_acknowledge_rejects_unknown_issue_id():
 
     with pytest.raises(KeyError, match="missing"):
         manager.acknowledge("missing", actor="risk-ops", acknowledged_at=FIRST_SEEN)
+
+
+def test_admin_quality_contract_is_supported_by_real_alert_manager():
+    manager = AlertManager(InMemoryIssueStore())
+
+    assert manager.get_quality_report().status is DataStatus.VALID
+
+    warning = manager.record(_issue(issue_id="admin-warning"))
+    report = manager.get_quality_report("market.daily_prices")
+
+    assert report.status is DataStatus.DEGRADED
+    assert report.issues == (warning,)
+    assert report.missing == ("2026-07-21",)
+
+    acknowledged = manager.acknowledge_issue(warning.issue_id, "risk-ops")
+    assert acknowledged.acknowledged_by == "risk-ops"
+
+
+def test_critical_issue_makes_admin_quality_report_invalid():
+    manager = AlertManager(InMemoryIssueStore())
+    manager.record(_issue(issue_id="critical", severity="critical"))
+
+    report = manager.get_quality_report("market.daily_prices")
+
+    assert report.status is DataStatus.INVALID
+    assert report.coverage == 0.0
 
 
 class _CoordinatedRecordStore(InMemoryIssueStore):
