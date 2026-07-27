@@ -4,6 +4,7 @@ import datetime
 from typing import List, Dict, Any, Optional
 import logging
 from src.data import dao
+from src.data.access.types import AccessPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -34,31 +35,22 @@ class FuturesCurvePricer:
         prefix = base_tickers.get(commodity, 'GC')
         tickers = [f"{prefix}{i} Comdty" for i in range(1, 13)]
         
-        try:
-            today = datetime.date.today()
-            start_d = (date or today) - datetime.timedelta(days=7)
-            end_d = date or today
-            res = dao.market.history(
-                symbols=tuple(tickers),
-                start=start_d,
-                end=end_d,
-                policy="ANALYSIS",
-            )
-            df_hist = res.require_usable()
-            if not df_hist.empty:
-                last_row = df_hist.iloc[-1]
-                prices = [float(last_row.get(t, 100.0 + i)) for i, t in enumerate(tickers)]
-                return pd.DataFrame({
-                    'Contract': tickers,
-                    'Price': prices,
-                    'Month_Offset': list(range(len(tickers))),
-                })
-        except Exception as e:
-            logger.debug(f"DAO curve fetch fallback for {commodity}: {e}")
-
-        # Deterministic fallback curve for testing
-        base_price = 2000.0 if commodity == 'Gold' else (75.0 if commodity == 'WTI' else 100.0)
-        prices = [base_price + (i * 0.5) for i in range(len(tickers))]
+        today = datetime.date.today()
+        start_d = (date or today) - datetime.timedelta(days=7)
+        end_d = date or today
+        df_hist = dao.market.history(
+            symbols=tuple(tickers),
+            start=start_d,
+            end=end_d,
+            policy=AccessPolicy.ANALYSIS,
+        ).require_usable()
+        latest = (
+            df_hist.sort_values("trade_date")
+            .groupby("symbol", as_index=False)
+            .tail(1)
+            .set_index("symbol")["close_price"]
+        )
+        prices = [float(latest.loc[ticker]) for ticker in tickers]
         return pd.DataFrame({
             'Contract': tickers,
             'Price': prices,

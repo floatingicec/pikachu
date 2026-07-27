@@ -1,5 +1,8 @@
 import pandas as pd
 import pytest
+from unittest.mock import patch
+
+from src.data.access.types import DataResult, DataStatus, DataUnavailableError
 from src.pricing.precious_metals import PreciousMetalsPricer
 from src.pricing.futures_curve import FuturesCurvePricer
 from src.pricing.commodity_spreads import CommoditySpreadPricer
@@ -19,7 +22,22 @@ def test_precious_metals_pricer_columns():
         # If no BBG connection/db, it raises ValueError, which is expected
         assert "Could not retrieve precious metals macro drivers" in str(e)
 
-def test_futures_curve_chronological_order():
+@patch("src.pricing.futures_curve.dao")
+def test_futures_curve_chronological_order(mock_dao):
+    dates = pd.Timestamp("2026-07-27")
+    mock_dao.market.history.return_value = DataResult(
+        data=pd.DataFrame(
+            [
+                {
+                    "symbol": f"GC{i} Comdty",
+                    "trade_date": dates,
+                    "close_price": 2000.0 + i,
+                }
+                for i in range(1, 13)
+            ]
+        ),
+        status=DataStatus.VALID,
+    )
     pricer = FuturesCurvePricer()
     df = pricer.get_futures_curve("Gold")
     assert isinstance(df, pd.DataFrame)
@@ -29,6 +47,17 @@ def test_futures_curve_chronological_order():
     assert contracts[0] == 'GC1 Comdty'
     assert contracts[1] == 'GC2 Comdty'
     assert contracts[11] == 'GC12 Comdty'
+
+
+@patch("src.pricing.futures_curve.dao")
+def test_futures_curve_does_not_fabricate_prices_when_data_is_unavailable(mock_dao):
+    mock_dao.market.history.return_value = DataResult(
+        data=None,
+        status=DataStatus.UNAVAILABLE,
+    )
+
+    with pytest.raises(DataUnavailableError):
+        FuturesCurvePricer().get_futures_curve("Gold")
 
 def test_commodity_spreads_calculations():
     pricer = CommoditySpreadPricer()

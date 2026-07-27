@@ -6,15 +6,14 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
-from sqlalchemy import text
 
+from src.data import dao
 from src.dashboard.curve_hub_models import HubAssetCapabilities, HubRecord, HubSnapshot
 from src.dashboard.curve_hub_renderers import (
     render_snapshot_chart,
     render_snapshot_meta,
     render_snapshot_table,
 )
-from src.dashboard.utils import get_engine
 
 
 _G10_CURRENCIES = {"USD", "EUR", "JPY", "GBP", "CHF", "AUD", "NZD", "CAD", "NOK", "SEK"}
@@ -268,77 +267,20 @@ class FxForwardsCurveHubAdapter:
             else:
                 st.info("No FX forward rows were refreshed.")
 
-    def _schema_columns(self) -> set[str]:
-        try:
-            engine = get_engine("riskv")
-            with engine.connect() as conn:
-                result = conn.execute(text("SHOW COLUMNS FROM fx_forwards"))
-                return {str(row[0]) for row in result}
-        except Exception:
-            return set()
-
-    def _date_column(self) -> str | None:
-        columns = self._schema_columns()
-        if not columns:
-            return "val_date"
-        if "val_date" in columns:
-            return "val_date"
-        if "quote_date" in columns:
-            return "quote_date"
-        return None
-
     def _load_records_frame(self) -> pd.DataFrame:
-        date_column = self._date_column()
-        if not date_column:
-            return pd.DataFrame()
-        try:
-            query = text(
-                f"""
-                SELECT pair, COUNT(DISTINCT `{date_column}`) AS snapshots, MAX(`{date_column}`) AS latest_date
-                FROM fx_forwards
-                GROUP BY pair
-                """
-            )
-            return pd.read_sql(query, get_engine("riskv"))
-        except Exception:
-            return pd.DataFrame()
+        return dao.datasets.load("fx_forwards.records").require_usable()
 
     def _load_dates_frame(self, pair: str) -> pd.DataFrame:
-        date_column = self._date_column()
-        if not date_column:
-            return pd.DataFrame()
-        try:
-            query = text(
-                f"""
-                SELECT DISTINCT `{date_column}` AS as_of_date
-                FROM fx_forwards
-                WHERE pair = :pair
-                ORDER BY `{date_column}` DESC
-                """
-            )
-            return pd.read_sql(query, get_engine("riskv"), params={"pair": pair})
-        except Exception:
-            return pd.DataFrame()
+        return dao.datasets.load(
+            "fx_forwards.dates",
+            filters={"pair": pair},
+        ).require_usable()
 
     def _load_pair_frame(self, pair: str, as_of_date: date) -> pd.DataFrame:
-        date_column = self._date_column()
-        if not date_column:
-            return pd.DataFrame()
-        try:
-            query = text(
-                f"""
-                SELECT *
-                FROM fx_forwards
-                WHERE pair = :pair AND `{date_column}` = :as_of_date
-                """
-            )
-            return pd.read_sql(
-                query,
-                get_engine("riskv"),
-                params={"pair": pair, "as_of_date": as_of_date},
-            )
-        except Exception:
-            return pd.DataFrame()
+        return dao.datasets.load(
+            "fx_forwards.snapshot",
+            filters={"pair": pair, "as_of_date": as_of_date},
+        ).require_usable()
 
     def _normalize_pair_frame(self, df: pd.DataFrame) -> pd.DataFrame:
         if df.empty:

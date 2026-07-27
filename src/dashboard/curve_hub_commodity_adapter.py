@@ -2,35 +2,35 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date
+import json
 import re
 from typing import Any
 
 import pandas as pd
 import streamlit as st
-from sqlalchemy import text
 
+from src.data import dao
+from src.data.access.types import DataUnavailableError
 from src.dashboard.curve_hub_models import HubAssetCapabilities, HubRecord, HubSnapshot
 from src.dashboard.curve_hub_renderers import (
     render_snapshot_chart,
     render_snapshot_meta,
     render_snapshot_table,
 )
-from src.dashboard.utils import get_engine
 from src.pricing.futures_curve import FuturesCurvePricer
 
 
 _COMMODITIES: dict[str, dict[str, Any]] = {
-    "WTI": {"prefix": "CL", "sector": "Energy", "tables": ["CL_curve", "cl_curve"]},
-    "Brent": {"prefix": "CO", "sector": "Energy", "tables": ["brent_curve"]},
-    "Gold": {"prefix": "GC", "sector": "Metals", "tables": ["gold_curve"]},
-    "Silver": {"prefix": "SI", "sector": "Metals", "tables": ["silver_curve"]},
-    "Copper": {"prefix": "HG", "sector": "Metals", "tables": ["copper_curve"]},
-    "Natural Gas": {"prefix": "NG", "sector": "Energy", "tables": ["natural gas_curve", "natural_gas_curve"]},
-    "Corn": {"prefix": "C ", "sector": "Agriculture", "tables": ["corn_curve"]},
-    "Soybeans": {"prefix": "S ", "sector": "Agriculture", "tables": ["soybeans_curve"]},
+    "WTI": {"prefix": "CL", "sector": "Energy"},
+    "Brent": {"prefix": "CO", "sector": "Energy"},
+    "Gold": {"prefix": "GC", "sector": "Metals"},
+    "Silver": {"prefix": "SI", "sector": "Metals"},
+    "Copper": {"prefix": "HG", "sector": "Metals"},
+    "Natural Gas": {"prefix": "NG", "sector": "Energy"},
+    "Corn": {"prefix": "C ", "sector": "Agriculture"},
+    "Soybeans": {"prefix": "S ", "sector": "Agriculture"},
 }
 
-_DATE_COLUMNS = ("datetime", "Date", "date", "Timestamp", "trade_date")
 _NON_CONTRACT_COLUMNS = {"id", "index", "datetime", "date", "Date", "Timestamp", "trade_date"}
 
 
@@ -93,10 +93,10 @@ class CommodityCurveHubAdapter:
     def load_dates(self, structure_key: str) -> list[date]:
         df = self._load_dates_frame(structure_key)
         if df.empty or "as_of_date" not in df.columns:
-            return [self._today_fn()]
+            return []
         values = pd.to_datetime(df["as_of_date"], errors="coerce").dropna()
         dates = [value.date() for value in values]
-        return dates or [self._today_fn()]
+        return dates
 
     def load_snapshot(
         self,
@@ -189,31 +189,16 @@ class CommodityCurveHubAdapter:
                 st.info("No commodity curves were refreshed.")
 
     def _snapshot_count(self, commodity: str) -> int:
-        table, date_column = self._table_and_date_column(commodity)
-        if not table or not date_column:
-            return 0
         try:
-            query = text(f"SELECT COUNT(DISTINCT `{date_column}`) FROM `{table}`")
-            value = pd.read_sql(query, get_engine("pikachu_v2")).iloc[0, 0]
-            return int(value or 0)
-        except Exception:
+            return len(self._load_dates_frame(commodity))
+        except DataUnavailableError:
             return 0
 
     def _load_dates_frame(self, commodity: str) -> pd.DataFrame:
-        table, date_column = self._table_and_date_column(commodity)
-        if not table or not date_column:
-            return pd.DataFrame()
-        try:
-            query = text(
-                f"""
-                SELECT DISTINCT `{date_column}` AS as_of_date
-                FROM `{table}`
-                ORDER BY `{date_column}` DESC
-                """
-            )
-            return pd.read_sql(query, get_engine("pikachu_v2"))
-        except Exception:
-            return pd.DataFrame()
+        return dao.datasets.load(
+            "curves.dates",
+            filters={"curve_key": commodity},
+        ).require_usable()
 
     def _load_curve_frame(self, commodity: str, as_of_date: date) -> pd.DataFrame:
         db_frame = self._load_db_curve_frame(commodity, as_of_date)
@@ -222,40 +207,21 @@ class CommodityCurveHubAdapter:
         return FuturesCurvePricer().get_futures_curve(commodity, as_of_date)
 
     def _load_db_curve_frame(self, commodity: str, as_of_date: date) -> pd.DataFrame:
-        table, date_column = self._table_and_date_column(commodity)
-        if not table or not date_column:
-            return pd.DataFrame()
         try:
-            query = text(
-                f"""
-                SELECT *
-                FROM `{table}`
-                WHERE DATE(`{date_column}`) = :as_of_date
-                ORDER BY `{date_column}` DESC
-                LIMIT 1
-                """
-            )
-            return pd.read_sql(query, get_engine("pikachu_v2"), params={"as_of_date": as_of_date})
-        except Exception:
+            frame = dao.datasets.load(
+                "curves.snapshot",
+                filters={"curve_key": commodity, "as_of_date": as_of_date},
+            ).require_usable()
+        except DataUnavailableError:
             return pd.DataFrame()
-
-    def _table_and_date_column(self, commodity: str) -> tuple[str | None, str | None]:
-        for table in _COMMODITIES.get(commodity, {}).get("tables", []):
-            columns = self._table_columns(table)
-            if not columns:
-                continue
-            for candidate in _DATE_COLUMNS:
-                if candidate in columns:
-                    return table, candidate
-        return None, None
-
-    def _table_columns(self, table: str) -> set[str]:
-        try:
-            with get_engine("pikachu_v2").connect() as conn:
-                result = conn.execute(text(f"SHOW COLUMNS FROM `{table}`"))
-                return {str(row[0]) for row in result}
-        except Exception:
-            return set()
+        if "tenor_rates" not in frame.columns or frame.empty:
+            return frame
+        value = frame.iloc[0]["tenor_rates"]
+        if isinstance(value, str):
+            value = json.loads(value)
+        if not isinstance(value, dict):
+            raise ValueError("curves.snapshot tenor_rates must be a mapping")
+        return pd.DataFrame([value])
 
     def _curve_points_from_frame(self, df: pd.DataFrame) -> list[tuple[str, float, float]]:
         if df.empty:

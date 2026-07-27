@@ -87,6 +87,25 @@ _DATASET_QUERIES = {
         ORDER BY report_date DESC
         LIMIT 1
     """,
+    "fx_forwards.records": """
+        SELECT pair, COUNT(DISTINCT val_date) AS snapshots,
+               MAX(val_date) AS latest_date
+        FROM riskv.fx_forwards
+        GROUP BY pair
+        ORDER BY pair
+    """,
+    "fx_forwards.dates": """
+        SELECT DISTINCT val_date AS as_of_date
+        FROM riskv.fx_forwards
+        WHERE pair = :pair
+        ORDER BY val_date DESC
+    """,
+    "fx_forwards.snapshot": """
+        SELECT pair, val_date, tenor, forward_points, forward_rate
+        FROM riskv.fx_forwards
+        WHERE pair = :pair AND val_date = :as_of_date
+        ORDER BY tenor
+    """,
 }
 
 
@@ -122,6 +141,10 @@ class SQLDatasetRepository:
         elif request.dataset_id == "macro.scores.latest":
             params["country_code"] = _required_filter(request, "country_code")
             params["end_date"] = request.filters.get("end_date")
+        elif request.dataset_id in {"fx_forwards.dates", "fx_forwards.snapshot"}:
+            params["pair"] = _required_filter(request, "pair")
+            if request.dataset_id == "fx_forwards.snapshot":
+                params["as_of_date"] = _required_filter(request, "as_of_date")
         return pd.read_sql(text(statement), self._engine, params=params)
 
 

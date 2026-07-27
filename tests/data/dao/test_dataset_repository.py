@@ -91,3 +91,31 @@ def test_curve_snapshot_query_is_parameterized(monkeypatch):
         "as_of_date": "2026-07-27",
     }
     assert "USD_OIS" not in captured["sql"]
+
+
+def test_fx_forward_snapshot_query_is_parameterized(monkeypatch):
+    captured = {}
+
+    def read_sql(statement, engine, params):
+        captured["sql"] = str(statement)
+        captured["params"] = params
+        return pd.DataFrame(
+            [{"pair": "USDCNH", "tenor": "1M", "forward_rate": 7.18}]
+        )
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    repository = SQLDatasetRepository(object())
+
+    frame = repository.load(
+        DatasetRequest(
+            "fx_forwards.snapshot",
+            filters={"pair": "USDCNH", "as_of_date": "2026-07-27"},
+        )
+    )
+
+    assert not frame.empty
+    assert captured["params"] == {
+        "pair": "USDCNH",
+        "as_of_date": "2026-07-27",
+    }
+    assert "USDCNH" not in captured["sql"]
