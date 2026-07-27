@@ -20,10 +20,11 @@ Ticker: HIA Index (Hang Seng Index Futures)
 
 import backtrader as bt
 from datetime import time, datetime
-from sqlalchemy import create_engine, text
 import pandas as pd
 import numpy as np
 import logging
+
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
@@ -33,15 +34,6 @@ def _validate_hsi_table(table_name: str) -> str:
     if table_name not in _HSI_ALLOWED_TABLES:
         raise ValueError(f"Table '{table_name}' not in allowlist for HSI data")
     return table_name
-# For loading data from Bloomberg/CSV
-try:
-    from src.pricing.c_vari import c_vari
-    from src.core.cfg_base import sql_maria
-    HAS_BLOOMBERG = True
-except ImportError:
-    HAS_BLOOMBERG = False
-
-
 class HSIMorningMomentum(bt.Strategy):
     """
     Hang Seng Index Futures Morning Session Momentum Strategy
@@ -381,18 +373,8 @@ class HSIMorningMomentumWithTrend(bt.Strategy):
 # ============================================================================
 
 def load_hsi_data_from_bloomberg(ticker='HIA Index', days=365):
-    """Load HSI futures data from Bloomberg"""
-    if not HAS_BLOOMBERG:
-        raise ImportError("Bloomberg modules not available")
-    
-    var = c_vari(ticker, period='m')  # minute data
-    var.ref()
-    
-    df = var.df_raw.copy()
-    df = df[['open_price', 'high_price', 'low_price', 'close_price', 'volume']]
-    df.columns = ['open', 'high', 'low', 'close', 'volume']
-    
-    return df
+    """Load the latest canonical HSI history after provider ingestion."""
+    return load_hsi_data_from_database(ticker, limit=max(days * 66, 1))
 
 
 def load_hsi_data_from_csv(filepath):
@@ -402,20 +384,17 @@ def load_hsi_data_from_csv(filepath):
 
 
 def load_hsi_data_from_database(table_name='HIA Index', limit=5000):
-    """Load HSI data from MariaDB"""
-    safe_table = _validate_hsi_table(table_name)
-    engine = create_engine(f'{sql_maria}minute_data')
-    query = text(f"SELECT * FROM `{safe_table}` ORDER BY datetime DESC LIMIT :limit")
-    df = pd.read_sql(query, engine, params={"limit": limit})
-    engine.dispose()
-    
-    if not df.empty:
-        df['datetime'] = pd.to_datetime(df['datetime'])
-        df = df.set_index('datetime')
-        df = df.sort_index()
-        df = df[['open_price', 'high_price', 'low_price', 'close_price', 'volume']]
-        df.columns = ['open', 'high', 'low', 'close', 'volume']
-    
+    """Load canonical HSI minute data through the unified DAO."""
+    symbol = _validate_hsi_table(table_name)
+    df = dao.datasets.load(
+        "market.intraday.recent",
+        filters={"symbol": symbol, "limit": limit},
+    ).require_usable()
+    df = df.rename(columns={"trade_time": "datetime"}).copy()
+    df['datetime'] = pd.to_datetime(df['datetime'])
+    df = df.set_index('datetime').sort_index()
+    df = df[['open_price', 'high_price', 'low_price', 'close_price', 'volume']]
+    df.columns = ['open', 'high', 'low', 'close', 'volume']
     return df
 
 
@@ -425,7 +404,7 @@ def load_hsi_data_from_database(table_name='HIA Index', limit=5000):
 
 def run_backtest(
     ticker='HIA Index',
-    data_source='sample',  # 'bloomberg', 'csv', 'database', 'sample'
+    data_source='database',  # 'bloomberg', 'csv', 'database', 'sample'
     csv_path=None,
     initial_capital=1000000,
     commission=0.0004,  # HSI futures commission
@@ -442,9 +421,7 @@ def run_backtest(
         data = load_hsi_data_from_bloomberg(ticker)
     elif data_source == 'csv':
         if csv_path is None:
-            # Generate sample data if no CSV
-            logger.info("No CSV path provided, generating sample data...")
-            data = generate_sample_hsi_data()
+            raise ValueError("csv_path is required when data_source='csv'")
         else:
             data = load_hsi_data_from_csv(csv_path)
     elif data_source == 'database':
