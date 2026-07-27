@@ -1,73 +1,57 @@
-import os
-import sys
+from datetime import date, timedelta
 import numpy as np
 import pandas as pd
 from typing import Dict, Tuple, Any
 from scipy.stats import norm
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine
 
-def get_latest_market_params(engine: Engine, ticker: str = "SPX Index") -> Dict[str, float]:
+from src.data import dao
+
+
+def get_latest_market_params(ticker: str = "SPX Index") -> Dict[str, float]:
     """
     Fetch S0 (latest close price for ticker),
     implied volatility (from VIX Index),
     and risk-free rate (from USGG3YR Index) from daily_prices.
     """
-    params: Dict[str, float] = {
-        "S0": 100.0,
-        "implied_vol": 0.15,
-        "rfr": 0.04
+    symbols = (ticker, "VIX Index", "USGG3YR Index")
+    frame = dao.market.history(
+        symbols=symbols,
+        start=date.today() - timedelta(days=30),
+        end=date.today(),
+        fields=("close_price",),
+    ).require_usable()
+    latest = (
+        frame.sort_values("trade_date")
+        .groupby("symbol", as_index=False)
+        .tail(1)
+        .set_index("symbol")["close_price"]
+        .astype(float)
+    )
+    return {
+        "S0": float(latest.loc[ticker]),
+        "implied_vol": float(latest.loc["VIX Index"]) / 100.0,
+        "rfr": float(latest.loc["USGG3YR Index"]) / 100.0,
     }
-    
-    with engine.connect() as conn:
-        res = conn.execute(text("""
-            SELECT symbol, close_price 
-            FROM daily_prices 
-            WHERE symbol IN (:ticker, 'VIX Index', 'USGG3YR Index') 
-              AND field = 'OHLC' 
-            ORDER BY trade_date DESC 
-            LIMIT 100
-        """), {"ticker": ticker})
-        
-        found = set()
-        for row in res:
-            sym = row[0]
-            if row[1] is None:
-                continue
-            val = float(row[1])
-            if sym not in found:
-                found.add(sym)
-                if sym == ticker:
-                    params["S0"] = val
-                elif sym == "VIX Index":
-                    params["implied_vol"] = val / 100.0
-                elif sym == "USGG3YR Index":
-                    params["rfr"] = val / 100.0
-            if len(found) == 3:
-                break
-            
-    return params
 
-def fetch_historical_returns(engine: Engine, ticker: str = "SPX Index", lookback_days: int = 1260) -> np.ndarray:
+
+def fetch_historical_returns(
+    ticker: str = "SPX Index",
+    lookback_days: int = 1260,
+) -> np.ndarray:
     """
     Fetch historical daily prices for ticker from daily_prices,
     calculate daily simple returns.
     """
-    with engine.connect() as conn:
-        df = pd.read_sql(
-            text(
-                "SELECT trade_date, close_price FROM daily_prices "
-                "WHERE symbol = :symbol AND field = 'OHLC' "
-                "ORDER BY trade_date"
-            ),
-            conn,
-            params={"symbol": ticker}
-        )
-    
-    if df.empty or len(df) < 5:
-        # Fallback if no database data is found (should not happen since we verified SPX exists)
-        return np.array([], dtype=float)
+    df = dao.market.history(
+        symbols=(ticker,),
+        start=date.today() - timedelta(days=lookback_days),
+        end=date.today(),
+        fields=("close_price",),
+    ).require_usable()
+    if len(df) < 5:
+        raise ValueError(f"Insufficient historical returns for {ticker!r}")
         
+    df = df.sort_values("trade_date")
     df["close_price"] = df["close_price"].astype(float)
     df["returns"] = df["close_price"].pct_change()
     return df["returns"].dropna().values
@@ -87,8 +71,7 @@ def run_bootstrap_simulation(S0: float, returns: np.ndarray, T_days: float, n_pa
     Simulates price paths using historical bootstrap and returns S_T prices.
     """
     if len(returns) == 0:
-        # Fallback if no returns
-        returns = np.random.normal(0.0003, 0.01, 1260)
+        raise ValueError("historical returns must not be empty")
         
     rng = np.random.default_rng(seed)
     # Draw T daily simple returns for each path
