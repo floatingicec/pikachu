@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event, Lock
@@ -78,8 +79,9 @@ def _version(
     status: DataStatus = DataStatus.VALID,
     coverage: float = 1.0,
     value: float = 6335.0,
+    frame: pd.DataFrame | None = None,
 ) -> CanonicalVersion:
-    frame = _canonical_frame(value)
+    frame = frame if frame is not None else _canonical_frame(value)
     return CanonicalVersion(
         version_id=f"version-{source}-{int(available_at.timestamp())}",
         dataset_id="market.daily_prices",
@@ -215,6 +217,9 @@ def _coordinator(
     raw_store: _RawStore | None = None,
     alerts: _Alerts | None = None,
     quality_engine: QualityEngine | None = None,
+    snapshot_store=None,
+    executor=None,
+    wait_timeout_seconds: float = 5.0,
 ):
     from src.data.access.query import QueryCoordinator
 
@@ -225,11 +230,13 @@ def _coordinator(
         raw_store=raw_store or _RawStore(),
         quality_engine=quality_engine or QualityEngine(clock=lambda: NOW),
         alerts=alerts or _Alerts(),
+        snapshot_store=snapshot_store,
+        executor=executor,
         calendar=lambda request, resolved: pd.bdate_range(request.start, request.end),
         clock=lambda: NOW,
         breaker_failure_threshold=1,
         breaker_cooldown_seconds=60.0,
-        wait_timeout_seconds=5.0,
+        wait_timeout_seconds=wait_timeout_seconds,
     )
 
 
@@ -341,3 +348,163 @@ def test_result_frame_is_a_private_copy_of_the_canonical_data(
 
     assert second.data is not None
     assert second.data.loc[pd.Timestamp("2026-07-20"), "SPX Index"] == 6310.0
+
+
+class _SnapshotManifest:
+    snapshot_id = "a" * 64
+    dataset_id = "market.daily_prices"
+    dataset_version = "snapshot-version"
+    contract_version = 1
+    created_at = NOW - timedelta(days=1)
+    path = Path("snapshot.parquet")
+    content_hash = "b" * 64
+
+
+class _SnapshotStore:
+    def __init__(self, frame: pd.DataFrame | None = None):
+        self.frame = frame if frame is not None else _canonical_frame()
+        self.resolve_calls = 0
+        self.read_calls = 0
+
+    def resolve(self, snapshot_id: str):
+        self.resolve_calls += 1
+        return _SnapshotManifest()
+
+    def read_history(self, snapshot_id: str, request: HistoryRequest) -> pd.DataFrame:
+        self.read_calls += 1
+        return self.frame.copy(deep=True)
+
+
+@pytest.mark.parametrize(
+    "pinned_request",
+    [
+        HistoryRequest(
+            symbols=("SPX Index",), fields=("close_price",),
+            start=date(2026, 7, 20), end=date(2026, 7, 21),
+            policy=AccessPolicy.BACKTEST, snapshot_id="a" * 64,
+        ),
+        HistoryRequest(
+            symbols=("SPX Index",), fields=("close_price",),
+            start=date(2026, 7, 20), end=date(2026, 7, 21),
+            snapshot_id="a" * 64, knowledge_cutoff=NOW,
+        ),
+    ],
+)
+def test_pinned_history_uses_only_snapshot_and_never_live_sources(contract, pinned_request):
+    """Catches pinned/backtest requests reading mutable canonical or provider data."""
+    snapshot = _SnapshotStore()
+    provider = _Provider("bloomberg")
+    canonical = _CanonicalStore(_version(pinned_request, available_at=NOW))
+
+    result = _coordinator(
+        contract, canonical, {"bloomberg": provider}, snapshot_store=snapshot
+    ).history(pinned_request)
+
+    assert result.status is DataStatus.VALID
+    assert result.snapshot_id == pinned_request.snapshot_id
+    assert snapshot.read_calls == 1
+    assert canonical.read_calls == 0
+    assert provider.fetch_calls == 0
+
+
+def test_backtest_without_pinned_snapshot_is_unavailable_without_live_io(contract, history_request):
+    """Catches an unpinned backtest silently reading today's mutable data."""
+    request = replace(history_request, policy=AccessPolicy.BACKTEST, knowledge_cutoff=NOW)
+    provider = _Provider("bloomberg")
+    canonical = _CanonicalStore(_version(request, available_at=NOW))
+
+    result = _coordinator(contract, canonical, {"bloomberg": provider}).history(request)
+
+    assert result.status is DataStatus.UNAVAILABLE
+    assert any(w.code == "BACKTEST_SNAPSHOT_REQUIRED" for w in result.warnings)
+    assert canonical.read_calls == 0
+    assert provider.fetch_calls == 0
+
+
+def test_snapshot_newer_than_knowledge_cutoff_is_rejected_without_live_io(contract, history_request):
+    """Catches point-in-time reads seeing snapshot evidence created after their cutoff."""
+    request = replace(
+        history_request, policy=AccessPolicy.BACKTEST, snapshot_id="a" * 64,
+        knowledge_cutoff=NOW - timedelta(days=2),
+    )
+    snapshot = _SnapshotStore()
+    provider = _Provider("bloomberg")
+
+    result = _coordinator(
+        contract, _CanonicalStore(), {"bloomberg": provider}, snapshot_store=snapshot
+    ).history(request)
+
+    assert result.status is DataStatus.UNAVAILABLE
+    assert any(w.code == "SNAPSHOT_AFTER_KNOWLEDGE_CUTOFF" for w in result.warnings)
+    assert provider.fetch_calls == 0
+
+
+def test_fresh_canonical_slice_is_revalidated_against_active_contract(contract, history_request):
+    """Catches persisted quality flags bypassing validation of the exact requested slice."""
+    frame = _canonical_frame()
+    frame["close_price"] = pd.Series([None, None], dtype="Float64")
+    invalid = _version(
+        history_request, available_at=NOW - timedelta(minutes=5), frame=frame
+    )
+    provider = _Provider("bloomberg", error=ProviderUnavailableError("offline"))
+    alerts = _Alerts()
+
+    result = _coordinator(
+        contract, _CanonicalStore(invalid), {"bloomberg": provider}, alerts=alerts
+    ).history(history_request)
+
+    assert result.status is DataStatus.INVALID
+    assert any(w.code == "NULL_LIMIT_EXCEEDED" for w in result.warnings)
+    assert any(issue.code == "NULL_LIMIT_EXCEEDED" for issue in alerts.issues)
+
+
+@pytest.mark.parametrize("wrong_attribute", ["dataset_id", "contract_version"])
+def test_canonical_identity_must_match_active_contract(
+    contract, history_request, wrong_attribute
+):
+    """Catches a foreign dataset/schema version being served under today's contract."""
+    version = _version(history_request, available_at=NOW - timedelta(minutes=5))
+    object.__setattr__(
+        version, wrong_attribute,
+        "market.other" if wrong_attribute == "dataset_id" else 2,
+    )
+    provider = _Provider("bloomberg", error=ProviderUnavailableError("offline"))
+
+    result = _coordinator(contract, _CanonicalStore(version), {"bloomberg": provider}).history(
+        history_request
+    )
+
+    assert result.status is DataStatus.INVALID
+    assert any(w.code == "CANONICAL_CONTRACT_MISMATCH" for w in result.warnings)
+
+
+def test_refresh_fetches_all_canonical_fields_then_projects_public_request(history_request):
+    """Catches a close-only request publishing nulls for other required canonical fields."""
+    contract = DatasetContract(
+        dataset_id="market.daily_prices", version=1,
+        canonical_fields=("close_price", "open_price"),
+        required_fields=("close_price", "open_price"),
+        natural_key=("symbol", "trade_date", "field"), frequency="business_daily",
+        freshness_target_seconds=3_600, maximum_usable_age_seconds=86_400,
+        minimum_coverage=1.0, duplicate_policy="reject",
+        null_limits={"close_price": 0.0, "open_price": 0.0},
+        provider_priority=("bloomberg",), reconciliation_tolerance_bps=5.0,
+        timezone="UTC", manual_override_allowed=True,
+    )
+    frame = pd.DataFrame(
+        {
+            ("SPX Index", "close_price"): [6310.0, 6335.0],
+            ("SPX Index", "open_price"): [6290.0, 6320.0],
+        },
+        index=pd.to_datetime(["2026-07-20", "2026-07-21"]),
+    )
+    provider = _Provider("bloomberg", frame=frame)
+    store = _CanonicalStore()
+
+    result = _coordinator(contract, store, {"bloomberg": provider}).history(history_request)
+
+    assert provider.fetch_calls == 1
+    assert store.published[0].request.fields == ("close_price", "open_price")
+    assert not store.published[0].frame[["close_price", "open_price"]].isna().any().any()
+    assert result.status is DataStatus.VALID
+    assert result.data is not None and result.data.columns.tolist() == ["SPX Index"]

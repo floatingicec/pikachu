@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from concurrent.futures import Future, TimeoutError as FutureTimeoutError
-from dataclasses import dataclass
+from concurrent.futures import Executor, Future, ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from threading import RLock
+from threading import Event, RLock
 from typing import Callable, Mapping
 import uuid
 
@@ -15,7 +15,13 @@ from .contracts import DatasetContract, DatasetRegistry
 from .providers import MarketDataProvider, ProviderBatch
 from .quality import AlertManager, DataIssue, QualityEngine, ValidationReport
 from .requests import HistoryRequest
-from .storage import CanonicalBatch, CanonicalMarketStore, CanonicalVersion, RawStore
+from .storage import (
+    CanonicalBatch,
+    CanonicalMarketStore,
+    CanonicalVersion,
+    RawStore,
+    SnapshotStore,
+)
 from .types import DataLineage, DataResult, DataStatus, DataWarning
 
 
@@ -26,6 +32,7 @@ def _utc_now() -> datetime:
 @dataclass
 class _Flight:
     future: Future[DataResult[pd.DataFrame]]
+    cancelled: Event
     participants: int = 0
 
 
@@ -48,10 +55,13 @@ class QueryCoordinator:
         quality_engine: QualityEngine,
         alerts: AlertManager,
         calendar: Callable[[HistoryRequest, DatasetContract], object],
+        snapshot_store: SnapshotStore | None = None,
+        executor: Executor | None = None,
         clock: Callable[[], datetime] = _utc_now,
         breaker_failure_threshold: int = 3,
         breaker_cooldown_seconds: float = 60.0,
         wait_timeout_seconds: float = 30.0,
+        max_refresh_workers: int = 4,
     ) -> None:
         if not isinstance(registry, DatasetRegistry):
             raise TypeError("registry must be a DatasetRegistry")
@@ -59,6 +69,8 @@ class QueryCoordinator:
             raise ValueError("breaker_failure_threshold must be positive")
         if breaker_cooldown_seconds < 0 or wait_timeout_seconds <= 0:
             raise ValueError("breaker cooldown and wait timeout must be bounded")
+        if max_refresh_workers < 1:
+            raise ValueError("max_refresh_workers must be positive")
         self._registry = registry
         self._providers = dict(providers)
         self._canonical_store = canonical_store
@@ -66,6 +78,10 @@ class QueryCoordinator:
         self._quality = quality_engine
         self._alerts = alerts
         self._calendar = calendar
+        self._snapshot_store = snapshot_store
+        self._executor = executor or ThreadPoolExecutor(
+            max_workers=max_refresh_workers, thread_name_prefix="data-refresh"
+        )
         self._clock = clock
         self._breaker_threshold = breaker_failure_threshold
         self._breaker_cooldown = float(breaker_cooldown_seconds)
@@ -78,53 +94,128 @@ class QueryCoordinator:
         if not isinstance(request, HistoryRequest):
             raise TypeError("request must be a HistoryRequest")
         contract = self._registry.for_history(request)
+        if (
+            request.policy.value == "BACKTEST"
+            or request.snapshot_id is not None
+            or request.knowledge_cutoff is not None
+        ):
+            return self._snapshot_history(request, contract)
+
         now = self._now()
-        current = self._read_canonical(request)
-        if current is not None and self._is_current(current, contract, now):
-            return self._version_result(current, request, now)
+        correlation_id = uuid.uuid4().hex
+        prior_warnings: list[DataWarning] = []
+        invalid_report: ValidationReport | None = None
+        try:
+            current = self._canonical_store.read_history(request)
+        except Exception as exc:
+            current = None
+            warning = DataWarning(
+                code="CANONICAL_READ_FAILED",
+                message=f"canonical read failed; attempting provider recovery: {exc}",
+                severity="critical",
+            )
+            prior_warnings.append(warning)
+            self._record_issue(
+                contract, warning.code, warning.severity, warning.message, request, correlation_id
+            )
+
+        current_report: ValidationReport | None = None
+        if current is not None:
+            current_report = self._validate_version(current, request, contract, correlation_id)
+            if current_report.status is DataStatus.INVALID:
+                invalid_report = current_report
+                prior_warnings.extend(_issue_warnings(current_report))
+            elif self._is_current(current, current_report, contract, now):
+                result = self._version_result(current, request, now, current_report)
+                if prior_warnings:
+                    return _replace_result(
+                        result, DataStatus.DEGRADED,
+                        tuple(prior_warnings) + result.warnings, correlation_id,
+                    )
+                return result
 
         key = self._request_key(contract, request)
         with self._lock:
             flight = self._flights.get(key)
-            leader = flight is None
             if flight is None:
-                flight = _Flight(Future())
+                cancelled = Event()
+                future = self._executor.submit(
+                    self._run_refresh,
+                    request,
+                    contract,
+                    current if current_report is not None and current_report.status is not DataStatus.INVALID else None,
+                    current_report if current_report is not None and current_report.status is not DataStatus.INVALID else None,
+                    now,
+                    tuple(prior_warnings),
+                    invalid_report,
+                    cancelled,
+                )
+                flight = _Flight(future=future, cancelled=cancelled)
                 self._flights[key] = flight
             flight.participants += 1
 
-        if leader:
-            try:
-                outcome = self._refresh(request, contract, current, now)
-            except Exception as exc:  # coordinator boundaries must return typed results
-                outcome = self._failed_result(
-                    request, contract, current, now, "REFRESH_COORDINATION_FAILED", str(exc)
-                )
-            flight.future.set_result(outcome)
-
         try:
             result = flight.future.result(timeout=self._wait_timeout)
-            return _copy_result(result)
+            return _project_result(result, request)
         except FutureTimeoutError:
+            flight.cancelled.set()
             return self._failed_result(
-                request, contract, current, self._now(), "REFRESH_WAIT_TIMEOUT",
+                request, contract, None, None, self._now(), "REFRESH_WAIT_TIMEOUT",
                 "timed out waiting for the in-flight refresh",
+            )
+        except Exception as exc:
+            flight.cancelled.set()
+            return self._failed_result(
+                request, contract, None, None, self._now(), "REFRESH_COORDINATION_FAILED", str(exc)
             )
         finally:
             with self._lock:
                 flight.participants -= 1
-                if flight.participants == 0 and flight.future.done():
-                    self._flights.pop(key, None)
+                if flight.participants == 0:
+                    if not flight.future.done():
+                        flight.cancelled.set()
+                    if self._flights.get(key) is flight:
+                        self._flights.pop(key, None)
+
+    def _run_refresh(
+        self,
+        request: HistoryRequest,
+        contract: DatasetContract,
+        fallback: CanonicalVersion | None,
+        fallback_report: ValidationReport | None,
+        started_at: datetime,
+        prior_warnings: tuple[DataWarning, ...],
+        invalid_report: ValidationReport | None,
+        cancelled: Event,
+    ) -> DataResult[pd.DataFrame]:
+        try:
+            return self._refresh(
+                request, contract, fallback, fallback_report, started_at,
+                prior_warnings=prior_warnings, invalid_report=invalid_report,
+                cancelled=cancelled,
+            )
+        except Exception as exc:  # executor boundaries always resolve to typed results
+            return self._failed_result(
+                request, contract, fallback, fallback_report, self._now(),
+                "REFRESH_COORDINATION_FAILED", str(exc), prior_warnings=prior_warnings,
+            )
 
     def _refresh(
         self,
         request: HistoryRequest,
         contract: DatasetContract,
         fallback: CanonicalVersion | None,
+        fallback_report: ValidationReport | None,
         started_at: datetime,
+        *,
+        prior_warnings: tuple[DataWarning, ...] = (),
+        invalid_report: ValidationReport | None = None,
+        cancelled: Event,
     ) -> DataResult[pd.DataFrame]:
         correlation_id = uuid.uuid4().hex
-        warnings: list[DataWarning] = []
-        saw_invalid: ValidationReport | None = None
+        warnings: list[DataWarning] = list(prior_warnings)
+        saw_invalid: ValidationReport | None = invalid_report
+        canonical_request = replace(request, fields=contract.canonical_fields)
 
         for position, provider_name in enumerate(contract.provider_priority):
             provider = self._providers.get(provider_name)
@@ -137,13 +228,17 @@ class QueryCoordinator:
                 )
                 continue
             if self._breaker_open(provider_name, "fetch_history", started_at):
-                code = "PRIMARY_REFRESH_FAILED" if position == 0 else "PROVIDER_REFRESH_FAILED"
-                warnings.append(
-                    self._provider_warning(provider_name, "provider circuit breaker is open", code)
+                warning = self._provider_warning(
+                    provider_name, "provider circuit breaker is open", "PROVIDER_BREAKER_OPEN"
+                )
+                warnings.append(warning)
+                self._record_issue(
+                    contract, warning.code, warning.severity, warning.message,
+                    request, correlation_id,
                 )
                 continue
             try:
-                batch = provider.fetch_history(request)
+                batch = provider.fetch_history(canonical_request)
             except Exception as exc:
                 self._breaker_failure(provider_name, "fetch_history", self._now())
                 code = "PRIMARY_REFRESH_FAILED" if position == 0 else "PROVIDER_REFRESH_FAILED"
@@ -156,13 +251,19 @@ class QueryCoordinator:
             self._breaker_success(provider_name, "fetch_history")
 
             try:
+                if cancelled.is_set():
+                    return self._failed_result(
+                        request, contract, fallback, fallback_report, self._now(),
+                        "REFRESH_WAIT_TIMEOUT", "refresh completed after its caller deadline",
+                        prior_warnings=tuple(warnings), correlation_id=correlation_id,
+                    )
                 receipt = self._raw_store.write_batch(batch)
                 canonical = _normalize_history(batch, contract)
                 report = self._quality.validate(
                     canonical,
                     contract,
-                    self._calendar(request, contract),
-                    requested_symbols=request.symbols,
+                    self._calendar(canonical_request, contract),
+                    requested_symbols=canonical_request.symbols,
                     correlation_id=correlation_id,
                 )
                 for issue in report.issues:
@@ -172,10 +273,18 @@ class QueryCoordinator:
                     warnings.extend(_issue_warnings(report))
                     continue
 
+                if cancelled.is_set():
+                    return self._failed_result(
+                        request, contract, fallback, fallback_report, self._now(),
+                        "REFRESH_WAIT_TIMEOUT", "refresh exceeded its caller deadline before publication",
+                        prior_warnings=tuple(warnings) + _issue_warnings(report),
+                        correlation_id=correlation_id,
+                    )
+
                 available_at = batch.provider_timestamp or batch.received_at
                 published = self._canonical_store.publish_version(
                     CanonicalBatch(
-                        request=request,
+                        request=canonical_request,
                         frame=canonical,
                         source=batch.provider,
                         contract_version=contract.version,
@@ -189,7 +298,8 @@ class QueryCoordinator:
                         dataset_id=contract.dataset_id,
                     )
                 )
-                result = self._version_result(published, request, self._now())
+                result = self._version_result(published, request, self._now(), report)
+                warnings.extend(_issue_warnings(report))
                 if position or warnings or result.status is DataStatus.DEGRADED:
                     warning = DataWarning(
                         code="FALLBACK_PROVIDER_USED" if position else "REFRESH_DEGRADED",
@@ -212,7 +322,7 @@ class QueryCoordinator:
                 )
                 self._record_issue(contract, code, "warning", message, request, correlation_id)
 
-        if self._is_usable_fallback(fallback, contract, self._now()):
+        if self._is_usable_fallback(fallback, fallback_report, contract, self._now()):
             warning = DataWarning(
                 code="STALE_FALLBACK_USED",
                 message="latest refresh failed; using the freshest validated canonical version",
@@ -221,7 +331,7 @@ class QueryCoordinator:
             )
             warnings.append(warning)
             self._record_issue(contract, warning.code, "warning", warning.message, request, correlation_id)
-            result = self._version_result(fallback, request, self._now())
+            result = self._version_result(fallback, request, self._now(), fallback_report)
             return _replace_result(result, DataStatus.DEGRADED, tuple(warnings), correlation_id)
 
         if saw_invalid is not None:
@@ -231,7 +341,7 @@ class QueryCoordinator:
                 warnings=tuple(warnings) or _issue_warnings(saw_invalid), correlation_id=correlation_id,
             )
         return self._failed_result(
-            request, contract, fallback, self._now(), "DATA_UNAVAILABLE",
+            request, contract, fallback, fallback_report, self._now(), "DATA_UNAVAILABLE",
             "no provider or canonical version satisfies the usability contract",
             prior_warnings=tuple(warnings), correlation_id=correlation_id,
         )
@@ -241,6 +351,7 @@ class QueryCoordinator:
         request: HistoryRequest,
         contract: DatasetContract,
         fallback: CanonicalVersion | None,
+        fallback_report: ValidationReport | None,
         now: datetime,
         code: str,
         message: str,
@@ -249,10 +360,10 @@ class QueryCoordinator:
         correlation_id: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         correlation_id = correlation_id or uuid.uuid4().hex
-        if self._is_usable_fallback(fallback, contract, now):
+        if self._is_usable_fallback(fallback, fallback_report, contract, now):
             warning = DataWarning(code=code, message=message, severity="warning")
             self._record_issue(contract, code, "warning", message, request, correlation_id)
-            result = self._version_result(fallback, request, now)
+            result = self._version_result(fallback, request, now, fallback_report)
             return _replace_result(
                 result, DataStatus.DEGRADED, prior_warnings + (warning,), correlation_id
             )
@@ -263,35 +374,195 @@ class QueryCoordinator:
             warnings=prior_warnings + (warning,), correlation_id=correlation_id,
         )
 
-    def _read_canonical(self, request: HistoryRequest) -> CanonicalVersion | None:
+    def _snapshot_history(
+        self, request: HistoryRequest, contract: DatasetContract
+    ) -> DataResult[pd.DataFrame]:
+        correlation_id = uuid.uuid4().hex
+        now = self._now()
+        if request.snapshot_id is None:
+            return self._snapshot_failure(
+                request, contract, "BACKTEST_SNAPSHOT_REQUIRED",
+                "point-in-time history requires an explicitly pinned snapshot_id",
+                correlation_id, now,
+            )
+        if self._snapshot_store is None:
+            return self._snapshot_failure(
+                request, contract, "SNAPSHOT_STORE_UNAVAILABLE",
+                "the pinned snapshot store is not configured", correlation_id, now,
+            )
         try:
-            return self._canonical_store.read_history(request)
-        except Exception:
-            return None
+            manifest = self._snapshot_store.resolve(request.snapshot_id)
+            if (
+                manifest.dataset_id != contract.dataset_id
+                or manifest.contract_version != contract.version
+            ):
+                return self._snapshot_failure(
+                    request, contract, "SNAPSHOT_CONTRACT_MISMATCH",
+                    "the pinned snapshot does not match the active dataset contract",
+                    correlation_id, now,
+                )
+            if (
+                request.knowledge_cutoff is not None
+                and manifest.created_at > request.knowledge_cutoff
+            ):
+                return self._snapshot_failure(
+                    request, contract, "SNAPSHOT_AFTER_KNOWLEDGE_CUTOFF",
+                    "the pinned snapshot was created after the request knowledge cutoff",
+                    correlation_id, now,
+                )
+            canonical_request = replace(request, fields=contract.canonical_fields)
+            frame = self._snapshot_store.read_history(request.snapshot_id, canonical_request)
+            report = self._validate_frame(
+                frame, canonical_request, contract, correlation_id
+            )
+        except Exception as exc:
+            return self._snapshot_failure(
+                request, contract, "SNAPSHOT_READ_FAILED",
+                f"the pinned snapshot could not be read and verified: {exc}",
+                correlation_id, now,
+            )
+
+        warnings = _issue_warnings(report)
+        lineage = DataLineage(
+            dataset_id=manifest.dataset_id,
+            dataset_version=manifest.dataset_version,
+            contract_version=manifest.contract_version,
+            source="snapshot",
+            available_at=manifest.created_at,
+            raw_uri=str(manifest.path),
+            content_hash=manifest.content_hash,
+        )
+        return DataResult(
+            data=(
+                _public_history(frame, request)
+                if report.status in (DataStatus.VALID, DataStatus.DEGRADED)
+                else None
+            ),
+            status=report.status,
+            source="snapshot",
+            as_of=manifest.created_at,
+            retrieved_at=now,
+            coverage=report.coverage,
+            freshness_seconds=max(0.0, (now - manifest.created_at).total_seconds()),
+            missing=report.missing,
+            warnings=warnings,
+            lineage=(lineage,),
+            snapshot_id=manifest.snapshot_id,
+            correlation_id=correlation_id,
+        )
+
+    def _snapshot_failure(
+        self,
+        request: HistoryRequest,
+        contract: DatasetContract,
+        code: str,
+        message: str,
+        correlation_id: str,
+        now: datetime,
+    ) -> DataResult[pd.DataFrame]:
+        warning = DataWarning(code=code, message=message, severity="critical")
+        self._record_issue(contract, code, "critical", message, request, correlation_id)
+        return DataResult(
+            data=None, status=DataStatus.UNAVAILABLE, retrieved_at=now,
+            warnings=(warning,), snapshot_id=request.snapshot_id,
+            correlation_id=correlation_id,
+        )
+
+    def _validate_version(
+        self,
+        version: CanonicalVersion,
+        request: HistoryRequest,
+        contract: DatasetContract,
+        correlation_id: str,
+    ) -> ValidationReport:
+        if (
+            version.dataset_id != contract.dataset_id
+            or version.contract_version != contract.version
+        ):
+            now = self._now()
+            issue = DataIssue(
+                issue_id=uuid.uuid4().hex,
+                dataset_id=contract.dataset_id,
+                code="CANONICAL_CONTRACT_MISMATCH",
+                severity="critical",
+                message="canonical version identity does not match the active dataset contract",
+                symbols=request.symbols,
+                affected_dates=(),
+                fields=request.fields,
+                first_seen=now,
+                last_seen=now,
+                correlation_id=correlation_id,
+            )
+            self._alerts.record(issue)
+            return ValidationReport(
+                status=DataStatus.INVALID, coverage=0.0, missing=(), issues=(issue,)
+            )
+        canonical_request = replace(request, fields=contract.canonical_fields)
+        return self._validate_frame(
+            _canonical_slice(version.frame, canonical_request),
+            canonical_request,
+            contract,
+            correlation_id,
+        )
+
+    def _validate_frame(
+        self,
+        frame: pd.DataFrame,
+        request: HistoryRequest,
+        contract: DatasetContract,
+        correlation_id: str,
+    ) -> ValidationReport:
+        report = self._quality.validate(
+            frame,
+            contract,
+            self._calendar(request, contract),
+            requested_symbols=request.symbols,
+            correlation_id=correlation_id,
+        )
+        for issue in report.issues:
+            self._alerts.record(issue)
+        return report
 
     @staticmethod
     def _age(version: CanonicalVersion, now: datetime) -> float:
         return max(0.0, (now - version.available_at).total_seconds())
 
-    def _is_current(self, version: CanonicalVersion, contract: DatasetContract, now: datetime) -> bool:
+    def _is_current(
+        self,
+        version: CanonicalVersion,
+        report: ValidationReport,
+        contract: DatasetContract,
+        now: datetime,
+    ) -> bool:
         return (
             version.quality_status in (DataStatus.VALID, DataStatus.DEGRADED)
-            and version.coverage >= contract.minimum_coverage
+            and report.status in (DataStatus.VALID, DataStatus.DEGRADED)
+            and report.coverage >= contract.minimum_coverage
             and self._age(version, now) <= contract.freshness_target_seconds
         )
 
     def _is_usable_fallback(
-        self, version: CanonicalVersion | None, contract: DatasetContract, now: datetime
+        self,
+        version: CanonicalVersion | None,
+        report: ValidationReport | None,
+        contract: DatasetContract,
+        now: datetime,
     ) -> bool:
         return bool(
             version is not None
+            and report is not None
             and version.quality_status in (DataStatus.VALID, DataStatus.DEGRADED)
-            and version.coverage >= contract.minimum_coverage
+            and report.status in (DataStatus.VALID, DataStatus.DEGRADED)
+            and report.coverage >= contract.minimum_coverage
             and self._age(version, now) <= contract.maximum_usable_age_seconds
         )
 
     def _version_result(
-        self, version: CanonicalVersion, request: HistoryRequest, retrieved_at: datetime
+        self,
+        version: CanonicalVersion,
+        request: HistoryRequest,
+        retrieved_at: datetime,
+        report: ValidationReport | None,
     ) -> DataResult[pd.DataFrame]:
         age = self._age(version, retrieved_at)
         lineage = DataLineage(
@@ -303,9 +574,19 @@ class QueryCoordinator:
             raw_uri=version.raw_uri,
             content_hash=version.content_hash,
         )
-        warnings: tuple[DataWarning, ...] = ()
-        if version.quality_status is DataStatus.DEGRADED:
-            warnings = (
+        warnings = _issue_warnings(report) if report is not None else ()
+        status = version.quality_status
+        coverage = version.coverage
+        missing: tuple[str, ...] = ()
+        if report is not None:
+            coverage = report.coverage
+            missing = report.missing
+            if report.status is DataStatus.INVALID:
+                status = DataStatus.INVALID
+            elif report.status is DataStatus.DEGRADED:
+                status = DataStatus.DEGRADED
+        if version.quality_status is DataStatus.DEGRADED and not warnings:
+            warnings += (
                 DataWarning(
                     code="CANONICAL_DATA_DEGRADED",
                     message="the current canonical version carries a degraded quality status",
@@ -315,12 +596,13 @@ class QueryCoordinator:
             )
         return DataResult(
             data=_public_history(version.frame, request),
-            status=version.quality_status,
+            status=status,
             source=version.source,
             as_of=version.provider_timestamp or version.available_at,
             retrieved_at=retrieved_at,
-            coverage=version.coverage,
+            coverage=coverage,
             freshness_seconds=age,
+            missing=missing,
             warnings=warnings,
             lineage=(lineage,),
         )
@@ -334,7 +616,8 @@ class QueryCoordinator:
     @staticmethod
     def _request_key(contract: DatasetContract, request: HistoryRequest) -> tuple[object, ...]:
         return (
-            contract.dataset_id, contract.version, request.symbols, request.fields,
+            contract.dataset_id, contract.version,
+            tuple(sorted(request.symbols)), tuple(sorted(request.fields)),
             request.start, request.end, request.frequency, request.policy,
             request.snapshot_id, request.knowledge_cutoff,
         )
@@ -473,6 +756,22 @@ def _public_history(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFram
     return result.copy(deep=True)
 
 
+def _canonical_slice(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFrame:
+    """Return only the requested symbol/date/field slice for active-contract validation."""
+    sliced = frame.copy(deep=True)
+    required = {"symbol", "trade_date", "field"}
+    if not required.issubset(sliced.columns):
+        return sliced
+    dates = pd.to_datetime(sliced["trade_date"], errors="coerce")
+    mask = (
+        sliced["symbol"].astype(str).isin(request.symbols)
+        & sliced["field"].astype(str).isin(request.fields)
+        & dates.dt.date.ge(request.start)
+        & dates.dt.date.le(request.end)
+    )
+    return sliced.loc[mask].copy(deep=True)
+
+
 def _issue_warnings(report: ValidationReport) -> tuple[DataWarning, ...]:
     return tuple(
         DataWarning(
@@ -501,3 +800,27 @@ def _replace_result(
 
 def _copy_result(result: DataResult[pd.DataFrame]) -> DataResult[pd.DataFrame]:
     return _replace_result(result, result.status, result.warnings, result.correlation_id)
+
+
+def _project_result(
+    result: DataResult[pd.DataFrame], request: HistoryRequest
+) -> DataResult[pd.DataFrame]:
+    """Give each single-flight participant its own requested presentation order."""
+    copied = _copy_result(result)
+    if copied.data is None:
+        return copied
+    data = copied.data
+    if len(request.fields) == 1:
+        data = data.reindex(columns=list(request.symbols))
+    else:
+        columns = pd.MultiIndex.from_product(
+            (request.symbols, request.fields), names=("symbol", "field")
+        )
+        data = data.reindex(columns=columns)
+    return DataResult(
+        data=data.copy(deep=True), status=copied.status, source=copied.source,
+        as_of=copied.as_of, retrieved_at=copied.retrieved_at,
+        coverage=copied.coverage, freshness_seconds=copied.freshness_seconds,
+        missing=copied.missing, warnings=copied.warnings, lineage=copied.lineage,
+        snapshot_id=copied.snapshot_id, correlation_id=copied.correlation_id,
+    )

@@ -5,6 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Event, Lock
+import time
 
 import pandas as pd
 import pytest
@@ -162,7 +163,128 @@ def test_storage_read_failure_still_attempts_provider_refresh(contract, history_
     provider = _Provider("bloomberg")
     store = BrokenStore()
 
-    result = _coordinator(contract, store, {"bloomberg": provider}).history(history_request)
+    alerts = _Alerts()
+    result = _coordinator(
+        contract, store, {"bloomberg": provider}, alerts=alerts
+    ).history(history_request)
 
     assert provider.fetch_calls == 1
-    assert result.status is DataStatus.VALID
+    assert result.status is DataStatus.DEGRADED
+    assert any(w.code == "CANONICAL_READ_FAILED" and w.severity == "critical" for w in result.warnings)
+    assert any(issue.code == "CANONICAL_READ_FAILED" for issue in alerts.issues)
+
+
+def test_open_breaker_is_recorded_as_quality_issue(contract, history_request):
+    """Catches breaker-open skipped refreshes disappearing from the issue ledger."""
+    primary = _Provider("bloomberg", error=ProviderUnavailableError("offline"))
+    secondary = _Provider("wind", error=ProviderUnavailableError("offline"))
+    alerts = _Alerts()
+    coordinator = _coordinator(
+        contract, _CanonicalStore(), {"bloomberg": primary, "wind": secondary}, alerts=alerts
+    )
+
+    coordinator.history(history_request)
+    coordinator.history(history_request)
+
+    assert any(issue.code == "PROVIDER_BREAKER_OPEN" for issue in alerts.issues)
+
+
+def test_degraded_quality_result_includes_concrete_issue_warning(contract, history_request):
+    """Catches a non-valid result showing only a generic banner with no actionable issue."""
+    class DegradedQuality:
+        def validate(self, frame, resolved, calendar, **kwargs):
+            issue = DataIssue(
+                issue_id="coverage-gap", dataset_id=resolved.dataset_id,
+                code="MISSING_EXPECTED_ROWS", severity="warning",
+                message="one expected date is missing", symbols=("SPX Index",),
+                affected_dates=("2026-07-21",), fields=("close_price",),
+                first_seen=NOW, last_seen=NOW,
+                correlation_id=kwargs["correlation_id"],
+            )
+            return ValidationReport(
+                status=DataStatus.DEGRADED, coverage=0.999, missing=("2026-07-21",),
+                issues=(issue,),
+            )
+
+    result = _coordinator(
+        contract, _CanonicalStore(), {"bloomberg": _Provider("bloomberg")},
+        quality_engine=DegradedQuality(),
+    ).history(history_request)
+
+    assert result.status is DataStatus.DEGRADED
+    assert any(w.code == "MISSING_EXPECTED_ROWS" for w in result.warnings)
+
+
+def test_symbol_and_field_order_share_flight_but_each_caller_keeps_requested_order(
+    contract, history_request
+):
+    """Catches equivalent set requests duplicating refresh or inheriting the leader's display order."""
+    contract = DatasetContract(
+        dataset_id=contract.dataset_id, version=contract.version,
+        canonical_fields=("close_price", "open_price"), required_fields=("close_price", "open_price"),
+        natural_key=contract.natural_key, frequency=contract.frequency,
+        freshness_target_seconds=contract.freshness_target_seconds,
+        maximum_usable_age_seconds=contract.maximum_usable_age_seconds,
+        minimum_coverage=contract.minimum_coverage, duplicate_policy=contract.duplicate_policy,
+        null_limits={"close_price": 0.0, "open_price": 0.0},
+        provider_priority=("bloomberg",),
+        reconciliation_tolerance_bps=contract.reconciliation_tolerance_bps,
+        timezone=contract.timezone, manual_override_allowed=contract.manual_override_allowed,
+    )
+    frame = pd.DataFrame(
+        {
+            ("SPX Index", "close_price"): [10.0, 11.0],
+            ("SPX Index", "open_price"): [9.0, 10.0],
+            ("NDX Index", "close_price"): [20.0, 21.0],
+            ("NDX Index", "open_price"): [19.0, 20.0],
+        }, index=pd.to_datetime(["2026-07-20", "2026-07-21"]),
+    )
+    provider = _BlockingProvider()
+    provider.frame = frame
+    first = HistoryRequest(
+        symbols=("SPX Index", "NDX Index"), fields=("close_price", "open_price"),
+        start=history_request.start, end=history_request.end,
+    )
+    second = HistoryRequest(
+        symbols=("NDX Index", "SPX Index"), fields=("open_price", "close_price"),
+        start=history_request.start, end=history_request.end,
+    )
+    coordinator = _coordinator(contract, _CanonicalStore(), {"bloomberg": provider})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        one = pool.submit(coordinator.history, first)
+        assert provider.started.wait(timeout=5)
+        two = pool.submit(coordinator.history, second)
+        provider.release.set()
+        first_result, second_result = one.result(timeout=5), two.result(timeout=5)
+
+    assert provider.fetch_calls == 1
+    assert first_result.data is not None and second_result.data is not None
+    assert first_result.data.columns.tolist() == [
+        ("SPX Index", "close_price"), ("SPX Index", "open_price"),
+        ("NDX Index", "close_price"), ("NDX Index", "open_price"),
+    ]
+    assert second_result.data.columns.tolist() == [
+        ("NDX Index", "open_price"), ("NDX Index", "close_price"),
+        ("SPX Index", "open_price"), ("SPX Index", "close_price"),
+    ]
+
+
+def test_leader_timeout_is_bounded_and_late_refresh_cannot_publish(contract, history_request):
+    """Catches the leader blocking indefinitely and a timed-out refresh publishing later."""
+    provider = _BlockingProvider()
+    store = _CanonicalStore()
+    coordinator = _coordinator(
+        contract, store, {"bloomberg": provider}, wait_timeout_seconds=0.05
+    )
+
+    started = time.monotonic()
+    result = coordinator.history(history_request)
+    elapsed = time.monotonic() - started
+    provider.release.set()
+    time.sleep(0.1)
+
+    assert elapsed < 0.5
+    assert result.status is DataStatus.UNAVAILABLE
+    assert any(w.code == "REFRESH_WAIT_TIMEOUT" for w in result.warnings)
+    assert store.published == []
