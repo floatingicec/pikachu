@@ -1,0 +1,146 @@
+"""Typed access to stored analytical and derived datasets."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Callable, Mapping, Protocol
+
+from sqlalchemy import text
+
+from .requests import DatasetRequest
+from .types import DataResult, DataStatus, DataWarning
+
+if TYPE_CHECKING:
+    import pandas as pd
+    from sqlalchemy.engine import Engine
+
+
+_DATASET_QUERIES = {
+    "analytics.fx_carry.latest": """
+        WITH ranked AS (
+            SELECT pair, analysis_date, carry_bps, carry_zscore,
+                   fwd_zscore, basis_zscore,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY pair ORDER BY analysis_date DESC
+                   ) AS row_number
+            FROM fx_carry_analysis
+        )
+        SELECT pair, analysis_date, carry_bps, carry_zscore,
+               fwd_zscore, basis_zscore
+        FROM ranked
+        WHERE row_number = 1
+        ORDER BY carry_zscore DESC
+    """,
+    "analytics.fx_signals.recent": """
+        SELECT timestamp, pair, direction, strategy, confidence,
+               entry_price, is_optimal, forward_pips_pnl
+        FROM fx_signal_log
+        ORDER BY timestamp DESC
+        LIMIT :limit
+    """,
+}
+
+
+class DatasetRepository(Protocol):
+    """Storage boundary for registered analytical datasets."""
+
+    def load(self, request: DatasetRequest) -> pd.DataFrame: ...
+
+
+class SQLDatasetRepository:
+    """Read allow-listed analytical datasets through a supplied SQL engine."""
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def load(self, request: DatasetRequest) -> pd.DataFrame:
+        import pandas as pd
+
+        try:
+            statement = _DATASET_QUERIES[request.dataset_id]
+        except KeyError as exc:
+            raise LookupError(f"dataset is not registered: {request.dataset_id}") from exc
+        params: dict[str, object] = {}
+        if request.dataset_id == "analytics.fx_signals.recent":
+            params["limit"] = _bounded_limit(request.filters.get("limit", 200))
+        return pd.read_sql(text(statement), self._engine, params=params)
+
+
+class DatasetService:
+    """Return stored datasets with explicit availability and warning metadata."""
+
+    def __init__(self, repository: DatasetRepository) -> None:
+        self._repository = repository
+
+    def load(
+        self,
+        request: DatasetRequest | str,
+        *,
+        filters: Mapping[str, object] | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        if isinstance(request, str):
+            request = DatasetRequest(dataset_id=request, filters=filters or {})
+        elif filters is not None:
+            raise TypeError("filters may only be supplied with a dataset identifier")
+        if not isinstance(request, DatasetRequest):
+            raise TypeError("request must be a DatasetRequest or dataset identifier")
+
+        return _read_result(
+            dataset_id=request.dataset_id,
+            read=lambda: self._repository.load(request),
+        )
+
+
+def _bounded_limit(value: object) -> int:
+    if type(value) is not int:
+        raise ValueError("limit must be an integer")
+    if not 1 <= value <= 10_000:
+        raise ValueError("limit must be between 1 and 10,000")
+    return value
+
+
+def _read_result(
+    *,
+    dataset_id: str,
+    read: Callable[[], pd.DataFrame],
+) -> DataResult[pd.DataFrame]:
+    retrieved_at = datetime.now(timezone.utc)
+    try:
+        frame = read()
+    except Exception as exc:
+        return _unavailable(dataset_id, retrieved_at, type(exc).__name__)
+    if frame is None or frame.empty:
+        return _unavailable(dataset_id, retrieved_at, "empty_result")
+    return DataResult(
+        data=frame,
+        status=DataStatus.VALID,
+        source="canonical",
+        as_of=retrieved_at,
+        retrieved_at=retrieved_at,
+        coverage=1.0,
+    )
+
+
+def _unavailable(
+    dataset_id: str,
+    retrieved_at: datetime,
+    reason: str,
+) -> DataResult[pd.DataFrame]:
+    return DataResult(
+        data=None,
+        status=DataStatus.UNAVAILABLE,
+        source="canonical",
+        retrieved_at=retrieved_at,
+        missing=(dataset_id,),
+        warnings=(
+            DataWarning(
+                code="DATASET_UNAVAILABLE",
+                message=f"Required dataset {dataset_id!r} is unavailable.",
+                severity="critical",
+                details={"dataset_id": dataset_id, "reason": reason},
+            ),
+        ),
+    )
+
+
+__all__ = ["DatasetRepository", "DatasetService", "SQLDatasetRepository"]

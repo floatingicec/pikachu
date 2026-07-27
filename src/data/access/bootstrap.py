@@ -11,10 +11,12 @@ import pandas as pd
 
 from .admin import AdminService
 from .contracts import DatasetRegistry
+from .datasets import DatasetService, SQLDatasetRepository
 from .facade import DAOComponents, DataAccessConfigurationError
 from .providers import BloombergProvider, WindProvider
 from .quality import AlertManager, QualityEngine
 from .query import QueryCoordinator
+from .reference import ReferenceService, SQLReferenceRepository
 from .storage import (
     DataStoreConfigurationError,
     MariaDBMarketStore,
@@ -23,6 +25,7 @@ from .storage import (
     SnapshotStore,
     create_database_engine,
 )
+from .trading import SQLTradingRepository, TradingService
 
 
 _PROJECT_ROOT = Path(__file__).parents[3]
@@ -137,13 +140,22 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
             alerts=alert_manager,
             query=query,
         )
+        reference = ReferenceService(SQLReferenceRepository(engine))
+        datasets = DatasetService(SQLDatasetRepository(engine))
+        trading = TradingService(SQLTradingRepository(engine))
     except DataAccessConfigurationError:
         raise
     except (DataStoreConfigurationError, OSError, TypeError, ValueError) as exc:
         raise DataAccessConfigurationError(
             "could not build the unified data-access component graph"
         ) from exc
-    return DAOComponents(query=query, admin=admin)
+    return DAOComponents(
+        query=query,
+        admin=admin,
+        reference=reference,
+        datasets=datasets,
+        trading=trading,
+    )
 
 
 def _business_calendar(request: object, contract: object) -> pd.DatetimeIndex:

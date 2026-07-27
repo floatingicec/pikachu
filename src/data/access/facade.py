@@ -17,8 +17,17 @@ if TYPE_CHECKING:
     import pandas as pd
 
     from .admin import AdminService
+    from .datasets import DatasetService
     from .quality.models import DataIssue, ValidationReport
-    from .requests import EditRequest, HistoryRequest, RefreshRequest, TableBrowseRequest
+    from .reference import ReferenceService
+    from .requests import (
+        DatasetRequest,
+        EditRequest,
+        HistoryRequest,
+        RefreshRequest,
+        TableBrowseRequest,
+    )
+    from .trading import TradingService
     from .types import AccessPolicy, DataResult, EditResult, RefreshJobResult
 
 
@@ -36,6 +45,9 @@ class DAOComponents:
 
     query: _HistoryQuery
     admin: AdminService | None = None
+    reference: ReferenceService | None = None
+    datasets: DatasetService | None = None
+    trading: TradingService | None = None
 
     def __post_init__(self) -> None:
         if not callable(getattr(self.query, "history", None)):
@@ -56,6 +68,9 @@ class UnifiedDAO:
         self._lock = RLock()
         self.market = _MarketNamespace(self)
         self.admin = _AdminNamespace(self)
+        self.reference = _ReferenceNamespace(self)
+        self.datasets = _DatasetNamespace(self)
+        self.trading = _TradingNamespace(self)
 
     def _get_components(self) -> DAOComponents:
         """Build the graph once, retaining it only after successful construction."""
@@ -194,6 +209,87 @@ class _AdminNamespace:
     def edit(self, request: EditRequest) -> EditResult:
         """Apply an audited manual correction, producing a new published version."""
         return self._get_admin().edit(request)
+
+
+class _ReferenceNamespace:
+    """Instrument and calendar reference data."""
+
+    __slots__ = ("_dao",)
+
+    def __init__(self, dao: UnifiedDAO) -> None:
+        self._dao = dao
+
+    def _get_service(self) -> ReferenceService:
+        service = self._dao._get_components().reference
+        if service is None:
+            raise RuntimeError("ReferenceService is not configured in current DAO components")
+        return service
+
+    def instruments(
+        self,
+        symbols: Sequence[str] = (),
+    ) -> DataResult[pd.DataFrame]:
+        return self._get_service().instruments(symbols)
+
+    def calendar(
+        self,
+        exchange: str = "US",
+        year: int | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        return self._get_service().calendar(
+            exchange,
+            datetime.now().year if year is None else year,
+        )
+
+
+class _DatasetNamespace:
+    """Stored analytical and derived datasets."""
+
+    __slots__ = ("_dao",)
+
+    def __init__(self, dao: UnifiedDAO) -> None:
+        self._dao = dao
+
+    def _get_service(self) -> DatasetService:
+        service = self._dao._get_components().datasets
+        if service is None:
+            raise RuntimeError("DatasetService is not configured in current DAO components")
+        return service
+
+    def load(
+        self,
+        request: DatasetRequest | str,
+        *,
+        filters: Mapping[str, object] | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        return self._get_service().load(request, filters=filters)
+
+
+class _TradingNamespace:
+    """Trading signals and portfolio positions."""
+
+    __slots__ = ("_dao",)
+
+    def __init__(self, dao: UnifiedDAO) -> None:
+        self._dao = dao
+
+    def _get_service(self) -> TradingService:
+        service = self._dao._get_components().trading
+        if service is None:
+            raise RuntimeError("TradingService is not configured in current DAO components")
+        return service
+
+    def signals(
+        self,
+        strategy_id: str | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        return self._get_service().signals(strategy_id)
+
+    def positions(
+        self,
+        portfolio_id: str = "main",
+    ) -> DataResult[pd.DataFrame]:
+        return self._get_service().positions(portfolio_id)
 
 
 __all__ = ["DAOComponents", "DataAccessConfigurationError", "UnifiedDAO"]
