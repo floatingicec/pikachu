@@ -965,17 +965,21 @@ def compute_microstructure(n_clicks, pair, lookback_days):
             df_min = None
             
         if df_min is None or df_min.empty:
-            from sqlalchemy import create_engine, text
-            from src.core.cfg_base import sql_string
             symbols = [f"{clean_pair} Curncy", f"{clean_pair}USD Curncy", f"USD{clean_pair} Curncy", spot_ticker]
             if clean_pair in ["USDCNH", "USDCNY", "CNH", "CNY"]:
                 symbols += ["USDCNH Curncy", "CNH Curncy", "USDCNY Curncy"]
                 
-            engine = create_engine(f"{sql_string}pikachu_v2")
-            start_date_str = start_dt.strftime("%Y-%m-%d")
-            query = text("SELECT trade_date, open_price, high_price, low_price, close_price FROM daily_prices WHERE symbol IN :symbols AND field = 'OHLC' AND trade_date >= :start_date ORDER BY trade_date ASC")
-            with engine.connect() as conn:
-                df_daily = pd.read_sql(query, conn, params={"symbols": tuple(symbols), "start_date": start_date_str})
+            df_daily = dao.market.history(
+                symbols=tuple(dict.fromkeys(symbols)),
+                start=start_dt.date(),
+                end=end_dt.date(),
+                fields=(
+                    "open_price",
+                    "high_price",
+                    "low_price",
+                    "close_price",
+                ),
+            ).require_usable()
                 
             if not df_daily.empty:
                 df_daily = df_daily.drop_duplicates("trade_date").sort_values("trade_date")

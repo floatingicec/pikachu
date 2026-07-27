@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import pandas as pd
-from sqlalchemy import create_engine, text
 
-from src.core.cfg_base import sql_string
+from src.data import dao
 
 class FXCarryEngine:
     PAIRS: list[str] = [
@@ -14,18 +13,7 @@ class FXCarryEngine:
     @classmethod
     def fetch_fx_carry_data(cls) -> pd.DataFrame:
         """Load all fx_carry_analysis data from the database."""
-        engine = create_engine(f"{sql_string}pikachu_v2")
-        query = text("""
-            SELECT pair, analysis_date, carry_bps, carry_zscore,
-                   fwd_zscore, basis_zscore
-            FROM fx_carry_analysis
-            ORDER BY analysis_date, pair
-        """)
-        with engine.connect() as conn:
-            result = conn.execute(query)
-            df = pd.DataFrame(result.fetchall(), columns=result.keys())
-        if df.empty:
-            return df
+        df = dao.datasets.load("analytics.fx_carry.history").require_usable().copy()
         df["analysis_date"] = pd.to_datetime(df["analysis_date"], errors="coerce")
         # Convert decimal columns to numeric (DB returns decimal.Decimal / NULL objects)
         for col in ["carry_bps", "carry_zscore", "fwd_zscore", "basis_zscore"]:

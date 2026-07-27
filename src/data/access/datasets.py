@@ -31,6 +31,12 @@ _DATASET_QUERIES = {
         WHERE row_number = 1
         ORDER BY carry_zscore DESC
     """,
+    "analytics.fx_carry.history": """
+        SELECT pair, analysis_date, carry_bps, carry_zscore,
+               fwd_zscore, basis_zscore
+        FROM fx_carry_analysis
+        ORDER BY analysis_date, pair
+    """,
     "analytics.fx_signals.recent": """
         SELECT timestamp, pair, direction, strategy, confidence,
                entry_price, is_optimal, forward_pips_pnl

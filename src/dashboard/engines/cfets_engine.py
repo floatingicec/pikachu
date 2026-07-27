@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import pandas as pd
-from sqlalchemy import create_engine, text
+from datetime import date, timedelta
 
-from src.core.cfg_base import sql_string
+from src.data import dao
 from src.pricing.bfix_engine import BASKET_WEIGHTS
 
 class CFETSEngine:
@@ -28,29 +28,15 @@ class CFETSEngine:
     @classmethod
     def fetch_raw_prices(cls) -> pd.DataFrame:
         """Fetch all FX spot rates from daily_prices for basket currencies + USDCNH."""
-        engine = create_engine(f"{sql_string}pikachu_v2")
         symbols = list(cls._get_symbol_map().values())
-        start_date = (pd.Timestamp.today() - pd.DateOffset(days=cls.LOOKBACK_DAYS)).strftime("%Y-%m-%d")
-
-        query = text("""
-            SELECT symbol, trade_date, close_price
-            FROM daily_prices
-            WHERE symbol IN :symbols
-              AND field = 'OHLC'
-              AND trade_date >= :start_date
-        """)
-
-        with engine.connect() as conn:
-            df = pd.read_sql(query, conn, params={
-                "symbols": tuple(symbols),
-                "start_date": start_date,
-            })
-
-        if not df.empty:
-            df["trade_date"] = pd.to_datetime(df["trade_date"])
-            # Convert decimal to float (DB returns decimal.Decimal)
-            if "close_price" in df.columns:
-                df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
+        df = dao.market.history(
+            symbols=tuple(symbols),
+            start=date.today() - timedelta(days=cls.LOOKBACK_DAYS),
+            end=date.today(),
+            fields=("close_price",),
+        ).require_usable().copy()
+        df["trade_date"] = pd.to_datetime(df["trade_date"])
+        df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
 
         return df
 
