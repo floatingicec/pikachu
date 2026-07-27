@@ -12,7 +12,7 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 |---|---|---|
 | 0-8 | Complete | Characterization, contracts, registry, provider adapters, storage, quality, snapshots, and query coordination are committed. |
 | 9 | Complete | Lazy singleton facade committed in `57fc5d8`; facade and import-safety tests passed with no import-time I/O. |
-| 10 | Production hardening required | Data Hub quality/refresh/edit APIs and UI were committed in `4568a1b`, but the default refresh coordinator and SQL manual-edit implementation still need production wiring before final acceptance. |
+| 10 | Production hardening required | Data Hub APIs/UI were committed in `4568a1b`; the real quality-report/acknowledgement contract and unified status display are now wired. The default refresh coordinator and SQL manual-edit implementation still need production wiring before final acceptance. |
 | 11 | Complete for the planned consumer suite | Market/pricing/risk/strategy migration committed in `abbc610`; the consumer migration suite passes. Additional persistence callers discovered by the repository-wide audit are being handled in Task 12. |
 | 12 | In progress | Reference, datasets, trading, admin, dashboard, strategy, risk, pricing, and LLM-tool slices are committed. Remaining callers are listed below. |
 | 13-16 | Pending | Snapshot pinning, parity/boundary enforcement, legacy deletion, and final verification have not started. |
@@ -33,6 +33,7 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - HSI intraday backtests now use canonical DAO data by default; synthetic data is available only through an explicit sample mode.
 - OMS trade initiation is atomic through `dao.trading` and rejects missing entry prices.
 - Interest-rate deposit and swap curves load the latest canonical snapshot on or before the requested date through `dao.datasets`; private SQL connections and silent empty results were removed.
+- The dashboard status card now uses `dao.admin.quality_report()` and displays canonical coverage, issues, and missing-data counts; the legacy import-time probe thread and fabricated feed/cache status were removed.
 
 ## Task 12 remaining work
 
@@ -49,4 +50,5 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Pricing, final facade, dataset repository, and market consumer migration: 110 passed, 7 skipped.
 - Risk regression after the market-backed monitor migrations: 91 passed, 7 skipped.
 - Trading/OMS focused regression: 39 passed.
+- Real alert-manager admin contract and dashboard quality/status regressions: 20 passed.
 - Known compile warnings are reserved for Task 16.
