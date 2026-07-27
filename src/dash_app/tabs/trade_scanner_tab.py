@@ -57,7 +57,10 @@ def compute_trade_scanner(n_clicks, global_data):
         
     try:
         df_carry = dao.datasets.load("analytics.fx_carry.latest").require_usable()
-        df_signals = dao.trading.signals().require_usable()
+        df_signals = dao.datasets.load(
+            "analytics.fx_signals.recent",
+            filters={"limit": 200},
+        ).require_usable()
         
         candidates = []
         if df_carry is not None and not df_carry.empty:

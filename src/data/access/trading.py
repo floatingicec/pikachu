@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from typing import TYPE_CHECKING, Callable, Protocol
 
 from sqlalchemy import text
 
-from .types import DataResult, DataStatus, DataWarning
+from .requests import SignalPublishRequest
+from .types import DataResult, DataStatus, DataWarning, DatasetPublishResult
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -21,6 +23,10 @@ class TradingRepository(Protocol):
 
     def positions(self, portfolio_id: str) -> pd.DataFrame: ...
 
+    def performance(self) -> pd.DataFrame: ...
+
+    def publish_signal(self, request: SignalPublishRequest) -> DatasetPublishResult: ...
+
 
 class SQLTradingRepository:
     """Read trading state through parameterized, fixed-schema SQL."""
@@ -31,19 +37,21 @@ class SQLTradingRepository:
     def signals(self, strategy_id: str | None = None) -> pd.DataFrame:
         import pandas as pd
 
-        where_clause = ""
         params: dict[str, object] = {}
+        strategy_clause = ""
         if strategy_id is not None:
-            where_clause = " WHERE strategy = :strategy_id"
+            strategy_clause = " AND strategy = :strategy_id"
             params["strategy_id"] = strategy_id
         statement = text(
             """
-            SELECT timestamp, pair, direction, strategy, confidence,
-                   entry_price, is_optimal, forward_pips_pnl
-            FROM fx_signal_log
+            SELECT signal_id, timestamp, asset, direction, strategy, confidence,
+                   entry_price, target_price, stop_price, rationale, meta_json,
+                   status
+            FROM pikachu_v2.signals
+            WHERE status = 'active'
             """
-            + where_clause
-            + " ORDER BY timestamp DESC LIMIT 200"
+            + strategy_clause
+            + " ORDER BY timestamp DESC"
         )
         return pd.read_sql(statement, self._engine, params=params)
 
@@ -61,6 +69,58 @@ class SQLTradingRepository:
             """
         )
         return pd.read_sql(statement, self._engine)
+
+    def performance(self) -> pd.DataFrame:
+        import pandas as pd
+
+        return pd.read_sql(
+            text(
+                """
+                SELECT strategy, total_signals, hit_rate, avg_pnl_bps,
+                       sharpe_ratio, max_drawdown, updated_at
+                FROM pikachu_v2.signal_performance
+                ORDER BY strategy
+                """
+            ),
+            self._engine,
+        )
+
+    def publish_signal(self, request: SignalPublishRequest) -> DatasetPublishResult:
+        published_at = datetime.now(timezone.utc)
+        with self._engine.begin() as connection:
+            result = connection.execute(
+                text(
+                    """
+                    INSERT INTO pikachu_v2.signals
+                        (signal_id, timestamp, asset, direction, strategy,
+                         confidence, entry_price, target_price, stop_price,
+                         rationale, meta_json, status)
+                    VALUES
+                        (:signal_id, :timestamp, :asset, :direction, :strategy,
+                         :confidence, :entry_price, :target_price, :stop_price,
+                         :rationale, :meta_json, 'active')
+                    """
+                ),
+                {
+                    "signal_id": request.signal_id,
+                    "timestamp": request.timestamp,
+                    "asset": request.asset,
+                    "direction": request.direction,
+                    "strategy": request.strategy,
+                    "confidence": request.confidence,
+                    "entry_price": request.entry_price,
+                    "target_price": request.target_price,
+                    "stop_price": request.stop_price,
+                    "rationale": request.rationale,
+                    "meta_json": json.dumps(dict(request.metadata), default=str),
+                },
+            )
+        return DatasetPublishResult(
+            dataset_id="trading.signals",
+            natural_key={"signal_id": request.signal_id},
+            published_at=published_at,
+            records_updated=max(result.rowcount, 0),
+        )
 
 
 class TradingService:
@@ -80,6 +140,15 @@ class TradingService:
             dataset_id=f"trading.positions.{portfolio_id}",
             read=lambda: self._repository.positions(portfolio_id),
         )
+
+    def performance(self) -> DataResult[pd.DataFrame]:
+        return self._read(
+            dataset_id="trading.signal_performance",
+            read=self._repository.performance,
+        )
+
+    def publish_signal(self, request: SignalPublishRequest) -> DatasetPublishResult:
+        return self._repository.publish_signal(request)
 
     def _read(
         self,

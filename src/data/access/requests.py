@@ -153,3 +153,29 @@ class CurveSnapshotPublishRequest:
         if not normalized:
             raise ValueError("tenor_rates must not be empty")
         object.__setattr__(self, "tenor_rates", MappingProxyType(normalized))
+
+
+@dataclass(frozen=True)
+class SignalPublishRequest:
+    signal_id: str
+    timestamp: datetime
+    asset: str
+    direction: str
+    strategy: str
+    confidence: float
+    entry_price: float
+    target_price: float | None = None
+    stop_price: float | None = None
+    rationale: str = ""
+    metadata: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for label in ("signal_id", "asset", "direction", "strategy"):
+            value = getattr(self, label)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{label} must be a non-empty string")
+        if not 0.0 <= self.confidence <= 1.0:
+            raise ValueError("confidence must be between 0 and 1")
+        if self.timestamp.tzinfo is None or self.timestamp.utcoffset() is None:
+            raise ValueError("timestamp must be timezone-aware")
+        object.__setattr__(self, "metadata", _freeze_mapping(self.metadata))

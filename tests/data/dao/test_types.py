@@ -18,6 +18,7 @@ from src.data.access import (
     EditRequest,
     HistoryRequest,
     RefreshRequest,
+    SignalPublishRequest,
     TableBrowseRequest,
 )
 
@@ -219,3 +220,22 @@ def test_curve_snapshot_publish_request_freezes_validated_rates():
     assert request.tenor_rates["1Y"] == 0.041
     with pytest.raises(TypeError):
         request.tenor_rates["5Y"] = 0.038  # type: ignore[index]
+
+
+def test_signal_publish_request_requires_aware_timestamp():
+    values = {
+        "signal_id": "signal-1",
+        "timestamp": datetime(2026, 7, 27),
+        "asset": "SPX Index",
+        "direction": "long",
+        "strategy": "vision_quant",
+        "confidence": 0.8,
+        "entry_price": 6335.0,
+    }
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        SignalPublishRequest(**values)
+
+    values["timestamp"] = datetime(2026, 7, 27, tzinfo=timezone.utc)
+    request = SignalPublishRequest(**values)
+    assert request.confidence == 0.8

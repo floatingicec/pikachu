@@ -6,6 +6,7 @@ from .requests import (
     EditRequest,
     HistoryRequest,
     RefreshRequest,
+    SignalPublishRequest,
     TableBrowseRequest,
 )
 from .contracts import DatasetContract, DatasetRegistry
@@ -45,6 +46,7 @@ __all__ = [
     "HistoryRequest",
     "RefreshJobResult",
     "RefreshRequest",
+    "SignalPublishRequest",
     "TableBrowseRequest",
     "UnifiedDAO",
 ]

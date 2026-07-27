@@ -8,8 +8,12 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 import datetime as dt
+import uuid
+
+from src.data import dao
+from src.data.access.requests import SignalPublishRequest
 
 # Import the scorer functions
 try:
@@ -132,33 +136,40 @@ def render_vision_quant_tab():
                     with col_p2:
                         if st.button("➕ Push to Signal DB", width='stretch'):
                             try:
-                                from src.strategies.signal_db import save_signal
-                                from src.strategies.signal_base import Signal
-                                from src.data.data_loader import data_loader
-
-                                try:
-                                    end_d = date_input
-                                    start_d = end_d - dt.timedelta(days=730)
-                                    px_df = data_loader.get_history([symbol], start_d, end_d)
-                                    entry_price = 0.0
-                                    if px_df is not None and not px_df.empty and symbol in px_df.columns:
-                                        s = px_df[symbol].dropna()
-                                        if not s.empty:
-                                            entry_price = float(s.iloc[-1])
-                                except Exception:
-                                    entry_price = 0.0
+                                end_d = date_input
+                                start_d = end_d - dt.timedelta(days=730)
+                                px_df = dao.market.history(
+                                    symbols=(symbol,),
+                                    start=start_d,
+                                    end=end_d,
+                                    fields=("close_price",),
+                                ).require_usable()
+                                prices = px_df.sort_values("trade_date")[
+                                    "close_price"
+                                ].dropna()
+                                if prices.empty:
+                                    raise ValueError(
+                                        f"Latest entry price is missing for {symbol!r}"
+                                    )
+                                entry_price = float(prices.iloc[-1])
 
                                 direction = "long" if action == "BUY" else ("short" if action == "SELL" else "neutral")
-                                sig = Signal(
+                                request = SignalPublishRequest(
+                                    signal_id=uuid.uuid4().hex,
+                                    timestamp=datetime.now(timezone.utc),
                                     asset=symbol,
                                     direction=direction,
                                     strategy="vision_quant_vfq",
                                     confidence=total_score / 10.0,
                                     entry_price=entry_price,
                                     rationale=f"V:{res['vision']['score']} F:{res['fundamental']['score']} Q:{res['technical']['score']} recommended {action}",
-                                    meta={"vfq_score": total_score, "win_rate": win_rate}
+                                    metadata={
+                                        "vfq_score": total_score,
+                                        "win_rate": win_rate,
+                                    },
                                 )
-                                if save_signal(sig):
+                                publish_result = dao.trading.publish_signal(request)
+                                if publish_result.records_updated:
                                     st.success(f"Successfully pushed signal for {symbol} to database!")
                                 else:
                                     st.error("Failed to save signal.")

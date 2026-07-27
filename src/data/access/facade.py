@@ -26,6 +26,7 @@ if TYPE_CHECKING:
         EditRequest,
         HistoryRequest,
         RefreshRequest,
+        SignalPublishRequest,
         TableBrowseRequest,
     )
     from .trading import TradingService
@@ -317,6 +318,15 @@ class _TradingNamespace:
         portfolio_id: str = "main",
     ) -> DataResult[pd.DataFrame]:
         return self._get_service().positions(portfolio_id)
+
+    def performance(self) -> DataResult[pd.DataFrame]:
+        return self._get_service().performance()
+
+    def publish_signal(
+        self,
+        request: SignalPublishRequest,
+    ) -> DatasetPublishResult:
+        return self._get_service().publish_signal(request)
 
 
 __all__ = ["DAOComponents", "DataAccessConfigurationError", "UnifiedDAO"]
