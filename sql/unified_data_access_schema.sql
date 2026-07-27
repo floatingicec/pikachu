@@ -65,3 +65,23 @@ CREATE TABLE IF NOT EXISTS refresh_jobs (
     message TEXT NULL,
     INDEX idx_refresh_dataset (dataset_id, started_at)
 );
+
+CREATE TABLE IF NOT EXISTS central_bank_policy_snapshots (
+    central_bank VARCHAR(32) NOT NULL,
+    as_of_date DATE NOT NULL,
+    current_rate DOUBLE NOT NULL,
+    current_range VARCHAR(32) NULL,
+    next_meeting DATE NULL,
+    hold_prob DOUBLE NULL,
+    cut_25bp_prob DOUBLE NULL,
+    cut_50bp_prob DOUBLE NULL,
+    hike_25bp_prob DOUBLE NULL,
+    taylor_rule_estimate DOUBLE NULL,
+    output_gap DOUBLE NULL,
+    unemployment DOUBLE NULL,
+    gdp_nowcast DOUBLE NULL,
+    source VARCHAR(128) NOT NULL,
+    provider_timestamp DATETIME NOT NULL,
+    PRIMARY KEY (central_bank, as_of_date, provider_timestamp),
+    INDEX idx_cb_policy_latest (central_bank, as_of_date, provider_timestamp)
+);

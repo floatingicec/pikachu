@@ -92,7 +92,8 @@ def test_migration_creates_metadata_and_adds_only_missing_columns():
     creates = [sql for sql in connection.statements if sql.startswith("CREATE TABLE")]
     alters = [sql for sql in connection.statements if sql.startswith("ALTER TABLE")]
     checks = [sql for sql in connection.statements if "information_schema.columns" in sql]
-    assert len(creates) == 5
+    assert len(creates) == 6
+    assert any("central_bank_policy_snapshots" in statement for statement in creates)
     assert any("data_corrections" in statement for statement in creates)
     assert any("refresh_jobs" in statement for statement in creates)
     assert any("dataset_versions" in statement for statement in creates)

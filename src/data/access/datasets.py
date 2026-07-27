@@ -128,6 +128,42 @@ _DATASET_QUERIES = {
         WHERE as_of_date = (SELECT MAX(as_of_date) FROM swaption_vol_surfaces)
         ORDER BY expiry, underlying_tenor
     """,
+    "rates.ois.history": """
+        SELECT quote_date, tenor, rate
+        FROM ir_swaps
+        WHERE ccy = :ccy AND quote_date >= :start_date
+        ORDER BY quote_date, tenor
+    """,
+    "rates.government_yields.history": """
+        SELECT curve_date, ccy, tenor, discount_factor
+        FROM ir_curves
+        WHERE curve_date >= :start_date
+          AND tenor IN ('2Y', '5Y', '10Y')
+        ORDER BY curve_date, ccy, tenor
+    """,
+    "rates.government_yields.latest": """
+        WITH ranked AS (
+            SELECT ccy, curve_date, tenor, discount_factor,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY ccy, tenor ORDER BY curve_date DESC
+                   ) AS row_number
+            FROM ir_curves
+        )
+        SELECT ccy, curve_date, tenor, discount_factor
+        FROM ranked
+        WHERE row_number = 1 AND tenor = :tenor
+        ORDER BY discount_factor DESC
+    """,
+    "macro.central_bank_policy.latest": """
+        SELECT central_bank, as_of_date, current_rate, current_range,
+               next_meeting, hold_prob, cut_25bp_prob, cut_50bp_prob,
+               hike_25bp_prob, taylor_rule_estimate, output_gap,
+               unemployment, gdp_nowcast, source, provider_timestamp
+        FROM central_bank_policy_snapshots
+        WHERE central_bank = :central_bank
+        ORDER BY as_of_date DESC, provider_timestamp DESC
+        LIMIT 1
+    """,
 }
 
 
@@ -174,6 +210,15 @@ class SQLDatasetRepository:
         elif request.dataset_id == "macro.indicators.history":
             params["country_code"] = _required_filter(request, "country_code")
             params["start_date"] = _required_filter(request, "start_date")
+        elif request.dataset_id == "rates.ois.history":
+            params["ccy"] = _required_filter(request, "ccy")
+            params["start_date"] = _required_filter(request, "start_date")
+        elif request.dataset_id == "rates.government_yields.history":
+            params["start_date"] = _required_filter(request, "start_date")
+        elif request.dataset_id == "rates.government_yields.latest":
+            params["tenor"] = _required_filter(request, "tenor")
+        elif request.dataset_id == "macro.central_bank_policy.latest":
+            params["central_bank"] = _required_filter(request, "central_bank")
         return pd.read_sql(text(statement), self._engine, params=params)
 
 
