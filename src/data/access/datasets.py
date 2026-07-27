@@ -35,6 +35,7 @@ _DATASET_QUERIES = {
         SELECT pair, analysis_date, carry_bps, carry_zscore,
                fwd_zscore, basis_zscore
         FROM fx_carry_analysis
+        WHERE (:start_date IS NULL OR analysis_date >= :start_date)
         ORDER BY analysis_date, pair
     """,
     "analytics.fx_signals.recent": """
@@ -137,6 +138,8 @@ class SQLDatasetRepository:
         params: dict[str, object] = {}
         if request.dataset_id == "analytics.fx_signals.recent":
             params["limit"] = _bounded_limit(request.filters.get("limit", 200))
+        elif request.dataset_id == "analytics.fx_carry.history":
+            params["start_date"] = request.filters.get("start_date")
         elif request.dataset_id in {"curves.dates", "curves.snapshot", "curves.history"}:
             params["curve_key"] = _required_filter(request, "curve_key")
             if request.dataset_id == "curves.snapshot":
