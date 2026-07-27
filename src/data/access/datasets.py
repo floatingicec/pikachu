@@ -141,6 +141,28 @@ _DATASET_QUERIES = {
         WHERE ccy = :ccy AND quote_date >= :start_date
         ORDER BY quote_date, tenor
     """,
+    "rates.deposits.snapshot": """
+        SELECT tenor, rate, val_date
+        FROM ir_deposits
+        WHERE ccy = :ccy
+          AND val_date = (
+              SELECT MAX(val_date)
+              FROM ir_deposits
+              WHERE ccy = :ccy AND val_date <= :as_of_date
+          )
+        ORDER BY tenor
+    """,
+    "rates.swaps.snapshot": """
+        SELECT tenor, rate, val_date
+        FROM ir_swaps
+        WHERE ccy = :ccy
+          AND val_date = (
+              SELECT MAX(val_date)
+              FROM ir_swaps
+              WHERE ccy = :ccy AND val_date <= :as_of_date
+          )
+        ORDER BY tenor
+    """,
     "rates.government_yields.history": """
         SELECT curve_date, ccy, tenor, discount_factor
         FROM ir_curves
@@ -240,6 +262,12 @@ class SQLDatasetRepository:
         elif request.dataset_id == "rates.ois.history":
             params["ccy"] = _required_filter(request, "ccy")
             params["start_date"] = _required_filter(request, "start_date")
+        elif request.dataset_id in {
+            "rates.deposits.snapshot",
+            "rates.swaps.snapshot",
+        }:
+            params["ccy"] = _required_filter(request, "ccy")
+            params["as_of_date"] = _required_filter(request, "as_of_date")
         elif request.dataset_id == "rates.government_yields.history":
             params["start_date"] = _required_filter(request, "start_date")
             params["ccy"] = request.filters.get("ccy")
