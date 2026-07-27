@@ -341,7 +341,7 @@ def test_timeout_after_publication_claim_reports_in_progress_and_allows_commit(c
             self._inner = inner
 
         def result(self, timeout=None):
-            assert entered_publish.wait(timeout=5)
+            assert entered_publish.wait(timeout=1)
             return self._inner.result(timeout=timeout)
 
         def done(self):
@@ -354,19 +354,15 @@ def test_timeout_after_publication_claim_reports_in_progress_and_allows_commit(c
         def submit(self, fn, /, *args, **kwargs):
             return _WaitForPublicationFuture(self._inner.submit(fn, *args, **kwargs))
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc_info) -> None:
+        def shutdown(self) -> None:
             self._inner.shutdown(wait=True)
 
     store = _BlockingPublishStore(
         _version(history_request, available_at=NOW - timedelta(hours=2))
     )
-    with (
-        _WaitForPublicationExecutor() as refresh_executor,
-        ThreadPoolExecutor(max_workers=1) as caller_executor,
-    ):
+    refresh_executor = _WaitForPublicationExecutor()
+    caller_executor = ThreadPoolExecutor(max_workers=1)
+    try:
         coordinator = _coordinator(
             contract,
             store,
@@ -375,11 +371,13 @@ def test_timeout_after_publication_claim_reports_in_progress_and_allows_commit(c
             wait_timeout_seconds=0.05,
         )
 
-        try:
-            caller = caller_executor.submit(coordinator.history, history_request)
-            result = caller.result(timeout=5)
-        finally:
-            release_publish.set()
+        caller = caller_executor.submit(coordinator.history, history_request)
+        result = caller.result(timeout=1)
+    finally:
+        # Release publication before joining either executor, even if an assertion above fails.
+        release_publish.set()
+        caller_executor.shutdown(wait=True)
+        refresh_executor.shutdown()
 
     assert result.status is DataStatus.DEGRADED
     assert result.data is not None
@@ -388,3 +386,58 @@ def test_timeout_after_publication_claim_reports_in_progress_and_allows_commit(c
     assert "may still complete" in warning.message
     assert "retry" in warning.message
     assert len(store.published) == 1
+
+
+def test_postclaim_timeout_without_usable_fallback_is_unavailable_and_critical(contract, history_request):
+    """Catches an in-progress publication masquerading as usable data without a fallback."""
+    entered_publish = Event()
+    release_publish = Event()
+
+    class _BlockingPublishStore(_CanonicalStore):
+        def publish_version(self, batch):
+            entered_publish.set()
+            assert release_publish.wait(timeout=1)
+            return super().publish_version(batch)
+
+    class _WaitForPublicationFuture:
+        def __init__(self, inner) -> None:
+            self._inner = inner
+
+        def result(self, timeout=None):
+            assert entered_publish.wait(timeout=1)
+            return self._inner.result(timeout=timeout)
+
+        def done(self):
+            return self._inner.done()
+
+    class _WaitForPublicationExecutor:
+        def __init__(self) -> None:
+            self._inner = ThreadPoolExecutor(max_workers=1)
+
+        def submit(self, fn, /, *args, **kwargs):
+            return _WaitForPublicationFuture(self._inner.submit(fn, *args, **kwargs))
+
+        def shutdown(self) -> None:
+            self._inner.shutdown(wait=True)
+
+    refresh_executor = _WaitForPublicationExecutor()
+    caller_executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        coordinator = _coordinator(
+            contract,
+            _BlockingPublishStore(),
+            {"bloomberg": _Provider("bloomberg")},
+            executor=refresh_executor,
+            wait_timeout_seconds=0.05,
+        )
+
+        result = caller_executor.submit(coordinator.history, history_request).result(timeout=1)
+    finally:
+        release_publish.set()
+        caller_executor.shutdown(wait=True)
+        refresh_executor.shutdown()
+
+    assert result.status is DataStatus.UNAVAILABLE
+    assert result.data is None
+    warning = next(w for w in result.warnings if w.code == "REFRESH_PUBLICATION_IN_PROGRESS")
+    assert warning.severity == "critical"
