@@ -321,3 +321,70 @@ def test_timeout_cancels_refresh_paused_before_atomic_publication_claim(contract
     assert result.status is DataStatus.UNAVAILABLE
     assert any(w.code == "REFRESH_WAIT_TIMEOUT" for w in result.warnings)
     assert store.published == []
+
+
+def test_timeout_after_publication_claim_reports_in_progress_and_allows_commit(contract, history_request):
+    """Catches a caller misreporting a claimed, still-running publication as cancelled."""
+    entered_publish = Event()
+    release_publish = Event()
+
+    class _BlockingPublishStore(_CanonicalStore):
+        def publish_version(self, batch):
+            entered_publish.set()
+            assert release_publish.wait(timeout=5)
+            return super().publish_version(batch)
+
+    class _WaitForPublicationFuture:
+        """Start the caller deadline only after the real store has been entered."""
+
+        def __init__(self, inner) -> None:
+            self._inner = inner
+
+        def result(self, timeout=None):
+            assert entered_publish.wait(timeout=5)
+            return self._inner.result(timeout=timeout)
+
+        def done(self):
+            return self._inner.done()
+
+    class _WaitForPublicationExecutor:
+        def __init__(self) -> None:
+            self._inner = ThreadPoolExecutor(max_workers=1)
+
+        def submit(self, fn, /, *args, **kwargs):
+            return _WaitForPublicationFuture(self._inner.submit(fn, *args, **kwargs))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info) -> None:
+            self._inner.shutdown(wait=True)
+
+    store = _BlockingPublishStore(
+        _version(history_request, available_at=NOW - timedelta(hours=2))
+    )
+    with (
+        _WaitForPublicationExecutor() as refresh_executor,
+        ThreadPoolExecutor(max_workers=1) as caller_executor,
+    ):
+        coordinator = _coordinator(
+            contract,
+            store,
+            {"bloomberg": _Provider("bloomberg")},
+            executor=refresh_executor,
+            wait_timeout_seconds=0.05,
+        )
+
+        try:
+            caller = caller_executor.submit(coordinator.history, history_request)
+            result = caller.result(timeout=5)
+        finally:
+            release_publish.set()
+
+    assert result.status is DataStatus.DEGRADED
+    assert result.data is not None
+    warning = next(w for w in result.warnings if w.code == "REFRESH_PUBLICATION_IN_PROGRESS")
+    assert warning.severity == "critical"
+    assert "may still complete" in warning.message
+    assert "retry" in warning.message
+    assert len(store.published) == 1

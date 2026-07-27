@@ -37,11 +37,13 @@ class _Flight:
     _publication_lock: Lock = field(default_factory=Lock, repr=False)
     _publication_claimed: bool = field(default=False, init=False, repr=False)
 
-    def cancel(self) -> None:
-        """Cancel before publication has been atomically claimed."""
+    def cancel(self) -> bool:
+        """Attempt cancellation and return whether that cancellation won."""
         with self._publication_lock:
-            if not self._publication_claimed:
-                self.cancelled.set()
+            if self._publication_claimed:
+                return False
+            self.cancelled.set()
+            return True
 
     def claim_publication(self) -> bool:
         """Make cancellation and publication ordering deterministic without serializing I/O."""
@@ -154,6 +156,12 @@ class QueryCoordinator:
                     )
                 return result
 
+        fallback = (
+            current
+            if current_report is not None and current_report.status is not DataStatus.INVALID
+            else None
+        )
+        fallback_report = current_report if fallback is not None else None
         key = self._request_key(contract, request)
         with self._lock:
             flight = self._flights.get(key)
@@ -163,8 +171,8 @@ class QueryCoordinator:
                     self._run_refresh,
                     request,
                     contract,
-                    current if current_report is not None and current_report.status is not DataStatus.INVALID else None,
-                    current_report if current_report is not None and current_report.status is not DataStatus.INVALID else None,
+                    fallback,
+                    fallback_report,
                     now,
                     tuple(prior_warnings),
                     invalid_report,
@@ -180,9 +188,13 @@ class QueryCoordinator:
             result = flight.future.result(timeout=self._wait_timeout)
             return _project_result(result, request)
         except FutureTimeoutError:
-            flight.cancel()
+            if not flight.cancel():
+                return self._failed_result(
+                    request, contract, fallback, fallback_report, self._now(), "REFRESH_PUBLICATION_IN_PROGRESS",
+                    "refresh publication has started and may still complete; retry to obtain the latest data",
+                )
             return self._failed_result(
-                request, contract, None, None, self._now(), "REFRESH_WAIT_TIMEOUT",
+                request, contract, fallback, fallback_report, self._now(), "REFRESH_WAIT_TIMEOUT",
                 "timed out waiting for the in-flight refresh",
             )
         except Exception as exc:
@@ -394,8 +406,9 @@ class QueryCoordinator:
     ) -> DataResult[pd.DataFrame]:
         correlation_id = correlation_id or uuid.uuid4().hex
         if self._is_usable_fallback(fallback, fallback_report, contract, now):
-            warning = DataWarning(code=code, message=message, severity="warning")
-            self._record_issue(contract, code, "warning", message, request, correlation_id)
+            severity = "critical" if code == "REFRESH_PUBLICATION_IN_PROGRESS" else "warning"
+            warning = DataWarning(code=code, message=message, severity=severity)
+            self._record_issue(contract, code, severity, message, request, correlation_id)
             result = self._version_result(fallback, request, now, fallback_report)
             return _replace_result(
                 result, DataStatus.DEGRADED, prior_warnings + (warning,), correlation_id
