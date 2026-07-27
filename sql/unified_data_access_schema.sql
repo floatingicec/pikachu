@@ -41,3 +41,27 @@ CREATE TABLE IF NOT EXISTS dataset_snapshots (
     maximum_datetime DATETIME NOT NULL,
     INDEX idx_snapshot_dataset_created (dataset_id, created_at)
 );
+
+CREATE TABLE IF NOT EXISTS data_corrections (
+    audit_id VARCHAR(64) PRIMARY KEY,
+    dataset_id VARCHAR(128) NOT NULL,
+    natural_key_json JSON NOT NULL,
+    changes_json JSON NOT NULL,
+    previous_version VARCHAR(64) NULL,
+    new_version VARCHAR(64) NOT NULL,
+    edited_at DATETIME NOT NULL,
+    actor VARCHAR(128) NOT NULL,
+    reason TEXT NOT NULL,
+    INDEX idx_corrections_dataset (dataset_id, edited_at)
+);
+
+CREATE TABLE IF NOT EXISTS refresh_jobs (
+    job_id VARCHAR(64) PRIMARY KEY,
+    dataset_id VARCHAR(128) NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    started_at DATETIME NOT NULL,
+    completed_at DATETIME NULL,
+    records_updated INT NOT NULL DEFAULT 0,
+    message TEXT NULL,
+    INDEX idx_refresh_dataset (dataset_id, started_at)
+);

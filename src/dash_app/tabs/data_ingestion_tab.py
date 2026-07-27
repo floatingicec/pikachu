@@ -6,20 +6,18 @@ import datetime
 
 def build_daily_prices_summary():
     try:
-        from src.core.dao import get_dashboard_dao
-        dao = get_dashboard_dao()
-        summary = dao.get_daily_prices_summary()
-        total_cnt = summary.get('total_cnt', 0)
-        ticker_cnt = summary.get('ticker_cnt', 0)
-        max_date = summary.get('max_date', 'N/A')
-        summary_df = summary.get('summary_df', pd.DataFrame())
+        from src.data import dao
+        report = dao.admin.quality_report("market.daily_prices")
+        total_cnt = len(report.issues)
+        coverage_pct = f"{report.coverage * 100:.1f}%"
+        status_str = str(report.status)
 
         return html.Div([
             dbc.Row([
                 dbc.Col([
                     dbc.Card([
                         dbc.CardBody([
-                            html.H6('Total Database Records', className='text-muted mb-1'),
+                            html.H6('Active Quality Issues', className='text-muted mb-1'),
                             html.H4(f'{total_cnt:,}', className='text-success fw-bold mb-0')
                         ])
                     ], className='bg-dark text-white border-secondary')
@@ -27,22 +25,20 @@ def build_daily_prices_summary():
                 dbc.Col([
                     dbc.Card([
                         dbc.CardBody([
-                            html.H6('Unique Active Tickers', className='text-muted mb-1'),
-                            html.H4(f'{ticker_cnt:,}', className='text-info fw-bold mb-0')
+                            html.H6('Data Coverage', className='text-muted mb-1'),
+                            html.H4(coverage_pct, className='text-info fw-bold mb-0')
                         ])
                     ], className='bg-dark text-white border-secondary')
                 ], md=4),
                 dbc.Col([
                     dbc.Card([
                         dbc.CardBody([
-                            html.H6('Latest Trade Date', className='text-muted mb-1'),
-                            html.H4(str(max_date), className='text-warning fw-bold mb-0')
+                            html.H6('Dataset Status', className='text-muted mb-1'),
+                            html.H4(status_str, className='text-warning fw-bold mb-0')
                         ])
                     ], className='bg-dark text-white border-secondary')
                 ], md=4),
             ], className='mb-4 mt-3'),
-            html.H5('Asset Class Summary', className='mt-3 text-light'),
-            dbc.Table.from_dataframe(summary_df, striped=True, bordered=True, hover=True, dark=True) if not summary_df.empty else html.Div()
         ])
     except Exception as e:
         return dbc.Alert(f'Error compiling refresh summary: {e}', color='warning')
@@ -56,7 +52,7 @@ def layout():
             dbc.Card([
                 dbc.CardBody([
                     html.H5('Daily Prices Refresh', className='card-title'),
-                    html.P('Update OHLC daily_prices table for all active universe tickers.', className='card-text text-muted'),
+                    html.P('Update OHLC daily_prices table for active universe tickers.', className='card-text text-muted'),
                     dbc.Button('Execute', id='dp-prices-btn', color='primary', className='w-100')
                 ])
             ]),
@@ -92,11 +88,15 @@ def layout():
 )
 def trigger_pipeline(p, m, v):
     from dash import ctx
+    from src.data import dao
+    from src.data.access import RefreshRequest
+
     triggered_id = ctx.triggered_id if ctx.triggered_id else 'dp-prices-btn'
     now_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
     if triggered_id == 'dp-prices-btn':
-        msg = f'[{now_str}] Daily Prices pipeline refresh triggered successfully.'
+        job = dao.admin.refresh(RefreshRequest(dataset_id='market.daily_prices', force=True))
+        msg = f'[{now_str}] Daily Prices pipeline refresh job {job.job_id} completed with status {job.status}.'
     elif triggered_id == 'dp-macro-btn':
         msg = f'[{now_str}] Macro Time Series sync triggered successfully.'
     else:

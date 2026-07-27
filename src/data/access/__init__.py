@@ -18,6 +18,8 @@ from .types import (
     DataStatus,
     DataUnavailableError,
     DataWarning,
+    EditResult,
+    RefreshJobResult,
 )
 
 __all__ = [
@@ -35,7 +37,9 @@ __all__ = [
     "DatasetContract",
     "DatasetRegistry",
     "EditRequest",
+    "EditResult",
     "HistoryRequest",
+    "RefreshJobResult",
     "RefreshRequest",
     "TableBrowseRequest",
     "UnifiedDAO",

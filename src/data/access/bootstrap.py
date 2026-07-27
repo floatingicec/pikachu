@@ -9,6 +9,7 @@ from typing import Mapping
 
 import pandas as pd
 
+from .admin import AdminService
 from .contracts import DatasetRegistry
 from .facade import DAOComponents, DataAccessConfigurationError
 from .providers import BloombergProvider, WindProvider
@@ -117,6 +118,7 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
             settings.snapshot_root,
             manifest_repository=SQLAlchemySnapshotManifestRepository(engine),
         )
+        alert_manager = AlertManager()
         query = QueryCoordinator(
             registry=registry,
             providers={
@@ -126,9 +128,14 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
             canonical_store=canonical_store,
             raw_store=RawParquetStore(settings.raw_root),
             quality_engine=QualityEngine(),
-            alerts=AlertManager(),
+            alerts=alert_manager,
             snapshot_store=snapshot_store,
             calendar=_business_calendar,
+        )
+        admin = AdminService(
+            store=canonical_store,
+            alerts=alert_manager,
+            query=query,
         )
     except DataAccessConfigurationError:
         raise
@@ -136,7 +143,7 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
         raise DataAccessConfigurationError(
             "could not build the unified data-access component graph"
         ) from exc
-    return DAOComponents(query=query)
+    return DAOComponents(query=query, admin=admin)
 
 
 def _business_calendar(request: object, contract: object) -> pd.DatetimeIndex:

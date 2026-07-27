@@ -84,3 +84,29 @@ class DataResult(Generic[T]):
         if self.status is DataStatus.UNAVAILABLE or self.data is None:
             raise DataUnavailableError(self.warnings)
         return self.data
+
+
+@dataclass(frozen=True)
+class EditResult:
+    dataset_id: str
+    natural_key: Mapping[str, object]
+    previous_version: str | None
+    new_version: str
+    audit_id: str
+    edited_at: datetime
+    actor: str
+    reason: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "natural_key", MappingProxyType(dict(self.natural_key)))
+
+
+@dataclass(frozen=True)
+class RefreshJobResult:
+    job_id: str
+    dataset_id: str
+    status: str
+    started_at: datetime
+    completed_at: datetime | None = None
+    records_updated: int = 0
+    message: str | None = None

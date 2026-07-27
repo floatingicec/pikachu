@@ -10,14 +10,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 from threading import RLock
-from typing import TYPE_CHECKING, Callable, Protocol, Sequence
+from typing import TYPE_CHECKING, Callable, Mapping, Protocol, Sequence
 
 
 if TYPE_CHECKING:
     import pandas as pd
 
-    from .requests import HistoryRequest
-    from .types import AccessPolicy, DataResult
+    from .admin import AdminService
+    from .quality.models import DataIssue, ValidationReport
+    from .requests import EditRequest, HistoryRequest, RefreshRequest, TableBrowseRequest
+    from .types import AccessPolicy, DataResult, EditResult, RefreshJobResult
 
 
 class DataAccessConfigurationError(RuntimeError):
@@ -33,6 +35,7 @@ class DAOComponents:
     """Private component graph owned by one :class:`UnifiedDAO` instance."""
 
     query: _HistoryQuery
+    admin: AdminService | None = None
 
     def __post_init__(self) -> None:
         if not callable(getattr(self.query, "history", None)):
@@ -52,6 +55,7 @@ class UnifiedDAO:
         self._components: DAOComponents | None = None
         self._lock = RLock()
         self.market = _MarketNamespace(self)
+        self.admin = _AdminNamespace(self)
 
     def _get_components(self) -> DAOComponents:
         """Build the graph once, retaining it only after successful construction."""
@@ -130,6 +134,66 @@ class _MarketNamespace:
                 values["policy"] = policy
             request = HistoryRequest(**values)  # type: ignore[arg-type]
         return self._dao._get_components().query.history(request)
+
+
+class _AdminNamespace:
+    """Admin and Data Hub management methods."""
+
+    __slots__ = ("_dao",)
+
+    def __init__(self, dao: UnifiedDAO) -> None:
+        self._dao = dao
+
+    def _get_admin(self) -> AdminService:
+        admin = self._dao._get_components().admin
+        if admin is None:
+            raise RuntimeError("AdminService is not configured in current DAO components")
+        return admin
+
+    def quality_report(self, dataset_id: str | None = None) -> ValidationReport:
+        """Return the current quality report and active issues."""
+        return self._get_admin().quality_report(dataset_id)
+
+    def acknowledge_issue(self, issue_id: str, actor: str) -> DataIssue:
+        """Record an explicit acknowledgement of an active quality issue."""
+        return self._get_admin().acknowledge_issue(issue_id, actor)
+
+    def refresh(
+        self,
+        request: RefreshRequest | None = None,
+        *,
+        dataset_id: str | None = None,
+        symbols: Sequence[str] = (),
+        force: bool = False,
+    ) -> RefreshJobResult:
+        """Trigger an on-demand provider refresh job."""
+        return self._get_admin().refresh(
+            request, dataset_id=dataset_id, symbols=symbols, force=force
+        )
+
+    def browse(
+        self,
+        request: TableBrowseRequest | None = None,
+        *,
+        database: str = "main",
+        table: str = "",
+        columns: Sequence[str] = (),
+        filters: Mapping[str, object] | None = None,
+        limit: int = 100,
+    ) -> pd.DataFrame:
+        """Query canonical or raw operational data for administrative browsing."""
+        return self._get_admin().browse(
+            request,
+            database=database,
+            table=table,
+            columns=columns,
+            filters=filters,
+            limit=limit,
+        )
+
+    def edit(self, request: EditRequest) -> EditResult:
+        """Apply an audited manual correction, producing a new published version."""
+        return self._get_admin().edit(request)
 
 
 __all__ = ["DAOComponents", "DataAccessConfigurationError", "UnifiedDAO"]
