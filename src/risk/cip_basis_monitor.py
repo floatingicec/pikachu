@@ -21,9 +21,8 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import create_engine, text
 
-from src.core.cfg_base import sql_string
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
@@ -66,54 +65,37 @@ class CIPSnapshot:
 
 def load_fx_forwards(pair: str, lookback_days: int = 756) -> pd.DataFrame:
     """Load forward points for a pair."""
-    from src.core.db_pool import get_pooled_engine
-    ENGINE = get_pooled_engine('pikachu_v2')
-    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
-        df = pd.read_sql(text("""
-            SELECT quote_date, tenor, fwd_points, outright
-            FROM fx_forwards
-            WHERE pair = :pair
-              AND quote_date >= :start
-            ORDER BY quote_date, tenor
-        """), conn, params={
-            'pair': pair,
-            'start': date.today() - timedelta(days=lookback_days),
-        })
-    return df
+    return dao.datasets.load(
+        "fx_forwards.history",
+        filters={
+            "pair": pair,
+            "start_date": date.today() - timedelta(days=lookback_days),
+        },
+    ).require_usable()
 
 
 def load_spot_from_forwards(pair: str) -> Optional[pd.DataFrame]:
     """Infer spot from the 1D forward (negligible fwd points) or from daily_prices."""
-    from src.core.db_pool import get_pooled_engine
-    ENGINE = get_pooled_engine('pikachu_v2')
-    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
-        # Try daily_prices first
-        ccy = pair[:3] if pair.startswith('USD') else pair[3:]
-        ticker = f"{ccy} Curncy"
-        df = pd.read_sql(text("""
-            SELECT trade_date as date, close_price as spot
-            FROM daily_prices
-            WHERE ticker = :tkr
-            ORDER BY trade_date
-        """), conn, params={'tkr': ticker})
-        if not df.empty:
-            return df
-
-    return None
+    ccy = pair[:3] if pair.startswith("USD") else pair[3:]
+    ticker = f"{ccy} Curncy"
+    frame = dao.market.history(
+        symbols=(ticker,),
+        start=date.today() - timedelta(days=756),
+        end=date.today(),
+        fields=("close_price",),
+    ).require_usable()
+    return frame.rename(columns={"trade_date": "date", "close_price": "spot"})
 
 
 def load_usd_swap_rates() -> pd.DataFrame:
     """Load USD swap rates from ir_swaps."""
-    from src.core.db_pool import get_pooled_engine
-    ENGINE = get_pooled_engine('pikachu_v2')
-    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
-        df = pd.read_sql(text("""
-            SELECT quote_date as date, tenor, rate
-            FROM ir_swaps
-            WHERE ccy = 'USD'
-            ORDER BY quote_date, tenor
-        """), conn)
-    return df
+    return dao.datasets.load(
+        "rates.ois.history",
+        filters={
+            "ccy": "USD",
+            "start_date": date.today() - timedelta(days=756),
+        },
+    ).require_usable().rename(columns={"quote_date": "date"})
 
 
 def compute_cip_basis(
@@ -200,22 +182,19 @@ def get_all_cip_basis(lookback_days: int = 365) -> pd.DataFrame:
     """Compute CIP basis for all available pairs and tenors."""
     all_rows = []
     for pair in PAIR_TO_CCY:
-        try:
-            snapshots = compute_cip_basis(pair, lookback_days)
-            for s in snapshots:
-                all_rows.append({
-                    'Pair': s.pair,
-                    'Tenor': s.tenor,
-                    'Date': s.quote_date,
-                    'Spot': s.spot,
-                    'Fwd Pts': s.fwd_points,
-                    'Outright': s.outright,
-                    'Fwd Implied Rate': s.fwd_implied_rate,
-                    'USD Rate': s.usd_rate,
-                    'CIP Basis (bps)': s.cip_basis_bps,
-                })
-        except Exception as e:
-            logger.warning(f"Error computing CIP for {pair}: {e}")
+        snapshots = compute_cip_basis(pair, lookback_days)
+        for s in snapshots:
+            all_rows.append({
+                'Pair': s.pair,
+                'Tenor': s.tenor,
+                'Date': s.quote_date,
+                'Spot': s.spot,
+                'Fwd Pts': s.fwd_points,
+                'Outright': s.outright,
+                'Fwd Implied Rate': s.fwd_implied_rate,
+                'USD Rate': s.usd_rate,
+                'CIP Basis (bps)': s.cip_basis_bps,
+            })
 
     return pd.DataFrame(all_rows)
 
@@ -238,4 +217,3 @@ if __name__ == '__main__':
         print(df[['Pair', 'Tenor', 'CIP Basis (bps)', 'USD Rate']].to_string(index=False))
     else:
         print("No CIP data available.")
-    ENGINE.dispose()
