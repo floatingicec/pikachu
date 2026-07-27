@@ -1,6 +1,6 @@
 # Unified Data Access Refactor Progress
 
-Last verified: 2026-07-27
+Last verified: 2026-07-28
 
 Branch: `codex/unified-data-access`
 
@@ -29,11 +29,14 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - LLM data tools use public DAO history and bounded admin browsing; arbitrary SQL execution removed.
 - Portfolio risk limits, funding stress, and macro-surprise inputs moved to typed datasets/history.
 - Swaption volatility and Monte Carlo inputs moved to the DAO; random/static missing-data fallbacks removed.
+- Central-bank policy, CIP basis, cycle-regime, and global-liquidity inputs moved to typed DAO datasets; stale and synthetic fallbacks removed.
+- HSI intraday backtests now use canonical DAO data by default; synthetic data is available only through an explicit sample mode.
+- OMS trade initiation is atomic through `dao.trading` and rejects missing entry prices.
+- Interest-rate deposit and swap curves load the latest canonical snapshot on or before the requested date through `dao.datasets`; private SQL connections and silent empty results were removed.
 
 ## Task 12 remaining work
 
-- Migrate `cb_policy_monitor`, `cip_basis_monitor`, `cycle_regime_clock`, and `global_liquidity_monitor`.
-- Migrate `hsi_morning_momentum`, `ir_curves`, `macro_runner`, and remaining `core.oms` persistence.
+- Migrate `macro_runner` fetching, reads, and publications away from `macro_data_fetcher` and `macro_storage`.
 - Remove remaining application use of `data_loader`, `s_data_load`, dashboard engine helpers, and direct provider wrappers.
 - Move dashboard precomputation out of `src.data` and route all derived-data publication through typed DAO mutations.
 - Migrate legacy computation modules to receive inputs through `dao`.
@@ -42,7 +45,8 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 
 ## Latest verification
 
-- `tests/pricing/test_mc_forecast_data_access.py` plus market consumer migration: 85 passed, 7 skipped.
-- Macro-surprise plus market consumer migration: 90 passed, 7 skipped.
-- Curve Hub, dataset repository, commodity pricing, and consumer migration: 105 passed, 7 skipped.
+- Interest-rate curve and dataset repository focus: 8 passed.
+- Pricing, final facade, dataset repository, and market consumer migration: 110 passed, 7 skipped.
+- Risk regression after the market-backed monitor migrations: 91 passed, 7 skipped.
+- Trading/OMS focused regression: 39 passed.
 - Known compile warnings are reserved for Task 16.
