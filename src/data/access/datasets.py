@@ -121,6 +121,13 @@ _DATASET_QUERIES = {
           AND report_date >= :start_date
         ORDER BY indicator_code, report_date
     """,
+    "pricing.swaption_vol_cube": """
+        SELECT expiry AS Expiry, underlying_tenor AS Tenor,
+               normal_vol_bps AS NormalVol_bps, as_of_date
+        FROM swaption_vol_surfaces
+        WHERE as_of_date = (SELECT MAX(as_of_date) FROM swaption_vol_surfaces)
+        ORDER BY expiry, underlying_tenor
+    """,
 }
 
 
