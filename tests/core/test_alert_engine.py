@@ -2,13 +2,11 @@ import pytest
 import pandas as pd
 from src.core.alert_engine import AlertEngine
 from unittest.mock import MagicMock
+from src.data.access.types import DataResult, DataStatus, DataUnavailableError
 
 def test_alert_engine_no_breaches():
-    # Setup mock db
-    mock_db = MagicMock()
-    
     # Mock limits return
-    engine = AlertEngine(db_connection=mock_db)
+    engine = AlertEngine()
     engine._get_limits = MagicMock(return_value=[
         {"portfolio_id": 1, "asset_class": "Equity", "max_exposure_pct": 1.00, "stop_loss_pct": -0.10}
     ])
@@ -22,8 +20,7 @@ def test_alert_engine_no_breaches():
     assert len(breaches) == 0
 
 def test_alert_engine_exposure_breach():
-    mock_db = MagicMock()
-    engine = AlertEngine(db_connection=mock_db)
+    engine = AlertEngine()
     engine._get_limits = MagicMock(return_value=[
         {"portfolio_id": 1, "asset_class": "Equity", "max_exposure_pct": 0.50, "stop_loss_pct": -0.10}
     ])
@@ -38,8 +35,7 @@ def test_alert_engine_exposure_breach():
     assert breaches[0]["type"] == "Exposure Limit"
 
 def test_alert_engine_stop_loss_breach():
-    mock_db = MagicMock()
-    engine = AlertEngine(db_connection=mock_db)
+    engine = AlertEngine()
     engine._get_limits = MagicMock(return_value=[
         {"portfolio_id": 1, "asset_class": "Equity", "max_exposure_pct": 1.00, "stop_loss_pct": -0.10}
     ])
@@ -53,3 +49,19 @@ def test_alert_engine_stop_loss_breach():
     assert len(breaches) == 1
     assert breaches[0]["type"] == "Stop Loss"
     assert breaches[0]["level"] == "Critical"
+
+
+def test_missing_risk_limits_are_not_replaced_with_fabricated_defaults(monkeypatch):
+    class _Datasets:
+        def load(self, dataset_id, *, filters):
+            assert dataset_id == "risk.limits.by_portfolio"
+            assert filters == {"portfolio_id": 7}
+            return DataResult(data=None, status=DataStatus.UNAVAILABLE)
+
+    class _DAO:
+        datasets = _Datasets()
+
+    monkeypatch.setattr("src.core.alert_engine.dao", _DAO())
+
+    with pytest.raises(DataUnavailableError):
+        AlertEngine()._get_limits(7)

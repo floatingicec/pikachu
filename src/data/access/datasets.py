@@ -106,6 +106,12 @@ _DATASET_QUERIES = {
         WHERE pair = :pair AND val_date = :as_of_date
         ORDER BY tenor
     """,
+    "risk.limits.by_portfolio": """
+        SELECT portfolio_id, asset_class, max_exposure_pct, stop_loss_pct
+        FROM risk_limits
+        WHERE portfolio_id = :portfolio_id
+        ORDER BY asset_class
+    """,
 }
 
 
@@ -145,6 +151,8 @@ class SQLDatasetRepository:
             params["pair"] = _required_filter(request, "pair")
             if request.dataset_id == "fx_forwards.snapshot":
                 params["as_of_date"] = _required_filter(request, "as_of_date")
+        elif request.dataset_id == "risk.limits.by_portfolio":
+            params["portfolio_id"] = _required_filter(request, "portfolio_id")
         return pd.read_sql(text(statement), self._engine, params=params)
 
 
