@@ -95,7 +95,7 @@ def get_rolling_sentiment_timeseries(lookback_days: int = 365) -> pd.DataFrame:
     ecb_score = float("nan")
 
     try:
-        from src.data.data_loader import data_loader
+        from src.data import dao
         history = data_loader.get_history(
             ["USDJPY Curncy", "EURUSD Curncy"],
             today - dt.timedelta(days=7),

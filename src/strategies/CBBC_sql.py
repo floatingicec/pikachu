@@ -15,7 +15,7 @@ import sqlalchemy as sql
 import matplotlib.pyplot as plt
 import email.encoders
 from src.core.cfg_base import sql_string
-import src.core.api_bloomberg as bw
+from src.data import dao
 from src.pricing.c_vari import c_vari
 import logging
 

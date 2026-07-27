@@ -37,7 +37,7 @@ class InflationEngine:
 
     def fetch_live_curves(self):
         """Fetches the latest nominal and breakeven curve data from Bloomberg."""
-        import src.core.api_bloomberg as bw
+        from src.data import dao
         
         if self.curve_cache is not None:
             return self.curve_cache

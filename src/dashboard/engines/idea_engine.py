@@ -6,7 +6,7 @@ import datetime as dt
 import pandas as pd
 from sqlalchemy import text
 from src.dashboard.engines.portfolio_engine import _engine
-from src.data.data_loader import data_loader
+from src.data import dao
 
 from src.core.config import TRADE_IDEAS_FALLBACK
 

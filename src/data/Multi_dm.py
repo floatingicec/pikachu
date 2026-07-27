@@ -46,7 +46,7 @@ except ImportError:
     FULL_DEMARK_AVAILABLE = False
 
 try:
-    import src.core.api_bloomberg as bw
+    from src.data import dao
     BBG_WRAP_AVAILABLE = True
 except ImportError:
     BBG_WRAP_AVAILABLE = False

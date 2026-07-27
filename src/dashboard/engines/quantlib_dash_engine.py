@@ -35,7 +35,7 @@ def normalise_df(value):
 
 def get_latest_spot(pair):
     try:
-        from src.data.data_loader import data_loader
+        from src.data import dao
 
         end = dt.date.today()
         start = end - dt.timedelta(days=5)

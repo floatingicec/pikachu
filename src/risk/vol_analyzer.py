@@ -20,9 +20,9 @@ import datetime as _dt
 from typing import Dict, List, Optional, Tuple, Union
 from pathlib import Path
 
-import src.core.api_bloomberg as bw
+from src.data import dao
 from src.core.config import UNIVERSE_FILE
-from src.core.db_pool import get_pooled_engine
+from src.data import dao
 
 FX_VOL_TENORS = [1, 2, 3, 6, 9, 12]
 _FORWARD_TENOR_LABELS = {1: "1M", 2: "2M", 3: "3M", 6: "6M", 9: "9M", 12: "12M"}
@@ -180,7 +180,7 @@ class VolAnalyzer:
     def _uncached_fetch_implied_vol(self, pairs: List[str], tenors: List[int],
                           lookback: int = 370) -> Dict[int, pd.DataFrame]:
         """Fetch implied vol for each tenor using single batch query."""
-        from src.data.data_loader import data_loader
+        from src.data import dao
         
         ticker_meta = {}
         all_tickers = []
@@ -192,7 +192,10 @@ class VolAnalyzer:
 
         start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
         end_date = _dt.datetime.now()
-        full_df = data_loader.get_history(all_tickers, start_date, end_date)
+        try:
+            full_df = dao.market.history(symbols=tuple(all_tickers), start=start_date, end=end_date, policy='ANALYSIS').require_usable()
+        except Exception:
+            full_df = pd.DataFrame()
 
         result = {}
         if full_df is not None and not full_df.empty:
@@ -217,7 +220,7 @@ class VolAnalyzer:
     def _uncached_fetch_realized_vol(self, pairs: List[str], tenors: List[int],
                            lookback: int = 370) -> Dict[int, pd.DataFrame]:
         """Fetch realized/historical vol for each tenor using single batch query."""
-        from src.data.data_loader import data_loader
+        from src.data import dao
         
         ticker_meta = {}
         all_tickers = []
@@ -229,7 +232,10 @@ class VolAnalyzer:
 
         start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
         end_date = _dt.datetime.now()
-        full_df = data_loader.get_history(all_tickers, start_date, end_date)
+        try:
+            full_df = dao.market.history(symbols=tuple(all_tickers), start=start_date, end=end_date, policy='ANALYSIS').require_usable()
+        except Exception:
+            full_df = pd.DataFrame()
 
         result = {}
         if full_df is not None and not full_df.empty:
@@ -242,7 +248,7 @@ class VolAnalyzer:
 
     def fetch_spot(self, pairs: List[str], lookback: int = 370) -> pd.DataFrame:
         """Fetch spot prices for pairs using Universal DataLoader."""
-        from src.data.data_loader import data_loader
+        from src.data import dao
         
         tikers = [_pair_to_spot_ticker(p) for p in pairs]
         start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
@@ -776,7 +782,7 @@ class VolAnalyzer:
             "df_cone": df_cone
         }
 
-def compute_implied_vol_percentiles(self, pairs: list[str], lookback_years: int = 10) -> pd.DataFrame:
+    def compute_implied_vol_percentiles(self, pairs: list[str], lookback_years: int = 10) -> pd.DataFrame:
         """
         Computes the current implied vol percentile (0-100) vs full history for given pairs and tenors.
         Returns a DataFrame indexed by pair, columns by tenor.

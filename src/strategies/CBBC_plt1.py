@@ -49,7 +49,7 @@ dfnew = dfnew.sort_values([df.columns[2],df.columns[10]], ascending =True)
 #hsi = round(y_hsi.info['regularMarketPrice'])
 #hsi = round(y_hsi.history(period="1d").iloc[-1,3])
 
-import src.core.api_bloomberg as bw
+from src.data import dao
 hsi = bw.bdp("HSI Index","PX_LAST",[]).values.item(0,0)
 #histogram
 dfnew['agglevel50'] = dfnew['Call Level'].apply(lambda x: x//50*50)

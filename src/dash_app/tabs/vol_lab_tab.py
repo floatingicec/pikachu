@@ -91,7 +91,7 @@ def render_tab(active_tab):
 def calibrate_surface(n_clicks, asset, model):
     if not n_clicks or not HAS_VOLLAB: return dash.no_update
     try:
-        from src.data.data_loader import data_loader
+        from src.data import dao
         end_date = pd.Timestamp.today()
         start_date = end_date - pd.Timedelta(days=30)
         df = data_loader.get_history([asset], start_date, end_date)

@@ -7,7 +7,7 @@ import numpy as np
 import scipy.stats as stats_sci
 from scipy.optimize import brentq
 from typing import Union, Optional
-import src.core.api_bloomberg as bw
+from src.data import dao
 from src.core.cfg_base import get_fx_vol_ticker
 import logging
 
@@ -161,7 +161,7 @@ class ql_opt:
             # Database Fallback
             try:
                 from sqlalchemy import text
-                from src.core.db_pool import get_pooled_engine
+                from src.data import dao
                 engine = get_pooled_engine("pikachu_v2", "maria")
                 query = text("SELECT px_last FROM daily_prices WHERE ticker = :t ORDER BY as_of_date DESC LIMIT 1")
                 with engine.connect() as conn:

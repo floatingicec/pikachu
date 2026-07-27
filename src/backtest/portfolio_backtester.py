@@ -74,7 +74,7 @@ class PortfolioBacktester:
         # Fallback to DataHub (lazy import to prevent slow pandas loading unless needed)
         print(f"Ticker {ticker} not found locally. Fetching via DataHub...")
         try:
-            from src.data.s_data_hub import hub
+            from src.data import dao
             df = hub.get(ticker, days=1000)
             if df is not None and not df.empty:
                 import pandas as pd

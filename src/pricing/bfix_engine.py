@@ -59,7 +59,7 @@ def update_bfix_db(target_date: Optional[Any] = None) -> bool:
     Fetch F043 (yesterday 16:30) and F193 (today 07:30) from Bloomberg and store in CFETS SQL DB.
     Includes NDF fallback if missing.
     """
-    import src.core.api_bloomberg as bw
+    from src.data import dao
     from sqlalchemy import create_engine, text
     from src.core.cfg_base import sql_string
     

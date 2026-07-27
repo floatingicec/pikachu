@@ -14,8 +14,8 @@ import logging
 from typing import Dict, List, Optional, Union
 
 # Adjust to point to where load_fx_carry_duckdb and hub are defined
-from src.data.s_data_load import load_fx_carry_duckdb
-from src.data.s_data_hub import hub
+from src.data import dao
+from src.data import dao
 
 logger = logging.getLogger('fx_basket')
 

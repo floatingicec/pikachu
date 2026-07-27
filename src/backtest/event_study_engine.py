@@ -80,7 +80,7 @@ class EventStudyEngine:
         Runs the multi-asset event study, calculating exact daily PnL vectors.
         """
         spot_table_raw, fwd_table_raw = self._get_table_names(asset_class, ticker)
-        from src.data.s_data_load import validate_identifier
+        from src.data import dao
         spot_table = validate_identifier(spot_table_raw)
         fwd_table = validate_identifier(fwd_table_raw)
         

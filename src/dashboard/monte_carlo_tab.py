@@ -53,7 +53,7 @@ def render_portfolio_risk():
     """Portfolio risk fragment."""
     st.subheader("Portfolio Risk (VaR & CVaR)")
     from src.risk import mc_portfolio_risk
-    from src.data.s_data_load import s_data_load as sdl
+    from src.data import dao
 
     c1, c2 = st.columns(2)
     with c1:

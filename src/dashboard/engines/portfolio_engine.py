@@ -19,7 +19,7 @@ import pandas as pd
 
 from sqlalchemy import text
 
-from src.data.data_loader import data_loader
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ PORTFOLIOS_TABLE = "portfolios"
 
 def _engine():
     try:
-        from src.data.s_data_load import _get_engine
+        from src.data import dao
         return _get_engine("D")
     except Exception:
         try:

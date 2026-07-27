@@ -89,7 +89,7 @@ engine.dispose()
 logger.info('database operation ended')
 #
 
-import src.core.api_bloomberg as bw
+from src.data import dao
 hsi = bw.bdp("HSI Index","PX_LAST",[]).values.item(0,0)
 #histogram
 dfcomb['agglevel50'] = dfcomb['Call Level'].apply(lambda x: x//50*50)

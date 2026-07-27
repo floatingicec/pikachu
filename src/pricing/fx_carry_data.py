@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 import warnings
 
-import src.core.api_bloomberg as bw
+from src.data import dao
 from .fx_carry_tickers import FX_TICKERS, US_TICKERS, FXTicker
 
 logger = logging.getLogger(__name__)

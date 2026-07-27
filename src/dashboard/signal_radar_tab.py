@@ -4,7 +4,7 @@ import json
 import os
 import numpy as np
 from pathlib import Path
-from src.data.data_loader import data_loader
+from src.data import dao
 
 # Resolve path to the signals configuration
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent

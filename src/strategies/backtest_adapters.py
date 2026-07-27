@@ -38,7 +38,7 @@ class VRPAdapter(Strategy):
         
     def generate_signals(self, data=None):
         df = data if data is not None else self.data
-        from src.data.data_loader import data_loader
+        from src.data import dao
         vol_data = data_loader.get_history(["VIX Index"], df.index[0], df.index[-1], return_clean_names=False)
         if "VIX Index" in vol_data.columns:
             df_implied_vol = vol_data["VIX Index"].reindex(df.index).ffill().fillna(15.0)
@@ -63,7 +63,7 @@ class GlobalRatesPCAAdapter(Strategy):
         
     def generate_signals(self, data=None):
         df = data if data is not None else self.data
-        from src.data.data_loader import data_loader
+        from src.data import dao
         tenors = ['1Y', '2Y', '3Y', '5Y', '7Y', '10Y', '30Y']
         tickers = [f"USGG{t} Index" for t in tenors]
         yields_data = data_loader.get_history(tickers, df.index[0], df.index[-1], return_clean_names=False)

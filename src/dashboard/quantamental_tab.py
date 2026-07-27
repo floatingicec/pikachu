@@ -2,7 +2,7 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
-from src.data.data_loader import data_loader
+from src.data import dao
 import datetime as dt
 
 def render_quantamental_tab():

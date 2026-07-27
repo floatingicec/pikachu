@@ -8,7 +8,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import QuantLib as ql
 
-import src.core.api_bloomberg as bw
+from src.data import dao
 from src.pricing.ql_rates import ql_rates
 from src.strategies.turn_detector import detect_turn, next_turn
 

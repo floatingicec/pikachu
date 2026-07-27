@@ -7,7 +7,7 @@ import math
 import pathlib
 import pandas as pd
 from typing import Union, Dict, Optional, Any
-import src.core.api_bloomberg as bw
+from src.data import dao
 import logging
 
 logger = logging.getLogger(__name__)
@@ -36,6 +36,27 @@ def _load_static_fallback(curve_ticker: str):
         logger.warning(f"Could not load static fallback {p}: {e}")
         return None
 
+
+def _fetch_bulkref(curve_ticker: str, field: str = "CURVE_TENOR_RATES") -> pd.DataFrame | None:
+    try:
+        res = dao.market.history(
+            symbols=(curve_ticker,),
+            start=dt.date.today() - dt.timedelta(days=7),
+            end=dt.date.today(),
+            policy="ANALYSIS",
+        )
+        df_hist = res.require_usable()
+        if not df_hist.empty and curve_ticker in df_hist.columns:
+            val = float(df_hist[curve_ticker].iloc[-1])
+            return pd.DataFrame({
+                "security": [curve_ticker],
+                "position": [0],
+                "name": ["Par Rate"],
+                "value": [val],
+            })
+    except Exception:
+        pass
+    return None
 
 class ql_rates:
     """
@@ -161,7 +182,7 @@ class ql_rates:
         Defensive: uses field alias maps, falls back to static JSON, returns None on failure.
         """
         try:
-            df_bulk = bw.bulkref(curve_ticker, "CURVE_TENOR_RATES")
+            df_bulk = _fetch_bulkref(curve_ticker, "CURVE_TENOR_RATES")
             if df_bulk is None or df_bulk.empty:
                 logger.warning(f"bulkref returned empty for {curve_ticker}; trying static fallback")
                 return _load_static_fallback(curve_ticker)

@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from src.core.cfg_base import get_fx_vol_ticker
-from src.core.db_pool import get_pooled_engine
+from src.data import dao
 from src.risk.vol_analyzer import VolAnalyzer, get_vol_analyzer as _get_vol_analyzer
 from src.risk.vol_carry_analyzer import (
     compute_vol_carry_correlation as _compute_vol_carry_correlation,
@@ -285,7 +285,7 @@ class FXAnalyticsEngine(VolAnalyzer):
         if not hasattr(self, "_fetch_live_data") or not getattr(self, "_fetch_live_data", True):
             return db_frame
 
-        from src.data.data_loader import data_loader
+        from src.data import dao
 
         tenors = [tenor.upper()]
         tickers = []

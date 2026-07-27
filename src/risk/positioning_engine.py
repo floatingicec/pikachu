@@ -26,7 +26,7 @@ import datetime as _dt
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass, field
 
-import src.core.api_bloomberg as bw
+from src.data import dao
 import logging
 
 logger = logging.getLogger(__name__)

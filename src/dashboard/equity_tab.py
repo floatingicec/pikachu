@@ -12,7 +12,7 @@ from src.strategies.equity_decomposition import get_equity_decomposition
 from src.risk.equity_vol_surface import get_equity_vol_surface
 from src.data.etf_flows import get_etf_flows_monitor
 from src.strategies.em_equity_screen import get_em_equity_screen
-from src.data.data_loader import data_loader
+from src.data import dao
 
 engine = EquityEngine()
 

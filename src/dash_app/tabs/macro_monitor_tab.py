@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 
 from src.dash_app.app import app, background_callback_manager
 from src.dashboard.engines.macro_monitor_engine import MacroMonitorEngine
-import src.core.api_bloomberg as bw
+from src.data import dao
 from src.dashboard.utils import apply_plotly_theme
 
 # Business cycle static data

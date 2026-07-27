@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 # Try to import Bloomberg API
 try:
-    from src.core.api_bloomberg import bdp, bdh, get_connection
+    from src.data import dao
     BBG_AVAILABLE = True
 except ImportError:
     BBG_AVAILABLE = False

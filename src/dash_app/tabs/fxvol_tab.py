@@ -939,7 +939,7 @@ def compute_microstructure(n_clicks, pair, lookback_days):
     if not pair: return dash.no_update
     
     try:
-        import src.core.api_bloomberg as bw
+        from src.data import dao
         import datetime as _dt
         import pandas as pd
         import numpy as np

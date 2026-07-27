@@ -1,6 +1,6 @@
 import pandas as pd
 import datetime as _dt
-import src.core.api_bloomberg as bw
+from src.data import dao
 from src.risk.market_driver_engine import MarketDriverEngine
 
 class MacroMonitorEngine:

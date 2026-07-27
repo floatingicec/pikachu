@@ -1539,7 +1539,7 @@ def render_bucket_risk():
     with col5:
         st.markdown("**Risk Metrics History:**")
         try:
-            from src.data.s_data_load import load_risk_metrics_duckdb
+            from src.data import dao
             risk_df = load_risk_metrics_duckdb(portfolio_id=portfolio, lookback_days=lookback)
             if not risk_df.empty:
                 fig = go.Figure()
@@ -1620,7 +1620,7 @@ def render_scenario_whatif():
         
         if st.button("🔄 Sync to DuckDB"):
             try:
-                from src.data.s_data_load import sync_riskv_to_duckdb
+                from src.data import dao
                 sync_riskv_to_duckdb()
                 st.success("Synced to DuckDB!")
             except Exception as e:

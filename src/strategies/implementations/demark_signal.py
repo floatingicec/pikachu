@@ -11,7 +11,7 @@ def load_ohlc_series(asset: str, days: int = 300) -> Optional[pd.DataFrame]:
     
     # 1. Fetch via Data Hub (src.data.s_data_hub) per ARCHITECTURE.md
     try:
-        from src.data.s_data_hub import hub
+        from src.data import dao
         df = hub.get(ticker, days=days)
         if df is not None and not df.empty:
             df = df.copy()
@@ -37,7 +37,7 @@ def load_ohlc_series(asset: str, days: int = 300) -> Optional[pd.DataFrame]:
     # 2. Fallback to local SQL daily_prices table using pooled engine and parameterized query
     try:
         from sqlalchemy import text
-        from src.core.db_pool import get_pooled_engine
+        from src.data import dao
         engine = get_pooled_engine('pikachu_v2', 'maria')
         query = text("SELECT datetime, high, low, close FROM daily_prices WHERE ticker = :ticker ORDER BY datetime DESC LIMIT :limit")
         with engine.connect() as conn:

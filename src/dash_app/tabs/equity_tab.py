@@ -182,7 +182,7 @@ def compute_qlib(n_clicks):
 )
 def compute_decomp(n_clicks):
     try:
-        from src.core.dao import get_dashboard_dao
+        from src.data import dao
         dao = get_dashboard_dao()
         df = dao.get_spx_ohlc_history()
 
@@ -211,7 +211,7 @@ def compute_decomp(n_clicks):
 )
 def compute_vol(n_clicks):
     try:
-        from src.core.dao import get_dashboard_dao
+        from src.data import dao
         dao = get_dashboard_dao()
         symbols = ('VIX Index', 'MOVE Index', '.USS25 Index')
         df = dao.get_vol_indicators_history(symbols)
@@ -268,7 +268,7 @@ def compute_flows(n_clicks):
 )
 def compute_em(n_clicks):
     try:
-        from src.core.dao import get_dashboard_dao
+        from src.data import dao
         dao = get_dashboard_dao()
         symbols = ('510300 CH Equity', '510050 CH Equity', '513000 CH Equity', '513180 CH Equity', '159919 CH Equity', 'EWY US Equity')
         df = dao.get_symbol_inventory(symbols)
@@ -303,7 +303,7 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
         return dbc.Alert("?? Please specify a target equity ticker.", color="warning")
     
     try:
-        from src.core.dao import get_dashboard_dao
+        from src.data import dao
         dao = get_dashboard_dao()
         df = dao.get_recent_ohlc(ticker, limit=63)
 

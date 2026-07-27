@@ -25,7 +25,7 @@ class BondRVEngine:
         Iterative calculation for Z-spread. Fetches real Z-spread from Bloomberg if ISIN is provided.
         """
         if isin:
-            import src.core.api_bloomberg as bw
+            from src.data import dao
             import logging
             logger = logging.getLogger(__name__)
             try:
@@ -46,7 +46,7 @@ class BondRVEngine:
         Analyzes a basket of bonds to find the Cheapest-to-Deliver (CTD) for a futures contract.
         Fetches real bond prices from Bloomberg.
         """
-        import src.core.api_bloomberg as bw
+        from src.data import dao
         import logging
         logger = logging.getLogger(__name__)
 

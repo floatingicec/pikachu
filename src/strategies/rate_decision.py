@@ -17,7 +17,7 @@ class RateDecisionEngine:
         """
         Derives the Market Implied Policy Path from live Fed Funds Futures (FF1 to FF12).
         """
-        import src.core.api_bloomberg as bw
+        from src.data import dao
         
         tickers = [f"FF{i} Comdty" for i in range(1, 13)]
         try:
@@ -63,7 +63,7 @@ class RateDecisionEngine:
         """
         Fetches the actual FOMC Dot Plot projections from Bloomberg.
         """
-        import src.core.api_bloomberg as bw
+        from src.data import dao
         
         # Map to actual calendar years based on current year
         current_year = dt.date.today().year

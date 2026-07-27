@@ -1,6 +1,6 @@
 
 import logging
-import src.core.api_bloomberg as bw
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 

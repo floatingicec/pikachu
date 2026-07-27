@@ -10,7 +10,7 @@ import datetime as dt
 from src.dash_app.app import app
 from src.dashboard.engines.variable_workshop_engine import VariableWorkshopEngine
 from src.dashboard.utils import apply_plotly_theme, get_engine
-from src.data.data_loader import data_loader
+from src.data import dao
 
 engine = VariableWorkshopEngine()
 
@@ -392,7 +392,7 @@ def render_explorer_chart(n_clicks, selected_tickers, lb_days, normalize, log_sc
                 else:
                     continue
             else:
-                from src.data.s_data_load import s_data_load as sdl
+                from src.data import dao
                 df_tk = sdl.load_sql(tk, start_dt, dt.datetime.now(), 'D')
                 if df_tk is None or df_tk.empty:
                     continue
@@ -490,7 +490,7 @@ def preview_transformation(n_clicks, base_ticker, tx_type, period, short_p, long
         return dbc.Alert("Select a base ticker and transformation.", color="warning"), None, {"display": "none"}, ""
         
     try:
-        from src.data.s_data_load import s_data_load as sdl
+        from src.data import dao
         df_base = sdl.load_sql(base_ticker, dt.datetime.now() - dt.timedelta(days=1460), dt.datetime.now(), 'D')
         
         if df_base is None or df_base.empty:

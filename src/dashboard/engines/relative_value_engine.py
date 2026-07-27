@@ -28,7 +28,7 @@ class RelativeValueEngine:
         Mock data fetcher. In production, this would query daily_prices for the two assets and join them.
         """
         import datetime as dt
-        from src.data.s_data_load import s_data_load
+        from src.data import dao
         
         start = (dt.date.today() - dt.timedelta(days=lookback_days)).strftime('%Y-%m-%d')
         end = dt.date.today().strftime('%Y-%m-%d')

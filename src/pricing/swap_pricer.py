@@ -4,7 +4,7 @@ import datetime
 from typing import Dict, List, Optional
 
 try:
-    from src.core.api_bloomberg import bdp
+    from src.data import dao
 except ImportError:
     bdp = None
 

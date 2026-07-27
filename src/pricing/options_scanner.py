@@ -8,7 +8,7 @@ import pandas as pd
 import numpy as np
 import datetime as _dt
 from typing import Dict, List, Optional
-import src.core.api_bloomberg as bw
+from src.data import dao
 from src.risk.vol_analyzer import _pair_to_vol_ticker, _pair_to_spot_ticker
 
 FX_PAIRS = [
@@ -50,7 +50,7 @@ def fetch_surface_data(pairs: List[str], tenors: List[int], lookback: int = 60) 
     # Restructure into a dictionary keyed by pair -> dataframe of metrics
     return df
 
-from src.data.data_loader import data_loader
+from src.data import dao
 
 def get_implied_rates(pairs: List[str], val_date: _dt.datetime, tenors: List[int]) -> Dict[str, Dict[int, Dict[str, float]]]:
     """
@@ -137,7 +137,7 @@ class OptionsScanner:
                 all_tickers.append(_pair_to_vol_ticker(p, t))
                 
         try:
-            from src.data.data_loader import data_loader
+            from src.data import dao
             df_hist = data_loader.get_history(all_tickers, val_date - _dt.timedelta(days=self.lookback), val_date)
         except Exception:
             df_hist = bw.bdh(all_tickers, ["PX_LAST"], val_date - _dt.timedelta(days=self.lookback), val_date)

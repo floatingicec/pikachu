@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 from src.dashboard.utils import apply_plotly_theme
 from src.pricing import mc_price_paths
 from src.risk import mc_portfolio_risk
-from src.data.s_data_load import s_data_load as sdl
+from src.data import dao
 from src.pricing import mc_options_pricer
 from src.pricing import mc_fx_forward
 

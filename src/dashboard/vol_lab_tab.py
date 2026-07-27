@@ -31,7 +31,7 @@ def render_vol_lab_tab():
         with col2:
             if calibrate:
                 try:
-                    from src.data.data_loader import data_loader
+                    from src.data import dao
                     end_date = pd.Timestamp.today()
                     start_date = end_date - pd.Timedelta(days=30)
                     df = data_loader.get_history([asset], start_date, end_date)
@@ -110,7 +110,7 @@ def render_vol_lab_tab():
         st.header("Cross-Asset Volatility Regime")
         
         try:
-            from src.data.data_loader import data_loader
+            from src.data import dao
             end_date = pd.Timestamp.today()
             start_date = end_date - pd.Timedelta(days=365)
             # Fetch proxy volatility trackers
@@ -154,7 +154,7 @@ def render_vol_lab_tab():
         st.info("Skew richness scoring and RR/BF time series integrated from latest data")
         
         try:
-            from src.data.data_loader import data_loader
+            from src.data import dao
             end_date = pd.Timestamp.today()
             start_date = end_date - pd.Timedelta(days=120)
             df_skew = data_loader.get_history(["EURUSD25R1M Curncy", "EURUSD25B1M Curncy"], start_date, end_date)
