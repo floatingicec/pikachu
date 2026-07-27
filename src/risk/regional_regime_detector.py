@@ -9,11 +9,10 @@ import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any
-from sqlalchemy import text
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
 
-from src.core.db_pool import get_pooled_engine
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
@@ -54,25 +53,18 @@ class RegionalRegimeDetector:
         """Fetch daily prices for symbols from pikachu_v2 daily_prices."""
         if not symbols:
             return pd.DataFrame()
-        try:
-            engine = get_pooled_engine("pikachu_v2")
-            sym_str = ", ".join([f"'{s}'" for s in symbols])
-            query = f"""
-                SELECT symbol, trade_date, close_price
-                FROM daily_prices
-                WHERE symbol IN ({sym_str})
-                  AND field LIKE '%OHLC%'
-                ORDER BY trade_date ASC
-            """
-            with engine.connect() as conn:
-                df = pd.read_sql_query(query, conn)
-            if df.empty:
-                return pd.DataFrame()
-            pivot = df.pivot(index="trade_date", columns="symbol", values="close_price").ffill().dropna(how="all")
-            return pivot.astype(float)
-        except Exception as e:
-            logger.error(f"Failed to fetch prices for symbols {symbols}: {e}")
-            return pd.DataFrame()
+        df = dao.market.history(
+            symbols=tuple(symbols),
+            start=(datetime.today() - timedelta(days=lookback_days)).date(),
+            end=datetime.today().date(),
+            fields=("close_price",),
+        ).require_usable()
+        pivot = (
+            df.pivot(index="trade_date", columns="symbol", values="close_price")
+            .ffill()
+            .dropna(how="all")
+        )
+        return pivot.astype(float)
 
     def compute_region_regime(self, region: str) -> Dict[str, Any]:
         """Compute PCA regime using real database prices."""

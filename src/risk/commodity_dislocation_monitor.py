@@ -7,6 +7,7 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
+from src.data import dao
 
 COMMODITY_TICKERS = ["XAU Curncy", "XAG Curncy", "HG1 Comdty", "CL1 Comdty", "CO1 Comdty"]
 
@@ -65,30 +66,14 @@ def compute_commodity_dislocations(price_df: pd.DataFrame, lookback: int = 252) 
 
 
 def fetch_commodity_price_history(days: int = 900, tickers: list[str] | None = None) -> pd.DataFrame:
-    """Fetch wide commodity prices from SQL if available; return empty on missing deps/data."""
+    """Fetch validated commodity prices through the unified DAO."""
     tickers = tickers or COMMODITY_TICKERS
-    try:
-        from sqlalchemy import create_engine, text
-        from src.core.cfg_base import sql_string
-    except Exception:
-        return pd.DataFrame()
-
-    min_date = (datetime.today() - timedelta(days=days)).strftime("%Y-%m-%d")
-    query = text("""
-        SELECT symbol, trade_date, close_price
-        FROM daily_prices
-        WHERE symbol IN :symbols
-          AND trade_date >= :min_date
-        ORDER BY trade_date, symbol
-    """)
-    try:
-        engine: Any = create_engine(f"{sql_string}pikachu_v2", pool_pre_ping=True)
-        with engine.connect() as conn:
-            raw = pd.read_sql_query(query, conn, params={"symbols": tuple(tickers), "min_date": min_date})
-    except Exception:
-        return pd.DataFrame()
-    if raw.empty:
-        return pd.DataFrame()
+    raw = dao.market.history(
+        symbols=tuple(tickers),
+        start=(datetime.today() - timedelta(days=days)).date(),
+        end=datetime.today().date(),
+        fields=("close_price",),
+    ).require_usable()
     raw["close_price"] = pd.to_numeric(raw["close_price"], errors="coerce")
     return raw.pivot_table(index="trade_date", columns="symbol", values="close_price", aggfunc="last").sort_index()
 

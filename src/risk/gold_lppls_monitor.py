@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from src.data import dao
 
 def _normalise_price_frame(prices: pd.DataFrame | pd.Series) -> pd.DataFrame:
     if isinstance(prices, pd.Series):
@@ -69,28 +70,16 @@ def compute_gold_bubble_monitor(prices: pd.DataFrame | pd.Series, window: int = 
 
 
 def fetch_gold_price_history(days: int = 900) -> pd.DataFrame:
-    """Fetch gold history from SQL if available; return empty on missing deps/data."""
-    try:
-        from sqlalchemy import create_engine, text
-        from src.core.cfg_base import sql_string
-    except Exception:
-        return pd.DataFrame(columns=["date", "price"])
-
-    min_date = (datetime.today() - timedelta(days=days)).strftime("%Y-%m-%d")
-    query = text("""
-        SELECT trade_date AS date, close_price AS price
-        FROM daily_prices
-        WHERE symbol = :symbol
-          AND trade_date >= :min_date
-        ORDER BY trade_date
-    """)
-    try:
-        engine: Any = create_engine(f"{sql_string}pikachu_v2", pool_pre_ping=True)
-        with engine.connect() as conn:
-            df = pd.read_sql_query(query, conn, params={"symbol": "XAU Curncy", "min_date": min_date})
-    except Exception:
-        return pd.DataFrame(columns=["date", "price"])
-    return _normalise_price_frame(df)
+    """Fetch validated gold history through the unified DAO."""
+    frame = dao.market.history(
+        symbols=("XAU Curncy",),
+        start=(datetime.today() - timedelta(days=days)).date(),
+        end=datetime.today().date(),
+        fields=("close_price",),
+    ).require_usable()
+    return _normalise_price_frame(
+        frame.rename(columns={"trade_date": "date", "close_price": "price"})
+    )
 
 
 def get_gold_bubble_monitor(days: int = 900, window: int = 126) -> pd.DataFrame:
