@@ -1,60 +1,44 @@
 from __future__ import annotations
 import abc
 import uuid
-from datetime import datetime
-from typing import Optional
-from sqlalchemy import text as sa_text
-from src.core.db_pool import get_pooled_engine
-from src.core.settings import settings
+from datetime import date, datetime, timedelta, timezone
+
+from src.data import dao
+from src.data.access.requests import TradeInitiationRequest
 
 class OMSInterface(abc.ABC):
     @abc.abstractmethod
-    def initiate_trade(self, pair: str, direction: str, carry_z: float, fwd_z: float, basis_z: float) -> Optional[str]:
+    def initiate_trade(self, pair: str, direction: str, carry_z: float, fwd_z: float, basis_z: float) -> str:
         pass
 
 class SQLOMS(OMSInterface):
-    def _engine(self):
-        return get_pooled_engine("pikachu_v2", "maria")
-
-    def initiate_trade(self, pair: str, direction: str, carry_z: float, fwd_z: float, basis_z: float) -> Optional[str]:
+    def initiate_trade(self, pair: str, direction: str, carry_z: float, fwd_z: float, basis_z: float) -> str:
         signal_id = str(uuid.uuid4())
         trade_id = str(uuid.uuid4())
-        ts = datetime.utcnow()
-
-        q_sig = """
-            INSERT INTO fx_signal_log
-                (signal_id, timestamp, pair, direction, strategy,
-                 confidence, entry_price, target_price, stop_price,
-                 rationale, is_optimal)
-            VALUES (:sid, :ts, :pair, :dir, 'carry',
-                    60.0, 0.0, 0.0, 0.0,
-                    :rationale, 1)
-        """
-        q_trd = """
-            INSERT INTO fx_active_trades
-                (trade_id, signal_id, pair, direction, entry_date,
-                 entry_rate, current_mtm_pips, status, realised_pnl_pips)
-            VALUES (:tid, :sid, :pair, :dir, CURDATE(),
-                    0.0, 0.0, 'open', 0.0)
-        """
+        ts = datetime.now(timezone.utc)
+        ticker = pair if " " in pair else f"{pair} Curncy"
+        history = dao.market.history(
+            symbols=(ticker,),
+            start=date.today() - timedelta(days=7),
+            end=date.today(),
+            fields=("close_price",),
+        ).require_usable()
+        entry_rate = float(history.sort_values("trade_date").iloc[-1]["close_price"])
         rationale = f"Auto-initiate: Carry Z={carry_z:.2f}, Fwd Z={fwd_z:.2f}, Basis Z={basis_z:.2f}"
-        try:
-            eng = self._engine()
-            with eng.begin() as conn:
-                conn.execute(
-                    sa_text(q_sig),
-                    {
-                        "sid": signal_id, "ts": ts, "pair": pair, "dir": direction,
-                        "rationale": rationale,
-                    },
-                )
-                conn.execute(
-                    sa_text(q_trd),
-                    {"tid": trade_id, "sid": signal_id, "pair": pair, "dir": direction},
-                )
-            return trade_id
-        except Exception:
-            return None
+        result = dao.trading.initiate_trade(
+            TradeInitiationRequest(
+                trade_id=trade_id,
+                signal_id=signal_id,
+                timestamp=ts,
+                pair=pair,
+                direction=direction,
+                entry_rate=entry_rate,
+                strategy="carry",
+                confidence=60.0,
+                rationale=rationale,
+            )
+        )
+        return str(result.natural_key["trade_id"])
 
 def get_oms() -> OMSInterface:
     return SQLOMS()

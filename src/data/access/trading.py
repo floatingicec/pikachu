@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Callable, Protocol
 
 from sqlalchemy import text
 
-from .requests import SignalPublishRequest
+from .requests import SignalPublishRequest, TradeInitiationRequest
 from .types import DataResult, DataStatus, DataWarning, DatasetPublishResult
 
 if TYPE_CHECKING:
@@ -26,6 +26,8 @@ class TradingRepository(Protocol):
     def performance(self) -> pd.DataFrame: ...
 
     def publish_signal(self, request: SignalPublishRequest) -> DatasetPublishResult: ...
+
+    def initiate_trade(self, request: TradeInitiationRequest) -> DatasetPublishResult: ...
 
 
 class SQLTradingRepository:
@@ -122,6 +124,62 @@ class SQLTradingRepository:
             records_updated=max(result.rowcount, 0),
         )
 
+    def initiate_trade(self, request: TradeInitiationRequest) -> DatasetPublishResult:
+        with self._engine.begin() as connection:
+            signal_result = connection.execute(
+                text(
+                    """
+                    INSERT INTO fx_signal_log
+                        (signal_id, timestamp, pair, direction, strategy,
+                         confidence, entry_price, target_price, stop_price,
+                         rationale, is_optimal)
+                    VALUES
+                        (:signal_id, :timestamp, :pair, :direction, :strategy,
+                         :confidence, :entry_rate, NULL, NULL, :rationale, 1)
+                    """
+                ),
+                {
+                    "signal_id": request.signal_id,
+                    "timestamp": request.timestamp,
+                    "pair": request.pair,
+                    "direction": request.direction,
+                    "strategy": request.strategy,
+                    "confidence": request.confidence,
+                    "entry_rate": request.entry_rate,
+                    "rationale": request.rationale,
+                },
+            )
+            trade_result = connection.execute(
+                text(
+                    """
+                    INSERT INTO fx_active_trades
+                        (trade_id, signal_id, pair, direction, entry_date,
+                         entry_rate, current_mtm_pips, status, realised_pnl_pips)
+                    VALUES
+                        (:trade_id, :signal_id, :pair, :direction, :entry_date,
+                         :entry_rate, 0.0, 'open', 0.0)
+                    """
+                ),
+                {
+                    "trade_id": request.trade_id,
+                    "signal_id": request.signal_id,
+                    "pair": request.pair,
+                    "direction": request.direction,
+                    "entry_date": request.timestamp.date(),
+                    "entry_rate": request.entry_rate,
+                },
+            )
+        return DatasetPublishResult(
+            dataset_id="trading.active_trades",
+            natural_key={
+                "trade_id": request.trade_id,
+                "signal_id": request.signal_id,
+            },
+            published_at=request.timestamp,
+            records_updated=max(signal_result.rowcount, 0)
+            + max(trade_result.rowcount, 0),
+        )
+
 
 class TradingService:
     """Return trading data without converting failures into empty successes."""
@@ -149,6 +207,9 @@ class TradingService:
 
     def publish_signal(self, request: SignalPublishRequest) -> DatasetPublishResult:
         return self._repository.publish_signal(request)
+
+    def initiate_trade(self, request: TradeInitiationRequest) -> DatasetPublishResult:
+        return self._repository.initiate_trade(request)
 
     def _read(
         self,

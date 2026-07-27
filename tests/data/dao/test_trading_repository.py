@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
+from datetime import datetime, timezone
 
-from src.data.access.trading import TradingService
+from src.data.access.requests import TradeInitiationRequest
+from src.data.access.trading import SQLTradingRepository, TradingService
 from src.data.access.types import DataStatus, DataUnavailableError
 
 
@@ -61,3 +63,46 @@ def test_trading_storage_failure_is_not_reported_as_empty_success():
     assert result.warnings[0].details["reason"] == "RuntimeError"
     with pytest.raises(DataUnavailableError):
         result.require_usable()
+
+
+def test_trade_initiation_publishes_signal_and_trade_atomically():
+    executions = []
+
+    class _Result:
+        rowcount = 1
+
+    class _Connection:
+        def execute(self, statement, params):
+            executions.append((str(statement), params))
+            return _Result()
+
+    class _Transaction:
+        def __enter__(self):
+            return _Connection()
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+    class _Engine:
+        def begin(self):
+            return _Transaction()
+
+    request = TradeInitiationRequest(
+        trade_id="trade-1",
+        signal_id="signal-1",
+        timestamp=datetime(2026, 7, 28, tzinfo=timezone.utc),
+        pair="EURUSD",
+        direction="LONG",
+        entry_rate=1.17,
+        strategy="carry",
+        confidence=60.0,
+        rationale="validated signal",
+    )
+
+    result = SQLTradingRepository(_Engine()).initiate_trade(request)
+
+    assert result.records_updated == 2
+    assert len(executions) == 2
+    assert "fx_signal_log" in executions[0][0]
+    assert "fx_active_trades" in executions[1][0]
+    assert executions[1][1]["entry_rate"] == 1.17

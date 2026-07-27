@@ -28,6 +28,7 @@ if TYPE_CHECKING:
         RefreshRequest,
         SignalPublishRequest,
         TableBrowseRequest,
+        TradeInitiationRequest,
     )
     from .trading import TradingService
     from .types import (
@@ -327,6 +328,12 @@ class _TradingNamespace:
         request: SignalPublishRequest,
     ) -> DatasetPublishResult:
         return self._get_service().publish_signal(request)
+
+    def initiate_trade(
+        self,
+        request: TradeInitiationRequest,
+    ) -> DatasetPublishResult:
+        return self._get_service().initiate_trade(request)
 
 
 __all__ = ["DAOComponents", "DataAccessConfigurationError", "UnifiedDAO"]

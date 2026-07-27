@@ -179,3 +179,31 @@ class SignalPublishRequest:
         if self.timestamp.tzinfo is None or self.timestamp.utcoffset() is None:
             raise ValueError("timestamp must be timezone-aware")
         object.__setattr__(self, "metadata", _freeze_mapping(self.metadata))
+
+
+@dataclass(frozen=True)
+class TradeInitiationRequest:
+    trade_id: str
+    signal_id: str
+    timestamp: datetime
+    pair: str
+    direction: str
+    entry_rate: float
+    strategy: str
+    confidence: float
+    rationale: str
+
+    def __post_init__(self) -> None:
+        for label in ("trade_id", "signal_id", "pair", "strategy", "rationale"):
+            value = getattr(self, label)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{label} must be a non-empty string")
+        normalized_direction = self.direction.strip().upper()
+        if normalized_direction not in {"LONG", "SHORT"}:
+            raise ValueError("direction must be LONG or SHORT")
+        object.__setattr__(self, "direction", normalized_direction)
+        if self.entry_rate <= 0:
+            raise ValueError("entry_rate must be positive")
+        if not 0.0 <= self.confidence <= 100.0:
+            raise ValueError("confidence must be between 0 and 100")
+        _require_aware(self.timestamp)
