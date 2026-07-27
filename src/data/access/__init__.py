@@ -8,6 +8,7 @@ from .requests import (
     TableBrowseRequest,
 )
 from .contracts import DatasetContract, DatasetRegistry
+from .facade import DAOComponents, DataAccessConfigurationError, UnifiedDAO
 from .types import (
     AccessPolicy,
     DataAccessError,
@@ -22,12 +23,14 @@ from .types import (
 __all__ = [
     "AccessPolicy",
     "DataAccessError",
+    "DataAccessConfigurationError",
     "DataInvalidError",
     "DataLineage",
     "DataResult",
     "DataStatus",
     "DataUnavailableError",
     "DataWarning",
+    "DAOComponents",
     "DatasetRequest",
     "DatasetContract",
     "DatasetRegistry",
@@ -35,4 +38,5 @@ __all__ = [
     "HistoryRequest",
     "RefreshRequest",
     "TableBrowseRequest",
+    "UnifiedDAO",
 ]
