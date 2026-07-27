@@ -26,9 +26,8 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import create_engine, text
 
-from src.core.cfg_base import sql_string
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
@@ -83,22 +82,13 @@ def load_curve_data(
     ccy: str, lookback_days: int = 756
 ) -> pd.DataFrame:
     """Load discount factors and convert to yields for a currency."""
-    from src.core.db_pool import get_pooled_engine
-    with get_pooled_engine('pikachu_v2').connect() as conn:
-        query = text("""
-            SELECT curve_date as date, tenor, discount_factor
-            FROM ir_curves
-            WHERE ccy = :ccy
-              AND curve_date >= :start
-            ORDER BY curve_date, tenor
-        """)
-        df = pd.read_sql(query, conn, params={
-            'ccy': ccy,
-            'start': date.today() - timedelta(days=lookback_days),
-        })
-
-    if df.empty:
-        return df
+    df = dao.datasets.load(
+        "rates.government_yields.history",
+        filters={
+            "ccy": ccy,
+            "start_date": date.today() - timedelta(days=lookback_days),
+        },
+    ).require_usable().rename(columns={"curve_date": "date"})
 
     # The 'discount_factor' column actually stores rate in percent
     # (populate_ir_fx.py writes swap rates/bond yields here)
@@ -267,20 +257,15 @@ def get_current_regime(ccy: str) -> Optional[CycleRegimeSnapshot]:
 
 def get_all_regimes() -> List[CycleRegimeSnapshot]:
     """Get current regime for all available currencies."""
-    from src.core.db_pool import get_pooled_engine
-    with get_pooled_engine('pikachu_v2').connect() as conn:
-        ccys = conn.execute(
-            text("SELECT DISTINCT ccy FROM ir_curves ORDER BY ccy")
-        ).fetchall()
+    currencies = dao.datasets.load(
+        "rates.government_yields.currencies"
+    ).require_usable()
 
     results = []
-    for (ccy,) in ccys:
-        try:
-            snap = get_current_regime(ccy)
-            if snap:
-                results.append(snap)
-        except Exception as e:
-            logger.warning(f"Error classifying {ccy}: {e}")
+    for ccy in currencies["ccy"].astype(str):
+        snap = get_current_regime(ccy)
+        if snap:
+            results.append(snap)
 
     return results
 
@@ -307,4 +292,3 @@ def get_regime_dataframe() -> pd.DataFrame:
 if __name__ == '__main__':
     df = get_regime_dataframe()
     print(df.to_string(index=False))
-    ENGINE.dispose()

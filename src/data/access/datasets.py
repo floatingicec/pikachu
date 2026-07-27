@@ -145,8 +145,14 @@ _DATASET_QUERIES = {
         SELECT curve_date, ccy, tenor, discount_factor
         FROM ir_curves
         WHERE curve_date >= :start_date
+          AND (:ccy IS NULL OR ccy = :ccy)
           AND tenor IN ('2Y', '5Y', '10Y')
         ORDER BY curve_date, ccy, tenor
+    """,
+    "rates.government_yields.currencies": """
+        SELECT DISTINCT ccy
+        FROM ir_curves
+        ORDER BY ccy
     """,
     "rates.government_yields.latest": """
         WITH ranked AS (
@@ -228,6 +234,7 @@ class SQLDatasetRepository:
             params["start_date"] = _required_filter(request, "start_date")
         elif request.dataset_id == "rates.government_yields.history":
             params["start_date"] = _required_filter(request, "start_date")
+            params["ccy"] = request.filters.get("ccy")
         elif request.dataset_id == "rates.government_yields.latest":
             params["tenor"] = _required_filter(request, "tenor")
         elif request.dataset_id == "macro.central_bank_policy.latest":
