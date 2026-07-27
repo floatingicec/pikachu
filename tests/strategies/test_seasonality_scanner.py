@@ -2,24 +2,11 @@ import pandas as pd
 import numpy as np
 import pytest
 from datetime import date
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
+from src.data.access.types import DataResult, DataStatus, DataUnavailableError
 from src.strategies.seasonality_scanner import SeasonalityScanner, _historical_data_cache
 from src.strategies.seasonality_scanner import _compute_window_metrics
 from src.strategies.seasonality_scanner import pick_best_per_ticker
-
-
-def _make_engine_mock(rows: list[tuple]) -> MagicMock:
-    """Return a mock engine whose connect().__enter__.execute() yields rows."""
-    conn = MagicMock()
-    result = MagicMock()
-    result.fetchall.return_value = rows
-    result.keys.return_value = ['datetime', 'close_price']
-    conn.__enter__ = lambda s: conn
-    conn.__exit__ = MagicMock(return_value=False)
-    conn.execute.return_value = result
-    engine = MagicMock()
-    engine.connect.return_value = conn
-    return engine
 
 
 def _make_price_rows(n_years: int = 5) -> list[tuple]:
@@ -29,36 +16,44 @@ def _make_price_rows(n_years: int = 5) -> list[tuple]:
     return [(d.date(), float(p)) for d, p in zip(dates, prices)]
 
 
+def _market_result(rows: list[tuple]) -> DataResult[pd.DataFrame]:
+    frame = pd.DataFrame(rows, columns=["trade_date", "close_price"])
+    frame["symbol"] = "EURUSD Curncy"
+    return DataResult(data=frame, status=DataStatus.VALID)
+
+
 class TestGetHistoricalData:
     def setup_method(self):
         _historical_data_cache.clear()
 
-    @patch("src.strategies.seasonality_scanner.get_pooled_engine")
-    def test_returns_dataframe_with_correct_shape(self, mock_engine):
+    @patch("src.strategies.seasonality_scanner.dao")
+    def test_returns_dataframe_with_correct_shape(self, mock_dao):
         rows = _make_price_rows(5)
-        mock_engine.return_value = _make_engine_mock(rows)
+        mock_dao.market.history.return_value = _market_result(rows)
         scanner = SeasonalityScanner()
         df = scanner.get_historical_data("EURUSD Curncy")
         assert not df.empty
         assert "close_price" in df.columns
         assert df.index.name == "datetime"
 
-    @patch("src.strategies.seasonality_scanner.get_pooled_engine")
-    def test_caches_result(self, mock_engine):
+    @patch("src.strategies.seasonality_scanner.dao")
+    def test_caches_result(self, mock_dao):
         rows = _make_price_rows(5)
-        mock_engine.return_value = _make_engine_mock(rows)
+        mock_dao.market.history.return_value = _market_result(rows)
         scanner = SeasonalityScanner()
         scanner.get_historical_data("EURUSD Curncy")
         scanner.get_historical_data("EURUSD Curncy")
-        # DB should only be called once
-        assert mock_engine.return_value.connect.call_count == 1
+        assert mock_dao.market.history.call_count == 1
 
-    @patch("src.strategies.seasonality_scanner.get_pooled_engine")
-    def test_returns_empty_on_db_error(self, mock_engine):
-        mock_engine.return_value.connect.side_effect = Exception("DB down")
+    @patch("src.strategies.seasonality_scanner.dao")
+    def test_raises_on_unavailable_data(self, mock_dao):
+        mock_dao.market.history.return_value = DataResult(
+            data=None,
+            status=DataStatus.UNAVAILABLE,
+        )
         scanner = SeasonalityScanner()
-        df = scanner.get_historical_data("EURUSD Curncy")
-        assert df.empty
+        with pytest.raises(DataUnavailableError):
+            scanner.get_historical_data("EURUSD Curncy")
 
 
 class TestComputeWindowMetrics:
@@ -129,10 +124,10 @@ class TestScanTicker:
         result = scanner.scan_ticker("TINY", window_days=30, min_hit_rate=0.6, min_years=3)
         assert result.empty
 
-    @patch("src.strategies.seasonality_scanner.get_pooled_engine")
-    def test_output_has_required_columns(self, mock_engine):
+    @patch("src.strategies.seasonality_scanner.dao")
+    def test_output_has_required_columns(self, mock_dao):
         rows = _make_price_rows(5)
-        mock_engine.return_value = _make_engine_mock(rows)
+        mock_dao.market.history.return_value = _market_result(rows)
         scanner = SeasonalityScanner()
         result = scanner.scan_ticker("EURUSD Curncy", window_days=30,
                                      min_hit_rate=0.5, min_years=3)
@@ -142,10 +137,10 @@ class TestScanTicker:
                         "mean_ret", "worst_year_ret", "Status"}
             assert required.issubset(set(result.columns))
 
-    @patch("src.strategies.seasonality_scanner.get_pooled_engine")
-    def test_max_two_results_per_ticker(self, mock_engine):
+    @patch("src.strategies.seasonality_scanner.dao")
+    def test_max_two_results_per_ticker(self, mock_dao):
         rows = _make_price_rows(5)
-        mock_engine.return_value = _make_engine_mock(rows)
+        mock_dao.market.history.return_value = _market_result(rows)
         scanner = SeasonalityScanner()
         result = scanner.scan_ticker("EURUSD Curncy", window_days=30,
                                      min_hit_rate=0.5, min_years=3)
@@ -156,10 +151,10 @@ class TestScanMarket:
     def setup_method(self):
         _historical_data_cache.clear()
 
-    @patch("src.strategies.seasonality_scanner.get_pooled_engine")
-    def test_window_days_column_present(self, mock_engine):
+    @patch("src.strategies.seasonality_scanner.dao")
+    def test_window_days_column_present(self, mock_dao):
         rows = _make_price_rows(5)
-        mock_engine.return_value = _make_engine_mock(rows)
+        mock_dao.market.history.return_value = _market_result(rows)
         scanner = SeasonalityScanner()
         result = scanner.scan_market(["EURUSD Curncy"], windows=[7, 30],
                                      min_hit_rate=0.5, min_years=3)
@@ -186,10 +181,10 @@ class TestPickBestPerTicker:
 
 
 class TestStatusLogic:
-    @patch("src.strategies.seasonality_scanner.get_pooled_engine")
-    def test_status_values_are_valid(self, mock_engine):
+    @patch("src.strategies.seasonality_scanner.dao")
+    def test_status_values_are_valid(self, mock_dao):
         rows = _make_price_rows(5)
-        mock_engine.return_value = _make_engine_mock(rows)
+        mock_dao.market.history.return_value = _market_result(rows)
         scanner = SeasonalityScanner()
         result = scanner.scan_ticker("EURUSD Curncy", window_days=30,
                                      min_hit_rate=0.5, min_years=3)
@@ -201,10 +196,10 @@ class TestGetChartData:
     def setup_method(self):
         _historical_data_cache.clear()
 
-    @patch("src.strategies.seasonality_scanner.get_pooled_engine")
-    def test_chart_data_has_year_columns(self, mock_engine):
+    @patch("src.strategies.seasonality_scanner.dao")
+    def test_chart_data_has_year_columns(self, mock_dao):
         rows = _make_price_rows(5)
-        mock_engine.return_value = _make_engine_mock(rows)
+        mock_dao.market.history.return_value = _market_result(rows)
         scanner = SeasonalityScanner()
         result = scanner.get_chart_data("EURUSD Curncy")
         assert not result.empty
@@ -213,10 +208,10 @@ class TestGetChartData:
         assert len(year_cols) >= 1
         assert "Seasonal Avg" in result.columns
 
-    @patch("src.strategies.seasonality_scanner.get_pooled_engine")
-    def test_chart_data_index_is_1_to_365(self, mock_engine):
+    @patch("src.strategies.seasonality_scanner.dao")
+    def test_chart_data_index_is_1_to_365(self, mock_dao):
         rows = _make_price_rows(5)
-        mock_engine.return_value = _make_engine_mock(rows)
+        mock_dao.market.history.return_value = _market_result(rows)
         scanner = SeasonalityScanner()
         result = scanner.get_chart_data("EURUSD Curncy")
         assert result.index[0] == 1

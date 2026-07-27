@@ -1,8 +1,9 @@
 ﻿import pandas as pd
 import numpy as np
 import logging
-from sqlalchemy import text
-from src.dashboard.utils import get_engine
+from datetime import date, timedelta
+
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
@@ -45,24 +46,14 @@ class EMEquityScreen:
         logger.info("Running EM equity screen with database data")
         
         tickers = list(self.etf_mapping.values())
-        tickers_str = ", ".join(f"'{t}'" for t in tickers)
-        
         try:
-            engine = get_engine('pikachu_v2')
-            
-            query = f"""
-                SELECT symbol, trade_date AS datetime, close_price, volume 
-                FROM daily_prices 
-                WHERE symbol IN ({tickers_str})
-                ORDER BY trade_date ASC
-            """
-            
-            with engine.connect() as conn:
-                df = pd.read_sql(text(query), conn)
-                
-            if df.empty:
-                logger.warning("No data found for EM ETFs in daily_prices.")
-                return pd.DataFrame()
+            df = dao.market.history(
+                symbols=tuple(tickers),
+                start=date.today() - timedelta(days=365 * 5),
+                end=date.today(),
+                fields=("close_price", "volume"),
+            ).require_usable()
+            df = df.rename(columns={"trade_date": "datetime"})
                 
             df['datetime'] = pd.to_datetime(df['datetime'])
             close_col = self._get_close_col(df)
@@ -122,7 +113,7 @@ class EMEquityScreen:
                 })
                 
             if not results:
-                return pd.DataFrame()
+                raise ValueError("No requested EM ETF had enough history to run the screen")
                 
             res_df = pd.DataFrame(results)
             
@@ -140,7 +131,7 @@ class EMEquityScreen:
 
         except Exception as e:
             logger.error(f"Error querying database for EM screen: {e}")
-            return pd.DataFrame()
+            raise
 
 def get_em_equity_screen() -> EMEquityScreen:
     return EMEquityScreen()
