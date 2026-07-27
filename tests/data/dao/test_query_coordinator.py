@@ -220,6 +220,7 @@ def _coordinator(
     snapshot_store=None,
     executor=None,
     wait_timeout_seconds: float = 5.0,
+    before_publish=None,
 ):
     from src.data.access.query import QueryCoordinator
 
@@ -237,6 +238,7 @@ def _coordinator(
         breaker_failure_threshold=1,
         breaker_cooldown_seconds=60.0,
         wait_timeout_seconds=wait_timeout_seconds,
+        before_publish=before_publish,
     )
 
 

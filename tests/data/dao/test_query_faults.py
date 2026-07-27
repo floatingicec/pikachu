@@ -288,3 +288,36 @@ def test_leader_timeout_is_bounded_and_late_refresh_cannot_publish(contract, his
     assert result.status is DataStatus.UNAVAILABLE
     assert any(w.code == "REFRESH_WAIT_TIMEOUT" for w in result.warnings)
     assert store.published == []
+
+
+def test_timeout_cancels_refresh_paused_before_atomic_publication_claim(contract, history_request):
+    """Catches a timeout between final refresh preparation and the publication claim."""
+    entered_prepublication = Event()
+    release_prepublication = Event()
+
+    def pause_before_publication() -> None:
+        entered_prepublication.set()
+        assert release_prepublication.wait(timeout=5)
+
+    store = _CanonicalStore()
+    with (
+        ThreadPoolExecutor(max_workers=1) as refresh_executor,
+        ThreadPoolExecutor(max_workers=1) as caller_executor,
+    ):
+        coordinator = _coordinator(
+            contract,
+            store,
+            {"bloomberg": _Provider("bloomberg")},
+            executor=refresh_executor,
+            wait_timeout_seconds=1.0,
+            before_publish=pause_before_publication,
+        )
+
+        caller = caller_executor.submit(coordinator.history, history_request)
+        assert entered_prepublication.wait(timeout=5)
+        result = caller.result(timeout=5)
+        release_prepublication.set()
+
+    assert result.status is DataStatus.UNAVAILABLE
+    assert any(w.code == "REFRESH_WAIT_TIMEOUT" for w in result.warnings)
+    assert store.published == []

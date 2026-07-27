@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from concurrent.futures import Executor, Future, ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from threading import Event, RLock
+from threading import Event, Lock, RLock
 from typing import Callable, Mapping
 import uuid
 
@@ -31,9 +31,25 @@ def _utc_now() -> datetime:
 
 @dataclass
 class _Flight:
-    future: Future[DataResult[pd.DataFrame]]
-    cancelled: Event
+    future: Future[DataResult[pd.DataFrame]] | None = None
+    cancelled: Event = field(default_factory=Event)
     participants: int = 0
+    _publication_lock: Lock = field(default_factory=Lock, repr=False)
+    _publication_claimed: bool = field(default=False, init=False, repr=False)
+
+    def cancel(self) -> None:
+        """Cancel before publication has been atomically claimed."""
+        with self._publication_lock:
+            if not self._publication_claimed:
+                self.cancelled.set()
+
+    def claim_publication(self) -> bool:
+        """Make cancellation and publication ordering deterministic without serializing I/O."""
+        with self._publication_lock:
+            if self.cancelled.is_set():
+                return False
+            self._publication_claimed = True
+            return True
 
 
 @dataclass
@@ -62,6 +78,7 @@ class QueryCoordinator:
         breaker_cooldown_seconds: float = 60.0,
         wait_timeout_seconds: float = 30.0,
         max_refresh_workers: int = 4,
+        before_publish: Callable[[], None] | None = None,
     ) -> None:
         if not isinstance(registry, DatasetRegistry):
             raise TypeError("registry must be a DatasetRegistry")
@@ -71,6 +88,8 @@ class QueryCoordinator:
             raise ValueError("breaker cooldown and wait timeout must be bounded")
         if max_refresh_workers < 1:
             raise ValueError("max_refresh_workers must be positive")
+        if before_publish is not None and not callable(before_publish):
+            raise TypeError("before_publish must be callable when provided")
         self._registry = registry
         self._providers = dict(providers)
         self._canonical_store = canonical_store
@@ -86,6 +105,7 @@ class QueryCoordinator:
         self._breaker_threshold = breaker_failure_threshold
         self._breaker_cooldown = float(breaker_cooldown_seconds)
         self._wait_timeout = float(wait_timeout_seconds)
+        self._before_publish = before_publish
         self._lock = RLock()
         self._flights: dict[tuple[object, ...], _Flight] = {}
         self._breakers: dict[tuple[str, str], _Breaker] = {}
@@ -138,7 +158,7 @@ class QueryCoordinator:
         with self._lock:
             flight = self._flights.get(key)
             if flight is None:
-                cancelled = Event()
+                flight = _Flight()
                 future = self._executor.submit(
                     self._run_refresh,
                     request,
@@ -148,23 +168,25 @@ class QueryCoordinator:
                     now,
                     tuple(prior_warnings),
                     invalid_report,
-                    cancelled,
+                    flight,
                 )
-                flight = _Flight(future=future, cancelled=cancelled)
+                flight.future = future
                 self._flights[key] = flight
             flight.participants += 1
 
         try:
+            if flight.future is None:
+                raise RuntimeError("refresh flight has no future")
             result = flight.future.result(timeout=self._wait_timeout)
             return _project_result(result, request)
         except FutureTimeoutError:
-            flight.cancelled.set()
+            flight.cancel()
             return self._failed_result(
                 request, contract, None, None, self._now(), "REFRESH_WAIT_TIMEOUT",
                 "timed out waiting for the in-flight refresh",
             )
         except Exception as exc:
-            flight.cancelled.set()
+            flight.cancel()
             return self._failed_result(
                 request, contract, None, None, self._now(), "REFRESH_COORDINATION_FAILED", str(exc)
             )
@@ -172,8 +194,8 @@ class QueryCoordinator:
             with self._lock:
                 flight.participants -= 1
                 if flight.participants == 0:
-                    if not flight.future.done():
-                        flight.cancelled.set()
+                    if flight.future is not None and not flight.future.done():
+                        flight.cancel()
                     if self._flights.get(key) is flight:
                         self._flights.pop(key, None)
 
@@ -186,13 +208,13 @@ class QueryCoordinator:
         started_at: datetime,
         prior_warnings: tuple[DataWarning, ...],
         invalid_report: ValidationReport | None,
-        cancelled: Event,
+        flight: _Flight,
     ) -> DataResult[pd.DataFrame]:
         try:
             return self._refresh(
                 request, contract, fallback, fallback_report, started_at,
                 prior_warnings=prior_warnings, invalid_report=invalid_report,
-                cancelled=cancelled,
+                flight=flight,
             )
         except Exception as exc:  # executor boundaries always resolve to typed results
             return self._failed_result(
@@ -210,9 +232,10 @@ class QueryCoordinator:
         *,
         prior_warnings: tuple[DataWarning, ...] = (),
         invalid_report: ValidationReport | None = None,
-        cancelled: Event,
+        flight: _Flight,
     ) -> DataResult[pd.DataFrame]:
         correlation_id = uuid.uuid4().hex
+        cancelled = flight.cancelled
         warnings: list[DataWarning] = list(prior_warnings)
         saw_invalid: ValidationReport | None = invalid_report
         canonical_request = replace(request, fields=contract.canonical_fields)
@@ -277,6 +300,16 @@ class QueryCoordinator:
                     return self._failed_result(
                         request, contract, fallback, fallback_report, self._now(),
                         "REFRESH_WAIT_TIMEOUT", "refresh exceeded its caller deadline before publication",
+                        prior_warnings=tuple(warnings) + _issue_warnings(report),
+                        correlation_id=correlation_id,
+                    )
+
+                if self._before_publish is not None:
+                    self._before_publish()
+                if not flight.claim_publication():
+                    return self._failed_result(
+                        request, contract, fallback, fallback_report, self._now(),
+                        "REFRESH_WAIT_TIMEOUT", "refresh was cancelled before publication",
                         prior_warnings=tuple(warnings) + _issue_warnings(report),
                         correlation_id=correlation_id,
                     )
