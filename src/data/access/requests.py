@@ -87,6 +87,7 @@ class TableBrowseRequest:
     columns: tuple[str, ...] = ()
     filters: Mapping[str, object] = field(default_factory=dict)
     limit: int = 100
+    offset: int = 0
 
     def __post_init__(self) -> None:
         _require_table_identifier(self.database, "database")
@@ -96,6 +97,8 @@ class TableBrowseRequest:
         object.__setattr__(self, "filters", _freeze_mapping(self.filters))
         if not 1 <= self.limit <= 10_000:
             raise ValueError("limit must be between 1 and 10_000")
+        if type(self.offset) is not int or self.offset < 0:
+            raise ValueError("offset must be a non-negative integer")
 
 
 @dataclass(frozen=True)
@@ -120,3 +123,33 @@ class RefreshRequest:
 
     def __post_init__(self) -> None:
         _require_dataset_id(self.dataset_id)
+
+
+@dataclass(frozen=True)
+class CurveSnapshotPublishRequest:
+    curve_key: str
+    currency: str
+    curve_type: str
+    as_of_date: date
+    source: str
+    bbg_ticker: str | None
+    curve_id: int
+    tenor_rates: Mapping[str, float]
+
+    def __post_init__(self) -> None:
+        for label in ("curve_key", "currency", "curve_type", "source"):
+            value = getattr(self, label)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{label} must be a non-empty string")
+        if type(self.curve_id) is not int or self.curve_id < 0:
+            raise ValueError("curve_id must be a non-negative integer")
+        normalized: dict[str, float] = {}
+        for tenor, rate in self.tenor_rates.items():
+            if not isinstance(tenor, str) or not tenor.strip():
+                raise ValueError("tenor names must be non-empty strings")
+            if not isinstance(rate, (int, float)):
+                raise ValueError("tenor rates must be numeric")
+            normalized[tenor.strip()] = float(rate)
+        if not normalized:
+            raise ValueError("tenor_rates must not be empty")
+        object.__setattr__(self, "tenor_rates", MappingProxyType(normalized))

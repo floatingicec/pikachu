@@ -2,18 +2,42 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Mapping, Protocol, Sequence
+from datetime import datetime, timezone
+import json
+import re
+from typing import TYPE_CHECKING, Callable, Mapping, Protocol, Sequence, TypeVar
+
+from sqlalchemy import text
 
 if TYPE_CHECKING:
     import pandas as pd
+    from sqlalchemy.engine import Engine
     from .quality.models import DataIssue, ValidationReport
-    from .requests import EditRequest, RefreshRequest, TableBrowseRequest
-    from .types import EditResult, RefreshJobResult
+    from .requests import (
+        CurveSnapshotPublishRequest,
+        EditRequest,
+        RefreshRequest,
+        TableBrowseRequest,
+    )
+    from .types import DatasetPublishResult, EditResult, RefreshJobResult
+
+from .types import DataResult, DataStatus, DataWarning
+
+
+T = TypeVar("T")
 
 
 class _StoreAdapter(Protocol):
     def apply_edit(self, request: EditRequest, previous_version: str) -> EditResult: ...
     def browse(self, request: TableBrowseRequest) -> pd.DataFrame: ...
+    def databases(self) -> tuple[str, ...]: ...
+    def tables(self, database: str) -> tuple[str, ...]: ...
+    def table_info(self, database: str, table: str) -> pd.DataFrame: ...
+    def row_count(self, database: str, table: str) -> int: ...
+    def publish_curve_snapshot(
+        self,
+        request: CurveSnapshotPublishRequest,
+    ) -> DatasetPublishResult: ...
     def get_latest_published_version(self, dataset_id: str) -> str | None: ...
 
 
@@ -77,7 +101,8 @@ class AdminService:
         columns: Sequence[str] = (),
         filters: Mapping[str, object] | None = None,
         limit: int = 100,
-    ) -> pd.DataFrame:
+        offset: int = 0,
+    ) -> DataResult[pd.DataFrame]:
         """Query canonical or raw operational data for administrative browsing."""
         from .requests import TableBrowseRequest
 
@@ -88,8 +113,45 @@ class AdminService:
                 columns=tuple(columns),
                 filters=filters or {},
                 limit=limit,
+                offset=offset,
             )
-        return self._store.browse(request)
+        return _admin_read(
+            dataset_id=f"admin.table.{request.database}.{request.table}",
+            read=lambda: self._store.browse(request),
+        )
+
+    def databases(self) -> DataResult[tuple[str, ...]]:
+        """Return databases visible to the configured read-only admin account."""
+        return _admin_read(dataset_id="admin.databases", read=self._store.databases)
+
+    def tables(self, database: str) -> DataResult[tuple[str, ...]]:
+        """Return tables for a validated database identifier."""
+        return _admin_read(
+            dataset_id=f"admin.tables.{database}",
+            read=lambda: self._store.tables(database),
+        )
+
+    def table_info(self, database: str, table: str) -> DataResult[pd.DataFrame]:
+        """Return column metadata for a validated table."""
+        return _admin_read(
+            dataset_id=f"admin.table_info.{database}.{table}",
+            read=lambda: self._store.table_info(database, table),
+        )
+
+    def row_count(self, database: str, table: str) -> DataResult[int]:
+        """Return an exact row count for a validated table."""
+        return _admin_read(
+            dataset_id=f"admin.row_count.{database}.{table}",
+            read=lambda: self._store.row_count(database, table),
+            empty_is_unavailable=False,
+        )
+
+    def publish_curve_snapshot(
+        self,
+        request: CurveSnapshotPublishRequest,
+    ) -> DatasetPublishResult:
+        """Publish one validated derived curve snapshot."""
+        return self._store.publish_curve_snapshot(request)
 
     def edit(self, request: EditRequest) -> EditResult:
         """Apply an audited manual correction, producing a new published version."""
@@ -97,4 +159,210 @@ class AdminService:
         return self._store.apply_edit(request, previous_version)
 
 
-__all__ = ["AdminService"]
+class SQLAdminRepository:
+    """Bounded Data Hub browsing without publishing an engine to callers."""
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def browse(self, request: TableBrowseRequest) -> pd.DataFrame:
+        import pandas as pd
+
+        database = _identifier(request.database, "database")
+        table = _identifier(request.table, "table")
+        columns = ", ".join(
+            _identifier(column, "column") for column in request.columns
+        ) or "*"
+        params: dict[str, object] = {
+            "limit": request.limit,
+            "offset": request.offset,
+        }
+        conditions: list[str] = []
+        for index, (filter_key, value) in enumerate(request.filters.items()):
+            column, operator = _filter_expression(filter_key)
+            parameter = f"filter_{index}"
+            conditions.append(f"{column} {operator} :{parameter}")
+            params[parameter] = value
+        where_clause = " WHERE " + " AND ".join(conditions) if conditions else ""
+        statement = text(
+            f"SELECT {columns} FROM {database}.{table}"
+            f"{where_clause} LIMIT :limit OFFSET :offset"
+        )
+        return pd.read_sql(statement, self._engine, params=params)
+
+    def databases(self) -> tuple[str, ...]:
+        with self._engine.connect() as connection:
+            rows = connection.execute(text("SHOW DATABASES")).fetchall()
+        return tuple(str(row[0]) for row in rows)
+
+    def tables(self, database: str) -> tuple[str, ...]:
+        database = _identifier(database, "database")
+        with self._engine.connect() as connection:
+            rows = connection.execute(text(f"SHOW TABLES FROM {database}")).fetchall()
+        return tuple(str(row[0]) for row in rows)
+
+    def table_info(self, database: str, table: str) -> pd.DataFrame:
+        import pandas as pd
+
+        database = _identifier(database, "database")
+        table = _identifier(table, "table")
+        return pd.read_sql(text(f"DESCRIBE {database}.{table}"), self._engine)
+
+    def row_count(self, database: str, table: str) -> int:
+        database = _identifier(database, "database")
+        table = _identifier(table, "table")
+        with self._engine.connect() as connection:
+            value = connection.execute(
+                text(f"SELECT COUNT(*) FROM {database}.{table}")
+            ).scalar_one()
+        return int(value)
+
+    def get_latest_published_version(self, dataset_id: str) -> str | None:
+        with self._engine.connect() as connection:
+            value = connection.execute(
+                text(
+                    """
+                    SELECT version_id
+                    FROM dataset_versions
+                    WHERE dataset_id = :dataset_id AND published = TRUE
+                    ORDER BY ingested_at DESC
+                    LIMIT 1
+                    """
+                ),
+                {"dataset_id": dataset_id},
+            ).scalar_one_or_none()
+        return None if value is None else str(value)
+
+    def publish_curve_snapshot(
+        self,
+        request: CurveSnapshotPublishRequest,
+    ) -> DatasetPublishResult:
+        from .types import DatasetPublishResult
+
+        published_at = datetime.now(timezone.utc)
+        with self._engine.begin() as connection:
+            result = connection.execute(
+                text(
+                    """
+                    INSERT INTO curve_objects
+                        (curve_key, currency, curve_type, as_of_date, source,
+                         bbg_ticker, curve_id, tenor_rates, created_at, updated_at)
+                    VALUES
+                        (:curve_key, :currency, :curve_type, :as_of_date, :source,
+                         :bbg_ticker, :curve_id, :tenor_rates, :published_at,
+                         :published_at)
+                    ON DUPLICATE KEY UPDATE
+                        tenor_rates = VALUES(tenor_rates),
+                        source = VALUES(source),
+                        bbg_ticker = VALUES(bbg_ticker),
+                        updated_at = VALUES(updated_at)
+                    """
+                ),
+                {
+                    "curve_key": request.curve_key,
+                    "currency": request.currency,
+                    "curve_type": request.curve_type,
+                    "as_of_date": request.as_of_date,
+                    "source": request.source,
+                    "bbg_ticker": request.bbg_ticker,
+                    "curve_id": request.curve_id,
+                    "tenor_rates": json.dumps(
+                        dict(request.tenor_rates),
+                        sort_keys=True,
+                    ),
+                    "published_at": published_at,
+                },
+            )
+        return DatasetPublishResult(
+            dataset_id="curves.snapshots",
+            natural_key={
+                "curve_key": request.curve_key,
+                "as_of_date": request.as_of_date.isoformat(),
+            },
+            published_at=published_at,
+            records_updated=max(result.rowcount, 0),
+        )
+
+    def apply_edit(self, request: EditRequest, previous_version: str) -> EditResult:
+        raise NotImplementedError(
+            "No dataset-specific correction publisher is registered for "
+            f"{request.dataset_id!r}"
+        )
+
+
+_SQL_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _identifier(value: str, label: str) -> str:
+    if not isinstance(value, str) or not _SQL_IDENTIFIER.fullmatch(value):
+        raise ValueError(f"invalid {label} identifier: {value!r}")
+    return value
+
+
+def _filter_expression(value: str) -> tuple[str, str]:
+    column, separator, suffix = value.partition("__")
+    column = _identifier(column, "filter column")
+    if not separator:
+        return column, "="
+    operators = {
+        "lt": "<",
+        "lte": "<=",
+        "gt": ">",
+        "gte": ">=",
+    }
+    try:
+        return column, operators[suffix]
+    except KeyError as exc:
+        raise ValueError(f"unsupported filter operator: {suffix!r}") from exc
+
+
+def _admin_read(
+    *,
+    dataset_id: str,
+    read: Callable[[], T],
+    empty_is_unavailable: bool = True,
+) -> DataResult[T]:
+    retrieved_at = datetime.now(timezone.utc)
+    try:
+        data = read()
+    except Exception as exc:
+        return _admin_unavailable(dataset_id, retrieved_at, type(exc).__name__)
+    if empty_is_unavailable and (
+        data is None
+        or (hasattr(data, "empty") and bool(data.empty))
+        or isinstance(data, tuple) and not data
+    ):
+        return _admin_unavailable(dataset_id, retrieved_at, "empty_result")
+    return DataResult(
+        data=data,
+        status=DataStatus.VALID,
+        source="admin",
+        as_of=retrieved_at,
+        retrieved_at=retrieved_at,
+        coverage=1.0,
+    )
+
+
+def _admin_unavailable(
+    dataset_id: str,
+    retrieved_at: datetime,
+    reason: str,
+) -> DataResult[T]:
+    return DataResult(
+        data=None,
+        status=DataStatus.UNAVAILABLE,
+        source="admin",
+        retrieved_at=retrieved_at,
+        missing=(dataset_id,),
+        warnings=(
+            DataWarning(
+                code="ADMIN_DATA_UNAVAILABLE",
+                message=f"Required administrative data {dataset_id!r} is unavailable.",
+                severity="critical",
+                details={"dataset_id": dataset_id, "reason": reason},
+            ),
+        ),
+    )
+
+
+__all__ = ["AdminService", "SQLAdminRepository"]

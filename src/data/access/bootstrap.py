@@ -9,7 +9,7 @@ from typing import Mapping
 
 import pandas as pd
 
-from .admin import AdminService
+from .admin import AdminService, SQLAdminRepository
 from .contracts import DatasetRegistry
 from .datasets import DatasetService, SQLDatasetRepository
 from .facade import DAOComponents, DataAccessConfigurationError
@@ -136,7 +136,7 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
             calendar=_business_calendar,
         )
         admin = AdminService(
-            store=canonical_store,
+            store=SQLAdminRepository(engine),
             alerts=alert_manager,
             query=query,
         )

@@ -1,6 +1,7 @@
 """Public contracts for the unified data-access layer."""
 
 from .requests import (
+    CurveSnapshotPublishRequest,
     DatasetRequest,
     EditRequest,
     HistoryRequest,
@@ -18,6 +19,7 @@ from .types import (
     DataStatus,
     DataUnavailableError,
     DataWarning,
+    DatasetPublishResult,
     EditResult,
     RefreshJobResult,
 )
@@ -33,9 +35,11 @@ __all__ = [
     "DataUnavailableError",
     "DataWarning",
     "DAOComponents",
+    "CurveSnapshotPublishRequest",
     "DatasetRequest",
     "DatasetContract",
     "DatasetRegistry",
+    "DatasetPublishResult",
     "EditRequest",
     "EditResult",
     "HistoryRequest",

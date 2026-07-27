@@ -110,3 +110,14 @@ class RefreshJobResult:
     completed_at: datetime | None = None
     records_updated: int = 0
     message: str | None = None
+
+
+@dataclass(frozen=True)
+class DatasetPublishResult:
+    dataset_id: str
+    natural_key: Mapping[str, object]
+    published_at: datetime
+    records_updated: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "natural_key", MappingProxyType(dict(self.natural_key)))

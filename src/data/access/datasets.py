@@ -38,6 +38,38 @@ _DATASET_QUERIES = {
         ORDER BY timestamp DESC
         LIMIT :limit
     """,
+    "curves.keys": """
+        SELECT curve_key, currency, curve_type, bbg_ticker,
+               COUNT(DISTINCT as_of_date) AS snapshots
+        FROM curve_objects
+        GROUP BY curve_key, currency, curve_type, bbg_ticker
+        ORDER BY currency, curve_type
+    """,
+    "curves.dates": """
+        SELECT DISTINCT as_of_date
+        FROM curve_objects
+        WHERE curve_key = :curve_key
+        ORDER BY as_of_date DESC
+    """,
+    "curves.snapshot": """
+        SELECT curve_id, curve_key, currency, curve_type, as_of_date,
+               source, bbg_ticker, tenor_rates
+        FROM curve_objects
+        WHERE curve_key = :curve_key AND as_of_date = :as_of_date
+        LIMIT 1
+    """,
+    "curves.history": """
+        SELECT as_of_date, tenor_rates
+        FROM curve_objects
+        WHERE curve_key = :curve_key
+          AND as_of_date BETWEEN :start_date AND :end_date
+        ORDER BY as_of_date
+    """,
+    "curves.stats": """
+        SELECT curve_key, MAX(as_of_date) AS max_date, COUNT(*) AS days_cached
+        FROM curve_objects
+        GROUP BY curve_key
+    """,
 }
 
 
@@ -63,6 +95,13 @@ class SQLDatasetRepository:
         params: dict[str, object] = {}
         if request.dataset_id == "analytics.fx_signals.recent":
             params["limit"] = _bounded_limit(request.filters.get("limit", 200))
+        elif request.dataset_id in {"curves.dates", "curves.snapshot", "curves.history"}:
+            params["curve_key"] = _required_filter(request, "curve_key")
+            if request.dataset_id == "curves.snapshot":
+                params["as_of_date"] = _required_filter(request, "as_of_date")
+            elif request.dataset_id == "curves.history":
+                params["start_date"] = _required_filter(request, "start_date")
+                params["end_date"] = _required_filter(request, "end_date")
         return pd.read_sql(text(statement), self._engine, params=params)
 
 
@@ -97,6 +136,15 @@ def _bounded_limit(value: object) -> int:
     if not 1 <= value <= 10_000:
         raise ValueError("limit must be between 1 and 10,000")
     return value
+
+
+def _required_filter(request: DatasetRequest, name: str) -> object:
+    try:
+        return request.filters[name]
+    except KeyError as exc:
+        raise ValueError(
+            f"{name!r} is required for dataset {request.dataset_id!r}"
+        ) from exc
 
 
 def _read_result(

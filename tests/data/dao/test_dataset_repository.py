@@ -3,7 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from src.data.access.datasets import DatasetService
+from src.data.access.datasets import DatasetService, SQLDatasetRepository
 from src.data.access.requests import DatasetRequest
 from src.data.access.types import DataStatus, DataUnavailableError
 
@@ -62,3 +62,32 @@ def test_missing_dataset_is_explicitly_unavailable(frame, error, reason):
     assert result.warnings[0].details["reason"] == reason
     with pytest.raises(DataUnavailableError):
         result.require_usable()
+
+
+def test_curve_snapshot_query_is_parameterized(monkeypatch):
+    captured = {}
+
+    def read_sql(statement, engine, params):
+        captured["sql"] = str(statement)
+        captured["engine"] = engine
+        captured["params"] = params
+        return pd.DataFrame([{"curve_key": "USD_OIS", "tenor_rates": "{}"}])
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    engine = object()
+    repository = SQLDatasetRepository(engine)
+
+    frame = repository.load(
+        DatasetRequest(
+            "curves.snapshot",
+            filters={"curve_key": "USD_OIS", "as_of_date": "2026-07-27"},
+        )
+    )
+
+    assert not frame.empty
+    assert captured["engine"] is engine
+    assert captured["params"] == {
+        "curve_key": "USD_OIS",
+        "as_of_date": "2026-07-27",
+    }
+    assert "USD_OIS" not in captured["sql"]

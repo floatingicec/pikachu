@@ -7,6 +7,7 @@ import pytest
 
 from src.data.access import (
     AccessPolicy,
+    CurveSnapshotPublishRequest,
     DataAccessError,
     DataInvalidError,
     DataResult,
@@ -198,3 +199,23 @@ def test_table_browse_and_edit_requests_copy_input_mappings():
     assert edit.changes == {"close_price": 1.0}
     with pytest.raises(TypeError):
         edit.changes["volume"] = 10  # type: ignore[index]
+
+
+def test_curve_snapshot_publish_request_freezes_validated_rates():
+    rates = {"1Y": 0.041, "2Y": 0.039}
+
+    request = CurveSnapshotPublishRequest(
+        curve_key="USD_OIS",
+        currency="USD",
+        curve_type="OIS",
+        as_of_date=date(2026, 7, 27),
+        source="bloomberg_swap_curve",
+        bbg_ticker="YCSW0042 Index",
+        curve_id=42,
+        tenor_rates=rates,
+    )
+    rates["1Y"] = 99.0
+
+    assert request.tenor_rates["1Y"] == 0.041
+    with pytest.raises(TypeError):
+        request.tenor_rates["5Y"] = 0.038  # type: ignore[index]

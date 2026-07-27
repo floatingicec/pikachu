@@ -173,7 +173,10 @@ def test_admin_browse_queries_canonical_store():
     query = _MockQueryCoordinator()
     admin = AdminService(store=store, alerts=alerts, query=query)
 
-    df = admin.browse(TableBrowseRequest(database="main", table="market_daily_prices"))
+    result = admin.browse(
+        TableBrowseRequest(database="main", table="market_daily_prices")
+    )
+    df = result.require_usable()
 
     assert isinstance(df, pd.DataFrame)
     assert not df.empty

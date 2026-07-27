@@ -22,13 +22,20 @@ if TYPE_CHECKING:
     from .reference import ReferenceService
     from .requests import (
         DatasetRequest,
+        CurveSnapshotPublishRequest,
         EditRequest,
         HistoryRequest,
         RefreshRequest,
         TableBrowseRequest,
     )
     from .trading import TradingService
-    from .types import AccessPolicy, DataResult, EditResult, RefreshJobResult
+    from .types import (
+        AccessPolicy,
+        DataResult,
+        DatasetPublishResult,
+        EditResult,
+        RefreshJobResult,
+    )
 
 
 class DataAccessConfigurationError(RuntimeError):
@@ -195,7 +202,8 @@ class _AdminNamespace:
         columns: Sequence[str] = (),
         filters: Mapping[str, object] | None = None,
         limit: int = 100,
-    ) -> pd.DataFrame:
+        offset: int = 0,
+    ) -> DataResult[pd.DataFrame]:
         """Query canonical or raw operational data for administrative browsing."""
         return self._get_admin().browse(
             request,
@@ -204,7 +212,26 @@ class _AdminNamespace:
             columns=columns,
             filters=filters,
             limit=limit,
+            offset=offset,
         )
+
+    def databases(self) -> DataResult[tuple[str, ...]]:
+        return self._get_admin().databases()
+
+    def tables(self, database: str) -> DataResult[tuple[str, ...]]:
+        return self._get_admin().tables(database)
+
+    def table_info(self, database: str, table: str) -> DataResult[pd.DataFrame]:
+        return self._get_admin().table_info(database, table)
+
+    def row_count(self, database: str, table: str) -> DataResult[int]:
+        return self._get_admin().row_count(database, table)
+
+    def publish_curve_snapshot(
+        self,
+        request: CurveSnapshotPublishRequest,
+    ) -> DatasetPublishResult:
+        return self._get_admin().publish_curve_snapshot(request)
 
     def edit(self, request: EditRequest) -> EditResult:
         """Apply an audited manual correction, producing a new published version."""
