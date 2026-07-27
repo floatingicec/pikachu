@@ -13,13 +13,11 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
-from sqlalchemy import text as sa_text
 
 from src.strategies.risk_overlays import calculate_risk_parity_size
-from src.core.dao import get_dashboard_dao
+from src.data import dao
 from src.core.oms import get_oms
 
-dao = get_dashboard_dao()
 oms = get_oms()
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -27,17 +25,20 @@ oms = get_oms()
 
 @st.cache_data(ttl=120)
 def load_latest_carry() -> pd.DataFrame:
-    return dao.load_latest_carry()
+    return dao.datasets.load("analytics.fx_carry.latest").require_usable()
 
 
 @st.cache_data(ttl=60)
 def load_signal_log(limit: int = 200) -> pd.DataFrame:
-    return dao.load_signal_log(limit)
+    return dao.datasets.load(
+        "analytics.fx_signals.recent",
+        filters={"limit": limit},
+    ).require_usable()
 
 
 @st.cache_data(ttl=60)
 def load_active_trades() -> pd.DataFrame:
-    return dao.load_active_trades()
+    return dao.trading.positions().require_usable()
 
 
 def _compute_confidence(row: dict[str, Any]) -> float:

@@ -10,10 +10,9 @@ import pandas as pd
 import plotly.graph_objects as go
 
 from src.dash_app.app import app
-from src.core.dao import get_dashboard_dao
+from src.data import dao
 from src.dashboard.engines.data_analysis_engine import DataAnalysisEngine
 
-dao = get_dashboard_dao()
 engine = DataAnalysisEngine()
 
 SAMPLE_MODES = [
@@ -88,7 +87,7 @@ def layout():
 def populate_databases(source):
     if source != "db":
         return [], None
-    dbs = dao.get_databases()
+    dbs = dao.admin.databases().require_usable()
     opts = [{"label": db, "value": db} for db in dbs]
     return opts, opts[0]["value"] if opts else None
 
@@ -101,7 +100,7 @@ def populate_databases(source):
 def populate_tables(db_name):
     if not db_name:
         return [], None
-    tables = dao.get_tables(db_name)
+    tables = dao.admin.tables(db_name).require_usable()
     opts = [{"label": t, "value": t} for t in tables]
     return opts, opts[0]["value"] if opts else None
 
@@ -139,12 +138,11 @@ def load_data(n_clicks, source, db_name, table_name, limit):
     if source == "db":
         if not db_name or not table_name:
             return None, dbc.Alert("Select a database and table.", color="warning")
-        try:
-            df = dao.load_data_from_db(db_name, table_name, limit or 2000)
-            if df.empty:
-                df = dao.get_table_data(db_name, table_name, limit or 2000, 0)
-        except Exception:
-            df = dao.get_table_data(db_name, table_name, limit or 2000, 0)
+        df = dao.admin.browse(
+            database=db_name,
+            table=table_name,
+            limit=limit or 2000,
+        ).require_usable()
         if df.empty:
             return None, dbc.Alert("No data returned from DataHub.", color="warning")
         msg = dbc.Alert(f"Loaded {len(df)} rows from {db_name}.{table_name} via DataHub.", color="success")

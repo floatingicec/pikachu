@@ -3,9 +3,8 @@ from dash import html, dcc, dash_table, Input, Output, State, callback
 import dash_bootstrap_components as dbc
 import pandas as pd
 from typing import Any
-from src.core.dao import get_dashboard_dao
+from src.data import dao
 
-dao = get_dashboard_dao()
 
 def _first_present(row: pd.Series, *keys: str, default: Any = None) -> Any:
     for key in keys:
@@ -57,8 +56,8 @@ def compute_trade_scanner(n_clicks, global_data):
         return dash.no_update
         
     try:
-        df_carry = dao.load_latest_carry()
-        df_signals = dao.load_signal_log(200)
+        df_carry = dao.datasets.load("analytics.fx_carry.latest").require_usable()
+        df_signals = dao.trading.signals().require_usable()
         
         candidates = []
         if df_carry is not None and not df_carry.empty:

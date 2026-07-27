@@ -9,11 +9,9 @@ from datetime import datetime, timedelta, date
 import time
 
 from src.dash_app.app import app, background_callback_manager
-from src.core.dao import get_dashboard_dao
+from src.data import dao
 from src.dashboard.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
 
-
-dao = get_dashboard_dao()
 
 try:
     from backtest.data import BacktestData
@@ -30,7 +28,8 @@ except ImportError as e:
 
 def get_available_symbols():
     try:
-        syms = dao.get_available_symbols()
+        frame = dao.reference.instruments().require_usable()
+        syms = frame["symbol"].dropna().astype(str).tolist()
         if not syms:
             return ["EURUSD Curncy"]
         return syms

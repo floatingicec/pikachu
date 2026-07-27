@@ -28,7 +28,13 @@ def ping_database(n_clicks, n_intervals, load_trigger):
     from src.data import dao
     from src.data.access import TableBrowseRequest
     try:
-        df_sample = dao.admin.browse(TableBrowseRequest(database="main", table="market_daily_prices", limit=100))
+        df_sample = dao.admin.browse(
+            TableBrowseRequest(
+                database="main",
+                table="market_daily_prices",
+                limit=100,
+            )
+        ).require_usable()
         report = dao.admin.quality_report()
         count_prices = len(df_sample)
         

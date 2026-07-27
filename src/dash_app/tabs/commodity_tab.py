@@ -499,8 +499,8 @@ def update_agriquant(n_clicks, agri_symbol):
         return html.Div()
         
     try:
-        from src.core.dao import get_dashboard_dao
-        dao = get_dashboard_dao()
+        from datetime import date, timedelta
+        from src.data import dao
         
         mapping = {
             "Corn": "C 1 Index",
@@ -512,13 +512,13 @@ def update_agriquant(n_clicks, agri_symbol):
         }
         sym = mapping.get(agri_symbol, "C 1 Index")
         
-        df = dao.get_daily_prices_by_pattern(f"%{sym}%", limit=120)
-            
-        if df.empty:
-            # Fallback to general commodity prices
-            df = dao.get_daily_prices_by_pattern("%Index%", limit=120)
-            if df.empty:
-                df = dao.get_daily_prices_by_pattern("%Curncy%", limit=120)
+        df = dao.market.history(
+            symbols=(sym,),
+            start=date.today() - timedelta(days=240),
+            end=date.today(),
+            fields=("close_price",),
+        ).require_usable()
+        df = df.sort_values("trade_date", ascending=False).head(120)
 
 
         latest_price = float(df["close_price"].iloc[0]) if not df.empty else 450.0

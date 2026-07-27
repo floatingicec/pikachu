@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from sqlalchemy import text
 
 from src.core.api_bloomberg import bdp, bulkref
+from src.data import dao
+from src.data.access.requests import CurveSnapshotPublishRequest
 
 logger = logging.getLogger(__name__)
 
@@ -88,16 +89,15 @@ def check_curve_status(curve_key: str) -> dict[str, Any]:
             "staleness_days": int  # days since last snapshot (-1 if never)
         }
     """
-    from src.core.dao import get_dashboard_dao
-    with get_dashboard_dao()._engine().connect() as conn:
-        row = conn.execute(text("""
-            SELECT MAX(as_of_date), COUNT(*)
-            FROM curve_objects
-            WHERE curve_key = :ck
-        """), {"ck": curve_key}).fetchone()
-
-    max_date: date | None = row[0]
-    days_cached: int = row[1] or 0
+    result = dao.datasets.load("curves.stats")
+    frame = result.data
+    selected = (
+        frame.loc[frame["curve_key"] == curve_key]
+        if frame is not None and not frame.empty
+        else pd.DataFrame()
+    )
+    max_date: date | None = None if selected.empty else selected.iloc[0]["max_date"]
+    days_cached = 0 if selected.empty else int(selected.iloc[0]["days_cached"])
     today = date.today()
 
     if max_date is None:
@@ -116,23 +116,19 @@ def get_curve_history(curve_key: str, start_date: date, end_date: date) -> pd.Da
     Return DataFrame of (as_of_date, tenor_rates) for a curve over a date range.
     Wrapped in st.cache_data by the caller.
     """
-    query = text("""
-        SELECT as_of_date, tenor_rates
-        FROM curve_objects
-        WHERE curve_key = :key
-          AND as_of_date BETWEEN :start AND :end
-        ORDER BY as_of_date
-    """)
-    from src.core.dao import get_dashboard_dao
-    with get_dashboard_dao()._engine().connect() as conn:
-        rows = conn.execute(query, {"key": curve_key,
-                                    "start": start_date, "end": end_date}).fetchall()
-
-    records = []
-    for r in rows:
-        tenor_data = json.loads(r[1]) if isinstance(r[1], str) else r[1]
-        records.append({"as_of_date": r[0], "tenor_rates": tenor_data})
-    return pd.DataFrame(records)
+    frame = dao.datasets.load(
+        "curves.history",
+        filters={
+            "curve_key": curve_key,
+            "start_date": start_date,
+            "end_date": end_date,
+        },
+    ).require_usable()
+    frame = frame.copy()
+    frame["tenor_rates"] = frame["tenor_rates"].map(
+        lambda value: json.loads(value) if isinstance(value, str) else value
+    )
+    return frame
 
 
 def get_monitor_data(registry_path: str | Path = REGISTRY_PATH) -> pd.DataFrame:
@@ -143,15 +139,19 @@ def get_monitor_data(registry_path: str | Path = REGISTRY_PATH) -> pd.DataFrame:
     registry = load_registry(registry_path)
     curves = registry.get("curves", {})
 
-    from src.core.dao import get_dashboard_dao
-    with get_dashboard_dao()._engine().connect() as conn:
-        rows = conn.execute(text("""
-            SELECT curve_key, MAX(as_of_date) AS max_date, COUNT(*) AS cnt
-            FROM curve_objects
-            GROUP BY curve_key
-        """)).fetchall()
-
-    db_map = {r[0]: {"max_date": r[1], "days_cached": r[2]} for r in rows}
+    result = dao.datasets.load("curves.stats")
+    stats = result.data
+    db_map = (
+        {
+            row["curve_key"]: {
+                "max_date": row["max_date"],
+                "days_cached": row["days_cached"],
+            }
+            for row in stats.to_dict("records")
+        }
+        if stats is not None
+        else {}
+    )
     today = date.today()
     records = []
 
@@ -341,33 +341,21 @@ def fetch_and_store_curve(curve_key: str, bbg_ticker: str,
         logger.warning("No valid tenor data for %s", curve_key)
         return False
 
-    tenor_json = json.dumps(tenors)
-
     # curve_id column is NOT NULL; use 0 when not provided
     safe_cid = 0 if curve_id is None else curve_id
 
-    from src.core.dao import get_dashboard_dao
-    with get_dashboard_dao()._engine().connect() as conn:
-        conn.execute(text("""
-            INSERT INTO curve_objects
-                (curve_key, currency, curve_type, as_of_date, source,
-                 bbg_ticker, curve_id, tenor_rates, created_at, updated_at)
-            VALUES
-                (:ck, :ccy, :ctype, :dt, 'bloomberg_swap_curve',
-                 :bbg, :cid, :tenors, NOW(), NOW())
-            ON DUPLICATE KEY UPDATE
-                tenor_rates = VALUES(tenor_rates),
-                updated_at = NOW()
-        """), {
-            "ck": curve_key,
-            "ccy": currency or "",
-            "ctype": curve_type or "",
-            "dt": today,
-            "bbg": bbg_ticker,
-            "cid": safe_cid,
-            "tenors": tenor_json,
-        })
-        conn.commit()
+    dao.admin.publish_curve_snapshot(
+        CurveSnapshotPublishRequest(
+            curve_key=curve_key,
+            currency=currency or "UNKNOWN",
+            curve_type=curve_type or "UNKNOWN",
+            as_of_date=today,
+            source="bloomberg_swap_curve",
+            bbg_ticker=bbg_ticker,
+            curve_id=safe_cid,
+            tenor_rates=tenors,
+        )
+    )
 
     logger.info("Stored curve %s @ %s (%d tenors)", curve_key, today, len(tenors))
     return True

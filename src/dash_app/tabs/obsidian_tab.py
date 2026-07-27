@@ -43,7 +43,7 @@ def layout():
     ], fluid=True, className="mt-4")
 
 
-from src.core.dao import get_dashboard_dao
+from src.data import dao
 
 @callback(
     Output("obs-output", "children"),
@@ -60,12 +60,11 @@ def export_obsidian(n_clicks, path, checks):
         os.makedirs(path, exist_ok=True)
         now_str = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         
-        dao = get_dashboard_dao()
         files_created = []
         
         if 1 in checks:
             fn = os.path.join(path, f"AI_Run_Card_{now_str}.md")
-            carry_df = dao.load_latest_carry()
+            carry_df = dao.datasets.load("analytics.fx_carry.latest").require_usable()
             carry_md = carry_df.to_markdown() if not carry_df.empty else "No carry data available."
             with open(fn, "w", encoding="utf-8") as f:
                 f.write(f"---\ntitle: AI Run Card\ndate: {datetime.datetime.now().isoformat()}\ntags: [ai, run_card, market_data]\n---\n\n# AI Run Card\nExported from Dash at {datetime.datetime.now().isoformat()}.\n\n## Latest FX Carry\n{carry_md}\n")
@@ -73,7 +72,7 @@ def export_obsidian(n_clicks, path, checks):
             
         if 2 in checks:
             fn = os.path.join(path, f"Active_Trade_Logs_{now_str}.md")
-            trades_df = dao.load_active_trades()
+            trades_df = dao.trading.positions().require_usable()
             trades_md = trades_df.to_markdown() if not trades_df.empty else "No active trades."
             with open(fn, "w", encoding="utf-8") as f:
                 f.write(f"---\ntitle: Active Trade Logs\ndate: {datetime.datetime.now().isoformat()}\ntags: [trades, logs]\n---\n\n# Active Trade Logs\nExported from Dash at {datetime.datetime.now().isoformat()}.\n\n{trades_md}\n")
@@ -81,7 +80,10 @@ def export_obsidian(n_clicks, path, checks):
             
         if 3 in checks:
             fn = os.path.join(path, f"NLP_Sentiment_{now_str}.md")
-            signal_df = dao.load_signal_log(limit=20)
+            signal_df = dao.datasets.load(
+                "analytics.fx_signals.recent",
+                filters={"limit": 20},
+            ).require_usable()
             signal_md = signal_df.to_markdown() if not signal_df.empty else "No signals available."
             with open(fn, "w", encoding="utf-8") as f:
                 f.write(f"---\ntitle: NLP Sentiment & Signals\ndate: {datetime.datetime.now().isoformat()}\ntags: [nlp, sentiment, signals]\n---\n\n# NLP Sentiment\nExported from Dash at {datetime.datetime.now().isoformat()}.\n\n## Latest Signal Log\n{signal_md}\n")

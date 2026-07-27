@@ -5,7 +5,18 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 import plotly.express as px
-from sqlalchemy import text
+from datetime import date, timedelta
+
+from src.data import dao
+
+
+def _market_history(symbols, *, days: int):
+    return dao.market.history(
+        symbols=tuple(symbols),
+        start=date.today() - timedelta(days=days),
+        end=date.today(),
+        fields=("close_price",),
+    ).require_usable()
 
 
 def _create_china_edb_layout():
@@ -182,9 +193,7 @@ def compute_qlib(n_clicks):
 )
 def compute_decomp(n_clicks):
     try:
-        from src.data import dao
-        dao = get_dashboard_dao()
-        df = dao.get_spx_ohlc_history()
+        df = _market_history(("SPX Index",), days=365 * 20)
 
         
         if df.empty or len(df) < 252:
@@ -211,10 +220,8 @@ def compute_decomp(n_clicks):
 )
 def compute_vol(n_clicks):
     try:
-        from src.data import dao
-        dao = get_dashboard_dao()
         symbols = ('VIX Index', 'MOVE Index', '.USS25 Index')
-        df = dao.get_vol_indicators_history(symbols)
+        df = _market_history(symbols, days=365 * 3)
 
         
         if df.empty:
@@ -268,10 +275,13 @@ def compute_flows(n_clicks):
 )
 def compute_em(n_clicks):
     try:
-        from src.data import dao
-        dao = get_dashboard_dao()
         symbols = ('510300 CH Equity', '510050 CH Equity', '513000 CH Equity', '513180 CH Equity', '159919 CH Equity', 'EWY US Equity')
-        df = dao.get_symbol_inventory(symbols)
+        history = _market_history(symbols, days=365)
+        df = (
+            history.sort_values("trade_date")
+            .groupby("symbol", as_index=False)
+            .tail(1)
+        )
 
         
         if df.empty:
@@ -303,9 +313,10 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
         return dbc.Alert("?? Please specify a target equity ticker.", color="warning")
     
     try:
-        from src.data import dao
-        dao = get_dashboard_dao()
-        df = dao.get_recent_ohlc(ticker, limit=63)
+        df = _market_history((ticker,), days=100).sort_values(
+            "trade_date",
+            ascending=False,
+        ).head(63)
 
         
         if df.empty:
