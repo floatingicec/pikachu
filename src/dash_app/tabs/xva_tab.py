@@ -15,22 +15,20 @@ from src.risk.xva_engine import (
 from src.dashboard.engines.portfolio_engine import PortfolioEngine
 
 def _create_xva_layout():
-    # Convert active positions to SA-CCR trades
-    try:
-        engine = PortfolioEngine()
-        portfolios = engine.get_portfolios()
-        port_options = [{"label": row["name"], "value": row["portfolio_id"]} for _, row in portfolios.iterrows()] if portfolios is not None else []
-        saccr_data = [t for t in DEFAULT_SACCR_TRADES]
-        fva_data = [t for t in DEFAULT_FVA_TRADES]
-    except Exception:
-        port_options = []
-        saccr_data = [t for t in DEFAULT_SACCR_TRADES]
-        fva_data = [t for t in DEFAULT_FVA_TRADES]
+    port_options = []
+    saccr_data = [t for t in DEFAULT_SACCR_TRADES]
+    fva_data = [t for t in DEFAULT_FVA_TRADES]
     
     return html.Div([
         html.P("SA-CCR (Basel III) capital charges and FVA for uncollateralised FX forwards.", className="text-muted"),
         dbc.Tabs([
-            dbc.Tab(label="SA-CCR Calculator", children=[
+            dbc.Tab(label="SA-CCR Calculator", tab_id="xva-saccr", children=[
+                dbc.Alert(
+                    "Illustrative editable inputs are shown below; they are not "
+                    "live positions. Select and load a DAO portfolio before using "
+                    "the results for risk decisions.",
+                    color="warning",
+                ),
                 html.H5("SA-CCR — Standardised Approach for Counterparty Credit Risk", className="mt-3"),
                 html.P("EAD = α × (RC + PFE) | α = 1.4 | SF_FX = 4% | Capital = EAD × RW × 8%", className="text-muted text-sm"),
                 
@@ -42,6 +40,7 @@ def _create_xva_layout():
                         dbc.Button("Load Portfolio Trades", id="xva-load-port-btn", color="secondary", size="sm")
                     ], width=3)
                 ], className="mb-3"),
+                html.Div(id="xva-load-status"),
                 
                 dash_table.DataTable(
                     id='xva-saccr-table',
@@ -81,7 +80,13 @@ def _create_xva_layout():
                     ])
                 ])
             ]),
-            dbc.Tab(label="FVA Calculator", children=[
+            dbc.Tab(label="FVA Calculator", tab_id="xva-fva", children=[
+                dbc.Alert(
+                    "Illustrative editable inputs are shown below; they are not "
+                    "live positions. Replace them with verified DAO data before "
+                    "using the results for risk decisions.",
+                    color="warning",
+                ),
                 html.H5("FVA — Funding Valuation Adjustment", className="mt-3"),
                 dbc.Row([
                     dbc.Col([
@@ -125,7 +130,7 @@ def _create_xva_layout():
                     dcc.Graph(id="xva-fva-fig")
                 ])
             ]),
-        ])
+        ], id="xva-tabs", active_tab="xva-saccr")
     ])
 
 layout = dbc.Container([
@@ -135,6 +140,21 @@ layout = dbc.Container([
 
 
 # --- Callbacks ---
+
+
+@callback(
+    Output("xva-portfolio-select", "options"),
+    Input("xva-load-port-btn", "id"),
+)
+def populate_xva_portfolios(_component_id):
+    portfolios = PortfolioEngine().get_portfolios()
+    if portfolios is None or portfolios.empty:
+        return []
+    return [
+        {"label": row["name"], "value": row["portfolio_id"]}
+        for _, row in portfolios.iterrows()
+    ]
+
 
 @callback(
     Output('xva-saccr-table', 'data', allow_duplicate=True),
@@ -150,6 +170,7 @@ def add_saccr_row(n_clicks, rows, columns):
 
 @callback(
     Output('xva-saccr-table', 'data'),
+    Output('xva-load-status', 'children'),
     Input('xva-load-port-btn', 'n_clicks'),
     State('xva-portfolio-select', 'value'),
     prevent_initial_call=True
@@ -158,10 +179,15 @@ def load_saccr_portfolio(n_clicks, portfolio_id):
     if n_clicks > 0 and portfolio_id:
         try:
             engine = PortfolioEngine()
-            port_df = engine.get_portfolio_positions(portfolio_id)
+            port_df = engine.get_positions(portfolio_id)
+            if port_df.empty:
+                return [], dbc.Alert(
+                    "No portfolio positions are available from the unified DAO.",
+                    color="warning",
+                )
             saccr_data = []
             for _, row in port_df.iterrows():
-                if row['instrument_type'] == 'FX_FORWARD':
+                if row.get('instrument_type') == 'FX_FORWARD':
                     saccr_data.append({
                         "pair": row['symbol'],
                         "notional_usd": row['notional'] / 1e6,
@@ -172,10 +198,21 @@ def load_saccr_portfolio(n_clicks, portfolio_id):
                         "counterparty_rating": "AA- to A-",
                         "carry_spread_bps": 10.0
                     })
-            return saccr_data if saccr_data else [t for t in DEFAULT_SACCR_TRADES]
-        except Exception:
-            return [t for t in DEFAULT_SACCR_TRADES]
-    return [t for t in DEFAULT_SACCR_TRADES]
+            if not saccr_data:
+                return [], dbc.Alert(
+                    "The selected portfolio has no FX forwards for SA-CCR analysis.",
+                    color="warning",
+                )
+            return saccr_data, dbc.Alert(
+                "Portfolio positions loaded through the unified DAO.",
+                color="success",
+            )
+        except Exception as exc:
+            return [], dbc.Alert(
+                f"Portfolio positions are unavailable: {exc}",
+                color="danger",
+            )
+    return dash.no_update, dash.no_update
 
 @callback(
     Output("xva-saccr-metrics", "children"),

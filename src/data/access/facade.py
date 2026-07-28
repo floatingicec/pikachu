@@ -25,6 +25,7 @@ if TYPE_CHECKING:
         CurveSnapshotPublishRequest,
         EditRequest,
         HistoryRequest,
+        PortfolioTradeRequest,
         RefreshRequest,
         SignalPublishRequest,
         TableBrowseRequest,
@@ -323,6 +324,19 @@ class _TradingNamespace:
     def performance(self) -> DataResult[pd.DataFrame]:
         return self._get_service().performance()
 
+    def portfolios(self) -> DataResult[pd.DataFrame]:
+        return self._get_service().portfolios()
+
+    def portfolio_positions(self, portfolio_id: int) -> DataResult[pd.DataFrame]:
+        return self._get_service().portfolio_positions(portfolio_id)
+
+    def portfolio_trades(
+        self,
+        portfolio_id: int,
+        limit: int = 100,
+    ) -> DataResult[pd.DataFrame]:
+        return self._get_service().portfolio_trades(portfolio_id, limit)
+
     def publish_signal(
         self,
         request: SignalPublishRequest,
@@ -334,6 +348,12 @@ class _TradingNamespace:
         request: TradeInitiationRequest,
     ) -> DatasetPublishResult:
         return self._get_service().initiate_trade(request)
+
+    def record_portfolio_trade(
+        self,
+        request: PortfolioTradeRequest,
+    ) -> DatasetPublishResult:
+        return self._get_service().record_portfolio_trade(request)
 
 
 __all__ = ["DAOComponents", "DataAccessConfigurationError", "UnifiedDAO"]

@@ -132,7 +132,7 @@ def _create_trade_ideas_layout():
                     id="scen-portfolio-select", 
                     placeholder="Select Portfolio to Load", 
                     className="text-dark",
-                    options=[{"label": row["name"], "value": row["portfolio_id"]} for _, row in engine.get_portfolios().iterrows()] if engine.get_portfolios() is not None else []
+                    options=[],
                 )
             ], width=6),
             dbc.Col([
@@ -223,6 +223,21 @@ def layout():
 # --- Callbacks ---
 
 import json
+
+
+@callback(
+    Output("scen-portfolio-select", "options"),
+    Input("scenario-tabs", "active_tab"),
+)
+def populate_scenario_portfolios(_active_tab):
+    portfolios = engine.get_portfolios()
+    if portfolios is None or portfolios.empty:
+        return []
+    return [
+        {"label": row["name"], "value": row["portfolio_id"]}
+        for _, row in portfolios.iterrows()
+    ]
+
 
 @callback(
     Output("scenario-prefill-context", "children"),

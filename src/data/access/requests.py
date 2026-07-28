@@ -207,3 +207,28 @@ class TradeInitiationRequest:
         if not 0.0 <= self.confidence <= 100.0:
             raise ValueError("confidence must be between 0 and 100")
         _require_aware(self.timestamp)
+
+
+@dataclass(frozen=True)
+class PortfolioTradeRequest:
+    portfolio_id: int
+    ticker: str
+    trade_type: str
+    quantity: float
+    price: float
+    notes: str = ""
+
+    def __post_init__(self) -> None:
+        if type(self.portfolio_id) is not int or self.portfolio_id < 1:
+            raise ValueError("portfolio_id must be a positive integer")
+        if not isinstance(self.ticker, str) or not self.ticker.strip():
+            raise ValueError("ticker must be a non-empty string")
+        trade_type = self.trade_type.strip().upper()
+        if trade_type not in {"BUY", "SELL", "SHORT", "COVER"}:
+            raise ValueError("trade_type must be BUY, SELL, SHORT, or COVER")
+        if self.quantity <= 0:
+            raise ValueError("quantity must be positive")
+        if self.price <= 0:
+            raise ValueError("price must be positive")
+        object.__setattr__(self, "ticker", self.ticker.strip())
+        object.__setattr__(self, "trade_type", trade_type)

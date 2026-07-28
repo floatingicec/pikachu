@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 from datetime import datetime, timezone
 
-from src.data.access.requests import TradeInitiationRequest
+from src.data.access.requests import PortfolioTradeRequest, TradeInitiationRequest
 from src.data.access.trading import SQLTradingRepository, TradingService
 from src.data.access.types import DataStatus, DataUnavailableError
 
@@ -106,3 +106,46 @@ def test_trade_initiation_publishes_signal_and_trade_atomically():
     assert "fx_signal_log" in executions[0][0]
     assert "fx_active_trades" in executions[1][0]
     assert executions[1][1]["entry_rate"] == 1.17
+
+
+def test_portfolio_trade_updates_journal_and_position_atomically():
+    executions = []
+
+    class _Result:
+        rowcount = 1
+
+        def fetchone(self):
+            return None
+
+    class _Connection:
+        def execute(self, statement, params):
+            executions.append((str(statement), params))
+            return _Result()
+
+    class _Transaction:
+        def __enter__(self):
+            return _Connection()
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+    class _Engine:
+        def begin(self):
+            return _Transaction()
+
+    request = PortfolioTradeRequest(
+        portfolio_id=7,
+        ticker="SPX Index",
+        trade_type="BUY",
+        quantity=10,
+        price=6300.0,
+        notes="PM approved",
+    )
+
+    result = SQLTradingRepository(_Engine()).record_portfolio_trade(request)
+
+    assert result.records_updated == 2
+    assert len(executions) == 3
+    assert "portfolio_trades" in executions[0][0]
+    assert "portfolio_positions" in executions[1][0]
+    assert "portfolio_positions" in executions[2][0]
