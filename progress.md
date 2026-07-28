@@ -34,11 +34,13 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - OMS trade initiation is atomic through `dao.trading` and rejects missing entry prices.
 - Interest-rate deposit and swap curves load the latest canonical snapshot on or before the requested date through `dao.datasets`; private SQL connections and silent empty results were removed.
 - The dashboard status card now uses `dao.admin.quality_report()` and displays canonical coverage, issues, and missing-data counts; the legacy import-time probe thread and fabricated feed/cache status were removed.
+- Quantamental, Variable Workshop, Vol Lab, Idea Engine, and QuantLib dashboard price reads now use a shared canonical DAO projection. Missing requested symbols block the affected analysis; simulated CPI vintages and fallback spot prices were removed.
 
 ## Task 12 remaining work
 
 - Migrate `macro_runner` fetching, reads, and publications away from `macro_data_fetcher` and `macro_storage`.
 - Remove remaining application use of `data_loader`, `s_data_load`, dashboard engine helpers, and direct provider wrappers.
+- Finish the remaining Streamlit dashboard duplicates plus Portfolio and Trade Expression engines, which still contain legacy loader calls and synthetic failure fallbacks.
 - Move dashboard precomputation out of `src.data` and route all derived-data publication through typed DAO mutations.
 - Migrate legacy computation modules to receive inputs through `dao`.
 - Finish production implementations for admin refresh and audited edits.
@@ -51,4 +53,5 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Risk regression after the market-backed monitor migrations: 91 passed, 7 skipped.
 - Trading/OMS focused regression: 39 passed.
 - Real alert-manager admin contract and dashboard quality/status regressions: 20 passed.
+- DAO dashboard projections, trade-idea UI, and consumer migration: 100 passed, 7 skipped.
 - Known compile warnings are reserved for Task 16.
