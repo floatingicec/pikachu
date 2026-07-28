@@ -52,6 +52,7 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Quantamental now mounts explicit active tabs for Vintage, Macro Beta, and Cross-Sectional Ranking. The unreachable QuantGPT callback that fabricated formula fitness, IC, Sharpe, turnover, and cumulative performance was deleted.
 - Cross-Asset now mounts all six function tabs explicitly. Relative Value Pairs uses `dao.market` for aligned canonical history, requires both assets and at least 30 observations, exposes the Dash-facing analysis API, and no longer calls the legacy loader or fabricates a cointegrated pair.
 - Trade Scanner now ranks only source-provided signal confidence or complete carry metrics. Rows with missing confidence/metrics are excluded with a visible count instead of receiving a fabricated neutral/value-derived score.
+- Macro Monitor Fed-funds, inflation, market-regime, FCI, cycle-map, and market-driver inputs now route through canonical DAO history. Random regime/FCI generators and direct Bloomberg wrapper calls were removed from the active Dash path; each of the five tabs visibly blocks on missing data without reporting a fabricated phase or analysis.
 
 ## Task 12 remaining work
 
@@ -80,4 +81,5 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Quantamental nested-tab regression: 1 passed; live browser execution confirms all three analyses are reachable and each reports unavailable DAO inputs rather than generating substitute results.
 - Relative Value DAO and Cross-Asset tab regressions: 3 passed; live browser execution confirms the canonical outage blocks pair analysis with an explicit no-synthetic-data warning.
 - Trade Scanner confidence regressions: 2 passed; live browser execution confirms a DAO outage blocks scanning and produces no invented ranked candidates.
+- Macro Monitor DAO, canonical-proxy, attribution, and missing-data UI regressions: 8 passed across focused runs; live browser execution confirms all five tabs report canonical outages and no synthetic regime, FCI, cycle, or attribution output.
 - Known compile warnings are reserved for Task 16.

@@ -109,7 +109,15 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             
         # Business Cycle Tracker
         regime_df = MacroMonitorEngine.get_regime_probabilities(30)
-        current_phase = regime_df['Dominant_Regime'].iloc[-1] if not regime_df.empty else "Slowdown"
+        current_phase = (
+            regime_df["Dominant_Regime"].iloc[-1]
+            if (
+                regime_df is not None
+                and not regime_df.empty
+                and "Dominant_Regime" in regime_df.columns
+            )
+            else None
+        )
         
         cycle_table = dash_table.DataTable(
             data=cycle_df.to_dict('records'),
@@ -125,21 +133,29 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                     'backgroundColor': 'rgba(255, 165, 0, 0.3)',
                     'border': '2px solid orange'
                 }
-            ]
+            ] if current_phase else []
         )
             
         data_alerts = []
         if ff_df.empty:
             data_alerts.append(dbc.Alert("?? Warning: Fed Funds Futures curve data unavailable.", color="warning", className="mb-2"))
         else:
-            data_alerts.append(dbc.Alert("? Fed Funds Futures curve retrieved.", color="success", className="mb-2"))
+            data_alerts.append(dbc.Alert("? Fed Funds Futures curve retrieved through the Unified DAO.", color="success", className="mb-2"))
 
         if inf_df.empty:
             data_alerts.append(dbc.Alert("?? Warning: Inflation metrics unavailable.", color="warning", className="mb-2"))
-        elif "US 10Y Breakeven YoY" in inf_df.columns:
-            data_alerts.append(dbc.Alert("?? Inflation monitor: US Breakeven Rates loaded from pikachu_v2 database.", color="info", className="mb-2"))
         else:
-            data_alerts.append(dbc.Alert("? Inflation metrics loaded from Bloomberg.", color="success", className="mb-2"))
+            data_alerts.append(dbc.Alert("? Inflation metrics loaded through the Unified DAO.", color="success", className="mb-2"))
+
+        if current_phase is None:
+            data_alerts.append(
+                dbc.Alert(
+                    "?? Warning: Regime model data unavailable; "
+                    "no current cycle phase is reported.",
+                    color="warning",
+                    className="mb-2",
+                )
+            )
 
         return html.Div([
             html.Div(data_alerts),
@@ -150,7 +166,14 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             html.Hr(),
             html.H5("🔄 Business Cycle Tracker"),
             cycle_table,
-            html.P(f"Current Estimated Phase (from Regime Model): {current_phase}", className="mt-2 fw-bold text-warning")
+            (
+                html.P(
+                    f"Current Market-Proxy Phase: {current_phase}",
+                    className="mt-2 fw-bold text-warning",
+                )
+                if current_phase is not None
+                else html.Div()
+            ),
         ])
         
     elif active_tab == "tab-cycle-map":
@@ -258,6 +281,23 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
 
     elif active_tab == "tab-regime-model":
         regime_df = MacroMonitorEngine.get_regime_probabilities(365)
+        required_columns = {
+            "Recovery",
+            "Expansion",
+            "Slowdown",
+            "Contraction",
+            "Dominant_Regime",
+        }
+        if (
+            regime_df is None
+            or regime_df.empty
+            or not required_columns.issubset(regime_df.columns)
+        ):
+            return dbc.Alert(
+                "Regime model data unavailable or incomplete. "
+                "No regime probabilities were substituted.",
+                color="warning",
+            )
         fig = go.Figure()
         colors = {'Recovery': 'blue', 'Expansion': 'green', 'Slowdown': 'orange', 'Contraction': 'red'}
         for col in ['Recovery', 'Expansion', 'Slowdown', 'Contraction']:
@@ -270,13 +310,36 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             template="plotly_dark", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', height=500
         )
         return html.Div([
-            html.H4("Markov Regime-Switching Model"),
+            html.H4("Canonical Market-Proxy Regime Model"),
+            html.P(
+                "Probabilities are derived from canonical equity, credit, "
+                "volatility, and rates history.",
+                className="text-muted",
+            ),
             dcc.Graph(figure=fig),
             html.H5(f"Current Dominant Regime: {regime_df['Dominant_Regime'].iloc[-1]}", className="text-info")
         ])
         
     elif active_tab == "tab-fci-model":
         fci_df = MacroMonitorEngine.get_fci_data(365)
+        required_columns = {
+            "FCI",
+            "Short_Rates_Contrib",
+            "Long_Rates_Contrib",
+            "Credit_Contrib",
+            "Equity_Contrib",
+            "FX_Contrib",
+        }
+        if (
+            fci_df is None
+            or fci_df.empty
+            or not required_columns.issubset(fci_df.columns)
+        ):
+            return dbc.Alert(
+                "Financial conditions data unavailable or incomplete. "
+                "No FCI series were substituted.",
+                color="warning",
+            )
         fig = go.Figure()
         fig.add_trace(go.Scatter(
             x=fci_df.index, y=fci_df['FCI'], mode='lines', name='FCI (Total)',
@@ -289,7 +352,12 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             barmode='relative', template="plotly_dark", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', height=600
         )
         return html.Div([
-            html.H4("Global Financial Conditions Index (FCI)"),
+            html.H4("Canonical Market-Proxy Financial Conditions Index (FCI)"),
+            html.P(
+                "Built from canonical rates, credit-spread, equity, and "
+                "US-dollar history.",
+                className="text-muted",
+            ),
             dcc.Graph(figure=fig)
         ])
         
@@ -362,4 +430,12 @@ def decompose_drivers(n_clicks, target_asset, window_size):
         return html.Div(), fig, table
         
     except Exception as e:
-        return dbc.Alert(f"Error during decomposition: {str(e)}", color="danger"), go.Figure(), html.Div()
+        return (
+            dbc.Alert(
+                f"Market driver decomposition is blocked: {str(e)}. "
+                "No synthetic market history was substituted.",
+                color="danger",
+            ),
+            go.Figure(),
+            html.Div(),
+        )
