@@ -15,8 +15,8 @@ class FuturesCurvePricer:
     contango/backwardation, calendar spreads, and roll yield.
     """
     
-    def __init__(self):
-        pass
+    def __init__(self, *, data_access=dao):
+        self._dao = data_access
         
     def get_futures_curve(self, commodity: str, date: Optional[datetime.date] = None) -> pd.DataFrame:
         """
@@ -38,19 +38,25 @@ class FuturesCurvePricer:
         today = datetime.date.today()
         start_d = (date or today) - datetime.timedelta(days=7)
         end_d = date or today
-        df_hist = dao.market.history(
+        df_hist = self._dao.market.history(
             symbols=tuple(tickers),
             start=start_d,
             end=end_d,
             policy=AccessPolicy.ANALYSIS,
         ).require_usable()
-        latest = (
-            df_hist.sort_values("trade_date")
-            .groupby("symbol", as_index=False)
-            .tail(1)
-            .set_index("symbol")["close_price"]
-        )
-        prices = [float(latest.loc[ticker]) for ticker in tickers]
+        missing = [ticker for ticker in tickers if ticker not in df_hist.columns]
+        if missing or df_hist.empty:
+            raise RuntimeError(
+                "Canonical futures strip is incomplete: "
+                + ", ".join(missing or tickers)
+            )
+        latest = df_hist.loc[:, tickers].ffill().iloc[-1]
+        prices = [
+            float(pd.to_numeric(pd.Series([latest[ticker]]), errors="coerce").iloc[0])
+            for ticker in tickers
+        ]
+        if not all(np.isfinite(price) and price > 0 for price in prices):
+            raise RuntimeError("Canonical futures strip contains invalid prices")
         return pd.DataFrame({
             'Contract': tickers,
             'Price': prices,

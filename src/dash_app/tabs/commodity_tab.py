@@ -13,8 +13,23 @@ from src.pricing.futures_curve import FuturesCurvePricer
 from src.pricing.commodity_spreads import CommoditySpreadPricer
 from src.data.commodity_fundamentals import CommodityFundamentals
 from src.pricing.precious_metals import PreciousMetalsPricer
-from src.dashboard.utils import load_data_from_db
 from src.dashboard.utils import apply_plotly_theme
+
+
+def _warning_figure(message):
+    figure = go.Figure()
+    figure.add_annotation(
+        text=message,
+        x=0.5,
+        y=0.5,
+        xref="paper",
+        yref="paper",
+        showarrow=False,
+        font={"color": "#ffb74d", "size": 14},
+    )
+    figure.update_layout(template="plotly_dark", height=300)
+    return figure
+
 
 layout = html.Div([
     html.H3("🛢️ Commodity Monitor"),
@@ -195,32 +210,14 @@ def update_curves(commodity):
         
     pricer = FuturesCurvePricer()
     try:
-        table_name = "CL_curve" if commodity == "WTI" else f"{commodity.lower()}_curve"
-        raw_df = load_data_from_db('pikachu_v2', table_name, limit=1)
-        
-        if raw_df.empty:
-            from src.dashboard.utils import get_table_data
-            raw_df = get_table_data('pikachu_v2', table_name, limit=1)
-            if raw_df.empty:
-                raise ValueError(f"No data found in {table_name}")
-        
-        latest_row = raw_df.drop(columns=['Date', 'Timestamp', 'id', 'index', 'datetime'], errors='ignore')
-        curve_df = latest_row.melt(var_name='Contract', value_name='Price')
-        curve_df['Price'] = curve_df['Price'].round(2)
-        
-        current_date = datetime.datetime.now()
-        def get_rolling_month(month_str):
-            try:
-                month_num = int(month_str.split(' ')[1])
-                future_date = current_date + pd.DateOffset(months=month_num - 1)
-                return future_date.strftime('%b %Y')
-            except:
-                return month_str
-                
-        if curve_df['Contract'].str.startswith('Month ').any():
-            curve_df['Contract'] = curve_df['Contract'].apply(get_rolling_month)
-    except Exception as e:
         curve_df = pricer.get_futures_curve(commodity)
+    except Exception as exc:
+        warning = dbc.Alert(
+            "Futures curve is blocked by unavailable or incomplete unified "
+            f"DAO inputs: {exc}",
+            color="warning",
+        )
+        return warning, html.Div(), go.Figure()
         
     state = pricer.get_curve_state(curve_df)
     roll_yield = pricer.calculate_roll_yield(curve_df, months_out=3)
@@ -263,38 +260,14 @@ def update_spreads(spread_type, lookback):
         
     pricer = CommoditySpreadPricer()
     try:
-        spread_mapping = {'Crack': 'crack', 'Crush': 'crush', 'Spark': 'spark', 'Au/Ag': 'au_ag', 'Brent/WTI': 'brent_wti'}
-        mapped_spread = spread_mapping.get(spread_type, spread_type.lower().replace('/', '_'))
-        table_name = f"spread_{mapped_spread}"
-        
-        raw_df = load_data_from_db('pikachu_v2', table_name, limit=lookback)
-        
-        if raw_df.empty:
-            spread_df = pricer.get_historical_spread(spread_type, days=lookback)
-        else:
-            spread_df = raw_df.copy()
-            val_col = next((col for col in ['Spread_Value', 'Value', 'Price', 'Spread'] if col in spread_df.columns), None)
-            if not val_col and len(spread_df.columns) > 1:
-                numeric_cols = spread_df.select_dtypes(include=[np.number]).columns
-                if len(numeric_cols) > 0:
-                    val_col = numeric_cols[0]
-                    
-            if val_col and val_col != 'Spread_Value':
-                spread_df = spread_df.rename(columns={val_col: 'Spread_Value'})
-            elif 'Spread_Value' not in spread_df.columns and not spread_df.empty:
-                 spread_df['Spread_Value'] = spread_df.iloc[:, 0]
-            
-            if 'Date' in spread_df.columns:
-                spread_df['Date'] = pd.to_datetime(spread_df['Date'])
-                spread_df = spread_df.set_index('Date').sort_index()
-            
-            spread_df['MA_20'] = spread_df['Spread_Value'].rolling(window=20).mean()
-            spread_df['MA_50'] = spread_df['Spread_Value'].rolling(window=50).mean()
-            mean_val = spread_df['Spread_Value'].mean()
-            std_val = spread_df['Spread_Value'].std()
-            spread_df['Z_Score'] = (spread_df['Spread_Value'] - mean_val) / std_val
-    except Exception as e:
         spread_df = pricer.get_historical_spread(spread_type, days=lookback)
+    except Exception as exc:
+        warning = dbc.Alert(
+            "Commodity spread analysis is blocked by unavailable or "
+            f"incomplete unified DAO inputs: {exc}",
+            color="warning",
+        )
+        return warning, go.Figure()
         
     current_spread = spread_df['Spread_Value'].iloc[-1]
     z_score = spread_df['Z_Score'].iloc[-1]
@@ -325,17 +298,12 @@ def update_inventory(inv_com):
     fundamentals = CommodityFundamentals()
     inv_src = {"WTI": "DOE", "Copper": "LME", "Natural Gas": "EIA"}.get(inv_com, "LME")
     try:
-        table_name = f"inventory_{inv_com.lower().replace(' ', '_')}_{inv_src.lower()}"
-        raw_df = load_data_from_db('pikachu_v2', table_name, limit=104*7)
-        if raw_df.empty:
-            inv_df = fundamentals.get_inventory_data(inv_com, inv_src, weeks=104)
-        else:
-            inv_df = raw_df.copy()
-            if 'Inventory' not in inv_df.columns and not inv_df.empty:
-                inv_df['Inventory'] = inv_df.iloc[:, 0]
-            inv_df['5Yr_Avg'] = inv_df['Inventory'].rolling(window=12, min_periods=1).mean()
-    except Exception:
         inv_df = fundamentals.get_inventory_data(inv_com, inv_src, weeks=104)
+    except Exception as exc:
+        return _warning_figure(
+            "Inventory analysis is blocked by unavailable or incomplete "
+            f"unified DAO inputs: {exc}"
+        )
         
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=inv_df.index, y=inv_df['Inventory'], fill='tozeroy', name=f"Current ({inv_src})", line_color="#4361ee"))
@@ -351,25 +319,14 @@ def update_balance(bal_com, bal_year):
     if not bal_com or not bal_year: return html.Div(), go.Figure()
     fundamentals = CommodityFundamentals()
     try:
-        table_name = f"supply_demand_{bal_com.lower().replace(' ', '_')}"
-        raw_df = load_data_from_db('pikachu_v2', table_name, limit=10)
-        if not raw_df.empty and 'Year' in raw_df.columns:
-            year_data = raw_df[raw_df['Year'] == bal_year]
-            if not year_data.empty:
-                row = year_data.iloc[0]
-                balance = {
-                    'Commodity': bal_com, 'Year': bal_year,
-                    'Supply': row.get('Supply', 0), 'Demand': row.get('Demand', 0),
-                    'Balance': row.get('Balance', row.get('Supply', 0) - row.get('Demand', 0)),
-                    'Unit': row.get('Unit', 'Units'),
-                    'Status': 'Deficit' if row.get('Balance', row.get('Supply', 0) - row.get('Demand', 0)) < 0 else 'Surplus'
-                }
-            else:
-                balance = fundamentals.get_supply_demand_balance(bal_com, bal_year)
-        else:
-            balance = fundamentals.get_supply_demand_balance(bal_com, bal_year)
-    except Exception:
         balance = fundamentals.get_supply_demand_balance(bal_com, bal_year)
+    except Exception as exc:
+        warning = dbc.Alert(
+            "Supply/demand analysis is blocked by unavailable or incomplete "
+            f"unified DAO inputs: {exc}",
+            color="warning",
+        )
+        return warning, go.Figure()
         
     metrics = dbc.Row([
         dbc.Col(dbc.Card(dbc.CardBody([html.H6("Supply", className="card-subtitle"), html.H5(f"{balance['Supply']} {balance['Unit']}")]))),
@@ -398,7 +355,11 @@ def update_precious_metals(n_clicks):
         if df is None or df.empty:
             return dbc.Alert("Macro drivers DataFrame is empty.", color="warning")
     except Exception as e:
-        return dbc.Alert(f"Error loading Precious Metals Macro Model: {e}", color="danger")
+        return dbc.Alert(
+            "Precious-metals analysis is blocked by unavailable or "
+            f"incomplete unified DAO inputs: {e}",
+            color="warning",
+        )
         
     curr_gold = df['Gold_Price'].iloc[-1]
     curr_fv = df['Gold_Fair_Value'].iloc[-1]
@@ -455,7 +416,11 @@ def update_bubble(lookback, window):
         
         return html.Div([metrics, dcc.Graph(figure=fig)])
     except Exception as e:
-        return dbc.Alert(f"Failed to load bubble data: {e}", color="danger")
+        return dbc.Alert(
+            "Gold bubble analysis is blocked by unavailable or incomplete "
+            f"unified DAO inputs: {e}",
+            color="warning",
+        )
 
 @app.callback(
     Output("commodity-dislocation-content", "children"),
@@ -487,7 +452,11 @@ def update_dislocations(lookback):
         
         return html.Div([dcc.Graph(figure=fig, className="mb-4"), table])
     except Exception as e:
-        return dbc.Alert(f"Failed to load dislocation data: {e}", color="danger")
+        return dbc.Alert(
+            "Commodity dislocation analysis is blocked by unavailable or "
+            f"incomplete unified DAO inputs: {e}",
+            color="warning",
+        )
 
 
 @app.callback(

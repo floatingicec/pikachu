@@ -1,44 +1,63 @@
 import pandas as pd
 import pytest
-from unittest.mock import patch
+from types import SimpleNamespace
 
-from src.data.access.types import DataResult, DataStatus, DataUnavailableError
+from src.data.access.types import DataUnavailableError
 from src.pricing.precious_metals import PreciousMetalsPricer
 from src.pricing.futures_curve import FuturesCurvePricer
 from src.pricing.commodity_spreads import CommoditySpreadPricer
 
-def test_precious_metals_pricer_columns():
-    pricer = PreciousMetalsPricer()
-    try:
-        df = pricer.get_macro_drivers(days=50)
-        assert isinstance(df, pd.DataFrame)
-        if not df.empty:
-            assert 'Gold_Price' in df.columns
-            assert 'US_10Y_Real_Rate' in df.columns
-            assert 'DXY_Index' in df.columns
-            assert 'Gold_Fair_Value' in df.columns
-            assert 'Residual_Z_Score' in df.columns
-    except ValueError as e:
-        # If no BBG connection/db, it raises ValueError, which is expected
-        assert "Could not retrieve precious metals macro drivers" in str(e)
 
-@patch("src.pricing.futures_curve.dao")
-def test_futures_curve_chronological_order(mock_dao):
-    dates = pd.Timestamp("2026-07-27")
-    mock_dao.market.history.return_value = DataResult(
-        data=pd.DataFrame(
-            [
-                {
-                    "symbol": f"GC{i} Comdty",
-                    "trade_date": dates,
-                    "close_price": 2000.0 + i,
-                }
-                for i in range(1, 13)
-            ]
-        ),
-        status=DataStatus.VALID,
+class _Result:
+    def __init__(self, data=None, error=None):
+        self._data = data
+        self._error = error
+
+    def require_usable(self):
+        if self._error is not None:
+            raise self._error
+        return self._data
+
+
+def test_precious_metals_pricer_columns():
+    dates = pd.date_range("2026-06-01", periods=50, freq="D")
+    frame = pd.DataFrame(
+        {
+            "XAU BGN Curncy": [2300.0 + index * 2.0 for index in range(50)],
+            "USGGT10Y Index": [1.5 + index * 0.01 for index in range(50)],
+            "DXY Curncy": [100.0 + (index % 7) * 0.1 for index in range(50)],
+        },
+        index=dates,
     )
-    pricer = FuturesCurvePricer()
+    fake = SimpleNamespace(
+        market=SimpleNamespace(history=lambda **_kwargs: _Result(frame))
+    )
+
+    df = PreciousMetalsPricer(data_access=fake).get_macro_drivers(days=50)
+
+    assert isinstance(df, pd.DataFrame)
+    assert {
+        "Gold_Price",
+        "US_10Y_Real_Rate",
+        "DXY_Index",
+        "Gold_Fair_Value",
+        "Residual_Z_Score",
+    }.issubset(df.columns)
+
+
+def test_futures_curve_chronological_order():
+    tickers = tuple(f"GC{i} Comdty" for i in range(1, 13))
+    frame = pd.DataFrame(
+        {
+            ticker: [2000.0 + index]
+            for index, ticker in enumerate(tickers, start=1)
+        },
+        index=pd.to_datetime(["2026-07-27"]),
+    )
+    fake = SimpleNamespace(
+        market=SimpleNamespace(history=lambda **_kwargs: _Result(frame))
+    )
+    pricer = FuturesCurvePricer(data_access=fake)
     df = pricer.get_futures_curve("Gold")
     assert isinstance(df, pd.DataFrame)
     assert not df.empty
@@ -49,27 +68,39 @@ def test_futures_curve_chronological_order(mock_dao):
     assert contracts[11] == 'GC12 Comdty'
 
 
-@patch("src.pricing.futures_curve.dao")
-def test_futures_curve_does_not_fabricate_prices_when_data_is_unavailable(mock_dao):
-    mock_dao.market.history.return_value = DataResult(
-        data=None,
-        status=DataStatus.UNAVAILABLE,
+def test_futures_curve_does_not_fabricate_prices_when_data_is_unavailable():
+    unavailable = DataUnavailableError("canonical strip unavailable")
+    fake = SimpleNamespace(
+        market=SimpleNamespace(
+            history=lambda **_kwargs: _Result(error=unavailable)
+        )
     )
 
     with pytest.raises(DataUnavailableError):
-        FuturesCurvePricer().get_futures_curve("Gold")
+        FuturesCurvePricer(data_access=fake).get_futures_curve("Gold")
+
 
 def test_commodity_spreads_calculations():
-    pricer = CommoditySpreadPricer()
+    dates = pd.date_range("2026-05-01", periods=60, freq="D")
+
+    def history(*, symbols, **_kwargs):
+        return _Result(
+            pd.DataFrame(
+                {
+                    symbol: [
+                        50.0 + column * 10.0 + row * (1.0 + column / 10.0)
+                        for row in range(60)
+                    ]
+                    for column, symbol in enumerate(symbols)
+                },
+                index=dates,
+            )
+        )
+
+    fake = SimpleNamespace(market=SimpleNamespace(history=history))
+    pricer = CommoditySpreadPricer(data_access=fake)
     for s in ['Crack', 'Crush', 'Spark', 'Au/Ag', 'Brent/WTI']:
-        try:
-            df = pricer.get_historical_spread(s, days=5)
-            assert isinstance(df, pd.DataFrame)
-            if not df.empty:
-                assert 'Spread_Value' in df.columns
-                assert 'MA_20' in df.columns
-                assert 'MA_50' in df.columns
-                assert 'Z_Score' in df.columns
-        except ValueError as e:
-            # If a specific spread fails, raise failure if BBG is active
-            pytest.fail(f"Spread {s} failed: {e}")
+        df = pricer.get_historical_spread(s, days=60)
+        assert isinstance(df, pd.DataFrame)
+        assert not df.empty
+        assert {'Spread_Value', 'MA_20', 'MA_50', 'Z_Score'}.issubset(df.columns)

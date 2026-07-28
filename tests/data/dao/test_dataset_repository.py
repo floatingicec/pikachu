@@ -429,3 +429,52 @@ def test_multi_pair_forward_queries_are_bounded(
     assert not frame.empty
     assert captured["params"] == expected
     assert "riskv.fx_forwards" in captured["sql"]
+
+
+@pytest.mark.parametrize(
+    ("dataset_id", "filters", "expected", "table_name"),
+    [
+        (
+            "commodities.inventory.history",
+            {
+                "commodity": "WTI",
+                "source": "DOE",
+                "start_date": "2025-07-28",
+            },
+            {
+                "commodity": "WTI",
+                "source": "DOE",
+                "start_date": "2025-07-28",
+            },
+            "commodity_inventory",
+        ),
+        (
+            "commodities.supply_demand.year",
+            {"commodity": "Copper", "year": 2026},
+            {"commodity": "Copper", "year": 2026},
+            "commodity_supply_demand",
+        ),
+    ],
+)
+def test_commodity_queries_bind_natural_keys(
+    monkeypatch,
+    dataset_id,
+    filters,
+    expected,
+    table_name,
+):
+    captured = {}
+
+    def read_sql(statement, engine, params):
+        captured["sql"] = str(statement)
+        captured["params"] = params
+        return pd.DataFrame([{"commodity": "WTI"}])
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    repository = SQLDatasetRepository(object())
+
+    frame = repository.load(DatasetRequest(dataset_id, filters=filters))
+
+    assert not frame.empty
+    assert captured["params"] == expected
+    assert table_name in captured["sql"]

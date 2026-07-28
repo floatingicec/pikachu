@@ -88,6 +88,22 @@ _DATASET_QUERIES = {
         WHERE communication_date BETWEEN :start_date AND :end_date
         ORDER BY communication_date, central_bank
     """,
+    "commodities.inventory.history": """
+        SELECT observation_date, commodity, source, inventory,
+               five_year_average, unit
+        FROM commodity_inventory
+        WHERE commodity = :commodity
+          AND source = :source
+          AND observation_date >= :start_date
+        ORDER BY observation_date
+    """,
+    "commodities.supply_demand.year": """
+        SELECT commodity, report_year AS year, supply, demand,
+               balance, unit
+        FROM commodity_supply_demand
+        WHERE commodity = :commodity AND report_year = :year
+        LIMIT 1
+    """,
     "macro.scores.latest": """
         SELECT country_code, report_date, bop_score, inflation_score,
                growth_score, financial_score, monetary_score, fiscal_score,
@@ -407,6 +423,13 @@ class SQLDatasetRepository:
         elif request.dataset_id == "macro.central_bank_communications.history":
             params["start_date"] = _required_filter(request, "start_date")
             params["end_date"] = _required_filter(request, "end_date")
+        elif request.dataset_id == "commodities.inventory.history":
+            params["commodity"] = _required_filter(request, "commodity")
+            params["source"] = _required_filter(request, "source")
+            params["start_date"] = _required_filter(request, "start_date")
+        elif request.dataset_id == "commodities.supply_demand.year":
+            params["commodity"] = _required_filter(request, "commodity")
+            params["year"] = _required_filter(request, "year")
         elif request.dataset_id == "positioning.gamma.history":
             params["currency"] = _required_filter(request, "currency")
             params["start_date"] = _required_filter(request, "start_date")
