@@ -19,10 +19,81 @@ def _market_history(symbols, *, days: int):
     ).require_usable()
 
 
+_EQUITY_ALT_DATASETS = {
+    "flows": "equity.china.connect_flows",
+    "macro": "equity.china.credit_impulse",
+    "industry": "equity.china.industry",
+    "ah_premium": "equity.china.ah_premium",
+    "temperature": "equity.china.market_temperature",
+    "longhu": "equity.china.dragon_tiger",
+}
+
+
+def _load_equity_alt_data(view, *, data_access=None):
+    data_access = data_access or dao
+    try:
+        dataset_id = _EQUITY_ALT_DATASETS[view]
+    except KeyError as exc:
+        raise ValueError(f"Unsupported canonical equity view: {view}") from exc
+    return data_access.datasets.load(
+        dataset_id,
+        filters={"limit": 500},
+    ).require_usable()
+
+
+def _render_equity_alt_data(view):
+    dataset_id = _EQUITY_ALT_DATASETS.get(view)
+    if dataset_id is None:
+        return dbc.Alert("Select a supported canonical equity view.", color="warning")
+    try:
+        frame = _load_equity_alt_data(view)
+        if frame.empty:
+            return dbc.Alert(
+                f"Canonical dataset {dataset_id} is empty.",
+                color="warning",
+            )
+        display = frame.head(500).fillna("").astype(str)
+        return html.Div(
+            [
+                dbc.Alert(
+                    f"Data Source: Unified DAO / {dataset_id}",
+                    color="info",
+                ),
+                dash_table.DataTable(
+                    data=display.to_dict("records"),
+                    columns=[
+                        {"name": str(column), "id": str(column)}
+                        for column in display.columns
+                    ],
+                    style_table={
+                        "overflowX": "auto",
+                        "maxHeight": "500px",
+                        "overflowY": "auto",
+                    },
+                    style_cell={"textAlign": "left"},
+                    style_header={
+                        "backgroundColor": "rgb(30, 30, 30)",
+                        "color": "white",
+                    },
+                    style_data={
+                        "backgroundColor": "rgb(50, 50, 50)",
+                        "color": "white",
+                    },
+                ),
+            ]
+        )
+    except Exception as exc:
+        return dbc.Alert(
+            f"Canonical equity view is blocked: {exc}. "
+            "No Wind, AKShare, or synthetic data was substituted.",
+            color="danger",
+        )
+
+
 def _create_china_edb_layout():
     return html.Div([
-        html.H5("???? China Liquidity & Wind EDB Analytics"),
-        html.P("Overlay high-frequency macroeconomic and credit data from Wind EDB onto equity performance.", className="text-muted"),
+        html.H5("China Liquidity & Canonical Macro Analytics"),
+        html.P("Review governed high-frequency macro, credit, flow, and A-H premium datasets.", className="text-muted"),
         dbc.RadioItems(
             id="eq-edb-view-selector",
             options=[
@@ -40,8 +111,8 @@ def _create_china_edb_layout():
 
 def _create_akshare_layout():
     return html.Div([
-        html.H5("?? A-Share Microstructure (Powered by AkShare)"),
-        html.P("A-Share alt data, limit-up market temperature & sentiment.", className="text-muted"),
+        html.H5("A-Share Canonical Microstructure"),
+        html.P("Governed A-share market temperature and dragon-tiger datasets.", className="text-muted"),
         dbc.RadioItems(
             id="eq-ak-view-selector",
             options=[
@@ -116,67 +187,18 @@ def layout():
 # --- Callbacks ---
 
 @callback(
-    Output("eq-edb-output", "children"),
-    Input("eq-edb-btn", "n_clicks"),
-    State("eq-edb-ticker", "value"),
-    prevent_initial_call=True
+    Output("eq-edb-view-output", "children"),
+    Input("eq-edb-view-selector", "value"),
 )
-def compute_edb(n_clicks, ticker):
-    if not ticker:
-        return dbc.Alert("⚠️ Warning: Enter a valid indicator ticker.", color="warning")
-    
-    from src.dashboard.engines.equity_engine import EquityEngine
-    import datetime as dt
-    
-    engine = EquityEngine()
-    end = dt.date.today().strftime('%Y-%m-%d')
-    start = (dt.date.today() - dt.timedelta(days=365)).strftime('%Y-%m-%d')
-    
-    df = engine.fetch_edb_indicator(ticker, start, end)
-    
-    if df.empty:
-        return dbc.Alert(f"❌ Error: Failed to fetch or insufficient data available for Wind EDB '{ticker}'. No mock data used.", color="danger")
-        
-    df['value'] = pd.to_numeric(df['value'], errors='coerce')
-    df = df.dropna()
-    if df.empty:
-        return dbc.Alert(f"❌ Error: No valid numeric data returned for '{ticker}'.", color="danger")
-    fig = go.Figure(go.Scatter(x=df.index, y=df['value'], mode='lines', line=dict(color='#00e5ff')))
-    fig.update_layout(title=f"Wind EDB: {ticker}", template="plotly_dark", height=400)
-    
-    return dcc.Graph(figure=fig)
+def render_china_equity_view(view):
+    return _render_equity_alt_data(view)
 
 @callback(
-    Output("eq-ak-output", "children"),
-    Input("eq-ak-btn", "n_clicks"),
-    State("eq-ak-method", "value"),
-    prevent_initial_call=True
+    Output("eq-ak-view-output", "children"),
+    Input("eq-ak-view-selector", "value"),
 )
-def compute_ak(n_clicks, method):
-    from src.dashboard.engines.equity_engine import EquityEngine
-    engine = EquityEngine()
-    
-    if not engine.is_akshare_available():
-        return dbc.Alert("❌ Error: AKShare package is not installed in current python environment.", color="danger")
-    try:
-        df = engine.execute_akshare(method)
-        if df is None or df.empty:
-            return dbc.Alert(f"⚠️ Warning: No data returned from AKShare method '{method}'.", color="warning")
-        
-        table = dash_table.DataTable(
-            data=df.head(100).fillna('').astype(str).to_dict('records'),
-            columns=[{"name": str(i), "id": str(i)} for i in df.columns],
-            style_table={'overflowX': 'auto', 'maxHeight': '400px', 'overflowY': 'auto'},
-            style_cell={'textAlign': 'left'},
-            style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-            style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
-        )
-        return html.Div([
-            dbc.Alert(f"✅ Loaded {len(df)} rows from AKShare.{method}()", color="success"),
-            table
-        ])
-    except Exception as e:
-        return dbc.Alert(f"❌ Error calling AKShare.{method}(): {e}", color="danger")
+def render_ashare_equity_view(view):
+    return _render_equity_alt_data(view)
 
 @callback(
     Output("eq-qlib-output", "children"),

@@ -126,9 +126,18 @@ def test_fx_forward_snapshot_query_is_parameterized(monkeypatch):
     [
         ("bonds.issuance.calendar", "bond_issuance_calendar"),
         ("bonds.issuance.volume", "bond_issuance_volume"),
+        ("equity.china.connect_flows", "equity_china_connect_flows"),
+        ("equity.china.credit_impulse", "equity_china_credit_impulse"),
+        ("equity.china.industry", "equity_china_industry"),
+        ("equity.china.ah_premium", "equity_china_ah_premium"),
+        (
+            "equity.china.market_temperature",
+            "equity_china_market_temperature",
+        ),
+        ("equity.china.dragon_tiger", "equity_china_dragon_tiger"),
     ],
 )
-def test_bond_issuance_queries_are_allowlisted_and_bounded(
+def test_dashboard_dataset_queries_are_allowlisted_and_bounded(
     monkeypatch,
     dataset_id,
     table_name,

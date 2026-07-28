@@ -217,6 +217,24 @@ _DATASET_QUERIES = {
         FROM bond_issuance_volume
         LIMIT :limit
     """,
+    "equity.china.connect_flows": """
+        SELECT * FROM equity_china_connect_flows LIMIT :limit
+    """,
+    "equity.china.credit_impulse": """
+        SELECT * FROM equity_china_credit_impulse LIMIT :limit
+    """,
+    "equity.china.industry": """
+        SELECT * FROM equity_china_industry LIMIT :limit
+    """,
+    "equity.china.ah_premium": """
+        SELECT * FROM equity_china_ah_premium LIMIT :limit
+    """,
+    "equity.china.market_temperature": """
+        SELECT * FROM equity_china_market_temperature LIMIT :limit
+    """,
+    "equity.china.dragon_tiger": """
+        SELECT * FROM equity_china_dragon_tiger LIMIT :limit
+    """,
 }
 
 
@@ -289,6 +307,12 @@ class SQLDatasetRepository:
             "market.intraday.recent",
             "bonds.issuance.calendar",
             "bonds.issuance.volume",
+            "equity.china.connect_flows",
+            "equity.china.credit_impulse",
+            "equity.china.industry",
+            "equity.china.ah_premium",
+            "equity.china.market_temperature",
+            "equity.china.dragon_tiger",
         }:
             if request.dataset_id == "market.intraday.recent":
                 params["symbol"] = _required_filter(request, "symbol")

@@ -55,6 +55,7 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Macro Monitor Fed-funds, inflation, market-regime, FCI, cycle-map, and market-driver inputs now route through canonical DAO history. Random regime/FCI generators and direct Bloomberg wrapper calls were removed from the active Dash path; each of the five tabs visibly blocks on missing data without reporting a fabricated phase or analysis.
 - Bond Issuance, Equity, Seasonality, Pre-Trade, and QuantLib now mount explicit active tabs; nested Positioning, Event Playbook, and Options tabsets are also reachable instead of rendering blank panels.
 - Bond Issuance calendar and volume functions now use bounded, allow-listed `dao.datasets` reads from canonical issuance tables. Direct AkShare/Wind calls were removed from the active Dash callbacks, and unavailable data visibly blocks both actions without provider or synthetic substitution.
+- Equity China liquidity/macro and A-share microstructure views now map six UI modes to bounded, allow-listed `dao.datasets` reads. Orphan callbacks targeting absent controls and direct Wind/AkShare engine calls were removed; missing canonical tables visibly block each view.
 
 ## Task 12 remaining work
 
@@ -86,4 +87,6 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Macro Monitor DAO, canonical-proxy, attribution, and missing-data UI regressions: 8 passed across focused runs; live browser execution confirms all five tabs report canonical outages and no synthetic regime, FCI, cycle, or attribution output.
 - Nested-tab reachability regressions: 5 passed; live browser execution confirms five formerly blank routes and both nested Pre-Trade/QuantLib function levels render and switch correctly.
 - Bond Issuance DAO loader/repository regressions: 5 passed; live browser execution confirms both canonical actions report explicit governed outages and do not call direct providers.
+- Equity alternative-data DAO/repository regressions: 15 selected checks passed; live browser execution confirms both formerly broken tabs render canonical outage warnings with no Wind, AKShare, or synthetic substitution.
+- Combined continuation regression across Macro Monitor, nested reachability, Bond Issuance, Equity alternative data, and dataset repositories: 36 passed.
 - Known compile warnings are reserved for Task 16.
