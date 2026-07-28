@@ -35,6 +35,10 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Interest-rate deposit and swap curves load the latest canonical snapshot on or before the requested date through `dao.datasets`; private SQL connections and silent empty results were removed.
 - The dashboard status card now uses `dao.admin.quality_report()` and displays canonical coverage, issues, and missing-data counts; the legacy import-time probe thread and fabricated feed/cache status were removed.
 - Quantamental, Variable Workshop, Vol Lab, Idea Engine, and QuantLib dashboard price reads now use a shared canonical DAO projection. Missing requested symbols block the affected analysis; simulated CPI vintages and fallback spot prices were removed.
+- Browser runtime audit launched the real Dash app and completed an initial smoke pass across all 47 registered routes.
+- Rates no longer performs swaption-volatility DAO I/O at import time; a missing vol cube blocks only the Swaptions sub-tab with a visible alert.
+- FX Volatility no longer renders a blank page from an undefined source label and now identifies the Unified DAO.
+- Data Analysis catalog failures and Data Ingestion health/refresh failures now produce visible unavailable/failed states instead of HTTP 500 responses or fabricated success claims.
 
 ## Task 12 remaining work
 
@@ -44,6 +48,7 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Move dashboard precomputation out of `src.data` and route all derived-data publication through typed DAO mutations.
 - Migrate legacy computation modules to receive inputs through `dao`.
 - Finish production implementations for admin refresh and audited edits.
+- Continue Browser execution of every nested function tab and callback; the initial route pass is complete, but full button-by-button acceptance remains in progress.
 - Run the complete Task 12 regression set and the repository-wide direct-persistence audit.
 
 ## Latest verification
@@ -54,4 +59,5 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Trading/OMS focused regression: 39 passed.
 - Real alert-manager admin contract and dashboard quality/status regressions: 20 passed.
 - DAO dashboard projections, trade-idea UI, and consumer migration: 100 passed, 7 skipped.
+- Runtime-derived Rates/FX Vol and data-workflow availability regressions: 10 passed across the focused suites.
 - Known compile warnings are reserved for Task 16.
