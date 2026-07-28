@@ -4,9 +4,29 @@ import dash_bootstrap_components as dbc
 import pandas as pd
 import datetime
 
+from src.data import dao
+
+
+def build_system_status():
+    try:
+        dao.admin.databases().require_usable()
+    except Exception as exc:
+        return dbc.Alert(
+            "Unified DAO/database unavailable. Refresh functions are blocked. "
+            f"({exc})",
+            color="danger",
+            className="mb-3",
+        )
+    return dbc.Alert(
+        "Unified DAO is reachable. Select Execute to request a governed refresh.",
+        color="success",
+        className="mb-3",
+    )
+
+
 def build_daily_prices_summary():
     try:
-        from src.data import dao
+        dao.admin.databases().require_usable()
         report = dao.admin.quality_report("market.daily_prices")
         total_cnt = len(report.issues)
         coverage_pct = f"{report.coverage * 100:.1f}%"
@@ -73,7 +93,7 @@ def layout():
         ], className='mb-4'),
 
         html.Div(id='dp-status-alert', children=[
-            dbc.Alert('System Status: Online & Operational. Select Execute to run ingestion job.', color='info', className='mb-3')
+            build_system_status()
         ]),
         
         dcc.Loading(html.Div(id='dp-output', children=[build_daily_prices_summary()]))
@@ -88,18 +108,35 @@ def layout():
 )
 def trigger_pipeline(p, m, v):
     from dash import ctx
-    from src.data import dao
-    from src.data.access import RefreshRequest
 
     triggered_id = ctx.triggered_id if ctx.triggered_id else 'dp-prices-btn'
     now_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
-    if triggered_id == 'dp-prices-btn':
-        job = dao.admin.refresh(RefreshRequest(dataset_id='market.daily_prices', force=True))
-        msg = f'[{now_str}] Daily Prices pipeline refresh job {job.job_id} completed with status {job.status}.'
-    elif triggered_id == 'dp-macro-btn':
-        msg = f'[{now_str}] Macro Time Series sync triggered successfully.'
-    else:
-        msg = f'[{now_str}] Volatility Surface recalibration triggered successfully.'
+    dataset_id = {
+        'dp-prices-btn': 'market.daily_prices',
+        'dp-macro-btn': 'macro.indicators',
+        'dp-vol-btn': 'pricing.swaption_vol_cube',
+    }.get(triggered_id, 'market.daily_prices')
+    return _run_refresh(dataset_id, now_str)
 
-    return dbc.Alert(msg, color='success', className='mb-3')
+
+def _run_refresh(dataset_id, now_str):
+    from src.data.access import RefreshRequest
+
+    try:
+        job = dao.admin.refresh(
+            RefreshRequest(dataset_id=dataset_id, force=True)
+        )
+    except Exception as exc:
+        return dbc.Alert(
+            f"[{now_str}] {dataset_id} refresh failed: {exc}",
+            color="danger",
+            className="mb-3",
+        )
+    successful = str(job.status).upper() in {"SUCCESS", "COMPLETED"}
+    return dbc.Alert(
+        f"[{now_str}] {dataset_id} refresh job {job.job_id} "
+        f"finished with status {job.status}.",
+        color="success" if successful else "warning",
+        className="mb-3",
+    )

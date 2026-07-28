@@ -87,7 +87,10 @@ def layout():
 def populate_databases(source):
     if source != "db":
         return [], None
-    dbs = dao.admin.databases().require_usable()
+    try:
+        dbs = dao.admin.databases().require_usable()
+    except Exception:
+        return [_unavailable_option("Database catalog unavailable")], None
     opts = [{"label": db, "value": db} for db in dbs]
     return opts, opts[0]["value"] if opts else None
 
@@ -100,9 +103,20 @@ def populate_databases(source):
 def populate_tables(db_name):
     if not db_name:
         return [], None
-    tables = dao.admin.tables(db_name).require_usable()
+    try:
+        tables = dao.admin.tables(db_name).require_usable()
+    except Exception:
+        return [_unavailable_option("Table catalog unavailable")], None
     opts = [{"label": t, "value": t} for t in tables]
     return opts, opts[0]["value"] if opts else None
+
+
+def _unavailable_option(label):
+    return {
+        "label": f"{label} — review Data Hub warnings",
+        "value": "__unavailable__",
+        "disabled": True,
+    }
 
 
 @callback(
