@@ -22,6 +22,7 @@ from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from src.data import dao
 from src.strategies.macro_framework import COUNTRY_INFO, DEFAULT_WEIGHTS
 from src.data.macro_data_fetcher import MacroDataCollector, fetch_macro_data
 from src.strategies.macro_scoring import MacroScoringEngine, compute_all_scores
@@ -212,13 +213,32 @@ def run_macro_framework(
 
 def load_cached_scores(
     countries: Optional[List[str]] = None,
+    *,
+    data_access=None,
 ) -> pd.DataFrame:
     """
-    Load cached scores from DuckDB.
+    Load the latest governed scores through the unified DAO.
 
     Returns latest scores for given countries (or all if not specified).
     """
-    return load_scores_duckdb(countries=countries, latest_only=True)
+    access = data_access or dao
+    selected = countries or DEFAULT_COUNTRIES
+    try:
+        frame = access.datasets.load(
+            "macro.scores.latest_all",
+            filters={},
+        ).require_usable()
+    except Exception as exc:
+        logger.warning("Governed macro scores are unavailable: %s", exc)
+        return pd.DataFrame()
+    required = {"country_code", "report_date", "composite_score"}
+    missing = sorted(required.difference(frame.columns))
+    if missing:
+        logger.warning(
+            "Governed macro scores are missing columns: %s", ", ".join(missing)
+        )
+        return pd.DataFrame()
+    return frame.loc[frame["country_code"].isin(selected)].reset_index(drop=True)
 
 
 def load_cached_data(

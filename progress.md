@@ -58,6 +58,7 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Equity China liquidity/macro and A-share microstructure views now map six UI modes to bounded, allow-listed `dao.datasets` reads. Orphan callbacks targeting absent controls and direct Wind/AkShare engine calls were removed; missing canonical tables visibly block each view.
 - Positioning COT and commodity histories now load through `dao.market`; dealer-gamma inputs use the typed `positioning.gamma.history` dataset. Direct Bloomberg calls and the private DuckDB cache were removed, and missing/incomplete metrics no longer become zero-valued signals.
 - Event Playbook releases now use the typed `macro.event_releases.history` dataset and reaction prices use `dao.market`. Direct Bloomberg and private DuckDB cache paths were removed; releases without real point-in-time actual, revised, and survey values are excluded instead of receiving fabricated consensus.
+- The active Macro Scoring dashboard read now uses one ranked `macro.scores.latest_all` DAO query instead of the legacy macro-storage cache or an N+1 country loop. Missing governed scores block rankings with a visible no-substitution warning.
 
 ## Task 12 remaining work
 
@@ -93,4 +94,5 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Combined continuation regression across Macro Monitor, nested reachability, Bond Issuance, Equity alternative data, and dataset repositories: 36 passed.
 - Positioning engine, typed dataset repository, and nested-tab regressions: 22 passed; live browser execution confirms Heatmap, Time Series, and Gamma callbacks each expose the unified DAO outage prominently and generate no substitute values or exposures.
 - Event Playbook engine, typed dataset repository, and nested-tab regressions: 23 passed; live browser execution confirms Summary, Reaction Chart, and Release History each report governed DAO insufficiency and generate no playbook, reaction chart, or consensus substitute.
+- Macro Scoring latest-score and dataset repository regressions: 18 passed; live browser execution confirms the consolidated DAO request reports the outage prominently, and the server log shows a single governed read failure rather than one request per country.
 - Known compile warnings are reserved for Task 16.

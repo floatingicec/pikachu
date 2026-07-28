@@ -88,6 +88,25 @@ _DATASET_QUERIES = {
         ORDER BY report_date DESC
         LIMIT 1
     """,
+    "macro.scores.latest_all": """
+        WITH ranked AS (
+            SELECT country_code, report_date, bop_score, inflation_score,
+                   growth_score, financial_score, monetary_score, fiscal_score,
+                   tot_score, capital_flows_score, political_score,
+                   composite_score, overall_sentiment,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY country_code ORDER BY report_date DESC
+                   ) AS row_number
+            FROM macro_data.macro_scores
+        )
+        SELECT country_code, report_date, bop_score, inflation_score,
+               growth_score, financial_score, monetary_score, fiscal_score,
+               tot_score, capital_flows_score, political_score,
+               composite_score, overall_sentiment
+        FROM ranked
+        WHERE row_number = 1
+        ORDER BY country_code
+    """,
     "fx_forwards.records": """
         SELECT pair, COUNT(DISTINCT val_date) AS snapshots,
                MAX(val_date) AS latest_date

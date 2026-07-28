@@ -214,3 +214,21 @@ def test_event_release_history_binds_required_filters(monkeypatch):
         "start_date": "2024-07-27",
     }
     assert "macro_event_releases" in captured["sql"]
+
+
+def test_latest_macro_scores_use_one_ranked_query(monkeypatch):
+    captured = {}
+
+    def read_sql(statement, engine, params):
+        captured["sql"] = str(statement)
+        captured["params"] = params
+        return pd.DataFrame([{"country_code": "US"}])
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    repository = SQLDatasetRepository(object())
+
+    frame = repository.load(DatasetRequest("macro.scores.latest_all"))
+
+    assert not frame.empty
+    assert captured["params"] == {}
+    assert "PARTITION BY country_code" in captured["sql"]
