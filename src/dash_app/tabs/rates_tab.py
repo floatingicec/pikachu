@@ -298,7 +298,8 @@ def update_cycle_history(ccy):
     if not ccy or not has_cycle_regime: return html.Div()
     try:
         data = cached_load_curve_data(ccy)
-        if not spreads.empty:
+        spreads = compute_key_spreads(data) if data is not None and getattr(data, 'empty', True) is False else pd.DataFrame()
+        if not spreads.empty and 'date' in spreads.columns and 's2s10' in spreads.columns:
             fig3 = go.Figure()
             fig3.add_trace(go.Scatter(x=spreads['date'], y=spreads['s2s10'], mode='lines', name='2s10s', line=dict(width=2), fill='tozeroy'))
             fig3.update_layout(title=f'{ccy} 2s10s Slope History', height=300, template='plotly_dark', yaxis_title='Slope (%)', plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')

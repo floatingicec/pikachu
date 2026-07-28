@@ -10,38 +10,45 @@ from sqlalchemy import text
 
 def _create_china_edb_layout():
     return html.Div([
-        html.H5("???? China Liquidity & Wind EDB Analytics"),
+        html.H5("📊 China Liquidity & Wind EDB Analytics"),
         html.P("Overlay high-frequency macroeconomic and credit data from Wind EDB onto equity performance.", className="text-muted"),
-        dbc.RadioItems(
-            id="eq-edb-view-selector",
-            options=[
-                {"label": "Stock Connect Flows", "value": "flows"},
-                {"label": "Credit Impulse & Macro", "value": "macro"},
-                {"label": "High-Frequency Industry", "value": "industry"},
-                {"label": "A-H Premium", "value": "ah_premium"}
-            ],
-            value="flows",
-            inline=True,
-            className="mb-4"
-        ),
-        dcc.Loading(html.Div(id="eq-edb-view-output"))
+        dbc.Row([
+            dbc.Col([
+                html.Label("EDB Indicator Ticker"),
+                dbc.Input(id="eq-edb-ticker", type="text", value="M0000001", placeholder="e.g. M0000001")
+            ], md=6),
+            dbc.Col([
+                html.Label(" "),
+                dbc.Button("Fetch EDB Indicator", id="eq-edb-btn", color="primary", className="w-100 mt-4")
+            ], md=4)
+        ], className="mb-4"),
+        dcc.Loading(html.Div(id="eq-edb-output"))
     ])
 
 def _create_akshare_layout():
     return html.Div([
-        html.H5("?? A-Share Microstructure (Powered by AkShare)"),
+        html.H5("🇨🇳 A-Share Microstructure (Powered by AkShare)"),
         html.P("A-Share alt data, limit-up market temperature & sentiment.", className="text-muted"),
-        dbc.RadioItems(
-            id="eq-ak-view-selector",
-            options=[
-                {"label": "Market Temperature (Limit-Up/Down)", "value": "temperature"},
-                {"label": "Dragon-Tiger List (Longhu Bang)", "value": "longhu"}
-            ],
-            value="temperature",
-            inline=True,
-            className="mb-4"
-        ),
-        dcc.Loading(html.Div(id="eq-ak-view-output"))
+        dbc.Row([
+            dbc.Col([
+                html.Label("AkShare Method"),
+                dcc.Dropdown(
+                    id="eq-ak-method",
+                    options=[
+                        {"label": "Stock Limit Up Pool (stock_zt_pool_em)", "value": "stock_zt_pool_em"},
+                        {"label": "Dragon-Tiger List (stock_lhb_detail_em)", "value": "stock_lhb_detail_em"}
+                    ],
+                    value="stock_zt_pool_em",
+                    clearable=False,
+                    className="text-dark"
+                )
+            ], md=6),
+            dbc.Col([
+                html.Label(" "),
+                dbc.Button("Fetch Microstructure Data", id="eq-ak-btn", color="primary", className="w-100 mt-4")
+            ], md=4)
+        ], className="mb-4"),
+        dcc.Loading(html.Div(id="eq-ak-output"))
     ])
 
 def _create_qlib_layout():

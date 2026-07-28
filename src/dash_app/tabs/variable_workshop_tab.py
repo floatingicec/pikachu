@@ -25,6 +25,7 @@ layout = html.Div([
         dbc.Tab(label="📚 Universe Manager", tab_id="tab-uni-mgr"),
         dbc.Tab(label="📈 Chart Explorer", tab_id="tab-chart-exp"),
         dbc.Tab(label="⚗️ Transform & Save", tab_id="tab-transform"),
+        dbc.Tab(label="📅 GS Quant Dates & Calendars", tab_id="tab-dates"),
     ], id="workshop-tabs", active_tab="tab-uni-mgr"),
     
     html.Div(id="workshop-tab-content", className="mt-4"),
@@ -54,6 +55,8 @@ def render_tab_content(active_tab, uni_data, custom_vars_data):
         return render_chart_explorer(universes, custom_vars), universes, custom_vars
     elif active_tab == "tab-transform":
         return render_transform_save(universes, custom_vars), universes, custom_vars
+    elif active_tab == "tab-dates":
+        return _render_dates_tab(), universes, custom_vars
     
     return html.Div(), universes, custom_vars
 
@@ -614,3 +617,77 @@ def save_custom_var(n_clicks, save_name, target_uni, series_data, base_ticker, t
         return msg, table
         
     return msg, html.P("No custom variables saved yet.", className="text-muted")
+
+
+# ---------------------------------------------------------------------------
+# GS Quant Dates & Calendars Sub-tab Layout & Callbacks
+# ---------------------------------------------------------------------------
+
+def _render_dates_tab():
+    return html.Div([
+        html.H5("📅 GS Quant Market Dates & Business Day Calculator"),
+        html.P("Evaluate GS-Quant style RelativeDate rules (e.g. '-1m+2b', '+5b', '0b') and compute ISDA business day counts across exchange calendars.", className="text-muted"),
+        html.Hr(),
+        dbc.Row([
+            dbc.Col([
+                html.Label("Relative Date Rule"),
+                dbc.Input(id="date-rule-input", type="text", value="-1m+2b", placeholder="e.g. -1m+2b, +5b, -1w, -1y"),
+                html.Small("Supports: -1d, +5b, -1w, -1m, 1m+2b, -1y", className="text-muted d-block mt-1")
+            ], md=4),
+            dbc.Col([
+                html.Label("Exchange Calendar"),
+                dcc.Dropdown(
+                    id="date-cal-select",
+                    options=[
+                        {"label": "US / NYSE (New York)", "value": "NYSE"},
+                        {"label": "UK / LSE (London)", "value": "LSE"},
+                        {"label": "HK / HKEX (Hong Kong)", "value": "HKEX"},
+                        {"label": "JP / TSE (Tokyo)", "value": "TSE"},
+                        {"label": "CN / SSE (Shanghai)", "value": "SSE"},
+                        {"label": "EU / TARGET2 (Eurozone)", "value": "TARGET2"},
+                    ],
+                    value="NYSE",
+                    className="text-dark",
+                    clearable=False
+                )
+            ], md=4),
+            dbc.Col([
+                html.Label("Base Date"),
+                dbc.Input(id="date-base-input", type="date", value=dt.date.today().isoformat())
+            ], md=4)
+        ], className="mb-4"),
+        dbc.Button("Evaluate Date Rule", id="date-eval-btn", color="primary", className="mb-3"),
+        dcc.Loading(html.Div(id="date-eval-output"))
+    ])
+
+
+@app.callback(
+    Output("date-eval-output", "children"),
+    Input("date-eval-btn", "n_clicks"),
+    State("date-rule-input", "value"),
+    State("date-cal-select", "value"),
+    State("date-base-input", "value")
+)
+def compute_date_rule(n_clicks, rule, calendar, base_date_str):
+    if not n_clicks or not rule:
+        return html.Div()
+    try:
+        from src.core.date_engine import RelativeDate, is_business_day, prev_business_date, next_business_date
+        rd = RelativeDate(rule)
+        base_d = pd.to_datetime(base_date_str).date() if base_date_str else dt.date.today()
+        target_d = rd.apply_rule(base_d, calendars=[calendar] if calendar else [])
+        is_bus = is_business_day(target_d, calendars=[calendar] if calendar else [])
+        prev_b = prev_business_date(target_d, calendars=[calendar] if calendar else [])
+        next_b = next_business_date(target_d, calendars=[calendar] if calendar else [])
+        
+        return dbc.Card(dbc.CardBody([
+            html.H5("Resulting Evaluated Date", className="card-title text-primary"),
+            html.H3(target_d.strftime("%Y-%m-%d (%A)")),
+            html.P([
+                dbc.Badge("Business Day" if is_bus else "Weekend / Holiday", color="success" if is_bus else "warning", className="me-2"),
+                f"Exchange: {calendar} | Previous B-Day: {prev_b} | Next B-Day: {next_b}"
+            ], className="text-muted mt-2")
+        ]), className="bg-dark text-white border-secondary")
+    except Exception as e:
+        return dbc.Alert(f"Error evaluating relative date rule: {e}", color="danger")
+

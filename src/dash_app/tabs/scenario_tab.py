@@ -283,13 +283,20 @@ def manage_scenarios(add_n, preset_ns, del_ns, store_data, name, prob, shock_usd
             except:
                 pass
                 
+        def _clamp(val, min_v, max_v):
+            try:
+                v = float(val) if val is not None else 0.0
+                return max(min_v, min(max_v, v))
+            except (ValueError, TypeError):
+                return 0.0
+
         shocks_dict = {
-            "USD_CNH": shock_usdcnh or 0.0,
-            "US10Y_bps": shock_us10y or 0.0,
-            "SPX": shock_spx or 0.0,
-            "XAU": shock_xau or 0.0,
-            "EURUSD": shock_eurusd or 0.0,
-            "USDJPY": shock_usdjpy or 0.0
+            "USD_CNH": _clamp(shock_usdcnh, -50.0, 50.0),
+            "US10Y_bps": _clamp(shock_us10y, -1000.0, 1000.0),
+            "SPX": _clamp(shock_spx, -90.0, 200.0),
+            "XAU": _clamp(shock_xau, -90.0, 200.0),
+            "EURUSD": _clamp(shock_eurusd, -50.0, 50.0),
+            "USDJPY": _clamp(shock_usdjpy, -50.0, 50.0)
         }
         shocks_dict.update(custom_dict)
         

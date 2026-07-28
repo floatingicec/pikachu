@@ -1,2 +1,0 @@
-2026-07-16 11:21:01.222 Uvicorn server started on 0.0.0.0:8503
-2026-07-16 11:22:18 | WARNING | src.risk.rv_analyzer | [rv_analyzer] Warning: fwdscanner.py not available

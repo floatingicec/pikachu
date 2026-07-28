@@ -47,6 +47,8 @@ def parse_document(contents, filename):
     try:
         content_type, content_string = contents.split(',')
         decoded = base64.b64decode(content_string)
+        if len(decoded) > 20 * 1024 * 1024:
+            return dbc.Alert(f"File '{filename}' exceeds maximum allowed size of 20MB ({len(decoded)/(1024*1024):.1f}MB).", color="warning")
         
         # Determine the file extension to pass it correctly to tempfile
         ext = os.path.splitext(filename)[1].lower()

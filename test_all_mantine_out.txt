@@ -1,6 +1,0 @@
-Starting automated test of all Dash UI routes...
-Fetching main page to discover routes...
-Fatal testing error: Page.goto: net::ERR_CONNECTION_RESET at http://127.0.0.1:8050/
-Call log:
-  - navigating to "http://127.0.0.1:8050/", waiting until "load"
-

@@ -27,6 +27,12 @@
 | **Worksheets** | ✅ Live | Bloomberg + DB dual source, c_ws integrated |
 | **Variable & Universe Workshop** | ✅ Live | 3-stage: Universe Manager → Chart Explorer → Transform & Save |
 
+### 📈 EQUITIES & REGIONAL FLOWS
+| Tab | Status | Notes |
+|-----|--------|-------|
+| **Equities Monitor** | ✅ Live | Equity indices, sector performance, custom universe tracking |
+| **Korea Flows** | ✅ Live | Stock & flow framework across KRX, KOFIA, SEIBRO, ETF swap channel, BOK ECOS |
+
 ### 💱 FX
 | Tab | Status | Notes |
 |-----|--------|-------|

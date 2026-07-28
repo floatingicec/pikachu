@@ -41,8 +41,8 @@ def compute_demark(n_clicks, pair):
         from src.dashboard.engines.demark_engine import DeMarkEngine
         
         df = DeMarkEngine.fetch_data(pair)
-        if df.empty:
-            return html.Div(f"No OHLC data available for {pair}.", className="text-warning")
+        if df.empty or len(df) < 13:
+            return html.Div(f"Insufficient data for {pair} — need at least 13 bars for DeMark analysis.", className="text-warning")
             
         result = DeMarkEngine.run_demark_analysis(df)
         if result is None:

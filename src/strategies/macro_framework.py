@@ -500,11 +500,11 @@ class MacroFramework:
         mean = values.mean()
         std = values.std()
 
-        if std == 0:
+        if std == 0 or pd.isna(std):
             raw_score = 50.0
         else:
             z = (values.iloc[-1] - mean) / std
-            raw_score = 50.0 + z * 25  # Scale: z=0 → 50, z=±2 → 0/100
+            raw_score = 50.0 + z * 25 if pd.notna(z) else 50.0
 
         # Clamp to 0-100
         score = max(0.0, min(100.0, raw_score))

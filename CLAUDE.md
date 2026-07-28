@@ -21,6 +21,13 @@ data/market/    # Market data CSVs, Excel files
 outputs/        # Charts, reports, backtest results
 ```
 
+## External Tools & Libraries Reference
+
+- **AkShare**: `akshare` — Primary open-source scraper for A-share, GACC Customs, SAFE, and PBOC public series.
+- **Crawl4AI**: `crawl4ai` (GitHub: `unclecode/crawl4ai`) — #1 open-source AI web scraper for dynamic site parsing into LLM structured JSON / markdown.
+- **QuantLib**: `QuantLib` — Fixed income, IR curve bootstrapping, FX forward, and options analytics engine.
+
+
 ## Agent System
 
 Specialized agents are available in `src/agents/`. Use them proactively during development:

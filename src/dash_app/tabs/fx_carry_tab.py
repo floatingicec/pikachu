@@ -71,9 +71,10 @@ def update_fx_carry(n_clicks, load_trigger):
         pair_df = df[df["pair"] == pair]["carry_bps"].dropna()
         if len(pair_df) < 21:
             continue
-        carry_vol = pair_df.diff().rolling(21).std().iloc[-1]
+        rolled_std = pair_df.diff().rolling(21).std().dropna()
+        carry_vol = rolled_std.iloc[-1] if not rolled_std.empty else None
         latest.loc[pair, "vol_adj_carry_ratio"] = (
-            latest.loc[pair, "carry_bps"] / carry_vol if pd.notna(carry_vol) and carry_vol != 0 else None
+            latest.loc[pair, "carry_bps"] / carry_vol if carry_vol is not None and pd.notna(carry_vol) and carry_vol != 0 else None
         )
         
     kpi_cards = []

@@ -872,6 +872,7 @@ from src.dashboard.portfolio_tab import render_portfolio_tab
 from src.dashboard.equity_tab import render_equity_tab
 from src.dashboard.trade_expression_tab import render_trade_expression_tab
 from src.dashboard.trade_idea_funnel_tab import render_trade_idea_funnel_tab
+from src.dashboard.korea_flows_tab import render_korea_flows_tab
 
 
 SECTIONS = [
@@ -911,6 +912,8 @@ SECTIONS = [
     ("🎯 Seasonality Scanner","seasonality"),
     ("🌎 Macro Scoring",     "macro_scoring"),
     ("🔄 Strategy Backtester", "backtest"),
+    ("🇰🇷 KOREA",              None),
+    ("🇰🇷 Korea Flows",        "korea_flows"),
     ("🛢️ COMMODITIES",        None),
     ("🛢️ Commodity Monitor",  "commodity_monitor"),
     ("🤖 T-Agents (Quant Mind)", "tagents"),
@@ -939,6 +942,8 @@ def _realign_sections(sections):
         *entries("db_viewer", "curve_browser", "curve_cache", "worksheet", "var_workshop"),
         ("EQUITIES", None),
         *entries("equities"),
+        ("KOREA", None),
+        *entries("korea_flows"),
         ("RATES", None),
         *entries("rates"),
         ("FX", None),
@@ -1098,6 +1103,8 @@ def _render_section(section: str):
         render_rates_tab()
     elif section == "equities":
         render_equity_tab()
+    elif section == "korea_flows":
+        render_korea_flows_tab()
     elif section == "portfolio":
         render_portfolio_tab()
 

@@ -240,7 +240,13 @@ class NonlinearStressEngine:
                     L = np.linalg.cholesky(sub_corr.values)
                     shock_vec = L @ shock_vec
                 except np.linalg.LinAlgError:
-                    logger.warning("Cholesky failed — using independent shocks")
+                    try:
+                        eigval, eigvec = np.linalg.eigh(sub_corr.values)
+                        eigval = np.maximum(eigval, 0)
+                        L = eigvec @ np.diag(np.sqrt(eigval))
+                        shock_vec = L @ shock_vec
+                    except Exception:
+                        logger.warning("Cholesky failed — using independent shocks")
 
         # Scale by empirical sigma
         for i, f in enumerate(available):

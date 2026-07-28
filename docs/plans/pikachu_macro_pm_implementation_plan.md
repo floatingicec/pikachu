@@ -19,6 +19,7 @@ Pikachu is architecturally mature (MVC engines, dual DB, 23 tabs, 12 signal stra
 | **Volatility** | C+ | A- | No vol surface fitting, no exotic QL pricing, no cross-asset vol |
 | **Portfolio/Risk** | D | A | No live blotter, no P&L tracking, no position limits |
 | **Macro** | A- | A | Missing regime switching and CB NLP |
+| **Regional Flows (Korea)** | A | A | Completed: KRX, KOFIA, SEIBRO, ETF Swap channel, BOK ECOS |
 | **Infrastructure** | B | A- | 5 broken render imports, `main()` undefined |
 
 **Plan Structure:** 7 Phases over ~14 weeks, ordered by PM impact.
