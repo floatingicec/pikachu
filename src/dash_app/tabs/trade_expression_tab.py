@@ -74,6 +74,16 @@ def evaluate_trade(n_clicks, asset, view, target, horizon):
             
         # Format numeric columns for display
         display_df = df.copy()
+        warnings = [
+            value
+            for value in display_df.get("Data Warnings", pd.Series(dtype=str)).dropna().unique()
+            if str(value).strip()
+        ]
+        warning_alert = (
+            dbc.Alert(" ".join(map(str, warnings)), color="warning")
+            if warnings
+            else html.Div()
+        )
         
         table = dash_table.DataTable(
             data=display_df.to_dict('records'),
@@ -91,13 +101,16 @@ def evaluate_trade(n_clicks, asset, view, target, horizon):
         )
         
         return html.Div([
+            warning_alert,
             html.H4("Expression Comparison"),
             table
         ])
         
     except Exception as e:
-        import traceback
         return dbc.Alert([
             html.H5("Error evaluating expression"),
-            html.Pre(traceback.format_exc())
+            html.P(str(e)),
+            html.P(
+                "No synthetic spot, volatility, forward, or option values were substituted."
+            ),
         ], color="danger")
