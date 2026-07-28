@@ -185,3 +185,32 @@ def test_positioning_gamma_history_binds_required_filters(monkeypatch):
         "start_date": "2025-07-27",
     }
     assert "positioning_gamma_history" in captured["sql"]
+
+
+def test_event_release_history_binds_required_filters(monkeypatch):
+    captured = {}
+
+    def read_sql(statement, engine, params):
+        captured["sql"] = str(statement)
+        captured["params"] = params
+        return pd.DataFrame([{"release_date": "2026-07-27"}])
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    repository = SQLDatasetRepository(object())
+
+    frame = repository.load(
+        DatasetRequest(
+            "macro.event_releases.history",
+            filters={
+                "event_name": "US CPI MoM",
+                "start_date": "2024-07-27",
+            },
+        )
+    )
+
+    assert not frame.empty
+    assert captured["params"] == {
+        "event_name": "US CPI MoM",
+        "start_date": "2024-07-27",
+    }
+    assert "macro_event_releases" in captured["sql"]

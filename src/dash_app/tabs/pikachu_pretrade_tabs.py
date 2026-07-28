@@ -326,7 +326,12 @@ def fetch_ep_summary(n_clicks, event, assets, lb):
     try:
         playbook = get_event_playbook()
         df = playbook.get_playbook_summary(event, assets, lb)
-        if df.empty: return dbc.Alert("No playbook results.", color="warning")
+        if df.empty:
+            return dbc.Alert(
+                "No usable governed releases and reaction histories are "
+                "available from the unified DAO. No playbook was generated.",
+                color="warning",
+            )
         
         df_disp = df.copy()
         for col in df_disp.columns:
@@ -377,7 +382,12 @@ def fetch_ep_fan(n_clicks, event, asset, lb):
     try:
         playbook = get_event_playbook()
         chart_data = playbook.get_reaction_chart_data(event, asset, lb, horizons=list(range(-5, 11)))
-        if not chart_data: return dbc.Alert("No reaction data.", color="warning")
+        if not chart_data:
+            return dbc.Alert(
+                "Insufficient governed release or market history from the "
+                "unified DAO. No reaction chart was generated.",
+                color="warning",
+            )
         
         fig = go.Figure()
         horizons = list(range(-5, 11))
@@ -421,7 +431,12 @@ def fetch_ep_rel(n_clicks, event, yrs):
     try:
         playbook = get_event_playbook()
         releases = playbook.get_releases(event, yrs)
-        if not releases: return dbc.Alert("No releases found.", color="warning")
+        if not releases:
+            return dbc.Alert(
+                "No complete point-in-time releases with real survey consensus "
+                "are available from the unified DAO.",
+                color="warning",
+            )
         
         rel_rows = []
         for r in releases:

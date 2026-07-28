@@ -9,13 +9,9 @@ Provides:
   4. Fan charts and conditional return distributions
   5. Pre-trade positioning recommendations based on historical patterns
 
-Bloomberg Tickers used:
-  - Macro surprises via BDH (e.g., CPI MoM, NFP, etc.)
-  - Asset prices via bdh() around event dates
-
-Reuses:
-  - api_bloomberg.py: bdh(), bdp() for data
-  - macro_framework.py: Country/indicator mappings
+Data boundaries:
+  - dao.datasets for point-in-time economic releases and consensus
+  - dao.market.history() for canonical reaction-price histories
 """
 
 from __future__ import annotations
@@ -263,7 +259,8 @@ class EventPlaybook:
         results = playbook.run_playbook("US CPI MoM", assets=["USDCNH", "EURUSD"])
     """
 
-    def __init__(self):
+    def __init__(self, data_access=None):
+        self._data_access = data_access or dao
         self._release_cache: Dict[str, pd.DataFrame] = {}
         self._price_cache: Dict[str, pd.DataFrame] = {}
 
@@ -273,194 +270,96 @@ class EventPlaybook:
                      lookback_years: int = 5) -> List[EventRelease]:
         """
         Fetch historical releases for an economic event.
-        Uses Bloomberg ECO_RELEASE_DT and ACTUAL_RELEASE fields.
+        Uses the canonical point-in-time release dataset.
         """
         if event_name not in EVENT_CATALOG:
             logger.info(f"[playbook] Unknown event: {event_name}")
             return []
 
-        info = EVENT_CATALOG[event_name]
-        ticker = info["actual_ticker"]
         start = _dt.datetime.now() - _dt.timedelta(days=lookback_years * 365)
-        end = _dt.datetime.now()
-
         try:
-            # Fetch actual and survey values as time series
-            actual_ticker = info["actual_ticker"]
-            whisper_ticker = info.get("whisper_ticker", None)
-            prel_rev_ticker = info.get("prelim_revision_ticker", None)
-            final_rev_ticker = info.get("final_revision_ticker", None)
-            
-            # ACTUAL_RELEASE holds the Point-In-Time initial print
-            # PX_LAST holds the fully revised print
-            fields = ["PX_LAST", "ACTUAL_RELEASE", "BN_SURVEY_MEDIAN"]
-            
-            # Build a list of all tickers to fetch in one bulk call
-            tickers_to_fetch = {actual_ticker}
-            if prel_rev_ticker:
-                tickers_to_fetch.add(prel_rev_ticker)
-            if final_rev_ticker:
-                tickers_to_fetch.add(final_rev_ticker)
-                
-            # Fetch from Bloomberg directly
-            df = bw.bdh(list(tickers_to_fetch), fields, start, end)
-            
-            # Fetch whisper numbers if applicable
-            df_whisper = pd.DataFrame()
-            if whisper_ticker:
-                try:
-                    df_whisper = bw.bdh([whisper_ticker], ["PX_LAST"], start, end)
-                except Exception as w_e:
-                    logger.warning(f"Could not fetch whisper numbers for {event_name}: {w_e}")
+            frame = self._data_access.datasets.load(
+                "macro.event_releases.history",
+                filters={
+                    "event_name": event_name,
+                    "start_date": start.date(),
+                },
+            ).require_usable()
+        except Exception as exc:
+            logger.error(
+                "[playbook] Canonical release history unavailable for %s: %s",
+                event_name,
+                exc,
+            )
+            return []
 
-            if df is None or df.empty:
-                logger.info(f"[playbook] No data for {event_name}")
-                return []
+        required = {
+            "release_date",
+            "actual_pit",
+            "actual_revised",
+            "survey",
+        }
+        missing = sorted(required.difference(frame.columns))
+        if missing:
+            logger.error(
+                "[playbook] Canonical releases for %s are missing columns: %s",
+                event_name,
+                ", ".join(missing),
+            )
+            return []
 
-            # Build a mapping of available tickers to their individual dataframes
-            ticker_dfs = {}
-            if isinstance(df.columns, pd.MultiIndex):
-                for ticker in tickers_to_fetch:
-                    try:
-                        ticker_dfs[ticker] = df[ticker]
-                    except KeyError:
-                        pass
+        releases = []
+        for row in frame.sort_values("release_date").itertuples(index=False):
+            actual_pit = pd.to_numeric(getattr(row, "actual_pit"), errors="coerce")
+            actual_revised = pd.to_numeric(
+                getattr(row, "actual_revised"), errors="coerce"
+            )
+            survey = pd.to_numeric(getattr(row, "survey"), errors="coerce")
+            release_date = pd.to_datetime(
+                getattr(row, "release_date"), errors="coerce"
+            )
+            if any(
+                pd.isna(value)
+                for value in (actual_pit, actual_revised, survey, release_date)
+            ):
+                logger.warning(
+                    "[playbook] Excluding incomplete release row for %s",
+                    event_name,
+                )
+                continue
+            surprise = float(actual_pit - survey)
+            surprise_pct = (
+                surprise / abs(float(survey)) * 100 if survey != 0 else 0.0
+            )
+            if abs(surprise_pct) < 5.0:
+                bucket = "IN_LINE"
+            elif surprise > 0:
+                bucket = "BEAT"
             else:
-                # Single ticker / single field returned
-                if len(tickers_to_fetch) == 1:
-                    ticker_dfs[actual_ticker] = df
-                else:
-                    logger.warning(f"Unexpected flat columns for multi-ticker request on {event_name}")
-                    ticker_dfs[actual_ticker] = df
+                bucket = "MISS"
 
-            if whisper_ticker and isinstance(df_whisper.columns, pd.MultiIndex):
-                try:
-                    df_whisper = df_whisper[whisper_ticker]
-                except KeyError:
-                    pass
+            def optional_number(name):
+                value = pd.to_numeric(getattr(row, name, None), errors="coerce")
+                return None if pd.isna(value) else float(value)
 
-            # Get the primary actual series to find release dates
-            primary_df = ticker_dfs.get(actual_ticker)
-            if primary_df is None or primary_df.empty:
-                return []
-                
-            if "PX_LAST" in primary_df.columns:
-                actual_series = primary_df["PX_LAST"].astype(float)
-            else:
-                actual_series = primary_df.iloc[:, 0].astype(float)
-                
-            changes = actual_series.diff().abs()
-            release_mask = changes > 0
-            release_dates = actual_series.index[release_mask]
-
-            # Pre-extract revision series for T-1 mapping
-            # NFPPAREV Index reports on date T what the revision to the PREVIOUS month's print is
-            # NFPPFREV Index reports the final benchmark revision
-            prel_rev_series = pd.Series(dtype=float)
-            if prel_rev_ticker and prel_rev_ticker in ticker_dfs:
-                prel_df = ticker_dfs[prel_rev_ticker]
-                if "PX_LAST" in prel_df.columns:
-                    prel_rev_series = prel_df["PX_LAST"].dropna()
-            
-            final_rev_series = pd.Series(dtype=float)
-            if final_rev_ticker and final_rev_ticker in ticker_dfs:
-                fin_df = ticker_dfs[final_rev_ticker]
-                if "PX_LAST" in fin_df.columns:
-                    final_rev_series = fin_df["PX_LAST"].dropna()
-
-            def get_t_minus_1_value(series, target_date, months_back=1):
-                """Find the value reported `months_back` months after the target_date."""
-                if series.empty:
-                    return None
-                # The revision is reported on the first business day of the month after
-                target_month_end = (pd.Timestamp(target_date) + pd.DateOffset(months=months_back)).replace(day=1)
-                # Find values within the month after the release
-                future_dates = series.index[series.index >= target_month_end]
-                if not future_dates.empty:
-                    return float(series.loc[future_dates[0]])
-                return None
-
-            releases = []
-            surprise_threshold = 0.05
-
-            for rd in release_dates:
-                # PX_LAST contains the fully revised history
-                actual_revised = float(actual_series.loc[rd])
-                
-                # ACTUAL_RELEASE contains the true Point-In-Time (Initial) Release
-                actual_pit = actual_revised 
-                if "ACTUAL_RELEASE" in primary_df.columns:
-                    pit_val = primary_df.loc[rd, "ACTUAL_RELEASE"]
-                    if pd.notna(pit_val):
-                        actual_pit = float(pit_val)
-                
-                # Fetch Survey from DataFrame
-                survey = np.nan
-                if "BN_SURVEY_MEDIAN" in primary_df.columns:
-                    survey_val = primary_df.loc[rd, "BN_SURVEY_MEDIAN"]
-                    if pd.notna(survey_val):
-                        survey = float(survey_val)
-                
-                # Fallback if survey is missing
-                if pd.isna(survey):
-                    idx_pos = actual_series.index.get_loc(rd)
-                    if idx_pos > 0:
-                        survey = float(actual_series.iloc[idx_pos - 1])
-                    else:
-                        survey = actual_pit
-
-                # Fetch Whisper Number
-                whisper = None
-                if whisper_ticker and not df_whisper.empty:
-                    if rd in df_whisper.index:
-                        w_val = df_whisper.loc[rd, "PX_LAST"]
-                        if pd.notna(w_val):
-                            whisper = float(w_val)
-                    else:
-                        w_dates = df_whisper.index[df_whisper.index <= rd]
-                        if not w_dates.empty:
-                            w_val = df_whisper.loc[w_dates[-1], "PX_LAST"]
-                            if pd.notna(w_val):
-                                whisper = float(w_val)
-
-                # Apply T-1 mapping for the revisions
-                # NFPPAREV Index reported the PRELIMINARY revision 1 month after the original print
-                preliminary_revision = get_t_minus_1_value(prel_rev_series, rd, months_back=1)
-                
-                # NFPPFREV Index reported the FINAL benchmark revision 1 year after the original print
-                final_revision = get_t_minus_1_value(final_rev_series, rd, months_back=12)
-
-                # Surprise based on Point-In-Time (Initial) release
-                surprise = actual_pit - survey
-                surprise_pct = (surprise / abs(survey) * 100) if survey != 0 else 0
-
-                # Bucket
-                if abs(surprise_pct) < surprise_threshold * 100:
-                    bucket = "IN_LINE"
-                elif surprise > 0:
-                    bucket = "BEAT"
-                else:
-                    bucket = "MISS"
-
-                releases.append(EventRelease(
+            releases.append(
+                EventRelease(
                     event_name=event_name,
-                    release_date=rd.date() if hasattr(rd, 'date') else rd,
-                    actual_pit=actual_pit,
-                    actual_revised=actual_revised,
-                    survey=survey,
-                    whisper=whisper,
-                    preliminary_revision=preliminary_revision,
-                    final_revision=final_revision,
+                    release_date=release_date.date(),
+                    actual_pit=float(actual_pit),
+                    actual_revised=float(actual_revised),
+                    survey=float(survey),
+                    whisper=optional_number("whisper"),
+                    preliminary_revision=optional_number(
+                        "preliminary_revision"
+                    ),
+                    final_revision=optional_number("final_revision"),
                     surprise=surprise,
                     surprise_pct=surprise_pct,
                     bucket=bucket,
-                ))
-
-            return releases
-
-        except Exception as e:
-            logger.error(f"[playbook] Error fetching releases for {event_name}: {e}")
-            return []
+                )
+            )
+        return releases
 
     # ─── Asset Reaction Analysis ─────────────────────────────────────────
 
@@ -475,37 +374,39 @@ class EventPlaybook:
         end = _dt.datetime.now()
 
         try:
-            import duckdb
-            con = duckdb.connect("U:/pythonN/data/db/riskv.duckdb")
-            con.execute("CREATE TABLE IF NOT EXISTS event_price_cache (ticker VARCHAR, date DATE, px_last DOUBLE, PRIMARY KEY (ticker, date))")
-            q = f"SELECT date, px_last FROM event_price_cache WHERE ticker = ? AND date >= ? ORDER BY date"
-            cached_df = con.sql(q, [asset_ticker, start.strftime('%Y-%m-%d')]).df().set_index('date')
-            if not cached_df.empty and (end.date() - cached_df.index[-1].date()).days <= 3:
-                series = cached_df['px_last'].astype(float)
-                series.index = pd.to_datetime(series.index)
-                self._price_cache[cache_key] = series
-                return series
-        except Exception:
-            pass
-
-        try:
-            df = bw.bdh([asset_ticker], "PX_LAST", start, end)
-        except Exception:
-            df = None
-        if df is None or df.empty:
+            frame = self._data_access.market.history(
+                symbols=(asset_ticker,),
+                start=start.date(),
+                end=end.date(),
+                fields=("close_price",),
+            ).require_usable()
+        except Exception as exc:
+            logger.error(
+                "[playbook] Canonical price history unavailable for %s: %s",
+                asset_ticker,
+                exc,
+            )
             return pd.Series(dtype=float)
-
-        series = df.iloc[:, 0].astype(float)
-        
-        try:
-            import duckdb
-            con = duckdb.connect("U:/pythonN/data/db/riskv.duckdb")
-            con.execute("DELETE FROM event_price_cache WHERE ticker = ?", [asset_ticker])
-            cache_df = pd.DataFrame({'ticker': asset_ticker, 'date': series.index.date, 'px_last': series.values})
-            con.execute("INSERT INTO event_price_cache SELECT * FROM cache_df")
-        except Exception:
-            pass
-            
+        required = {"trade_date", "symbol", "close_price"}
+        missing = sorted(required.difference(frame.columns))
+        if missing:
+            logger.error(
+                "[playbook] Canonical price history for %s is missing: %s",
+                asset_ticker,
+                ", ".join(missing),
+            )
+            return pd.Series(dtype=float)
+        selected = frame.loc[frame["symbol"] == asset_ticker].copy()
+        selected["trade_date"] = pd.to_datetime(selected["trade_date"])
+        selected["close_price"] = pd.to_numeric(
+            selected["close_price"], errors="coerce"
+        )
+        series = (
+            selected.dropna(subset=["trade_date", "close_price"])
+            .drop_duplicates("trade_date", keep="last")
+            .set_index("trade_date")["close_price"]
+            .sort_index()
+        )
         self._price_cache[cache_key] = series
         return series
 

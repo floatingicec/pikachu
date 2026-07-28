@@ -242,6 +242,14 @@ _DATASET_QUERIES = {
           AND trade_date >= :start_date
         ORDER BY trade_date
     """,
+    "macro.event_releases.history": """
+        SELECT release_date, actual_pit, actual_revised, survey, whisper,
+               preliminary_revision, final_revision
+        FROM macro_event_releases
+        WHERE event_name = :event_name
+          AND release_date >= :start_date
+        ORDER BY release_date
+    """,
 }
 
 
@@ -312,6 +320,9 @@ class SQLDatasetRepository:
             params["central_bank"] = _required_filter(request, "central_bank")
         elif request.dataset_id == "positioning.gamma.history":
             params["currency"] = _required_filter(request, "currency")
+            params["start_date"] = _required_filter(request, "start_date")
+        elif request.dataset_id == "macro.event_releases.history":
+            params["event_name"] = _required_filter(request, "event_name")
             params["start_date"] = _required_filter(request, "start_date")
         elif request.dataset_id in {
             "market.intraday.recent",
