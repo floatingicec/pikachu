@@ -1,9 +1,12 @@
 import pandas as pd
 from backtest.strategy import Strategy
+from src.data import dao
+from src.data.access.types import AccessPolicy
 
 class KRWFlowAdapter(Strategy):
-    def __init__(self, p):
+    def __init__(self, p, *, data_access=dao):
         super().__init__("KRWFlowBasket", p)
+        self._dao = data_access
         from src.strategies.krw_flow_basket import KRWFlowBasketSignal
         self.krw_model = KRWFlowBasketSignal(rolling_window=p.get("rolling_window", 60))
         self.method = p.get("method", "ridge")
@@ -11,14 +14,20 @@ class KRWFlowAdapter(Strategy):
         
     def generate_signals(self, data=None):
         df = data if data is not None else self.data
-        from src.dashboard.utils import get_table_data
-        flow_data = get_table_data('pikachu_v2', 'macro_data', limit=2000)
-        if not flow_data.empty and "KOSPFNET Index" in flow_data.columns:
-            if 'datetime' in flow_data.columns:
-                flow_data = flow_data.set_index('datetime')
-            df_kospfnet = flow_data["KOSPFNET Index"].reindex(df.index).ffill().fillna(0)
-        else:
-            df_kospfnet = pd.Series(0, index=df.index)
+        flow_data = self._dao.market.history(
+            symbols=("KOSPFNET Index",),
+            start=df.index.min().date(),
+            end=df.index.max().date(),
+            policy=AccessPolicy.BACKTEST,
+        ).require_usable()
+        if "KOSPFNET Index" not in flow_data.columns:
+            raise RuntimeError("Canonical Korean foreign-flow history is incomplete")
+        df_kospfnet = flow_data["KOSPFNET Index"].reindex(df.index).ffill()
+        if df_kospfnet.isna().any():
+            raise RuntimeError(
+                "Canonical Korean foreign-flow history does not cover the "
+                "backtest window"
+            )
             
         df_sig = self.krw_model.generate_flow_signal(df, df_kospfnet, method=self.method, z_window=self.z_window)
         signals = pd.DataFrame(index=df.index)
@@ -31,19 +40,27 @@ class KRWFlowAdapter(Strategy):
         return signals
 
 class VRPAdapter(Strategy):
-    def __init__(self, p):
+    def __init__(self, p, *, data_access=dao):
         super().__init__("VolRiskPremium", p)
+        self._dao = data_access
         from src.strategies.vol_risk_premium import VolatilityRiskPremium
         self.vrp_model = VolatilityRiskPremium(rv_window=p.get("rv_window", 20), z_threshold=p.get("z_threshold", 1.5))
         
     def generate_signals(self, data=None):
         df = data if data is not None else self.data
-        from src.data import dao
-        vol_data = data_loader.get_history(["VIX Index"], df.index[0], df.index[-1], return_clean_names=False)
-        if "VIX Index" in vol_data.columns:
-            df_implied_vol = vol_data["VIX Index"].reindex(df.index).ffill().fillna(15.0)
-        else:
-            df_implied_vol = pd.Series(15.0, index=df.index)
+        vol_data = self._dao.market.history(
+            symbols=("VIX Index",),
+            start=df.index.min().date(),
+            end=df.index.max().date(),
+            policy=AccessPolicy.BACKTEST,
+        ).require_usable()
+        if "VIX Index" not in vol_data.columns:
+            raise RuntimeError("Canonical VIX history is incomplete")
+        df_implied_vol = vol_data["VIX Index"].reindex(df.index).ffill()
+        if df_implied_vol.isna().any():
+            raise RuntimeError(
+                "Canonical VIX history does not cover the backtest window"
+            )
             
         df_sig = self.vrp_model.generate_signal(df['close_price'], df_implied_vol)
         signals = pd.DataFrame(index=df.index)
@@ -56,21 +73,41 @@ class VRPAdapter(Strategy):
         return signals
 
 class GlobalRatesPCAAdapter(Strategy):
-    def __init__(self, p):
+    def __init__(self, p, *, data_access=dao):
         super().__init__("GlobalRatesPCA", p)
+        self._dao = data_access
         from src.strategies.global_rates_pca import GlobalRatesPCA
-        self.pca_model = GlobalRatesPCA(rolling_window=p.get("rolling_window", 120), variance_threshold=p.get("variance_threshold", 0.95), z_window=p.get("z_window", 60))
+        self.pca_model = GlobalRatesPCA(
+            rolling_window=p.get("rolling_window", 120),
+            variance_threshold=p.get("variance_threshold", 0.95),
+        )
+        self.z_window = p.get("z_window", 60)
         
     def generate_signals(self, data=None):
         df = data if data is not None else self.data
-        from src.data import dao
-        tenors = ['1Y', '2Y', '3Y', '5Y', '7Y', '10Y', '30Y']
-        tickers = [f"USGG{t} Index" for t in tenors]
-        yields_data = data_loader.get_history(tickers, df.index[0], df.index[-1], return_clean_names=False)
-        df_yields = yields_data.reindex(df.index).ffill().fillna(0)
-        df_yields.columns = [f"yield_{t}" for t in tenors]
-        
-        df_sig = self.pca_model.generate_signal(df_yields)
+        tickers = list(self.pca_model.target_rates)
+        yields_data = self._dao.market.history(
+            symbols=tuple(tickers),
+            start=df.index.min().date(),
+            end=df.index.max().date(),
+            policy=AccessPolicy.BACKTEST,
+        ).require_usable()
+        missing = [ticker for ticker in tickers if ticker not in yields_data.columns]
+        if missing:
+            raise RuntimeError(
+                "Canonical Treasury curve history is incomplete: "
+                + ", ".join(missing)
+            )
+        df_yields = yields_data.loc[:, tickers].reindex(df.index).ffill()
+        if df_yields.isna().any().any():
+            raise RuntimeError(
+                "Canonical Treasury curve history does not cover the "
+                "backtest window"
+            )
+        df_sig = self.pca_model.generate_signal(
+            df_yields,
+            z_window=self.z_window,
+        )
         signals = pd.DataFrame(index=df.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
@@ -95,13 +132,16 @@ class CrossFXVECMAdapter(Strategy):
         df_aligned = pd.DataFrame(index=df_leg1.index)
         df_aligned[self.leg1_symbol] = df_leg1['close_price']
         
-        if self._bt_data and self.leg2_symbol:
+        if self._bt_data is not None and self.leg2_symbol:
             df_leg2 = self._bt_data.get_symbol_data(self.leg2_symbol)
             if not df_leg2.empty:
                 df_aligned[self.leg2_symbol] = df_leg2['close_price']
         
         if self.leg2_symbol not in df_aligned.columns:
-            df_aligned[self.leg2_symbol] = df_aligned[self.leg1_symbol]
+            raise RuntimeError(
+                f"Canonical second-leg history is unavailable for "
+                f"{self.leg2_symbol}"
+            )
             
         df_aligned = df_aligned.ffill().dropna()
         df_sig = self.vecm_model.generate_signal(df_aligned, leg1=self.leg1_symbol, leg2=self.leg2_symbol)
@@ -120,13 +160,14 @@ def create_strategy_with_adapters(strategy_type: str, parameters: dict, bt_data=
     """Factory including custom adapters."""
     from backtest.strategy import create_strategy
     parameters = parameters or {}
+    data_access = getattr(bt_data, "_dao", dao)
     
     if strategy_type == "krw_flow":
-        return KRWFlowAdapter(parameters)
+        return KRWFlowAdapter(parameters, data_access=data_access)
     elif strategy_type == "vol_risk":
-        return VRPAdapter(parameters)
+        return VRPAdapter(parameters, data_access=data_access)
     elif strategy_type == "global_rates_pca":
-        return GlobalRatesPCAAdapter(parameters)
+        return GlobalRatesPCAAdapter(parameters, data_access=data_access)
     elif strategy_type == "cross_fx_vecm":
         parameters['bt_data'] = bt_data
         parameters['symbol'] = symbol

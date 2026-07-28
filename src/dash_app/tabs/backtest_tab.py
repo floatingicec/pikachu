@@ -235,7 +235,8 @@ def render_params(strategy, search=None):
     manager=background_callback_manager,
     running=[
         (Output("bt-run-btn", "disabled"), True, False),
-    ]
+    ],
+    prevent_initial_call=True,
 )
 
 def run_backtest_callback(n_clicks, symbol, start_date, end_date, strategy_name, mode, capital, comm_bps, param_values, param_ids, param_str_values, param_str_ids):
@@ -360,8 +361,11 @@ def run_backtest_callback(n_clicks, symbol, start_date, end_date, strategy_name,
             ])
         ])
     except Exception as e:
-        import traceback
-        return dbc.Alert(f"Execution Error: {e}\n{traceback.format_exc()}", color="danger")
+        return dbc.Alert(
+            "Backtest execution is blocked by unavailable or incomplete "
+            f"unified DAO inputs: {e}",
+            color="warning",
+        )
 
 @app.callback(
     Output("bt-store-state", "data"),
