@@ -4,7 +4,7 @@ from __future__ import annotations
 positioning_engine.py — CFTC COT Positioning & Crowded Trade Detector
 
 Provides:
-  1. CFTC Commitment of Traders (COT) data via Bloomberg
+  1. CFTC Commitment of Traders (COT) data via the unified DAO
   2. Rolling Z-scored net positioning to flag crowded trades
   3. Dealer Gamma Exposure (GEX) proxy from open interest + ATM vol
   4. Cross-asset positioning heatmap
@@ -14,9 +14,9 @@ Bloomberg Tickers used:
   - Open Interest (e.g., EC1 Comdty OPEN_INT)
   - ATM implied vol from vol_analyzer
 
-Reuses:
-  - api_bloomberg.py: bdh(), bdp() for all data fetching
-  - vol_analyzer.py: ATM vol data for gamma proxy
+Data boundaries:
+  - dao.market.history() for canonical COT histories
+  - dao.datasets for typed gamma inputs
 """
 
 
@@ -30,6 +30,40 @@ from src.data import dao
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def _canonical_close_history(
+    symbols,
+    start,
+    end,
+    *,
+    data_access,
+) -> pd.DataFrame:
+    frame = data_access.market.history(
+        symbols=tuple(symbols),
+        start=start.date() if hasattr(start, "date") else start,
+        end=end.date() if hasattr(end, "date") else end,
+        fields=("close_price",),
+    ).require_usable()
+    required = {"trade_date", "symbol", "close_price"}
+    missing = sorted(required.difference(frame.columns))
+    if missing:
+        raise RuntimeError(
+            "Canonical positioning history is missing required columns: "
+            + ", ".join(missing)
+        )
+    return (
+        frame.assign(trade_date=pd.to_datetime(frame["trade_date"]))
+        .pivot_table(
+            index="trade_date",
+            columns="symbol",
+            values="close_price",
+            aggfunc="last",
+        )
+        .sort_index()
+        .apply(pd.to_numeric, errors="coerce")
+    )
+
 
 # =============================================================================
 # COT Ticker Mappings
@@ -191,8 +225,9 @@ class PositioningEngine:
         gamma = engine.get_gamma_exposure(["EUR", "JPY", "GBP"])
     """
 
-    def __init__(self, lookback_years: int = 3):
+    def __init__(self, lookback_years: int = 3, data_access=None):
         self.lookback_years = lookback_years
+        self._data_access = data_access or dao
         self._cache: Dict[str, pd.DataFrame] = {}
 
     # ─── COT Data Fetching ───────────────────────────────────────────────
@@ -219,92 +254,61 @@ class PositioningEngine:
         start = _dt.datetime.now() - _dt.timedelta(days=lookback_days)
         end = _dt.datetime.now()
 
-        result = {}
-
+        selected = []
         for ccy in currencies:
             if ccy not in COT_TICKERS:
                 logger.warning(f"[positioning] Unknown currency: {ccy}")
                 continue
+            selected.append(ccy)
+        symbols = tuple(
+            symbol
+            for ccy in selected
+            for symbol in (
+                COT_TICKERS[ccy]["net_long"],
+                COT_TICKERS[ccy]["oi"],
+            )
+        )
+        if not symbols:
+            return {}
+        try:
+            history = _canonical_close_history(
+                symbols, start, end, data_access=self._data_access
+            )
+        except Exception as exc:
+            logger.error("[positioning] Canonical COT history unavailable: %s", exc)
+            return {}
 
+        result = {}
+        for ccy in selected:
             info = COT_TICKERS[ccy]
-            tickers = [info["net_long"], info["oi"]]
-
-            try:
-                # Cache lookup
-                cached_df = None
-                try:
-                    import duckdb
-                    con = duckdb.connect("U:/pythonN/data/db/riskv.duckdb")
-                    con.execute("CREATE TABLE IF NOT EXISTS cot_cache (ccy VARCHAR, date DATE, net_contracts DOUBLE, total_oi DOUBLE, net_pct_oi DOUBLE, weekly_change DOUBLE, zscore_1y DOUBLE, zscore_3y DOUBLE)")
-                    q = f"SELECT * FROM cot_cache WHERE ccy = ? AND date >= ? ORDER BY date"
-                    cached_df = con.sql(q, [ccy, start.strftime('%Y-%m-%d')]).df().set_index('date')
-                    if not cached_df.empty and (end.date() - cached_df.index[-1].date()).days <= 3:
-                        cached_df.index = pd.to_datetime(cached_df.index)
-                        result[ccy] = cached_df
-                        continue
-                except Exception as e:
-                    pass
-
-                df = bw.bdh(tickers, "PX_LAST", start, end)
-                if df is None or df.empty:
-                    logger.info(f"[positioning] No COT data for {ccy}")
-                    continue
-
-                # Build clean DataFrame
-                cot_df = pd.DataFrame(index=df.index)
-
-                if info["net_long"] in df.columns:
-                    cot_df["net_contracts"] = df[info["net_long"]].astype(float)
-                if info["oi"] in df.columns:
-                    cot_df["total_oi"] = df[info["oi"]].astype(float)
-
-                # Forward-fill weekly data to daily
-                cot_df = cot_df.ffill()
-
-                # Net as % of OI
-                if "total_oi" in cot_df.columns:
-                    cot_df["net_pct_oi"] = (
-                        cot_df["net_contracts"] / cot_df["total_oi"] * 100
-                    ).replace([np.inf, -np.inf], np.nan)
-
-                # Weekly change
-                cot_df["weekly_change"] = cot_df["net_contracts"].diff(5)
-
-                # Rolling Z-scores (52-week ≈ 252 bdays, 3-year ≈ 756 bdays)
-                for period_name, period in [("zscore_1y", 252), ("zscore_3y", 756)]:
-                    col = "net_contracts"
-                    ma = cot_df[col].rolling(period, min_periods=max(period // 2, 50)).mean()
-                    sd = cot_df[col].rolling(period, min_periods=max(period // 2, 50)).std()
-                    cot_df[period_name] = ((cot_df[col] - ma) / sd).replace(
-                        [np.inf, -np.inf], np.nan
-                    )
-
-                cot_df.dropna(subset=["net_contracts"], inplace=True)
-                
-                # Update Cache
-                try:
-                    import duckdb
-                    con = duckdb.connect("U:/pythonN/data/db/riskv.duckdb")
-                    con.execute("DELETE FROM cot_cache WHERE ccy = ?", [ccy])
-                    cache_insert_df = cot_df.copy()
-                    cache_insert_df['ccy'] = ccy
-                    cache_insert_df['date'] = cache_insert_df.index.date
-                    
-                    # Ensure columns match for insert
-                    cols_to_keep = ['ccy', 'date', 'net_contracts', 'total_oi', 'net_pct_oi', 'weekly_change', 'zscore_1y', 'zscore_3y']
-                    for col in cols_to_keep:
-                        if col not in cache_insert_df.columns:
-                            cache_insert_df[col] = np.nan
-                            
-                    con.execute("INSERT INTO cot_cache SELECT ccy, date, net_contracts, total_oi, net_pct_oi, weekly_change, zscore_1y, zscore_3y FROM cache_insert_df")
-                except Exception as e:
-                    logger.error(f"[positioning] Cache update failed for {ccy}: {e}")
-
-                result[ccy] = cot_df
-
-            except Exception as e:
-                logger.error(f"[positioning] Error fetching COT for {ccy}: {e}")
-
+            required_symbols = (info["net_long"], info["oi"])
+            if any(symbol not in history.columns for symbol in required_symbols):
+                logger.warning("[positioning] Incomplete canonical COT data for %s", ccy)
+                continue
+            cot_df = history.loc[:, list(required_symbols)].rename(
+                columns={
+                    info["net_long"]: "net_contracts",
+                    info["oi"]: "total_oi",
+                }
+            )
+            cot_df = cot_df.ffill().dropna(subset=["net_contracts", "total_oi"])
+            if cot_df.empty:
+                continue
+            cot_df["net_pct_oi"] = (
+                cot_df["net_contracts"] / cot_df["total_oi"] * 100
+            ).replace([np.inf, -np.inf], np.nan)
+            cot_df["weekly_change"] = cot_df["net_contracts"].diff(5)
+            for period_name, period in (("zscore_1y", 252), ("zscore_3y", 756)):
+                mean = cot_df["net_contracts"].rolling(
+                    period, min_periods=max(period // 2, 50)
+                ).mean()
+                std = cot_df["net_contracts"].rolling(
+                    period, min_periods=max(period // 2, 50)
+                ).std()
+                cot_df[period_name] = (
+                    (cot_df["net_contracts"] - mean) / std
+                ).replace([np.inf, -np.inf], np.nan)
+            result[ccy] = cot_df
         return result
 
     def fetch_commodity_cot(self, commodities: List[str] = None,
@@ -317,32 +321,55 @@ class PositioningEngine:
 
         start = _dt.datetime.now() - _dt.timedelta(days=lookback_days)
         end = _dt.datetime.now()
+        selected = [
+            commodity
+            for commodity in commodities
+            if commodity in COMMODITY_COT_TICKERS
+        ]
+        symbols = tuple(
+            COMMODITY_COT_TICKERS[commodity]["net_long"]
+            for commodity in selected
+        )
+        if not symbols:
+            return {}
+        try:
+            history = _canonical_close_history(
+                symbols, start, end, data_access=self._data_access
+            )
+        except Exception as exc:
+            logger.error(
+                "[positioning] Canonical commodity COT history unavailable: %s",
+                exc,
+            )
+            return {}
+
         result = {}
-
-        for commodity in commodities:
-            if commodity not in COMMODITY_COT_TICKERS:
+        for commodity in selected:
+            symbol = COMMODITY_COT_TICKERS[commodity]["net_long"]
+            if symbol not in history.columns:
+                logger.warning(
+                    "[positioning] Missing canonical commodity COT data for %s",
+                    commodity,
+                )
                 continue
-            info = COMMODITY_COT_TICKERS[commodity]
-            try:
-                df = bw.bdh([info["net_long"]], "PX_LAST", start, end)
-                if df is None or df.empty:
-                    continue
-                cot_df = pd.DataFrame(index=df.index)
-                cot_df["net_contracts"] = df[info["net_long"]].astype(float)
-                cot_df = cot_df.ffill()
-                cot_df["weekly_change"] = cot_df["net_contracts"].diff(5)
-
-                for pn, p in [("zscore_1y", 252), ("zscore_3y", 756)]:
-                    col = "net_contracts"
-                    ma = cot_df[col].rolling(p, min_periods=max(p // 2, 50)).mean()
-                    sd = cot_df[col].rolling(p, min_periods=max(p // 2, 50)).std()
-                    cot_df[pn] = ((cot_df[col] - ma) / sd).replace(
-                        [np.inf, -np.inf], np.nan
-                    )
-                result[commodity] = cot_df
-            except Exception as e:
-                logger.error(f"[positioning] Error fetching commodity COT for {commodity}: {e}")
-
+            cot_df = history.loc[:, [symbol]].rename(
+                columns={symbol: "net_contracts"}
+            )
+            cot_df = cot_df.ffill().dropna(subset=["net_contracts"])
+            if cot_df.empty:
+                continue
+            cot_df["weekly_change"] = cot_df["net_contracts"].diff(5)
+            for period_name, period in (("zscore_1y", 252), ("zscore_3y", 756)):
+                mean = cot_df["net_contracts"].rolling(
+                    period, min_periods=max(period // 2, 50)
+                ).mean()
+                std = cot_df["net_contracts"].rolling(
+                    period, min_periods=max(period // 2, 50)
+                ).std()
+                cot_df[period_name] = (
+                    (cot_df["net_contracts"] - mean) / std
+                ).replace([np.inf, -np.inf], np.nan)
+            result[commodity] = cot_df
         return result
 
     # ─── Positioning Snapshots ───────────────────────────────────────────
@@ -361,9 +388,25 @@ class PositioningEngine:
             latest = df.iloc[-1]
             info = COT_TICKERS[ccy]
 
-            z1y = latest.get("zscore_1y", 0)
-            z3y = latest.get("zscore_3y", 0)
-            z = z3y if not np.isnan(z3y) else z1y
+            z1y = pd.to_numeric(latest.get("zscore_1y"), errors="coerce")
+            z3y = pd.to_numeric(latest.get("zscore_3y"), errors="coerce")
+            total_oi = pd.to_numeric(latest.get("total_oi"), errors="coerce")
+            net_pct_oi = pd.to_numeric(latest.get("net_pct_oi"), errors="coerce")
+            net_contracts = pd.to_numeric(
+                latest.get("net_contracts"), errors="coerce"
+            )
+            if (
+                (pd.isna(z1y) and pd.isna(z3y))
+                or pd.isna(total_oi)
+                or pd.isna(net_pct_oi)
+                or pd.isna(net_contracts)
+            ):
+                logger.warning(
+                    "[positioning] Incomplete latest positioning metrics for %s",
+                    ccy,
+                )
+                continue
+            z = z3y if not pd.isna(z3y) else z1y
 
             # Determine signal
             if z >= ZSCORE_THRESHOLDS["extreme_long"]:
@@ -386,14 +429,16 @@ class PositioningEngine:
                 asset=ccy,
                 ccy_pair=info["ccy_pair"],
                 date=df.index[-1].date() if hasattr(df.index[-1], 'date') else df.index[-1],
-                net_contracts=float(latest.get("net_contracts", 0)),
-                total_oi=float(latest.get("total_oi", 0)) if not np.isnan(latest.get("total_oi", 0)) else 0,
-                net_as_pct_oi=float(latest.get("net_pct_oi", 0)) if not np.isnan(latest.get("net_pct_oi", 0)) else 0,
-                zscore_1y=float(z1y) if not np.isnan(z1y) else 0,
-                zscore_3y=float(z3y) if not np.isnan(z3y) else 0,
+                net_contracts=float(net_contracts),
+                total_oi=float(total_oi),
+                net_as_pct_oi=float(net_pct_oi),
+                zscore_1y=float(z1y) if not pd.isna(z1y) else float("nan"),
+                zscore_3y=float(z3y) if not pd.isna(z3y) else float("nan"),
                 squeeze_risk=squeeze_risk,
                 signal=signal,
-                weekly_change=float(latest.get("weekly_change", 0)) if not np.isnan(latest.get("weekly_change", 0)) else 0,
+                weekly_change=float(latest["weekly_change"])
+                if not pd.isna(latest.get("weekly_change"))
+                else float("nan"),
             ))
 
         # Sort by absolute Z-score descending (most crowded first)
@@ -461,26 +506,43 @@ class PositioningEngine:
         for ccy in currencies:
             if ccy not in COT_TICKERS:
                 continue
-            info = COT_TICKERS[ccy]
-
             try:
-                # Fetch OI from futures contract
-                oi_df = bw.bdh([info["futures"]], "OPEN_INT", start, end)
-                spot_df = bw.bdh([info["spot_ticker"]], "PX_LAST", start, end)
-
-                # Fetch ATM vol (1M implied)
-                vol_ticker = f"{info['ccy_pair']}V1M Curncy"
-                vol_df = bw.bdh([vol_ticker], "PX_LAST", start, end)
-
-                if any(d is None or d.empty for d in [oi_df, spot_df, vol_df]):
-                    continue
-
-                # Align indices
-                combined = pd.DataFrame(index=oi_df.index)
-                combined["oi"] = oi_df.iloc[:, 0].astype(float)
-                combined["spot"] = spot_df.reindex(combined.index).iloc[:, 0].astype(float)
-                combined["vol"] = vol_df.reindex(combined.index).iloc[:, 0].astype(float) / 100.0
-                combined = combined.ffill().dropna()
+                frame = self._data_access.datasets.load(
+                    "positioning.gamma.history",
+                    filters={
+                        "currency": ccy,
+                        "start_date": start.date(),
+                    },
+                ).require_usable()
+                required = (
+                    "trade_date",
+                    "open_interest",
+                    "spot_price",
+                    "atm_vol",
+                )
+                missing = sorted(set(required).difference(frame.columns))
+                if missing:
+                    raise RuntimeError(
+                        "Canonical gamma history is missing required columns: "
+                        + ", ".join(missing)
+                    )
+                combined = frame.loc[:, list(required)].copy()
+                combined["trade_date"] = pd.to_datetime(combined["trade_date"])
+                combined["oi"] = pd.to_numeric(
+                    combined["open_interest"], errors="coerce"
+                )
+                combined["spot"] = pd.to_numeric(
+                    combined["spot_price"], errors="coerce"
+                )
+                combined["vol"] = (
+                    pd.to_numeric(combined["atm_vol"], errors="coerce") / 100.0
+                )
+                combined = (
+                    combined.set_index("trade_date")
+                    .sort_index()
+                    .loc[:, ["oi", "spot", "vol"]]
+                    .dropna()
+                )
 
                 if combined.empty:
                     continue
@@ -499,7 +561,12 @@ class PositioningEngine:
                 ).replace([np.inf, -np.inf], np.nan)
 
                 latest = combined.iloc[-1]
-                gz = float(latest["gamma_zscore"]) if not np.isnan(latest["gamma_zscore"]) else 0
+                if pd.isna(latest["gamma_zscore"]):
+                    logger.warning(
+                        "[positioning] Insufficient gamma history for %s", ccy
+                    )
+                    continue
+                gz = float(latest["gamma_zscore"])
 
                 if abs(gz) > 2.0:
                     pin_risk = "HIGH"

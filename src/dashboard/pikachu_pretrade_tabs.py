@@ -39,7 +39,7 @@ def render_positioning_tab():
             )
 
         if st.button("🔄 Fetch COT Data", key="pos_fetch_btn", type="primary"):
-            with st.spinner("Fetching CFTC positioning data from Bloomberg..."):
+            with st.spinner("Loading governed CFTC positioning history..."):
                 try:
                     engine = get_positioning_engine()
                     heatmap_df = engine.get_positioning_heatmap(currencies)
@@ -47,7 +47,10 @@ def render_positioning_tab():
                         st.session_state["pos_heatmap"] = heatmap_df
                         st.success(f"Loaded positioning for {len(heatmap_df)} currencies")
                     else:
-                        st.warning("No positioning data returned.")
+                        st.warning(
+                            "No usable positioning data is available from the "
+                            "unified DAO. No substitute values were generated."
+                        )
                 except Exception as e:
                     st.error(f"Error fetching positioning: {e}")
 
@@ -101,7 +104,10 @@ def render_positioning_tab():
                         st.session_state[f"pos_ts_{ts_ccy}"] = ts_df
                         st.success(f"Loaded {len(ts_df)} data points for {ts_ccy}")
                     else:
-                        st.warning(f"No time series data for {ts_ccy}")
+                        st.warning(
+                            f"No usable positioning history is available for "
+                            f"{ts_ccy} from the unified DAO."
+                        )
                 except Exception as e:
                     st.error(f"Error: {e}")
 
@@ -149,7 +155,10 @@ def render_positioning_tab():
                         st.session_state["pos_gamma"] = gamma_df
                         st.success(f"Gamma computed for {len(gamma_df)} currencies")
                     else:
-                        st.warning("No gamma data available.")
+                        st.warning(
+                            "No usable gamma inputs are available from the "
+                            "unified DAO. No substitute exposure was generated."
+                        )
                 except Exception as e:
                     st.error(f"Gamma error: {e}")
 

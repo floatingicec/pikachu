@@ -169,7 +169,12 @@ def fetch_pos_heatmap(n_clicks, currencies):
     try:
         engine = get_positioning_engine()
         df = engine.get_positioning_heatmap(currencies)
-        if df.empty: return dbc.Alert("No data returned.", color="warning")
+        if df.empty:
+            return dbc.Alert(
+                "No usable positioning data is available from the unified DAO. "
+                "No substitute values were generated.",
+                color="warning",
+            )
         
         df_disp = df.copy()
         for col in df_disp.columns:
@@ -225,7 +230,12 @@ def fetch_pos_ts(n_clicks, ccy, lb):
     try:
         engine = get_positioning_engine()
         ts_df = engine.get_positioning_timeseries(ccy, lookback_days=lb)
-        if ts_df.empty: return dbc.Alert(f"No data for {ccy}", color="warning")
+        if ts_df.empty:
+            return dbc.Alert(
+                f"No usable positioning history is available for {ccy} from "
+                "the unified DAO.",
+                color="warning",
+            )
         
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=ts_df.index, y=ts_df["net_contracts"], mode="lines", name="Net Contracts", fill="tozeroy"))
@@ -263,7 +273,12 @@ def fetch_pos_gamma(n_clicks, ccys):
     try:
         engine = get_positioning_engine()
         gamma_df = engine.get_gamma_dataframe(ccys)
-        if gamma_df.empty: return dbc.Alert("No data available.", color="warning")
+        if gamma_df.empty:
+            return dbc.Alert(
+                "No usable gamma inputs are available from the unified DAO. "
+                "No substitute exposure was generated.",
+                color="warning",
+            )
         
         df_disp = gamma_df.copy()
         for col in df_disp.columns:

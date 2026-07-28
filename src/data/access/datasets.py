@@ -235,6 +235,13 @@ _DATASET_QUERIES = {
     "equity.china.dragon_tiger": """
         SELECT * FROM equity_china_dragon_tiger LIMIT :limit
     """,
+    "positioning.gamma.history": """
+        SELECT trade_date, open_interest, spot_price, atm_vol
+        FROM positioning_gamma_history
+        WHERE currency = :currency
+          AND trade_date >= :start_date
+        ORDER BY trade_date
+    """,
 }
 
 
@@ -303,6 +310,9 @@ class SQLDatasetRepository:
             params["tenor"] = _required_filter(request, "tenor")
         elif request.dataset_id == "macro.central_bank_policy.latest":
             params["central_bank"] = _required_filter(request, "central_bank")
+        elif request.dataset_id == "positioning.gamma.history":
+            params["currency"] = _required_filter(request, "currency")
+            params["start_date"] = _required_filter(request, "start_date")
         elif request.dataset_id in {
             "market.intraday.recent",
             "bonds.issuance.calendar",

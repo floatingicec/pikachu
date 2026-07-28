@@ -159,3 +159,29 @@ def test_dashboard_dataset_queries_are_allowlisted_and_bounded(
     assert not frame.empty
     assert captured["params"] == {"limit": 365}
     assert table_name in captured["sql"]
+
+
+def test_positioning_gamma_history_binds_required_filters(monkeypatch):
+    captured = {}
+
+    def read_sql(statement, engine, params):
+        captured["sql"] = str(statement)
+        captured["params"] = params
+        return pd.DataFrame([{"trade_date": "2026-07-27"}])
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    repository = SQLDatasetRepository(object())
+
+    frame = repository.load(
+        DatasetRequest(
+            "positioning.gamma.history",
+            filters={"currency": "EUR", "start_date": "2025-07-27"},
+        )
+    )
+
+    assert not frame.empty
+    assert captured["params"] == {
+        "currency": "EUR",
+        "start_date": "2025-07-27",
+    }
+    assert "positioning_gamma_history" in captured["sql"]
