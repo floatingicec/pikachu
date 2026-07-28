@@ -309,7 +309,7 @@ def render_tab_content(active_tab, pairs, lookback):
         return html.Div([
             html.H5("Options Scanners"),
             html.P("Generate pricing matrices for Vanilla, Digital, ERKO, RKO, and DNT options.", className="text-muted"),
-            dbc.Button("?? Run Options Scanner", id="fxv-options-btn", color="primary", className="mb-3"),
+            dbc.Button("Run Options Scanner", id="fxv-options-btn", color="primary", className="mb-3"),
             dcc.Loading(html.Div(id="fxv-options-results"))
         ])
     elif active_tab == "tab-visual-structuring":
@@ -583,6 +583,8 @@ def compute_vol_cone(n_clicks, pair, lookback):
     State("fxv-pairs", "value")
 )
 def compute_options_scanners(n_clicks, pairs):
+    if not n_clicks:
+        return dash.no_update
     _, _, HAS_VOL_LOCAL, _ = get_initial_data()
     if not HAS_VOL_LOCAL or not pairs: return dash.no_update
     
@@ -591,7 +593,11 @@ def compute_options_scanners(n_clicks, pairs):
         scanner = get_options_scanner()
         matrices = scanner.calculate_scanner_metrics(pairs)
     except Exception as e:
-        return dbc.Alert(f"Error computing options: {e}", color="danger")
+        return dbc.Alert(
+            "Options scanning is blocked by unavailable or incomplete "
+            f"unified DAO inputs: {e}",
+            color="warning",
+        )
         
     if not matrices:
         return dbc.Alert("Not enough data to calculate options pricing metrics.", color="warning")

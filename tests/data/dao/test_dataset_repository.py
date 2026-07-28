@@ -395,3 +395,37 @@ def test_central_bank_communications_query_binds_date_window(monkeypatch):
         "end_date": "2026-07-28",
     }
     assert "central_bank_communications" in captured["sql"]
+
+
+@pytest.mark.parametrize(
+    ("dataset_id", "filters", "expected"),
+    [
+        (
+            "fx_forwards.history_all",
+            {"start_date": "2025-07-28"},
+            {"start_date": "2025-07-28"},
+        ),
+        ("fx_forwards.latest_all", {}, {}),
+    ],
+)
+def test_multi_pair_forward_queries_are_bounded(
+    monkeypatch,
+    dataset_id,
+    filters,
+    expected,
+):
+    captured = {}
+
+    def read_sql(statement, engine, params):
+        captured["sql"] = str(statement)
+        captured["params"] = params
+        return pd.DataFrame([{"pair": "EURUSD"}])
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    repository = SQLDatasetRepository(object())
+
+    frame = repository.load(DatasetRequest(dataset_id, filters=filters))
+
+    assert not frame.empty
+    assert captured["params"] == expected
+    assert "riskv.fx_forwards" in captured["sql"]

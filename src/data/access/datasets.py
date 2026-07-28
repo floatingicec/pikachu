@@ -144,6 +144,28 @@ _DATASET_QUERIES = {
         WHERE pair = :pair AND val_date >= :start_date
         ORDER BY val_date, tenor
     """,
+    "fx_forwards.history_all": """
+        SELECT pair, val_date AS quote_date, tenor, spot_rate,
+               forward_points AS fwd_points, forward_rate AS outright
+        FROM riskv.fx_forwards
+        WHERE val_date >= :start_date
+        ORDER BY val_date, pair, tenor
+    """,
+    "fx_forwards.latest_all": """
+        WITH ranked AS (
+            SELECT pair, tenor, val_date, spot_rate, forward_points,
+                   forward_rate,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY pair, tenor ORDER BY val_date DESC
+                   ) AS row_number
+            FROM riskv.fx_forwards
+        )
+        SELECT pair, tenor, val_date AS quote_date, spot_rate,
+               forward_points, forward_rate
+        FROM ranked
+        WHERE row_number = 1
+        ORDER BY pair, tenor
+    """,
     "risk.limits.by_portfolio": """
         SELECT portfolio_id, asset_class, max_exposure_pct, stop_loss_pct
         FROM risk_limits
@@ -359,6 +381,8 @@ class SQLDatasetRepository:
                 params["as_of_date"] = _required_filter(request, "as_of_date")
             elif request.dataset_id == "fx_forwards.history":
                 params["start_date"] = _required_filter(request, "start_date")
+        elif request.dataset_id == "fx_forwards.history_all":
+            params["start_date"] = _required_filter(request, "start_date")
         elif request.dataset_id == "risk.limits.by_portfolio":
             params["portfolio_id"] = _required_filter(request, "portfolio_id")
         elif request.dataset_id == "macro.indicators.history":

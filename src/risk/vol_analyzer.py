@@ -20,9 +20,9 @@ import datetime as _dt
 from typing import Dict, List, Optional, Tuple, Union
 from pathlib import Path
 
-from src.data import dao
 from src.core.config import UNIVERSE_FILE
 from src.data import dao
+from src.data.access.types import AccessPolicy
 
 FX_VOL_TENORS = [1, 2, 3, 6, 9, 12]
 _FORWARD_TENOR_LABELS = {1: "1M", 2: "2M", 3: "3M", 6: "6M", 9: "9M", 12: "12M"}
@@ -157,16 +157,16 @@ def get_available_fx_universes() -> List[str]:
 class VolAnalyzer:
     """FX Volatility Analytics Engine."""
 
-    def __init__(self):
+    def __init__(self, *, data_access=dao):
+        self._dao = data_access
         self._cache = {}
+        self._vol_cache = {}
 
     # ==================================================================
     # Group 1: Data Fetching
     # ==================================================================
 
     
-    _vol_cache = {}
-
     def fetch_implied_vol(self, pairs: List[str], tenors: List[int], lookback: int = 370) -> Dict[int, pd.DataFrame]:
         if not isinstance(tenors, (list, tuple, set)):
             tenors = [tenors]
@@ -180,8 +180,6 @@ class VolAnalyzer:
     def _uncached_fetch_implied_vol(self, pairs: List[str], tenors: List[int],
                           lookback: int = 370) -> Dict[int, pd.DataFrame]:
         """Fetch implied vol for each tenor using single batch query."""
-        from src.data import dao
-        
         ticker_meta = {}
         all_tickers = []
         for t in tenors:
@@ -193,7 +191,12 @@ class VolAnalyzer:
         start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
         end_date = _dt.datetime.now()
         try:
-            full_df = dao.market.history(symbols=tuple(all_tickers), start=start_date, end=end_date, policy='ANALYSIS').require_usable()
+            full_df = self._dao.market.history(
+                symbols=tuple(all_tickers),
+                start=start_date,
+                end=end_date,
+                policy=AccessPolicy.ANALYSIS,
+            ).require_usable()
         except Exception:
             full_df = pd.DataFrame()
 
@@ -220,8 +223,6 @@ class VolAnalyzer:
     def _uncached_fetch_realized_vol(self, pairs: List[str], tenors: List[int],
                            lookback: int = 370) -> Dict[int, pd.DataFrame]:
         """Fetch realized/historical vol for each tenor using single batch query."""
-        from src.data import dao
-        
         ticker_meta = {}
         all_tickers = []
         for t in tenors:
@@ -233,7 +234,12 @@ class VolAnalyzer:
         start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
         end_date = _dt.datetime.now()
         try:
-            full_df = dao.market.history(symbols=tuple(all_tickers), start=start_date, end=end_date, policy='ANALYSIS').require_usable()
+            full_df = self._dao.market.history(
+                symbols=tuple(all_tickers),
+                start=start_date,
+                end=end_date,
+                policy=AccessPolicy.ANALYSIS,
+            ).require_usable()
         except Exception:
             full_df = pd.DataFrame()
 
@@ -247,72 +253,29 @@ class VolAnalyzer:
         return result
 
     def fetch_spot(self, pairs: List[str], lookback: int = 370) -> pd.DataFrame:
-        """Fetch spot prices for pairs using Universal DataLoader."""
-        from src.data import dao
-        
-        tikers = [_pair_to_spot_ticker(p) for p in pairs]
+        """Fetch complete canonical spot histories for the requested pairs."""
+        tickers = [_pair_to_spot_ticker(pair) for pair in pairs]
         start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
         end_date = _dt.datetime.now()
-        
-        # Use new dataloader - it will pull from pikachu_v2 DB instantly if available
-        df = data_loader.get_history(tikers, start_date, end_date)
-        
-        if df is not None and not df.empty:
-            ticker_to_pair = {t: pairs[tikers.index(t)] for t in tikers if t in df.columns}
-            returned = list(ticker_to_pair.keys())
-            df = df[returned]
-            df = df.rename(columns=ticker_to_pair)
-            return df
-        return pd.DataFrame()
+        frame = self._dao.market.history(
+            symbols=tuple(tickers),
+            start=start_date,
+            end=end_date,
+            policy=AccessPolicy.ANALYSIS,
+        ).require_usable()
+        missing = [ticker for ticker in tickers if ticker not in frame.columns]
+        if missing:
+            raise RuntimeError(
+                "Canonical spot history is incomplete: " + ", ".join(missing)
+            )
+        return frame.loc[:, tickers].rename(
+            columns=dict(zip(tickers, pairs, strict=True))
+        )
 
     def fetch_ndf_points(self, pairs: List[str], tenors: List[int],
                          lookback: int = 370) -> Dict[int, pd.DataFrame]:
-        """Fetch forward points for each tenor, preferring stored fx_forwards history."""
-        db_result = self._fetch_forward_points_from_db(pairs, tenors, lookback)
-        if db_result:
-            return db_result
-        """Fetch NDF forward points for each tenor, properly scaled via FWD_SCALE."""
-        # Get FWD_SCALE for all pairs
-        spot_tickers = [_pair_to_spot_ticker(p) for p in pairs]
-        try:
-            scale_df = bw.bdp(spot_tickers, "FWD_SCALE")
-            scaling = {}
-            if scale_df is not None and "value" in scale_df.columns:
-                for idx in scale_df.index:
-                    pair_key = idx.split()[0].upper()
-                    scale = 10 ** float(scale_df.loc[idx, "value"])
-                    scaling[pair_key] = scale
-                    if len(pair_key) == 6:
-                        ccy_key = pair_key[3:] if pair_key.startswith("USD") else pair_key[:3]
-                        scaling[ccy_key] = scale
-            elif scale_df is not None and len(scale_df.columns) == 1:
-                col = scale_df.columns[0]
-                for idx in scale_df.index:
-                    pair_key = idx.split()[0].upper()
-                    scale = 10 ** float(scale_df.loc[idx, col])
-                    scaling[pair_key] = scale
-                    if len(pair_key) == 6:
-                        ccy_key = pair_key[3:] if pair_key.startswith("USD") else pair_key[:3]
-                        scaling[ccy_key] = scale
-        except Exception:
-            scaling = {}
-
-        result = {}
-        for tenor in tenors:
-            tikers = [_pair_to_ndf_ticker(p, tenor) for p in pairs]
-            df = bw.bdh(tikers, ["PX_LAST"],
-                        _dt.datetime.now() - _dt.timedelta(days=lookback),
-                        _dt.datetime.now())
-            if df is not None and not df.empty:
-                df.columns = pairs
-                for pair in pairs:
-                    pair_key = _normalise_pair(pair).upper()
-                    ccy = pair[3:] if pair.startswith("USD") else pair[:3]
-                    s = scaling.get(pair_key, scaling.get(ccy, 1.0))
-                    if s != 1.0 and pair in df.columns:
-                        df[pair] = df[pair] / s
-                result[tenor] = df
-        return result
+        """Fetch stored forward points; never infer point scaling."""
+        return self._fetch_forward_points_from_db(pairs, tenors, lookback)
 
     def _fetch_forward_points_from_db(
         self,
@@ -328,29 +291,24 @@ class VolAnalyzer:
         if not tenor_labels:
             return result
 
-        try:
-            engine = get_pooled_engine('pikachu_v2')
-            start_date = (_dt.datetime.now() - _dt.timedelta(days=lookback)).date()
-            pairs_sql = ", ".join(f"'{_normalise_pair(pair)}'" for pair in pairs)
-            tenor_sql = ", ".join(f"'{label}'" for label in tenor_labels.values())
-            query = f"""
-                SELECT pair, tenor, quote_date, fwd_points
-                FROM fx_forwards
-                WHERE pair IN ({pairs_sql})
-                  AND tenor IN ({tenor_sql})
-                  AND quote_date >= '{start_date.isoformat()}'
-                ORDER BY quote_date
-            """
-            with engine.connect() as conn:
-                df = pd.read_sql(query, conn)
-        except Exception:
-            return result
+        start_date = (_dt.datetime.now() - _dt.timedelta(days=lookback)).date()
+        frame = self._dao.datasets.load(
+            "fx_forwards.history_all",
+            filters={"start_date": start_date},
+        ).require_usable()
+        df = frame.copy()
 
         if df.empty:
             return result
 
         df["quote_date"] = pd.to_datetime(df["quote_date"], errors="coerce")
         df["fwd_points"] = pd.to_numeric(df["fwd_points"], errors="coerce")
+        df["pair"] = df["pair"].astype(str).map(_normalise_pair)
+        requested_pairs = {_normalise_pair(pair) for pair in pairs}
+        df = df[
+            df["pair"].isin(requested_pairs)
+            & df["tenor"].isin(tenor_labels.values())
+        ]
         label_to_tenor = {label: tenor for tenor, label in tenor_labels.items()}
 
         for tenor_label, tenor in label_to_tenor.items():

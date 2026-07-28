@@ -7,8 +7,10 @@ Replicates the dbfx_scan functionality for FX Options.
 import pandas as pd
 import numpy as np
 import datetime as _dt
+import math
 from typing import Dict, List, Optional
 from src.data import dao
+from src.data.access.types import AccessPolicy
 from src.risk.vol_analyzer import _pair_to_vol_ticker, _pair_to_spot_ticker
 
 FX_PAIRS = [
@@ -30,7 +32,13 @@ def _pair_to_bf_ticker(pair: str, tenor: int, delta: int = 25) -> str:
         return f"{pair}{delta}B1Y Curncy"
     return f"{pair}{delta}B{tenor}M Curncy"
 
-def fetch_surface_data(pairs: List[str], tenors: List[int], lookback: int = 60) -> Dict[str, pd.DataFrame]:
+def fetch_surface_data(
+    pairs: List[str],
+    tenors: List[int],
+    lookback: int = 60,
+    *,
+    data_access=dao,
+) -> pd.DataFrame:
     """Fetch ATM, RR, and BF data to approximate the volatility surface."""
     tickers = []
     for p in pairs:
@@ -40,82 +48,120 @@ def fetch_surface_data(pairs: List[str], tenors: List[int], lookback: int = 60) 
             tickers.append(_pair_to_rr_ticker(p, t))
             tickers.append(_pair_to_bf_ticker(p, t))
     
-    df = bw.bdh(tickers, ["PX_LAST"], 
-                _dt.datetime.now() - _dt.timedelta(days=lookback), 
-                _dt.datetime.now())
-    
-    if df is None or df.empty:
-        return {}
-    
-    # Restructure into a dictionary keyed by pair -> dataframe of metrics
-    return df
+    return data_access.market.history(
+        symbols=tuple(tickers),
+        start=_dt.datetime.now() - _dt.timedelta(days=lookback),
+        end=_dt.datetime.now(),
+        policy=AccessPolicy.ANALYSIS,
+    ).require_usable()
 
-from src.data import dao
 
-def get_implied_rates(pairs: List[str], val_date: _dt.datetime, tenors: List[int]) -> Dict[str, Dict[int, Dict[str, float]]]:
+def get_implied_rates(
+    pairs: List[str],
+    val_date: _dt.datetime,
+    tenors: List[int],
+    *,
+    data_access=dao,
+) -> Dict[str, Dict[int, Dict[str, float]]]:
     """
     Fetch USD OIS and FX forwards to compute implied foreign dividend yields.
     Returns: Dict[pair -> Dict[tenor_months -> {'rf': float, 'div': float}]]
     """
-    results = {p: {} for p in pairs}
-    
-    # 1. Fetch USD OIS for risk-free rates
-    usd_rates = {}
-    usd_ois_df = data_loader.get_history(["USSO1Z Curncy", "USSO2Z Curncy", "USSO3Z Curncy", "USSO6Z Curncy", "USSO1 Curncy"], 
-                                         val_date - _dt.timedelta(days=10), val_date)
-    if usd_ois_df is not None and not usd_ois_df.empty:
-        latest = usd_ois_df.iloc[-1]
+    results = {pair: {} for pair in pairs}
+    ois_tickers = {
+        1: "USSO1Z Curncy",
+        2: "USSO2Z Curncy",
+        3: "USSO3Z Curncy",
+        6: "USSO6Z Curncy",
+        12: "USSO1 Curncy",
+    }
+    requested_ois = tuple(ois_tickers[tenor] for tenor in tenors)
+    ois = data_access.market.history(
+        symbols=requested_ois,
+        start=val_date - _dt.timedelta(days=10),
+        end=val_date,
+        policy=AccessPolicy.ANALYSIS,
+    ).require_usable()
+    missing_ois = [ticker for ticker in requested_ois if ticker not in ois.columns]
+    if missing_ois or ois.empty:
+        raise RuntimeError(
+            "Canonical USD OIS inputs are incomplete: "
+            + ", ".join(missing_ois or requested_ois)
+        )
+    latest_ois = ois.loc[:, requested_ois].ffill().iloc[-1]
+    usd_rates = {
+        tenor: float(pd.to_numeric(latest_ois[ois_tickers[tenor]])) / 100.0
+        for tenor in tenors
+    }
+    if any(not np.isfinite(rate) for rate in usd_rates.values()):
+        raise RuntimeError("Canonical USD OIS inputs contain invalid values")
 
-        def _rate_or_default(ticker: str, default_pct: float = 5.0) -> float:
-            val = pd.to_numeric(pd.Series([latest.get(ticker, default_pct)]), errors="coerce").iloc[0]
-            return float(default_pct if pd.isna(val) else val) / 100.0
+    forwards = data_access.datasets.load(
+        "fx_forwards.latest_all"
+    ).require_usable().copy()
+    required = {"pair", "tenor", "spot_rate", "forward_rate"}
+    missing_columns = required.difference(forwards.columns)
+    if missing_columns:
+        raise RuntimeError(
+            "Canonical FX forwards are missing columns: "
+            + ", ".join(sorted(missing_columns))
+        )
+    forwards["pair"] = forwards["pair"].astype(str).str.upper()
+    forwards["tenor"] = forwards["tenor"].astype(str).str.upper()
+    forwards["spot_rate"] = pd.to_numeric(
+        forwards["spot_rate"], errors="coerce"
+    )
+    forwards["forward_rate"] = pd.to_numeric(
+        forwards["forward_rate"], errors="coerce"
+    )
+    lookup = forwards.set_index(["pair", "tenor"])
 
-        usd_rates[1] = _rate_or_default("USSO1Z Curncy")
-        usd_rates[2] = _rate_or_default("USSO2Z Curncy")
-        usd_rates[3] = _rate_or_default("USSO3Z Curncy")
-        usd_rates[6] = _rate_or_default("USSO6Z Curncy")
-        usd_rates[12] = _rate_or_default("USSO1 Curncy")
-    else:
-        # Fallback flat 5%
-        for t in [1, 2, 3, 6, 12]: usd_rates[t] = 0.05
-        
-    # 2. Fetch Spot and Forwards for pairs
-    tickers = []
-    for p in pairs:
-        ccy = p[:3] if p.endswith("USD") else p[3:]
-        tickers.append(f"{ccy} Curncy" if not p.endswith("USD") else f"{ccy}USD Curncy")
-        for t in tenors:
-            tickers.append(f"{ccy}{t}M Curncy") # Standard BBG forward format
-            
-    df = data_loader.get_history(tickers, val_date - _dt.timedelta(days=10), val_date)
-    latest_data = df.iloc[-1] if df is not None and not df.empty else pd.Series(dtype=float)
-    
-    for p in pairs:
-        ccy = p[:3] if p.endswith("USD") else p[3:]
-        spot_t = f"{ccy} Curncy" if not p.endswith("USD") else f"{ccy}USD Curncy"
-        spot = latest_data.get(spot_t, np.nan)
-        
-        for t in tenors:
-            rf = usd_rates.get(t, 0.05)
-            fwd_t = f"{ccy}{t}M Curncy"
-            fwd_pts = latest_data.get(fwd_t, 0.0)
-            
-            if pd.isna(spot) or spot == 0:
-                div = rf
+    for pair in pairs:
+        clean_pair = pair.upper()
+        for tenor in tenors:
+            key = (clean_pair, f"{tenor}M" if tenor != 12 else "1Y")
+            if key not in lookup.index:
+                raise RuntimeError(
+                    f"Canonical forward outright is unavailable for "
+                    f"{clean_pair} {key[1]}"
+                )
+            row = lookup.loc[key]
+            if isinstance(row, pd.DataFrame):
+                row = row.iloc[-1]
+            spot = float(row["spot_rate"])
+            forward = float(row["forward_rate"])
+            if (
+                not np.isfinite(spot)
+                or not np.isfinite(forward)
+                or spot <= 0
+                or forward <= 0
+            ):
+                raise RuntimeError(
+                    f"Canonical forward inputs are invalid for "
+                    f"{clean_pair} {key[1]}"
+                )
+            usd_rate = usd_rates[tenor]
+            year_fraction = tenor / 12.0
+            carry = math.log(forward / spot) / year_fraction
+            if clean_pair.endswith("USD"):
+                domestic_rate = usd_rate
+                foreign_rate = domestic_rate - carry
+            elif clean_pair.startswith("USD"):
+                foreign_rate = usd_rate
+                domestic_rate = foreign_rate + carry
             else:
-                # Assuming forward points are scaled (e.g., divided by 10000)
-                # For this implementation, we will assume standard covered interest parity.
-                # Since point scaling varies wildly by currency, if it's too complex for this scanner,
-                # we'll approximate Div = RF for now unless points are strictly formatted.
-                # A robust scanner would use a precise points-multiplier map. Here we use an approximation:
-                div = rf # Placeholder: precise derivation requires pairs-specific point scaling config
-            
-            results[p][t] = {'rf': rf, 'div': div}
-            
+                raise RuntimeError(
+                    f"Options scanner supports USD crosses only: {clean_pair}"
+                )
+            results[pair][tenor] = {
+                "rf": domestic_rate,
+                "div": foreign_rate,
+            }
     return results
 
 class OptionsScanner:
-    def __init__(self):
+    def __init__(self, *, data_access=dao):
+        self._dao = data_access
         self.lookback = 365 # 1 year history for percentiles
 
     def calculate_scanner_metrics(self, pairs: List[str] = None) -> Dict[str, Dict[str, pd.DataFrame]]:
@@ -127,7 +173,12 @@ class OptionsScanner:
         val_date = _dt.datetime.now()
         tenors = [1, 3, 6, 12]
         
-        rates_map = get_implied_rates(pairs, val_date, tenors)
+        rates_map = get_implied_rates(
+            pairs,
+            val_date,
+            tenors,
+            data_access=self._dao,
+        )
         
         # Build BBG tickers
         all_tickers = []
@@ -136,11 +187,12 @@ class OptionsScanner:
             for t in tenors:
                 all_tickers.append(_pair_to_vol_ticker(p, t))
                 
-        try:
-            from src.data import dao
-            df_hist = data_loader.get_history(all_tickers, val_date - _dt.timedelta(days=self.lookback), val_date)
-        except Exception:
-            df_hist = bw.bdh(all_tickers, ["PX_LAST"], val_date - _dt.timedelta(days=self.lookback), val_date)
+        df_hist = self._dao.market.history(
+            symbols=tuple(all_tickers),
+            start=val_date - _dt.timedelta(days=self.lookback),
+            end=val_date,
+            policy=AccessPolicy.ANALYSIS,
+        ).require_usable()
         
         res_vanilla = {"CALL": [], "PUT": []}
         res_digital = {"CALL": [], "PUT": []}
