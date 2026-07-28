@@ -51,6 +51,7 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - FX Vol Microstructure now loads allow-listed canonical intraday prices and volume through `dao.datasets`; the direct provider call, daily-to-hourly modeled path, random volume, and unit-volume fallback were removed. Missing or incomplete intraday data visibly blocks the analysis.
 - Quantamental now mounts explicit active tabs for Vintage, Macro Beta, and Cross-Sectional Ranking. The unreachable QuantGPT callback that fabricated formula fitness, IC, Sharpe, turnover, and cumulative performance was deleted.
 - Cross-Asset now mounts all six function tabs explicitly. Relative Value Pairs uses `dao.market` for aligned canonical history, requires both assets and at least 30 observations, exposes the Dash-facing analysis API, and no longer calls the legacy loader or fabricates a cointegrated pair.
+- Trade Scanner now ranks only source-provided signal confidence or complete carry metrics. Rows with missing confidence/metrics are excluded with a visible count instead of receiving a fabricated neutral/value-derived score.
 
 ## Task 12 remaining work
 
@@ -78,4 +79,5 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - FX Vol Microstructure DAO regressions: 3 passed; live browser execution confirms missing intraday data and volume block analysis without modeled substitution.
 - Quantamental nested-tab regression: 1 passed; live browser execution confirms all three analyses are reachable and each reports unavailable DAO inputs rather than generating substitute results.
 - Relative Value DAO and Cross-Asset tab regressions: 3 passed; live browser execution confirms the canonical outage blocks pair analysis with an explicit no-synthetic-data warning.
+- Trade Scanner confidence regressions: 2 passed; live browser execution confirms a DAO outage blocks scanning and produces no invented ranked candidates.
 - Known compile warnings are reserved for Task 16.
