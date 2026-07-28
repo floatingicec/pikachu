@@ -37,6 +37,9 @@ import warnings
 from functools import lru_cache
 import re
 
+from src.data import dao
+from src.data.access.types import AccessPolicy
+
 logger = logging.getLogger(__name__)
 
 
@@ -165,102 +168,170 @@ class DataRepository(ABC):
         pass
 
 
-class BloombergRepository(DataRepository):
-    """Bloomberg API data repository"""
-    
-    def __init__(self, cache_dir: str = None):
+class UnifiedDAORepository(DataRepository):
+    """Canonical repository backed only by the public unified DAO."""
+
+    _OHLCV_FIELDS = (
+        "open_price",
+        "high_price",
+        "low_price",
+        "close_price",
+        "volume",
+    )
+    _OUTPUT_NAMES = {
+        "open_price": "open",
+        "high_price": "high",
+        "low_price": "low",
+        "close_price": "close",
+        "volume": "volume",
+    }
+    _FIELD_ALIASES = {
+        "open": "open_price",
+        "px_open": "open_price",
+        "open_price": "open_price",
+        "high": "high_price",
+        "px_high": "high_price",
+        "high_price": "high_price",
+        "low": "low_price",
+        "px_low": "low_price",
+        "low_price": "low_price",
+        "close": "close_price",
+        "last": "close_price",
+        "px_last": "close_price",
+        "close_price": "close_price",
+        "volume": "volume",
+        "px_volume": "volume",
+    }
+
+    def __init__(self, *, data_access=dao):
+        self._dao = data_access
+
+    def fetch(
+        self,
+        ticker: Ticker,
+        start: datetime,
+        end: datetime,
+        period: str = "D",
+    ) -> pd.DataFrame:
+        self._require_daily(period)
+        frame = self._dao.market.history(
+            symbols=(ticker.symbol,),
+            start=start,
+            end=end,
+            fields=self._OHLCV_FIELDS,
+            policy=AccessPolicy.ANALYSIS,
+        ).require_usable()
+        if not isinstance(frame, pd.DataFrame) or frame.empty:
+            raise RuntimeError(
+                f"Canonical OHLCV history is empty for {ticker.symbol}"
+            )
+        try:
+            symbol_frame = frame.xs(
+                ticker.symbol,
+                axis=1,
+                level="symbol",
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError(
+                f"Canonical OHLCV history is malformed for {ticker.symbol}"
+            ) from exc
+        missing = [
+            field for field in self._OHLCV_FIELDS
+            if field not in symbol_frame.columns
+        ]
+        if missing:
+            raise RuntimeError(
+                f"Canonical OHLCV history is incomplete for {ticker.symbol}: "
+                + ", ".join(missing)
+            )
+        values = (
+            symbol_frame.loc[:, self._OHLCV_FIELDS]
+            .apply(pd.to_numeric, errors="coerce")
+            .rename(columns=self._OUTPUT_NAMES)
+            .sort_index()
+            .dropna()
+        )
+        if values.empty:
+            raise RuntimeError(
+                f"Canonical OHLCV history has no complete rows for {ticker.symbol}"
+            )
+        values.index = pd.to_datetime(values.index)
+        return values
+
+    def fetch_field(
+        self,
+        ticker: Ticker,
+        field: str,
+        start: datetime,
+        end: datetime,
+        period: str = "D",
+    ) -> pd.Series:
+        self._require_daily(period)
+        try:
+            canonical_field = self._FIELD_ALIASES[field.strip().lower()]
+        except KeyError as exc:
+            raise ValueError(f"Unsupported canonical market field: {field}") from exc
+        frame = self._dao.market.history(
+            symbols=(ticker.symbol,),
+            start=start,
+            end=end,
+            fields=(canonical_field,),
+            policy=AccessPolicy.ANALYSIS,
+        ).require_usable()
+        if (
+            not isinstance(frame, pd.DataFrame)
+            or frame.empty
+            or ticker.symbol not in frame.columns
+        ):
+            raise RuntimeError(
+                f"Canonical {canonical_field} history is unavailable for "
+                f"{ticker.symbol}"
+            )
+        series = pd.to_numeric(
+            frame[ticker.symbol],
+            errors="coerce",
+        ).dropna().sort_index()
+        if series.empty:
+            raise RuntimeError(
+                f"Canonical {canonical_field} history is empty for {ticker.symbol}"
+            )
+        series.index = pd.to_datetime(series.index)
+        series.name = self._OUTPUT_NAMES[canonical_field]
+        return series
+
+    def is_available(self, ticker: Ticker) -> bool:
+        return bool(ticker.symbol.strip())
+
+    @staticmethod
+    def _require_daily(period: str) -> None:
+        if period.strip().upper() not in {"D", "1D", "DAILY"}:
+            raise ValueError(
+                f"UnifiedDAORepository supports daily history, not {period!r}"
+            )
+
+
+class BloombergRepository(UnifiedDAORepository):
+    """Compatibility name; all access is governed by the unified DAO."""
+
+    def __init__(self, cache_dir: str = None, *, data_access=dao):
         self.cache_dir = cache_dir
-    
-    def fetch(self, ticker: Ticker, start: datetime, end: datetime,
-              period: str = "D") -> pd.DataFrame:
-        """Fetch OHLCV data from Bloomberg using s_data_load"""
-        try:
-            from src.data import s_data_load as sdl
-            df = sdl.s_data_load.load_bbg(ticker.symbol, start, end, period)
-            return df if df is not None else pd.DataFrame()
-        except Exception as e:
-            warnings.warn(f"Bloomberg fetch error: {e}")
-            return pd.DataFrame()
-    
-    def fetch_field(self, ticker: Ticker, field: str,
-                    start: datetime, end: datetime, period: str = "D") -> pd.Series:
-        """Fetch specific field from Bloomberg using s_data_load"""
-        try:
-            from src.data import s_data_load as sdl
-            df = sdl.s_data_load.load_bbg(ticker.symbol, start, end, period, fld=field)
-            if df is not None and not df.empty:
-                return df.iloc[:, 0]
-            return pd.Series()
-        except Exception as e:
-            warnings.warn(f"Bloomberg field fetch error: {e}")
-            return pd.Series()
-    
-    def is_available(self, ticker: Ticker) -> bool:
-        return ticker.source == DataSource.BLOOMBERG
+        super().__init__(data_access=data_access)
 
 
-class SQLRepository(DataRepository):
-    """SQL database repository using s_data_load"""
-    
-    def __init__(self, connection_string: str = None):
+class SQLRepository(UnifiedDAORepository):
+    """Compatibility name; all access is governed by the unified DAO."""
+
+    def __init__(self, connection_string: str = None, *, data_access=dao):
         self.connection_string = connection_string
-    
-    def fetch(self, ticker: Ticker, start: datetime, end: datetime,
-              period: str = "D") -> pd.DataFrame:
-        """Fetch from SQL database"""
-        try:
-            from src.data import s_data_load as sdl
-            df = sdl.s_data_load.load_sql(ticker.symbol, start, end, period, fld='OHLC')
-            return df if df is not None else pd.DataFrame()
-        except Exception as e:
-            warnings.warn(f"SQL fetch error: {e}")
-            return pd.DataFrame()
-    
-    def fetch_field(self, ticker: Ticker, field: str,
-                    start: datetime, end: datetime, period: str = "D") -> pd.Series:
-        """Fetch specific field from SQL"""
-        try:
-            from src.data import s_data_load as sdl
-            df = sdl.s_data_load.load_sql(ticker.symbol, start, end, period, fld=field)
-            if df is not None and not df.empty:
-                return df.iloc[:, 0]
-            return pd.Series()
-        except Exception as e:
-            warnings.warn(f"SQL field fetch error: {e}")
-            return pd.Series()
-    
-    def is_available(self, ticker: Ticker) -> bool:
-        return ticker.source in [DataSource.SQL, DataSource.BLOOMBERG]
+        super().__init__(data_access=data_access)
 
 
-class CSVRepository(DataRepository):
-    """CSV file repository"""
-    
-    def __init__(self, base_path: str = "./csv"):
+class CSVRepository(UnifiedDAORepository):
+    """Compatibility name; local files must first be ingested into the DAO."""
+
+    def __init__(self, base_path: str = "./csv", *, data_access=dao):
         self.base_path = base_path
-    
-    def fetch(self, ticker: Ticker, start: datetime, end: datetime,
-              period: str = "D") -> pd.DataFrame:
-        """Fetch from CSV file"""
-        filepath = f"{self.base_path}/{ticker.symbol}.csv"
-        try:
-            df = pd.read_csv(filepath, index_col=0, parse_dates=True)
-            return df.loc[start:end]
-        except FileNotFoundError:
-            warnings.warn(f"CSV file not found: {filepath}")
-            return pd.DataFrame()
-        except Exception as e:
-            warnings.warn(f"CSV fetch error: {e}")
-            return pd.DataFrame()
-    
-    def fetch_field(self, ticker: Ticker, field: str,
-                    start: datetime, end: datetime, period: str = "D") -> pd.Series:
-        df = self.fetch(ticker, start, end, period)
-        return df[field] if field in df.columns else pd.Series()
-    
-    def is_available(self, ticker: Ticker) -> bool:
-        import os
-        return os.path.exists(f"{self.base_path}/{ticker.symbol}.csv")
+        super().__init__(data_access=data_access)
 
 
 class CompositeRepository(DataRepository):
@@ -484,9 +555,7 @@ class FinancialVariable:
         self.symbol = symbol
         self.asset_class = asset_class
         self.ticker = Ticker(symbol=symbol, asset_class=asset_class)
-        self.repository = repository or CompositeRepository([
-            SQLRepository(), CSVRepository(), BloombergRepository()
-        ])
+        self.repository = repository or UnifiedDAORepository()
         self.cache = cache or _global_feature_cache
         self.period = period
         self.days = days
@@ -731,11 +800,7 @@ if __name__ == "__main__":
     # Example usage
     
     # Create repository
-    repo = CompositeRepository([
-        CSVRepository("./csv"),
-        SQLRepository("mssql+pyodbc://..."),
-        BloombergRepository()
-    ])
+    repo = UnifiedDAORepository()
     
     # Create variable
     var = FinancialVariable(
