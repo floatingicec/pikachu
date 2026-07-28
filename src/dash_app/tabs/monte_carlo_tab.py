@@ -13,6 +13,53 @@ from src.data import dao
 from src.pricing import mc_options_pricer
 from src.pricing import mc_fx_forward
 
+
+def _load_portfolio_history(tickers, start, end, data_access=None):
+    data_access = data_access or dao
+    result = data_access.market.history(
+        symbols=tuple(tickers),
+        start=start.date() if hasattr(start, "date") else start,
+        end=end.date() if hasattr(end, "date") else end,
+        fields=("close_price",),
+    )
+    frame = result.require_usable()
+    if {"trade_date", "symbol", "close_price"}.issubset(frame.columns):
+        prices = (
+            frame.assign(trade_date=pd.to_datetime(frame["trade_date"]))
+            .pivot(index="trade_date", columns="symbol", values="close_price")
+            .sort_index()
+        )
+    else:
+        prices = frame.copy()
+    missing = [ticker for ticker in tickers if ticker not in prices.columns]
+    if missing:
+        raise RuntimeError(
+            "Unified DAO history is missing required tickers: "
+            + ", ".join(missing)
+        )
+    prices = prices.loc[:, tickers].apply(pd.to_numeric, errors="coerce")
+    if len(prices.dropna(how="all")) < 30:
+        raise RuntimeError(
+            "At least 30 canonical history observations are required "
+            "for portfolio Monte Carlo."
+        )
+    return prices
+
+
+def _unavailable_figure(message):
+    figure = go.Figure()
+    figure.add_annotation(
+        text=message,
+        x=0.5,
+        y=0.5,
+        xref="paper",
+        yref="paper",
+        showarrow=False,
+    )
+    apply_plotly_theme(figure)
+    return figure
+
+
 def _create_price_paths_layout():
     return html.Div([
         html.P("Geometric Brownian Motion Paths", className="text-muted"),
@@ -255,12 +302,51 @@ def _create_fx_forward_layout():
 def layout():
     return dbc.Container([
         html.H2("🎲 Monte Carlo Simulation Hub", className="mb-4 text-primary"),
-        dbc.Tabs([
-            dbc.Tab(label="Price Paths", children=[html.Div(_create_price_paths_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Portfolio Risk", children=[html.Div(_create_portfolio_risk_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Options Pricer", children=[html.Div(_create_options_pricer_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="FX Forward MC", children=[html.Div(_create_fx_forward_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-        ])
+        dbc.Tabs(
+            [
+                dbc.Tab(
+                    label="Price Paths",
+                    tab_id="mc-price-paths-tab",
+                    children=[
+                        html.Div(
+                            _create_price_paths_layout(),
+                            className="p-3 border border-top-0 rounded-bottom",
+                        )
+                    ],
+                ),
+                dbc.Tab(
+                    label="Portfolio Risk",
+                    tab_id="mc-portfolio-risk-tab",
+                    children=[
+                        html.Div(
+                            _create_portfolio_risk_layout(),
+                            className="p-3 border border-top-0 rounded-bottom",
+                        )
+                    ],
+                ),
+                dbc.Tab(
+                    label="Options Pricer",
+                    tab_id="mc-options-pricer-tab",
+                    children=[
+                        html.Div(
+                            _create_options_pricer_layout(),
+                            className="p-3 border border-top-0 rounded-bottom",
+                        )
+                    ],
+                ),
+                dbc.Tab(
+                    label="FX Forward MC",
+                    tab_id="mc-fx-forward-tab",
+                    children=[
+                        html.Div(
+                            _create_fx_forward_layout(),
+                            className="p-3 border border-top-0 rounded-bottom",
+                        )
+                    ],
+                ),
+            ],
+            active_tab="mc-price-paths-tab",
+        )
     ], fluid=True, className="mt-4")
 
 # --- Callbacks ---
@@ -327,23 +413,24 @@ def run_portfolio_risk(n_clicks, tickers_raw, method, rfr, n, horizon, lookback)
     _end = _dt.datetime.now()
     _start = _end - _dt.timedelta(days=lookback)
     
-    price_data = {}
     try:
-        bulk = sdl.load_sql_bulk(tickers, _start, _end, 'D', fld='OHLC')
-        for tk, df in bulk.items():
-            if df is not None and not df.empty and 'close_price' in df.columns:
-                price_data[tk] = df['close_price'].dropna()
-    except Exception:
-        pass
-        
-    rng_fb = np.random.default_rng(42)
-    for tk in tickers:
-        if tk not in price_data:
-            idx = pd.date_range(end=_end, periods=lookback, freq='B')
-            price_data[tk] = pd.Series(
-                100 * np.cumprod(1 + rng_fb.normal(0.0003, 0.01, len(idx))),
-                index=idx, name=tk
-            )
+        prices = _load_portfolio_history(tickers, _start, _end)
+        price_data = {
+            ticker: prices[ticker].dropna()
+            for ticker in tickers
+        }
+    except Exception as exc:
+        message = (
+            f"Portfolio Monte Carlo is blocked: {exc}. "
+            "No synthetic price paths were substituted."
+        )
+        figure = _unavailable_figure(message)
+        return (
+            dbc.Alert(message, color="danger"),
+            figure,
+            _unavailable_figure(message),
+            _unavailable_figure(message),
+        )
             
     res = mc_portfolio_risk.run_portfolio_simulation(
         tickers=tickers,

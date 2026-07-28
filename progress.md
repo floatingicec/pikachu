@@ -46,12 +46,14 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - The global status banner validates an actual canonical market-data read and no longer reports READY from an empty process-local quality manager while the DAO is unavailable.
 - Portfolio, Scenario, and XVA portfolio reads, market history, journal reads, and atomic trade/position mutations now route through `dao.trading` and `dao.market`; embedded credentials, import-time table creation, direct SQL, and legacy loader calls were removed.
 - XVA now mounts an active calculator, loads portfolios lazily, and labels built-in rows as illustrative rather than live positions.
+- Trade Expression market history, FX forwards, and volatility inputs now route through the unified DAO; missing inputs block valuation and no longer trigger synthetic spots, forwards, volatility, or option values.
+- Monte Carlo Portfolio Risk now loads canonical history through `dao.market`, requires complete ticker coverage and at least 30 observations, and displays a prominent blocking warning instead of substituting random price histories. Explicit tab IDs also keep every Monte Carlo function tab reachable.
 
 ## Task 12 remaining work
 
 - Migrate `macro_runner` fetching, reads, and publications away from `macro_data_fetcher` and `macro_storage`.
 - Remove remaining application use of `data_loader`, `s_data_load`, dashboard engine helpers, and direct provider wrappers.
-- Finish the remaining Streamlit dashboard duplicates plus the Trade Expression engine, which still contains legacy loader calls and synthetic failure fallbacks.
+- Finish the remaining Streamlit dashboard duplicates and active Dash analytics paths that still contain legacy loader calls or synthetic missing-data fallbacks.
 - Move dashboard precomputation out of `src.data` and route all derived-data publication through typed DAO mutations.
 - Migrate legacy computation modules to receive inputs through `dao`.
 - Finish production implementations for admin refresh and audited edits.
@@ -68,4 +70,6 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - DAO dashboard projections, trade-idea UI, and consumer migration: 100 passed, 7 skipped.
 - Runtime-derived Rates/FX Vol and data-workflow availability regressions: 10 passed across the focused suites.
 - Data Analysis, Event Study, AI Command, governed refresh/status, and portfolio/XVA focused regressions: 47 passed across the focused suites.
+- Trade Expression focused regressions: 2 passed; live browser execution confirms unavailable DAO inputs block valuation without synthetic substitution.
+- Monte Carlo DAO-history and nested-tab regressions: 3 passed; live browser execution confirms Portfolio Risk reports the canonical data outage prominently and does not substitute synthetic histories.
 - Known compile warnings are reserved for Task 16.
