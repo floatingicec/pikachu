@@ -13,6 +13,7 @@ import numpy as np
 from src.pricing.option_strategy_builder import AVAILABLE_STRATEGIES
 
 from src.dash_app.app import app
+from src.dashboard.dao_views import close_history
 
 try:
     from src.risk.vol_surface_fitting import fit_sabr, fit_svi, interpolate_vol, compute_local_vol, render_fitted_vs_market
@@ -91,11 +92,14 @@ def render_tab(active_tab):
 def calibrate_surface(n_clicks, asset, model):
     if not n_clicks or not HAS_VOLLAB: return dash.no_update
     try:
-        from src.data import dao
         end_date = pd.Timestamp.today()
         start_date = end_date - pd.Timedelta(days=30)
-        df = data_loader.get_history([asset], start_date, end_date)
-        current_price = df[asset].iloc[-1] if not df.empty and asset in df.columns else 100.0
+        df = close_history(
+            (asset,),
+            start=start_date.to_pydatetime(),
+            end=end_date.to_pydatetime(),
+        ).require_usable()
+        current_price = float(df[asset].dropna().iloc[-1])
         
         forward = current_price
         strikes = pd.Series([forward * m for m in [0.85, 0.90, 0.95, 1.0, 1.05, 1.10, 1.15]])

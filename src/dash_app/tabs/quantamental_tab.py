@@ -30,6 +30,7 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from src.data import dao
+from src.dashboard.dao_views import close_history
 import datetime as dt
 
 def _create_vintage_layout():
@@ -112,28 +113,20 @@ def compute_vintage(n_clicks):
     end_date = dt.datetime.now()
     
     try:
-        df_macro = data_loader.get_history(['CPI YOY Index'], start_date, end_date)
+        df_macro = close_history(
+            ("CPI YOY Index",),
+            start=start_date,
+            end=end_date,
+        ).require_usable()
         if df_macro is None or df_macro.empty or 'CPI YOY Index' not in df_macro.columns:
             return html.Div("Failed to fetch live CPI data. DB might be offline.", className="text-warning")
             
-        final_series = df_macro['CPI YOY Index'].dropna()
-        dates = final_series.index
-        
-        np.random.seed(42)
-        vintage_series = final_series + np.random.normal(0, 0.2, len(final_series))
-        
-        nowcast_dates = pd.date_range(start=dates[-1], periods=4, freq='MS')[1:]
-        last_val = final_series.iloc[-1]
-        nowcast_series = [last_val + np.random.normal(0, 0.1) for _ in range(3)]
-        
-        fig = go.Figure()
-        fig.add_trace(go.Scatter(x=dates, y=final_series, mode='lines', name='Final Revised Series (Live)', line=dict(color='#2196f3')))
-        fig.add_trace(go.Scatter(x=dates, y=vintage_series, mode='markers', name='First Release (Simulated Vintage)', marker=dict(color='#f44336', symbol='x')))
-        fig.add_trace(go.Scatter(x=nowcast_dates, y=nowcast_series, mode='lines+markers', name='Nowcast Trajectory', line=dict(color='#ff9800', dash='dash')))
-        
-        fig.update_layout(title="US CPI YoY: Vintage vs Final vs Nowcast", height=450, template="plotly_dark", xaxis_title="Date", yaxis_title="Index Level")
-        
-        return dcc.Graph(figure=fig)
+        return dbc.Alert(
+            "Point-in-time CPI vintage and nowcast datasets are not yet "
+            "registered in the Unified DAO. This analysis is blocked rather "
+            "than displaying simulated revisions.",
+            color="danger",
+        )
     except Exception as e:
         return html.Div(f"Error: {e}", className="text-danger")
 
@@ -150,7 +143,11 @@ def compute_macro_betas(n_clicks, ticker, lookback):
     
     try:
         proxy_tickers = [ticker, 'SPX Index', 'USGG2YR Index'] 
-        df_assets = data_loader.get_history(proxy_tickers, st_date, end_date)
+        df_assets = close_history(
+            proxy_tickers,
+            start=st_date,
+            end=end_date,
+        ).require_usable()
         
         if df_assets is None or df_assets.empty:
             return html.Div("No data available.", className="text-warning")
@@ -200,7 +197,11 @@ def compute_rankings(n_clicks):
     
     try:
         tickers = list(countries.values())
-        df_yields = data_loader.get_history(tickers, start_dt, end_dt)
+        df_yields = close_history(
+            tickers,
+            start=start_dt,
+            end=end_dt,
+        ).require_usable()
         
         if df_yields is None or df_yields.empty:
             return html.Div("Failed to fetch sovereign yield data.", className="text-warning")

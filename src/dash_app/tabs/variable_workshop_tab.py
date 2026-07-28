@@ -9,6 +9,7 @@ import datetime as dt
 
 from src.dash_app.app import app
 from src.dashboard.engines.variable_workshop_engine import VariableWorkshopEngine
+from src.dashboard.dao_views import close_history
 from src.dashboard.utils import apply_plotly_theme, get_engine
 from src.data import dao
 
@@ -311,7 +312,11 @@ def load_snapshot(selected_uni):
     end_d = dt.datetime.now()
     
     try:
-        df_snap = data_loader.get_history(tickers, start_d, end_d)
+        df_snap = close_history(
+            tickers,
+            start=start_d,
+            end=end_d,
+        ).require_usable()
         if df_snap is not None and not df_snap.empty:
             snap_rows = []
             for t in tickers:
