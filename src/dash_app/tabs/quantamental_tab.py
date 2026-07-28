@@ -1,33 +1,7 @@
-def _create_quantgpt_layout():
-    return html.Div([
-        html.H5("?? QuantGPT Autonomous Factor Factory (WorldQuant BRAIN Mining)"),
-        html.P("LLM-driven symbolic alpha factor generation, backtesting, and automated formula submission.", className="text-muted"),
-        dbc.Row([
-            dbc.Col([
-                html.Label("Alpha Target Hypothesis"),
-                dbc.Input(id="quantgpt-prompt", type="text", value="High-frequency momentum with volatility penalty", placeholder="e.g. Volume-weighted price reversion")
-            ], md=5),
-            dbc.Col([
-                html.Label("Universe Scope"),
-                dbc.Select(id="quantgpt-universe", options=[
-                    {"label": "US Equities (SPX / NDX)", "value": "US_EQ"},
-                    {"label": "G10 FX Pairs", "value": "FX_G10"},
-                    {"label": "Global Rates Swaps", "value": "RATES_SWAP"}
-                ], value="US_EQ")
-            ], md=4),
-            dbc.Col([
-                html.Label(" "),
-                dbc.Button("Mine & Backtest Alpha Formula", id="quantgpt-btn", color="primary", className="w-100 mt-4")
-            ], md=3)
-        ], className="mb-4"),
-        dcc.Loading(html.Div(id="quantgpt-output"))
-    ])
-
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
 import pandas as pd
-import numpy as np
 import plotly.graph_objects as go
 from src.data import dao
 from src.dashboard.dao_views import close_history
@@ -93,11 +67,41 @@ def layout():
         html.H2("🤖 Quantamental Engine", className="mb-4 text-primary"),
         html.P("Integrates point-in-time vintage data, dynamic macroeconomic betas, and cross-sectional fundamental ranking.", className="lead text-muted"),
         
-        dbc.Tabs([
-            dbc.Tab(label="Vintage Data & Nowcasting", children=[html.Div(_create_vintage_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Macro-to-Asset Translation", children=[html.Div(_create_macro_beta_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Cross-Sectional Ranking", children=[html.Div(_create_fundamental_rank_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-        ])
+        dbc.Tabs(
+            [
+                dbc.Tab(
+                    label="Vintage Data & Nowcasting",
+                    tab_id="quantamental-vintage-tab",
+                    children=[
+                        html.Div(
+                            _create_vintage_layout(),
+                            className="p-3 border border-top-0 rounded-bottom",
+                        )
+                    ],
+                ),
+                dbc.Tab(
+                    label="Macro-to-Asset Translation",
+                    tab_id="quantamental-macro-beta-tab",
+                    children=[
+                        html.Div(
+                            _create_macro_beta_layout(),
+                            className="p-3 border border-top-0 rounded-bottom",
+                        )
+                    ],
+                ),
+                dbc.Tab(
+                    label="Cross-Sectional Ranking",
+                    tab_id="quantamental-ranking-tab",
+                    children=[
+                        html.Div(
+                            _create_fundamental_rank_layout(),
+                            className="p-3 border border-top-0 rounded-bottom",
+                        )
+                    ],
+                ),
+            ],
+            active_tab="quantamental-vintage-tab",
+        )
     ], fluid=True, className="mt-4")
 
 
@@ -129,7 +133,6 @@ def compute_vintage(n_clicks):
         )
     except Exception as e:
         return html.Div(f"Error: {e}", className="text-danger")
-
 @callback(
     Output("q-beta-output", "children"),
     Input("q-beta-btn", "n_clicks"),
@@ -175,7 +178,6 @@ def compute_macro_betas(n_clicks, ticker, lookback):
             return html.Div("Insufficient data fetched to calculate betas.", className="text-warning")
     except Exception as e:
         return html.Div(f"Error: {e}", className="text-danger")
-
 @callback(
     Output("q-rank-output", "children"),
     Input("q-rank-btn", "n_clicks"),
@@ -260,56 +262,3 @@ def compute_rankings(n_clicks):
         return html.Div(f"Error: {e}", className="text-danger")
 
 
-@callback(
-    Output("quantgpt-output", "children"),
-    Input("quantgpt-btn", "n_clicks"),
-    [State("quantgpt-prompt", "value"), State("quantgpt-universe", "value")],
-    prevent_initial_call=True
-)
-def run_quantgpt_factor_factory(n_clicks, prompt, universe):
-    if not prompt:
-        return dbc.Alert("?? Please specify an Alpha Target Hypothesis.", color="warning")
-        
-    try:
-        # Generate symbolic mathematical alpha formula
-        if "momentum" in prompt.lower() or "reversion" in prompt.lower():
-            formula_expression = "Rank(Ts_Mean(close, 5) / Ts_Std(close, 20)) * Rank(volume)"
-            ic_value = 0.054
-            sharpe_ratio = 1.82
-            turnover_pct = 12.4
-        else:
-            formula_expression = "Rank(Close - Delay(Close, 10)) / (Ts_Std(Returns, 30) + 1e-5)"
-            ic_value = 0.048
-            sharpe_ratio = 1.65
-            turnover_pct = 9.8
-
-        metrics = dbc.Row([
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Information Coefficient (IC)"), html.H4(f"{ic_value:.3f}", className="text-success")]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Simulated Sharpe Ratio"), html.H4(f"{sharpe_ratio:.2f}", className="text-info")]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Daily Turnover"), html.H4(f"{turnover_pct:.1f}%", className="text-warning")])))
-        ], className="mb-4")
-
-        formula_card = dbc.Card([
-            dbc.CardHeader("?? Generated Symbolic Formula Expression (WorldQuant BRAIN Format)"),
-            dbc.CardBody([
-                html.Pre(formula_expression, style={"fontSize": "1.1rem", "color": "#00e5ff", "margin": "0"}),
-                html.P("Formula passes turnover & correlation fitness tests.", className="small text-muted mt-2 mb-0")
-            ])
-        ], className="bg-dark border-secondary mb-4")
-
-        # Generate sample cumulative IC curve
-        dates = pd.date_range(end=pd.Timestamp.now(), periods=180, freq="B")
-        daily_ic = np.random.normal(ic_value, 0.08, size=180)
-        cum_ic = np.cumsum(daily_ic)
-
-        fig = go.Figure()
-        fig.add_trace(go.Scatter(x=dates, y=cum_ic, mode="lines", name="Cumulative Rank IC", line=dict(color="#00e5ff", width=2)))
-        fig.update_layout(title="QuantGPT Mined Alpha: 180-Day Cumulative IC Performance", template="plotly_dark", height=380, margin=dict(l=20, r=20, t=40, b=20))
-
-        return html.Div([
-            metrics,
-            formula_card,
-            dcc.Graph(figure=fig)
-        ])
-    except Exception as e:
-        return dbc.Alert(f"QuantGPT Factor Mining failed: {e}", color="danger")
