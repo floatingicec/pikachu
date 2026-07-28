@@ -328,3 +328,41 @@ def test_sql_bfix_snapshot_publish_is_atomic():
     assert "INSERT INTO CFETS.bfix_prices" in calls[1][0]
     assert len(calls[1][1]) == 2
     assert actual.records_updated == 2
+
+
+@pytest.mark.parametrize(
+    ("dataset_id", "filters", "expected"),
+    [
+        (
+            "macro.taylor.inputs.latest_all",
+            {"region": "G7"},
+            {"region": "G7"},
+        ),
+        (
+            "macro.taylor.inputs.history",
+            {"country_code": "US", "start_date": "2021-07-27"},
+            {"country_code": "US", "start_date": "2021-07-27"},
+        ),
+    ],
+)
+def test_taylor_input_queries_bind_filters(
+    monkeypatch,
+    dataset_id,
+    filters,
+    expected,
+):
+    captured = {}
+
+    def read_sql(statement, engine, params):
+        captured["sql"] = str(statement)
+        captured["params"] = params
+        return pd.DataFrame([{"country_code": "US"}])
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    repository = SQLDatasetRepository(object())
+
+    frame = repository.load(DatasetRequest(dataset_id, filters=filters))
+
+    assert not frame.empty
+    assert captured["params"] == expected
+    assert "macro_taylor_inputs" in captured["sql"]

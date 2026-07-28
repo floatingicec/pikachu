@@ -124,7 +124,11 @@ def render_rates_content(active_tab):
     elif active_tab == "tab-inflation":
         curve_df = inflation_engine.generate_breakeven_curve()
         fig = go.Figure()
-        chart_div = dbc.Alert("Breakeven curve data not available.", color="warning")
+        chart_div = dbc.Alert(
+            "No complete governed nominal and breakeven curves are available "
+            "from the unified DAO.",
+            color="warning",
+        )
         
         if not curve_df.empty and "Tenor" in curve_df.columns:
             for col in ["Nominal", "Real", "Breakeven"]:
@@ -174,9 +178,22 @@ def render_rates_content(active_tab):
         ],
             style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
         )
+        fed_path = (
+            prob_table
+            if not probs.empty
+            else dbc.Alert(
+                "No complete governed Fed Funds futures path is available "
+                "from the unified DAO.",
+                color="warning",
+            )
+        )
         
         dots = rate_decision_engine.get_fomc_dot_plot()
-        dot_chart = dbc.Alert("FOMC Dot Plot data unavailable.", color="warning")
+        dot_chart = dbc.Alert(
+            "No complete governed FOMC dot-plot inputs are available from "
+            "the unified DAO.",
+            color="warning",
+        )
         if not dots.empty and "Year" in dots.columns and dots[["Median", "High", "Low"]].notna().any().any():
             fig = go.Figure()
             for col_name in ["Median", "High", "Low"]:
@@ -187,7 +204,7 @@ def render_rates_content(active_tab):
         return html.Div([
             html.H5("Central Bank Rate Decisions"),
             dbc.Row([
-                dbc.Col([html.H6("Market Implied Fed Watch Probabilities"), prob_table], md=6),
+                dbc.Col([html.H6("Market Implied Fed Watch Probabilities"), fed_path], md=6),
                 dbc.Col([html.H6("FOMC Dot Plot"), dot_chart], md=6)
             ])
         ])
@@ -196,9 +213,20 @@ def render_rates_content(active_tab):
         if not has_cycle_regime:
             return dbc.Alert("Cycle Regime Clock module not available.", color="danger")
             
-        df = cached_get_regime_dataframe()
+        try:
+            df = cached_get_regime_dataframe()
+        except Exception as exc:
+            return dbc.Alert(
+                "Cycle Regime analysis is blocked because the unified DAO "
+                f"could not provide complete yield curves: {exc}",
+                color="warning",
+            )
         if df.empty:
-            return dbc.Alert("No yield curve data available for regime classification.", color="info")
+            return dbc.Alert(
+                "No complete governed yield curves are available from the "
+                "unified DAO for regime classification.",
+                color="warning",
+            )
             
         regime_colors = {
             'Bull Steepener': '#00c853', 'Bear Steepener': '#ff1744',
@@ -262,7 +290,10 @@ def price_vanilla_swap(n_clicks, notional, maturity, rate, currency):
         res = swap_pricer.price_vanilla_swap(notional * 1_000_000, rate / 100, maturity, currency)
         return dbc.Alert([html.Strong(f"Par Rate: "), f"{res['par_rate']*100:.3f}%", html.Br(), html.Strong("NPV: "), f"${res['npv']:,.2f}", html.Br(), html.Strong("DV01: "), f"${res['dv01']:,.2f}"], color="success")
     except Exception as e:
-        return dbc.Alert(f"Error pricing swap: {e}", color="danger")
+        return dbc.Alert(
+            f"Swap pricing is blocked by unavailable unified DAO inputs: {e}",
+            color="warning",
+        )
 
 @app.callback(
     Output("swpt-results", "children"),
@@ -290,7 +321,10 @@ def price_zcis(n_clicks, maturity, notional, fixed):
         res = inflation_engine.price_zc_inflation_swap(notional * 1_000_000, fixed / 100, maturity)
         return dbc.Alert([html.Strong("Breakeven: "), f"{res['breakeven_rate']*100:.3f}%", html.Br(), html.Strong("NPV: "), f"${res['npv']:,.2f}"], color="success")
     except Exception as e:
-        return dbc.Alert(f"Error pricing ZCIS: {e}", color="danger")
+        return dbc.Alert(
+            f"ZCIS pricing is blocked by unavailable unified DAO inputs: {e}",
+            color="warning",
+        )
 
 @app.callback(
     Output("asw-results", "children"),
@@ -313,6 +347,7 @@ def update_cycle_history(ccy):
     if not ccy or not has_cycle_regime: return html.Div()
     try:
         data = cached_load_curve_data(ccy)
+        spreads = compute_key_spreads(data)
         if not spreads.empty:
             fig3 = go.Figure()
             fig3.add_trace(go.Scatter(x=spreads['date'], y=spreads['s2s10'], mode='lines', name='2s10s', line=dict(width=2), fill='tozeroy'))
@@ -418,7 +453,11 @@ def update_taylor_output(n_clicks, variant, region, country):
         return dbc.Alert(f"Taylor Rule computation error: {e}", color="danger")
 
     if df.empty:
-        return dbc.Alert("No Taylor Rule data available.", color="warning")
+        return dbc.Alert(
+            "No complete governed Taylor Rule inputs are available from the "
+            "unified DAO. No policy estimate was generated.",
+            color="warning",
+        )
 
     # ── 1. Cross-country bar chart ──────────────────────────────────
     df_sorted = df.sort_values("gap", ascending=False).copy()

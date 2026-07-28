@@ -275,6 +275,29 @@ _DATASET_QUERIES = {
         WHERE date = :target_date
         ORDER BY currency
     """,
+    "macro.taylor.inputs.latest_all": """
+        WITH ranked AS (
+            SELECT country_code, region, report_date, inflation, output_gap,
+                   policy_rate, source,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY country_code ORDER BY report_date DESC
+                   ) AS row_number
+            FROM macro_taylor_inputs
+            WHERE (:region IS NULL OR region = :region)
+        )
+        SELECT country_code, report_date, inflation, output_gap,
+               policy_rate, source
+        FROM ranked
+        WHERE row_number = 1
+        ORDER BY country_code
+    """,
+    "macro.taylor.inputs.history": """
+        SELECT report_date, inflation, output_gap, policy_rate, source
+        FROM macro_taylor_inputs
+        WHERE country_code = :country_code
+          AND report_date >= :start_date
+        ORDER BY report_date
+    """,
 }
 
 
@@ -354,6 +377,11 @@ class SQLDatasetRepository:
             params["start_date"] = _required_filter(request, "start_date")
         elif request.dataset_id == "fx.bfix.snapshot":
             params["target_date"] = _required_filter(request, "target_date")
+        elif request.dataset_id == "macro.taylor.inputs.latest_all":
+            params["region"] = request.filters.get("region")
+        elif request.dataset_id == "macro.taylor.inputs.history":
+            params["country_code"] = _required_filter(request, "country_code")
+            params["start_date"] = _required_filter(request, "start_date")
         elif request.dataset_id in {
             "market.intraday.recent",
             "bonds.issuance.calendar",
