@@ -348,8 +348,11 @@ class PortfolioEngine:
             
         if trade_spec:
             try:
-                # Instantiate once over a 90-day range to cache local parquet files in one DuckDB query
-                backtester = PortfolioBacktester(date_val - dt.timedelta(days=90), date_val)
+                backtester = PortfolioBacktester(
+                    date_val - dt.timedelta(days=90),
+                    date_val,
+                    data_access=self._dao,
+                )
                 
                 # Check for latest valid price within the range if date_val has missing curve data
                 res = None

@@ -1,15 +1,13 @@
 import os
-import sys
 import math
 import datetime as dt
 import csv
 
-# Ensure project root is in sys.path
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
 import QuantLib as ql
+import pandas as pd
+
+from src.data import dao
+from src.data.access.types import AccessPolicy
 
 class PortfolioBacktester:
     """
@@ -25,12 +23,18 @@ class PortfolioBacktester:
     - L3/L4 fallback: Lazy-loads DataHub dynamically if ticker is not in local cache.
     """
     
-    def __init__(self, start_date: dt.date, end_date: dt.date):
+    def __init__(
+        self,
+        start_date: dt.date,
+        end_date: dt.date,
+        *,
+        data_access=dao,
+    ):
         self.start_date = start_date
         self.end_date = end_date
+        self._dao = data_access
         self.trades = []
         self.results = {}
-        self.conn = None
         self.data_cache = {}  # {ticker: {date: price}}
         self.daily_curves = {}  # {(date, s2_ticker, s10_ticker): curve_handle}
         
@@ -39,80 +43,28 @@ class PortfolioBacktester:
         specs['trade_type'] = trade_type
         self.trades.append(specs)
         
-    def _get_db_conn(self):
-        if self.conn is None:
-            import duckdb
-            self.conn = duckdb.connect()
-        return self.conn
-        
     def _load_ticker_data(self, ticker: str):
-        """Loads historical price series into memory cache in a single DuckDB query."""
-        self.data_cache[ticker] = {}
-        
-        # Specific mock data generation for HKD swap tickers to ensure offline run works
-        if ticker in ('HDSW2 Curncy', 'HDSW10 Curncy', 'HIHD03M Index'):
-            self._load_hkd_mock_data(ticker)
-            return
-            
-        parquet_path = os.path.join(PROJECT_ROOT, "cache", "tickers", f"{ticker}.parquet")
-        if os.path.exists(parquet_path):
-            try:
-                conn = self._get_db_conn()
-                import pandas as pd
-                df = conn.execute(f"SELECT datetime, * EXCLUDE (datetime) FROM '{parquet_path}'").df()
-                if not df.empty:
-                    df['datetime'] = pd.to_datetime(df['datetime']).dt.date
-                    col = [c for c in df.columns if c != 'datetime'][0]
-                    valid_df = df.dropna(subset=[col])
-                    if not valid_df.empty:
-                        self.data_cache[ticker].update(valid_df.set_index('datetime')[col].to_dict())
-                print(f"Successfully loaded {len(self.data_cache[ticker])} dates for {ticker} from local Parquet cache.")
-                return
-            except Exception as e:
-                print(f"Error loading local parquet for {ticker}: {e}")
-                
-        # Fallback to DataHub (lazy import to prevent slow pandas loading unless needed)
-        print(f"Ticker {ticker} not found locally. Fetching via DataHub...")
-        try:
-            from src.data import dao
-            df = hub.get(ticker, days=1000)
-            if df is not None and not df.empty:
-                import pandas as pd
-                col = "close_price" if "close_price" in df.columns else df.columns[0]
-                valid_df = df[[col]].dropna()
-                valid_df.index = pd.to_datetime(valid_df.index).date
-                self.data_cache[ticker].update(valid_df[col].to_dict())
-                print(f"Successfully loaded {len(self.data_cache[ticker])} dates for {ticker} from DataHub.")
-        except Exception as e:
-            print(f"DataHub fetch failed for {ticker}: {e}")
-
-    def _load_hkd_mock_data(self, ticker: str):
-        """Generates realistic HKD rate series with daily shifts for offline backtesting consistency."""
-        base_rates = {
-            'HDSW2 Curncy': 4.30,
-            'HDSW10 Curncy': 4.50,
-            'HIHD03M Index': 4.55
+        """Load one canonical price/rate series into the in-memory cache."""
+        frame = self._dao.market.history(
+            symbols=(ticker,),
+            start=self.start_date,
+            end=self.end_date,
+            fields=("close_price",),
+            policy=AccessPolicy.ANALYSIS,
+        ).require_usable()
+        if ticker not in frame.columns:
+            raise RuntimeError(
+                f"Canonical structural-pricing history is missing {ticker}"
+            )
+        series = pd.to_numeric(frame[ticker], errors="coerce").dropna()
+        if series.empty:
+            raise RuntimeError(
+                f"Canonical structural-pricing history is empty for {ticker}"
+            )
+        self.data_cache[ticker] = {
+            timestamp.date(): float(value)
+            for timestamp, value in series.items()
         }
-        
-        # Fixing for HIHD03M on entry date (2026-04-10) is 2.40%
-        base_val = base_rates[ticker]
-        curr = self.start_date
-        
-        # Small daily shifts mapping
-        shift_range = [0.0, 0.02, -0.01, 0.03, -0.02, 0.01, -0.03, 0.02, -0.01, 0.0, 0.02, -0.02, 0.01, 0.03, -0.01]
-        i = 0
-        while curr <= self.end_date:
-            shift = shift_range[i % len(shift_range)]
-            rate = base_val + shift
-            
-            # Lock in the user's specific HIBOR fixing on the swap entry date
-            if ticker == 'HIHD03M Index' and curr == dt.date(2026, 4, 10):
-                rate = 2.40
-                
-            self.data_cache[ticker][curr] = rate
-            curr += dt.timedelta(days=1)
-            i += 1
-        print(f"Successfully generated offline simulated series for {ticker}.")
 
     def get_historical_price(self, ticker: str, date_val: dt.date) -> float:
         if ticker not in self.data_cache:
