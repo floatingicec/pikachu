@@ -478,3 +478,29 @@ def test_commodity_queries_bind_natural_keys(
     assert not frame.empty
     assert captured["params"] == expected
     assert table_name in captured["sql"]
+
+
+def test_fx_vol_surface_history_binds_tenor_and_start_date(monkeypatch):
+    captured = {}
+
+    def read_sql(statement, engine, params):
+        captured["sql"] = str(statement)
+        captured["params"] = params
+        return pd.DataFrame([{"pair": "EURUSD"}])
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    repository = SQLDatasetRepository(object())
+
+    frame = repository.load(
+        DatasetRequest(
+            "fx.vol_surfaces.history",
+            filters={"tenor": "1Y", "start_date": "2025-07-28"},
+        )
+    )
+
+    assert not frame.empty
+    assert captured["params"] == {
+        "tenor": "1Y",
+        "start_date": "2025-07-28",
+    }
+    assert "riskv.vol_surfaces" in captured["sql"]

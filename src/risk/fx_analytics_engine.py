@@ -96,6 +96,8 @@ def _derive_smile_points(df: pd.DataFrame) -> pd.DataFrame:
 
 
 class FXAnalyticsEngine(VolAnalyzer):
+    def __init__(self, *, data_access=dao):
+        super().__init__(data_access=data_access)
     """Compatibility-first FX analytics engine shell."""
 
     def fetch_spot_returns(self, pairs, lookback_days: int = 365):
@@ -282,10 +284,8 @@ class FXAnalyticsEngine(VolAnalyzer):
         db_frame = self._fetch_smile_surface_history_from_db(
             pairs, tenor, lookback_years
         )
-        if not hasattr(self, "_fetch_live_data") or not getattr(self, "_fetch_live_data", True):
+        if getattr(self, "_fetch_live_data", True) is False:
             return db_frame
-
-        from src.data import dao
 
         tenors = [tenor.upper()]
         tickers = []
@@ -300,36 +300,52 @@ class FXAnalyticsEngine(VolAnalyzer):
                     tickers.append(ticker)
                     ticker_meta[ticker] = (pair, tenor_label, metric)
 
-        start = _dt.datetime.now() - _dt.timedelta(days=lookback_years * 365)
-        end = _dt.datetime.now()
-        df = data_loader.get_history(tickers, start, end)
-        if df is None or df.empty:
+        start = (_dt.datetime.now() - _dt.timedelta(days=lookback_years * 365)).date()
+        end = _dt.datetime.now().date()
+        try:
+            from src.data.access.types import AccessPolicy
+            df_raw = self._dao.market.history(
+                symbols=tuple(tickers),
+                start=start,
+                end=end,
+                policy=AccessPolicy.ANALYSIS,
+            ).require_usable()
+        except Exception:
             return db_frame
 
+        if df_raw is None or df_raw.empty:
+            return db_frame
+
+        df = df_raw.reset_index()
+        if "index" in df.columns:
+            df = df.rename(columns={"index": "date"})
+        elif "trade_date" in df.columns:
+            df = df.rename(columns={"trade_date": "date"})
+
         # Vectorized shaping from Wide (Tickers as columns) to Long to Pivot (Tenors as rows, Metrics as columns)
-        melted = df.reset_index().melt(id_vars='date', var_name='ticker', value_name='value')
-        
+        melted = df.melt(id_vars="date", var_name="ticker", value_name="value")
+
         # Build a mapping dataframe from ticker_meta
         meta_df = pd.DataFrame.from_dict(
-            ticker_meta, 
-            orient='index', 
-            columns=['pair', 'tenor', 'metric']
+            ticker_meta,
+            orient="index",
+            columns=["pair", "tenor", "metric"]
         )
-        meta_df.index.name = 'ticker'
-        
+        meta_df.index.name = "ticker"
+
         # Merge the metadata to align with tickers
-        merged = melted.merge(meta_df, on='ticker', how='inner')
-        
+        merged = melted.merge(meta_df, on="ticker", how="inner")
+
         # Pivot it to have pair, tenor, surface_date on index and metrics on columns
         pivoted = merged.pivot_table(
-            index=['pair', 'tenor', 'date'], 
-            columns='metric', 
-            values='value',
-            aggfunc='first'
+            index=["pair", "tenor", "date"],
+            columns="metric",
+            values="value",
+            aggfunc="first"
         ).reset_index()
-        pivoted = pivoted.rename(columns={'date': 'surface_date'})
+        pivoted = pivoted.rename(columns={"date": "surface_date"})
         pivoted.columns.name = None
-        
+
         live_frame = pivoted
 
         if db_frame.empty:
@@ -342,20 +358,17 @@ class FXAnalyticsEngine(VolAnalyzer):
         tenor: str,
         lookback_years: int,
     ) -> pd.DataFrame:
+        start_date = (_dt.datetime.now() - _dt.timedelta(days=lookback_years * 365)).date().isoformat()
         try:
-            engine = get_pooled_engine("riskv")
-            start_date = (_dt.datetime.now() - _dt.timedelta(days=lookback_years * 365)).date()
-            pairs_sql = ", ".join(f"'{pair}'" for pair in pairs)
-            query = f"""
-                SELECT pair, tenor, surface_date, atm_vol, rr_25_vol, bf_25_vol
-                FROM vol_surfaces
-                WHERE pair IN ({pairs_sql})
-                  AND tenor = '{tenor.upper()}'
-                  AND surface_date >= '{start_date.isoformat()}'
-                ORDER BY surface_date
-            """
-            with engine.connect() as conn:
-                return pd.read_sql(query, conn)
+            res = self._dao.datasets.load(
+                "fx.vol_surfaces.history",
+                filters={"tenor": tenor.upper(), "start_date": start_date},
+            ).require_usable()
+            if res is None or res.empty:
+                return pd.DataFrame()
+            if pairs:
+                res = res[res["pair"].isin(pairs)].copy()
+            return res
         except Exception:
             return pd.DataFrame()
 

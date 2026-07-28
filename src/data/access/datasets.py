@@ -167,6 +167,13 @@ _DATASET_QUERIES = {
         WHERE val_date >= :start_date
         ORDER BY val_date, pair, tenor
     """,
+    "fx.vol_surfaces.history": """
+        SELECT pair, tenor, surface_date, atm_vol, rr_25_vol, bf_25_vol
+        FROM riskv.vol_surfaces
+        WHERE (:tenor IS NULL OR tenor = :tenor)
+          AND (:start_date IS NULL OR surface_date >= :start_date)
+        ORDER BY surface_date, pair
+    """,
     "fx_forwards.latest_all": """
         WITH ranked AS (
             SELECT pair, tenor, val_date, spot_rate, forward_points,
@@ -397,6 +404,9 @@ class SQLDatasetRepository:
                 params["as_of_date"] = _required_filter(request, "as_of_date")
             elif request.dataset_id == "fx_forwards.history":
                 params["start_date"] = _required_filter(request, "start_date")
+        elif request.dataset_id == "fx.vol_surfaces.history":
+            params["tenor"] = request.filters.get("tenor")
+            params["start_date"] = request.filters.get("start_date")
         elif request.dataset_id == "fx_forwards.history_all":
             params["start_date"] = _required_filter(request, "start_date")
         elif request.dataset_id == "risk.limits.by_portfolio":
