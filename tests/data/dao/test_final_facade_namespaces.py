@@ -11,6 +11,7 @@ def test_final_facade_exposes_every_approved_namespace():
     assert hasattr(dao, "reference")
     assert hasattr(dao, "datasets")
     assert hasattr(dao, "trading")
+    assert hasattr(dao.datasets, "publish_bfix_snapshot")
 
 
 def test_admin_browse_never_exposes_engine():

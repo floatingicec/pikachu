@@ -4,7 +4,11 @@ import pandas as pd
 import pytest
 
 from src.data.access.datasets import DatasetService, SQLDatasetRepository
-from src.data.access.requests import DatasetRequest
+from src.data.access.requests import (
+    BfixPriceRecord,
+    BfixSnapshotPublishRequest,
+    DatasetRequest,
+)
 from src.data.access.types import DataStatus, DataUnavailableError
 
 
@@ -13,6 +17,7 @@ class _DatasetRepository:
         self.frame = frame
         self.error = error
         self.requests: list[DatasetRequest] = []
+        self.publish_requests: list[BfixSnapshotPublishRequest] = []
 
     def load(self, request: DatasetRequest) -> pd.DataFrame:
         self.requests.append(request)
@@ -20,6 +25,10 @@ class _DatasetRepository:
             raise self.error
         assert self.frame is not None
         return self.frame
+
+    def publish_bfix_snapshot(self, request):
+        self.publish_requests.append(request)
+        return "published"
 
 
 def test_latest_carry_is_loaded_through_dataset_service():
@@ -232,3 +241,90 @@ def test_latest_macro_scores_use_one_ranked_query(monkeypatch):
     assert not frame.empty
     assert captured["params"] == {}
     assert "PARTITION BY country_code" in captured["sql"]
+
+
+def test_bfix_snapshot_read_binds_date(monkeypatch):
+    captured = {}
+
+    def read_sql(statement, engine, params):
+        captured["sql"] = str(statement)
+        captured["params"] = params
+        return pd.DataFrame([{"currency": "EUR"}])
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    repository = SQLDatasetRepository(object())
+
+    frame = repository.load(
+        DatasetRequest(
+            "fx.bfix.snapshot",
+            filters={"target_date": "2026-07-27"},
+        )
+    )
+
+    assert not frame.empty
+    assert captured["params"] == {"target_date": "2026-07-27"}
+    assert "CFETS.bfix_prices" in captured["sql"]
+
+
+def test_bfix_snapshot_publish_flows_through_dataset_service():
+    repository = _DatasetRepository(pd.DataFrame([{"value": 1}]))
+    service = DatasetService(repository)
+    request = BfixSnapshotPublishRequest(
+        target_date=pd.Timestamp("2026-07-27").date(),
+        records=(
+            BfixPriceRecord(
+                currency="EUR",
+                f043_base_price=1.1,
+                f193_curr_price=1.2,
+            ),
+        ),
+    )
+
+    actual = service.publish_bfix_snapshot(request)
+
+    assert actual == "published"
+    assert repository.publish_requests == [request]
+
+
+def test_sql_bfix_snapshot_publish_is_atomic():
+    calls = []
+
+    class Connection:
+        def execute(self, statement, params):
+            calls.append((str(statement), params))
+
+    class Transaction:
+        def __enter__(self):
+            return Connection()
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+    class Engine:
+        def begin(self):
+            return Transaction()
+
+    repository = SQLDatasetRepository(Engine())
+    request = BfixSnapshotPublishRequest(
+        target_date=pd.Timestamp("2026-07-27").date(),
+        records=(
+            BfixPriceRecord(
+                currency="EUR",
+                f043_base_price=1.1,
+                f193_curr_price=1.2,
+            ),
+            BfixPriceRecord(
+                currency="JPY",
+                f043_base_price=150.0,
+                f193_curr_price=151.0,
+            ),
+        ),
+    )
+
+    actual = repository.publish_bfix_snapshot(request)
+
+    assert len(calls) == 2
+    assert "DELETE FROM CFETS.bfix_prices" in calls[0][0]
+    assert "INSERT INTO CFETS.bfix_prices" in calls[1][0]
+    assert len(calls[1][1]) == 2
+    assert actual.records_updated == 2

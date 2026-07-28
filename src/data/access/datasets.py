@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Callable, Mapping, Protocol
 
 from sqlalchemy import text
 
-from .requests import DatasetRequest
-from .types import DataResult, DataStatus, DataWarning
+from .requests import BfixSnapshotPublishRequest, DatasetRequest
+from .types import DataResult, DataStatus, DataWarning, DatasetPublishResult
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -269,6 +269,12 @@ _DATASET_QUERIES = {
           AND release_date >= :start_date
         ORDER BY release_date
     """,
+    "fx.bfix.snapshot": """
+        SELECT currency, f043_base_price, f193_curr_price, is_ndf_fallback
+        FROM CFETS.bfix_prices
+        WHERE date = :target_date
+        ORDER BY currency
+    """,
 }
 
 
@@ -276,6 +282,9 @@ class DatasetRepository(Protocol):
     """Storage boundary for registered analytical datasets."""
 
     def load(self, request: DatasetRequest) -> pd.DataFrame: ...
+    def publish_bfix_snapshot(
+        self, request: BfixSnapshotPublishRequest
+    ) -> DatasetPublishResult: ...
 
 
 class SQLDatasetRepository:
@@ -343,6 +352,8 @@ class SQLDatasetRepository:
         elif request.dataset_id == "macro.event_releases.history":
             params["event_name"] = _required_filter(request, "event_name")
             params["start_date"] = _required_filter(request, "start_date")
+        elif request.dataset_id == "fx.bfix.snapshot":
+            params["target_date"] = _required_filter(request, "target_date")
         elif request.dataset_id in {
             "market.intraday.recent",
             "bonds.issuance.calendar",
@@ -358,6 +369,46 @@ class SQLDatasetRepository:
                 params["symbol"] = _required_filter(request, "symbol")
             params["limit"] = _bounded_limit(request.filters.get("limit", 5_000))
         return pd.read_sql(text(statement), self._engine, params=params)
+
+    def publish_bfix_snapshot(
+        self,
+        request: BfixSnapshotPublishRequest,
+    ) -> DatasetPublishResult:
+        published_at = datetime.now(timezone.utc)
+        rows = [
+            {
+                "target_date": request.target_date,
+                "currency": record.currency,
+                "f043_base_price": record.f043_base_price,
+                "f193_curr_price": record.f193_curr_price,
+                "is_ndf_fallback": record.is_ndf_fallback,
+            }
+            for record in request.records
+        ]
+        with self._engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM CFETS.bfix_prices WHERE date = :target_date"),
+                {"target_date": request.target_date},
+            )
+            connection.execute(
+                text(
+                    """
+                    INSERT INTO CFETS.bfix_prices
+                        (date, currency, f043_base_price, f193_curr_price,
+                         is_ndf_fallback)
+                    VALUES
+                        (:target_date, :currency, :f043_base_price,
+                         :f193_curr_price, :is_ndf_fallback)
+                    """
+                ),
+                rows,
+            )
+        return DatasetPublishResult(
+            dataset_id="fx.bfix.snapshot",
+            natural_key={"target_date": request.target_date.isoformat()},
+            published_at=published_at,
+            records_updated=len(rows),
+        )
 
 
 class DatasetService:
@@ -383,6 +434,12 @@ class DatasetService:
             dataset_id=request.dataset_id,
             read=lambda: self._repository.load(request),
         )
+
+    def publish_bfix_snapshot(
+        self,
+        request: BfixSnapshotPublishRequest,
+    ) -> DatasetPublishResult:
+        return self._repository.publish_bfix_snapshot(request)
 
 
 def _bounded_limit(value: object) -> int:

@@ -1,6 +1,8 @@
 """Public contracts for the unified data-access layer."""
 
 from .requests import (
+    BfixPriceRecord,
+    BfixSnapshotPublishRequest,
     CurveSnapshotPublishRequest,
     DatasetRequest,
     EditRequest,
@@ -37,6 +39,8 @@ __all__ = [
     "DataUnavailableError",
     "DataWarning",
     "DAOComponents",
+    "BfixPriceRecord",
+    "BfixSnapshotPublishRequest",
     "CurveSnapshotPublishRequest",
     "DatasetRequest",
     "DatasetContract",

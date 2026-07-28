@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from .quality.models import DataIssue, ValidationReport
     from .reference import ReferenceService
     from .requests import (
+        BfixSnapshotPublishRequest,
         DatasetRequest,
         CurveSnapshotPublishRequest,
         EditRequest,
@@ -293,6 +294,12 @@ class _DatasetNamespace:
         filters: Mapping[str, object] | None = None,
     ) -> DataResult[pd.DataFrame]:
         return self._get_service().load(request, filters=filters)
+
+    def publish_bfix_snapshot(
+        self,
+        request: BfixSnapshotPublishRequest,
+    ) -> DatasetPublishResult:
+        return self._get_service().publish_bfix_snapshot(request)
 
 
 class _TradingNamespace:

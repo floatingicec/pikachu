@@ -97,7 +97,7 @@ layout = html.Div([
                         dcc.Loading(html.Div(id="bfix-db-output", style={"maxHeight": "300px", "overflowY": "auto"})),
                         
                         html.Hr(),
-                        dbc.Button("Fetch Latest from BBG (SQL Sync)", id="bfix-sync-btn", color="warning", className="w-100"),
+                        dbc.Button("Refresh Latest via Unified DAO", id="bfix-sync-btn", color="warning", className="w-100"),
                         html.Div(id="bfix-sync-output", className="mt-2")
                     ])
                 ], className="shadow-sm")
@@ -160,7 +160,10 @@ def load_db_records(n_clicks, date_str):
     try:
         db_data = load_bfix_from_db(date_str)
         if not db_data:
-            return html.Div(f"No BFIX records found for {date_str}.", className="text-warning")
+            return dbc.Alert(
+                f"No usable governed BFix snapshot is available for {date_str}.",
+                color="warning",
+            )
             
         rows = []
         for ccy, vals in db_data.items():
@@ -182,7 +185,10 @@ def load_db_records(n_clicks, date_str):
             page_size=10
         )
     except Exception as e:
-        return html.Div(f"Error loading DB: {e}", className="text-danger")
+        return dbc.Alert(
+            f"Unified DAO could not load the BFix snapshot: {e}",
+            color="warning",
+        )
 
 
 @app.callback(
@@ -196,10 +202,15 @@ def sync_bbg_prices(n_clicks, date_str):
         return dbc.Alert("Select a target date for sync.", color="warning")
         
     try:
-        success = update_bfix_db(target_date=date_str)
-        if success:
-            return dbc.Alert(f"Sync successful for {date_str}. Click 'Load DB' to view.", color="success")
-        else:
-            return dbc.Alert(f"Sync failed. See logs.", color="danger")
+        result = update_bfix_db(target_date=date_str)
+        return dbc.Alert(
+            f"Published {result.records_updated} governed BFix records for "
+            f"{date_str}. Click 'Load DB' to view.",
+            color="success",
+        )
     except Exception as e:
-        return dbc.Alert(f"Sync error: {e}", color="danger")
+        return dbc.Alert(
+            "BFix refresh was blocked because the unified DAO could not "
+            f"provide and publish a complete basket: {e}",
+            color="warning",
+        )

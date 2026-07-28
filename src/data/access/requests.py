@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from datetime import date, datetime
+import math
 import re
 from types import MappingProxyType
 from typing import Mapping
@@ -153,6 +154,40 @@ class CurveSnapshotPublishRequest:
         if not normalized:
             raise ValueError("tenor_rates must not be empty")
         object.__setattr__(self, "tenor_rates", MappingProxyType(normalized))
+
+
+@dataclass(frozen=True)
+class BfixPriceRecord:
+    currency: str
+    f043_base_price: float
+    f193_curr_price: float
+    is_ndf_fallback: bool = False
+
+    def __post_init__(self) -> None:
+        currency = self.currency.strip().upper()
+        if not currency:
+            raise ValueError("currency must be a non-empty string")
+        for name in ("f043_base_price", "f193_curr_price"):
+            value = float(getattr(self, name))
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be a finite positive number")
+            object.__setattr__(self, name, value)
+        object.__setattr__(self, "currency", currency)
+
+
+@dataclass(frozen=True)
+class BfixSnapshotPublishRequest:
+    target_date: date
+    records: tuple[BfixPriceRecord, ...]
+
+    def __post_init__(self) -> None:
+        records = tuple(self.records)
+        if not records:
+            raise ValueError("records must not be empty")
+        currencies = [record.currency for record in records]
+        if len(set(currencies)) != len(currencies):
+            raise ValueError("records must contain unique currencies")
+        object.__setattr__(self, "records", records)
 
 
 @dataclass(frozen=True)
