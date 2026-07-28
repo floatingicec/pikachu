@@ -6,7 +6,7 @@ import datetime as dt
 import pandas as pd
 from sqlalchemy import text
 from src.dashboard.engines.portfolio_engine import _engine
-from src.data import dao
+from src.dashboard.dao_views import close_history
 
 from src.core.config import TRADE_IDEAS_FALLBACK
 
@@ -281,9 +281,13 @@ class IdeaEngine:
         end_d = dt.datetime.now()
         start_d = end_d - dt.timedelta(days=10)
         try:
-            prices_df = data_loader.get_history(tickers, start_d, end_d, return_clean_names=False)
+            prices_df = close_history(
+                tickers,
+                start=start_d,
+                end=end_d,
+            ).require_usable()
         except Exception as e:
-            logger.warning(f"IdeaEngine: get_history failed for price update: {e}")
+            logger.warning("IdeaEngine: unified price update failed: %s", e)
             return False
             
         if prices_df is None or prices_df.empty:

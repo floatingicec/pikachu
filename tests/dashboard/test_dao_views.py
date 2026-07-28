@@ -8,6 +8,7 @@ import pytest
 
 from src.data.access import DataResult, DataStatus, DataUnavailableError
 from src.dashboard import dao_views
+from src.dashboard.engines import idea_engine, quantlib_dash_engine
 from src.dash_app.tabs import quantamental_tab, variable_workshop_tab, vol_lab_tab
 
 
@@ -88,7 +89,13 @@ def test_close_history_blocks_analysis_when_requested_symbol_is_missing(monkeypa
 
 @pytest.mark.parametrize(
     "module",
-    (quantamental_tab, variable_workshop_tab, vol_lab_tab),
+    (
+        quantamental_tab,
+        variable_workshop_tab,
+        vol_lab_tab,
+        idea_engine,
+        quantlib_dash_engine,
+    ),
 )
 def test_migrated_menu_tabs_do_not_reference_legacy_data_loader(module):
     assert "data_loader.get_history" not in inspect.getsource(module)
