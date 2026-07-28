@@ -48,6 +48,7 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - XVA now mounts an active calculator, loads portfolios lazily, and labels built-in rows as illustrative rather than live positions.
 - Trade Expression market history, FX forwards, and volatility inputs now route through the unified DAO; missing inputs block valuation and no longer trigger synthetic spots, forwards, volatility, or option values.
 - Monte Carlo Portfolio Risk now loads canonical history through `dao.market`, requires complete ticker coverage and at least 30 observations, and displays a prominent blocking warning instead of substituting random price histories. Explicit tab IDs also keep every Monte Carlo function tab reachable.
+- FX Vol Microstructure now loads allow-listed canonical intraday prices and volume through `dao.datasets`; the direct provider call, daily-to-hourly modeled path, random volume, and unit-volume fallback were removed. Missing or incomplete intraday data visibly blocks the analysis.
 
 ## Task 12 remaining work
 
@@ -72,4 +73,5 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Data Analysis, Event Study, AI Command, governed refresh/status, and portfolio/XVA focused regressions: 47 passed across the focused suites.
 - Trade Expression focused regressions: 2 passed; live browser execution confirms unavailable DAO inputs block valuation without synthetic substitution.
 - Monte Carlo DAO-history and nested-tab regressions: 3 passed; live browser execution confirms Portfolio Risk reports the canonical data outage prominently and does not substitute synthetic histories.
+- FX Vol Microstructure DAO regressions: 3 passed; live browser execution confirms missing intraday data and volume block analysis without modeled substitution.
 - Known compile warnings are reserved for Task 16.
