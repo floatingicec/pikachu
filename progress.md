@@ -50,6 +50,7 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Monte Carlo Portfolio Risk now loads canonical history through `dao.market`, requires complete ticker coverage and at least 30 observations, and displays a prominent blocking warning instead of substituting random price histories. Explicit tab IDs also keep every Monte Carlo function tab reachable.
 - FX Vol Microstructure now loads allow-listed canonical intraday prices and volume through `dao.datasets`; the direct provider call, daily-to-hourly modeled path, random volume, and unit-volume fallback were removed. Missing or incomplete intraday data visibly blocks the analysis.
 - Quantamental now mounts explicit active tabs for Vintage, Macro Beta, and Cross-Sectional Ranking. The unreachable QuantGPT callback that fabricated formula fitness, IC, Sharpe, turnover, and cumulative performance was deleted.
+- Cross-Asset now mounts all six function tabs explicitly. Relative Value Pairs uses `dao.market` for aligned canonical history, requires both assets and at least 30 observations, exposes the Dash-facing analysis API, and no longer calls the legacy loader or fabricates a cointegrated pair.
 
 ## Task 12 remaining work
 
@@ -76,4 +77,5 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Monte Carlo DAO-history and nested-tab regressions: 3 passed; live browser execution confirms Portfolio Risk reports the canonical data outage prominently and does not substitute synthetic histories.
 - FX Vol Microstructure DAO regressions: 3 passed; live browser execution confirms missing intraday data and volume block analysis without modeled substitution.
 - Quantamental nested-tab regression: 1 passed; live browser execution confirms all three analyses are reachable and each reports unavailable DAO inputs rather than generating substitute results.
+- Relative Value DAO and Cross-Asset tab regressions: 3 passed; live browser execution confirms the canonical outage blocks pair analysis with an explicit no-synthetic-data warning.
 - Known compile warnings are reserved for Task 16.

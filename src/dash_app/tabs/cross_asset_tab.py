@@ -116,14 +116,41 @@ def layout():
         html.H2("🌐 Cross-Asset Analytics", className="mb-4 text-primary"),
         html.P("Risk Regimes, CIP Basis Monitor, FX Correlation & Funding Stress Proxies", className="lead text-muted"),
         
-        dbc.Tabs([
-            dbc.Tab(label="Risk Regime", children=[html.Div(_create_risk_regime_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Relative Value Pairs", children=[html.Div(_create_rv_pair_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="CIP Basis Monitor", children=[html.Div(_create_cip_basis_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Funding Stress", children=[html.Div(_create_funding_stress_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="FX MarFA PCA", children=[html.Div(_create_fx_marfa_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="BNP Signals", children=[html.Div(_create_bnp_signals_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-        ])
+        dbc.Tabs(
+            [
+                dbc.Tab(
+                    label="Risk Regime",
+                    tab_id="cross-asset-risk-regime-tab",
+                    children=[html.Div(_create_risk_regime_layout(), className="p-3 border border-top-0 rounded-bottom")],
+                ),
+                dbc.Tab(
+                    label="Relative Value Pairs",
+                    tab_id="cross-asset-relative-value-tab",
+                    children=[html.Div(_create_rv_pair_layout(), className="p-3 border border-top-0 rounded-bottom")],
+                ),
+                dbc.Tab(
+                    label="CIP Basis Monitor",
+                    tab_id="cross-asset-cip-basis-tab",
+                    children=[html.Div(_create_cip_basis_layout(), className="p-3 border border-top-0 rounded-bottom")],
+                ),
+                dbc.Tab(
+                    label="Funding Stress",
+                    tab_id="cross-asset-funding-stress-tab",
+                    children=[html.Div(_create_funding_stress_layout(), className="p-3 border border-top-0 rounded-bottom")],
+                ),
+                dbc.Tab(
+                    label="FX MarFA PCA",
+                    tab_id="cross-asset-fx-marfa-tab",
+                    children=[html.Div(_create_fx_marfa_layout(), className="p-3 border border-top-0 rounded-bottom")],
+                ),
+                dbc.Tab(
+                    label="BNP Signals",
+                    tab_id="cross-asset-bnp-signals-tab",
+                    children=[html.Div(_create_bnp_signals_layout(), className="p-3 border border-top-0 rounded-bottom")],
+                ),
+            ],
+            active_tab="cross-asset-risk-regime-tab",
+        )
     ], fluid=True, className="mt-4")
 
 
