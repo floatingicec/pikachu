@@ -8,15 +8,35 @@ import plotly.express as px
 from datetime import date, timedelta
 
 from src.data import dao
+from src.data.access.types import AccessPolicy
 
 
-def _market_history(symbols, *, days: int):
-    return dao.market.history(
-        symbols=tuple(symbols),
+def _market_history(symbols, *, days: int, data_access=None):
+    data_access = data_access or dao
+    requested = tuple(symbols)
+    frame = data_access.market.history(
+        symbols=requested,
         start=date.today() - timedelta(days=days),
         end=date.today(),
         fields=("close_price",),
+        policy=AccessPolicy.ANALYSIS,
     ).require_usable()
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise RuntimeError("Canonical equity market history is empty")
+    missing = [symbol for symbol in requested if symbol not in frame.columns]
+    if missing:
+        raise RuntimeError(
+            "Canonical equity market history is incomplete: "
+            + ", ".join(missing)
+        )
+    values = frame.loc[:, requested].apply(pd.to_numeric, errors="coerce")
+    values.index = pd.to_datetime(values.index)
+    values = values.sort_index().ffill().dropna()
+    if values.empty:
+        raise RuntimeError(
+            "Canonical equity market history has no complete observations"
+        )
+    return values
 
 
 _EQUITY_ALT_DATASETS = {
@@ -219,13 +239,14 @@ def compute_decomp(n_clicks):
 
         
         if df.empty or len(df) < 252:
-            return dbc.Alert("❌ Error: Insufficient SPX Index data in database daily_prices table. No mock data generated.", color="danger")
+            return dbc.Alert(
+                "Return decomposition is blocked: canonical SPX history has "
+                "fewer than 252 observations. No substitute data was generated.",
+                color="warning",
+            )
         
-        df['trade_date'] = pd.to_datetime(df['trade_date'])
-        df['year'] = df['trade_date'].dt.year
-        df['close_price'] = df['close_price'].astype(float)
-        
-        yearly = df.groupby('year')['close_price'].agg(['first', 'last'])
+        series = df["SPX Index"]
+        yearly = series.groupby(series.index.year).agg(["first", "last"])
         yearly['total_return'] = (yearly['last'] / yearly['first']) - 1.0
         
         fig = go.Figure()
@@ -233,7 +254,11 @@ def compute_decomp(n_clicks):
         fig.update_layout(title='Real Database SPX Annual Returns', template='plotly_dark', yaxis_tickformat='.1%')
         return dcc.Graph(figure=fig)
     except Exception as e:
-        return dbc.Alert(f"❌ Error querying database for SPX Return Decomposition: {e}", color="danger")
+        return dbc.Alert(
+            "Return decomposition is blocked by unavailable or incomplete "
+            f"unified DAO inputs: {e}",
+            color="warning",
+        )
 
 @callback(
     Output("eq-vol-output", "children"),
@@ -247,16 +272,23 @@ def compute_vol(n_clicks):
 
         
         if df.empty:
-            return dbc.Alert("❌ Error: No implied volatility surface records found in database daily_prices for SPX/NDX options. No mock surface generated.", color="danger")
+            return dbc.Alert(
+                "Volatility analysis is blocked: canonical indicators are empty. "
+                "No substitute surface was generated.",
+                color="warning",
+            )
         
-        pivot = df.pivot(index="trade_date", columns="symbol", values="close_price").ffill().dropna().astype(float)
         fig = go.Figure()
-        for col in pivot.columns:
-            fig.add_trace(go.Scatter(x=pivot.index, y=pivot[col], name=col, mode='lines'))
+        for col in df.columns:
+            fig.add_trace(go.Scatter(x=df.index, y=df[col], name=col, mode='lines'))
         fig.update_layout(title="Real Volatility Indicators (VIX / MOVE / USS25)", template="plotly_dark")
         return dcc.Graph(figure=fig)
     except Exception as e:
-        return dbc.Alert(f"❌ Error fetching volatility data from database: {e}", color="danger")
+        return dbc.Alert(
+            "Volatility analysis is blocked by unavailable or incomplete "
+            f"unified DAO inputs: {e}",
+            color="warning",
+        )
 
 @callback(
     Output("eq-flows-output", "children"),
@@ -270,7 +302,11 @@ def compute_flows(n_clicks):
         res = rrd.compute_etf_rotations()
         
         if not res["has_sufficient_data"] or res["df"].empty:
-            return dbc.Alert("❌ Error: Insufficient sector ETF price data in database daily_prices table. No mock data generated.", color="danger")
+            return dbc.Alert(
+                "ETF rotation is blocked: canonical sector history is "
+                "insufficient. No substitute data was generated.",
+                color="warning",
+            )
         
         df = res["df"]
         fig = px.bar(df, x='Sector', y='1M Return (%)', color='Rotation Trend', title='Real 1M Sector ETF Momentum (pikachu_v2 Database)', template='plotly_dark')
@@ -288,7 +324,11 @@ def compute_flows(n_clicks):
         )
         return html.Div([dcc.Graph(figure=fig), table])
     except Exception as e:
-        return dbc.Alert(f"❌ Error computing ETF sector flows: {e}", color="danger")
+        return dbc.Alert(
+            "ETF rotation is blocked by unavailable or incomplete unified DAO "
+            f"inputs: {e}",
+            color="warning",
+        )
 
 @callback(
     Output("eq-em-output", "children"),
@@ -299,15 +339,22 @@ def compute_em(n_clicks):
     try:
         symbols = ('510300 CH Equity', '510050 CH Equity', '513000 CH Equity', '513180 CH Equity', '159919 CH Equity', 'EWY US Equity')
         history = _market_history(symbols, days=365)
-        df = (
-            history.sort_values("trade_date")
-            .groupby("symbol", as_index=False)
-            .tail(1)
+        latest = history.iloc[-1]
+        df = pd.DataFrame(
+            {
+                "symbol": symbols,
+                "trade_date": history.index[-1],
+                "close_price": [float(latest[symbol]) for symbol in symbols],
+            }
         )
 
         
         if df.empty:
-            return dbc.Alert("❌ Error: No Emerging Market equity data found in database daily_prices. No mock data generated.", color="danger")
+            return dbc.Alert(
+                "EM screening is blocked: canonical equity history is empty. "
+                "No substitute data was generated.",
+                color="warning",
+            )
         
         table = dash_table.DataTable(
             data=df.to_dict('records'),
@@ -317,11 +364,15 @@ def compute_em(n_clicks):
             style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'}
         )
         return html.Div([
-            dbc.Alert("✅ Real Emerging Market Database Inventory (pikachu_v2)", color="success"),
+            dbc.Alert("Canonical Emerging Market inventory from Unified DAO", color="success"),
             table
         ])
     except Exception as e:
-        return dbc.Alert(f"❌ Error running Emerging Market Database Screener: {e}", color="danger")
+        return dbc.Alert(
+            "EM screening is blocked by unavailable or incomplete unified DAO "
+            f"inputs: {e}",
+            color="warning",
+        )
 
 
 @callback(
@@ -335,25 +386,30 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
         return dbc.Alert("?? Please specify a target equity ticker.", color="warning")
     
     try:
-        df = _market_history((ticker,), days=100).sort_values(
-            "trade_date",
-            ascending=False,
+        series = _market_history((ticker,), days=100)[ticker].sort_index(
+            ascending=False
         ).head(63)
 
         
-        if df.empty:
-            return dbc.Alert(f"? Error: Ticker '{ticker}' not found in pikachu_v2 database daily_prices.", color="danger")
+        if series.empty:
+            return dbc.Alert(
+                f"Daily analysis is blocked: canonical history for {ticker} is empty.",
+                color="warning",
+            )
 
-        latest_price = float(df["close_price"].iloc[0])
-        prev_price = float(df["close_price"].iloc[1]) if len(df) > 1 else latest_price
+        latest_price = float(series.iloc[0])
+        prev_price = float(series.iloc[1]) if len(series) > 1 else latest_price
         day_chg_pct = (latest_price - prev_price) / prev_price * 100.0
-        max_63d = float(df["close_price"].max())
-        min_63d = float(df["close_price"].min())
-        vol_63d = float(df["close_price"].pct_change().std() * np.sqrt(252) * 100.0)
+        max_63d = float(series.max())
+        min_63d = float(series.min())
+        chronological = series.sort_index()
+        vol_63d = float(
+            chronological.pct_change().std() * np.sqrt(252) * 100.0
+        )
 
         # Build interactive candle / line chart
         fig = go.Figure()
-        fig.add_trace(go.Scatter(x=df["trade_date"], y=df["close_price"], mode="lines+markers", name="Close Price", line=dict(color="#00e5ff", width=2)))
+        fig.add_trace(go.Scatter(x=chronological.index, y=chronological, mode="lines+markers", name="Close Price", line=dict(color="#00e5ff", width=2)))
         fig.update_layout(title=f"{ticker} Daily Trend (Last 3 Months)", template="plotly_dark", height=350, margin=dict(l=20, r=20, t=40, b=20))
 
         report_md = f"""
@@ -364,7 +420,7 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
 
 #### ?? Executive PM Summary:
 1. **Trend & Momentum**: `{ticker}` is currently trading at **{(latest_price/max_63d)*100:.1f}%** of its 3-month high. Short-term momentum is **{"Bullish" if day_chg_pct > 0 else "Bearish"}**.
-2. **Liquidity & Flow Context**: Real-time price action indicates stable database index tracking with `{len(df)}` active price bars.
+2. **Liquidity & Flow Context**: Canonical price action contains `{len(series)}` governed observations.
 3. **Actionable PM Recommendation**: Monitor key support level at `${min_63d:,.2f}` and resistance at `${max_63d:,.2f}`.
 """
         return html.Div([
@@ -378,7 +434,11 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
             dbc.Card(dbc.CardBody(dcc.Markdown(report_md)), className="mt-3 bg-dark border-secondary")
         ])
     except Exception as e:
-        return dbc.Alert(f"? Error generating Daily Analysis: {e}", color="danger")
+        return dbc.Alert(
+            "Daily equity analysis is blocked by unavailable or incomplete "
+            f"unified DAO inputs: {e}",
+            color="warning",
+        )
 
 
 def _create_daily_analysis_layout():
