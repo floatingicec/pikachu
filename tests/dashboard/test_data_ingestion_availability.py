@@ -34,3 +34,25 @@ def test_refresh_failure_is_rendered_as_danger_alert(monkeypatch):
 
     assert "failed" in str(alert).lower()
     assert "refresh coordinator unavailable" in str(alert)
+
+
+def test_daily_price_refresh_passes_explicit_symbol_scope(monkeypatch):
+    captured = {}
+
+    class _Admin:
+        def refresh(self, request):
+            captured["request"] = request
+            raise RuntimeError("stop after capture")
+
+    class _DAO:
+        admin = _Admin()
+
+    monkeypatch.setattr(data_ingestion_tab, "dao", _DAO(), raising=False)
+
+    data_ingestion_tab._run_refresh(
+        "market.daily_prices",
+        "2026-07-28 12:00:00",
+        symbols=("SPX Index", "EURUSD Curncy"),
+    )
+
+    assert captured["request"].symbols == ("SPX Index", "EURUSD Curncy")

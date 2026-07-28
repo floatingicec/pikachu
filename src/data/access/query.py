@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import Executor, Future, ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import Event, Lock, RLock
 from typing import Callable, Mapping
 import uuid
@@ -14,7 +14,7 @@ import pandas as pd
 from .contracts import DatasetContract, DatasetRegistry
 from .providers import MarketDataProvider, ProviderBatch
 from .quality import AlertManager, DataIssue, QualityEngine, ValidationReport
-from .requests import HistoryRequest
+from .requests import HistoryRequest, RefreshRequest
 from .storage import (
     CanonicalBatch,
     CanonicalMarketStore,
@@ -22,7 +22,7 @@ from .storage import (
     RawStore,
     SnapshotStore,
 )
-from .types import DataLineage, DataResult, DataStatus, DataWarning
+from .types import DataLineage, DataResult, DataStatus, DataWarning, RefreshJobResult
 
 
 def _utc_now() -> datetime:
@@ -210,6 +210,103 @@ class QueryCoordinator:
                         flight.cancel()
                     if self._flights.get(key) is flight:
                         self._flights.pop(key, None)
+
+    def refresh(self, request: RefreshRequest) -> RefreshJobResult:
+        """Run a governed on-demand refresh and return an auditable job result."""
+        if not isinstance(request, RefreshRequest):
+            raise TypeError("request must be a RefreshRequest")
+        started_at = self._now()
+        job_id = uuid.uuid4().hex
+        if request.dataset_id != "market.daily_prices":
+            return RefreshJobResult(
+                job_id=job_id,
+                dataset_id=request.dataset_id,
+                status="UNSUPPORTED",
+                started_at=started_at,
+                completed_at=self._now(),
+                message=(
+                    f"No refresh contract is registered for {request.dataset_id}."
+                ),
+            )
+        if not request.symbols:
+            return RefreshJobResult(
+                job_id=job_id,
+                dataset_id=request.dataset_id,
+                status="FAILED",
+                started_at=started_at,
+                completed_at=self._now(),
+                message="At least one symbol is required for a market-data refresh.",
+            )
+
+        end = (started_at - timedelta(days=1)).date()
+        history_request = HistoryRequest(
+            symbols=request.symbols,
+            start=end - timedelta(days=1),
+            end=end,
+            fields=("close_price",),
+        )
+        if not request.force:
+            result = self.history(history_request)
+        else:
+            result = self._forced_history_refresh(history_request, started_at)
+        usable = result.status in {DataStatus.VALID, DataStatus.DEGRADED}
+        records_updated = len(result.data) if usable and result.data is not None else 0
+        message = "; ".join(warning.message for warning in result.warnings) or None
+        return RefreshJobResult(
+            job_id=job_id,
+            dataset_id=request.dataset_id,
+            status="COMPLETED" if usable else "FAILED",
+            started_at=started_at,
+            completed_at=self._now(),
+            records_updated=records_updated,
+            message=message,
+        )
+
+    def _forced_history_refresh(
+        self,
+        request: HistoryRequest,
+        started_at: datetime,
+    ) -> DataResult[pd.DataFrame]:
+        """Bypass a fresh canonical hit while retaining it as a safe fallback."""
+        contract = self._registry.for_history(request)
+        correlation_id = uuid.uuid4().hex
+        fallback: CanonicalVersion | None = None
+        fallback_report: ValidationReport | None = None
+        invalid_report: ValidationReport | None = None
+        warnings: list[DataWarning] = []
+        try:
+            current = self._canonical_store.read_history(request)
+        except Exception as exc:
+            current = None
+            warnings.append(
+                DataWarning(
+                    code="CANONICAL_READ_FAILED",
+                    message=f"canonical read failed during forced refresh: {exc}",
+                    severity="critical",
+                )
+            )
+        if current is not None:
+            current_report = self._validate_version(
+                current, request, contract, correlation_id
+            )
+            if current_report.status is DataStatus.INVALID:
+                invalid_report = current_report
+                warnings.extend(_issue_warnings(current_report))
+            else:
+                fallback = current
+                fallback_report = current_report
+
+        flight = _Flight(participants=1)
+        return self._run_refresh(
+            request,
+            contract,
+            fallback,
+            fallback_report,
+            started_at,
+            tuple(warnings),
+            invalid_report,
+            flight,
+        )
 
     def _run_refresh(
         self,

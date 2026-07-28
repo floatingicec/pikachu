@@ -73,6 +73,12 @@ def layout():
                 dbc.CardBody([
                     html.H5('Daily Prices Refresh', className='card-title'),
                     html.P('Update OHLC daily_prices table for active universe tickers.', className='card-text text-muted'),
+                    dbc.Input(
+                        id='dp-symbols',
+                        value='SPX Index, EURUSD Curncy, USGG10YR Index',
+                        placeholder='Comma-separated provider symbols',
+                        className='mb-2',
+                    ),
                     dbc.Button('Execute', id='dp-prices-btn', color='primary', className='w-100')
                 ])
             ]),
@@ -104,9 +110,10 @@ def layout():
     Input('dp-prices-btn', 'n_clicks'),
     Input('dp-macro-btn', 'n_clicks'),
     Input('dp-vol-btn', 'n_clicks'),
+    dash.State('dp-symbols', 'value'),
     prevent_initial_call=True
 )
-def trigger_pipeline(p, m, v):
+def trigger_pipeline(p, m, v, symbol_text):
     from dash import ctx
 
     triggered_id = ctx.triggered_id if ctx.triggered_id else 'dp-prices-btn'
@@ -117,15 +124,26 @@ def trigger_pipeline(p, m, v):
         'dp-macro-btn': 'macro.indicators',
         'dp-vol-btn': 'pricing.swaption_vol_cube',
     }.get(triggered_id, 'market.daily_prices')
-    return _run_refresh(dataset_id, now_str)
+    symbols = ()
+    if dataset_id == "market.daily_prices":
+        symbols = tuple(
+            symbol.strip()
+            for symbol in (symbol_text or "").split(",")
+            if symbol.strip()
+        )
+    return _run_refresh(dataset_id, now_str, symbols=symbols)
 
 
-def _run_refresh(dataset_id, now_str):
+def _run_refresh(dataset_id, now_str, *, symbols=()):
     from src.data.access import RefreshRequest
 
     try:
         job = dao.admin.refresh(
-            RefreshRequest(dataset_id=dataset_id, force=True)
+            RefreshRequest(
+                dataset_id=dataset_id,
+                symbols=tuple(symbols),
+                force=True,
+            )
         )
     except Exception as exc:
         return dbc.Alert(
@@ -134,9 +152,11 @@ def _run_refresh(dataset_id, now_str):
             className="mb-3",
         )
     successful = str(job.status).upper() in {"SUCCESS", "COMPLETED"}
+    detail = f" {job.message}" if job.message else ""
     return dbc.Alert(
         f"[{now_str}] {dataset_id} refresh job {job.job_id} "
-        f"finished with status {job.status}.",
+        f"finished with status {job.status}; "
+        f"{job.records_updated} records updated.{detail}",
         color="success" if successful else "warning",
         className="mb-3",
     )

@@ -276,6 +276,12 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
     """Summarize canonical data quality without probing legacy data paths."""
     label = _active_view_label(pathname)
     try:
+        dao.admin.databases().require_usable()
+        dao.admin.browse(
+            database="pikachu_v2",
+            table="market_daily_prices",
+            limit=1,
+        ).require_usable()
         report = dao.admin.quality_report()
     except Exception as exc:
         return {

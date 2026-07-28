@@ -18,6 +18,7 @@ from src.data.access import (
     DatasetContract,
     DatasetRegistry,
     HistoryRequest,
+    RefreshRequest,
 )
 from src.data.access.providers import ProviderBatch, ProviderUnavailableError
 from src.data.access.quality import QualityEngine
@@ -256,6 +257,50 @@ def test_current_canonical_data_avoids_provider(
     assert result.data is not None
     assert result.data.index.equals(pd.DatetimeIndex(["2026-07-20", "2026-07-21"], name="datetime"))
     assert result.data.columns.tolist() == ["SPX Index"]
+
+
+def test_admin_refresh_forces_provider_even_when_canonical_data_is_current(
+    contract: DatasetContract, history_request: HistoryRequest
+):
+    provider = _Provider("bloomberg")
+    store = _CanonicalStore(
+        _version(history_request, available_at=NOW - timedelta(minutes=5))
+    )
+    coordinator = _coordinator(contract, store, {"bloomberg": provider})
+
+    job = coordinator.refresh(
+        RefreshRequest(
+            dataset_id="market.daily_prices",
+            symbols=("SPX Index",),
+            force=True,
+        )
+    )
+
+    assert job.status == "COMPLETED"
+    assert job.records_updated == 2
+    assert provider.fetch_calls == 1
+
+
+def test_admin_refresh_rejects_missing_symbol_scope(contract: DatasetContract):
+    coordinator = _coordinator(contract, _CanonicalStore(), {})
+
+    job = coordinator.refresh(
+        RefreshRequest(dataset_id="market.daily_prices", force=True)
+    )
+
+    assert job.status == "FAILED"
+    assert "symbol" in (job.message or "").lower()
+
+
+def test_admin_refresh_reports_unsupported_dataset(contract: DatasetContract):
+    coordinator = _coordinator(contract, _CanonicalStore(), {})
+
+    job = coordinator.refresh(
+        RefreshRequest(dataset_id="macro.indicators", force=True)
+    )
+
+    assert job.status == "UNSUPPORTED"
+    assert "contract" in (job.message or "").lower()
 
 
 def test_provider_failure_returns_validated_stale_data_with_warning(
