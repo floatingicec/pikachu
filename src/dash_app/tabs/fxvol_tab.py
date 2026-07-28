@@ -46,7 +46,7 @@ VISUAL_STRUCTURING_STRATEGIES = [
 
 def layout():
     return html.Div([
-            dbc.Alert(f"Data Source: {source_name}", color="info", className="mb-3"),
+        dbc.Alert("Data Source: Unified DAO", color="info", className="mb-3"),
         html.H3("📊 FX Volatility Suite"),
         html.P("Implied & Historical Vol, Forward Curve Structure, Vol-Carry, and Correlation Analysis", className="text-muted"),
         html.Hr(),

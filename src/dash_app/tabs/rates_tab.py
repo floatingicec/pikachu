@@ -4,6 +4,7 @@ from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 import pandas as pd
+from functools import lru_cache
 
 from src.dash_app.app import app, cache
 from src.pricing.swap_pricer import SwapPricer
@@ -27,13 +28,18 @@ def cached_get_regime_dataframe():
 def cached_load_curve_data(ccy):
     return load_curve_data(ccy)
 
-# Initialize pricer instances globally for MVP
+# Stateless engines may be initialized without data access.
 swap_pricer = SwapPricer()
-swaption_pricer = SwaptionPricer()
 inflation_engine = InflationEngine()
 bond_rv_engine = BondRVEngine()
 rate_decision_engine = RateDecisionEngine()
 taylor_engine = TaylorRuleEngine()
+
+
+@lru_cache(maxsize=1)
+def _get_swaption_pricer():
+    """Load the current volatility cube only when the swaption tab needs it."""
+    return SwaptionPricer()
 
 layout = html.Div([
     html.H3("Rates Analytics"),
@@ -78,6 +84,14 @@ def render_rates_content(active_tab):
         ])
         
     elif active_tab == "tab-swaptions":
+        try:
+            swaption_pricer = _get_swaption_pricer()
+        except Exception as exc:
+            return dbc.Alert(
+                "Swaption volatility data is unavailable. Pricing is blocked "
+                f"until the DAO supplies a valid volatility cube. ({exc})",
+                color="danger",
+            )
         vol_df = swaption_pricer.vol_data.copy()
         vol_df = vol_df.reset_index().rename(columns={"index": "Expiry"})
         vol_table = dash_table.DataTable(
@@ -258,6 +272,7 @@ def price_vanilla_swap(n_clicks, notional, maturity, rate, currency):
 def price_swaption(n_clicks, notional, strike, fwd, expiry, tenor, payer):
     if not n_clicks: return html.Div()
     try:
+        swaption_pricer = _get_swaption_pricer()
         vol = swaption_pricer.get_vol(f"{int(expiry)}Y" if expiry.is_integer() else "1Y", f"{int(tenor)}Y")
         res = swaption_pricer.price_swaption(notional * 1_000_000, strike / 100, fwd / 100, expiry, tenor, payer, vol_bps=vol)
         return dbc.Alert([html.Strong(f"Vol Used: "), f"{res['vol_bps']} bps", html.Br(), html.Strong("Premium: "), f"${res['premium']:,.2f}", html.Br(), html.Strong("Vega (per 1% Vol): "), f"${res['vega']:,.2f}"], color="success")
