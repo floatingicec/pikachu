@@ -101,15 +101,15 @@ def layout():
         html.P("Comprehensive equity market analytics spanning fundamentals, vol surfaces, and database price history.", className="lead text-muted"),
         
         dbc.Tabs([
-            dbc.Tab(label="Daily Stock Analysis (LLM)", children=[html.Div(_create_daily_analysis_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="China EDB", children=[html.Div(_create_china_edb_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="AKShare", children=[html.Div(_create_akshare_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Qlib Alpha", children=[html.Div(_create_qlib_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Return Decomp", children=[html.Div(_create_decomposition_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Vol Surface", children=[html.Div(_create_vol_surface_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="ETF Flows", children=[html.Div(_create_etf_flows_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="EM Screener", children=[html.Div(_create_em_screen_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-        ])
+            dbc.Tab(label="Daily Stock Analysis (LLM)", tab_id="equity-daily-analysis-tab", children=[html.Div(_create_daily_analysis_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="China EDB", tab_id="equity-china-edb-tab", children=[html.Div(_create_china_edb_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="AKShare", tab_id="equity-akshare-tab", children=[html.Div(_create_akshare_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="Qlib Alpha", tab_id="equity-qlib-tab", children=[html.Div(_create_qlib_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="Return Decomp", tab_id="equity-return-decomp-tab", children=[html.Div(_create_decomposition_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="Vol Surface", tab_id="equity-vol-surface-tab", children=[html.Div(_create_vol_surface_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="ETF Flows", tab_id="equity-etf-flows-tab", children=[html.Div(_create_etf_flows_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="EM Screener", tab_id="equity-em-screen-tab", children=[html.Div(_create_em_screen_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+        ], active_tab="equity-daily-analysis-tab")
     ], fluid=True, className="mt-4")
 
 

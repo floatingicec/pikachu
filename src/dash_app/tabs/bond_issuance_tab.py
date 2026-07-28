@@ -12,7 +12,7 @@ def layout():
         html.P("Global government and corporate bond issuance schedules, historical volume, and fixed-rate bond pricing.", className="lead text-muted"),
         
         dbc.Tabs([
-            dbc.Tab(label="Issuance & Calendar", children=[
+            dbc.Tab(label="Issuance & Calendar", tab_id="bond-issuance-tab", children=[
                 html.Div([
                     dbc.Row([
                         dbc.Col([
@@ -27,7 +27,7 @@ def layout():
                     dcc.Loading(html.Div(id="bond-volume-div"))
                 ])
             ]),
-            dbc.Tab(label="Bond Pricing Calculator", children=[
+            dbc.Tab(label="Bond Pricing Calculator", tab_id="bond-pricing-tab", children=[
                 html.Div([
                     dbc.Card([
                         dbc.CardBody([
@@ -97,7 +97,7 @@ def layout():
                     dcc.Loading(html.Div(id="bp-output", className="mt-4"))
                 ])
             ])
-        ])
+        ], active_tab="bond-issuance-tab")
     ], fluid=True, className="mt-4")
 
 

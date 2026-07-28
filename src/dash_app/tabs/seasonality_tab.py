@@ -97,9 +97,9 @@ def layout():
         html.P("Scan for historical seasonal trends using defined universes.", className="lead text-muted"),
         
         dbc.Tabs([
-            dbc.Tab(label="Briefing Panel", children=[html.Div(_create_briefing_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Manual Workbench", children=[html.Div(_create_workbench_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-        ])
+            dbc.Tab(label="Briefing Panel", tab_id="seasonality-briefing-tab", children=[html.Div(_create_briefing_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="Manual Workbench", tab_id="seasonality-workbench-tab", children=[html.Div(_create_workbench_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+        ], active_tab="seasonality-briefing-tab")
     ], fluid=True, className="mt-4")
 
 

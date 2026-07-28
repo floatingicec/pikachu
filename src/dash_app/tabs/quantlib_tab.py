@@ -273,6 +273,7 @@ def _create_options_pricer_layout():
                 [
                     dbc.Tab(
                         label="Vanilla",
+                        tab_id="quantlib-vanilla-option-tab",
                         children=[
                             html.Div(
                                 [
@@ -350,6 +351,7 @@ def _create_options_pricer_layout():
                     ),
                     dbc.Tab(
                         label="Vol Surface (BBG)",
+                        tab_id="quantlib-vol-surface-tab",
                         children=[
                             html.Div(
                                 [
@@ -407,6 +409,7 @@ def _create_options_pricer_layout():
                     ),
                     dbc.Tab(
                         label="Implied Volatility",
+                        tab_id="quantlib-implied-vol-tab",
                         children=[
                             html.Div(
                                 [
@@ -444,7 +447,8 @@ def _create_options_pricer_layout():
                             )
                         ],
                     ),
-                ]
+                ],
+                active_tab="quantlib-vanilla-option-tab",
             ),
         ]
     )
@@ -535,12 +539,13 @@ def layout():
             html.P("Interest rate curves, FX forward analytics, and options pricing powered by real QuantLib backends.", className="text-muted"),
             dbc.Tabs(
                 [
-                    dbc.Tab(label="IR Curves", children=[html.Div(_create_ir_curve_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-                    dbc.Tab(label="FX Forward Scanner", children=[html.Div(_create_fx_scanner_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-                    dbc.Tab(label="Options Pricer", children=[html.Div(_create_options_pricer_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-                    dbc.Tab(label="Cross-Pair Scanner", children=[html.Div(_create_cross_pair_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-                    dbc.Tab(label="Roll Monitor", children=[html.Div(_create_roll_monitor_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-                ]
+                    dbc.Tab(label="IR Curves", tab_id="quantlib-ir-curves-tab", children=[html.Div(_create_ir_curve_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                    dbc.Tab(label="FX Forward Scanner", tab_id="quantlib-fx-forward-tab", children=[html.Div(_create_fx_scanner_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                    dbc.Tab(label="Options Pricer", tab_id="quantlib-options-tab", children=[html.Div(_create_options_pricer_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                    dbc.Tab(label="Cross-Pair Scanner", tab_id="quantlib-cross-pair-tab", children=[html.Div(_create_cross_pair_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                    dbc.Tab(label="Roll Monitor", tab_id="quantlib-roll-monitor-tab", children=[html.Div(_create_roll_monitor_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                ],
+                active_tab="quantlib-ir-curves-tab",
             ),
         ],
         fluid=True,
