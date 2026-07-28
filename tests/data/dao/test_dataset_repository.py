@@ -366,3 +366,32 @@ def test_taylor_input_queries_bind_filters(
     assert not frame.empty
     assert captured["params"] == expected
     assert "macro_taylor_inputs" in captured["sql"]
+
+
+def test_central_bank_communications_query_binds_date_window(monkeypatch):
+    captured = {}
+
+    def read_sql(statement, engine, params):
+        captured["sql"] = str(statement)
+        captured["params"] = params
+        return pd.DataFrame([{"Bank": "Fed"}])
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    repository = SQLDatasetRepository(object())
+
+    frame = repository.load(
+        DatasetRequest(
+            "macro.central_bank_communications.history",
+            filters={
+                "start_date": "2025-07-28",
+                "end_date": "2026-07-28",
+            },
+        )
+    )
+
+    assert not frame.empty
+    assert captured["params"] == {
+        "start_date": "2025-07-28",
+        "end_date": "2026-07-28",
+    }
+    assert "central_bank_communications" in captured["sql"]

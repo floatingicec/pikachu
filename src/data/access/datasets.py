@@ -77,6 +77,17 @@ _DATASET_QUERIES = {
         FROM curve_objects
         GROUP BY curve_key
     """,
+    "macro.central_bank_communications.history": """
+        SELECT communication_date AS Date,
+               central_bank AS Bank,
+               speaker AS Speaker,
+               sentiment_score AS Score,
+               sentiment_label AS Sentiment,
+               key_phrase AS Key_Phrase
+        FROM central_bank_communications
+        WHERE communication_date BETWEEN :start_date AND :end_date
+        ORDER BY communication_date, central_bank
+    """,
     "macro.scores.latest": """
         SELECT country_code, report_date, bop_score, inflation_score,
                growth_score, financial_score, monetary_score, fiscal_score,
@@ -369,6 +380,9 @@ class SQLDatasetRepository:
             params["tenor"] = _required_filter(request, "tenor")
         elif request.dataset_id == "macro.central_bank_policy.latest":
             params["central_bank"] = _required_filter(request, "central_bank")
+        elif request.dataset_id == "macro.central_bank_communications.history":
+            params["start_date"] = _required_filter(request, "start_date")
+            params["end_date"] = _required_filter(request, "end_date")
         elif request.dataset_id == "positioning.gamma.history":
             params["currency"] = _required_filter(request, "currency")
             params["start_date"] = _required_filter(request, "start_date")
