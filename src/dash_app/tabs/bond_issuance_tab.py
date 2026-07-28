@@ -5,6 +5,24 @@ import pandas as pd
 import plotly.graph_objects as go
 from datetime import date, timedelta
 from src.dashboard.engines.bond_pricing_engine import BondPricingEngine
+from src.data import dao
+
+
+def _load_issuance_calendar(*, data_access=None):
+    data_access = data_access or dao
+    return data_access.datasets.load(
+        "bonds.issuance.calendar",
+        filters={"limit": 500},
+    ).require_usable()
+
+
+def _load_issuance_volume(days=365, *, data_access=None):
+    data_access = data_access or dao
+    limit = max(1, min(10_000, int(days)))
+    return data_access.datasets.load(
+        "bonds.issuance.volume",
+        filters={"limit": limit},
+    ).require_usable()
 
 def layout():
     return dbc.Container([
@@ -16,10 +34,10 @@ def layout():
                 html.Div([
                     dbc.Row([
                         dbc.Col([
-                            dbc.Button("Fetch Issuance Calendar (AKShare)", id="bond-calendar-btn", color="primary")
+                            dbc.Button("Load Canonical Issuance Calendar", id="bond-calendar-btn", color="primary")
                         ], width=4),
                         dbc.Col([
-                            dbc.Button("Fetch Historical Volume (Wind)", id="bond-volume-btn", color="secondary")
+                            dbc.Button("Load Canonical Historical Volume", id="bond-volume-btn", color="secondary")
                         ], width=4)
                     ], className="mb-4 mt-4"),
                     
@@ -110,11 +128,13 @@ def fetch_calendar(cal_clicks):
     trigger = ctx.triggered_id
         
     if trigger == "bond-calendar-btn":
-        from src.dashboard.bond_issuance_tab import _fetch_akshare_calendar
         try:
-            df = _fetch_akshare_calendar()
+            df = _load_issuance_calendar()
             if df is None or df.empty:
-                return html.Div("No calendar data available.", className="text-warning")
+                return dbc.Alert(
+                    "Canonical issuance calendar is empty.",
+                    color="warning",
+                )
             
             table = dash_table.DataTable(
                 data=df.to_dict('records'),
@@ -128,10 +148,18 @@ def fetch_calendar(cal_clicks):
             )
             return html.Div([
                 html.H4("Upcoming Bond Issuance"),
+                dbc.Alert(
+                    "Data Source: Unified DAO / bonds.issuance.calendar",
+                    color="info",
+                ),
                 table
             ])
         except Exception as e:
-            return html.Div(f"Error fetching AKShare calendar: {e}", className="text-danger")
+            return dbc.Alert(
+                f"Issuance calendar is blocked: {e}. "
+                "No direct-provider or synthetic calendar was substituted.",
+                color="danger",
+            )
             
     return html.Div()
 
@@ -141,20 +169,55 @@ def fetch_calendar(cal_clicks):
     prevent_initial_call=True
 )
 def fetch_volume(vol_clicks):
-    from src.dashboard.bond_issuance_tab import _fetch_issuance_volume_history
     try:
-        df = _fetch_issuance_volume_history()
+        df = _load_issuance_volume(365)
         if df is None or df.empty:
-            return html.Div("No historical volume data available.", className="text-warning")
+            return dbc.Alert(
+                "Canonical issuance-volume history is empty.",
+                color="warning",
+            )
         
+        date_columns = [
+            column
+            for column in df.columns
+            if "date" in str(column).lower() or "time" in str(column).lower()
+        ]
+        x_values = (
+            pd.to_datetime(df[date_columns[0]], errors="coerce")
+            if date_columns
+            else df.index
+        )
+        numeric_columns = [
+            column
+            for column in df.columns
+            if column not in date_columns
+            and pd.api.types.is_numeric_dtype(df[column])
+        ]
+        if not numeric_columns:
+            return dbc.Alert(
+                "Canonical issuance-volume history has no numeric volume fields.",
+                color="warning",
+            )
         fig = go.Figure()
-        for col in df.columns:
-            fig.add_trace(go.Bar(x=df.index, y=df[col], name=col))
+        for col in numeric_columns:
+            fig.add_trace(go.Bar(x=x_values, y=df[col], name=col))
             
         fig.update_layout(title="Historical Bond Issuance Volume", barmode='stack', height=450, template="plotly_dark")
-        return dcc.Graph(figure=fig)
+        return html.Div(
+            [
+                dbc.Alert(
+                    "Data Source: Unified DAO / bonds.issuance.volume",
+                    color="info",
+                ),
+                dcc.Graph(figure=fig),
+            ]
+        )
     except Exception as e:
-        return html.Div(f"Error fetching historical volume: {e}", className="text-danger")
+        return dbc.Alert(
+            f"Issuance-volume history is blocked: {e}. "
+            "No direct-provider or synthetic history was substituted.",
+            color="danger",
+        )
 
 @callback(
     Output("bp-output", "children"),

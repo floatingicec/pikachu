@@ -207,6 +207,16 @@ _DATASET_QUERIES = {
         ORDER BY trade_time DESC
         LIMIT :limit
     """,
+    "bonds.issuance.calendar": """
+        SELECT *
+        FROM bond_issuance_calendar
+        LIMIT :limit
+    """,
+    "bonds.issuance.volume": """
+        SELECT *
+        FROM bond_issuance_volume
+        LIMIT :limit
+    """,
 }
 
 
@@ -275,8 +285,13 @@ class SQLDatasetRepository:
             params["tenor"] = _required_filter(request, "tenor")
         elif request.dataset_id == "macro.central_bank_policy.latest":
             params["central_bank"] = _required_filter(request, "central_bank")
-        elif request.dataset_id == "market.intraday.recent":
-            params["symbol"] = _required_filter(request, "symbol")
+        elif request.dataset_id in {
+            "market.intraday.recent",
+            "bonds.issuance.calendar",
+            "bonds.issuance.volume",
+        }:
+            if request.dataset_id == "market.intraday.recent":
+                params["symbol"] = _required_filter(request, "symbol")
             params["limit"] = _bounded_limit(request.filters.get("limit", 5_000))
         return pd.read_sql(text(statement), self._engine, params=params)
 

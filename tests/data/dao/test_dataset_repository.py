@@ -119,3 +119,34 @@ def test_fx_forward_snapshot_query_is_parameterized(monkeypatch):
         "as_of_date": "2026-07-27",
     }
     assert "USDCNH" not in captured["sql"]
+
+
+@pytest.mark.parametrize(
+    ("dataset_id", "table_name"),
+    [
+        ("bonds.issuance.calendar", "bond_issuance_calendar"),
+        ("bonds.issuance.volume", "bond_issuance_volume"),
+    ],
+)
+def test_bond_issuance_queries_are_allowlisted_and_bounded(
+    monkeypatch,
+    dataset_id,
+    table_name,
+):
+    captured = {}
+
+    def read_sql(statement, engine, params):
+        captured["sql"] = str(statement)
+        captured["params"] = params
+        return pd.DataFrame([{"value": 1.0}])
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    repository = SQLDatasetRepository(object())
+
+    frame = repository.load(
+        DatasetRequest(dataset_id, filters={"limit": 365})
+    )
+
+    assert not frame.empty
+    assert captured["params"] == {"limit": 365}
+    assert table_name in captured["sql"]
