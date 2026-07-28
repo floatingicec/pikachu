@@ -523,6 +523,27 @@ class QueryCoordinator:
         correlation_id = uuid.uuid4().hex
         now = self._now()
         if request.snapshot_id is None:
+            if self._snapshot_store is not None and self._canonical_store is not None:
+                try:
+                    canonical = self._canonical_store.read_history(request)
+                    if canonical is not None and canonical.published:
+                        if (
+                            request.knowledge_cutoff is not None
+                            and canonical.available_at > request.knowledge_cutoff
+                        ):
+                            return self._snapshot_failure(
+                                 request,
+                                 contract,
+                                 "SNAPSHOT_AFTER_KNOWLEDGE_CUTOFF",
+                                 "the pinned snapshot was created after the request knowledge cutoff",
+                                 correlation_id,
+                                 now,
+                            )
+                    manifest = self._snapshot_store.create(canonical)
+                    request = replace(request, snapshot_id=manifest.snapshot_id)
+                except Exception:
+                    pass
+        if request.snapshot_id is None:
             return self._snapshot_failure(
                 request, contract, "BACKTEST_SNAPSHOT_REQUIRED",
                 "point-in-time history requires an explicitly pinned snapshot_id",

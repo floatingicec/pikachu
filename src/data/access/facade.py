@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from threading import RLock
 from typing import TYPE_CHECKING, Callable, Mapping, Protocol, Sequence
+from .types import AccessPolicy
 
 
 if TYPE_CHECKING:
@@ -82,6 +83,10 @@ class UnifiedDAO:
         self.reference = _ReferenceNamespace(self)
         self.datasets = _DatasetNamespace(self)
         self.trading = _TradingNamespace(self)
+    def snapshot_context(self, context=None, *, policy=AccessPolicy.BACKTEST, knowledge_cutoff=None):
+        from .context import snapshot_context as _ctx
+        return _ctx(context, policy=policy, knowledge_cutoff=knowledge_cutoff)
+
 
     def _get_components(self) -> DAOComponents:
         """Build the graph once, retaining it only after successful construction."""
@@ -128,13 +133,28 @@ class _MarketNamespace:
         policy: AccessPolicy | None = None,
         snapshot_id: str | None = None,
         knowledge_cutoff: datetime | None = None,
+        data_context: DataAccessContext | None = None,
     ) -> DataResult[pd.DataFrame]:
         """Return validated market history through the query coordinator.
 
         Callers may pass a fully validated :class:`HistoryRequest` or its public
         fields.  No provider, connection, or storage object is exposed here.
         """
+        from .context import get_current_context
         from .requests import HistoryRequest
+
+        if data_context is None:
+            data_context = get_current_context()
+
+        if data_context is not None:
+            if snapshot_id is None:
+                snapshot_id = data_context.requested_snapshots.get("market.daily_prices")
+            if knowledge_cutoff is None:
+                knowledge_cutoff = data_context.knowledge_cutoff
+            if data_context.policy is AccessPolicy.BACKTEST:
+                policy = AccessPolicy.BACKTEST
+            elif policy is None:
+                policy = data_context.policy
 
         if request is not None:
             if not isinstance(request, HistoryRequest):
@@ -159,7 +179,10 @@ class _MarketNamespace:
             if policy is not None:
                 values["policy"] = policy
             request = HistoryRequest(**values)  # type: ignore[arg-type]
-        return self._dao._get_components().query.history(request)
+        result = self._dao._get_components().query.history(request)
+        if data_context is not None and result.snapshot_id is not None:
+            data_context.resolved_snapshots["market.daily_prices"] = result.snapshot_id
+        return result
 
 
 class _AdminNamespace:

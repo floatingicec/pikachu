@@ -29,10 +29,13 @@ class PortfolioBacktester:
         end_date: dt.date,
         *,
         data_access=dao,
+        data_context=None,
     ):
         self.start_date = start_date
         self.end_date = end_date
         self._dao = data_access
+        self.data_context = data_context
+        self.data_snapshot_ids = {}
         self.trades = []
         self.results = {}
         self.data_cache = {}  # {ticker: {date: price}}
@@ -71,7 +74,16 @@ class PortfolioBacktester:
             self._load_ticker_data(ticker)
         return self.data_cache[ticker].get(date_val)
 
-    def run_backtest(self):
+    def run_backtest(self, data_context=None):
+        ctx = data_context or getattr(self, 'data_context', None)
+        if hasattr(self._dao, 'snapshot_context'):
+            with self._dao.snapshot_context(ctx) as active_ctx:
+                self._run_backtest_internal()
+                self.data_snapshot_ids = dict(active_ctx.snapshot_ids)
+        else:
+            self._run_backtest_internal()
+
+    def _run_backtest_internal(self):
         curr = self.start_date
         all_dates = []
         while curr <= self.end_date:

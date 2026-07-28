@@ -1,3 +1,4 @@
+from .context import DataAccessContext, get_current_context, snapshot_context
 """Public contracts for the unified data-access layer."""
 
 from .requests import (
@@ -55,4 +56,6 @@ __all__ = [
     "SignalPublishRequest",
     "TableBrowseRequest",
     "UnifiedDAO",
+    "DataAccessContext",
+    "snapshot_context",
 ]
