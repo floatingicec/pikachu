@@ -12,7 +12,7 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 |---|---|---|
 | 0-8 | Complete | Characterization, contracts, registry, provider adapters, storage, quality, snapshots, and query coordination are committed. |
 | 9 | Complete | Lazy singleton facade committed in `57fc5d8`; facade and import-safety tests passed with no import-time I/O. |
-| 10 | Production hardening required | Data Hub APIs/UI were committed in `4568a1b`; the real quality-report/acknowledgement contract and unified status display are now wired. The default refresh coordinator and SQL manual-edit implementation still need production wiring before final acceptance. |
+| 10 | Production hardening required | Data Hub APIs/UI were committed in `4568a1b`; quality-report/acknowledgement and governed market-history refresh jobs are wired. SQL manual-edit implementation and refresh contracts for non-market datasets still need production wiring before final acceptance. |
 | 11 | Complete for the planned consumer suite | Market/pricing/risk/strategy migration committed in `abbc610`; the consumer migration suite passes. Additional persistence callers discovered by the repository-wide audit are being handled in Task 12. |
 | 12 | In progress | Reference, datasets, trading, admin, dashboard, strategy, risk, pricing, and LLM-tool slices are committed. Remaining callers are listed below. |
 | 13-16 | Pending | Snapshot pinning, parity/boundary enforcement, legacy deletion, and final verification have not started. |
@@ -39,12 +39,19 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Rates no longer performs swaption-volatility DAO I/O at import time; a missing vol cube blocks only the Swaptions sub-tab with a visible alert.
 - FX Volatility no longer renders a blank page from an undefined source label and now identifies the Unified DAO.
 - Data Analysis catalog failures and Data Ingestion health/refresh failures now produce visible unavailable/failed states instead of HTTP 500 responses or fabricated success claims.
+- Data Analysis keeps every callback control mounted, blocks analysis without a loaded dataset, and displays prominent DAO catalog outage alerts.
+- Event Study market and carry inputs now come exclusively from the unified DAO; missing spot blocks the run and missing carry is disclosed and excluded instead of receiving a fabricated 150 bps fallback.
+- AI Command dynamic tabs no longer reference absent callback controls; the disconnected agent view is explicitly blocked and no longer claims invented live agents, sentiment, or trades.
+- Data Ingestion now submits governed refresh jobs with an explicit symbol scope. Supported market refreshes force provider recovery; unsupported datasets and provider failures return visible typed job outcomes.
+- The global status banner validates an actual canonical market-data read and no longer reports READY from an empty process-local quality manager while the DAO is unavailable.
+- Portfolio, Scenario, and XVA portfolio reads, market history, journal reads, and atomic trade/position mutations now route through `dao.trading` and `dao.market`; embedded credentials, import-time table creation, direct SQL, and legacy loader calls were removed.
+- XVA now mounts an active calculator, loads portfolios lazily, and labels built-in rows as illustrative rather than live positions.
 
 ## Task 12 remaining work
 
 - Migrate `macro_runner` fetching, reads, and publications away from `macro_data_fetcher` and `macro_storage`.
 - Remove remaining application use of `data_loader`, `s_data_load`, dashboard engine helpers, and direct provider wrappers.
-- Finish the remaining Streamlit dashboard duplicates plus Portfolio and Trade Expression engines, which still contain legacy loader calls and synthetic failure fallbacks.
+- Finish the remaining Streamlit dashboard duplicates plus the Trade Expression engine, which still contains legacy loader calls and synthetic failure fallbacks.
 - Move dashboard precomputation out of `src.data` and route all derived-data publication through typed DAO mutations.
 - Migrate legacy computation modules to receive inputs through `dao`.
 - Finish production implementations for admin refresh and audited edits.
@@ -60,4 +67,5 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Real alert-manager admin contract and dashboard quality/status regressions: 20 passed.
 - DAO dashboard projections, trade-idea UI, and consumer migration: 100 passed, 7 skipped.
 - Runtime-derived Rates/FX Vol and data-workflow availability regressions: 10 passed across the focused suites.
+- Data Analysis, Event Study, AI Command, governed refresh/status, and portfolio/XVA focused regressions: 47 passed across the focused suites.
 - Known compile warnings are reserved for Task 16.
