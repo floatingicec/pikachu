@@ -1,5 +1,5 @@
 import dash
-from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+from dash import html, dcc, dash_table, Input, Output, State, callback, no_update, ALL
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
@@ -269,8 +269,8 @@ def apply_scenario_prefill(search):
 @callback(
     Output("scenarios-store", "data"),
     Input("add-scen-btn", "n_clicks"),
-    Input({"type": "preset-scen-btn", "index": dash.ALL}, "n_clicks"),
-    Input({"type": "del-scen-btn", "index": dash.ALL}, "n_clicks"),
+    Input({"type": "preset-scen-btn", "index": ALL}, "n_clicks"),
+    Input({"type": "del-scen-btn", "index": ALL}, "n_clicks"),
     State("scenarios-store", "data"),
     State("scen-name", "value"),
     State("scen-prob", "value"),
@@ -371,7 +371,7 @@ def render_active_scenarios(scenarios):
 @callback(
     Output("trades-store", "data"),
     Input("add-trade-btn", "n_clicks"),
-    Input({"type": "del-trade-btn", "index": dash.ALL}, "n_clicks"),
+    Input({"type": "del-trade-btn", "index": ALL}, "n_clicks"),
     Input("load-portfolio-btn", "n_clicks"),
     State("scen-portfolio-select", "value"),
     State("trades-store", "data"),
