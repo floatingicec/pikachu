@@ -26,7 +26,7 @@ def render_quantamental_tab():
         with st.spinner("Fetching CPI Data..."):
             try:
                 # CPI YOY Index (Bloomberg)
-                df_macro = data_loader.get_history(['CPI YOY Index'], start_date, end_date)
+                df_macro = dao.market.history(symbols=('CPI YOY Index',), start=start_date.date(), end=end_date.date()).require_usable()
                 
                 if df_macro is not None and not df_macro.empty and 'CPI YOY Index' in df_macro.columns:
                     final_series = df_macro['CPI YOY Index'].dropna()
@@ -78,7 +78,7 @@ def render_quantamental_tab():
                     try:
                         # Fetch Asset + Proxies for Growth (SPX), Inflation (US2Y)
                         proxy_tickers = [ticker, 'SPX Index', 'USGG2YR Index'] 
-                        df_assets = data_loader.get_history(proxy_tickers, st_date, end_date)
+                        df_assets = dao.market.history(symbols=tuple(proxy_tickers), start=st_date.date(), end=end_date.date()).require_usable()
                         
                         if df_assets is not None and not df_assets.empty:
                             df_assets = df_assets.ffill().dropna()
@@ -132,7 +132,7 @@ def render_quantamental_tab():
                 end_dt = dt.datetime.now()
                 start_dt = end_dt - dt.timedelta(days=90) # 3 months for momentum
                 
-                df_yields = data_loader.get_history(tickers, start_dt, end_dt)
+                df_yields = dao.market.history(symbols=tuple(tickers), start=start_dt.date(), end=end_dt.date()).require_usable()
                 
                 if df_yields is not None and not df_yields.empty:
                     df_yields = df_yields.ffill()

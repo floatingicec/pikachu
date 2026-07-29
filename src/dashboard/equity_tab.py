@@ -71,9 +71,7 @@ def render_china_edb_tab():
             st.markdown("**Northbound Flows (Foreign to A-Shares)**")
             st.caption("Cumulative Northbound flow (SHSCNC.WI) vs CSI 300 — both pulled from Wind EDB.")
             sh_df = _wind_edb_indicator("SHSCNC.WI", start_d, end_d)
-            csi_df = data_loader.get_history(
-                ["SHSZ300 Index"], start_d, end_d, return_clean_names=False
-            )
+            csi_df = dao.market.history(symbols=("SHSZ300 Index",), start=start_d, end=end_d).require_usable()
             if sh_df.empty and (csi_df is None or csi_df.empty):
                 st.error("Wind EDB and SQL cache returned no data for SHSCNC.WI / SHSZ300 Index.")
             else:
@@ -95,9 +93,7 @@ def render_china_edb_tab():
             st.markdown("**Southbound Flows (Mainland to HK)**")
             st.caption("Cumulative Southbound flow (HKSCSH.WI) vs Hang Seng Tech Index.")
             shk_df = _wind_edb_indicator("HKSCSH.WI", start_d, end_d)
-            hstech_df = data_loader.get_history(
-                ["HSTECH Index"], start_d, end_d, return_clean_names=False
-            )
+            hstech_df = dao.market.history(symbols=("HSTECH Index",), start=start_d, end=end_d).require_usable()
             if shk_df.empty and (hstech_df is None or hstech_df.empty):
                 st.error("Wind EDB / SQL cache returned no data for HKSCSH.WI / HSTECH Index.")
             else:
@@ -121,9 +117,7 @@ def render_china_edb_tab():
 
         m2_df = _wind_edb_indicator("M0001385", start_d, end_d)
         tsf_df = _wind_edb_indicator("M0017126", start_d, end_d)
-        csi_df = data_loader.get_history(
-            ["SHSZ300 Index"], start_d, end_d, return_clean_names=False
-        )
+        csi_df = dao.market.history(symbols=("SHSZ300 Index",), start=start_d, end=end_d).require_usable()
 
         if m2_df.empty and tsf_df.empty and (csi_df is None or csi_df.empty):
             st.error("Could not fetch M2 / TSF / CSI 300 from Wind EDB or the local cache.")
@@ -151,9 +145,7 @@ def render_china_edb_tab():
         st.caption("30-City daily property sales (S2707371) vs HSMPI (Hang Seng Mainland Properties).")
 
         sales_df = _wind_edb_indicator("S2707371", start_d, end_d)
-        hsmpi_df = data_loader.get_history(
-            ["HSMPI Index"], start_d, end_d, return_clean_names=False
-        )
+        hsmpi_df = dao.market.history(symbols=("HSMPI Index",), start=start_d, end=end_d).require_usable()
 
         if sales_df.empty and (hsmpi_df is None or hsmpi_df.empty):
             st.error("Wind EDB and SQL cache returned no data for S2707371 / HSMPI Index.")
@@ -178,9 +170,7 @@ def render_china_edb_tab():
         st.caption("HSCAHPI tracks the relative premium of mainland A-shares over HK H-shares. "
                    "Z-score bands flag extreme mean-reversion setups.")
 
-        ah_df = data_loader.get_history(
-            ["HSCAHPI Index"], start_d, end_d, return_clean_names=False
-        )
+        ah_df = dao.market.history(symbols=("HSCAHPI Index",), start=start_d, end=end_d).require_usable()
         if ah_df is None or ah_df.empty or "HSCAHPI Index" not in ah_df.columns:
             st.error("No data for HSCAHPI Index — verify the ticker is in the SQL cache.")
             return

@@ -97,7 +97,7 @@ def render_variable_workshop_tab():
                         
                         # Use the new data_loader to pull all tickers in bulk from pikachu_v2
                         # Ensure use_sql_cache=True (default) but also allow fallback to API for speed
-                        df_snap = data_loader.get_history(tickers, start_d, end_d)
+                        df_snap = dao.market.history(symbols=tuple(tickers), start=start_d.date(), end=end_d.date()).require_usable()
                         
                         if df_snap is not None and not df_snap.empty:
                             snap_rows = []
@@ -147,7 +147,7 @@ def render_variable_workshop_tab():
                 from src.data import dao
                 end_d = _dt.datetime.now()
                 start_d = end_d - _dt.timedelta(days=730)
-                history = data_loader.get_history(["SPX Index"], start_d, end_d)
+                history = dao.market.history(symbols=("SPX Index",), start=start_d.date(), end=end_d.date()).require_usable()
                 if history is not None and not history.empty:
                     series = history["SPX Index"].dropna()
                     sample_df = pd.DataFrame({"close_price": series})

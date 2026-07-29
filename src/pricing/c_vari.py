@@ -18,7 +18,6 @@ import re
 from src.data import dao
 from src.data.s_data_prep import s_data_prep as sdp
 from src.data.s_data_plot import s_data_plot as sdplot
-from src.data.s_sql import update_daily,update_minute
 
 from src.core.cfg_base import (bbg_dict,wind_dict,default_csv_path,feat_dict,ta_dict,ta_input_dict)
 import statsmodels.api as sm
@@ -453,8 +452,7 @@ class c_vari:
                     # Optionally upload to SQL here for future speed
                     if not self.df_feat.empty:
                         # We use 'u' mode to append/update
-                        from src.data.s_sql import update_daily, update_minute
-                        if self.period == 'D':
+                                                if self.period == 'D':
                             update_daily(code_=self.code, dfin_=self.df_feat, fld_=fs)
                         else:
                             update_minute(code_=self.code, dfin_=self.df_feat, fld_=fs)
