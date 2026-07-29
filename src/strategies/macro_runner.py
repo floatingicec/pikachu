@@ -26,12 +26,7 @@ from src.data import dao
 from src.strategies.macro_framework import COUNTRY_INFO, DEFAULT_WEIGHTS
 from src.data.macro_data_fetcher import MacroDataCollector, fetch_macro_data
 from src.strategies.macro_scoring import MacroScoringEngine, compute_all_scores
-from src.data.macro_storage import (
-    init_all_schemas,
-    save_all,
-    load_scores_duckdb,
-    load_macro_data_duckdb,
-)
+# Legacy macro_storage imports removed for unified DAO
 
 logger = logging.getLogger(__name__)
 
