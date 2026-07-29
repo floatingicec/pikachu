@@ -171,7 +171,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 import dash_mantine_components as dmc
 from sqlalchemy import text
-from src.core.db_pool import get_pooled_engine
+# db_pool import removed for unified DAO
 
 _feed_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="feed_status_probe")
 _feed_status_cache = {}
