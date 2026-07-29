@@ -5,8 +5,8 @@ import pandas as pd
 
 def layout():
     return dbc.Container([
-        html.H2("🗄️ Database Health Monitor", className="mb-4 text-primary"),
-        html.P("System status monitor for the SQLite/PostgreSQL pikachu_v2 database.", className="lead text-muted"),
+        html.H2("📁 Database Health Monitor", className="mb-4 text-primary"),
+        html.P("System status monitor for the operational unified market store.", className="lead text-muted"),
         
         html.Div([
             dbc.Button("Manual Refresh", id="db-ping-btn", color="secondary", size="sm", className="mb-2"),
@@ -25,24 +25,25 @@ def layout():
     Input("db-load-trigger", "data")
 )
 def ping_database(n_clicks, n_intervals, load_trigger):
-    from dash import ctx
+    from src.data import dao
+    from src.data.access import TableBrowseRequest
     try:
-        trigger = ctx.triggered_id
-    except Exception:
-        trigger = None
-        
-    try:
-        from src.core.dao import get_dashboard_dao
-        dao = get_dashboard_dao()
-        count_prices, count_llm, df_sample = dao.get_database_health_summary()
+        df_sample = dao.admin.browse(
+            TableBrowseRequest(
+                database="main",
+                table="market_daily_prices",
+                limit=100,
+            )
+        ).require_usable()
+        report = dao.admin.quality_report()
+        count_prices = len(df_sample)
         
         if count_prices == 0:
-            return dbc.Alert("⚠️ Warning: Table 'daily_prices' contains 0 records. Database is empty.", color="warning")
+            return dbc.Alert("⚠️ Warning: Table 'market_daily_prices' contains 0 records or is currently unpopulated.", color="warning")
 
-            
         metrics = dbc.Row([
-            dbc.Col(dbc.Card(dbc.CardBody([html.Small("DAILY PRICES ROWS", className="text-muted"), html.H4(f"{count_prices:,}")])), width=4),
-            dbc.Col(dbc.Card(dbc.CardBody([html.Small("LLM RUNS ROWS", className="text-muted"), html.H4(count_llm)])), width=4),
+            dbc.Col(dbc.Card(dbc.CardBody([html.Small("SAMPLED ROWS", className="text-muted"), html.H4(f"{count_prices:,}")])), width=4),
+            dbc.Col(dbc.Card(dbc.CardBody([html.Small("QUALITY STATUS", className="text-muted"), html.H4(str(report.status), className="text-info")])), width=4),
             dbc.Col(dbc.Card(dbc.CardBody([html.Small("DATABASE ENGINE", className="text-muted"), html.H4("Online", className="text-success")])), width=4),
         ], className="mb-4")
         
@@ -57,10 +58,10 @@ def ping_database(n_clicks, n_intervals, load_trigger):
         
         return html.Div([
             metrics,
-            html.H5("Recent daily_prices Sample"),
+            html.H5("Recent market_daily_prices Sample"),
             table
         ])
     except Exception as e:
         return html.Div([
-            dbc.Alert(f"❌ Error: Database Connection Failed ({e}). No mock data displayed.", color="danger")
+            dbc.Alert(f"❌ Error: Database Connection Failed ({e}).", color="danger")
         ])

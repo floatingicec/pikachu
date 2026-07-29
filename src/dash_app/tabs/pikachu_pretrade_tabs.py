@@ -34,7 +34,7 @@ def _create_positioning_layout():
     
     return html.Div([
         dbc.Tabs([
-            dbc.Tab(label="📊 Positioning Heatmap", children=[
+            dbc.Tab(label="📊 Positioning Heatmap", tab_id="positioning-heatmap-tab", children=[
                 html.Div([
                     html.H5("G10 FX + Commodity Positioning Heatmap", className="mt-3"),
                     html.P("CFTC IMM Non-Commercial Net Long positions with 52w and 3Y Z-scores. Updated weekly (Fridays).", className="text-muted"),
@@ -50,7 +50,7 @@ def _create_positioning_layout():
                     dcc.Loading(html.Div(id="pos-heatmap-output"))
                 ], className="p-3")
             ]),
-            dbc.Tab(label="📈 Time Series", children=[
+            dbc.Tab(label="📈 Time Series", tab_id="positioning-timeseries-tab", children=[
                 html.Div([
                     html.H5("Historical Positioning Time Series", className="mt-3"),
                     html.P("Net long/short contracts over time with Z-score bands.", className="text-muted"),
@@ -70,7 +70,7 @@ def _create_positioning_layout():
                     dcc.Loading(html.Div(id="pos-ts-output"))
                 ], className="p-3")
             ]),
-            dbc.Tab(label="🎯 Gamma Exposure", children=[
+            dbc.Tab(label="🎯 Gamma Exposure", tab_id="positioning-gamma-tab", children=[
                 html.Div([
                     html.H5("Dealer Gamma Exposure Proxy", className="mt-3"),
                     html.P("Estimated dealer gamma = OI * Spot^2 * ATM Vol * sqrt(T). High gamma = price pinning. Low gamma = trending.", className="text-muted"),
@@ -86,7 +86,7 @@ def _create_positioning_layout():
                     dcc.Loading(html.Div(id="pos-gamma-output"))
                 ], className="p-3")
             ])
-        ])
+        ], active_tab="positioning-heatmap-tab")
     ])
 
 def _create_event_playbook_layout():
@@ -101,7 +101,7 @@ def _create_event_playbook_layout():
     
     return html.Div([
         dbc.Tabs([
-            dbc.Tab(label="📊 Playbook Summary", children=[
+            dbc.Tab(label="📊 Playbook Summary", tab_id="event-playbook-summary-tab", children=[
                 html.Div([
                     html.H5("Event Reaction Summary", className="mt-3"),
                     html.P("Select a macro event and target assets to see historical reaction patterns.", className="text-muted"),
@@ -114,7 +114,7 @@ def _create_event_playbook_layout():
                     dcc.Loading(html.Div(id="ep-summary-output"))
                 ], className="p-3")
             ]),
-            dbc.Tab(label="📈 Reaction Chart", children=[
+            dbc.Tab(label="📈 Reaction Chart", tab_id="event-playbook-reaction-tab", children=[
                 html.Div([
                     html.H5("Event Reaction Fan Chart", className="mt-3"),
                     html.P("Overlay all historical event-day paths for a single asset. Thick lines = average Beat/Miss path.", className="text-muted"),
@@ -127,7 +127,7 @@ def _create_event_playbook_layout():
                     dcc.Loading(html.Div(id="ep-fan-output"))
                 ], className="p-3")
             ]),
-            dbc.Tab(label="📋 Release History", children=[
+            dbc.Tab(label="📋 Release History", tab_id="event-playbook-releases-tab", children=[
                 html.Div([
                     html.H5("Economic Release History", className="mt-3"),
                     html.P("Individual releases with actual vs survey, surprise classification.", className="text-muted"),
@@ -139,7 +139,7 @@ def _create_event_playbook_layout():
                     dcc.Loading(html.Div(id="ep-rel-output"))
                 ], className="p-3")
             ])
-        ])
+        ], active_tab="event-playbook-summary-tab")
     ])
 
 def layout():
@@ -148,9 +148,9 @@ def layout():
         html.P("Tools to assess market crowding, dealer gamma, and build reactive event playbooks before execution.", className="lead text-muted"),
         
         dbc.Tabs([
-            dbc.Tab(label="Positioning & Crowding", children=[html.Div(_create_positioning_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Event Playbooks", children=[html.Div(_create_event_playbook_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-        ])
+            dbc.Tab(label="Positioning & Crowding", tab_id="pretrade-positioning-tab", children=[html.Div(_create_positioning_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="Event Playbooks", tab_id="pretrade-event-playbooks-tab", children=[html.Div(_create_event_playbook_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+        ], active_tab="pretrade-positioning-tab")
     ], fluid=True, className="mt-4")
 
 
@@ -169,7 +169,12 @@ def fetch_pos_heatmap(n_clicks, currencies):
     try:
         engine = get_positioning_engine()
         df = engine.get_positioning_heatmap(currencies)
-        if df.empty: return dbc.Alert("No data returned.", color="warning")
+        if df.empty:
+            return dbc.Alert(
+                "No usable positioning data is available from the unified DAO. "
+                "No substitute values were generated.",
+                color="warning",
+            )
         
         df_disp = df.copy()
         for col in df_disp.columns:
@@ -225,7 +230,12 @@ def fetch_pos_ts(n_clicks, ccy, lb):
     try:
         engine = get_positioning_engine()
         ts_df = engine.get_positioning_timeseries(ccy, lookback_days=lb)
-        if ts_df.empty: return dbc.Alert(f"No data for {ccy}", color="warning")
+        if ts_df.empty:
+            return dbc.Alert(
+                f"No usable positioning history is available for {ccy} from "
+                "the unified DAO.",
+                color="warning",
+            )
         
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=ts_df.index, y=ts_df["net_contracts"], mode="lines", name="Net Contracts", fill="tozeroy"))
@@ -263,7 +273,12 @@ def fetch_pos_gamma(n_clicks, ccys):
     try:
         engine = get_positioning_engine()
         gamma_df = engine.get_gamma_dataframe(ccys)
-        if gamma_df.empty: return dbc.Alert("No data available.", color="warning")
+        if gamma_df.empty:
+            return dbc.Alert(
+                "No usable gamma inputs are available from the unified DAO. "
+                "No substitute exposure was generated.",
+                color="warning",
+            )
         
         df_disp = gamma_df.copy()
         for col in df_disp.columns:
@@ -311,7 +326,12 @@ def fetch_ep_summary(n_clicks, event, assets, lb):
     try:
         playbook = get_event_playbook()
         df = playbook.get_playbook_summary(event, assets, lb)
-        if df.empty: return dbc.Alert("No playbook results.", color="warning")
+        if df.empty:
+            return dbc.Alert(
+                "No usable governed releases and reaction histories are "
+                "available from the unified DAO. No playbook was generated.",
+                color="warning",
+            )
         
         df_disp = df.copy()
         for col in df_disp.columns:
@@ -362,7 +382,12 @@ def fetch_ep_fan(n_clicks, event, asset, lb):
     try:
         playbook = get_event_playbook()
         chart_data = playbook.get_reaction_chart_data(event, asset, lb, horizons=list(range(-5, 11)))
-        if not chart_data: return dbc.Alert("No reaction data.", color="warning")
+        if not chart_data:
+            return dbc.Alert(
+                "Insufficient governed release or market history from the "
+                "unified DAO. No reaction chart was generated.",
+                color="warning",
+            )
         
         fig = go.Figure()
         horizons = list(range(-5, 11))
@@ -406,7 +431,12 @@ def fetch_ep_rel(n_clicks, event, yrs):
     try:
         playbook = get_event_playbook()
         releases = playbook.get_releases(event, yrs)
-        if not releases: return dbc.Alert("No releases found.", color="warning")
+        if not releases:
+            return dbc.Alert(
+                "No complete point-in-time releases with real survey consensus "
+                "are available from the unified DAO.",
+                color="warning",
+            )
         
         rel_rows = []
         for r in releases:

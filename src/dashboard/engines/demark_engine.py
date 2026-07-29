@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import create_engine, text
+from datetime import date, timedelta
 
-from src.core.cfg_base import sql_string
+from src.data import dao
 from src.pricing.demark import (
     get_signal_summary,
     td_buy_signals,
@@ -21,21 +21,14 @@ class DeMarkEngine:
 
     @classmethod
     def fetch_data(cls, pair: str) -> pd.DataFrame:
-        engine = create_engine(f"{sql_string}pikachu_v2")
         symbol = f"{pair} Curncy"
-        query = text("""
-            SELECT trade_date, close_price, high_price, low_price
-            FROM daily_prices
-            WHERE symbol = :symbol
-              AND field LIKE '%OHLC%'
-            ORDER BY trade_date DESC
-            LIMIT 300
-        """)
-        with engine.connect() as conn:
-            result = conn.execute(query, {"symbol": symbol})
-            df = pd.DataFrame(result.fetchall(), columns=result.keys())
-        if df.empty:
-            return df
+        df = dao.market.history(
+            symbols=(symbol,),
+            start=date.today() - timedelta(days=500),
+            end=date.today(),
+            fields=("close_price", "high_price", "low_price"),
+        ).require_usable()
+        df = df.sort_values("trade_date", ascending=False).head(300).copy()
         df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
         # Convert decimal columns to float (DB returns decimal.Decimal)
         for col in ["close_price", "high_price", "low_price"]:

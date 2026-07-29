@@ -1,6 +1,4 @@
 from __future__ import annotations
-from src.core.db_pool import get_pooled_engine
-ENGINE = get_pooled_engine('pikachu_v2')
 """
 funding_stress_composite.py — Funding & Liquidity Stress Composite Index
 
@@ -23,9 +21,8 @@ from typing import Dict, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import create_engine, text
 
-from src.core.cfg_base import sql_string
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
@@ -54,17 +51,11 @@ def fetch_carry_stress_history(days: int = 365) -> pd.DataFrame:
     Returns DataFrame indexed by date with columns per pair (carry_zscore).
     """
     min_date = date.today() - timedelta(days=days)
-    query = text("""
-        SELECT pair, analysis_date, carry_zscore
-        FROM fx_carry_analysis
-        WHERE analysis_date >= :min_date
-          AND carry_zscore IS NOT NULL
-        ORDER BY analysis_date, pair
-    """)
-    df = pd.read_sql(query, ENGINE, params={"min_date": min_date})
-
-    if df.empty:
-        return pd.DataFrame()
+    df = dao.datasets.load(
+        "analytics.fx_carry.history",
+        filters={"start_date": min_date},
+    ).require_usable()
+    df = df.dropna(subset=["carry_zscore"])
 
     pivot = df.pivot_table(
         index="analysis_date", columns="pair", values="carry_zscore",

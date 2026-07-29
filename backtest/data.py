@@ -1,8 +1,5 @@
 # -*- coding: utf-8 -*-
-"""
-Data module for backtesting
-Integrates with existing s_data_load for data retrieval
-"""
+"""Backtest data container backed by the unified DAO."""
 
 import pandas as pd
 import numpy as np
@@ -10,19 +7,11 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Optional, Dict, List, Union
 import warnings
+from pathlib import Path
 
-try:
-    from src.data.s_data_load import s_data_load
-    from src.core.cfg_base import bbg_dict, bt_dict, default_csv_path
-    SQL_LOADER_AVAILABLE = True
-except ImportError:
-    try:
-        from s_data_load import s_data_load
-        from cfg_base import bbg_dict, bt_dict, default_csv_path
-        SQL_LOADER_AVAILABLE = True
-    except ImportError:
-        SQL_LOADER_AVAILABLE = False
-        warnings.warn("s_data_load not available, using fallback data loading")
+from src.core.cfg_base import agg_dict, default_csv_path
+from src.data import dao
+from src.data.access.types import AccessPolicy
 
 
 class DataSource(Enum):
@@ -54,7 +43,12 @@ class BacktestData:
     unified interface for the backtesting engine
     """
     
-    def __init__(self, symbols: Union[str, List[str]] = None):
+    def __init__(
+        self,
+        symbols: Union[str, List[str]] = None,
+        *,
+        data_access=dao,
+    ):
         """
         Initialize BacktestData
         
@@ -64,6 +58,7 @@ class BacktestData:
         if isinstance(symbols, str):
             symbols = [symbols]
         self.symbols = symbols or []
+        self._dao = data_access
         self._data: Dict[str, pd.DataFrame] = {}
         self._merged_data: Optional[pd.DataFrame] = None
         
@@ -98,19 +93,7 @@ class BacktestData:
         Returns:
             Self for chaining
         """
-        if not SQL_LOADER_AVAILABLE:
-            raise ImportError("s_data_load not available")
-            
-        for symbol in symbols:
-            df = s_data_load.load_bbg(symbol, start_date, end_date, period)
-            if df is not None and not df.empty:
-                # Standardize column names
-                df = self._standardize_columns(df)
-                self._data[symbol] = df
-                if symbol not in self.symbols:
-                    self.symbols.append(symbol)
-                    
-        return self
+        return self._load_from_dao(symbols, start_date, end_date, period)
     
     def load_from_sql(self,
                       symbols: List[str],
@@ -129,22 +112,46 @@ class BacktestData:
         Returns:
             Self for chaining
         """
-        if not SQL_LOADER_AVAILABLE:
-            raise ImportError("s_data_load not available")
-            
-        if isinstance(start_date, str):
-            start_date = pd.to_datetime(start_date)
-        if isinstance(end_date, str):
-            end_date = pd.to_datetime(end_date)
-            
+        return self._load_from_dao(symbols, start_date, end_date, period)
+
+    def _load_from_dao(
+        self,
+        symbols: List[str],
+        start_date: Union[str, datetime],
+        end_date: Union[str, datetime],
+        period: str,
+    ) -> 'BacktestData':
+        start = pd.to_datetime(start_date).date()
+        end = pd.to_datetime(end_date).date()
+        frequency = "DAILY" if period.upper() == "D" else period.upper()
+        frame = self._dao.market.history(
+            symbols=tuple(symbols),
+            start=start,
+            end=end,
+            fields=("close_price",),
+            frequency=frequency,
+            policy=AccessPolicy.BACKTEST,
+        ).require_usable()
+        missing = [symbol for symbol in symbols if symbol not in frame.columns]
+        if missing:
+            raise RuntimeError(
+                "Canonical backtest history is incomplete: " + ", ".join(missing)
+            )
         for symbol in symbols:
-            df = s_data_load.load_sql(symbol, start_date, end_date, period)
-            if df is not None and not df.empty:
-                df = self._standardize_columns(df)
-                self._data[symbol] = df
-                if symbol not in self.symbols:
-                    self.symbols.append(symbol)
-                    
+            symbol_frame = frame[[symbol]].rename(
+                columns={symbol: OHLCVColumns.CLOSE}
+            )
+            symbol_frame = self._standardize_columns(symbol_frame).dropna(
+                subset=[OHLCVColumns.CLOSE]
+            )
+            if symbol_frame.empty:
+                raise RuntimeError(
+                    f"Canonical backtest history has no observations for {symbol}"
+                )
+            self._data[symbol] = symbol_frame
+            if symbol not in self.symbols:
+                self.symbols.append(symbol)
+        self._merged_data = None
         return self
     
     def load_from_csv(self,
@@ -160,12 +167,13 @@ class BacktestData:
         Returns:
             Self for chaining
         """
-        if csv_path is None and SQL_LOADER_AVAILABLE:
+        if csv_path is None:
             csv_path = default_csv_path
             
         for symbol in symbols:
             try:
-                df = s_data_load.load_csv(symbol, csv_path)
+                source = Path(csv_path) / f"{symbol}.csv"
+                df = pd.read_csv(source)
                 if df is not None and not df.empty:
                     df = self._standardize_columns(df)
                     self._data[symbol] = df
@@ -352,9 +360,7 @@ class BacktestData:
         Returns:
             New BacktestData with resampled data
         """
-        from cfg_base import agg_dict
-        
-        new_data = BacktestData()
+        new_data = BacktestData(data_access=self._dao)
         
         for symbol, df in self._data.items():
             resampled = df.resample(freq).agg(agg_dict)
@@ -373,8 +379,8 @@ class BacktestData:
         Returns:
             Tuple of (train_data, test_data)
         """
-        train_data = BacktestData()
-        test_data = BacktestData()
+        train_data = BacktestData(data_access=self._dao)
+        test_data = BacktestData(data_access=self._dao)
         
         for symbol, df in self._data.items():
             split_idx = int(len(df) * (1 - test_size))

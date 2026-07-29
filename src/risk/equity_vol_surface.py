@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timedelta
 
 try:
-    from src.core.api_bloomberg import bdp, bdh, bql, bdh_cached
+    from src.data import dao
 except ImportError:
     bdp = None
     bdh = None

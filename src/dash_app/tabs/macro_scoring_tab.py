@@ -78,7 +78,14 @@ def fetch_macro_scores(n_clicks):
         df_scores = load_cached_scores()
         df_scores = standardize_df_scores(df_scores)
         if df_scores.empty:
-            return dbc.Alert("No pre-computed macro scores found.", color="warning"), None
+            return (
+                dbc.Alert(
+                    "No usable pre-computed macro scores are available from "
+                    "the unified DAO. No rankings were generated.",
+                    color="warning",
+                ),
+                None,
+            )
         return dbc.Alert("Scores loaded successfully.", color="success", duration=3000), df_scores.to_dict('records')
     except Exception as e:
         return dbc.Alert(f"Failed to load cached scores: {e}", color="danger"), None

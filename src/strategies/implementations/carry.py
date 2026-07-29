@@ -12,7 +12,7 @@ class CarrySignal(BaseStrategy):
         # Carry requires interest rate data — use simple short-term rate proxy
         # For FX: use 1M fwd points as proxy for carry
         try:
-            import src.core.api_bloomberg as bw
+            from src.data import dao
             import datetime as dt
             ticker = BBG_TICKERS.get(asset, asset)
             

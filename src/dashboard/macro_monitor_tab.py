@@ -9,7 +9,7 @@ import pandas as pd
 import numpy as np
 import datetime as _dt
 import plotly.graph_objects as go
-import src.core.api_bloomberg as bw
+from src.data import dao
 from src.risk.market_driver_engine import MarketDriverEngine
 
 from src.dashboard.engines.macro_monitor_engine import MacroMonitorEngine

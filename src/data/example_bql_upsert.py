@@ -2,7 +2,7 @@ import logging
 
 import pandas as pd
 
-import src.core.api_bloomberg as bw
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 

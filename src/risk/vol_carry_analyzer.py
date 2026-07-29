@@ -12,9 +12,8 @@ from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import create_engine, text
 
-from src.core.cfg_base import sql_string
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
@@ -49,17 +48,11 @@ def fetch_carry_data() -> pd.DataFrame:
     -------
     pd.DataFrame with columns: pair, analysis_date, carry_bps, carry_zscore
     """
-    from src.core.db_pool import get_pooled_engine
-    engine = get_pooled_engine('pikachu_v2')
-    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
-        df = pd.read_sql(text("""
-            SELECT pair, analysis_date, carry_bps, carry_zscore
-            FROM fx_carry_analysis
-            WHERE pair IN :pairs
-              AND carry_zscore IS NOT NULL
-            ORDER BY pair, analysis_date
-        """), conn, params={'pairs': tuple(FX_PAIRS)})
-    return df
+    frame = dao.datasets.load("analytics.fx_carry.history").require_usable()
+    return frame.loc[
+        frame["pair"].isin(FX_PAIRS) & frame["carry_zscore"].notna(),
+        ["pair", "analysis_date", "carry_bps", "carry_zscore"],
+    ].sort_values(["pair", "analysis_date"])
 
 
 def fetch_spot_returns(
@@ -85,24 +78,20 @@ def fetch_spot_returns(
     min_date = date.today() - timedelta(days=lookback_days)
     symbols = [_pair_to_symbol(p) for p in pairs]
 
+    raw = dao.market.history(
+        symbols=tuple(symbols),
+        start=min_date,
+        end=date.today(),
+        fields=("close_price",),
+    ).require_usable()
     all_dfs: List[pd.DataFrame] = []
-    from src.core.db_pool import get_pooled_engine
-    engine = get_pooled_engine('pikachu_v2')
-    with get_pooled_engine("pikachu_v2", "maria").connect() as conn:
-        for pair, symbol in zip(pairs, symbols):
-            df = pd.read_sql(text("""
-                SELECT trade_date, close_price
-                FROM daily_prices
-                WHERE symbol = :sym
-                  AND field LIKE '%OHLC%'
-                  AND trade_date >= :start
-                ORDER BY trade_date
-            """), conn, params={'sym': symbol, 'start': min_date})
-            if not df.empty:
-                df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
-                df['pair'] = pair
-                df['return'] = df['close_price'].pct_change()
-                all_dfs.append(df)
+    for pair, symbol in zip(pairs, symbols):
+        df = raw.loc[raw["symbol"] == symbol, ["trade_date", "close_price"]].copy()
+        if not df.empty:
+            df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
+            df["pair"] = pair
+            df["return"] = df["close_price"].pct_change()
+            all_dfs.append(df)
 
     if not all_dfs:
         return pd.DataFrame()

@@ -2,6 +2,8 @@ from dash import html, dcc, Input, Output, callback
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 
+from src.data import dao
+from src.data.access import DataStatus
 from src.dash_app.app import app
 
 SIDEBAR_GROUPS = [
@@ -262,6 +264,55 @@ def expand_active_group(pathname):
     return "data-hub"
 
 
+def _active_view_label(pathname: str) -> str:
+    for group in SIDEBAR_GROUPS:
+        for label, href, _icon in group["links"]:
+            if pathname == href:
+                return label
+    return "Active View"
+
+
+def _datafeed_status(pathname: str) -> dict[str, object]:
+    """Summarize canonical data quality without probing legacy data paths."""
+    label = _active_view_label(pathname)
+    try:
+        dao.admin.databases().require_usable()
+        dao.admin.browse(
+            database="pikachu_v2",
+            table="market_daily_prices",
+            limit=1,
+        ).require_usable()
+        report = dao.admin.quality_report()
+    except Exception as exc:
+        return {
+            "status": "BLOCKED",
+            "label": label,
+            "coverage": 0.0,
+            "issue_count": 1,
+            "missing_count": 0,
+            "message": f"Unified data access is unavailable: {exc}",
+        }
+
+    status = {
+        DataStatus.VALID: "READY",
+        DataStatus.DEGRADED: "DEGRADED",
+        DataStatus.INVALID: "BLOCKED",
+        DataStatus.UNAVAILABLE: "BLOCKED",
+    }[report.status]
+    return {
+        "status": status,
+        "label": label,
+        "coverage": report.coverage,
+        "issue_count": len(report.issues),
+        "missing_count": len(report.missing),
+        "message": (
+            "Canonical data passed active quality checks."
+            if status == "READY"
+            else "Review active Data Hub quality warnings before using affected analyses."
+        ),
+    }
+
+
 @callback(
     Output("header-datafeed-status", "children"),
     Output("sidebar-status-card", "children"),
@@ -269,40 +320,45 @@ def expand_active_group(pathname):
     Input("status-interval", "n_intervals")
 )
 def update_datafeed_status(pathname, n_intervals):
-    from src.data.s_data_hub import hub, get_menu_status
-    import dash_mantine_components as dmc
-
     pathname = pathname or "/"
-    info = get_menu_status(pathname)
+    info = _datafeed_status(pathname)
     st = info["status"]
-    avail = info["availability"]
-    feeds = info.get("feeds", {})
-
     color = "green" if st == "READY" else ("yellow" if st == "DEGRADED" else "red")
-    source_str = str(avail["source"])
-    lbl = str(info.get('label', 'Active View'))
-    badge_label = lbl + ': ' + st + ' (' + source_str + ')'
-
-    sql_ok = feeds.get("SQL DB (pikachu_v2)", True)
-    cache_ok = feeds.get("Cache", True)
-    bbg_ok = feeds.get("Bloomberg", False)
-    wind_ok = feeds.get("Wind", False)
+    lbl = str(info["label"])
+    issue_count = int(info["issue_count"])
+    missing_count = int(info["missing_count"])
+    coverage = float(info["coverage"])
+    message = str(info["message"])
+    badge_label = f"{lbl}: {st}"
 
     header_children = [
         dmc.Group(
             gap="xs",
             align="center",
             children=[
-                dmc.Badge("SQL DB (pikachu_v2): " + ("ONLINE" if sql_ok else "OFFLINE"), c="cyan" if sql_ok else "red", variant="filled", size="xs"),
-                dmc.Badge("Cache Layer: ACTIVE", c="blue", variant="filled", size="xs"),
-                dmc.Badge("Bloomberg: " + ("ONLINE" if bbg_ok else "OFFLINE"), c="green" if bbg_ok else "gray", variant="filled" if bbg_ok else "outline", size="xs"),
-                dmc.Badge("Wind: " + ("ONLINE" if wind_ok else "OFFLINE"), c="green" if wind_ok else "gray", variant="filled" if wind_ok else "outline", size="xs"),
+                dmc.Badge(
+                    f"Canonical coverage: {coverage:.0%}",
+                    c="cyan" if coverage == 1.0 else color,
+                    variant="filled",
+                    size="xs",
+                ),
+                dmc.Badge(
+                    f"Quality issues: {issue_count}",
+                    c="green" if issue_count == 0 else color,
+                    variant="filled",
+                    size="xs",
+                ),
+                dmc.Badge(
+                    f"Missing: {missing_count}",
+                    c="green" if missing_count == 0 else "red",
+                    variant="filled",
+                    size="xs",
+                ),
                 dmc.Badge(badge_label, c=color, variant="filled", size="sm"),
             ]
         )
     ]
 
-    stats = hub.cache_stats
     sidebar_card = dmc.Card(
         withBorder=True,
         shadow="xs",
@@ -325,14 +381,11 @@ def update_datafeed_status(pathname, n_intervals):
                 mt=2,
                 mb=2,
                 children=[
-                    dmc.Badge("SQL", c="cyan" if sql_ok else "red", size="xs"),
-                    dmc.Badge("Cache", c="blue", size="xs"),
-                    dmc.Badge("BBG", c="green" if bbg_ok else "gray", size="xs"),
-                    dmc.Badge("Wind", c="green" if wind_ok else "gray", size="xs"),
+                    dmc.Badge("Unified DAO", c="cyan" if st != "BLOCKED" else "red", size="xs"),
+                    dmc.Badge(f"{coverage:.0%} coverage", c=color, size="xs"),
                 ]
             ),
-            dmc.Text("Source: " + source_str, size="xs", c="#909296"),
-            dmc.Text("Cache Stats: " + str(stats.get('hits', 0)) + " hits / " + str(stats.get('misses', 0)) + " misses", size="xs", c="#909296"),
+            dmc.Text(message, size="xs", c="#909296"),
         ]
     )
 

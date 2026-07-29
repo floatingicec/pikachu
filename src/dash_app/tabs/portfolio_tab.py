@@ -248,8 +248,15 @@ def render_portfolio_content(active_tab, portfolio_id, n_clicks):
 
 @app.callback(
     Output("tj-status", "children"),
-    Input("tj-submit", "n_clicks"),
-    [State("portfolio-select", "value"), State("tj-ticker", "value"), State("tj-type", "value"), State("tj-qty", "value"), State("tj-price", "value"), State("tj-notes", "value")]
+    Input("tj-submit", "n_clicks", allow_optional=True),
+    [
+        State("portfolio-select", "value"),
+        State("tj-ticker", "value", allow_optional=True),
+        State("tj-type", "value", allow_optional=True),
+        State("tj-qty", "value", allow_optional=True),
+        State("tj-price", "value", allow_optional=True),
+        State("tj-notes", "value", allow_optional=True),
+    ]
 )
 def submit_trade(n_clicks, portfolio_id, ticker, trade_type, quantity, price, notes):
     if not n_clicks: return html.Div()
@@ -263,8 +270,11 @@ def submit_trade(n_clicks, portfolio_id, ticker, trade_type, quantity, price, no
 
 @app.callback(
     Output("opt-results", "children"),
-    Input("opt-gen-btn", "n_clicks"),
-    [State("portfolio-select", "value"), State("opt-vol", "value")]
+    Input("opt-gen-btn", "n_clicks", allow_optional=True),
+    [
+        State("portfolio-select", "value"),
+        State("opt-vol", "value", allow_optional=True),
+    ]
 )
 def generate_rebalance(n_clicks, portfolio_id, target_vol):
     if not n_clicks: return html.Div()
@@ -289,8 +299,11 @@ def generate_rebalance(n_clicks, portfolio_id, target_vol):
 
 @app.callback(
     Output("ai-results", "children"),
-    Input("ai-generate-btn", "n_clicks"),
-    [State("portfolio-select", "value"), State("ai-news-input", "value")]
+    Input("ai-generate-btn", "n_clicks", allow_optional=True),
+    [
+        State("portfolio-select", "value"),
+        State("ai-news-input", "value", allow_optional=True),
+    ]
 )
 def generate_ai_alert(n_clicks, portfolio_id, news_input):
     if not n_clicks: return html.Div()
@@ -313,8 +326,11 @@ def generate_ai_alert(n_clicks, portfolio_id, news_input):
 
 @app.callback(
     Output("portfolio-stress-results", "children"),
-    Input("portfolio-stress-btn", "n_clicks"),
-    [State("portfolio-select", "value"), State("portfolio-stress-select", "value")],
+    Input("portfolio-stress-btn", "n_clicks", allow_optional=True),
+    [
+        State("portfolio-select", "value"),
+        State("portfolio-stress-select", "value", allow_optional=True),
+    ],
     prevent_initial_call=True
 )
 def run_portfolio_stress_test(n_clicks, portfolio_id, scen_val):

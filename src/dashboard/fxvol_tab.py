@@ -1292,7 +1292,7 @@ def render_fxvol_tab():
         if st.button("🔄 Analyze Microstructure", key="fxvol_micro_refresh", type="primary"):
             with st.spinner(f"Fetching minute-level data for {micro_pair}..."):
                 try:
-                    import src.core.api_bloomberg as bw
+                    from src.data import dao
                     from src.data.s_data_analysis import s_data_analysis as sda
                     import datetime as _dt
                     import numpy as np

@@ -7,7 +7,7 @@ import logging
 import numpy as np
 import pandas as pd
 from typing import List, Dict, Any
-from src.data.s_data_hub import hub
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 

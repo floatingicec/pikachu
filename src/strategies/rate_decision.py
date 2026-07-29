@@ -10,29 +10,58 @@ class RateDecisionEngine:
     """
     Handles central bank rate decision expectations using live Bloomberg data.
     """
-    def __init__(self):
-        pass
+    def __init__(self, data_access=None):
+        from src.data import dao
+
+        self._data_access = data_access or dao
+
+    def _latest_prices(self, tickers) -> pd.Series:
+        end = dt.date.today()
+        start = end - dt.timedelta(days=10)
+        frame = self._data_access.market.history(
+            symbols=tuple(tickers),
+            start=start,
+            end=end,
+            fields=("close_price",),
+        ).require_usable()
+        required = {"trade_date", "symbol", "close_price"}
+        missing = sorted(required.difference(frame.columns))
+        if missing:
+            raise RuntimeError(
+                "Canonical rates history is missing: " + ", ".join(missing)
+            )
+        clean = frame.loc[:, list(required)].copy()
+        clean["trade_date"] = pd.to_datetime(clean["trade_date"])
+        clean["close_price"] = pd.to_numeric(
+            clean["close_price"], errors="coerce"
+        )
+        latest = (
+            clean.dropna()
+            .sort_values("trade_date")
+            .drop_duplicates("symbol", keep="last")
+            .set_index("symbol")["close_price"]
+        )
+        absent = sorted(set(tickers).difference(latest.index))
+        if absent:
+            raise RuntimeError(
+                "Canonical rates inputs are incomplete: " + ", ".join(absent)
+            )
+        return latest
 
     def get_cme_fedwatch_probs(self) -> pd.DataFrame:
         """
         Derives the Market Implied Policy Path from live Fed Funds Futures (FF1 to FF12).
         """
-        import src.core.api_bloomberg as bw
-        
         tickers = [f"FF{i} Comdty" for i in range(1, 13)]
         try:
-            # Use cached BDP to avoid excessive terminal calls
-            res = bw.bdp_cached(tickers, "PX_LAST")
-            if res is None or res.empty:
-                logger.warning("No data returned for Fed Funds Futures.")
-                return pd.DataFrame()
+            latest = self._latest_prices(tickers)
             
             data = []
             current_date = dt.date.today()
             
             for i, ticker in enumerate(tickers):
-                if ticker in res.index:
-                    px = float(res.loc[ticker, "value"])
+                if ticker in latest.index:
+                    px = float(latest.loc[ticker])
                     implied_rate = 100.0 - px
                     
                     # Approximate the contract month (FF1 = current month, FF2 = next month, etc.)
@@ -63,8 +92,6 @@ class RateDecisionEngine:
         """
         Fetches the actual FOMC Dot Plot projections from Bloomberg.
         """
-        import src.core.api_bloomberg as bw
-        
         # Map to actual calendar years based on current year
         current_year = dt.date.today().year
         
@@ -82,16 +109,13 @@ class RateDecisionEngine:
             all_tickers.extend(list(d.values()))
             
         try:
-            res = bw.bdp_cached(all_tickers, "PX_LAST")
-            if res is None or res.empty:
-                logger.warning("No data returned for FOMC Dot Plot tickers.")
-                return pd.DataFrame()
+            latest = self._latest_prices(all_tickers)
                 
             data = []
             for year_label, metrics in dot_tickers.items():
-                mid = float(res.loc[metrics["Mid"], "value"]) if metrics["Mid"] in res.index else np.nan
-                high = float(res.loc[metrics["High"], "value"]) if metrics["High"] in res.index else np.nan
-                low = float(res.loc[metrics["Low"], "value"]) if metrics["Low"] in res.index else np.nan
+                mid = float(latest.loc[metrics["Mid"]])
+                high = float(latest.loc[metrics["High"]])
+                low = float(latest.loc[metrics["Low"]])
                 
                 data.append({
                     "Year": year_label,

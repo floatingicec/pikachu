@@ -2,6 +2,9 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 import numpy as np
+from datetime import date, timedelta
+
+from src.data import dao
 
 def render_kronos_tab():
     st.markdown("### 🤖 Kronos AI Financial Forecast")
@@ -23,27 +26,32 @@ def render_kronos_tab():
     if st.button("🚀 Generate AI Forecast", type="primary"):
         with st.spinner(f"Loading database history and running Kronos-{model_size} (this may take a moment on CPU)..."):
             try:
-                from sqlalchemy import create_engine
                 from src.dashboard.utils import apply_plotly_theme
                 from src.dashboard.engines.kronos_engine import KronosEngine
                 
-                # Use the known working connection to port 3307
-                sql_string_daily = "mysql+pymysql://Dbuser:Dbpw!23456@nas-cy:3307/daily_data"
-                engine = create_engine(sql_string_daily)
-                
-                # Try fetching data (handling potential schema differences)
-                try:
-                    # In daily_data, the tables are named exactly as the ticker
-                    df = pd.read_sql(f"SELECT datetime, open_price as open, high_price as high, low_price as low, close_price as close FROM `{ticker}` ORDER BY datetime DESC LIMIT {lookback+50}", engine)
-                except Exception as db_e:
-                    # Fallback to string_daily_data or generic daily_prices table
-                    try:
-                        sql_fallback = "mysql+pymysql://Dbuser:Dbpw!23456@nas-cy:3306/string_daily_data"
-                        eng2 = create_engine(sql_fallback)
-                        df = pd.read_sql(f"SELECT datetime, open, high, low, close FROM daily_prices WHERE ticker='{ticker}' ORDER BY datetime DESC LIMIT {lookback+50}", eng2)
-                    except:
-                        st.error(f"Could not load data for '{ticker}' from the database. Error: {db_e}")
-                        return
+                result = dao.market.history(
+                    symbols=(ticker,),
+                    start=date.today() - timedelta(days=(lookback + 50) * 2),
+                    end=date.today(),
+                    fields=(
+                        "open_price",
+                        "high_price",
+                        "low_price",
+                        "close_price",
+                    ),
+                )
+                for warning in result.warnings:
+                    st.warning(warning.message)
+                df = result.require_usable().rename(
+                    columns={
+                        "trade_date": "datetime",
+                        "open_price": "open",
+                        "high_price": "high",
+                        "low_price": "low",
+                        "close_price": "close",
+                    }
+                )
+                df = df.sort_values("datetime", ascending=False).head(lookback + 50)
                         
                 if df.empty:
                     st.warning(f"No historical data found for {ticker}")

@@ -2,6 +2,9 @@ import json
 from datetime import date
 from typing import List, Dict, Any, Tuple
 
+from src.data import dao
+
+
 class CurveBrowserEngine:
     """
     Engine for querying curve data from the database.
@@ -9,52 +12,26 @@ class CurveBrowserEngine:
 
     def load_curve_keys(self) -> List[Tuple]:
         """Load available curve keys from curve_objects."""
-        from src.core.dao import get_dashboard_dao
-        from sqlalchemy import text
-        with get_dashboard_dao()._engine().connect() as conn:
-            rows = conn.execute(text("""
-                SELECT DISTINCT curve_key, currency, curve_type, bbg_ticker,
-                       COUNT(DISTINCT as_of_date) as snapshots
-                FROM curve_objects
-                GROUP BY curve_key, currency, curve_type, bbg_ticker
-                ORDER BY currency, curve_type
-            """)).fetchall()
-        return rows
+        frame = dao.datasets.load("curves.keys").require_usable()
+        return list(frame.itertuples(index=False, name=None))
 
     def load_curve_dates(self, curve_key: str) -> List[date]:
         """Load available dates for a given curve key."""
-        from src.core.dao import get_dashboard_dao
-        from sqlalchemy import text
-        with get_dashboard_dao()._engine().connect() as conn:
-            rows = conn.execute(text("""
-                SELECT DISTINCT as_of_date
-                FROM curve_objects
-                WHERE curve_key = :ck
-                ORDER BY as_of_date DESC
-            """), {'ck': curve_key}).fetchall()
-        return [r[0] for r in rows]
+        frame = dao.datasets.load(
+            "curves.dates",
+            filters={"curve_key": curve_key},
+        ).require_usable()
+        return frame["as_of_date"].tolist()
 
     def load_curve_snapshot(self, curve_key: str, as_of_date: date) -> Dict[str, Any]:
         """Load the curve snapshot for a given key and date."""
-        from src.core.dao import get_dashboard_dao
-        from sqlalchemy import text
-        with get_dashboard_dao()._engine().connect() as conn:
-            row = conn.execute(text("""
-                SELECT curve_id, curve_key, currency, curve_type, as_of_date,
-                       source, bbg_ticker, tenor_rates
-                FROM curve_objects
-                WHERE curve_key = :ck AND as_of_date = :ad
-                LIMIT 1
-            """), {'ck': curve_key, 'ad': as_of_date}).fetchone()
-        if row:
-            return {
-                'curve_id': row[0],
-                'curve_key': row[1],
-                'currency': row[2],
-                'curve_type': row[3],
-                'as_of_date': row[4],
-                'source': row[5],
-                'bbg_ticker': row[6],
-                'tenor_rates': json.loads(row[7]) if isinstance(row[7], str) else row[7],
-            }
-        return {}
+        frame = dao.datasets.load(
+            "curves.snapshot",
+            filters={"curve_key": curve_key, "as_of_date": as_of_date},
+        ).require_usable()
+        row = frame.iloc[0].to_dict()
+        tenor_rates = row["tenor_rates"]
+        row["tenor_rates"] = (
+            json.loads(tenor_rates) if isinstance(tenor_rates, str) else tenor_rates
+        )
+        return row

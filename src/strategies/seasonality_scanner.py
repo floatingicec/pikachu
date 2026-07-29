@@ -12,22 +12,13 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import text
 
-from src.core.db_pool import get_pooled_engine
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
 # Module-level cache: (ticker, today, lookback_years) -> DataFrame
 _historical_data_cache: dict = {}
-
-_QUERY = (
-    "SELECT trade_date AS datetime, close_price "
-    "FROM `daily_prices` "
-    "WHERE symbol = :symbol AND trade_date >= :cutoff "
-    "ORDER BY trade_date ASC"
-)
-
 
 def _compute_window_metrics(fwd_rets: pd.Series) -> dict:
     """Compute Sharpe, Sortino, Calmar, hit_rate from a series of forward returns.
@@ -88,22 +79,19 @@ class SeasonalityScanner:
         if cache_key in _historical_data_cache:
             return _historical_data_cache[cache_key]
 
-        cutoff = datetime.now() - timedelta(days=365 * self.lookback_years)
-        try:
-            engine = get_pooled_engine(self.db_name, "string")
-            with engine.connect() as conn:
-                res = conn.execute(text(_QUERY), {"symbol": ticker, "cutoff": cutoff})
-                df = pd.DataFrame(res.fetchall(), columns=["datetime", "close_price"])
-            if df.empty:
-                return pd.DataFrame()
-            df["datetime"] = pd.to_datetime(df["datetime"])
-            df["close_price"] = df["close_price"].astype(float)
-            df = df.set_index("datetime")
-            _historical_data_cache[cache_key] = df
-            return df
-        except Exception as exc:
-            logger.error("[seasonality_scanner] %s: %s", ticker, exc)
-            return pd.DataFrame()
+        cutoff = date.today() - timedelta(days=365 * self.lookback_years)
+        df = dao.market.history(
+            symbols=(ticker,),
+            start=cutoff,
+            end=date.today(),
+            fields=("close_price",),
+        ).require_usable()
+        df = df.rename(columns={"trade_date": "datetime"}).copy()
+        df["datetime"] = pd.to_datetime(df["datetime"])
+        df["close_price"] = df["close_price"].astype(float)
+        df = df.set_index("datetime")
+        _historical_data_cache[cache_key] = df
+        return df
 
     def scan_ticker(
         self,

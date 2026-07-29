@@ -3,9 +3,8 @@ from dash import html, dcc, dash_table, Input, Output, State, callback
 import dash_bootstrap_components as dbc
 import pandas as pd
 from typing import Any
-from src.core.dao import get_dashboard_dao
+from src.data import dao
 
-dao = get_dashboard_dao()
 
 def _first_present(row: pd.Series, *keys: str, default: Any = None) -> Any:
     for key in keys:
@@ -14,7 +13,10 @@ def _first_present(row: pd.Series, *keys: str, default: Any = None) -> Any:
             return value
     return default
 
-def _as_float(value: Any, default: float = 0.0) -> float:
+def _as_float(
+    value: Any,
+    default: float | None = 0.0,
+) -> float | None:
     try:
         if pd.isna(value):
             return default
@@ -22,19 +24,21 @@ def _as_float(value: Any, default: float = 0.0) -> float:
     except (TypeError, ValueError):
         return default
 
-def _compute_confidence(row: dict[str, Any]) -> float:
-    """
-    Composite confidence score for Signal Radar.
-    Heuristic weighting based on z-scores and carry bps.
-    """
-    score = 50.0 # base neutral
-    # very rough mock fallback for now to replace streamlit logic
-    val = row.get("value", 0)
+def _compute_confidence(row: dict[str, Any]) -> float | None:
+    """Return a source-provided confidence score without synthesizing one."""
+    value = _first_present(
+        pd.Series(row),
+        "confidence",
+        "Confidence",
+        default=None,
+    )
+    if value is None:
+        return None
     try:
-        score += float(val) * 10
-    except:
-        pass
-    return max(0, min(100, score))
+        confidence = float(value)
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, min(100.0, confidence))
 
 def layout():
     return dbc.Container([
@@ -57,14 +61,33 @@ def compute_trade_scanner(n_clicks, global_data):
         return dash.no_update
         
     try:
-        df_carry = dao.load_latest_carry()
-        df_signals = dao.load_signal_log(200)
+        df_carry = dao.datasets.load("analytics.fx_carry.latest").require_usable()
+        df_signals = dao.datasets.load(
+            "analytics.fx_signals.recent",
+            filters={"limit": 200},
+        ).require_usable()
         
         candidates = []
+        excluded_incomplete = 0
         if df_carry is not None and not df_carry.empty:
             for _, row in df_carry.iterrows():
-                carry_bps = _as_float(_first_present(row, "carry_bps", "Carry (bps)", default=0.0))
-                carry_z = _as_float(_first_present(row, "carry_zscore", "Z-Score", default=0.0))
+                carry_bps_raw = _first_present(
+                    row,
+                    "carry_bps",
+                    "Carry (bps)",
+                    default=None,
+                )
+                carry_z_raw = _first_present(
+                    row,
+                    "carry_zscore",
+                    "Z-Score",
+                    default=None,
+                )
+                carry_bps = _as_float(carry_bps_raw, None)
+                carry_z = _as_float(carry_z_raw, None)
+                if carry_bps is None or carry_z is None:
+                    excluded_incomplete += 1
+                    continue
                 candidates.append({
                     "Asset": _first_present(row, "pair", "Pair", "Asset", default="N/A"),
                     "Type": "Carry",
@@ -75,17 +98,26 @@ def compute_trade_scanner(n_clicks, global_data):
                 
         if df_signals is not None and not df_signals.empty:
             for _, row in df_signals.iterrows():
-                confidence = _first_present(row, "confidence", "Confidence", default=None)
+                confidence = _compute_confidence(row.to_dict())
+                if confidence is None:
+                    excluded_incomplete += 1
+                    continue
                 candidates.append({
                     "Asset": _first_present(row, "symbol", "pair", "Pair", default="N/A"),
                     "Type": _first_present(row, "model", "strategy", "Strategy", default="Signal"),
                     "Direction": _first_present(row, "signal", "direction", "Direction", default="Hold"),
                     "Metric": _first_present(row, "value", "forward_pips_pnl", "entry_price", default=""),
-                    "Conviction Base": _as_float(confidence, _compute_confidence(row.to_dict()))
+                    "Conviction Base": confidence,
                 })
                 
         if not candidates:
-            return html.Div("No active trade candidates found across scanners.", className="text-warning")
+            message = "No eligible trade candidates found across scanners."
+            if excluded_incomplete:
+                message += (
+                    f" {excluded_incomplete} record(s) were excluded because "
+                    "confidence or carry metrics were missing."
+                )
+            return dbc.Alert(message, color="warning")
             
         df_res = pd.DataFrame(candidates)
         
@@ -117,9 +149,16 @@ def compute_trade_scanner(n_clicks, global_data):
                 {'if': {'filter_query': '{Direction} = "Buy"', 'column_id': 'Direction'}, 'color': '#00c853'},
             ]
         )
-        return html.Div([
-            html.H4("Top Trading Candidates"),
-            table
-        ])
+        children = []
+        if excluded_incomplete:
+            children.append(
+                dbc.Alert(
+                    f"{excluded_incomplete} record(s) were excluded because "
+                    "confidence or carry metrics were missing.",
+                    color="warning",
+                )
+            )
+        children.extend([html.H4("Top Trading Candidates"), table])
+        return html.Div(children)
     except Exception as e:
         return html.Div(f"Error scanning for trades: {e}", className="text-danger")

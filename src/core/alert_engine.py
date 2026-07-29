@@ -1,26 +1,16 @@
 import pandas as pd
 from typing import List, Dict, Any
 
-class AlertEngine:
-    def __init__(self, db_connection=None):
-        self.db = db_connection
+from src.data import dao
 
+
+class AlertEngine:
     def _get_limits(self, portfolio_id: int) -> List[Dict[str, Any]]:
-        if self.db is not None:
-            try:
-                query = "SELECT * FROM risk_limits WHERE portfolio_id = :pid"
-                df = pd.read_sql(query, self.db, params={"pid": portfolio_id})
-                if not df.empty:
-                    return df.to_dict('records')
-            except Exception as e:
-                import logging
-                logging.getLogger(__name__).warning(f"Failed to load risk limits from DB: {e}")
-        
-        # Fallback limits if DB is not provided or fails
-        return [
-            {"portfolio_id": portfolio_id, "asset_class": "Equity", "max_exposure_pct": 0.60, "stop_loss_pct": -0.10},
-            {"portfolio_id": portfolio_id, "asset_class": "Fixed Income", "max_exposure_pct": 0.40, "stop_loss_pct": -0.05}
-        ]
+        frame = dao.datasets.load(
+            "risk.limits.by_portfolio",
+            filters={"portfolio_id": portfolio_id},
+        ).require_usable()
+        return frame.to_dict("records")
 
     def check_limits(self, portfolio_id: int, positions_df: pd.DataFrame) -> List[Dict[str, Any]]:
         """

@@ -81,12 +81,17 @@ def update_tickers(asset_class):
     Input("ev-type", "value")
 )
 def update_custom_input(event_type):
-    if event_type == "Custom Event Dates":
-        return html.Div([
+    return html.Div(
+        [
             html.Label("Custom Dates (YYYY-MM-DD, comma separated)"),
-            dbc.Textarea(id="ev-custom-dates", value="2022-06-15, 2023-05-03, 2024-01-19", className="mb-2")
-        ])
-    return html.Div()
+            dbc.Textarea(
+                id="ev-custom-dates",
+                value="2022-06-15, 2023-05-03, 2024-01-19",
+                className="mb-2",
+            ),
+        ],
+        style={"display": "block" if event_type == "Custom Event Dates" else "none"},
+    )
 
 @app.callback(
     Output("ev-results-container", "children"),
@@ -133,6 +138,10 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
         avg_path = res["avg_path"]
         std_path = res["std_path"]
         drawdown_path = res["drawdown_path"]
+        data_warnings = [
+            dbc.Alert(message, color="warning")
+            for message in res.get("warnings", [])
+        ]
         
         # Build layout
         stat_rows = dbc.Row([
@@ -176,6 +185,7 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
         )
         
         return html.Div([
+            *data_warnings,
             html.H4("📊 Performance & Risk Metrics"),
             stat_rows,
             html.Hr(),

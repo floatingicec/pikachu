@@ -1,6 +1,9 @@
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
+from datetime import date, timedelta
+
+from src.data import dao
 import pandas as pd
 import plotly.graph_objects as go
 
@@ -63,12 +66,16 @@ def run_kronos_forecast(n_clicks, ticker, model_size, lookback, predict_days, te
         return html.Div("Please enter a ticker symbol.", className="text-warning")
         
     try:
-        from src.core.dao import get_dashboard_dao
         from src.dashboard.engines.kronos_engine import KronosEngine
         
-        dao = get_dashboard_dao()
         try:
-            df = dao.get_recent_ohlc(ticker, limit=lookback+50)
+            df = dao.market.history(
+                symbols=(ticker,),
+                start=date.today() - timedelta(days=(lookback + 50) * 2),
+                end=date.today(),
+                fields=("close_price",),
+            ).require_usable()
+            df = df.sort_values("trade_date", ascending=False).head(lookback + 50)
             if not df.empty:
                 df = df.rename(columns={
                     "trade_date": "datetime",

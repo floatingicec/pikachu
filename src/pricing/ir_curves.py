@@ -22,6 +22,9 @@ from enum import Enum
 import warnings
 import os
 import logging
+
+from src.data import dao
+
 logger = logging.getLogger(__name__)
 
 # Try to import QuantLib
@@ -394,30 +397,21 @@ class BQLDataLoader:
 
 class SQLDataLoader:
     """
-    Load interest rate curve data from SQL database.
+    Load canonical interest rate curve data through the unified DAO.
     """
     
     def __init__(self, connection_string: str = None):
         """
         Args:
-            connection_string: SQLAlchemy connection string or None for default
+            connection_string: Rejected. Connections are owned by the unified DAO.
         """
-        self.connection_string = connection_string
-        self.engine = None
-        
-        if connection_string:
-            try:
-                from sqlalchemy import create_engine
-                self.engine = create_engine(connection_string)
-            except ImportError:
-                warnings.warn("sqlalchemy not installed")
-            except Exception as e:
-                warnings.warn(f"Could not create SQL engine: {e}")
+        if connection_string is not None:
+            raise ValueError("SQL connections are owned by the Unified DAO")
     
     def load_deposit_rates(self, ccy: Currency, val_date: date,
                            table_name: str = "ir_deposits") -> List[Tuple[str, float]]:
         """
-        Load deposit rates from SQL.
+        Load the latest deposit-rate snapshot on or before the valuation date.
         
         Expected table schema:
         - ccy (VARCHAR): Currency code
@@ -425,25 +419,18 @@ class SQLDataLoader:
         - rate (FLOAT): Rate
         - val_date (DATE): Valuation date
         """
-        if self.engine is None:
-            return []
-        
-        try:
-            query = f"""
-                SELECT tenor, rate FROM {table_name}
-                WHERE ccy = :ccy AND val_date = :val_date
-                ORDER BY tenor
-            """
-            df = pd.read_sql(query, self.engine, params={'ccy': ccy.value, 'val_date': val_date})
-            return list(zip(df["tenor"].tolist(), df["rate"].tolist()))
-        except Exception as e:
-            warnings.warn(f"SQL error loading deposits: {e}")
-            return []
+        if table_name != "ir_deposits":
+            raise ValueError("Interest-rate datasets are selected by the Unified DAO")
+        frame = dao.datasets.load(
+            "rates.deposits.snapshot",
+            filters={"ccy": ccy.value, "as_of_date": val_date},
+        ).require_usable()
+        return list(zip(frame["tenor"].tolist(), frame["rate"].tolist()))
     
     def load_swap_rates(self, ccy: Currency, val_date: date,
                        table_name: str = "ir_swaps") -> List[Tuple[str, float]]:
         """
-        Load swap rates from SQL.
+        Load the latest swap-rate snapshot on or before the valuation date.
         
         Expected table schema:
         - ccy (VARCHAR): Currency code
@@ -451,20 +438,13 @@ class SQLDataLoader:
         - rate (FLOAT): Rate
         - val_date (DATE): Valuation date
         """
-        if self.engine is None:
-            return []
-        
-        try:
-            query = f"""
-                SELECT tenor, rate FROM {table_name}
-                WHERE ccy = :ccy AND val_date = :val_date
-                ORDER BY tenor
-            """
-            df = pd.read_sql(query, self.engine, params={'ccy': ccy.value, 'val_date': val_date})
-            return list(zip(df["tenor"].tolist(), df["rate"].tolist()))
-        except Exception as e:
-            warnings.warn(f"SQL error loading swaps: {e}")
-            return []
+        if table_name != "ir_swaps":
+            raise ValueError("Interest-rate datasets are selected by the Unified DAO")
+        frame = dao.datasets.load(
+            "rates.swaps.snapshot",
+            filters={"ccy": ccy.value, "as_of_date": val_date},
+        ).require_usable()
+        return list(zip(frame["tenor"].tolist(), frame["rate"].tolist()))
     
     def load_curve_from_db(self, ccy: Currency, val_date: date,
                           deposit_table: str = "ir_deposits",

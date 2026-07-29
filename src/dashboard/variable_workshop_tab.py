@@ -91,13 +91,13 @@ def render_variable_workshop_tab():
                     st.markdown("**Quick Snapshot (Last 5 Days)**")
                     
                     try:
-                        from src.data.data_loader import data_loader
+                        from src.data import dao
                         start_d = _dt.datetime.now() - _dt.timedelta(days=7) # give 7 days for weekend buffer
                         end_d = _dt.datetime.now()
                         
                         # Use the new data_loader to pull all tickers in bulk from pikachu_v2
                         # Ensure use_sql_cache=True (default) but also allow fallback to API for speed
-                        df_snap = data_loader.get_history(tickers, start_d, end_d)
+                        df_snap = dao.market.history(symbols=tuple(tickers), start=start_d.date(), end=end_d.date()).require_usable()
                         
                         if df_snap is not None and not df_snap.empty:
                             snap_rows = []
@@ -144,10 +144,10 @@ def render_variable_workshop_tab():
             sample_df = pd.DataFrame()
             t0 = _time.time()
             try:
-                from src.data.data_loader import data_loader
+                from src.data import dao
                 end_d = _dt.datetime.now()
                 start_d = end_d - _dt.timedelta(days=730)
-                history = data_loader.get_history(["SPX Index"], start_d, end_d)
+                history = dao.market.history(symbols=("SPX Index",), start=start_d.date(), end=end_d.date()).require_usable()
                 if history is not None and not history.empty:
                     series = history["SPX Index"].dropna()
                     sample_df = pd.DataFrame({"close_price": series})
@@ -314,7 +314,7 @@ def render_variable_workshop_tab():
                         else:
                             continue
                     else:
-                        from src.data.s_data_load import s_data_load as sdl
+                        from src.data import dao
                         df_tk = sdl.load_sql(tk, start_dt, _dt.datetime.now(), 'D')
                         if df_tk is None or df_tk.empty:
                             st.warning(f"No data for {tk}")
@@ -375,7 +375,7 @@ def render_variable_workshop_tab():
 
         if st.button("▶ Preview Transformation", key="tx_preview_btn"):
             try:
-                from src.data.s_data_load import s_data_load as sdl
+                from src.data import dao
                 df_base = sdl.load_sql(base_ticker, _dt.datetime.now() - _dt.timedelta(days=1460), _dt.datetime.now(), 'D')
                 if df_base is None or df_base.empty:
                     st.error("Could not load base ticker from SQL.")

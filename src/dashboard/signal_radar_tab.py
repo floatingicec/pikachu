@@ -4,7 +4,7 @@ import json
 import os
 import numpy as np
 from pathlib import Path
-from src.data.data_loader import data_loader
+from src.data import dao
 
 # Resolve path to the signals configuration
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -70,7 +70,7 @@ def render_signal_radar_tab():
                 z_score = 0.0
                 if target != "N/A":
                     try:
-                        df = data_loader.get_history([target], start_date, end_date, return_clean_names=False)
+                        df = dao.market.history(symbols=(target,), start=start_date.date(), end=end_date.date()).require_usable()
                         if not df.empty and target in df.columns:
                             series = df[target].dropna()
                             if len(series) > 30:

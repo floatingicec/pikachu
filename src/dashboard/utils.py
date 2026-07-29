@@ -9,8 +9,7 @@ import re
 import streamlit as st
 import pandas as pd
 import numpy as np
-from src.core.dao import get_dashboard_dao
-dao = get_dashboard_dao()
+from src.data import dao
 from typing import List, Dict, Any, Optional
 
 # Constants
@@ -53,27 +52,38 @@ def get_engine(db_name: str, conn_type: str = 'maria'):
 
 @st.cache_data(ttl=120)
 def get_databases() -> List[str]:
-    return dao.get_databases()
+    return list(dao.admin.databases().require_usable())
 
 @st.cache_data(ttl=60)
 def get_tables(db_name: str) -> List[str]:
-    return dao.get_tables(db_name)
+    return list(dao.admin.tables(db_name).require_usable())
 
 @st.cache_data(ttl=60)
 def get_table_data(db_name: str, table_name: str, limit: int = 1000, offset: int = 0, last_seen_date: str = None) -> pd.DataFrame:
-    return dao.get_table_data(db_name, table_name, limit, offset, last_seen_date)
+    filters = {"datetime__lt": last_seen_date} if last_seen_date is not None else None
+    return dao.admin.browse(
+        database=db_name,
+        table=table_name,
+        filters=filters,
+        limit=limit,
+        offset=offset,
+    ).require_usable()
 
 @st.cache_data(ttl=60)
 def get_table_info(db_name: str, table_name: str) -> pd.DataFrame:
-    return dao.get_table_info(db_name, table_name)
+    return dao.admin.table_info(db_name, table_name).require_usable()
 
 @st.cache_data(ttl=60)
 def get_table_row_count(db_name: str, table_name: str) -> int:
-    return dao.get_table_row_count(db_name, table_name)
+    return dao.admin.row_count(db_name, table_name).require_usable()
 
 @st.cache_data(ttl=600)
 def load_data_from_db(db_name: str, table_name: str, limit: int = 2000) -> pd.DataFrame:
-    return dao.load_data_from_db(db_name, table_name, limit)
+    return dao.admin.browse(
+        database=db_name,
+        table=table_name,
+        limit=limit,
+    ).require_usable()
 
 def get_cached_tables():
     """Get tables with session state caching."""

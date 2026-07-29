@@ -4,6 +4,8 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import logging
 
+from src.data import dao
+
 logger = logging.getLogger(__name__)
 
 class RelativeValueEngine:
@@ -12,7 +14,8 @@ class RelativeValueEngine:
     Computes Cointegration, Hedge Ratios, Spread Z-Scores, and generates presentation-ready Plotly charts.
     """
     
-    def __init__(self):
+    def __init__(self, data_access=None):
+        self._data_access = data_access or dao
         try:
             import statsmodels.tsa.stattools as ts
             import statsmodels.api as sm
@@ -24,46 +27,86 @@ class RelativeValueEngine:
             logger.warning("[RelativeValueEngine] statsmodels not available. Pair trading stats will be disabled.")
             
     def _fetch_pair_data(self, asset1: str, asset2: str, lookback_days: int = 500) -> pd.DataFrame:
-        """
-        Mock data fetcher. In production, this would query daily_prices for the two assets and join them.
-        """
+        """Load aligned canonical closing prices for a relative-value pair."""
         import datetime as dt
-        from src.data.s_data_load import s_data_load
-        
-        start = (dt.date.today() - dt.timedelta(days=lookback_days)).strftime('%Y-%m-%d')
-        end = dt.date.today().strftime('%Y-%m-%d')
-        dl = s_data_load()
-        
-        try:
-            df1 = dl.load_sql(asset1, start, end)
-            df2 = dl.load_sql(asset2, start, end)
-            
-            if df1 is not None and not df1.empty and df2 is not None and not df2.empty:
-                df1 = df1[['datetime', 'PX_LAST']].rename(columns={'PX_LAST': asset1}).set_index('datetime')
-                df2 = df2[['datetime', 'PX_LAST']].rename(columns={'PX_LAST': asset2}).set_index('datetime')
-                df = df1.join(df2, how='inner').dropna()
-                return df
-        except Exception as e:
-            logger.error(f"[RelativeValueEngine] Data fetch failed: {e}")
-            
-        # Fallback to random walk for UI demonstration if DB fails
-        dates = pd.date_range(end=pd.Timestamp.now(), periods=lookback_days, freq='B')
-        s1 = np.cumprod(1 + np.random.normal(0, 0.01, size=lookback_days)) * 100
-        # Asset 2 is cointegrated with Asset 1
-        s2 = s1 * 0.8 + np.random.normal(0, 2, size=lookback_days) + 20
-        df = pd.DataFrame({asset1: s1, asset2: s2}, index=dates)
-        return df
+
+        end = dt.date.today()
+        start = end - dt.timedelta(days=int(lookback_days))
+        frame = self._data_access.market.history(
+            symbols=(asset1, asset2),
+            start=start,
+            end=end,
+            fields=("close_price",),
+        ).require_usable()
+        required = {"trade_date", "symbol", "close_price"}
+        missing_columns = sorted(required.difference(frame.columns))
+        if missing_columns:
+            raise RuntimeError(
+                "Canonical pair history is missing required columns: "
+                + ", ".join(missing_columns)
+            )
+        prices = (
+            frame.assign(trade_date=pd.to_datetime(frame["trade_date"]))
+            .pivot(
+                index="trade_date",
+                columns="symbol",
+                values="close_price",
+            )
+            .sort_index()
+        )
+        missing_assets = [
+            asset for asset in (asset1, asset2) if asset not in prices.columns
+        ]
+        if missing_assets:
+            raise RuntimeError(
+                "Canonical pair history is missing required assets: "
+                + ", ".join(missing_assets)
+            )
+        prices = prices.loc[:, [asset1, asset2]].apply(
+            pd.to_numeric,
+            errors="coerce",
+        ).dropna()
+        if len(prices) < 30:
+            raise RuntimeError(
+                "At least 30 aligned canonical observations are required "
+                "for relative-value analysis."
+            )
+        return prices
+
+    def analyze_pair(
+        self,
+        asset1: str,
+        asset2: str,
+        lookback_days: int = 500,
+    ) -> dict:
+        """Dash-facing alias for the pair-analysis contract."""
+        return self.get_pair_analysis(asset1, asset2, lookback_days)
 
     def get_pair_analysis(self, asset1: str, asset2: str, lookback_days: int = 500) -> dict:
         """
         Computes the relative value pair trading stats and returns the UI components.
         """
         if not self.statsmodels_available:
-            return {'success': False, 'msg': 'statsmodels required for RV pair analysis.'}
-            
-        df = self._fetch_pair_data(asset1, asset2, lookback_days)
+            return {
+                'success': False,
+                'error': 'statsmodels required for RV pair analysis.',
+            }
+
+        try:
+            df = self._fetch_pair_data(asset1, asset2, lookback_days)
+        except Exception as exc:
+            return {
+                'success': False,
+                'error': (
+                    f"Canonical pair data is unavailable: {exc}. "
+                    "No synthetic pair history was substituted."
+                ),
+            }
         if df.empty or len(df) < 30:
-            return {'success': False, 'msg': 'Insufficient data for pair analysis.'}
+            return {
+                'success': False,
+                'error': 'Insufficient canonical data for pair analysis.',
+            }
 
         y = df[asset1]
         x = df[asset2]

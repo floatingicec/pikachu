@@ -1,6 +1,4 @@
 from __future__ import annotations
-from src.core.db_pool import get_pooled_engine
-ENGINE = get_pooled_engine('pikachu_v2')
 """
 cb_policy_monitor.py — Central Bank Policy Divergence Monitor
 
@@ -22,31 +20,13 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import create_engine, text
 
-from src.core.cfg_base import sql_string
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
 
 # ── Current Fed policy snapshot (web-sourced, updated periodically) ─────────
-FED_SNAPSHOT: Dict[str, object] = {
-    "current_rate": 3.63,            # Effective Fed Funds Rate (%)
-    "current_range": "3.50-3.75",    # Target range
-    "next_meeting": "2026-06-17",     # Next FOMC
-    "hold_prob": 98.0,                # Probability of no change (%)
-    "cut_25bp_prob": 1.0,
-    "cut_50bp_prob": 1.0,
-    "hike_25bp_prob": 0.0,
-    "source": "Kalshi / Polymarket aggregated",
-    "last_updated": "2026-06-14",
-    # Taylor Rule / neutral estimate from centralbank.watch
-    "taylor_rule_estimate": 4.75,
-    "output_gap": -0.33,
-    "unemployment": 4.3,
-    "gdp_nowcast": 0.8,  # Atlanta Fed GDPNow Q2 2026
-}
-
 # ── Tenor metadata for curve display ────────────────────────────────────────
 SWAP_TENOR_ORDER = ["2Y", "5Y", "10Y", "30Y"]
 SWAP_TENOR_LABELS = {"2Y": "2Y", "5Y": "5Y", "10Y": "10Y", "30Y": "30Y"}
@@ -57,11 +37,6 @@ CB_METADATA = {
 }
 
 
-def _get_engine() -> object:
-    """Return a reusable SQLAlchemy engine."""
-    return ENGINE
-
-
 def fetch_ois_curve(days: int = 365) -> pd.DataFrame:
     """Fetch USD OIS swap rates from ir_swaps as a proxy for rate path.
 
@@ -69,17 +44,10 @@ def fetch_ois_curve(days: int = 365) -> pd.DataFrame:
     Data only goes to 2023-06-30 — useful for historical context.
     """
     min_date = date.today() - timedelta(days=days)
-    query = text("""
-        SELECT quote_date, tenor, rate
-        FROM ir_swaps
-        WHERE ccy = 'USD'
-          AND quote_date >= :min_date
-        ORDER BY quote_date, FIELD(tenor, '2Y', '5Y', '10Y', '30Y')
-    """)
-    df = pd.read_sql(query, _get_engine(), params={"min_date": min_date})
-
-    if df.empty:
-        return pd.DataFrame()
+    df = dao.datasets.load(
+        "rates.ois.history",
+        filters={"ccy": "USD", "start_date": min_date},
+    ).require_usable()
 
     pivot = df.pivot_table(
         index="quote_date", columns="tenor", values="rate", aggfunc="last",
@@ -99,17 +67,10 @@ def fetch_government_yields(days: int = 365) -> pd.DataFrame:
     Returns a DataFrame with columns: curve_date, ccy, 2Y, 5Y, 10Y.
     """
     min_date = date.today() - timedelta(days=days)
-    query = text("""
-        SELECT curve_date, ccy, tenor, discount_factor
-        FROM ir_curves
-        WHERE curve_date >= :min_date
-          AND tenor IN ('2Y', '5Y', '10Y')
-        ORDER BY curve_date, ccy, FIELD(tenor, '2Y', '5Y', '10Y')
-    """)
-    df = pd.read_sql(query, _get_engine(), params={"min_date": min_date})
-
-    if df.empty:
-        return pd.DataFrame()
+    df = dao.datasets.load(
+        "rates.government_yields.history",
+        filters={"start_date": min_date},
+    ).require_usable()
 
     # Multi-index pivot: (curve_date, ccy) -> tenors
     df["key"] = df["ccy"] + "_" + df["tenor"]
@@ -125,22 +86,18 @@ def fetch_breakeven_rates(days: int = 365) -> pd.DataFrame:
 
     Returns DataFrame with columns: trade_date, 2Y BE, 5Y BE, 10Y BE, 30Y BE.
     """
-    min_date = date.today() - timedelta(days=days)
-    params = {"min_date": min_date}
-
-    query = text("""
-        SELECT trade_date, symbol, close_price
-        FROM daily_prices
-        WHERE symbol IN ('USGGBE02 Index', 'USGGBE05 Index',
-                         'USGGBE10 Index', 'USGGBE30 Index')
-          AND field LIKE '%OHLC%'
-          AND trade_date >= :min_date
-        ORDER BY trade_date, symbol
-    """)
-    df = pd.read_sql(query, _get_engine(), params=params)
-
-    if df.empty:
-        return pd.DataFrame()
+    symbols = (
+        "USGGBE02 Index",
+        "USGGBE05 Index",
+        "USGGBE10 Index",
+        "USGGBE30 Index",
+    )
+    df = dao.market.history(
+        symbols=symbols,
+        start=date.today() - timedelta(days=days),
+        end=date.today(),
+        fields=("close_price",),
+    ).require_usable()
 
     df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
 
@@ -206,8 +163,12 @@ def compute_policy_divergence_index(yields_pivot: pd.DataFrame) -> pd.DataFrame:
 
 
 def get_fed_rate_snapshot() -> Dict[str, object]:
-    """Return the current Fed policy snapshot (hard-coded from web sources)."""
-    return dict(FED_SNAPSHOT)
+    """Return the latest versioned Fed policy snapshot."""
+    frame = dao.datasets.load(
+        "macro.central_bank_policy.latest",
+        filters={"central_bank": "FED"},
+    ).require_usable()
+    return frame.iloc[0].dropna().to_dict()
 
 
 def get_latest_yield_comparison() -> pd.DataFrame:
@@ -215,21 +176,10 @@ def get_latest_yield_comparison() -> pd.DataFrame:
 
     Returns DataFrame with: ccy, yield_2Y, label, code.
     """
-    query = text("""
-        SELECT ccy, curve_date, discount_factor
-        FROM ir_curves
-        WHERE tenor = '2Y'
-          AND curve_date = (
-              SELECT MAX(curve_date) FROM ir_curves
-              WHERE tenor = '2Y'
-                AND ccy = ir_curves.ccy
-          )
-        ORDER BY discount_factor DESC
-    """)
-    df = pd.read_sql(query, _get_engine())
-
-    if df.empty:
-        return pd.DataFrame()
+    df = dao.datasets.load(
+        "rates.government_yields.latest",
+        filters={"tenor": "2Y"},
+    ).require_usable()
 
     df["label"] = df["ccy"].map(lambda c: CB_METADATA.get(c, {}).get("name", c))
     df["code"] = df["ccy"].map(lambda c: CB_METADATA.get(c, {}).get("code", c))

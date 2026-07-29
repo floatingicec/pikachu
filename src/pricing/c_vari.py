@@ -10,15 +10,14 @@ import pandas as pd
 import datetime as dt
 import numpy as np
 
-import src.core.api_bloomberg as bw
+from src.data import dao
 import talib as ta
 from talib import abstract
 import re
 
-from src.data.s_data_load import s_data_load as sdl
+from src.data import dao
 from src.data.s_data_prep import s_data_prep as sdp
 from src.data.s_data_plot import s_data_plot as sdplot
-from src.data.s_sql import update_daily,update_minute
 
 from src.core.cfg_base import (bbg_dict,wind_dict,default_csv_path,feat_dict,ta_dict,ta_input_dict)
 import statsmodels.api as sm
@@ -452,12 +451,8 @@ class c_vari:
                     self.df_feat=sdl.load_bbg(self.code,self.time_start,self.time_end,self.period,fld=fs)
                     # Optionally upload to SQL here for future speed
                     if not self.df_feat.empty:
-                        # We use 'u' mode to append/update
-                        from src.data.s_sql import update_daily, update_minute
-                        if self.period == 'D':
-                            update_daily(code_=self.code, dfin_=self.df_feat, fld_=fs)
-                        else:
-                            update_minute(code_=self.code, dfin_=self.df_feat, fld_=fs)
+                        # SQL persistence is governed by the unified DAO
+                        pass
                 else:
                     logger.info(f"c_vari: Special field [{fs}] found in SQL.")
                     self.df_feat = sdl.load_sql(self.code, self.time_start, self.time_end, self.period, fld=fs)

@@ -132,13 +132,27 @@ class RatesRVEngine:
 
     def _reshape_history_to_wide(self, hist_df: pd.DataFrame) -> pd.DataFrame:
         """Helper to reshape history dataframe to wide format."""
-        dates = hist_df["as_of_date"].values
-        metas = hist_df["tenor_rates"].values
-        wide_rows = [
-            {"as_of_date": d, **(m.get("tenor_rates", {}) if isinstance(m, dict) else {})}
-            for d, m in zip(dates, metas)
-        ]
-        return pd.DataFrame(wide_rows).set_index("as_of_date").sort_index()
+        date_col = "as_of_date" if "as_of_date" in hist_df.columns else ("date" if "date" in hist_df.columns else hist_df.columns[0])
+        if "tenor_rates" in hist_df.columns:
+            dates = hist_df[date_col].values
+            metas = hist_df["tenor_rates"].values
+            wide_rows = [
+                {"as_of_date": d, **(m if isinstance(m, dict) else {})}
+                for d, m in zip(dates, metas)
+            ]
+            return pd.DataFrame(wide_rows).set_index("as_of_date").sort_index()
+        elif "meta" in hist_df.columns:
+            dates = hist_df[date_col].values
+            metas = hist_df["meta"].values
+            wide_rows = [
+                {"as_of_date": d, **(m.get("tenor_rates", m) if isinstance(m, dict) else (m if isinstance(m, dict) else {}))}
+                for d, m in zip(dates, metas)
+            ]
+            return pd.DataFrame(wide_rows).set_index("as_of_date").sort_index()
+        df = hist_df.copy()
+        if date_col in df.columns:
+            df = df.rename(columns={date_col: "as_of_date"}).set_index("as_of_date")
+        return df.sort_index()
 
     def _compute_spreads(self, wide_df: pd.DataFrame, extra_spreads: list[dict] | None = None) -> None:
         """Helper to compute curve spreads in-place."""
@@ -172,6 +186,13 @@ class RatesRVEngine:
         if hist_df.empty:
             return pd.DataFrame()
 
+        if "as_of_date" not in hist_df.columns:
+            if "as_of_date" in hist_df.index.names:
+                hist_df = hist_df.reset_index()
+            elif "index" in hist_df.columns:
+                hist_df = hist_df.rename(columns={"index": "as_of_date"})
+            else:
+                hist_df = hist_df.reset_index(names=["as_of_date"])
         hist_df = hist_df.sort_values("as_of_date").tail(lookback_days)
         if len(hist_df) < 2:
             return pd.DataFrame()

@@ -6,7 +6,11 @@ import plotly.graph_objects as go
 import pandas as pd
 
 from src.dash_app.app import app
-from src.strategies.central_bank_nlp import get_central_bank_sentiment, get_rolling_sentiment_timeseries
+from src.strategies.central_bank_nlp import (
+    get_central_bank_sentiment,
+    get_rolling_sentiment_timeseries,
+    load_central_bank_communications,
+)
 from src.core.llm_agent import run_agent, build_messages
 from src.core.llm_providers import build_models_endpoint_url, list_provider_models, load_provider_config
 
@@ -60,7 +64,27 @@ def layout():
 )
 def switch_llm_tab(active_tab):
     if active_tab == 'tab-nlp':
-        ts_df = get_rolling_sentiment_timeseries()
+        try:
+            communications = load_central_bank_communications()
+        except Exception as exc:
+            warning = dbc.Alert(
+                "Central-bank NLP is blocked because the unified DAO could "
+                f"not provide governed communications: {exc}",
+                color="warning",
+            )
+            nlp_content = html.Div([
+                html.H5('Central Bank NLP Sentiment (Hawk vs Dove)'),
+                html.P(
+                    'Sentiment is shown only for versioned central-bank '
+                    'communications supplied by the unified DAO.'
+                ),
+                warning,
+            ])
+            return {'display': 'none'}, {'display': 'block'}, nlp_content
+
+        ts_df = get_rolling_sentiment_timeseries(
+            communications=communications
+        )
         fig = go.Figure()
         nlp_chart = dbc.Alert('No central bank sentiment data available right now.', color='warning')
         
@@ -73,7 +97,9 @@ def switch_llm_tab(active_tab):
             fig.update_layout(title='Rolling CB NLP Sentiment (Positive = Hawkish, Negative = Dovish)', yaxis_title='NLP Score', template='plotly_dark', plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
             nlp_chart = dcc.Graph(figure=fig)
             
-        events_df = get_central_bank_sentiment()
+        events_df = get_central_bank_sentiment(
+            communications=communications
+        )
         events_table = dbc.Alert('No recent central-bank communications available.', color='warning')
         if events_df is not None and not events_df.empty:
             events_table = dash_table.DataTable(
@@ -88,7 +114,10 @@ def switch_llm_tab(active_tab):
             
         nlp_content = html.Div([
             html.H5('Central Bank NLP Sentiment (Hawk vs Dove)'),
-            html.P('Latest sentiment is computed live from the most recent FOMC statement.'),
+            html.P(
+                'Sentiment is computed from versioned central-bank '
+                'communications supplied by the unified DAO.'
+            ),
             nlp_chart, html.Hr(), html.H5('Recent Central Bank Communications Analysis'), events_table
         ])
         return {'display': 'none'}, {'display': 'block'}, nlp_content

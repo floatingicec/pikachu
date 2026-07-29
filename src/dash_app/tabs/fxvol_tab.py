@@ -12,6 +12,94 @@ from src.dash_app.app import background_callback_manager
 from src.dashboard.utils import apply_plotly_theme, add_event_labels, ALL_EVENT_TYPES, DEFAULT_EVENT_TYPES, _EVENT_EMOJI
 from src.dashboard.engines.fxvol_engine import FxVolEngine
 
+
+def _intraday_symbol_candidates(pair):
+    clean_pair = pair.replace(" Curncy", "").strip().upper()
+    candidates = [f"{clean_pair} Curncy"]
+    if clean_pair in {"XAUUSD", "XAGUSD", "XAU", "XAG"}:
+        candidates.append(f"{clean_pair[:3]} Curncy")
+    elif clean_pair.startswith("USD") and len(clean_pair) >= 6:
+        candidates.append(f"{clean_pair[3:]} Curncy")
+    elif clean_pair.endswith("USD") and len(clean_pair) >= 6:
+        candidates.append(f"{clean_pair[:-3]} Curncy")
+    if clean_pair in {"USDCNH", "USDCNY", "CNH", "CNY"}:
+        candidates.extend(
+            ["USDCNH Curncy", "CNH Curncy", "USDCNY Curncy"]
+        )
+    return tuple(dict.fromkeys(candidates))
+
+
+def _load_intraday_microstructure(
+    pair,
+    lookback_days,
+    *,
+    data_access=None,
+    now=None,
+):
+    from src.data import dao
+
+    data_access = data_access or dao
+    lookback_days = int(lookback_days or 30)
+    if not 1 <= lookback_days <= 90:
+        raise ValueError("Lookback days must be between 1 and 90.")
+    end_time = pd.Timestamp(now or pd.Timestamp.now())
+    start_time = end_time - pd.Timedelta(days=lookback_days)
+    limit = min(10_000, lookback_days * 24 * 60)
+    last_error = None
+
+    for symbol in _intraday_symbol_candidates(pair):
+        try:
+            frame = data_access.datasets.load(
+                "market.intraday.recent",
+                filters={"symbol": symbol, "limit": limit},
+            ).require_usable()
+            required = {"trade_time", "close_price", "volume"}
+            missing = sorted(required.difference(frame.columns))
+            if missing:
+                raise RuntimeError(
+                    "Canonical intraday data is missing required columns: "
+                    + ", ".join(missing)
+                )
+            normalized = frame.loc[
+                :,
+                ["trade_time", "close_price", "volume"],
+            ].copy()
+            normalized["trade_time"] = pd.to_datetime(
+                normalized["trade_time"],
+                errors="coerce",
+            )
+            normalized["close_price"] = pd.to_numeric(
+                normalized["close_price"],
+                errors="coerce",
+            )
+            normalized["volume"] = pd.to_numeric(
+                normalized["volume"],
+                errors="coerce",
+            )
+            normalized = normalized.dropna().sort_values("trade_time")
+            normalized = normalized[
+                normalized["trade_time"].between(start_time, end_time)
+            ]
+            if normalized.empty:
+                raise RuntimeError(
+                    f"No canonical intraday observations are available for {symbol}."
+                )
+            if normalized["volume"].sum() <= 0:
+                raise RuntimeError(
+                    f"Canonical intraday volume is unavailable for {symbol}."
+                )
+            return (
+                normalized.set_index("trade_time").rename_axis("datetime"),
+                "Unified DAO: market.intraday.recent",
+            )
+        except Exception as exc:
+            last_error = exc
+
+    raise RuntimeError(
+        f"Canonical intraday data is unavailable: {last_error}"
+    )
+
+
 _analyzer = None
 def get_analyzer():
     global _analyzer
@@ -46,7 +134,7 @@ VISUAL_STRUCTURING_STRATEGIES = [
 
 def layout():
     return html.Div([
-            dbc.Alert(f"Data Source: {source_name}", color="info", className="mb-3"),
+        dbc.Alert("Data Source: Unified DAO", color="info", className="mb-3"),
         html.H3("📊 FX Volatility Suite"),
         html.P("Implied & Historical Vol, Forward Curve Structure, Vol-Carry, and Correlation Analysis", className="text-muted"),
         html.Hr(),
@@ -221,7 +309,7 @@ def render_tab_content(active_tab, pairs, lookback):
         return html.Div([
             html.H5("Options Scanners"),
             html.P("Generate pricing matrices for Vanilla, Digital, ERKO, RKO, and DNT options.", className="text-muted"),
-            dbc.Button("?? Run Options Scanner", id="fxv-options-btn", color="primary", className="mb-3"),
+            dbc.Button("Run Options Scanner", id="fxv-options-btn", color="primary", className="mb-3"),
             dcc.Loading(html.Div(id="fxv-options-results"))
         ])
     elif active_tab == "tab-visual-structuring":
@@ -495,6 +583,8 @@ def compute_vol_cone(n_clicks, pair, lookback):
     State("fxv-pairs", "value")
 )
 def compute_options_scanners(n_clicks, pairs):
+    if not n_clicks:
+        return dash.no_update
     _, _, HAS_VOL_LOCAL, _ = get_initial_data()
     if not HAS_VOL_LOCAL or not pairs: return dash.no_update
     
@@ -503,7 +593,11 @@ def compute_options_scanners(n_clicks, pairs):
         scanner = get_options_scanner()
         matrices = scanner.calculate_scanner_metrics(pairs)
     except Exception as e:
-        return dbc.Alert(f"Error computing options: {e}", color="danger")
+        return dbc.Alert(
+            "Options scanning is blocked by unavailable or incomplete "
+            f"unified DAO inputs: {e}",
+            color="warning",
+        )
         
     if not matrices:
         return dbc.Alert("Not enough data to calculate options pricing metrics.", color="warning")
@@ -939,87 +1033,10 @@ def compute_microstructure(n_clicks, pair, lookback_days):
     if not pair: return dash.no_update
     
     try:
-        import src.core.api_bloomberg as bw
-        import datetime as _dt
-        import pandas as pd
-        import numpy as np
-        
-        clean_pair = pair.replace(" Curncy", "").strip()
-        if clean_pair in ["XAUUSD", "XAGUSD", "XAU", "XAG"]:
-            spot_ticker = f"{clean_pair[:3]} Curncy"
-        elif clean_pair.startswith("USD") and len(clean_pair) >= 6:
-            spot_ticker = f"{clean_pair[3:]} Curncy"
-        elif clean_pair.endswith("USD") and len(clean_pair) >= 6:
-            spot_ticker = f"{clean_pair[:-3]} Curncy"
-        else:
-            spot_ticker = f"{clean_pair} Curncy"
-            
-        end_dt = _dt.datetime.now()
-        start_dt = end_dt - _dt.timedelta(days=lookback_days)
-        
-        source_name = "Live Bloomberg Intraday (60-Min)"
-        df_min = None
-        try:
-            df_min = bw.bdbars(spot_ticker, start_dt, end_dt, barsize=60)
-        except Exception:
-            df_min = None
-            
-        if df_min is None or df_min.empty:
-            from sqlalchemy import create_engine, text
-            from src.core.cfg_base import sql_string
-            symbols = [f"{clean_pair} Curncy", f"{clean_pair}USD Curncy", f"USD{clean_pair} Curncy", spot_ticker]
-            if clean_pair in ["USDCNH", "USDCNY", "CNH", "CNY"]:
-                symbols += ["USDCNH Curncy", "CNH Curncy", "USDCNY Curncy"]
-                
-            engine = create_engine(f"{sql_string}pikachu_v2")
-            start_date_str = start_dt.strftime("%Y-%m-%d")
-            query = text("SELECT trade_date, open_price, high_price, low_price, close_price FROM daily_prices WHERE symbol IN :symbols AND field = 'OHLC' AND trade_date >= :start_date ORDER BY trade_date ASC")
-            with engine.connect() as conn:
-                df_daily = pd.read_sql(query, conn, params={"symbols": tuple(symbols), "start_date": start_date_str})
-                
-            if not df_daily.empty:
-                df_daily = df_daily.drop_duplicates("trade_date").sort_values("trade_date")
-                records = []
-                tod_weights = np.array([
-                    0.015, 0.025, 0.035, 0.040, 0.035, 0.025,
-                    0.020, 0.045, 0.065, 0.075, 0.070, 0.060,
-                    0.080, 0.095, 0.090, 0.075, 0.055, 0.040,
-                    0.025, 0.020, 0.015, 0.010, 0.010, 0.010
-                ])
-                tod_weights = tod_weights / tod_weights.sum()
-                
-                for _, row in df_daily.iterrows():
-                    t_date = pd.to_datetime(row["trade_date"])
-                    o, h, l, c = float(row["open_price"]), float(row["high_price"]), float(row["low_price"]), float(row["close_price"])
-                    hours = np.linspace(0, 1, 24)
-                    path = o + (h - o) * np.sin(np.pi * hours) + (c - o) * hours**2
-                    path = np.clip(path, min(o, l, c), max(o, h, c))
-                    path[-1] = c
-                    
-                    for hr in range(24):
-                        dt_stamp = t_date + pd.Timedelta(hours=hr)
-                        vol = int(tod_weights[hr] * 10000 + np.random.randint(50, 150))
-                        records.append({
-                            "datetime": dt_stamp,
-                            "close_price": path[hr],
-                            "volume": vol
-                        })
-                df_min = pd.DataFrame(records).set_index("datetime")
-                source_name = "Database Engine pikachu_v2 (Intraday Model)"
-                
-        if df_min is None or df_min.empty:
-            return dbc.Alert("Could not retrieve intraday tick data or daily OHLC history.", color="warning")
-            
-        df_min.index.name = 'datetime'
-        if 'close' in df_min.columns and 'close_price' not in df_min.columns:
-            df_min = df_min.rename(columns={'close': 'close_price'})
-            
-        if 'numEvents' in df_min.columns:
-            df_min['volume'] = df_min['numEvents']
-        elif 'volume' not in df_min.columns:
-            df_min['volume'] = 1
-            
-        df_min['volume'] = df_min['volume'].replace(0, 1)
+        df_min, source_name = _load_intraday_microstructure(
+            pair,
+            lookback_days,
+        )
         
         # 1. TOD Profile
         df_min['time'] = df_min.index.time
@@ -1080,7 +1097,11 @@ def compute_microstructure(n_clicks, pair, lookback_days):
             fig_vp
         ])
     except Exception as e:
-        return dbc.Alert(f"Error analyzing microstructure: {e}", color="danger")
+        return dbc.Alert(
+            f"Microstructure analysis is blocked: {e}. "
+            "No modeled intraday prices or volumes were substituted.",
+            color="danger",
+        )
 
 
 @callback(

@@ -1,10 +1,10 @@
-﻿import pandas as pd
+import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from typing import List, Dict, Any
 
 try:
-    from src.core.api_bloomberg import bdp
+    from src.data import dao
 except ImportError:
     bdp = None
 

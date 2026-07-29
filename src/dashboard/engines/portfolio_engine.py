@@ -3,91 +3,21 @@ portfolio_engine.py
 ===================
 Portfolio management engine.
 
-Connects to the pikachu_v2 MariaDB for portfolios, positions, and trades
-when available.  Falls back gracefully to in-memory defaults so the dashboard
-remains usable when the DB is offline.  MTM (mark-to-market) and risk
-metrics (VaR, greeks) are computed from real Bloomberg / Wind / AkShare /
-data_loader prices — no random or hard-coded data.
+Reads portfolios, positions, trades, and market history exclusively through
+the unified DAO. Missing portfolio or price data remains explicit; no random,
+hard-coded, or in-memory portfolio state is substituted.
 """
 
-import logging
 import datetime as dt
+import logging
 from typing import Dict, List, Optional, Any
 
 import numpy as np
 import pandas as pd
 
-from sqlalchemy import text
-
-from src.data.data_loader import data_loader
+from src.data import dao
 
 logger = logging.getLogger(__name__)
-
-
-DB_URL = "mysql+pymysql://Dbuser:Dbpw!23456@nas-cy:3307/pikachu_v2"
-TRADES_TABLE = "portfolio_trades"
-POSITIONS_TABLE = "portfolio_positions"
-PORTFOLIOS_TABLE = "portfolios"
-
-
-def _engine():
-    try:
-        from src.data.s_data_load import _get_engine
-        return _get_engine("D")
-    except Exception:
-        try:
-            from sqlalchemy import create_engine
-            return create_engine(DB_URL)
-        except Exception as exc:
-            logger.warning("portfolio_engine: could not build engine: %s", exc)
-            return None
-
-
-def _ensure_tables(engine) -> None:
-    if engine is None:
-        return
-    try:
-        with engine.begin() as conn:
-            conn.execute(text(f"""
-                CREATE TABLE IF NOT EXISTS {PORTFOLIOS_TABLE} (
-                    portfolio_id  INT AUTO_INCREMENT PRIMARY KEY,
-                    name          VARCHAR(120) NOT NULL UNIQUE,
-                    base_currency VARCHAR(8) DEFAULT 'USD',
-                    created_at    DATETIME DEFAULT CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """))
-            conn.execute(text(f"""
-                CREATE TABLE IF NOT EXISTS {POSITIONS_TABLE} (
-                    position_id   INT AUTO_INCREMENT PRIMARY KEY,
-                    portfolio_id  INT NOT NULL,
-                    ticker        VARCHAR(60) NOT NULL,
-                    asset_class   VARCHAR(40) DEFAULT 'Equity',
-                    quantity      DOUBLE NOT NULL DEFAULT 0,
-                    average_cost  DOUBLE NOT NULL DEFAULT 0,
-                    updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                    INDEX idx_portfolio (portfolio_id)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """))
-            conn.execute(text(f"""
-                CREATE TABLE IF NOT EXISTS {TRADES_TABLE} (
-                    trade_id     INT AUTO_INCREMENT PRIMARY KEY,
-                    portfolio_id INT NOT NULL,
-                    timestamp    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    ticker       VARCHAR(60) NOT NULL,
-                    trade_type   VARCHAR(10) NOT NULL,
-                    quantity     DOUBLE NOT NULL,
-                    price        DOUBLE NOT NULL,
-                    notes        TEXT,
-                    INDEX idx_portfolio (portfolio_id),
-                    INDEX idx_timestamp (timestamp)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            """))
-            conn.execute(text(f"""
-                INSERT IGNORE INTO {PORTFOLIOS_TABLE} (name, base_currency)
-                VALUES ('Global Macro Fund', 'USD')
-            """))
-    except Exception as exc:
-        logger.warning("portfolio_engine: ensure_tables failed: %s", exc)
 
 
 def parse_option_ticker(ticker: str) -> Optional[dict]:
@@ -137,55 +67,62 @@ def parse_swap_ticker(ticker: str) -> Optional[dict]:
 
 
 class PortfolioEngine:
-    def __init__(self, db_connection=None):
-        self.engine = db_connection or _engine()
-        _ensure_tables(self.engine)
+    def __init__(self, data_access=None):
+        self._dao = data_access or dao
+
+    def _history(self, tickers, start, end) -> pd.DataFrame:
+        result = self._dao.market.history(
+            symbols=tuple(tickers),
+            start=start.date() if hasattr(start, "date") else start,
+            end=end.date() if hasattr(end, "date") else end,
+            fields=("close_price",),
+        )
+        frame = result.require_usable()
+        if {"trade_date", "symbol", "close_price"}.issubset(frame.columns):
+            return (
+                frame.assign(trade_date=pd.to_datetime(frame["trade_date"]))
+                .pivot(index="trade_date", columns="symbol", values="close_price")
+                .sort_index()
+            )
+        return frame.copy()
 
     # ------------------------------------------------------------------
     # Portfolios
     # ------------------------------------------------------------------
     def get_portfolios(self) -> pd.DataFrame:
-        if self.engine is not None:
-            try:
-                df = pd.read_sql(
-                    text(f"SELECT portfolio_id, name, base_currency FROM {PORTFOLIOS_TABLE} ORDER BY name"),
-                    self.engine,
-                )
-                if not df.empty:
-                    return df
-            except Exception as exc:
-                logger.warning("get_portfolios: %s", exc)
-        return pd.DataFrame(
-            [{"portfolio_id": 1, "name": "Global Macro Fund", "base_currency": "USD"}]
-        )
+        try:
+            return self._dao.trading.portfolios().require_usable()
+        except Exception as exc:
+            logger.warning("get_portfolios: %s", exc)
+            return pd.DataFrame(
+                columns=["portfolio_id", "name", "base_currency"]
+            )
 
     def get_positions(self, portfolio_id: int) -> pd.DataFrame:
-        if self.engine is not None:
-            try:
-                df = pd.read_sql(
-                    text(f"""SELECT position_id, portfolio_id, ticker, asset_class,
-                                    quantity, average_cost
-                             FROM {POSITIONS_TABLE}
-                             WHERE portfolio_id = :pid"""),
-                    self.engine,
-                    params={"pid": int(portfolio_id)},
-                )
-                if not df.empty:
-                    return df
-            except Exception as exc:
-                logger.warning("get_positions: %s", exc)
-        return pd.DataFrame(
-            columns=["position_id", "portfolio_id", "ticker", "asset_class",
-                     "quantity", "average_cost"]
-        )
+        try:
+            return self._dao.trading.portfolio_positions(
+                int(portfolio_id)
+            ).require_usable()
+        except Exception as exc:
+            logger.warning("get_positions: %s", exc)
+            return pd.DataFrame(
+                columns=[
+                    "position_id",
+                    "portfolio_id",
+                    "ticker",
+                    "asset_class",
+                    "quantity",
+                    "average_cost",
+                ]
+            )
 
     # ------------------------------------------------------------------
     # Mark-to-Market
     # ------------------------------------------------------------------
     def mark_to_market(self, portfolio_id: int) -> pd.DataFrame:
         """
-        Compute MTM for every position using ``data_loader.get_history`` to
-        fetch the latest live price.  Returns a frame with
+        Compute MTM for every position using unified DAO market history.
+        Returns a frame with
         ``current_price``, ``market_value``, ``unrealized_pnl``,
         ``realized_pnl``, ``price_source`` columns.
         """
@@ -198,9 +135,9 @@ class PortfolioEngine:
         start_d = end_d - dt.timedelta(days=10)
 
         try:
-            px_df = data_loader.get_history(tickers, start_d, end_d, return_clean_names=False)
+            px_df = self._history(tickers, start_d, end_d)
         except Exception as exc:
-            logger.warning("mark_to_market: data_loader error: %s", exc)
+            logger.warning("mark_to_market: unified DAO history error: %s", exc)
             px_df = pd.DataFrame()
 
         cur_prices: Dict[str, float] = {}
@@ -411,8 +348,11 @@ class PortfolioEngine:
             
         if trade_spec:
             try:
-                # Instantiate once over a 90-day range to cache local parquet files in one DuckDB query
-                backtester = PortfolioBacktester(date_val - dt.timedelta(days=90), date_val)
+                backtester = PortfolioBacktester(
+                    date_val - dt.timedelta(days=90),
+                    date_val,
+                    data_access=self._dao,
+                )
                 
                 # Check for latest valid price within the range if date_val has missing curve data
                 res = None
@@ -482,7 +422,7 @@ class PortfolioEngine:
                 underlying_map[tk] = tk
 
         try:
-            px = data_loader.get_history(sorted(set(resolved_tickers)), start_d, end_d, return_clean_names=False)
+            px = self._history(sorted(set(resolved_tickers)), start_d, end_d)
         except Exception as exc:
             logger.warning("compute_marginal_var: %s", exc)
             px = pd.DataFrame()
@@ -564,7 +504,7 @@ class PortfolioEngine:
         tickers_full = sorted(set(resolved_tickers + [bench_ticker]))
 
         try:
-            px = data_loader.get_history(tickers_full, start_d, end_d, return_clean_names=False)
+            px = self._history(tickers_full, start_d, end_d)
         except Exception as exc:
             logger.warning("compute_greeks: %s", exc)
             px = pd.DataFrame()
@@ -664,7 +604,7 @@ class PortfolioEngine:
         end_d = dt.datetime.now()
         start_d = end_d - dt.timedelta(days=252)
         try:
-            px = data_loader.get_history(tickers, start_d, end_d, return_clean_names=False)
+            px = self._history(tickers, start_d, end_d)
             if px is None or px.empty:
                 return pd.DataFrame()
         except Exception:
@@ -729,82 +669,31 @@ class PortfolioEngine:
     # ------------------------------------------------------------------
     def add_trade(self, portfolio_id: int, ticker: str, trade_type: str,
                   quantity: float, price: float, notes: str = "") -> bool:
-        """
-        Persist a trade to MariaDB and update the position (FIFO average cost).
-        Returns True on success, False if neither DB writes nor in-memory
-        bookkeeping could be completed.
-        """
-        if self.engine is None:
-            st_warning = "Database unavailable — trade not recorded."
-            logger.warning(st_warning)
-            return False
-
+        """Persist a trade and its position update atomically through the DAO."""
         try:
-            with self.engine.begin() as conn:
-                conn.execute(
-                    text(f"""INSERT INTO {TRADES_TABLE}
-                             (portfolio_id, ticker, trade_type, quantity, price, notes)
-                             VALUES (:pid, :tk, :tt, :q, :p, :n)"""),
-                    {
-                        "pid": int(portfolio_id),
-                        "tk": ticker,
-                        "tt": trade_type,
-                        "q": float(quantity),
-                        "p": float(price),
-                        "n": notes,
-                    },
+            from src.data.access import PortfolioTradeRequest
+
+            result = self._dao.trading.record_portfolio_trade(
+                PortfolioTradeRequest(
+                    portfolio_id=int(portfolio_id),
+                    ticker=ticker,
+                    trade_type=trade_type,
+                    quantity=float(quantity),
+                    price=float(price),
+                    notes=notes,
                 )
-                existing = conn.execute(
-                    text(f"""SELECT quantity, average_cost FROM {POSITIONS_TABLE}
-                             WHERE portfolio_id = :pid AND ticker = :tk"""),
-                    {"pid": int(portfolio_id), "tk": ticker},
-                ).fetchone()
-                if existing is None:
-                    conn.execute(
-                        text(f"""INSERT INTO {POSITIONS_TABLE}
-                                 (portfolio_id, ticker, asset_class, quantity, average_cost)
-                                 VALUES (:pid, :tk, :ac, :q, :p)"""),
-                        {
-                            "pid": int(portfolio_id),
-                            "tk": ticker,
-                            "ac": "Equity",
-                            "q": float(quantity) if trade_type in ("BUY", "COVER") else -float(quantity),
-                            "p": float(price),
-                        },
-                    )
-                else:
-                    old_qty = float(existing[0] or 0.0)
-                    old_cost = float(existing[1] or 0.0)
-                    delta_qty = float(quantity) if trade_type in ("BUY", "COVER") else -float(quantity)
-                    new_qty = old_qty + delta_qty
-                    if trade_type in ("BUY", "COVER"):
-                        new_cost = (old_qty * old_cost + float(quantity) * float(price)) / (old_qty + float(quantity) or 1)
-                    else:
-                        new_cost = old_cost
-                    conn.execute(
-                        text(f"""UPDATE {POSITIONS_TABLE}
-                                 SET quantity = :q, average_cost = :p
-                                 WHERE portfolio_id = :pid AND ticker = :tk"""),
-                        {"q": new_qty, "p": new_cost, "pid": int(portfolio_id), "tk": ticker},
-                    )
-            return True
+            )
+            return result.records_updated >= 2
         except Exception as exc:
             logger.error("add_trade failed: %s", exc)
             return False
 
     def get_trades(self, portfolio_id: int, limit: int = 100) -> pd.DataFrame:
-        if self.engine is None:
-            return pd.DataFrame()
         try:
-            return pd.read_sql(
-                text(f"""SELECT trade_id, timestamp, ticker, trade_type, quantity, price, notes
-                         FROM {TRADES_TABLE}
-                         WHERE portfolio_id = :pid
-                         ORDER BY timestamp DESC
-                         LIMIT :lim"""),
-                self.engine,
-                params={"pid": int(portfolio_id), "lim": int(limit)},
-            )
+            return self._dao.trading.portfolio_trades(
+                int(portfolio_id),
+                int(limit),
+            ).require_usable()
         except Exception as exc:
             logger.warning("get_trades: %s", exc)
             return pd.DataFrame()

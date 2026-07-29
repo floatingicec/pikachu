@@ -43,11 +43,11 @@ def test_load_dates_uses_database_dates_when_available(monkeypatch):
     assert adapter.load_dates("WTI") == [date(2026, 7, 3), date(2026, 7, 2)]
 
 
-def test_load_dates_falls_back_to_today_without_database(monkeypatch):
+def test_load_dates_is_empty_without_database_dates(monkeypatch):
     adapter = CommodityCurveHubAdapter(today_fn=lambda: date(2026, 7, 4))
     monkeypatch.setattr(adapter, "_load_dates_frame", lambda commodity: pd.DataFrame())
 
-    assert adapter.load_dates("WTI") == [date(2026, 7, 4)]
+    assert adapter.load_dates("WTI") == []
 
 
 def test_load_snapshot_builds_curve_from_wide_database_row(monkeypatch):

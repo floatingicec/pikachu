@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 
 try:
-    from src.core.api_bloomberg import bdp
+    from src.data import dao
 except ImportError:
     bdp = None
 

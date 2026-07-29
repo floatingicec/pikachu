@@ -82,14 +82,14 @@ if (not dfcomb.equals(dfold)) and len(dfnew)>0:
         dfcomb.to_sql("DW",connection,if_exists='replace')
         toc = tm.time()
         logger.info(f'time used maria(write): {str(round((toc-tic),2))}s')
-    connection.close()
-    engine.dispose()
+connection.close()
+engine.dispose()
 
 
 logger.info('database operation ended')
 #
 
-import src.core.api_bloomberg as bw
+from src.data import dao
 hsi = bw.bdp("HSI Index","PX_LAST",[]).values.item(0,0)
 #histogram
 dfcomb['agglevel50'] = dfcomb['Call Level'].apply(lambda x: x//50*50)

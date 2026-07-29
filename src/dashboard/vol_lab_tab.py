@@ -31,10 +31,10 @@ def render_vol_lab_tab():
         with col2:
             if calibrate:
                 try:
-                    from src.data.data_loader import data_loader
+                    from src.data import dao
                     end_date = pd.Timestamp.today()
                     start_date = end_date - pd.Timedelta(days=30)
-                    df = data_loader.get_history([asset], start_date, end_date)
+                    df = dao.market.history(symbols=(asset,), start=start_date.date(), end=end_date.date()).require_usable()
                     current_price = df[asset].iloc[-1] if not df.empty and asset in df.columns else 100.0
                     
                     forward = current_price
@@ -110,12 +110,12 @@ def render_vol_lab_tab():
         st.header("Cross-Asset Volatility Regime")
         
         try:
-            from src.data.data_loader import data_loader
+            from src.data import dao
             end_date = pd.Timestamp.today()
             start_date = end_date - pd.Timedelta(days=365)
             # Fetch proxy volatility trackers
             tickers = ["VIX Index", "CVIX Index", "MOVE Index", "GVZ Index"]
-            df_vols = data_loader.get_history(tickers, start_date, end_date)
+            df_vols = dao.market.history(symbols=tuple(tickers), start=start_date.date(), end=end_date.date()).require_usable()
             
             eq_vols = df_vols["VIX Index"].ffill().fillna(15.0) / 100 if "VIX Index" in df_vols.columns else pd.Series(0.15, index=df_vols.index)
             fx_vols = df_vols["CVIX Index"].ffill().fillna(8.0) / 100 if "CVIX Index" in df_vols.columns else pd.Series(0.08, index=df_vols.index)
@@ -154,10 +154,10 @@ def render_vol_lab_tab():
         st.info("Skew richness scoring and RR/BF time series integrated from latest data")
         
         try:
-            from src.data.data_loader import data_loader
+            from src.data import dao
             end_date = pd.Timestamp.today()
             start_date = end_date - pd.Timedelta(days=120)
-            df_skew = data_loader.get_history(["EURUSD25R1M Curncy", "EURUSD25B1M Curncy"], start_date, end_date)
+            df_skew = dao.market.history(symbols=("EURUSD25R1M Curncy", "EURUSD25B1M Curncy"), start=start_date.date(), end=end_date.date()).require_usable()
             
             if not df_skew.empty:
                 fig = go.Figure()

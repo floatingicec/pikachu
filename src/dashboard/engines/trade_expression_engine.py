@@ -2,11 +2,80 @@ import pandas as pd
 import numpy as np
 import datetime as dt
 from typing import Dict, List, Any
-from src.data.data_loader import data_loader
+from src.data import dao
 
 class TradeExpressionEngine:
-    def __init__(self):
-        pass
+    def __init__(self, data_access=None):
+        self._dao = data_access or dao
+
+    def _history(self, asset: str, start_d: dt.datetime, end_d: dt.datetime):
+        result = self._dao.market.history(
+            symbols=(asset,),
+            start=start_d.date(),
+            end=end_d.date(),
+            fields=("close_price",),
+        )
+        frame = result.require_usable()
+        warnings = [warning.message for warning in result.warnings]
+        if {"trade_date", "symbol", "close_price"}.issubset(frame.columns):
+            series = (
+                frame.loc[frame["symbol"] == asset]
+                .assign(trade_date=lambda value: pd.to_datetime(value["trade_date"]))
+                .sort_values("trade_date")
+                .set_index("trade_date")["close_price"]
+            )
+        elif asset in frame.columns:
+            series = frame[asset]
+        else:
+            raise RuntimeError(
+                f"Unified DAO history did not contain the requested asset {asset}."
+            )
+        series = pd.to_numeric(series, errors="coerce").dropna()
+        if len(series) < 20:
+            raise RuntimeError(
+                f"Insufficient canonical history for {asset}: "
+                f"{len(series)} observations; at least 20 are required."
+            )
+        return series, warnings
+
+    def _fx_forward_rate(
+        self,
+        pair: str,
+        tenor: str,
+        as_of_date: dt.date,
+    ) -> tuple[float, list[str]]:
+        dates_result = self._dao.datasets.load(
+            "fx_forwards.dates",
+            filters={"pair": pair},
+        )
+        dates = dates_result.require_usable()
+        date_column = "as_of_date" if "as_of_date" in dates.columns else "val_date"
+        available = pd.to_datetime(dates[date_column], errors="coerce").dropna()
+        available = available[available.dt.date <= as_of_date]
+        if available.empty:
+            raise RuntimeError(
+                f"No canonical FX-forward snapshot is available for {pair} "
+                f"on or before {as_of_date}."
+            )
+        snapshot_date = available.max().date()
+        snapshot_result = self._dao.datasets.load(
+            "fx_forwards.snapshot",
+            filters={"pair": pair, "as_of_date": snapshot_date},
+        )
+        snapshot = snapshot_result.require_usable()
+        selected = snapshot[
+            snapshot["tenor"].astype(str).str.upper() == tenor.upper()
+        ]
+        if selected.empty:
+            raise RuntimeError(
+                f"Canonical FX-forward snapshot for {pair} has no {tenor} tenor."
+            )
+        warnings = [
+            warning.message
+            for result in (dates_result, snapshot_result)
+            for warning in result.warnings
+        ]
+        return float(selected.iloc[-1]["forward_rate"]), warnings
 
     def evaluate_expressions(self, view: str, asset: str, target_price: float, horizon_days: int) -> pd.DataFrame:
         """
@@ -15,26 +84,17 @@ class TradeExpressionEngine:
         # 1. Fetch current spot price
         end_d = dt.datetime.now()
         start_d = end_d - dt.timedelta(days=90)
-        try:
-            px = data_loader.get_history([asset], start_d, end_d, return_clean_names=False)
-        except Exception:
-            px = pd.DataFrame()
-            
-        if px is None or px.empty or asset not in px.columns:
-            # Revert to a safe fallback spot if loading fails
-            spot = target_price * 0.95 if view == 'bullish' else target_price * 1.05
-            vol = 0.20
-        else:
-            series = px[asset].dropna()
-            if series.empty:
-                spot = target_price * 0.95 if view == 'bullish' else target_price * 1.05
-                vol = 0.20
-            else:
-                spot = float(series.iloc[-1])
-                # Calculate historical volatility
-                vol = float(series.pct_change().std() * np.sqrt(252))
-                if pd.isna(vol) or vol <= 0:
-                    vol = 0.20
+        if view not in {"bullish", "bearish"}:
+            raise ValueError("view must be bullish or bearish")
+        if target_price <= 0 or horizon_days < 1:
+            raise ValueError("target_price and horizon_days must be positive")
+        series, data_warnings = self._history(asset, start_d, end_d)
+        spot = float(series.iloc[-1])
+        vol = float(series.pct_change().dropna().std() * np.sqrt(252))
+        if pd.isna(vol) or vol <= 0:
+            raise RuntimeError(
+                f"Canonical history for {asset} cannot produce a positive volatility."
+            )
 
         # 2. Spot calculation
         if view == 'bullish':
@@ -48,38 +108,28 @@ class TradeExpressionEngine:
         fwd_rate = spot
 
         if is_fx:
-            try:
-                from src.pricing.ir_curves import Currency, build_all_curves, get_fx_forward_points, DataSource
-                pair = asset.split()[0]
-                base_str = pair[:3]
-                quote_str = pair[3:6]
-                base_ccy = Currency(base_str)
-                quote_ccy = Currency(quote_str)
-                
-                try:
-                    cs = build_all_curves(source=DataSource.Database)
-                except Exception:
-                    cs = build_all_curves(source=DataSource.Sample)
-                
-                # Tenor mapping
-                if horizon_days <= 45:
-                    tenor = "1M"
-                elif horizon_days <= 105:
-                    tenor = "3M"
-                elif horizon_days <= 200:
-                    tenor = "6M"
-                else:
-                    tenor = "1Y"
-                
-                points, fwd_rate = get_fx_forward_points(cs, base_ccy, quote_ccy, tenor, spot)
-                fwd_cost = ((fwd_rate - spot) / spot) * 100.0
-            except Exception:
-                is_fx = False
-                
+            pair = asset.split()[0]
+            if horizon_days <= 45:
+                tenor = "1M"
+            elif horizon_days <= 105:
+                tenor = "3M"
+            elif horizon_days <= 200:
+                tenor = "6M"
+            else:
+                tenor = "1Y"
+            fwd_rate, forward_warnings = self._fx_forward_rate(
+                pair, tenor, end_d.date()
+            )
+            data_warnings.extend(forward_warnings)
+            fwd_cost = ((fwd_rate - spot) / spot) * 100.0
+
         if not is_fx:
             # Estimate from standard carry (risk free rate 5% - div yield 2%)
             fwd_cost = (0.05 - 0.02) * (horizon_days / 365.0) * 100.0
             fwd_rate = spot * (1.0 + (fwd_cost / 100.0))
+            data_warnings.append(
+                "Non-FX forward uses disclosed 5% funding and 2% dividend assumptions."
+            )
 
         if view == 'bullish':
             fwd_return = ((target_price - fwd_rate) / fwd_rate) * 100.0
@@ -172,11 +222,10 @@ class TradeExpressionEngine:
                 rr_return = (rr_net / abs(rr_price)) * 100.0 if abs(rr_price) > 0.01 else rr_net * 100.0
                 rr_sharpe = rr_return / (vol * 100.0 * option_leverage) if vol > 0 else 0.0
                 
-        except Exception as e:
-            # Fallback
-            opt_premium = vol * np.sqrt(horizon_days / 365.0) * 40.0
-            option_leverage = 100.0 / opt_premium if opt_premium > 0 else 5.0
-            option_return = (abs(spot_return) * option_leverage) - opt_premium
+        except Exception as exc:
+            raise RuntimeError(
+                f"Option pricing is unavailable for {asset}: {exc}"
+            ) from exc
 
         # 5. Sharpe calculations
         spot_sharpe = spot_return / (vol * 100.0) if vol > 0 else 0.0
@@ -231,6 +280,10 @@ class TradeExpressionEngine:
                 "Execution Price": round(opt_price if 'opt_price' in locals() else 0.0, 4)
             }
         ]
+        warning_text = "; ".join(dict.fromkeys(data_warnings))
+        for row in data:
+            row["Data Source"] = "Unified DAO"
+            row["Data Warnings"] = warning_text
         
         if spread_return != 0.0:
             data.append({
@@ -242,6 +295,8 @@ class TradeExpressionEngine:
                 "Execution Ticker": f"{opt_ticker} SPREAD",
                 "Execution Price": round(spread_price if 'spread_price' in locals() else 0.0, 4)
             })
+            data[-1]["Data Source"] = "Unified DAO"
+            data[-1]["Data Warnings"] = warning_text
             
         if rr_return != 0.0:
             data.append({
@@ -253,5 +308,7 @@ class TradeExpressionEngine:
                 "Execution Ticker": f"{opt_ticker} RR",
                 "Execution Price": round(rr_price if 'rr_price' in locals() else 0.0, 4)
             })
+            data[-1]["Data Source"] = "Unified DAO"
+            data[-1]["Data Warnings"] = warning_text
             
         return pd.DataFrame(data)

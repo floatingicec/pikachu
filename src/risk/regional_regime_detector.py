@@ -9,11 +9,11 @@ import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any
-from sqlalchemy import text
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
 
-from src.core.db_pool import get_pooled_engine
+from src.data import dao
+from src.data.access.types import AccessPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -46,33 +46,46 @@ SECTOR_ETFS = {
 }
 
 class RegionalRegimeDetector:
-    def __init__(self, window: int = 63):
+    def __init__(self, window: int = 63, *, data_access=dao):
         self.window = window
+        self._dao = data_access
 
-    @staticmethod
-    def _fetch_prices_from_db(symbols: List[str], lookback_days: int = 365) -> pd.DataFrame:
-        """Fetch daily prices for symbols from pikachu_v2 daily_prices."""
+    def _fetch_prices_from_db(
+        self,
+        symbols: List[str],
+        lookback_days: int = 365,
+    ) -> pd.DataFrame:
+        """Fetch complete canonical daily price histories through the DAO."""
         if not symbols:
             return pd.DataFrame()
-        try:
-            engine = get_pooled_engine("pikachu_v2")
-            sym_str = ", ".join([f"'{s}'" for s in symbols])
-            query = f"""
-                SELECT symbol, trade_date, close_price
-                FROM daily_prices
-                WHERE symbol IN ({sym_str})
-                  AND field LIKE '%OHLC%'
-                ORDER BY trade_date ASC
-            """
-            with engine.connect() as conn:
-                df = pd.read_sql_query(query, conn)
-            if df.empty:
-                return pd.DataFrame()
-            pivot = df.pivot(index="trade_date", columns="symbol", values="close_price").ffill().dropna(how="all")
-            return pivot.astype(float)
-        except Exception as e:
-            logger.error(f"Failed to fetch prices for symbols {symbols}: {e}")
-            return pd.DataFrame()
+        requested = tuple(symbols)
+        df = self._dao.market.history(
+            symbols=requested,
+            start=(datetime.today() - timedelta(days=lookback_days)).date(),
+            end=datetime.today().date(),
+            fields=("close_price",),
+            policy=AccessPolicy.ANALYSIS,
+        ).require_usable()
+        if not isinstance(df, pd.DataFrame) or df.empty:
+            raise RuntimeError("Canonical regional market history is empty")
+        missing = [symbol for symbol in requested if symbol not in df.columns]
+        if missing:
+            raise RuntimeError(
+                "Canonical regional market history is incomplete: "
+                + ", ".join(missing)
+            )
+        prices = (
+            df.loc[:, requested]
+            .apply(pd.to_numeric, errors="coerce")
+            .sort_index()
+            .ffill()
+            .dropna()
+        )
+        if prices.empty:
+            raise RuntimeError(
+                "Canonical regional market history has no complete observations"
+            )
+        return prices
 
     def compute_region_regime(self, region: str) -> Dict[str, Any]:
         """Compute PCA regime using real database prices."""

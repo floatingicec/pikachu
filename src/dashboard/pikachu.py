@@ -1546,7 +1546,7 @@ def render_bucket_risk():
     with col5:
         st.markdown("**Risk Metrics History:**")
         try:
-            from src.data.s_data_load import load_risk_metrics_duckdb
+            from src.data import dao
             risk_df = load_risk_metrics_duckdb(portfolio_id=portfolio, lookback_days=lookback)
             if not risk_df.empty:
                 fig = go.Figure()
@@ -1627,7 +1627,7 @@ def render_scenario_whatif():
         
         if st.button("🔄 Sync to DuckDB"):
             try:
-                from src.data.s_data_load import sync_riskv_to_duckdb
+                from src.data import dao
                 sync_riskv_to_duckdb()
                 st.success("Synced to DuckDB!")
             except Exception as e:
@@ -1646,8 +1646,9 @@ def render_signal_ensemble():
     with col1:
         st.markdown("**Strategy Performance:**")
         try:
-            from src.strategies.signal_db import get_strategy_performance
-            perf_df = get_strategy_performance()
+            from src.data import dao
+
+            perf_df = dao.trading.performance().require_usable()
             if not perf_df.empty:
                 st.dataframe(perf_df, width='stretch')
             else:
@@ -1659,8 +1660,9 @@ def render_signal_ensemble():
         st.markdown("**Active Signals:**")
         signals_df = pd.DataFrame()
         try:
-            from src.strategies.signal_db import get_active_signals
-            signals_df = get_active_signals()
+            from src.data import dao
+
+            signals_df = dao.trading.signals().require_usable()
             if not signals_df.empty:
                 st.dataframe(signals_df.head(10), width='stretch')
             else:

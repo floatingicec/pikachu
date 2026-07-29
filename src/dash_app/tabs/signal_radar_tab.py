@@ -1,11 +1,11 @@
-﻿import dash
+import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
 import pandas as pd
 import json
 import os
 from pathlib import Path
-from src.data.data_loader import data_loader
+from src.data import dao
 from src.dashboard.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
@@ -212,7 +212,7 @@ def render_live_signals(n_clicks):
                     from src.strategies.krw_flow_basket import KRWFlowBasketSignal
                     engine = KRWFlowBasketSignal(rolling_window=lookback)
                     tickers = [target] + engine.basket_tickers
-                    df = data_loader.get_history(tickers, start_date, end_date, return_clean_names=False)
+                    df = dao.market.history(symbols=tuple(tickers), start=start_date.date(), end=end_date.date()).require_usable()
                     if not df.empty:
                         df_clean = engine.preprocess_data(df)
                         res = engine.calculate_residuals_ridge(df_clean)
@@ -223,7 +223,7 @@ def render_live_signals(n_clicks):
                             if std_val > 0:
                                 z_score = (current_val - mean_val) / std_val
                 else:
-                    df = data_loader.get_history([target], start_date, end_date, return_clean_names=False)
+                    df = dao.market.history(symbols=(target,), start=start_date.date(), end=end_date.date()).require_usable()
                     if not df.empty and target in df.columns:
                         series = df[target].dropna()
                         if len(series) > lookback // 2:

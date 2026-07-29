@@ -1,7 +1,52 @@
 import pandas as pd
+import numpy as np
 import datetime as _dt
-import src.core.api_bloomberg as bw
+from src.data import dao
 from src.risk.market_driver_engine import MarketDriverEngine
+
+
+def _load_close_history(
+    symbols,
+    start,
+    end,
+    *,
+    data_access=None,
+) -> pd.DataFrame:
+    """Load and pivot canonical close history for a complete symbol set."""
+    data_access = data_access or dao
+    frame = data_access.market.history(
+        symbols=tuple(symbols),
+        start=start,
+        end=end,
+        fields=("close_price",),
+    ).require_usable()
+    required = {"trade_date", "symbol", "close_price"}
+    missing_columns = sorted(required.difference(frame.columns))
+    if missing_columns:
+        raise RuntimeError(
+            "Canonical macro history is missing required columns: "
+            + ", ".join(missing_columns)
+        )
+    prices = (
+        frame.assign(trade_date=pd.to_datetime(frame["trade_date"]))
+        .pivot_table(
+            index="trade_date",
+            columns="symbol",
+            values="close_price",
+            aggfunc="last",
+        )
+        .sort_index()
+    )
+    missing_symbols = [
+        symbol for symbol in symbols if symbol not in prices.columns
+    ]
+    if missing_symbols:
+        raise RuntimeError(
+            "Canonical macro history is missing required symbols: "
+            + ", ".join(missing_symbols)
+        )
+    return prices.loc[:, list(symbols)].apply(pd.to_numeric, errors="coerce")
+
 
 class MacroMonitorEngine:
     CYCLE_COUNTRY_CONTEXT = {
@@ -233,87 +278,236 @@ class MacroMonitorEngine:
         return MacroMonitorEngine.build_cycle_map(fci_df, regime_df, ff_df, country_code=country_code)
 
     @staticmethod
-    def get_regime_probabilities(lookback_days: int) -> pd.DataFrame:
-        from src.strategies.regime_model import get_regime_probabilities
-        return get_regime_probabilities(lookback_days)
+    def get_regime_probabilities(
+        lookback_days: int,
+        *,
+        data_access=None,
+        as_of=None,
+    ) -> pd.DataFrame:
+        """Estimate market-proxy regimes from canonical daily history."""
+        symbols = (
+            "SPX Index",
+            "HYG US Equity",
+            "VIX Index",
+            "USGG10YR Index",
+        )
+        end_date = as_of or _dt.date.today()
+        start_date = end_date - _dt.timedelta(
+            days=max(500, int(lookback_days) * 3)
+        )
+        try:
+            prices = _load_close_history(
+                symbols,
+                start_date,
+                end_date,
+                data_access=data_access,
+            ).dropna()
+            if len(prices) < 60:
+                return pd.DataFrame()
+
+            features = pd.DataFrame(index=prices.index)
+            features["Equity"] = prices["SPX Index"].pct_change(21)
+            features["Credit"] = prices["HYG US Equity"].pct_change(21)
+            features["Volatility"] = -prices["VIX Index"].pct_change(21)
+            features["Rates"] = prices["USGG10YR Index"].pct_change(21)
+            features = features.dropna()
+            if len(features) < 30:
+                return pd.DataFrame()
+
+            minimum = min(60, len(features))
+            means = features.rolling(126, min_periods=minimum).mean()
+            deviations = (
+                features.rolling(126, min_periods=minimum)
+                .std()
+                .replace(0.0, np.nan)
+            )
+            zscores = ((features - means) / deviations).replace(
+                [np.inf, -np.inf],
+                np.nan,
+            )
+            zscores = zscores.fillna(0.0)
+            risk = zscores[["Equity", "Credit", "Volatility"]].mean(axis=1)
+            rates = zscores["Rates"]
+            scores = pd.DataFrame(
+                {
+                    "Recovery": 0.8 * risk - 0.3 * rates,
+                    "Expansion": risk + 0.3 * rates,
+                    "Slowdown": -0.5 * risk + 0.5 * rates,
+                    "Contraction": -risk - 0.2 * rates,
+                },
+                index=zscores.index,
+            )
+            values = scores.to_numpy()
+            exp_values = np.exp(values - values.max(axis=1, keepdims=True))
+            probabilities = exp_values / exp_values.sum(
+                axis=1,
+                keepdims=True,
+            )
+            result = pd.DataFrame(
+                probabilities,
+                index=scores.index,
+                columns=scores.columns,
+            )
+            result["Dominant_Regime"] = result.idxmax(axis=1)
+            return result.tail(int(lookback_days))
+        except Exception:
+            return pd.DataFrame()
 
     @staticmethod
-    def get_fci_data(lookback_days: int) -> pd.DataFrame:
-        from src.strategies.fci_model import get_fci_data
-        return get_fci_data(lookback_days)
+    def get_fci_data(
+        lookback_days: int,
+        *,
+        data_access=None,
+        as_of=None,
+    ) -> pd.DataFrame:
+        """Build an FCI from canonical rates, credit, equity, and FX proxies."""
+        symbols = (
+            "USGG2YR Index",
+            "USGG10YR Index",
+            "LF98OAS Index",
+            "SPX Index",
+            "DXY Curncy",
+        )
+        end_date = as_of or _dt.date.today()
+        start_date = end_date - _dt.timedelta(
+            days=max(500, int(lookback_days) * 3)
+        )
+        try:
+            prices = _load_close_history(
+                symbols,
+                start_date,
+                end_date,
+                data_access=data_access,
+            ).dropna()
+            if len(prices) < 60:
+                return pd.DataFrame()
+
+            minimum = min(60, len(prices))
+            means = prices.rolling(252, min_periods=minimum).mean()
+            deviations = (
+                prices.rolling(252, min_periods=minimum)
+                .std()
+                .replace(0.0, np.nan)
+            )
+            zscores = ((prices - means) / deviations).replace(
+                [np.inf, -np.inf],
+                np.nan,
+            )
+            contributions = pd.DataFrame(index=prices.index)
+            contributions["Short_Rates_Contrib"] = (
+                0.25 * zscores["USGG2YR Index"]
+            )
+            contributions["Long_Rates_Contrib"] = (
+                0.25 * zscores["USGG10YR Index"]
+            )
+            contributions["Credit_Contrib"] = (
+                0.25 * zscores["LF98OAS Index"]
+            )
+            contributions["Equity_Contrib"] = (
+                -0.15 * zscores["SPX Index"]
+            )
+            contributions["FX_Contrib"] = 0.10 * zscores["DXY Curncy"]
+            contributions = contributions.dropna()
+            if contributions.empty:
+                return pd.DataFrame()
+            contributions.insert(0, "FCI", contributions.sum(axis=1))
+            return contributions.tail(int(lookback_days))
+        except Exception:
+            return pd.DataFrame()
 
     @staticmethod
-    def fetch_fed_funds_futures() -> pd.DataFrame:
-        """Fetch Fed Funds Futures implied policy rates."""
-        # FF1 Comdty through FF12 Comdty
-        tickers = [f"FF{i} Comdty" for i in range(1, 13)]
-        
-        # 100 - Price = Implied Rate for Fed Funds
-        df = bw.bdp(tickers, ["PX_LAST"])
-        if df is not None and not df.empty:
-            df["Implied Rate"] = 100 - df["PX_LAST"]
-            df["Contract"] = df.index
-            return df[["Contract", "Implied Rate", "PX_LAST"]]
-        return pd.DataFrame()
+    def fetch_fed_funds_futures(
+        *,
+        data_access=None,
+        as_of=None,
+    ) -> pd.DataFrame:
+        """Load a complete Fed Funds futures curve through the unified DAO."""
+        tickers = tuple(f"FF{i} Comdty" for i in range(1, 13))
+        end_date = as_of or _dt.date.today()
+        start_date = end_date - _dt.timedelta(days=14)
+        try:
+            prices = _load_close_history(
+                tickers,
+                start_date,
+                end_date,
+                data_access=data_access,
+            )
+            latest = prices.ffill().iloc[-1]
+            if latest.isna().any():
+                return pd.DataFrame()
+            result = pd.DataFrame(
+                {
+                    "Contract": tickers,
+                    "Implied Rate": [100.0 - latest[ticker] for ticker in tickers],
+                    "PX_LAST": [latest[ticker] for ticker in tickers],
+                }
+            )
+            return result
+        except Exception:
+            return pd.DataFrame()
 
     @staticmethod
-    def fetch_inflation_metrics() -> pd.DataFrame:
-        """Fetch US CPI and Wage Growth metrics."""
-        tickers = [
+    def fetch_inflation_metrics(
+        *,
+        data_access=None,
+        as_of=None,
+    ) -> pd.DataFrame:
+        """Load CPI and wage-growth history through the unified DAO."""
+        tickers = (
             "USCPI YoY Index",    # US CPI YoY
             "USCPCore YoY Index", # US Core CPI YoY
             "AHE YOY% Index",     # Average Hourly Earnings YoY
             "ECCPEYOY Index",     # Eurozone CPI YoY
-        ]
-        end_date = _dt.datetime.now()
+        )
+        end_date = as_of or _dt.date.today()
         start_date = end_date - _dt.timedelta(days=730)
-        df = bw.bdh(tickers, ["PX_LAST"], start_date, end_date)
-        if df is not None and not df.empty:
-            # Resample to monthly end to align prints
+        try:
+            prices = _load_close_history(
+                tickers,
+                start_date,
+                end_date,
+                data_access=data_access,
+            )
             freq = 'ME' if pd.__version__ >= '2.2.0' else 'M'
-            df = df.resample(freq).last().dropna(how='all')
-            return df.tail(12).sort_index(ascending=False) # Last 12 months
-        return pd.DataFrame()
+            return (
+                prices.resample(freq)
+                .last()
+                .dropna(how="all")
+                .tail(12)
+                .sort_index(ascending=False)
+            )
+        except Exception:
+            return pd.DataFrame()
 
     @staticmethod
-    def compute_market_drivers(target_asset: str, window_size: int) -> pd.DataFrame:
+    def compute_market_drivers(
+        target_asset: str,
+        window_size: int,
+        *,
+        data_access=None,
+        as_of=None,
+    ) -> pd.DataFrame:
         """
         Fetches historical data for target_asset and macro factors, computes returns,
         and runs variance decomposition.
         """
         engine = MarketDriverEngine()
-        end_date = _dt.datetime.now()
+        end_date = as_of or _dt.date.today()
         start_date = end_date - _dt.timedelta(days=730)  # 2 years back
-        
-        # Fetch Target Data
-        df_target_raw = bw.bdh(target_asset, ["PX_LAST"], start_date, end_date)
-        if df_target_raw is None or df_target_raw.empty:
-            raise ValueError(f"Could not fetch data for target: {target_asset}")
-            
-        # Calculate target returns
-        df_target = df_target_raw["PX_LAST"].pct_change().dropna()
-        
-        # Fetch Factor Data
+
         factors = engine.default_factors
         factor_tickers = list(factors.values())
-        df_factors_raw = bw.bdh(factor_tickers, ["PX_LAST"], start_date, end_date)
-        
-        if df_factors_raw is None or df_factors_raw.empty:
-            raise ValueError("Could not fetch data for macro factors.")
-            
-        # Process Factor Data
+        prices = _load_close_history(
+            [target_asset, *factor_tickers],
+            start_date,
+            end_date,
+            data_access=data_access,
+        )
+        df_target = prices[target_asset].pct_change().dropna()
+
         factor_returns = pd.DataFrame()
         for name, ticker in factors.items():
-            if ticker in df_factors_raw.columns.get_level_values(0):
-                if isinstance(df_factors_raw.columns, pd.MultiIndex):
-                    price_series = df_factors_raw[ticker]["PX_LAST"]
-                else:
-                    price_series = df_factors_raw[ticker]
-            elif ticker in df_factors_raw.columns:
-                price_series = df_factors_raw[ticker]
-            else:
-                continue
-                
+            price_series = prices[ticker]
             # VIX/Yields: absolute change, others: pct_change
             if "USGG" in ticker or "VIX" in ticker:
                 factor_returns[name] = price_series.diff()

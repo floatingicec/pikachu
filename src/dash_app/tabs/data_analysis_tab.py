@@ -10,10 +10,9 @@ import pandas as pd
 import plotly.graph_objects as go
 
 from src.dash_app.app import app
-from src.core.dao import get_dashboard_dao
+from src.data import dao
 from src.dashboard.engines.data_analysis_engine import DataAnalysisEngine
 
-dao = get_dashboard_dao()
 engine = DataAnalysisEngine()
 
 SAMPLE_MODES = [
@@ -54,6 +53,8 @@ def layout():
                 dbc.Input(id="da-limit", type="number", value=2000, min=100, max=50000, step=100),
             ], md=2),
         ], className="mb-3"),
+        html.Div(id="da-database-catalog-status"),
+        html.Div(id="da-table-catalog-status"),
 
         dbc.Row([
             dbc.Col([
@@ -83,27 +84,71 @@ def layout():
 @callback(
     Output("da-database", "options"),
     Output("da-database", "value"),
+    Output("da-database-catalog-status", "children"),
     Input("da-source", "value"),
 )
 def populate_databases(source):
     if source != "db":
-        return [], None
-    dbs = dao.get_databases()
+        return [], None, html.Div()
+    try:
+        dbs = dao.admin.databases().require_usable()
+    except Exception:
+        return (
+            [_unavailable_option("Database catalog unavailable")],
+            None,
+            dbc.Alert(
+                "Database catalog unavailable from the unified DAO. "
+                "Database-backed analysis is blocked; review Data Hub warnings.",
+                color="danger",
+            ),
+        )
     opts = [{"label": db, "value": db} for db in dbs]
-    return opts, opts[0]["value"] if opts else None
+    if not opts:
+        return [], None, dbc.Alert(
+            "The unified DAO returned an empty database catalog. "
+            "Database-backed analysis is blocked.",
+            color="warning",
+        )
+    return opts, opts[0]["value"], html.Div()
 
 
 @callback(
     Output("da-table", "options"),
     Output("da-table", "value"),
+    Output("da-table-catalog-status", "children"),
     Input("da-database", "value"),
 )
 def populate_tables(db_name):
     if not db_name:
-        return [], None
-    tables = dao.get_tables(db_name)
+        return [], None, html.Div()
+    try:
+        tables = dao.admin.tables(db_name).require_usable()
+    except Exception:
+        return (
+            [_unavailable_option("Table catalog unavailable")],
+            None,
+            dbc.Alert(
+                f"Table catalog unavailable for {db_name} from the unified DAO. "
+                "Database-backed analysis is blocked.",
+                color="danger",
+            ),
+        )
     opts = [{"label": t, "value": t} for t in tables]
-    return opts, opts[0]["value"] if opts else None
+    if not opts:
+        return [], None, dbc.Alert(
+            f"The unified DAO returned no tables for {db_name}. "
+            "Database-backed analysis is blocked.",
+            color="warning",
+        )
+    return opts, opts[0]["value"], html.Div()
+
+
+def _unavailable_option(label):
+    return {
+        "label": f"{label} — review Data Hub warnings",
+        "value": "__unavailable__",
+        "disabled": True,
+    }
 
 
 @callback(
@@ -139,12 +184,11 @@ def load_data(n_clicks, source, db_name, table_name, limit):
     if source == "db":
         if not db_name or not table_name:
             return None, dbc.Alert("Select a database and table.", color="warning")
-        try:
-            df = dao.load_data_from_db(db_name, table_name, limit or 2000)
-            if df.empty:
-                df = dao.get_table_data(db_name, table_name, limit or 2000, 0)
-        except Exception:
-            df = dao.get_table_data(db_name, table_name, limit or 2000, 0)
+        df = dao.admin.browse(
+            database=db_name,
+            table=table_name,
+            limit=limit or 2000,
+        ).require_usable()
         if df.empty:
             return None, dbc.Alert("No data returned from DataHub.", color="warning")
         msg = dbc.Alert(f"Loaded {len(df)} rows from {db_name}.{table_name} via DataHub.", color="success")
@@ -181,8 +225,11 @@ def show_preview(df):
     Input("da-analysis-type", "value"),
 )
 def render_analysis_controls(analysis_type):
-    if analysis_type == "Risk Scoring (VAR)":
-        return html.Div([
+    def visibility(mode):
+        return {"display": "block" if analysis_type == mode else "none"}
+
+    return html.Div([
+        html.Div([
             html.H5("VAR Risk Scoring"),
             dbc.Row([
                 dbc.Col([
@@ -205,10 +252,8 @@ def render_analysis_controls(analysis_type):
                     dbc.Button("Calculate Risk Scores", id="da-var-btn", color="primary", className="w-100 mt-4"),
                 ], md=4),
             ]),
-        ])
-
-    elif analysis_type == "Historical Event Analysis":
-        return html.Div([
+        ], style=visibility("Risk Scoring (VAR)")),
+        html.Div([
             html.H5("Historical Event Analysis"),
             dbc.Row([
                 dbc.Col([
@@ -230,10 +275,8 @@ def render_analysis_controls(analysis_type):
                     dbc.Button("Run Analysis", id="da-event-btn", color="primary", className="w-100 mt-4"),
                 ], md=3),
             ]),
-        ])
-
-    elif analysis_type == "Momentum Analysis":
-        return html.Div([
+        ], style=visibility("Historical Event Analysis")),
+        html.Div([
             html.H5("Momentum Analysis"),
             dbc.Row([
                 dbc.Col([
@@ -256,10 +299,8 @@ def render_analysis_controls(analysis_type):
                     dbc.Button("Calculate Momentum", id="da-mom-btn", color="primary", className="w-100 mt-4"),
                 ], md=4),
             ]),
-        ])
-
-    elif analysis_type == "Stress Test":
-        return html.Div([
+        ], style=visibility("Momentum Analysis")),
+        html.Div([
             html.H5("Stress Test"),
             dbc.Row([
                 dbc.Col([
@@ -271,9 +312,8 @@ def render_analysis_controls(analysis_type):
                     dbc.Button("Run Stress Test", id="da-stress-btn", color="primary", className="w-100 mt-4"),
                 ], md=3),
             ]),
-        ])
-
-    return html.Div()
+        ], style=visibility("Stress Test")),
+    ])
 
 
 @callback(

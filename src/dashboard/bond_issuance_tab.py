@@ -67,7 +67,7 @@ def _fetch_akshare_calendar() -> Optional[pd.DataFrame]:
 
 def _wind_edb_indicator(ticker: str, start_date, end_date) -> pd.DataFrame:
     try:
-        from src.data.windpy_wrapper import fetch_edb
+        from src.data import dao
         return fetch_edb(ticker, start_date, end_date)
     except Exception as exc:
         logger.debug("Wind EDB fetch failed for %s: %s", ticker, exc)

@@ -1,5 +1,4 @@
 # -*- coding: utf-8 -*-
-import sqlalchemy
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
@@ -7,6 +6,7 @@ import logging
 
 # Overlapping/importing existing modules
 from src.data.s_data_analysis import s_data_analysis
+from src.data import dao
 
 # Try importing quantstats for world-class metrics, fallback to local computations
 try:
@@ -22,10 +22,38 @@ class EventStudyEngine:
     World-Class Multi-Asset Event Study Trade Valuation Engine.
     Values trade paths including Spot returns and custom Carry/Roll curves.
     """
-    def __init__(self, db_port: int = 3307):
-        self.db_url = f"mysql+pymysql://Dbuser:Dbpw!23456@nas-cy:{db_port}/daily_data"
-        self.engine = sqlalchemy.create_engine(self.db_url)
-        self.pikachu_engine = sqlalchemy.create_engine(f"mysql+pymysql://Dbuser:Dbpw!23456@nas-cy:{db_port}/pikachu_v2")
+    def __init__(self, data_access=None):
+        self._dao = data_access or dao
+
+    @staticmethod
+    def _normalize_history(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
+        date_column = "trade_date" if "trade_date" in frame.columns else "datetime"
+        if date_column not in frame.columns or "close_price" not in frame.columns:
+            raise ValueError(
+                "Unified DAO history must include trade_date/datetime and close_price."
+            )
+        normalized = frame.copy()
+        if "symbol" in normalized.columns:
+            normalized = normalized[normalized["symbol"] == symbol]
+        normalized[date_column] = pd.to_datetime(normalized[date_column])
+        return (
+            normalized.rename(
+                columns={date_column: "datetime", "close_price": "close"}
+            )
+            .set_index("datetime")
+            .sort_index()[["close"]]
+        )
+
+    def _market_history(self, symbol: str, start, end) -> tuple[pd.DataFrame, list[str]]:
+        result = self._dao.market.history(
+            symbols=(symbol,),
+            start=start,
+            end=end,
+            fields=("close_price",),
+        )
+        frame = result.require_usable()
+        warnings = [warning.message for warning in result.warnings]
+        return self._normalize_history(frame, symbol), warnings
 
     def _get_table_names(self, asset_class: str, ticker: str) -> tuple[str, str]:
         """
@@ -79,22 +107,41 @@ class EventStudyEngine:
         """
         Runs the multi-asset event study, calculating exact daily PnL vectors.
         """
-        spot_table_raw, fwd_table_raw = self._get_table_names(asset_class, ticker)
-        from src.data.s_data_load import validate_identifier
-        spot_table = validate_identifier(spot_table_raw)
-        fwd_table = validate_identifier(fwd_table_raw)
+        spot_symbol, fwd_symbol = self._get_table_names(asset_class, ticker)
+        warnings: list[str] = []
+        if not trigger_dates:
+            return {"success": False, "msg": "At least one trigger date is required."}
+        parsed_trigger_dates = [pd.to_datetime(value) for value in trigger_dates]
+        query_start = (min(parsed_trigger_dates) - timedelta(days=10)).date()
+        query_end = (
+            max(parsed_trigger_dates)
+            + timedelta(days=holding_months * 30 + 10)
+        ).date()
         
-        # 1. Load spot prices from database
+        # 1. Load spot prices exclusively through the unified DAO.
         try:
-            spot_df = pd.read_sql(f"SELECT datetime, close_price as close FROM `{spot_table}` ORDER BY datetime ASC", self.engine)
-            spot_df["datetime"] = pd.to_datetime(spot_df["datetime"])
-            spot_df = spot_df.set_index("datetime").sort_index()
+            spot_df, spot_warnings = self._market_history(
+                spot_symbol, query_start, query_end
+            )
+            warnings.extend(spot_warnings)
         except Exception as e:
-            logger.error(f"Failed to load spot table {spot_table}: {e}")
-            return {"success": False, "msg": f"Spot table {spot_table} not found: {e}"}
+            logger.error("Unified DAO market history failed for %s: %s", spot_symbol, e)
+            return {
+                "success": False,
+                "msg": (
+                    f"Unified DAO market history is unavailable for {spot_symbol}. "
+                    "The event study is blocked."
+                ),
+            }
 
         if spot_df.empty:
-            return {"success": False, "msg": f"Spot data in {spot_table} is empty."}
+            return {
+                "success": False,
+                "msg": (
+                    f"Unified DAO returned no spot history for {spot_symbol}. "
+                    "The event study is blocked."
+                ),
+            }
 
         # 2. Load Carry/Roll/Fwd prices based on Asset Class
         carry_df = pd.DataFrame()
@@ -102,21 +149,29 @@ class EventStudyEngine:
         
         if ac == "fx":
             try:
-                carry_df = pd.read_sql(
-                    "SELECT analysis_date, carry_bps FROM fx_carry_analysis WHERE pair = :pair ORDER BY analysis_date ASC",
-                    self.pikachu_engine,
-                    params={"pair": ticker}
+                carry_result = self._dao.datasets.load(
+                    "analytics.fx_carry.history",
+                    filters={"start_date": query_start},
                 )
+                carry_df = carry_result.require_usable().copy()
+                warnings.extend(warning.message for warning in carry_result.warnings)
+                if "pair" in carry_df.columns:
+                    carry_df = carry_df[carry_df["pair"] == ticker]
                 carry_df["analysis_date"] = pd.to_datetime(carry_df["analysis_date"])
                 carry_df = carry_df.set_index("analysis_date").sort_index()
             except Exception as e:
-                logger.warning(f"Could not load carry history for FX {ticker}: {e}")
+                logger.warning("Unified DAO carry history failed for %s: %s", ticker, e)
+                carry_df = pd.DataFrame()
+                warnings.append(
+                    f"Carry history is unavailable for {ticker}; roll P&L is excluded."
+                )
         elif ac in ["commodities", "equities"]:
             # Roll yield computed from front vs second-month futures spread
             try:
-                fwd_df = pd.read_sql(f"SELECT datetime, close_price as close FROM `{fwd_table}` ORDER BY datetime ASC", self.engine)
-                fwd_df["datetime"] = pd.to_datetime(fwd_df["datetime"])
-                fwd_df = fwd_df.set_index("datetime").sort_index()
+                fwd_df, fwd_warnings = self._market_history(
+                    fwd_symbol, query_start, query_end
+                )
+                warnings.extend(fwd_warnings)
                 
                 # Align dates and compute daily spread in points
                 aligned = spot_df.join(fwd_df, lsuffix="_spot", rsuffix="_fwd").dropna()
@@ -124,7 +179,11 @@ class EventStudyEngine:
                 aligned["carry_bps"] = ((aligned["close_spot"] - aligned["close_fwd"]) / aligned["close_spot"]) * 365.0 * 100.0
                 carry_df = aligned[["carry_bps"]].rename_axis("analysis_date")
             except Exception as e:
-                logger.warning(f"Failed to load futures roll for {ticker}: {e}")
+                logger.warning("Unified DAO futures roll failed for %s: %s", ticker, e)
+                carry_df = pd.DataFrame()
+                warnings.append(
+                    f"Forward history is unavailable for {ticker}; roll P&L is excluded."
+                )
 
         # Direction coefficient
         dir_coef = 1.0 if direction.lower() == "long" else -1.0
@@ -181,8 +240,6 @@ class EventStudyEngine:
                     day_carry_bps = 0.0
                     if prev_dt in carry_df.index:
                         day_carry_bps = float(carry_df.loc[prev_dt, "carry_bps"])
-                    else:
-                        day_carry_bps = 150.0  # Default fallback 150 bps carry
                         
                     days_jump = (curr_dt - prev_dt).days
                     cum_carry_bps += (day_carry_bps / 365.0) * days_jump * dir_coef * cut_spread_mult
@@ -275,6 +332,8 @@ class EventStudyEngine:
 
         return {
             "success": True,
+            "data_source": "unified_dao",
+            "warnings": warnings,
             "results_df": df_results,
             "summary": {
                 "Total Trades": len(df_results),

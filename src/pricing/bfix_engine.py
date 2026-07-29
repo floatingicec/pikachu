@@ -54,14 +54,14 @@ def get_bfix_tickers() -> dict:
         
     return tickers
 
-def update_bfix_db(target_date: Optional[Any] = None) -> bool:
+def update_bfix_db(target_date: Optional[Any] = None, *, data_access=None):
     """
-    Fetch F043 (yesterday 16:30) and F193 (today 07:30) from Bloomberg and store in CFETS SQL DB.
-    Includes NDF fallback if missing.
+    Refresh F043/F193 inputs through the DAO and publish a complete snapshot.
     """
-    import src.core.api_bloomberg as bw
-    from sqlalchemy import create_engine, text
-    from src.core.cfg_base import sql_string
+    from src.data import dao
+    from src.data.access import BfixPriceRecord, BfixSnapshotPublishRequest
+
+    access = data_access or dao
     
     if target_date is None:
         target_date = datetime.now().date()
@@ -82,106 +82,101 @@ def update_bfix_db(target_date: Optional[Any] = None) -> bool:
         
     tickers_list = list(all_tickers)
     
-    try:
-        # Fetch using BDH to bypass BQL limits
-        # Get last 5 days to ensure we have a valid fixing even on Mondays/holidays
-        start_d = target_date - pd.Timedelta(days=5)
-        df_bbg = bw.bdh(tickers_list, 'PX_LAST', start_d, target_date)
-        
-        if df_bbg is None or df_bbg.empty:
-            logger.error("update_bfix_db: Bloomberg BDH fetch failed or empty.")
-            return False
-            
-        # Get the most recent available price for each ticker
-        # Forward fill any missing values within the 5-day window, then take the last row
-        latest_prices = df_bbg.ffill().iloc[-1]
-        price_dict = latest_prices.to_dict()
-        
-        # Prepare records for DB
-        records = []
-        for ccy, ts in tickers_map.items():
-            base_t = ts['base']
-            curr_t = ts['curr']
-            
-            p_base = price_dict.get(base_t, None)
-            p_curr = price_dict.get(curr_t, None)
-            
-            is_ndf = False
-            
-            # Holiday fallback to NDF
-            if (pd.isna(p_base) or pd.isna(p_curr)) and ccy in NDF_FALLBACK_MAPPING:
-                ndf_t = NDF_FALLBACK_MAPPING[ccy]
-                ndf_px = price_dict.get(ndf_t, None)
-                if not pd.isna(ndf_px):
-                    if pd.isna(p_base): p_base = ndf_px
-                    if pd.isna(p_curr): p_curr = ndf_px
-                    is_ndf = True
-                    
-            if pd.isna(p_base): p_base = 0.0
-            if pd.isna(p_curr): p_curr = 0.0
-            
-            records.append({
-                'date': target_date,
-                'currency': ccy,
-                'f043_base_price': p_base,
-                'f193_curr_price': p_curr,
-                'is_ndf_fallback': is_ndf
-            })
-            
-        # Save to DB
-        df_save = pd.DataFrame(records)
-        engine = create_engine(sql_string, echo=False)
-        with engine.connect() as conn:
-            # Create DB/Table if missing
-            conn.execute(text('CREATE DATABASE IF NOT EXISTS CFETS'))
-            conn.execute(text('''
-                CREATE TABLE IF NOT EXISTS CFETS.bfix_prices (
-                    date DATE, currency VARCHAR(10), 
-                    f043_base_price DECIMAL(18,6), 
-                    f193_curr_price DECIMAL(18,6), 
-                    is_ndf_fallback BOOLEAN, 
-                    PRIMARY KEY (date, currency)
-                )
-            '''))
-            conn.commit()
-            
-        # Upsert
-        # pd.to_sql does not support INSERT IGNORE ON DUPLICATE KEY UPDATE cleanly, 
-        # so we delete the current day's records and insert
-        with engine.connect() as conn:
-            conn.execute(text("DELETE FROM CFETS.bfix_prices WHERE date = :target_date"), {"target_date": target_date})
-            conn.commit()
-            
-        df_save.to_sql('bfix_prices', engine, schema='CFETS', if_exists='append', index=False)
-        engine.dispose()
-        return True
-        
-    except Exception as e:
-        logger.error(f"update_bfix_db Error: {e}")
-        return False
+    start_d = target_date - pd.Timedelta(days=5)
+    frame = access.market.history(
+        symbols=tuple(sorted(tickers_list)),
+        start=start_d,
+        end=target_date,
+        fields=("close_price",),
+    ).require_usable()
+    required = {"trade_date", "symbol", "close_price"}
+    missing_columns = sorted(required.difference(frame.columns))
+    if missing_columns:
+        raise RuntimeError(
+            "Canonical BFix history is missing columns: "
+            + ", ".join(missing_columns)
+        )
+    clean = frame.loc[:, list(required)].copy()
+    clean["trade_date"] = pd.to_datetime(clean["trade_date"])
+    clean["close_price"] = pd.to_numeric(clean["close_price"], errors="coerce")
+    clean = clean.dropna(subset=["trade_date", "symbol", "close_price"])
+    latest_prices = (
+        clean.sort_values("trade_date")
+        .drop_duplicates("symbol", keep="last")
+        .set_index("symbol")["close_price"]
+        .to_dict()
+    )
 
-def load_bfix_from_db(target_date: Optional[Any] = None) -> Optional[dict]:
+    records = []
+    incomplete = []
+    for ccy, tickers in tickers_map.items():
+        base = latest_prices.get(tickers["base"])
+        current = latest_prices.get(tickers["curr"])
+        used_ndf = False
+        if (
+            (base is None or current is None)
+            and ccy in NDF_FALLBACK_MAPPING
+        ):
+            ndf = latest_prices.get(NDF_FALLBACK_MAPPING[ccy])
+            if ndf is not None:
+                base = ndf if base is None else base
+                current = ndf if current is None else current
+                used_ndf = True
+        if base is None or current is None:
+            incomplete.append(ccy)
+            continue
+        records.append(
+            BfixPriceRecord(
+                currency=ccy,
+                f043_base_price=float(base),
+                f193_curr_price=float(current),
+                is_ndf_fallback=used_ndf,
+            )
+        )
+    if incomplete:
+        raise RuntimeError(
+            "Canonical BFix basket is incomplete for: " + ", ".join(incomplete)
+        )
+    return access.datasets.publish_bfix_snapshot(
+        BfixSnapshotPublishRequest(
+            target_date=target_date,
+            records=tuple(records),
+        )
+    )
+
+def load_bfix_from_db(
+    target_date: Optional[Any] = None,
+    *,
+    data_access=None,
+) -> Optional[dict]:
     """
     Load F043 and F193 prices from the CFETS SQL DB for the given date.
     Returns: dict { 'EUR': {'base': X, 'curr': Y, 'ndf': bool}, ... }
     """
-    from sqlalchemy import create_engine, text
-    from src.core.cfg_base import sql_string
+    from src.data import dao
+
+    access = data_access or dao
     
     if target_date is None:
         target_date = datetime.now().date()
     else:
         target_date = pd.Timestamp(target_date).date()
         
-    engine = create_engine(sql_string, echo=False)
-    query = text("SELECT currency, f043_base_price, f193_curr_price, is_ndf_fallback FROM CFETS.bfix_prices WHERE date = :target_date")
-    with engine.connect() as conn:
-        res = conn.execute(query, {"target_date": str(target_date)})
-        df = pd.DataFrame(res.fetchall(), columns=res.keys())
-    engine.dispose()
-
-    if df.empty:
-        return None
+    df = access.datasets.load(
+        "fx.bfix.snapshot",
+        filters={"target_date": target_date},
+    ).require_usable()
+    required = {
+        "currency",
+        "f043_base_price",
+        "f193_curr_price",
+        "is_ndf_fallback",
+    }
+    missing = sorted(required.difference(df.columns))
+    if missing:
+        raise RuntimeError(
+            "Canonical BFix snapshot is missing columns: " + ", ".join(missing)
+        )
 
     result = {
         row['currency']: {

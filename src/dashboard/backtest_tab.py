@@ -17,9 +17,8 @@ import sys
 # Ensure project root is in path
 sys.path.append('U:/PythonN')
 
-# Import database connection
-from src.core.dao import get_dashboard_dao
-dao = get_dashboard_dao()
+# Unified data access
+from src.data import dao
 
 # Import backtest package
 try:
@@ -35,7 +34,8 @@ except ImportError as e:
 
 @st.cache_data(ttl=3600)
 def get_available_symbols():
-    return dao.get_available_symbols()
+    frame = dao.reference.instruments().require_usable()
+    return frame["symbol"].dropna().astype(str).tolist()
 
 
 def render_backtest_tab():

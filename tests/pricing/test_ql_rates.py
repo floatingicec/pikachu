@@ -30,7 +30,7 @@ def mock_bulkref_empty():
 def test_fetch_curve_resolves_ticker_field_alias(mock_bulkref_ticker_field):
     """When bulkref uses 'Ticker' as the tenor field name, parser still works."""
     from src.pricing import ql_rates as mod
-    with patch.object(mod.bw, "bulkref", return_value=mock_bulkref_ticker_field):
+    with patch.object(mod, "_fetch_bulkref", return_value=mock_bulkref_ticker_field):
         result = mod.ql_rates.fetch_curve("YCSW0490 Index")
     assert result == {"1M": 5.33, "3M": 5.40, "6M": 5.20, "1Y": 4.75}
 
@@ -40,7 +40,7 @@ def test_fetch_curve_returns_fallback_on_empty_bulkref(mock_bulkref_empty):
     from src.pricing import ql_rates as mod
     fallback = {"1M": 5.33}
     with patch.object(mod, "_load_static_fallback", return_value=fallback):
-        with patch.object(mod.bw, "bulkref", return_value=mock_bulkref_empty):
+        with patch.object(mod, "_fetch_bulkref", return_value=mock_bulkref_empty):
             result = mod.ql_rates.fetch_curve("YCSW0490 Index")
     assert result == fallback
 
@@ -49,7 +49,7 @@ def test_fetch_curve_returns_none_when_no_fallback(mock_bulkref_empty):
     """When bulkref is empty AND no static JSON, returns None."""
     from src.pricing import ql_rates as mod
     with patch.object(mod, "_load_static_fallback", return_value=None):
-        with patch.object(mod.bw, "bulkref", return_value=mock_bulkref_empty):
+        with patch.object(mod, "_fetch_bulkref", return_value=mock_bulkref_empty):
             result = mod.ql_rates.fetch_curve("YCSW9999 Index")
     assert result is None
 
@@ -58,7 +58,7 @@ def test_fetch_curve_handles_exception():
     """When bulkref raises an exception, falls back gracefully."""
     from src.pricing import ql_rates as mod
     with patch.object(mod, "_load_static_fallback", return_value=None):
-        with patch.object(mod.bw, "bulkref", side_effect=RuntimeError("network down")):
+        with patch.object(mod, "_fetch_bulkref", side_effect=RuntimeError("network down")):
             result = mod.ql_rates.fetch_curve("YCSW9999 Index")
     assert result is None
 

@@ -6,15 +6,13 @@ load history for the dashboard, and read/config preload settings.
 """
 import json
 import logging
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from sqlalchemy import text
 
-from src.core.api_bloomberg import bdp, bulkref
+from src.data import dao
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +73,7 @@ def toggle_preload(curve_key: str, new_state: bool,
 # ── Database queries ────────────────────────────────────────────────────
 
 
-def check_curve_status(curve_key: str) -> dict[str, Any]:
+def check_curve_status(curve_key: str, *, data_access=dao) -> dict[str, Any]:
     """
     Query curve_objects for cache status of one curve.
 
@@ -88,16 +86,14 @@ def check_curve_status(curve_key: str) -> dict[str, Any]:
             "staleness_days": int  # days since last snapshot (-1 if never)
         }
     """
-    from src.core.dao import get_dashboard_dao
-    with get_dashboard_dao()._engine().connect() as conn:
-        row = conn.execute(text("""
-            SELECT MAX(as_of_date), COUNT(*)
-            FROM curve_objects
-            WHERE curve_key = :ck
-        """), {"ck": curve_key}).fetchone()
-
-    max_date: date | None = row[0]
-    days_cached: int = row[1] or 0
+    frame = data_access.datasets.load("curves.stats").require_usable()
+    selected = (
+        frame.loc[frame["curve_key"] == curve_key]
+        if frame is not None and not frame.empty
+        else pd.DataFrame()
+    )
+    max_date: date | None = None if selected.empty else selected.iloc[0]["max_date"]
+    days_cached = 0 if selected.empty else int(selected.iloc[0]["days_cached"])
     today = date.today()
 
     if max_date is None:
@@ -116,26 +112,26 @@ def get_curve_history(curve_key: str, start_date: date, end_date: date) -> pd.Da
     Return DataFrame of (as_of_date, tenor_rates) for a curve over a date range.
     Wrapped in st.cache_data by the caller.
     """
-    query = text("""
-        SELECT as_of_date, tenor_rates
-        FROM curve_objects
-        WHERE curve_key = :key
-          AND as_of_date BETWEEN :start AND :end
-        ORDER BY as_of_date
-    """)
-    from src.core.dao import get_dashboard_dao
-    with get_dashboard_dao()._engine().connect() as conn:
-        rows = conn.execute(query, {"key": curve_key,
-                                    "start": start_date, "end": end_date}).fetchall()
-
-    records = []
-    for r in rows:
-        tenor_data = json.loads(r[1]) if isinstance(r[1], str) else r[1]
-        records.append({"as_of_date": r[0], "tenor_rates": tenor_data})
-    return pd.DataFrame(records)
+    frame = dao.datasets.load(
+        "curves.history",
+        filters={
+            "curve_key": curve_key,
+            "start_date": start_date,
+            "end_date": end_date,
+        },
+    ).require_usable()
+    frame = frame.copy()
+    frame["tenor_rates"] = frame["tenor_rates"].map(
+        lambda value: json.loads(value) if isinstance(value, str) else value
+    )
+    return frame
 
 
-def get_monitor_data(registry_path: str | Path = REGISTRY_PATH) -> pd.DataFrame:
+def get_monitor_data(
+    registry_path: str | Path = REGISTRY_PATH,
+    *,
+    data_access=dao,
+) -> pd.DataFrame:
     """
     Return one row per curve: preload, days_cached, max_date, staleness.
     Combines curve_registry.json with a GROUP BY on curve_objects.
@@ -143,15 +139,18 @@ def get_monitor_data(registry_path: str | Path = REGISTRY_PATH) -> pd.DataFrame:
     registry = load_registry(registry_path)
     curves = registry.get("curves", {})
 
-    from src.core.dao import get_dashboard_dao
-    with get_dashboard_dao()._engine().connect() as conn:
-        rows = conn.execute(text("""
-            SELECT curve_key, MAX(as_of_date) AS max_date, COUNT(*) AS cnt
-            FROM curve_objects
-            GROUP BY curve_key
-        """)).fetchall()
-
-    db_map = {r[0]: {"max_date": r[1], "days_cached": r[2]} for r in rows}
+    stats = data_access.datasets.load("curves.stats").require_usable()
+    db_map = (
+        {
+            row["curve_key"]: {
+                "max_date": row["max_date"],
+                "days_cached": row["days_cached"],
+            }
+            for row in stats.to_dict("records")
+        }
+        if stats is not None
+        else {}
+    )
     today = date.today()
     records = []
 
@@ -174,6 +173,24 @@ def get_monitor_data(registry_path: str | Path = REGISTRY_PATH) -> pd.DataFrame:
         })
 
     return pd.DataFrame(records)
+
+
+def refresh_preloaded_curves(
+    registry_path: str | Path = REGISTRY_PATH,
+    *,
+    data_access=dao,
+):
+    """Submit configured preloads through the governed DAO refresh boundary."""
+    registry = load_registry(registry_path)
+    curve_keys = tuple(
+        curve_key
+        for curve_key, _entry, _priority in get_preloaded_curves(registry)
+    )
+    return data_access.admin.refresh(
+        dataset_id="curves.snapshots",
+        symbols=curve_keys,
+        force=True,
+    )
 
 
 # ── Bloomberg fetch ──────────────────────────────────────────────────────
@@ -247,43 +264,12 @@ def _parse_bulkref_result(result: pd.DataFrame) -> dict[str, float] | None:
 
 
 def fetch_curve_by_bdp_tenors(entry: dict) -> dict[str, float] | None:
-    """
-    Fetch curve tenor points via individual BDP tickers.
-
-    Reads ``tenor_ticker_fallback`` from the curve entry dict, fetches all
-    tickers in a single ``bdp(tickers, "PX_LAST")`` call, and returns a
-    ``{tenor_label: rate}`` dict.
-
-    Returns None if no fallback is configured or if Bloomberg returns no data.
-    """
-    fallback = entry.get("tenor_ticker_fallback")
-    if not fallback:
-        return None
-
-    tickers = list(fallback.values())
-    try:
-        result = bdp(tickers, "PX_LAST")
-    except Exception as e:
-        logger.warning("BDP tenor fallback bdp() failed: %s", e)
-        return None
-
-    if result is None or result.empty:
-        return None
-
-    tenors: dict[str, float] = {}
-    for tenor_label, ticker in fallback.items():
-        if ticker not in result.index:
-            continue
-        row = result.loc[ticker]
-        # Single-field bdp returns a DataFrame; extract the scalar
-        if hasattr(row, "iloc"):
-            val = row.iloc[0]
-        else:
-            val = row
-        if val is not None and not (isinstance(val, float) and pd.isna(val)):
-            tenors[tenor_label] = round(float(val), 6)
-
-    return tenors if tenors else None
+    """Deprecated compatibility shim; provider reads belong behind the DAO."""
+    del entry
+    logger.warning(
+        "Direct tenor-provider fallback is disabled; submit a governed refresh."
+    )
+    return None
 
 def fetch_curve_tenor_tickers(bbg_ticker: str) -> dict[str, str] | None:
     """Fetch the live map of tenor -> ticker for a curve from Bloomberg."""
@@ -306,71 +292,24 @@ def fetch_and_store_curve(curve_key: str, bbg_ticker: str,
                           curve_id: int | None = None,
                           currency: str = "",
                           curve_type: str = "",
-                          entry: dict | None = None) -> bool:
-    """
-    Fetch today's curve via Bloomberg and INSERT into curve_objects.
-
-    Tries two strategies in order:
-    1. ``bulkref(bbg_ticker, "CURVE_TENOR_RATES")``
-    2. If that returns no data and ``entry`` contains ``tenor_ticker_fallback``,
-       fetch individual tenor tickers via ``bdp()``.
-
-    Returns True on success, False on failure (Bloomberg down, etc.).
-    On conflict (already inserted today), does ON DUPLICATE KEY UPDATE.
-    """
-    today = date.today()
-
-    # Strategy 1: bulkref
-    try:
-        result = bulkref(bbg_ticker, "CURVE_TENOR_RATES")
-    except Exception as e:
-        logger.warning("Bloomberg bulkref failed for %s (%s): %s",
-                       curve_key, bbg_ticker, e)
-        result = pd.DataFrame()  # fall through to BDP
-
-    tenors = _parse_bulkref_result(result)
-
-    # Strategy 2: BDP tenor fallback
-    if not tenors and entry:
-        tenors = fetch_curve_by_bdp_tenors(entry)
-        if tenors:
-            logger.info("BDP tenor fallback succeeded for %s (%d tenors)",
-                        curve_key, len(tenors))
-
-    if not tenors:
-        logger.warning("No valid tenor data for %s", curve_key)
+                          entry: dict | None = None,
+                          *,
+                          data_access=dao) -> bool:
+    """Compatibility wrapper that submits one governed curve refresh job."""
+    del bbg_ticker, curve_id, currency, curve_type, entry
+    result = data_access.admin.refresh(
+        dataset_id="curves.snapshots",
+        symbols=(curve_key,),
+        force=True,
+    )
+    if result.status != "COMPLETED":
+        logger.warning(
+            "Governed curve refresh did not complete for %s: %s",
+            curve_key,
+            result.message or result.status,
+        )
         return False
-
-    tenor_json = json.dumps(tenors)
-
-    # curve_id column is NOT NULL; use 0 when not provided
-    safe_cid = 0 if curve_id is None else curve_id
-
-    from src.core.dao import get_dashboard_dao
-    with get_dashboard_dao()._engine().connect() as conn:
-        conn.execute(text("""
-            INSERT INTO curve_objects
-                (curve_key, currency, curve_type, as_of_date, source,
-                 bbg_ticker, curve_id, tenor_rates, created_at, updated_at)
-            VALUES
-                (:ck, :ccy, :ctype, :dt, 'bloomberg_swap_curve',
-                 :bbg, :cid, :tenors, NOW(), NOW())
-            ON DUPLICATE KEY UPDATE
-                tenor_rates = VALUES(tenor_rates),
-                updated_at = NOW()
-        """), {
-            "ck": curve_key,
-            "ccy": currency or "",
-            "ctype": curve_type or "",
-            "dt": today,
-            "bbg": bbg_ticker,
-            "cid": safe_cid,
-            "tenors": tenor_json,
-        })
-        conn.commit()
-
-    logger.info("Stored curve %s @ %s (%d tenors)", curve_key, today, len(tenors))
-    return True
+    return result.records_updated > 0
 
 
 def preload_curves(registry_path: str | Path = REGISTRY_PATH,
@@ -382,41 +321,13 @@ def preload_curves(registry_path: str | Path = REGISTRY_PATH,
 
     Returns list of curve_keys that were actually fetched.
     """
+    del parallel
     registry = load_registry(registry_path)
-    preloaded = get_preloaded_curves(registry)
-    fetched: list[str] = []
-
-    def _process_one(curve_key: str, entry: dict) -> str | None:
-        try:
-            status = check_curve_status(curve_key)
-            if status["has_today"]:
-                logger.debug("Curve %s is up to date (latest: %s)",
-                             curve_key, status["max_date"])
-                return None
-            ok = fetch_and_store_curve(
-                curve_key=curve_key,
-                bbg_ticker=entry["bbg_ticker"],
-                curve_id=entry.get("curve_id"),
-                currency=entry.get("currency", ""),
-                curve_type=entry.get("type", ""),
-                entry=entry,
-            )
-            return curve_key if ok else None
-        except Exception as e:
-            logger.error("Preload failed for curve %s: %s", curve_key, e)
-            return None
-
-    if parallel:
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            futures = {pool.submit(_process_one, k, e): k for k, e, _ in preloaded}
-            for future in as_completed(futures):
-                result = future.result()
-                if result:
-                    fetched.append(result)
-    else:
-        for curve_key, entry, _ in preloaded:
-            result = _process_one(curve_key, entry)
-            if result:
-                fetched.append(result)
-
-    return fetched
+    curve_keys = [
+        curve_key
+        for curve_key, _entry, _priority in get_preloaded_curves(registry)
+    ]
+    result = refresh_preloaded_curves(registry_path)
+    if result.status != "COMPLETED" or result.records_updated <= 0:
+        return []
+    return curve_keys

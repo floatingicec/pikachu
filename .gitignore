@@ -81,3 +81,5 @@ walk_*.py
 .playwright-mcp/
 __pycache__/
 *.pyc
+
+outputs/

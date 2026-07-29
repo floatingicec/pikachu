@@ -66,38 +66,38 @@ class RatesFXSignalModel:
     @functools.lru_cache(maxsize=None)
     def _load_prices(self, symbol: str) -> pd.Series:
         """Load price series from daily_prices database."""
-        try:
-            from src.core.db_pool import get_pooled_engine
-            from sqlalchemy import text
-            engine = get_pooled_engine('pikachu_v2', 'maria')
-            query = text("SELECT datetime, close_price FROM daily_prices WHERE symbol = :symbol ORDER BY datetime ASC")
-            with engine.connect() as conn:
-                df = pd.read_sql(query, conn, params={"symbol": symbol})
-            engine.dispose()
-            if not df.empty:
-                df['datetime'] = pd.to_datetime(df['datetime'])
-                series = df.set_index('datetime')['close_price'].sort_index()
-                return series[series.notna()]
-        except Exception as e:
-            logger.warning(f"RatesFXSignalModel: Error loading price series for {symbol}: {e}")
-        return pd.Series(dtype=float)
+        from src.data import dao
+
+        df = dao.market.history(
+            symbols=(symbol,),
+            start=dt.date.today() - dt.timedelta(days=365 * 20),
+            end=dt.date.today(),
+            fields=("close_price",),
+        ).require_usable()
+        df["trade_date"] = pd.to_datetime(df["trade_date"])
+        series = df.set_index("trade_date")["close_price"].sort_index()
+        return series[series.notna()]
 
     @functools.lru_cache(maxsize=None)
     def _load_macro_score(self, country: str, score_type: str = "COMPOSITE_SCORE", as_of_date: Optional[dt.datetime] = None) -> float:
         """Load latest macro score from DuckDB up to as_of_date."""
-        try:
-            from src.data.macro_storage import load_scores_duckdb
-            end_d = None
-            if as_of_date is not None:
-                end_d = as_of_date.date() if hasattr(as_of_date, 'date') else as_of_date
-            df = load_scores_duckdb(countries=[country], end_date=end_d, latest_only=True)
-            if not df.empty and score_type in df.columns:
-                val = df[score_type].iloc[0]
-                if pd.notna(val):
-                    return float(val)
-        except Exception as e:
-            logger.warning(f"RatesFXSignalModel: Error loading macro score for {country}: {e}")
-        return 50.0  # Default neutral score
+        from src.data import dao
+
+        end_date = (
+            as_of_date.date()
+            if as_of_date is not None and hasattr(as_of_date, "date")
+            else as_of_date
+        )
+        df = dao.datasets.load(
+            "macro.scores.latest",
+            filters={"country_code": country, "end_date": end_date},
+        ).require_usable()
+        column = score_type.lower()
+        if column not in df.columns or pd.isna(df[column].iloc[0]):
+            raise ValueError(
+                f"Macro score {score_type!r} is missing for country {country!r}"
+            )
+        return float(df[column].iloc[0])
 
     def _calculate_momentum(self, series: pd.Series, short_window: int = 20, long_window: int = 252) -> float:
         """Helper to calculate rolling standard momentum score."""

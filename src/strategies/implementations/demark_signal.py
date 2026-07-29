@@ -1,6 +1,8 @@
 import pandas as pd
 import logging
+from datetime import date, timedelta
 from typing import Optional
+from src.data import dao
 from src.strategies.signal_base import BaseStrategy, Signal, BBG_TICKERS
 
 logger = logging.getLogger(__name__)
@@ -8,56 +10,25 @@ logger = logging.getLogger(__name__)
 def load_ohlc_series(asset: str, days: int = 300) -> Optional[pd.DataFrame]:
     """Load OHLC price series (High, Low, Close) for a given asset."""
     ticker = BBG_TICKERS.get(asset, asset)
-    
-    # 1. Fetch via Data Hub (src.data.s_data_hub) per ARCHITECTURE.md
-    try:
-        from src.data.s_data_hub import hub
-        df = hub.get(ticker, days=days)
-        if df is not None and not df.empty:
-            df = df.copy()
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = [col[1] for col in df.columns]
-            
-            rename_dict = {}
-            for col in df.columns:
-                c_str = str(col).upper()
-                if 'HIGH' in c_str:
-                    rename_dict[col] = 'high'
-                elif 'LOW' in c_str:
-                    rename_dict[col] = 'low'
-                elif 'LAST' in c_str or 'CLOSE' in c_str:
-                    rename_dict[col] = 'close'
-            
-            df = df.rename(columns=rename_dict)
-            if 'high' in df.columns and 'low' in df.columns and 'close' in df.columns:
-                return df[['high', 'low', 'close']]
-    except Exception as e:
-        logger.warning(f"Failed to load DataHub OHLC for {asset}: {e}")
-    
-    # 2. Fallback to local SQL daily_prices table using pooled engine and parameterized query
-    try:
-        from sqlalchemy import text
-        from src.core.db_pool import get_pooled_engine
-        engine = get_pooled_engine('pikachu_v2', 'maria')
-        query = text("SELECT datetime, high, low, close FROM daily_prices WHERE ticker = :ticker ORDER BY datetime DESC LIMIT :limit")
-        with engine.connect() as conn:
-            df = pd.read_sql(query, conn, params={"ticker": ticker, "limit": days})
-        if df is not None and not df.empty:
-            df = df.sort_values('datetime').set_index('datetime')
-            return df[['high', 'low', 'close']]
-    except Exception as e:
-        logger.warning(f"Failed to load SQL daily_prices for {asset}: {e}")
-        
-    # 3. Double fallback to close price with mock high/low
-    from src.strategies.signal_base import load_price_series
-    df_close = load_price_series(asset, days=days)
-    if df_close is not None and not df_close.empty:
-        df = df_close.copy()
-        df['high'] = df['close'] * 1.005
-        df['low'] = df['close'] * 0.995
-        return df[['high', 'low', 'close']]
-        
-    return None
+    df = dao.market.history(
+        symbols=(ticker,),
+        start=date.today() - timedelta(days=days * 2),
+        end=date.today(),
+        fields=("high_price", "low_price", "close_price"),
+    ).require_usable()
+    df = (
+        df.sort_values("trade_date")
+        .tail(days)
+        .set_index("trade_date")
+        .rename(
+            columns={
+                "high_price": "high",
+                "low_price": "low",
+                "close_price": "close",
+            }
+        )
+    )
+    return df[["high", "low", "close"]]
 
 class DemarkSignal(BaseStrategy):
     name = "demark"

@@ -6,11 +6,10 @@ import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple, Any
-from sqlalchemy import create_engine, text
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
 
-from src.core.cfg_base import sql_string
+from src.data import dao
 
 # Improved PCA Universe (all available with data in daily_prices)
 SYMBOLS: List[str] = [
@@ -37,27 +36,17 @@ PCA_WINDOW: int = 63
 DEFAULT_LOOKBACK: int = 365
 
 
-def _get_engine() -> Any:
-    return create_engine(f"{sql_string}pikachu_v2", pool_pre_ping=True)
-
-
 def fetch_regime_data(lookback_days: int = DEFAULT_LOOKBACK) -> pd.DataFrame:
     """Fetch daily OHLC close prices for all regime symbols.
 
     Returns a DataFrame with columns: symbol, trade_date, close_price.
     """
-    min_date = (datetime.today() - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
-    query = text("""
-        SELECT symbol, trade_date, close_price
-        FROM daily_prices
-        WHERE symbol IN :symbols
-          AND field LIKE '%OHLC%'
-          AND trade_date >= :min_date
-        ORDER BY symbol, trade_date
-    """)
-    engine = _get_engine()
-    with engine.connect() as conn:
-        df = pd.read_sql_query(query, conn, params={"symbols": SYMBOLS, "min_date": min_date})
+    df = dao.market.history(
+        symbols=tuple(SYMBOLS),
+        start=(datetime.today() - timedelta(days=lookback_days)).date(),
+        end=datetime.today().date(),
+        fields=("close_price",),
+    ).require_usable()
     if not df.empty and "close_price" in df.columns:
         df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
     return df

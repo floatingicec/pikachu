@@ -2,6 +2,8 @@ import datetime as dt
 
 import pandas as pd
 
+from src.dashboard.dao_views import close_history
+
 
 class _QlOptProxy:
     def __getattr__(self, name):
@@ -35,17 +37,13 @@ def normalise_df(value):
 
 def get_latest_spot(pair):
     try:
-        from src.data.data_loader import data_loader
-
         end = dt.date.today()
         start = end - dt.timedelta(days=5)
         target = pair if pair else "USDCNH"
-        df = data_loader.get_history([target], start, end)
-        if df is not None and not df.empty and target in df.columns:
-            return float(df[target].dropna().iloc[-1])
+        df = close_history((target,), start=start, end=end).require_usable()
+        return float(df[target].dropna().iloc[-1])
     except Exception:
         return None
-    return None
 
 
 def build_curve(ccy, interp_label, data_source, manual_rows):

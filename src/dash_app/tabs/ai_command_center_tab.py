@@ -48,9 +48,21 @@ layout = html.Div([
 
 @app.callback(
     [Output("ai-cmd-content", "children"), Output("draft-runs-count", "children"), Output("workflow-runs-count", "children")],
-    [Input("ai-cmd-tabs", "active_tab"), Input("ai-create-draft-btn", "n_clicks"), Input("ai-run-workflow-btn", "n_clicks"), Input("ai-add-hypo-btn", "n_clicks")],
-    [State("ai-preset-select", "value"), State("ai-prompt-input", "value"), State("ai-tools-select", "value"), 
-     State("hypo-title", "value"), State("hypo-thesis", "value"), State("hypo-status", "value"), State("hypo-asset", "value")]
+    [
+        Input("ai-cmd-tabs", "active_tab"),
+        Input("ai-create-draft-btn", "n_clicks", allow_optional=True),
+        Input("ai-run-workflow-btn", "n_clicks", allow_optional=True),
+        Input("ai-add-hypo-btn", "n_clicks", allow_optional=True),
+    ],
+    [
+        State("ai-preset-select", "value", allow_optional=True),
+        State("ai-prompt-input", "value", allow_optional=True),
+        State("ai-tools-select", "value", allow_optional=True),
+        State("hypo-title", "value", allow_optional=True),
+        State("hypo-thesis", "value", allow_optional=True),
+        State("hypo-status", "value", allow_optional=True),
+        State("hypo-asset", "value", allow_optional=True),
+    ],
 )
 def update_ai_cmd(active_tab, draft_clicks, flow_clicks, hypo_clicks, preset_name, prompt, tool_names, h_title, h_thesis, h_status, h_asset):
     ctx = callback_context
@@ -74,7 +86,7 @@ def update_ai_cmd(active_tab, draft_clicks, flow_clicks, hypo_clicks, preset_nam
         
     if triggered_id == "ai-add-hypo-btn" and h_title and h_thesis:
         ai_state.ai_hypotheses.insert(0, {
-            "created_at": _dt.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+            "created_at": _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
             "title": h_title.strip(), "thesis": h_thesis.strip(), "status": h_status, "asset_class": h_asset
         })
 
@@ -102,22 +114,26 @@ def update_ai_cmd(active_tab, draft_clicks, flow_clicks, hypo_clicks, preset_nam
             ])
         ])
     elif active_tab == "tab-vibe":
-        content_div = html.Div([
+        content = html.Div([
             html.H5("?? HKUDS Vibe-Trading Autonomous Agent Control Plane"),
-            html.P("Multi-agent AI trading & sentiment execution environment. Agents continuously monitor social sentiment, order flow, and risk metrics.", className="text-muted"),
+            dbc.Alert(
+                "Capability preview only. Live agent telemetry and verified trade "
+                "activity are not connected; no execution claims are shown.",
+                color="warning",
+            ),
             dbc.Row([
-                dbc.Col(dbc.Card(dbc.CardBody([html.H6("Active Agent Network"), html.H3("4 Online", className="text-success")])), md=3),
-                dbc.Col(dbc.Card(dbc.CardBody([html.H6("Market Sentiment Index"), html.H4("68.4 (Greed)", className="text-info")])), md=3),
-                dbc.Col(dbc.Card(dbc.CardBody([html.H6("Autonomous Trades Executed"), html.H4("14 Today", className="text-warning")])), md=3),
-                dbc.Col(dbc.Card(dbc.CardBody([html.H6("Agent Risk Gate"), html.H4("PASS", className="text-success")])), md=3),
+                dbc.Col(dbc.Card(dbc.CardBody([html.H6("Active Agent Network"), html.H3("Not connected", className="text-warning")])), md=3),
+                dbc.Col(dbc.Card(dbc.CardBody([html.H6("Market Sentiment Index"), html.H4("Unavailable", className="text-warning")])), md=3),
+                dbc.Col(dbc.Card(dbc.CardBody([html.H6("Verified Trades"), html.H4("0", className="text-muted")])), md=3),
+                dbc.Col(dbc.Card(dbc.CardBody([html.H6("Agent Risk Gate"), html.H4("BLOCKED", className="text-danger")])), md=3),
             ], className="mb-4"),
-            html.H6("Active Autonomous Agents Snapshot"),
+            html.H6("Configured Agent Capabilities (not live)"),
             dash_table.DataTable(
                 data=[
-                    {"Agent ID": "Agent-Alpha", "Role": "Macro Sentiment Monitor", "Model": "GPT-5.5 / Sonnet", "Status": "Active Listening", "Confidence": "94.2%"},
-                    {"Agent ID": "Agent-Beta", "Role": "FX Carry & Arbitrage", "Model": "Qlib / LightGBM", "Status": "Scanning Orderbook", "Confidence": "88.7%"},
-                    {"Agent ID": "Agent-Gamma", "Role": "Volatility Surface Hedger", "Model": "QuantLib Vanna-Volga", "Status": "Hedging Delta", "Confidence": "96.5%"},
-                    {"Agent ID": "Agent-Delta", "Role": "Risk Guardrail & Stop Loss", "Model": "Rules Engine", "Status": "Monitoring Margin", "Confidence": "100.0%"}
+                    {"Agent ID": "Agent-Alpha", "Role": "Macro Sentiment Monitor", "Model": "Unconfigured", "Status": "Not connected", "Confidence": "Unavailable"},
+                    {"Agent ID": "Agent-Beta", "Role": "FX Carry & Arbitrage", "Model": "Unconfigured", "Status": "Not connected", "Confidence": "Unavailable"},
+                    {"Agent ID": "Agent-Gamma", "Role": "Volatility Surface Hedger", "Model": "Unconfigured", "Status": "Not connected", "Confidence": "Unavailable"},
+                    {"Agent ID": "Agent-Delta", "Role": "Risk Guardrail & Stop Loss", "Model": "Rules Engine", "Status": "Blocked", "Confidence": "Unavailable"}
                 ],
                 columns=[{"name": k, "id": k} for k in ["Agent ID", "Role", "Model", "Status", "Confidence"]],
                 style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},

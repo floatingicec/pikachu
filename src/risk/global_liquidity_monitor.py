@@ -1,6 +1,4 @@
 from __future__ import annotations
-from src.core.db_pool import get_pooled_engine
-ENGINE = get_pooled_engine('pikachu_v2')
 """
 global_liquidity_monitor.py — G4 Central Bank Liquidity & Policy Momentum Tracker
 
@@ -23,10 +21,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import text
 
+from src.data import dao
+from src.data.access.types import DataUnavailableError, DataWarning
 from src.risk.cb_policy_monitor import fetch_breakeven_rates
-from src.core.db_pool import get_pooled_engine
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +66,7 @@ class LiquiditySnapshot:
     cb_sentiment_score: float = 0.0
     dominant_theme: str = ""
     as_of: date = field(default_factory=date.today)
+    warnings: Tuple[str, ...] = ()
 
 
 # ── Data Fetching ────────────────────────────────────────────────────────────
@@ -80,23 +79,29 @@ def _fetch_yields(ccys: Optional[List[str]] = None, days: int = 180) -> pd.DataF
     if ccys is None:
         ccys = G4_CCYS
     start = date.today() - timedelta(days=days)
-    with ENGINE.connect() as conn:
-        # Fetch 2Y yields
-        q2y = text("""
-            SELECT curve_date, ccy, discount_factor
-            FROM ir_curves
-            WHERE tenor = '2Y' AND ccy IN :ccys AND curve_date >= :start
-            ORDER BY curve_date, ccy
-        """)
-        df2 = pd.read_sql(q2y, conn, params={"ccys": tuple(ccys), "start": start})
-        # Fetch 10Y yields
-        q10 = text("""
-            SELECT curve_date, ccy, discount_factor
-            FROM ir_curves
-            WHERE tenor = '10Y' AND ccy IN :ccys AND curve_date >= :start
-            ORDER BY curve_date, ccy
-        """)
-        df10 = pd.read_sql(q10, conn, params={"ccys": tuple(ccys), "start": start})
+    frame = dao.datasets.load(
+        "rates.government_yields.history",
+        filters={"start_date": start},
+    ).require_usable()
+    frame = frame[frame["ccy"].isin(ccys)]
+    missing_ccys = sorted(set(ccys) - set(frame["ccy"].astype(str)))
+    if missing_ccys:
+        raise DataUnavailableError(
+            (
+                DataWarning(
+                    code="MISSING_GOVERNMENT_YIELD_CURRENCY",
+                    message="Government-yield history is incomplete.",
+                    severity="critical",
+                    details={"missing_currencies": tuple(missing_ccys)},
+                ),
+            )
+        )
+    df2 = frame[frame["tenor"] == "2Y"][
+        ["curve_date", "ccy", "discount_factor"]
+    ].copy()
+    df10 = frame[frame["tenor"] == "10Y"][
+        ["curve_date", "ccy", "discount_factor"]
+    ].copy()
 
     if df2.empty or df10.empty:
         return pd.DataFrame()
@@ -111,26 +116,6 @@ def _fetch_yields(ccys: Optional[List[str]] = None, days: int = 180) -> pd.DataF
     merged["s2s10"] = merged["y10"] - merged["y2"]
     merged.rename(columns={"curve_date": "date"}, inplace=True)
     return merged[["date", "ccy", "y2", "y10", "s2s10"]].dropna()
-
-
-def _fetch_cb_sentiment() -> float:
-    """Aggregate central bank communication sentiment.
-
-    Positive = dovish (more liquidity), negative = hawkish (less liquidity).
-    Returns 0.0 when data is unavailable.
-    """
-    try:
-        from src.strategies.central_bank_nlp import get_central_bank_sentiment
-        df = get_central_bank_sentiment()
-        if df.empty or "score" not in df.columns:
-            return 0.0
-        scores = df["score"].dropna()
-        if scores.empty:
-            return 0.0
-        return float(scores.mean())
-    except Exception as exc:
-        logger.warning(f"CB sentiment fetch failed: {exc}")
-        return 0.0
 
 
 # ── Classification ───────────────────────────────────────────────────────────
@@ -201,11 +186,6 @@ def get_liquidity_snapshot() -> LiquiditySnapshot:
         Fully populated LiquiditySnapshot (graceful degradation on failures).
     """
     yields = _fetch_yields(ccys=G4_CCYS)
-    if yields.empty:
-        return LiquiditySnapshot(
-            score=50.0, label="Unknown (No Data)", color="#78909c",
-            as_of=date.today(),
-        )
 
     # Latest date available
     latest_date = yields["date"].max()
@@ -218,15 +198,12 @@ def get_liquidity_snapshot() -> LiquiditySnapshot:
     slope_sum = 0.0
     slope_count = 0
     ease_count = 0
-    real_rate_sum = 0.0
-    real_rate_count = 0
 
     # Fetch USD breakevens for real rate
     be_df = fetch_breakeven_rates(days=180)
-    # Approximate real rate for other currencies: nominal - 2% (assumed neutral)
-    usd_be_2y = 2.0  # fallback
-    if not be_df.empty and "2Y" in be_df.columns:
-        usd_be_2y = float(be_df["2Y"].dropna().iloc[-1]) if not be_df["2Y"].dropna().empty else 2.0
+    if "2Y" not in be_df.columns or be_df["2Y"].dropna().empty:
+        raise ValueError("USD 2Y breakeven history is required for liquidity scoring")
+    usd_be_2y = float(be_df["2Y"].dropna().iloc[-1])
 
     for ccy in G4_CCYS:
         ccy_data = yields[yields["ccy"] == ccy].sort_values("date")
@@ -242,14 +219,9 @@ def get_liquidity_snapshot() -> LiquiditySnapshot:
         slope_sum += s2s10
         slope_count += 1
 
-        # Real rate
+        # Only compute a real rate where matching inflation data is observed.
         if ccy == "USD":
-            real_rate = y2 - usd_be_2y
-        else:
-            real_rate = y2 - 2.0  # assumed neutral inflation
-        real_rates[ccy] = round(real_rate, 2)
-        real_rate_sum += real_rate
-        real_rate_count += 1
+            real_rates[ccy] = round(y2 - usd_be_2y, 2)
 
         # Policy stance from 2Y momentum
         stance = classify_cb_stance(y2, ccy_data["y2"])
@@ -262,17 +234,14 @@ def get_liquidity_snapshot() -> LiquiditySnapshot:
     score = 0.0
 
     # a) G4 Policy Easing Count (0-25 pts)
-    score += ease_count * EASING_COUNT_PTS
+    score += 25.0 * ease_count / max(len(g4_stances), 1)
 
     # b) Real Rate Level (0-25 pts)
-    avg_real = real_rate_sum / max(real_rate_count, 1)
-    score += _real_rate_pts(avg_real)
+    score += _real_rate_pts(real_rates["USD"])
 
     # c) USD Real Rate vs Peers (0-25 pts)
-    usd_real = real_rates.get("USD", 2.0)
-    peer_real = np.mean([v for c, v in real_rates.items() if c != "USD"]) if len(real_rates) > 1 else 2.0
-    if usd_real < peer_real:
-        score += 25.0  # USD not dominant → accommodative
+    # Cross-currency real-rate comparison is excluded until matching
+    # inflation datasets exist for every currency.
 
     # d) Yield Curve Slope (0-25 pts)
     avg_slope = slope_sum / max(slope_count, 1)
@@ -286,8 +255,12 @@ def get_liquidity_snapshot() -> LiquiditySnapshot:
     score = min(MAX_TOTAL, max(0.0, score))
 
     # e) CB Sentiment (bonus/penalty up to ±5)
-    sentiment = _fetch_cb_sentiment()
-    score += np.clip(sentiment * 5, -5, 5)
+    score = score / 75.0 * MAX_TOTAL
+    sentiment = float("nan")
+    data_warnings = (
+        "Cross-currency real rates excluded because matching inflation data is unavailable.",
+        "Central-bank communication sentiment excluded until a versioned dataset is available.",
+    )
     score = min(MAX_TOTAL, max(0.0, score))
 
     # ── Classification ────────────────────────────────────────────────────
@@ -311,7 +284,8 @@ def get_liquidity_snapshot() -> LiquiditySnapshot:
         policy_momentum=policy_momentum,
         cb_sentiment_score=round(sentiment, 2),
         dominant_theme=theme,
-        as_of=latest_date if isinstance(latest_date, date) else date.today(),
+        as_of=pd.to_datetime(latest_date).date(),
+        warnings=data_warnings,
     )
 
 
@@ -330,4 +304,5 @@ def get_liquidity_dataframe() -> pd.DataFrame:
         "Avg Real Rate": f'{np.mean(list(snap.real_rates.values())):.1f}%' if snap.real_rates else "N/A",
         "Avg Slope": f'{np.mean(list(snap.yield_slopes.values())):.1f}%' if snap.yield_slopes else "N/A",
         "CB Sentiment": snap.cb_sentiment_score,
+        "Warnings": "; ".join(snap.warnings),
     }])

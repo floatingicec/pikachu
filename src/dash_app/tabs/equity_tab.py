@@ -5,50 +5,145 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 import plotly.express as px
-from sqlalchemy import text
+from datetime import date, timedelta
+
+from src.data import dao
+from src.data.access.types import AccessPolicy
+
+
+def _market_history(symbols, *, days: int, data_access=None):
+    data_access = data_access or dao
+    requested = tuple(symbols)
+    frame = data_access.market.history(
+        symbols=requested,
+        start=date.today() - timedelta(days=days),
+        end=date.today(),
+        fields=("close_price",),
+        policy=AccessPolicy.ANALYSIS,
+    ).require_usable()
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise RuntimeError("Canonical equity market history is empty")
+    missing = [symbol for symbol in requested if symbol not in frame.columns]
+    if missing:
+        raise RuntimeError(
+            "Canonical equity market history is incomplete: "
+            + ", ".join(missing)
+        )
+    values = frame.loc[:, requested].apply(pd.to_numeric, errors="coerce")
+    values.index = pd.to_datetime(values.index)
+    values = values.sort_index().ffill().dropna()
+    if values.empty:
+        raise RuntimeError(
+            "Canonical equity market history has no complete observations"
+        )
+    return values
+
+
+_EQUITY_ALT_DATASETS = {
+    "flows": "equity.china.connect_flows",
+    "macro": "equity.china.credit_impulse",
+    "industry": "equity.china.industry",
+    "ah_premium": "equity.china.ah_premium",
+    "temperature": "equity.china.market_temperature",
+    "longhu": "equity.china.dragon_tiger",
+}
+
+
+def _load_equity_alt_data(view, *, data_access=None):
+    data_access = data_access or dao
+    try:
+        dataset_id = _EQUITY_ALT_DATASETS[view]
+    except KeyError as exc:
+        raise ValueError(f"Unsupported canonical equity view: {view}") from exc
+    return data_access.datasets.load(
+        dataset_id,
+        filters={"limit": 500},
+    ).require_usable()
+
+
+def _render_equity_alt_data(view):
+    dataset_id = _EQUITY_ALT_DATASETS.get(view)
+    if dataset_id is None:
+        return dbc.Alert("Select a supported canonical equity view.", color="warning")
+    try:
+        frame = _load_equity_alt_data(view)
+        if frame.empty:
+            return dbc.Alert(
+                f"Canonical dataset {dataset_id} is empty.",
+                color="warning",
+            )
+        display = frame.head(500).fillna("").astype(str)
+        return html.Div(
+            [
+                dbc.Alert(
+                    f"Data Source: Unified DAO / {dataset_id}",
+                    color="info",
+                ),
+                dash_table.DataTable(
+                    data=display.to_dict("records"),
+                    columns=[
+                        {"name": str(column), "id": str(column)}
+                        for column in display.columns
+                    ],
+                    style_table={
+                        "overflowX": "auto",
+                        "maxHeight": "500px",
+                        "overflowY": "auto",
+                    },
+                    style_cell={"textAlign": "left"},
+                    style_header={
+                        "backgroundColor": "rgb(30, 30, 30)",
+                        "color": "white",
+                    },
+                    style_data={
+                        "backgroundColor": "rgb(50, 50, 50)",
+                        "color": "white",
+                    },
+                ),
+            ]
+        )
+    except Exception as exc:
+        return dbc.Alert(
+            f"Canonical equity view is blocked: {exc}. "
+            "No Wind, AKShare, or synthetic data was substituted.",
+            color="danger",
+        )
 
 
 def _create_china_edb_layout():
     return html.Div([
-        html.H5("📊 China Liquidity & Wind EDB Analytics"),
-        html.P("Overlay high-frequency macroeconomic and credit data from Wind EDB onto equity performance.", className="text-muted"),
-        dbc.Row([
-            dbc.Col([
-                html.Label("EDB Indicator Ticker"),
-                dbc.Input(id="eq-edb-ticker", type="text", value="M0000001", placeholder="e.g. M0000001")
-            ], md=6),
-            dbc.Col([
-                html.Label(" "),
-                dbc.Button("Fetch EDB Indicator", id="eq-edb-btn", color="primary", className="w-100 mt-4")
-            ], md=4)
-        ], className="mb-4"),
-        dcc.Loading(html.Div(id="eq-edb-output"))
+        html.H5("China Liquidity & Canonical Macro Analytics"),
+        html.P("Review governed high-frequency macro, credit, flow, and A-H premium datasets.", className="text-muted"),
+        dbc.RadioItems(
+            id="eq-edb-view-selector",
+            options=[
+                {"label": "Stock Connect Flows", "value": "flows"},
+                {"label": "Credit Impulse & Macro", "value": "macro"},
+                {"label": "High-Frequency Industry", "value": "industry"},
+                {"label": "A-H Premium", "value": "ah_premium"}
+            ],
+            value="flows",
+            inline=True,
+            className="mb-4"
+        ),
+        dcc.Loading(html.Div(id="eq-edb-view-output"))
     ])
 
 def _create_akshare_layout():
     return html.Div([
-        html.H5("🇨🇳 A-Share Microstructure (Powered by AkShare)"),
-        html.P("A-Share alt data, limit-up market temperature & sentiment.", className="text-muted"),
-        dbc.Row([
-            dbc.Col([
-                html.Label("AkShare Method"),
-                dcc.Dropdown(
-                    id="eq-ak-method",
-                    options=[
-                        {"label": "Stock Limit Up Pool (stock_zt_pool_em)", "value": "stock_zt_pool_em"},
-                        {"label": "Dragon-Tiger List (stock_lhb_detail_em)", "value": "stock_lhb_detail_em"}
-                    ],
-                    value="stock_zt_pool_em",
-                    clearable=False,
-                    className="text-dark"
-                )
-            ], md=6),
-            dbc.Col([
-                html.Label(" "),
-                dbc.Button("Fetch Microstructure Data", id="eq-ak-btn", color="primary", className="w-100 mt-4")
-            ], md=4)
-        ], className="mb-4"),
-        dcc.Loading(html.Div(id="eq-ak-output"))
+        html.H5("A-Share Canonical Microstructure"),
+        html.P("Governed A-share market temperature and dragon-tiger datasets.", className="text-muted"),
+        dbc.RadioItems(
+            id="eq-ak-view-selector",
+            options=[
+                {"label": "Market Temperature (Limit-Up/Down)", "value": "temperature"},
+                {"label": "Dragon-Tiger List (Longhu Bang)", "value": "longhu"}
+            ],
+            value="temperature",
+            inline=True,
+            className="mb-4"
+        ),
+        dcc.Loading(html.Div(id="eq-ak-view-output"))
     ])
 
 def _create_qlib_layout():
@@ -97,82 +192,33 @@ def layout():
         html.P("Comprehensive equity market analytics spanning fundamentals, vol surfaces, and database price history.", className="lead text-muted"),
         
         dbc.Tabs([
-            dbc.Tab(label="Daily Stock Analysis (LLM)", children=[html.Div(_create_daily_analysis_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="China EDB", children=[html.Div(_create_china_edb_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="AKShare", children=[html.Div(_create_akshare_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Qlib Alpha", children=[html.Div(_create_qlib_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Return Decomp", children=[html.Div(_create_decomposition_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Vol Surface", children=[html.Div(_create_vol_surface_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="ETF Flows", children=[html.Div(_create_etf_flows_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="EM Screener", children=[html.Div(_create_em_screen_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-        ])
+            dbc.Tab(label="Daily Stock Analysis (LLM)", tab_id="equity-daily-analysis-tab", children=[html.Div(_create_daily_analysis_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="China EDB", tab_id="equity-china-edb-tab", children=[html.Div(_create_china_edb_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="AKShare", tab_id="equity-akshare-tab", children=[html.Div(_create_akshare_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="Qlib Alpha", tab_id="equity-qlib-tab", children=[html.Div(_create_qlib_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="Return Decomp", tab_id="equity-return-decomp-tab", children=[html.Div(_create_decomposition_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="Vol Surface", tab_id="equity-vol-surface-tab", children=[html.Div(_create_vol_surface_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="ETF Flows", tab_id="equity-etf-flows-tab", children=[html.Div(_create_etf_flows_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="EM Screener", tab_id="equity-em-screen-tab", children=[html.Div(_create_em_screen_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+        ], active_tab="equity-daily-analysis-tab")
     ], fluid=True, className="mt-4")
 
 
 # --- Callbacks ---
 
 @callback(
-    Output("eq-edb-output", "children"),
-    Input("eq-edb-btn", "n_clicks"),
-    State("eq-edb-ticker", "value"),
-    prevent_initial_call=True
+    Output("eq-edb-view-output", "children"),
+    Input("eq-edb-view-selector", "value"),
 )
-def compute_edb(n_clicks, ticker):
-    if not ticker:
-        return dbc.Alert("⚠️ Warning: Enter a valid indicator ticker.", color="warning")
-    
-    from src.dashboard.engines.equity_engine import EquityEngine
-    import datetime as dt
-    
-    engine = EquityEngine()
-    end = dt.date.today().strftime('%Y-%m-%d')
-    start = (dt.date.today() - dt.timedelta(days=365)).strftime('%Y-%m-%d')
-    
-    df = engine.fetch_edb_indicator(ticker, start, end)
-    
-    if df.empty:
-        return dbc.Alert(f"❌ Error: Failed to fetch or insufficient data available for Wind EDB '{ticker}'. No mock data used.", color="danger")
-        
-    df['value'] = pd.to_numeric(df['value'], errors='coerce')
-    df = df.dropna()
-    if df.empty:
-        return dbc.Alert(f"❌ Error: No valid numeric data returned for '{ticker}'.", color="danger")
-    fig = go.Figure(go.Scatter(x=df.index, y=df['value'], mode='lines', line=dict(color='#00e5ff')))
-    fig.update_layout(title=f"Wind EDB: {ticker}", template="plotly_dark", height=400)
-    
-    return dcc.Graph(figure=fig)
+def render_china_equity_view(view):
+    return _render_equity_alt_data(view)
 
 @callback(
-    Output("eq-ak-output", "children"),
-    Input("eq-ak-btn", "n_clicks"),
-    State("eq-ak-method", "value"),
-    prevent_initial_call=True
+    Output("eq-ak-view-output", "children"),
+    Input("eq-ak-view-selector", "value"),
 )
-def compute_ak(n_clicks, method):
-    from src.dashboard.engines.equity_engine import EquityEngine
-    engine = EquityEngine()
-    
-    if not engine.is_akshare_available():
-        return dbc.Alert("❌ Error: AKShare package is not installed in current python environment.", color="danger")
-    try:
-        df = engine.execute_akshare(method)
-        if df is None or df.empty:
-            return dbc.Alert(f"⚠️ Warning: No data returned from AKShare method '{method}'.", color="warning")
-        
-        table = dash_table.DataTable(
-            data=df.head(100).fillna('').astype(str).to_dict('records'),
-            columns=[{"name": str(i), "id": str(i)} for i in df.columns],
-            style_table={'overflowX': 'auto', 'maxHeight': '400px', 'overflowY': 'auto'},
-            style_cell={'textAlign': 'left'},
-            style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-            style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
-        )
-        return html.Div([
-            dbc.Alert(f"✅ Loaded {len(df)} rows from AKShare.{method}()", color="success"),
-            table
-        ])
-    except Exception as e:
-        return dbc.Alert(f"❌ Error calling AKShare.{method}(): {e}", color="danger")
+def render_ashare_equity_view(view):
+    return _render_equity_alt_data(view)
 
 @callback(
     Output("eq-qlib-output", "children"),
@@ -189,19 +235,18 @@ def compute_qlib(n_clicks):
 )
 def compute_decomp(n_clicks):
     try:
-        from src.core.dao import get_dashboard_dao
-        dao = get_dashboard_dao()
-        df = dao.get_spx_ohlc_history()
+        df = _market_history(("SPX Index",), days=365 * 20)
 
         
         if df.empty or len(df) < 252:
-            return dbc.Alert("❌ Error: Insufficient SPX Index data in database daily_prices table. No mock data generated.", color="danger")
+            return dbc.Alert(
+                "Return decomposition is blocked: canonical SPX history has "
+                "fewer than 252 observations. No substitute data was generated.",
+                color="warning",
+            )
         
-        df['trade_date'] = pd.to_datetime(df['trade_date'])
-        df['year'] = df['trade_date'].dt.year
-        df['close_price'] = df['close_price'].astype(float)
-        
-        yearly = df.groupby('year')['close_price'].agg(['first', 'last'])
+        series = df["SPX Index"]
+        yearly = series.groupby(series.index.year).agg(["first", "last"])
         yearly['total_return'] = (yearly['last'] / yearly['first']) - 1.0
         
         fig = go.Figure()
@@ -209,7 +254,11 @@ def compute_decomp(n_clicks):
         fig.update_layout(title='Real Database SPX Annual Returns', template='plotly_dark', yaxis_tickformat='.1%')
         return dcc.Graph(figure=fig)
     except Exception as e:
-        return dbc.Alert(f"❌ Error querying database for SPX Return Decomposition: {e}", color="danger")
+        return dbc.Alert(
+            "Return decomposition is blocked by unavailable or incomplete "
+            f"unified DAO inputs: {e}",
+            color="warning",
+        )
 
 @callback(
     Output("eq-vol-output", "children"),
@@ -218,23 +267,28 @@ def compute_decomp(n_clicks):
 )
 def compute_vol(n_clicks):
     try:
-        from src.core.dao import get_dashboard_dao
-        dao = get_dashboard_dao()
         symbols = ('VIX Index', 'MOVE Index', '.USS25 Index')
-        df = dao.get_vol_indicators_history(symbols)
+        df = _market_history(symbols, days=365 * 3)
 
         
         if df.empty:
-            return dbc.Alert("❌ Error: No implied volatility surface records found in database daily_prices for SPX/NDX options. No mock surface generated.", color="danger")
+            return dbc.Alert(
+                "Volatility analysis is blocked: canonical indicators are empty. "
+                "No substitute surface was generated.",
+                color="warning",
+            )
         
-        pivot = df.pivot(index="trade_date", columns="symbol", values="close_price").ffill().dropna().astype(float)
         fig = go.Figure()
-        for col in pivot.columns:
-            fig.add_trace(go.Scatter(x=pivot.index, y=pivot[col], name=col, mode='lines'))
+        for col in df.columns:
+            fig.add_trace(go.Scatter(x=df.index, y=df[col], name=col, mode='lines'))
         fig.update_layout(title="Real Volatility Indicators (VIX / MOVE / USS25)", template="plotly_dark")
         return dcc.Graph(figure=fig)
     except Exception as e:
-        return dbc.Alert(f"❌ Error fetching volatility data from database: {e}", color="danger")
+        return dbc.Alert(
+            "Volatility analysis is blocked by unavailable or incomplete "
+            f"unified DAO inputs: {e}",
+            color="warning",
+        )
 
 @callback(
     Output("eq-flows-output", "children"),
@@ -248,7 +302,11 @@ def compute_flows(n_clicks):
         res = rrd.compute_etf_rotations()
         
         if not res["has_sufficient_data"] or res["df"].empty:
-            return dbc.Alert("❌ Error: Insufficient sector ETF price data in database daily_prices table. No mock data generated.", color="danger")
+            return dbc.Alert(
+                "ETF rotation is blocked: canonical sector history is "
+                "insufficient. No substitute data was generated.",
+                color="warning",
+            )
         
         df = res["df"]
         fig = px.bar(df, x='Sector', y='1M Return (%)', color='Rotation Trend', title='Real 1M Sector ETF Momentum (pikachu_v2 Database)', template='plotly_dark')
@@ -266,7 +324,11 @@ def compute_flows(n_clicks):
         )
         return html.Div([dcc.Graph(figure=fig), table])
     except Exception as e:
-        return dbc.Alert(f"❌ Error computing ETF sector flows: {e}", color="danger")
+        return dbc.Alert(
+            "ETF rotation is blocked by unavailable or incomplete unified DAO "
+            f"inputs: {e}",
+            color="warning",
+        )
 
 @callback(
     Output("eq-em-output", "children"),
@@ -275,14 +337,24 @@ def compute_flows(n_clicks):
 )
 def compute_em(n_clicks):
     try:
-        from src.core.dao import get_dashboard_dao
-        dao = get_dashboard_dao()
         symbols = ('510300 CH Equity', '510050 CH Equity', '513000 CH Equity', '513180 CH Equity', '159919 CH Equity', 'EWY US Equity')
-        df = dao.get_symbol_inventory(symbols)
+        history = _market_history(symbols, days=365)
+        latest = history.iloc[-1]
+        df = pd.DataFrame(
+            {
+                "symbol": symbols,
+                "trade_date": history.index[-1],
+                "close_price": [float(latest[symbol]) for symbol in symbols],
+            }
+        )
 
         
         if df.empty:
-            return dbc.Alert("❌ Error: No Emerging Market equity data found in database daily_prices. No mock data generated.", color="danger")
+            return dbc.Alert(
+                "EM screening is blocked: canonical equity history is empty. "
+                "No substitute data was generated.",
+                color="warning",
+            )
         
         table = dash_table.DataTable(
             data=df.to_dict('records'),
@@ -292,11 +364,15 @@ def compute_em(n_clicks):
             style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'}
         )
         return html.Div([
-            dbc.Alert("✅ Real Emerging Market Database Inventory (pikachu_v2)", color="success"),
+            dbc.Alert("Canonical Emerging Market inventory from Unified DAO", color="success"),
             table
         ])
     except Exception as e:
-        return dbc.Alert(f"❌ Error running Emerging Market Database Screener: {e}", color="danger")
+        return dbc.Alert(
+            "EM screening is blocked by unavailable or incomplete unified DAO "
+            f"inputs: {e}",
+            color="warning",
+        )
 
 
 @callback(
@@ -310,24 +386,30 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
         return dbc.Alert("?? Please specify a target equity ticker.", color="warning")
     
     try:
-        from src.core.dao import get_dashboard_dao
-        dao = get_dashboard_dao()
-        df = dao.get_recent_ohlc(ticker, limit=63)
+        series = _market_history((ticker,), days=100)[ticker].sort_index(
+            ascending=False
+        ).head(63)
 
         
-        if df.empty:
-            return dbc.Alert(f"? Error: Ticker '{ticker}' not found in pikachu_v2 database daily_prices.", color="danger")
+        if series.empty:
+            return dbc.Alert(
+                f"Daily analysis is blocked: canonical history for {ticker} is empty.",
+                color="warning",
+            )
 
-        latest_price = float(df["close_price"].iloc[0])
-        prev_price = float(df["close_price"].iloc[1]) if len(df) > 1 else latest_price
+        latest_price = float(series.iloc[0])
+        prev_price = float(series.iloc[1]) if len(series) > 1 else latest_price
         day_chg_pct = (latest_price - prev_price) / prev_price * 100.0
-        max_63d = float(df["close_price"].max())
-        min_63d = float(df["close_price"].min())
-        vol_63d = float(df["close_price"].pct_change().std() * np.sqrt(252) * 100.0)
+        max_63d = float(series.max())
+        min_63d = float(series.min())
+        chronological = series.sort_index()
+        vol_63d = float(
+            chronological.pct_change().std() * np.sqrt(252) * 100.0
+        )
 
         # Build interactive candle / line chart
         fig = go.Figure()
-        fig.add_trace(go.Scatter(x=df["trade_date"], y=df["close_price"], mode="lines+markers", name="Close Price", line=dict(color="#00e5ff", width=2)))
+        fig.add_trace(go.Scatter(x=chronological.index, y=chronological, mode="lines+markers", name="Close Price", line=dict(color="#00e5ff", width=2)))
         fig.update_layout(title=f"{ticker} Daily Trend (Last 3 Months)", template="plotly_dark", height=350, margin=dict(l=20, r=20, t=40, b=20))
 
         report_md = f"""
@@ -338,7 +420,7 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
 
 #### ?? Executive PM Summary:
 1. **Trend & Momentum**: `{ticker}` is currently trading at **{(latest_price/max_63d)*100:.1f}%** of its 3-month high. Short-term momentum is **{"Bullish" if day_chg_pct > 0 else "Bearish"}**.
-2. **Liquidity & Flow Context**: Real-time price action indicates stable database index tracking with `{len(df)}` active price bars.
+2. **Liquidity & Flow Context**: Canonical price action contains `{len(series)}` governed observations.
 3. **Actionable PM Recommendation**: Monitor key support level at `${min_63d:,.2f}` and resistance at `${max_63d:,.2f}`.
 """
         return html.Div([
@@ -352,7 +434,11 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
             dbc.Card(dbc.CardBody(dcc.Markdown(report_md)), className="mt-3 bg-dark border-secondary")
         ])
     except Exception as e:
-        return dbc.Alert(f"? Error generating Daily Analysis: {e}", color="danger")
+        return dbc.Alert(
+            "Daily equity analysis is blocked by unavailable or incomplete "
+            f"unified DAO inputs: {e}",
+            color="warning",
+        )
 
 
 def _create_daily_analysis_layout():
