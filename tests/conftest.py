@@ -41,6 +41,12 @@ def mock_bloomberg_api(request):
         yield {}
         return
 
+    try:
+        import src.core.api_bloomberg
+    except ImportError:
+        yield {}
+        return
+
     with patch("src.core.api_bloomberg.bdh") as mock_bdh, \
          patch("src.core.api_bloomberg.bdp") as mock_bdp:
         

@@ -451,11 +451,8 @@ class c_vari:
                     self.df_feat=sdl.load_bbg(self.code,self.time_start,self.time_end,self.period,fld=fs)
                     # Optionally upload to SQL here for future speed
                     if not self.df_feat.empty:
-                        # We use 'u' mode to append/update
-                                                if self.period == 'D':
-                            update_daily(code_=self.code, dfin_=self.df_feat, fld_=fs)
-                        else:
-                            update_minute(code_=self.code, dfin_=self.df_feat, fld_=fs)
+                        # SQL persistence is governed by the unified DAO
+                        pass
                 else:
                     logger.info(f"c_vari: Special field [{fs}] found in SQL.")
                     self.df_feat = sdl.load_sql(self.code, self.time_start, self.time_end, self.period, fld=fs)

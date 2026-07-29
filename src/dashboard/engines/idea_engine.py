@@ -5,7 +5,14 @@ import uuid
 import datetime as dt
 import pandas as pd
 from sqlalchemy import text
-from src.dashboard.engines.portfolio_engine import _engine
+def _idea_engine():
+    try:
+        from src.data.access.storage import create_database_engine
+        import os
+        db_url = os.environ.get('PIKACHU_DB_URL', 'mysql+pymysql://Dbuser:Dbpw!23456@nas-cy:3307/pikachu_v2')
+        return create_database_engine(db_url)
+    except Exception:
+        return None
 from src.dashboard.dao_views import close_history
 
 from src.core.config import TRADE_IDEAS_FALLBACK
@@ -16,7 +23,7 @@ FALLBACK_FILE = str(TRADE_IDEAS_FALLBACK)
 
 class IdeaEngine:
     def __init__(self):
-        self.engine = _engine()
+        self.engine = _idea_engine()
         self._ensure_table()
 
     def _ensure_table(self):
