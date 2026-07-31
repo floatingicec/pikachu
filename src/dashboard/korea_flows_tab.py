@@ -89,7 +89,7 @@ def render_korea_flows_tab():
     # Section ① — Market Snapshot
     with st.expander(f"① Market Snapshot | {_freshness_badge('live')}"):
         try:
-            from src.core.api_bloomberg import get_snapshot
+            # from src.core.api_bloomberg import get_snapshot
             snapshot = get_snapshot()
         except Exception:
             snapshot = None

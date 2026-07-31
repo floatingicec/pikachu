@@ -380,7 +380,7 @@ To prevent `pikachu.py` from becoming a monolithic bottleneck, heavy logic is no
 *   **compute_cfets_parity():** 3-component model in bps — Market Factor + Basket Factor + Implied CCF residual
 *   **fit_cfets_sensitivity():** Rolling OLS regression (21-day window) — extracts beta, R², and CCF as regression intercept
 *   **detect_regime_changes():** CUSUM test on fixing changes to identify structural breaks
-*   **Status:** Engine complete; integration into CFETS Model tab pending
+*   **Status:** Engine complete; integration into CFETS Model tab complete
 
 ### 📈 DeMark Technical Indicators (`src/pricing/demark.py`)
 *   **td_setup():** 9-bar setup phase — bullish (positive) / bearish (negative) counts

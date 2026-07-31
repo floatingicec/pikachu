@@ -23,6 +23,7 @@ SIDEBAR_GROUPS = [
         "label": "EQUITIES",
         "links": [
             ("Equities Monitor", "/equity", "akar-icons:graph"),
+            ("Korea Market Flows", "/korea-flows", "akar-icons:statistic-up"),
         ],
     },
     {

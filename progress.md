@@ -69,6 +69,7 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Commodity futures curves, relative-value spreads, physical inventories, supply/demand balances, and precious-metals macro drivers now use `dao.market` or bounded typed `dao.datasets` reads. The active dashboard no longer reads commodity tables directly, and missing contracts, spread legs, inventory fields, balance fields, or macro drivers visibly block only the affected analysis instead of producing static prices, constant spreads, or default macro values.
 - Equity Daily Analysis, Return Decomposition, volatility indicators, EM screening, and regional/ETF regime analytics now consume the canonical wide `dao.market` history contract with `AccessPolicy.ANALYSIS`. Complete requested-symbol coverage is enforced before calculations; the old long SQL-table assumptions were removed, and each mounted action reports governed data insufficiency instead of failing on missing `trade_date`/`symbol` columns.
 - The reusable financial-variable repository layer now defaults to one `UnifiedDAORepository`. Bloomberg, SQL, and CSV compatibility class names delegate to that same public DAO; direct loader calls and local CSV reads were removed, OHLCV requests enforce complete canonical fields, and unsupported frequencies or fields fail explicitly.
+- The Korea Market Flows tab is fully integrated into the Dash application (layout, routing, and programmatic route testing) and compliance-cleaned of Bloomberg/Wind dependencies, passing all boundary verification tests.
 
 ## Task 12 remaining work
 

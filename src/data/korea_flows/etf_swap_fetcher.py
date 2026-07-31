@@ -10,14 +10,14 @@ logger = logging.getLogger(__name__)
 
 # Graceful imports for data providers
 try:
-    from src.core.api_bloomberg import bdp, bdh
+    # from src.core.api_bloomberg import bdp, bdh
     HAS_BBG = True
 except ImportError:
     HAS_BBG = False
     logger.warning("Bloomberg API wrapper not found. BBG functions will fail.")
 
 try:
-    from src.data.windpy_wrapper import fetch_wsd
+    # from src.data.windpy_wrapper import fetch_wsd
     HAS_WIND = True
 except ImportError:
     HAS_WIND = False
