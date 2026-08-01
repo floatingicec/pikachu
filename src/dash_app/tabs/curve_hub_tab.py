@@ -10,6 +10,8 @@ from src.dash_app.app import app
 from src.dashboard.engines.curve_browser_engine import CurveBrowserEngine
 from src.dashboard.curve_browser_tab import _tenor_sort_key, _tenor_to_years
 from src.dashboard.curve_cache_manager import load_registry
+from src.data.access.facade import DataAccessConfigurationError
+from src.data.access.types import DataUnavailableError
 
 engine = CurveBrowserEngine()
 
@@ -75,7 +77,10 @@ layout = html.Div([
      Input("curve-currency", "value")]
 )
 def populate_filter_dropdowns(selected_region, selected_currency):
-    curves = engine.load_curve_keys()
+    try:
+        curves = engine.load_curve_keys()
+    except (DataAccessConfigurationError, DataUnavailableError):
+        return [], [], []
     if not curves: return [], [], []
     
     registry = load_registry().get("curves", {})
@@ -113,7 +118,10 @@ def populate_filter_dropdowns(selected_region, selected_currency):
     [Input("curve-region", "value"), Input("curve-currency", "value"), Input("curve-type", "value"), Input("curve-search", "value"), Input("curve-live-only", "value")]
 )
 def filter_curves(region, currency, types, search, live_only):
-    curves = engine.load_curve_keys()
+    try:
+        curves = engine.load_curve_keys()
+    except (DataAccessConfigurationError, DataUnavailableError) as exc:
+        return [], None, f"Curve data unavailable: {exc}"
     if not curves: return [], None, "No curves found."
     
     registry = load_registry().get("curves", {})

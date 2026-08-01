@@ -12,6 +12,9 @@ import streamlit as st
 from src.dashboard.trade_idea_funnel_tab import CANDIDATE_COLUMNS
 from src.dashboard.engines.rates_rv_scanner_engine import RatesRVScannerEngine
 
+build_rates_history_snapshot = RatesRVScannerEngine.build_rates_history_snapshot
+build_rates_rv_candidates = RatesRVScannerEngine.build_rates_rv_candidates
+
 
 DEFAULT_CURVE_KEYS = {
     "USD": "USD-IRS",

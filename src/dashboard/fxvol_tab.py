@@ -20,6 +20,74 @@ from src.dashboard.engines.fxvol_engine import FxVolEngine
 import math
 import numpy as np
 
+# Compatibility exports for the established analytics API.  The implementations
+# remain centralized in the engine so the Streamlit and Dash surfaces use the
+# same calculations.
+_build_vol_cross_section_dataframe = FxVolEngine.build_vol_cross_section_dataframe
+_summarize_vol_carry_history = FxVolEngine.summarize_vol_carry_history
+garman_kohlhagen_price = FxVolEngine.garman_kohlhagen_price
+
+
+def _build_fx_rv_pack(*args, **kwargs):
+    # The legacy public helper accepted the underlying monitor engine as its
+    # first argument; retain that contract while the Dash path uses the class
+    # method directly.
+    if args and hasattr(args[0], "compute_forward_vol_grid"):
+        engine, *rest = args
+        params = dict(kwargs)
+        if rest:
+            raise TypeError("unexpected positional arguments after engine")
+        pairs = params.pop("pairs")
+        selected_pair = params.pop("selected_pair")
+        lookback = params.pop("lookback")
+        lookback_years = params.pop("lookback_years")
+        grid_starts = params.pop("grid_starts")
+        grid_tenors = params.pop("grid_tenors")
+        fva_start = params.pop("fva_start")
+        fva_window = params.pop("fva_window")
+        fva_compare = params.pop("fva_compare")
+        smile_tenor = params.pop("smile_tenor")
+        skew_tenor = params.pop("skew_tenor")
+        payoff_strike = params.pop("payoff_strike")
+        payoff_ko = params.pop("payoff_ko")
+        payoff_leverage = params.pop("payoff_leverage")
+        if params:
+            raise TypeError(f"unexpected arguments: {sorted(params)}")
+        return {
+            "grid": engine.compute_forward_vol_grid(selected_pair, grid_starts, grid_tenors, lookback),
+            "fva": engine.compute_fva_history(selected_pair, fva_start, fva_window, fva_compare, lookback),
+            "term": engine.compute_term_structure_cross_section(pairs, lookback_years),
+            "smile": engine.compute_smile_percentile_heatmap(pairs, smile_tenor, lookback_years),
+            "butterfly": engine.compute_butterfly_percentiles(pairs, lookback_years),
+            "skew": engine.compute_skew_dislocation_summary(pairs, skew_tenor, lookback_years),
+            "payoff": engine.compute_vol_swap_payoff_profile(payoff_strike, 5.0, 13.0, payoff_leverage, payoff_ko),
+        }
+    return FxVolEngine.build_fx_rv_pack(*args, **kwargs)
+
+
+def _count_abs_zscore_above(values: pd.Series, threshold: float) -> int:
+    return int(values.abs().gt(threshold).sum())
+
+
+def _select_extreme_zscore_row(df: pd.DataFrame, column: str):
+    if df.empty or column not in df:
+        return None
+    valid = df.loc[df[column].notna()]
+    return None if valid.empty else valid.loc[valid[column].abs().idxmax()]
+
+
+def _filter_fx_pairs_by_group(pairs, group):
+    if group == "All":
+        return list(pairs)
+    g10 = {"EURUSD", "GBPUSD", "USDJPY", "USDCHF", "AUDUSD", "NZDUSD", "USDCAD"}
+    asia = {"USDJPY", "USDCNH", "USDSGD", "USDKRW", "USDINR", "USDHKD"}
+    selected = g10 if group == "G10" else asia if group == "Asia FX" else set(pairs) - g10
+    return [pair for pair in pairs if pair in selected]
+
+
+def _select_fx_cross_section_pairs(selected_pairs, all_pairs, group):
+    return _filter_fx_pairs_by_group(all_pairs, group) if group != "All" else list(selected_pairs)
+
 
 def _fxvol_tab_labels() -> list[str]:
     return [

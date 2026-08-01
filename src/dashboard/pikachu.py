@@ -87,7 +87,6 @@ PROJECT_ROOT = str(Path(__file__).resolve().parent.parent.parent)
 sys.path.append(PROJECT_ROOT)
 os.chdir(PROJECT_ROOT)
 from src.core.cfg_base import sql_string, sql_maria, sql_fast, MINIMAX_API_KEY, MINIMAX_BASE_URL, MINIMAX_MODEL
-from src.data.s_sql import sql_tbl
 
 # Data Prep & Analysis
 from src.data.s_data_prep import s_data_prep as sdp

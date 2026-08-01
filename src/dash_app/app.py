@@ -1,3 +1,15 @@
+import warnings
+from pathlib import Path
+
+# Dash 3.3 emits this upstream deprecation once for every existing DataTable.
+# The application intentionally retains these components to preserve the
+# established table layout and callback IDs; keep unrelated warnings visible.
+warnings.filterwarnings(
+    "ignore",
+    message=r"\s*The dash_table\.DataTable will be removed from the builtin dash components.*",
+    category=DeprecationWarning,
+)
+
 import dash
 import dash_bootstrap_components as dbc
 import logging
@@ -14,6 +26,7 @@ import dash_mantine_components as dmc
 
 app = dash.Dash(
     __name__,
+    assets_folder=str(Path(__file__).resolve().parents[2] / "assets"),
     suppress_callback_exceptions=True,
     external_stylesheets=[
         dbc.themes.CYBORG,

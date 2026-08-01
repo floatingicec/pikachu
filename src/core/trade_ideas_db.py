@@ -4,11 +4,21 @@ import datetime
 import logging
 import json
 import pandas as pd
+import duckdb
+from src.core.config import RISKV_DUCKDB_PATH
 
-from src.core.db_pool import get_duckdb
 from src.dashboard.trade_idea_funnel_tab import CANDIDATE_COLUMNS
 
 logger = logging.getLogger(__name__)
+
+
+def get_duckdb(read_only: bool = True):
+    """Open the governed local trade-idea store.
+
+    Kept as a small module-level seam for callers/tests that provide a managed
+    connection; it no longer depends on the removed legacy db_pool module.
+    """
+    return duckdb.connect(str(RISKV_DUCKDB_PATH), read_only=read_only)
 
 ACTION_AUDIT_COLUMNS = ["Action ID", "Created At", "Candidate", "Priority", "Action", "Route", "Open", "Summary", "Status", "Review Note"]
 ACTION_AUDIT_STATUSES = {"Staged", "Reviewing", "Validated", "Monitoring", "Rejected"}

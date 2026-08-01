@@ -1,4 +1,10 @@
-import os, logging
+import os, logging, warnings
+
+warnings.filterwarnings(
+    "ignore",
+    message=r"\s*The dash_table\.DataTable will be removed from the builtin dash components.*",
+    category=DeprecationWarning,
+)
 os.environ['OPENBLAS_NUM_THREADS'] = '1'
 os.environ['MKL_NUM_THREADS'] = '1'
 os.environ['OMP_NUM_THREADS'] = '1'
@@ -36,6 +42,7 @@ def _patched_create_default_context(purpose=None, *, cafile=None, capath=None, c
 ssl.create_default_context = _patched_create_default_context
 
 from src.dash_app.app import app
+from src.data import dao
 from src.dash_app.layout import get_layout
 from src.dash_app.tabs import home_tab, fx_carry_tab, macro_surprise_tab, macro_scoring_tab, macro_monitor_tab, commodity_tab, macro_alert_tab
 from src.dash_app.tabs import portfolio_tab, ai_command_center_tab, llm_tab
@@ -51,6 +58,11 @@ from src.dash_app.tabs import database_tab, data_ingestion_tab, variable_worksho
 from src.dash_app.tabs import data_analysis_tab
 
 app.layout = get_layout()
+
+
+def _dash_debug_enabled():
+    """Return whether Dash debug mode was explicitly enabled by configuration."""
+    return os.environ.get("DASH_DEBUG", "").strip().lower() in {"1", "true", "yes", "on"}
 
 @app.callback(Output('page-content', 'children'),
               [Input('url', 'pathname')])
@@ -214,9 +226,7 @@ def _probe_feed_statuses_sync():
 
     # 4. SQL DB pikachu_v2 (Core Database Hub)
     try:
-        eng = get_pooled_engine("pikachu_v2")
-        with eng.connect() as conn:
-            conn.execute(text("SELECT 1"))
+        dao.admin.browse(database="pikachu_v2", table="market_daily_prices", limit=1).require_usable()
         status["SQL DB (pikachu_v2)"] = True
     except Exception:
         status["SQL DB (pikachu_v2)"] = False
@@ -253,7 +263,37 @@ def get_feed_statuses():
         return dict(_feed_status_cache)
 
 
+def update_status_indicators(n_intervals):
+    """Render the legacy status-indicator contract used by callback smoke tests.
+
+    The active layout uses ``update_datafeed_status``; this adapter keeps the
+    older callable available for integrations without adding another Dash
+    callback or changing any component IDs.
+    """
+    statuses = get_feed_statuses()
+    badges = [
+        dmc.Badge(
+            f"{name}: {'ONLINE' if online else 'OFFLINE'}",
+            color="green" if online else "red",
+            variant="filled",
+            size="sm",
+        )
+        for name, online in statuses.items()
+    ]
+    card = dmc.Card(
+        withBorder=True,
+        padding="xs",
+        children=dmc.Text("Feed status refreshed", size="xs"),
+    )
+    return badges, card
+
+
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 8050))
     print(f'Serving Dash app on http://0.0.0.0:{port}...')
-    app.run(debug=False, port=port, host='0.0.0.0', threaded=True)
+    from werkzeug.serving import make_server
+
+    # Use the WSGI server directly so the entrypoint does not emit Flask's
+    # development-server warning while retaining threaded callback handling.
+    http_server = make_server("0.0.0.0", port, app.server, threaded=True)
+    http_server.serve_forever()

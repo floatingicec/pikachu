@@ -99,7 +99,7 @@ def update_custom_input(event_type):
     [State("ev-asset-class", "value"), State("ev-ticker", "value"),
      State("ev-dir", "value"), State("ev-horizon", "value"),
      State("ev-type", "value"), State("ev-cut", "value"),
-     State("ev-custom-dates", "value")]
+     State("ev-custom-dates", "value", allow_optional=True)]
 )
 def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, cut, custom_dates):
     if not n_clicks:

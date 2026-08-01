@@ -1,0 +1,75 @@
+127.0.0.1 - - [01/Aug/2026 13:37:25] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:37:44] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:01] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:21] "GET /curve-hub HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:21] "GET /assets/custom_theme.css HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:21] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:22] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:22] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:22] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:22] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:22] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:22] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:22] "GET /_dash-component-suites/dash/dcc/async-dropdown.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 13:38:22] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:22] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:22] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:22] "POST /_dash-update-component HTTP/1.1" 200 -
+[2026-08-01 13:38:22,329] ERROR in app: Exception on /_dash-update-component [POST]
+Traceback (most recent call last):
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+         ^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_get_app.py", line 17, in wrap
+    return ctx.run(func, self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1585, in dispatch
+    response_data = ctx.run(partial_func)
+                    ^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 721, in add_context
+    raise err
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 712, in add_context
+    output_value = _invoke_callback(func, *func_args, **func_kwargs)  # type: ignore[reportArgumentType]
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 59, in _invoke_callback
+    return func(*args, **kwargs)  # %% callback invoked %%
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\dash_app\tabs\curve_hub_tab.py", line 80, in populate_filter_dropdowns
+    curves = engine.load_curve_keys()
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\dashboard\engines\curve_browser_engine.py", line 15, in load_curve_keys
+    frame = dao.datasets.load("curves.keys").require_usable()
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\data\access\facade.py", line 319, in load
+    return self._get_service().load(request, filters=filters)
+           ^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\data\access\facade.py", line 308, in _get_service
+    service = self._dao._get_components().datasets
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\data\access\facade.py", line 95, in _get_components
+    components = self._factory()
+                 ^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\data\__init__.py", line 10, in _build_default_components
+    return build_default_components()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\data\access\bootstrap.py", line 104, in build_default_components
+    return build_components(UnifiedDAOSettings.from_environment())
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\data\access\bootstrap.py", line 72, in from_environment
+    database_url = _required_environment_value(values, "PIKACHU_DB_URL")
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\data\access\bootstrap.py", line 173, in _required_environment_value
+    raise DataAccessConfigurationError(f"{name} must be configured")
+src.data.access.facade.DataAccessConfigurationError: PIKACHU_DB_URL must be configured
+127.0.0.1 - - [01/Aug/2026 13:38:22] "POST /_dash-update-component HTTP/1.1" 500 -
+127.0.0.1 - - [01/Aug/2026 13:38:22] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 13:38:44] "POST /_dash-update-component HTTP/1.1" 200 -
