@@ -28,18 +28,33 @@ def ping_database(n_clicks, n_intervals, load_trigger):
     from src.data import dao
     from src.data.access import TableBrowseRequest
     try:
-        df_sample = dao.admin.browse(
+        browse_result = dao.admin.browse(
             TableBrowseRequest(
-                database="main",
-                table="market_daily_prices",
+                database="pikachu_v2",
+                table="daily_prices",
                 limit=100,
             )
-        ).require_usable()
+        )
+        if browse_result.data is None:
+            warning = browse_result.warnings[0] if browse_result.warnings else None
+            reason = str((warning.details if warning else {}).get("reason", "unknown"))
+            if reason == "empty_result":
+                return dbc.Alert(
+                    "⚠️ The canonical `daily_prices` table is reachable but currently has no rows. "
+                    "Run a governed DAO refresh to publish validated provider data.",
+                    color="warning",
+                )
+            return dbc.Alert(
+                "❌ Database read is unavailable "
+                f"(DAO reason: {reason}). Check database credentials, schema access, and service health.",
+                color="danger",
+            )
+        df_sample = browse_result.data
         report = dao.admin.quality_report()
         count_prices = len(df_sample)
         
         if count_prices == 0:
-            return dbc.Alert("⚠️ Warning: Table 'market_daily_prices' contains 0 records or is currently unpopulated.", color="warning")
+            return dbc.Alert("⚠️ Warning: Table 'daily_prices' contains 0 records or is currently unpopulated.", color="warning")
 
         metrics = dbc.Row([
             dbc.Col(dbc.Card(dbc.CardBody([html.Small("SAMPLED ROWS", className="text-muted"), html.H4(f"{count_prices:,}")])), width=4),
@@ -58,10 +73,15 @@ def ping_database(n_clicks, n_intervals, load_trigger):
         
         return html.Div([
             metrics,
-            html.H5("Recent market_daily_prices Sample"),
+            html.H5("Recent daily_prices Sample"),
             table
         ])
     except Exception as e:
         return html.Div([
-            dbc.Alert(f"❌ Error: Database Connection Failed ({e}).", color="danger")
+            dbc.Alert(
+                "❌ Unified data service unavailable "
+                f"({e}). Check database reachability and service health; "
+                "this is distinct from a missing dashboard configuration.",
+                color="danger",
+            )
         ])

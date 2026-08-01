@@ -267,8 +267,11 @@ def update_spreads(spread_type, lookback):
             f"incomplete unified DAO inputs: {exc}",
             color="warning",
         )
-        return warning, go.Figure()
+        return warning, _warning_figure(f"Commodity spread analysis blocked: {exc}")
         
+    if spread_df is None or spread_df.empty:
+        return dbc.Alert("No spread data available for selected commodity", color="warning"), _warning_figure("No spread data available")
+
     current_spread = spread_df['Spread_Value'].iloc[-1]
     z_score = spread_df['Z_Score'].iloc[-1]
     
@@ -294,7 +297,7 @@ def update_spreads(spread_type, lookback):
     [Input("commodity-fund-inv-select", "value")]
 )
 def update_inventory(inv_com):
-    if not inv_com: return go.Figure()
+    if not inv_com: return _warning_figure("Select a commodity to view inventory data")
     fundamentals = CommodityFundamentals()
     inv_src = {"WTI": "DOE", "Copper": "LME", "Natural Gas": "EIA"}.get(inv_com, "LME")
     try:

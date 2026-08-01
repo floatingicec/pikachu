@@ -208,7 +208,10 @@ def render_curve_snapshot(curve_key, date_str):
         meta_row,
         dbc.Row([
             dbc.Col([html.H5("Tenor Rates"), table], md=3),
-            dbc.Col([html.H5("Curve Shape"), dcc.Graph(figure=fig)], md=9)
+            dbc.Col([
+                html.H5("Curve Shape"),
+                dcc.Graph(figure=fig, style={"height": "450px"}),
+            ], md=9)
         ])
     ])
 
@@ -293,8 +296,14 @@ def render_curve_comparison(curve_key, date_str, compare_date_str):
         )
         return dbc.Row([
             dbc.Col([html.H5("Difference"), table], md=4),
-            dbc.Col([html.H5("Comparison Plot"), dcc.Graph(figure=fig2)], md=8)
+            dbc.Col([
+                html.H5("Comparison Plot"),
+                dcc.Graph(figure=fig2, style={"height": "450px"}),
+            ], md=8)
         ])
         
-    return html.Div([html.H5("Comparison Plot"), dcc.Graph(figure=fig2)])
+    return html.Div([
+        html.H5("Comparison Plot"),
+        dcc.Graph(figure=fig2, style={"height": "450px"}),
+    ])
 

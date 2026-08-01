@@ -14,6 +14,21 @@ from src.pricing import mc_options_pricer
 from src.pricing import mc_fx_forward
 
 
+def _warning_figure(message):
+    figure = go.Figure()
+    figure.add_annotation(
+        text=message,
+        x=0.5,
+        y=0.5,
+        xref="paper",
+        yref="paper",
+        showarrow=False,
+        font={"color": "#ffb74d", "size": 14},
+    )
+    figure.update_layout(template="plotly_dark", height=350)
+    return figure
+
+
 def _load_portfolio_history(tickers, start, end, data_access=None):
     data_access = data_access or dao
     result = data_access.market.history(

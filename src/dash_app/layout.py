@@ -280,7 +280,7 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
         dao.admin.databases().require_usable()
         dao.admin.browse(
             database="pikachu_v2",
-            table="market_daily_prices",
+            table="daily_prices",
             limit=1,
         ).require_usable()
         report = dao.admin.quality_report()

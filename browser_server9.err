@@ -1,0 +1,235 @@
+127.0.0.1 - - [01/Aug/2026 17:35:46] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:47] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:35:47] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:35:47] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:47] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:47] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:47] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:47] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:58] "GET /fx-carry HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:58] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:35:58] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:35:58] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:58] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:58] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:58] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:58] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:58] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:35:58] "GET /_dash-component-suites/dash/dcc/async-graph.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:35:58] "GET /_dash-component-suites/plotly/package_data/plotly.min.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:00] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:24] "GET /rates-rv HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:24] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:24] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:24] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:24] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:25] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:25] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:25] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:25] "GET /_dash-component-suites/dash/dcc/async-dropdown.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:25] "GET /_dash-component-suites/dash/dcc/async-slider.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:25] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:26] "GET /curve-monitor HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:26] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:26] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:26] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:26] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:26] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:26] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:26] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:26] "GET /_dash-component-suites/dash/dash_table/async-highlight.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:26] "GET /_dash-component-suites/dash/dash_table/async-table.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:26] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:26] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:27] "GET /cb-policy HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:27] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:27] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:27] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:27] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:27] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:27] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:27] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:27] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:28] "GET /bond-issuance HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:28] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:28] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:28] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:28] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:28] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:28] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:28] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:29] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:29] "GET /_dash-component-suites/dash/dcc/async-dropdown.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:29] "GET /_dash-component-suites/dash/dcc/async-datepicker.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:38] "GET /rates-rv HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:38] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:38] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:38] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:38] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:39] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:39] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:39] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:39] "GET /_dash-component-suites/dash/dcc/async-dropdown.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:39] "GET /_dash-component-suites/dash/dcc/async-slider.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:39] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:39] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:41] "GET /curve-monitor HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:41] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:41] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:41] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:41] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:41] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:41] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:41] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:41] "GET /_dash-component-suites/dash/dash_table/async-highlight.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:41] "GET /_dash-component-suites/dash/dash_table/async-table.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:41] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:41] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:42] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:42] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:42] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:42] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:43] "GET /cb-policy HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:43] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:43] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:44] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:44] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:44] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:44] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:44] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:44] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:45] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:46] "GET /bond-issuance HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:46] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:46] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:46] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:46] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:46] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:46] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:46] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:46] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:36:46] "GET /_dash-component-suites/dash/dcc/async-dropdown.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:46] "GET /_dash-component-suites/dash/dcc/async-datepicker.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:36:47] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:11] "GET /signal-radar HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:11] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:11] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:11] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:11] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:11] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:11] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:11] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:11] "GET /_dash-component-suites/dash/dcc/async-dropdown.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:11] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:11] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:11] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:12] "GET /kronos HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:12] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:12] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:12] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:12] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:12] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:12] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:12] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:12] "GET /_dash-component-suites/dash/dcc/async-slider.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:13] "GET /cta HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:13] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:13] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:13] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:13] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:13] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:13] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:13] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:13] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:13] "GET /_dash-component-suites/dash/dcc/async-slider.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:14] "GET /seasonality HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:14] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:14] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:14] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:14] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:14] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:14] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:14] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:15] "GET /_dash-component-suites/dash/dcc/async-dropdown.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:15] "GET /_dash-component-suites/dash/dcc/async-slider.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:15] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:15] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:29] "GET /signal-radar HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:29] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:29] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:30] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:30] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:30] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:30] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:30] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:30] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:30] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:30] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:30] "GET /_dash-component-suites/dash/dcc/async-dropdown.js HTTP/1.1" 304 -
+[2026-08-01 17:37:30,867] ERROR in app: Exception on /_dash-update-component [POST]
+Traceback (most recent call last):
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+         ^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_get_app.py", line 17, in wrap
+    return ctx.run(func, self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1585, in dispatch
+    response_data = ctx.run(partial_func)
+                    ^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 721, in add_context
+    raise err
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 712, in add_context
+    output_value = _invoke_callback(func, *func_args, **func_kwargs)  # type: ignore[reportArgumentType]
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 59, in _invoke_callback
+    return func(*args, **kwargs)  # %% callback invoked %%
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\dash_app\tabs\signal_radar_tab.py", line 208, in render_live_signals
+    z_score = np.nan
+              ^^
+NameError: name 'np' is not defined
+127.0.0.1 - - [01/Aug/2026 17:37:30] "POST /_dash-update-component HTTP/1.1" 500 -
+127.0.0.1 - - [01/Aug/2026 17:37:32] "GET /cta HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:32] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:32] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:32] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:32] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:32] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:32] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:32] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:32] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:32] "GET /_dash-component-suites/dash/dcc/async-slider.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:34] "GET /kronos HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:34] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:34] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:35] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:35] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:35] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:35] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:35] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:35] "GET /_dash-component-suites/dash/dcc/async-slider.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:38] "GET /seasonality HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:38] "GET /assets/custom_theme.css HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:38] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:38] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:38] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:38] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:38] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:38] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:38] "GET /_dash-component-suites/dash/dcc/async-dropdown.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:38] "GET /_dash-component-suites/dash/dcc/async-slider.js HTTP/1.1" 304 -
+127.0.0.1 - - [01/Aug/2026 17:37:38] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:39] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [01/Aug/2026 17:37:39] "POST /_dash-update-component HTTP/1.1" 200 -

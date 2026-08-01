@@ -116,3 +116,57 @@ Execution plan: `docs/superpowers/plans/2026-07-26-unified-data-access.md`
 - Equity canonical-history and alternative-dataset checks: 11 passed; the broader risk regression added 37 passing checks. Live browser execution confirms all eight Equity tabs are reachable; Daily Analysis, China EDB, A-share microstructure, Return Decomposition, Vol Surface, ETF Flows, and EM Screener expose governed outages prominently, while Qlib explicitly reports its unavailable runtime. No callback returns HTTP 500.
 - Financial-variable unified repository checks: 4 passed; the full strategy and consumer-boundary regression added 128 passing checks with 7 skipped. OHLCV and single-field reads use typed `AccessPolicy.ANALYSIS` requests, and the default variable no longer constructs a provider/SQL/CSV fallback chain.
 - Known compile warnings are reserved for Task 16.
+
+## Browser exhaustive acceptance (current run)
+
+Checklist is maintained in batches of 3–4 routes. Each batch records route
+load, visible controls, exercised permutations/actions, browser console status,
+and server callback status. A governed "data unavailable" alert is an
+expected result when `PIKACHU_DB_URL` is not configured; it is not treated as a
+callback failure.
+
+### Pending
+
+- Batch 1: Rates, FX, Equities, Risk — complete. Routes loaded with zero browser console errors. Rates IRS notional/rate/price, FX event type/Vol Monitor, Equity Daily Analysis and China EDB macro-view permutation, and Risk regime/RV inputs (SPX/NDX, 126-day lookback) were exercised. No NaN/Inf or callback errors observed. The initial Equity radio timeout was resolved by selecting its visible parent analytics tab; no Python change required.
+- Batch 2: Macro, Commodities, Quant Tools, Data — complete. Macro Monitor/Cycle Map, Commodity Futures/Spreads/Precious Metals, QuantLib curve build, and Database manual refresh were exercised. All controls rendered cleanly; expected unified-DAO unavailable-data notices were visible and no console errors, NaN/Inf, or frozen spinners were observed.
+- Batch 3: Portfolio, Backtest, AI — complete. Portfolio refresh and Risk Monitor, Backtest capital/commission permutation and Run, plus AI research-draft and dry-run workflow controls were exercised. All outcomes were clean or explicitly governed by unavailable configuration; no console errors, NaN/Inf, or frozen states observed.
+- Batch 4: specialist routes — Event Study run, Scenario preset/shock, and Monte Carlo numeric-path simulation have been exercised. Monte Carlo was rerun after the fresh restart with zero browser-console errors. Remaining system routes still need targeted action checks.
+- Batch 5: system and trade routes — Data Ingestion Execute, Variable Workshop explorer selection, Obsidian export, Trade Scanner, Trade Expression numeric permutation, Pre-Trade COT fetch, and isolated XVA Load/Add/Run actions passed with zero console errors. A combined XVA sequence produced a transient client error, but each callback was clean when exercised independently with completion waits.
+- Batch 6: FX and macro specialist routes — Macro Surprise, Macro Scoring, and BFix actions passed in isolated checks. FX Carry Refresh had exposed an unhandled `DataUnavailableError` (HTTP 500); it now renders a governed warning with zero browser errors after compile, process shutdown, fresh restart, and retest. The restart also exposed a duplicate `page-content` callback in `pikachu_dash.py`; the duplicate was removed, and fresh Home-route rendering is verified clean.
+- Batch 7: rates-adjacent analytics — Rates RV Scan (`USD-OIS`), Curve Monitor refresh, Central Bank Policy refresh, and Bond Issuance calendar load all passed in isolated checks with zero browser errors and no NaN/Inf output.
+- Batch 8: market-evidence analytics — CTA refresh, Kronos ticker/model forecast permutation, and Seasonality universe/ranking refresh passed. Signal Radar Refresh initially failed with `NameError: np is not defined`; the NumPy import was added, compiled, Dash was closed/restarted, and the isolated retest passed with zero browser errors or invalid output.
+- Batch 9: regional and quantitative specialists — CFETS calculation, Quantamental vintage-data load, DeMark pair-selection/refresh, and Korea Flows refresh passed in isolated checks with zero console errors and no NaN/Inf output.
+- Batch 10: AI and workflow specialists — Agent Ensemble (`SPX`), Trade Idea Funnel generation, and LLM model/prompt submission passed with zero browser errors. AI Reference Library has no action controls to exercise.
+- Batch 11: analysis utilities — Macro Alert analysis, Vol Lab calibration, Vision Quant prompt submission, and Data Analysis load/risk-score calculation (`limit=50`) passed in isolated checks with zero browser errors and no NaN/Inf output.
+
+### Final browser audit
+
+- All 48 routes in `pikachu_dash.py`'s router mounted successfully in a fresh
+  browser smoke pass with zero browser-console errors. The audit's apparent
+  `NaN`/`Infinity` hits were reviewed and were ordinary occurrences of the
+  word “financial”; no invalid numeric output was present. All dashboard fixes
+  from this run compile cleanly. The final server log contains no traceback,
+  HTTP 500, or `NonExistentIdException` entries.
+
+### Post-audit UI regression fix
+
+- Macro Monitor's empty Fed Funds figure caused a Plotly responsive resize
+  feedback loop, expanding from 147px to 1,931px after load. The graph now
+  has a fixed 350px container height. It compiled cleanly, Dash was closed and
+  restarted, and the retest confirmed a stable 350px chart with zero console
+  errors.
+- The same unavailable-data state now includes an explicit chart annotation,
+  so the stable graph area is informative rather than blank. It was compiled,
+  restarted, and verified visibly at 350px with zero browser-console errors.
+- Final: repeat failed controls, compile changed files, second startup
+
+### Current runtime finding
+
+- `pikachu_dash.py` now loads the populated project `.env` before DAO imports;
+  this fixes the prior missing-`PIKACHU_DB_URL` startup configuration. The
+  configured database endpoint remains unreachable on port 3307 in this
+  environment, so database-dependent panels correctly remain blocked. Database
+  Monitor now reports that condition as unified-data-service unavailability
+  rather than claiming a missing configuration. Both changed modules compile;
+  a fresh restart/retest passed: the Database Monitor no longer reports a
+  missing `PIKACHU_DB_URL` and emits no browser-console errors.

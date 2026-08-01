@@ -8,6 +8,7 @@ import plotly.graph_objects as go
 from src.dash_app.app import app, cache
 from src.dashboard.engines.fx_carry_engine import FXCarryEngine
 from src.dashboard.utils import apply_plotly_theme
+from src.data.access.types import DataUnavailableError
 
 @cache.memoize(timeout=300)
 def cached_fetch_fx_carry_data():
@@ -54,7 +55,21 @@ def update_fx_carry(n_clicks, load_trigger):
     ctx = dash.callback_context
     if not ctx.triggered:
         return dash.no_update, [], go.Figure(), go.Figure(), go.Figure(), html.Div()
-    df = cached_fetch_fx_carry_data()
+    try:
+        df = cached_fetch_fx_carry_data()
+    except DataUnavailableError as exc:
+        message = (
+            "FX carry data is unavailable from the unified DAO. "
+            f"No substitute carry series was generated ({exc})."
+        )
+        return (
+            dbc.Alert(message, color="warning"),
+            [],
+            go.Figure(),
+            go.Figure(),
+            go.Figure(),
+            html.Div(),
+        )
     
     if df.empty:
         return dbc.Alert("No data available in fx_carry_analysis table.", color="warning"), [], go.Figure(), go.Figure(), go.Figure(), html.Div()

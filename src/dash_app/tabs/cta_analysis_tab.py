@@ -97,6 +97,16 @@ def render_cta_analysis(n_clicks, load_trigger, target_vol):
         ]), width=6)
     ], className="mb-4")
     
+    if df is None or df.empty:
+        fig = go.Figure()
+        fig.add_annotation(
+            text="No CTA positioning data available for selected model inputs",
+            x=0.5, y=0.5, xref="paper", yref="paper", showarrow=False,
+            font=dict(color="#ffb74d", size=14)
+        )
+        fig.update_layout(template="plotly_dark", height=400)
+        return dbc.Alert("No CTA data available", color="warning"), html.Div("No records"), fig
+
     df_disp = df.copy()
     for col in ["Price", "Signal(t)", "Signal(t-2w)", "Exp Signal(t+2w)", "Position"]:
         df_disp[col] = df_disp[col].round(2)

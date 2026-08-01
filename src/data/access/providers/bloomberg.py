@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
 import threading
 from typing import Callable, Protocol
 import uuid
@@ -166,7 +170,20 @@ class BloombergHistoryClient(Protocol):
 
 
 class _LazyLegacyBloombergClient:
-    """Load the legacy wrapper only when an actual request is made."""
+    """Run Bloomberg history in an installed Bloomberg-capable Python runtime.
+
+    The Dash runtime is Python 3.12, while the locally installed Bloomberg SDK
+    is Python 3.11.  The bridge keeps the DAO boundary in-process while running
+    only the vendor SDK call in that compatible runtime.
+    """
+
+    _FIELD_MAP = {
+        "open_price": "PX_OPEN",
+        "high_price": "PX_HIGH",
+        "low_price": "PX_LOW",
+        "close_price": "PX_LAST",
+        "volume": "PX_VOLUME",
+    }
 
     def bdh(
         self,
@@ -179,31 +196,91 @@ class _LazyLegacyBloombergClient:
         elms: list[object],
         longdata: bool,
     ) -> object:
-        from src.core import api_bloomberg
-
-        try:
-            return api_bloomberg.bdh(
-                tickers,
-                fields,
-                start,
-                end,
-                overrides=ovrds,
-                elements=elms,
-                raise_errors=True,
-            )
-        except api_bloomberg.BloombergUnavailable as exc:
+        runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
+        if not runtime:
+            candidate = Path.home() / "anaconda3_old" / "python.exe"
+            runtime = str(candidate) if candidate.is_file() else ""
+        if not runtime:
             raise ProviderUnavailableError(
-                f"bloomberg history service is unavailable: {exc}"
-            ) from exc
-        except api_bloomberg.BloombergQueryError as exc:
-            raise ProviderResponseError(
-                f"bloomberg history request failed: {exc}"
-            ) from exc
+                "No Bloomberg-capable Python runtime is configured. Set "
+                "PIKACHU_BLOOMBERG_PYTHON to a Python executable with pdblp/blpapi."
+            )
+
+        vendor_fields = [self._FIELD_MAP.get(field, field) for field in fields]
+        payload = {
+            "tickers": tickers,
+            "fields": vendor_fields,
+            "start": start,
+            "end": end,
+        }
+        script = """
+import json, sys
+import pdblp
+p = json.load(sys.stdin)
+c = pdblp.BCon(host='127.0.0.1', port=8194, timeout=10000)
+try:
+    c.start()
+    f = c.bdh(p['tickers'], p['fields'], p['start'], p['end'], longdata=True)
+    if f is None or f.empty:
+        raise RuntimeError('Bloomberg returned no history')
+    f['date'] = f['date'].astype(str)
+    json.dump(f.to_dict('records'), sys.stdout)
+finally:
+    c.stop()
+"""
+        try:
+            bridge_env = os.environ.copy()
+            # Do not leak the active virtual environment's interpreter paths
+            # into the independently installed Bloomberg runtime.
+            bridge_env.pop("PYTHONHOME", None)
+            bridge_env.pop("PYTHONPATH", None)
+            bridge_env.pop("VIRTUAL_ENV", None)
+            completed = subprocess.run(
+                [runtime, "-c", script], input=json.dumps(payload), text=True,
+                capture_output=True, timeout=30, check=False, env=bridge_env,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ProviderUnavailableError(f"Bloomberg runtime failed: {exc}") from exc
+        if completed.returncode != 0:
+            raise ProviderUnavailableError(
+                f"Bloomberg history request failed: {completed.stderr.strip() or completed.stdout.strip()}"
+            )
+        try:
+            raw_rows = json.loads(completed.stdout)
+        except json.JSONDecodeError as exc:
+            raise ProviderResponseError("Bloomberg runtime returned malformed JSON") from exc
+
+        reverse = {vendor: canonical for canonical, vendor in self._FIELD_MAP.items()}
+        observations: dict[tuple[object, object], dict[str, object]] = {}
+        for raw in raw_rows:
+            canonical = reverse.get(str(raw.get("field", "")))
+            if canonical is None:
+                continue
+            key = (raw.get("ticker"), raw.get("date"))
+            observations.setdefault(key, {})[canonical] = raw.get("value")
+
+        # The DAO's canonical natural key includes ``field`` but each row must
+        # retain the complete OHLCV observation for contract validation.
+        rows: list[dict[str, object]] = []
+        canonical_fields = tuple(self._FIELD_MAP)
+        for (symbol, trade_date), values in observations.items():
+            observation = {
+                "symbol": symbol,
+                "trade_date": trade_date,
+                **{field: values.get(field, pd.NA) for field in canonical_fields},
+            }
+            for field in canonical_fields:
+                rows.append({**observation, "field": field})
+        if not rows:
+            raise ProviderResponseError("Bloomberg response contained no canonical fields")
+        return pd.DataFrame(rows)
 
     def health(self) -> object:
-        from src.core import api_bloomberg
-
-        return api_bloomberg.healthcheck()
+        runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
+        if runtime:
+            return {"available": Path(runtime).is_file(), "runtime": runtime}
+        candidate = Path.home() / "anaconda3_old" / "python.exe"
+        return {"available": candidate.is_file(), "runtime": str(candidate)}
 
 
 class BloombergProvider:

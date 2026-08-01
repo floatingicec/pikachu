@@ -82,6 +82,25 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
                 style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
             )
+        else:
+            ff_fig.add_annotation(
+                text="Fed Funds Futures data is unavailable from the unified data service",
+                x=0.5,
+                y=0.5,
+                xref="paper",
+                yref="paper",
+                showarrow=False,
+                font={"size": 15, "color": "#ffc107"},
+            )
+            ff_fig.update_layout(
+                height=350,
+                template="plotly_dark",
+                xaxis={"visible": False},
+                yaxis={"visible": False},
+                margin=dict(l=0, r=0, t=20, b=0),
+                plot_bgcolor="rgba(0,0,0,0)",
+                paper_bgcolor="rgba(0,0,0,0)",
+            )
             
         # Inflation Data
         inf_df = MacroMonitorEngine.fetch_inflation_metrics()
@@ -160,7 +179,13 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         return html.Div([
             html.Div(data_alerts),
             dbc.Row([
-                dbc.Col([html.H5("🏦 Fed Funds Implied Policy Rate"), dcc.Graph(figure=ff_fig), html.Div(ff_table, className="mt-3")], md=6),
+                dbc.Col([
+                    html.H5("🏦 Fed Funds Implied Policy Rate"),
+                    # Empty figures lack layout dimensions. A fixed-height
+                    # box prevents Plotly responsive resize feedback.
+                    dcc.Graph(figure=ff_fig, style={"height": "350px"}),
+                    html.Div(ff_table, className="mt-3"),
+                ], md=6),
                 dbc.Col([html.H5("📈 Inflation & Wage Monitor"), html.Div(inf_table)], md=6)
             ]),
             html.Hr(),

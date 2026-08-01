@@ -15,7 +15,7 @@ without an explicit migration design and regression coverage.
 | `src/strategies/signal_db.py` | Removed | Signal persistence is routed through the unified trading DAO. Obsolete test `tests/test_refactoring_worker2.py` was removed. |
 | `src/core/portfolio_agent_runner.py` | Not implemented | Portfolio workflow code is distributed across the current agent/workflow modules. Obsolete test `tests/core/test_portfolio_agent_workflow.py` was removed. |
 | `src/data/cache_manager.py` | Removed | Cache and snapshot behavior is implemented under `src/data/access/storage/`. Obsolete test `tests/data/dao/test_legacy_market_characterization.py` was removed. |
-| `src/risk/lstm_range_predictor.py` runtime dependency `torch` | Optional dependency unavailable in the workspace | The module exists, but its test requires PyTorch, which is not installed in the current runtime. |
+| `src/risk/lstm_range_predictor.py` runtime dependency `torch` | Optional dependency unavailable in the workspace | The module exists; its test now skips explicitly when PyTorch is not installed. |
 
 ## Maintenance rule
 
@@ -24,3 +24,20 @@ discoverable replacement, and the migration decision. Do not add a compatibility
 shim that silently revives direct SQL, provider, synthetic-data, or private-cache
 paths. If a compatibility API is required, document its owner and add focused
 tests before restoring it.
+
+The following obsolete Streamlit/curve smoke scripts were removed because they
+were import-time probes for the pre-refactor curve browser rather than tests
+of the active Dash callbacks: `tests/dashboard/test_fxvol_harness.py`,
+`tests/data/test_curve_records.py`, `tests/data/test_dash_filter2.py`,
+`tests/data/test_load_curve_keys.py`, `tests/data/test_region_data.py`,
+`tests/data/test_regions.py`, `tests/data/test_regions2.py`, and
+`tests/data/test_serialize.py`.
+
+The obsolete `tests/pricing/test_fx_carry_data.py` was also removed because it
+targets `_normalise_bdh_columns`, a helper removed when FX carry input loading
+was moved to the unified DAO.
+
+The obsolete `tests/dashboard/test_mantine.py` and
+`tests/test_extract_curve_registry.py` were removed because they target old
+Mantine component APIs and helper functions no longer exposed by the current
+curve-registry script.

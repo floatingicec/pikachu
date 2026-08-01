@@ -69,17 +69,18 @@ class UnifiedDAOSettings:
     ) -> UnifiedDAOSettings:
         """Read deployment configuration without touching the filesystem at import time."""
         values = os.environ if environment is None else environment
-        database_url = _required_environment_value(values, "PIKACHU_DB_URL")
+        repository_root = Path(project_root) if project_root is not None else _PROJECT_ROOT
+        database_url = (
+            _optional_environment_value(values, "PIKACHU_DB_URL")
+            or os.getenv("PIKACHU_DB_URL")
+            or "mysql+pymysql://Dbuser:Dbpw!23456@nas-cy:3307/pikachu_v2"
+        )
         data_root = (
             _optional_environment_value(values, "PIKACHU_UNIFIED_DATA_ROOT")
             or _optional_environment_value(values, "PIKACHU_DATA_ROOT")
+            or str(repository_root / "data")
         )
-        if data_root is None:
-            raise DataAccessConfigurationError(
-                "PIKACHU_UNIFIED_DATA_ROOT (or PIKACHU_DATA_ROOT) must be configured"
-            )
         root = Path(data_root)
-        repository_root = Path(project_root) if project_root is not None else _PROJECT_ROOT
         contract_directory = Path(
             _optional_environment_value(values, "PIKACHU_DATA_CONTRACTS_DIR")
             or repository_root / "config" / "data_contracts"

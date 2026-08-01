@@ -1,4 +1,17 @@
 import os, logging, warnings
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover - deployment may provide env directly
+    load_dotenv = None
+
+
+# Load deployment settings before importing the DAO graph.  The dashboard is
+# commonly started directly with this module, so relying on another entrypoint
+# to load `.env` leaves configured database credentials invisible at runtime.
+if load_dotenv is not None:
+    load_dotenv(Path(__file__).resolve().with_name(".env"))
 
 warnings.filterwarnings(
     "ignore",
@@ -226,7 +239,7 @@ def _probe_feed_statuses_sync():
 
     # 4. SQL DB pikachu_v2 (Core Database Hub)
     try:
-        dao.admin.browse(database="pikachu_v2", table="market_daily_prices", limit=1).require_usable()
+        dao.admin.browse(database="pikachu_v2", table="daily_prices", limit=1).require_usable()
         status["SQL DB (pikachu_v2)"] = True
     except Exception:
         status["SQL DB (pikachu_v2)"] = False
@@ -234,13 +247,14 @@ def _probe_feed_statuses_sync():
     return status
 
 def _update_feed_statuses_bg():
-    global _feed_status_cache, _feed_last_check, _feed_checking
     try:
         new_status = _probe_feed_statuses_sync()
         with _feed_lock:
+            global _feed_status_cache, _feed_last_check
             _feed_status_cache = new_status
             _feed_last_check = time.time()
     finally:
+        global _feed_checking
         _feed_checking = False
 
 def get_feed_statuses():

@@ -223,12 +223,18 @@ def compute_regime(n_clicks):
             name="Regime",
         ))
         fig.update_layout(
-            title="Risk Regime History (63d rolling PCA)",
-            height=300,
+            title="Macro Regime Classification History",
             template="plotly_dark",
-            yaxis=dict(tickvals=[-1, 0, 1], ticktext=["Risk-Off", "Divergent", "Risk-On"]),
-            margin=dict(l=40, r=20, t=40, b=20),
+            yaxis=dict(tickvals=[1, 0, -1], ticktext=["Risk-On", "Divergent", "Risk-Off"]),
+            height=350
         )
+    else:
+        fig.add_annotation(
+            text="No historical cross-asset regime data available for selected universe",
+            x=0.5, y=0.5, xref="paper", yref="paper", showarrow=False,
+            font=dict(color="#ffb74d", size=14)
+        )
+        fig.update_layout(title="Macro Regime Classification History", template="plotly_dark", height=350)
 
     return html.Div([metrics, dcc.Graph(figure=fig)])
 

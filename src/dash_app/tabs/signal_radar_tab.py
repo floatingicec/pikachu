@@ -2,6 +2,7 @@ import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
 import pandas as pd
+import numpy as np
 import json
 import os
 from pathlib import Path
