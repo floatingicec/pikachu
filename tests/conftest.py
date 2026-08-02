@@ -30,7 +30,6 @@ def pytest_configure(config):
     )
 
 
-
 @pytest.fixture(autouse=True)
 def mock_bloomberg_api(request):
     """
@@ -41,30 +40,93 @@ def mock_bloomberg_api(request):
         yield {}
         return
 
+    # Patch new provider layer
+    p1 = None
+    p2 = None
+    try:
+        from src.data.access.providers.bloomberg import BloombergProvider
+        from src.data.access.providers.wind import WindProvider
+        from src.data.access.providers.base import ProviderBatch
+        import uuid
+        from datetime import datetime, timezone
+
+        def fake_bbg_fetch(self, request):
+            dates = pd.date_range(start=request.start, end=request.end, freq='B')
+            if len(request.fields) == 1:
+                data = {}
+                for symbol in request.symbols:
+                    data[symbol] = np.random.randn(len(dates)) * 2 + 100.0
+                df = pd.DataFrame(data, index=dates)
+            else:
+                columns = pd.MultiIndex.from_product([request.symbols, request.fields])
+                data = {}
+                for col in columns:
+                    data[col] = np.random.randn(len(dates)) * 2 + 100.0
+                df = pd.DataFrame(data, index=dates)
+            return ProviderBatch(
+                request_id=uuid.uuid4().hex,
+                provider="bloomberg",
+                request=request,
+                frame=df,
+                received_at=datetime.now(timezone.utc),
+                provider_timestamp=None,
+                symbol_map={symbol: symbol for symbol in request.symbols},
+                raw_metadata={},
+            )
+
+        def fake_wind_fetch(self, request):
+            dates = pd.date_range(start=request.start, end=request.end, freq='B')
+            if len(request.fields) == 1:
+                data = {}
+                for symbol in request.symbols:
+                    data[symbol] = np.random.randn(len(dates)) * 2 + 100.0
+                df = pd.DataFrame(data, index=dates)
+            else:
+                columns = pd.MultiIndex.from_product([request.symbols, request.fields])
+                data = {}
+                for col in columns:
+                    data[col] = np.random.randn(len(dates)) * 2 + 100.0
+                df = pd.DataFrame(data, index=dates)
+            return ProviderBatch(
+                request_id=uuid.uuid4().hex,
+                provider="wind",
+                request=request,
+                frame=df,
+                received_at=datetime.now(timezone.utc),
+                provider_timestamp=None,
+                symbol_map={symbol: symbol for symbol in request.symbols},
+                raw_metadata={},
+            )
+
+        p1 = patch.object(BloombergProvider, "fetch_history", fake_bbg_fetch)
+        p2 = patch.object(WindProvider, "fetch_history", fake_wind_fetch)
+        p1.start()
+        p2.start()
+    except ImportError:
+        pass
+
+    # Legacy patches for backward compatibility
+    mock_bdh = MagicMock()
+    mock_bdp = MagicMock()
     try:
         import src.core.api_bloomberg
+        mock_bdh = patch("src.core.api_bloomberg.bdh").start()
+        mock_bdp = patch("src.core.api_bloomberg.bdp").start()
     except ImportError:
-        yield {}
-        return
+        pass
 
-    with patch("src.core.api_bloomberg.bdh") as mock_bdh, \
-         patch("src.core.api_bloomberg.bdp") as mock_bdp:
-        
-        # Setup mock return values for Historical Data (bdh)
-        def bdh_side_effect(tickers, flds, start_date, end_date, *args, **kwargs):
-            dates = pd.date_range(start=start_date, end=end_date, freq='B')
-            field_list = flds if isinstance(flds, list) else [flds]
-            data = {fld: np.random.randn(len(dates)) * 2 + 100 for fld in field_list}
-            df = pd.DataFrame(data, index=dates)
-            df.index.name = 'datetime'
-            return df
-        
-        mock_bdh.side_effect = bdh_side_effect
-        
-        # Setup mock return values for Reference Data (bdp)
-        mock_bdp.return_value = pd.DataFrame({"PX_LAST": [100.0]})
-        
-        yield {"bdh": mock_bdh, "bdp": mock_bdp}
+    yield {"bdh": mock_bdh, "bdp": mock_bdp}
+
+    if p1 is not None:
+        p1.stop()
+    if p2 is not None:
+        p2.stop()
+    try:
+        import src.core.api_bloomberg
+        patch.stopall()
+    except ImportError:
+        pass
+
 
 @pytest.fixture
 def mock_db_engine():
