@@ -16,6 +16,7 @@ from .models import DataIssue, IssueSeverity, ValidationReport
 
 
 CalendarValue: TypeAlias = date | datetime | pd.Timestamp | str
+CalendarBySymbol: TypeAlias = Mapping[str, Iterable[CalendarValue]]
 Clock: TypeAlias = Callable[[], datetime]
 
 
@@ -41,7 +42,7 @@ class QualityEngine:
         self,
         frame: pd.DataFrame,
         contract: DatasetContract,
-        calendar: Iterable[CalendarValue],
+        calendar: Iterable[CalendarValue] | CalendarBySymbol,
         *,
         requested_symbols: tuple[str, ...] = (),
         comparison_frame: pd.DataFrame | None = None,
@@ -134,17 +135,16 @@ class QualityEngine:
     def _coverage(
         self,
         frame: pd.DataFrame,
-        calendar: Iterable[CalendarValue],
+        calendar: Iterable[CalendarValue] | CalendarBySymbol,
         requested_symbols: tuple[str, ...],
         contract: DatasetContract,
         now: datetime,
         correlation_id: str,
     ) -> tuple[float, tuple[str, ...], DataIssue | None]:
-        dates = _calendar_dates(calendar)
         symbols = _normalise_symbols(requested_symbols) or _frame_symbols(frame)
-        if not dates or not symbols:
+        expected = _expected_symbol_dates(calendar, symbols)
+        if not expected or not symbols:
             return 1.0, (), None
-        expected = {(symbol, day) for symbol in symbols for day in dates}
         observed = _observed_symbol_dates(frame)
         absent = expected - observed
         coverage = (len(expected) - len(absent)) / len(expected)
@@ -308,6 +308,23 @@ def _frame_symbols(frame: pd.DataFrame) -> tuple[str, ...]:
 
 def _calendar_dates(calendar: Iterable[CalendarValue]) -> tuple[str, ...]:
     return tuple(sorted({_as_date(value) for value in calendar}))
+
+
+def _expected_symbol_dates(
+    calendar: Iterable[CalendarValue] | CalendarBySymbol,
+    symbols: tuple[str, ...],
+) -> set[tuple[str, str]]:
+    """Expand either a shared or per-symbol trading calendar into natural keys."""
+    if not isinstance(calendar, Mapping):
+        dates = _calendar_dates(calendar)
+        return {(symbol, day) for symbol in symbols for day in dates}
+
+    expected: set[tuple[str, str]] = set()
+    default_calendar = calendar.get("*", ())
+    for symbol in symbols:
+        dates = _calendar_dates(calendar.get(symbol, default_calendar))
+        expected.update((symbol, day) for day in dates)
+    return expected
 
 
 def _observed_symbol_dates(frame: pd.DataFrame) -> set[tuple[str, str]]:

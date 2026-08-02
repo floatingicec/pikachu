@@ -37,15 +37,18 @@ class SwapPricer:
             fields=("close_price",),
         ).require_usable()
         required = {"trade_date", "symbol", "close_price"}
-        missing = sorted(required.difference(frame.columns))
-        if missing:
+        if required.issubset(frame.columns):
+            values = pd.to_numeric(
+                frame.loc[frame["symbol"] == ticker, "close_price"],
+                errors="coerce",
+            ).dropna()
+        elif ticker in frame.columns:
+            values = pd.to_numeric(frame[ticker], errors="coerce").dropna()
+        else:
+            missing = sorted(required.difference(frame.columns))
             raise RuntimeError(
                 "Canonical swap history is missing: " + ", ".join(missing)
             )
-        values = pd.to_numeric(
-            frame.loc[frame["symbol"] == ticker, "close_price"],
-            errors="coerce",
-        ).dropna()
         if values.empty:
             raise RuntimeError(
                 f"Canonical par rate is unavailable for {currency} "

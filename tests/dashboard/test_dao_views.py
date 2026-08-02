@@ -55,6 +55,33 @@ def test_close_history_projects_canonical_rows_to_wide_frame(monkeypatch):
     assert frame.loc[pd.Timestamp("2026-07-28"), "SPX Index"] == 6400.0
 
 
+def test_close_history_accepts_the_current_wide_dao_contract(monkeypatch):
+    class _Market:
+        def history(self, **_kwargs):
+            return DataResult(
+                data=pd.DataFrame(
+                    {"SPX Index": [6400.0], "VIX Index": [15.0]},
+                    index=pd.DatetimeIndex(["2026-07-28"], name="datetime"),
+                ),
+                status=DataStatus.VALID,
+            )
+
+    class _DAO:
+        market = _Market()
+
+    monkeypatch.setattr(dao_views, "dao", _DAO())
+
+    result = dao_views.close_history(
+        ("SPX Index", "VIX Index"),
+        start=date(2026, 7, 1),
+        end=date(2026, 7, 28),
+    )
+
+    frame = result.require_usable()
+    assert list(frame.columns) == ["SPX Index", "VIX Index"]
+    assert frame.loc[pd.Timestamp("2026-07-28"), "VIX Index"] == 15.0
+
+
 def test_close_history_blocks_analysis_when_requested_symbol_is_missing(monkeypatch):
     class _Market:
         def history(self, **kwargs):

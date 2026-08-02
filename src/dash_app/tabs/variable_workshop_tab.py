@@ -18,6 +18,16 @@ engine = VariableWorkshopEngine()
 # Initialize options on load
 TRANSFORM_OPTIONS = engine.TRANSFORM_OPTIONS
 
+
+def _canonical_close_series(ticker, start, end):
+    """Load one close series through the dashboard's unified DAO projection."""
+    result = close_history((ticker,), start=start, end=end)
+    frame = result.data
+    if frame is None or frame.empty or ticker not in frame.columns:
+        return None, result
+    series = pd.to_numeric(frame[ticker], errors="coerce").dropna()
+    return (series if not series.empty else None), result
+
 layout = html.Div([
     html.H3("Variable & Universe Workshop"),
     html.Hr(),
@@ -315,11 +325,16 @@ def load_snapshot(selected_uni):
     end_d = dt.datetime.now()
     
     try:
-        df_snap = close_history(
+        snapshot_result = close_history(
             tickers,
             start=start_d,
             end=end_d,
-        ).require_usable()
+        )
+        # A refreshed Bloomberg snapshot can be degraded solely because a
+        # market was closed during the seven-day lookback.  The returned rows
+        # remain useful for this overview, so render them rather than turning
+        # the warning into a hard failure through require_usable().
+        df_snap = snapshot_result.data
         if df_snap is not None and not df_snap.empty:
             snap_rows = []
             for t in tickers:
@@ -336,14 +351,26 @@ def load_snapshot(selected_uni):
                     snap_rows.append({"Ticker": t, "Last": "—", "1d Chg %": "—", "Date": "—", "Source": "No Data"})
                     
             df_res = pd.DataFrame(snap_rows)
-            return dash_table.DataTable(
+            table = dash_table.DataTable(
                 data=df_res.to_dict('records'),
                 columns=[{"name": i, "id": i} for i in df_res.columns],
                 style_header={'backgroundColor': '#222222', 'color': 'white'},
                 style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
             )
+            if snapshot_result.warnings:
+                return html.Div([
+                    dbc.Alert(
+                        "Snapshot loaded with partial market coverage; unavailable observations are shown as No Data.",
+                        color="warning",
+                        className="mb-2",
+                    ),
+                    table,
+                ])
+            return table
         else:
-            return dbc.Alert("No recent data found in cache for this universe.", color="info")
+            return dbc.Alert(
+                "No recent data is available after the DAO refresh attempt.", color="info"
+            )
     except Exception as e:
         return dbc.Alert(f"Failed to load snapshot: {e}", color="danger")
 
@@ -400,19 +427,7 @@ def render_explorer_chart(n_clicks, selected_tickers, lb_days, normalize, log_sc
                 else:
                     continue
             else:
-                from src.data import dao
-                df_tk = sdl.load_sql(tk, start_dt, dt.datetime.now(), 'D')
-                if df_tk is None or df_tk.empty:
-                    continue
-                
-                # Get close
-                series = None
-                for col in ["close_price", "close", "Close", "CLOSE"]:
-                    if col in df_tk.columns:
-                        series = df_tk[col]
-                        break
-                if series is None and len(df_tk.columns) > 0:
-                    series = df_tk.iloc[:, 0]
+                series, _ = _canonical_close_series(tk, start_dt, dt.datetime.now())
                     
             if series is not None:
                 series = series.dropna().iloc[-lb_days:]
@@ -420,9 +435,17 @@ def render_explorer_chart(n_clicks, selected_tickers, lb_days, normalize, log_sc
                     if normalize:
                         series = series / series.iloc[0] * 100
                 fig.add_trace(go.Scatter(x=series.index, y=series.values, mode='lines', name=tk, line=dict(width=2)))
-        except Exception as e:
-            pass
+        except Exception:
+            # A failed series must not be substituted with modeled data.  The
+            # user receives a visible governed-data warning below instead.
+            continue
             
+    if not fig.data:
+        return dbc.Alert(
+            "No canonical close history is available for the selected tickers.",
+            color="warning",
+        )
+
     apply_plotly_theme(fig)
     fig.update_layout(
         height=520,
@@ -498,21 +521,16 @@ def preview_transformation(n_clicks, base_ticker, tx_type, period, short_p, long
         return dbc.Alert("Select a base ticker and transformation.", color="warning"), None, {"display": "none"}, ""
         
     try:
-        from src.data import dao
-        df_base = sdl.load_sql(base_ticker, dt.datetime.now() - dt.timedelta(days=1460), dt.datetime.now(), 'D')
-        
-        if df_base is None or df_base.empty:
-            return dbc.Alert("Could not load base ticker from SQL.", color="danger"), None, {"display": "none"}, ""
-            
-        series = None
-        for col in ["close_price", "close", "Close", "CLOSE"]:
-            if col in df_base.columns:
-                series = df_base[col]
-                break
-        if series is None and len(df_base.columns) > 0:
-            series = df_base.iloc[:, 0]
-            
-        raw_series = series.dropna()
+        raw_series, _ = _canonical_close_series(
+            base_ticker,
+            dt.datetime.now() - dt.timedelta(days=1460),
+            dt.datetime.now(),
+        )
+        if raw_series is None:
+            return dbc.Alert(
+                "No canonical close history is available for the selected base ticker.",
+                color="warning",
+            ), None, {"display": "none"}, ""
         
         # Build params dict
         params = {"period": period or 30}

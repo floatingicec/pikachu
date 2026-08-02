@@ -39,7 +39,7 @@ DEFAULT_LOOKBACK: int = 365
 def fetch_regime_data(lookback_days: int = DEFAULT_LOOKBACK) -> pd.DataFrame:
     """Fetch daily OHLC close prices for all regime symbols.
 
-    Returns a DataFrame with columns: symbol, trade_date, close_price.
+    Returns the canonical wide price frame (or the legacy long contract).
     """
     df = dao.market.history(
         symbols=tuple(SYMBOLS),
@@ -150,10 +150,20 @@ def get_regime_history(lookback_days: int = DEFAULT_LOOKBACK) -> pd.DataFrame:
     if raw.empty:
         return pd.DataFrame()
 
-    raw["return"] = raw.groupby("symbol")["close_price"].transform("pct_change")
-    returns_wide = raw.pivot_table(
-        index="trade_date", columns="symbol", values="return"
-    ).dropna(how="all")
+    if {"trade_date", "symbol", "close_price"}.issubset(raw.columns):
+        raw = raw.copy()
+        raw["close_price"] = pd.to_numeric(raw["close_price"], errors="coerce")
+        raw["return"] = raw.groupby("symbol")["close_price"].transform("pct_change")
+        returns_wide = raw.pivot_table(
+            index="trade_date", columns="symbol", values="return"
+        ).dropna(how="all")
+    else:
+        prices = raw.loc[:, [symbol for symbol in SYMBOLS if symbol in raw.columns]].copy()
+        prices.index = pd.to_datetime(prices.index, errors="coerce")
+        prices = prices.loc[prices.index.notna()].sort_index()
+        returns_wide = prices.apply(pd.to_numeric, errors="coerce").pct_change().dropna(how="all")
+    if returns_wide.empty:
+        return pd.DataFrame()
     returns_wide = returns_wide[sorted(returns_wide.columns)]
 
     # Invert returns of safe-haven/inverse assets to align loadings

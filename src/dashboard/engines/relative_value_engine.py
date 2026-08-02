@@ -39,21 +39,22 @@ class RelativeValueEngine:
             fields=("close_price",),
         ).require_usable()
         required = {"trade_date", "symbol", "close_price"}
-        missing_columns = sorted(required.difference(frame.columns))
-        if missing_columns:
-            raise RuntimeError(
-                "Canonical pair history is missing required columns: "
-                + ", ".join(missing_columns)
+        if required.issubset(frame.columns):
+            prices = (
+                frame.assign(trade_date=pd.to_datetime(frame["trade_date"]))
+                .pivot(
+                    index="trade_date",
+                    columns="symbol",
+                    values="close_price",
+                )
+                .sort_index()
             )
-        prices = (
-            frame.assign(trade_date=pd.to_datetime(frame["trade_date"]))
-            .pivot(
-                index="trade_date",
-                columns="symbol",
-                values="close_price",
-            )
-            .sort_index()
-        )
+        else:
+            # Current unified DAO history is wide with symbols as columns;
+            # retain long-frame support for older versions and test fixtures.
+            prices = frame.copy()
+            prices.index = pd.to_datetime(prices.index, errors="coerce")
+            prices = prices.loc[prices.index.notna()].sort_index()
         missing_assets = [
             asset for asset in (asset1, asset2) if asset not in prices.columns
         ]

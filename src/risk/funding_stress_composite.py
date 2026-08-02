@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from src.data import dao
+from src.data.access.types import DataAccessError
 
 logger = logging.getLogger(__name__)
 
@@ -51,10 +52,14 @@ def fetch_carry_stress_history(days: int = 365) -> pd.DataFrame:
     Returns DataFrame indexed by date with columns per pair (carry_zscore).
     """
     min_date = date.today() - timedelta(days=days)
-    df = dao.datasets.load(
-        "analytics.fx_carry.history",
-        filters={"start_date": min_date},
-    ).require_usable()
+    try:
+        df = dao.datasets.load(
+            "analytics.fx_carry.history",
+            filters={"start_date": min_date},
+        ).require_usable()
+    except DataAccessError as exc:
+        logger.info("FX carry history unavailable for funding stress: %s", exc)
+        return pd.DataFrame()
     df = df.dropna(subset=["carry_zscore"])
 
     pivot = df.pivot_table(
@@ -151,6 +156,12 @@ def get_latest_stress() -> Dict[str, object]:
 def get_latest_pair_stress() -> pd.DataFrame:
     """Return latest carry_zscore per pair with stress classification."""
     raw = fetch_carry_stress_history(days=30)
+    # The canonical carry snapshot may be older than a calendar month (for
+    # example over a publication outage).  Use its latest governed observation
+    # rather than leaving the pair-exposure chart empty while the composite is
+    # still available from longer history.
+    if raw.empty:
+        raw = fetch_carry_stress_history(days=365)
     if raw.empty:
         return pd.DataFrame()
 

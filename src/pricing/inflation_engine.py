@@ -56,23 +56,26 @@ class InflationEngine:
                 fields=("close_price",),
             ).require_usable()
             required = {"trade_date", "symbol", "close_price"}
-            missing = sorted(required.difference(frame.columns))
-            if missing:
+            if required.issubset(frame.columns):
+                clean = frame.loc[:, list(required)].copy()
+                clean["trade_date"] = pd.to_datetime(clean["trade_date"])
+                clean["close_price"] = pd.to_numeric(
+                    clean["close_price"], errors="coerce"
+                )
+                latest = (
+                    clean.dropna()
+                    .sort_values("trade_date")
+                    .drop_duplicates("symbol", keep="last")
+                    .set_index("symbol")["close_price"]
+                )
+            elif set(all_tickers).issubset(frame.columns):
+                latest = pd.to_numeric(frame.loc[:, all_tickers].iloc[-1], errors="coerce")
+            else:
+                missing = sorted(required.difference(frame.columns))
                 raise RuntimeError(
                     "Canonical inflation history is missing: "
                     + ", ".join(missing)
                 )
-            clean = frame.loc[:, list(required)].copy()
-            clean["trade_date"] = pd.to_datetime(clean["trade_date"])
-            clean["close_price"] = pd.to_numeric(
-                clean["close_price"], errors="coerce"
-            )
-            latest = (
-                clean.dropna()
-                .sort_values("trade_date")
-                .drop_duplicates("symbol", keep="last")
-                .set_index("symbol")["close_price"]
-            )
             absent = sorted(set(all_tickers).difference(latest.index))
             if absent:
                 raise RuntimeError(

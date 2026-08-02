@@ -79,6 +79,19 @@ def test_bfix_sync_reads_market_history_and_publishes_through_dao():
     assert len(access.datasets.publish_calls[0].records) == len(get_bfix_tickers())
 
 
+def test_bfix_sync_accepts_wide_market_history_contract():
+    long_frame = _complete_market_frame()
+    wide_frame = long_frame.pivot(
+        index="trade_date", columns="symbol", values="close_price"
+    )
+    access = _DAO(_result(wide_frame), _result(pd.DataFrame()))
+
+    actual = update_bfix_db("2026-07-27", data_access=access)
+
+    assert actual == "published"
+    assert len(access.datasets.publish_calls[0].records) == len(get_bfix_tickers())
+
+
 def test_bfix_sync_rejects_incomplete_basket_instead_of_zero_filling():
     frame = _complete_market_frame().iloc[:-1]
     access = _DAO(_result(frame), _result(pd.DataFrame()))

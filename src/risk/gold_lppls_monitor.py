@@ -71,14 +71,23 @@ def compute_gold_bubble_monitor(prices: pd.DataFrame | pd.Series, window: int = 
 
 def fetch_gold_price_history(days: int = 900) -> pd.DataFrame:
     """Fetch validated gold history through the unified DAO."""
+    symbol = "XAU BGN Curncy"
     frame = dao.market.history(
-        symbols=("XAU Curncy",),
+        symbols=(symbol,),
         start=(datetime.today() - timedelta(days=days)).date(),
         end=datetime.today().date(),
         fields=("close_price",),
     ).require_usable()
+    if {"trade_date", "close_price"}.issubset(frame.columns):
+        if "symbol" in frame.columns:
+            frame = frame.loc[frame["symbol"] == symbol]
+        return _normalise_price_frame(
+            frame.rename(columns={"trade_date": "date", "close_price": "price"})
+        )
+    if symbol not in frame.columns:
+        return pd.DataFrame(columns=["date", "price"])
     return _normalise_price_frame(
-        frame.rename(columns={"trade_date": "date", "close_price": "price"})
+        frame.loc[:, [symbol]].rename(columns={symbol: "price"})
     )
 
 

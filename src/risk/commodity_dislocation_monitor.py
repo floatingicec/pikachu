@@ -74,6 +74,10 @@ def fetch_commodity_price_history(days: int = 900, tickers: list[str] | None = N
         end=datetime.today().date(),
         fields=("close_price",),
     ).require_usable()
+    if not {"trade_date", "symbol", "close_price"}.issubset(raw.columns):
+        prices = raw.copy()
+        prices.index = pd.to_datetime(prices.index, errors="coerce")
+        return prices.loc[:, [ticker for ticker in tickers if ticker in prices.columns]].sort_index()
     raw["close_price"] = pd.to_numeric(raw["close_price"], errors="coerce")
     return raw.pivot_table(index="trade_date", columns="symbol", values="close_price", aggfunc="last").sort_index()
 

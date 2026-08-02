@@ -59,7 +59,8 @@ def _index_exists(connection: Any, index_name: str, *, table_name: str = "daily_
         text(
             "SELECT 1 FROM information_schema.statistics "
             "WHERE table_schema = DATABASE() "
-            "AND table_name = :table_name AND index_name = :index_name"
+            "AND table_name = :table_name AND index_name = :index_name "
+            "LIMIT 1"
         ),
         {"table_name": table_name, "index_name": index_name},
     )

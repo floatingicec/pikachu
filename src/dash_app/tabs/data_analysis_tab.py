@@ -171,7 +171,7 @@ DA_STORE = dcc.Store(id="da-data-store")
 
 
 @callback(
-    ServersideOutput("da-data-store", "data"),
+    Output("da-data-store", "data"),
     Output("da-status", "children"),
     Input("da-load-btn", "n_clicks"),
     State("da-source", "value"),
@@ -195,15 +195,27 @@ def load_data(n_clicks, source, db_name, table_name, limit):
     else:
         return None, dbc.Alert("Upload a CSV file first.", color="warning")
 
-    return df, msg
+    return df.to_dict("records"), msg
 
 
 @callback(
     Output("da-data-preview", "children"),
     Input("da-data-store", "data"),
 )
-def show_preview(df):
-    if df is None or (isinstance(df, pd.DataFrame) and df.empty):
+def show_preview(store_data):
+    if store_data is None:
+        return html.Div()
+    if isinstance(store_data, list):
+        if len(store_data) == 0:
+            return html.Div()
+        df = pd.DataFrame(store_data)
+    elif isinstance(store_data, pd.DataFrame):
+        if store_data.empty:
+            return html.Div()
+        df = store_data
+    else:
+        return html.Div()
+    if df.empty:
         return html.Div()
     return html.Div([
         html.H5(f"Data Preview ({len(df)} rows)"),
@@ -335,14 +347,27 @@ def render_analysis_controls(analysis_type):
     prevent_initial_call=True,
 )
 def run_analysis(var_clicks, event_clicks, mom_clicks, stress_clicks,
-                 df, periods, confidence,
+                 store_data, periods, confidence,
                  event_dates, event_period, event_mode,
                  mom_lb, mom_zlb, mom_avg,
                  stress_shocks):
     from dash import ctx
-    if df is None or (isinstance(df, pd.DataFrame) and df.empty):
+    if store_data is None:
         return dbc.Alert("Load data first before running analysis.", color="warning")
-    trigger = ctx.triggered_id
+    if isinstance(store_data, list):
+        if len(store_data) == 0:
+            return dbc.Alert("Load data first before running analysis.", color="warning")
+        df = pd.DataFrame(store_data)
+    elif isinstance(store_data, pd.DataFrame):
+        if store_data.empty:
+            return dbc.Alert("Load data first before running analysis.", color="warning")
+        df = store_data
+    else:
+        return dbc.Alert("Load data first before running analysis.", color="warning")
+    try:
+        trigger = ctx.triggered_id
+    except Exception:
+        trigger = "da-var-btn"
 
     try:
         if trigger == "da-var-btn":

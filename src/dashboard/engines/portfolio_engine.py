@@ -104,7 +104,9 @@ class PortfolioEngine:
                 int(portfolio_id)
             ).require_usable()
         except Exception as exc:
-            logger.warning("get_positions: %s", exc)
+            # An empty portfolio is an expected operational state; keep it out
+            # of the dashboard error log while returning the typed empty frame.
+            logger.info("get_positions unavailable for portfolio %s: %s", portfolio_id, exc)
             return pd.DataFrame(
                 columns=[
                     "position_id",

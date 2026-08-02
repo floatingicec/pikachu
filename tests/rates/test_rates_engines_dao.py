@@ -70,6 +70,20 @@ def test_inflation_curve_uses_one_unified_market_request():
     assert access.market.calls[0]["fields"] == ("close_price",)
 
 
+def test_inflation_curve_accepts_wide_canonical_history():
+    probe = InflationEngine()
+    symbols = tuple(probe.nominal_tickers.values()) + tuple(probe.breakeven_tickers.values())
+    frame = pd.DataFrame(
+        {symbol: [2.0 + index / 10] for index, symbol in enumerate(symbols)},
+        index=pd.DatetimeIndex(["2026-07-27"]),
+    )
+    engine = InflationEngine(data_access=_DAO(_result(frame)))
+
+    actual = engine.generate_breakeven_curve()
+
+    assert len(actual) == 7
+
+
 def test_vanilla_swap_uses_canonical_par_rate():
     frame = _history(("USOSFR5 Curncy",))
     frame["close_price"] = 3.25
@@ -80,6 +94,18 @@ def test_vanilla_swap_uses_canonical_par_rate():
 
     assert actual["par_rate"] == 0.0325
     assert access.market.calls[0]["symbols"] == ("USOSFR5 Curncy",)
+
+
+def test_vanilla_swap_accepts_wide_canonical_par_rate_history():
+    frame = pd.DataFrame(
+        {"USOSFR5 Curncy": [3.25]},
+        index=pd.DatetimeIndex(["2026-07-27"]),
+    )
+    pricer = SwapPricer(data_access=_DAO(_result(frame)))
+
+    actual = pricer.price_vanilla_swap(10_000_000, 0.03, 5, "USD")
+
+    assert actual["par_rate"] == 0.0325
 
 
 def test_inflation_pricing_blocks_when_market_inputs_are_unavailable():

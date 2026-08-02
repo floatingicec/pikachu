@@ -30,6 +30,19 @@ def close_history(
         return result
 
     frame = result.data
+    # The unified market API now returns its canonical history projection in
+    # wide form (DatetimeIndex with one column per requested symbol).  Keep
+    # accepting the earlier long-form contract too: several dashboard callers
+    # use this helper as the boundary between the DAO and Plotly/DataTable.
+    # Treating a valid wide frame as an invalid schema makes live data appear
+    # unavailable to users.
+    if set(requested).issubset(frame.columns):
+        wide = frame.copy()
+        wide.index = pd.to_datetime(wide.index)
+        wide = wide.reindex(columns=list(requested)).sort_index()
+        wide.columns.name = None
+        return replace(result, data=wide)
+
     required_columns = {"trade_date", "symbol", "close_price"}
     absent_columns = required_columns.difference(frame.columns)
     if absent_columns:

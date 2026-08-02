@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 from dash import html, dcc, Input, Output, callback
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
@@ -274,7 +276,14 @@ def _active_view_label(pathname: str) -> str:
 
 
 def _datafeed_status(pathname: str) -> dict[str, object]:
-    """Summarize canonical data quality without probing legacy data paths."""
+    """Summarize current canonical availability for the global UI chrome.
+
+    The issue registry is deliberately historical: it retains a warning from a
+    broad, user-requested analysis until an operator resolves it.  It must not
+    make the whole dashboard appear unavailable after a separate, current
+    canonical health read has succeeded.  Page-level analyses still surface
+    their own quality warnings directly.
+    """
     label = _active_view_label(pathname)
     try:
         dao.admin.databases().require_usable()
@@ -283,7 +292,15 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
             table="daily_prices",
             limit=1,
         ).require_usable()
-        report = dao.admin.quality_report()
+        heartbeat = dao.market.history(
+            symbols=("EUR Curncy",),
+            start=date.today() - timedelta(days=7),
+            end=date.today(),
+            fields=("close_price",),
+        )
+        heartbeat.require_usable()
+        if heartbeat.data is None or heartbeat.data.empty:
+            raise RuntimeError("canonical market-data heartbeat returned no observations")
     except Exception as exc:
         return {
             "status": "BLOCKED",
@@ -299,13 +316,13 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
         DataStatus.DEGRADED: "DEGRADED",
         DataStatus.INVALID: "BLOCKED",
         DataStatus.UNAVAILABLE: "BLOCKED",
-    }[report.status]
+    }[heartbeat.status]
     return {
         "status": status,
         "label": label,
-        "coverage": report.coverage,
-        "issue_count": len(report.issues),
-        "missing_count": len(report.missing),
+        "coverage": heartbeat.coverage,
+        "issue_count": len(heartbeat.warnings),
+        "missing_count": len(heartbeat.missing),
         "message": (
             "Canonical data passed active quality checks."
             if status == "READY"

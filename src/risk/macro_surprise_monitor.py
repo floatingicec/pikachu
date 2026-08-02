@@ -57,6 +57,30 @@ FX_SENTIMENT_TICKERS = {
 }
 
 
+def _market_close_history(symbols: list[str] | tuple[str, ...], lookback_days: int) -> pd.DataFrame:
+    """Return date-by-symbol close history for either supported DAO shape."""
+    requested = tuple(symbols)
+    frame = dao.market.history(
+        symbols=requested,
+        start=date.today() - timedelta(days=lookback_days),
+        end=date.today(),
+        fields=("close_price",),
+    ).require_usable()
+    if {"trade_date", "symbol", "close_price"}.issubset(frame.columns):
+        long = frame.loc[:, ["trade_date", "symbol", "close_price"]].copy()
+        long["close_price"] = pd.to_numeric(long["close_price"], errors="coerce")
+        return long.pivot_table(
+            index="trade_date", columns="symbol", values="close_price", aggfunc="last"
+        ).sort_index().ffill()
+
+    absent = set(requested).difference(frame.columns)
+    if absent:
+        raise RuntimeError("canonical market history is missing: " + ", ".join(sorted(absent)))
+    wide = frame.loc[:, list(requested)].copy()
+    wide.index = pd.to_datetime(wide.index)
+    return wide.apply(pd.to_numeric, errors="coerce").sort_index().ffill()
+
+
 @dataclass
 class SurpriseSignal:
     """A single macro surprise / momentum signal."""
@@ -149,24 +173,7 @@ def fetch_chinese_macro_momentum(
 def fetch_breakeven_momentum(lookback_days: int = 365) -> pd.DataFrame:
     """Fetch US breakeven inflation rates & compute 1M momentum."""
     tickers = list(BREAKEVEN_TICKERS.keys())
-    df = dao.market.history(
-        symbols=tuple(tickers),
-        start=date.today() - timedelta(days=lookback_days),
-        end=date.today(),
-        fields=("close_price",),
-    ).require_usable()
-
-    # Convert decimal to float (DB returns decimal.Decimal)
-    if "close_price" in df.columns:
-        df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
-
-    # Pivot
-    # Rename columns for consistent access
-    df = df.rename(columns={"trade_date": "date", "close_price": "close"})
-    pivot = df.pivot_table(
-        index="date", columns="symbol", values="close", aggfunc="last",
-    )
-    pivot = pivot.sort_index().ffill()
+    pivot = _market_close_history(tickers, lookback_days)
 
     # 21-trading-day change (approx 1M)
     chg_1m = pivot.pct_change(periods=21) * 100  # percentage points
@@ -196,20 +203,7 @@ def fetch_breakeven_momentum(lookback_days: int = 365) -> pd.DataFrame:
 
 def fetch_yield_curve_momentum(lookback_days: int = 365) -> pd.DataFrame:
     """Fetch US 2s10s yield curve slope & compute 1M momentum."""
-    df = dao.market.history(
-        symbols=("USGG2YR Index", "USGG10YR Index"),
-        start=date.today() - timedelta(days=lookback_days),
-        end=date.today(),
-        fields=("close_price",),
-    ).require_usable()
-
-    if "close_price" in df.columns:
-        df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
-
-    dfr = df.rename(columns={"trade_date": "date", "close_price": "close"})
-    pivot = dfr.pivot_table(
-        index="date", columns="symbol", values="close", aggfunc="last",
-    ).sort_index().ffill()
+    pivot = _market_close_history(("USGG2YR Index", "USGG10YR Index"), lookback_days)
 
     if "USGG10YR Index" not in pivot or "USGG2YR Index" not in pivot:
         return pd.DataFrame()
@@ -253,20 +247,7 @@ def fetch_yield_curve_momentum(lookback_days: int = 365) -> pd.DataFrame:
 def fetch_fx_sentiment_momentum(lookback_days: int = 365) -> pd.DataFrame:
     """Fetch DXY & ASIADOLR and compute 1M momentum."""
     tickers = list(FX_SENTIMENT_TICKERS.keys())
-    df = dao.market.history(
-        symbols=tuple(tickers),
-        start=date.today() - timedelta(days=lookback_days),
-        end=date.today(),
-        fields=("close_price",),
-    ).require_usable()
-
-    if "close_price" in df.columns:
-        df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
-
-    dfr = df.rename(columns={"trade_date": "date", "close_price": "close"})
-    pivot = dfr.pivot_table(
-        index="date", columns="symbol", values="close", aggfunc="last",
-    ).sort_index().ffill()
+    pivot = _market_close_history(tickers, lookback_days)
 
     chg_1m = pivot.pct_change(periods=21) * 100
     zscores = chg_1m.apply(_zscore)

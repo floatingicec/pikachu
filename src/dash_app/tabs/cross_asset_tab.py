@@ -452,6 +452,43 @@ def compute_bnp(n_clicks):
         data = get_bnp_signal_dashboard()
     except Exception as e:
         return html.Div(f"Error computing BNP signals: {e}", className="text-danger")
+    signals = data.get("signals", pd.DataFrame())
+    backtests = data.get("backtests", {})
+    if signals.empty:
+        return dbc.Alert("BNP signal inputs are unavailable or insufficient.", color="warning")
+    table = dash_table.DataTable(
+        data=signals.round(4).to_dict("records"),
+        columns=[{"name": column.replace("_", " ").title(), "id": column} for column in signals.columns],
+        style_table={"overflowX": "auto"},
+        style_cell={"backgroundColor": "#1a1b1e", "color": "#f8f9fa", "textAlign": "left"},
+        style_header={"backgroundColor": "#25262b", "fontWeight": "bold"},
+    )
+    summaries = []
+    for name, result in backtests.items():
+        stats = result.get("stats", {}) if isinstance(result, dict) else {}
+        # Backtest engines return a single-row DataFrame.  Convert it before
+        # formatting so that a pandas Series never reaches an f-string.
+        if isinstance(stats, pd.DataFrame):
+            stats = stats.iloc[0].to_dict() if not stats.empty else {}
+        elif isinstance(stats, pd.Series):
+            stats = stats.to_dict()
+
+        def _stat_text(key, fmt):
+            value = stats.get(key) if isinstance(stats, dict) else None
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                return "N/A"
+            return format(value, fmt) if pd.notna(value) else "N/A"
+
+        summaries.append(
+            dbc.Col(dbc.Card(dbc.CardBody([
+                html.Small(name),
+                html.H6(f"Sharpe {_stat_text('sharpe', '.2f')}"),
+                html.Small(f"Return {_stat_text('annual_return', '.1%')}"),
+            ])), md=4)
+        )
+    return html.Div([html.H6("Live BNP Signals"), table, html.Hr(), dbc.Row(summaries)])
 
 @callback(
     Output("rv-output-container", "children"),

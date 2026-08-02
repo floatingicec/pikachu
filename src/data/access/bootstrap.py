@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from typing import Mapping
 
+from holidays import country_holidays
 import pandas as pd
 
 from .admin import AdminService, SQLAdminRepository
@@ -159,13 +160,32 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
     )
 
 
-def _business_calendar(request: object, contract: object) -> pd.DatetimeIndex:
-    """Provide the initial daily-market calendar while preserving a replaceable seam."""
+def _business_calendar(request: object, contract: object) -> Mapping[str, pd.DatetimeIndex]:
+    """Return trading days per requested symbol, including supported local holidays."""
     start = getattr(request, "start", None)
     end = getattr(request, "end", None)
     if start is None or end is None:
         raise ValueError("history calendar requires request start and end dates")
-    return pd.bdate_range(start=start, end=end)
+    weekdays = pd.bdate_range(start=start, end=end)
+    symbols = getattr(request, "symbols", ())
+    if not isinstance(symbols, tuple):
+        raise ValueError("history calendar requires request symbols")
+
+    calendars: dict[str, pd.DatetimeIndex] = {}
+    for symbol in symbols:
+        market_holidays = _local_market_holidays(symbol, start, end)
+        calendars[symbol] = weekdays.difference(market_holidays)
+    return calendars
+
+
+def _local_market_holidays(symbol: str, start: object, end: object) -> pd.DatetimeIndex:
+    """Resolve holidays only where the Bloomberg ticker has a local market calendar."""
+    if symbol != "THB Curncy":
+        return pd.DatetimeIndex(())
+    start_year = pd.Timestamp(start).year
+    end_year = pd.Timestamp(end).year
+    holidays = country_holidays("TH", years=range(start_year, end_year + 1))
+    return pd.DatetimeIndex(holidays.keys())
 
 
 def _required_environment_value(values: Mapping[str, str], name: str) -> str:

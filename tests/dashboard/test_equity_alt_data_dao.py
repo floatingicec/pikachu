@@ -5,6 +5,7 @@ import pytest
 
 from src.dash_app.tabs import equity_tab
 from src.data.access import DataResult, DataStatus
+from src.data.access.types import DataUnavailableError
 
 
 class _Datasets:
@@ -63,3 +64,16 @@ def test_equity_alt_data_rejects_unavailable_data():
             "flows",
             data_access=data_access,
         )
+
+
+def test_equity_alt_data_renders_typed_unavailability_as_governed_warning(monkeypatch):
+    monkeypatch.setattr(
+        equity_tab,
+        "_load_equity_alt_data",
+        lambda _view: (_ for _ in ()).throw(DataUnavailableError()),
+    )
+
+    alert = equity_tab._render_equity_alt_data("flows")
+
+    assert alert.color == "warning"
+    assert "Governed Dataset Unavailable" in str(alert.children)

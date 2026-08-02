@@ -16,7 +16,7 @@ def test_layout_does_not_import_legacy_data_hub():
     assert "hub.cache_stats" not in source
 
 
-def test_layout_status_uses_unified_quality_report(monkeypatch):
+def test_layout_status_uses_current_unified_market_heartbeat(monkeypatch):
     class _Admin:
         def databases(self):
             return DataResult(data=("pikachu_v2",), status=DataStatus.VALID)
@@ -27,24 +27,26 @@ def test_layout_status_uses_unified_quality_report(monkeypatch):
                 status=DataStatus.VALID,
             )
 
-        def quality_report(self):
-            return ValidationReport(
-                status=DataStatus.DEGRADED,
-                coverage=0.9,
-                missing=("2026-07-28",),
-                issues=(),
+    class _Market:
+        def history(self, **kwargs):
+            assert kwargs["symbols"] == ("EUR Curncy",)
+            return DataResult(
+                data=pd.DataFrame({"EUR Curncy": [1.15]}),
+                status=DataStatus.VALID,
+                coverage=1.0,
             )
 
     class _DAO:
         admin = _Admin()
+        market = _Market()
 
     monkeypatch.setattr(layout, "dao", _DAO(), raising=False)
 
     status = layout._datafeed_status("/database")
 
-    assert status["status"] == "DEGRADED"
+    assert status["status"] == "READY"
     assert status["label"] == "Database Viewer"
-    assert status["missing_count"] == 1
+    assert status["missing_count"] == 0
 
 
 def test_layout_never_reports_ready_when_dao_health_check_is_unavailable(monkeypatch):
@@ -54,14 +56,6 @@ def test_layout_never_reports_ready_when_dao_health_check_is_unavailable(monkeyp
 
         def browse(self, **kwargs):
             return DataResult(data=None, status=DataStatus.UNAVAILABLE)
-
-        def quality_report(self):
-            return ValidationReport(
-                status=DataStatus.VALID,
-                coverage=1.0,
-                missing=(),
-                issues=(),
-            )
 
     class _DAO:
         admin = _Admin()

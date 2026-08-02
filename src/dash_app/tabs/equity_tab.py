@@ -8,7 +8,7 @@ import plotly.express as px
 from datetime import date, timedelta
 
 from src.data import dao
-from src.data.access.types import AccessPolicy
+from src.data.access.types import AccessPolicy, DataAccessError
 
 
 def _market_history(symbols, *, days: int, data_access=None):
@@ -101,6 +101,22 @@ def _render_equity_alt_data(view):
                     },
                 ),
             ]
+        )
+    except DataAccessError:
+        return dbc.Alert(
+            [
+                html.H6("Governed Dataset Unavailable", className="mb-2"),
+                html.P(
+                    f"{dataset_id} has not been published to the unified data store.",
+                    className="mb-1",
+                ),
+                html.P(
+                    "Run its approved ingestion workflow, then refresh this view. "
+                    "No external or synthetic substitute is used.",
+                    className="small mb-0",
+                ),
+            ],
+            color="warning",
         )
     except Exception as exc:
         return dbc.Alert(

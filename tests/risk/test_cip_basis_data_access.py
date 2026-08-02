@@ -4,7 +4,7 @@ import inspect
 
 import pandas as pd
 
-from src.data.access.types import DataResult, DataStatus
+from src.data.access.types import DataResult, DataStatus, DataUnavailableError
 from src.risk import cip_basis_monitor
 
 
@@ -40,3 +40,13 @@ def test_forward_history_uses_typed_dataset_namespace(monkeypatch):
     monkeypatch.setattr(cip_basis_monitor, "dao", _DAO(), raising=False)
 
     assert cip_basis_monitor.load_fx_forwards("EURUSD").equals(expected)
+
+
+def test_cip_basis_treats_unavailable_governed_inputs_as_no_snapshot(monkeypatch):
+    monkeypatch.setattr(
+        cip_basis_monitor,
+        "load_fx_forwards",
+        lambda *_: (_ for _ in ()).throw(DataUnavailableError()),
+    )
+
+    assert cip_basis_monitor.compute_cip_basis("EURUSD") == []

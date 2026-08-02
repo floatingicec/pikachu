@@ -2,10 +2,16 @@ from typing import Optional, Any
 import pandas as pd
 import numpy as np
 from datetime import datetime, time
-import statsmodels.api as sm
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def _statsmodels_api():
+    """Load the optional heavy regression dependency only when fitting models."""
+    import statsmodels.api as sm
+
+    return sm
 
 # CFETS Basket Weights (from the Excel Model)
 BASKET_WEIGHTS = {
@@ -90,13 +96,29 @@ def update_bfix_db(target_date: Optional[Any] = None, *, data_access=None):
         fields=("close_price",),
     ).require_usable()
     required = {"trade_date", "symbol", "close_price"}
-    missing_columns = sorted(required.difference(frame.columns))
-    if missing_columns:
+    required_market_tickers = {
+        ticker for ticker_pair in tickers_map.values() for ticker in ticker_pair.values()
+    }
+    if required.issubset(frame.columns):
+        clean = frame.loc[:, list(required)].copy()
+    elif required_market_tickers.issubset(frame.columns):
+        # The current public market-history contract is wide (date index,
+        # ticker columns).  Convert it at this boundary so BFix keeps its
+        # natural-key processing without depending on a retired long frame.
+        clean = (
+            frame.loc[:, sorted(required_market_tickers)]
+            .rename_axis("trade_date")
+            .stack(future_stack=True)
+            .rename("close_price")
+            .rename_axis(index=["trade_date", "symbol"])
+            .reset_index()
+        )
+    else:
+        missing_columns = sorted(required.difference(frame.columns))
         raise RuntimeError(
             "Canonical BFix history is missing columns: "
             + ", ".join(missing_columns)
         )
-    clean = frame.loc[:, list(required)].copy()
     clean["trade_date"] = pd.to_datetime(clean["trade_date"])
     clean["close_price"] = pd.to_numeric(clean["close_price"], errors="coerce")
     clean = clean.dropna(subset=["trade_date", "symbol", "close_price"])
@@ -234,6 +256,7 @@ def fit_regression_models(historical_data: pd.DataFrame):
     
     Returns standard parameters for models (alpha, betas).
     """
+    sm = _statsmodels_api()
     results = {}
     
     # 1M WO I (no intercept) window=21 days typically
@@ -372,6 +395,7 @@ def fit_cfets_sensitivity(historical_data: pd.DataFrame, window: int = 21) -> di
     Returns:
         dict with rolling beta, lambda_ccf, R2 series
     """
+    sm = _statsmodels_api()
     df = historical_data.sort_index().copy()
 
     results = {

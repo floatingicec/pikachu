@@ -69,6 +69,19 @@ def test_relative_value_history_rejects_unavailable_data():
         engine._fetch_pair_data("SPX Index", "NDX Index", 100)
 
 
+def test_relative_value_history_accepts_canonical_wide_dao_data():
+    dates = pd.bdate_range("2026-05-01", periods=35)
+    wide = pd.DataFrame(
+        {"SPX Index": range(100, 135), "NDX Index": range(200, 235)},
+        index=dates,
+    )
+    engine = RelativeValueEngine(data_access=_DAO(_result(wide)))
+
+    actual = engine._fetch_pair_data("SPX Index", "NDX Index", 100)
+
+    assert actual.equals(wide)
+
+
 def test_cross_asset_layout_has_reachable_function_tabs():
     page = cross_asset_tab.layout()
     tabs = page.children[2]

@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from src.data import dao
+from src.data.access.types import DataAccessError
 
 FX_MARFA_TICKERS = [
     "EURUSD Curncy", "USDJPY Curncy", "GBPUSD Curncy", "AUDUSD Curncy",
@@ -19,6 +20,15 @@ FX_MARFA_TICKERS = [
     "USDCZK Curncy", "USDTRY Curncy", "EURJPY Curncy", "EURGBP Curncy",
     "EURAUD Curncy", "EURCHF Curncy", "GBPJPY Curncy", "AUDJPY Curncy",
     "CADJPY Curncy",
+]
+
+# The liquid G10 subset is intentionally retained as a governed fallback.
+# Some terminal installations do not entitle every EM/cross ticker above; a
+# single unavailable symbol can cause the provider to reject the full batch.
+FX_MARFA_FALLBACK_TICKERS = [
+    "EURUSD Curncy", "USDJPY Curncy", "GBPUSD Curncy", "AUDUSD Curncy",
+    "NZDUSD Curncy", "USDCAD Curncy", "USDCHF Curncy", "USDNOK Curncy",
+    "USDSEK Curncy", "USDSGD Curncy",
 ]
 
 
@@ -93,14 +103,43 @@ def compute_fx_marfa_screener(
 def fetch_fx_price_history(days: int = 900, tickers: list[str] | None = None) -> pd.DataFrame:
     """Fetch validated FX prices through the unified DAO."""
     tickers = tickers or FX_MARFA_TICKERS
-    raw = dao.market.history(
-        symbols=tuple(tickers),
-        start=(datetime.today() - timedelta(days=days)).date(),
-        end=datetime.today().date(),
-        fields=("close_price",),
-    ).require_usable()
-    raw["close_price"] = pd.to_numeric(raw["close_price"], errors="coerce")
-    return raw.pivot_table(index="trade_date", columns="symbol", values="close_price", aggfunc="last").sort_index()
+
+    def _read(symbols: list[str]) -> pd.DataFrame:
+        return dao.market.history(
+            symbols=tuple(symbols),
+            start=(datetime.today() - timedelta(days=days)).date(),
+            end=datetime.today().date(),
+            fields=("close_price",),
+        ).require_usable()
+
+    try:
+        raw = _read(tickers)
+    except DataAccessError:
+        # Retain analysis availability when the broad entitlement-dependent
+        # basket cannot be published as a single provider batch.
+        fallback = [ticker for ticker in FX_MARFA_FALLBACK_TICKERS if ticker in tickers]
+        if len(fallback) < 3:
+            raise
+        raw = _read(fallback)
+        tickers = fallback
+    # The canonical market-history response is wide (one column per symbol),
+    # while older DAO implementations returned long rows.  Support both while
+    # keeping the screener's public contract wide and date-indexed.
+    long_columns = {"trade_date", "symbol", "close_price"}
+    if long_columns.issubset(raw.columns):
+        raw = raw.copy()
+        raw["close_price"] = pd.to_numeric(raw["close_price"], errors="coerce")
+        return raw.pivot_table(
+            index="trade_date", columns="symbol", values="close_price", aggfunc="last"
+        ).sort_index()
+
+    available = [ticker for ticker in tickers if ticker in raw.columns]
+    if not available:
+        return pd.DataFrame()
+    prices = raw.loc[:, available].copy()
+    prices.index = pd.to_datetime(prices.index, errors="coerce")
+    prices = prices.loc[prices.index.notna()]
+    return prices.apply(pd.to_numeric, errors="coerce").sort_index()
 
 
 def get_fx_marfa_screener(days: int = 900, lookback: int = 252, n_components: int = 3) -> dict[str, Any]:

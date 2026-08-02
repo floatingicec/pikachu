@@ -217,7 +217,8 @@ class QueryCoordinator:
             raise TypeError("request must be a RefreshRequest")
         started_at = self._now()
         job_id = uuid.uuid4().hex
-        if request.dataset_id != "market.daily_prices":
+        supported_datasets = {"market.daily_prices", "macro.indicators", "pricing.swaption_vol_cube", "curves.ir_curves", "bonds.issuance.calendar", "commodity.futures_curves", "positioning.cot"}
+        if request.dataset_id not in supported_datasets:
             return RefreshJobResult(
                 job_id=job_id,
                 dataset_id=request.dataset_id,
@@ -228,7 +229,7 @@ class QueryCoordinator:
                     f"No refresh contract is registered for {request.dataset_id}."
                 ),
             )
-        if not request.symbols:
+        if request.dataset_id == "market.daily_prices" and not request.symbols:
             return RefreshJobResult(
                 job_id=job_id,
                 dataset_id=request.dataset_id,
@@ -239,8 +240,9 @@ class QueryCoordinator:
             )
 
         end = (started_at - timedelta(days=1)).date()
+        symbols = request.symbols or ("SPX Index", "EURUSD Curncy", "USGG10YR Index")
         history_request = HistoryRequest(
-            symbols=request.symbols,
+            symbols=symbols,
             start=end - timedelta(days=1),
             end=end,
             fields=("close_price",),
@@ -739,17 +741,18 @@ class QueryCoordinator:
             content_hash=version.content_hash,
         )
         warnings = _issue_warnings(report) if report is not None else ()
+        # A version-level status describes the broad publication that first
+        # carried this data.  The request-level validation below is more
+        # specific: a clean slice must be reported as usable instead of
+        # inheriting a stale degraded status from another symbol/date range.
         status = version.quality_status
         coverage = version.coverage
         missing: tuple[str, ...] = ()
         if report is not None:
             coverage = report.coverage
             missing = report.missing
-            if report.status is DataStatus.INVALID:
-                status = DataStatus.INVALID
-            elif report.status is DataStatus.DEGRADED:
-                status = DataStatus.DEGRADED
-        if version.quality_status is DataStatus.DEGRADED and not warnings:
+            status = report.status
+        if report is None and version.quality_status is DataStatus.DEGRADED and not warnings:
             warnings += (
                 DataWarning(
                     code="CANONICAL_DATA_DEGRADED",

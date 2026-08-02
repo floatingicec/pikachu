@@ -74,6 +74,33 @@ def test_missing_business_date_degrades_with_structured_issue(
     assert report.issues[0].affected_dates == ("2026-07-21",)
 
 
+def test_symbol_specific_calendar_excludes_a_local_market_holiday(
+    quality_engine: QualityEngine, contract: DatasetContract
+):
+    """A local holiday must not mark an otherwise complete multi-market request degraded."""
+    frame = pd.concat(
+        [
+            _frame(("2026-07-27", "2026-07-30"), symbol="THB Curncy"),
+            _frame(("2026-07-27", "2026-07-28", "2026-07-29", "2026-07-30"), symbol="EUR Curncy"),
+        ],
+        ignore_index=True,
+    )
+    calendar = {
+        "THB Curncy": (date(2026, 7, 27), date(2026, 7, 30)),
+        "EUR Curncy": (
+            date(2026, 7, 27), date(2026, 7, 28), date(2026, 7, 29), date(2026, 7, 30)
+        ),
+    }
+
+    report = quality_engine.validate(
+        frame, contract, calendar, requested_symbols=("THB Curncy", "EUR Curncy")
+    )
+
+    assert report.status is DataStatus.VALID
+    assert report.coverage == 1.0
+    assert report.issues == ()
+
+
 def test_duplicate_natural_key_is_invalid(
     quality_engine: QualityEngine, contract: DatasetContract
 ):

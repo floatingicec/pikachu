@@ -46,3 +46,25 @@ def test_chinese_macro_history_uses_typed_dataset_namespace(monkeypatch):
     frame = macro_surprise_monitor.fetch_chinese_macro_momentum()
 
     assert frame.iloc[0]["sub_component"] == "M2 Money Supply (YoY%)"
+
+
+def test_market_momentum_accepts_wide_canonical_history(monkeypatch):
+    class _Market:
+        def history(self, **kwargs):
+            requested = kwargs["symbols"]
+            return DataResult(
+                data=pd.DataFrame(
+                    {symbol: [1.0, 1.1] for symbol in requested},
+                    index=pd.DatetimeIndex(["2026-07-30", "2026-07-31"]),
+                ),
+                status=DataStatus.VALID,
+            )
+
+    class _DAO:
+        market = _Market()
+
+    monkeypatch.setattr(macro_surprise_monitor, "dao", _DAO(), raising=False)
+
+    frame = macro_surprise_monitor.fetch_yield_curve_momentum(lookback_days=30)
+
+    assert frame.iloc[0]["sub_component"] == "US 2s10s Slope"

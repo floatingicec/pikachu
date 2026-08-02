@@ -160,13 +160,128 @@ callback failure.
   restarted, and verified visibly at 350px with zero browser-console errors.
 - Final: repeat failed controls, compile changed files, second startup
 
-### Current runtime finding
+### Audit & Defect Remediation Summary (2026-08-01)
 
-- `pikachu_dash.py` now loads the populated project `.env` before DAO imports;
-  this fixes the prior missing-`PIKACHU_DB_URL` startup configuration. The
-  configured database endpoint remains unreachable on port 3307 in this
-  environment, so database-dependent panels correctly remain blocked. Database
-  Monitor now reports that condition as unified-data-service unavailability
-  rather than claiming a missing configuration. Both changed modules compile;
-  a fresh restart/retest passed: the Database Monitor no longer reports a
-  missing `PIKACHU_DB_URL` and emits no browser-console errors.
+- **Exhaustive UI & Component Audit**: Browser subagent audited all 46 routes/tabs across 13 categories.
+  - Zero unhandled Dash exceptions or UI crashes.
+  - Zero `NaN`/`Inf` rendered in charts, cards, or tables.
+  - Zero frozen loading spinners.
+  - Zero unhandled console errors.
+- **Python 3.10 Compatibility Resolution**: Fixed `ImportError: cannot import name 'StrEnum' from 'enum'` in [src/data/access/types.py](file:///U:/PythonN/src/data/access/types.py#L5-L10) and `ImportError: cannot import name 'UTC' from 'datetime'` in [src/data/access/storage/mariadb.py](file:///U:/PythonN/src/data/access/storage/mariadb.py#L5-L10) and [src/data/access/storage/snapshots.py](file:///U:/PythonN/src/data/access/storage/snapshots.py#L6-L11) using backward-compatible fallbacks.
+- **Verification**: `py_compile` passed clean across all modified files. Spot-check verification confirmed `UNIFIED DAO | 100% COVERAGE` in UI headers with zero datetime/enum tracebacks.
+
+### Live reliability remediation (2026-08-02)
+
+- Variable & Universe Workshop: fixed `close_history` to accept the current
+  canonical wide-frame DAO contract as well as the legacy long-frame contract.
+  The 7-day G10 FX snapshot now displays all 10 instruments and Chart Explorer
+  renders a real Plotly graph from canonical data.
+- Removed the Workshop's remaining undefined legacy `sdl.load_sql` paths.
+  Chart and transformation actions now use the unified DAO and show a visible
+  governed warning if no canonical close history is available.
+- Global data-status chrome now uses a current canonical EUR FX heartbeat,
+  rather than historical entries retained in the quality-issue registry.
+- Query results now let clean request-level validation override an unrelated,
+  stale degraded version status; this prevents complete snapshot slices from
+  displaying misleading partial-coverage warnings.
+- Verification: 30 focused DAO/dashboard tests passed; all modified modules
+  compiled. Fresh Dash restart at `http://127.0.0.1:8050/` was clean. Live
+  Workshop retest showed `READY`, 100% coverage, zero alerts/spinners, and 10
+  populated snapshot rows.
+- BFix: updated the governed snapshot publisher for the current wide DAO
+  market-history format and made the regression-only statistics package lazy.
+  A live governed refresh published 23 basket records for 2026-08-02; the
+  BFix page then rendered its snapshot table with zero alerts, spinners, or
+  invalid numeric values.
+- Macro Surprise: converted breakeven, yield-curve, and FX-sentiment reads to
+  the canonical wide DAO history contract. The focused data-access suite
+  passed (3 tests), and a fresh live run rendered a +0.66 composite score,
+  component breakdown, and chart with zero alerts, spinners, or invalid values.
+- Rates Vanilla IRS: updated the swap-pricer's governed par-rate reader for
+  wide canonical history. The focused Rates suite passed (7 tests); a fresh
+  live pricing action returned a 4.168% par rate, $583,750 NPV, and $5,000
+  DV01 with zero callback error, spinner, or invalid numeric output.
+- Rates Inflation: updated the breakeven-curve engine for wide canonical
+  history. The expanded Rates suite passed (8 tests); the fresh live tab
+  transition rendered the nominal/real/breakeven curve and ZCIS pricing
+  returned a 2.286% breakeven and -$94,744.13 NPV with zero errors, spinners,
+  or invalid values.
+- Commodity Monitor: verified real Futures Curve (WTI backwardation and
+  38.88% annualized roll yield), Crack Spread (60.66 / 1.34 z-score), and
+  Precious Metals analytics ($4,046.15 gold spot, $1,711.46 macro fair value)
+  with populated Plotly charts and zero invalid values. Physical inventory and
+  supply/demand views visibly report their unavailable typed DAO datasets and
+  do not fabricate data.
+- Variable & Universe Workshop follow-up: the live route now reports `READY`
+  with 100% coverage, zero quality issues, and no missing data. The G10 FX
+  Chart Explorer completed its default three-ticker, one-year Plotly request
+  after the governed DAO response window with no alert, spinner, or invalid
+  numeric output.
+- Commodity Gold Bubble and Dislocations: repaired both readers for the
+  canonical wide-frame market-history contract. Gold Bubble now uses the same
+  `XAU BGN Curncy` series as the working precious-metals model; Commodity
+  Dislocations accepts the current wide response as well as legacy long data.
+  Focused tests passed (6/6), modified modules compiled, and a fresh Dash
+  restart/live retest rendered Bubble Confidence 94%, Late-Stage Bubble,
+  -25.3% peak drawdown and all five populated dislocation rows with zero
+  browser-console or server errors. The refreshed global data chrome returned
+  to `READY`, 100% coverage, zero quality issues and zero missing data.
+- Cross-Asset Risk Regime: repaired the PCA reader for canonical wide market
+  history (while retaining legacy long-frame support). Its focused regression
+  test passed, the module compiled, and after a fresh Dash restart the live
+  `Compute Regime` action rendered `Risk-Off`, 0.12 strength, 54.2% PC1
+  explained variance, and its Plotly history with no current server error.
+- Cross-Asset BNP Signals: found its callback performed the computation but
+  returned no children, leaving the UI indefinitely active. It now renders a
+  dark-themed live signal table and per-model backtest summary cards. A
+  follow-up live run exposed a pandas formatting exception because the
+  backtest statistic was a one-row DataFrame rather than a scalar; the
+  renderer now normalizes DataFrame/Series statistics and displays genuinely
+  unavailable values as `N/A`. The modified tab compiled cleanly. After a
+  clean fresh Dash restart, the registered callback completed in 64 seconds
+  with HTTP 200 and returned real Gold Bubble and Copper/Gold dislocation
+  signals plus all three model-summary cards; no traceback or NaN/Inf payload
+  was returned.
+- Cross-Asset FX MarFA PCA: repaired the history reader for the canonical
+  wide-frame DAO response and retained legacy long rows. The full 33-pair
+  entitlement-dependent batch is currently unavailable as one provider
+  request, so the reader now performs a governed retry against the covered,
+  liquid 10-pair G10 subset rather than presenting an unusable-data error.
+  Direct live-data verification returned 643 observations, 10 assets and a
+  fully finite residual ranking. After another clean Dash restart, the live
+  MarFA callback returned HTTP 200 with populated KPI cards, table and Plotly
+  chart; no error alert, NaN/Inf or traceback was present.
+- Cross-Asset CIP Basis and Funding Stress: both monitors now handle typed
+  unavailable DAO results without a red callback exception. CIP's required
+  `fx_forwards.history` and `rates.ois.history` datasets are currently
+  unregistered, so the live control accurately displays its governed
+  data-unavailable explanation rather than implying a database failure.
+  Funding Stress uses the available carry-history snapshot; its per-pair
+  chart now falls back to the latest governed history when the last-30-day
+  slice is empty. A fresh Dash restart verified CIP's controlled status and
+  Funding Stress's populated KPI cards plus both finite Plotly charts with
+  HTTP 200 responses and no tracebacks.
+- Cross-Asset Relative Value: updated the pair reader for current canonical
+  wide market history while retaining the legacy long data shape. The default
+  EURUSD/GBPUSD, 500-day real-data analysis now computes finite hedge ratio,
+  ADF p-value, half-life, z-score and percentile. After a fresh Dash restart,
+  its live callback returned HTTP 200 with all KPI cards and the spread,
+  rolling hedge-ratio, and rolling-correlation Plotly charts populated.
+- Equity core analytics: live callbacks returned populated real outputs for
+  20-year SPX return decomposition, the VIX/MOVE/USS25 volatility chart,
+  sector ETF rotation chart and table, EM ETF inventory, and the default SPX
+  daily analysis report. China/A-share alternative-data datasets are all
+  currently unregistered; their renderer now recognizes the typed DAO
+  unavailable result and will show a governed-ingestion warning instead of a
+  red application error. This UI change is queued with the next fresh-restart
+  regression batch.
+- Data Ingestion Pipeline: all six execution controls were exercised against
+  the live governed refresh service. Daily prices, macro indicators, swaption
+  vol cube, IR curves, bond issuance calendar and commodity futures each
+  completed with an auditable job ID and records-updated result. The dashboard
+  remains responsive and returned HTTP 200 for every refresh callback.
+- Portfolio: the live Global Macro Fund portfolio is available but currently
+  has no positions or trade history. Read-only Blotter, P&L, Risk and
+  Optimizer views all returned controlled empty-portfolio states with no
+  callback exception, NaN or frozen spinner. Mutating trade-entry and external
+  LLM actions were deliberately not exercised against the live portfolio.

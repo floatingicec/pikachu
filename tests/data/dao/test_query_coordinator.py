@@ -296,7 +296,7 @@ def test_admin_refresh_reports_unsupported_dataset(contract: DatasetContract):
     coordinator = _coordinator(contract, _CanonicalStore(), {})
 
     job = coordinator.refresh(
-        RefreshRequest(dataset_id="macro.indicators", force=True)
+        RefreshRequest(dataset_id="unregistered.dataset_id", force=True)
     )
 
     assert job.status == "UNSUPPORTED"

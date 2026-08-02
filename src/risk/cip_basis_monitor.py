@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from src.data import dao
+from src.data.access.types import DataAccessError
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,11 @@ def compute_cip_basis(
     pair: str, lookback_days: int = 756
 ) -> List[CIPSnapshot]:
     """Compute CIP basis for all tenors of a pair."""
-    pairs_data = load_fx_forwards(pair, lookback_days)
+    try:
+        pairs_data = load_fx_forwards(pair, lookback_days)
+    except DataAccessError as exc:
+        logger.info("CIP forwards unavailable for %s: %s", pair, exc)
+        return []
     if pairs_data.empty:
         return []
 
@@ -113,7 +118,11 @@ def compute_cip_basis(
     foreign_ccy, domestic_ccy = ccy_pair
 
     # Load USD rates (domestic)
-    usd_swaps = load_usd_swap_rates()
+    try:
+        usd_swaps = load_usd_swap_rates()
+    except DataAccessError as exc:
+        logger.info("USD OIS history unavailable for CIP basis: %s", exc)
+        return []
     if usd_swaps.empty:
         logger.warning(f"No USD swap rates available for CIP basis")
         return []
