@@ -1,0 +1,47 @@
+127.0.0.1 - - [02/Aug/2026 20:06:34] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 20:07:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 20:07:34] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 20:07:37] "POST /_dash-update-component HTTP/1.1" 200 -
+[2026-08-02 20:07:47,106] ERROR in app: Exception on /_dash-update-component [POST]
+Traceback (most recent call last):
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+         ^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_get_app.py", line 17, in wrap
+    return ctx.run(func, self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1585, in dispatch
+    response_data = ctx.run(partial_func)
+                    ^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 721, in add_context
+    raise err
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 712, in add_context
+    output_value = _invoke_callback(func, *func_args, **func_kwargs)  # type: ignore[reportArgumentType]
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 59, in _invoke_callback
+    return func(*args, **kwargs)  # %% callback invoked %%
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\dash_app\tabs\curve_hub_tab.py", line 174, in render_curve_snapshot
+    snap = engine.load_curve_snapshot(curve_key, dt)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\dashboard\engines\curve_browser_engine.py", line 31, in load_curve_snapshot
+    ).require_usable()
+      ^^^^^^^^^^^^^^^^
+  File "U:\PythonN\src\data\access\types.py", line 90, in require_usable
+    raise DataUnavailableError(self.warnings)
+src.data.access.types.DataUnavailableError: Data access result is not usable
+127.0.0.1 - - [02/Aug/2026 20:07:47] "POST /_dash-update-component HTTP/1.1" 500 -
+127.0.0.1 - - [02/Aug/2026 20:08:34] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 20:09:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 20:09:34] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 20:09:38] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 20:10:33] "POST /_dash-update-component HTTP/1.1" 200 -

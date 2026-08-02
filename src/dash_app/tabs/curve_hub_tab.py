@@ -13,6 +13,15 @@ from src.dashboard.curve_cache_manager import load_registry
 from src.data.access.facade import DataAccessConfigurationError
 from src.data.access.types import DataUnavailableError
 
+
+def _curve_unavailable_alert(exc):
+    """Return a governed warning for a typed DAO outage."""
+    return dbc.Alert(
+        f"Curve data is currently unavailable: {exc}",
+        color="warning",
+        className="mb-3",
+    )
+
 engine = CurveBrowserEngine()
 
 layout = html.Div([
@@ -159,7 +168,10 @@ def filter_curves(region, currency, types, search, live_only):
 )
 def update_dates(curve_key):
     if not curve_key: return [], None
-    dates = engine.load_curve_dates(curve_key)
+    try:
+        dates = engine.load_curve_dates(curve_key)
+    except (DataAccessConfigurationError, DataUnavailableError):
+        return [], None
     options = [{"label": d.isoformat(), "value": d.isoformat()} for d in dates]
     return options, options[0]["value"] if options else None
 
@@ -169,9 +181,12 @@ def update_dates(curve_key):
 )
 def render_curve_snapshot(curve_key, date_str):
     if not curve_key or not date_str: return html.Div()
-    
+
     dt = date.fromisoformat(date_str)
-    snap = engine.load_curve_snapshot(curve_key, dt)
+    try:
+        snap = engine.load_curve_snapshot(curve_key, dt)
+    except (DataAccessConfigurationError, DataUnavailableError) as exc:
+        return _curve_unavailable_alert(exc)
     if not snap: return dbc.Alert("No data for this combination.", color="warning")
     
     meta_row = dbc.Row([
@@ -182,7 +197,7 @@ def render_curve_snapshot(curve_key, date_str):
     ], className="mb-4")
     
     tenors = snap.get('tenor_rates', {})
-    if not tenors: return html.Div([dbc.Alert(f"? Error: No tenor rate records found in database snapshot for curve key '{curve_key}'. No mock curve generated.", color="danger"), meta_row])
+    if not tenors: return html.Div([dbc.Alert(f"Error: No tenor rate records found in database snapshot for curve key '{curve_key}'. No mock curve was generated.", color="danger"), meta_row])
     
     sorted_tenors = sorted(tenors.keys(), key=_tenor_sort_key)
     df = pd.DataFrame({'Tenor': sorted_tenors, 'Rate': [tenors[t] for t in sorted_tenors]})
@@ -233,14 +248,17 @@ def update_compare_dates(date_options):
 def render_curve_comparison(curve_key, date_str, compare_date_str):
     if not curve_key or not date_str or not compare_date_str: return html.Div()
     if date_str == compare_date_str: return dbc.Alert("Please select a different date for comparison.", color="info")
-    
+
     from datetime import date
     dt1 = date.fromisoformat(date_str)
     dt2 = date.fromisoformat(compare_date_str)
-    
-    snap1 = engine.load_curve_snapshot(curve_key, dt1)
-    snap2 = engine.load_curve_snapshot(curve_key, dt2)
-    
+
+    try:
+        snap1 = engine.load_curve_snapshot(curve_key, dt1)
+        snap2 = engine.load_curve_snapshot(curve_key, dt2)
+    except (DataAccessConfigurationError, DataUnavailableError) as exc:
+        return _curve_unavailable_alert(exc)
+
     if not snap1 or not snap2: return html.Div()
     
     tenors1 = snap1.get('tenor_rates', {})
@@ -270,7 +288,7 @@ def render_curve_comparison(curve_key, date_str, compare_date_str):
     combined_x_labels = [combined_x_dict[x] for x in combined_x_vals]
 
     fig2.update_layout(
-        title=f'{curve_key} ??? {date_str} vs {compare_date_str}',
+        title=f'{curve_key} - {date_str} vs {compare_date_str}',
         xaxis_title='Tenor (Years to Maturity)', yaxis_title='Rate / Discount Factor',
         height=450, hovermode='closest', template='plotly_dark', plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)',
         xaxis=dict(tickvals=combined_x_vals, ticktext=combined_x_labels, tickangle=-45)

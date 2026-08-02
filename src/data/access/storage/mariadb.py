@@ -233,29 +233,38 @@ class MariaDBMarketStore:
         self, connection: Any, request: HistoryRequest, version_id: str
     ) -> tuple[pd.DataFrame, bool]:
         parameters: dict[str, object] = {
-            "version_id": version_id,
+            "dataset_id": self.dataset_id,
             "start": request.start,
             "end": request.end,
         }
         symbols = _bound_in_clause("symbol", request.symbols, parameters)
         fields = _bound_in_clause("field", request.fields, parameters)
-        result = connection.execute(
-            text(
-                f"SELECT {', '.join(_ROW_COLUMNS)}, is_manual_override FROM {self._table_name} "
-                "WHERE dataset_version = :version_id "
-                "AND trade_date >= :start AND trade_date <= :end "
-                f"AND symbol IN ({symbols}) AND field IN ({fields}) "
-                "ORDER BY trade_date, symbol, field"
-            ),
-            parameters,
-        )
-        frame = pd.DataFrame(result.mappings().all(), columns=(*_ROW_COLUMNS, "is_manual_override"))
-        if not frame.empty:
-            is_manual_override = _single_manual_override(frame.pop("is_manual_override"))
-            frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="raise")
-            for column in _ROW_COLUMNS[3:]:
-                frame[column] = pd.to_numeric(frame[column], errors="coerce")
-            return frame, is_manual_override
+        
+        # Query across all published versions for the dataset to prevent symbol masking,
+        # using a LEFT JOIN to support rows that have NULL dataset_version values.
+        query = f"""
+            SELECT dp.id, dp.symbol, dp.field, dp.trade_date, dp.open_price, dp.high_price, dp.low_price, dp.close_price, dp.sett_price, dp.volume, dp.open_interest, dp.created_at, dp.source, dp.dataset_version, dp.is_manual_override, COALESCE(dv.available_at, dp.created_at) AS available_at
+            FROM {self._table_name} dp
+            LEFT JOIN {self._version_table} dv ON dp.dataset_version = dv.version_id
+            WHERE (dv.dataset_id = :dataset_id OR dp.dataset_version IS NULL)
+              AND (dv.published = TRUE OR dp.dataset_version IS NULL)
+              AND dp.trade_date >= :start AND dp.trade_date <= :end
+              AND dp.symbol IN ({symbols}) AND dp.field IN ({fields})
+        """
+        result = connection.execute(text(query), parameters)
+        rows = result.mappings().all()
+        if not rows:
+            return pd.DataFrame(columns=(*_ROW_COLUMNS, "is_manual_override")), False
+            
+        frame = pd.DataFrame(rows)
+        # Keep the row from the latest published version for each symbol, field, and trade_date
+        frame = frame.sort_values("available_at")
+        frame = frame.drop_duplicates(subset=["symbol", "trade_date", "field"], keep="last")
+        is_manual_override = bool(frame["is_manual_override"].any())
+        
+        frame = frame.drop(columns=["available_at"])
+        frame = frame.reindex(columns=(*_ROW_COLUMNS, "is_manual_override"))
+        return frame, is_manual_override
         return frame, False
 
 

@@ -1,0 +1,381 @@
+127.0.0.1 - - [02/Aug/2026 19:23:27] "POST /_dash-update-component HTTP/1.1" 200 -
+[2026-08-02 19:23:33,866] ERROR in app: Exception on /_dash-update-component [POST]
+Traceback (most recent call last):
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+         ^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_get_app.py", line 17, in wrap
+    return ctx.run(func, self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1585, in dispatch
+    response_data = ctx.run(partial_func)
+                    ^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 686, in add_context
+    ) = _initialize_context(
+        ^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 345, in _initialize_context
+    _validate.validate_output_spec(insert_output, output_spec, Output)
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_validate.py", line 128, in validate_output_spec
+    raise exceptions.CallbackException("Wrong length output_spec")
+dash.exceptions.CallbackException: Wrong length output_spec
+127.0.0.1 - - [02/Aug/2026 19:23:34] "POST /_dash-update-component HTTP/1.1" 500 -
+127.0.0.1 - - [02/Aug/2026 19:23:41] "GET /_dash-dependencies HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:24:29] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:32] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:33] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:33] "GET /assets/custom_theme.css HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:33] "GET /assets/custom_theme.css?m=1785115290.5925848 HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash/deps/polyfill@7.v3_3_0m1785560789.12.1.min.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash/deps/react@18.v3_3_0m1785560789.3.1.min.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash/deps/prop-types@15.v3_3_0m1785560789.8.1.min.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash/deps/react-dom@18.v3_3_0m1785560789.3.1.min.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash_bootstrap_components/_components/dash_bootstrap_components.v2_0_4m1784282341.min.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash_mantine_components/dash_mantine_components.v0_14_7m1784341503.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash_iconify/dash_iconify.v0_1_2m1784310969.min.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash_extensions/dash_extensions.v2_0_6m1784698848.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash/dash-renderer/build/dash_renderer.v3_3_0m1785560788.min.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash/dcc/dash_core_components.v3_3_0m1785560789.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash/dcc/dash_core_components-shared.v3_3_0m1785560789.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash/html/dash_html_components.v3_0_5m1785560789.min.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:34] "GET /_dash-component-suites/dash/dash_table/bundle.v6_0_5m1785560788.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:35] "GET /_dash-layout HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:35] "GET /_dash-dependencies HTTP/1.1" 200 -
+[2026-08-02 19:25:35,483] ERROR in app: Exception on /_dash-update-component [POST]
+Traceback (most recent call last):
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1477, in _prepare_callback
+    cb = self.callback_map[output]
+         ~~~~~~~~~~~~~~~~~^^^^^^^^
+KeyError: '...header-datafeed-status.children...'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+         ^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_get_app.py", line 17, in wrap
+    return ctx.run(func, self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1580, in dispatch
+    func = self._prepare_callback(g, body)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1511, in _prepare_callback
+    raise KeyError(f"Callback function not found for output '{output}'.") from e
+KeyError: "Callback function not found for output '...header-datafeed-status.children...'."
+127.0.0.1 - - [02/Aug/2026 19:25:35] "POST /_dash-update-component HTTP/1.1" 500 -
+127.0.0.1 - - [02/Aug/2026 19:25:35] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:35] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:35] "GET /_dash-component-suites/dash_iconify/async-DashIconify.v0_1_2m1650551946.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:35] "GET /_favicon.ico?v=3.3.0 HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:25:36] "POST /_dash-update-component HTTP/1.1" 200 -
+[2026-08-02 19:25:59,647] ERROR in app: Exception on /_dash-update-component [POST]
+Traceback (most recent call last):
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+         ^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_get_app.py", line 17, in wrap
+    return ctx.run(func, self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1585, in dispatch
+    response_data = ctx.run(partial_func)
+                    ^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 686, in add_context
+    ) = _initialize_context(
+        ^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 345, in _initialize_context
+    _validate.validate_output_spec(insert_output, output_spec, Output)
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_validate.py", line 128, in validate_output_spec
+    raise exceptions.CallbackException("Wrong length output_spec")
+dash.exceptions.CallbackException: Wrong length output_spec
+127.0.0.1 - - [02/Aug/2026 19:25:59] "POST /_dash-update-component HTTP/1.1" 500 -
+127.0.0.1 - - [02/Aug/2026 19:26:18] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:18] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:18] "GET /_favicon.ico?v=3.3.0 HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:18] "GET /_dash-component-suites/dash/dcc/async-dropdown.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:18] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:21] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:21] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:21] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:22] "POST /_dash-update-component HTTP/1.1" 200 -
+[2026-08-02 19:26:22,827] ERROR in app: Exception on /_dash-update-component [POST]
+Traceback (most recent call last):
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+         ^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_get_app.py", line 17, in wrap
+    return ctx.run(func, self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1585, in dispatch
+    response_data = ctx.run(partial_func)
+                    ^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 686, in add_context
+    ) = _initialize_context(
+        ^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 345, in _initialize_context
+    _validate.validate_output_spec(insert_output, output_spec, Output)
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_validate.py", line 128, in validate_output_spec
+    raise exceptions.CallbackException("Wrong length output_spec")
+dash.exceptions.CallbackException: Wrong length output_spec
+127.0.0.1 - - [02/Aug/2026 19:26:22] "POST /_dash-update-component HTTP/1.1" 500 -
+127.0.0.1 - - [02/Aug/2026 19:26:31] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:31] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:32] "GET /_dash-component-suites/dash/dcc/async-graph.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:32] "GET /_dash-component-suites/dash/dash_table/async-highlight.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:32] "GET /_dash-component-suites/dash/dash_table/async-table.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:32] "GET /_dash-component-suites/plotly/package_data/plotly.min.js HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:26:36] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:27:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:27:36] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:28:01] "POST /_dash-update-component HTTP/1.1" 200 -
+[2026-08-02 19:28:08,921] ERROR in app: Exception on /_dash-update-component [POST]
+Traceback (most recent call last):
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+         ^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_get_app.py", line 17, in wrap
+    return ctx.run(func, self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1580, in dispatch
+    func = self._prepare_callback(g, body)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1504, in _prepare_callback
+    g.args_grouping, g.using_args_grouping = self._prepare_grouping(
+                                             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1522, in _prepare_grouping
+    grouping = map_grouping(lambda ind: flat_data[ind], indices)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_grouping.py", line 137, in map_grouping
+    return [map_grouping(fn, g) for g in grouping]
+            ^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_grouping.py", line 142, in map_grouping
+    return fn(grouping)
+           ^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1522, in <lambda>
+    grouping = map_grouping(lambda ind: flat_data[ind], indices)
+                                        ~~~~~~~~~^^^^^
+IndexError: list index out of range
+127.0.0.1 - - [02/Aug/2026 19:28:08] "POST /_dash-update-component HTTP/1.1" 500 -
+127.0.0.1 - - [02/Aug/2026 19:28:20] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:28:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:28:36] "POST /_dash-update-component HTTP/1.1" 200 -
+[2026-08-02 19:29:25,242] ERROR in app: Exception on /_dash-update-component [POST]
+Traceback (most recent call last):
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+         ^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_get_app.py", line 17, in wrap
+    return ctx.run(func, self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1585, in dispatch
+    response_data = ctx.run(partial_func)
+                    ^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 723, in add_context
+    _prepare_response(
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 557, in _prepare_response
+    _validate.validate_multi_return(
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_validate.py", line 190, in validate_multi_return
+    raise exceptions.InvalidCallbackReturnValue(
+dash.exceptions.InvalidCallbackReturnValue: The callback uni-mgr-snapshot.children output 0 is a wildcard multi-output.
+Expected the output type to be a list or tuple but got:
+Div([Alert(children='Snapshot loaded with partial market coverage; unavailable observations are shown as No Data.', color='warning', className='mb-2'), DataTable(data=[{'Ticker': 'CNH Curncy', 'Last': 6.7524, '1d Chg %': 0.065, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'JPY Curncy', 'Last': 157.4, '1d Chg %': -1.335, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'EUR Curncy', 'Last': 1.1527, '1d Chg %': -0.009, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'GBP Curncy', 'Last': 1.3483, '1d Chg %': 0.126, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'AUD Curncy', 'Last': 0.7019, '1d Chg %': -0.114, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'NZD Curncy', 'Last': 0.5879, '1d Chg %': 0.0, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'SGD Curncy', 'Last': 1.2828, '1d Chg %': 0.086, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'THB Curncy', 'Last': 33.393, '1d Chg %': -0.607, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'CHF Curncy', 'Last': 0.8075, '1d Chg %': 0.298, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'AUDNZD Curncy', 'Last': 1.1958, '1d Chg %': 0.033, 'Date': '2026-07-31', 'Source': 'DataHub'}], columns=[{'name': 'Ticker', 'id': 'Ticker'}, {'name': 'Last', 'id': 'Last'}, {'name': '1d Chg %', 'id': '1d Chg %'}, {'name': 'Date', 'id': 'Date'}, {'name': 'Source', 'id': 'Source'}], style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}, style_header={'backgroundColor': '#222222', 'color': 'white'})]).
+output spec: []
+127.0.0.1 - - [02/Aug/2026 19:29:25] "POST /_dash-update-component HTTP/1.1" 500 -
+127.0.0.1 - - [02/Aug/2026 19:29:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:29:36] "POST /_dash-update-component HTTP/1.1" 200 -
+[2026-08-02 19:30:06,119] ERROR in app: Exception on /_dash-update-component [POST]
+Traceback (most recent call last):
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 1511, in wsgi_app
+    response = self.full_dispatch_request()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 919, in full_dispatch_request
+    rv = self.handle_user_exception(e)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 917, in full_dispatch_request
+    rv = self.dispatch_request()
+         ^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\flask\app.py", line 902, in dispatch_request
+    return self.ensure_sync(self.view_functions[rule.endpoint])(**view_args)  # type: ignore[no-any-return]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_get_app.py", line 17, in wrap
+    return ctx.run(func, self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\dash.py", line 1585, in dispatch
+    response_data = ctx.run(partial_func)
+                    ^^^^^^^^^^^^^^^^^^^^^
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 723, in add_context
+    _prepare_response(
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_callback.py", line 557, in _prepare_response
+    _validate.validate_multi_return(
+  File "U:\PythonN\.venv312\Lib\site-packages\dash\_validate.py", line 190, in validate_multi_return
+    raise exceptions.InvalidCallbackReturnValue(
+dash.exceptions.InvalidCallbackReturnValue: The callback uni-mgr-snapshot.children output 0 is a wildcard multi-output.
+Expected the output type to be a list or tuple but got:
+DataTable(data=[{'Ticker': 'CNH Curncy', 'Last': 6.7524, '1d Chg %': 0.065, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'JPY Curncy', 'Last': 157.4, '1d Chg %': -1.335, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'EUR Curncy', 'Last': 1.1527, '1d Chg %': -0.009, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'GBP Curncy', 'Last': 1.3483, '1d Chg %': 0.126, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'AUD Curncy', 'Last': 0.7019, '1d Chg %': -0.114, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'NZD Curncy', 'Last': 0.5879, '1d Chg %': 0.0, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'SGD Curncy', 'Last': 1.2828, '1d Chg %': 0.086, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'THB Curncy', 'Last': 33.393, '1d Chg %': -0.607, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'CHF Curncy', 'Last': 0.8075, '1d Chg %': 0.298, 'Date': '2026-07-31', 'Source': 'DataHub'}, {'Ticker': 'AUDNZD Curncy', 'Last': 1.1958, '1d Chg %': 0.033, 'Date': '2026-07-31', 'Source': 'DataHub'}], columns=[{'name': 'Ticker', 'id': 'Ticker'}, {'name': 'Last', 'id': 'Last'}, {'name': '1d Chg %', 'id': '1d Chg %'}, {'name': 'Date', 'id': 'Date'}, {'name': 'Source', 'id': 'Source'}], style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}, style_header={'backgroundColor': '#222222', 'color': 'white'}).
+output spec: [{'id': 'uni-mgr-snapshot', 'property': 'children'}]
+127.0.0.1 - - [02/Aug/2026 19:30:06] "POST /_dash-update-component HTTP/1.1" 500 -
+127.0.0.1 - - [02/Aug/2026 19:30:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:30:36] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:30:47] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:31:14] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:31:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:31:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:31:41] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:31:56] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:32:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:07] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:07] "GET /cross-asset HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:07] "GET /macro-monitor HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:08] "GET /rates HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:08] "GET /fx-vol HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:08] "GET /equity HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:08] "GET /commodity HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:08] "GET /portfolio HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:08] "GET /backtest HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:08] "GET /variable-workshop HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:09] "GET /data-ingestion HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:09] "GET /database HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:09] "GET /macro-scoring HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:09] "GET /macro-surprise HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:10] "GET /ai-command HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:10] "GET /quantamental HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:10] "GET /vol-lab HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:10] "GET /bfix HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:10] "GET /curve-hub HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:10] "GET /curve-monitor HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:11] "GET /scenario HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:11] "GET /monte-carlo HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:11] "GET /trade-expression HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:11] "GET /trade-scanner HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:12] "GET /xva HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:12] "GET /trade-idea-funnel HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:12] "GET /agent-ensemble HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:12] "GET /kronos HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:12] "GET /seasonality HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:13] "GET /cfets HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:13] "GET /korea-flows HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:13] "GET /demark HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:14] "GET /rates-rv-scanner HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:14] "GET /bond-issuance HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:14] "GET /cb-policy HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:14] "GET /event-study HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:14] "GET /data-analysis HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:15] "GET /llm HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:15] "GET /vision-quant HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:15] "GET /obsidian HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:15] "GET /pdf-parser HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:33:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:34:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:34:43] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:35:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:35:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:35:39] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:36:20] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:36:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:37:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:37:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:37:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:38:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:39:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:39:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:39:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:40:34] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:41:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:41:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:41:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:42:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:43:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:43:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:43:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:44:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:45:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:45:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:45:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:46:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:47:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:47:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:47:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:48:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:49:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:49:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:49:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:50:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:51:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:51:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:51:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:52:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:53:34] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:53:34] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:53:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:54:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:55:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:55:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:55:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:56:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:57:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:57:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:57:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:58:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:59:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:59:34] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 19:59:37] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 20:00:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 20:01:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 20:01:33] "POST /_dash-update-component HTTP/1.1" 200 -
+127.0.0.1 - - [02/Aug/2026 20:01:37] "POST /_dash-update-component HTTP/1.1" 200 -

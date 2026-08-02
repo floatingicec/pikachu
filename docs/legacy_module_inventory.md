@@ -37,7 +37,28 @@ The obsolete `tests/pricing/test_fx_carry_data.py` was also removed because it
 targets `_normalise_bdh_columns`, a helper removed when FX carry input loading
 was moved to the unified DAO.
 
+The entire `archive/` directory was purged during the post-refactor cleanup.
+It contained the obsolete top-level dashboard apps (`DBapp.py`, `FX_vol.py`,
+`Jason_gmailc1.py`, `Vol_carry.py`, `Vol_curve_structure.py`, `Vol_heatmap.py`,
+`Z_score.py`, `app_unified.py.bak`, `fast_dashboard.py`, `fx_carry_app.py`,
+`set_style.py`) and the subdirectories `133python/`, `ipynb/`,
+`jason_private_save/`, `legacy_classes/`, and `loose_clutter/`. None of these
+were imported by the active codebase.
+
 The obsolete `tests/dashboard/test_mantine.py` and
 `tests/test_extract_curve_registry.py` were removed because they target old
 Mantine component APIs and helper functions no longer exposed by the current
 curve-registry script.
+
+The `.ipynb_checkpoints/` folder was also purged; it contained only stale Jupyter
+notebook checkpoints and was not referenced by the active codebase.
+
+Stale `__pycache__` artifacts left behind by the previously-removed obsolete
+tests were also purged (47 files total).
+
+Obsolete Playwright end-to-end scripts `scripts/test_all_pikachu_tabs.py` and
+`scripts/uat_playwright_test.py` were also removed; they targeted the old Streamlit
+dashboard in `src/dashboard/pikachu.py` rather than the current Dash app.
+
+
+Additionally, 22 obsolete scratchpads and crawl scripts in tests/ (including tests/dashboard/test_all_mantine.py, test_mantine_routes.py, test_mantine_routes2.py, test_callback.py, test_callback2.py, test_cfets.py, test_cfets3.py, test_cfets4.py, test_cfets_none.py, test_fxvol.py, test_rates.py, test_rates_router.py, test_macro.py, test_macro_layout.py, test_ui.py, test_ui_1.py, test_ui_2.py, test_ui_3.py, tests/core/test_format.py, test_format2.py, tests/pricing/test_dnt.py, test_dnt2.py, and tests/pricing/test_dnt_mock.py) were removed. These files were either empty, executed side-effects/assertions on import, or required a running Dash server to execute, which disrupted standard test discovery and running.

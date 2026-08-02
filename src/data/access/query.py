@@ -117,7 +117,7 @@ class QueryCoordinator:
             raise TypeError("request must be a HistoryRequest")
         contract = self._registry.for_history(request)
         if (
-            request.policy.value == "BACKTEST"
+            str(request.policy) == "BACKTEST"
             or request.snapshot_id is not None
             or request.knowledge_cutoff is not None
         ):

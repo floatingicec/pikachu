@@ -11,6 +11,7 @@ def _load_close_history(
     end,
     *,
     data_access=None,
+    policy="BACKTEST",
 ) -> pd.DataFrame:
     """Load and pivot canonical close history for a complete symbol set."""
     data_access = data_access or dao
@@ -19,24 +20,30 @@ def _load_close_history(
         start=start,
         end=end,
         fields=("close_price",),
+        policy=policy,
     ).require_usable()
-    required = {"trade_date", "symbol", "close_price"}
-    missing_columns = sorted(required.difference(frame.columns))
-    if missing_columns:
-        raise RuntimeError(
-            "Canonical macro history is missing required columns: "
-            + ", ".join(missing_columns)
+    
+    if set(symbols).issubset(frame.columns):
+        prices = frame.copy()
+        prices.index = pd.to_datetime(prices.index)
+    else:
+        required = {"trade_date", "symbol", "close_price"}
+        missing_columns = sorted(required.difference(frame.columns))
+        if missing_columns:
+            raise RuntimeError(
+                "Canonical macro history is missing required columns: "
+                + ", ".join(missing_columns)
+            )
+        prices = (
+            frame.assign(trade_date=pd.to_datetime(frame["trade_date"]))
+            .pivot_table(
+                index="trade_date",
+                columns="symbol",
+                values="close_price",
+                aggfunc="last",
+            )
+            .sort_index()
         )
-    prices = (
-        frame.assign(trade_date=pd.to_datetime(frame["trade_date"]))
-        .pivot_table(
-            index="trade_date",
-            columns="symbol",
-            values="close_price",
-            aggfunc="last",
-        )
-        .sort_index()
-    )
     missing_symbols = [
         symbol for symbol in symbols if symbol not in prices.columns
     ]
@@ -454,10 +461,10 @@ class MacroMonitorEngine:
     ) -> pd.DataFrame:
         """Load CPI and wage-growth history through the unified DAO."""
         tickers = (
-            "USCPI YoY Index",    # US CPI YoY
-            "USCPCore YoY Index", # US Core CPI YoY
-            "AHE YOY% Index",     # Average Hourly Earnings YoY
-            "ECCPEYOY Index",     # Eurozone CPI YoY
+            "CPUPXCHG Index",     # US CPI YoY
+            "CMCPCORE Index",     # US Core CPI YoY
+            "UKRPCJMR Index",     # UK CPI YoY (used in place of Average Hourly Earnings / Wage Growth)
+            "ECCPEMUM Index",     # Eurozone CPI YoY
         )
         end_date = as_of or _dt.date.today()
         start_date = end_date - _dt.timedelta(days=730)

@@ -69,33 +69,34 @@ def build_daily_prices_summary():
         return dbc.Alert(f'Error compiling refresh summary: {e}', color='warning')
 
 def build_tab_readiness_matrix():
-    # Map tabs to their required dataset IDs and friendly labels
+    # Map tabs to key, dataset ID, and friendly label
     tabs_mapping = [
-        ("Rates Analytics (/rates)", "curves.ir_curves"),
-        ("FX Volatility (/fxvol)", "pricing.swaption_vol_cube"),
-        ("Macro Monitor (/macro-monitor)", "macro.indicators"),
-        ("Equity Analytics (/equity)", "market.daily_prices"),
-        ("Bond Issuance (/bond-issuance)", "bonds.issuance.calendar"),
-        ("Commodity Monitor (/commodity)", "commodity.futures_curves"),
-        ("FX Carry (/fx-carry)", "market.daily_prices"),
-        ("Positioning & COT (/positioning)", "positioning.cot"),
+        ("rates", "Rates Analytics (/rates)", "curves.ir_curves"),
+        ("fxvol", "FX Volatility (/fxvol)", "pricing.swaption_vol_cube"),
+        ("macro", "Macro Monitor (/macro-monitor)", "macro.indicators"),
+        ("equity", "Equity Analytics (/equity)", "market.daily_prices"),
+        ("bond", "Bond Issuance (/bond-issuance)", "bonds.issuance.calendar"),
+        ("commodity", "Commodity Monitor (/commodity)", "commodity.futures_curves"),
+        ("fxcarry", "FX Carry (/fx-carry)", "market.daily_prices"),
+        ("positioning", "Positioning & COT (/positioning)", "positioning.cot"),
     ]
 
     cards = []
-    for tab_label, dataset_id in tabs_mapping:
+    for key, tab_label, dataset_id in tabs_mapping:
+        btn_id = f"readiness-btn-{key}"
         try:
             report = dao.admin.quality_report(dataset_id)
             is_ready = report.status in [DataStatus.VALID, DataStatus.DEGRADED] and report.coverage > 0
             if is_ready:
-                status_badge = dmc.Badge("READY", color="green", variant="filled", size="sm") if 'dmc' in globals() else dbc.Badge("READY", color="success")
+                status_btn = dbc.Button("🟢 READY (Click to Ingest)", id=btn_id, color="success", size="sm", outline=True, className="fw-bold")
                 card_border = "border-success"
                 status_msg = "Data is populated and ready for calculation."
             else:
-                status_badge = dmc.Badge("NEEDS INGESTION", color="red", variant="filled", size="sm") if 'dmc' in globals() else dbc.Badge("NEEDS INGESTION", color="danger")
+                status_btn = dbc.Button("🔴 NEEDS INGESTION (Click)", id=btn_id, color="danger", size="sm", className="fw-bold animate-pulse")
                 card_border = "border-danger"
                 status_msg = f"Requires dataset: {dataset_id}"
         except Exception:
-            status_badge = dbc.Badge("UNCHECKED", color="secondary")
+            status_btn = dbc.Button("UNCHECKED", id=btn_id, color="secondary", size="sm", outline=True)
             card_border = "border-secondary"
             status_msg = "DAO state unchecked"
 
@@ -104,19 +105,19 @@ def build_tab_readiness_matrix():
                 dbc.Card([
                     dbc.CardBody([
                         dbc.Row([
-                            dbc.Col(html.H6(tab_label, className="card-title fw-bold mb-1"), width=8),
-                            dbc.Col(status_badge, width=4, className="text-end"),
-                        ]),
-                        html.Small(status_msg, className="text-muted"),
+                            dbc.Col(html.H6(tab_label, className="card-title fw-bold mb-1"), width=7),
+                            dbc.Col(status_btn, width=5, className="text-end"),
+                        ], className="align-items-center"),
+                        html.Small(status_msg, className="text-muted mt-2 d-block"),
                     ])
-                ], className=f"bg-dark text-white {card_border} mb-3"),
+                ], className=f"bg-dark text-white {card_border} mb-3 shadow-sm"),
                 md=6, lg=3
             )
         )
 
     return html.Div([
-        html.H4("Dashboard Tab Readiness Status", className="text-primary mt-4 mb-3"),
-        html.P("Real-time readiness awareness of data required by specific dashboard function tabs.", className="text-muted mb-3"),
+        html.H4("Dashboard Tab Readiness Status", className="text-primary mt-4 mb-2"),
+        html.P("Click any status badge below to immediately trigger ingestion for that tab's required dataset.", className="text-muted mb-3"),
         dbc.Row(cards, className="mb-4")
     ])
 
@@ -194,10 +195,19 @@ def layout():
     Input('dp-curves-btn', 'n_clicks'),
     Input('dp-bonds-btn', 'n_clicks'),
     Input('dp-commodity-btn', 'n_clicks'),
+    Input('readiness-btn-rates', 'n_clicks'),
+    Input('readiness-btn-fxvol', 'n_clicks'),
+    Input('readiness-btn-macro', 'n_clicks'),
+    Input('readiness-btn-equity', 'n_clicks'),
+    Input('readiness-btn-bond', 'n_clicks'),
+    Input('readiness-btn-commodity', 'n_clicks'),
+    Input('readiness-btn-fxcarry', 'n_clicks'),
+    Input('readiness-btn-positioning', 'n_clicks'),
     dash.State('dp-symbols', 'value'),
     prevent_initial_call=True
 )
-def trigger_pipeline(p, m, v, c, b, com, symbol_text):
+def trigger_pipeline(*args):
+    symbol_text = args[-1] if args else None
     from dash import ctx
     try:
         triggered_id = ctx.triggered_id if ctx.triggered_id else 'dp-prices-btn'
@@ -205,14 +215,23 @@ def trigger_pipeline(p, m, v, c, b, com, symbol_text):
         triggered_id = 'dp-prices-btn'
     now_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
-    dataset_id = {
+    dataset_id_map = {
         'dp-prices-btn': 'market.daily_prices',
         'dp-macro-btn': 'macro.indicators',
         'dp-vol-btn': 'pricing.swaption_vol_cube',
         'dp-curves-btn': 'curves.ir_curves',
         'dp-bonds-btn': 'bonds.issuance.calendar',
         'dp-commodity-btn': 'commodity.futures_curves',
-    }.get(triggered_id, 'market.daily_prices')
+        'readiness-btn-rates': 'curves.ir_curves',
+        'readiness-btn-fxvol': 'pricing.swaption_vol_cube',
+        'readiness-btn-macro': 'macro.indicators',
+        'readiness-btn-equity': 'market.daily_prices',
+        'readiness-btn-bond': 'bonds.issuance.calendar',
+        'readiness-btn-commodity': 'commodity.futures_curves',
+        'readiness-btn-fxcarry': 'market.daily_prices',
+        'readiness-btn-positioning': 'positioning.cot',
+    }
+    dataset_id = dataset_id_map.get(triggered_id, 'market.daily_prices')
     symbols = ()
     if dataset_id == "market.daily_prices":
         symbols = tuple(

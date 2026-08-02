@@ -85,7 +85,7 @@ def compute_rates_rv(n_clicks, currency, curve_key, lookback, forward_months):
         return html.Div(f"Error computing RV scan: {e}", className="text-danger")
 
     if snapshot.empty:
-        return dbc.Alert(f"? Error: No yield curve price history found in database for currency '{currency}' (Curve Key: '{curve_key}'). No mock data generated.", color="danger")
+        return dbc.Alert(f"Error: No yield curve price history found in database for currency '{currency}' (Curve Key: '{curve_key}'). No mock data was generated.", color="danger")
 
     import datetime as dt
     # Format dataframe for display

@@ -285,3 +285,55 @@ callback failure.
   Optimizer views all returned controlled empty-portfolio states with no
   callback exception, NaN or frozen spinner. Mutating trade-entry and external
   LLM actions were deliberately not exercised against the live portfolio.
+- Macro Scoring: live cached scores loaded successfully for the global
+  leaderboard. Found and repaired the score-column normalization used by the
+  radar: current descriptive DAO fields now map to all nine canonical angle
+  codes (CA/CPI/GROWTH/FCI/MON/GFS/TOT/KA/WGI), preventing valid factors from
+  silently rendering as zero. Fresh-server verification loaded 18 country
+  snapshots and rendered AU/CA radar traces with real non-zero values across
+  all nine factors. The updated empty-portfolio reader was also spot-checked
+  after this restart: it returns the expected informational state without the
+  former terminal warning.
+-
+- Browser exhaustive audit continuation: Variable & Universe Workshop was showing a
+  `DEGRADED` global status because the running Dash process (PID 516) had a stale
+  callback map and outdated data-status heartbeat. The server was shut down and
+  a fresh process started on port 8050. Direct callback verification confirms the
+  route now reports `READY`, 100% canonical coverage, zero quality issues, and zero
+  missing data. The Workshop tab, G10 FX 7-day snapshot (10 rows with real last
+  prices and 1-day changes), Chart Explorer ticker/plot, and GS Quant Dates
+  calculator all return HTTP 200 with no callback exception, NaN/Inf, or blank
+  output. A fresh route smoke test of 43 dashboard paths returned HTTP 200.
+- Fresh-server spot-check: Macro Monitor Fed-funds tab rendered HTTP 200;
+  Cross-Asset BNP Signals `Compute` action completed in 88 seconds with HTTP 200
+  and no NaN/Inf/undefined in the response. The server log after the fresh start
+  contains no traceback, HTTP 500, or `NonExistentIdException` from normal
+  browser traffic.
+- Legacy module cleanup: purged the entire `archive/` directory, including the
+  obsolete top-level dashboard apps and the subdirectories `133python/`, `ipynb/`,
+  `jason_private_save/`, `legacy_classes/`, and `loose_clutter/`. None were
+  imported by the active codebase.
+- Notebook checkpoint cleanup: purged `.ipynb_checkpoints/`, which contained only
+  stale Jupyter notebook checkpoints and was not referenced by the active codebase.
+- Test pycache cleanup: removed 47 stale `__pycache__` artifacts left behind by
+  previously-deleted obsolete test files (e.g., `test_api_bloomberg`, `test_bbg`,
+  `test_portfolio_agent_workflow`, `test_mantine`, `test_curve_records`,
+  `test_refactoring_worker`, `test_regions`, `test_fx_carry_data`, `test_equity`,
+  `test_extract_curve_registry`, `test_non_blocking_callbacks`,
+  `test_sql_parameterization_audit`, and `test_legacy_market_characterization`).
+- Obsolete Playwright cleanup: removed `scripts/test_all_pikachu_tabs.py` and
+  `scripts/uat_playwright_test.py`, which targeted the old Streamlit dashboard.
+- Curve Hub hardening: added governed `DataAccessConfigurationError` /
+  `DataUnavailableError` handling to `render_curve_snapshot`,
+  `render_curve_comparison`, and `update_dates`. The tab no longer raises HTTP 500
+  when curve snapshots are unavailable; it renders a visible warning instead.
+  Also replaced the corrupted `???` placeholder in the comparison chart title
+  with a clean hyphen and fixed the `? Error:` prefix in three alert messages.
+- Post-restart verification: Variable & Universe Workshop still reports `READY`,
+  100% coverage, zero quality issues, zero missing data. Database tab ping returns
+  HTTP 200 with 100 sampled `daily_prices` rows and `VALID` quality status. A 46-route
+  smoke test of the fresh server returned HTTP 200 for every path.
+- Automated regression: `tests/test_dash_callbacks_execution.py` passed (4/4)
+  and `tests/test_dash_routes_programmatic.py` passed (51/51). The only warning is
+  a known third-party pandas/SQLAlchemy deprecation notice, which is safe to
+  ignore per the audit rules.

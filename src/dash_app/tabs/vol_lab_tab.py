@@ -109,7 +109,7 @@ def calibrate_surface(n_clicks, asset, model):
             surf = ql_opt.create_vol_surface_from_market(asset, '3M', current_price, dt.date.today() + dt.timedelta(days=90), dt.date.today(), 0.0, 0.0, include_10d=True)
             market_vols = pd.Series([surf.blackVol(0.25, s) for s in strikes])
         except Exception:
-            return dbc.Alert(f"? Error: Implied volatility surface data unavailable for '{asset}' in database/Bloomberg. No mock surface generated.", color="danger")
+            return dbc.Alert(f"Error: Implied volatility surface data unavailable for '{asset}' in database/Bloomberg. No mock surface was generated.", color="danger")
         expiry = 1.0
         
         if model == "SABR":

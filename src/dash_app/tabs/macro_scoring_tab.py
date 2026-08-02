@@ -26,6 +26,22 @@ def standardize_df_scores(df: pd.DataFrame) -> pd.DataFrame:
             rename_map[col] = 'Sentiment'
         elif col_lower in ('report_date', 'date'):
             rename_map[col] = 'Date'
+        # Current cached scores use descriptive factor names while older
+        # snapshots use abbreviated angle names.  Normalize both forms before
+        # leaderboard/radar rendering so missing aliases never become zeros.
+        descriptive_angles = {
+            'bop_score': 'CA',
+            'inflation_score': 'CPI',
+            'growth_score': 'GROWTH',
+            'financial_score': 'FCI',
+            'monetary_score': 'MON',
+            'fiscal_score': 'GFS',
+            'tot_score': 'TOT',
+            'capital_flows_score': 'KA',
+            'political_score': 'WGI',
+        }
+        if col_lower in descriptive_angles:
+            rename_map[col] = descriptive_angles[col_lower]
         for angle in ['CA', 'CPI', 'GROWTH', 'FCI', 'MON', 'GFS', 'TOT', 'KA', 'WGI']:
             if col_lower == f"{angle.lower()}_score":
                 rename_map[col] = angle
@@ -134,7 +150,7 @@ def render_tab_content(active_tab, data):
             ], className="mb-3 border-primary"))
 
         return html.Div([
-            html.H4("??? Hedge Fund PM Macro Dashboard: USA, China & Korea"),
+            html.H4("Hedge Fund PM Macro Dashboard: USA, China & Korea"),
             html.P("Country-specific risk regimes, ETF sector rotation trends, factor style shifts, and AI-assisted trade ideas.", className="text-muted"),
             html.Hr(),
             dbc.Row([

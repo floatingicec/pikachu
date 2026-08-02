@@ -65,6 +65,8 @@ class HistoryRequest:
         if self.end < self.start:
             raise ValueError("end must not be before start")
         _require_aware(self.knowledge_cutoff)
+        if not isinstance(self.policy, AccessPolicy):
+            object.__setattr__(self, "policy", AccessPolicy(self.policy))
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,8 @@ class DatasetRequest:
         _require_dataset_id(self.dataset_id)
         object.__setattr__(self, "filters", _freeze_mapping(self.filters))
         _require_aware(self.knowledge_cutoff)
+        if not isinstance(self.policy, AccessPolicy):
+            object.__setattr__(self, "policy", AccessPolicy(self.policy))
 
 
 @dataclass(frozen=True)
