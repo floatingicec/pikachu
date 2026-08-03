@@ -80,7 +80,46 @@ class WindProvider:
     ) -> None:
         if lock_timeout <= 0:
             raise ValueError("lock_timeout must be positive")
-        copied_map = dict(instrument_map or {})
+        
+        default_map = {
+            "SPX Index": "SPX.GI",
+            "NKY Index": "N225.GI",
+            "HSI Index": "HSI.HI",
+            "SHCOMP Index": "000001.SH",
+            "KOSPI Index": "KS11.GI",
+            "TWSE Index": "TWII.TW",
+            "AS51 Index": "AS51.GI",
+            "SENSEX Index": "SENSEX.GI",
+            "EURUSD Curncy": "EURUSD.FX",
+            "USDJPY Curncy": "USDJPY.FX",
+            "GBPUSD Curncy": "GBPUSD.FX",
+            "AUDUSD Curncy": "AUDUSD.FX",
+            "USDCAD Curncy": "USDCAD.FX",
+            "USDCHF Curncy": "USDCHF.FX",
+            "NZDUSD Curncy": "NZDUSD.FX",
+            "USDSGD Curncy": "USDSGD.FX",
+            "USDCNH Curncy": "USDCNH.FX",
+            "USDCNY Curncy": "USDCNY.FX",
+            "USDKRW Curncy": "USDKRW.FX",
+            "USDTHB Curncy": "USDTHB.FX",
+            "USDILS Curncy": "USDILS.FX",
+            "EUR Curncy": "EURUSD.FX",
+            "JPY Curncy": "USDJPY.FX",
+            "GBP Curncy": "GBPUSD.FX",
+            "AUD Curncy": "AUDUSD.FX",
+            "NZD Curncy": "NZDUSD.FX",
+            "SGD Curncy": "USDSGD.FX",
+            "CHF Curncy": "USDCHF.FX",
+            "CNH Curncy": "USDCNH.FX",
+            "CNY Curncy": "USDCNY.FX",
+            "KRW Curncy": "USDKRW.FX",
+            "THB Curncy": "USDTHB.FX",
+            "ILS Curncy": "USDILS.FX",
+        }
+        copied_map = dict(default_map)
+        if instrument_map is not None:
+            copied_map.update(instrument_map)
+            
         if any(not isinstance(key, str) or not isinstance(value, str) for key, value in copied_map.items()):
             raise ValueError("instrument_map must contain string keys and values")
         self._client = client if client is not None else WindWorkerClient()
@@ -121,6 +160,10 @@ class WindProvider:
 
         if not isinstance(response, pd.DataFrame) or response.empty:
             raise ProviderResponseError("wind returned an empty or malformed response")
+
+        if "symbol" in response.columns:
+            reverse_symbol_map = dict(zip(vendor_symbols, request.symbols))
+            response["symbol"] = response["symbol"].map(reverse_symbol_map)
 
         return ProviderBatch(
             request_id=uuid.uuid4().hex,

@@ -87,8 +87,28 @@ class WindWorkerClient:
         start: date,
         end: date,
     ) -> pd.DataFrame:
-        frames: list[pd.DataFrame] = []
-        field_text = ",".join(fields)
+        # Map canonical fields to Wind fields
+        field_map = {
+            "open_price": "open",
+            "high_price": "high",
+            "low_price": "low",
+            "close_price": "close",
+            "volume": "volume",
+        }
+        wind_fields = [field_map.get(f, f) for f in fields]
+        field_text = ",".join(wind_fields)
+
+        # Reverse map to convert Wind returned uppercase columns to canonical fields
+        reverse_map = {
+            "OPEN": "open_price",
+            "HIGH": "high_price",
+            "LOW": "low_price",
+            "CLOSE": "close_price",
+            "VOLUME": "volume",
+        }
+
+        rows: list[dict[str, object]] = []
+
         for symbol in symbols:
             payload = self.call("wsd_df", symbol, start, end, fields=field_text)
             if payload.get("ErrorCode") != 0 or not payload.get("DataFrame"):
@@ -98,7 +118,21 @@ class WindWorkerClient:
             frame = pd.DataFrame.from_dict(payload["DataFrame"])
             if frame.empty:
                 raise ProviderResponseError(f"wind returned an empty frame for {symbol}")
-            if not isinstance(frame.index, pd.DatetimeIndex):
-                frame.index = pd.to_datetime(frame.index)
-            frames.append(frame)
-        return pd.concat(frames, axis=1)
+            
+            # Map uppercase Wind columns to canonical field names
+            frame = frame.rename(columns=reverse_map)
+            
+            for trade_date, series in frame.iterrows():
+                date_str = str(trade_date)[:10]  # yyyy-mm-dd
+                observation = {
+                    "symbol": symbol,
+                    "trade_date": date_str,
+                }
+                for f in fields:
+                    val = series.get(f)
+                    observation[f] = val if pd.notna(val) else pd.NA
+                
+                for f in fields:
+                    rows.append({**observation, "field": f})
+                    
+        return pd.DataFrame(rows)

@@ -69,8 +69,8 @@ def _main() -> None:
             res = w.wsd(ticker, fields, start_s, end_s, "", usedf=True)
             if isinstance(res, tuple) and len(res) == 2 and res[0] == 0:
                 df = res[1]
-                # Convert DatetimeIndex to string so json.dump can serialise the keys
-                if not df.empty and isinstance(df.index, pd.DatetimeIndex):
+                # Convert index to string so json.dump can serialise the keys
+                if not df.empty:
                     df.index = df.index.astype(str)
                 _write_json({"ErrorCode": 0, "DataFrame": df.to_dict()})
                 return
