@@ -246,7 +246,7 @@ def _build_static_readiness_table():
     return dbc.Table(
         [table_header, html.Tbody(rows)],
         bordered=True,
-        dark=True,
+        color="dark",
         hover=True,
         responsive=True,
         className="shadow-sm rounded overflow-hidden align-middle mb-4 border-secondary"
@@ -386,3 +386,4 @@ def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()
         color="success" if successful else "warning",
         className="mb-3 border-secondary shadow-sm",
     )
+
