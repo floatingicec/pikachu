@@ -65,6 +65,19 @@ def _main() -> None:
             res = w.edb(ticker, start_s, end_s)
         elif action == "wsd":
             res = w.wsd(ticker, fields, start_s, end_s, "")
+            if res is None:
+                _write_json({"error": "WindPy returned None", "ErrorCode": -1})
+                return
+            times_str = [str(t) for t in (res.Times or [])]
+            data = [list(d) for d in (res.Data or [])]
+            fields_list = list(res.Fields) if hasattr(res, 'Fields') and res.Fields else []
+            _write_json({
+                "ErrorCode": res.ErrorCode,
+                "Times": times_str,
+                "Fields": fields_list,
+                "Data": data,
+            })
+            return
         elif action == "wsd_df":
             res = w.wsd(ticker, fields, start_s, end_s, "", usedf=True)
             if isinstance(res, tuple) and len(res) == 2 and res[0] == 0:

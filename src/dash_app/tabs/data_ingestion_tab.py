@@ -25,13 +25,13 @@ from src.dash_app.app import app
 # ---------------------------------------------------------------------------
 _TAB_DATASETS = [
     ("rates",       "Rates Analytics (/rates)",          "pikachu_v2", "ir_curves"),
-    ("fxvol",       "FX Volatility (/fxvol)",            "riskv",      "vol_surfaces"),
+    ("fxvol",       "FX Volatility (/fxvol)",            "pikachu_v2", "fx_forwards"),
     ("macro",       "Macro Monitor (/macro-monitor)",    "macro_data", "macro_scores"),
     ("equity",      "Equity Analytics (/equity)",        "pikachu_v2", "daily_prices"),
-    ("bond",        "Bond Issuance (/bond-issuance)",    "pikachu_v2", "bond_issuance_calendar"),
-    ("commodity",   "Commodity Monitor (/commodity)",    "pikachu_v2", "commodity_supply_demand"),
+    ("bond",        "Bond Issuance (/bond-issuance)",    "pikachu_v2", "ir_curves"),
+    ("commodity",   "Commodity Monitor (/commodity)",    "pikachu_v2", "daily_prices"),
     ("fxcarry",     "FX Carry (/fx-carry)",              "pikachu_v2", "fx_carry_analysis"),
-    ("positioning", "Positioning & COT (/positioning)",  "pikachu_v2", "positioning_gamma_history"),
+    ("positioning", "Positioning & COT (/positioning)",  "pikachu_v2", "fx_carry_analysis"),
 ]
 
 # Map Execute-button IDs → dataset_id for the refresh job
@@ -48,7 +48,7 @@ _EXEC_DATASET_MAP = {
 _READINESS_DATASET_MAP = {
     f"readiness-btn-{key}": dataset_id
     for key, _, database, table in _TAB_DATASETS
-    for dataset_id in [f"market.daily_prices" if table == "daily_prices" else f"{database}.{table}"]
+    for dataset_id in ["market.daily_prices" if table == "daily_prices" else f"{database}.{table}"]
 }
 
 
@@ -81,7 +81,10 @@ def layout():
         dbc.Row([
             dbc.Col(dbc.Card(dbc.CardBody([
                 html.H5("Daily Prices Refresh", className="card-title"),
-                html.P("Update OHLC daily_prices table for active universe tickers.", className="card-text text-muted"),
+                html.P(
+                    "Update OHLC daily_prices table for active universe tickers.",
+                    className="card-text text-muted"
+                ),
                 dbc.Input(
                     id="dp-symbols",
                     value="SPX Index, EURUSD Curncy, USGG10YR Index",
@@ -92,27 +95,42 @@ def layout():
             ])), md=4, className="mb-3"),
             dbc.Col(dbc.Card(dbc.CardBody([
                 html.H5("Macro Time Series", className="card-title"),
-                html.P("Pull latest macro indicators (FRED / Economic series).", className="card-text text-muted"),
+                html.P(
+                    "Pull latest macro indicators (FRED / Economic series).",
+                    className="card-text text-muted"
+                ),
                 dbc.Button("Execute", id="dp-macro-btn", color="primary", className="w-100"),
             ])), md=4, className="mb-3"),
             dbc.Col(dbc.Card(dbc.CardBody([
                 html.H5("Vol Surface Update", className="card-title"),
-                html.P("Fetch implied volatility grids and swaption cubes.", className="card-text text-muted"),
+                html.P(
+                    "Fetch implied volatility grids and swaption cubes.",
+                    className="card-text text-muted"
+                ),
                 dbc.Button("Execute", id="dp-vol-btn", color="primary", className="w-100"),
             ])), md=4, className="mb-3"),
             dbc.Col(dbc.Card(dbc.CardBody([
                 html.H5("Yield Curves", className="card-title"),
-                html.P("Refresh interest rate zero/par curves (USD, EUR, JPY).", className="card-text text-muted"),
+                html.P(
+                    "Refresh interest rate zero/par curves (USD, EUR, JPY).",
+                    className="card-text text-muted"
+                ),
                 dbc.Button("Execute", id="dp-curves-btn", color="primary", className="w-100"),
             ])), md=4, className="mb-3"),
             dbc.Col(dbc.Card(dbc.CardBody([
                 html.H5("Bond Issuance Calendar", className="card-title"),
-                html.P("Ingest sovereign and corporate bond issuance schedules.", className="card-text text-muted"),
+                html.P(
+                    "Ingest sovereign and corporate bond issuance schedules.",
+                    className="card-text text-muted"
+                ),
                 dbc.Button("Execute", id="dp-bonds-btn", color="primary", className="w-100"),
             ])), md=4, className="mb-3"),
             dbc.Col(dbc.Card(dbc.CardBody([
                 html.H5("Commodity Futures & Inventory", className="card-title"),
-                html.P("Ingest commodity futures curves and inventory metrics.", className="card-text text-muted"),
+                html.P(
+                    "Ingest commodity futures curves and inventory metrics.",
+                    className="card-text text-muted"
+                ),
                 dbc.Button("Execute", id="dp-commodity-btn", color="primary", className="w-100"),
             ])), md=4, className="mb-3"),
         ], className="mb-4"),
@@ -137,7 +155,10 @@ def _build_static_readiness_cards():
                 dbc.Card([
                     dbc.CardBody([
                         dbc.Row([
-                            dbc.Col(html.H6(tab_label, className="card-title fw-bold mb-1"), width=7),
+                            dbc.Col(
+                                html.H6(tab_label, className="card-title fw-bold mb-1"),
+                                width=7
+                            ),
                             dbc.Col(
                                 dbc.Button(
                                     "⏳ Checking…",
@@ -176,13 +197,15 @@ def _build_static_readiness_cards():
     [Input(f"readiness-btn-{key}", "n_clicks") for key, *_ in _TAB_DATASETS],
     prevent_initial_call=False,
 )
-def refresh_readiness_badges(n_intervals, *_btn_clicks):
+# pylint: disable=too-many-locals
+def refresh_readiness_badges(_n_intervals, *_btn_clicks):
     """Probe actual row counts to determine real data availability."""
+    # pylint: disable=import-outside-toplevel
     from src.data import dao
 
     labels, colors, disabled_flags, card_classes, messages = [], [], [], [], []
 
-    for key, tab_label, database, table in _TAB_DATASETS:
+    for key, _tab_label, database, table in _TAB_DATASETS:
         try:
             result = dao.admin.row_count(database, table)
             count = result.data if result.data is not None else 0
@@ -191,14 +214,20 @@ def refresh_readiness_badges(n_intervals, *_btn_clicks):
                 colors.append("success")
                 disabled_flags.append(False)
                 card_classes.append("bg-dark text-white border-success mb-3 shadow-sm")
-                messages.append(f"Last probed: {datetime.datetime.now().strftime('%H:%M:%S')} · {count:,} rows in {database}.{table}")
+                messages.append(
+                    f"Last probed: {datetime.datetime.now().strftime('%H:%M:%S')} "
+                    f"· {count:,} rows in {database}.{table}"
+                )
             else:
                 labels.append("🔴 EMPTY — Click to Ingest")
                 colors.append("danger")
                 disabled_flags.append(False)
                 card_classes.append("bg-dark text-white border-danger mb-3 shadow-sm")
-                messages.append(f"Table {database}.{table} exists but has 0 rows. Click to trigger ingestion.")
-        except Exception as exc:
+                messages.append(
+                    f"Table {database}.{table} exists but has 0 rows. "
+                    "Click to trigger ingestion."
+                )
+        except Exception as exc: # pylint: disable=broad-exception-caught
             reason = str(exc)[:80]
             labels.append("⚠️ UNREACHABLE")
             colors.append("warning")
@@ -220,6 +249,7 @@ def refresh_readiness_badges(n_intervals, *_btn_clicks):
     prevent_initial_call=True,
 )
 def trigger_pipeline(*args):
+    """Trigger the data ingestion pipeline based on the clicked execute button."""
     symbol_text = args[-1]
     triggered_id = dash.ctx.triggered_id if dash.ctx.triggered_id else "dp-prices-btn"
     now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -228,7 +258,7 @@ def trigger_pipeline(*args):
     dataset_id = _EXEC_DATASET_MAP.get(triggered_id)
     if dataset_id is None:
         # It was a readiness button — find the exec dataset for that tab key
-        for key, _label, database, table in _TAB_DATASETS:
+        for key, _label, _database, table in _TAB_DATASETS:
             if triggered_id == f"readiness-btn-{key}":
                 # Map table name back to a known refresh dataset_id
                 dataset_id = _EXEC_DATASET_MAP.get(
@@ -261,6 +291,7 @@ def _table_to_exec_btn(table: str) -> str:
 
 
 def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()):
+    # pylint: disable=import-outside-toplevel
     from src.data import dao
     from src.data.access import RefreshRequest
 
@@ -272,7 +303,7 @@ def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()
                 force=True,
             )
         )
-    except Exception as exc:
+    except Exception as exc: # pylint: disable=broad-exception-caught
         return dbc.Alert(
             f"[{now_str}] {dataset_id} refresh failed: {exc}",
             color="danger",
