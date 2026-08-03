@@ -110,28 +110,29 @@ class WindWorkerClient:
         rows: list[dict[str, object]] = []
 
         for symbol in symbols:
-            payload = self.call("wsd_df", symbol, start, end, fields=field_text)
-            if payload.get("ErrorCode") != 0 or not payload.get("DataFrame"):
+            payload = self.call("wsd", symbol, start, end, fields=field_text)
+            if payload.get("ErrorCode") != 0 or "Times" not in payload or "Data" not in payload:
                 raise ProviderResponseError(
                     f"wind returned an unusable response for {symbol}"
                 )
-            frame = pd.DataFrame.from_dict(payload["DataFrame"])
-            if frame.empty:
-                raise ProviderResponseError(f"wind returned an empty frame for {symbol}")
-            
-            # Map uppercase Wind columns to canonical field names
-            frame = frame.rename(columns=reverse_map)
-            
-            for trade_date, series in frame.iterrows():
-                date_str = str(trade_date)[:10]  # yyyy-mm-dd
+            times = payload.get("Times") or []
+            fields_list = payload.get("Fields") or []
+            data = payload.get("Data") or []
+
+            if not times:
+                continue
+
+            for j, t in enumerate(times):
+                date_str = str(t)[:10]
                 observation = {
                     "symbol": symbol,
                     "trade_date": date_str,
                 }
-                for f in fields:
-                    val = series.get(f)
-                    observation[f] = val if pd.notna(val) else pd.NA
-                
+                for i, wfield in enumerate(fields_list):
+                    canonical_field = reverse_map.get(wfield, wfield.lower())
+                    val = data[i][j] if i < len(data) and j < len(data[i]) else None
+                    observation[canonical_field] = val if val is not None and pd.notna(val) else pd.NA
+
                 for f in fields:
                     rows.append({**observation, "field": f})
                     

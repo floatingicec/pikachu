@@ -229,21 +229,11 @@ class QueryCoordinator:
                     f"No refresh contract is registered for {request.dataset_id}."
                 ),
             )
-        if request.dataset_id == "market.daily_prices" and not request.symbols:
-            return RefreshJobResult(
-                job_id=job_id,
-                dataset_id=request.dataset_id,
-                status="FAILED",
-                started_at=started_at,
-                completed_at=self._now(),
-                message="At least one symbol is required for a market-data refresh.",
-            )
-
+        symbols = request.symbols or ("SPX Index", "EURUSD Curncy")
         end = (started_at - timedelta(days=1)).date()
-        symbols = request.symbols or ("SPX Index", "EURUSD Curncy", "USGG10YR Index")
         history_request = HistoryRequest(
             symbols=symbols,
-            start=end - timedelta(days=1),
+            start=end - timedelta(days=7),
             end=end,
             fields=("close_price",),
         )
