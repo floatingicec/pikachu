@@ -179,13 +179,65 @@ def _business_calendar(request: object, contract: object) -> Mapping[str, pd.Dat
 
 
 def _local_market_holidays(symbol: str, start: object, end: object) -> pd.DatetimeIndex:
-    """Resolve holidays only where the Bloomberg ticker has a local market calendar."""
-    if symbol != "THB Curncy":
+    """Resolve holidays for known G3 and Asian market calendars.
+
+    Bloomberg currency tickers are used as the primary key. Equity index
+    tickers (e.g. 'NKY Index') and rate tickers (e.g. 'JYGG10YR Index') are
+    mapped by prefix/suffix patterns.
+    """
+    # Map from ticker patterns → `holidays` country code (ISO 3166-1 alpha-2)
+    _TICKER_COUNTRY: dict[str, str] = {
+        # FX spot / NDF
+        "JPY Curncy": "JP",  "USDJPY Curncy": "JP",
+        "KRW Curncy": "KR",  "USDKRW Curncy": "KR",
+        "CNY Curncy": "CN",  "CNH Curncy": "CN",  "USDCNY Curncy": "CN",  "USDCNH Curncy": "CN",
+        "HKD Curncy": "HK",  "USDHKD Curncy": "HK",
+        "SGD Curncy": "SG",  "USDSGD Curncy": "SG",
+        "AUD Curncy": "AU",  "AUDUSD Curncy": "AU",
+        "TWD Curncy": "TW",  "USDTWD Curncy": "TW",
+        "INR Curncy": "IN",  "USDINR Curncy": "IN",
+        "MYR Curncy": "MY",  "USDMYR Curncy": "MY",
+        "IDR Curncy": "ID",  "USDIDR Curncy": "ID",
+        "THB Curncy": "TH",  "USDTHB Curncy": "TH",
+        "PHP Curncy": "PH",  "USDPHP Curncy": "PH",
+        "VND Curncy": "VN",  "USDVND Curncy": "VN",
+    }
+    # Equity index prefix → country
+    _PREFIX_COUNTRY: list[tuple[str, str]] = [
+        ("NKY",    "JP"), ("TPX",    "JP"),
+        ("KOSPI",  "KR"), ("KOSDAQ", "KR"),
+        ("SHCOMP", "CN"), ("SZCOMP", "CN"), ("CSI",    "CN"),
+        ("HSI",    "HK"), ("HSCEI",  "HK"),
+        ("STI",    "SG"),
+        ("AS51",   "AU"),  # ASX 200
+        ("TWSE",   "TW"),
+        ("SENSEX", "IN"), ("NIFTY",  "IN"),
+        ("KLCI",   "MY"),
+        ("JCI",    "ID"),
+        ("SET",    "TH"),
+        ("PSEI",   "PH"),
+    ]
+
+    country = _TICKER_COUNTRY.get(symbol)
+    if country is None:
+        sym_upper = symbol.upper()
+        for prefix, cc in _PREFIX_COUNTRY:
+            if sym_upper.startswith(prefix):
+                country = cc
+                break
+
+    if country is None:
         return pd.DatetimeIndex(())
+
     start_year = pd.Timestamp(start).year
     end_year = pd.Timestamp(end).year
-    holidays = country_holidays("TH", years=range(start_year, end_year + 1))
-    return pd.DatetimeIndex(holidays.keys())
+    try:
+        hols = country_holidays(country, years=range(start_year, end_year + 1))
+        return pd.DatetimeIndex(hols.keys())
+    except Exception:
+        # Graceful fallback: unknown or unsupported country
+        return pd.DatetimeIndex(())
+
 
 
 def _required_environment_value(values: Mapping[str, str], name: str) -> str:

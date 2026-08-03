@@ -50,7 +50,7 @@ def ping_database(n_clicks, n_intervals, load_trigger):
                 color="danger",
             )
         df_sample = browse_result.data
-        report = dao.admin.quality_report()
+        report = dao.admin.quality_report("market.daily_prices")
         count_prices = len(df_sample)
         
         if count_prices == 0:

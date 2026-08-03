@@ -22,34 +22,37 @@ cycle_data = {
 }
 cycle_df = pd.DataFrame(cycle_data)
 
-layout = html.Div([
-    html.H3("🌐 Macro Monitor"),
-    html.P("Tracks Fed policy expectations, inflation metrics, and business cycle."),
-    html.Hr(),
-    
-    dbc.Tabs([
-        dbc.Tab(label="Macro Data", tab_id="tab-macro-data"),
-        dbc.Tab(label="Cycle Map", tab_id="tab-cycle-map"),
-        dbc.Tab(label="Regime Model", tab_id="tab-regime-model"),
-        dbc.Tab(label="FCI Model", tab_id="tab-fci-model"),
-        dbc.Tab(label="🧠 Market Driver Attribution", tab_id="tab-attribution"),
-    ], id="macro-monitor-tabs", active_tab="tab-macro-data"),
+def layout():
+    """Build the Macro Monitor layout on demand (defers engine calls to page visit)."""
+    return html.Div([
+        html.H3("🌐 Macro Monitor"),
+        html.P("Tracks Fed policy expectations, inflation metrics, and business cycle."),
+        html.Hr(),
 
-    dbc.Row([
-        dbc.Col([
-            html.Label("Cycle Map Country / Region"),
-            dcc.Dropdown(
-                id="cycle-map-country",
-                options=MacroMonitorEngine.get_cycle_country_options(),
-                value="US",
-                clearable=False,
-                className="text-dark",
-            ),
-        ], md=4),
-    ], className="mt-3"),
+        dbc.Tabs([
+            dbc.Tab(label="Macro Data", tab_id="tab-macro-data"),
+            dbc.Tab(label="Cycle Map", tab_id="tab-cycle-map"),
+            dbc.Tab(label="Regime Model", tab_id="tab-regime-model"),
+            dbc.Tab(label="FCI Model", tab_id="tab-fci-model"),
+            dbc.Tab(label="🧠 Market Driver Attribution", tab_id="tab-attribution"),
+        ], id="macro-monitor-tabs", active_tab="tab-macro-data"),
 
-    dcc.Loading(html.Div(id="macro-monitor-tab-content", className="mt-4"))
-])
+        dbc.Row([
+            dbc.Col([
+                html.Label("Cycle Map Country / Region"),
+                dcc.Dropdown(
+                    id="cycle-map-country",
+                    options=MacroMonitorEngine.get_cycle_country_options(),
+                    value="US",
+                    clearable=False,
+                    className="text-dark",
+                ),
+            ], md=4),
+        ], className="mt-3"),
+
+        dcc.Loading(html.Div(id="macro-monitor-tab-content", className="mt-4"))
+    ])
+
 
 @app.callback(
     Output("macro-monitor-tab-content", "children"),

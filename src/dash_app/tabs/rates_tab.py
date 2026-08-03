@@ -41,22 +41,25 @@ def _get_swaption_pricer():
     """Load the current volatility cube only when the swaption tab needs it."""
     return SwaptionPricer()
 
-layout = html.Div([
-    html.H3("Rates Analytics"),
-    html.Hr(),
-    
-    dbc.Tabs([
-        dbc.Tab(label="Vanilla IRS", tab_id="tab-irs"),
-        dbc.Tab(label="Swaptions", tab_id="tab-swaptions"),
-        dbc.Tab(label="Inflation", tab_id="tab-inflation"),
-        dbc.Tab(label="Bond RV", tab_id="tab-bond"),
-        dbc.Tab(label="CB Pricing", tab_id="tab-cb"),
-        dbc.Tab(label="Cycle Regime", tab_id="tab-cycle"),
-        dbc.Tab(label="Taylor Rule", tab_id="tab-taylor"),
-    ], id="rates-tabs", active_tab="tab-irs"),
-    
-    html.Div(id="rates-tab-content", className="mt-4")
-])
+def layout():
+    """Build the Rates Analytics layout on demand (defers pricer calls to page visit)."""
+    return html.Div([
+        html.H3("Rates Analytics"),
+        html.Hr(),
+
+        dbc.Tabs([
+            dbc.Tab(label="Vanilla IRS", tab_id="tab-irs"),
+            dbc.Tab(label="Swaptions", tab_id="tab-swaptions"),
+            dbc.Tab(label="Inflation", tab_id="tab-inflation"),
+            dbc.Tab(label="Bond RV", tab_id="tab-bond"),
+            dbc.Tab(label="CB Pricing", tab_id="tab-cb"),
+            dbc.Tab(label="Cycle Regime", tab_id="tab-cycle"),
+            dbc.Tab(label="Taylor Rule", tab_id="tab-taylor"),
+        ], id="rates-tabs", active_tab="tab-irs"),
+
+        html.Div(id="rates-tab-content", className="mt-4")
+    ])
+
 
 @app.callback(
     Output("rates-tab-content", "children"),

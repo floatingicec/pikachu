@@ -354,6 +354,22 @@ _DATASET_QUERIES = {
           AND report_date >= :start_date
         ORDER BY report_date
     """,
+    "market.daily_prices": """
+        SELECT symbol, trade_date, open_price, high_price, low_price,
+               close_price, volume
+        FROM daily_prices
+        WHERE (:symbol IS NULL OR symbol = :symbol)
+          AND (:start_date IS NULL OR trade_date >= :start_date)
+          AND (:end_date IS NULL OR trade_date <= :end_date)
+        ORDER BY trade_date DESC
+        LIMIT :limit
+    """,
+    "market.daily_prices.probe": """
+        SELECT COUNT(*) AS row_count,
+               MAX(trade_date) AS latest_date,
+               COUNT(DISTINCT symbol) AS symbol_count
+        FROM daily_prices
+    """,
 }
 
 
@@ -467,6 +483,12 @@ class SQLDatasetRepository:
             if request.dataset_id == "market.intraday.recent":
                 params["symbol"] = _required_filter(request, "symbol")
             params["limit"] = _bounded_limit(request.filters.get("limit", 5_000))
+        elif request.dataset_id == "market.daily_prices":
+            params["symbol"] = request.filters.get("symbol")
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 5_000))
+        # market.daily_prices.probe has no bind parameters
         return pd.read_sql(text(statement), self._engine, params=params)
 
     def publish_bfix_snapshot(

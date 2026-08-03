@@ -1,0 +1,104 @@
+"""
+WindPy worker — runs inside a short-lived subprocess.
+
+The Streamlit server imports this via ``src.data.windpy_wrapper`` which
+spawns this script, captures its JSON output, and lets the subprocess
+exit.  Any crash inside WindPy's C library is contained in this process.
+"""
+import sys
+import os
+import json
+import datetime as _dt
+import pandas as pd
+
+
+def _suppress_stdout_before_windpy() -> int:
+    """Redirect stdout to nul before WindPy import (its DLL prints a welcome
+    banner that would corrupt the JSON stream).  Restore after import."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    _orig_fd = os.dup(1)
+    nul_fd = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(nul_fd, 1)
+    os.close(nul_fd)
+    return _orig_fd
+
+
+def _restore_stdout(fd: int) -> None:
+    sys.stdout.flush()
+    os.dup2(fd, 1)
+    os.close(fd)
+
+
+def _write_json(obj: dict) -> None:
+    """Write a JSON result to stdout.  ``default=str`` handles Timestamps."""
+    sys.stdout.flush()
+    json.dump(obj, sys.stdout, default=str)
+    sys.stdout.flush()
+
+
+def _main() -> None:
+    if len(sys.argv) < 5:
+        _write_json({"error": f"Usage: {sys.argv[0]} <action> <ticker> <start> <end> [fields]"})
+        return
+
+    action = sys.argv[1]
+    ticker = sys.argv[2]
+    start_s = sys.argv[3]
+    end_s = sys.argv[4]
+    fields = sys.argv[5] if len(sys.argv) > 5 else "close"
+
+    saved_fd = None
+    try:
+        # WindPy's C library prints a welcome banner to stdout during import.
+        # Redirect stdout to nul before import, then restore it.
+        saved_fd = _suppress_stdout_before_windpy()
+        from WindPy import w
+        if not w.isconnected():
+            w.start()
+
+        if saved_fd is not None:
+            _restore_stdout(saved_fd)
+            saved_fd = None
+
+        if action == "edb":
+            res = w.edb(ticker, start_s, end_s)
+        elif action == "wsd":
+            res = w.wsd(ticker, fields, start_s, end_s, "")
+        elif action == "wsd_df":
+            res = w.wsd(ticker, fields, start_s, end_s, "", usedf=True)
+            if isinstance(res, tuple) and len(res) == 2 and res[0] == 0:
+                df = res[1]
+                # Convert DatetimeIndex to string so json.dump can serialise the keys
+                if not df.empty and isinstance(df.index, pd.DatetimeIndex):
+                    df.index = df.index.astype(str)
+                _write_json({"ErrorCode": 0, "DataFrame": df.to_dict()})
+                return
+            ec = res[0] if isinstance(res, tuple) else -1
+            _write_json({"error": "wsd_df failed", "ErrorCode": ec})
+            return
+        else:
+            _write_json({"error": f"Unknown action: {action}"})
+            return
+
+        if res is None:
+            _write_json({"error": "WindPy returned None", "ErrorCode": -1})
+            return
+
+        times_str = [str(t) for t in (res.Times or [])]
+        data = [list(d) for d in (res.Data or [])]
+
+        _write_json({
+            "ErrorCode": res.ErrorCode,
+            "Times": times_str,
+            "Data": data,
+        })
+
+    except Exception as exc:
+        if saved_fd is not None:
+            _restore_stdout(saved_fd)
+        _write_json({"error": str(exc), "type": type(exc).__name__})
+
+
+if __name__ == "__main__":
+    _main()

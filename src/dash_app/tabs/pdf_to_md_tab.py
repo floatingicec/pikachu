@@ -1,85 +1,288 @@
-import dash
-from dash import html, dcc, Input, Output, State, callback
-import dash_bootstrap_components as dbc
-import base64
-import tempfile
-import os
-from src.dashboard.engines.pdf_to_markdown_engine import MarkItDownEngine
+"""Document → Markdown Parser tab.
 
+Uses DocumentConverter which auto-selects:
+  - PaddleOCR (PP-StructureV3) for PDFs when pymupdf + paddleocr are installed
+  - MarkItDown for everything else (and PDFs as fallback)
+"""
+
+import base64
+import os
+import tempfile
+
+from dash import html, dcc, Input, Output, State, callback, callback_context
+import dash_bootstrap_components as dbc
+
+from src.dashboard.engines.pdf_to_markdown_engine import (
+    DocumentConverter,
+    SUPPORTED_EXTENSIONS,
+    _paddle_available,
+)
+
+# Singleton converter (engines are lazy-inited on first use)
+_converter = DocumentConverter()
+
+
+# ---------------------------------------------------------------------------
+# Layout
+# ---------------------------------------------------------------------------
 def layout():
-    return dbc.Container([
-        html.H2("📄 Document to Markdown Parser", className="mb-4 text-primary"),
-        html.P("Extract text, tables, and images from PDF, Office docs, HTML, and more into structured markdown for LLM ingestion.", className="lead text-muted"),
-        
-        dcc.Upload(
-            id='doc-upload',
-            children=html.Div([
-                'Drag and Drop or ',
-                html.A('Select a Document')
-            ]),
-            style={
-                'width': '100%',
-                'height': '120px',
-                'lineHeight': '120px',
-                'borderWidth': '2px',
-                'borderStyle': 'dashed',
-                'borderRadius': '10px',
-                'textAlign': 'center',
-                'margin': '20px 0'
-            },
-            multiple=False
+    paddle_ok = _paddle_available()
+    pdf_backend_label = "PaddleOCR (PP-StructureV3)" if paddle_ok else "MarkItDown (fallback)"
+    pdf_badge_color   = "success" if paddle_ok else "warning"
+    pdf_badge_icon    = "✅" if paddle_ok else "⚠️"
+
+    backend_info = dbc.Alert([
+        html.B("Active PDF backend: "),
+        dbc.Badge(f"{pdf_badge_icon} {pdf_backend_label}", color=pdf_badge_color, className="ms-2 me-3"),
+        html.Span("· Other formats: ", className="text-muted"),
+        dbc.Badge("✅ MarkItDown", color="info"),
+        html.Span(
+            " Install pymupdf + paddleocr to enable scanned PDF / CJK OCR support."
+            if not paddle_ok else
+            " Full OCR active — scanned PDFs, tables, and CJK text supported.",
+            className="ms-2 text-muted small",
         ),
-        
-        dcc.Loading(html.Div(id="doc-output", className="mt-4"))
+    ], color="dark", className="mb-3 border-secondary")
+
+    ocr_controls = dbc.Row([
+        dbc.Col([
+            html.Label("OCR Language (PDFs)", className="fw-bold mb-1"),
+            dcc.Dropdown(
+                id="ocr-lang-select",
+                options=[
+                    {"label": "🇨🇳 Chinese + English (ch) — recommended", "value": "ch"},
+                    {"label": "🇬🇧 English only (en)",                      "value": "en"},
+                    {"label": "🇯🇵 Japanese (japan)",                        "value": "japan"},
+                    {"label": "🇰🇷 Korean (korean)",                         "value": "korean"},
+                ],
+                value="ch",
+                clearable=False,
+                disabled=not paddle_ok,
+                className="text-dark",
+            ),
+        ], md=4),
+        dbc.Col([
+            html.Label("PDF Backend Override", className="fw-bold mb-1"),
+            dbc.RadioItems(
+                id="pdf-backend-select",
+                options=[
+                    {"label": "Auto (PaddleOCR if available)", "value": "auto"},
+                    {"label": "Force MarkItDown",              "value": "markitdown"},
+                ],
+                value="auto",
+                inline=True,
+                className="mt-1",
+            ),
+        ], md=4),
+        dbc.Col([
+            html.Label("URL Parser", className="fw-bold mb-1"),
+            dbc.InputGroup([
+                dbc.Input(id="doc-url-input", placeholder="https://… (web page or YouTube)", type="url"),
+                dbc.Button("Parse URL", id="doc-url-btn", color="secondary", outline=True),
+            ]),
+        ], md=4),
+    ], className="mb-3")
+
+    return dbc.Container([
+        html.H2("📄 Document → Markdown Parser", className="mb-1 text-primary"),
+        html.P(
+            "Extract text, tables, and images from PDFs, Office docs, HTML, "
+            "images, and more into structured Markdown for LLM ingestion.",
+            className="lead text-muted mb-3",
+        ),
+
+        backend_info,
+        ocr_controls,
+
+        # Upload zone
+        dcc.Upload(
+            id="doc-upload",
+            children=html.Div([
+                html.I(className="me-2", style={"fontSize": "2rem"}, children="📂"),
+                html.Span("Drag & Drop or "),
+                html.A("Select a Document", style={"textDecoration": "underline", "cursor": "pointer"}),
+                html.Br(),
+                html.Small(
+                    "Supported: PDF, DOCX, PPTX, XLSX, HTML, CSV, JSON, XML, "
+                    "EPUB, ZIP, MSG, images, audio",
+                    className="text-muted",
+                ),
+            ], className="text-center py-4"),
+            style={
+                "width": "100%",
+                "border": "2px dashed #555",
+                "borderRadius": "12px",
+                "backgroundColor": "#1a1a2e",
+                "cursor": "pointer",
+                "transition": "border-color 0.2s",
+            },
+            multiple=False,
+        ),
+
+        # Progress + output
+        html.Div(id="doc-progress-area", className="mt-3"),
+        dcc.Loading(
+            html.Div(id="doc-output", className="mt-3"),
+            type="circle",
+            color="#4361ee",
+        ),
     ], fluid=True, className="mt-4")
 
 
+# ---------------------------------------------------------------------------
+# Callback: file upload OR URL parse
+# ---------------------------------------------------------------------------
 @callback(
     Output("doc-output", "children"),
+    Output("doc-progress-area", "children"),
     Input("doc-upload", "contents"),
+    Input("doc-url-btn", "n_clicks"),
     State("doc-upload", "filename"),
-    prevent_initial_call=True
+    State("ocr-lang-select", "value"),
+    State("pdf-backend-select", "value"),
+    State("doc-url-input", "value"),
+    prevent_initial_call=True,
 )
-def parse_document(contents, filename):
-    if contents is None:
-        return html.Div()
-        
-    try:
-        content_type, content_string = contents.split(',')
-        decoded = base64.b64decode(content_string)
-        if len(decoded) > 20 * 1024 * 1024:
-            return dbc.Alert(f"File '{filename}' exceeds maximum allowed size of 20MB ({len(decoded)/(1024*1024):.1f}MB).", color="warning")
-        
-        # Determine the file extension to pass it correctly to tempfile
-        ext = os.path.splitext(filename)[1].lower()
-        if not ext:
-            ext = ".tmp"
-            
-        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
-            tmp.write(decoded)
-            tmp_path = tmp.name
-            
-        try:
-            engine = MarkItDownEngine()
-            result = engine.convert_path(tmp_path)
-            
-            if result.get("success"):
-                md_text = result.get("text", "")
-                return dbc.Alert([
-                    html.H4(f"Successfully processed {filename}", className="alert-heading"),
-                    html.Hr(),
-                    dcc.Markdown(md_text, style={"maxHeight": "400px", "overflowY": "auto", "backgroundColor": "#1e1e1e", "padding": "10px", "borderRadius": "5px"})
-                ], color="success")
-            else:
-                error_msg = result.get("error", "Unknown error")
-                return dbc.Alert(f"Error parsing document: {error_msg}", color="danger")
-                
-        except Exception as e:
-            return dbc.Alert(f"Error during document conversion: {e}", color="danger")
-        finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-                
-    except Exception as e:
-        return dbc.Alert(f"Error parsing document: {e}", color="danger")
+def parse_document(contents, url_clicks, filename, ocr_lang, pdf_backend, url_value):
+    ctx = callback_context
+    triggered = ctx.triggered[0]["prop_id"] if ctx.triggered else ""
 
+    # --- URL parse path ---
+    if "doc-url-btn" in triggered:
+        if not url_value:
+            return dbc.Alert("Please enter a URL.", color="warning"), html.Div()
+        conv = DocumentConverter(force_markitdown=True)
+        result = conv.convert_url(url_value.strip())
+        return _render_result(result, url_value), html.Div()
+
+    # --- File upload path ---
+    if not contents or not filename:
+        return html.Div(), html.Div()
+
+    try:
+        _content_type, content_string = contents.split(",", 1)
+        decoded = base64.b64decode(content_string)
+    except Exception as exc:
+        return dbc.Alert(f"Could not decode uploaded file: {exc}", color="danger"), html.Div()
+
+    max_mb = 50
+    if len(decoded) > max_mb * 1024 * 1024:
+        return (
+            dbc.Alert(
+                f"'{filename}' is {len(decoded) / 1048576:.1f} MB — exceeds {max_mb} MB limit.",
+                color="warning",
+            ),
+            html.Div(),
+        )
+
+    ext = os.path.splitext(filename)[1].lower() or ".tmp"
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+        tmp.write(decoded)
+        tmp_path = tmp.name
+
+    try:
+        force_mid = pdf_backend == "markitdown"
+        conv = DocumentConverter(ocr_lang=ocr_lang or "ch", force_markitdown=force_mid)
+        result = conv.convert_path(tmp_path)
+        result["filename"] = filename  # restore original name
+        return _render_result(result, filename), html.Div()
+    except Exception as exc:
+        return dbc.Alert(f"Conversion error: {exc}", color="danger"), html.Div()
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Result renderer
+# ---------------------------------------------------------------------------
+def _render_result(result: dict, display_name: str):
+    if not result.get("success"):
+        return dbc.Alert(
+            [html.B("Error: "), result.get("error", "Unknown error")],
+            color="danger",
+        )
+
+    md_text: str = result.get("text", "")
+    engine: str  = result.get("engine", "unknown")
+    pages: int   = result.get("pages", 0)
+
+    engine_badge = dbc.Badge(
+        f"{'🧠 PaddleOCR' if engine == 'paddleocr' else '📝 MarkItDown'}",
+        color="success" if engine == "paddleocr" else "info",
+        className="me-2",
+    )
+    page_badge = (
+        dbc.Badge(f"{pages} pages", color="secondary", className="me-2")
+        if pages else html.Span()
+    )
+    char_badge = dbc.Badge(f"{len(md_text):,} chars", color="secondary")
+
+    # Inline download link via data URI
+    import urllib.parse
+    encoded = urllib.parse.quote(md_text)
+    safe_name = os.path.splitext(display_name)[0] + ".md"
+    download_href = f"data:text/markdown;charset=utf-8,{encoded}"
+
+    return html.Div([
+        dbc.Alert([
+            html.H5([
+                "✅ ", html.Code(display_name), " parsed successfully",
+            ], className="alert-heading mb-2"),
+            html.Div([engine_badge, page_badge, char_badge], className="mb-0"),
+        ], color="success", className="mb-3"),
+
+        # Toolbar: copy hint + download
+        dbc.Row([
+            dbc.Col(
+                html.Small("Scroll to review output below ↓", className="text-muted"),
+                width="auto",
+            ),
+            dbc.Col(
+                html.A(
+                    dbc.Button("⬇ Download .md", color="primary", size="sm", outline=True),
+                    href=download_href,
+                    download=safe_name,
+                ),
+                width="auto",
+                className="ms-auto",
+            ),
+        ], className="align-items-center mb-2"),
+
+        # Rendered preview
+        dbc.Card(
+            dbc.CardBody(
+                dcc.Markdown(
+                    md_text,
+                    style={
+                        "maxHeight": "600px",
+                        "overflowY": "auto",
+                        "fontSize": "0.85rem",
+                        "lineHeight": "1.6",
+                    },
+                )
+            ),
+            className="bg-dark text-white border-secondary",
+        ),
+
+        # Raw text toggle
+        html.Details([
+            html.Summary("📋 Show raw Markdown", style={"cursor": "pointer", "color": "#aaa"}),
+            dbc.Card(
+                dbc.CardBody(
+                    html.Pre(
+                        md_text,
+                        style={
+                            "maxHeight": "400px",
+                            "overflowY": "auto",
+                            "fontSize": "0.78rem",
+                            "whiteSpace": "pre-wrap",
+                            "color": "#ccc",
+                        },
+                    )
+                ),
+                className="bg-dark border-secondary mt-2",
+            ),
+        ], className="mt-3"),
+    ])
