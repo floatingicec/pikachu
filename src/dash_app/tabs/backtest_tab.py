@@ -99,7 +99,7 @@ layout = html.Div([
             html.H5("⚙️ Configuration"),
             html.Label("Ticker Symbol"),
             html.Div(id="bt-prefill-context"),
-            dcc.Dropdown(id="bt-symbol", options=[{"label": s, "value": s} for s in available_symbols], value=default_symbol, className="text-dark mb-2"),
+            dcc.Dropdown(id="bt-symbol", options=[{"label": s, "value": s} for s in available_symbols], value=default_symbol, className="text-light mb-2"),
             
             dbc.Row([
                 dbc.Col([html.Label("Start Date"), dbc.Input(id="bt-start", type="date", value=(date.today() - timedelta(days=365 * 3)).isoformat())]),
@@ -107,7 +107,7 @@ layout = html.Div([
             ], className="mb-2"),
             
             html.Label("Strategy Type"),
-            dcc.Dropdown(id="bt-strategy", options=strategy_options, value="sma_crossover", className="text-dark mb-3"),
+            dcc.Dropdown(id="bt-strategy", options=strategy_options, value="sma_crossover", className="text-light mb-3"),
             
             html.Div(id="bt-dynamic-params"),
             
@@ -201,7 +201,7 @@ def render_params(strategy, search=None):
         ])
     elif strategy == "krw_flow":
         return html.Div([
-            html.Label("Residual Engine"), dcc.Dropdown(id={"type": "bt-param-str", "name": "method"}, options=[{"label": x, "value": x} for x in ["ridge", "pca", "kalman"]], value=param_text("method", "ridge"), className="text-dark mb-2"),
+            html.Label("Residual Engine"), dcc.Dropdown(id={"type": "bt-param-str", "name": "method"}, options=[{"label": x, "value": x} for x in ["ridge", "pca", "kalman"]], value=param_text("method", "ridge"), className="text-light mb-2"),
             html.Label("Beta Rolling Window"), dbc.Input(id={"type": "bt-param", "name": "rolling_window"}, type="number", value=param_value("rolling_window", 60)),
             html.Label("Z-Score Window", className="mt-2"), dbc.Input(id={"type": "bt-param", "name": "z_window"}, type="number", value=param_value("z_window", 21))
         ])
@@ -220,7 +220,7 @@ def render_params(strategy, search=None):
         return html.Div([
             html.Label("Cointegration Lookback Window"), dbc.Input(id={"type": "bt-param", "name": "window"}, type="number", value=param_value("window", 90)),
             html.Label("Z-Score Threshold", className="mt-2"), dbc.Input(id={"type": "bt-param", "name": "z_threshold"}, type="number", value=param_value("z_threshold", 2.0), step=0.1),
-            html.Label("Hedge Leg (Leg 2)", className="mt-2"), dcc.Dropdown(id={"type": "bt-param-str", "name": "leg2"}, options=[{"label": s, "value": s} for s in available_symbols], value=param_text("leg2", 'USDTWD Curncy' if 'USDTWD Curncy' in available_symbols else available_symbols[0]), className="text-dark mb-2")
+            html.Label("Hedge Leg (Leg 2)", className="mt-2"), dcc.Dropdown(id={"type": "bt-param-str", "name": "leg2"}, options=[{"label": s, "value": s} for s in available_symbols], value=param_text("leg2", 'USDTWD Curncy' if 'USDTWD Curncy' in available_symbols else available_symbols[0]), className="text-light mb-2")
         ])
     return html.Div()
 

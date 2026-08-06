@@ -309,5 +309,5 @@ if __name__ == '__main__':
 
     # Use the WSGI server directly so the entrypoint does not emit Flask's
     # development-server warning while retaining threaded callback handling.
-    http_server = make_server("0.0.0.0", port, app.server, threaded=True)
+    http_server = make_server("0.0.0.0", port, app.server, threaded=False)
     http_server.serve_forever()

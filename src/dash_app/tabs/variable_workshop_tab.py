@@ -83,7 +83,7 @@ def render_universe_manager(universes):
                 id="uni-mgr-select",
                 options=[{"label": u, "value": u} for u in uni_names],
                 value=uni_names[0] if uni_names else None,
-                className="text-dark mb-3"
+                className="text-light mb-3"
             ),
             
             html.Label("Create new universe"),
@@ -128,11 +128,11 @@ def render_chart_explorer(universes, custom_vars):
         dbc.Row([
             dbc.Col([
                 html.Label("Universe"),
-                dcc.Dropdown(id="chart-exp-uni", options=[{"label": u, "value": u} for u in uni_names], value=uni_names[0] if uni_names else None, className="text-dark")
+                dcc.Dropdown(id="chart-exp-uni", options=[{"label": u, "value": u} for u in uni_names], value=uni_names[0] if uni_names else None, className="text-light")
             ], md=3),
             dbc.Col([
                 html.Label("Lookback"),
-                dcc.Dropdown(id="chart-exp-lookback", options=lookback_options, value=365, className="text-dark")
+                dcc.Dropdown(id="chart-exp-lookback", options=lookback_options, value=365, className="text-light")
             ], md=2),
             dbc.Col([
                 dbc.Checkbox(id="chart-exp-norm", label="Normalize to 100", className="mt-4"),
@@ -143,7 +143,7 @@ def render_chart_explorer(universes, custom_vars):
         dbc.Row([
             dbc.Col([
                 html.Label("Select tickers to chart"),
-                dcc.Dropdown(id="chart-exp-tickers", multi=True, className="text-dark")
+                dcc.Dropdown(id="chart-exp-tickers", multi=True, className="text-light")
             ], md=9),
             dbc.Col([
                 dbc.Button("📈 Load & Plot", id="chart-exp-plot-btn", color="primary", className="mt-4 w-100")
@@ -163,11 +163,11 @@ def render_transform_save(universes, custom_vars):
         dbc.Row([
             dbc.Col([
                 html.Label("Base ticker"),
-                dcc.Dropdown(id="tx-base-ticker", options=[{"label": t, "value": t} for t in all_tickers_flat], value=all_tickers_flat[0] if all_tickers_flat else None, className="text-dark")
+                dcc.Dropdown(id="tx-base-ticker", options=[{"label": t, "value": t} for t in all_tickers_flat], value=all_tickers_flat[0] if all_tickers_flat else None, className="text-light")
             ], md=6),
             dbc.Col([
                 html.Label("Transformation"),
-                dcc.Dropdown(id="tx-type", options=[{"label": t, "value": t} for t in TRANSFORM_OPTIONS], value="Z-Score", className="text-dark")
+                dcc.Dropdown(id="tx-type", options=[{"label": t, "value": t} for t in TRANSFORM_OPTIONS], value="Z-Score", className="text-light")
             ], md=6)
         ], className="mb-4"),
         
@@ -187,7 +187,7 @@ def render_transform_save(universes, custom_vars):
                 ], md=6),
                 dbc.Col([
                     html.Label("Add to universe"),
-                    dcc.Dropdown(id="tx-save-uni", options=[{"label": "(none)", "value": "none"}] + [{"label": u, "value": u} for u in uni_names], value="none", className="text-dark")
+                    dcc.Dropdown(id="tx-save-uni", options=[{"label": "(none)", "value": "none"}] + [{"label": u, "value": u} for u in uni_names], value="none", className="text-light")
                 ], md=4),
                 dbc.Col([
                     dbc.Button("Save Variable", id="tx-save-btn", color="primary", className="mt-4 w-100")
@@ -670,7 +670,7 @@ def _render_dates_tab():
                         {"label": "EU / TARGET2 (Eurozone)", "value": "TARGET2"},
                     ],
                     value="NYSE",
-                    className="text-dark",
+                    className="text-light",
                     clearable=False
                 )
             ], md=4),

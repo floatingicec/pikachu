@@ -1,0 +1,4 @@
+  File "U:\PythonN\test_e2e.py", line 42
+    (text.strip(, flush=True))
+                ^
+SyntaxError: f-string: invalid syntax

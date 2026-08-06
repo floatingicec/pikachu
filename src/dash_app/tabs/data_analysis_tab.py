@@ -25,6 +25,7 @@ ANALYSIS_MODES = [
     "Historical Event Analysis",
     "Momentum Analysis",
     "Stress Test",
+    "JPY Intervention Detector",
 ]
 
 
@@ -38,15 +39,15 @@ def layout():
         dbc.Row([
             dbc.Col([
                 html.Label("Data Source"),
-                dcc.Dropdown(id="da-source", options=SAMPLE_MODES, value="db", className="text-dark"),
+                dcc.Dropdown(id="da-source", options=SAMPLE_MODES, value="db", className="text-light"),
             ], md=4),
             dbc.Col([
                 html.Label("Database"),
-                dcc.Dropdown(id="da-database", className="text-dark"),
+                dcc.Dropdown(id="da-database", className="text-light"),
             ], md=3),
             dbc.Col([
                 html.Label("Table"),
-                dcc.Dropdown(id="da-table", className="text-dark"),
+                dcc.Dropdown(id="da-table", className="text-light"),
             ], md=3),
             dbc.Col([
                 html.Label("Row Limit"),
@@ -73,7 +74,7 @@ def layout():
             id="da-analysis-type",
             options=[{"label": m, "value": m} for m in ANALYSIS_MODES],
             value="Risk Scoring (VAR)",
-            className="text-dark mb-3",
+            className="text-light mb-3",
         ),
 
         html.Div(id="da-analysis-controls"),
@@ -251,7 +252,7 @@ def render_analysis_controls(analysis_type):
                         options=[{"label": f"{p}d", "value": p} for p in [1, 5, 10, 20, 60]],
                         value=[5, 20],
                         multi=True,
-                        className="text-dark",
+                        className="text-light",
                     ),
                 ], md=4),
                 dbc.Col([
@@ -280,7 +281,7 @@ def render_analysis_controls(analysis_type):
                     html.Label("Mode"),
                     dcc.Dropdown(id="da-event-mode", options=[
                         {"label": m, "value": m} for m in ["A", "M", "C", "SD"]
-                    ], value="A", className="text-dark"),
+                    ], value="A", className="text-light"),
                 ], md=2),
                 dbc.Col([
                     html.Label(" "),
@@ -304,14 +305,32 @@ def render_analysis_controls(analysis_type):
                     dcc.Dropdown(id="da-mom-avg", options=[
                         {"label": "Simple (S)", "value": "S"},
                         {"label": "Exponential (E)", "value": "E"},
-                    ], value="S", className="text-dark"),
+                    ], value="S", className="text-light"),
                 ], md=2),
                 dbc.Col([
                     html.Label(" "),
                     dbc.Button("Calculate Momentum", id="da-mom-btn", color="primary", className="w-100 mt-4"),
                 ], md=4),
             ]),
-        ], style=visibility("Momentum Analysis")),
+                ], style=visibility("Momentum Analysis")),
+        html.Div([
+            html.H5("JPY Intervention Detector"),
+            html.P("Identify times when JPY intervention probably happened (Volume Z-Score, Price Move, Momentum Surge).", className="text-muted"),
+            dbc.Row([
+                dbc.Col([
+                    html.Label("Volume Z-Score Threshold"),
+                    dcc.Input(id="da-jpy-vol-z", type="number", value=2.0, className="form-control mb-2"),
+                ], md=4),
+                dbc.Col([
+                    html.Label("Price Change % (e.g., -1.5)"),
+                    dcc.Input(id="da-jpy-px-pct", type="number", value=-1.5, className="form-control mb-2"),
+                ], md=4),
+                dbc.Col([
+                    html.Label(" "),
+                    dbc.Button("Detect Interventions", id="da-jpy-btn", color="danger", className="w-100 mt-4"),
+                ], md=4),
+            ]),
+        ], style=visibility("JPY Intervention Detector")),
         html.Div([
             html.H5("Stress Test"),
             dbc.Row([
@@ -334,6 +353,7 @@ def render_analysis_controls(analysis_type):
     Input("da-event-btn", "n_clicks"),
     Input("da-mom-btn", "n_clicks"),
     Input("da-stress-btn", "n_clicks"),
+    Input("da-jpy-btn", "n_clicks"),
     State("da-data-store", "data"),
     State("da-var-periods", "value"),
     State("da-var-confidence", "value"),
@@ -344,13 +364,15 @@ def render_analysis_controls(analysis_type):
     State("da-mom-zlb", "value"),
     State("da-mom-avg", "value"),
     State("da-stress-shocks", "value"),
+    State("da-jpy-vol-z", "value"),
+    State("da-jpy-px-pct", "value"),
     prevent_initial_call=True,
 )
-def run_analysis(var_clicks, event_clicks, mom_clicks, stress_clicks,
-                 store_data, periods, confidence,
+def run_analysis(var_clicks, event_clicks, mom_clicks, stress_clicks, jpy_clicks,
+                 store_data, var_periods, var_confidence,
                  event_dates, event_period, event_mode,
-                 mom_lb, mom_zlb, mom_avg,
-                 stress_shocks):
+                 mom_lb, mom_zlb, mom_avg, stress_shocks,
+                 jpy_vol_z, jpy_px_pct):
     from dash import ctx
     if store_data is None:
         return dbc.Alert("Load data first before running analysis.", color="warning")

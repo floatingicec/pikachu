@@ -8,7 +8,39 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import datetime
 
-from src.dash_app.app import app
+
+from src.dash_app.app import app, cache
+
+@cache.memoize(timeout=300)
+def cached_get_futures_curve(commodity):
+    pricer = FuturesCurvePricer()
+    return pricer.get_futures_curve(commodity)
+
+@cache.memoize(timeout=300)
+def cached_get_spread_history(spread_type, lookback):
+    pricer = CommoditySpreadPricer()
+    return pricer.get_spread_history(spread_type, days=lookback)
+
+@cache.memoize(timeout=300)
+def cached_get_inventory_data(inv_com, inv_src):
+    fundamentals = CommodityFundamentals()
+    return fundamentals.get_inventory_data(inv_com, inv_src, weeks=104)
+
+@cache.memoize(timeout=300)
+def cached_get_macro_drivers():
+    pricer = PreciousMetalsPricer()
+    return pricer.get_macro_drivers(days=500)
+
+@cache.memoize(timeout=300)
+def cached_get_gold_bubble_monitor(lookback, window):
+    from src.risk.gold_lppls_monitor import get_gold_bubble_monitor
+    return get_gold_bubble_monitor(days=lookback, window=window)
+
+@cache.memoize(timeout=300)
+def cached_get_commodity_dislocations(lookback):
+    from src.risk.commodity_dislocation_monitor import get_commodity_dislocations
+    return get_commodity_dislocations(lookback=lookback)
+
 from src.pricing.futures_curve import FuturesCurvePricer
 from src.pricing.commodity_spreads import CommoditySpreadPricer
 from src.data.commodity_fundamentals import CommodityFundamentals
@@ -63,7 +95,7 @@ def render_commodity_content(active_tab):
                         id="commodity-curves-select",
                         options=[{"label": c, "value": c} for c in ["WTI", "Brent", "Gold", "Silver", "Copper", "Natural Gas", "Corn", "Soybeans"]],
                         value="WTI",
-                        className="text-dark mb-4"
+                        className="text-light mb-4"
                     ),
                     html.Div(id="commodity-curves-metrics"),
                     html.Div(id="commodity-curves-table", className="mt-3")
@@ -92,7 +124,7 @@ def render_commodity_content(active_tab):
                             {"label": "Sugar (SB1 Curncy)", "value": "Sugar"}
                         ],
                         value="Corn",
-                        className="text-dark mb-3"
+                        className="text-light mb-3"
                     ),
                     dbc.Button("Run Weather & Crop Forecast", id="agri-btn", color="primary", className="w-100 mb-3")
                 ], md=4),
@@ -112,7 +144,7 @@ def render_commodity_content(active_tab):
                         id="commodity-spreads-select",
                         options=[{"label": c, "value": c} for c in ['Crack', 'Crush', 'Spark', 'Au/Ag', 'Brent/WTI']],
                         value='Crack',
-                        className="text-dark mb-3"
+                        className="text-light mb-3"
                     ),
                     html.Label("Lookback (Days)"),
                     dcc.Slider(id="commodity-spreads-lookback", min=30, max=500, value=252, step=10, className="mb-4"),
@@ -135,7 +167,7 @@ def render_commodity_content(active_tab):
                         id="commodity-fund-inv-select",
                         options=[{"label": c, "value": c} for c in ["WTI", "Copper", "Natural Gas"]],
                         value="WTI",
-                        className="text-dark mb-3"
+                        className="text-light mb-3"
                     ),
                     dcc.Graph(id="commodity-fund-inv-chart")
                 ], md=6),
@@ -148,7 +180,7 @@ def render_commodity_content(active_tab):
                                 id="commodity-fund-bal-select",
                                 options=[{"label": c, "value": c} for c in ["WTI", "Brent", "Copper", "Corn"]],
                                 value="WTI",
-                                className="text-dark mb-3"
+                                className="text-light mb-3"
                             )
                         ], md=6),
                         dbc.Col([
@@ -157,7 +189,7 @@ def render_commodity_content(active_tab):
                                 id="commodity-fund-bal-year",
                                 options=[{"label": str(y), "value": y} for y in [2023, 2024, 2025, 2026]],
                                 value=2024,
-                                className="text-dark mb-3"
+                                className="text-light mb-3"
                             )
                         ], md=6)
                     ]),
@@ -208,9 +240,8 @@ def update_curves(commodity):
     if not commodity:
         return html.Div(), html.Div(), go.Figure()
         
-    pricer = FuturesCurvePricer()
     try:
-        curve_df = pricer.get_futures_curve(commodity)
+        curve_df = cached_get_futures_curve(commodity)
     except Exception as exc:
         warning = dbc.Alert(
             "Futures curve is blocked by unavailable or incomplete unified "
@@ -298,10 +329,9 @@ def update_spreads(spread_type, lookback):
 )
 def update_inventory(inv_com):
     if not inv_com: return _warning_figure("Select a commodity to view inventory data")
-    fundamentals = CommodityFundamentals()
     inv_src = {"WTI": "DOE", "Copper": "LME", "Natural Gas": "EIA"}.get(inv_com, "LME")
     try:
-        inv_df = fundamentals.get_inventory_data(inv_com, inv_src, weeks=104)
+        inv_df = cached_get_inventory_data(inv_com, inv_src)
     except Exception as exc:
         return _warning_figure(
             "Inventory analysis is blocked by unavailable or incomplete "
@@ -352,9 +382,8 @@ def update_balance(bal_com, bal_year):
 )
 def update_precious_metals(n_clicks):
     if n_clicks is None: return html.Div("Click Load to fetch macro drivers.")
-    pricer = PreciousMetalsPricer()
     try:
-        df = pricer.get_macro_drivers(days=500)
+        df = cached_get_macro_drivers()
         if df is None or df.empty:
             return dbc.Alert("Macro drivers DataFrame is empty.", color="warning")
     except Exception as e:
@@ -395,9 +424,8 @@ def update_precious_metals(n_clicks):
     [Input("commodity-bubble-history", "value"), Input("commodity-bubble-window", "value")]
 )
 def update_bubble(lookback, window):
-    from src.risk.gold_lppls_monitor import get_gold_bubble_monitor
     try:
-        df = get_gold_bubble_monitor(days=lookback, window=window)
+        df = cached_get_gold_bubble_monitor(lookback, window)
         if df.empty:
             return dbc.Alert("Gold bubble monitor needs XAU Curncy price history in daily_prices.", color="warning")
             
@@ -430,9 +458,8 @@ def update_bubble(lookback, window):
     [Input("commodity-dislocation-lookback", "value")]
 )
 def update_dislocations(lookback):
-    from src.risk.commodity_dislocation_monitor import get_commodity_dislocations
     try:
-        df = get_commodity_dislocations(lookback=lookback)
+        df = cached_get_commodity_dislocations(lookback)
         if df.empty:
             return dbc.Alert("Commodity dislocation monitor needs at least two covered commodity histories in daily_prices.", color="warning")
             

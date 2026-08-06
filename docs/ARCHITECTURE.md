@@ -11,67 +11,259 @@ graph TD
         BBG[Bloomberg / pdblp]
         Wind[WindPy]
         YF[Yahoo Finance]
+        AK[AkShare]
+        Crawl[Crawl4AI]
+    end
+
+    %% Core Infrastructure
+    subgraph "Core Infrastructure (src/core/)"
+        Settings[AppSettings / Config]
+        LLM[LLM Agents / Providers]
+        OMS[OMS Abstraction]
     end
 
     %% Data Hub Layer
     subgraph "Data Hub (src/data/)"
-        Repo[Data Repositories]
-        DuckDB[(DuckDB Files)]
+        Repo[Data Repositories & Fetchers]
+        DAO[DAO Layer - src/data/access/]
+        Analytics[Analytics - src/data/analytics/]
+        DuckDB[(DuckDB / data/db/)]
+    end
+
+    %% Strategy & Signal Layer
+    subgraph "Strategies (src/strategies/)"
+        Signals[Signal Engines & Registries]
+        MacroFW[Macro Framework & Scoring]
+        EventPB[Event Playbooks]
     end
 
     %% Analytics & Pricing Layer
     subgraph "Analytics & Pricing"
-        Engines[src/dashboard/engines/]
-        Pricing[src/pricing/]
-        Backtest[src/backtest/]
-        Risk[src/risk/]
-        Models[src/models/]
+        Engines[Dashboard Engines - src/dashboard/engines/]
+        Risk[Risk Analytics - src/risk/]
+        Pricing[Pricing Models - src/pricing/]
+        Backtest[Backtesting - src/backtest/]
     end
 
     %% UI Layer
     subgraph "Presentation Layer"
-        Tabs[src/dash_app/tabs/]
-        App[pikachu_dash.py]
+        DashTabs[Dash Tabs - src/dash_app/tabs/]
+        DashApp[pikachu_dash.py]
+        StreamlitTabs[Streamlit Tabs - src/dashboard/*_tab.py]
+        StreamlitApp[src/dashboard/pikachu.py]
     end
 
-    %% Relationships
+    %% Relationships — Ingestion
     BBG --> Repo
     Wind --> Repo
     YF --> Repo
-    
+    AK --> Repo
+    Crawl --> Repo
+
     Repo <--> DuckDB
-    
-    DuckDB --> Engines
-    DuckDB --> Pricing
-    
-    Engines --> Tabs
-    Pricing --> Tabs
-    Backtest --> Tabs
-    
-    Tabs --> App
+    DuckDB --> DAO
+    DAO --> Analytics
+
+    %% Relationships — Processing
+    DAO --> Engines
+    DAO --> Pricing
+    DAO --> Risk
+    Signals --> Engines
+    MacroFW --> Engines
+
+    %% Relationships — Presentation
+    Engines --> DashTabs
+    Pricing --> DashTabs
+    Backtest --> DashTabs
+    Risk --> DashTabs
+    DashTabs --> DashApp
+
+    Engines --> StreamlitTabs
+    StreamlitTabs --> StreamlitApp
 ```
+
+---
+
+## Directory Structure
+
+```
+pikachu/
+├── src/                        # All source packages
+│   ├── core/                   # Infrastructure: settings, LLM, OAuth, OMS, alerts
+│   ├── data/                   # Data hub: ingestion, DAO, analytics
+│   │   ├── access/             # Unified DAO layer (facade, query, contracts, trading)
+│   │   ├── analytics/          # Data-layer analytics (momentum, risk metrics, events)
+│   │   └── korea_flows/        # Korea capital market flows engine
+│   ├── dashboard/              # Streamlit UI + engines
+│   │   ├── engines/            # Calculation engines (26 engines)
+│   │   ├── widgets/            # Reusable UI components
+│   │   └── *_tab.py            # Streamlit tab files (64 files)
+│   ├── dash_app/               # Dash UI (primary)
+│   │   ├── tabs/               # Dash tab files (49 tabs)
+│   │   └── components/         # Shared Dash components
+│   ├── strategies/             # Trading signals, macro frameworks, event playbooks
+│   │   └── implementations/    # Strategy implementation details
+│   ├── pricing/                # Options, IR curves, FX, Monte Carlo
+│   │   ├── curves/             # Yield curve construction
+│   │   └── models/             # Pricing model implementations
+│   ├── risk/                   # Risk analytics (37 modules)
+│   ├── backtest/               # Backtesting engines (portfolio, event study, rates RV)
+│   ├── models/                 # ML models (Kronos)
+│   ├── agents/                 # Agent definitions (code review, MLE review, security)
+│   ├── ai_quant_lab/           # ML model serving
+│   └── vision_quant/           # Image-based quant scoring
+├── backtest/                   # Standalone backtesting framework (separate from src/backtest/)
+├── config/                     # Environment configs, curve registry, data contracts
+├── scripts/                    # Operational scripts, migrations, data population
+├── tests/                      # Test suites mirroring src/ structure
+├── data/                       # Data storage
+│   ├── db/                     # DuckDB database files
+│   ├── market/                 # Market data (CSVs, Excel)
+│   ├── parquet/                # Parquet file cache
+│   ├── cache/                  # General cache
+│   ├── raw/                    # Raw ingested data
+│   └── snapshots/              # Data snapshots
+├── docs/                       # Documentation
+│   ├── methodologies/          # Quant methodology whitepapers
+│   ├── plans/                  # Implementation plans
+│   └── runbooks/               # Operational runbooks
+├── skills/                     # Agent skill definitions
+├── pikachu_dash.py             # Dash app entry point
+└── pikachu.py                  # Root entry point
+```
+
+---
 
 ## Component Architecture
 
 The project is structured around a strict separation of concerns, broken down into the following key packages:
 
-### 1. Data Hub (`src/data/` and `*.duckdb`)
-*   **Role**: Handles all data ingestion, caching, and database interaction.
-*   **Mechanism**: Fetches market data via Bloomberg, Wind, and standard web APIs. Stores time-series data locally in DuckDB files (`macro_framework.duckdb`, `riskv.duckdb`, `ticker_registry.duckdb`) for offline-first performance and fast OLAP queries.
-*   **Best Practice**: Tabs and Engines should **never** make direct API calls to Bloomberg or Wind. They must fetch from the local Data Hub, which handles caching and fallback logic.
+### 1. Core Infrastructure (`src/core/`)
+*   **Role**: Shared infrastructure services consumed by all other packages.
+*   **Key Modules**:
+    *   `settings.py` — Centralized `AppSettings` via pydantic-settings (credentials, paths, env config).
+    *   `llm_agent.py` / `llm_providers.py` / `llm_tools.py` — LLM integration for AI-powered analytics and natural language interfaces.
+    *   `oms.py` — Abstract Order Management System interface (`TradeInitiationRequest`).
+    *   `alert_engine.py` — Alerting and notification infrastructure.
+    *   `date_engine.py` — Trading calendar and date utilities.
+    *   `economic_calendar.py` — Economic event calendar management.
+    *   `trade_ideas_db.py` — Trade idea storage and retrieval.
+    *   `oauth2.py` / `api_gmail.py` — Authentication and email integration.
 
-### 2. Analytics & Engines (`src/dashboard/engines/`, `src/pricing/`, `src/backtest/`)
-*   **Role**: The "brain" of the platform. Converts raw data into tradable signals and analytics.
+### 2. Data Hub (`src/data/`)
+*   **Role**: Handles all data ingestion, caching, storage, and access.
+*   **External Providers**: Bloomberg (pdblp), WindPy, Yahoo Finance, AkShare (A-share/PBOC/SAFE/Customs data), and Crawl4AI (dynamic web scraping).
+*   **Storage**: DuckDB files in `data/db/` for offline-first performance and fast OLAP queries. Parquet cache in `data/parquet/`. Raw data in `data/raw/`.
+*   **Sub-packages**:
+    *   `access/` — **Unified Data Access Object (DAO)** layer. The `facade.py` provides the single entry point (`from src.data import dao`) with typed access policies, snapshot context, and data-quality alerts. `query.py` handles structured queries, `contracts.py` defines data contracts, and `trading.py` mediates trade execution data.
+    *   `analytics/` — Data-layer analytics: `event_impact.py`, `momentum.py`, `risk_metrics.py`, `time_series.py`.
+    *   `korea_flows/` — Korea capital market participant flows engine.
+*   **Best Practice**: Tabs and Engines should **never** make direct API calls to Bloomberg or Wind. They must access data through the DAO layer, which handles caching, fallback, and quality checks.
+
+### 3. Strategies & Signals (`src/strategies/`)
+*   **Role**: Trading signal generation, macro frameworks, and systematic strategy logic.
+*   **Key Modules**:
+    *   `macro_framework.py` / `macro_scoring.py` / `macro_runner.py` — Macro regime identification and scoring.
+    *   `signal_engine.py` / `signal_registry.py` / `signal_base.py` — Signal generation infrastructure.
+    *   `event_playbook.py` — Event-driven trade playbooks.
+    *   `turn_detector.py` — Market turning point detection.
+    *   `seasonality_scanner.py` — Seasonal pattern analysis.
+    *   `financial_data.py` — Fundamental data processing.
+    *   Domain strategies: `fwdscanner.py`, `krw_flow_basket.py`, `rates_fx_signals.py`, CBBC/Warrants (`CBBC.py`, `Warrant_sql.py`).
+
+### 4. Analytics & Engines (`src/dashboard/engines/`)
+*   **Role**: The "brain" of the platform. Converts raw data into tradable signals and analytics for dashboard consumption.
 *   **Key Engines**:
-    *   `MacroMonitorEngine`: Processes macro data into regime probabilities (e.g., Expansion, Slowdown) and Financial Conditions Indices (FCI). [Read the BNP Macro Methodology](file:///u:/PythonN/docs/methodologies/BNP_MarFA%20Macro.md).
-    *   `RatesCurveEngine`: Wraps QuantLib to construct zero curves, forward curves, and pricing structures from market data.
-    *   `RelativeValueEngine`: Computes Z-scores, cointegration, and pair-trading signals.
-*   **Pricing Models**: `src/pricing/` contains domain-specific implementations like FX Options (Vanna-Volga, Local Vol) and Bond Asset Swaps.
+    *   `macro_monitor_engine.py` — Processes macro data into regime probabilities (Expansion, Slowdown) and Financial Conditions Indices (FCI). [Read the BNP Macro Methodology](file:///u:/PythonN/docs/methodologies/BNP_MarFA%20Macro.md).
+    *   `rates_curve_engine.py` — Wraps QuantLib to construct zero curves, forward curves, and pricing structures.
+    *   `relative_value_engine.py` — Computes Z-scores, cointegration, and pair-trading signals.
+    *   `portfolio_engine.py` — Portfolio construction and analytics.
+    *   `fxvol_engine.py` — FX volatility surface analytics.
+    *   `idea_engine.py` / `trade_idea_funnel_engine.py` — Trade idea pipeline.
+    *   `kronos_engine.py` — ML-based regime detection.
+    *   `pdf_to_markdown_engine.py` — Document processing for research ingestion.
 
-### 3. Presentation Layer (`src/dash_app/tabs/` and `pikachu_dash.py`)
-*   **Role**: The Dash UI framework that serves the final output to the user.
-*   **Mechanism**: `pikachu_dash.py` initializes the Dash app and router. The `src/dash_app/tabs/` directory contains isolated, componentized tabs (e.g., FX Vol, Central Bank Policy, Macro Monitor).
-*   **Legacy Note**: The project is currently transitioning from a Streamlit-based UI (`src/dashboard/`) to a Dash-based UI (`src/dash_app/`). See [UI Comparison](file:///C:/Users/carso/.gemini/antigravity/brain/07ca7084-b61e-4537-beed-e4fc883dccbf/ui_comparison.md) for migration status.
+### 5. Pricing Models (`src/pricing/`)
+*   **Role**: Domain-specific pricing and valuation implementations.
+*   **Key Modules**:
+    *   `ir_curves.py` — Interest rate curve bootstrapping (QuantLib).
+    *   `mc_options_pricer.py` / `mc_fx_forward.py` / `mc_price_paths.py` — Monte Carlo pricing framework.
+    *   `ql_opt.py` / `ql_rates.py` — QuantLib options and rates wrappers.
+    *   `fx_carry_model.py` / `fx_carry_data.py` — FX carry trade analytics.
+    *   `demark.py` — DeMark sequential indicator implementation.
+    *   `swap_pricer.py` / `swaption_pricer.py` — Rates derivatives pricing.
+    *   `bfix_engine.py` — BFIX fixing analytics.
+    *   Sub-packages: `curves/` (yield curve construction), `models/` (model implementations).
+
+### 6. Risk Analytics (`src/risk/`)
+*   **Role**: Risk measurement, scenario analysis, and monitoring.
+*   **Key Modules**:
+    *   `vol_analyzer.py` / `vol_carry_analyzer.py` / `vol_surface_fitting.py` — Volatility analytics suite.
+    *   `positioning_engine.py` — Market positioning analysis.
+    *   `mc_portfolio_risk.py` — Monte Carlo portfolio risk.
+    *   `nonlinear_stress_engine.py` — Nonlinear stress testing.
+    *   `tail_hedge_advisor.py` — Tail risk hedging recommendations.
+    *   `macro_surprise_monitor.py` — Macro surprise tracking.
+    *   `regime_detector.py` / `regime_transition_detector.py` / `regional_regime_detector.py` — Multi-level regime detection.
+    *   `cta_momentum_engine.py` — CTA trend-following replication.
+    *   `xva_engine.py` — XVA (Credit/Funding/Capital valuation adjustments).
+    *   `taylor_rule_engine.py` — Taylor rule implementation for rate fair value.
+
+### 7. Backtesting (`src/backtest/` and `backtest/`)
+*   **Role**: Strategy backtesting and performance analysis.
+*   **`src/backtest/`** — Core backtesting engines integrated with the platform:
+    *   `portfolio_backtester.py` — Full QuantLib-based portfolio backtesting (FX, Swaps, Futures, Options).
+    *   `event_study_engine.py` — Event-driven backtesting.
+    *   `rates_rv_backtester.py` — Rates relative value backtesting.
+    *   `c_ws.py` — Custom worksheet backtesting.
+*   **`backtest/`** (root) — Standalone backtesting framework with its own `engine.py`, `strategy.py`, `portfolio.py`, `optimization.py`, `visualization.py`, and `metrics.py`. Designed for independent use outside the dashboard.
+
+### 8. Presentation Layer
+
+The platform currently has **two parallel UI frameworks**:
+
+#### Dash UI (Primary) — `src/dash_app/` and `pikachu_dash.py`
+*   **Role**: The primary Dash-based UI framework.
+*   **Mechanism**: `pikachu_dash.py` initializes the Dash app and router. `src/dash_app/tabs/` contains 49 isolated, componentized tabs. `src/dash_app/components/` provides shared UI building blocks.
+*   **Key Tabs**: FX Vol, Macro Monitor, Rates, Cross-Asset, Curve Hub, Portfolio, QuantLib, Seasonality, Signal Radar, Trade Scanner, XVA, and more.
+
+#### Streamlit UI (Legacy) — `src/dashboard/`
+*   **Role**: The original Streamlit-based UI, still fully operational.
+*   **Scope**: 64 tab files with parallel implementations of most Dash tabs. `src/dashboard/pikachu.py` (80KB) serves as the Streamlit entry point.
+*   **Status**: Active but targeted for eventual consolidation into the Dash UI.
+
+### 9. Supporting Packages
+
+| Package | Role | Status |
+|---|---|---|
+| `src/models/kronos/` | ML-based regime detection model | Active |
+| `src/ai_quant_lab/` | ML model serving (`ml_service.py`) | Active |
+| `src/vision_quant/` | Image-based quant scoring (`scorer.py`, `utils.py`) | Active |
+| `src/agents/` | Agent prompt definitions for code review workflows | Active |
+| `src/metrics/` | *(Empty — placeholder)* | Unused |
+| `src/presentation/` | *(Empty — placeholder)* | Unused |
+
+---
+
+## Operational Tooling
+
+### Scripts (`scripts/`)
+76 operational scripts covering:
+*   **Data Population**: `populate_ir_fx.py`, `populate_curve_objects.py`, `populate_historical_curves.py`, `update_universes_full.py`.
+*   **Migrations**: `migrate_db_v2.py`, `run_db_migrate_cross.py`, `scripts/migrations/`.
+*   **MCP Servers**: `bloomberg_mcp.py`, `fred_mcp.py`, `mysql_mcp.py`.
+*   **Verification**: `data_integrity_check.py`, `verify_curve_registry.py`.
+*   **Analysis**: `option_pnl_attribution.py`, `portfolio_pnl_attribution.py`, `trade_valuation.py`.
+
+### Configuration (`config/`)
+*   `curve_registry.json` — Master curve definition registry.
+*   `data_contracts/` — Data contract specifications.
+*   `.env.example` — Environment variable template.
+
+### Tests (`tests/`)
+Test suites mirroring the `src/` package structure: `tests/backtest/`, `tests/core/`, `tests/dashboard/`, `tests/data/`, `tests/pricing/`, `tests/rates/`, `tests/risk/`, `tests/strategies/`, `tests/architecture/`, `tests/security/`.
+
+---
 
 ## Core Methodologies
 
@@ -86,7 +278,8 @@ The quantitative engines in this project are built on established institutional 
 ## Adding a New Feature
 
 When adding a new feature or tab to the platform, follow this sequence:
-1.  **Data**: Add the required symbols/tickers to the DuckDB `ticker_registry`. Ensure `src/data/` fetchers are pulling and caching the data correctly.
-2.  **Engine**: Build a new calculation engine in `src/dashboard/engines/` or `src/pricing/` that consumes data from the Data Hub and outputs structured DataFrames or dictionaries. Write unit tests for the engine logic.
-3.  **UI Tab**: Create a new tab file in `src/dash_app/tabs/` that imports the engine, defines the Dash layout, and maps callbacks to the engine's methods.
-4.  **Router**: Register the new tab in `pikachu_dash.py` (or the Dash router configuration).
+1.  **Data**: Add the required symbols/tickers to the DuckDB `ticker_registry`. Ensure `src/data/` fetchers are pulling and caching the data correctly. Define data contracts in `config/data_contracts/` if needed.
+2.  **Strategy (if applicable)**: If the feature involves signal generation, add the logic to `src/strategies/` with a base class from `signal_base.py` and register it in `signal_registry.py`.
+3.  **Engine**: Build a new calculation engine in `src/dashboard/engines/` that consumes data through the DAO layer (`src/data/access/facade.py`) and outputs structured DataFrames or dictionaries. Write unit tests for the engine logic.
+4.  **UI Tab**: Create a new tab file in `src/dash_app/tabs/` that imports the engine, defines the Dash layout, and maps callbacks to the engine's methods.
+5.  **Router**: Register the new tab in `pikachu_dash.py` (or the Dash router configuration).

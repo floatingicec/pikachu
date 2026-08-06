@@ -109,14 +109,47 @@ body {
     height: 8px;
 }
 ::-webkit-scrollbar-track {
-    background: #0f172a; 
+    background: #0f172a;
 }
 ::-webkit-scrollbar-thumb {
-    background: #334155; 
+    background: #334155;
     border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-    background: #475569; 
+    background: #475569;
+}
+
+
+/* ==========================================================================
+   Plotly Graph: Prevent Expanding/Recursive Resize
+   ========================================================================== */
+.dash-graph {
+    display: block !important;
+    overflow: hidden !important;
+}
+.dash-graph .js-plotly-plot,
+.dash-graph .plot-container,
+.dash-graph .main-svg {
+    max-height: 100% !important;
+    max-width: 100% !important;
+}
+.dash-graph .js-plotly-plot {
+    height: inherit !important;
+    width: inherit !important;
+}
+
+
+/* ==========================================================================
+   Low-Contrast Text Fix: Ensure visible text against dark backgrounds
+   ========================================================================== */
+.card-subtitle {
+    color: #9fbcd9 !important;
+}
+.card .text-muted {
+    color: #9fbcd9 !important;
+}
+td.text-muted, span.text-muted, p.text-muted {
+    color: #c7d4e8 !important;
 }
 
 

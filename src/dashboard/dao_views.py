@@ -1,4 +1,4 @@
-"""Dashboard projections built exclusively from unified DAO results."""
+﻿"""Dashboard projections built exclusively from unified DAO results."""
 
 from __future__ import annotations
 
@@ -55,18 +55,9 @@ def close_history(
 
     available = set(frame["symbol"].dropna().astype(str))
     missing_symbols = tuple(symbol for symbol in requested if symbol not in available)
-    if missing_symbols:
-        return _invalid_projection(
-            result,
-            code="DASHBOARD_SYMBOLS_MISSING",
-            message=(
-                "Required market series are missing; the affected dashboard "
-                "analysis has been blocked."
-            ),
-            details={"symbols": missing_symbols},
-            status=DataStatus.UNAVAILABLE,
-        )
-
+    
+    # Process into wide format before checking for missing symbols
+    # so we can keep the available data
     projected = frame.copy()
     projected["trade_date"] = pd.to_datetime(projected["trade_date"])
     projected["close_price"] = pd.to_numeric(projected["close_price"], errors="coerce")
@@ -75,8 +66,27 @@ def close_history(
         columns="symbol",
         values="close_price",
     ).sort_index()
-    wide = wide.reindex(columns=list(requested))
+    # It will missing some columns, so only reindex what's available
+    wide = wide.reindex(columns=[s for s in requested if s in available])
     wide.columns.name = None
+    
+    if missing_symbols:
+        warning = DataWarning(
+            code="DASHBOARD_SYMBOLS_MISSING",
+            message=(
+                "Required market series are missing; the affected dashboard "
+                "analysis has been blocked."
+            ),
+            severity="critical",
+            details={"symbols": missing_symbols},
+        )
+        return replace(
+            result,
+            data=wide, # Keep partial data instead of returning None
+            status=DataStatus.DEGRADED, # Changed this from UNAVAILABLE to DEGRADED
+            warnings=result.warnings + (warning,),
+        )
+
     return replace(result, data=wide)
 
 

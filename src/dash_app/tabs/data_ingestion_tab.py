@@ -1,4 +1,4 @@
-﻿"""Data Ingestion Pipeline tab — governed refresh triggers and tab readiness matrix.
+"""Data Ingestion Pipeline tab � governed refresh triggers and tab readiness matrix.
 
 Architecture notes
 ------------------
@@ -21,7 +21,7 @@ import dash_bootstrap_components as dbc
 from src.dash_app.app import app
 
 # ---------------------------------------------------------------------------
-# Dataset → (database, table, friendly label, route) mapping
+# Dataset ? (database, table, friendly label, route) mapping
 # ---------------------------------------------------------------------------
 _TAB_DATASETS = [
     ("rates",       "Rates Analytics",          "/rates",          "pikachu_v2", "ir_curves"),
@@ -34,7 +34,7 @@ _TAB_DATASETS = [
     ("positioning", "Positioning & COT",        "/positioning",    "pikachu_v2", "fx_carry_analysis"),
 ]
 
-# Map Execute-button IDs → dataset_id for the refresh job
+# Map Execute-button IDs ? dataset_id for the refresh job
 _EXEC_DATASET_MAP = {
     "dp-prices-btn":    "market.daily_prices",
     "dp-macro-btn":     "macro.indicators",
@@ -42,9 +42,10 @@ _EXEC_DATASET_MAP = {
     "dp-curves-btn":    "curves.ir_curves",
     "dp-bonds-btn":     "bonds.issuance.calendar",
     "dp-commodity-btn": "commodity.futures_curves",
+    "dp-fxcarry-btn":   "analytics.fx_carry.history",
 }
 
-# Map readiness-button IDs → dataset_id used by the refresh job
+# Map readiness-button IDs ? dataset_id used by the refresh job
 _READINESS_DATASET_MAP = {
     f"readiness-btn-{key}": dataset_id
     for key, _, _, database, table in _TAB_DATASETS
@@ -53,7 +54,7 @@ _READINESS_DATASET_MAP = {
 
 
 # ---------------------------------------------------------------------------
-# Static layout — no DAO calls here
+# Static layout � no DAO calls here
 # ---------------------------------------------------------------------------
 def layout():
     """Build the ingestion page layout without touching the database."""
@@ -64,10 +65,10 @@ def layout():
         dbc.Row([
             dbc.Col([
                 html.Div([
-                    html.H2("⚡ Data Ingestion & Hub Pipeline Center", className="fw-bold text-white mb-1"),
+                    html.H2("? Data Ingestion & Hub Pipeline Center", className="fw-bold text-white mb-1"),
                     html.P(
                         "Monitor real-time database readiness, probe row coverage across all functional tabs, and trigger governed refresh jobs.",
-                        className="text-muted mb-0",
+                        className="text-white mb-0",
                     ),
                 ])
             ], md=8),
@@ -75,12 +76,12 @@ def layout():
                 dbc.Card([
                     dbc.CardBody([
                         html.Div([
-                            html.Span("● Live Auto-Sync", className="badge bg-success me-2 px-2 py-1"),
-                            html.Small("Interval: 30s probe", className="text-muted"),
+                            html.Span("? Live Auto-Sync", className="badge bg-success me-2 px-2 py-1"),
+                            html.Small("Interval: 30s probe", className="text-white"),
                         ], className="d-flex align-items-center justify-content-end mb-1"),
-                        html.Div("Governed DAO Engine", className="text-end fw-semibold text-primary small"),
+                        html.Div("Governed DAO Engine", className="text-end fw-semibold text-info small"),
                     ], className="py-2 px-3")
-                ], className="bg-dark border-secondary shadow-sm")
+                ], className="bg-black border-secondary shadow-sm")
             ], md=4, className="d-flex align-items-center justify-content-end"),
         ], className="mb-4 pb-2 border-bottom border-secondary align-items-center"),
 
@@ -91,40 +92,40 @@ def layout():
         dbc.Row([
             dbc.Col(
                 dbc.Card(dbc.CardBody([
-                    html.Small("MONITORED MODULES", className="text-muted fw-bold d-block mb-1"),
+                    html.Small("MONITORED MODULES", className="text-white fw-bold d-block mb-1"),
                     html.H4("8 Tabs", className="fw-bold text-white mb-0"),
-                ]), className="bg-dark border-secondary text-white shadow-sm"),
+                ]), className="bg-black border-secondary text-white shadow-sm"),
                 md=3, className="mb-3"
             ),
             dbc.Col(
                 dbc.Card(dbc.CardBody([
-                    html.Small("PRIMARY STORE", className="text-muted fw-bold d-block mb-1"),
+                    html.Small("PRIMARY STORE", className="text-white fw-bold d-block mb-1"),
                     html.H4("pikachu_v2", className="fw-bold text-info mb-0"),
-                ]), className="bg-dark border-secondary text-white shadow-sm"),
+                ]), className="bg-black border-secondary text-white shadow-sm"),
                 md=3, className="mb-3"
             ),
             dbc.Col(
                 dbc.Card(dbc.CardBody([
-                    html.Small("DATA COVERAGE", className="text-muted fw-bold d-block mb-1"),
+                    html.Small("DATA COVERAGE", className="text-white fw-bold d-block mb-1"),
                     html.H4("4.78M+ Rows", className="fw-bold text-success mb-0"),
-                ]), className="bg-dark border-secondary text-white shadow-sm"),
+                ]), className="bg-black border-secondary text-white shadow-sm"),
                 md=3, className="mb-3"
             ),
             dbc.Col(
                 dbc.Card(dbc.CardBody([
-                    html.Small("REFRESH CONTRACTS", className="text-muted fw-bold d-block mb-1"),
+                    html.Small("REFRESH CONTRACTS", className="text-white fw-bold d-block mb-1"),
                     html.H4("7 Pipelines", className="fw-bold text-warning mb-0"),
-                ]), className="bg-dark border-secondary text-white shadow-sm"),
+                ]), className="bg-black border-secondary text-white shadow-sm"),
                 md=3, className="mb-3"
             ),
         ], className="mb-4"),
 
         # --- Tab Data Readiness Table ---
         html.Div([
-            html.H4("Dashboard Function Tabs — Data Readiness Matrix", className="fw-bold text-white mb-1"),
+            html.H4("Dashboard Function Tabs � Data Readiness Matrix", className="fw-bold text-white mb-1"),
             html.P(
                 "Real-time readiness probe for active database tables backing each functional tab. Click any row's status pill to force immediate data ingestion.",
-                className="text-muted mb-3",
+                className="text-white mb-3",
             ),
         ]),
         dcc.Interval(id="readiness-interval", interval=30_000, n_intervals=0),
@@ -135,63 +136,70 @@ def layout():
             html.H4("Governed Pipeline Execution", className="fw-bold text-white mt-4 mb-1"),
             html.P(
                 "Manually request on-demand background refreshes for Bloomberg, FRED, and proprietary dataset contracts.",
-                className="text-muted mb-3",
+                className="text-white mb-3",
             ),
         ]),
         dbc.Row([
             dbc.Col(dbc.Card([
-                dbc.CardHeader(html.H5("📈 Daily Prices Refresh", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardHeader(html.H5("?? Daily Prices Refresh", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
-                    html.P("Update OHLC daily_prices table for active universe tickers.", className="card-text text-muted small mb-3"),
+                    html.P("Update OHLC daily_prices table for active universe tickers.", className="card-text text-white small mb-3"),
                     dbc.Input(
                         id="dp-symbols",
                         value="SPX Index, EURUSD Curncy, USGG10YR Index",
                         placeholder="Comma-separated provider symbols",
-                        className="bg-dark text-white border-secondary mb-3 form-control-sm",
+                        className="bg-black text-white border-secondary mb-3 form-control-sm",
                     ),
                     dbc.Button("Execute Ingestion", id="dp-prices-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm"),
                 ])
-            ], className="bg-dark border-secondary shadow-sm h-100"), md=4, className="mb-3"),
+            ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
 
             dbc.Col(dbc.Card([
-                dbc.CardHeader(html.H5("🌐 Macro Time Series", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardHeader(html.H5("?? Macro Time Series", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
-                    html.P("Pull latest macro indicators (FRED / Economic series).", className="card-text text-muted small mb-4"),
+                    html.P("Pull latest macro indicators (FRED / Economic series).", className="card-text text-white small mb-4"),
                     dbc.Button("Execute Ingestion", id="dp-macro-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm mt-3"),
                 ])
-            ], className="bg-dark border-secondary shadow-sm h-100"), md=4, className="mb-3"),
+            ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
 
             dbc.Col(dbc.Card([
-                dbc.CardHeader(html.H5("📊 Vol Surface Update", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardHeader(html.H5("?? Vol Surface Update", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
-                    html.P("Fetch implied volatility grids and swaption cubes.", className="card-text text-muted small mb-4"),
+                    html.P("Fetch implied volatility grids and swaption cubes.", className="card-text text-white small mb-4"),
                     dbc.Button("Execute Ingestion", id="dp-vol-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm mt-3"),
                 ])
-            ], className="bg-dark border-secondary shadow-sm h-100"), md=4, className="mb-3"),
+            ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
 
             dbc.Col(dbc.Card([
-                dbc.CardHeader(html.H5("🏛 Yield Curves", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardHeader(html.H5("?? Yield Curves", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
-                    html.P("Refresh interest rate zero/par curves (USD, EUR, JPY).", className="card-text text-muted small mb-4"),
+                    html.P("Refresh interest rate zero/par curves (USD, EUR, JPY).", className="card-text text-white small mb-4"),
                     dbc.Button("Execute Ingestion", id="dp-curves-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm mt-3"),
                 ])
-            ], className="bg-dark border-secondary shadow-sm h-100"), md=4, className="mb-3"),
+            ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
 
             dbc.Col(dbc.Card([
-                dbc.CardHeader(html.H5("📜 Bond Issuance Calendar", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardHeader(html.H5("?? Bond Issuance Calendar", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
-                    html.P("Ingest sovereign and corporate bond issuance schedules.", className="card-text text-muted small mb-4"),
+                    html.P("Ingest sovereign and corporate bond issuance schedules.", className="card-text text-white small mb-4"),
                     dbc.Button("Execute Ingestion", id="dp-bonds-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm mt-3"),
                 ])
-            ], className="bg-dark border-secondary shadow-sm h-100"), md=4, className="mb-3"),
+            ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
 
             dbc.Col(dbc.Card([
-                dbc.CardHeader(html.H5("🛢 Commodity Futures & Inventory", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardHeader(html.H5("?? Commodity Futures & Inventory", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
-                    html.P("Ingest commodity futures curves and inventory metrics.", className="card-text text-muted small mb-4"),
+                    html.P("Ingest commodity futures curves and inventory metrics.", className="card-text text-white small mb-4"),
                     dbc.Button("Execute Ingestion", id="dp-commodity-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm mt-3"),
                 ])
-            ], className="bg-dark border-secondary shadow-sm h-100"), md=4, className="mb-3"),
+            ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
+            dbc.Col(dbc.Card([
+                dbc.CardHeader(html.H5("📊 FX Carry Analysis", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardBody([
+                    html.P("Ingest data for FX carry computations.", className="card-text text-white small mb-4"),
+                    dbc.Button("Execute Ingestion", id="dp-fxcarry-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm mt-3"),
+                ])
+            ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
         ], className="mb-4"),
     ], fluid=True, className="p-4")
 
@@ -208,16 +216,16 @@ def _build_static_readiness_table():
             html.Tr([
                 html.Td([
                     html.A(
-                        [tab_name, html.Span(" ↗", className="ms-1 text-primary small")],
+                        [tab_name, html.Span(" ?", className="ms-1 text-info small")],
                         href=route,
                         className="text-white text-decoration-none fw-semibold hover-link"
                     ),
-                    html.Small(f" ({route})", className="text-muted ms-1 font-monospace small")
+                    html.Small(f" ({route})", className="text-white ms-1 font-monospace small")
                 ], className="align-middle"),
-                html.Td(html.Code(f"{db}.{table}", className="text-info bg-dark px-2 py-1 rounded font-monospace border border-secondary border-opacity-50"), className="align-middle"),
+                html.Td(html.Code(f"{db}.{table}", className="text-white bg-black px-2 py-1 rounded font-monospace border border-secondary border-opacity-50"), className="align-middle"),
                 html.Td(
                     dbc.Button(
-                        "⏳ Checking…",
+                        "? Checking�",
                         id=btn_id,
                         color="secondary",
                         size="sm",
@@ -228,7 +236,7 @@ def _build_static_readiness_table():
                     className="align-middle text-center"
                 ),
                 html.Td(
-                    html.Small("Probing data store…", className="text-muted d-block font-monospace small", id=msg_id),
+                    html.Small("Probing data store�", className="text-white d-block font-monospace small", id=msg_id),
                     className="align-middle"
                 ),
             ], id=card_id, className="align-middle border-secondary border-opacity-25")
@@ -236,10 +244,10 @@ def _build_static_readiness_table():
 
     table_header = html.Thead(
         html.Tr([
-            html.Th("Dashboard Function Tab", className="bg-dark text-primary border-secondary py-3 text-uppercase small fw-bold", style={"width": "30%"}),
-            html.Th("Target Database Table", className="bg-dark text-primary border-secondary py-3 text-uppercase small fw-bold", style={"width": "22%"}),
-            html.Th("Data Readiness Status & Action", className="bg-dark text-primary border-secondary py-3 text-uppercase small fw-bold text-center", style={"width": "24%"}),
-            html.Th("Data Presence Detail", className="bg-dark text-primary border-secondary py-3 text-uppercase small fw-bold", style={"width": "24%"}),
+            html.Th("Dashboard Function Tab", className="bg-black text-info border-secondary py-3 text-uppercase small fw-bold", style={"width": "30%"}),
+            html.Th("Target Database Table", className="bg-black text-info border-secondary py-3 text-uppercase small fw-bold", style={"width": "22%"}),
+            html.Th("Data Readiness Status & Action", className="bg-black text-info border-secondary py-3 text-uppercase small fw-bold text-center", style={"width": "24%"}),
+            html.Th("Data Presence Detail", className="bg-black text-info border-secondary py-3 text-uppercase small fw-bold", style={"width": "24%"}),
         ])
     )
 
@@ -279,35 +287,35 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
             result = dao.admin.row_count(database, table)
             count = result.data if result.data is not None else 0
             if count > 0:
-                labels.append(f"🟢 READY — {count:,} rows")
+                labels.append(f"?? READY � {count:,} rows")
                 colors.append("success")
                 disabled_flags.append(False)
-                card_classes.append("align-middle border-secondary border-opacity-25 bg-dark")
+                card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
                 messages.append(
                     f"Last probed: {datetime.datetime.now().strftime('%H:%M:%S')} "
-                    f"· {count:,} active rows"
+                    f"� {count:,} active rows"
                 )
             else:
-                labels.append("🔴 EMPTY — Ingest Now")
+                labels.append("?? EMPTY � Ingest Now")
                 colors.append("danger")
                 disabled_flags.append(False)
-                card_classes.append("align-middle border-secondary border-opacity-25 bg-dark")
+                card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
                 messages.append(
                     f"Table {database}.{table} has 0 rows. Click to trigger ingestion."
                 )
         except Exception as exc: # pylint: disable=broad-exception-caught
             reason = str(exc)[:80]
-            labels.append("⚠️ UNREACHABLE")
+            labels.append("?? UNREACHABLE")
             colors.append("warning")
             disabled_flags.append(True)
-            card_classes.append("align-middle border-secondary border-opacity-25 bg-dark")
+            card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
             messages.append(f"Could not probe {database}.{table}: {reason}")
 
     return labels + colors + disabled_flags + card_classes + messages
 
 
 # ---------------------------------------------------------------------------
-# Callback: Execute buttons + readiness-badge clicks → trigger refresh job
+# Callback: Execute buttons + readiness-badge clicks ? trigger refresh job
 # ---------------------------------------------------------------------------
 @app.callback(
     Output("dp-status-alert", "children"),
@@ -325,7 +333,7 @@ def trigger_pipeline(*args):
     # Resolve which dataset_id to refresh
     dataset_id = _EXEC_DATASET_MAP.get(triggered_id)
     if dataset_id is None:
-        # It was a readiness button — find the exec dataset for that tab key
+        # It was a readiness button � find the exec dataset for that tab key
         for key, _name, _route, _database, table in _TAB_DATASETS:
             if triggered_id == f"readiness-btn-{key}":
                 # Map table name back to a known refresh dataset_id
@@ -344,7 +352,7 @@ def trigger_pipeline(*args):
 
 
 def _table_to_exec_btn(table: str) -> str:
-    """Best-effort map from DB table name → Execute button ID."""
+    """Best-effort map from DB table name ? Execute button ID."""
     _map = {
         "daily_prices":          "dp-prices-btn",
         "ir_curves":             "dp-curves-btn",
@@ -352,8 +360,9 @@ def _table_to_exec_btn(table: str) -> str:
         "macro_scores":          "dp-macro-btn",
         "bond_issuance_calendar":"dp-bonds-btn",
         "commodity_supply_demand":"dp-commodity-btn",
-        "fx_carry_analysis":     "dp-prices-btn",
-        "positioning_gamma_history": "dp-prices-btn",
+        "fx_carry_analysis":     "dp-fxcarry-btn",
+        
+        "positioning_gamma_history": "dp-prices-btn", "fx_forwards": "dp-prices-btn",
     }
     return _map.get(table, "dp-prices-btn")
 

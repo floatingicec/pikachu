@@ -1,13 +1,44 @@
 import dash
 from dash import html, dcc, dash_table
 from dash.dependencies import Input, Output, State
+import traceback
 import dash_bootstrap_components as dbc
 import pandas as pd
 import numpy as np
 import datetime as _dt
 import plotly.graph_objects as go
 
-from src.dash_app.app import app, background_callback_manager
+
+from src.dash_app.app import app, background_callback_manager, cache
+
+@cache.memoize(timeout=300)
+def cached_fetch_fed_funds_futures():
+    return cached_fetch_fed_funds_futures()
+
+@cache.memoize(timeout=300)
+def cached_get_inflation_data():
+    try:
+        return MacroMonitorEngine.get_inflation_wage_data()
+    except AttributeError:
+        # fallback if engine lacks this method in older versions
+        return pd.DataFrame()
+
+@cache.memoize(timeout=300)
+def cached_get_regime_probabilities(lookback_days):
+    return cached_get_regime_probabilities(lookback_days)
+
+@cache.memoize(timeout=300)
+def cached_get_cycle_map_data(lookback_days, country_code):
+    return cached_get_cycle_map_data(lookback_days, country_code)
+
+@cache.memoize(timeout=300)
+def cached_get_fci_data(lookback_days):
+    return cached_get_fci_data(lookback_days)
+
+@cache.memoize(timeout=300)
+def cached_compute_market_drivers(target_asset, window_size):
+    return cached_compute_market_drivers(target_asset, window_size)
+
 from src.dashboard.engines.macro_monitor_engine import MacroMonitorEngine
 from src.data import dao
 from src.dashboard.utils import apply_plotly_theme
@@ -61,7 +92,7 @@ def layout():
 def render_macro_monitor_content(active_tab, cycle_country="US"):
     if active_tab == "tab-macro-data":
         # Fed Funds Data
-        ff_df = MacroMonitorEngine.fetch_fed_funds_futures()
+        ff_df = cached_fetch_fed_funds_futures()
         ff_fig = go.Figure()
         ff_table = html.Div("No data")
         if not ff_df.empty:
@@ -130,7 +161,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             )
             
         # Business Cycle Tracker
-        regime_df = MacroMonitorEngine.get_regime_probabilities(30)
+        regime_df = cached_get_regime_probabilities(30)
         current_phase = (
             regime_df["Dominant_Regime"].iloc[-1]
             if (
@@ -186,7 +217,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                     html.H5("🏦 Fed Funds Implied Policy Rate"),
                     # Empty figures lack layout dimensions. A fixed-height
                     # box prevents Plotly responsive resize feedback.
-                    dcc.Graph(figure=ff_fig, style={"height": "350px"}),
+                    dcc.Graph(figure=ff_fig, style={"height": "350px", "width": "100%", "minHeight": "0"}),
                     html.Div(ff_table, className="mt-3"),
                 ], md=6),
                 dbc.Col([html.H5("📈 Inflation & Wage Monitor"), html.Div(inf_table)], md=6)
@@ -206,7 +237,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         
     elif active_tab == "tab-cycle-map":
         cycle_country = cycle_country or "US"
-        cycle_result = MacroMonitorEngine.get_cycle_map_data(365, country_code=cycle_country)
+        cycle_result = cached_get_cycle_map_data(365, cycle_country)
         summary_df = cycle_result["summary"]
         history_df = cycle_result["history"]
 
@@ -296,8 +327,8 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 className="text-muted"
             ),
             dbc.Row([
-                dbc.Col(dcc.Graph(figure=score_fig), md=5),
-                dbc.Col(dcc.Graph(figure=trend_fig), md=7),
+                dbc.Col(dcc.Graph(figure=score_fig, style={"height": "400px", "width": "100%", "minHeight": "0"}), md=5),
+                dbc.Col(dcc.Graph(figure=trend_fig, style={"height": "400px", "width": "100%", "minHeight": "0"}), md=7),
             ]),
             html.H5("Cycle Evidence"),
             table,
@@ -308,7 +339,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         ])
 
     elif active_tab == "tab-regime-model":
-        regime_df = MacroMonitorEngine.get_regime_probabilities(365)
+        regime_df = cached_get_regime_probabilities(365)
         required_columns = {
             "Recovery",
             "Expansion",
@@ -344,12 +375,12 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 "volatility, and rates history.",
                 className="text-muted",
             ),
-            dcc.Graph(figure=fig),
+            dcc.Graph(figure=fig, style={"height": "400px", "width": "100%", "minHeight": "0"}),
             html.H5(f"Current Dominant Regime: {regime_df['Dominant_Regime'].iloc[-1]}", className="text-info")
         ])
         
     elif active_tab == "tab-fci-model":
-        fci_df = MacroMonitorEngine.get_fci_data(365)
+        fci_df = cached_get_fci_data(365)
         required_columns = {
             "FCI",
             "Short_Rates_Contrib",
@@ -386,7 +417,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 "US-dollar history.",
                 className="text-muted",
             ),
-            dcc.Graph(figure=fig)
+            dcc.Graph(figure=fig, style={"height": "400px", "width": "100%", "minHeight": "0"})
         ])
         
     elif active_tab == "tab-attribution":
@@ -409,7 +440,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             ]),
             html.Div(id="attribution-status", className="mt-3"),
             dcc.Loading(html.Div([
-                dcc.Graph(id="attribution-chart", className="mt-4"),
+                dcc.Graph(id="attribution-chart", className="mt-4", style={"height": "400px", "width": "100%", "minHeight": "0"}),
                 html.H5("Latest Attribution Snapshot", className="mt-4"),
                 html.Div(id="attribution-table")
             ]))
@@ -425,7 +456,7 @@ def decompose_drivers(n_clicks, target_asset, window_size):
         return html.Div(), go.Figure(), html.Div()
         
     try:
-        decomposition_df = MacroMonitorEngine.compute_market_drivers(target_asset, window_size)
+        decomposition_df = cached_compute_market_drivers(target_asset, window_size)
         
         fig = go.Figure()
         for col in decomposition_df.columns:
@@ -460,9 +491,9 @@ def decompose_drivers(n_clicks, target_asset, window_size):
     except Exception as e:
         return (
             dbc.Alert(
-                f"Market driver decomposition is blocked: {str(e)}. "
-                "No synthetic market history was substituted.",
-                color="danger",
+                f"Market driver decomposition is blocked: {str(e)}. No synthetic market history was substituted.",
+                color="danger", className="alert-danger",
+
             ),
             go.Figure(),
             html.Div(),

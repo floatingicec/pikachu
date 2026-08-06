@@ -76,7 +76,7 @@ def render_rates_content(active_tab):
                 ], md=4),
                 dbc.Col([
                     html.Label("Fixed Rate (%)"), dbc.Input(id="irs-rate", type="number", value=3.0, min=-2.0, max=10.0, step=0.1),
-                    html.Label("Currency", className="mt-2"), dcc.Dropdown(id="irs-currency", options=[{"label": x, "value": x} for x in ["USD", "EUR", "GBP"]], value="USD", className="text-dark")
+                    html.Label("Currency", className="mt-2"), dcc.Dropdown(id="irs-currency", options=[{"label": x, "value": x} for x in ["USD", "EUR", "GBP"]], value="USD", className="text-light")
                 ], md=4)
             ]),
             dbc.Button("Price Vanilla Swap", id="irs-price-btn", color="primary", className="mt-4"),
@@ -145,7 +145,7 @@ def render_rates_content(active_tab):
                 dbc.Col([html.H6("Breakeven Curve"), chart_div], md=8),
                 dbc.Col([
                     html.H6("Price ZCIS"),
-                    html.Label("Maturity"), dcc.Dropdown(id="inf-mat", options=[{"label": str(x), "value": x} for x in [1, 2, 5, 10, 30]], value=5, className="text-dark mb-2"),
+                    html.Label("Maturity"), dcc.Dropdown(id="inf-mat", options=[{"label": str(x), "value": x} for x in [1, 2, 5, 10, 30]], value=5, className="text-light mb-2"),
                     html.Label("Notional (M)"), dbc.Input(id="inf-not", type="number", value=10.0, className="mb-2"),
                     html.Label("Fixed Rate (%)"), dbc.Input(id="inf-fix", type="number", value=2.5, className="mb-2"),
                     dbc.Button("Price ZCIS", id="inf-price-btn", color="primary", className="w-100"),
@@ -263,7 +263,7 @@ def render_rates_content(active_tab):
         # We can put historical into a separate callback if desired, but for simplicity here we just show the static
         hist_div = html.Div([
             html.H6("Historical 2s10s Slope (Select Currency)"),
-            dbc.Row([dbc.Col(dcc.Dropdown(id="cycle-hist-ccy", options=[{"label": c, "value": c} for c in currencies], value=currencies[0], className="text-dark"), md=4)]),
+            dbc.Row([dbc.Col(dcc.Dropdown(id="cycle-hist-ccy", options=[{"label": c, "value": c} for c in currencies], value=currencies[0], className="text-light"), md=4)]),
             html.Div(id="cycle-hist-results", className="mt-3")
         ])
         
@@ -399,7 +399,7 @@ def _render_taylor_tab():
                         {"label": "Balanced Approach — α=1.0, β=1.0", "value": "balanced"},
                     ],
                     value="classic",
-                    className="text-dark",
+                    className="text-light",
                     clearable=False,
                 ),
             ], md=4),
@@ -413,7 +413,7 @@ def _render_taylor_tab():
                         {"label": "G7 (7)", "value": "G7"},
                     ],
                     value="",
-                    className="text-dark",
+                    className="text-light",
                     clearable=False,
                 ),
             ], md=3),
@@ -423,7 +423,7 @@ def _render_taylor_tab():
                     id="taylor-country-select",
                     options=country_options,
                     value="US",
-                    className="text-dark",
+                    className="text-light",
                     clearable=False,
                 ),
             ], md=3),

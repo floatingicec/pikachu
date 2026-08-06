@@ -11,7 +11,7 @@ def _load_close_history(
     end,
     *,
     data_access=None,
-    policy="BACKTEST",
+    policy="INTERACTIVE",
 ) -> pd.DataFrame:
     """Load and pivot canonical close history for a complete symbol set."""
     data_access = data_access or dao

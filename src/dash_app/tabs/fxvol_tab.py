@@ -145,8 +145,8 @@ def layout():
             dbc.CardHeader("⚙️ Global FX Controls"),
             dbc.CardBody([
                 dbc.Row([
-                    dbc.Col([html.Label("Universes"), dcc.Dropdown(id="fxv-unis", options=[{"label": u, "value": u} for u in all_unis], value=[all_unis[0]], multi=True, className="text-dark")]),
-                    dbc.Col([html.Label("FX Pairs"), dcc.Dropdown(id="fxv-pairs", options=[{"label": p, "value": p} for p in initial_pairs], value=initial_pairs[:6] if len(initial_pairs)>6 else initial_pairs, multi=True, className="text-dark")]),
+                    dbc.Col([html.Label("Universes"), dcc.Dropdown(id="fxv-unis", options=[{"label": u, "value": u} for u in all_unis], value=[all_unis[0]], multi=True, className="text-light")]),
+                    dbc.Col([html.Label("FX Pairs"), dcc.Dropdown(id="fxv-pairs", options=[{"label": p, "value": p} for p in initial_pairs], value=initial_pairs[:6] if len(initial_pairs)>6 else initial_pairs, multi=True, className="text-light")]),
                     dbc.Col([html.Label("Lookback (days)"), dcc.Slider(id="fxv-lb", min=60, max=730, step=10, value=370, marks={i: str(i) for i in [60, 365, 730]})])
                 ])
             ])
@@ -229,7 +229,7 @@ def _visual_structuring_layout():
         html.P("Build sell-side style option visuals: payoff fan, probability bands, breakeven, multiples, and scenario tables.", className="text-muted"),
         dbc.Row([
             dbc.Col([html.Label("Underlying"), dbc.Input(id="fxv-vs-underlying", value="QQQ.OQ")], width=2),
-            dbc.Col([html.Label("Strategy"), dcc.Dropdown(id="fxv-vs-strategy", options=[{"label": x, "value": x} for x in VISUAL_STRUCTURING_STRATEGIES], value="Call Spread", className="text-dark")], width=3),
+            dbc.Col([html.Label("Strategy"), dcc.Dropdown(id="fxv-vs-strategy", options=[{"label": x, "value": x} for x in VISUAL_STRUCTURING_STRATEGIES], value="Call Spread", className="text-light")], width=3),
             dbc.Col([html.Label("Spot"), dbc.Input(id="fxv-vs-spot", type="number", value=695.33, step=0.01)], width=2),
             dbc.Col([html.Label("Forward"), dbc.Input(id="fxv-vs-forward", type="number", value=702.06, step=0.01)], width=2),
             dbc.Col([html.Label("Tenor Days"), dbc.Input(id="fxv-vs-tenor", type="number", value=92, min=1, step=1)], width=2),
@@ -243,7 +243,7 @@ def _visual_structuring_layout():
             dbc.Col([html.Label(" "), dbc.Button("Build Visual", id="fxv-vs-btn", color="primary", className="w-100")], width=2),
         ], className="g-2 mb-3"),
         dbc.Row([
-            dbc.Col([html.Label("Premium Source"), dcc.Dropdown(id="fxv-vs-premium-source", options=[{"label": x, "value": x} for x in ["Manual", "Model"]], value="Manual", className="text-dark")], width=3),
+            dbc.Col([html.Label("Premium Source"), dcc.Dropdown(id="fxv-vs-premium-source", options=[{"label": x, "value": x} for x in ["Manual", "Model"]], value="Manual", className="text-light")], width=3),
             dbc.Col([html.Label("Domestic Rate (%)"), dbc.Input(id="fxv-vs-r-dom", type="number", value=5.0, step=0.1)], width=3),
             dbc.Col([html.Label("Foreign / Dividend Rate (%)"), dbc.Input(id="fxv-vs-r-for", type="number", value=0.0, step=0.1)], width=3),
         ], className="g-2 mb-3"),
@@ -266,8 +266,8 @@ def render_tab_content(active_tab, pairs, lookback):
             html.H5("Volatility Monitor"),
             html.P("Cross-sectional view of implied vs. realized volatility across tenors.", className="text-muted"),
             dbc.Row([
-                dbc.Col([html.Label("Tenor"), dcc.Dropdown(id="fxv-mon-tenor", options=[{"label": f"{x}M", "value": x} for x in [1,2,3,6,9,12,18,24]], value=1, className="text-dark mb-3")], width=3),
-                dbc.Col([html.Label("Pair for Chart"), dcc.Dropdown(id="fxv-mon-pair", options=[{"label": p, "value": p} for p in pairs], value=pairs[0], className="text-dark mb-3")], width=3)
+                dbc.Col([html.Label("Tenor"), dcc.Dropdown(id="fxv-mon-tenor", options=[{"label": f"{x}M", "value": x} for x in [1,2,3,6,9,12,18,24]], value=1, className="text-light mb-3")], width=3),
+                dbc.Col([html.Label("Pair for Chart"), dcc.Dropdown(id="fxv-mon-pair", options=[{"label": p, "value": p} for p in pairs], value=pairs[0], className="text-light mb-3")], width=3)
             ]),
             dbc.Button("🔄 Compute Vol Monitor", id="fxv-mon-btn", color="primary", className="mb-3"),
             dcc.Loading(html.Div(id="fxv-mon-results"))
@@ -277,10 +277,10 @@ def render_tab_content(active_tab, pairs, lookback):
             html.H5("Relative Value (RV) Monitors"),
             html.P("Cross-sectional RV tools: Forward Vol Grid, Term Structure, Skew, Smile, and Payoffs.", className="text-muted"),
             dbc.Row([
-                dbc.Col([html.Label("Select Pair"), dcc.Dropdown(id="fxv-rv-pair", options=[{"label": p, "value": p} for p in pairs], value=pairs[0], className="text-dark mb-3")], width=4),
+                dbc.Col([html.Label("Select Pair"), dcc.Dropdown(id="fxv-rv-pair", options=[{"label": p, "value": p} for p in pairs], value=pairs[0], className="text-light mb-3")], width=4),
                 dbc.Col([html.Label("Percentile Lookback (Years)"), dcc.Slider(id="fxv-rv-lb", min=1, max=10, step=1, value=5, marks={i: str(i) for i in range(1, 11)})], width=4),
-                dbc.Col([html.Label("Smile Tenor"), dcc.Dropdown(id="fxv-rv-smile-t", options=[{"label": t, "value": t} for t in ["1M", "3M", "6M", "1Y"]], value="1Y", className="text-dark mb-3")], width=2),
-                dbc.Col([html.Label("Skew Tenor"), dcc.Dropdown(id="fxv-rv-skew-t", options=[{"label": t, "value": t} for t in ["1M", "3M", "6M", "1Y"]], value="1Y", className="text-dark mb-3")], width=2),
+                dbc.Col([html.Label("Smile Tenor"), dcc.Dropdown(id="fxv-rv-smile-t", options=[{"label": t, "value": t} for t in ["1M", "3M", "6M", "1Y"]], value="1Y", className="text-light mb-3")], width=2),
+                dbc.Col([html.Label("Skew Tenor"), dcc.Dropdown(id="fxv-rv-skew-t", options=[{"label": t, "value": t} for t in ["1M", "3M", "6M", "1Y"]], value="1Y", className="text-light mb-3")], width=2),
             ]),
             dbc.Button("🔄 Build RV Monitors", id="fxv-rv-btn", color="primary", className="mb-3"),
             dcc.Loading(html.Div(id="fxv-rv-results"))
@@ -290,7 +290,7 @@ def render_tab_content(active_tab, pairs, lookback):
             html.H5("Vol-Carry Monitor"),
             html.P("Analyze static carry vs implied volatility costs.", className="text-muted"),
             dbc.Row([
-                dbc.Col([html.Label("Tenor (months)"), dcc.Dropdown(id="fxv-vc-tenor", options=[{"label": f"{x}M", "value": x} for x in [1,2,3,6,9]], value=3, className="text-dark mb-3")], width=4)
+                dbc.Col([html.Label("Tenor (months)"), dcc.Dropdown(id="fxv-vc-tenor", options=[{"label": f"{x}M", "value": x} for x in [1,2,3,6,9]], value=3, className="text-light mb-3")], width=4)
             ]),
             dbc.Button("🔄 Compute Vol-Carry", id="fxv-vc-btn", color="primary", className="mb-3"),
             dcc.Loading(html.Div(id="fxv-vc-results"))
@@ -300,7 +300,7 @@ def render_tab_content(active_tab, pairs, lookback):
             html.H5("Volatility Cone"),
             html.P("Term structure of volatility vs historical percentiles.", className="text-muted"),
             dbc.Row([
-                dbc.Col([html.Label("Select Pair"), dcc.Dropdown(id="fxv-cone-pair", options=[{"label": p, "value": p} for p in pairs], value=pairs[0], className="text-dark mb-3")], width=4)
+                dbc.Col([html.Label("Select Pair"), dcc.Dropdown(id="fxv-cone-pair", options=[{"label": p, "value": p} for p in pairs], value=pairs[0], className="text-light mb-3")], width=4)
             ]),
             dbc.Button("🔄 Generate Cone", id="fxv-cone-btn", color="primary", className="mb-3"),
             dcc.Loading(html.Div(id="fxv-cone-results"))
@@ -328,7 +328,7 @@ def render_tab_content(active_tab, pairs, lookback):
         return html.Div([
             html.H5("Microstructure (Liquidity & Order Book)"),
             dbc.Row([
-                dbc.Col([html.Label("Select Pair"), dcc.Dropdown(id="fxv-micro-pair", options=[{"label": p, "value": p} for p in pairs], value=pairs[0], className="text-dark mb-3")], width=4),
+                dbc.Col([html.Label("Select Pair"), dcc.Dropdown(id="fxv-micro-pair", options=[{"label": p, "value": p} for p in pairs], value=pairs[0], className="text-light mb-3")], width=4),
                 dbc.Col([html.Label("Lookback Days"), dbc.Input(id="fxv-micro-lb", type="number", value=30, min=5, max=90)], width=4)
             ]),
             dbc.Button("?? Analyze Microstructure", id="fxv-micro-btn", color="primary", className="mb-3"),
@@ -345,7 +345,7 @@ def render_tab_content(active_tab, pairs, lookback):
         return html.Div([
             html.H5("Correlation Matrix"),
             dbc.Row([
-                dbc.Col([html.Label("Metric"), dcc.Dropdown(id="fxv-corr-mode", options=[{"label": "Spot Returns", "value": "spot"}, {"label": "Implied Vol Changes", "value": "vol"}], value="spot", className="text-dark mb-3")], width=4)
+                dbc.Col([html.Label("Metric"), dcc.Dropdown(id="fxv-corr-mode", options=[{"label": "Spot Returns", "value": "spot"}, {"label": "Implied Vol Changes", "value": "vol"}], value="spot", className="text-light mb-3")], width=4)
             ]),
             dbc.Button("?? Compute Correlation", id="fxv-corr-btn", color="primary", className="mb-3"),
             dcc.Loading(html.Div(id="fxv-corr-results"))

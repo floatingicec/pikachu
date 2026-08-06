@@ -22,7 +22,7 @@ from .storage import (
     RawStore,
     SnapshotStore,
 )
-from .types import DataLineage, DataResult, DataStatus, DataWarning, RefreshJobResult
+from .types import DataInvalidError, DataUnavailableError, DataStatus, DataLineage, DataResult, DataWarning, RefreshJobResult
 
 
 def _utc_now() -> datetime:
@@ -131,8 +131,8 @@ class QueryCoordinator:
             current = self._canonical_store.read_history(request)
         except Exception as exc:
             current = None
-            warning = DataWarning(
-                code="CANONICAL_READ_FAILED",
+            from src.data.access.types import DataWarning
+            warning = DataWarning(code="CANONICAL_READ_FAILED",
                 message=f"canonical read failed; attempting provider recovery: {exc}",
                 severity="critical",
             )
@@ -162,6 +162,30 @@ class QueryCoordinator:
             else None
         )
         fallback_report = current_report if fallback is not None else None
+
+        if str(request.policy) == "INTERACTIVE":
+            if fallback is not None and fallback_report is not None:
+                result = self._version_result(fallback, request, now, fallback_report)
+                if prior_warnings:
+                    from src.data.access.types import _replace_result
+                    return _replace_result(
+                        result, result.status,
+                        tuple(prior_warnings) + result.warnings, correlation_id,
+                    )
+                return result
+            from src.data.access.types import DataWarning
+            return DataResult(
+                dataset_id=contract.dataset_id,
+                data=pd.DataFrame(),
+                status=DataStatus.UNAVAILABLE,
+                freshness_seconds=None,
+                missing=request.symbols,
+                warnings=tuple(prior_warnings) + (DataWarning("INTERACTIVE_FETCH_BLOCKED", "Provider fetch skipped for interactive policy", "info"),),
+                lineage=(),
+                snapshot_id=None,
+                correlation_id=correlation_id,
+            )
+
         key = self._request_key(contract, request)
         with self._lock:
             flight = self._flights.get(key)
@@ -217,7 +241,7 @@ class QueryCoordinator:
             raise TypeError("request must be a RefreshRequest")
         started_at = self._now()
         job_id = uuid.uuid4().hex
-        supported_datasets = {"market.daily_prices", "macro.indicators", "pricing.swaption_vol_cube", "curves.ir_curves", "bonds.issuance.calendar", "commodity.futures_curves", "positioning.cot"}
+        supported_datasets = {"market.daily_prices", "macro.indicators", "pricing.swaption_vol_cube", "curves.ir_curves", "bonds.issuance.calendar", "commodity.futures_curves", "positioning.cot", "fx.carry_analysis", "analytics.fx_carry.history"}
         if request.dataset_id not in supported_datasets:
             return RefreshJobResult(
                 job_id=job_id,

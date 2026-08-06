@@ -32,15 +32,15 @@ layout = html.Div([
     dbc.Row([
         dbc.Col([
             html.Label("Region"),
-            dcc.Dropdown(id="curve-region", value="All", className="text-dark")
+            dcc.Dropdown(id="curve-region", value="All", className="text-light")
         ], md=2),
         dbc.Col([
             html.Label("Currency"),
-            dcc.Dropdown(id="curve-currency", value="All", className="text-dark")
+            dcc.Dropdown(id="curve-currency", value="All", className="text-light")
         ], md=2),
         dbc.Col([
             html.Label("Curve Type"),
-            dcc.Dropdown(id="curve-type", multi=True, className="text-dark")
+            dcc.Dropdown(id="curve-type", multi=True, className="text-light")
         ], md=3),
         dbc.Col([
             html.Label("Search"),
@@ -56,11 +56,11 @@ layout = html.Div([
     dbc.Row([
         dbc.Col([
             html.Label("Select Curve"),
-            dcc.Dropdown(id="curve-select", className="text-dark")
+            dcc.Dropdown(id="curve-select", className="text-light")
         ], md=8),
         dbc.Col([
             html.Label("As of Date"),
-            dcc.Dropdown(id="curve-date", className="text-dark")
+            dcc.Dropdown(id="curve-date", className="text-light")
         ], md=4)
     ], className="mb-4"),
     
@@ -71,7 +71,7 @@ layout = html.Div([
     dbc.Row([
         dbc.Col([
             html.Label("Compare with date"),
-            dcc.Dropdown(id="curve-compare-date", className="text-dark")
+            dcc.Dropdown(id="curve-compare-date", className="text-light")
         ], md=4)
     ], className="mb-4"),
     html.Div(id="curve-compare-content")
@@ -225,7 +225,7 @@ def render_curve_snapshot(curve_key, date_str):
             dbc.Col([html.H5("Tenor Rates"), table], md=3),
             dbc.Col([
                 html.H5("Curve Shape"),
-                dcc.Graph(figure=fig, style={"height": "450px"}),
+                dcc.Graph(figure=fig, style={"height": "450px", "width": "100%", "minHeight": "0"}),
             ], md=9)
         ])
     ])
@@ -316,12 +316,12 @@ def render_curve_comparison(curve_key, date_str, compare_date_str):
             dbc.Col([html.H5("Difference"), table], md=4),
             dbc.Col([
                 html.H5("Comparison Plot"),
-                dcc.Graph(figure=fig2, style={"height": "450px"}),
+                dcc.Graph(figure=fig2, style={"height": "450px", "width": "100%", "minHeight": "0"}),
             ], md=8)
         ])
         
     return html.Div([
         html.H5("Comparison Plot"),
-        dcc.Graph(figure=fig2, style={"height": "450px"}),
+        dcc.Graph(figure=fig2, style={"height": "450px", "width": "100%", "minHeight": "0"}),
     ])
 

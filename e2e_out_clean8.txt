@@ -1,0 +1,42 @@
+
+--- Testing /equity ---
+Errors on /equity: 1
+ - Navigation/Test Exception: Page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:8050/equity
+Call log:
+  - navigating to "http://127.0.0.1:8050/equity", waiting until "load"
+
+
+--- Testing /fx-carry ---
+Errors on /fx-carry: 1
+ - Navigation/Test Exception: Page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:8050/fx-carry
+Call log:
+  - navigating to "http://127.0.0.1:8050/fx-carry", waiting until "load"
+
+
+--- Testing /rates ---
+Errors on /rates: 1
+ - Navigation/Test Exception: Page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:8050/rates
+Call log:
+  - navigating to "http://127.0.0.1:8050/rates", waiting until "load"
+
+
+--- Testing /commodity ---
+Errors on /commodity: 1
+ - Navigation/Test Exception: Page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:8050/commodity
+Call log:
+  - navigating to "http://127.0.0.1:8050/commodity", waiting until "load"
+
+
+--- Testing /macro-monitor ---
+Errors on /macro-monitor: 1
+ - Navigation/Test Exception: Page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:8050/macro-monitor
+Call log:
+  - navigating to "http://127.0.0.1:8050/macro-monitor", waiting until "load"
+
+
+--- Testing /data-ingestion ---
+Errors on /data-ingestion: 1
+ - Navigation/Test Exception: Page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:8050/data-ingestion
+Call log:
+  - navigating to "http://127.0.0.1:8050/data-ingestion", waiting until "load"
+

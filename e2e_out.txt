@@ -1,0 +1,146 @@
+
+--- Testing /equity ---
+Found 20 buttons
+Clicking button: DATA HUB
+Clicking button: EQUITIES
+Clicking button: RATES
+Clicking button: FX
+Clicking button: ANALYSIS: MACRO CONTEXT
+Clicking button: ANALYSIS: MARKET EVIDENCE
+Clicking button: PLANNING: IDEA SOURCING
+Clicking button: PLANNING: TRADE DESIGN & RISK
+Clicking button: PLANNING: VALIDATION
+Clicking button: COMMODITIES
+Clicking button: AI
+Clicking button: OTHER ENGINES
+Clicking button: SYSTEM (DASH-ONLY LINKS)
+Clicking button: Comprehensive PM Briefing
+Clicking button: Generate Daily Analysis Report
+Found 1 text inputs
+Typing in input 0
+/equity passed cleanly.
+
+--- Testing /fx-carry ---
+Found 35 buttons
+Clicking button: DATA HUB
+Clicking button: EQUITIES
+Clicking button: RATES
+Clicking button: FX
+Clicking button: ANALYSIS: MACRO CONTEXT
+Clicking button: ANALYSIS: MARKET EVIDENCE
+Clicking button: PLANNING: IDEA SOURCING
+Clicking button: PLANNING: TRADE DESIGN & RISK
+Clicking button: PLANNING: VALIDATION
+Clicking button: COMMODITIES
+Clicking button: AI
+Clicking button: OTHER ENGINES
+Clicking button: SYSTEM (DASH-ONLY LINKS)
+Clicking button: Refresh Data
+Found 1 text inputs
+Typing in input 0
+Errors on /fx-carry: 2
+ - Console error: Error: Callback failed: the server did not respond.
+    at v (http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_0m1784110537.min.js:2:163513)
+
+--- Testing /rates ---
+Found 15 buttons
+Clicking button: DATA HUB
+Clicking button: EQUITIES
+Clicking button: RATES
+Clicking button: FX
+Clicking button: ANALYSIS: MACRO CONTEXT
+Clicking button: ANALYSIS: MARKET EVIDENCE
+Clicking button: PLANNING: IDEA SOURCING
+Clicking button: PLANNING: TRADE DESIGN & RISK
+Clicking button: PLANNING: VALIDATION
+Clicking button: COMMODITIES
+Clicking button: AI
+Clicking button: OTHER ENGINES
+Clicking button: SYSTEM (DASH-ONLY LINKS)
+Clicking button: USD
+Clicking button: Price Vanilla Swap
+Found 0 text inputs
+/rates passed cleanly.
+
+--- Testing /commodity ---
+Found 21 buttons
+Clicking button: DATA HUB
+Clicking button: EQUITIES
+Clicking button: RATES
+Clicking button: FX
+Clicking button: ANALYSIS: MACRO CONTEXT
+Clicking button: ANALYSIS: MARKET EVIDENCE
+Clicking button: PLANNING: IDEA SOURCING
+Clicking button: PLANNING: TRADE DESIGN & RISK
+Clicking button: PLANNING: VALIDATION
+Clicking button: COMMODITIES
+Clicking button: AI
+Clicking button: OTHER ENGINES
+Clicking button: SYSTEM (DASH-ONLY LINKS)
+Clicking button: WTI
+Failed to click button 13
+Found 0 text inputs
+Errors on /commodity: 4
+ - Console error: Error: Callback failed: the server did not respond.
+    at v (http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_0m1784110537.min.js:2:163513)
+
+--- Testing /macro-monitor ---
+Found 14 buttons
+Clicking button: DATA HUB
+Clicking button: EQUITIES
+Clicking button: RATES
+Clicking button: FX
+Clicking button: ANALYSIS: MACRO CONTEXT
+Clicking button: ANALYSIS: MARKET EVIDENCE
+Clicking button: PLANNING: IDEA SOURCING
+Clicking button: PLANNING: TRADE DESIGN & RISK
+Clicking button: PLANNING: VALIDATION
+Clicking button: COMMODITIES
+Clicking button: AI
+Clicking button: OTHER ENGINES
+Clicking button: SYSTEM (DASH-ONLY LINKS)
+Clicking button: United States
+Failed to click button 13
+Found 0 text inputs
+Errors on /macro-monitor: 5
+ - Console error: Error: Callback failed: the server did not respond.
+    at v (http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_0m1784110537.min.js:2:163513)
+
+--- Testing /data-ingestion ---
+Found 27 buttons
+Clicking button: DATA HUB
+Clicking button: EQUITIES
+Clicking button: RATES
+Clicking button: FX
+Clicking button: ANALYSIS: MACRO CONTEXT
+Clicking button: ANALYSIS: MARKET EVIDENCE
+Clicking button: PLANNING: IDEA SOURCING
+Clicking button: PLANNING: TRADE DESIGN & RISK
+Clicking button: PLANNING: VALIDATION
+Clicking button: COMMODITIES
+Clicking button: AI
+Clicking button: OTHER ENGINES
+Clicking button: SYSTEM (DASH-ONLY LINKS)
+Failed to click button 13
+Failed to click button 14
+Failed to click button 15
+Failed to click button 16
+Failed to click button 17
+Failed to click button 18
+Failed to click button 19
+Failed to click button 20
+Clicking button: Execute Ingestion
+Clicking button: Execute Ingestion
+Failed to click button 22
+Clicking button: Execute Ingestion
+Failed to click button 23
+Clicking button: Execute Ingestion
+Failed to click button 24
+Clicking button: Execute Ingestion
+Failed to click button 25
+Clicking button: Execute Ingestion
+Failed to click button 26
+Found 0 text inputs
+Errors on /data-ingestion: 6
+ - Console error: Error: Callback failed: the server did not respond.
+    at v (http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_0m1784110537.min.js:2:163513)

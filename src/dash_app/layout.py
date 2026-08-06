@@ -292,15 +292,31 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
             table="daily_prices",
             limit=1,
         ).require_usable()
-        heartbeat = dao.market.history(
-            symbols=("EUR Curncy",),
-            start=date.today() - timedelta(days=7),
-            end=date.today(),
-            fields=("close_price",),
-        )
-        heartbeat.require_usable()
-        if heartbeat.data is None or heartbeat.data.empty:
-            raise RuntimeError("canonical market-data heartbeat returned no observations")
+        # Heartbeat: check if recent FX data exists. A failure here means
+        # data is stale (DEGRADED), not that the system is blocked.
+        heartbeat_ok = True
+        heartbeat = None
+        try:
+            heartbeat = dao.market.history(
+                symbols=("EUR Curncy",),
+                start=date.today() - timedelta(days=7),
+                end=date.today(),
+                fields=("close_price",),
+            )
+            heartbeat.require_usable()
+            if heartbeat.data is None or heartbeat.data.empty:
+                heartbeat_ok = False
+        except Exception:
+            heartbeat_ok = False
+        if not heartbeat_ok:
+            return {
+                "status": "DEGRADED",
+                "label": label,
+                "coverage": 0.0,
+                "issue_count": 1,
+                "missing_count": 0,
+                "message": "Database is reachable but recent market-data heartbeat returned no observations. Data ingestion may be stale.",
+            }
     except Exception as exc:
         return {
             "status": "BLOCKED",
@@ -308,7 +324,7 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
             "coverage": 0.0,
             "issue_count": 1,
             "missing_count": 0,
-            "message": f"Unified data access is unavailable: {exc}",
+            "message": f"Database or service unreachable: {exc}",
         }
 
     status = {

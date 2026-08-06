@@ -19,7 +19,7 @@ def _market_history(symbols, *, days: int, data_access=None):
         start=date.today() - timedelta(days=days),
         end=date.today(),
         fields=("close_price",),
-        policy=AccessPolicy.ANALYSIS,
+        policy=AccessPolicy.INTERACTIVE,
     ).require_usable()
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         raise RuntimeError("Canonical equity market history is empty")

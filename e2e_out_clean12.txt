@@ -1,0 +1,44 @@
+
+--- Testing /equity ---
+Found 7 buttons
+Clicking button: Comprehensive PM Briefing
+Clicking button: Generate Daily Analysis Report
+Found 1 text inputs
+Typing in input 0
+/equity passed cleanly.
+
+--- Testing /fx-carry ---
+Found 22 buttons
+Clicking button: Refresh Data
+Found 0 text inputs
+/fx-carry passed cleanly.
+
+--- Testing /rates ---
+Found 2 buttons
+Clicking button: USD
+Clicking button: Price Vanilla Swap
+Found 0 text inputs
+/rates passed cleanly.
+
+--- Testing /commodity ---
+Found 8 buttons
+Clicking button: WTI
+Found 0 text inputs
+/commodity passed cleanly.
+
+--- Testing /macro-monitor ---
+Found 1 buttons
+Clicking button: United States
+Failed to click button 0
+Found 0 text inputs
+Errors on /macro-monitor: 10
+ - Console error: Error: Callback failed: the server did not respond.
+    at v (http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_0m1784110537.min.js:2:163513)
+ - Console error: Failed to load resource: net::ERR_CONNECTION_RESET
+
+--- Testing /data-ingestion ---
+Errors on /data-ingestion: 1
+ - Navigation/Test Exception: Page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:8050/data-ingestion
+Call log:
+  - navigating to "http://127.0.0.1:8050/data-ingestion", waiting until "load"
+

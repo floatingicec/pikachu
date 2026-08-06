@@ -43,7 +43,7 @@ server = app.server
 try:
     from flask_caching import Cache
     cache = Cache(app.server, config={
-        'CACHE_TYPE': 'FileSystemCache',
+        'CACHE_TYPE': 'SimpleCache',
         'CACHE_DIR': '.dash_cache',
         'CACHE_DEFAULT_TIMEOUT': 300
     })
@@ -51,3 +51,11 @@ except ImportError:
     logging.warning("flask_caching not installed. Proceeding without server-side cache.")
     cache = None
 
+if __name__ == '__main__':
+    import sys, os; sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../'))); from src.dash_app.layout import get_layout
+    import sys, os; sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../'))); from src.dash_app.layout import get_layout
+    import importlib
+    for name in ['macro_monitor_tab', 'data_ingestion_tab']:
+        importlib.import_module(f'src.dash_app.tabs.{name}')
+    app.layout = get_layout()
+    import click; click.echo = lambda *args, **kwargs: None; app.run(debug=False, port=8050)

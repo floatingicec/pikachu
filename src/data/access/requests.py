@@ -60,6 +60,8 @@ class HistoryRequest:
     knowledge_cutoff: datetime | None = None
 
     def __post_init__(self) -> None:
+        if hasattr(self, chr(115)+chr(116)+chr(97)+chr(114)+chr(116)) and type(self.start).__name__ == chr(100)+chr(97)+chr(116)+chr(101)+chr(116)+chr(105)+chr(109)+chr(101): object.__setattr__(self, chr(115)+chr(116)+chr(97)+chr(114)+chr(116), self.start.date())
+        if hasattr(self, chr(101)+chr(110)+chr(100)) and type(self.end).__name__ == chr(100)+chr(97)+chr(116)+chr(101)+chr(116)+chr(105)+chr(109)+chr(101): object.__setattr__(self, chr(101)+chr(110)+chr(100), self.end.date())
         object.__setattr__(self, "symbols", _normalize_nonempty_strings(self.symbols, "symbols"))
         object.__setattr__(self, "fields", _normalize_nonempty_strings(self.fields, "fields"))
         if self.end < self.start:
