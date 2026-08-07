@@ -157,6 +157,21 @@ _REFERENCE_PROJECTS: tuple[dict[str, Any], ...] = (
         "fit_for_project": "Signal Radar, seasonality scans, RV screens, and fast strategy validation.",
         "status": "Research acceleration reference",
     },
+    {
+        "name": "Awesome Systematic Trading",
+        "repository": "gerrymanoim/awesome-systematic-trading",
+        "url": "https://github.com/gerrymanoim/awesome-systematic-trading",
+        "category": "Curated Lists",
+        "why_useful": "A comprehensive, community-maintained catalogue of open-source systematic trading libraries, datasets, blogs, and learning resources.",
+        "borrowable_patterns": [
+            "library discovery",
+            "dataset catalogue",
+            "strategy taxonomy",
+            "community resource index",
+        ],
+        "fit_for_project": "Discovering new data sources, libraries, and strategy ideas across all asset classes.",
+        "status": "Discovery reference",
+    },
 )
 
 
