@@ -40,9 +40,9 @@ class DeMarkEngine:
 
     @classmethod
     def run_demark_analysis(cls, df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict] | None:
-        close_vals = df["close_price"].values.astype(float)
-        high_vals = df["high_price"].values.astype(float)
-        low_vals = df["low_price"].values.astype(float)
+        close_vals = df["close_price"].values.apply(pd.to_numeric, errors='coerce')
+        high_vals = df["high_price"].values.apply(pd.to_numeric, errors='coerce')
+        low_vals = df["low_price"].values.apply(pd.to_numeric, errors='coerce')
 
         if len(close_vals) < 10:
             return None

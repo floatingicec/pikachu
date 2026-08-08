@@ -573,7 +573,7 @@ def update_options_pricer_spot(pair):
     State("ql-curve-interp", "value"),
     State("ql-curve-data-source", "value"),
     State("ql-curve-manual-table", "data"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def run_curve_builder(n_clicks, ccy, interp_label, data_source, manual_rows):
     try:
@@ -610,7 +610,7 @@ def run_curve_builder(n_clicks, ccy, interp_label, data_source, manual_rows):
     State("ql-fwd-turns", "value"),
     State("ql-fwd-spot-shock", "value"),
     State("ql-fwd-rate-shock", "value"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def run_fwd_scan(n_clicks, pair, imply, turns, spot_shock, rate_shock):
     try:
@@ -651,7 +651,7 @@ def run_fwd_scan(n_clicks, pair, imply, turns, spot_shock, rate_shock):
     State("ql-opt-div", "value"),
     State("ql-opt-vol-source", "value"),
     State("ql-store-vol-surface", "data"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def run_options_pricer(n_clicks, spot, strike, opt_type, exercise, expiry, vol, rf, div, vol_source, surface_data):
     try:
@@ -686,7 +686,7 @@ def run_options_pricer(n_clicks, spot, strike, opt_type, exercise, expiry, vol, 
     State("ql-vol-rf", "value"),
     State("ql-vol-div", "value"),
     State("ql-vol-include-10d", "value"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def fetch_vol_surface(n_clicks, pair, tenor, spot, expiry, rf, div, include_10d):
     try:
@@ -705,7 +705,7 @@ def fetch_vol_surface(n_clicks, pair, tenor, spot, expiry, rf, div, include_10d)
     State("ql-iv-expiry", "date"),
     State("ql-iv-type", "value"),
     State("ql-iv-rf", "value"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def solve_implied_vol(n_clicks, market_price, spot, strike, expiry, opt_type, rf):
     try:
@@ -723,7 +723,7 @@ def solve_implied_vol(n_clicks, market_price, spot, strike, expiry, opt_type, rf
     Output("ql-xpair-fig", "figure"),
     Input("ql-xpair-scan-btn", "n_clicks"),
     State("ql-xpair-pairs", "value"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def run_cross_pair_callback(n_clicks, pairs_text):
     try:
@@ -770,7 +770,7 @@ def run_cross_pair_callback(n_clicks, pairs_text):
     State("ql-roll-target", "value"),
     State("ql-roll-roll", "value"),
     State("ql-roll-lookback", "value"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def run_roll_monitor(n_clicks, pair, target, roll, lookback):
     try:

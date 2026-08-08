@@ -184,8 +184,8 @@ class FxForwardsCurveHubAdapter:
             structure_key=structure_key,
             label=structure_key,
             as_of_date=as_of_date,
-            x_points=curve_df["tenor_years"].astype(float).tolist(),
-            y_points=curve_df[value_column].astype(float).tolist(),
+            x_points=curve_df["tenor_years"].apply(pd.to_numeric, errors='coerce').tolist(),
+            y_points=curve_df[value_column].apply(pd.to_numeric, errors='coerce').tolist(),
             point_labels=curve_df["tenor"].astype(str).tolist(),
             series_name=series_name,
             meta={

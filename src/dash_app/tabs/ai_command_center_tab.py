@@ -201,7 +201,7 @@ def update_ai_cmd(active_tab, draft_clicks, flow_clicks, hypo_clicks, preset_nam
     [Output("ai-preset-info", "children"), Output("ai-tools-select", "value")],
     Input("ai-preset-select", "value"),
     State("ai-tools-select", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def update_preset_info(preset_name, current_tools):
     if not preset_name: return html.Div(), current_tools

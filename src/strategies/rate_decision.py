@@ -24,7 +24,11 @@ class RateDecisionEngine:
             end=end,
             fields=("close_price",),
         ).require_usable()
+        # DAO returns pivoted (wide) format; normalise to long/tidy
         required = {"trade_date", "symbol", "close_price"}
+        if not required.issubset(frame.columns):
+            from src.data.access import pivoted_to_long
+            frame = pivoted_to_long(frame)
         missing = sorted(required.difference(frame.columns))
         if missing:
             raise RuntimeError(
@@ -47,6 +51,95 @@ class RateDecisionEngine:
                 "Canonical rates inputs are incomplete: " + ", ".join(absent)
             )
         return latest
+
+    
+    def calculate_meeting_probabilities(self, rate_source: str = "FF") -> pd.DataFrame:
+        """
+        Merges futures prices (Fed Funds or SOFR) with FOMC meeting dates to 
+        calculate implied probability of hikes/cuts at specific meetings.
+        """
+        # Fetch futures
+        prefix = "FF" if rate_source == "FF" else "SFR" 
+        tickers = [f"{prefix}{i} Comdty" for i in range(1, 13)]
+        try:
+            latest_futures = self._latest_prices(tickers)
+        except Exception as e:
+            print(f"Error fetching futures for {rate_source}: {e}")
+            return pd.DataFrame()
+            
+        if latest_futures.empty:
+            return pd.DataFrame()
+            
+        # Fetch meetings
+        meetings_df = self.get_cb_meeting_dates()
+        
+        # Format futures data
+        data = []
+        current_date = dt.date.today()
+        for i, ticker in enumerate(tickers):
+            if ticker in latest_futures.index:
+                px = float(latest_futures.loc[ticker])
+                implied_rate = 100.0 - px
+                contract_month = (current_date.replace(day=1) + pd.DateOffset(months=i))
+                data.append({
+                    "Contract": f"{prefix}{i+1}",
+                    "Month": contract_month,
+                    "Price": px,
+                    "Implied Rate (%)": implied_rate
+                })
+        
+        fut_df = pd.DataFrame(data)
+        if fut_df.empty:
+            return fut_df
+            
+        if meetings_df.empty or "event_date" not in meetings_df.columns:
+            # Fallback to simple months if no exact meeting dates available
+            fut_df["Month"] = fut_df["Month"].dt.strftime("%Y-%b")
+            front_rate = fut_df["Implied Rate (%)"].iloc[0]
+            fut_df["Cuts/Hikes (bps)"] = (fut_df["Implied Rate (%)"] - front_rate) * 100
+            fut_df["Cuts/Hikes (bps)"] = fut_df["Cuts/Hikes (bps)"].round(1)
+            return fut_df
+            
+        # Filter for FOMC meetings
+        fomc_meetings = meetings_df[meetings_df["cb_code"] == "US"].copy()
+        if fomc_meetings.empty:
+            # Just use whatever meetings are there if 'US' cb_code isn't explicitly used
+            fomc_meetings = meetings_df.copy()
+            
+        fomc_meetings["event_date"] = pd.to_datetime(fomc_meetings["event_date"])
+        
+        # Merge futures and meetings by month
+        results = []
+        base_rate = fut_df["Implied Rate (%)"].iloc[0]
+        
+        for _, meeting in fomc_meetings.iterrows():
+            m_date = meeting["event_date"]
+            if m_date < pd.Timestamp(current_date):
+                continue
+                
+            # Find matching future contract for this meeting's month
+            m_month_start = pd.Timestamp(m_date.year, m_date.month, 1)
+            matching_futs = fut_df[fut_df["Month"] == m_month_start]
+            
+            if not matching_futs.empty:
+                impl_rate = matching_futs.iloc[0]["Implied Rate (%)"]
+                
+                # Simplified probability calc: Change in bps / 25 bps
+                # For a true step function, you'd use (days in month / days after meeting) * change, 
+                # but this is a solid approximation for now.
+                bps_change = (impl_rate - base_rate) * 100
+                num_cuts_hikes = bps_change / 25.0
+                
+                results.append({
+                    "Meeting Date": m_date.strftime("%Y-%m-%d"),
+                    "Contract": matching_futs.iloc[0]["Contract"],
+                    "Implied Rate (%)": round(impl_rate, 3),
+                    "Cumul. Change (bps)": round(bps_change, 1),
+                    "Implied Moves (25bps)": round(num_cuts_hikes, 2)
+                })
+                
+        res_df = pd.DataFrame(results)
+        return res_df
 
     def get_cme_fedwatch_probs(self) -> pd.DataFrame:
         """
@@ -110,20 +203,44 @@ class RateDecisionEngine:
             
         try:
             latest = self._latest_prices(all_tickers)
-                
+            
             data = []
-            for year_label, metrics in dot_tickers.items():
-                mid = float(latest.loc[metrics["Mid"]])
-                high = float(latest.loc[metrics["High"]])
-                low = float(latest.loc[metrics["Low"]])
-                
+            for label, ticker_dict in dot_tickers.items():
+                mid = float(latest.get(ticker_dict["Mid"], 0))
+                high = float(latest.get(ticker_dict["High"], 0))
+                low = float(latest.get(ticker_dict["Low"], 0))
                 data.append({
-                    "Year": year_label,
-                    "Median": mid,
+                    "Year": label,
+                    "Mid": mid,
                     "High": high,
                     "Low": low
                 })
-            return pd.DataFrame(data).dropna(how='all', subset=['Median', 'High', 'Low'])
+                
+            return pd.DataFrame(data)
+            
         except Exception as e:
             logger.error(f"Error fetching FOMC dots: {e}")
+            return pd.DataFrame()
+
+    def get_cb_meeting_dates(self) -> pd.DataFrame:
+        """
+        Fetches upcoming central bank meeting dates.
+        """
+        try:
+            res = self._data_access.datasets.load("macro.cb_meeting_dates", filters={"limit": 50})
+            if hasattr(res, "require_usable"):
+                df = res.require_usable()
+            else:
+                df = res
+            if df is None or df.empty:
+                return pd.DataFrame()
+                
+            # Filter for future dates or sort
+            if "event_date" in df.columns:
+                df["event_date"] = pd.to_datetime(df["event_date"])
+                df = df.sort_values("event_date")
+                
+            return df
+        except Exception as e:
+            print(f"Error fetching CB meeting dates: {e}")
             return pd.DataFrame()

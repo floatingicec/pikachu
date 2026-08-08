@@ -34,14 +34,9 @@ Specialized agents are available in `src/agents/`. Use them proactively during d
 
 | Task | Agent | When |
 |------|-------|------|
-| New feature / refactor | `planner` | Before writing code |
-| Any code change | `code-reviewer` | After writing code |
-| Python code | `python-reviewer` | After writing Python |
 | Strategy / signal / backtest | `mle-reviewer` | After writing quant logic |
 | Data pipelines / SQL | `database-reviewer` | After writing data code |
 | Auth / API / secrets | `security-reviewer` | Before any commit |
-| New feature | `tdd-guide` | Before writing code |
-| Build fails | `build-error-resolver` | When errors occur |
 | Cleanup dead code | `refactor-cleaner` | During maintenance |
 
 ### How to Invoke an Agent
@@ -55,14 +50,9 @@ Task → description: "Review macro strategy code"
 
 ### Agent Summary
 
-- **planner**: Breaks down features into steps with file paths, dependencies, and risk
-- **code-reviewer**: Security, quality, Pythonic patterns checklist
-- **python-reviewer**: PEP 8, type hints, pandas/NumPy best practices
 - **mle-reviewer**: Backtest integrity, look-ahead bias, signal quality, Sharpe/Calmar metrics
 - **database-reviewer**: Query optimization, schema design for market/position data
 - **security-reviewer**: Secrets scanning, OWASP Top 10, financial data handling
-- **tdd-guide**: Write tests first, 80%+ coverage, edge cases
-- **build-error-resolver**: Fix Python/build errors with minimal changes
 - **refactor-cleaner**: Remove dead code, consolidate duplicates
 
 ## Workflow

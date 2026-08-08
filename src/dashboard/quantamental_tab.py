@@ -84,7 +84,7 @@ def render_quantamental_tab():
                             df_assets = df_assets.ffill().dropna()
                             
                             # Calculate rolling betas (Simplified proxy logic)
-                            returns = df_assets.pct_change().dropna()
+                            returns = df_assets.ffill().pct_change().dropna()
                             # Ensure columns exist
                             if all(t in returns.columns for t in proxy_tickers):
                                 # Rolling window

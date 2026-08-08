@@ -195,7 +195,7 @@ def load_db_records(n_clicks, date_str):
     Output("bfix-sync-output", "children"),
     Input("bfix-sync-btn", "n_clicks"),
     State("bfix-db-date", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def sync_bbg_prices(n_clicks, date_str):
     if not date_str:

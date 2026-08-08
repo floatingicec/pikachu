@@ -331,7 +331,7 @@ def generate_ai_alert(n_clicks, portfolio_id, news_input):
         State("portfolio-select", "value"),
         State("portfolio-stress-select", "value", allow_optional=True),
     ],
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def run_portfolio_stress_test(n_clicks, portfolio_id, scen_val):
     if not n_clicks: return dash.no_update

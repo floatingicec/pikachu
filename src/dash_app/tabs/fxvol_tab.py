@@ -1069,7 +1069,7 @@ def compute_microstructure(n_clicks, pair, lookback_days):
         df_vp = df_weekdays.copy()
         df_vp['price_bin'] = pd.cut(df_vp['close_price'], bins=50)
         vol_profile = df_vp.groupby('price_bin', observed=True)['volume'].sum().reset_index()
-        vol_profile['bin_mid'] = vol_profile['price_bin'].apply(lambda x: x.mid).astype(float)
+        vol_profile['bin_mid'] = vol_profile['price_bin'].apply(lambda x: x.mid).apply(pd.to_numeric, errors='coerce')
         
         poc_idx = vol_profile['volume'].idxmax()
         poc_price = vol_profile.loc[poc_idx, 'bin_mid']
@@ -1198,7 +1198,10 @@ def compute_rv_monitors(n_clicks, pair, lookback, smile_t, skew_t):
     try:
         analyzer = get_analyzer()
         lookback_days = int(lookback * 365) if (lookback and lookback <= 10) else (lookback or 370)
-        curve_df = analyzer.get_vol_curve_data(pair, [1, 2, 3, 6, 9, 12], lookback_days)
+        smile_tenor_int = int(smile_t) if smile_t and str(smile_t).isdigit() else 1
+        
+        # Build vol curve and structure using selected tenors
+        curve_df = analyzer.get_vol_curve_data(pair, [smile_tenor_int, 2, 3, 6, 9, 12], lookback_days)
         struct_df = analyzer.compute_curve_structure([pair], lookback=lookback_days)
         
         if curve_df.empty and struct_df.empty:
@@ -1207,7 +1210,7 @@ def compute_rv_monitors(n_clicks, pair, lookback, smile_t, skew_t):
         import plotly.graph_objects as go
         from plotly.subplots import make_subplots
         
-        fig = make_subplots(rows=1, cols=2, subplot_titles=(f"{pair} Vol Term Structure", f"{pair} FVA Curve Z-Scores"))
+        fig = make_subplots(rows=1, cols=2, subplot_titles=(f"{pair} Vol Term Structure ({smile_t}M Smile)", f"{pair} FVA Curve Z-Scores ({skew_t} Skew)"))
         
         if not curve_df.empty and "Tenor" in curve_df.columns:
             if "Implied Vol" in curve_df.columns and curve_df["Implied Vol"].notnull().any():
@@ -1238,7 +1241,7 @@ def compute_rv_monitors(n_clicks, pair, lookback, smile_t, skew_t):
                 html.Div([
                     html.Span("Calculation Status: ", className="fw-bold me-2"),
                     dbc.Badge("SUCCESS", color="success", className="me-2"),
-                    html.Span(f"Built Relative Value term structure and FVA Z-Scores for {pair} (Lookback: {lookback_days}d). Source: pikachu_v2 SQL DB and cache.", className="text-light small")
+                    html.Span(f"Built Relative Value term structure ({smile_t}M smile) & FVA Z-Scores ({skew_t} skew) for {pair} (Lookback: {lookback_days}d).", className="text-light small")
                 ])
             ],
             color="dark",

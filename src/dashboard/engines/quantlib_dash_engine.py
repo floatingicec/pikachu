@@ -205,7 +205,7 @@ def run_cross_pair_scan_backend(pairs_text):
     best_carry_pair = ""
     best_carry_value = None
     if "Best Carry (%)" in df.columns and df["Best Carry (%)"].notna().any():
-        idx = df["Best Carry (%)"].astype(float).idxmax()
+        idx = df["Best Carry (%)"].apply(pd.to_numeric, errors='coerce').idxmax()
         best_carry_pair = str(df.loc[idx, "Pair"])
         best_carry_value = float(df.loc[idx, "Best Carry (%)"])
     return {

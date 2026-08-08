@@ -1,7 +1,7 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 # -*- coding: utf-8 -*-
 """
-positioning_engine.py — CFTC COT Positioning & Crowded Trade Detector
+positioning_engine.py â€” CFTC COT Positioning & Crowded Trade Detector
 
 Provides:
   1. CFTC Commitment of Traders (COT) data via the unified DAO
@@ -45,6 +45,10 @@ def _canonical_close_history(
         end=end.date() if hasattr(end, "date") else end,
         fields=("close_price",),
     ).require_usable()
+        # DAO returns pivoted (wide) format; normalise to long/tidy
+    if not {"trade_date", "symbol", "close_price"}.issubset(frame.columns):
+        from src.data.access import pivoted_to_long
+        frame = pivoted_to_long(frame)
     required = {"trade_date", "symbol", "close_price"}
     missing = sorted(required.difference(frame.columns))
     if missing:
@@ -230,7 +234,7 @@ class PositioningEngine:
         self._data_access = data_access or dao
         self._cache: Dict[str, pd.DataFrame] = {}
 
-    # ─── COT Data Fetching ───────────────────────────────────────────────
+    # â”€â”€â”€ COT Data Fetching â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     def fetch_cot_data(self, currencies: List[str] = None,
                        lookback_days: int = None) -> Dict[str, pd.DataFrame]:
@@ -372,7 +376,7 @@ class PositioningEngine:
             result[commodity] = cot_df
         return result
 
-    # ─── Positioning Snapshots ───────────────────────────────────────────
+    # â”€â”€â”€ Positioning Snapshots â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     def get_fx_positioning(self, currencies: List[str] = None) -> List[PositioningSnapshot]:
         """
@@ -481,7 +485,7 @@ class PositioningEngine:
             return pd.DataFrame()
         return data[ccy]
 
-    # ─── Dealer Gamma Exposure Proxy ─────────────────────────────────────
+    # â”€â”€â”€ Dealer Gamma Exposure Proxy â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     def get_gamma_exposure(self, currencies: List[str] = None,
                            lookback_days: int = 365) -> List[GammaExposure]:
@@ -491,8 +495,8 @@ class PositioningEngine:
         
         Where T = 1/12 (1-month options horizon).
         
-        High gamma = dealers are long gamma → price will be pinned (mean-reverting).
-        Low gamma = dealers are short gamma → price will accelerate (trending).
+        High gamma = dealers are long gamma â†’ price will be pinned (mean-reverting).
+        Low gamma = dealers are short gamma â†’ price will accelerate (trending).
         """
         if currencies is None:
             currencies = list(COT_TICKERS.keys())

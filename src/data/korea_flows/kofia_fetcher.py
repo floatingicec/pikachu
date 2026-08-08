@@ -27,12 +27,33 @@ def fetch_customer_deposits_ecos(start_date: str, end_date: str) -> pd.DataFrame
         logger.error(f"Failed to fetch customer deposits via BOK: {e}")
         return pd.DataFrame()
 
+
+def _get_insecure_session() -> requests.Session:
+    import ssl
+    import urllib3
+    from requests.adapters import HTTPAdapter
+    
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    ctx.options |= ssl.OP_NO_TLSv1 | ssl.OP_NO_TLSv1_1
+    
+    class CustomSSLAdapter(HTTPAdapter):
+        def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+            pool_kwargs['ssl_context'] = ctx
+            super().init_poolmanager(connections, maxsize, block, **pool_kwargs)
+            
+    session = requests.Session()
+    session.mount('https://', CustomSSLAdapter())
+    session.verify = False
+    return session
+    
 def fetch_margin_balance_freesis(start_date: str, end_date: str) -> pd.DataFrame:
     """
     Fetch credit loan balance (신용거래 융자 잔고) via KOFIA FreeSIS WebSquare interface.
     Requires WebSquare session initialization if fetching live from freesis.kofia.or.kr.
     """
-    session = requests.Session()
+    session = _get_insecure_session()
     session.headers.update({
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         "Referer": "https://freesis.kofia.or.kr/stat/FreeSIS.do",

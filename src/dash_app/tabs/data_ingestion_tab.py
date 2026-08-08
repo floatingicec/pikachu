@@ -114,7 +114,7 @@ def layout():
             dbc.Col(
                 dbc.Card(dbc.CardBody([
                     html.Small("REFRESH CONTRACTS", className="text-white fw-bold d-block mb-1"),
-                    html.H4("7 Pipelines", className="fw-bold text-warning mb-0"),
+                    html.H4("7 Pipelines", className="fw-bold text-warning opacity-100 mb-0"),
                 ]), className="bg-black border-secondary text-white shadow-sm"),
                 md=3, className="mb-3"
             ),
@@ -291,25 +291,20 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
                 colors.append("success")
                 disabled_flags.append(False)
                 card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
-                messages.append(
-                    f"Last probed: {datetime.datetime.now().strftime('%H:%M:%S')} "
-                    f"� {count:,} active rows"
-                )
+                messages.append(html.Span(f"Last probed: {datetime.datetime.now().strftime('%H:%M:%S')}  {count:,} active rows", className="text-light opacity-100"))
             else:
                 labels.append("?? EMPTY � Ingest Now")
                 colors.append("danger")
                 disabled_flags.append(False)
                 card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
-                messages.append(
-                    f"Table {database}.{table} has 0 rows. Click to trigger ingestion."
-                )
+                messages.append(html.Span(f"Table {database}.{table} has 0 rows. Click to trigger ingestion.", className="text-light opacity-100"))
         except Exception as exc: # pylint: disable=broad-exception-caught
             reason = str(exc)[:80]
             labels.append("?? UNREACHABLE")
             colors.append("warning")
             disabled_flags.append(True)
             card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
-            messages.append(f"Could not probe {database}.{table}: {reason}")
+            messages.append(html.Span(f"Could not probe {database}.{table}: {reason}", className="text-warning opacity-100"))
 
     return labels + colors + disabled_flags + card_classes + messages
 
@@ -322,7 +317,7 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
     [Input(btn_id, "n_clicks") for btn_id in _EXEC_DATASET_MAP]
     + [Input(f"readiness-btn-{key}", "n_clicks") for key, *_ in _TAB_DATASETS],
     State("dp-symbols", "value"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def trigger_pipeline(*args):
     """Trigger the data ingestion pipeline based on the clicked execute button."""
@@ -395,4 +390,5 @@ def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()
         color="success" if successful else "warning",
         className="mb-3 border-secondary shadow-sm",
     )
+
 

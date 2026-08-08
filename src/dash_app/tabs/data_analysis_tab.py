@@ -179,17 +179,20 @@ DA_STORE = dcc.Store(id="da-data-store")
     State("da-database", "value"),
     State("da-table", "value"),
     State("da-limit", "value"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def load_data(n_clicks, source, db_name, table_name, limit):
     if source == "db":
         if not db_name or not table_name:
             return None, dbc.Alert("Select a database and table.", color="warning")
-        df = dao.admin.browse(
-            database=db_name,
-            table=table_name,
-            limit=limit or 2000,
-        ).require_usable()
+        try:
+            df = dao.admin.browse(
+                database=db_name,
+                table=table_name,
+                limit=limit or 2000,
+            ).require_usable()
+        except Exception as e:
+            return None, dbc.Alert(f"Database query failed or data unavailable: {e}", color="danger")
         if df.empty:
             return None, dbc.Alert("No data returned from DataHub.", color="warning")
         msg = dbc.Alert(f"Loaded {len(df)} rows from {db_name}.{table_name} via DataHub.", color="success")
@@ -366,7 +369,7 @@ def render_analysis_controls(analysis_type):
     State("da-stress-shocks", "value"),
     State("da-jpy-vol-z", "value"),
     State("da-jpy-px-pct", "value"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def run_analysis(var_clicks, event_clicks, mom_clicks, stress_clicks, jpy_clicks,
                  store_data, var_periods, var_confidence,
@@ -482,3 +485,4 @@ def run_analysis(var_clicks, event_clicks, mom_clicks, stress_clicks, jpy_clicks
         return dbc.Alert(f"Analysis failed: {e}\n{traceback.format_exc()}", color="danger")
 
     return html.Div()
+

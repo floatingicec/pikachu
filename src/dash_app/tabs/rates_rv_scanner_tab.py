@@ -1,4 +1,4 @@
-﻿import dash
+import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
 import pandas as pd
@@ -136,17 +136,118 @@ def compute_rates_rv(n_clicks, currency, curve_key, lookback, forward_months):
     )
     plot_div = dcc.Graph(figure=fig)
 
+
+    import datetime as dt
+    # Format dataframe for display
+    display_df = snapshot.copy()
+    
+    # Insert End Date
+    today = dt.date.today()
+    display_df.insert(1, "End Date", display_df["Tenor"].apply(lambda x: (today + dt.timedelta(days=_parse_tenor_to_days(x))).strftime('%Y-%m-%d')))
+    
+    for c in display_df.columns:
+        if "bp" in c or "Z-Score" in c or "Live" in c:
+            display_df[c] = display_df[c].round(4)
+            
+    table = dash_table.DataTable(
+        data=display_df.to_dict('records'),
+        columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in display_df.columns
+        ],
+        style_table={'overflowX': 'auto', 'maxHeight': '500px', 'overflowY': 'auto'},
+        style_cell={'textAlign': 'left'},
+        style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
+        style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
+        sort_action="native",
+        filter_action="native",
+        style_data_conditional=[
+            {'if': {'filter_query': '{Z-Score} > 1.5', 'column_id': 'Z-Score'}, 'color': '#ff1744', 'fontWeight': 'bold'},
+            {'if': {'filter_query': '{Z-Score} < -1.5', 'column_id': 'Z-Score'}, 'color': '#00c853', 'fontWeight': 'bold'}
+        ]
+    )
+    
+    # Scatter plot: Z-Score
+    fig = go.Figure()
+    colors = ["#ff1744" if z > 1.5 else "#00c853" if z < -1.5 else "#78909c" for z in snapshot["Z-Score"]]
+    fig.add_trace(go.Bar(
+        x=snapshot["Tenor"], 
+        y=snapshot["Z-Score"],
+        marker_color=colors
+    ))
+    fig.add_hline(y=1.5, line_dash="dash", line_color="#ff1744")
+    fig.add_hline(y=-1.5, line_dash="dash", line_color="#00c853")
+    fig.update_layout(
+        title=f"{currency} Curve Dislocations",
+        xaxis_title="Tenor",
+        yaxis_title="Z-Score",
+        height=450,
+        template="plotly_dark"
+    )
+    plot_div = dcc.Graph(figure=fig)
+
     metrics = dbc.Row([
         dbc.Col(dbc.Card(dbc.CardBody([html.Small("TOTAL TENORS", className="text-muted"), html.H4(len(snapshot))])), width=4),
         dbc.Col(dbc.Card(dbc.CardBody([html.Small("EXTREME RECEIVE (Z > 1.5)", className="text-muted"), html.H4(len(snapshot[snapshot["Z-Score"] > 1.5]))])), width=4),
         dbc.Col(dbc.Card(dbc.CardBody([html.Small("EXTREME PAY (Z < -1.5)", className="text-muted"), html.H4(len(snapshot[snapshot["Z-Score"] < -1.5]))])), width=4),
     ], className="mb-4")
 
+    # Carry & Roll-down table
+    carry_roll_table = None
+    if not carry_roll.empty:
+        carry_df = carry_roll.copy()
+        for c in carry_df.columns:
+            if carry_df[c].dtype in ['float64', 'float32']:
+                carry_df[c] = carry_df[c].round(4)
+        carry_roll_table = html.Div([
+            html.Br(),
+            html.H5("Carry and Roll-down"),
+            dash_table.DataTable(
+                data=carry_df.to_dict('records'),
+                columns=[{"name": i, "id": i} for i in carry_df.columns],
+                style_table={'overflowX': 'auto', 'maxHeight': '350px', 'overflowY': 'auto'},
+                style_cell={'textAlign': 'left'},
+                style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
+                style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
+                sort_action="native",
+                filter_action="native"
+            )
+        ])
+
+    # Actionable Candidates section
+    candidates_section = None
+    if not candidates.empty:
+        cand_df = candidates.copy()
+        for c in cand_df.columns:
+            if cand_df[c].dtype in ['float64', 'float32']:
+                cand_df[c] = cand_df[c].round(4)
+        candidates_section = html.Div([
+            html.Br(),
+            html.H5("Actionable Candidates (|Z| > 1.5)", className="text-warning"),
+            dash_table.DataTable(
+                data=cand_df.to_dict('records'),
+                columns=[{"name": i, "id": i} for i in cand_df.columns],
+                style_table={'overflowX': 'auto', 'maxHeight': '300px', 'overflowY': 'auto'},
+                style_cell={'textAlign': 'left'},
+                style_header={'backgroundColor': 'rgb(40, 20, 20)', 'color': 'white'},
+                style_data={'backgroundColor': 'rgb(60, 40, 40)', 'color': 'white'},
+                sort_action="native",
+                filter_action="native"
+            ),
+            dbc.Alert(f"Found {len(cand_df)} actionable candidate(s). These candidates are active for the Trade Idea Funnel.", color="success", className="mt-2")
+        ])
+    else:
+        candidates_section = html.Div([
+            html.Br(),
+            dbc.Alert("No observations exceed the current 1.5 z-score threshold.", color="info", className="mt-2")
+        ])
+
     return html.Div([
         metrics,
         plot_div,
         html.Br(),
         html.H5("Outright & Curve RV Snapshot"),
-        table
+        table,
+        carry_roll_table if carry_roll_table else html.Div(),
+        candidates_section
     ])
-

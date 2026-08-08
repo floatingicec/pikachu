@@ -1,4 +1,4 @@
-from typing import Optional, Any
+﻿from typing import Optional, Any
 import pandas as pd
 import numpy as np
 from datetime import datetime, time
@@ -95,6 +95,10 @@ def update_bfix_db(target_date: Optional[Any] = None, *, data_access=None):
         end=target_date,
         fields=("close_price",),
     ).require_usable()
+        # DAO returns pivoted (wide) format; normalise to long/tidy
+    if not {"trade_date", "symbol", "close_price"}.issubset(frame.columns):
+        from src.data.access import pivoted_to_long
+        frame = pivoted_to_long(frame)
     required = {"trade_date", "symbol", "close_price"}
     required_market_tickers = {
         ticker for ticker_pair in tickers_map.values() for ticker in ticker_pair.values()
@@ -312,13 +316,13 @@ def compute_cfets_parity(prev_close: float, prev_mid: float, cfets_stable: float
     Compute CFETS parity using the 3-component model (all internal calculations in basis points).
 
     Formula:
-        ΔParity (bps) = Market_Factor + Basket_Factor + CCF
+        Î”Parity (bps) = Market_Factor + Basket_Factor + CCF
 
     Where:
-        Market_Factor (bps) = (Close_t-1 - Parity_t-1) × weight_a × 10000
-        Basket_Factor (bps) = (CFETS_stable - Parity_t-1) × weight_b × beta
+        Market_Factor (bps) = (Close_t-1 - Parity_t-1) Ã— weight_a Ã— 10000
+        Basket_Factor (bps) = (CFETS_stable - Parity_t-1) Ã— weight_b Ã— beta
         Predicted_Parity    = Parity_t-1 + (Market_Factor + Basket_Factor) / 10000
-        CCF (bps)           = (target_parity - Predicted_Parity) × 10000 (if target provided)
+        CCF (bps)           = (target_parity - Predicted_Parity) Ã— 10000 (if target provided)
 
     Args:
         prev_close: Previous day close price
@@ -361,10 +365,10 @@ def compute_cfets_parity(prev_close: float, prev_mid: float, cfets_stable: float
 def calculate_ccf(prev_close: float, prev_mid: float, basket_change_bps: float,
                   beta: float, lambda_ccf: float) -> float:
     """
-    Calculate Counter-Cyclical Factor (CCF / 逆周期因子).
+    Calculate Counter-Cyclical Factor (CCF / é€†å‘¨æœŸå› å­).
 
     Formula:
-        CCF = (Close_t-1 - Mid_t-1 - Basket_Change × beta / 10000) / lambda_ccf
+        CCF = (Close_t-1 - Mid_t-1 - Basket_Change Ã— beta / 10000) / lambda_ccf
 
     Args:
         prev_close: Previous day close

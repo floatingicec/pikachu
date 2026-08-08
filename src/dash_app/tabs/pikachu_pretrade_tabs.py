@@ -160,7 +160,7 @@ def layout():
     Output("pos-heatmap-output", "children"),
     Input("pos-fetch-btn", "n_clicks"),
     State("pos-ccy-dropdown", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def fetch_pos_heatmap(n_clicks, currencies):
     if not n_clicks: return dash.no_update
@@ -221,7 +221,7 @@ def fetch_pos_heatmap(n_clicks, currencies):
     Input("pos-ts-btn", "n_clicks"),
     State("pos-ts-ccy", "value"),
     State("pos-ts-lb", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def fetch_pos_ts(n_clicks, ccy, lb):
     if not n_clicks: return dash.no_update
@@ -264,7 +264,7 @@ def fetch_pos_ts(n_clicks, ccy, lb):
     Output("pos-gamma-output", "children"),
     Input("pos-gamma-btn", "n_clicks"),
     State("pos-gamma-ccy", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def fetch_pos_gamma(n_clicks, ccys):
     if not n_clicks: return dash.no_update
@@ -317,7 +317,7 @@ def fetch_pos_gamma(n_clicks, ccys):
     State("ep-event", "value"),
     State("ep-assets", "value"),
     State("ep-lb", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def fetch_ep_summary(n_clicks, event, assets, lb):
     if not n_clicks: return dash.no_update
@@ -373,7 +373,7 @@ def fetch_ep_summary(n_clicks, event, assets, lb):
     State("ep-fan-event", "value"),
     State("ep-fan-asset", "value"),
     State("ep-fan-lb", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def fetch_ep_fan(n_clicks, event, asset, lb):
     if not n_clicks: return dash.no_update
@@ -422,7 +422,7 @@ def fetch_ep_fan(n_clicks, event, asset, lb):
     Input("ep-rel-btn", "n_clicks"),
     State("ep-rel-event", "value"),
     State("ep-rel-yrs", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def fetch_ep_rel(n_clicks, event, yrs):
     if not n_clicks: return dash.no_update

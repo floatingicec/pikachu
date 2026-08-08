@@ -159,11 +159,11 @@ def _render_correlation_heatmap(
         st.info("Insufficient data for correlation heatmap (need 21+ days).")
         return
 
-    returns = pd.DataFrame({"CFETS": index.pct_change()})
+    returns = pd.DataFrame({"CFETS": index.ffill().pct_change()})
     symbol_map = CFETSEngine._get_symbol_map()
     for ccy in symbol_map:
         if ccy in valid.columns:
-            returns[ccy] = valid[ccy].pct_change()
+            returns[ccy] = valid[ccy].ffill().pct_change()
     returns = returns.dropna()
 
     recent = returns.tail(21)

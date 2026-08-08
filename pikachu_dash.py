@@ -1,4 +1,4 @@
-import os, logging, warnings
+﻿import os, logging, warnings
 from pathlib import Path
 
 try:
@@ -70,7 +70,7 @@ from src.dash_app.tabs import cb_policy_tab, bond_issuance_tab, trade_scanner_ta
 from src.dash_app.tabs import database_tab, data_ingestion_tab, variable_workshop_tab, pdf_to_md_tab, obsidian_tab, vision_quant_tab, bfix_tab
 from src.dash_app.tabs import data_analysis_tab
 
-app.layout = get_layout()
+app.layout = get_layout
 
 
 def _dash_debug_enabled():
@@ -309,5 +309,5 @@ if __name__ == '__main__':
 
     # Use the WSGI server directly so the entrypoint does not emit Flask's
     # development-server warning while retaining threaded callback handling.
-    http_server = make_server("0.0.0.0", port, app.server, threaded=False)
+    http_server = make_server("0.0.0.0", port, app.server, threaded=True)
     http_server.serve_forever()

@@ -432,7 +432,7 @@ class PortfolioEngine:
         if px is None or px.empty:
             return df.assign(Marginal_VaR=0.0)
 
-        rets = px.pct_change().dropna(how="all")
+        rets = px.ffill().pct_change().dropna(how="all")
         if rets.empty:
             return df.assign(Marginal_VaR=0.0)
 
@@ -514,7 +514,7 @@ class PortfolioEngine:
         if px is None or px.empty:
             return df.assign(Delta=0.0, Beta=0.0, Theta_Drift=0.0, Vega=0.0)
 
-        rets = px.pct_change().dropna(how="all")
+        rets = px.ffill().pct_change().dropna(how="all")
         bench = rets[bench_ticker] if bench_ticker in rets.columns else None
 
         out_rows = []
@@ -612,7 +612,7 @@ class PortfolioEngine:
         except Exception:
             return pd.DataFrame()
             
-        rets = px.pct_change().dropna(how="all").fillna(0.0)
+        rets = px.ffill().pct_change().dropna(how="all").fillna(0.0)
         
         mu = rets.mean() * 252
         cov = rets.cov() * 252

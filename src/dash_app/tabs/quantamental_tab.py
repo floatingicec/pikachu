@@ -110,7 +110,7 @@ def layout():
 @callback(
     Output("q-vintage-output", "children"),
     Input("q-vintage-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def compute_vintage(n_clicks):
     start_date = dt.datetime.now() - dt.timedelta(days=365 * 3)
@@ -138,7 +138,7 @@ def compute_vintage(n_clicks):
     Input("q-beta-btn", "n_clicks"),
     State("q-beta-asset", "value"),
     State("q-beta-lookback", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def compute_macro_betas(n_clicks, ticker, lookback):
     end_date = dt.datetime.now()
@@ -156,7 +156,7 @@ def compute_macro_betas(n_clicks, ticker, lookback):
             return html.Div("No data available.", className="text-warning")
             
         df_assets = df_assets.ffill().dropna()
-        returns = df_assets.pct_change().dropna()
+        returns = df_assets.ffill().pct_change().dropna()
         
         if all(t in returns.columns for t in proxy_tickers):
             window = 60
@@ -181,7 +181,7 @@ def compute_macro_betas(n_clicks, ticker, lookback):
 @callback(
     Output("q-rank-output", "children"),
     Input("q-rank-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def compute_rankings(n_clicks):
     countries = {

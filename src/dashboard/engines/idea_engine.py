@@ -178,14 +178,14 @@ class IdeaEngine:
                 ])
             df = pd.DataFrame(data)
             # Normalize column types
-            df["entry_price"] = df["entry_price"].astype(float)
-            df["current_price"] = df["current_price"].astype(float)
-            df["target_price"] = df["target_price"].astype(float)
-            df["stop_loss"] = df["stop_loss"].astype(float)
-            df["realized_pnl"] = df["realized_pnl"].astype(float)
+            df["entry_price"] = df["entry_price"].apply(pd.to_numeric, errors='coerce')
+            df["current_price"] = df["current_price"].apply(pd.to_numeric, errors='coerce')
+            df["target_price"] = df["target_price"].apply(pd.to_numeric, errors='coerce')
+            df["stop_loss"] = df["stop_loss"].apply(pd.to_numeric, errors='coerce')
+            df["realized_pnl"] = df["realized_pnl"].apply(pd.to_numeric, errors='coerce')
             df["status"] = df["status"].str.lower()
             if "strike" in df.columns:
-                df["strike"] = df["strike"].astype(float)
+                df["strike"] = df["strike"].apply(pd.to_numeric, errors='coerce')
             else:
                 df["strike"] = 0.0
             if "expiry" not in df.columns:

@@ -245,7 +245,7 @@ def update_funnel(n_clicks):
     State("tif-audit-status", "value"),
     State("tif-audit-filter", "value"),
     State("tif-audit-note", "value"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def update_audit_status(n_clicks, selected_rows, table_data, status, status_filter, review_note):
     if not selected_rows:

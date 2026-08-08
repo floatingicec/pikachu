@@ -41,7 +41,7 @@ def compute_corr_matrix(
     df.columns = list(series_dict.keys())
 
     # Correlate % changes, not levels
-    returns = df.pct_change().dropna()
+    returns = df.ffill().pct_change().dropna()
 
     # Hist correlation — full period
     hist_corr = returns.corr()

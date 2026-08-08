@@ -186,7 +186,7 @@ def load_monitor_data(_load_trigger, _fetch_status):
         Output("monitor-fetch-trigger", "data"),
     ],
     Input("monitor-fetch-btn", "n_clicks"),
-    prevent_initial_call=True,
+    prevent_initial_call='initial_duplicate',
 )
 def trigger_fetch(n_clicks):
     if not n_clicks:
@@ -206,7 +206,7 @@ def trigger_fetch(n_clicks):
 @app.callback(
     Output("monitor-fetch-status", "children"),
     Input("monitor-fetch-trigger", "data"),
-    prevent_initial_call=True,
+    prevent_initial_call='initial_duplicate',
 )
 def execute_fetch(trigger_data):
     if not trigger_data:
@@ -235,7 +235,7 @@ def execute_fetch(trigger_data):
     Output("monitor-summary", "className"),
     Input("monitor-datatable", "selected_row_ids"),
     State("monitor-datatable", "data"),
-    prevent_initial_call=True,
+    prevent_initial_call='initial_duplicate',
 )
 def handle_table_edits(selected_ids, data):
     if data is None or selected_ids is None:

@@ -213,7 +213,7 @@ def render_transform_save(universes, custom_vars):
     State("new-uni-input", "value"),
     State("uni-mgr-select", "options"),
     State("uni-mgr-select", "value"),
-    prevent_initial_call=True
+    prevent_initial_call='initial_duplicate'
 )
 def create_universe(n_clicks, new_name, options, current_val):
     if not new_name:
@@ -235,7 +235,7 @@ def create_universe(n_clicks, new_name, options, current_val):
     Output("uni-mgr-select", "value", allow_duplicate=True),
     Input("delete-uni-btn", "n_clicks"),
     State("uni-mgr-select", "value"),
-    prevent_initial_call=True
+    prevent_initial_call='initial_duplicate'
 )
 def delete_universe(n_clicks, selected_uni):
     if not selected_uni or selected_uni == "Custom":
@@ -257,7 +257,7 @@ def delete_universe(n_clicks, selected_uni):
     Input("add-ticker-btn", "n_clicks"),
     Input({"type": "rm-ticker-btn", "index": ALL}, "n_clicks"),
     State("new-ticker-input", "value"),
-    prevent_initial_call=False
+    prevent_initial_call='initial_duplicate'
 )
 def update_ticker_list(selected_uni, add_clicks, rm_clicks, new_ticker):
     ctx = callback_context
@@ -309,7 +309,7 @@ def update_ticker_list(selected_uni, add_clicks, rm_clicks, new_ticker):
 @app.callback(
     Output("uni-mgr-snapshot", "children"),
     Input("uni-mgr-select", "value"),
-    prevent_initial_call=False
+    prevent_initial_call='initial_duplicate'
 )
 def load_snapshot(selected_uni):
     if not selected_uni:
@@ -405,7 +405,7 @@ def update_chart_tickers(selected_uni, universes, custom_vars):
     State("chart-exp-lookback", "value"),
     State("chart-exp-norm", "value"),
     State("chart-exp-log", "value"),
-    prevent_initial_call=True
+    prevent_initial_call='initial_duplicate'
 )
 def render_explorer_chart(n_clicks, selected_tickers, lb_days, normalize, log_scale):
     if not selected_tickers:
@@ -514,7 +514,7 @@ def render_tx_params(tx_type):
     State("tx-fwd", "value"),
     State("tx-wlo", "value"),
     State("tx-whi", "value"),
-    prevent_initial_call=True
+    prevent_initial_call='initial_duplicate'
 )
 def preview_transformation(n_clicks, base_ticker, tx_type, period, short_p, long_p, fwd, wlo, whi):
     if not base_ticker or not tx_type:
@@ -581,7 +581,7 @@ def preview_transformation(n_clicks, base_ticker, tx_type, period, short_p, long
     State("tx-fwd", "value"),
     State("tx-wlo", "value"),
     State("tx-whi", "value"),
-    prevent_initial_call=False # Run once to load the table
+    prevent_initial_call='initial_duplicate' # Run once to load the table
 )
 def save_custom_var(n_clicks, save_name, target_uni, series_data, base_ticker, tx_type, period, short_p, long_p, fwd, wlo, whi):
     msg = html.Div()

@@ -50,7 +50,7 @@ def layout():
     Output("vision-preview", "children"),
     Input("vision-upload", "contents"),
     State("vision-upload", "filename"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def update_preview(contents, filename):
     if contents is None:
@@ -69,7 +69,7 @@ from src.dash_app.app import background_callback_manager
     State("vision-prompt", "value"),
     background=True,
     manager=background_callback_manager,
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def analyze_image(n_clicks, contents, prompt):
     if not contents:

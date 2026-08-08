@@ -71,7 +71,7 @@ layout = html.Div([
     html.Hr(),
     
     dbc.Button("Load / Refresh Scores", id="macro-scoring-refresh", color="primary", className="mb-3"),
-    html.Div(id="macro-scoring-status", className="mb-3"),
+    dcc.Loading(html.Div(id="macro-scoring-status", className="mb-3")),
     dcc.Store(id="macro-scoring-store"),
     
     dbc.Tabs([
@@ -81,13 +81,13 @@ layout = html.Div([
         dbc.Tab(label="📊 Detailed Breakdown", tab_id="tab-details"),
     ], id="macro-scoring-tabs", active_tab="tab-leaderboard"),
     
-    html.Div(id="macro-scoring-tab-content", className="mt-4")
+    dcc.Loading(html.Div(id="macro-scoring-tab-content", className="mt-4"))
 ])
 
 @app.callback(
     [Output("macro-scoring-status", "children"), Output("macro-scoring-store", "data")],
     [Input("macro-scoring-refresh", "n_clicks")],
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def fetch_macro_scores(n_clicks):
     try:
@@ -293,7 +293,7 @@ def render_tab_content(active_tab, data):
     [Output("macro-scoring-leaderboard-chart", "figure"), Output("macro-scoring-leaderboard-table", "children")],
     [Input("macro-scoring-region-filter", "value")],
     [State("macro-scoring-store", "data")],
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def update_leaderboard(selected_regions, data):
     if not data or not selected_regions:
@@ -340,7 +340,7 @@ def update_leaderboard(selected_regions, data):
     Output("macro-scoring-radar-chart", "figure"),
     [Input("radar-country-a", "value"), Input("radar-country-b", "value")],
     [State("macro-scoring-store", "data")],
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def update_radar(country_a, country_b, data):
     if not data or not country_a or not country_b:
@@ -385,3 +385,4 @@ def update_radar(country_a, country_b, data):
     )
     
     return fig_radar
+

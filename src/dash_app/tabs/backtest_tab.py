@@ -236,7 +236,7 @@ def render_params(strategy, search=None):
     running=[
         (Output("bt-run-btn", "disabled"), True, False),
     ],
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 
 def run_backtest_callback(n_clicks, symbol, start_date, end_date, strategy_name, mode, capital, comm_bps, param_values, param_ids, param_str_values, param_str_ids):
@@ -372,7 +372,7 @@ def run_backtest_callback(n_clicks, symbol, start_date, end_date, strategy_name,
     Input("bt-run-btn", "n_clicks"),
     State("bt-symbol", "value"), State("bt-start", "value"), State("bt-end", "value"), 
     State("bt-strategy", "value"), State("bt-capital", "value"), State("bt-comm", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def save_bt_state(n_clicks, symbol, start, end, strategy, capital, comm):
     if not n_clicks: return dash.no_update
@@ -385,7 +385,7 @@ def save_bt_state(n_clicks, symbol, start, end, strategy, capital, comm):
     Output("bt-opt-results", "children"),
     Input("bt-opt-run-btn", "n_clicks"),
     State("bt-store-state", "data"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def run_optimization(n_clicks, bt_state_results):
     if not n_clicks: return dash.no_update

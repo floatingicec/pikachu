@@ -1,6 +1,6 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
-event_playbook.py — Macro Event Reaction Analysis Engine
+event_playbook.py â€” Macro Event Reaction Analysis Engine
 
 Provides:
   1. Historical economic data release tracking (CPI, NFP, FOMC, etc.)
@@ -28,7 +28,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 # =============================================================================
-# Event Definitions — Bloomberg Tickers
+# Event Definitions â€” Bloomberg Tickers
 # =============================================================================
 
 # Each event maps to:
@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 #   - timezone: The timezone of the release time
 
 EVENT_CATALOG: Dict[str, Dict[str, str]] = {
-    # ── US Events ─────────────────────────────────────────────────────
+    # â”€â”€ US Events â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     "US CPI MoM": {
         "actual_ticker": "CPI CHNG Index",
         "survey_ticker": "CPI CHNG Index",
@@ -100,7 +100,7 @@ EVENT_CATALOG: Dict[str, Dict[str, str]] = {
         "timezone": "US/Eastern"
     },
 
-    # ── China Events ──────────────────────────────────────────────────
+    # â”€â”€ China Events â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     "CN CPI YoY": {
         "actual_ticker": "CNCPIYOY Index",
         "survey_ticker": "CNCPIYOY Index",
@@ -129,7 +129,7 @@ EVENT_CATALOG: Dict[str, Dict[str, str]] = {
         "timezone": "Asia/Shanghai"
     },
 
-    # ── Eurozone Events ───────────────────────────────────────────────
+    # â”€â”€ Eurozone Events â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     "EU CPI YoY": {
         "actual_ticker": "ECCPEST Index",
         "survey_ticker": "ECCPEST Index",
@@ -149,7 +149,7 @@ EVENT_CATALOG: Dict[str, Dict[str, str]] = {
         "timezone": "Europe/Berlin"
     },
 
-    # ── Japan Events ──────────────────────────────────────────────────
+    # â”€â”€ Japan Events â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     "JP CPI YoY": {
         "actual_ticker": "JNCPIYOY Index",
         "survey_ticker": "JNCPIYOY Index",
@@ -264,7 +264,7 @@ class EventPlaybook:
         self._release_cache: Dict[str, pd.DataFrame] = {}
         self._price_cache: Dict[str, pd.DataFrame] = {}
 
-    # ─── Release Date Fetching ───────────────────────────────────────────
+    # â”€â”€â”€ Release Date Fetching â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     def get_releases(self, event_name: str,
                      lookback_years: int = 5) -> List[EventRelease]:
@@ -361,7 +361,7 @@ class EventPlaybook:
             )
         return releases
 
-    # ─── Asset Reaction Analysis ─────────────────────────────────────────
+    # â”€â”€â”€ Asset Reaction Analysis â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     def _fetch_asset_prices(self, asset_ticker: str,
                             lookback_years: int = 5) -> pd.Series:
@@ -387,6 +387,10 @@ class EventPlaybook:
                 exc,
             )
             return pd.Series(dtype=float)
+        # DAO returns pivoted (wide) format; normalise to long/tidy
+        if not {"trade_date", "symbol", "close_price"}.issubset(frame.columns):
+            from src.data.access import pivoted_to_long
+            frame = pivoted_to_long(frame)
         required = {"trade_date", "symbol", "close_price"}
         missing = sorted(required.difference(frame.columns))
         if missing:
@@ -499,7 +503,7 @@ class EventPlaybook:
         elif win_rate_miss > 0.65 and abs(avg_miss.get(best_h, 0)) > 0.05:
             recommendation = f"Pre-position SHORT {asset_name} into misses (WR: {win_rate_miss:.0%})"
         else:
-            recommendation = "NO CLEAR EDGE — Insufficient directional bias"
+            recommendation = "NO CLEAR EDGE â€” Insufficient directional bias"
 
         return EventPlaybookResult(
             event_name=event_name,
@@ -676,9 +680,9 @@ if __name__ == "__main__":
     releases = playbook.get_releases("US CPI MoM", lookback_years=3)
     for r in releases[-5:]:
         print(f"  {r.release_date}: Actual={r.actual:.2f} Survey={r.survey:.2f} "
-              f"Surprise={r.surprise:+.2f} → {r.bucket}")
+              f"Surprise={r.surprise:+.2f} â†’ {r.bucket}")
 
-    print("\n2. Reaction analysis: US CPI MoM → USDCNH:")
+    print("\n2. Reaction analysis: US CPI MoM â†’ USDCNH:")
     result = playbook.analyze_reaction("US CPI MoM", "USDCNH", lookback_years=3)
     if result:
         print(f"  N events: {result.n_events}")

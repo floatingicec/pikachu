@@ -379,7 +379,7 @@ def layout():
     State("mc-paths-n", "value"),
     State("mc-paths-jumps", "value"),
     State("mc-paths-lam", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def run_price_paths(n_clicks, ticker, s0, mu, sigma, t, n, jumps, lam):
     include_jumps = "yes" in jumps
@@ -421,7 +421,7 @@ def run_price_paths(n_clicks, ticker, s0, mu, sigma, t, n, jumps, lam):
     State("mc-pr-n", "value"),
     State("mc-pr-horizon", "value"),
     State("mc-pr-lookback", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def run_portfolio_risk(n_clicks, tickers_raw, method, rfr, n, horizon, lookback):
     tickers = [t.strip() for t in tickers_raw.split(",") if t.strip()]
@@ -511,7 +511,7 @@ def toggle_exotic_row(style):
     State("mc-op-btype", "value"),
     State("mc-op-barrier", "value"),
     State("mc-op-rebate", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def run_options_pricer_mc(n_clicks, s0, k, t, r, sigma, opt_type, n, steps, style, btype, barrier, rebate):
     if style == "European":
@@ -591,7 +591,7 @@ def update_fx_spot_default(pair):
     State("mc-fx-sigma", "value"),
     State("mc-fx-tenors", "value"),
     State("mc-fx-n", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def run_fx_forward_mc(n_clicks, pair, spot, rbase, rquote, sigma, tenors, n):
     base_ccy = pair[:3]

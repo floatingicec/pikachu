@@ -510,7 +510,7 @@ class MacroMonitorEngine:
             end_date,
             data_access=data_access,
         )
-        df_target = prices[target_asset].pct_change().dropna()
+        df_target = prices[target_asset].ffill().pct_change().dropna()
 
         factor_returns = pd.DataFrame()
         for name, ticker in factors.items():
@@ -519,7 +519,7 @@ class MacroMonitorEngine:
             if "USGG" in ticker or "VIX" in ticker:
                 factor_returns[name] = price_series.diff()
             else:
-                factor_returns[name] = price_series.pct_change()
+                factor_returns[name] = price_series.ffill().pct_change()
                 
         factor_returns = factor_returns.dropna()
         

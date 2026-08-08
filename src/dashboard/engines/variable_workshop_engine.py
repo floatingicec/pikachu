@@ -65,7 +65,7 @@ class VariableWorkshopEngine:
         elif transform == "Momentum":
             return (series.rolling(params.get("long", 30)).mean() - series.rolling(params.get("short", 10)).mean()).round(4)
         elif transform == "Rolling Sharpe":
-            ret = series.pct_change()
+            ret = series.ffill().pct_change()
             return (ret.rolling(p).mean() / ret.rolling(p).std()).round(4)
         elif transform == "Drawdown":
             return ((series - series.expanding().max()) / series.expanding().max() * 100).round(4)
@@ -85,7 +85,7 @@ class VariableWorkshopEngine:
         elif transform == "Percentile Rank":
             return series.rolling(p).apply(lambda x: pd.Series(x).rank(pct=True).iloc[-1] * 100, raw=False).round(2)
         elif transform == "Cumulative Return":
-            return ((1 + series.pct_change()).cumprod() - 1).round(4)
+            return ((1 + series.ffill().pct_change()).cumprod() - 1).round(4)
         elif transform == "Min-Max Normalization":
             mn = series.rolling(p).min()
             mx = series.rolling(p).max()

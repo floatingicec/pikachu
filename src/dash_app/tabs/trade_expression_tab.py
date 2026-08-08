@@ -54,7 +54,7 @@ def layout():
     State("te-view", "value"),
     State("te-target", "value"),
     State("te-horizon", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def evaluate_trade(n_clicks, asset, view, target, horizon):
     if not asset or target is None or horizon is None:

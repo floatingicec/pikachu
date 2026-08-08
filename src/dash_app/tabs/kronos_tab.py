@@ -59,7 +59,7 @@ def layout():
     State("kronos-predict", "value"),
     State("kronos-temp", "value"),
     State("kronos-samples", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def run_kronos_forecast(n_clicks, ticker, model_size, lookback, predict_days, temperature, samples):
     if not ticker:

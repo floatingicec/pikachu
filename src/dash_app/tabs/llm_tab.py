@@ -129,7 +129,7 @@ def switch_llm_tab(active_tab):
     [Input('llm-send-btn', 'n_clicks'), Input('llm-clear-chat-btn', 'n_clicks')],
     [State('llm-provider', 'value'), State('llm-model', 'value'), State('llm-temp', 'value'),
      State('llm-chat-input', 'value'), State('llm-max-tokens', 'value')],
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def handle_llm_chat(send_clicks, clear_clicks, provider, model, temp, chat_input, max_tokens):
     ctx = callback_context

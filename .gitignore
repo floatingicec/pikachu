@@ -67,7 +67,6 @@ usb_diag.txt
 tmp_*.py
 tmp_*.png
 tmp_*.txt
-test_*.py
 fix_*.py
 trace_*.txt
 true_*.txt
@@ -83,3 +82,20 @@ __pycache__/
 *.pyc
 
 outputs/
+
+# Server logs and process artifacts (root-level junk)
+browser_server*
+dash_server_err*
+dash_server_out*
+e2e_err*
+e2e_out*
+startup_check*
+startup_stderr*
+startup_stdout*
+audit_run*
+st_out.log
+st_err.log
+dash_out.log
+dash_err.log
+*.pid
+

@@ -15,6 +15,7 @@ from .requests import (
 )
 from .contracts import DatasetContract, DatasetRegistry
 from .facade import DAOComponents, DataAccessConfigurationError, UnifiedDAO
+from .frame_utils import pivoted_to_long
 from .types import (
     AccessPolicy,
     DataAccessError,
@@ -56,6 +57,7 @@ __all__ = [
     "SignalPublishRequest",
     "TableBrowseRequest",
     "UnifiedDAO",
+    "pivoted_to_long",
     "DataAccessContext",
     "snapshot_context",
 ]

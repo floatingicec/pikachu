@@ -214,7 +214,7 @@ def update_wb_tickers(uni):
     State("seas-wb-hit", "value"),
     State("seas-wb-years", "value"),
     State("seas-wb-rank", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def run_wb_scan(n_clicks, tickers, win_checkboxes, custom_w, use_custom, min_hit, min_years, rank_col):
     if not tickers:

@@ -213,7 +213,7 @@ def render_fxvol_tab():
         "🌍 Macro Carry Model",
         "🌪️ Vol Cone", 
         "💧 Microstructure",
-        "ð¥ Crowded Trades"
+        "👥 Crowded Trades"
     ])
 
     # ── Tab 1: Vol Monitor (sectioned layout) ──
@@ -1490,7 +1490,7 @@ def render_fxvol_tab():
                             vol_profile = df_vp.groupby('price_bin')['volume'].sum().reset_index()
                             
                             # Extract the mid-point of each bin for the Y-axis labels
-                            vol_profile['bin_mid'] = vol_profile['price_bin'].apply(lambda x: x.mid).astype(float)
+                            vol_profile['bin_mid'] = vol_profile['price_bin'].apply(lambda x: x.mid).apply(pd.to_numeric, errors='coerce')
                             
                             # Point of Control (POC) - The price level with the highest volume
                             poc_idx = vol_profile['volume'].idxmax()

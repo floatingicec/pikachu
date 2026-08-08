@@ -241,7 +241,7 @@ class QueryCoordinator:
             raise TypeError("request must be a RefreshRequest")
         started_at = self._now()
         job_id = uuid.uuid4().hex
-        supported_datasets = {"market.daily_prices", "macro.indicators", "pricing.swaption_vol_cube", "curves.ir_curves", "bonds.issuance.calendar", "commodity.futures_curves", "positioning.cot", "fx.carry_analysis", "analytics.fx_carry.history"}
+        supported_datasets = {'market.daily_prices', 'macro.indicators', 'pricing.swaption_vol_cube', 'curves.ir_curves', 'bonds.issuance.calendar', 'commodity.futures_curves', 'positioning.cot', 'fx.carry_analysis', 'analytics.fx_carry.history', 'macro.cb_meeting_dates'}
         if request.dataset_id not in supported_datasets:
             return RefreshJobResult(
                 job_id=job_id,
@@ -908,33 +908,43 @@ def _provider_value(
 
 
 def _public_history(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFrame:
-    series: dict[tuple[str, str], pd.Series] = {}
-    for symbol in request.symbols:
-        for field in request.fields:
-            rows = frame.loc[frame["symbol"].astype(str) == symbol]
-            if "field" in rows.columns:
-                selected = rows.loc[rows["field"].astype(str) == field]
-                if not selected.empty:
-                    rows = selected
-            if field not in rows.columns:
-                continue
-            values = pd.Series(
-                rows[field].to_numpy(copy=True),
-                index=pd.to_datetime(rows["trade_date"], errors="coerce"),
-            )
-            series[(symbol, field)] = values
-    result = pd.DataFrame(series)
-    result.index.name = "datetime"
-    result = result.sort_index()
+    mask = frame['symbol'].astype(str).isin(request.symbols) & frame['field'].astype(str).isin(request.fields)
+    filtered = frame.loc[mask].copy()
+    
+    if filtered.empty:
+        if len(request.fields) == 1:
+            return pd.DataFrame(columns=list(request.symbols), index=pd.Index([], name="datetime"))
+        else:
+            cols = pd.MultiIndex.from_product((request.symbols, request.fields), names=("symbol", "field"))
+            return pd.DataFrame(columns=cols, index=pd.Index([], name="datetime"))
+
+    if 'available_at' in filtered.columns:
+        filtered = filtered.sort_values('available_at')
+    filtered = filtered.drop_duplicates(subset=['symbol', 'trade_date', 'field'], keep='last')
+    
+    filtered['trade_date'] = pd.to_datetime(filtered['trade_date'], errors="coerce")
+    
     if len(request.fields) == 1:
-        result.columns = pd.Index([column[0] for column in result.columns])
+        field = request.fields[0]
+        if field in filtered.columns:
+            result = filtered.pivot(index='trade_date', columns='symbol', values=field)
+        else:
+            result = pd.DataFrame(index=filtered['trade_date'].unique(), columns=list(request.symbols))
         result = result.reindex(columns=list(request.symbols))
     else:
-        result.columns = pd.MultiIndex.from_tuples(result.columns, names=("symbol", "field"))
-        result = result.reindex(columns=pd.MultiIndex.from_product(
-            (request.symbols, request.fields), names=("symbol", "field")
-        ))
-    return result.copy(deep=True)
+        # Multi-field pivot
+        melt_cols = [f for f in request.fields if f in filtered.columns]
+        if melt_cols:
+            melted = filtered.melt(id_vars=['trade_date', 'symbol'], value_vars=melt_cols, var_name='field_name', value_name='value')
+            result = melted.pivot(index='trade_date', columns=['symbol', 'field_name'], values='value')
+        else:
+            result = pd.DataFrame(index=filtered['trade_date'].unique())
+        cols = pd.MultiIndex.from_product((request.symbols, request.fields), names=("symbol", "field"))
+        result = result.reindex(columns=cols)
+
+    result.index.name = "datetime"
+    result = result.apply(lambda col: pd.to_numeric(col, errors='coerce'))
+    return result
 
 
 def _canonical_slice(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFrame:
@@ -1005,3 +1015,4 @@ def _project_result(
         missing=copied.missing, warnings=copied.warnings, lineage=copied.lineage,
         snapshot_id=copied.snapshot_id, correlation_id=copied.correlation_id,
     )
+

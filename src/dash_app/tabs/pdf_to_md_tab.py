@@ -141,7 +141,7 @@ def layout():
     State("ocr-lang-select", "value"),
     State("pdf-backend-select", "value"),
     State("doc-url-input", "value"),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def parse_document(contents, url_clicks, filename, ocr_lang, pdf_backend, url_value):
     ctx = callback_context

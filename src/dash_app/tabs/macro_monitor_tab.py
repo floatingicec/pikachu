@@ -13,7 +13,7 @@ from src.dash_app.app import app, background_callback_manager, cache
 
 @cache.memoize(timeout=300)
 def cached_fetch_fed_funds_futures():
-    return cached_fetch_fed_funds_futures()
+    return MacroMonitorEngine.fetch_fed_funds_futures()
 
 @cache.memoize(timeout=300)
 def cached_get_inflation_data():
@@ -92,53 +92,40 @@ def layout():
 def render_macro_monitor_content(active_tab, cycle_country="US"):
     if active_tab == "tab-macro-data":
         # Fed Funds Data
-        ff_df = cached_fetch_fed_funds_futures()
+        try:
+            ff_df = cached_fetch_fed_funds_futures()
+        except Exception:
+            ff_df = pd.DataFrame()
         ff_fig = go.Figure()
-        ff_table = html.Div("No data")
+        ff_table = html.Div('No data')
         if not ff_df.empty:
             ff_fig.add_trace(go.Scatter(
-                x=[f"Month {i}" for i in range(1, len(ff_df)+1)],
-                y=ff_df["Implied Rate"],
+                x=[f'Month {i}' for i in range(1, len(ff_df)+1)],
+                y=ff_df['Implied Rate'],
                 mode='lines+markers', name='Implied Rate',
                 line=dict(color='#4361ee', width=3), marker=dict(size=8)
             ))
             ff_fig.update_layout(
-                title="Fed Funds Futures Curve", yaxis_title="Implied Rate (%)", xaxis_title="Contract Horizon",
-                template="plotly_dark", height=350, margin=dict(l=0, r=0, t=40, b=0),
+                title='Fed Funds Futures Curve', yaxis_title='Implied Rate (%)', xaxis_title='Contract Horizon',
+                template='plotly_dark', height=350, margin=dict(l=0, r=0, t=40, b=0),
                 plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)'
             )
             ff_table = dash_table.DataTable(
                 data=ff_df.to_dict('records'),
                 columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if ff_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            {'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f'}} if ff_df[i].dtype in ['float64', 'float32'] else {'name': i, 'id': i}
             for i in ff_df.columns
         ],
                 style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
                 style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
             )
-        else:
-            ff_fig.add_annotation(
-                text="Fed Funds Futures data is unavailable from the unified data service",
-                x=0.5,
-                y=0.5,
-                xref="paper",
-                yref="paper",
-                showarrow=False,
-                font={"size": 15, "color": "#ffc107"},
-            )
-            ff_fig.update_layout(
-                height=350,
-                template="plotly_dark",
-                xaxis={"visible": False},
-                yaxis={"visible": False},
-                margin=dict(l=0, r=0, t=20, b=0),
-                plot_bgcolor="rgba(0,0,0,0)",
-                paper_bgcolor="rgba(0,0,0,0)",
-            )
-            
+
         # Inflation Data
-        inf_df = MacroMonitorEngine.fetch_inflation_metrics()
-        inf_table = html.Div("No data")
+        try:
+            inf_df = MacroMonitorEngine.fetch_inflation_metrics()
+        except Exception:
+            inf_df = pd.DataFrame()
+        inf_table = html.Div('No data')
         if not inf_df.empty:
             display_df = inf_df.copy()
             display_df.index = display_df.index.strftime('%Y-%b')
@@ -498,3 +485,5 @@ def decompose_drivers(n_clicks, target_asset, window_size):
             go.Figure(),
             html.Div(),
         )
+
+

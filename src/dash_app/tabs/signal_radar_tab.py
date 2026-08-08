@@ -290,7 +290,7 @@ def render_live_signals(n_clicks):
     State("sig-engine", "value"),
     State("sig-desc", "value"),
     State("sig-params", "value"),
-    prevent_initial_call=True
+    prevent_initial_call='initial_duplicate'
 )
 def deploy_signal(n_clicks, name, target, engine, desc, params_str):
     signals = load_signals()
@@ -322,7 +322,7 @@ def deploy_signal(n_clicks, name, target, engine, desc, params_str):
     Output("delete-sig-dropdown", "options", allow_duplicate=True),
     Input("delete-signal-btn", "n_clicks"),
     State("delete-sig-dropdown", "value"),
-    prevent_initial_call=True
+    prevent_initial_call='initial_duplicate'
 )
 def delete_signal(n_clicks, sig_to_delete):
     signals = load_signals()

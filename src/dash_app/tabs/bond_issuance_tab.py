@@ -166,7 +166,7 @@ def fetch_calendar(cal_clicks):
 @callback(
     Output("bond-volume-div", "children"),
     Input("bond-volume-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def fetch_volume(vol_clicks):
     try:
@@ -229,7 +229,7 @@ def fetch_volume(vol_clicks):
     State("bp-issue", "date"),
     State("bp-maturity", "date"),
     State("bp-settle", "date"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def calculate_bond_price(n_clicks, face, coupon, ytm, freq, issue, maturity, settle):
     if not all([face, coupon is not None, ytm is not None, freq, issue, maturity, settle]):

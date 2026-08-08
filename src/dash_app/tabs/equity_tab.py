@@ -239,25 +239,67 @@ def render_ashare_equity_view(view):
 @callback(
     Output("eq-qlib-output", "children"),
     Input("eq-qlib-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def compute_qlib(n_clicks):
-    return dbc.Alert("⚠️ Info: Microsoft Qlib runtime is not loaded in this environment. Run qlib initialization script to populate Alpha158 factors.", color="info")
+    import os, pickle
+    path = r"U:\PythonN\outputs\qlib_pred.pkl"
+    if not os.path.exists(path):
+        return dbc.Alert([
+            html.H6("Qlib Prediction File Not Found", className="alert-heading"),
+            html.P(f"No prediction pickle found at {path}. Run `src/models/kronos/finetune/qlib_test.py` to generate AI Alpha predictions."),
+        ], color="warning")
+    try:
+        with open(path, "rb") as f:
+            pred_obj = pickle.load(f)
+        if isinstance(pred_obj, pd.DataFrame) and "score" in pred_obj.columns and "label" in pred_obj.columns:
+            df = pred_obj.copy()
+            df.index = pd.to_datetime(df.index)
+            daily_ic = df.groupby(df.index).apply(
+                lambda x: x["score"].rank().corr(x["label"].rank())
+                if x["label"].nunique() > 1 else float("nan")
+            ).dropna()
+            if daily_ic.empty:
+                return dbc.Alert("Prediction pickle contains no valid daily IC data.", color="warning")
+            
+            cum_ic = daily_ic.cumsum()
+            ic_mean = daily_ic.mean()
+            ic_std = daily_ic.std()
+            icir = ic_mean / ic_std if ic_std and ic_std > 0 else 0.0
+            
+            from plotly.subplots import make_subplots
+            fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
+                                subplot_titles=("Daily Rank IC", "Cumulative IC"))
+            fig.add_trace(go.Bar(x=daily_ic.index, y=daily_ic.values, name="Daily IC", marker_color="#00e5ff"), row=1, col=1)
+            fig.add_trace(go.Scatter(x=cum_ic.index, y=cum_ic.values, name="Cumulative IC", line=dict(color="#ff9100", width=2)), row=2, col=1)
+            fig.update_layout(height=480, template="plotly_dark", showlegend=False)
+            
+            metrics = dbc.Row([
+                dbc.Col(dbc.Card(dbc.CardBody([html.Small("IC MEAN", className="text-muted"), html.H4(f"{ic_mean:.4f}")])), width=6),
+                dbc.Col(dbc.Card(dbc.CardBody([html.Small("ICIR (IC Mean / Std)", className="text-muted"), html.H4(f"{icir:.2f}")])), width=6),
+            ], className="mb-3")
+            
+            return html.Div([
+                metrics,
+                dcc.Graph(figure=fig)
+            ])
+        else:
+            return dbc.Alert("Pickle file does not contain valid Qlib DataFrame with 'score' and 'label' columns.", color="danger")
+    except Exception as exc:
+        return dbc.Alert(f"Failed to process Qlib predictions: {exc}", color="danger")
 
 @callback(
     Output("eq-decomp-output", "children"),
     Input("eq-decomp-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def compute_decomp(n_clicks):
     try:
         df = _market_history(("SPX Index",), days=365 * 20)
-
         
         if df.empty or len(df) < 252:
             return dbc.Alert(
-                "Return decomposition is blocked: canonical SPX history has "
-                "fewer than 252 observations. No substitute data was generated.",
+                "Return decomposition is blocked: canonical SPX history has fewer than 252 observations.",
                 color="warning",
             )
         
@@ -265,51 +307,121 @@ def compute_decomp(n_clicks):
         yearly = series.groupby(series.index.year).agg(["first", "last"])
         yearly['total_return'] = (yearly['last'] / yearly['first']) - 1.0
         
-        fig = go.Figure()
-        fig.add_trace(go.Bar(x=[str(y) for y in yearly.index], y=yearly['total_return'], name='Annual SPX Return', marker_color='#00e5ff'))
-        fig.update_layout(title='Real Database SPX Annual Returns', template='plotly_dark', yaxis_tickformat='.1%')
-        return dcc.Graph(figure=fig)
+        fig_annual = go.Figure()
+        fig_annual.add_trace(go.Bar(x=[str(y) for y in yearly.index], y=yearly['total_return'], name='Annual SPX Return', marker_color='#00e5ff'))
+        fig_annual.update_layout(title='SPX Historical Annual Returns', template='plotly_dark', yaxis_tickformat='.1%', height=380)
+        
+        # Sector & Factor Decomposition via EquityDecomposition
+        decomp_component = None
+        try:
+            from src.strategies.equity_decomposition import get_equity_decomposition
+            decomp = get_equity_decomposition()
+            sec_df = decomp.get_sector_decomposition("SPX Index")
+            fac_df = decomp.get_factor_exposure("SPX Index")
+            
+            elements = []
+            if sec_df is not None and not sec_df.empty:
+                pie_fig = go.Figure(data=[go.Pie(labels=sec_df['Sector'], values=sec_df['Weight'], hole=.3)])
+                pie_fig.update_layout(title="SPX Sector Weight Distribution", template="plotly_dark", height=380)
+                
+                sec_table = dash_table.DataTable(
+                    data=sec_df.to_dict('records'),
+                    columns=[{"name": i, "id": i} for i in sec_df.columns],
+                    style_table={'overflowX': 'auto'},
+                    style_header={'backgroundColor': '#222', 'color': 'white'},
+                    style_cell={'backgroundColor': '#111', 'color': 'white'}
+                )
+                elements.append(dbc.Row([
+                    dbc.Col(dcc.Graph(figure=pie_fig), width=6),
+                    dbc.Col(html.Div([html.H6("Sector Contribution", className="mt-3 mb-2"), sec_table]), width=6)
+                ]))
+                
+            if fac_df is not None and not fac_df.empty and 'Factor' in fac_df.columns and 'Z-Score' in fac_df.columns:
+                fac_fig = go.Figure(data=[go.Bar(x=fac_df['Factor'], y=fac_df['Z-Score'], marker_color='#ab47bc')])
+                fac_fig.update_layout(title="SPX Style Factor Exposure Z-Scores", template="plotly_dark", height=350)
+                elements.append(dcc.Graph(figure=fac_fig, className="mt-4"))
+                
+            if elements:
+                decomp_component = html.Div(elements, className="mt-4")
+        except Exception:
+            pass
+
+        return html.Div([
+            dcc.Graph(figure=fig_annual),
+            decomp_component if decomp_component else html.Div()
+        ])
     except Exception as e:
         return dbc.Alert(
-            "Return decomposition is blocked by unavailable or incomplete "
-            f"unified DAO inputs: {e}",
+            f"Return decomposition is blocked by unavailable or incomplete inputs: {e}",
             color="warning",
         )
 
 @callback(
     Output("eq-vol-output", "children"),
     Input("eq-vol-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def compute_vol(n_clicks):
     try:
         symbols = ('VIX Index', 'MOVE Index', '.USS25 Index')
         df = _market_history(symbols, days=365 * 3)
-
         
         if df.empty:
             return dbc.Alert(
-                "Volatility analysis is blocked: canonical indicators are empty. "
-                "No substitute surface was generated.",
+                "Volatility analysis is blocked: canonical indicators are empty.",
                 color="warning",
             )
         
         fig = go.Figure()
         for col in df.columns:
             fig.add_trace(go.Scatter(x=df.index, y=df[col], name=col, mode='lines'))
-        fig.update_layout(title="Real Volatility Indicators (VIX / MOVE / USS25)", template="plotly_dark")
-        return dcc.Graph(figure=fig)
+        fig.update_layout(title="Volatility Indicators History (VIX / MOVE / USS25)", template="plotly_dark", height=380)
+        
+        # 3D Implied Volatility Surface & VRP Math via EquityVolSurface
+        vol_surface_component = None
+        try:
+            from src.risk.equity_vol_surface import get_equity_vol_surface
+            evs = get_equity_vol_surface()
+            surf_df = evs.get_vol_surface("SPX Index")
+            vrp_df = evs.get_vrp("SPX Index")
+            
+            elements = []
+            if not surf_df.empty:
+                moneyness = surf_df.columns.tolist()
+                tenors = surf_df.index.tolist()
+                z_data = surf_df.values
+                
+                surf_fig = go.Figure(data=[go.Surface(z=z_data, x=moneyness, y=tenors, colorscale="Viridis")])
+                surf_fig.update_layout(title="SPX 3D Implied Volatility Surface (Moneyness vs Tenor)", template="plotly_dark", height=450)
+                elements.append(dcc.Graph(figure=surf_fig))
+                
+            if not vrp_df.empty and 'VRP' in vrp_df.columns:
+                vrp_fig = go.Figure()
+                vrp_fig.add_trace(go.Scatter(x=vrp_df.index, y=vrp_df['Implied Vol (1M)'], name="Implied Vol (1M)", line=dict(color="#00e5ff")))
+                vrp_fig.add_trace(go.Scatter(x=vrp_df.index, y=vrp_df['Realized Vol (1M)'], name="Realized Vol (1M)", line=dict(color="#ff9100", dash="dot")))
+                vrp_fig.add_trace(go.Bar(x=vrp_df.index, y=vrp_df['VRP'], name="Variance Risk Premium (IV - RV)", marker_color="#ab47bc"))
+                vrp_fig.update_layout(title="Variance Risk Premium (VRP = IV - RV)", template="plotly_dark", height=400)
+                elements.append(dcc.Graph(figure=vrp_fig))
+                
+            if elements:
+                vol_surface_component = html.Div(elements, className="mt-4")
+        except Exception as surf_exc:
+            pass
+
+        return html.Div([
+            dcc.Graph(figure=fig),
+            vol_surface_component if vol_surface_component else html.Div()
+        ])
     except Exception as e:
         return dbc.Alert(
-            "Volatility analysis is blocked by unavailable or incomplete "
-            f"unified DAO inputs: {e}",
+            f"Volatility analysis is blocked by unavailable or incomplete inputs: {e}",
             color="warning",
         )
 
 @callback(
     Output("eq-flows-output", "children"),
     Input("eq-flows-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def compute_flows(n_clicks):
     try:
@@ -349,7 +461,7 @@ def compute_flows(n_clicks):
 @callback(
     Output("eq-em-output", "children"),
     Input("eq-em-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def compute_em(n_clicks):
     try:
@@ -395,7 +507,7 @@ def compute_em(n_clicks):
     Output("eq-daily-output", "children"),
     Input("eq-daily-btn", "n_clicks"),
     [State("eq-daily-ticker", "value"), State("eq-daily-depth", "value")],
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def generate_daily_stock_analysis(n_clicks, ticker, depth):
     if not ticker:
@@ -420,7 +532,7 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
         min_63d = float(series.min())
         chronological = series.sort_index()
         vol_63d = float(
-            chronological.pct_change().std() * np.sqrt(252) * 100.0
+            chronological.ffill().pct_change().std() * np.sqrt(252) * 100.0
         )
 
         # Build interactive candle / line chart

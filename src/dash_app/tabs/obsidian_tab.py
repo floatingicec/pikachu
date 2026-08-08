@@ -50,7 +50,7 @@ from src.data import dao
     Input("obs-export-btn", "n_clicks"),
     State("obs-path", "value"),
     State("obs-checklist", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def export_obsidian(n_clicks, path, checks):
     if not path:

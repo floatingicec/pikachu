@@ -281,7 +281,7 @@ def apply_scenario_prefill(search):
     State("scen-shock-eurusd", "value"),
     State("scen-shock-usdjpy", "value"),
     State("scen-shock-custom", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def manage_scenarios(add_n, preset_ns, del_ns, store_data, name, prob, shock_usdcnh, shock_us10y, shock_spx, shock_xau, shock_eurusd, shock_usdjpy, shock_custom):
     ctx = dash.callback_context
@@ -381,7 +381,7 @@ def render_active_scenarios(scenarios):
     State("trade-dir", "value"),
     State("trade-notional", "value"),
     State("trade-sensitivity", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def manage_trades(add_n, del_ns, load_n, portfolio_id, store_data, name, instrument, asset_class, direction, notional, sensitivity):
     ctx = dash.callback_context
@@ -452,7 +452,7 @@ def render_active_trades(trades):
     Input("calc-rankings-btn", "n_clicks"),
     State("scenarios-store", "data"),
     State("trades-store", "data"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def run_scenario_optimizer(n_clicks, scenarios_data, trades_data):
     if not scenarios_data or not trades_data:

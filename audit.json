@@ -1,0 +1,197 @@
+[
+  {
+    "route": "/",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/fx-carry",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/bfix",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/macro-surprise",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/macro-scoring",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/macro-monitor",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/commodity",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/macro-alert",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/portfolio",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/rates",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/curve-hub",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/curve-monitor",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/fxvol",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/vol-lab",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/trade-idea-funnel",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/quantlib",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/monte-carlo",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/scenario",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/cross-asset",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/signal-radar",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/kronos",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/cta-analysis",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/seasonality",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/cfets",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/quantamental",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/demark",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/rates-rv-scanner",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/equity",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/korea-flows",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/cb-policy",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/bond-issuance",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/trade-scanner",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/trade-expression",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/pretrade",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/xva",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/database",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/data-ingestion",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/variable-workshop",
+    "status": "200 OK",
+    "error": null
+  },
+  {
+    "route": "/data-analysis",
+    "status": "200 OK",
+    "error": null
+  }
+]

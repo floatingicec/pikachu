@@ -90,7 +90,7 @@ class TradeExpressionEngine:
             raise ValueError("target_price and horizon_days must be positive")
         series, data_warnings = self._history(asset, start_d, end_d)
         spot = float(series.iloc[-1])
-        vol = float(series.pct_change().dropna().std() * np.sqrt(252))
+        vol = float(series.ffill().pct_change().dropna().std() * np.sqrt(252))
         if pd.isna(vol) or vol <= 0:
             raise RuntimeError(
                 f"Canonical history for {asset} cannot produce a positive volatility."

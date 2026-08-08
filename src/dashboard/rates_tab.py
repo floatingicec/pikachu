@@ -196,7 +196,7 @@ def render_cycle_regime():
     col1, col2 = st.columns(2)
     with col1:
         fig1 = go.Figure(data=[go.Bar(
-            x=currencies, y=df['2s10s'].str.rstrip('%').astype(float),
+            x=currencies, y=df['2s10s'].str.rstrip('%').apply(pd.to_numeric, errors='coerce'),
             marker_color=[regime_colors.get(r, '#78909c') for r in df['Regime']],
             text=df['Regime'], textposition='outside',
         )])
@@ -207,7 +207,7 @@ def render_cycle_regime():
 
     with col2:
         fig2 = go.Figure(data=[go.Bar(
-            x=currencies, y=df['2Y %ile'].str.rstrip('%').astype(float),
+            x=currencies, y=df['2Y %ile'].str.rstrip('%').apply(pd.to_numeric, errors='coerce'),
             marker_color=[phase_colors.get(p, '#78909c') for p in df['Cycle Phase']],
             text=df['Cycle Phase'], textposition='outside',
         )])

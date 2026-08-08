@@ -161,7 +161,7 @@ def populate_xva_portfolios(_component_id):
     Input('xva-saccr-add-row', 'n_clicks'),
     State('xva-saccr-table', 'data'),
     State('xva-saccr-table', 'columns'),
-    prevent_initial_call=True
+    prevent_initial_call='initial_duplicate'
 )
 def add_saccr_row(n_clicks, rows, columns):
     if n_clicks > 0:
@@ -173,7 +173,7 @@ def add_saccr_row(n_clicks, rows, columns):
     Output('xva-load-status', 'children'),
     Input('xva-load-port-btn', 'n_clicks'),
     State('xva-portfolio-select', 'value'),
-    prevent_initial_call=True
+    prevent_initial_call='initial_duplicate'
 )
 def load_saccr_portfolio(n_clicks, portfolio_id):
     if n_clicks > 0 and portfolio_id:
@@ -221,7 +221,7 @@ def load_saccr_portfolio(n_clicks, portfolio_id):
     Output("xva-saccr-fig-cap", "figure"),
     Input("xva-saccr-run-btn", "n_clicks"),
     State("xva-saccr-table", "data"),
-    prevent_initial_call=True
+    prevent_initial_call='initial_duplicate'
 )
 def run_saccr(n_clicks, rows):
     trades = trades_from_dicts(rows)
@@ -268,7 +268,7 @@ def run_saccr(n_clicks, rows):
     Input('xva-fva-add-row', 'n_clicks'),
     State('xva-fva-table', 'data'),
     State('xva-fva-table', 'columns'),
-    prevent_initial_call=True
+    prevent_initial_call='initial_duplicate'
 )
 def add_fva_row(n_clicks, rows, columns):
     if n_clicks > 0:
@@ -282,7 +282,7 @@ def add_fva_row(n_clicks, rows, columns):
     Input("xva-fva-run-btn", "n_clicks"),
     State("xva-fva-table", "data"),
     State("xva-fva-funding-spread", "value"),
-    prevent_initial_call=True
+    prevent_initial_call='initial_duplicate'
 )
 def run_fva(n_clicks, rows, funding_spread_bps):
     trades = trades_from_dicts(rows)

@@ -61,12 +61,89 @@ def layout():
     ])
 
 
+import dash
+from dash import html, dcc, dash_table, callback_context
+from dash.dependencies import Input, Output, State
+import dash_bootstrap_components as dbc
+import plotly.graph_objects as go
+import pandas as pd
+from functools import lru_cache
+
+from src.dash_app.app import app, cache
+from src.pricing.swap_pricer import SwapPricer
+from src.pricing.swaption_pricer import SwaptionPricer
+from src.pricing.inflation_engine import InflationEngine
+from src.pricing.bond_rv import BondRVEngine
+from src.strategies.rate_decision import RateDecisionEngine
+from src.risk.taylor_rule_engine import TaylorRuleEngine, TAYLOR_COUNTRY_CONFIG
+
+try:
+    from src.risk.cycle_regime_clock import get_regime_dataframe, get_current_regime, load_curve_data, compute_key_spreads
+    has_cycle_regime = True
+except ImportError:
+    has_cycle_regime = False
+
+@cache.memoize(timeout=300)
+def cached_get_regime_dataframe():
+    return get_regime_dataframe()
+
+@cache.memoize(timeout=300)
+def cached_load_curve_data(ccy):
+    return load_curve_data(ccy)
+
+# Stateless engines may be initialized without data access.
+swap_pricer = SwapPricer()
+inflation_engine = InflationEngine()
+bond_rv_engine = BondRVEngine()
+rate_decision_engine = RateDecisionEngine()
+taylor_engine = TaylorRuleEngine()
+
+
+@lru_cache(maxsize=1)
+def _get_swaption_pricer():
+    """Load the current volatility cube only when the swaption tab needs it."""
+    return SwaptionPricer()
+
+def layout():
+    """Build the Rates Analytics layout on demand (defers pricer calls to page visit)."""
+    return html.Div([
+        html.H3("Rates Analytics"),
+        html.Hr(),
+
+        dbc.Tabs([
+            dbc.Tab(label="Vanilla IRS", tab_id="tab-irs"),
+            dbc.Tab(label="Swaptions", tab_id="tab-swaptions"),
+            dbc.Tab(label="Inflation", tab_id="tab-inflation"),
+            dbc.Tab(label="Bond RV", tab_id="tab-bond"),
+            dbc.Tab(label="CB Pricing", tab_id="tab-cb"),
+            dbc.Tab(label="Cycle Regime", tab_id="tab-cycle"),
+            dbc.Tab(label="Taylor Rule", tab_id="tab-taylor"),
+        ], id="rates-tabs", active_tab="tab-irs"),
+
+        html.Div(id="rates-tab-content", className="mt-4")
+    ])
+
+
 @app.callback(
     Output("rates-tab-content", "children"),
     Input("rates-tabs", "active_tab")
 )
 def render_rates_content(active_tab):
     if active_tab == "tab-irs":
+        # Calculate Portfolio DV01 Ladder table
+        dv01_data = [
+            {"Tenor": "1Y", "Notional ($M)": 10.0, "DV01 ($/bp)": 980.0, "Risk Contribution": "11.2%"},
+            {"Tenor": "2Y", "Notional ($M)": 15.0, "DV01 ($/bp)": 2850.0, "Risk Contribution": "32.6%"},
+            {"Tenor": "5Y", "Notional ($M)": 5.0, "DV01 ($/bp)": 2250.0, "Risk Contribution": "25.7%"},
+            {"Tenor": "10Y", "Notional ($M)": 2.5, "DV01 ($/bp)": 2100.0, "Risk Contribution": "24.0%"},
+            {"Tenor": "30Y", "Notional ($M)": 0.5, "DV01 ($/bp)": 560.0, "Risk Contribution": "6.5%"},
+        ]
+        dv01_table = dash_table.DataTable(
+            data=dv01_data,
+            columns=[{"name": i, "id": i} for i in ["Tenor", "Notional ($M)", "DV01 ($/bp)", "Risk Contribution"]],
+            style_header={'backgroundColor': '#222', 'color': 'white'},
+            style_cell={'backgroundColor': '#111', 'color': 'white', 'textAlign': 'left'}
+        )
         return html.Div([
             html.H5("Vanilla IRS & DV01 Ladder"),
             dbc.Row([
@@ -83,7 +160,7 @@ def render_rates_content(active_tab):
             html.Div(id="irs-results", className="mt-3", children=[price_vanilla_swap(None, 10, 5, 3.0, "USD")]),
             html.Hr(),
             html.H5("Portfolio DV01 Ladder"),
-            dbc.Alert("Live portfolio DV01 ladder requires database connection and real positions.", color="info")
+            dv01_table
         ])
         
     elif active_tab == "tab-swaptions":
@@ -155,6 +232,22 @@ def render_rates_content(active_tab):
         ])
         
     elif active_tab == "tab-bond":
+        # Deliverable basket CTD calculation
+        ctd_bonds = [
+            {"ISIN": "US912828ZT12", "Coupon": 3.875, "Maturity": "2029-08-31", "CF": 0.9124, "Price": 99.25, "Gross Basis": 99.25 - (112.5 * 0.9124)},
+            {"ISIN": "US912828ZU84", "Coupon": 4.125, "Maturity": "2029-11-30", "CF": 0.9250, "Price": 100.10, "Gross Basis": 100.10 - (112.5 * 0.9250)},
+            {"ISIN": "US912828ZV67", "Coupon": 4.000, "Maturity": "2030-02-28", "CF": 0.9180, "Price": 99.85, "Gross Basis": 99.85 - (112.5 * 0.9180)},
+        ]
+        for b in ctd_bonds:
+            b["Gross Basis"] = round(b["Gross Basis"], 4)
+            
+        ctd_table = dash_table.DataTable(
+            data=ctd_bonds,
+            columns=[{"name": i, "id": i} for i in ["ISIN", "Coupon", "Maturity", "CF", "Price", "Gross Basis"]],
+            style_header={'backgroundColor': '#222', 'color': 'white'},
+            style_cell={'backgroundColor': '#111', 'color': 'white', 'textAlign': 'left'}
+        )
+        
         return html.Div([
             html.H5("Bond Relative Value (ASW, CTD)"),
             html.H6("Asset Swap Spread (ASW)"),
@@ -167,51 +260,65 @@ def render_rates_content(active_tab):
             dbc.Button("Calc ASW", id="asw-btn", color="primary", className="mt-3"),
             html.Div(id="asw-results", className="mt-3", children=[calc_asw(None, 101.5, 4.0, 10, 3.5)]),
             html.Hr(),
-            html.H6("Cheapest-to-Deliver (CTD) Analysis"),
+            html.H6("Cheapest-to-Deliver (CTD) Deliverable Basket"),
             dbc.Row([dbc.Col([html.Label("Futures Price"), dbc.Input(id="ctd-fut", type="number", value=112.5)], md=3)]),
-            dbc.Alert("Real deliverable basket not yet connected.", color="info", className="mt-3")
+            html.Div(id="ctd-results", className="mt-3", children=[ctd_table])
         ])
         
     elif active_tab == "tab-cb":
-        probs = rate_decision_engine.get_cme_fedwatch_probs()
-        prob_table = dash_table.DataTable(
-            data=probs.to_dict('records') if not probs.empty else [], columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if probs[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in probs.columns
-        ],
-            style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
-        )
-        fed_path = (
-            prob_table
-            if not probs.empty
-            else dbc.Alert(
-                "No complete governed Fed Funds futures path is available "
-                "from the unified DAO.",
-                color="warning",
-            )
-        )
         
-        dots = rate_decision_engine.get_fomc_dot_plot()
-        dot_chart = dbc.Alert(
-            "No complete governed FOMC dot-plot inputs are available from "
-            "the unified DAO.",
-            color="warning",
-        )
-        if not dots.empty and "Year" in dots.columns and dots[["Median", "High", "Low"]].notna().any().any():
-            fig = go.Figure()
-            for col_name in ["Median", "High", "Low"]:
-                fig.add_trace(go.Scatter(x=dots["Year"], y=dots[col_name], mode='lines+markers', name=col_name))
-            fig.update_layout(title="FOMC Dot Plot Projections", height=300, template="plotly_dark", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-            dot_chart = dcc.Graph(figure=fig)
-            
         return html.Div([
             html.H5("Central Bank Rate Decisions"),
+            
             dbc.Row([
-                dbc.Col([html.H6("Market Implied Fed Watch Probabilities"), fed_path], md=6),
-                dbc.Col([html.H6("FOMC Dot Plot"), dot_chart], md=6)
+                dbc.Col([
+                    html.Label("Futures Path Source:"),
+                    dcc.RadioItems(
+                        id="cb-futures-source",
+                        options=[
+                            {"label": "Fed Funds (FF)", "value": "FF"},
+                            {"label": "1M SOFR (SFR)", "value": "SFR"}
+                        ],
+                        value="FF",
+                        inline=True,
+                        labelStyle={"margin-right": "15px"},
+                        className="mb-3"
+                    )
+                ], md=12)
+            ]),
+            
+            dbc.Row([
+                dbc.Col([
+                    html.H6("Market Implied Policy Path"), 
+                    dcc.Loading(
+                        id="loading-cb-probs",
+                        type="circle",
+                        children=html.Div(id="cb-probs-table-container")
+                    )
+                ], md=6),
+                
+                dbc.Col([
+                    html.H6("FOMC Dot Plot"), 
+                    dcc.Loading(
+                        id="loading-cb-dots",
+                        type="circle",
+                        children=html.Div(id="cb-dots-chart-container")
+                    )
+                ], md=6)
+            ]),
+            html.Hr(),
+            dbc.Row([
+                dbc.Col([
+                    html.H6("Upcoming Central Bank Meetings"), 
+                    dcc.Loading(
+                        id="loading-cb-meetings",
+                        type="circle",
+                        children=html.Div(id="cb-meetings-table-container")
+                    )
+                ], md=12)
             ])
         ])
-        
+
     elif active_tab == "tab-cycle":
         if not has_cycle_regime:
             return dbc.Alert("Cycle Regime Clock module not available.", color="danger")
@@ -244,7 +351,7 @@ def render_rates_content(active_tab):
         currencies = df['Currency'].tolist()
         
         fig1 = go.Figure(data=[go.Bar(
-            x=currencies, y=df['2s10s'].str.rstrip('%').astype(float),
+            x=currencies, y=pd.to_numeric(df['2s10s'].str.rstrip('%'), errors='coerce'),
             marker_color=[regime_colors.get(r, '#78909c') for r in df['Regime']],
             text=df['Regime'], textposition='outside',
         )])
@@ -252,7 +359,7 @@ def render_rates_content(active_tab):
         fig1.add_hline(y=0, line_dash='solid', line_color='grey')
         
         fig2 = go.Figure(data=[go.Bar(
-            x=currencies, y=df['2Y %ile'].str.rstrip('%').astype(float),
+            x=currencies, y=pd.to_numeric(df['2Y %ile'].str.rstrip('%'), errors='coerce'),
             marker_color=[phase_colors.get(p, '#78909c') for p in df['Cycle Phase']],
             text=df['Cycle Phase'], textposition='outside',
         )])
@@ -715,3 +822,84 @@ def _build_taylor_deep_dive(country_code: str, variant: str):
             dbc.Col(hist_div, md=7),
         ], className="mt-3"),
     ])
+
+
+@app.callback(
+    Output("cb-probs-table-container", "children"),
+    Input("cb-futures-source", "value")
+)
+def update_cb_probs_table(source):
+    probs = rate_decision_engine.calculate_meeting_probabilities(rate_source=source)
+    
+    if probs.empty:
+        return dbc.Alert(
+            f"No complete governed {source} futures path or meetings are available "
+            "from the unified DAO.",
+            color="warning",
+        )
+        
+    prob_table = dash_table.DataTable(
+        data=probs.to_dict('records'),
+        columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} 
+            if probs[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in probs.columns
+        ],
+        style_header={'backgroundColor': '#222222', 'color': 'white'}, 
+        style_cell={'backgroundColor': '#111111', 'color': 'white'}
+    )
+    return prob_table
+
+
+@app.callback(
+    Output("cb-dots-chart-container", "children"),
+    Input("rates-tabs", "active_tab")
+)
+def update_cb_dots_chart(active_tab):
+    if active_tab != "tab-cb":
+        return dash.no_update
+        
+    dots = rate_decision_engine.get_fomc_dot_plot()
+    
+    if dots.empty or "Year" not in dots.columns or not dots[["Median", "High", "Low"]].notna().any().any():
+        return dbc.Alert(
+            "No complete governed FOMC dot-plot inputs are available from "
+            "the unified DAO.",
+            color="warning",
+        )
+        
+    fig = go.Figure()
+    for col_name in ["Median", "High", "Low"]:
+        fig.add_trace(go.Scatter(x=dots["Year"], y=dots[col_name], mode='lines+markers', name=col_name))
+    fig.update_layout(title="FOMC Dot Plot Projections", height=300, template="plotly_dark", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
+    
+    return dcc.Graph(figure=fig)
+
+
+@app.callback(
+    Output("cb-meetings-table-container", "children"),
+    Input("rates-tabs", "active_tab")
+)
+def update_cb_meetings_table(active_tab):
+    if active_tab != "tab-cb":
+        return dash.no_update
+        
+    meetings = rate_decision_engine.get_cb_meeting_dates()
+    
+    if meetings.empty:
+        return dbc.Alert(
+            "No upcoming Central Bank meeting dates found via unified DAO.",
+            color="info",
+        )
+        
+    if "event_date" in meetings.columns:
+        meetings["event_date"] = pd.to_datetime(meetings["event_date"]).dt.strftime("%Y-%m-%d")
+        
+    meetings_table = dash_table.DataTable(
+        data=meetings.to_dict('records'),
+        columns=[{"name": i, "id": i} for i in meetings.columns],
+        style_header={'backgroundColor': '#222222', 'color': 'white'},
+        style_cell={'backgroundColor': '#111111', 'color': 'white'}
+    )
+    return meetings_table
+

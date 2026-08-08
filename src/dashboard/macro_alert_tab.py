@@ -128,7 +128,7 @@ def _render_movers_and_playbook(state: dict) -> None:
                 "1M Chg (Z)": f"{row['avg_monthly_change']:+.2f}"
             })
         movers_df = pd.DataFrame(movers_list)
-        movers_df["abs_chg"] = movers_df["1M Chg (Z)"].astype(float).abs()
+        movers_df["abs_chg"] = movers_df["1M Chg (Z)"].apply(pd.to_numeric, errors='coerce').abs()
         movers_df = movers_df.sort_values(by="abs_chg", ascending=False).drop(columns=["abs_chg"])
         st.dataframe(movers_df, hide_index=True, use_container_width=True)
 

@@ -296,6 +296,18 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
         # data is stale (DEGRADED), not that the system is blocked.
         heartbeat_ok = True
         heartbeat = None
+        bbg_ok = True
+        wind_ok = True
+        
+        try:
+            from pikachu_dash import get_feed_statuses
+            feed_stats = get_feed_statuses()
+            bbg_ok = feed_stats.get("Bloomberg", False)
+            wind_ok = feed_stats.get("Wind", False)
+        except Exception:
+            bbg_ok = False
+            wind_ok = False
+
         try:
             heartbeat = dao.market.history(
                 symbols=("EUR Curncy",),
@@ -308,6 +320,7 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
                 heartbeat_ok = False
         except Exception:
             heartbeat_ok = False
+            
         if not heartbeat_ok:
             return {
                 "status": "DEGRADED",
@@ -315,8 +328,21 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
                 "coverage": 0.0,
                 "issue_count": 1,
                 "missing_count": 0,
+                "bbg_ok": bbg_ok,
+                "wind_ok": wind_ok,
                 "message": "Database is reachable but recent market-data heartbeat returned no observations. Data ingestion may be stale.",
             }
+            
+        return {
+            "status": "READY",
+            "label": label,
+            "coverage": 1.0,
+            "issue_count": 0,
+            "missing_count": 0,
+            "bbg_ok": bbg_ok,
+            "wind_ok": wind_ok,
+            "message": "Unified DAO is responding normally.",
+        }
     except Exception as exc:
         return {
             "status": "BLOCKED",
@@ -324,6 +350,8 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
             "coverage": 0.0,
             "issue_count": 1,
             "missing_count": 0,
+            "bbg_ok": False,
+            "wind_ok": False,
             "message": f"Database or service unreachable: {exc}",
         }
 
@@ -362,17 +390,18 @@ def update_datafeed_status(pathname, n_intervals):
     issue_count = int(info["issue_count"])
     missing_count = int(info["missing_count"])
     coverage = float(info["coverage"])
+    bbg_ok = info.get("bbg_ok", False)
+    wind_ok = info.get("wind_ok", False)
     message = str(info["message"])
     badge_label = f"{lbl}: {st}"
 
     header_children = [
         dmc.Group(
             gap="xs",
-            align="center",
             children=[
                 dmc.Badge(
-                    f"Canonical coverage: {coverage:.0%}",
-                    c="cyan" if coverage == 1.0 else color,
+                    f"{coverage:.0%} Canonical",
+                    c=color,
                     variant="filled",
                     size="xs",
                 ),
@@ -409,6 +438,24 @@ def update_datafeed_status(pathname, n_intervals):
                     dmc.Badge(st, c=color, size="xs", variant="filled"),
                 ]
             ),
+            html.Div(
+                id="dash-loading-status-container",
+                children=[
+                    dcc.Loading(
+                        id="global-loading",
+                        type="dots",
+                        color="#20c997",
+                        children=[
+                            html.Div(
+                                id="loading-indicator-output",
+                                children=dmc.Text("Idle", size="xs", c="green", fw=500),
+                                style={"padding": "4px"}
+                            )
+                        ]
+                    )
+                ],
+                style={"marginBottom": "8px", "backgroundColor": "rgba(32, 201, 151, 0.05)", "borderRadius": "4px"}
+            ),
             dmc.Text("Active View: " + lbl, size="xs", c="#C1C2C5"),
             dmc.Group(
                 gap="4px",
@@ -416,7 +463,8 @@ def update_datafeed_status(pathname, n_intervals):
                 mb=2,
                 children=[
                     dmc.Badge("Unified DAO", c="cyan" if st != "BLOCKED" else "red", size="xs"),
-                    dmc.Badge(f"{coverage:.0%} coverage", c=color, size="xs"),
+                    dmc.Badge("BBG: ON" if bbg_ok else "BBG: OFF", c="green" if bbg_ok else "red", size="xs"),
+                    dmc.Badge("Wind: ON" if wind_ok else "Wind: OFF", c="green" if wind_ok else "red", size="xs"),
                 ]
             ),
             dmc.Text(message, size="xs", c="#909296"),
@@ -424,3 +472,5 @@ def update_datafeed_status(pathname, n_intervals):
     )
 
     return header_children, sidebar_card
+
+

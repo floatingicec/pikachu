@@ -14,18 +14,18 @@ layout = html.Div([
     html.P("Composite macroeconomic momentum index from Chinese macro data, US breakevens, yield curve, and FX sentiment"),
     html.Hr(),
     dbc.Button("Refresh Data", id="macro-surprise-refresh", color="primary", className="mb-3"),
-    html.Div(id="macro-surprise-status-msg", className="mb-3"),
+    dcc.Loading(html.Div(id="macro-surprise-status-msg", className="mb-3")),
     
-    html.Div(id="macro-surprise-gauge-container", className="mb-4"),
+    dcc.Loading(html.Div(id="macro-surprise-gauge-container", className="mb-4")),
     html.Hr(),
     
     html.H4("Component Breakdown"),
-    html.Div(id="macro-surprise-table-container", className="mb-4"),
+    dcc.Loading(html.Div(id="macro-surprise-table-container", className="mb-4")),
     html.Hr(),
     
     html.H4("Detailed Signal Breakdown"),
-    dcc.Graph(id="macro-surprise-details-chart", className="mb-4"),
-    html.Div(id="macro-surprise-details-table")
+    dcc.Loading(dcc.Graph(id="macro-surprise-details-chart", className="mb-4")),
+    dcc.Loading(html.Div(id="macro-surprise-details-table"))
 ])
 
 @app.callback(
@@ -146,3 +146,4 @@ def update_macro_surprise(n_clicks):
         )
         
     return status_msg, gauge_div, table_div, fig, details_table
+
