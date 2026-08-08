@@ -908,7 +908,7 @@ def _provider_value(
 
 
 def _public_history(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFrame:
-    mask = frame['symbol'].astype(str).isin(request.symbols) & frame['field'].astype(str).isin(request.fields)
+    mask = frame['symbol'].astype(str).isin(request.symbols)
     filtered = frame.loc[mask].copy()
     
     if filtered.empty:
@@ -920,7 +920,7 @@ def _public_history(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFram
 
     if 'available_at' in filtered.columns:
         filtered = filtered.sort_values('available_at')
-    filtered = filtered.drop_duplicates(subset=['symbol', 'trade_date', 'field'], keep='last')
+    filtered = filtered.drop_duplicates(subset=['symbol', 'trade_date'], keep='last')
     
     filtered['trade_date'] = pd.to_datetime(filtered['trade_date'], errors="coerce")
     

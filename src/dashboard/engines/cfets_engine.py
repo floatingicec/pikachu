@@ -31,10 +31,10 @@ class CFETSEngine:
         """Fetch all FX spot rates from daily_prices for basket currencies + USDCNH."""
         symbols = list(cls._get_symbol_map().values())
         df = _safe_data(dao.market.history(symbols=tuple(symbols), start=date.today() - timedelta(days=cls.LOOKBACK_DAYS), end=date.today(), fields=('close_price',))).copy()
-        df['trade_date'] = pd.to_datetime(df['trade_date'])
+        df.index.name = 'trade_date'
+        df = df.reset_index().melt(id_vars=['trade_date'], var_name='symbol', value_name='close_price')
         df['close_price'] = pd.to_numeric(df['close_price'], errors='coerce')
         return df
-
     @classmethod
     def pivot_and_convert(cls, df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Pivot raw data and convert all rates to CNY per foreign currency.

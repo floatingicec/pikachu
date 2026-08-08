@@ -28,7 +28,7 @@ class DataAnalysisEngine:
         results = {}
         for p in periods:
             # Calculate rolling n-day returns
-            rets = df['close_price'].pct_change(p).dropna()
+            rets = df.get('close_price', df.select_dtypes(include='number').iloc[:, 0] if not df.select_dtypes(include='number').empty else df.iloc[:, 0]).pct_change(p).dropna()
             var = RiskMetrics.var_historical(rets, confidence)
             cvar = RiskMetrics.cvar_historical(rets, confidence)
             results[f"{p}D"] = {"VAR": var, "CVAR": cvar}
@@ -48,7 +48,7 @@ class DataAnalysisEngine:
         return result_css
         
     def run_stress_test(self, df: pd.DataFrame, shocks: List[float]) -> pd.DataFrame:
-        last_price = df['close_price'].iloc[-1]
+        last_price = df.get('close_price', df.select_dtypes(include='number').iloc[:, 0] if not df.select_dtypes(include='number').empty else df.iloc[:, 0]).iloc[-1]
         results = []
         for shock in shocks:
             loss = last_price * (shock / 100.0)

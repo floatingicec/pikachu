@@ -20,6 +20,9 @@ class DeMarkEngine:
     def fetch_data(cls, pair: str) -> pd.DataFrame:
         symbol = f'{pair} Curncy'
         df = _safe_data(dao.market.history(symbols=(symbol,), start=date.today() - timedelta(days=500), end=date.today(), fields=('close_price', 'high_price', 'low_price')))
+        if isinstance(df.columns, pd.MultiIndex): df.columns = df.columns.get_level_values(1)
+        if 'trade_date' not in df.columns: df.index.name = 'trade_date'; df = df.reset_index()
+        df['trade_date'] = pd.to_datetime(df['trade_date'])
         df = df.sort_values('trade_date', ascending=False).head(300).copy()
         df['trade_date'] = pd.to_datetime(df['trade_date'], errors='coerce')
         for col in ['close_price', 'high_price', 'low_price']:
@@ -31,9 +34,9 @@ class DeMarkEngine:
 
     @classmethod
     def run_demark_analysis(cls, df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict] | None:
-        close_vals = df['close_price'].values.apply(pd.to_numeric, errors='coerce')
-        high_vals = df['high_price'].values.apply(pd.to_numeric, errors='coerce')
-        low_vals = df['low_price'].values.apply(pd.to_numeric, errors='coerce')
+        close_vals = df['close_price'].apply(pd.to_numeric, errors='coerce')
+        high_vals = df['high_price'].apply(pd.to_numeric, errors='coerce')
+        low_vals = df['low_price'].apply(pd.to_numeric, errors='coerce')
         if len(close_vals) < 10:
             return None
         setup = td_setup(close_vals)
