@@ -1,3 +1,4 @@
+from __future__ import annotations
 """PDF/document → Markdown engine with a two-path backend.
 
 Backend selection logic
@@ -17,7 +18,7 @@ Both paths are imported lazily so the dashboard starts even when the
 optional OCR packages are absent.
 """
 
-from __future__ import annotations
+
 
 import io
 import logging

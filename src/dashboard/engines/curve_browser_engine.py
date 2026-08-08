@@ -1,9 +1,14 @@
+
+def _safe_data(res):
+    import pandas as pd
+    if hasattr(res, 'data') and res.data is not None:
+        return res.data
+    return pd.DataFrame()
+
 import json
 from datetime import date
 from typing import List, Dict, Any, Tuple
-
 from src.data import dao
-
 
 class CurveBrowserEngine:
     """
@@ -12,26 +17,18 @@ class CurveBrowserEngine:
 
     def load_curve_keys(self) -> List[Tuple]:
         """Load available curve keys from curve_objects."""
-        frame = dao.datasets.load("curves.keys").require_usable()
+        frame = _safe_data(dao.datasets.load('curves.keys'))
         return list(frame.itertuples(index=False, name=None))
 
     def load_curve_dates(self, curve_key: str) -> List[date]:
         """Load available dates for a given curve key."""
-        frame = dao.datasets.load(
-            "curves.dates",
-            filters={"curve_key": curve_key},
-        ).require_usable()
-        return frame["as_of_date"].tolist()
+        frame = _safe_data(dao.datasets.load('curves.dates', filters={'curve_key': curve_key}))
+        return frame['as_of_date'].tolist()
 
     def load_curve_snapshot(self, curve_key: str, as_of_date: date) -> Dict[str, Any]:
         """Load the curve snapshot for a given key and date."""
-        frame = dao.datasets.load(
-            "curves.snapshot",
-            filters={"curve_key": curve_key, "as_of_date": as_of_date},
-        ).require_usable()
+        frame = _safe_data(dao.datasets.load('curves.snapshot', filters={'curve_key': curve_key, 'as_of_date': as_of_date}))
         row = frame.iloc[0].to_dict()
-        tenor_rates = row["tenor_rates"]
-        row["tenor_rates"] = (
-            json.loads(tenor_rates) if isinstance(tenor_rates, str) else tenor_rates
-        )
+        tenor_rates = row['tenor_rates']
+        row['tenor_rates'] = json.loads(tenor_rates) if isinstance(tenor_rates, str) else tenor_rates
         return row

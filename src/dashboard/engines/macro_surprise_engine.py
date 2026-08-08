@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+
 import pandas as pd
 
 from src.risk.macro_surprise_monitor import (

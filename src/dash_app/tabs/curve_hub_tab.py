@@ -1,4 +1,4 @@
-﻿import dash
+import dash
 from dash import html, dcc, dash_table, callback_context
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
