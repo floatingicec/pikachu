@@ -272,7 +272,7 @@ def _build_static_readiness_table():
     + [Output(f"readiness-msg-{key}", "children") for key, *_ in _TAB_DATASETS],
     Input("readiness-interval", "n_intervals"),
     [Input(f"readiness-btn-{key}", "n_clicks") for key, *_ in _TAB_DATASETS],
-    prevent_initial_call=False,
+    prevent_initial_call=True,
 )
 # pylint: disable=too-many-locals
 def refresh_readiness_badges(_n_intervals, *_btn_clicks):
@@ -317,7 +317,7 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
     [Input(btn_id, "n_clicks") for btn_id in _EXEC_DATASET_MAP]
     + [Input(f"readiness-btn-{key}", "n_clicks") for key, *_ in _TAB_DATASETS],
     State("dp-symbols", "value"),
-    prevent_initial_call=False,
+    prevent_initial_call=True,
 )
 def trigger_pipeline(*args):
     """Trigger the data ingestion pipeline based on the clicked execute button."""

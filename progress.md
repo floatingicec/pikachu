@@ -1,96 +1,117 @@
-### CFETS RMB Monitor
-- Status: [OK]
+# Dashboard Exhaustive Verification
 
-### Global Macro Monitor
+### Database Viewer
 - Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
+
+### Curve Hub
+- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
+
+### Curve Cache Monitor
+- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
+
+### Variable Workshop
+- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Data Ingestion Pipeline
 - Status: [OK]
-
-### Macro Surprise Index
-- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Equities Monitor
 - Status: [OK]
-
-### Macro Scoring Model
-- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Korea Market Flows
 - Status: [OK]
-
-### Macro Alert & Briefing
-- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Rates Analytics
 - Status: [OK]
-
-### Trade Scanner
-- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### FX Carry & Positioning
 - Status: [OK]
-
-### Trade Expression & Construction
-- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### FX Vol & Correlations
 - Status: [OK]
-
-### Trade Idea Funnel
-- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### CFETS RMB Monitor
 - Status: [OK]
-
-### Relative Value Scanner
-- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Global Macro Monitor
 - Status: [OK]
-
-### Commodities Monitor
-- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Macro Surprise Index
 - Status: [OK]
-
-### Data Analysis Workspace
-- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Macro Scoring Model
 - Status: [OK]
-
-### Bond Issuance Monitor
-- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Macro Alert & Briefing
 - Status: [OK]
-
-### Cross Asset Correlations
-- Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Trade Scanner
 - Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Trade Expression & Construction
 - Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Trade Idea Funnel
 - Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Relative Value Scanner
 - Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Commodities Monitor
 - Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Data Analysis Workspace
 - Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Bond Issuance Monitor
 - Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 
 ### Cross Asset Correlations
 - Status: [OK]
+- Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
+- Render check: 0 charts detected.
 

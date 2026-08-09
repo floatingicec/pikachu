@@ -221,10 +221,9 @@ def get_layout():
     main = dmc.AppShellMain(
         children=[
             dcc.Loading(
-                id="global-loading",
+                id="page-loading",
                 type="dot",
                 color="#00d4ff",
-                overlay_style={"visibility": "visible", "filter": "blur(2px)", "backgroundColor": "rgba(0, 0, 0, 0.5)"},
                 children=html.Div(id="page-content", style={"padding": "20px"}),
             ),
         ],
@@ -442,7 +441,7 @@ def update_datafeed_status(pathname, n_intervals):
                 id="dash-loading-status-container",
                 children=[
                     dcc.Loading(
-                        id="global-loading",
+                        id="sidebar-loading-indicator",
                         type="dots",
                         color="#20c997",
                         children=[

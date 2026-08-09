@@ -16,7 +16,7 @@ import logging
 from flask_caching import Cache
 from dash import DiskcacheManager
 import diskcache
-from dash import Input, Output
+from dash import Input, Output, html
 
 # Setup background callback manager
 background_cache = diskcache.Cache(".dash_background_cache")
@@ -57,7 +57,10 @@ if __name__ == '__main__':
     import importlib
     for name in ['macro_monitor_tab', 'data_ingestion_tab']:
         importlib.import_module(f'src.dash_app.tabs.{name}')
+    import src.dash_app.router
     app.layout = get_layout()
+    app.validation_layout = html.Div([get_layout(), src.dash_app.router.display_page('/')])
+
     import click; click.echo = lambda *args, **kwargs: None; app.run(debug=False, port=8050)
 
 @app.callback(
@@ -66,8 +69,14 @@ if __name__ == '__main__':
     prevent_initial_call=False
 )
 def update_loading_indicator(pathname):
-    # This is a dummy callback just to attach the loading spinner to the layout rendering
-    return dmc.Text("Idle", size="xs", c="green", fw=500)
+    route_name = pathname.strip("/") if pathname and pathname != "/" else "home"
+    return dmc.Group(
+        gap="xs",
+        children=[
+            dmc.Text("Ready", size="xs", c="green", fw=500),
+            dmc.Text(f"({route_name})", size="xs", c="dimmed")
+        ]
+    )
 
 
 
