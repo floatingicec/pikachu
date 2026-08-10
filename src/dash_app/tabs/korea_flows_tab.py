@@ -1,6 +1,7 @@
 
 def _safe_data(res):
-    import pandas as pd
+    if hasattr(res, 'require_usable'):
+        return res.require_usable()
     if hasattr(res, 'data') and res.data is not None:
         return res.data
     return pd.DataFrame()
@@ -15,15 +16,267 @@ from datetime import date, timedelta
 import logging
 logger = logging.getLogger(__name__)
 from src.data import dao
+from src.data.korea_flows.chart import prepare_krx_flow_frame, prepare_seibro_flow_frame
+
+
+MARKET_SNAPSHOT_SERIES = (
+    ("KOSPI Index", "KOSPI Index", "index"),
+    ("USDKRW Curncy", "USDKRW", "fx"),
+    ("KTB 10Y Govt", "KTB 10Y", "rate"),
+    ("KOSDAQ Index", "KOSDAQ", "index"),
+    ("USDKRW 1M NDF Curncy", "KRW NDF 1M", "fx"),
+)
+
+
+def _latest_market_value(frame: pd.DataFrame, symbol: str):
+    """Extract the latest close and one-period change from DAO history."""
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        return None, None
+
+    values = None
+    if isinstance(frame.columns, pd.MultiIndex):
+        for field in ("close_price", "close", "PX_LAST"):
+            key = (symbol, field)
+            if key in frame.columns:
+                values = frame[key]
+                break
+    else:
+        for column in ("close_price", "close", "PX_LAST", symbol):
+            if column in frame.columns:
+                values = frame[column]
+                break
+        if values is None and "symbol" in frame.columns:
+            rows = frame.loc[frame["symbol"].astype(str) == symbol]
+            for column in ("close_price", "close", "PX_LAST"):
+                if column in rows.columns:
+                    values = rows[column]
+                    break
+
+    if values is None:
+        return None, None
+    values = pd.to_numeric(values, errors="coerce").dropna()
+    if values.empty:
+        return None, None
+    latest = float(values.iloc[-1])
+    previous = float(values.iloc[-2]) if len(values) > 1 else None
+    return latest, (latest - previous if previous is not None else None)
+
+
+def _snapshot_card(label: str, value: float | None, delta: float | None, kind: str):
+    if value is None:
+        return dbc.Card(dbc.CardBody([
+            html.Small(label, className="text-muted"),
+            html.H4("N/A"),
+            html.Span("No governed data available", className="text-warning"),
+        ]))
+
+    suffix = "%" if kind == "rate" else ""
+    delta_text = "Change unavailable" if delta is None else f"Δ {delta:+,.2f}{suffix}"
+    delta_class = "text-success" if delta is None or delta >= 0 else "text-danger"
+    return dbc.Card(dbc.CardBody([
+        html.Small(label, className="text-muted"),
+        html.H4(f"{value:,.2f}{suffix}"),
+        html.Span(delta_text, className=delta_class),
+    ]))
+
+
+def _safe_flow_frame(result):
+    """Return a DataFrame from either a DAO result or a raw DataFrame."""
+    if hasattr(result, "require_usable"):
+        # Do not let an INVALID/UNAVAILABLE DataResult masquerade as an empty
+        # frame, and do not accept a payload whose status says it is unusable.
+        result = result.require_usable()
+    if hasattr(result, "data"):
+        result = result.data
+    return result.copy() if isinstance(result, pd.DataFrame) else pd.DataFrame()
+
+
+def _load_krx_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
+    """Load Chart 2 data from the DAO, with the local cache as a safe fallback."""
+    try:
+        result = dao.datasets.load(
+            "equity.korea.flows",
+            filters={"start_date": start_str, "end_date": end_str, "limit": 100},
+        )
+        frame = _safe_flow_frame(result)
+        if not frame.empty:
+            return frame
+    except Exception as exc:
+        logger.info("Canonical Korea flow dataset unavailable; using cache: %s", exc)
+
+    from src.data.korea_flows.cache import read_data
+
+    return read_data("krx", "investor_flows", start_str, end_str)
+
+
+def _load_seibro_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
+    """Load signed SEIBRO outbound flow from cache, then the API fallback."""
+    try:
+        from src.data.korea_flows.cache import read_data
+
+        frame = read_data("seibro", "outbound_flows", start_str, end_str)
+        if not frame.empty:
+            return frame
+    except Exception as exc:
+        logger.info("SEIBRO local cache unavailable; using API fallback: %s", exc)
+
+    from src.data.korea_flows.seibro_fetcher import fetch_outbound_flows
+
+    return fetch_outbound_flows(start_str, end_str)
 
 def layout():
-    return dbc.Container([html.H2('Korea Market Flows', className='mb-2 text-primary'), html.P('Stock & Flow Analytics: Foreign Inbound Flows, Derivatives, Retail Positioning & SEIBRO Outbound', className='lead text-muted'), dbc.Row([dbc.Col([dbc.Button('Refresh Korea Flows', id='kr-refresh-btn', color='primary', size='sm', className='mb-3')])]), dbc.Accordion([dbc.AccordionItem([dbc.Row([dbc.Col(dbc.Card(dbc.CardBody([html.Small('KOSPI Index', className='text-muted'), html.H4('2,600.00'), html.Span('+0.5%', className='text-success')])), width=2), dbc.Col(dbc.Card(dbc.CardBody([html.Small('USDKRW', className='text-muted'), html.H4('1,350.00'), html.Span('-2.0', className='text-danger')])), width=2), dbc.Col(dbc.Card(dbc.CardBody([html.Small('KTB 10Y Yield', className='text-muted'), html.H4('3.50%'), html.Span('+2 bps', className='text-success')])), width=2), dbc.Col(dbc.Card(dbc.CardBody([html.Small('KOSDAQ', className='text-muted'), html.H4('850.00'), html.Span('-0.2%', className='text-danger')])), width=2), dbc.Col(dbc.Card(dbc.CardBody([html.Small('KRW NDF 1M', className='text-muted'), html.H4('1,348.50'), html.Span('-1.5', className='text-danger')])), width=2)])], title='1. Market Snapshot (Live)'), dbc.AccordionItem([html.Div('Foreign institutional cash equity & KOSPI/KTB futures positioning loaded from canonical store.', className='text-muted mb-2'), dbc.Alert('Data Source: KRX Foreign Trading Data (Governed via DAO)', color='info'), dcc.Loading(type='circle', children=[html.Div(id='krx-flows-chart-container')])], title='2. Foreign Flows (Inbound) + Derivatives'), dbc.AccordionItem([html.Div('Domestic retail investor margin balance & customer deposits.', className='text-muted mb-2'), dbc.Alert('Data Source: KOFIA & Bank of Korea ECOS', color='info'), dcc.Loading(type='circle', children=[html.Div(id='retail-flows-chart-container')])], title='3. Domestic Retail Positioning'), dbc.AccordionItem([html.Div('Korean retail & institutional overseas securities settlement (US Equities / Tech).', className='text-muted mb-2'), dbc.Alert('Data Source: SEIBRO / FSC Overseas Securities Settlement', color='info'), dcc.Loading(type='circle', children=[html.Div(id='outbound-flows-chart-container')])], title='4. Outbound (Korea to Overseas)'), dbc.AccordionItem([html.Div('Leveraged & Inverse ETF implied dealer swap rebalance notional.', className='text-muted mb-2'), dbc.Alert('Data Source: ETF Hedging Channel Analytics', color='info')], title='5. ETF / Swap Hedging Channel'), dbc.AccordionItem([html.Div('Analyze micro structure: identify flow relationship to volume spikes and FX directional shifts using canonical market data.', className='text-muted mb-2'), dbc.Button('Run Spike Analysis', id='run-spike-analysis-btn', color='warning', size='sm', className='mb-3 mt-2'), dcc.Loading(id='loading-spike-analysis', type='circle', children=[html.Div(id='spike-analysis-container')])], title='6. Micro Structure & Volume Spike Alerts (Live DAO)')], start_collapsed=False, always_open=True)], fluid=True, className='mt-4')
+    return dbc.Container([
+        html.H2("Korea Market Flows", className="mb-2 text-primary"),
+        html.P(
+            "Stock & Flow Analytics: Foreign Inbound Flows, Derivatives, Retail Positioning & SEIBRO Outbound",
+            className="lead text-muted",
+        ),
+        dbc.Row([dbc.Col([
+            dbc.Button("Refresh Korea Flows", id="kr-refresh-btn", color="primary", size="sm", className="mb-3")
+        ])]),
+        dbc.Accordion([
+            dbc.AccordionItem([
+                html.Div(
+                    "Values are loaded from governed market history. Missing provider coverage is shown as N/A.",
+                    className="text-muted mb-2",
+                ),
+                dcc.Loading(type="circle", children=[html.Div(id="market-snapshot-container")]),
+            ], title="1. Market Snapshot (Live)"),
+            dbc.AccordionItem([
+                html.Div("Foreign institutional cash equity & KOSPI/KTB futures positioning loaded from canonical store.", className="text-muted mb-2"),
+                dbc.Alert("Data Source: KRX Foreign Trading Data (Governed via DAO)", color="info"),
+                dcc.Loading(type="circle", children=[html.Div(id="krx-flows-chart-container")]),
+            ], title="2. Foreign Flows (Inbound) + Derivatives"),
+            dbc.AccordionItem([
+                html.Div("Domestic retail investor margin balance & customer deposits.", className="text-muted mb-2"),
+                dbc.Alert("Data Source: KOFIA FreeSIS public web tables (scraped)", color="info"),
+                dcc.Loading(type="circle", children=[html.Div(id="retail-flows-chart-container")]),
+            ], title="3. Domestic Retail Positioning"),
+            dbc.AccordionItem([
+                html.Div("Korean retail & institutional overseas securities settlement (US Equities / Tech).", className="text-muted mb-2"),
+                dbc.Alert("Data Source: SEIBRO / FSC Overseas Securities Settlement", color="info"),
+                dcc.Loading(type="circle", children=[html.Div(id="outbound-flows-chart-container")]),
+            ], title="4. Outbound (Korea to Overseas)"),
+            dbc.AccordionItem([
+                html.Div("Leveraged & Inverse ETF implied dealer swap rebalance notional.", className="text-muted mb-2"),
+                html.Div(id="etf-hedging-container"),
+            ], title="5. ETF / Swap Hedging Channel"),
+            dbc.AccordionItem([
+                html.Div("Analyze micro structure: identify flow relationship to volume spikes and FX directional shifts using canonical market data.", className="text-muted mb-2"),
+                dbc.Button("Run Spike Analysis", id="run-spike-analysis-btn", color="warning", size="sm", className="mb-3 mt-2"),
+                dcc.Loading(id="loading-spike-analysis", type="circle", children=[html.Div(id="spike-analysis-container")]),
+            ], title="6. Micro Structure & Volume Spike Alerts (Live DAO)"),
+        ], start_collapsed=False, always_open=True),
+    ], fluid=True, className="mt-4")
+
+
+def _load_market_snapshot() -> list:
+    end_dt = date.today()
+    start_dt = end_dt - timedelta(days=7)
+    cards = []
+    for symbol, label, kind in MARKET_SNAPSHOT_SERIES:
+        try:
+            result = dao.market.history(
+                symbols=(symbol,),
+                start=start_dt,
+                end=end_dt,
+                fields=("close_price",),
+            )
+            value, delta = _latest_market_value(_safe_data(result), symbol)
+        except Exception as exc:
+            logger.info("Market snapshot unavailable for %s: %s", symbol, exc)
+            value, delta = None, None
+        cards.append(dbc.Col(_snapshot_card(label, value, delta, kind), xs=12, sm=6, lg=2))
+    return [
+        dbc.Row(cards, className="g-2"),
+        html.Small(
+            "Source: DAO market.daily_prices; each series is queried independently.",
+            className="text-muted",
+        ),
+    ]
+
+
 from src.dash_app.app import app
-import numpy as np
+
+
+@app.callback(
+    Output("market-snapshot-container", "children"),
+    Input("kr-refresh-btn", "n_clicks"),
+    prevent_initial_call=False,
+)
+def update_market_snapshot(n_clicks):
+    return _load_market_snapshot()
+
+
+def _load_retail_frame(start_str: str, end_str: str) -> tuple[pd.DataFrame, str]:
+    """Fetch retail data by scraping public KOFIA tables; never use fabricated values."""
+    from src.data.korea_flows.kofia_fetcher import fetch_margin_balance_freesis
+
+    margin = fetch_margin_balance_freesis(start_str, end_str)
+    if isinstance(margin, pd.DataFrame) and not margin.empty:
+        return margin, "KOFIA FreeSIS web table (신용공여 잔고 추이)"
+
+    from src.data.korea_flows.kofia_fetcher import fetch_customer_deposits_ecos
+
+    deposits = fetch_customer_deposits_ecos(start_str, end_str)
+    if isinstance(deposits, pd.DataFrame) and not deposits.empty:
+        return deposits, "KOFIA FreeSIS web table (증시자금추이)"
+    return pd.DataFrame(), "KOFIA public tables returned no rows"
+
+
+def _prepare_retail_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    if frame.empty:
+        return frame
+    result = frame.copy()
+    date_column = next((column for column in ("date", "trade_date", "TIME") if column in result.columns), None)
+    value_column = next((column for column in ("value", "amount", "DATA_VALUE") if column in result.columns), None)
+    if date_column is None or value_column is None:
+        return pd.DataFrame()
+    result["trade_date"] = pd.to_datetime(result[date_column], errors="coerce")
+    result["retail_value"] = pd.to_numeric(
+        result[value_column].astype(str).str.replace(",", "", regex=False),
+        errors="coerce",
+    )
+    return result.dropna(subset=["trade_date", "retail_value"]).sort_values("trade_date")
+
 
 @app.callback(Output('retail-flows-chart-container', 'children'), Input('kr-refresh-btn', 'n_clicks'), prevent_initial_call=False)
 def update_retail_flows(n_clicks):
-    return dbc.Alert('Margin balance data unavailable (API blocked).', color='warning')
+    end_dt = date.today()
+    start_dt = end_dt - timedelta(days=60)
+    try:
+        raw, source = _load_retail_frame(start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d'))
+        frame = _prepare_retail_frame(raw)
+        if frame.empty:
+            return dbc.Alert(f'Retail positioning unavailable: {source}.', color='warning')
+
+        fig = go.Figure(go.Scatter(
+            x=frame["trade_date"],
+            y=frame["retail_value"],
+            mode="lines+markers",
+            name="Retail positioning",
+            hovertemplate="%{x|%Y-%m-%d}<br>Value: %{y:,.2f}<extra></extra>",
+        ))
+        fig.update_layout(
+            title=f"Retail Positioning ({source})",
+            yaxis_title="Reported source value",
+            template="plotly_dark",
+            plot_bgcolor="rgba(0,0,0,0)",
+            paper_bgcolor="rgba(0,0,0,0)",
+            margin=dict(l=40, r=40, t=40, b=40),
+        )
+        return dcc.Graph(figure=fig)
+    except Exception as exc:
+        logger.exception("Failed to fetch retail positioning: %s", exc)
+        return dbc.Alert("Retail positioning unavailable: live provider request failed.", color="warning")
+
+
+@app.callback(Output("etf-hedging-container", "children"), Input("kr-refresh-btn", "n_clicks"), prevent_initial_call=False)
+def update_etf_hedging(n_clicks):
+    return dbc.Alert(
+        "ETF / swap hedging data unavailable: no governed provider is registered for this series.",
+        color="warning",
+    )
 
 @app.callback(Output('krx-flows-chart-container', 'children'), Input('kr-refresh-btn', 'n_clicks'), prevent_initial_call=False)
 def update_krx_flows(n_clicks):
@@ -34,32 +287,70 @@ def update_krx_flows(n_clicks):
     start_str = start_dt.strftime('%Y-%m-%d')
     end_str = end_dt.strftime('%Y-%m-%d')
     try:
-        res = dao.datasets.load('equity.korea.flows', filters={'start_date': start_str, 'end_date': end_str, 'limit': 100})
-        if hasattr(res, 'require_usable'):
-            try:
-                krx_df = _safe_data(res)
-            except Exception:
-                krx_df = pd.DataFrame()
-        else:
-            krx_df = res
+        krx_df = prepare_krx_flow_frame(_load_krx_flow_frame(start_str, end_str))
         if krx_df.empty:
             return dbc.Alert('KRX foreign flow data unavailable (pykrx blocked by KRX).', color='warning')
-        date_col = 'trade_date'
-        val_col = 'foreign_net_flow'
-        if date_col in krx_df.columns and val_col in krx_df.columns:
-            krx_df[date_col] = pd.to_datetime(krx_df[date_col])
-            krx_df[val_col] = pd.to_numeric(krx_df[val_col], errors='coerce')
-            krx_df = krx_df.dropna(subset=[val_col]).sort_values(date_col)
-            fig = go.Figure()
-            colors = ['green' if val > 0 else 'red' for val in krx_df[val_col]]
-            fig.add_trace(go.Bar(x=krx_df[date_col], y=krx_df[val_col], name='Foreign Net Flow', marker_color=colors))
-            fig.update_layout(title='KRX Foreign Net Buy/Sell (?)', template='plotly_dark', plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', margin=dict(l=40, r=40, t=40, b=40))
-            return dcc.Graph(figure=fig)
-        else:
-            return dbc.Alert('Unexpected KRX data format from DAO.', color='warning')
+
+        fig = go.Figure()
+        colors = ['green' if value > 0 else 'red' for value in krx_df['flow_krw_bn']]
+        fig.add_trace(
+            go.Bar(
+                x=krx_df['trade_date'],
+                y=krx_df['flow_krw_bn'],
+                customdata=krx_df[['flow_krw']].to_numpy(),
+                name='Foreign Net Flow',
+                marker_color=colors,
+                hovertemplate=(
+                    '%{x|%Y-%m-%d}<br>Foreign net flow: %{y:,.1f} bn KRW'
+                    '<br>(%{customdata[0]:,.0f} KRW)<extra></extra>'
+                ),
+            )
+        )
+        fig.update_layout(
+            title='KRX Foreign Net Buy/Sell',
+            yaxis_title='Foreign net flow (KRW bn)',
+            template='plotly_dark',
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+            margin=dict(l=40, r=40, t=40, b=40),
+        )
+        return dcc.Graph(figure=fig)
     except Exception as e:
         logger.error(f'Failed to fetch KRX flows from DAO: {e}')
         return dbc.Alert(f'KRX foreign flow data unavailable (pykrx blocked by KRX).', color='warning')
+
+
+@app.callback(Output('outbound-flows-chart-container', 'children'), Input('kr-refresh-btn', 'n_clicks'), prevent_initial_call=False)
+def update_outbound_flows(n_clicks):
+    end_dt = date.today()
+    start_dt = end_dt - timedelta(days=60)
+    try:
+        frame = prepare_seibro_flow_frame(
+            _load_seibro_flow_frame(start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d'))
+        )
+        if frame.empty:
+            return dbc.Alert('SEIBRO outbound flow data unavailable (public portal blocked or local cache empty).', color='warning')
+
+        colors = ['green' if value > 0 else 'red' for value in frame['outbound_net_flow']]
+        fig = go.Figure(go.Bar(
+            x=frame['trade_date'],
+            y=frame['outbound_net_flow'],
+            name='Net outbound flow',
+            marker_color=colors,
+            hovertemplate='%{x|%Y-%m-%d}<br>Net outbound flow: %{y:,.0f}<extra></extra>',
+        ))
+        fig.update_layout(
+            title='SEIBRO Overseas Securities Settlement',
+            yaxis_title='Net outbound flow (buy - sell; API units)',
+            template='plotly_dark',
+            plot_bgcolor='rgba(0,0,0,0)',
+            paper_bgcolor='rgba(0,0,0,0)',
+            margin=dict(l=40, r=40, t=40, b=40),
+        )
+        return dcc.Graph(figure=fig)
+    except Exception as exc:
+        logger.exception('Failed to fetch SEIBRO outbound flows: %s', exc)
+        return dbc.Alert('SEIBRO outbound flow data unavailable.', color='warning')
 
 @app.callback(Output('spike-analysis-container', 'children'), Input('run-spike-analysis-btn', 'n_clicks'), prevent_initial_call=False)
 def update_spike_analysis(n_clicks):

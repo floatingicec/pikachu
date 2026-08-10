@@ -13,6 +13,7 @@ Comprehensive view of Korea capital market flows:
 from __future__ import annotations
 
 import logging
+from datetime import date, timedelta
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -20,6 +21,49 @@ import plotly.graph_objects as go
 import plotly.express as px
 
 logger = logging.getLogger(__name__)
+
+
+def _fetch_market_snapshot():
+    """Read snapshot values from the governed DAO; return no values on failure."""
+    from src.data import dao
+
+    end_dt = date.today()
+    start_dt = end_dt - timedelta(days=7)
+    series = (
+        ("KOSPI Index", "KOSPI"),
+        ("USDKRW Curncy", "USDKRW"),
+        ("KTB 10Y Govt", "KTB 10Y"),
+        ("KOSDAQ Index", "KOSDAQ"),
+        ("USDKRW 1M NDF Curncy", "KRW NDF 1M"),
+    )
+    snapshot = {}
+    for symbol, label in series:
+        try:
+            result = dao.market.history(
+                symbols=(symbol,),
+                start=start_dt,
+                end=end_dt,
+                fields=("close_price",),
+            )
+            if hasattr(result, "require_usable"):
+                frame = result.require_usable()
+            else:
+                frame = result.data
+            if not isinstance(frame, pd.DataFrame) or frame.empty:
+                continue
+            if isinstance(frame.columns, pd.MultiIndex):
+                values = frame.get((symbol, "close_price"), pd.Series(dtype=float))
+            else:
+                values = frame.get("close_price", pd.Series(dtype=float))
+            values = pd.to_numeric(values, errors="coerce").dropna()
+            if values.empty:
+                continue
+            latest = float(values.iloc[-1])
+            delta = float(latest - values.iloc[-2]) if len(values) > 1 else None
+            snapshot[label] = (latest, delta)
+        except Exception as exc:
+            logger.info("Market snapshot unavailable for %s: %s", symbol, exc)
+    return snapshot
 
 def _freshness_badge(status: str) -> str:
     """Return an emoji and text based on data vintage."""
@@ -88,23 +132,22 @@ def render_korea_flows_tab():
     
     # Section ① — Market Snapshot
     with st.expander(f"① Market Snapshot | {_freshness_badge('live')}"):
-        try:
-            # from src.core.api_bloomberg import get_snapshot
-            snapshot = get_snapshot()
-        except Exception:
-            snapshot = None
-            
-        if snapshot:
-            st.info("Market snapshot loaded.")
-            # Implementation here...
+        snapshot = _fetch_market_snapshot()
+        if not snapshot:
+            st.warning("Market snapshot unavailable: no governed market data was returned.")
         else:
             cols = st.columns(5)
-            cols[0].metric(label="KOSPI", value="2,600.00", delta="0.5%")
-            cols[1].metric(label="USDKRW", value="1,350.00", delta="-2.0")
-            cols[2].metric(label="KTB 10Y", value="3.50%", delta="2 bps")
-            cols[3].metric(label="KOSDAQ", value="850.00", delta="-0.2%")
-            cols[4].metric(label="KRW NDF 1M", value="1,348.50", delta="-1.5")
-            st.info("⏳ Displaying placeholder data. Configure API keys for live data.")
+            for column, label in zip(cols, ("KOSPI", "USDKRW", "KTB 10Y", "KOSDAQ", "KRW NDF 1M")):
+                values = snapshot.get(label)
+                if values is None:
+                    column.metric(label=label, value="N/A")
+                else:
+                    latest, delta = values
+                    column.metric(
+                        label=label,
+                        value=f"{latest:,.2f}",
+                        delta="N/A" if delta is None else f"{delta:+,.2f}",
+                    )
             
     # Section ② — Foreign Flows (Inbound) + Derivatives
     with st.expander(f"② Foreign Flows (Inbound) + Derivatives | {_freshness_badge('same-day')}", expanded=True):
@@ -134,10 +177,37 @@ def render_korea_flows_tab():
     # Section ④ — Outbound (Korea → Overseas)
     with st.expander(f"④ Outbound (Korea → Overseas) | {_freshness_badge('t-1')}"):
         seibro_data = _fetch_seibro_data()
-        if seibro_data is None:
+        if seibro_data is None or seibro_data.empty:
             st.info("⏳ No outbound data loaded. Click Refresh or configure API keys.")
         else:
             st.success("SEIBRO data loaded.")
+            from src.data.korea_flows.chart import prepare_seibro_flow_frame
+
+            outbound = prepare_seibro_flow_frame(seibro_data)
+            if outbound.empty:
+                st.warning("SEIBRO returned rows but no signed buy/sell flow could be formed.")
+            else:
+                fig = go.Figure(
+                    go.Bar(
+                        x=outbound["trade_date"],
+                        y=outbound["outbound_net_flow"],
+                        marker_color=[
+                            "green" if value > 0 else "red"
+                            for value in outbound["outbound_net_flow"]
+                        ],
+                        name="Net outbound flow",
+                        hovertemplate=(
+                            "%{x|%Y-%m-%d}<br>"
+                            "Net outbound flow: %{y:,.0f}"
+                            "<extra></extra>"
+                        ),
+                    )
+                )
+                fig.update_layout(
+                    title="SEIBRO Overseas Securities Settlement",
+                    yaxis_title="Net outbound flow (buy - sell; API units)",
+                )
+                st.plotly_chart(fig, use_container_width=True)
 
     # Section ⑤ — ETF / Swap Hedging Channel
     with st.expander(f"⑤ ETF / Swap Hedging Channel | {_freshness_badge('same-day')}"):
