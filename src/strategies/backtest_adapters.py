@@ -14,6 +14,29 @@ class KRWFlowAdapter(Strategy):
         
     def generate_signals(self, data=None):
         df = data if data is not None else self.data
+
+        # --- Fetch the full basket of peer currencies for multi-asset regression ---
+        basket_tickers = list(self.krw_model.basket_tickers) + [self.krw_model.target_ticker]
+        basket_data = self._dao.market.history(
+            symbols=tuple(basket_tickers),
+            start=df.index.min().date(),
+            end=df.index.max().date(),
+            fields=("close_price",),
+            policy=AccessPolicy.BACKTEST,
+        ).require_usable()
+
+        # Build a price DataFrame from MultiIndex columns or flat columns
+        if isinstance(basket_data.columns, pd.MultiIndex):
+            df_prices = pd.DataFrame({
+                ticker: pd.to_numeric(basket_data.get((ticker, "close_price"), pd.Series(dtype=float)), errors="coerce")
+                for ticker in basket_tickers
+                if (ticker, "close_price") in basket_data.columns
+            }, index=basket_data.index)
+        else:
+            df_prices = basket_data.copy()
+        df_prices = df_prices.reindex(df.index).ffill()
+
+        # --- Fetch KOSPFNET foreign flow data ---
         flow_data = self._dao.market.history(
             symbols=("KOSPFNET Index",),
             start=df.index.min().date(),
@@ -29,7 +52,7 @@ class KRWFlowAdapter(Strategy):
                 "backtest window"
             )
             
-        df_sig = self.krw_model.generate_flow_signal(df, df_kospfnet, method=self.method, z_window=self.z_window)
+        df_sig = self.krw_model.generate_flow_signal(df_prices, df_kospfnet, method=self.method, z_window=self.z_window)
         signals = pd.DataFrame(index=df.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:

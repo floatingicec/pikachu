@@ -110,7 +110,7 @@ def _load_krx_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
 
 
 def _load_seibro_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
-    """Load signed SEIBRO outbound flow from cache, then the API fallback."""
+    """Load signed SEIBRO outbound flow from cache, then scrape and cache it."""
     try:
         from src.data.korea_flows.cache import read_data
 
@@ -122,7 +122,15 @@ def _load_seibro_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
 
     from src.data.korea_flows.seibro_fetcher import fetch_outbound_flows
 
-    return fetch_outbound_flows(start_str, end_str)
+    frame = fetch_outbound_flows(start_str, end_str)
+    if not frame.empty:
+        try:
+            from src.data.korea_flows.cache import upsert_data
+
+            upsert_data("seibro", "outbound_flows", frame)
+        except Exception as exc:
+            logger.warning("SEIBRO data loaded but could not be cached: %s", exc)
+    return frame
 
 def layout():
     return dbc.Container([
@@ -385,10 +393,11 @@ def update_spike_analysis(n_clicks):
         alerts = []
         for (idx, row) in spikes.iterrows():
             kospi_1d_ret = df['KOSPI_Px'].ffill().pct_change().loc[idx]
-            direction = '?? WON WEAKENS' if kospi_1d_ret < 0 else '?? WON STRENGTHENS'
+            direction = 'WON WEAKENS (sell setup)' if kospi_1d_ret < 0 else 'WON STRENGTHENS (buy setup)'
             color = 'red' if kospi_1d_ret < 0 else 'green'
             fig.add_trace(go.Scatter(x=[idx], y=[row['USDKRW_Px']], mode='markers+text', name=f"Alert: {idx.strftime('%b %d')}", text=[direction], textposition='top center', marker=dict(color=color, size=12)), row=2, col=1)
-            alerts.append(html.Li(f"{idx.strftime('%Y-%m-%d')}: KOSPI Vol Z-Score {row['Vol_ZScore']:.1f} | KOSPI Ret {kospi_1d_ret * 100:.1f}% -> Setup: {direction} (Fwd 5d FX: {row['USDKRW_Fwd_5D'] * 100:.2f}%)"))
+            fwd_5d_pct = f"{row['USDKRW_Fwd_5D'] * 100:.2f}%" if pd.notna(row['USDKRW_Fwd_5D']) else 'pending'
+            alerts.append(html.Li(f"{idx.strftime('%Y-%m-%d')}: KOSPI Vol Z-Score {row['Vol_ZScore']:.1f} | KOSPI Ret {kospi_1d_ret * 100:.1f}% -> Setup: {direction} (Fwd 5d FX: {fwd_5d_pct})"))
         fig.update_layout(height=550, template='plotly_dark', plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', margin=dict(l=40, r=40, t=40, b=40), showlegend=False)
         alert_box = dbc.Alert([html.H6('Volume Spike Microstructure Alerts'), html.Ul(alerts) if alerts else html.P('No recent volume spikes detected > 2s.')], color='info')
         return html.Div([alert_box, dcc.Graph(figure=fig)])

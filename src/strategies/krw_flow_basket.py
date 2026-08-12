@@ -29,7 +29,7 @@ class KRWFlowBasketSignal:
             "USDNZD Curncy",     # NZD (Inverted)
             "USDEUR Curncy"      # EUR (Inverted)
         ]
-        self.target_ticker = "USDKWN+1M Curncy" # KRW NDF 1M
+        self.target_ticker = "KWN+1M Curncy"  # KRW NDF 1M (canonical BBG ticker)
 
     def preprocess_data(self, df_raw: pd.DataFrame) -> pd.DataFrame:
         """
@@ -172,7 +172,12 @@ class KRWFlowBasketSignal:
         else:
             residuals = self.calculate_residuals_ridge(df_prices)
             
-        df_sig = pd.DataFrame({'krw_residual': residuals}).join(df_kospfnet.rename('kospfnet_flow'))
+        if df_kospfnet is None:
+            logger.warning("KOSPFNET flow data is None; signal generation will lack flow component.")
+            df_sig = pd.DataFrame({'krw_residual': residuals})
+            df_sig['kospfnet_flow'] = np.nan
+        else:
+            df_sig = pd.DataFrame({'krw_residual': residuals}).join(df_kospfnet.rename('kospfnet_flow'))
         
         res_mean = df_sig['krw_residual'].rolling(z_window).mean().shift(1)
         res_std = df_sig['krw_residual'].rolling(z_window).std().shift(1)

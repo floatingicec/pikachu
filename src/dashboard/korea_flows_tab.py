@@ -3,12 +3,12 @@
 Korea Market Flows — Stock & Flow Dashboard
 
 Comprehensive view of Korea capital market flows:
-  ① Market Snapshot (KOSPI, KRW, KTB)
-  ② Foreign Flows + Derivatives (KRX)
-  ③ Domestic Retail Positioning (KOFIA)
-  ④ Outbound Korea → Overseas (SEIBRO)
-  ⑤ ETF / Swap Hedging Channel (Bloomberg/Wind)
-  ⑥ Macro Context (BOK ECOS)
+  1. Market Snapshot (KOSPI, KRW, KTB)
+  2. Foreign Flows + Derivatives (KRX)
+  3. Domestic Retail Positioning (KOFIA)
+  4. Outbound Korea -> Overseas (SEIBRO)
+  5. ETF / Swap Hedging Channel (Bloomberg/Wind)
+  6. Macro Context (BOK ECOS)
 """
 from __future__ import annotations
 
@@ -68,18 +68,20 @@ def _fetch_market_snapshot():
 def _freshness_badge(status: str) -> str:
     """Return an emoji and text based on data vintage."""
     badges = {
-        "live": "🟢 Live",
-        "same-day": "🟢 Same-day",
-        "t-1": "🟡 T-1",
-        "monthly": "🔵 Monthly",
+        "live": "Live",
+        "same-day": "Same-day",
+        "t-1": "T-1",
+        "monthly": "Monthly",
     }
-    return badges.get(status.lower(), "⚪ Unknown")
+    return badges.get(status.lower(), "Unknown")
 
 @st.cache_data(ttl=300)
 def _fetch_krx_data():
     try:
-        from src.data.korea_flows.krx_fetcher import fetch_krx_flows
-        return fetch_krx_flows()
+        from src.data.korea_flows.krx_fetcher import fetch_investor_flows
+        end_dt = date.today()
+        start_dt = end_dt - timedelta(days=30)
+        return fetch_investor_flows(start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d'))
     except Exception as e:
         logger.warning(f"KRX fetcher failed: {e}")
         return None
@@ -87,8 +89,10 @@ def _fetch_krx_data():
 @st.cache_data(ttl=300)
 def _fetch_kofia_data():
     try:
-        from src.data.korea_flows.kofia_fetcher import fetch_retail_flows
-        return fetch_retail_flows()
+        from src.data.korea_flows.kofia_fetcher import fetch_margin_balance_freesis
+        end_dt = date.today()
+        start_dt = end_dt - timedelta(days=60)
+        return fetch_margin_balance_freesis(start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d'))
     except Exception as e:
         logger.warning(f"KOFIA fetcher failed: {e}")
         return None
@@ -105,8 +109,8 @@ def _fetch_seibro_data():
 @st.cache_data(ttl=300)
 def _fetch_etf_swap_data():
     try:
-        from src.data.korea_flows.etf_swap_fetcher import fetch_etf_hedging
-        return fetch_etf_hedging()
+        from src.data.korea_flows.etf_swap_fetcher import fetch_etf_aum
+        return fetch_etf_aum(date.today().strftime('%Y%m%d'))
     except Exception as e:
         logger.warning(f"ETF swap fetcher failed: {e}")
         return None
@@ -114,8 +118,10 @@ def _fetch_etf_swap_data():
 @st.cache_data(ttl=300)
 def _fetch_bok_data():
     try:
-        from src.data.korea_flows.bok_fetcher import fetch_macro_context
-        return fetch_macro_context()
+        from src.data.korea_flows.bok_fetcher import fetch_bop_portfolio
+        end_dt = date.today()
+        start_dt = end_dt - timedelta(days=90)
+        return fetch_bop_portfolio(start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d'))
     except Exception as e:
         logger.warning(f"BOK fetcher failed: {e}")
         return None
@@ -125,13 +131,13 @@ def render_korea_flows_tab():
     
     st.sidebar.markdown("---")
     st.sidebar.subheader("Controls")
-    if st.sidebar.button('🔄 Refresh Korea Flows'):
+    if st.sidebar.button('Refresh Korea Flows'):
         st.cache_data.clear()
         
     date_range = st.sidebar.date_input("Historical Lookback", [])
     
-    # Section ① — Market Snapshot
-    with st.expander(f"① Market Snapshot | {_freshness_badge('live')}"):
+    # Section 1 -- Market Snapshot
+    with st.expander(f"1. Market Snapshot | {_freshness_badge('live')}"):
         snapshot = _fetch_market_snapshot()
         if not snapshot:
             st.warning("Market snapshot unavailable: no governed market data was returned.")
@@ -149,36 +155,36 @@ def render_korea_flows_tab():
                         delta="N/A" if delta is None else f"{delta:+,.2f}",
                     )
             
-    # Section ② — Foreign Flows (Inbound) + Derivatives
-    with st.expander(f"② Foreign Flows (Inbound) + Derivatives | {_freshness_badge('same-day')}", expanded=True):
+    # Section 2 -- Foreign Flows (Inbound) + Derivatives
+    with st.expander(f"2. Foreign Flows (Inbound) + Derivatives | {_freshness_badge('same-day')}", expanded=True):
         tab1, tab2 = st.tabs(['Cash Equity & Bond', 'Derivatives & Short Selling'])
         krx_data = _fetch_krx_data()
         
         with tab1:
             if krx_data is None:
-                st.info("⏳ No cash equity data loaded. Click Refresh or configure API keys.")
+                st.info("No cash equity data loaded. Click Refresh or configure API keys.")
             else:
                 st.success("Cash data loaded.")
                 
         with tab2:
             if krx_data is None:
-                st.info("⏳ No derivatives data loaded. Click Refresh or configure API keys.")
+                st.info("No derivatives data loaded. Click Refresh or configure API keys.")
             else:
                 st.success("Derivatives data loaded.")
 
-    # Section ③ — Domestic Retail Positioning
-    with st.expander(f"③ Domestic Retail Positioning | {_freshness_badge('t-1')}"):
+    # Section 3 -- Domestic Retail Positioning
+    with st.expander(f"3. Domestic Retail Positioning | {_freshness_badge('t-1')}"):
         kofia_data = _fetch_kofia_data()
         if kofia_data is None:
-            st.info("⏳ No retail positioning data loaded. Click Refresh or configure API keys.")
+            st.info("No retail positioning data loaded. Click Refresh or configure API keys.")
         else:
             st.success("KOFIA data loaded.")
             
-    # Section ④ — Outbound (Korea → Overseas)
-    with st.expander(f"④ Outbound (Korea → Overseas) | {_freshness_badge('t-1')}"):
+    # Section 4 -- Outbound (Korea to Overseas)
+    with st.expander(f"4. Outbound (Korea to Overseas) | {_freshness_badge('t-1')}"):
         seibro_data = _fetch_seibro_data()
-        if seibro_data is None or seibro_data.empty:
-            st.info("⏳ No outbound data loaded. Click Refresh or configure API keys.")
+        if seibro_data is None or (isinstance(seibro_data, pd.DataFrame) and seibro_data.empty):
+            st.info("No outbound data loaded. Click Refresh or configure API keys.")
         else:
             st.success("SEIBRO data loaded.")
             from src.data.korea_flows.chart import prepare_seibro_flow_frame
@@ -209,18 +215,18 @@ def render_korea_flows_tab():
                 )
                 st.plotly_chart(fig, use_container_width=True)
 
-    # Section ⑤ — ETF / Swap Hedging Channel
-    with st.expander(f"⑤ ETF / Swap Hedging Channel | {_freshness_badge('same-day')}"):
+    # Section 5 -- ETF / Swap Hedging Channel
+    with st.expander(f"5. ETF / Swap Hedging Channel | {_freshness_badge('same-day')}"):
         etf_data = _fetch_etf_swap_data()
         if etf_data is None:
-            st.info("⏳ No ETF hedging data loaded. Click Refresh or configure API keys.")
+            st.info("No ETF hedging data loaded. Click Refresh or configure API keys.")
         else:
             st.success("ETF hedging data loaded.")
 
-    # Section ⑥ — Macro Context
-    with st.expander(f"⑥ Macro Context | {_freshness_badge('monthly')}"):
+    # Section 6 -- Macro Context
+    with st.expander(f"6. Macro Context | {_freshness_badge('monthly')}"):
         bok_data = _fetch_bok_data()
         if bok_data is None:
-            st.info("⏳ No macro context data loaded. Click Refresh or configure API keys.")
+            st.info("No macro context data loaded. Click Refresh or configure API keys.")
         else:
             st.success("BOK data loaded.")

@@ -19,20 +19,51 @@ def _get_api_key() -> str:
         logger.warning("Using sample BOK ECOS API key (limited to 10 records per query).")
     return key
 
-def _fetch_bok_data(table_code: str, cycle: str, start_date: str, end_date: str, item_code: str = "?", max_rows: int = 1000) -> pd.DataFrame:
+def _format_bok_date(date_str: str, cycle: str) -> str:
+    """Convert any parseable date string into the format required by BOK ECOS.
+
+    Monthly  (cycle='M') -> 'YYYYMM'
+    Quarterly(cycle='Q') -> 'YYYYQ#'  (e.g. '2026Q2')
+    Daily    (cycle='D') -> 'YYYYMMDD'
+    """
+    ts = pd.Timestamp(date_str)
+    if cycle == "M":
+        return ts.strftime("%Y%m")
+    elif cycle == "Q":
+        return f"{ts.year}Q{ts.quarter}"
+    else:
+        return ts.strftime("%Y%m%d")
+
+def _fetch_bok_data(table_code: str, cycle: str, start_date: str, end_date: str, item_code: str = "", max_rows: int = 1000) -> pd.DataFrame:
     api_key = _get_api_key()
     if api_key == "sample" and max_rows > 10:
         max_rows = 10
 
-    url = BOK_API_BASE.format(
-        key=api_key,
-        max_rows=max_rows,
-        table_code=table_code,
-        cycle=cycle,
-        start_date=start_date,
-        end_date=end_date,
-        item_code=item_code
-    )
+    # Format dates according to BOK ECOS API requirements
+    fmt_start = _format_bok_date(start_date, cycle)
+    fmt_end = _format_bok_date(end_date, cycle)
+
+    # Omit item_code segment entirely when not provided
+    if not item_code:
+        url = BOK_API_BASE.format(
+            key=api_key,
+            max_rows=max_rows,
+            table_code=table_code,
+            cycle=cycle,
+            start_date=fmt_start,
+            end_date=fmt_end,
+            item_code=""
+        ).rstrip("/")
+    else:
+        url = BOK_API_BASE.format(
+            key=api_key,
+            max_rows=max_rows,
+            table_code=table_code,
+            cycle=cycle,
+            start_date=fmt_start,
+            end_date=fmt_end,
+            item_code=item_code
+        )
 
     session = requests.Session()
     try:

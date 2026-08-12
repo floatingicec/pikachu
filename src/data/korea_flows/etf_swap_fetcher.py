@@ -10,18 +10,18 @@ logger = logging.getLogger(__name__)
 
 # Graceful imports for data providers
 try:
-    # from src.core.api_bloomberg import bdp, bdh
+    from src.core.api_bloomberg import bdp, bdh
     HAS_BBG = True
 except ImportError:
     HAS_BBG = False
-    logger.warning("Bloomberg API wrapper not found. BBG functions will fail.")
+    logger.warning("Bloomberg API wrapper not found. BBG functions will return empty data.")
 
 try:
-    # from src.data.windpy_wrapper import fetch_wsd
+    from src.data.windpy_wrapper import fetch_wsd
     HAS_WIND = True
 except ImportError:
     HAS_WIND = False
-    logger.warning("Wind API wrapper not found. Wind functions will fail.")
+    logger.warning("Wind API wrapper not found. Wind functions will return empty data.")
 
 KOREA_ETFS = [
     {"ticker": "EWY US Equity", "name": "iShares MSCI South Korea", "market": "US", "leverage": 1, "source": "bbg"},
@@ -52,7 +52,6 @@ def fetch_etf_aum(date: str) -> pd.DataFrame:
         try:
             if etf["source"] == "bbg" and HAS_BBG:
                 fields = ["FUND_NET_ASSET_VAL", "EQY_SH_OUT", "FUND_FLOW", "ETF_PREM_DISC_PCT"]
-                # Simulated bdp call, depending on actual implementation details
                 bbg_data = bdp(etf["ticker"], fields, overrides={"END_DATE_OVERRIDE": date})
                 if not bbg_data.empty:
                     record["aum_usd"] = bbg_data.get("FUND_NET_ASSET_VAL", [None])[0]
@@ -61,7 +60,6 @@ def fetch_etf_aum(date: str) -> pd.DataFrame:
                     record["prem_disc_pct"] = bbg_data.get("ETF_PREM_DISC_PCT", [None])[0]
                     
             elif etf["source"] == "wind" and HAS_WIND:
-                # Simulated fetch_wsd call
                 fields = "nav,prt_fundnetasset_total,net_creation"
                 wind_data = fetch_wsd(etf["ticker"], fields, date, date)
                 if not wind_data.empty:
@@ -97,7 +95,7 @@ def calc_dealer_rebalance_flow(etf_df: pd.DataFrame, daily_return: float) -> flo
 def fetch_etf_history(start_date: str, end_date: str) -> pd.DataFrame:
     """Fetch historical AUM time series for all ETFs."""
     if not HAS_BBG:
-        logger.error("Bloomberg API not available for historical fetch.")
+        logger.warning("Bloomberg API not available for historical ETF fetch. Returning empty DataFrame.")
         return pd.DataFrame()
         
     bbg_tickers = [e["ticker"] for e in KOREA_ETFS if e["source"] == "bbg"]

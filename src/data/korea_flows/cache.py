@@ -21,10 +21,13 @@ def _get_conn() -> duckdb.DuckDBPyConnection:
 def upsert_data(source: str, category: str, df: pd.DataFrame) -> None:
     """
     Write DataFrame with as_of_timestamp.
+    Performs deduplication by removing existing rows that overlap the new data's date range.
     """
     if df.empty:
         return
-        
+
+    # Avoid mutating the caller's DataFrame
+    df = df.copy()
     if 'as_of_timestamp' not in df.columns:
         df['as_of_timestamp'] = datetime.now()
         
@@ -36,7 +39,22 @@ def upsert_data(source: str, category: str, df: pd.DataFrame) -> None:
             SELECT * FROM df WHERE 1=0
         """)
         
-        # Simple insert for now, ideally would do an upsert
+        # Deduplicate: find the date column and delete overlapping rows
+        columns = {row[0] for row in conn.execute(f"DESCRIBE {table_name}").fetchall()}
+        date_column = "date" if "date" in columns else "trade_date" if "trade_date" in columns else None
+        if date_column:
+            # Determine date range from the incoming DataFrame
+            df_date_col = "date" if "date" in df.columns else "trade_date" if "trade_date" in df.columns else None
+            if df_date_col:
+                min_date = pd.to_datetime(df[df_date_col], errors='coerce').min()
+                max_date = pd.to_datetime(df[df_date_col], errors='coerce').max()
+                if pd.notna(min_date) and pd.notna(max_date):
+                    conn.execute(f"""
+                        DELETE FROM {table_name}
+                        WHERE CAST({date_column} AS DATE) >= '{min_date.strftime('%Y-%m-%d')}'
+                          AND CAST({date_column} AS DATE) <= '{max_date.strftime('%Y-%m-%d')}'
+                    """)
+
         conn.register('df_view', df)
         conn.execute(f"INSERT INTO {table_name} SELECT * FROM df_view")
     except Exception as e:
@@ -56,9 +74,15 @@ def read_data(source: str, category: str, start_date: str, end_date: str) -> pd.
         if table_name not in [t[0] for t in tables]:
             return pd.DataFrame()
             
+        columns = {row[0] for row in conn.execute(f"DESCRIBE {table_name}").fetchall()}
+        date_column = "date" if "date" in columns else "trade_date" if "trade_date" in columns else None
+        if date_column is None:
+            logger.warning("Cache table %s has no date column", table_name)
+            return pd.DataFrame()
         query = f"""
-            SELECT * FROM {table_name} 
-            WHERE date >= '{start_date}' AND date <= '{end_date}'
+            SELECT * FROM {table_name}
+            WHERE CAST({date_column} AS DATE) >= '{start_date}'
+              AND CAST({date_column} AS DATE) <= '{end_date}'
         """
         df = conn.execute(query).df()
         return df
