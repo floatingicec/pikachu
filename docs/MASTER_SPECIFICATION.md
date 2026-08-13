@@ -1,0 +1,151 @@
+# Master Technical Specification & System Architecture Blueprint
+**Pikachu — Quantitative Macro Analytics, Pricing & Backtesting Platform**
+
+> [!NOTE]
+> This master document provides a comprehensive, self-contained technical specification for the platform. It details system architecture, layer contracts, data schemas, mathematical pricing formulas, backtesting algorithms, and step-by-step rebuild instructions.
+
+---
+
+## 1. System Overview & Technology Stack
+
+Pikachu is an institutional-grade quantitative platform designed for macro trading, FX/Rates options pricing, risk management, and portfolio backtesting.
+
+### Technology Stack
+- **Core Language**: Python 3.12+
+- **Quantitative Engine**: QuantLib (SWIG Python bindings)
+- **Data Access & Storage**: MariaDB / SQLite (Canonical Data Access Object — DAO)
+- **User Interface**: Plotly Dash + Dash Bootstrap Components
+- **Data Processing**: Pandas, NumPy, SciPy
+- **Settings & Config**: `pydantic-settings`, PyYAML
+- **Test Framework**: Pytest
+
+---
+
+## 2. System Architecture & Directory Map
+
+```
+u:\PythonN\
+├── docs/                       # Specifications & Methodologies
+│   ├── ARCHITECTURE.md         # System-wide architecture diagram
+│   ├── MASTER_SPECIFICATION.md # Master technical blueprint (this file)
+│   └── methodologies/          # Mathematical research papers & specs
+├── src/                        # Production Source Code
+│   ├── core/                   # System settings, OMS abstraction, APIs
+│   ├── data/                   # Data Access Object (DAO) & storage
+│   ├── pricing/                # QuantLib pricers, FX vol surfaces, DNT engines
+│   ├── backtest/               # Backtesting engines (Portfolio, Event Study, RV)
+│   ├── dashboard/              # Dash engine adapters & tab layouts
+│   ├── dash_app/               # Dash application tabs & UI callbacks
+│   ├── risk/                   # Volatility analyzer & scenario risk
+│   └── strategies/             # Trading signals & strategy adapters
+├── tests/                      # Pytest Test Suites
+│   ├── backtest/               # Backtest unit & integration tests
+│   ├── data/                   # DAO staleness & query tests
+│   ├── pricing/                # Options & swap pricer tests
+│   └── dashboard/              # UI engine tests
+├── run_ingestion.py            # Governed market data ingestion CLI
+├── pikachu_dash.py             # Dashboard application entrypoint
+└── requirements.txt            # System dependencies
+```
+
+---
+
+## 3. Layer Specifications & Contracts
+
+### 3.1 Core Layer (`src/core/`)
+- **`settings.py`**: Manages environment variables and application paths using `pydantic-settings`.
+- **`oms.py`**: Abstract Order Management System (OMS) interface (`TradeInitiationRequest`) routing trade execution requests to `dao.trading.initiate_trade`.
+
+### 3.2 Data Access Object (DAO) Layer (`src/data/`)
+The DAO provides a single, governed facade (`from src.data import dao`) enforcing strict query policies and quality controls.
+
+#### Access Policies (`AccessPolicy`)
+1. **`ANALYSIS`** *(Default)*: Reads from local canonical database. If data is stale, attaches warnings without blocking UI.
+2. **`INTERACTIVE`**: High-speed local read. Skips provider fetches (`INTERACTIVE_FETCH_BLOCKED`).
+3. **`BACKTEST`**: Point-in-time snapshot reads enforcing immutable data reproducibility.
+4. **`LIVE`**: Forces live upstream provider queries.
+
+#### Data Staleness & Quality Governance (`src/data/access/query.py`)
+- **Staleness Target**: Evaluated against `contract.freshness_target_seconds` (e.g., 24 hours).
+- **Quality Status**: When data age exceeds freshness target:
+  - Attach `DataWarning(code="STALE_MARKET_DATA", message="Market data is stale (X days old...)")`.
+  - Set `DataResult.status = DataStatus.DEGRADED`.
+
+---
+
+## 4. Quantitative Pricing & Volatility Specifications (`src/pricing/`)
+
+### 4.1 QuantLib FX Outright Pricing
+FX forward outright valuation uses dual discount curves ($DF_{\text{domestic}}, DF_{\text{foreign}}$):
+$$F_{t, T} = S_t \times \frac{DF_{\text{foreign}, t}(T)}{DF_{\text{domestic}, t}(T)}$$
+$$\text{PV}_t = \left( F_{t, T} - F_{\text{contract}} \right) \times \text{Notional} \times DF_{\text{domestic}, t}(T)$$
+
+### 4.2 Black-Scholes Vanilla FX Options (`ql_opt.van_opt`)
+Uses Garman-Kohlhagen / Black-Scholes formula for FX options:
+$$d_1 = \frac{\ln(S/K) + \left(r_d - r_f + \frac{1}{2}\sigma^2\right) T}{\sigma \sqrt{T}}, \quad d_2 = d_1 - \sigma \sqrt{T}$$
+$$\text{Call Price} = S e^{-r_f T} N(d_1) - K e^{-r_d T} N(d_2)$$
+$$\text{Put Price} = K e^{-r_d T} N(-d_2) - S e^{-r_f T} N(-d_1)$$
+
+### 4.3 Vanna-Volga Volatility Surface (`ql_opt.create_vol_curve`)
+Interpolates volatility smiles across strikes using ATM volatility ($\sigma_{\text{ATM}}$), 25-Delta Risk Reversal ($\text{RR}_{25}$), and 25-Delta Butterfly ($\text{BF}_{25}$):
+$$\sigma_{\text{Call}, 25D} = \sigma_{\text{ATM}} + \text{BF}_{25} + \frac{1}{2}\text{RR}_{25}$$
+$$\sigma_{\text{Put}, 25D} = \sigma_{\text{ATM}} + \text{BF}_{25} - \frac{1}{2}\text{RR}_{25}$$
+
+### 4.4 Double No-Touch (DNT) Barrier Engine (`ql_opt.solve_dnt_barrier`)
+- **Engine**: QuantLib `AnalyticDoubleBarrierEngine`.
+- **Payoff**: Cash-or-Nothing Double Knock-Out payoff approximated via a tight Call Spread over $[L, U]$:
+  $$\text{DNT Price} = \frac{\text{DoubleKnockOutCall}(K_1) - \text{DoubleKnockOutCall}(K_2)}{\epsilon}$$
+  where $K_1 = 0.5 \times L, K_2 = K_1 + 0.0001$.
+
+---
+
+## 5. Portfolio Backtesting & Roll Engine (`src/backtest/`)
+
+The backtesting engine (`PortfolioBacktester`) simulates historical multi-asset portfolios with exact QuantLib revaluation, transaction costs, and amendable roll policies.
+
+### 5.1 Daily PnL Decomposition
+$$\Delta \text{PnL}_t = \text{PnL}_{\text{Spot}} + \text{PnL}_{\text{Carry}} + \text{PnL}_{\text{Shift}} + \text{Residual}$$
+- **Spot PnL**: $(S_t - S_{t-1}) \times \text{Notional}$
+- **Carry PnL**: Point decay over time $\Delta t$ at constant curve shape.
+- **Shift PnL**: Return generated by changes in discount curve shapes.
+
+### 5.2 Transaction Costs & Slippage Modeling
+When initializing trades or executing rolls, effective rates incorporate execution costs:
+$$\text{Effective Spot Rate} = S_t \pm \left( \text{slippage\_bps} + \frac{1}{2} \text{bid\_ask\_bps} \right) \times 10^{-4}$$
+
+### 5.3 Amendable Roll Assumptions
+Configurable per trade via `pb.add_trade()`:
+- **`roll_policy`**:
+  - `'hold_to_expiry'`: Hold until contract maturity $T$.
+  - `'auto_roll'`: Triggers when $T - t \le \text{roll\_days\_before\_expiry}$. Realizes MTM PnL, deducts `roll_cost_bps`, extends maturity by `roll_tenor_days`, and resets contract rate.
+  - `'constant_maturity'`: Daily rebalancing to maintain a constant tenor.
+- **`interpolation_method`**: `'linear'`, `'flat'`, or `'cubic'`.
+
+---
+
+## 6. Step-by-Step System Rebuild Instructions
+
+To rebuild the platform from scratch:
+
+### Step 1: Environment Setup
+```powershell
+# 1. Create Python 3.12 Virtual Environment
+python -m venv .venv312
+.\.venv312\Scripts\Activate.ps1
+
+# 2. Install Core Dependencies
+pip install QuantLib pandas numpy scipy plotly dash dash-bootstrap-components pytest pydantic-settings
+```
+
+### Step 2: Source Code Assembly Order
+1. **Core Settings & OMS**: Implement `src/core/settings.py` and `src/core/oms.py`.
+2. **DAO Data Layer**: Implement `src/data/access/types.py`, `src/data/access/query.py`, and `src/data/access/facade.py`.
+3. **QuantLib Pricing Layer**: Implement `src/pricing/ql_opt.py` and `src/pricing/options_scanner.py`.
+4. **Portfolio Backtesting Engine**: Implement `src/backtest/portfolio_backtester.py`.
+5. **Dash UI & Engine Adapters**: Implement `src/dashboard/engines/` and `src/dash_app/tabs/`.
+
+### Step 3: Verification Test Execution
+Run the full pytest suite to verify all engines:
+```powershell
+.\.venv312\Scripts\python.exe -m pytest tests/backtest/ tests/data/ tests/pricing/
+```

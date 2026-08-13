@@ -20,13 +20,88 @@ sys.path.append('U:/PythonN')
 # Unified data access
 from src.data import dao
 
+
+def _render_portfolio_trade_builder():
+    """Render portfolio trade creation, attribution, and stress controls."""
+    try:
+        from src.backtest.portfolio_backtester import PortfolioBacktester
+    except Exception as exc:
+        st.error(f"Portfolio backtester unavailable: {exc}")
+        return
+
+    st.markdown("#### Portfolio Trade Builder")
+    st.caption("Create FX outrights, swaps, or options with explicit roll and execution-cost assumptions.")
+    with st.expander("Trade creation and scenario controls", expanded=True):
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            trade_type = st.selectbox("Trade Type", ["FX Outright", "Swap", "Option"], key="bt_port_trade_type")
+            pair = st.text_input("Underlying / Pair", "EURUSD", key="bt_port_pair")
+        with c2:
+            roll_policy = st.selectbox("Roll Policy", ["hold_to_expiry", "auto_roll", "constant_maturity"], key="bt_port_roll_policy")
+            notional = st.number_input("Notional", min_value=1.0, value=1_000_000.0, step=100_000.0, key="bt_port_notional")
+        with c3:
+            slippage_bps = st.number_input("Execution Slippage (bps)", min_value=0.0, value=1.0, step=0.5, key="bt_port_slippage")
+            expiry = st.date_input("Expiry", value=date.today() + timedelta(days=90), key="bt_port_expiry")
+
+        if trade_type == "Swap":
+            fixed_rate = st.number_input("Fixed Rate (%)", value=4.0, step=0.01, key="bt_port_fixed_rate")
+            swap_direction = st.selectbox("Swap Direction", ["payer", "receiver"], key="bt_port_swap_direction")
+        elif trade_type == "Option":
+            strike = st.number_input("Strike", value=1.0, step=0.01, key="bt_port_strike")
+            option_type = st.selectbox("Option Type", ["call", "put"], key="bt_port_option_type")
+
+        if st.button("Add Portfolio Trade", key="bt_port_add_trade"):
+            if notional <= 0 or slippage_bps < 0:
+                st.error("Notional must be positive and slippage cannot be negative.")
+            else:
+                if trade_type == "FX Outright":
+                    spec = {"entry_date": date.today(), "expiry": expiry, "contract_rate": 1.0, "notional": notional, "spot_ticker": f"{pair} Curncy", "p1m_ticker": f"{pair}1M Curncy", "p3m_ticker": f"{pair}3M Curncy", "roll_policy": roll_policy, "slippage_bps": slippage_bps}
+                elif trade_type == "Swap":
+                    spec = {"entry_date": date.today(), "fixed_rate": fixed_rate, "tenor": 5.0, "notional": notional, "type": swap_direction, "s2_ticker": "USOSFR2 Curncy", "s10_ticker": "USOSFR10 Curncy", "roll_policy": roll_policy, "slippage_bps": slippage_bps}
+                else:
+                    spec = {"entry_date": date.today(), "expiry": expiry, "strike": strike, "option_type": option_type, "notional": notional, "multiplier": 1.0, "spot_ticker": f"{pair} Curncy", "rf_ticker": "USSO3Z Curncy", "vol": 0.20, "roll_policy": roll_policy, "slippage_bps": slippage_bps}
+                st.session_state.setdefault("bt_portfolio_trades", []).append({"trade_type": trade_type, "spec": spec})
+                st.success(f"Added {trade_type} trade with {roll_policy} and {slippage_bps:.1f} bps slippage.")
+
+        trades = st.session_state.get("bt_portfolio_trades", [])
+        if trades:
+            st.dataframe(pd.DataFrame([{"Trade Type": x["trade_type"], "Roll Policy": x["spec"].get("roll_policy"), "Notional": x["spec"].get("notional"), "Slippage (bps)": x["spec"].get("slippage_bps")} for x in trades]), width="stretch", hide_index=True)
+            if st.button("Run Portfolio Backtest", key="bt_port_run"):
+                try:
+                    engine = PortfolioBacktester(date.today() - timedelta(days=365), date.today(), default_slippage_bps=slippage_bps)
+                    for idx, item in enumerate(trades, 1):
+                        engine.add_trade(f"Trade_{idx}", item["trade_type"].split()[0], dict(item["spec"]))
+                    engine.run_backtest()
+                    agg = pd.DataFrame(engine.get_aggregated_results())
+                    if agg.empty:
+                        st.warning("Portfolio backtest produced no valuation rows; governed historical inputs are unavailable for the selected trade.")
+                    else:
+                        st.session_state.bt_portfolio_result = agg
+                        st.session_state.bt_portfolio_engine = engine
+                        st.success(f"Portfolio backtest completed with {len(agg):,} valuation rows.")
+                except Exception as exc:
+                    st.warning(f"Portfolio backtest could not complete with current data: {exc}")
+
+            result = st.session_state.get("bt_portfolio_result")
+            if result is not None and not result.empty:
+                st.markdown("##### PnL Attribution")
+                st.dataframe(result[[c for c in ["date", "portfolio_pnl", "portfolio_npv"] if c in result.columns]], width="stretch", hide_index=True)
+                st.line_chart(result.set_index("date")["portfolio_pnl"].cumsum())
+                st.markdown("##### Stress Grid Revaluation")
+                if st.button("Run Stress Grid", key="bt_port_stress"):
+                    try:
+                        stress = st.session_state.bt_portfolio_engine.run_stress_grid(date.today())
+                        st.dataframe(stress, width="stretch", hide_index=True)
+                    except Exception as exc:
+                        st.warning(f"Stress-grid revaluation could not complete with current data: {exc}")
+
 # Import backtest package
 try:
-    from backtest.data import BacktestData
-    from backtest.engine import run_backtest, BacktestEngine, VectorizedBacktestEngine
-    from backtest.strategy import create_strategy, STRATEGY_REGISTRY
-    from backtest.optimization import optimize_parameters
-    from backtest.visualization import BacktestVisualizer
+    from src.backtest.data import BacktestData
+    from src.backtest.engine import run_backtest, BacktestEngine, VectorizedBacktestEngine
+    from src.backtest.strategy import create_strategy, STRATEGY_REGISTRY
+    from src.backtest.optimization import optimize_parameters
+    from src.backtest.visualization import BacktestVisualizer
     HAS_BACKTEST = True
 except ImportError as e:
     HAS_BACKTEST = False
@@ -41,7 +116,8 @@ def get_available_symbols():
 def render_backtest_tab():
     """Main rendering entrypoint for the Strategy Backtester Tab."""
     st.markdown('<p class="pika-section">🔄 Strategy Backtester & Optimizer</p>', unsafe_allow_html=True)
-    
+    _render_portfolio_trade_builder()
+
     if not HAS_BACKTEST:
         st.error(f"⚠️ Strategy Backtesting module failed to load: {BACKTEST_ERROR}")
         st.info("Ensure the `backtest` package is correctly installed in `U:/PythonN/backtest`.")
@@ -339,7 +415,7 @@ def render_backtest_tab():
                 # Perform parameter sweep
                 try:
                     # Let's perform Grid Search
-                    from backtest.optimization import GridSearch
+                    from src.backtest.optimization import GridSearch
                     
                     optimizer = GridSearch(
                         data=bt_data,

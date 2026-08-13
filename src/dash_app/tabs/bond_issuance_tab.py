@@ -1,6 +1,8 @@
 
 def _safe_data(res):
     import pandas as pd
+    if hasattr(res, 'require_usable'):
+        res.require_usable()
     if hasattr(res, 'data') and res.data is not None:
         return res.data
     return pd.DataFrame()
@@ -41,7 +43,7 @@ def fetch_calendar(cal_clicks):
             return dbc.Alert(f'Issuance calendar is blocked: {e}. No direct-provider or synthetic calendar was substituted.', color='danger')
     return html.Div()
 
-@callback(Output('bond-volume-div', 'children'), Input('bond-volume-btn', 'n_clicks'), prevent_initial_call=False)
+@callback(Output('bond-volume-div', 'children'), Input('bond-volume-btn', 'n_clicks'), prevent_initial_call=True)
 def fetch_volume(vol_clicks):
     try:
         df = _load_issuance_volume(365)
@@ -60,21 +62,22 @@ def fetch_volume(vol_clicks):
     except Exception as e:
         return dbc.Alert(f'Issuance-volume history is blocked: {e}. No direct-provider or synthetic history was substituted.', color='danger')
 
-@callback(Output('bp-output', 'children'), Input('bp-calc-btn', 'n_clicks'), State('bp-face', 'value'), State('bp-coupon', 'value'), State('bp-ytm', 'value'), State('bp-freq', 'value'), State('bp-issue', 'date'), State('bp-maturity', 'date'), State('bp-settle', 'date'), prevent_initial_call=False)
+@callback(Output('bp-output', 'children'), Input('bp-calc-btn', 'n_clicks'), State('bp-face', 'value'), State('bp-coupon', 'value'), State('bp-ytm', 'value'), State('bp-freq', 'value'), State('bp-issue', 'date'), State('bp-maturity', 'date'), State('bp-settle', 'date'), prevent_initial_call=True)
 def calculate_bond_price(n_clicks, face, coupon, ytm, freq, issue, maturity, settle):
     if not all([face, coupon is not None, ytm is not None, freq, issue, maturity, settle]):
         return dbc.Alert('Please fill in all pricing fields.', color='warning')
     try:
         engine = BondPricingEngine()
-        engine.set_data('face_value', face)
-        engine.set_data('coupon_rate', coupon / 100.0)
-        engine.set_data('yield_to_maturity', ytm / 100.0)
-        engine.set_data('coupon_frequency', freq)
-        engine.set_data('issue_date', issue)
-        engine.set_data('maturity_date', maturity)
-        engine.set_data('settlement_date', settle)
+        engine.add_data('face_value', face)
+        engine.add_data('coupon_rate', coupon / 100.0)
+        engine.add_data('yield_to_maturity', ytm / 100.0)
+        engine.add_data('coupon_frequency', freq)
+        engine.add_data('issue_date', issue)
+        engine.add_data('maturity_date', maturity)
+        engine.add_data('settlement_date', settle)
         results = engine.price()
-        return dbc.Row([dbc.Col([dbc.Card([dbc.CardHeader('Clean Price'), dbc.CardBody(html.H3(f"{results.get('clean_price', 0):.4f}"))], color='primary', inverse=True)], width=3), dbc.Col([dbc.Card([dbc.CardHeader('Dirty Price'), dbc.CardBody(html.H3(f"{results.get('dirty_price', 0):.4f}"))], color='info', inverse=True)], width=3), dbc.Col([dbc.Card([dbc.CardHeader('Accrued Interest'), dbc.CardBody(html.H3(f"{results.get('accrued_amount', 0):.4f}"))], color='success', inverse=True)], width=3), dbc.Col([dbc.Card([dbc.CardHeader('DV01'), dbc.CardBody(html.H3(f"{results.get('dv01', 0):.4f}"))], color='warning', inverse=True)], width=3)])
+        risk_metrics = results.get('risk_metrics', {})
+        return dbc.Row([dbc.Col([dbc.Card([dbc.CardHeader('Clean Price'), dbc.CardBody(html.H3(f"{results.get('clean_price', 0):.4f}"))], color='primary', inverse=True)], width=3), dbc.Col([dbc.Card([dbc.CardHeader('Dirty Price'), dbc.CardBody(html.H3(f"{results.get('dirty_price', 0):.4f}"))], color='info', inverse=True)], width=3), dbc.Col([dbc.Card([dbc.CardHeader('Accrued Interest'), dbc.CardBody(html.H3(f"{results.get('accrued_interest', 0):.4f}"))], color='success', inverse=True)], width=3), dbc.Col([dbc.Card([dbc.CardHeader('Macaulay Duration'), dbc.CardBody(html.H3(f"{risk_metrics.get('macaulay_duration', 0):.4f}"))], color='warning', inverse=True)], width=3)])
     except Exception as e:
         import traceback
         return dbc.Alert([html.H5('Error calculating bond price'), html.Pre(traceback.format_exc())], color='danger')

@@ -9,7 +9,7 @@ from typing import Iterable
 import pandas as pd
 
 from src.data import dao
-from src.data.access import DataResult, DataStatus, DataWarning
+from src.data.access import AccessPolicy, DataResult, DataStatus, DataWarning
 
 
 def close_history(
@@ -25,6 +25,7 @@ def close_history(
         start=_as_date(start),
         end=_as_date(end),
         fields=("close_price",),
+        policy=AccessPolicy.ANALYSIS,
     )
     if result.status in {DataStatus.INVALID, DataStatus.UNAVAILABLE} or result.data is None:
         return result
@@ -82,8 +83,12 @@ def close_history(
         )
         return replace(
             result,
-            data=wide, # Keep partial data instead of returning None
-            status=DataStatus.DEGRADED, # Changed this from UNAVAILABLE to DEGRADED
+            # A partial symbol set cannot satisfy a multi-series analysis
+            # contract. Keep the missing-series warning and make the result
+            # unusable so callers using require_usable() cannot accidentally
+            # calculate on an incomplete panel.
+            data=None,
+            status=DataStatus.UNAVAILABLE,
             warnings=result.warnings + (warning,),
         )
 

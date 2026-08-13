@@ -24,6 +24,7 @@ from src.data.access.providers import ProviderBatch, ProviderUnavailableError
 from src.data.access.quality import QualityEngine
 from src.data.access.storage import CanonicalVersion, RawWriteReceipt
 from src.data.access.storage.raw_parquet import frame_content_hash
+from src.data.access.types import RefreshJobResult
 
 
 UTC = timezone.utc
@@ -222,6 +223,7 @@ def _coordinator(
     executor=None,
     wait_timeout_seconds: float = 5.0,
     before_publish=None,
+    curve_snapshot_refresh=None,
 ):
     from src.data.access.query import QueryCoordinator
 
@@ -240,6 +242,7 @@ def _coordinator(
         breaker_cooldown_seconds=60.0,
         wait_timeout_seconds=wait_timeout_seconds,
         before_publish=before_publish,
+        curve_snapshot_refresh=curve_snapshot_refresh,
     )
 
 
@@ -301,6 +304,42 @@ def test_admin_refresh_reports_unsupported_dataset(contract: DatasetContract):
 
     assert job.status == "UNSUPPORTED"
     assert "contract" in (job.message or "").lower()
+
+
+def test_admin_refresh_delegates_curve_snapshots_to_governed_service(
+    contract: DatasetContract,
+):
+    called = []
+
+    def refresh(request):
+        called.append(request)
+        return RefreshJobResult(
+            job_id="curve-job",
+            dataset_id=request.dataset_id,
+            status="COMPLETED",
+            started_at=NOW,
+            completed_at=NOW,
+            records_updated=2,
+        )
+
+    coordinator = _coordinator(
+        contract,
+        _CanonicalStore(),
+        {},
+        curve_snapshot_refresh=refresh,
+    )
+
+    job = coordinator.refresh(
+        RefreshRequest(
+            dataset_id="curves.snapshots",
+            symbols=("USD-IRS",),
+            force=True,
+        )
+    )
+
+    assert job.status == "COMPLETED"
+    assert job.records_updated == 2
+    assert called[0].symbols == ("USD-IRS",)
 
 
 def test_provider_failure_returns_validated_stale_data_with_warning(

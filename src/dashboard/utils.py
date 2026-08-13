@@ -6,6 +6,7 @@ Shared utilities, database helper functions, and styling functions for Pikachu D
 from __future__ import annotations
 
 import re
+import os
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -14,6 +15,10 @@ from typing import List, Dict, Any, Optional
 
 # Constants
 DATABASES = ['pikachu_v2', 'minute_data']
+
+def database_probe_enabled() -> bool:
+    """Return whether UI callbacks may perform live database calls."""
+    return os.environ.get("PIKACHU_PROBE_DATABASE", "").strip().lower() in {"1", "true", "yes", "on"}
 
 # Tables that use trade_date instead of datetime as their date column
 _DATE_COL_MAP: dict[str, str] = {
@@ -52,10 +57,14 @@ def get_engine(db_name: str, conn_type: str = 'maria'):
 
 @st.cache_data(ttl=120)
 def get_databases() -> List[str]:
+    if not database_probe_enabled():
+        return list(DATABASES)
     return list(dao.admin.databases().require_usable())
 
 @st.cache_data(ttl=60)
 def get_tables(db_name: str) -> List[str]:
+    if not database_probe_enabled():
+        return sorted(_ALLOWED_TABLES)
     return list(dao.admin.tables(db_name).require_usable())
 
 @st.cache_data(ttl=60)

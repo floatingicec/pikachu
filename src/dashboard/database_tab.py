@@ -10,7 +10,8 @@ from src.dashboard.utils import (
     get_tables,
     get_table_row_count,
     get_table_info,
-    get_table_data
+    get_table_data,
+    database_probe_enabled
 )
 
 def render_database_tab() -> None:
@@ -47,6 +48,10 @@ def render_database_tab() -> None:
         return
 
     # ── Step 3: Load data on demand (cached in session state) ──
+    if not database_probe_enabled():
+        st.warning("Live database probing is disabled because the configured SQL service is offline. Set PIKACHU_PROBE_DATABASE=1 when the database is reachable, then reload the app.")
+        return
+
     if _cache_key not in st.session_state:
         with st.spinner(f"Fetching {selected_table} (first load — may take a moment)..."):
             row_count = get_table_row_count(selected_db, selected_table)
@@ -132,6 +137,7 @@ def render_database_tab() -> None:
 
     if not df.empty:
         st.dataframe(df, width='stretch', height=400)
+        st.download_button("Download current page as CSV", data=df.to_csv(index=False).encode("utf-8"), file_name=f"{selected_db}_{selected_table}_page_{current_page}.csv", mime="text/csv", key="db_download_csv")
 
         with st.expander("ℹ️ Table Structure"):
             if not table_info.empty:

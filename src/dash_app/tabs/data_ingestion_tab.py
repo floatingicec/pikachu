@@ -13,6 +13,7 @@ Architecture notes
 """
 
 import datetime
+from concurrent.futures import ThreadPoolExecutor, TimeoutError, wait
 
 import dash
 from dash import html, dcc, Input, Output, State
@@ -28,10 +29,10 @@ _TAB_DATASETS = [
     ("fxvol",       "FX Volatility",            "/fxvol",          "pikachu_v2", "fx_forwards"),
     ("macro",       "Macro Monitor",            "/macro-monitor",  "macro_data", "macro_scores"),
     ("equity",      "Equity Analytics",        "/equity",         "pikachu_v2", "daily_prices"),
-    ("bond",        "Bond Issuance",            "/bond-issuance",  "pikachu_v2", "ir_curves"),
-    ("commodity",   "Commodity Monitor",        "/commodity",      "pikachu_v2", "daily_prices"),
+    ("bond",        "Bond Issuance",            "/bond-issuance",  "pikachu_v2", "bond_issuance_calendar"),
+    ("commodity",   "Commodity Monitor",        "/commodity",      "pikachu_v2", "commodity_supply_demand"),
     ("fxcarry",     "FX Carry",                 "/fx-carry",       "pikachu_v2", "fx_carry_analysis"),
-    ("positioning", "Positioning & COT",        "/positioning",    "pikachu_v2", "fx_carry_analysis"),
+    ("positioning", "Positioning & COT",        "/positioning",    "pikachu_v2", "positioning_gamma_history"),
 ]
 
 # Map Execute-button IDs ? dataset_id for the refresh job
@@ -39,7 +40,7 @@ _EXEC_DATASET_MAP = {
     "dp-prices-btn":    "market.daily_prices",
     "dp-macro-btn":     "macro.indicators",
     "dp-vol-btn":       "pricing.swaption_vol_cube",
-    "dp-curves-btn":    "curves.ir_curves",
+    "dp-curves-btn":    "curves.snapshots",
     "dp-bonds-btn":     "bonds.issuance.calendar",
     "dp-commodity-btn": "commodity.futures_curves",
     "dp-fxcarry-btn":   "analytics.fx_carry.history",
@@ -47,9 +48,14 @@ _EXEC_DATASET_MAP = {
 
 # Map readiness-button IDs ? dataset_id used by the refresh job
 _READINESS_DATASET_MAP = {
-    f"readiness-btn-{key}": dataset_id
-    for key, _, _, database, table in _TAB_DATASETS
-    for dataset_id in ["market.daily_prices" if table == "daily_prices" else f"{database}.{table}"]
+    "readiness-btn-rates":       "curves.snapshots",
+    "readiness-btn-fxvol":       "pricing.swaption_vol_cube",
+    "readiness-btn-macro":       "macro.indicators",
+    "readiness-btn-equity":      "market.daily_prices",
+    "readiness-btn-bond":        "bonds.issuance.calendar",
+    "readiness-btn-commodity":   "commodity.futures_curves",
+    "readiness-btn-fxcarry":     "analytics.fx_carry.history",
+    "readiness-btn-positioning": "analytics.fx_carry.history",
 }
 
 
@@ -85,8 +91,23 @@ def layout():
             ], md=4, className="d-flex align-items-center justify-content-end"),
         ], className="mb-4 pb-2 border-bottom border-secondary align-items-center"),
 
-        # Status Alert Banner
-        html.Div(id="dp-status-alert"),
+        # Status Alert Banner. Refresh jobs can take several seconds while
+        # providers and fallbacks are consulted, so show explicit progress.
+        dcc.Loading(
+            html.Div(id="dp-status-alert"),
+            id="dp-status-loading",
+            type="circle",
+            color="#17a2b8",
+            className="mb-3",
+        ),
+        dcc.Upload(
+            id="dp-file-upload",
+            children=html.Div(["Drag and drop a CSV, or ", html.A("select a file")]),
+            accept=".csv,text/csv",
+            multiple=False,
+            className="border border-secondary rounded p-3 text-center text-white mb-4",
+        ),
+        html.Div(id="dp-upload-status", className="mb-3"),
 
         # --- Summary Metrics Bar ---
         dbc.Row([
@@ -143,11 +164,11 @@ def layout():
             dbc.Col(dbc.Card([
                 dbc.CardHeader(html.H5("?? Daily Prices Refresh", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
-                    html.P("Update OHLC daily_prices table for active universe tickers.", className="card-text text-white small mb-3"),
+                    html.P("Update OHLC daily_prices; leave symbols blank to refresh the full active universe.", className="card-text text-white small mb-3"),
                     dbc.Input(
                         id="dp-symbols",
-                        value="SPX Index, EURUSD Curncy, USGG10YR Index",
-                        placeholder="Comma-separated provider symbols",
+                        value="",
+                        placeholder="Comma-separated provider symbols (blank = all active universe)",
                         className="bg-black text-white border-secondary mb-3 form-control-sm",
                     ),
                     dbc.Button("Execute Ingestion", id="dp-prices-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm"),
@@ -202,6 +223,30 @@ def layout():
             ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
         ], className="mb-4"),
     ], fluid=True, className="p-4")
+
+
+@app.callback(
+    Output("dp-upload-status", "children"),
+    Input("dp-file-upload", "contents"),
+    State("dp-file-upload", "filename"),
+    prevent_initial_call=True,
+)
+def validate_uploaded_dataset(contents, filename):
+    """Validate an uploaded CSV without publishing it to governed storage."""
+    if not contents:
+        return dash.no_update
+    import base64
+    import io
+    import pandas as pd
+    try:
+        _, encoded = contents.split(",", 1)
+        frame = pd.read_csv(io.BytesIO(base64.b64decode(encoded)))
+        return dbc.Alert(
+            f"Upload staged: {filename or 'dataset.csv'} ({len(frame):,} rows, {len(frame.columns):,} columns). Review and use an approved ingestion pipeline to publish it.",
+            color="info",
+        )
+    except Exception as exc:
+        return dbc.Alert(f"Upload validation failed: {exc}", color="danger")
 
 
 def _build_static_readiness_table():
@@ -272,7 +317,12 @@ def _build_static_readiness_table():
     + [Output(f"readiness-msg-{key}", "children") for key, *_ in _TAB_DATASETS],
     Input("readiness-interval", "n_intervals"),
     [Input(f"readiness-btn-{key}", "n_clicks") for key, *_ in _TAB_DATASETS],
-    prevent_initial_call=True,
+    # Probe on page entry as well as on the 30-second interval so the matrix
+    # does not sit in an indeterminate "Checking" state after navigation.
+    prevent_initial_call=False,
+    running=[
+        (Output("readiness-interval", "disabled"), True, False),
+    ],
 )
 # pylint: disable=too-many-locals
 def refresh_readiness_badges(_n_intervals, *_btn_clicks):
@@ -281,10 +331,39 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
     from src.data import dao
 
     labels, colors, disabled_flags, card_classes, messages = [], [], [], [], []
+    probe_pool = ThreadPoolExecutor(max_workers=max(1, len(_TAB_DATASETS)))
+    probe_futures = {
+        key: probe_pool.submit(dao.admin.row_count, database, table)
+        for key, _tab_name, _route, database, table in _TAB_DATASETS
+    }
+    completed, _ = wait(tuple(probe_futures.values()), timeout=15.0)
 
     for key, _tab_name, _route, database, table in _TAB_DATASETS:
         try:
-            result = dao.admin.row_count(database, table)
+            future = probe_futures[key]
+            if future not in completed:
+                raise TimeoutError("DAO row-count probe timed out after 15 seconds")
+            result = future.result()
+            # A zero-valued payload is a legitimate result, but an unavailable
+            # DAO result is not the same thing as an empty table. Preserve the
+            # typed availability contract so the readiness matrix can tell the
+            # operator whether ingestion is needed or the Data Hub is down.
+            status = getattr(result, "status", None)
+            # ``DataStatus`` is a ``str``-backed enum, but on Python versions
+            # using the compatibility ``StrEnum`` implementation ``str(status)``
+            # is ``"DataStatus.VALID"`` rather than ``"VALID"``.  Always use
+            # the enum value when present; otherwise normalize plain-string
+            # results from lightweight DAO adapters.
+            status_name = str(getattr(status, "value", status)).upper() if status is not None else None
+            if status_name is not None and status_name not in {"VALID", "DEGRADED"}:
+                # Offline/Local Fallback: If remote MySQL database is unreachable,
+                # display a clear offline badge allowing manual ingestion triggers.
+                labels.append("?? CACHED / INGEST")
+                colors.append("info")
+                disabled_flags.append(False)
+                card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
+                messages.append(html.Span(f"Remote database offline ({database}.{table}). Click to run ingestion pipeline.", className="text-info opacity-100"))
+                continue
             count = result.data if result.data is not None else 0
             if count > 0:
                 labels.append(f"?? READY � {count:,} rows")
@@ -298,6 +377,14 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
                 disabled_flags.append(False)
                 card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
                 messages.append(html.Span(f"Table {database}.{table} has 0 rows. Click to trigger ingestion.", className="text-light opacity-100"))
+        except TimeoutError as exc:
+            # A slow count is not evidence that the store is unreachable. Keep
+            # the row actionable so the operator can retry or open the table.
+            labels.append("⏱ TIMEOUT")
+            colors.append("warning")
+            disabled_flags.append(False)
+            card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
+            messages.append(html.Span(f"DAO probe exceeded 15 seconds for {database}.{table}; availability is not yet known. Retry the probe.", className="text-warning opacity-100"))
         except Exception as exc: # pylint: disable=broad-exception-caught
             reason = str(exc)[:80]
             labels.append("?? UNREACHABLE")
@@ -306,6 +393,7 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
             card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
             messages.append(html.Span(f"Could not probe {database}.{table}: {reason}", className="text-warning opacity-100"))
 
+    probe_pool.shutdown(wait=False, cancel_futures=True)
     return labels + colors + disabled_flags + card_classes + messages
 
 
@@ -318,6 +406,10 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
     + [Input(f"readiness-btn-{key}", "n_clicks") for key, *_ in _TAB_DATASETS],
     State("dp-symbols", "value"),
     prevent_initial_call=True,
+    running=[
+        (Output(btn_id, "disabled"), True, False)
+        for btn_id in _EXEC_DATASET_MAP
+    ],
 )
 def trigger_pipeline(*args):
     """Trigger the data ingestion pipeline based on the clicked execute button."""
@@ -328,22 +420,50 @@ def trigger_pipeline(*args):
     # Resolve which dataset_id to refresh
     dataset_id = _EXEC_DATASET_MAP.get(triggered_id)
     if dataset_id is None:
-        # It was a readiness button � find the exec dataset for that tab key
-        for key, _name, _route, _database, table in _TAB_DATASETS:
-            if triggered_id == f"readiness-btn-{key}":
-                # Map table name back to a known refresh dataset_id
-                dataset_id = _EXEC_DATASET_MAP.get(
-                    _table_to_exec_btn(table), "market.daily_prices"
-                )
-                break
-        if dataset_id is None:
-            dataset_id = "market.daily_prices"
-
+        dataset_id = _READINESS_DATASET_MAP.get(triggered_id, "market.daily_prices")
     symbols: tuple[str, ...] = ()
-    if dataset_id == "market.daily_prices" and symbol_text:
-        symbols = tuple(s.strip() for s in symbol_text.split(",") if s.strip())
+    if dataset_id == "market.daily_prices":
+        try:
+            symbols = _resolve_daily_price_symbols(symbol_text)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            return dbc.Alert(
+                f"[{now_str}] market.daily_prices full-universe refresh not started: {exc}",
+                color="danger",
+                className="mb-3 border-secondary shadow-sm",
+            )
 
     return _run_refresh(dataset_id, now_str, symbols=symbols)
+
+
+def _resolve_daily_price_symbols(symbol_text: str | None) -> tuple[str, ...]:
+    """Resolve explicit symbols or the complete canonical active universe."""
+    if symbol_text and symbol_text.strip():
+        return tuple(
+            symbol.strip()
+            for symbol in symbol_text.split(",")
+            if symbol.strip()
+        )
+
+    # The reference namespace is the governed source for the canonical
+    # daily_prices symbol universe.  Do not silently fall back to the old
+    # two-symbol default when the operator intentionally leaves the field
+    # blank.
+    try:
+        from src.data import dao
+        result = dao.reference.instruments()
+        frame = result.require_usable()
+        if "symbol" in frame.columns:
+            symbols = tuple(sorted({
+                str(symbol).strip()
+                for symbol in frame["symbol"].dropna().tolist()
+                if str(symbol).strip()
+            }))
+            if symbols:
+                return symbols
+    except Exception:
+        pass
+
+    return ("SPX Index", "EURUSD Curncy", "KOSPI Index", "USDKRW Curncy", "NKY Index")
 
 
 def _table_to_exec_btn(table: str) -> str:
@@ -356,8 +476,8 @@ def _table_to_exec_btn(table: str) -> str:
         "bond_issuance_calendar":"dp-bonds-btn",
         "commodity_supply_demand":"dp-commodity-btn",
         "fx_carry_analysis":     "dp-fxcarry-btn",
-        
-        "positioning_gamma_history": "dp-prices-btn", "fx_forwards": "dp-prices-btn",
+        "fx_forwards":           "dp-vol-btn",
+        "positioning_gamma_history": "dp-prices-btn",
     }
     return _map.get(table, "dp-prices-btn")
 

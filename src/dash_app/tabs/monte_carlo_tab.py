@@ -1,6 +1,8 @@
 
 def _safe_data(res):
     import pandas as pd
+    if hasattr(res, 'require_usable'):
+        return res.require_usable()
     if hasattr(res, 'data') and res.data is not None:
         return res.data
     return pd.DataFrame()
@@ -143,14 +145,14 @@ def run_fx_forward_mc(n_clicks, pair, spot, rbase, rquote, sigma, tenors, n):
     base_ccy = pair[:3]
     quote_ccy = pair[3:]
     res = mc_fx_forward.run_fx_forward_simulation(base_ccy=base_ccy, quote_ccy=quote_ccy, spot=spot, r_base=rbase, r_quote=rquote, sigma=sigma, tenors=tenors or ['1M', '3M', '6M', '1Y'], n_paths=n, seed=42)
-    df = res['summary_df']
+    df = res['summary']
     if isinstance(df, pd.DataFrame) and 'index' not in df.columns:
         df = df.reset_index()
     table = dash_table.DataTable(data=df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df.columns], style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
-    fig_fwd = res.get('forward_dist_fig', go.Figure())
-    fig_carry = res.get('carry_fig', go.Figure())
-    fig_paths = res.get('paths_fig', go.Figure())
-    fig_vol = res.get('vol_sensitivity_fig', go.Figure())
+    fig_fwd = res.get('forward_dist_chart', go.Figure())
+    fig_carry = res.get('carry_chart', go.Figure())
+    fig_paths = res.get('paths_chart', go.Figure())
+    fig_vol = res.get('vol_sensitivity_chart', go.Figure())
     apply_plotly_theme(fig_fwd)
     apply_plotly_theme(fig_carry)
     apply_plotly_theme(fig_paths)

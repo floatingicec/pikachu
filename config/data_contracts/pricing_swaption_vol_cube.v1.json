@@ -1,0 +1,17 @@
+{
+  "dataset_id": "pricing.swaption_vol_cube",
+  "version": 1,
+  "canonical_fields": ["expiry", "tenor", "strike", "volatility"],
+  "required_fields": ["expiry", "tenor", "strike", "volatility"],
+  "natural_key": ["expiry", "tenor", "strike"],
+  "frequency": "business_daily",
+  "freshness_target_seconds": 86400,
+  "maximum_usable_age_seconds": 604800,
+  "minimum_coverage": 0.0,
+  "duplicate_policy": "reject",
+  "null_limits": {"expiry": 0.0, "tenor": 0.0, "strike": 0.0, "volatility": 0.0},
+  "provider_priority": ["bloomberg"],
+  "reconciliation_tolerance_bps": 1.0,
+  "timezone": "UTC",
+  "manual_override_allowed": true
+}

@@ -95,18 +95,18 @@ pikachu/
 │   │   ├── analytics/          # Data-layer analytics (momentum, risk metrics, events)
 │   │   └── korea_flows/        # Korea capital market flows engine
 │   ├── dashboard/              # Streamlit UI + engines
-│   │   ├── engines/            # Calculation engines (26 engines)
+│   │   ├── engines/            # Calculation engines (25 engines)
 │   │   ├── widgets/            # Reusable UI components
-│   │   └── *_tab.py            # Streamlit tab files (64 files)
+│   │   └── *_tab.py            # Streamlit tab files (46 files)
 │   ├── dash_app/               # Dash UI (primary)
-│   │   ├── tabs/               # Dash tab files (49 tabs)
+│   │   ├── tabs/               # Dash tab files (48 tabs)
 │   │   └── components/         # Shared Dash components
 │   ├── strategies/             # Trading signals, macro frameworks, event playbooks
 │   │   └── implementations/    # Strategy implementation details
 │   ├── pricing/                # Options, IR curves, FX, Monte Carlo
 │   │   ├── curves/             # Yield curve construction
 │   │   └── models/             # Pricing model implementations
-│   ├── risk/                   # Risk analytics (37 modules)
+│   ├── risk/                   # Risk analytics (36 modules)
 │   ├── backtest/               # Backtesting engines (portfolio, event study, rates RV)
 │   ├── models/                 # ML models (Kronos)
 │   ├── agents/                 # Agent definitions (code review, MLE review, security)
@@ -153,7 +153,7 @@ The project is structured around a strict separation of concerns, broken down in
 ### 2. Data Hub (`src/data/`)
 *   **Role**: Handles all data ingestion, caching, storage, and access.
 *   **External Providers**: Bloomberg (pdblp), WindPy, Yahoo Finance, AkShare (A-share/PBOC/SAFE/Customs data), and Crawl4AI (dynamic web scraping).
-*   **Storage**: DuckDB files in `data/db/` for offline-first performance and fast OLAP queries. Parquet cache in `data/parquet/`. Raw data in `data/raw/`.
+*   **Storage**: Primary DuckDB file at `data/pikachu.duckdb` and specialized DuckDB files in `data/db/` (`macro_framework.duckdb`, `riskv.duckdb`, `ticker_registry.duckdb`) for offline-first performance and fast OLAP queries. Parquet cache in `data/parquet/` (`daily_prices.parquet`, `macro_data.parquet`, `seasonality_scanner_results.parquet`). Raw data in `data/raw/`.
 *   **Sub-packages**:
     *   `access/` — **Unified Data Access Object (DAO)** layer. The `facade.py` provides the single entry point (`from src.data import dao`) with typed access policies, snapshot context, and data-quality alerts. `query.py` handles structured queries, `contracts.py` defines data contracts, and `trading.py` mediates trade execution data.
     *   `analytics/` — Data-layer analytics: `event_impact.py`, `momentum.py`, `risk_metrics.py`, `time_series.py`.
@@ -224,12 +224,12 @@ The platform currently has **two parallel UI frameworks**:
 
 #### Dash UI (Primary) — `src/dash_app/` and `pikachu_dash.py`
 *   **Role**: The primary Dash-based UI framework.
-*   **Mechanism**: `pikachu_dash.py` initializes the Dash app and router. `src/dash_app/tabs/` contains 49 isolated, componentized tabs. `src/dash_app/components/` provides shared UI building blocks.
+*   **Mechanism**: `pikachu_dash.py` or `run_app_prod.py` initializes the Dash app and router. `src/dash_app/tabs/` contains 48 isolated, componentized tabs. `src/dash_app/components/` provides shared UI building blocks.
 *   **Key Tabs**: FX Vol, Macro Monitor, Rates, Cross-Asset, Curve Hub, Portfolio, QuantLib, Seasonality, Signal Radar, Trade Scanner, XVA, and more.
 
 #### Streamlit UI (Legacy) — `src/dashboard/`
 *   **Role**: The original Streamlit-based UI, still fully operational.
-*   **Scope**: 64 tab files with parallel implementations of most Dash tabs. `src/dashboard/pikachu.py` (80KB) serves as the Streamlit entry point.
+*   **Scope**: 46 tab files with parallel implementations of standard tabs. `src/dashboard/pikachu.py` (80KB) serves as the Streamlit entry point.
 *   **Status**: Active but targeted for eventual consolidation into the Dash UI.
 
 ### 9. Supporting Packages
@@ -248,7 +248,7 @@ The platform currently has **two parallel UI frameworks**:
 ## Operational Tooling
 
 ### Scripts (`scripts/`)
-76 operational scripts covering:
+75 operational scripts covering:
 *   **Data Population**: `populate_ir_fx.py`, `populate_curve_objects.py`, `populate_historical_curves.py`, `update_universes_full.py`.
 *   **Migrations**: `migrate_db_v2.py`, `run_db_migrate_cross.py`, `scripts/migrations/`.
 *   **MCP Servers**: `bloomberg_mcp.py`, `fred_mcp.py`, `mysql_mcp.py`.

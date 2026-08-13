@@ -8,7 +8,7 @@ A quantitative analytics platform for macro trading, options pricing, and risk m
 
 ```
 src/
-  backtest/     # Backtesting engines (c_ws.py, backtest1.py, etc.)
+  backtest/     # Consolidated backtesting engines (portfolio_backtester.py, engine.py, event_study_engine.py, etc.)
   core/         # Bloomberg API, Gmail API, config, utilities
   dashboard/     # Streamlit dashboard (pikachu.py)
   data/         # Data fetching, storage, market data pipelines

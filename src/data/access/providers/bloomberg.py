@@ -214,15 +214,30 @@ class _LazyLegacyBloombergClient:
             "end": end,
         }
         script = """
-import json, sys
+import json, sys, pandas as pd
 import pdblp
 p = json.load(sys.stdin)
 c = pdblp.BCon(host='127.0.0.1', port=8194, timeout=10000)
 try:
     c.start()
-    f = c.bdh(p['tickers'], p['fields'], p['start'], p['end'], longdata=True)
-    if f is None or f.empty:
-        raise RuntimeError('Bloomberg returned no history')
+    frames = []
+    for ticker in p['tickers']:
+        try:
+            df = c.bdh([ticker], p['fields'], p['start'], p['end'], longdata=True)
+            if df is not None and not df.empty:
+                frames.append(df)
+        except ValueError as val_err:
+            raw_data = val_err.args[0] if val_err.args else None
+            if isinstance(raw_data, list) and raw_data:
+                rows = []
+                for item in raw_data:
+                    if len(item) == 4:
+                        rows.append({'date': str(item[0]), 'ticker': str(item[1]), 'field': str(item[2]), 'value': float(item[3])})
+                if rows:
+                    frames.append(pd.DataFrame(rows))
+    if not frames:
+        raise RuntimeError('Bloomberg returned no history for requested symbols')
+    f = pd.concat(frames, ignore_index=True)
     f['date'] = f['date'].astype(str)
     json.dump(f.to_dict('records'), sys.stdout)
 finally:
@@ -274,6 +289,57 @@ finally:
         if not rows:
             raise ProviderResponseError("Bloomberg response contained no canonical fields")
         return pd.DataFrame(rows)
+
+    def bulkref(self, ticker: str, field: str) -> pd.DataFrame:
+        """Fetch one Bloomberg bulk reference field through the legacy bridge."""
+        runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
+        if not runtime:
+            candidate = Path.home() / "anaconda3_old" / "python.exe"
+            runtime = str(candidate) if candidate.is_file() else ""
+        if not runtime:
+            raise ProviderUnavailableError(
+                "No Bloomberg-capable Python runtime is configured. Set "
+                "PIKACHU_BLOOMBERG_PYTHON to a Python executable with pdblp/blpapi."
+            )
+
+        payload = {"ticker": ticker, "field": field}
+        script = """
+import json, sys
+import pdblp
+p = json.load(sys.stdin)
+c = pdblp.BCon(host='127.0.0.1', port=8194, timeout=10000)
+try:
+    c.start()
+    f = c.bulkref(p['ticker'], p['field'])
+    if f is None or f.empty:
+        raise RuntimeError('Bloomberg returned no curve snapshot')
+    json.dump(f.to_dict('records'), sys.stdout, default=str)
+finally:
+    c.stop()
+"""
+        try:
+            bridge_env = os.environ.copy()
+            bridge_env.pop("PYTHONHOME", None)
+            bridge_env.pop("PYTHONPATH", None)
+            bridge_env.pop("VIRTUAL_ENV", None)
+            completed = subprocess.run(
+                [runtime, "-c", script], input=json.dumps(payload), text=True,
+                capture_output=True, timeout=30, check=False, env=bridge_env,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ProviderUnavailableError(f"Bloomberg runtime failed: {exc}") from exc
+        if completed.returncode != 0:
+            raise ProviderUnavailableError(
+                "Bloomberg curve request failed: "
+                f"{completed.stderr.strip() or completed.stdout.strip()}"
+            )
+        try:
+            raw_rows = json.loads(completed.stdout)
+        except json.JSONDecodeError as exc:
+            raise ProviderResponseError("Bloomberg runtime returned malformed curve JSON") from exc
+        if not isinstance(raw_rows, list) or not raw_rows:
+            raise ProviderResponseError("Bloomberg returned no curve snapshot rows")
+        return pd.DataFrame(raw_rows)
 
     def health(self) -> object:
         runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
@@ -335,6 +401,39 @@ class BloombergProvider:
             raw_metadata={},
         )
 
+    def fetch_curve_snapshot(
+        self,
+        ticker: str,
+        *,
+        field: str = "CURVE_TENOR_RATES",
+    ) -> dict[str, float]:
+        """Fetch and normalize one YCSW curve snapshot for the governed DAO."""
+        if not isinstance(ticker, str) or not ticker.strip():
+            raise ValueError("ticker must be a non-empty string")
+        bulkref = getattr(self._client, "bulkref", None)
+        if not callable(bulkref):
+            raise ProviderUnavailableError(
+                "Bloomberg client does not support governed curve snapshots"
+            )
+        try:
+            response = bulkref(ticker.strip(), field)
+        except ProviderError:
+            raise
+        except (TimeoutError, ConnectionError, OSError) as exc:
+            raise ProviderUnavailableError(
+                f"bloomberg curve service is unavailable: {exc}"
+            ) from exc
+        except Exception as exc:
+            raise ProviderResponseError(
+                f"bloomberg curve request failed: {exc}"
+            ) from exc
+        rates = parse_curve_snapshot_response(response)
+        if not rates:
+            raise ProviderResponseError(
+                f"bloomberg returned no tenor rates for {ticker.strip()}"
+            )
+        return rates
+
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(timezone.utc)
         health = getattr(self._client, "health", None)
@@ -369,3 +468,54 @@ class BloombergProvider:
             available=bool(result),
             checked_at=checked_at,
         )
+
+
+def parse_curve_snapshot_response(response: object) -> dict[str, float]:
+    """Normalize the row or column layouts returned by Bloomberg ``bulkref``."""
+    if not isinstance(response, pd.DataFrame) or response.empty:
+        return {}
+    columns = list(response.columns)
+    rates: dict[str, float] = {}
+
+    if {"name", "value", "position"}.issubset(columns):
+        for _position, group in response.groupby("position"):
+            tenor: str | None = None
+            rate: float | None = None
+            for _, row in group.iterrows():
+                name = str(row.get("name", "")).strip().upper()
+                if name == "TENOR":
+                    value = row.get("value")
+                    if value is not None:
+                        tenor = str(value).strip()
+                elif "MID" in name and ("YIELD" in name or "RATE" in name or "RT" in name):
+                    try:
+                        rate = float(row.get("value"))
+                    except (TypeError, ValueError):
+                        rate = None
+            if tenor and rate is not None:
+                rates[tenor] = round(rate, 6)
+        return rates
+
+    tenor_column = next(
+        (column for column in columns if str(column).strip().lower() in {"tenor", "tenor name"}),
+        None,
+    )
+    rate_column = next(
+        (
+            column for column in columns
+            if "MID" in str(column).upper()
+            and any(token in str(column).upper() for token in ("YIELD", "RATE", "RT"))
+        ),
+        None,
+    )
+    if tenor_column is None or rate_column is None:
+        return {}
+    for _, row in response.iterrows():
+        tenor = str(row.get(tenor_column, "")).strip()
+        if not tenor or tenor.lower() == "nan":
+            continue
+        try:
+            rates[tenor] = round(float(row.get(rate_column)), 6)
+        except (TypeError, ValueError):
+            continue
+    return rates

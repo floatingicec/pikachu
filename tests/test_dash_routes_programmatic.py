@@ -33,6 +33,7 @@ ALL_ROUTES = [
     '/ai-reference',
     '/funnel',
     '/agents',
+    '/tagents',
     '/quantlib',
     '/monte-carlo',
     '/scenario',

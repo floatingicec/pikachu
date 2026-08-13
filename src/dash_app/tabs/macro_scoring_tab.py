@@ -8,8 +8,9 @@ import plotly.graph_objects as go
 import plotly.express as px
 
 from src.dash_app.app import app
+from src.data import dao
+from src.data.access import DataAccessError
 from src.strategies.macro_framework import COUNTRY_INFO, DEFAULT_WEIGHTS, ANGLE_INFO, ANGLE_DISPLAY_NAMES, MacroFramework
-from src.strategies.macro_runner import load_cached_scores
 from src.dashboard.utils import apply_plotly_theme
 
 def standardize_df_scores(df: pd.DataFrame) -> pd.DataFrame:
@@ -91,7 +92,11 @@ layout = html.Div([
 )
 def fetch_macro_scores(n_clicks):
     try:
-        df_scores = load_cached_scores()
+        # Keep the DAO result boundary in the tab so availability warnings are
+        # not collapsed into the generic empty DataFrame returned by the
+        # legacy convenience wrapper.
+        dao_result = dao.datasets.load("macro.scores.latest_all", filters={})
+        df_scores = dao_result.require_usable()
         df_scores = standardize_df_scores(df_scores)
         if df_scores.empty:
             return (
@@ -103,6 +108,9 @@ def fetch_macro_scores(n_clicks):
                 None,
             )
         return dbc.Alert("Scores loaded successfully.", color="success", duration=3000), df_scores.to_dict('records')
+    except DataAccessError as exc:
+        details = "; ".join(warning.message for warning in exc.warnings) or str(exc)
+        return dbc.Alert(f"Macro scores unavailable from the unified DAO: {details}", color="warning"), None
     except Exception as e:
         return dbc.Alert(f"Failed to load cached scores: {e}", color="danger"), None
 

@@ -1,0 +1,17 @@
+{
+  "dataset_id": "equity.seibro.outbound_flows",
+  "version": 1,
+  "canonical_fields": ["trade_date", "buy_amount", "sell_amount", "outbound_net_flow"],
+  "required_fields": ["trade_date", "buy_amount", "sell_amount", "outbound_net_flow"],
+  "natural_key": ["trade_date"],
+  "frequency": "business_daily",
+  "freshness_target_seconds": 86400,
+  "maximum_usable_age_seconds": 604800,
+  "minimum_coverage": 0.0,
+  "duplicate_policy": "reject",
+  "null_limits": {"trade_date": 0.0, "buy_amount": 0.0, "sell_amount": 0.0, "outbound_net_flow": 0.0},
+  "provider_priority": ["seibro"],
+  "reconciliation_tolerance_bps": 1.0,
+  "timezone": "UTC",
+  "manual_override_allowed": true
+}

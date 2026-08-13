@@ -28,6 +28,11 @@ _SELL_FIELDS = (
 SEIBRO_PUBLIC_URL = "https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/index.xml"
 
 
+def _portal_date(value: str) -> str:
+    """Format fetcher dates as the slash-separated values used by SEIBRO."""
+    return pd.Timestamp(value).strftime("%Y/%m/%d")
+
+
 def _parse_scraped_settlement_rows(headers: list[str], rows: list[list[str]]) -> pd.DataFrame:
     """Convert rows from the public SEIBRO grid into buy/sell amounts."""
     normalized_headers = [str(header).replace(" ", "") for header in headers]
@@ -86,7 +91,7 @@ def _scrape_seibro_overseas_settlements(start_date: str, end_date: str) -> pd.Da
                 except Exception:
                     continue
                 if re.fullmatch(r"\d{4}[./-]\d{2}[./-]\d{2}", value or ""):
-                    field.fill(start_date if date_field_count == 0 else end_date)
+                    field.fill(_portal_date(start_date if date_field_count == 0 else end_date))
                     date_field_count += 1
             try:
                 page.get_by_text("조회", exact=True).last.click(timeout=5_000)
@@ -165,7 +170,7 @@ def _scrape_seibro_portal(start_date: str, end_date: str) -> pd.DataFrame:
                 except Exception:
                     continue
                 if re.fullmatch(r"\d{4}[./-]\d{2}[./-]\d{2}", value or ""):
-                    field.fill(start_date if date_field_count == 0 else end_date)
+                    field.fill(_portal_date(start_date if date_field_count == 0 else end_date))
                     date_field_count += 1
             try:
                 page.get_by_text("\uc870\ud68c", exact=True).last.click(timeout=5_000)
@@ -189,31 +194,25 @@ def _scrape_seibro_portal(start_date: str, end_date: str) -> pd.DataFrame:
 def _fetch_overseas_settlements_legacy(start_date: str, end_date: str, api_key: str) -> pd.DataFrame:
     """Use the former FSC gateway only when an existing deployment configured it."""
     session = requests.Session()
-    raw_frames = []
-    current = pd.Timestamp(start_date).date()
-    last = pd.Timestamp(end_date).date()
     try:
-        while current <= last:
-            response = session.get(
-                FSC_OVERSEAS_SETT_URL,
-                params={
-                    "serviceKey": api_key,
-                    "pageNo": "1",
-                    "numOfRows": "1000",
-                    "frcrScrtDpsgStlDt": current.strftime("%Y%m%d"),
-                    "resultType": "json",
-                },
-                timeout=10,
-            )
-            response.raise_for_status()
-            data = response.json()
-            items = data.get("response", {}).get("body", {}).get("items", {}).get("item", [])
-            if isinstance(items, dict):
-                items = [items]
-            if items:
-                raw_frames.append(pd.DataFrame(items))
-            current += timedelta(days=1)
-        return pd.concat(raw_frames, ignore_index=True) if raw_frames else pd.DataFrame()
+        response = session.get(
+            FSC_OVERSEAS_SETT_URL,
+            params={
+                "serviceKey": api_key,
+                "pageNo": "1",
+                "numOfRows": "1000",
+                "searchBgnDe": start_date,
+                "searchEndDe": end_date,
+                "resultType": "json",
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+        data = response.json()
+        items = data.get("response", {}).get("body", {}).get("items", {}).get("item", [])
+        if isinstance(items, dict):
+            items = [items]
+        return pd.DataFrame(items) if items else pd.DataFrame()
     except Exception as exc:
         logger.warning("Legacy SEIBRO gateway fallback failed: %s", exc)
         return pd.DataFrame()
@@ -256,8 +255,9 @@ def normalize_overseas_settlements(frame: pd.DataFrame) -> pd.DataFrame:
         )
         return pd.DataFrame(columns=["date", "buy_amount", "sell_amount", "outbound_net_flow"])
 
+    date_text = frame[date_field].astype("string").str.replace(r"[^0-9]", "", regex=True).str.slice(0, 8)
     normalized = pd.DataFrame({
-        "date": pd.to_datetime(frame[date_field], errors="coerce"),
+        "date": pd.to_datetime(date_text, format="%Y%m%d", errors="coerce"),
         "buy_amount": _parse_amounts(frame[buy_field]),
         "sell_amount": _parse_amounts(frame[sell_field]),
     }).dropna(subset=["date"])

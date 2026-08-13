@@ -1,6 +1,8 @@
 
 def _safe_data(res):
     import pandas as pd
+    if hasattr(res, 'require_usable'):
+        return res.require_usable()
     if hasattr(res, 'data') and res.data is not None:
         return res.data
     return pd.DataFrame()
@@ -9,9 +11,10 @@ import pandas as pd
 import numpy as np
 import datetime as _dt
 from src.data import dao
+from src.data.access import AccessPolicy
 from src.risk.market_driver_engine import MarketDriverEngine
 
-def _load_close_history(symbols, start, end, *, data_access=None, policy='INTERACTIVE') -> pd.DataFrame:
+def _load_close_history(symbols, start, end, *, data_access=None, policy=AccessPolicy.ANALYSIS) -> pd.DataFrame:
     """Load and pivot canonical close history for a complete symbol set."""
     data_access = data_access or dao
     frame = _safe_data(data_access.market.history(symbols=tuple(symbols), start=start, end=end, fields=('close_price',), policy=policy))

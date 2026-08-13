@@ -1,6 +1,8 @@
 
 def _safe_data(res):
     import pandas as pd
+    if hasattr(res, 'require_usable'):
+        return res.require_usable()
     if hasattr(res, 'data') and res.data is not None:
         return res.data
     return pd.DataFrame()

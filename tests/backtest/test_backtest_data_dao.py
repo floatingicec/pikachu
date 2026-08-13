@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 
-from backtest.data import BacktestData
+from src.backtest.data import BacktestData
 from src.data.access.types import AccessPolicy
 
 

@@ -150,8 +150,10 @@ def simulate_forward_curve(
         log_S_T = rng.normal(log_fwd_mean, log_fwd_std, n_paths)
         S_T = np.exp(log_S_T)
         
-        # Forward points at maturity
-        forward_points = (fwd - spot) * 10000
+        # Forward points distribution at maturity.  Preserve the simulated
+        # path vector so Plotly violin charts and carry probabilities receive
+        # an array rather than a single NumPy scalar.
+        forward_points = (S_T - spot) * 10000
         
         results[f'{T}Y'] = forward_points
     
@@ -578,10 +580,14 @@ def run_fx_forward_simulation(
     )
     
     # Compute carry probabilities
+    # ``simulate_forward_curve`` keys results by normalized year values
+    # (for example ``0.0833Y``), while the UI preserves user-facing labels
+    # such as ``1M``.  Pair by insertion order so month labels do not cause a
+    # misleading KeyError in the dashboard callback.
     carry_probs = {}
-    for tenor in tenor_labels:
+    for tenor, forward_points in zip(tenor_labels, forward_dist.values()):
         carry_probs[tenor] = compute_carry_probability(
-            forward_dist[tenor],
+            forward_points,
             current_points[tenor]
         )
     

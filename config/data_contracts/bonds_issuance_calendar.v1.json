@@ -1,0 +1,17 @@
+{
+  "dataset_id": "bonds.issuance.calendar",
+  "version": 1,
+  "canonical_fields": ["issuer", "issue_date", "amount"],
+  "required_fields": ["issuer", "issue_date", "amount"],
+  "natural_key": ["issuer", "issue_date"],
+  "frequency": "business_daily",
+  "freshness_target_seconds": 86400,
+  "maximum_usable_age_seconds": 604800,
+  "minimum_coverage": 0.0,
+  "duplicate_policy": "reject",
+  "null_limits": {"issuer": 0.0, "issue_date": 0.0, "amount": 0.0},
+  "provider_priority": ["bloomberg"],
+  "reconciliation_tolerance_bps": 1.0,
+  "timezone": "UTC",
+  "manual_override_allowed": true
+}

@@ -6,7 +6,7 @@ import inspect
 import pandas as pd
 import pytest
 
-from src.data.access import DataResult, DataStatus, DataUnavailableError
+from src.data.access import AccessPolicy, DataResult, DataStatus, DataUnavailableError
 from src.dashboard import dao_views
 from src.dashboard.engines import idea_engine, quantlib_dash_engine
 from src.dash_app.tabs import quantamental_tab, variable_workshop_tab, vol_lab_tab
@@ -20,6 +20,7 @@ def test_close_history_projects_canonical_rows_to_wide_frame(monkeypatch):
                 "start": date(2026, 7, 1),
                 "end": date(2026, 7, 28),
                 "fields": ("close_price",),
+                "policy": AccessPolicy.ANALYSIS,
             }
             return DataResult(
                 data=pd.DataFrame(

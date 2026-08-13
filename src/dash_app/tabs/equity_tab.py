@@ -1,6 +1,8 @@
 
 def _safe_data(res):
     import pandas as pd
+    if hasattr(res, 'require_usable'):
+        return res.require_usable()
     if hasattr(res, 'data') and res.data is not None:
         return res.data
     return pd.DataFrame()
@@ -19,7 +21,9 @@ from src.data.access.types import AccessPolicy, DataAccessError
 def _market_history(symbols, *, days: int, data_access=None):
     data_access = data_access or dao
     requested = tuple(symbols)
-    frame = _safe_data(data_access.market.history(symbols=requested, start=date.today() - timedelta(days=days), end=date.today(), fields=('close_price',), policy=AccessPolicy.INTERACTIVE))
+    # This is an analysis request: allow the DAO coordinator to escalate from
+    # stale/missing canonical data to its governed provider refresh path.
+    frame = _safe_data(data_access.market.history(symbols=requested, start=date.today() - timedelta(days=days), end=date.today(), fields=('close_price',), policy=AccessPolicy.ANALYSIS))
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         raise RuntimeError('Canonical equity market history is empty')
     missing = [symbol for symbol in requested if symbol not in frame.columns]

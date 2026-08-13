@@ -35,7 +35,8 @@ app = dash.Dash(
         "assets/custom_theme.css"
     ] + dmc.styles.ALL,
     background_callback_manager=background_callback_manager,
-    title="Pikachu Dashboard (Dash)"
+    title="Pikachu Dashboard (Dash)",
+    update_title=""
 )
 
 server = app.server
@@ -63,20 +64,7 @@ if __name__ == '__main__':
 
     import click; click.echo = lambda *args, **kwargs: None; app.run(debug=False, port=8050)
 
-@app.callback(
-    Output("loading-indicator-output", "children"),
-    Input("url", "pathname"),
-    prevent_initial_call=False
-)
-def update_loading_indicator(pathname):
-    route_name = pathname.strip("/") if pathname and pathname != "/" else "home"
-    return dmc.Group(
-        gap="xs",
-        children=[
-            dmc.Text("Ready", size="xs", c="green", fw=500),
-            dmc.Text(f"({route_name})", size="xs", c="dimmed")
-        ]
-    )
+
 
 
 

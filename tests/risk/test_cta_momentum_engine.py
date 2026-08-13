@@ -67,3 +67,31 @@ def test_get_cta_positioning_live():
         assert "Signal(t)" in result.columns
         assert "Position % ADV" in result.columns
         assert "Expected Flow % ADV" in result.columns
+
+
+def test_fetch_cta_prices_uses_unified_market_history(monkeypatch):
+    from src.risk import cta_momentum_engine as engine
+
+    frame = pd.DataFrame(
+        {
+            "symbol": ["EURUSD Curncy"],
+            "trade_date": [pd.Timestamp("2026-08-01")],
+            "close_price": [1.17],
+        }
+    )
+
+    class Result:
+        data = frame
+
+    calls = {}
+
+    def history(self, **kwargs):
+        calls.update(kwargs)
+        return Result()
+
+    monkeypatch.setattr(type(engine.dao.market), "history", history)
+    actual = engine.fetch_cta_prices(["EURUSD Curncy"], lookback_days=30)
+
+    assert actual.to_dict("records") == frame.to_dict("records")
+    assert calls["symbols"] == ["EURUSD Curncy"]
+    assert calls["fields"] == ("close_price",)

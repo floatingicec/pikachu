@@ -970,6 +970,10 @@ def _realign_sections(sections):
 
 
 SECTIONS = _realign_sections(SECTIONS)
+# Keep the first Streamlit run lightweight.  Analytics pages perform governed
+# data reads when selected; doing that work before navigation makes a cold
+# launch appear hung and prevents operators from reaching the controls.
+SECTIONS.insert(0, ("HOME", "home"))
 
 
 SECTION_TITLES = {
@@ -1014,7 +1018,11 @@ SECTION_TITLES = {
 
 def _render_section(section: str):
     """Render exactly one section — only one is ever called per page load."""
-    if section == "db_viewer":
+    if section == "home":
+        st.title("Pikachu Macro & Risk Terminal")
+        st.info("Select an analytics module from the sidebar to begin.")
+        st.caption("Data reads and provider refreshes are performed only after a module is selected.")
+    elif section == "db_viewer":
         render_database_tab()
     elif section == "curve_browser":
         render_curve_browser_tab()
@@ -1778,18 +1786,26 @@ def get_services_status() -> dict[str, bool]:
     import socket
     import subprocess
     import sys
+
+    probe_services = os.environ.get("PIKACHU_PROBE_SERVICES", "").strip().lower() in {"1", "true", "yes", "on"}
+    if not probe_services:
+        return {"sql": False, "bloomberg": False, "wind": False}
     
-    # 1. Check SQL Server
+    # 1. Check SQL Server.  A database connect can block for a long time when
+    # the configured host is offline, which stalls every Streamlit rerun.
+    # Keep the interactive default deterministic and allow an operator to
+    # opt into the live probe during deployment diagnostics.
     sql_online = False
-    try:
-        from src.dashboard.utils import get_engine
-        from sqlalchemy import text
-        engine = get_engine("pikachu_v2")
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1")).fetchone()
-        sql_online = True
-    except Exception:
-        pass
+    if probe_services:
+        try:
+            from src.dashboard.utils import get_engine
+            from sqlalchemy import text
+            engine = get_engine("pikachu_v2")
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1")).fetchone()
+            sql_online = True
+        except Exception:
+            pass
 
     # 2. Check Bloomberg
     bbg_online = False
@@ -1797,7 +1813,6 @@ def get_services_status() -> dict[str, bool]:
         with socket.create_connection(("127.0.0.1", 8194), timeout=2.0):
             bbg_online = True
     except Exception:
-        import os
         import time
         bbcomm_path = r"C:\blp\DAPI\bbcomm.exe"
         if os.path.exists(bbcomm_path):
@@ -1845,19 +1860,23 @@ def main():
     # Custom CSS injection for dark theme (uses CSS vars from theme)
     st.markdown(DARK_THEME_CSS, unsafe_allow_html=True)
     
-    # ── One-shot curve cache preload (silent, non-blocking) ──
+    # Curve preloading performs governed provider/DAO refreshes and can take
+    # minutes or block while a provider is unavailable.  It must not run on
+    # the interactive app's first render; operators can opt in explicitly
+    # for a warm-cache deployment.
     if "curves_preloaded" not in st.session_state:
-        try:
-            fetched = preload_curves(parallel=True)
-            if fetched:
-                logger.info("Curve cache preloaded: %s", fetched)
-        except Exception as e:
-            logger.warning("Curve cache preload failed: %s", e)
+        if os.environ.get("PIKACHU_PRELOAD_CURVES", "").strip().lower() in {"1", "true", "yes", "on"}:
+            try:
+                fetched = preload_curves(parallel=True)
+                if fetched:
+                    logger.info("Curve cache preloaded: %s", fetched)
+            except Exception as e:
+                logger.warning("Curve cache preload failed: %s", e)
         st.session_state.curves_preloaded = True
     
     # Initialize session state for navigation
     if "current_section" not in st.session_state:
-        st.session_state.current_section = "fxvol"
+        st.session_state.current_section = "home"
         
     # Build Sidebar
     with st.sidebar:

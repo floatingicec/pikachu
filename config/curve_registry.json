@@ -800,7 +800,7 @@
             "num_swap_points": 96,
             "profile": "GBP.OIS",
             "bbg_ticker": "YCSW0141 Index",
-            "preload": true,
+            "preload": false,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -823,7 +823,7 @@
             "num_swap_points": 61,
             "profile": "HKD.3m",
             "bbg_ticker": "YCSW0010 Index",
-            "preload": true,
+            "preload": false,
             "refresh_priority": 3,
             "region": "Asia"
         },

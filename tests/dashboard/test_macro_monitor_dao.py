@@ -4,7 +4,7 @@ import pandas as pd
 
 from src.dashboard.engines.macro_monitor_engine import MacroMonitorEngine
 from src.dash_app.tabs import macro_monitor_tab
-from src.data.access import DataResult, DataStatus
+from src.data.access import AccessPolicy, DataResult, DataStatus
 from src.risk.market_driver_engine import MarketDriverEngine
 
 
@@ -51,6 +51,7 @@ def test_fed_funds_curve_uses_unified_dao_history():
     assert actual["Contract"].tolist() == symbols
     assert actual["Implied Rate"].iloc[0] == 5.0
     assert data_access.market.calls[0]["symbols"] == tuple(symbols)
+    assert data_access.market.calls[0]["policy"] is AccessPolicy.ANALYSIS
 
 
 def test_inflation_monitor_uses_unified_dao_history():

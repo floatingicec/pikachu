@@ -121,7 +121,7 @@ def display_page(pathname):
         tab_module = ai_reference_library_tab
     elif pathname == '/funnel':
         tab_module = trade_idea_funnel_tab
-    elif pathname == '/agents':
+    elif pathname in {'/agents', '/tagents'}:
         tab_module = tagents_tab
     elif pathname == '/quantlib':
         tab_module = quantlib_tab

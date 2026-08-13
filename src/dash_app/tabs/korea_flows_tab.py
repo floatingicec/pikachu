@@ -402,6 +402,14 @@ def update_spike_analysis(n_clicks):
         alert_box = dbc.Alert([html.H6('Volume Spike Microstructure Alerts'), html.Ul(alerts) if alerts else html.P('No recent volume spikes detected > 2s.')], color='info')
         return html.Div([alert_box, dcc.Graph(figure=fig)])
     except Exception as e:
-        import traceback
-        logger.error(f'Failed to run spike analysis: {e}\n{traceback.format_exc()}')
+        # Offline canonical history is an expected governed data condition,
+        # not an application traceback. Keep the UI actionable and the logs
+        # free of misleading stack traces for this case.
+        if 'Data access result is not usable' in str(e):
+            logger.warning('Spike analysis unavailable: canonical history is not usable.')
+            return dbc.Alert(
+                'Spike analysis is unavailable because canonical KOSPI/USDKRW history is not published.',
+                color='warning',
+            )
+        logger.exception('Failed to run spike analysis: %s', e)
         return dbc.Alert(f'Error running spike analysis: {e}', color='danger')

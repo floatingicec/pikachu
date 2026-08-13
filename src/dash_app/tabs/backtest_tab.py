@@ -1,10 +1,3 @@
-
-def _safe_data(res):
-    import pandas as pd
-    if hasattr(res, 'data') and res.data is not None:
-        return res.data
-    return pd.DataFrame()
-
 import dash
 from dash import html, dcc, dash_table, callback_context
 from dash.dependencies import Input, Output, State, ALL
@@ -17,12 +10,18 @@ import time
 from src.dash_app.app import app, background_callback_manager
 from src.data import dao
 from src.dashboard.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
+
+def _safe_data(res):
+    if hasattr(res, 'data') and res.data is not None:
+        return res.data
+    return pd.DataFrame()
+
 try:
-    from backtest.data import BacktestData
-    from backtest.engine import run_backtest
-    from backtest.strategy import create_strategy
-    from backtest.optimization import GridSearch
-    from backtest.visualization import BacktestVisualizer
+    from src.backtest.data import BacktestData
+    from src.backtest.engine import run_backtest
+    from src.backtest.strategy import create_strategy
+    from src.backtest.optimization import GridSearch
+    from src.backtest.visualization import BacktestVisualizer
     HAS_BACKTEST = True
     BACKTEST_ERROR = None
 except ImportError as e:
@@ -33,10 +32,8 @@ def get_available_symbols():
     try:
         frame = _safe_data(dao.reference.instruments())
         syms = frame['symbol'].dropna().astype(str).tolist()
-        if not syms:
-            return ['EURUSD Curncy']
-        return syms
-    except:
+        return syms or ['EURUSD Curncy']
+    except Exception:
         return ['EURUSD Curncy']
 available_symbols = get_available_symbols()
 default_symbol = 'EURUSD Curncy' if 'EURUSD Curncy' in available_symbols else available_symbols[0]
@@ -57,7 +54,13 @@ def render_backtest_prefill_context(search):
     summary = f"{values.get('strategy', 'Backtest')} on {values.get('symbol', 'selected instrument')}"
     note = values.get('note', '')
     return dbc.Alert([html.Strong('Trade Idea Funnel handoff: '), html.Span(summary), html.Div(note, className='small mt-1') if note else html.Div()], color='info', className='mb-3')
-layout = html.Div([dcc.Store(id='bt-store-state', storage_type='session'), html.H3('🔄 Strategy Backtester & Optimizer'), html.Hr(), html.Div([dbc.Alert(f'Strategy Backtesting module failed to load: {BACKTEST_ERROR}', color='danger')]) if not HAS_BACKTEST else html.Div(), dbc.Row([dbc.Col([html.H5('⚙️ Configuration'), html.Label('Ticker Symbol'), html.Div(id='bt-prefill-context'), dcc.Dropdown(id='bt-symbol', options=[{'label': s, 'value': s} for s in available_symbols], value=default_symbol, className='text-light mb-2'), dbc.Row([dbc.Col([html.Label('Start Date'), dbc.Input(id='bt-start', type='date', value=(date.today() - timedelta(days=365 * 3)).isoformat())]), dbc.Col([html.Label('End Date'), dbc.Input(id='bt-end', type='date', value=date.today().isoformat())])], className='mb-2'), html.Label('Strategy Type'), dcc.Dropdown(id='bt-strategy', options=strategy_options, value='sma_crossover', className='text-light mb-3'), html.Div(id='bt-dynamic-params'), html.H5('Execution & Costs', className='mt-4'), html.Label('Engine Mode'), dcc.RadioItems(id='bt-mode', options=[{'label': ' Vectorized (Fast)', 'value': 'vectorized'}, {'label': ' Event-Driven (Detailed)', 'value': 'event'}], value='vectorized', className='mb-2', inputStyle={'margin-right': '5px'}), html.Label('Initial Capital ($)'), dbc.Input(id='bt-capital', type='number', min=1000, value=100000, step=5000, className='mb-2'), html.Label('Commission (bps)'), dbc.Input(id='bt-comm', type='number', min=0, value=2, step=0.5, className='mb-2'), dbc.Button('🚀 Run Backtest', id='bt-run-btn', color='primary', className='w-100 mt-3')], md=3), dbc.Col([dcc.Loading(html.Div(id='bt-main-content', children=dbc.Alert('Select parameters and click Run Backtest.', color='info')))], md=9)])])
+layout = html.Div([dcc.Store(id='bt-store-state', storage_type='session'), html.H3('🔄 Strategy Backtester & Optimizer'), html.Hr(), html.Div([dbc.Alert(f'Strategy Backtesting module failed to load: {BACKTEST_ERROR}', color='danger')]) if not HAS_BACKTEST else html.Div(), dbc.Card([dbc.CardBody([html.H5('Portfolio Trade Builder'), dbc.Row([dbc.Col([html.Label('Trade Type'), dcc.Dropdown(id='bt-trade-type', options=[{'label': x, 'value': x} for x in ['FX Outright', 'Swap', 'Option']], value='FX Outright')], md=3), dbc.Col([html.Label('Roll Policy'), dcc.Dropdown(id='bt-roll-policy', options=[{'label': x, 'value': x} for x in ['hold_to_expiry', 'auto_roll', 'constant_maturity']], value='hold_to_expiry')], md=3), dbc.Col([html.Label('Notional'), dbc.Input(id='bt-trade-notional', type='number', value=1000000, min=0)], md=3), dbc.Col([html.Label('Execution Slippage (bps)'), dbc.Input(id='bt-slippage-bps', type='number', value=1.0, min=0, step=0.5)], md=3)], className='g-2'), dbc.Button('Add Trade to Scenario', id='bt-add-trade', color='secondary', className='mt-3'), html.Div(id='bt-trade-output', className='mt-2')])], className='mb-3'), dbc.Row([dbc.Col([html.H5('⚙️ Configuration'), html.Label('Ticker Symbol'), html.Div(id='bt-prefill-context'), dcc.Dropdown(id='bt-symbol', options=[{'label': s, 'value': s} for s in available_symbols], value=default_symbol, className='text-light mb-2'), dbc.Row([dbc.Col([html.Label('Start Date'), dbc.Input(id='bt-start', type='date', value=(date.today() - timedelta(days=365 * 3)).isoformat())]), dbc.Col([html.Label('End Date'), dbc.Input(id='bt-end', type='date', value=date.today().isoformat())])], className='mb-2'), html.Label('Strategy Type'), dcc.Dropdown(id='bt-strategy', options=strategy_options, value='sma_crossover', className='text-light mb-3'), html.Div(id='bt-dynamic-params'), html.H5('Execution & Costs', className='mt-4'), html.Label('Engine Mode'), dcc.RadioItems(id='bt-mode', options=[{'label': ' Vectorized (Fast)', 'value': 'vectorized'}, {'label': ' Event-Driven (Detailed)', 'value': 'event'}], value='vectorized', className='mb-2', inputStyle={'margin-right': '5px'}), html.Label('Initial Capital ($)'), dbc.Input(id='bt-capital', type='number', min=1000, value=100000, step=5000, className='mb-2'), html.Label('Commission (bps)'), dbc.Input(id='bt-comm', type='number', min=0, value=2, step=0.5, className='mb-2'), dbc.Button('🚀 Run Backtest', id='bt-run-btn', color='primary', className='w-100 mt-3')], md=3), dbc.Col([dcc.Loading(html.Div(id='bt-main-content', children=dbc.Alert('Select parameters and click Run Backtest.', color='info')))], md=9)])])
+
+@app.callback(Output('bt-trade-output', 'children'), Input('bt-add-trade', 'n_clicks'), State('bt-trade-type', 'value'), State('bt-roll-policy', 'value'), State('bt-trade-notional', 'value'), State('bt-slippage-bps', 'value'), prevent_initial_call=True)
+def preview_portfolio_trade(_n_clicks, trade_type, roll_policy, notional, slippage_bps):
+    if notional is None or float(notional) <= 0 or slippage_bps is None or float(slippage_bps) < 0:
+        return dbc.Alert('Notional must be positive and slippage cannot be negative.', color='danger')
+    return dbc.Alert(f'Added {trade_type} trade: notional {float(notional):,.0f}, roll policy {roll_policy}, slippage {float(slippage_bps):.1f} bps. Run Backtest to value the scenario.', color='success')
 
 @app.callback(Output('bt-prefill-context', 'children'), Input('url', 'search'))
 def update_backtest_prefill_context(search):
@@ -105,7 +108,7 @@ def render_params(strategy, search=None):
         return html.Div([html.Label('Cointegration Lookback Window'), dbc.Input(id={'type': 'bt-param', 'name': 'window'}, type='number', value=param_value('window', 90)), html.Label('Z-Score Threshold', className='mt-2'), dbc.Input(id={'type': 'bt-param', 'name': 'z_threshold'}, type='number', value=param_value('z_threshold', 2.0), step=0.1), html.Label('Hedge Leg (Leg 2)', className='mt-2'), dcc.Dropdown(id={'type': 'bt-param-str', 'name': 'leg2'}, options=[{'label': s, 'value': s} for s in available_symbols], value=param_text('leg2', 'USDTWD Curncy' if 'USDTWD Curncy' in available_symbols else available_symbols[0]), className='text-light mb-2')])
     return html.Div()
 
-@app.callback(Output('bt-main-content', 'children'), Input('bt-run-btn', 'n_clicks'), [State('bt-symbol', 'value'), State('bt-start', 'value'), State('bt-end', 'value'), State('bt-strategy', 'value'), State('bt-mode', 'value'), State('bt-capital', 'value'), State('bt-comm', 'value'), State({'type': 'bt-param', 'name': ALL}, 'value'), State({'type': 'bt-param', 'name': ALL}, 'id'), State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id')], background=True, manager=background_callback_manager, running=[(Output('bt-run-btn', 'disabled'), True, False)], prevent_initial_call=False)
+@app.callback(Output('bt-main-content', 'children'), Input('bt-run-btn', 'n_clicks'), [State('bt-symbol', 'value'), State('bt-start', 'value'), State('bt-end', 'value'), State('bt-strategy', 'value'), State('bt-mode', 'value'), State('bt-capital', 'value'), State('bt-comm', 'value'), State({'type': 'bt-param', 'name': ALL}, 'value'), State({'type': 'bt-param', 'name': ALL}, 'id'), State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id')], background=True, manager=background_callback_manager, running=[(Output('bt-run-btn', 'disabled'), True, False)], prevent_initial_call=True)
 def run_backtest_callback(n_clicks, symbol, start_date, end_date, strategy_name, mode, capital, comm_bps, param_values, param_ids, param_str_values, param_str_ids):
     ctx = dash.callback_context
     trigger_id = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else ''

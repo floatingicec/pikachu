@@ -7,6 +7,7 @@ import logging
 import numpy as np
 import pandas as pd
 from typing import List, Dict, Any
+from datetime import date, timedelta
 from src.data import dao
 
 logger = logging.getLogger(__name__)
@@ -46,37 +47,29 @@ def fetch_cta_prices(symbols: List[str], lookback_days: int = 500) -> pd.DataFra
     
     Returns a DataFrame with columns: symbol, trade_date, close_price.
     """
-    df_bulk = dao.get_market_data_bulk(symbols, lookback_days=lookback_days)
+    end = date.today()
+    start = end - timedelta(days=max(1, int(lookback_days)))
+    result = dao.market.history(
+        symbols=symbols,
+        start=start,
+        end=end,
+        fields=("close_price",),
+    )
+    df_bulk = result.data if hasattr(result, "data") else result
     if df_bulk is None or df_bulk.empty:
         return pd.DataFrame(columns=["symbol", "trade_date", "close_price"])
-        
-    dfs = []
-    if "symbol" in df_bulk.columns and "close_price" in df_bulk.columns:
-        df_reset = df_bulk.reset_index()
+
+    df_reset = df_bulk.copy()
+    if "trade_date" not in df_reset.columns:
+        df_reset = df_reset.reset_index()
         date_col = "trade_date" if "trade_date" in df_reset.columns else df_reset.columns[0]
         df_reset = df_reset.rename(columns={date_col: "trade_date"})
-        df_reset["trade_date"] = pd.to_datetime(df_reset["trade_date"])
-        df_reset["close_price"] = pd.to_numeric(df_reset["close_price"], errors="coerce")
-        dfs.append(df_reset[["symbol", "trade_date", "close_price"]].dropna())
-    else:
-        for symbol in symbols:
-            try:
-                df_sym = dao.get_recent_ohlc(symbol, days=lookback_days)
-                if df_sym is not None and not df_sym.empty and "close_price" in df_sym.columns:
-                    df_res = df_sym[["close_price"]].reset_index()
-                    date_col = "trade_date" if "trade_date" in df_res.columns else df_res.columns[0]
-                    df_res = df_res.rename(columns={date_col: "trade_date"})
-                    df_res["symbol"] = symbol
-                    df_res["trade_date"] = pd.to_datetime(df_res["trade_date"])
-                    df_res["close_price"] = pd.to_numeric(df_res["close_price"], errors="coerce")
-                    dfs.append(df_res[["symbol", "trade_date", "close_price"]].dropna())
-            except Exception:
-                pass
-    
-    if not dfs:
+    if "symbol" not in df_reset.columns or "close_price" not in df_reset.columns:
         return pd.DataFrame(columns=["symbol", "trade_date", "close_price"])
-        
-    return pd.concat(dfs, ignore_index=True).sort_values("trade_date")
+
+    df_reset["trade_date"] = pd.to_datetime(df_reset["trade_date"], errors="coerce")
+    df_reset["close_price"] = pd.to_numeric(df_reset["close_price"], errors="coerce")
+    return df_reset[["symbol", "trade_date", "close_price"]].dropna().sort_values("trade_date")
 
 def calculate_ewma_signal(prices: pd.Series, lookback: int) -> pd.Series:
     """Compute EWMA momentum signal for a single lookback.

@@ -1,5 +1,5 @@
 import pandas as pd
-from backtest.strategy import Strategy
+from src.backtest.strategy import Strategy
 from src.data import dao
 from src.data.access.types import AccessPolicy
 
@@ -181,7 +181,7 @@ class CrossFXVECMAdapter(Strategy):
 
 def create_strategy_with_adapters(strategy_type: str, parameters: dict, bt_data=None, symbol=None) -> Strategy:
     """Factory including custom adapters."""
-    from backtest.strategy import create_strategy
+    from src.backtest.strategy import create_strategy
     parameters = parameters or {}
     data_access = getattr(bt_data, "_dao", dao)
     

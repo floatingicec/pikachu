@@ -25,19 +25,19 @@ def cached_get_inflation_data():
 
 @cache.memoize(timeout=300)
 def cached_get_regime_probabilities(lookback_days):
-    return cached_get_regime_probabilities(lookback_days)
+    return MacroMonitorEngine.get_regime_probabilities(lookback_days)
 
 @cache.memoize(timeout=300)
 def cached_get_cycle_map_data(lookback_days, country_code):
-    return cached_get_cycle_map_data(lookback_days, country_code)
+    return MacroMonitorEngine.get_cycle_map_data(lookback_days, country_code)
 
 @cache.memoize(timeout=300)
 def cached_get_fci_data(lookback_days):
-    return cached_get_fci_data(lookback_days)
+    return MacroMonitorEngine.get_fci_data(lookback_days)
 
 @cache.memoize(timeout=300)
 def cached_compute_market_drivers(target_asset, window_size):
-    return cached_compute_market_drivers(target_asset, window_size)
+    return MacroMonitorEngine.compute_market_drivers(target_asset, window_size)
 
 from src.dashboard.engines.macro_monitor_engine import MacroMonitorEngine
 from src.data import dao

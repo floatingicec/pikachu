@@ -36,37 +36,30 @@ class KRXProvider:
             )
             page = context.new_page()
             
-            # The OTP request
-            otp_req = page.request.post('http://data.krx.co.kr/comm/bldAttendant/getJsonData.cmd', 
-                data={'bld': 'dbms/MDC/STAT/standard/INIT'},
-                headers={'Referer': 'http://data.krx.co.kr/'}
+            # Establish the KRX session before calling the JSON endpoint.
+            page.goto(
+                'https://data.krx.co.kr/contents/MDC/MDI/outerLoader/index.cmd',
+                wait_until='domcontentloaded',
             )
             
             # The specific market API mapping
             mkt_val = 'STK' if market.upper() == 'KOSPI' else 'KSQ'
             
-            # We can request directly now using Playwright's fetch
-            # Since playwright doesn't suffer the python ssl bug
-            # Generate OTP for investor trading value
-            otp_bld = page.request.post('http://data.krx.co.kr/comm/bldAttendant/getJsonData.cmd',
-                data={'bld': 'dbms/MDC/STAT/standard/INIT'},
-                headers={'Referer': 'http://data.krx.co.kr/'}
-            )
-            
-            data_req = page.request.post('http://data.krx.co.kr/comm/bldAttendant/getJsonData.cmd',
+            data_req = page.request.post('https://data.krx.co.kr/comm/bldAttendant/getJsonData.cmd',
                 data={
-                    'bld': 'dbms/MDC/STAT/standard/INIT',
-                    'inqTpCd': '1', 
-                    'trdVolVal': '2',
-                    'askBid': '3',
-                    'mktId': mkt_val,
+                    'bld': 'dbms/MDC/STAT/standard/MDCSTAT02202',
                     'strtDd': start_date,
                     'endDd': end_date,
-                    'detailView': '1',
-                    'money': '1',
-                    'csvxls_isNo': 'false'
+                    'mktId': mkt_val,
+                    'etf': '',
+                    'etn': '',
+                    'elw': '',
+                    'inqTpCd': '2',
+                    'trdVolVal': '2',
+                    'askBid': '3',
+                    'csvxls_isNo': 'false',
                 },
-                headers={'Referer': 'http://data.krx.co.kr/contents/MDC/MDI/mdidi01000/MDIDI01004.cmd'}
+                headers={'Referer': 'https://data.krx.co.kr/contents/MDC/MDI/outerLoader/index.cmd'}
             )
             
             try:
@@ -115,7 +108,7 @@ class KRXProvider:
                 val_col = "foreign_net_flow" if "foreign_net_flow" in request.fields else "close_price"
                 # Need to strip commas if it's a string
                 if val_col_raw in df_raw.columns:
-                    raw_vals = df_raw[val_col_raw].astype(str).str.replace(',', '')
+                    raw_vals = df_raw[val_col_raw].astype(str).str.replace(',', '', regex=False)
                     df_symbol[val_col] = pd.to_numeric(raw_vals, errors="coerce")
                     
                 dfs.append(df_symbol)

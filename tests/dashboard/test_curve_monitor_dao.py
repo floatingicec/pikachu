@@ -10,6 +10,11 @@ from src.dashboard.curve_cache_manager import (
     get_monitor_data,
     refresh_preloaded_curves,
 )
+from src.dash_app.tabs.curve_monitor_tab import (
+    _filter_curve_scope,
+    select_visible_curves,
+    update_selection_state,
+)
 
 
 class _Result:
@@ -128,3 +133,99 @@ def test_curve_cache_manager_has_no_direct_provider_boundary():
     }
     assert "src.core.api_bloomberg" not in imported_modules
     assert not {"bulkref", "bdp"}.intersection(direct_calls)
+
+
+def test_curve_scope_filter_selects_refreshable_asia_defaults():
+    frame = pd.DataFrame(
+        [
+            {
+                "curve_key": "AUD-3m",
+                "region": "Asia",
+                "refresh_priority": 8,
+                "has_bbg_ticker": True,
+            },
+            {
+                "curve_key": "CNY-3m",
+                "region": "Asia",
+                "refresh_priority": 2,
+                "has_bbg_ticker": False,
+            },
+            {
+                "curve_key": "USD-IRS",
+                "region": "North America",
+                "refresh_priority": 1,
+                "has_bbg_ticker": True,
+            },
+        ]
+    )
+
+    result = _filter_curve_scope(frame, "asia-defaults")
+
+    assert result["curve_key"].tolist() == ["AUD-3m"]
+
+
+def test_curve_selection_buttons_apply_to_visible_rows(monkeypatch):
+    rows = [{"id": "AUD-3m"}, {"id": "CNY-3m"}]
+
+    monkeypatch.setattr(
+        "src.dash_app.tabs.curve_monitor_tab.dash.ctx",
+        SimpleNamespace(triggered_id="monitor-select-all-btn"),
+    )
+    assert select_visible_curves(1, None, rows) == [0, 1]
+
+    monkeypatch.setattr(
+        "src.dash_app.tabs.curve_monitor_tab.dash.ctx",
+        SimpleNamespace(triggered_id="monitor-deselect-all-btn"),
+    )
+    assert select_visible_curves(None, 1, rows) == []
+
+
+def test_curve_selection_is_staged_until_apply():
+    rows = [
+        {"id": "AUD-3m", "preload": True},
+        {"id": "CNY-3m", "preload": False},
+    ]
+
+    status, disabled = update_selection_state([0, 1], rows)
+
+    assert "1 changes staged" in status
+    assert disabled is False
+
+
+def test_curve_quick_status_filters():
+    frame = pd.DataFrame(
+        [
+            {
+                "curve_key": "current",
+                "region": "Asia",
+                "refresh_priority": 1,
+                "has_bbg_ticker": True,
+                "preload": True,
+                "staleness_days": 0,
+                "max_date": date.today(),
+            },
+            {
+                "curve_key": "stale",
+                "region": "Asia",
+                "refresh_priority": 999,
+                "has_bbg_ticker": True,
+                "preload": False,
+                "staleness_days": 3,
+                "max_date": date.today(),
+            },
+            {
+                "curve_key": "missing",
+                "region": "Asia",
+                "refresh_priority": 999,
+                "has_bbg_ticker": False,
+                "preload": False,
+                "staleness_days": -1,
+                "max_date": pd.NaT,
+            },
+        ]
+    )
+
+    assert _filter_curve_scope(frame, "all", "preloaded")["curve_key"].tolist() == ["current"]
+    assert _filter_curve_scope(frame, "all", "stale")["curve_key"].tolist() == ["stale"]
+    assert _filter_curve_scope(frame, "all", "never-fetched")["curve_key"].tolist() == ["missing"]
+    assert _filter_curve_scope(frame, "all", "missing-provider")["curve_key"].tolist() == ["missing"]

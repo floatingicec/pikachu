@@ -81,6 +81,7 @@ class QueryCoordinator:
         wait_timeout_seconds: float = 30.0,
         max_refresh_workers: int = 4,
         before_publish: Callable[[], None] | None = None,
+        curve_snapshot_refresh: Callable[[RefreshRequest], RefreshJobResult] | None = None,
     ) -> None:
         if not isinstance(registry, DatasetRegistry):
             raise TypeError("registry must be a DatasetRegistry")
@@ -92,6 +93,8 @@ class QueryCoordinator:
             raise ValueError("max_refresh_workers must be positive")
         if before_publish is not None and not callable(before_publish):
             raise TypeError("before_publish must be callable when provided")
+        if curve_snapshot_refresh is not None and not callable(curve_snapshot_refresh):
+            raise TypeError("curve_snapshot_refresh must be callable when provided")
         self._registry = registry
         self._providers = dict(providers)
         self._canonical_store = canonical_store
@@ -108,6 +111,7 @@ class QueryCoordinator:
         self._breaker_cooldown = float(breaker_cooldown_seconds)
         self._wait_timeout = float(wait_timeout_seconds)
         self._before_publish = before_publish
+        self._curve_snapshot_refresh = curve_snapshot_refresh
         self._lock = RLock()
         self._flights: dict[tuple[object, ...], _Flight] = {}
         self._breakers: dict[tuple[str, str], _Breaker] = {}
@@ -241,7 +245,18 @@ class QueryCoordinator:
             raise TypeError("request must be a RefreshRequest")
         started_at = self._now()
         job_id = uuid.uuid4().hex
-        supported_datasets = {'market.daily_prices', 'macro.indicators', 'pricing.swaption_vol_cube', 'curves.ir_curves', 'bonds.issuance.calendar', 'commodity.futures_curves', 'positioning.cot', 'fx.carry_analysis', 'analytics.fx_carry.history', 'macro.cb_meeting_dates'}
+        if request.dataset_id == "curves.snapshots":
+            if self._curve_snapshot_refresh is None:
+                return RefreshJobResult(
+                    job_id=job_id,
+                    dataset_id=request.dataset_id,
+                    status="UNSUPPORTED",
+                    started_at=started_at,
+                    completed_at=self._now(),
+                    message="No governed curve snapshot refresh service is configured.",
+                )
+            return self._curve_snapshot_refresh(request)
+        supported_datasets = {'market.daily_prices', 'macro.indicators', 'pricing.swaption_vol_cube', 'curves.ir_curves', 'bonds.issuance.calendar', 'commodity.futures_curves', 'positioning.cot', 'fx.carry_analysis', 'analytics.fx_carry.history', 'macro.cb_meeting_dates', 'equity.korea.flows', 'pikachu_v2.ir_curves', 'pikachu_v2.fx_forwards', 'pikachu_v2.daily_prices', 'pikachu_v2.fx_carry_analysis', 'macro_data.macro_scores'}
         if request.dataset_id not in supported_datasets:
             return RefreshJobResult(
                 job_id=job_id,
@@ -775,6 +790,21 @@ class QueryCoordinator:
                     details={"version_id": version.version_id},
                 ),
             )
+        
+        contract = self._registry.for_history(request)
+        if age > contract.freshness_target_seconds:
+            age_days = round(age / 86400.0, 1)
+            warnings += (
+                DataWarning(
+                    code="STALE_MARKET_DATA",
+                    message=f"Market data is stale ({age_days} days old, exceeding SLA target of {contract.freshness_target_seconds / 3600.0:.1f}h).",
+                    severity="warning",
+                    details={"age_seconds": age, "age_days": age_days, "available_at": str(version.available_at)}
+                ),
+            )
+            if status is DataStatus.VALID:
+                status = DataStatus.DEGRADED
+
         return DataResult(
             data=_public_history(version.frame, request),
             status=status,

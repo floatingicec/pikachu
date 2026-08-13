@@ -12,6 +12,7 @@ import pandas as pd
 
 from .admin import AdminService, SQLAdminRepository
 from .contracts import DatasetRegistry
+from .curve_snapshots import CurveSnapshotRefreshService
 from .datasets import DatasetService, SQLDatasetRepository
 from .facade import DAOComponents, DataAccessConfigurationError
 from .providers import BloombergProvider, WindProvider
@@ -124,21 +125,29 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
             manifest_repository=SQLAlchemySnapshotManifestRepository(engine),
         )
         alert_manager = AlertManager()
+        providers = {
+            "bloomberg": BloombergProvider(),
+            "wind": WindProvider(),
+        }
+        admin_store = SQLAdminRepository(engine)
+        curve_snapshot_refresh = CurveSnapshotRefreshService(
+            provider=providers["bloomberg"],
+            publisher=admin_store.publish_curve_snapshot,
+            registry_path=_PROJECT_ROOT / "config" / "curve_registry.json",
+        )
         query = QueryCoordinator(
             registry=registry,
-            providers={
-                "bloomberg": BloombergProvider(),
-                "wind": WindProvider(),
-            },
+            providers=providers,
             canonical_store=canonical_store,
             raw_store=RawParquetStore(settings.raw_root),
             quality_engine=QualityEngine(),
             alerts=alert_manager,
             snapshot_store=snapshot_store,
             calendar=_business_calendar,
+            curve_snapshot_refresh=curve_snapshot_refresh.refresh,
         )
         admin = AdminService(
-            store=SQLAdminRepository(engine),
+            store=admin_store,
             alerts=alert_manager,
             query=query,
         )

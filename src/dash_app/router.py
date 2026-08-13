@@ -12,7 +12,7 @@ import sys, os
 def display_page(pathname):
     if not pathname or pathname == "/":
         from src.dash_app.tabs.home_tab import layout
-        return layout()
+        return layout() if callable(layout) else layout
     
     # Simple router
     tab_map = {
@@ -67,7 +67,10 @@ def display_page(pathname):
     if module_name:
         try:
             module = importlib.import_module(f'src.dash_app.tabs.{module_name}')
-            return module.layout()
+            layout = getattr(module, "layout", None)
+            if layout is None:
+                return html.Div(f"Error loading {module_name}: missing layout")
+            return layout() if callable(layout) else layout
         except Exception as e:
             return html.Div(f"Error loading {module_name}: {e}")
     
