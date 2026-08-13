@@ -40,7 +40,7 @@ _EXEC_DATASET_MAP = {
     "dp-prices-btn":    "market.daily_prices",
     "dp-macro-btn":     "macro.indicators",
     "dp-vol-btn":       "pricing.swaption_vol_cube",
-    "dp-curves-btn":    "curves.ir_curves",
+    "dp-curves-btn":    "curves.snapshots",
     "dp-bonds-btn":     "bonds.issuance.calendar",
     "dp-commodity-btn": "commodity.futures_curves",
     "dp-fxcarry-btn":   "analytics.fx_carry.history",
@@ -51,7 +51,7 @@ _EXEC_DATASET_MAP = {
 # ingestion cards; operators can still override them with ``dp-symbols``.
 _DEFAULT_DATASET_SYMBOLS = {
     "market.daily_prices": ("SPX Index", "EURUSD Curncy", "KOSPI Index", "USDCNH Curncy"),
-    "curves.ir_curves": ("USSOFR Curncy", "USSOFR10 Curncy", "USGG10YR Index"),
+    "curves.snapshots": ("USD-IRS", "EUR-IRS", "JPY-IRS"),
     "pricing.swaption_vol_cube": ("US0003M Index", "USSW10 Curncy"),
     "macro.indicators": ("CPI YOY Index", "USGDP Index", "USURTOT Index"),
     "bonds.issuance.calendar": ("USGGBOND Index", "KTBBOND Index"),
@@ -61,7 +61,7 @@ _DEFAULT_DATASET_SYMBOLS = {
 
 # Map readiness-button IDs ? dataset_id used by the refresh job
 _READINESS_DATASET_MAP = {
-    "readiness-btn-rates":       "curves.ir_curves",
+    "readiness-btn-rates":       "curves.snapshots",
     "readiness-btn-fxvol":       "pricing.swaption_vol_cube",
     "readiness-btn-macro":       "macro.indicators",
     "readiness-btn-equity":      "market.daily_prices",
