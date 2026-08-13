@@ -167,29 +167,6 @@ class QueryCoordinator:
         )
         fallback_report = current_report if fallback is not None else None
 
-        if str(request.policy) == "INTERACTIVE":
-            if fallback is not None and fallback_report is not None:
-                result = self._version_result(fallback, request, now, fallback_report)
-                if prior_warnings:
-                    from src.data.access.types import _replace_result
-                    return _replace_result(
-                        result, result.status,
-                        tuple(prior_warnings) + result.warnings, correlation_id,
-                    )
-                return result
-            from src.data.access.types import DataWarning
-            return DataResult(
-                dataset_id=contract.dataset_id,
-                data=pd.DataFrame(),
-                status=DataStatus.UNAVAILABLE,
-                freshness_seconds=None,
-                missing=request.symbols,
-                warnings=tuple(prior_warnings) + (DataWarning("INTERACTIVE_FETCH_BLOCKED", "Provider fetch skipped for interactive policy", "info"),),
-                lineage=(),
-                snapshot_id=None,
-                correlation_id=correlation_id,
-            )
-
         key = self._request_key(contract, request)
         with self._lock:
             flight = self._flights.get(key)
@@ -268,7 +245,16 @@ class QueryCoordinator:
                     f"No refresh contract is registered for {request.dataset_id}."
                 ),
             )
-        symbols = request.symbols or ("SPX Index", "EURUSD Curncy")
+        if not request.symbols:
+            return RefreshJobResult(
+                job_id=job_id,
+                dataset_id=request.dataset_id,
+                status="FAILED",
+                started_at=started_at,
+                completed_at=self._now(),
+                message="Refresh requires an explicit symbol scope.",
+            )
+        symbols = request.symbols
         end = (started_at - timedelta(days=1)).date()
         history_request = HistoryRequest(
             symbols=symbols,
@@ -1015,6 +1001,7 @@ def _replace_result(
         retrieved_at=result.retrieved_at, coverage=result.coverage,
         freshness_seconds=result.freshness_seconds, missing=result.missing,
         warnings=warnings, lineage=result.lineage, snapshot_id=result.snapshot_id,
+        dataset_id=result.dataset_id,
         correlation_id=correlation_id,
     )
 
@@ -1043,6 +1030,7 @@ def _project_result(
         as_of=copied.as_of, retrieved_at=copied.retrieved_at,
         coverage=copied.coverage, freshness_seconds=copied.freshness_seconds,
         missing=copied.missing, warnings=copied.warnings, lineage=copied.lineage,
-        snapshot_id=copied.snapshot_id, correlation_id=copied.correlation_id,
+        snapshot_id=copied.snapshot_id, dataset_id=copied.dataset_id,
+        correlation_id=copied.correlation_id,
     )
 
