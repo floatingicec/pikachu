@@ -149,7 +149,10 @@ def render_rates_content(active_tab):
             dbc.Row([
                 dbc.Col([
                     html.Label("Notional (M)"), dbc.Input(id="irs-notional", type="number", value=10, min=1, step=1),
-                    html.Label("Maturity (Years)", className="mt-2"), dcc.Slider(id="irs-maturity", min=1, max=30, value=5, step=1)
+                    html.Label("Maturity (Years)", className="mt-2"), dbc.Input(
+                        id="irs-maturity", type="number", min=1, max=30,
+                        value=5, step=1,
+                    )
                 ], md=4),
                 dbc.Col([
                     html.Label("Fixed Rate (%)"), dbc.Input(id="irs-rate", type="number", value=3.0, min=-2.0, max=10.0, step=0.1),
@@ -397,6 +400,14 @@ def render_rates_content(active_tab):
 def price_vanilla_swap(n_clicks, notional, maturity, rate, currency):
     if not n_clicks: return html.Div()
     try:
+        # Dash may briefly submit None for an untouched Select/Input while
+        # the dynamic tab is mounting.  Normalize to the displayed defaults
+        # so an unavailable DAO read is reported as a governed warning rather
+        # than leaking a low-level TypeError to the trader.
+        notional = 10.0 if notional is None else float(notional)
+        maturity = 5 if maturity is None else int(maturity)
+        rate = 3.0 if rate is None else float(rate)
+        currency = currency or "USD"
         res = swap_pricer.price_vanilla_swap(notional * 1_000_000, rate / 100, maturity, currency)
         return dbc.Alert([html.Strong(f"Par Rate: "), f"{res['par_rate']*100:.3f}%", html.Br(), html.Strong("NPV: "), f"${res['npv']:,.2f}", html.Br(), html.Strong("DV01: "), f"${res['dv01']:,.2f}"], color="success")
     except Exception as e:

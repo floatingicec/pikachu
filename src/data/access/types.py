@@ -81,6 +81,10 @@ class DataResult(Generic[T]):
     warnings: tuple[DataWarning, ...] = ()
     lineage: tuple[DataLineage, ...] = ()
     snapshot_id: str | None = None
+    # Identifies the governed dataset that produced this result.  Keep this
+    # extension after the legacy positional fields so existing callers that
+    # pass ``source`` positionally retain their original meaning.
+    dataset_id: str | None = None
     correlation_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     def require_usable(self) -> T:

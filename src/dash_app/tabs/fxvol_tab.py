@@ -416,8 +416,19 @@ def compute_visual_structuring(n_clicks, underlying, strategy, spot, forward, lo
     if not underlying:
         underlying = 'QQQ.OQ'
     try:
-        r_dom = float(r_dom_pct) / 100.0
-        r_for = float(r_for_pct) / 100.0
+        # Dash can submit ``None`` for untouched numeric States when this
+        # dynamically-created panel is first mounted.  Use the same defaults
+        # shown in the form so a trader can edit only the fields of interest.
+        r_dom = float(5.0 if r_dom_pct is None else r_dom_pct) / 100.0
+        r_for = float(0.0 if r_for_pct is None else r_for_pct) / 100.0
+        spot = 695.33 if spot is None else spot
+        forward = 702.06 if forward is None else forward
+        lower = spot if lower is None else lower
+        upper = forward if upper is None else upper
+        premium = 28.97 if premium is None else premium
+        tenor_days = 92 if tenor_days is None else tenor_days
+        vol_pct = 24.0 if vol_pct is None else vol_pct
+        payout = 1.0 if payout is None else payout
         pack = FxVolEngine.build_visual_structuring_pack(underlying=str(underlying), strategy=strategy or 'Call Spread', spot=float(spot), forward=float(forward), lower_strike=float(lower), upper_strike=float(upper), premium=float(premium), tenor_days=int(tenor_days), implied_vol=float(vol_pct) / 100.0, payout=float(payout), premium_source=premium_source or 'Manual', r_dom=r_dom, r_for=r_for)
         screener = FxVolEngine.build_visual_trade_screener(underlying=str(underlying), spot=float(spot), forward=float(forward), lower_strike=float(lower), upper_strike=float(upper), tenor_days=int(tenor_days), implied_vol=float(vol_pct) / 100.0, r_dom=r_dom, r_for=r_for)
         return _build_visual_structuring_output(pack, screener=screener)
