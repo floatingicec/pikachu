@@ -282,9 +282,10 @@ class QueryCoordinator:
         # possible, returned the canonical fallback.  Preserve that outcome
         # as a completed-with-warning job so the dashboard does not present a
         # recoverable provider outage as a failed ingestion contract.
+        has_rows = result.data is not None and not result.data.empty
         if usable:
             job_status = "COMPLETED"
-        elif request.force and result.status in {DataStatus.INVALID, DataStatus.UNAVAILABLE} and result.warnings:
+        elif request.force and has_rows and result.status in {DataStatus.INVALID, DataStatus.UNAVAILABLE} and result.warnings:
             job_status = "COMPLETED_WITH_DEGRADED_FALLBACK"
         else:
             job_status = "FAILED"
