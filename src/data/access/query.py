@@ -268,7 +268,14 @@ class QueryCoordinator:
             result = self._forced_history_refresh(history_request, started_at)
         usable = result.status in {DataStatus.VALID, DataStatus.DEGRADED}
         records_updated = len(result.data) if usable and result.data is not None else 0
-        message = "; ".join(warning.message for warning in result.warnings) or None
+        # Provider and quality layers can report the same condition while a
+        # forced refresh moves through canonical validation and fallback.
+        # Preserve ordering but avoid repeating identical operator messages.
+        warning_messages: list[str] = []
+        for warning in result.warnings:
+            if warning.message not in warning_messages:
+                warning_messages.append(warning.message)
+        message = "; ".join(warning_messages) or None
         # A forced refresh is an operational request, not permission to erase
         # a previously published version when live vendors are unavailable.
         # The coordinator has already attempted the provider chain and, where
