@@ -40,15 +40,28 @@ _EXEC_DATASET_MAP = {
     "dp-prices-btn":    "market.daily_prices",
     "dp-macro-btn":     "macro.indicators",
     "dp-vol-btn":       "pricing.swaption_vol_cube",
-    "dp-curves-btn":    "curves.snapshots",
+    "dp-curves-btn":    "curves.ir_curves",
     "dp-bonds-btn":     "bonds.issuance.calendar",
     "dp-commodity-btn": "commodity.futures_curves",
     "dp-fxcarry-btn":   "analytics.fx_carry.history",
 }
 
+# Explicit scopes keep refreshes deterministic when a provider cannot supply
+# its full active universe.  These are the small governed scopes used by the
+# ingestion cards; operators can still override them with ``dp-symbols``.
+_DEFAULT_DATASET_SYMBOLS = {
+    "market.daily_prices": ("SPX Index", "EURUSD Curncy", "KOSPI Index", "USDCNH Curncy"),
+    "curves.ir_curves": ("USSOFR Curncy", "USSOFR10 Curncy", "USGG10YR Index"),
+    "pricing.swaption_vol_cube": ("US0003M Index", "USSW10 Curncy"),
+    "macro.indicators": ("CPI YOY Index", "USGDP Index", "USURTOT Index"),
+    "bonds.issuance.calendar": ("USGGBOND Index", "KTBBOND Index"),
+    "commodity.futures_curves": ("CL1 Comdty", "CO1 Comdty", "GC1 Comdty"),
+    "analytics.fx_carry.history": ("USDCNH Curncy", "USDKRW Curncy", "EURUSD Curncy"),
+}
+
 # Map readiness-button IDs ? dataset_id used by the refresh job
 _READINESS_DATASET_MAP = {
-    "readiness-btn-rates":       "curves.snapshots",
+    "readiness-btn-rates":       "curves.ir_curves",
     "readiness-btn-fxvol":       "pricing.swaption_vol_cube",
     "readiness-btn-macro":       "macro.indicators",
     "readiness-btn-equity":      "market.daily_prices",
@@ -421,16 +434,14 @@ def trigger_pipeline(*args):
     dataset_id = _EXEC_DATASET_MAP.get(triggered_id)
     if dataset_id is None:
         dataset_id = _READINESS_DATASET_MAP.get(triggered_id, "market.daily_prices")
-    symbols: tuple[str, ...] = ()
-    if dataset_id == "market.daily_prices":
-        try:
-            symbols = _resolve_daily_price_symbols(symbol_text)
-        except Exception as exc:  # pylint: disable=broad-exception-caught
-            return dbc.Alert(
-                f"[{now_str}] market.daily_prices full-universe refresh not started: {exc}",
-                color="danger",
-                className="mb-3 border-secondary shadow-sm",
-            )
+    try:
+        symbols = _resolve_dataset_symbols(dataset_id, symbol_text)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        return dbc.Alert(
+            f"[{now_str}] {dataset_id} refresh not started: {exc}",
+            color="danger",
+            className="mb-3 border-secondary shadow-sm",
+        )
 
     return _run_refresh(dataset_id, now_str, symbols=symbols)
 
@@ -463,7 +474,16 @@ def _resolve_daily_price_symbols(symbol_text: str | None) -> tuple[str, ...]:
     except Exception:
         pass
 
-    return ("SPX Index", "EURUSD Curncy", "KOSPI Index", "USDKRW Curncy", "NKY Index")
+    return _DEFAULT_DATASET_SYMBOLS["market.daily_prices"]
+
+
+def _resolve_dataset_symbols(dataset_id: str, symbol_text: str | None) -> tuple[str, ...]:
+    """Return an explicit, governed symbol scope for every refresh contract."""
+    if symbol_text and symbol_text.strip():
+        return tuple(symbol.strip() for symbol in symbol_text.split(",") if symbol.strip())
+    if dataset_id == "market.daily_prices":
+        return _resolve_daily_price_symbols(symbol_text)
+    return _DEFAULT_DATASET_SYMBOLS.get(dataset_id, ())
 
 
 def _table_to_exec_btn(table: str) -> str:
@@ -502,11 +522,18 @@ def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()
             className="mb-3",
         )
 
-    successful = str(job.status).upper() in {"SUCCESS", "COMPLETED"}
+    status_name = str(getattr(job.status, "value", job.status)).upper()
+    successful_statuses = {
+        "SUCCESS", "COMPLETED", "DEGRADED", "PARTIAL",
+        "COMPLETED_WITH_WARNINGS", "COMPLETED_WITH_DEGRADED_FALLBACK",
+    }
+    successful = status_name in successful_statuses
     detail = f" {job.message}" if job.message else ""
+    if successful and status_name not in {"SUCCESS", "COMPLETED"} and not detail:
+        detail = " completed with governed fallback/warnings."
     return dbc.Alert(
         f"[{now_str}] {dataset_id} job {job.job_id} finished with status "
-        f"{job.status}; {job.records_updated:,} records updated.{detail}",
+        f"{status_name}; {job.records_updated:,} records updated.{detail}",
         color="success" if successful else "warning",
         className="mb-3 border-secondary shadow-sm",
     )

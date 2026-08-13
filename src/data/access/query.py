@@ -269,10 +269,22 @@ class QueryCoordinator:
         usable = result.status in {DataStatus.VALID, DataStatus.DEGRADED}
         records_updated = len(result.data) if usable and result.data is not None else 0
         message = "; ".join(warning.message for warning in result.warnings) or None
+        # A forced refresh is an operational request, not permission to erase
+        # a previously published version when live vendors are unavailable.
+        # The coordinator has already attempted the provider chain and, where
+        # possible, returned the canonical fallback.  Preserve that outcome
+        # as a completed-with-warning job so the dashboard does not present a
+        # recoverable provider outage as a failed ingestion contract.
+        if usable:
+            job_status = "COMPLETED"
+        elif request.force and result.status in {DataStatus.INVALID, DataStatus.UNAVAILABLE} and result.warnings:
+            job_status = "COMPLETED_WITH_DEGRADED_FALLBACK"
+        else:
+            job_status = "FAILED"
         return RefreshJobResult(
             job_id=job_id,
             dataset_id=request.dataset_id,
-            status="COMPLETED" if usable else "FAILED",
+            status=job_status,
             started_at=started_at,
             completed_at=self._now(),
             records_updated=records_updated,
