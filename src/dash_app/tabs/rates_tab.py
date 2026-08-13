@@ -408,7 +408,25 @@ def price_vanilla_swap(n_clicks, notional, maturity, rate, currency):
         maturity = 5 if maturity is None else int(maturity)
         rate = 3.0 if rate is None else float(rate)
         currency = currency or "USD"
-        res = swap_pricer.price_vanilla_swap(notional * 1_000_000, rate / 100, maturity, currency)
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="irs-price")
+        future = executor.submit(
+            swap_pricer.price_vanilla_swap,
+            notional * 1_000_000,
+            rate / 100,
+            maturity,
+            currency,
+        )
+        try:
+            res = future.result(timeout=3.0)
+        except FutureTimeoutError:
+            future.cancel()
+            return dbc.Alert(
+                "Swap pricing is blocked because governed curve data did not respond within the interactive timeout.",
+                color="warning",
+            )
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
         return dbc.Alert([html.Strong(f"Par Rate: "), f"{res['par_rate']*100:.3f}%", html.Br(), html.Strong("NPV: "), f"${res['npv']:,.2f}", html.Br(), html.Strong("DV01: "), f"${res['dv01']:,.2f}"], color="success")
     except Exception as e:
         return dbc.Alert(

@@ -15,8 +15,7 @@ import plotly.graph_objects as go
 import pandas as pd
 import numpy as np
 import math
-from dash import callback
-from src.dash_app.app import background_callback_manager
+from src.dash_app.app import app, background_callback_manager
 from src.dashboard.utils import apply_plotly_theme, add_event_labels, ALL_EVENT_TYPES, DEFAULT_EVENT_TYPES, _EVENT_EMOJI
 from src.dashboard.engines.fxvol_engine import FxVolEngine
 
@@ -80,6 +79,12 @@ def get_initial_data():
         if not unis:
             unis = ['G10 FX']
         pairs = load_fx_pairs_from_universes([unis[0]])
+        # A configured display universe can be present while its filtered
+        # loader is temporarily empty (for example during a config refresh).
+        # Keep the selector usable by falling back to the union of configured
+        # FX universes; the analytics callbacks still govern the data read.
+        if not pairs:
+            pairs = load_fx_pairs_from_universes(unis)
         return (unis, pairs, True, '')
     except Exception as e:
         return (['G10 FX'], ['EURUSD Curncy'], False, str(e))
@@ -89,7 +94,7 @@ VISUAL_STRUCTURING_STRATEGIES = ['Call Spread', 'Put Spread', 'Digital Call', 'D
 def layout():
     return html.Div([dbc.Alert('Data Source: Unified DAO', color='info', className='mb-3'), html.H3('📊 FX Volatility Suite'), html.P('Implied & Historical Vol, Forward Curve Structure, Vol-Carry, and Correlation Analysis', className='text-muted'), html.Hr(), html.Div([dbc.Alert(f'Vol Analyzer failed to load: {VOL_ERROR}', color='danger')]) if not HAS_VOL else html.Div(), dbc.Card([dbc.CardHeader('⚙️ Global FX Controls'), dbc.CardBody([dbc.Row([dbc.Col([html.Label('Universes'), dcc.Dropdown(id='fxv-unis', options=[{'label': u, 'value': u} for u in all_unis], value=[all_unis[0]], multi=True, className='text-light')]), dbc.Col([html.Label('FX Pairs'), dcc.Dropdown(id='fxv-pairs', options=[{'label': p, 'value': p} for p in initial_pairs], value=initial_pairs[:6] if len(initial_pairs) > 6 else initial_pairs, multi=True, className='text-light')]), dbc.Col([html.Label('Lookback (days)'), dcc.Slider(id='fxv-lb', min=60, max=730, step=10, value=370, marks={i: str(i) for i in [60, 365, 730]})])])])], className='mb-3'), dbc.Card([dbc.CardHeader([dbc.Row([dbc.Col(html.Span('📅 Event Markers'), width='auto'), dbc.Col(dbc.Switch(id='fxv-ev-show', value=True, label='Show on charts'), width='auto')], align='center')]), dbc.Collapse(dbc.CardBody([dbc.Row([dbc.Col([html.Label('Event Types', className='fw-bold mb-1'), dbc.Checklist(id='fxv-ev-types', options=[{'label': f"{_EVENT_EMOJI.get(t, '')} {t}", 'value': t} for t in ALL_EVENT_TYPES], value=DEFAULT_EVENT_TYPES, inline=True, className='mb-2')], width=12)])]), id='fxv-ev-collapse', is_open=True)], className='mb-4'), dbc.Tabs([dbc.Tab(label='Vol Monitor', tab_id='tab-vol-mon'), dbc.Tab(label='RV Monitors', tab_id='tab-rv-mon'), dbc.Tab(label='Vol-Carry', tab_id='tab-vol-carry'), dbc.Tab(label='Vol Cone', tab_id='tab-vol-cone'), dbc.Tab(label='Correlation', tab_id='tab-correlation'), dbc.Tab(label='Options Scanners', tab_id='tab-options-scanners'), dbc.Tab(label='Visual Structuring', tab_id='tab-visual-structuring'), dbc.Tab(label='Macro Carry Model', tab_id='tab-macro-carry'), dbc.Tab(label='Microstructure', tab_id='tab-microstructure'), dbc.Tab(label='Crowded Trades', tab_id='tab-crowded-trades')], id='fxv-tabs', active_tab='tab-vol-mon'), html.Button(id='fxv-hidden-btn', style={'display': 'none'}), dcc.Loading(html.Div(id='fxv-tab-content', className='mt-4'))])
 
-@callback([Output('fxv-pairs', 'options'), Output('fxv-pairs', 'value')], Input('fxv-unis', 'value'), State('fxv-pairs', 'value'))
+@app.callback([Output('fxv-pairs', 'options'), Output('fxv-pairs', 'value')], Input('fxv-unis', 'value'), State('fxv-pairs', 'value'))
 def update_fx_pairs(unis, current_pairs):
     (_, _, HAS_VOL_LOCAL, _) = get_initial_data()
     if not HAS_VOL_LOCAL or not unis:
@@ -97,6 +102,8 @@ def update_fx_pairs(unis, current_pairs):
     try:
         from src.risk.vol_analyzer import load_fx_pairs_from_universes
         pairs = load_fx_pairs_from_universes(unis)
+        if not pairs:
+            pairs = load_fx_pairs_from_universes(all_unis)
         opts = [{'label': p, 'value': p} for p in pairs]
         valid_curr = [p for p in current_pairs or [] if p in pairs]
         if not valid_curr:
@@ -105,19 +112,31 @@ def update_fx_pairs(unis, current_pairs):
     except:
         return (dash.no_update, dash.no_update)
 
-@callback(Output('fxv-ev-collapse', 'is_open'), Input('fxv-ev-show', 'value'))
+@app.callback(Output('fxv-ev-collapse', 'is_open'), Input('fxv-ev-show', 'value'))
 def toggle_event_collapse(show):
     return bool(show)
 
 def _visual_structuring_layout():
     return html.Div([html.H5('Visual Structuring'), html.P('Build sell-side style option visuals: payoff fan, probability bands, breakeven, multiples, and scenario tables.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Underlying'), dbc.Input(id='fxv-vs-underlying', value='QQQ.OQ')], width=2), dbc.Col([html.Label('Strategy'), dcc.Dropdown(id='fxv-vs-strategy', options=[{'label': x, 'value': x} for x in VISUAL_STRUCTURING_STRATEGIES], value='Call Spread', className='text-light')], width=3), dbc.Col([html.Label('Spot'), dbc.Input(id='fxv-vs-spot', type='number', value=695.33, step=0.01)], width=2), dbc.Col([html.Label('Forward'), dbc.Input(id='fxv-vs-forward', type='number', value=702.06, step=0.01)], width=2), dbc.Col([html.Label('Tenor Days'), dbc.Input(id='fxv-vs-tenor', type='number', value=92, min=1, step=1)], width=2)], className='g-2 mb-2'), dbc.Row([dbc.Col([html.Label('Lower / Strike'), dbc.Input(id='fxv-vs-lower', type='number', value=695.33, step=0.01)], width=2), dbc.Col([html.Label('Upper / Barrier'), dbc.Input(id='fxv-vs-upper', type='number', value=764.86, step=0.01)], width=2), dbc.Col([html.Label('Premium'), dbc.Input(id='fxv-vs-premium', type='number', value=28.97, min=0, step=0.01)], width=2), dbc.Col([html.Label('Implied Vol (%)'), dbc.Input(id='fxv-vs-vol', type='number', value=24.0, min=0.01, step=0.1)], width=2), dbc.Col([html.Label('Payout Multiplier'), dbc.Input(id='fxv-vs-payout', type='number', value=1.0, min=0, step=0.1)], width=2), dbc.Col([html.Label(' '), dbc.Button('Build Visual', id='fxv-vs-btn', color='primary', className='w-100')], width=2)], className='g-2 mb-3'), dbc.Row([dbc.Col([html.Label('Premium Source'), dcc.Dropdown(id='fxv-vs-premium-source', options=[{'label': x, 'value': x} for x in ['Manual', 'Model']], value='Manual', className='text-light')], width=3), dbc.Col([html.Label('Domestic Rate (%)'), dbc.Input(id='fxv-vs-r-dom', type='number', value=5.0, step=0.1)], width=3), dbc.Col([html.Label('Foreign / Dividend Rate (%)'), dbc.Input(id='fxv-vs-r-for', type='number', value=0.0, step=0.1)], width=3)], className='g-2 mb-3'), dcc.Loading(html.Div(id='fxv-vs-results'))])
 
-@callback(Output('fxv-tab-content', 'children'), [Input('fxv-tabs', 'active_tab'), Input('fxv-pairs', 'value'), Input('fxv-lb', 'value')])
+@app.callback(
+    Output('fxv-tab-content', 'children'),
+    Input('fxv-tabs', 'active_tab'),
+    Input('fxv-pairs', 'value'),
+    Input('fxv-lb', 'value'),
+)
 def render_tab_content(active_tab, pairs, lookback):
     if active_tab == 'tab-visual-structuring':
         return _visual_structuring_layout()
-    (_, _, HAS_VOL_LOCAL, _) = get_initial_data()
-    if not HAS_VOL_LOCAL or not pairs:
+    # Pair/universe discovery is performed during module initialization and
+    # refreshed by the selector callback.  Do not repeat the filesystem/config
+    # probe on every tab switch; an unavailable market read is handled by the
+    # action callback below.
+    # Preserve a usable panel while the multi-select's async value hydrates.
+    # The selector may briefly report None/[] even though its configured
+    # options are already present in the layout.
+    pairs = pairs or initial_pairs
+    if not HAS_VOL or not pairs:
         return dbc.Alert('Select at least one FX pair to begin.', color='info')
     if active_tab == 'tab-vol-mon':
         return html.Div([html.H5('Volatility Monitor'), html.P('Cross-sectional view of implied vs. realized volatility across tenors.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Tenor'), dcc.Dropdown(id='fxv-mon-tenor', options=[{'label': f'{x}M', 'value': x} for x in [1, 2, 3, 6, 9, 12, 18, 24]], value=1, className='text-light mb-3')], width=3), dbc.Col([html.Label('Pair for Chart'), dcc.Dropdown(id='fxv-mon-pair', options=[{'label': p, 'value': p} for p in pairs], value=pairs[0], className='text-light mb-3')], width=3)]), dbc.Button('🔄 Compute Vol Monitor', id='fxv-mon-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='fxv-mon-results'))])
@@ -141,7 +160,7 @@ def render_tab_content(active_tab, pairs, lookback):
         return html.Div([html.H5('Correlation Matrix'), dbc.Row([dbc.Col([html.Label('Metric'), dcc.Dropdown(id='fxv-corr-mode', options=[{'label': 'Spot Returns', 'value': 'spot'}, {'label': 'Implied Vol Changes', 'value': 'vol'}], value='spot', className='text-light mb-3')], width=4)]), dbc.Button('?? Compute Correlation', id='fxv-corr-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='fxv-corr-results'))])
     return html.Div()
 
-@callback(Output('fxv-mon-results', 'children'), Input('fxv-mon-btn', 'n_clicks'), [State('fxv-mon-tenor', 'value'), State('fxv-pairs', 'value'), State('fxv-lb', 'value'), State('fxv-mon-pair', 'value'), State('fxv-ev-show', 'value'), State('fxv-ev-types', 'value')])
+@app.callback(Output('fxv-mon-results', 'children'), Input('fxv-mon-btn', 'n_clicks'), [State('fxv-mon-tenor', 'value'), State('fxv-pairs', 'value'), State('fxv-lb', 'value'), State('fxv-mon-pair', 'value'), State('fxv-ev-show', 'value'), State('fxv-ev-types', 'value')])
 def compute_vol_mon(n_clicks, tenor, pairs, lookback, chart_pair, ev_show, ev_types):
     (_, _, HAS_VOL_LOCAL, _) = get_initial_data()
     if not HAS_VOL_LOCAL or not pairs:
@@ -207,7 +226,7 @@ def compute_vol_mon(n_clicks, tenor, pairs, lookback, chart_pair, ev_show, ev_ty
     except Exception as e:
         return dbc.Alert(f'Error: {e}', color='danger')
 
-@callback(Output('fxv-vc-results', 'children'), Input('fxv-vc-btn', 'n_clicks'), [State('fxv-vc-tenor', 'value'), State('fxv-pairs', 'value'), State('fxv-lb', 'value')])
+@app.callback(Output('fxv-vc-results', 'children'), Input('fxv-vc-btn', 'n_clicks'), [State('fxv-vc-tenor', 'value'), State('fxv-pairs', 'value'), State('fxv-lb', 'value')])
 def compute_vol_carry(n_clicks, tenor, pairs, lookback):
     (_, _, HAS_VOL_LOCAL, _) = get_initial_data()
     if not HAS_VOL_LOCAL or not pairs:
@@ -236,7 +255,7 @@ def compute_vol_carry(n_clicks, tenor, pairs, lookback):
     except Exception as e:
         return dbc.Alert(f'Error: {e}', color='danger')
 
-@callback(Output('fxv-cone-results', 'children'), Input('fxv-cone-btn', 'n_clicks'), [State('fxv-cone-pair', 'value'), State('fxv-lb', 'value')])
+@app.callback(Output('fxv-cone-results', 'children'), Input('fxv-cone-btn', 'n_clicks'), [State('fxv-cone-pair', 'value'), State('fxv-lb', 'value')])
 def compute_vol_cone(n_clicks, pair, lookback):
     (_, _, HAS_VOL_LOCAL, _) = get_initial_data()
     if not HAS_VOL_LOCAL or not pair:
@@ -278,7 +297,7 @@ def compute_vol_cone(n_clicks, pair, lookback):
     except Exception as e:
         return html.Div([dbc.Alert(f'Error building Volatility Cone: {e}', color='danger')])
 
-@callback(Output('fxv-options-results', 'children'), Input('fxv-options-btn', 'n_clicks'), State('fxv-pairs', 'value'))
+@app.callback(Output('fxv-options-results', 'children'), Input('fxv-options-btn', 'n_clicks'), State('fxv-pairs', 'value'))
 def compute_options_scanners(n_clicks, pairs):
     if not n_clicks:
         return dash.no_update
@@ -287,8 +306,24 @@ def compute_options_scanners(n_clicks, pairs):
         return dash.no_update
     try:
         from src.pricing.options_scanner import get_options_scanner
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
         scanner = get_options_scanner()
-        matrices = scanner.calculate_scanner_metrics(pairs)
+        # The scanner performs several governed historical reads.  Bound the
+        # interactive callback so an unavailable provider cannot leave the
+        # browser callback pending indefinitely; the underlying quant engine
+        # remains unchanged and the user receives an explicit data warning.
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fx-options-scan")
+        future = executor.submit(scanner.calculate_scanner_metrics, pairs)
+        try:
+            matrices = future.result(timeout=3.0)
+        except FutureTimeoutError:
+            future.cancel()
+            return dbc.Alert(
+                "Options scanning is blocked because governed market data did not respond within the interactive timeout.",
+                color="warning",
+            )
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
     except Exception as e:
         return dbc.Alert(f'Options scanning is blocked by unavailable or incomplete unified DAO inputs: {e}', color='warning')
     if not matrices:
@@ -411,7 +446,7 @@ def _build_visual_structuring_output(pack, screener=None):
         screener_component = html.Div([html.H6('Trade Screener'), dash_table.DataTable(data=screener_display.where(pd.notnull(screener_display), 'N/A').to_dict('records'), columns=[{'name': i, 'id': i} for i in screener_display.columns], style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222', 'color': 'white'}, style_cell={'backgroundColor': '#111', 'color': 'white'}, style_data_conditional=[{'if': {'filter_query': '{Max Payout Multiple} > 2'}, 'backgroundColor': 'rgba(0,128,0,0.35)'}, {'if': {'filter_query': '{Delta} < 0'}, 'backgroundColor': 'rgba(255,0,0,0.22)'}])], className='mt-3')
     return html.Div([dbc.Row([dbc.Col(dcc.Graph(figure=fig), width=9), dbc.Col([html.H6('Trade Metrics'), metric_table], width=3)]), dbc.Row([dbc.Col(dcc.Graph(figure=payoff_fig), width=7), dbc.Col([html.H6('Expiry Probability Scenarios'), scenario_table], width=5)], className='mt-3'), screener_component])
 
-@callback(Output('fxv-vs-results', 'children'), Input('fxv-vs-btn', 'n_clicks'), [State('fxv-vs-underlying', 'value'), State('fxv-vs-strategy', 'value'), State('fxv-vs-spot', 'value'), State('fxv-vs-forward', 'value'), State('fxv-vs-lower', 'value'), State('fxv-vs-upper', 'value'), State('fxv-vs-premium', 'value'), State('fxv-vs-tenor', 'value'), State('fxv-vs-vol', 'value'), State('fxv-vs-payout', 'value'), State('fxv-vs-premium-source', 'value'), State('fxv-vs-r-dom', 'value'), State('fxv-vs-r-for', 'value')], prevent_initial_call=False)
+@app.callback(Output('fxv-vs-results', 'children'), Input('fxv-vs-btn', 'n_clicks'), [State('fxv-vs-underlying', 'value'), State('fxv-vs-strategy', 'value'), State('fxv-vs-spot', 'value'), State('fxv-vs-forward', 'value'), State('fxv-vs-lower', 'value'), State('fxv-vs-upper', 'value'), State('fxv-vs-premium', 'value'), State('fxv-vs-tenor', 'value'), State('fxv-vs-vol', 'value'), State('fxv-vs-payout', 'value'), State('fxv-vs-premium-source', 'value'), State('fxv-vs-r-dom', 'value'), State('fxv-vs-r-for', 'value')], prevent_initial_call=False)
 def compute_visual_structuring(n_clicks, underlying, strategy, spot, forward, lower, upper, premium, tenor_days, vol_pct, payout, premium_source='Manual', r_dom_pct=5.0, r_for_pct=0.0):
     if not underlying:
         underlying = 'QQQ.OQ'
@@ -435,7 +470,7 @@ def compute_visual_structuring(n_clicks, underlying, strategy, spot, forward, lo
     except Exception as e:
         return dbc.Alert(f'Error building visual structuring view: {e}', color='danger')
 
-@callback(Output('fxv-crowded-results', 'children'), Input('fxv-crowded-btn', 'n_clicks'), prevent_initial_call=False)
+@app.callback(Output('fxv-crowded-results', 'children'), Input('fxv-crowded-btn', 'n_clicks'), prevent_initial_call=False)
 def compute_crowded_trades(n_clicks):
     (_, _, HAS_VOL_LOCAL, _) = get_initial_data()
     if not HAS_VOL_LOCAL:
@@ -470,7 +505,7 @@ def compute_crowded_trades(n_clicks):
             breakdown.append(html.Ul(ul))
     return html.Div([table, dcc.Graph(figure=fig_crowd, className='mt-4'), dbc.Accordion([dbc.AccordionItem(html.Div(breakdown), title='Detailed Signal Breakdown')], className='mt-4')])
 
-@callback(Output('fxv-macro-results', 'children'), Input('fxv-macro-btn', 'n_clicks'), State('fxv-pairs', 'value'), State('fxv-macro-lags', 'value'))
+@app.callback(Output('fxv-macro-results', 'children'), Input('fxv-macro-btn', 'n_clicks'), State('fxv-pairs', 'value'), State('fxv-macro-lags', 'value'))
 def compute_macro_carry(n_clicks, pairs, use_lags):
     (_, _, HAS_VOL_LOCAL, _) = get_initial_data()
     if not HAS_VOL_LOCAL or not pairs:
@@ -496,7 +531,7 @@ def compute_macro_carry(n_clicks, pairs, use_lags):
     fig_r2.update_layout(template='plotly_dark', title='Model R-Squared by Pair', height=350, yaxis_title='R-Squared')
     return html.Div([table, dcc.Graph(figure=fig_r2, className='mt-4')])
 
-@callback(Output('fxv-micro-results', 'children'), Input('fxv-micro-btn', 'n_clicks'), State('fxv-micro-pair', 'value'), State('fxv-micro-lb', 'value'))
+@app.callback(Output('fxv-micro-results', 'children'), Input('fxv-micro-btn', 'n_clicks'), State('fxv-micro-pair', 'value'), State('fxv-micro-lb', 'value'))
 def compute_microstructure(n_clicks, pair, lookback_days):
     if not pair:
         return dash.no_update
@@ -534,7 +569,7 @@ def compute_microstructure(n_clicks, pair, lookback_days):
     except Exception as e:
         return dbc.Alert(f'Microstructure analysis is blocked: {e}. No modeled intraday prices or volumes were substituted.', color='danger')
 
-@callback(Output('fxv-corr-results', 'children'), Input('fxv-corr-btn', 'n_clicks'), State('fxv-corr-mode', 'value'), State('fxv-pairs', 'value'), State('fxv-lb', 'value'))
+@app.callback(Output('fxv-corr-results', 'children'), Input('fxv-corr-btn', 'n_clicks'), State('fxv-corr-mode', 'value'), State('fxv-pairs', 'value'), State('fxv-lb', 'value'))
 def compute_correlation(n_clicks, mode, pairs, lookback):
     (_, _, HAS_VOL_LOCAL, _) = get_initial_data()
     if not HAS_VOL_LOCAL or not pairs:
@@ -579,7 +614,7 @@ def compute_correlation(n_clicks, mode, pairs, lookback):
     except Exception as e:
         return dbc.Alert(f'Error computing correlation: {e}', color='danger')
 
-@callback(Output('fxv-rv-results', 'children'), Input('fxv-rv-btn', 'n_clicks'), [State('fxv-rv-pair', 'value'), State('fxv-rv-lb', 'value'), State('fxv-rv-smile-t', 'value'), State('fxv-rv-skew-t', 'value')])
+@app.callback(Output('fxv-rv-results', 'children'), Input('fxv-rv-btn', 'n_clicks'), [State('fxv-rv-pair', 'value'), State('fxv-rv-lb', 'value'), State('fxv-rv-smile-t', 'value'), State('fxv-rv-skew-t', 'value')])
 def compute_rv_monitors(n_clicks, pair, lookback, smile_t, skew_t):
     if not pair:
         return dash.no_update

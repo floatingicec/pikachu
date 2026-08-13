@@ -113,15 +113,27 @@ def _pair_to_spot_ticker(pair: str) -> str:
 def _read_universe_file() -> dict:
     try:
         with open(UNIVERSE_FILE, "r") as f:
-            return json.load(f)
+            data = json.load(f)
+            if data and any(_ticker_to_pair(t) for tickers in data.values() for t in tickers):
+                return data
     except Exception:
-        try:
-            from src.core.config import UNIVERSE_FILE as _FALLBACK_UNIVERSE
-            fallback = str(Path(_FALLBACK_UNIVERSE).parent.parent / "config" / "data" / "universes.json")
+        pass
+    try:
+        from src.core.config import UNIVERSE_FILE as _FALLBACK_UNIVERSE
+        candidates = [
+            Path.cwd() / "config" / "data" / "universes.json",
+            Path(__file__).resolve().parents[2] / "config" / "data" / "universes.json",
+        ]
+        for fallback in candidates:
+            if not fallback.exists():
+                continue
             with open(fallback, "r") as f:
-                return json.load(f)
-        except Exception:
-            return {}
+                data = json.load(f)
+            if data:
+                return data
+        return {}
+    except Exception:
+        return {}
 
 def load_fx_pairs_from_universes(uni_names: List[str] = None) -> List[str]:
     """Load FX pairs from universes.json, filtered by universe name(s)."""

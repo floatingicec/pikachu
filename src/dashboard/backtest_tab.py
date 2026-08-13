@@ -41,13 +41,16 @@ def _render_portfolio_trade_builder():
             notional = st.number_input("Notional", min_value=1.0, value=1_000_000.0, step=100_000.0, key="bt_port_notional")
         with c3:
             slippage_bps = st.number_input("Execution Slippage (bps)", min_value=0.0, value=1.0, step=0.5, key="bt_port_slippage")
+            roll_days = st.number_input("Roll Days", min_value=0, value=3, step=1, key="bt_port_roll_days")
             expiry = st.date_input("Expiry", value=date.today() + timedelta(days=90), key="bt_port_expiry")
 
         if trade_type == "Swap":
             fixed_rate = st.number_input("Fixed Rate (%)", value=4.0, step=0.01, key="bt_port_fixed_rate")
+            swap_tenor = st.number_input("Swap Tenor (Years)", min_value=1.0, value=10.0, step=1.0, key="bt_port_swap_tenor")
             swap_direction = st.selectbox("Swap Direction", ["payer", "receiver"], key="bt_port_swap_direction")
         elif trade_type == "Option":
             strike = st.number_input("Strike", value=1.0, step=0.01, key="bt_port_strike")
+            multiplier = st.number_input("Multiplier", min_value=0.0001, value=1.0, step=1.0, key="bt_port_multiplier")
             option_type = st.selectbox("Option Type", ["call", "put"], key="bt_port_option_type")
 
         if st.button("Add Portfolio Trade", key="bt_port_add_trade"):
@@ -55,11 +58,11 @@ def _render_portfolio_trade_builder():
                 st.error("Notional must be positive and slippage cannot be negative.")
             else:
                 if trade_type == "FX Outright":
-                    spec = {"entry_date": date.today(), "expiry": expiry, "contract_rate": 1.0, "notional": notional, "spot_ticker": f"{pair} Curncy", "p1m_ticker": f"{pair}1M Curncy", "p3m_ticker": f"{pair}3M Curncy", "roll_policy": roll_policy, "slippage_bps": slippage_bps}
+                    spec = {"entry_date": date.today(), "expiry": expiry, "contract_rate": 1.0, "notional": notional, "spot_ticker": f"{pair} Curncy", "p1m_ticker": f"{pair}1M Curncy", "p3m_ticker": f"{pair}3M Curncy", "roll_policy": roll_policy, "roll_days": roll_days, "slippage_bps": slippage_bps}
                 elif trade_type == "Swap":
-                    spec = {"entry_date": date.today(), "fixed_rate": fixed_rate, "tenor": 5.0, "notional": notional, "type": swap_direction, "s2_ticker": "USOSFR2 Curncy", "s10_ticker": "USOSFR10 Curncy", "roll_policy": roll_policy, "slippage_bps": slippage_bps}
+                    spec = {"entry_date": date.today(), "fixed_rate": fixed_rate, "tenor": swap_tenor, "notional": notional, "type": swap_direction, "s2_ticker": "USOSFR2 Curncy", "s10_ticker": "USOSFR10 Curncy", "roll_policy": roll_policy, "roll_days": roll_days, "slippage_bps": slippage_bps}
                 else:
-                    spec = {"entry_date": date.today(), "expiry": expiry, "strike": strike, "option_type": option_type, "notional": notional, "multiplier": 1.0, "spot_ticker": f"{pair} Curncy", "rf_ticker": "USSO3Z Curncy", "vol": 0.20, "roll_policy": roll_policy, "slippage_bps": slippage_bps}
+                    spec = {"entry_date": date.today(), "expiry": expiry, "strike": strike, "option_type": option_type, "notional": notional, "multiplier": multiplier, "spot_ticker": f"{pair} Curncy", "rf_ticker": "USSO3Z Curncy", "vol": 0.20, "roll_policy": roll_policy, "roll_days": roll_days, "slippage_bps": slippage_bps}
                 st.session_state.setdefault("bt_portfolio_trades", []).append({"trade_type": trade_type, "spec": spec})
                 st.success(f"Added {trade_type} trade with {roll_policy} and {slippage_bps:.1f} bps slippage.")
 
@@ -67,6 +70,7 @@ def _render_portfolio_trade_builder():
         if trades:
             st.dataframe(pd.DataFrame([{"Trade Type": x["trade_type"], "Roll Policy": x["spec"].get("roll_policy"), "Notional": x["spec"].get("notional"), "Slippage (bps)": x["spec"].get("slippage_bps")} for x in trades]), width="stretch", hide_index=True)
             if st.button("Run Portfolio Backtest", key="bt_port_run"):
+                st.session_state.bt_portfolio_attempted = True
                 try:
                     engine = PortfolioBacktester(date.today() - timedelta(days=365), date.today(), default_slippage_bps=slippage_bps)
                     for idx, item in enumerate(trades, 1):
@@ -88,12 +92,17 @@ def _render_portfolio_trade_builder():
                 st.dataframe(result[[c for c in ["date", "portfolio_pnl", "portfolio_npv"] if c in result.columns]], width="stretch", hide_index=True)
                 st.line_chart(result.set_index("date")["portfolio_pnl"].cumsum())
                 st.markdown("##### Stress Grid Revaluation")
-                if st.button("Run Stress Grid", key="bt_port_stress"):
+                if st.button("Run 2D Stress Test", key="bt_port_stress"):
                     try:
                         stress = st.session_state.bt_portfolio_engine.run_stress_grid(date.today())
                         st.dataframe(stress, width="stretch", hide_index=True)
                     except Exception as exc:
                         st.warning(f"Stress-grid revaluation could not complete with current data: {exc}")
+            elif st.session_state.get("bt_portfolio_attempted"):
+                st.markdown("##### Stress Grid Revaluation")
+                st.caption("The stress action remains available even when the selected trade has no governed valuation rows.")
+                if st.button("Run 2D Stress Test", key="bt_port_stress_empty"):
+                    st.warning("Stress-grid revaluation is blocked because the portfolio backtest has no governed valuation rows.")
 
 # Import backtest package
 try:
