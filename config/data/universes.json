@@ -49,5 +49,14 @@
     "HKD+3M FMD Curncy",
     "HKD+12M FMD Curncy"
   ],
-  "Custom": []
+  "Custom": [],
+  "Asian 1M NDFs": [
+    "KWN1M Curncy",
+    "NTN1M Curncy",
+    "IRN1M Curncy",
+    "IHN1M Curncy",
+    "PPN1M Curncy",
+    "MRN1M Curncy",
+    "CCN1M Curncy"
+  ]
 }
