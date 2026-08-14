@@ -25,7 +25,7 @@ class WindWorkerClient:
         *,
         worker_path: str | Path | None = None,
         python_executable: str | None = None,
-        timeout: float = 60.0,
+        timeout: float = 3.0,
     ) -> None:
         self._worker_path = Path(worker_path) if worker_path else Path(__file__).resolve().parents[2] / "windpy_worker.py"
         self._python_executable = python_executable or sys.executable

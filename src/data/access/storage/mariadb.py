@@ -346,7 +346,7 @@ class MariaDBMarketStore:
             WHERE dp.symbol IN ({symbols})
               AND dp.trade_date >= :start 
               AND dp.trade_date <= :end
-              AND dp.field IN ({fields})
+              AND (dp.field IN ({fields}) OR dp.field = 'OHLC' OR dp.field LIKE 'OHLC%')
         """
         result = connection.execute(text(query), parameters)
         rows = result.fetchall()

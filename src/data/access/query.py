@@ -965,22 +965,34 @@ def _public_history(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFram
         
     filtered[date_col] = pd.to_datetime(filtered[date_col], errors='coerce')
     
-    val_col = None
-    if len(request.fields) == 1 and request.fields[0] in filtered.columns:
-        val_col = request.fields[0]
-    else:
-        for c in ('value', 'price', 'close_price', 'volatility', 'rate', 'amount'):
-            if c in filtered.columns:
-                val_col = c
-                break
-                
-    if val_col is not None:
-        try:
-            result = filtered.pivot_table(index=date_col, columns=sym_col, values=val_col, aggfunc='last')
-        except Exception:
+    if len(request.fields) > 1:
+        available_fields = [f for f in request.fields if f in filtered.columns]
+        if available_fields:
+            try:
+                result = filtered.pivot_table(index=date_col, columns=[sym_col], values=available_fields, aggfunc='last')
+                if isinstance(result.columns, pd.MultiIndex):
+                    result.columns = result.columns.swaplevel(0, 1)
+            except Exception:
+                result = pd.DataFrame(index=filtered[date_col].unique())
+        else:
             result = pd.DataFrame(index=filtered[date_col].unique())
     else:
-        result = pd.DataFrame(index=filtered[date_col].unique())
+        val_col = None
+        if len(request.fields) == 1 and request.fields[0] in filtered.columns:
+            val_col = request.fields[0]
+        else:
+            for c in ('value', 'price', 'close_price', 'volatility', 'rate', 'amount'):
+                if c in filtered.columns:
+                    val_col = c
+                    break
+                    
+        if val_col is not None:
+            try:
+                result = filtered.pivot_table(index=date_col, columns=sym_col, values=val_col, aggfunc='last')
+            except Exception:
+                result = pd.DataFrame(index=filtered[date_col].unique())
+        else:
+            result = pd.DataFrame(index=filtered[date_col].unique())
         
     result.index.name = 'datetime'
     return result.apply(lambda col: pd.to_numeric(col, errors='coerce'))
@@ -993,9 +1005,10 @@ def _canonical_slice(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFra
     if not required.issubset(sliced.columns):
         return sliced
     dates = pd.to_datetime(sliced["trade_date"], errors="coerce")
+    field_match = sliced["field"].astype(str).isin(request.fields) | sliced["field"].astype(str).str.startswith("OHLC")
     mask = (
         sliced["symbol"].astype(str).isin(request.symbols)
-        & sliced["field"].astype(str).isin(request.fields)
+        & field_match
         & dates.dt.date.ge(request.start)
         & dates.dt.date.le(request.end)
     )

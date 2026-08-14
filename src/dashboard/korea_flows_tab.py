@@ -44,7 +44,7 @@ def _fetch_market_snapshot():
                 start=start_dt,
                 end=end_dt,
                 fields=("close_price",),
-            )
+                            )
             if hasattr(result, "require_usable"):
                 frame = result.require_usable()
             else:
@@ -52,9 +52,9 @@ def _fetch_market_snapshot():
             if not isinstance(frame, pd.DataFrame) or frame.empty:
                 continue
             if isinstance(frame.columns, pd.MultiIndex):
-                values = frame.get((symbol, "close_price"), pd.Series(dtype=float))
+                values = frame.get((symbol, "close_price"), frame.get((symbol, "OHLC"), pd.Series(dtype=float)))
             else:
-                values = frame.get("close_price", pd.Series(dtype=float))
+                values = frame.get("close_price", frame.get("OHLC", pd.Series(dtype=float)))
             values = pd.to_numeric(values, errors="coerce").dropna()
             if values.empty:
                 continue

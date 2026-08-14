@@ -13,9 +13,9 @@ logger = logging.getLogger(__name__)
 
 KOREA_FLOWS_DB = DB_DIR / 'korea_flows.duckdb'
 
-def _get_conn() -> duckdb.DuckDBPyConnection:
+def _get_conn(read_only: bool = False) -> duckdb.DuckDBPyConnection:
     DB_DIR.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(KOREA_FLOWS_DB))
+    conn = duckdb.connect(str(KOREA_FLOWS_DB), read_only=read_only)
     return conn
 
 def upsert_data(source: str, category: str, df: pd.DataFrame) -> None:
@@ -32,7 +32,7 @@ def upsert_data(source: str, category: str, df: pd.DataFrame) -> None:
         df['as_of_timestamp'] = datetime.now()
         
     table_name = f"{source}_{category}"
-    conn = _get_conn()
+    conn = _get_conn(read_only=False)
     try:
         conn.execute(f"""
             CREATE TABLE IF NOT EXISTS {table_name} AS 
@@ -67,7 +67,7 @@ def read_data(source: str, category: str, start_date: str, end_date: str) -> pd.
     Read from cache.
     """
     table_name = f"{source}_{category}"
-    conn = _get_conn()
+    conn = _get_conn(read_only=True)
     try:
         # Check if table exists
         tables = conn.execute("SHOW TABLES").fetchall()
@@ -96,7 +96,7 @@ def get_latest_as_of(source: str) -> Optional[datetime]:
     """
     Return the most recent as_of timestamp for a source.
     """
-    conn = _get_conn()
+    conn = _get_conn(read_only=True)
     try:
         tables = conn.execute("SHOW TABLES").fetchall()
         latest = None

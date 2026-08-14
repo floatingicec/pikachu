@@ -1,4 +1,15 @@
 {
+  "G10 FX": [
+    "CNH Curncy",
+    "JPY Curncy",
+    "EUR Curncy",
+    "GBP Curncy",
+    "AUD Curncy",
+    "NZD Curncy",
+    "SGD Curncy",
+    "THB Curncy",
+    "CHF Curncy"
+  ],
   "Asia Equities": [
     "HSI Index",
     "SHCOMP Index",
@@ -44,6 +55,8 @@
     "IRN+1M Curncy",
     "IHN+1M Curncy",
     "PPN+1M Curncy",
-    "MRN+1M Curncy"
+    "MRN+1M Curncy",
+    "NTN+1M Curncy",
+    "CCN+1M Curncy"
   ]
 }

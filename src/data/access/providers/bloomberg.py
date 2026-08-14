@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import threading
@@ -196,6 +197,8 @@ class _LazyLegacyBloombergClient:
         elms: list[object],
         longdata: bool,
     ) -> object:
+        if not _is_bloomberg_listening():
+            raise ProviderUnavailableError("Bloomberg Desktop API (bbcomm/B-Pipe) is not listening on 127.0.0.1:8194")
         runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
         if not runtime:
             candidate = Path.home() / "anaconda3_old" / "python.exe"
@@ -521,3 +524,13 @@ def parse_curve_snapshot_response(response: object) -> dict[str, float]:
         except (TypeError, ValueError):
             continue
     return rates
+
+
+def _is_bloomberg_listening(host: str = '127.0.0.1', port: int = 8194, timeout: float = 0.1) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except (OSError, ConnectionRefusedError, TimeoutError):
+        return False
+
+
