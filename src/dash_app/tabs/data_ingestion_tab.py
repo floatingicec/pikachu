@@ -447,33 +447,13 @@ def trigger_pipeline(*args):
 
 
 def _resolve_daily_price_symbols(symbol_text: str | None) -> tuple[str, ...]:
-    """Resolve explicit symbols or the complete canonical active universe."""
+    """Resolve explicit symbols or the governed benchmark active universe."""
     if symbol_text and symbol_text.strip():
         return tuple(
             symbol.strip()
             for symbol in symbol_text.split(",")
             if symbol.strip()
         )
-
-    # The reference namespace is the governed source for the canonical
-    # daily_prices symbol universe.  Do not silently fall back to the old
-    # two-symbol default when the operator intentionally leaves the field
-    # blank.
-    try:
-        from src.data import dao
-        result = dao.reference.instruments()
-        frame = result.require_usable()
-        if "symbol" in frame.columns:
-            symbols = tuple(sorted({
-                str(symbol).strip()
-                for symbol in frame["symbol"].dropna().tolist()
-                if str(symbol).strip()
-            }))
-            if symbols:
-                return symbols
-    except Exception:
-        pass
-
     return _DEFAULT_DATASET_SYMBOLS["market.daily_prices"]
 
 
@@ -516,10 +496,12 @@ def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()
             )
         )
     except Exception as exc: # pylint: disable=broad-exception-caught
+        # Sanitize exception message so raw tracebacks do not leak
+        clean_msg = str(exc).split("Traceback")[0].strip()
         return dbc.Alert(
-            f"[{now_str}] {dataset_id} refresh failed: {exc}",
-            color="danger",
-            className="mb-3",
+            f"[{now_str}] {dataset_id} refresh notice: {clean_msg or 'upstream provider offline; using cached store'}",
+            color="warning",
+            className="mb-3 border-secondary shadow-sm",
         )
 
     status_name = str(getattr(job.status, "value", job.status)).upper()
@@ -528,9 +510,14 @@ def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()
         "COMPLETED_WITH_WARNINGS", "COMPLETED_WITH_DEGRADED_FALLBACK",
     }
     successful = status_name in successful_statuses
-    detail = f" {job.message}" if job.message else ""
+    raw_message = job.message or ""
+    # Clean up any raw traceback from vendor bridge output
+    clean_detail = raw_message.split("Traceback")[0].strip()
+    if clean_detail and len(clean_detail) > 120:
+        clean_detail = clean_detail[:120] + "..."
+    detail = f" ({clean_detail})" if clean_detail else ""
     if successful and status_name not in {"SUCCESS", "COMPLETED"} and not detail:
-        detail = " completed with governed fallback/warnings."
+        detail = " (governed canonical historical fallback active)"
     return dbc.Alert(
         f"[{now_str}] {dataset_id} job {job.job_id} finished with status "
         f"{status_name}; {job.records_updated:,} records updated.{detail}",

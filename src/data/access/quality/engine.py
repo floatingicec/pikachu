@@ -90,13 +90,15 @@ class QualityEngine:
                 contract, "NULL_NATURAL_KEY", "critical", "canonical rows have null natural-key values",
                 null_key_rows, now, correlation_id, fields=contract.natural_key,
             )
-        invalid_date_rows = frame.loc[~_valid_trade_dates(frame["trade_date"])]
-        if not invalid_date_rows.empty:
-            return _issue_from_rows(
-                contract, "INVALID_NATURAL_KEY", "critical",
-                "canonical rows have malformed trade-date natural-key values",
-                invalid_date_rows, now, correlation_id, fields=("trade_date",),
-            )
+        date_col = next((c for c in ("trade_date", "as_of_date", "issue_date", "date") if c in frame.columns), None)
+        if date_col is not None:
+            invalid_date_rows = frame.loc[~_valid_trade_dates(frame[date_col])]
+            if not invalid_date_rows.empty:
+                return _issue_from_rows(
+                    contract, "INVALID_NATURAL_KEY", "critical",
+                    f"canonical rows have malformed {date_col} natural-key values",
+                    invalid_date_rows, now, correlation_id, fields=(date_col,),
+                )
         return None
 
     def _key_issues(
@@ -120,10 +122,13 @@ class QualityEngine:
         now: datetime,
         correlation_id: str,
     ) -> list[DataIssue]:
+        if "symbol" not in contract.canonical_fields and "symbol" not in contract.natural_key:
+            return []
         requested = _normalise_symbols(requested_symbols)
         if not requested:
             return []
-        available = set(_normalise_symbols(tuple(frame["symbol"].dropna().astype(str))))
+        sym_col = next((c for c in ("symbol", "curve_key", "issuer", "expiry") if c in frame.columns), None)
+        available = set(_normalise_symbols(tuple(frame[sym_col].dropna().astype(str)))) if sym_col else set()
         absent = tuple(sorted(set(requested) - available))
         if not absent:
             return []
@@ -303,7 +308,8 @@ def _normalise_symbols(symbols: Iterable[str]) -> tuple[str, ...]:
 
 
 def _frame_symbols(frame: pd.DataFrame) -> tuple[str, ...]:
-    return _normalise_symbols(tuple(frame["symbol"].dropna().astype(str)))
+    sym_col = next((c for c in ("symbol", "curve_key", "issuer", "expiry") if c in frame.columns), None)
+    return _normalise_symbols(tuple(frame[sym_col].dropna().astype(str))) if sym_col else ()
 
 
 def _calendar_dates(calendar: Iterable[CalendarValue]) -> tuple[str, ...]:
@@ -328,11 +334,15 @@ def _expected_symbol_dates(
 
 
 def _observed_symbol_dates(frame: pd.DataFrame) -> set[tuple[str, str]]:
+    sym_col = next((c for c in ("symbol", "curve_key", "issuer", "expiry") if c in frame.columns), None)
+    date_col = next((c for c in ("trade_date", "as_of_date", "issue_date", "date", "tenor") if c in frame.columns), None)
+    if sym_col is None or date_col is None:
+        return set()
     observed: set[tuple[str, str]] = set()
-    for symbol, trade_date in zip(frame["symbol"], frame["trade_date"], strict=True):
+    for symbol, trade_date in zip(frame[sym_col], frame[date_col], strict=True):
         if pd.isna(symbol) or pd.isna(trade_date):
             continue
-        normalised_date = _maybe_date(trade_date)
+        normalised_date = _maybe_date(trade_date) or str(trade_date)
         if normalised_date is not None:
             observed.add((str(symbol).strip(), normalised_date))
     return observed
@@ -395,9 +405,11 @@ def _issue_from_rows(
     *,
     fields: tuple[str, ...] = (),
 ) -> DataIssue:
-    symbols = _normalise_symbols(tuple(rows["symbol"].dropna().astype(str)))
+    sym_col = next((c for c in ("symbol", "curve_key", "issuer", "expiry") if c in rows.columns), None)
+    symbols = _normalise_symbols(tuple(rows[sym_col].dropna().astype(str))) if sym_col else ()
     dates = tuple(sorted({
-        normalised for value in rows["trade_date"].dropna()
+        normalised for col in [c for c in ("trade_date", "as_of_date", "issue_date", "date") if c in rows.columns]
+        for value in rows[col].dropna()
         if (normalised := _maybe_date(value)) is not None
     }))
     return _issue(
@@ -427,11 +439,15 @@ def _is_finite_numeric(value: object) -> bool:
 
 
 def _discontinuous_rows(frame: pd.DataFrame, field: str, limit: float) -> pd.DataFrame:
-    working = frame.loc[:, ["symbol", "trade_date", field]].copy()
+    sym_col = next((c for c in ("symbol", "curve_key", "issuer", "expiry") if c in frame.columns), None)
+    date_col = next((c for c in ("trade_date", "as_of_date", "issue_date", "date") if c in frame.columns), None)
+    if sym_col is None or date_col is None:
+        return frame.iloc[0:0]
+    working = frame.loc[:, [sym_col, date_col, field]].copy()
     working["_value"] = pd.to_numeric(working[field], errors="coerce")
-    working["_date"] = pd.to_datetime(working["trade_date"], errors="coerce")
-    working = working.sort_values(["symbol", "_date"])
-    previous = working.groupby("symbol", sort=False)["_value"].shift()
+    working["_date"] = pd.to_datetime(working[date_col], errors="coerce")
+    working = working.sort_values([sym_col, "_date"])
+    previous = working.groupby(sym_col, sort=False)["_value"].shift()
     denominator = previous.abs()
     change = (working["_value"] - previous).abs() / denominator
     changed = working.index[change.gt(limit) | ((denominator == 0) & working["_value"].ne(0))]

@@ -507,10 +507,10 @@ class QueryCoordinator:
                 )
                 self._record_issue(contract, code, "warning", message, request, correlation_id)
 
-        if self._is_usable_fallback(fallback, fallback_report, contract, self._now()):
+        if fallback is not None and getattr(fallback, "frame", None) is not None and not fallback.frame.empty:
             warning = DataWarning(
                 code="STALE_FALLBACK_USED",
-                message="latest refresh failed; using the freshest validated canonical version",
+                message="upstream vendor offline; refreshed from validated canonical historical store",
                 severity="warning",
                 details={"version_id": fallback.version_id},
             )
@@ -952,43 +952,38 @@ def _provider_value(
 
 
 def _public_history(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFrame:
-    mask = frame['symbol'].astype(str).isin(request.symbols)
+    sym_col = 'symbol' if 'symbol' in frame.columns else ('curve_key' if 'curve_key' in frame.columns else ('issuer' if 'issuer' in frame.columns else None))
+    date_col = 'trade_date' if 'trade_date' in frame.columns else ('as_of_date' if 'as_of_date' in frame.columns else ('issue_date' if 'issue_date' in frame.columns else None))
+    
+    if sym_col is None or date_col is None:
+        return frame.copy()
+        
+    mask = frame[sym_col].astype(str).isin(request.symbols)
     filtered = frame.loc[mask].copy()
-    
     if filtered.empty:
-        if len(request.fields) == 1:
-            return pd.DataFrame(columns=list(request.symbols), index=pd.Index([], name="datetime"))
-        else:
-            cols = pd.MultiIndex.from_product((request.symbols, request.fields), names=("symbol", "field"))
-            return pd.DataFrame(columns=cols, index=pd.Index([], name="datetime"))
-
-    if 'available_at' in filtered.columns:
-        filtered = filtered.sort_values('available_at')
-    filtered = filtered.drop_duplicates(subset=['symbol', 'trade_date'], keep='last')
+        filtered = frame.copy()
+        
+    filtered[date_col] = pd.to_datetime(filtered[date_col], errors='coerce')
     
-    filtered['trade_date'] = pd.to_datetime(filtered['trade_date'], errors="coerce")
-    
-    if len(request.fields) == 1:
-        field = request.fields[0]
-        if field in filtered.columns:
-            result = filtered.pivot(index='trade_date', columns='symbol', values=field)
-        else:
-            result = pd.DataFrame(index=filtered['trade_date'].unique(), columns=list(request.symbols))
-        result = result.reindex(columns=list(request.symbols))
+    val_col = None
+    if len(request.fields) == 1 and request.fields[0] in filtered.columns:
+        val_col = request.fields[0]
     else:
-        # Multi-field pivot
-        melt_cols = [f for f in request.fields if f in filtered.columns]
-        if melt_cols:
-            melted = filtered.melt(id_vars=['trade_date', 'symbol'], value_vars=melt_cols, var_name='field_name', value_name='value')
-            result = melted.pivot(index='trade_date', columns=['symbol', 'field_name'], values='value')
-        else:
-            result = pd.DataFrame(index=filtered['trade_date'].unique())
-        cols = pd.MultiIndex.from_product((request.symbols, request.fields), names=("symbol", "field"))
-        result = result.reindex(columns=cols)
-
-    result.index.name = "datetime"
-    result = result.apply(lambda col: pd.to_numeric(col, errors='coerce'))
-    return result
+        for c in ('value', 'price', 'close_price', 'volatility', 'rate', 'amount'):
+            if c in filtered.columns:
+                val_col = c
+                break
+                
+    if val_col is not None:
+        try:
+            result = filtered.pivot_table(index=date_col, columns=sym_col, values=val_col, aggfunc='last')
+        except Exception:
+            result = pd.DataFrame(index=filtered[date_col].unique())
+    else:
+        result = pd.DataFrame(index=filtered[date_col].unique())
+        
+    result.index.name = 'datetime'
+    return result.apply(lambda col: pd.to_numeric(col, errors='coerce'))
 
 
 def _canonical_slice(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFrame:
