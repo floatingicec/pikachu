@@ -111,6 +111,39 @@ The Unified DAO enforces the **Single Canonical Identifier Principle**:
 2. **Transparent Ingress Normalization**: Callers may query using standard aliases (`USDJPY`, `USD/JPY`, `SPX`, `VIX`, `DXY`, `XAU`, `US10Y`, `FED_RATE`), and `ReferenceService` normalizes them automatically before SQL dispatch.
 3. **Egress Column Preservation**: The returned `DataResult[pd.DataFrame]` renames columns back to the caller's requested symbol names, preventing `KeyError` in client strategies and backtesting models.
 
+
+### 3.4 Governed Universes Specification (`config/data/universes.json` / `json/universes.json`)
+
+The platform maintains immutable, governed multi-asset asset universes for scanning, variable exploration, and backtesting.
+
+#### Asian 1-Month NDF Outrights Universe (`asian_1m_ndfs`)
+Canonical Bloomberg outright ticker mapping verified with complete historical coverage in the canonical market store:
+- **`KWN+1M Curncy`**: South Korean Won 1-Month NDF Outright Rate (~1,440+)
+- **`IRN+1M Curncy`**: Indian Rupee 1-Month NDF Outright Rate (~83 - 87)
+- **`IHN+1M Curncy`**: Indonesian Rupiah 1-Month NDF Outright Rate (~15,500 - 16,500)
+- **`PPN+1M Curncy`**: Philippine Peso 1-Month NDF Outright Rate (~56 - 59)
+- **`MRN+1M Curncy`**: Malaysian Ringgit 1-Month NDF Outright Rate (~4.40 - 4.80)
+
+*Note*: Canonical outright tickers (`KWN+1M`, `IRN+1M`, etc.) represent the outright forward exchange rate ($S + F$), strictly differentiated from forward points tickers (`KWN1M`, `IRN1M`) which only represent the swap difference.
+
+### 3.5 Korea Market Flows & Microstructure Pipeline (`src/dash_app/tabs/korea_flows_tab.py`)
+
+The Korea Flows tab provides real-time and historical cross-asset flow analytics:
+1. **Live Market Snapshot Bar**:
+   - **KOSPI Index (`KOSPI Index`)**: Seoul main equity benchmark.
+   - **USD/KRW Spot (`USDKRW Curncy`)**: Onshore FX spot rate.
+   - **KTB 10Y Benchmark (`KWSW10 Curncy`)**: Korea 10-Year Interest Rate Swap (IRS) Benchmark yield (~3.40% - 3.50%).
+   - **KOSDAQ Index (`KOSDAQ Index`)**: Technology / small-cap equity benchmark.
+   - **KRW 1M NDF Outright (`KWN+1M Curncy`)**: Offshore 1-month outright forward level.
+2. **Storage Slicing & Rate Field Compatibility**:
+   - Rate benchmarks and IRS swap series stored in MariaDB `daily_prices` under packaged `field = 'OHLC'` or `field = 'close_price'` are normalized by `QueryCoordinator._canonical_slice` and `_public_history` to prevent validation drops.
+3. **Offline Fallback & Bloomberg Pre-Check**:
+   - `_is_bloomberg_listening(port=8194)` conducts an instant non-blocking socket test, bypassing vendor subprocess delays when local Bloomberg terminal sessions are offline.
+4. **Volume Spike & Directional Microstructure Engine**:
+   - Section 6 evaluates rolling 20-day KOSPI volume mean and standard deviation:
+     $$Z_{\text{Vol}} = \frac{V_t - \mu_{20}(V)}{\sigma_{20}(V)}$$
+   - Flags directional alert signals ($Z > 2.0\sigma$) mapping volume surges to forward 5-day USD/KRW movement setups.
+
 ---
 
 ## 4. Quantitative Pricing & Volatility Specifications (`src/pricing/`)

@@ -11,7 +11,22 @@ To provide macro portfolio managers with actionable signal generation, data is o
 ## 2. Conceptual Framework: Participant × Stock & Flow Matrix
 
 | Participant | 📊 STOCK (Position / Level) | 📈 FLOW (Change / Activity) | Primary Source | Release Timing (KST) |
+
+
+## 2.1 Live Market Snapshot Series & Canonical Symbology
+
+The dashboard snapshot header tracks 5 macro and cross-asset gauges:
+
+| Metric Name | Canonical Identifier | Asset Class | Expected Range | Description |
 |---|---|---|---|---|
+| **KOSPI Index** | `KOSPI Index` | Equity | 6,500 ? 7,200 | Seoul Composite Stock Price Index |
+| **USDKRW** | `USDKRW Curncy` | FX Spot | 1,350 ? 1,450 | USD/KRW Onshore Foreign Exchange Spot Rate |
+| **KTB 10Y** | `KWSW10 Curncy` | Rates / IRS | 3.20% ? 3.80% | Korea 10-Year Interest Rate Swap Benchmark Yield |
+| **KOSDAQ** | `KOSDAQ Index` | Equity | 800 ? 950 | KOSDAQ Small-Cap & Technology Index |
+| **KRW NDF 1M** | `KWN+1M Curncy` | FX Forward | 1,380 ? 1,480 | USD/KRW 1-Month Offshore Non-Deliverable Forward Outright Rate |
+
+*Storage Invariant*: Swap rates and curve benchmarks stored under `field = 'OHLC'` or `field = 'close_price'` in MariaDB `daily_prices` are sliced and pivoted dynamically by `QueryCoordinator._canonical_slice` and `_public_history` without requiring synthetic transformation.
+
 | **Foreign → Korea Equity** | Foreign ownership % of KOSPI/KOSDAQ market cap | Daily net foreign equity buying by investor type | KRX (`pykrx`) | Same-day ~15:45–18:00 |
 | **Foreign → Korea Bonds** | Outstanding foreign KTB/KGB holdings | Daily net foreign bond buying | KRX, FSS | Same-day / Monthly |
 | **Foreign Derivatives** | KOSPI 200 futures open interest (OI) by investor | Net futures/options buying, Put/Call ratio | KRX (`pykrx`) | Same-day ~18:00 |
