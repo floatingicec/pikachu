@@ -105,6 +105,7 @@ class PortfolioBacktester:
 
     def _load_ticker_data(self, ticker: str):
         """Load one canonical price/rate series into the in-memory cache."""
+        canonical_ticker = self._dao.reference.resolve_canonical(ticker) if hasattr(self._dao, 'reference') else ticker
         res = self._dao.market.history(
             symbols=(ticker,),
             start=self.start_date,
@@ -113,12 +114,13 @@ class PortfolioBacktester:
             policy=AccessPolicy.ANALYSIS,
         )
         frame = res.data if res.data is not None and not res.data.empty else pd.DataFrame()
-        if ticker not in frame.columns:
+        matched_col = ticker if ticker in frame.columns else (canonical_ticker if canonical_ticker in frame.columns else None)
+        if matched_col is None:
             # Fallback if ticker slice is missing in canonical history mock
             self.data_cache[ticker] = {}
             return
             
-        series = pd.to_numeric(frame[ticker], errors="coerce").dropna()
+        series = pd.to_numeric(frame[matched_col], errors="coerce").dropna()
         self.data_cache[ticker] = {
             timestamp.date(): float(value)
             for timestamp, value in series.items()

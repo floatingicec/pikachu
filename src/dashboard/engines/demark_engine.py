@@ -20,7 +20,7 @@ class DeMarkEngine:
 
     @classmethod
     def fetch_data(cls, pair: str) -> pd.DataFrame:
-        symbol = f'{pair} Curncy'
+        symbol = dao.reference.resolve_canonical(pair) if hasattr(dao, 'reference') else f'{pair} Curncy'
         df = _safe_data(dao.market.history(symbols=(symbol,), start=date.today() - timedelta(days=500), end=date.today(), fields=('close_price', 'high_price', 'low_price')))
         if isinstance(df.columns, pd.MultiIndex): df.columns = df.columns.get_level_values(1)
         if 'trade_date' not in df.columns: df.index.name = 'trade_date'; df = df.reset_index()

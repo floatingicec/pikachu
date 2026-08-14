@@ -317,6 +317,14 @@ class _ReferenceNamespace:
     ) -> DataResult[pd.DataFrame]:
         return self._get_service().instruments(symbols)
 
+    def resolve_canonical(self, symbol: str) -> str:
+        """Map any alias, shorthand, or slash pair to its canonical storage ticker."""
+        return self._get_service().resolve_canonical(symbol)
+
+    def resolve_canonical_batch(self, symbols: Sequence[str]) -> tuple[str, ...]:
+        """Map a collection of aliases to their canonical storage tickers."""
+        return self._get_service().resolve_canonical_batch(symbols)
+
     def calendar(
         self,
         exchange: str = "US",

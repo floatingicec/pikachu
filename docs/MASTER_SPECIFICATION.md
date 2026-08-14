@@ -57,7 +57,7 @@ u:\PythonN\
 - **`oms.py`**: Abstract Order Management System (OMS) interface (`TradeInitiationRequest`) routing trade execution requests to `dao.trading.initiate_trade`.
 
 ### 3.2 Data Access Object (DAO) Layer (`src/data/`)
-The DAO provides a single, governed facade (`from src.data import dao`) enforcing strict query policies and quality controls.
+The DAO provides a single, governed facade (`from src.data import dao`) enforcing strict query policies, quality controls, and dataset contracts.
 
 #### Access Policies (`AccessPolicy`)
 1. **`ANALYSIS`** *(Default)*: Reads from local canonical database. If data is stale, attaches warnings without blocking UI.
@@ -70,6 +70,46 @@ The DAO provides a single, governed facade (`from src.data import dao`) enforcin
 - **Quality Status**: When data age exceeds freshness target:
   - Attach `DataWarning(code="STALE_MARKET_DATA", message="Market data is stale (X days old...)")`.
   - Set `DataResult.status = DataStatus.DEGRADED`.
+
+#### Macro & Central Bank Governance Datasets
+- **`macro.taylor.inputs.latest_all`**: Returns live point-in-time policy rates, inflation metrics, neutral real rates ($r^*$), and output gaps across 19 global economies.
+- **Data Source Ground Truth**: 100% database-driven, extracting short rates from `curve_objects` (1M OIS/IRS fixings) and `daily_prices` (`FEDL01 Index`, `CNRR007 Index`), combined with Bloomberg CPI and GDP metrics from `macro_data.macro_data`.
+
+### 3.3 Canonical Symbology & Ticker Normalization Specification (`src/data/access/reference.py`)
+
+The Unified DAO enforces the **Single Canonical Identifier Principle**:
+
+```
+                         [Incoming Query Formats]
+             ┌─────────────────────┬─────────────────────┐
+             │   Shorthand: USDJPY │   Slash: USD/JPY    │
+             └──────────┬──────────┴──────────┬──────────┘
+                        │                     │
+                        ▼                     ▼
+          ┌─────────────────────────────────────────────────┐
+          │     DAO Reference Resolver (reference.py)       │
+          │  Maps all aliases to ONE Canonical Storage Key  │
+          │             "USDJPY" ──► "USDJPY Curncy"        │
+          │             "SPX"    ──► "SPX Index"            │
+          │             "US10Y"  ──► "USGG10YR Index"       │
+          └────────────────────────┬────────────────────────┘
+                                   │
+                                   ▼
+             ┌───────────────────────────────────────────┐
+             │       Storage Query (daily_prices)        │
+             │      WHERE symbol = 'USDJPY Curncy'       │
+             └─────────────────────┬─────────────────────┘
+                                   │
+                                   ▼
+             ┌───────────────────────────────────────────┐
+             │       Egress Preservation (facade.py)     │
+             │   DataFrame Columns Mapped to Caller Keys │
+             └───────────────────────────────────────────┘
+```
+
+1. **One Canonical Identifier per Instrument**: Storage tables (`daily_prices`) store fully qualified symbols (e.g. `USDJPY Curncy`, `SPX Index`, `FEDL01 Index`, `USGG10YR Index`).
+2. **Transparent Ingress Normalization**: Callers may query using standard aliases (`USDJPY`, `USD/JPY`, `SPX`, `VIX`, `DXY`, `XAU`, `US10Y`, `FED_RATE`), and `ReferenceService` normalizes them automatically before SQL dispatch.
+3. **Egress Column Preservation**: The returned `DataResult[pd.DataFrame]` renames columns back to the caller's requested symbol names, preventing `KeyError` in client strategies and backtesting models.
 
 ---
 

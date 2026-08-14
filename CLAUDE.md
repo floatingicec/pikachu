@@ -65,9 +65,12 @@ Task → description: "Review macro strategy code"
 
 ## Code Standards
 
-- Type hints on all public functions
-- Parameterized SQL queries (no string concatenation)
-- No hardcoded secrets — use `os.getenv`
-- Immutable patterns: copy DataFrames, don't mutate
-- Tests for all public functions (pytest)
-- Max function length: 50 lines
+- **Data Access via DAO**: Always use `from src.data import dao` (`dao.market.history`, `dao.datasets.load`, `dao.reference.instruments`). Never execute direct raw SQL queries in UI tabs or trading strategies.
+- **Canonical Symbology**: Callers may pass standard shorthand aliases (`USDJPY`, `USD/JPY`, `SPX`, `VIX`, `DXY`, `XAU`, `US10Y`, `FED_RATE`). The DAO automatically resolves them to canonical storage symbols (`USDJPY Curncy`, `SPX Index`, etc.) and preserves requested column names on egress.
+- **Zero Hardcoded Policy Rates**: All macro rates, inflation metrics, and output gaps must be loaded dynamically via DAO datasets (e.g. `macro.taylor.inputs.latest_all`).
+- **Type hints on all public functions**.
+- **Parameterized SQL queries** (no string concatenation).
+- **No hardcoded secrets** — use `os.getenv`.
+- **Immutable patterns**: copy DataFrames, don't mutate.
+- **Tests for all public functions** (`pytest`).
+- **Max function length**: 50 lines.

@@ -19,7 +19,8 @@ class TradeExpressionEngine:
         self._dao = data_access or dao
 
     def _history(self, asset: str, start_d: dt.datetime, end_d: dt.datetime):
-        result = self._dao.market.history(symbols=(asset,), start=start_d.date(), end=end_d.date(), fields=('close_price',))
+        canonical_asset = self._dao.reference.resolve_canonical(asset) if hasattr(self._dao, 'reference') else asset
+        result = self._dao.market.history(symbols=(canonical_asset,), start=start_d.date(), end=end_d.date(), fields=('close_price',))
         frame = _safe_data(result)
         warnings = [warning.message for warning in result.warnings]
         if {'trade_date', 'symbol', 'close_price'}.issubset(frame.columns):

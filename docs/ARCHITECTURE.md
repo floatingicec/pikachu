@@ -153,12 +153,18 @@ The project is structured around a strict separation of concerns, broken down in
 ### 2. Data Hub (`src/data/`)
 *   **Role**: Handles all data ingestion, caching, storage, and access.
 *   **External Providers**: Bloomberg (pdblp), WindPy, Yahoo Finance, AkShare (A-share/PBOC/SAFE/Customs data), and Crawl4AI (dynamic web scraping).
-*   **Storage**: Primary DuckDB file at `data/pikachu.duckdb` and specialized DuckDB files in `data/db/` (`macro_framework.duckdb`, `riskv.duckdb`, `ticker_registry.duckdb`) for offline-first performance and fast OLAP queries. Parquet cache in `data/parquet/` (`daily_prices.parquet`, `macro_data.parquet`, `seasonality_scanner_results.parquet`). Raw data in `data/raw/`.
+*   **Storage**: Primary operational database schemas (`pikachu_v2`, `macro_data`, `daily_data`, `riskv`) on `nas-cy:3307`, with DuckDB / Parquet offline fallback.
 *   **Sub-packages**:
-    *   `access/` — **Unified Data Access Object (DAO)** layer. The `facade.py` provides the single entry point (`from src.data import dao`) with typed access policies, snapshot context, and data-quality alerts. `query.py` handles structured queries, `contracts.py` defines data contracts, and `trading.py` mediates trade execution data.
+    *   `access/` — **Unified Data Access Object (DAO)** layer:
+        *   `facade.py` — Single governed entry point (`from src.data import dao`) with typed access policies, snapshot context, and transparent egress column preservation.
+        *   `reference.py` — **Reference & Symbology Domain**: Enforces the Single Canonical Identifier Principle (`resolve_canonical_symbol`, `CANONICAL_TICKER_MAP`), mapping caller shorthands (`USDJPY`, `USD/JPY`, `SPX`, `US10Y`, `FED_RATE`) to canonical storage keys (`USDJPY Curncy`, `SPX Index`, etc.).
+        *   `query.py` — Coordinates versioned queries, cache freshness SLA targets, and fallback mechanisms.
+        *   `contracts.py` — Versioned dataset policy contracts.
+        *   `datasets.py` — Macro & rate governance datasets, including `macro.taylor.inputs.latest_all` (live 100% database-driven policy rates from `curve_objects` and Bloomberg series).
+        *   `trading.py` — Mediates trade execution data with the OMS.
     *   `analytics/` — Data-layer analytics: `event_impact.py`, `momentum.py`, `risk_metrics.py`, `time_series.py`.
     *   `korea_flows/` — Korea capital market participant flows engine.
-*   **Best Practice**: Tabs and Engines should **never** make direct API calls to Bloomberg or Wind. They must access data through the DAO layer, which handles caching, fallback, and quality checks.
+*   **Best Practice**: Tabs and Engines should **never** make direct raw SQL queries or direct API calls to Bloomberg/Wind. They must access data through the DAO layer (`dao.market.history`, `dao.datasets.load`, `dao.reference.instruments`), which handles caching, canonical symbology normalization, fallback, and quality checks.
 
 ### 3. Strategies & Signals (`src/strategies/`)
 *   **Role**: Trading signal generation, macro frameworks, and systematic strategy logic.

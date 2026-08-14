@@ -34,13 +34,7 @@ def parse_option_ticker(ticker: str) -> Optional[dict]:
         expiry_str = match.group(2)
         opt_type = 'call' if match.group(3) == 'C' else 'put'
         strike = float(match.group(4))
-        underlying_lookup = underlying
-        if underlying == 'SPX':
-            underlying_lookup = 'SPX Index'
-        elif underlying == 'EURUSD':
-            underlying_lookup = 'EURUSD Curncy'
-        elif underlying == 'XAU':
-            underlying_lookup = 'XAU Curncy'
+        underlying_lookup = dao.reference.resolve_canonical(underlying) if hasattr(dao, 'reference') else underlying
         return {'underlying': underlying_lookup, 'expiry': expiry_str, 'type': opt_type, 'strike': strike}
     return None
 
