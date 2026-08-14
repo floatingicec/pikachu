@@ -43,22 +43,110 @@ body {
     background-color: rgba(255, 255, 255, 0.05) !important;
 }
 
-/* DataTable Dropdown Dark Theme Overrides */
-.Select-menu-outer {
+/* ==========================================================================
+   Full Dash Dropdown (React-Select) Dark Theme & High Contrast Overrides
+   ========================================================================== */
+.Select-control, .dash-dropdown .Select-control {
+    background-color: #141419 !important;
+    border: 1px solid #334155 !important;
+    color: #f8fafc !important;
+    border-radius: 6px !important;
+}
+.Select-control:hover {
+    border-color: #3b82f6 !important;
+}
+.is-focused:not(.is-open) > .Select-control {
+    border-color: #3b82f6 !important;
+    box-shadow: 0 0 0 1px #3b82f6 !important;
+}
+.Select-placeholder, .dash-dropdown .Select-placeholder {
+    color: #94a3b8 !important;
+}
+.Select-value, .dash-dropdown .Select-value {
+    color: #f8fafc !important;
+}
+.Select-value-label, .dash-dropdown .Select-value-label {
+    color: #f8fafc !important;
+    font-weight: 500 !important;
+}
+.Select-input, .dash-dropdown .Select-input {
+    color: #f8fafc !important;
+}
+.Select-input input, .dash-dropdown .Select-input input {
+    color: #f8fafc !important;
+}
+.Select--multi .Select-value {
     background-color: #1e293b !important;
+    border: 1px solid #3b82f6 !important;
+    color: #f8fafc !important;
+    border-radius: 4px !important;
+}
+.Select--multi .Select-value-icon {
+    border-right: 1px solid rgba(59, 130, 246, 0.4) !important;
+    color: #94a3b8 !important;
+    cursor: pointer !important;
+}
+.Select--multi .Select-value-icon:hover {
+    background-color: rgba(239, 68, 68, 0.2) !important;
+    color: #ef4444 !important;
+}
+.Select-menu-outer {
+    background-color: #141419 !important;
     color: #f8fafc !important;
     border: 1px solid #334155 !important;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.6) !important;
+    z-index: 9999 !important;
 }
 .Select-option {
-    background-color: #1e293b !important;
+    background-color: #141419 !important;
     color: #f8fafc !important;
+    padding: 8px 12px !important;
 }
 .Select-option:hover, .Select-option.is-focused {
-    background-color: #334155 !important;
+    background-color: #1e293b !important;
     color: #3b82f6 !important;
 }
-.Select-value-label, .Select-input input {
-    color: #f8fafc !important;
+.Select-option.is-selected {
+    background-color: #1e293b !important;
+    color: #00e5ff !important;
+    font-weight: 600 !important;
+}
+.Select-arrow {
+    border-color: #94a3b8 transparent transparent !important;
+}
+.Select-clear {
+    color: #94a3b8 !important;
+}
+.Select-clear:hover {
+    color: #ef4444 !important;
+}
+
+/* Card, Headers and Global Text High Contrast */
+.card {
+    background-color: #141419 !important;
+    border: 1px solid #27272a !important;
+}
+.card-header {
+    background-color: #18181b !important;
+    border-bottom: 1px solid #27272a !important;
+    color: #f4f4f5 !important;
+    font-weight: 600 !important;
+}
+.card-body {
+    color: #f4f4f5 !important;
+}
+label {
+    color: #e4e4e7 !important;
+    font-weight: 500 !important;
+}
+.nav-tabs .nav-link {
+    color: #a1a1aa !important;
+}
+.nav-tabs .nav-link.active {
+    color: #00e5ff !important;
+    background-color: #18181b !important;
+    border-color: #27272a #27272a #18181b !important;
+    font-weight: 600 !important;
 }
 
 /* Inputs and Forms */
