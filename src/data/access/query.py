@@ -245,7 +245,26 @@ class QueryCoordinator:
                     f"No refresh contract is registered for {request.dataset_id}."
                 ),
             )
-        if not request.symbols:
+        symbols = request.symbols
+        if not symbols:
+            if request.dataset_id in {"market.daily_prices", "pikachu_v2.daily_prices"}:
+                import json
+                from pathlib import Path
+                for candidate in (Path("json/universes.json"), Path("config/data/universes.json")):
+                    if candidate.is_file():
+                        try:
+                            with open(candidate, "r", encoding="utf-8") as f:
+                                u_data = json.load(f)
+                            collected = []
+                            for group_syms in u_data.values():
+                                if isinstance(group_syms, list):
+                                    collected.extend(group_syms)
+                            symbols = tuple(dict.fromkeys(collected))
+                            if symbols:
+                                break
+                        except Exception:
+                            pass
+        if not symbols:
             return RefreshJobResult(
                 job_id=job_id,
                 dataset_id=request.dataset_id,
@@ -254,7 +273,6 @@ class QueryCoordinator:
                 completed_at=self._now(),
                 message="Refresh requires an explicit symbol scope.",
             )
-        symbols = request.symbols
         end = (started_at - timedelta(days=1)).date()
         try:
             contract = self._registry.get(request.dataset_id)
