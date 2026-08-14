@@ -51,12 +51,10 @@
   ],
   "Custom": [],
   "Asian 1M NDFs": [
-    "KWN1M Curncy",
-    "NTN1M Curncy",
-    "IRN1M Curncy",
-    "IHN1M Curncy",
-    "PPN1M Curncy",
-    "MRN1M Curncy",
-    "CCN1M Curncy"
+    "KWN+1M Curncy",
+    "IRN+1M Curncy",
+    "IHN+1M Curncy",
+    "PPN+1M Curncy",
+    "MRN+1M Curncy"
   ]
 }
