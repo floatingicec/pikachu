@@ -46,8 +46,61 @@ class PortfolioBacktester:
         self.daily_curves = {}  # {(date, s2_ticker, s10_ticker): curve_handle}
 
     def add_trade(self, trade_id: str, trade_type: str, specs: dict):
+        specs = dict(specs)
         specs['trade_id'] = trade_id
         specs['trade_type'] = trade_type
+        t_type = trade_type.lower()
+        if 'entry_date' not in specs:
+            specs['entry_date'] = self.start_date
+        if 'expiry' not in specs and 'expiry_date' in specs:
+            specs['expiry'] = specs['expiry_date']
+        elif 'expiry' not in specs:
+            specs['expiry'] = self.end_date
+
+        if t_type in ('fx', 'fx_spot'):
+            specs['trade_type'] = 'FX'
+            st = specs.get('spot_ticker') or specs.get('ticker', 'USDCNH Curncy')
+            specs['spot_ticker'] = st
+            if 'p1m_ticker' not in specs:
+                specs['p1m_ticker'] = f"{st[:6]}1M Curncy"
+            if 'p3m_ticker' not in specs:
+                specs['p3m_ticker'] = f"{st[:6]}3M Curncy"
+            if 'contract_rate' not in specs:
+                specs['contract_rate'] = specs.get('entry_price', 7.155)
+        elif t_type in ('swap', 'irs'):
+            specs['trade_type'] = 'Swap'
+            if 's2_ticker' not in specs:
+                specs['s2_ticker'] = 'USOSFR2 Curncy'
+            if 's10_ticker' not in specs:
+                specs['s10_ticker'] = 'USOSFR10 Curncy'
+            if 'type' not in specs:
+                d = specs.get('direction', '').lower()
+                specs['type'] = 'receiver' if 'rec' in d else 'payer'
+            if 'tenor' not in specs:
+                specs['tenor'] = 10.0
+        elif t_type in ('option', 'opt'):
+            specs['trade_type'] = 'Option'
+            st = specs.get('spot_ticker') or specs.get('ticker', 'SPX Index')
+            specs['spot_ticker'] = st
+            if 'rf_ticker' not in specs:
+                specs['rf_ticker'] = 'USGG3M Index'
+            if 'strike' not in specs:
+                specs['strike'] = 5800.0
+            if 'multiplier' not in specs:
+                specs['multiplier'] = 100.0
+        elif t_type in ('future', 'fut'):
+            specs['trade_type'] = 'Future'
+            st = specs.get('spot_ticker') or specs.get('ticker', 'ES1 Index')
+            specs['spot_ticker'] = st
+            if 'rf_ticker' not in specs:
+                specs['rf_ticker'] = 'USGG3M Index'
+            if 'fut_ticker' not in specs:
+                specs['fut_ticker'] = specs.get('ticker', 'ES1 Index')
+            if 'entry_price' not in specs:
+                specs['entry_price'] = 5800.0
+            if 'multiplier' not in specs:
+                specs['multiplier'] = 50.0
+
         self.trades.append(specs)
 
     def _load_ticker_data(self, ticker: str):
@@ -740,42 +793,48 @@ class PortfolioBacktester:
                         t_type = t['trade_type'].lower()
                         
                         if t_type == 'fx':
-                            base_spot = self.get_historical_price(t['spot_ticker'], val_date)
-                            if base_spot is not None:
-                                shocked_spot = base_spot * (1.0 + s_shock)
-                                fwd_pts = self.get_historical_price(t['p1m_ticker'], val_date) or 0.0
-                                pip_scale = t.get('pip_scale', 10000.0)
-                                fwd_rate = shocked_spot + (fwd_pts / pip_scale)
-                                contract_rate = t.get('_active_contract_rate', t['contract_rate'])
-                                disc = math.exp(-(t.get('funding_rate', 0.04) + r_shock) * 30.0 / 365.0)
-                                trade_npv = (fwd_rate - contract_rate) * t['notional'] * disc
-                                total_mtm += trade_npv
-                                trade_mtms[t['trade_id']] = trade_npv
+                            spot_ticker = t.get('spot_ticker') or t.get('ticker')
+                            base_spot = self.get_historical_price(spot_ticker, val_date) if spot_ticker else None
+                            if base_spot is None:
+                                base_spot = t.get('entry_price', 7.0)
+                            shocked_spot = base_spot * (1.0 + s_shock)
+                            p1m_tk = t.get('p1m_ticker')
+                            fwd_pts = self.get_historical_price(p1m_tk, val_date) if p1m_tk else 0.0
+                            pip_scale = t.get('pip_scale', 10000.0)
+                            fwd_rate = shocked_spot + (fwd_pts / pip_scale)
+                            contract_rate = t.get('_active_contract_rate', t.get('contract_rate', t.get('entry_price', base_spot)))
+                            disc = math.exp(-(t.get('funding_rate', 0.04) + r_shock) * 30.0 / 365.0)
+                            trade_npv = (fwd_rate - contract_rate) * t.get('notional', 1000000.0) * disc
+                            total_mtm += trade_npv
+                            trade_mtms[t['trade_id']] = trade_npv
 
                         elif t_type == 'option':
-                            base_spot = self.get_historical_price(t['spot_ticker'], val_date)
-                            if base_spot is not None:
-                                shocked_spot = base_spot * (1.0 + s_shock)
-                                strike = t['strike']
-                                ql_opt_type = ql.Option.Call if t.get('option_type', 'call').lower() == 'call' else ql.Option.Put
-                                
-                                base_vol = t.get('base_vol', 0.20) * (1.0 + v_shock)
-                                ql_d = ql.Date(val_date.day, val_date.month, val_date.year)
-                                ql_exp = ql.Date(t['expiry'].day, t['expiry'].month, t['expiry'].year)
-                                dc = ql.Actual365Fixed()
-                                ql.Settings.instance().evaluation_date = ql_d
-                                
-                                process = ql.BlackScholesMertonProcess(
-                                    ql.QuoteHandle(ql.SimpleQuote(shocked_spot)),
-                                    ql.YieldTermStructureHandle(ql.FlatForward(ql_d, t.get('div_yield', 0.0), dc)),
-                                    ql.YieldTermStructureHandle(ql.FlatForward(ql_d, 0.04 + r_shock, dc)),
-                                    ql.BlackVolTermStructureHandle(ql.BlackConstantVol(ql_d, ql.NullCalendar(), base_vol, dc))
-                                )
-                                option = ql.VanillaOption(ql.PlainVanillaPayoff(ql_opt_type, strike), ql.EuropeanExercise(ql_exp))
-                                option.setPricingEngine(ql.AnalyticEuropeanEngine(process))
-                                opt_npv = option.NPV() * t.get('multiplier', 100.0)
-                                total_mtm += opt_npv
-                                trade_mtms[t['trade_id']] = opt_npv
+                            opt_ticker = t.get('spot_ticker') or t.get('ticker')
+                            base_spot = self.get_historical_price(opt_ticker, val_date) if opt_ticker else None
+                            if base_spot is None:
+                                base_spot = t.get('strike', 5000.0)
+                            shocked_spot = base_spot * (1.0 + s_shock)
+                            strike = t.get('strike', base_spot)
+                            ql_opt_type = ql.Option.Call if t.get('option_type', 'call').lower() == 'call' else ql.Option.Put
+                            
+                            base_vol = t.get('base_vol', 0.20) * (1.0 + v_shock)
+                            ql_d = ql.Date(val_date.day, val_date.month, val_date.year)
+                            exp_dt = t.get('expiry') or t.get('expiry_date') or (val_date + dt.timedelta(days=90))
+                            ql_exp = ql.Date(exp_dt.day, exp_dt.month, exp_dt.year)
+                            dc = ql.Actual365Fixed()
+                            ql.Settings.instance().evaluation_date = ql_d
+                            
+                            process = ql.BlackScholesMertonProcess(
+                                ql.QuoteHandle(ql.SimpleQuote(shocked_spot)),
+                                ql.YieldTermStructureHandle(ql.FlatForward(ql_d, t.get('div_yield', 0.0), dc)),
+                                ql.YieldTermStructureHandle(ql.FlatForward(ql_d, 0.04 + r_shock, dc)),
+                                ql.BlackVolTermStructureHandle(ql.BlackConstantVol(ql_d, ql.NullCalendar(), base_vol, dc))
+                            )
+                            option = ql.VanillaOption(ql.PlainVanillaPayoff(ql_opt_type, strike), ql.EuropeanExercise(ql_exp))
+                            option.setPricingEngine(ql.AnalyticEuropeanEngine(process))
+                            opt_npv = option.NPV() * t.get('multiplier', 100.0)
+                            total_mtm += opt_npv
+                            trade_mtms[t['trade_id']] = opt_npv
 
                     rows.append({
                         'Spot Shock': f"{s_shock*100:+.1f}%",

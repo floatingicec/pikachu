@@ -371,11 +371,11 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
             if status_name is not None and status_name not in {"VALID", "DEGRADED"}:
                 # Offline/Local Fallback: If remote MySQL database is unreachable,
                 # display a clear offline badge allowing manual ingestion triggers.
-                labels.append("?? CACHED / INGEST")
-                colors.append("info")
-                disabled_flags.append(False)
+                labels.append("?? UNREACHABLE")
+                colors.append("warning")
+                disabled_flags.append(True)
                 card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
-                messages.append(html.Span(f"Remote database offline ({database}.{table}). Click to run ingestion pipeline.", className="text-info opacity-100"))
+                messages.append(html.Span(f"Could not probe {database}.{table}: status is {status_name}", className="text-warning opacity-100"))
                 continue
             count = result.data if result.data is not None else 0
             if count > 0:

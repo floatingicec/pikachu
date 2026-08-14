@@ -54,14 +54,27 @@ class HistoryRequest:
     start: date
     end: date
     fields: tuple[str, ...] = ("close_price",)
+    dataset_id: str = "market.daily_prices"
     frequency: str = "DAILY"
     policy: AccessPolicy = AccessPolicy.INTERACTIVE
     snapshot_id: str | None = None
     knowledge_cutoff: datetime | None = None
 
     def __post_init__(self) -> None:
-        if hasattr(self, chr(115)+chr(116)+chr(97)+chr(114)+chr(116)) and type(self.start).__name__ == chr(100)+chr(97)+chr(116)+chr(101)+chr(116)+chr(105)+chr(109)+chr(101): object.__setattr__(self, chr(115)+chr(116)+chr(97)+chr(114)+chr(116), self.start.date())
-        if hasattr(self, chr(101)+chr(110)+chr(100)) and type(self.end).__name__ == chr(100)+chr(97)+chr(116)+chr(101)+chr(116)+chr(105)+chr(109)+chr(101): object.__setattr__(self, chr(101)+chr(110)+chr(100), self.end.date())
+        _require_dataset_id(self.dataset_id)
+        start_val = self.start
+        if isinstance(start_val, str):
+            start_val = date.fromisoformat(start_val.strip())
+        elif isinstance(start_val, datetime):
+            start_val = start_val.date()
+        object.__setattr__(self, 'start', start_val)
+
+        end_val = self.end
+        if isinstance(end_val, str):
+            end_val = date.fromisoformat(end_val.strip())
+        elif isinstance(end_val, datetime):
+            end_val = end_val.date()
+        object.__setattr__(self, 'end', end_val)
         object.__setattr__(self, "symbols", _normalize_nonempty_strings(self.symbols, "symbols"))
         object.__setattr__(self, "fields", _normalize_nonempty_strings(self.fields, "fields"))
         if self.end < self.start:

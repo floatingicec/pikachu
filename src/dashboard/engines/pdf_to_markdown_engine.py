@@ -65,14 +65,23 @@ UPLOAD_EXTENSIONS = list(SUPPORTED_EXTENSIONS.keys())
 # ---------------------------------------------------------------------------
 # Availability probes — cached at module level
 # ---------------------------------------------------------------------------
+_PADDLE_AVAILABLE: bool | None = None
+
 def _paddle_available() -> bool:
     """True when both pymupdf and paddleocr are importable."""
-    try:
-        import fitz  # noqa: F401 — pymupdf
-        import paddleocr  # noqa: F401
-        return True
-    except ImportError:
+    global _PADDLE_AVAILABLE
+    if _PADDLE_AVAILABLE is not None:
+        return _PADDLE_AVAILABLE
+    if os.environ.get("ENABLE_PADDLEOCR", "0") != "1":
+        _PADDLE_AVAILABLE = False
         return False
+    try:
+        import subprocess, sys
+        res = subprocess.run([sys.executable, "-c", "import fitz, paddleocr"], capture_output=True, timeout=2)
+        _PADDLE_AVAILABLE = (res.returncode == 0)
+    except Exception:
+        _PADDLE_AVAILABLE = False
+    return _PADDLE_AVAILABLE
 
 
 # ---------------------------------------------------------------------------

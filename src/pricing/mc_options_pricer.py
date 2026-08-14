@@ -760,8 +760,10 @@ def price_digital_cash_or_nothing(
     cash_amount: float = 1.0,
     option_type: str = 'call',
     r: float = 0.0,
-    T: float = 1.0
+    T: float = 1.0,
+    **kwargs
 ) -> Tuple[float, float]:
+    cash_amount = kwargs.get('payout', cash_amount)
     """
     Price Cash-or-Nothing Digital Option.
     Pays fixed cash amount if option expires in the money.

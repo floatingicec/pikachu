@@ -125,10 +125,11 @@ class DatasetRegistry:
             raise TypeError("request must be a HistoryRequest")
         if request.frequency != "DAILY":
             raise ValueError(f"unsupported history frequency: {request.frequency!r}")
-        contract = self.get("market.daily_prices")
+        dataset_id = getattr(request, "dataset_id", "market.daily_prices")
+        contract = self.get(dataset_id)
         if contract.frequency != "business_daily":
             raise ValueError(
-                "market.daily_prices must declare frequency 'business_daily' for history"
+                f"{dataset_id} must declare frequency 'business_daily' for history"
             )
         return contract
 

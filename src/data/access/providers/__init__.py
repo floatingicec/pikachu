@@ -12,6 +12,7 @@ from .base import (
     ProviderUnavailableError,
 )
 from .bloomberg import BloombergProvider
+from .krx import KRXProvider
 from .web import ApprovedWebClient, ApprovedWebResponse
 from .wind import WindProvider
 
@@ -20,6 +21,7 @@ __all__ = [
     "ApprovedWebProvider",
     "ApprovedWebResponse",
     "BloombergProvider",
+    "KRXProvider",
     "MarketDataProvider",
     "ProviderBatch",
     "ProviderConfigurationError",

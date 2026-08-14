@@ -17,23 +17,26 @@ class VariableWorkshopEngine:
     ]
 
     def load_universes(self) -> dict:
-        try:
-            with open(UNIVERSE_FILE, "r") as f:
-                return json.load(f)
-        except Exception:
+        data = {}
+        fallback_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))), "config", "data", "universes.json")
+        if os.path.exists(fallback_path):
             try:
-                fallback_path = r"u:\PythonN\config\data\universes.json"
-                with open(fallback_path, "r") as f:
+                with open(fallback_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                try:
-                    os.makedirs(os.path.dirname(UNIVERSE_FILE), exist_ok=True)
-                    with open(UNIVERSE_FILE, "w") as f:
-                        json.dump(data, f, indent=2)
-                except Exception:
-                    pass
-                return data
             except Exception:
-                return {"Custom": []}
+                pass
+        
+        if os.path.exists(UNIVERSE_FILE):
+            try:
+                with open(UNIVERSE_FILE, "r", encoding="utf-8") as f:
+                    user_data = json.load(f)
+                    if user_data:
+                        for k, v in user_data.items():
+                            if v or k not in data:
+                                data[k] = v
+            except Exception:
+                pass
+        return data or {"Custom": []}
 
     def save_universes(self, data: dict):
         os.makedirs(os.path.dirname(UNIVERSE_FILE), exist_ok=True)

@@ -15,7 +15,7 @@ from .contracts import DatasetRegistry
 from .curve_snapshots import CurveSnapshotRefreshService
 from .datasets import DatasetService, SQLDatasetRepository
 from .facade import DAOComponents, DataAccessConfigurationError
-from .providers import BloombergProvider, WindProvider
+from .providers import BloombergProvider, KRXProvider, WindProvider
 from .quality import AlertManager, QualityEngine
 from .query import QueryCoordinator
 from .reference import ReferenceService, SQLReferenceRepository
@@ -127,6 +127,7 @@ def build_components(settings: UnifiedDAOSettings) -> DAOComponents:
         alert_manager = AlertManager()
         providers = {
             "bloomberg": BloombergProvider(),
+            "krx": KRXProvider(),
             "wind": WindProvider(),
         }
         admin_store = SQLAdminRepository(engine)

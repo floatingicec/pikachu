@@ -138,9 +138,12 @@ class _MarketNamespace:
         """Return validated market history through the query coordinator.
 
         Callers may pass a fully validated :class:`HistoryRequest` or its public
-        fields.  No provider, connection, or storage object is exposed here.
+        fields. Transparently normalizes shorthand aliases (e.g. 'USDJPY', 'USD/JPY', 'SPX')
+        to canonical storage symbols, preserving requested alias names on egress.
         """
+        import pandas as pd
         from .context import get_current_context
+        from .reference import resolve_canonical_symbol
         from .requests import HistoryRequest
 
         if data_context is None:
@@ -156,6 +159,7 @@ class _MarketNamespace:
             elif policy is None:
                 policy = data_context.policy
 
+        raw_symbols: tuple[str, ...]
         if request is not None:
             if not isinstance(request, HistoryRequest):
                 raise TypeError("request must be a HistoryRequest")
@@ -164,11 +168,18 @@ class _MarketNamespace:
                 for value in (symbols, start, end, policy, snapshot_id, knowledge_cutoff)
             ) or tuple(fields) != ("close_price",) or frequency != "DAILY":
                 raise TypeError("pass either request or public history arguments, not both")
+            raw_symbols = request.symbols
+            canonical_symbols = tuple(resolve_canonical_symbol(s) for s in raw_symbols)
+            if canonical_symbols != raw_symbols:
+                from dataclasses import replace
+                request = replace(request, symbols=canonical_symbols)
         else:
             if symbols is None or start is None or end is None:
                 raise TypeError("symbols, start, and end are required when request is omitted")
+            raw_symbols = tuple(symbols)
+            canonical_symbols = tuple(resolve_canonical_symbol(s) for s in raw_symbols)
             values: dict[str, object] = {
-                "symbols": tuple(symbols),
+                "symbols": canonical_symbols,
                 "start": start,
                 "end": end,
                 "fields": tuple(fields),
@@ -179,9 +190,30 @@ class _MarketNamespace:
             if policy is not None:
                 values["policy"] = policy
             request = HistoryRequest(**values)  # type: ignore[arg-type]
+
         result = self._dao._get_components().query.history(request)
         if data_context is not None and result.snapshot_id is not None:
             data_context.resolved_snapshots["market.daily_prices"] = result.snapshot_id
+
+        # Egress mapping: if caller queried with aliases (e.g. 'USDJPY', 'USD/JPY'),
+        # map DataFrame columns back so client code indexing by requested symbol works smoothly.
+        if result.data is not None and not result.data.empty and raw_symbols != canonical_symbols:
+            canonical_to_raw = {
+                resolve_canonical_symbol(raw): raw
+                for raw in raw_symbols
+                if raw != resolve_canonical_symbol(raw)
+            }
+            if canonical_to_raw:
+                df = result.data.copy()
+                if isinstance(df.columns, pd.MultiIndex):
+                    level0 = [canonical_to_raw.get(col[0], col[0]) for col in df.columns]
+                    level1 = [col[1] for col in df.columns]
+                    df.columns = pd.MultiIndex.from_arrays([level0, level1], names=df.columns.names)
+                else:
+                    df = df.rename(columns=canonical_to_raw)
+                from dataclasses import replace
+                result = replace(result, data=df)
+
         return result
 
 

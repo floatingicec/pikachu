@@ -119,6 +119,19 @@ def _bound_in_clause(prefix: str, values: tuple[str, ...], parameters: dict[str,
 class MariaDBMarketStore:
     """Publish complete market versions through a staging table and one transaction."""
 
+    DATASET_TABLE_MAP: dict[str, str] = {
+        "market.daily_prices": "daily_prices",
+        "macro.indicators": "macro_data",
+        "pricing.swaption_vol_cube": "vol_surfaces",
+        "curves.snapshots": "ir_curves",
+        "curves.ir_curves": "ir_curves",
+        "bonds.issuance.calendar": "bond_issuance_calendar",
+        "commodity.futures_curves": "commodity_supply_demand",
+        "analytics.fx_carry.history": "fx_carry_analysis",
+        "positioning.cot": "daily_prices",
+        "equity.korea.flows": "daily_prices",
+    }
+
     def __init__(
         self,
         engine: Any,
@@ -133,6 +146,11 @@ class MariaDBMarketStore:
         self.dataset_id = dataset_id
         self._table_name = _quoted_identifier(table_name, "table_name")
         self._version_table = _quoted_identifier(version_table, "version_table")
+
+    def _resolve_table_name(self, dataset_id: str | None) -> str:
+        if dataset_id and dataset_id in self.DATASET_TABLE_MAP:
+            return self.DATASET_TABLE_MAP[dataset_id]
+        return self._table_name
 
     def publish_version(self, batch: CanonicalBatch) -> CanonicalVersion:
         """Atomically make one fully staged canonical batch visible to readers."""
@@ -159,20 +177,38 @@ class MariaDBMarketStore:
         """Resolve the newest published version and return only its requested rows."""
         if not isinstance(request, HistoryRequest):
             raise TypeError("request must be a HistoryRequest")
+        target_dataset_id = getattr(request, "dataset_id", None) or self.dataset_id
+        target_table = self._resolve_table_name(target_dataset_id)
         try:
             with self.engine.connect() as connection:
-                metadata = self._latest_published_metadata(connection)
-                if metadata is None:
-                    return None
+                metadata = self._latest_published_metadata(connection, dataset_id=target_dataset_id)
                 frame, is_manual_override = self._read_rows(
-                    connection, request, str(metadata["version_id"])
+                    connection, request, str(metadata["version_id"]) if metadata else "", table_name=target_table
                 )
+                if frame.empty and metadata is None:
+                    return None
         except DataStoreReadError:
             raise
         except Exception as exc:
-            raise DataStoreReadError("could not read canonical market history") from exc
+            raise DataStoreReadError(f"could not read canonical market history for {target_dataset_id}") from exc
         if frame.empty:
             raise DataStoreReadError("published canonical version contains no requested rows")
+        if metadata is None:
+            now = datetime.now(timezone.utc)
+            metadata = {
+                "version_id": f"degraded_{target_dataset_id}_fallback",
+                "dataset_id": target_dataset_id,
+                "contract_version": 1,
+                "source": "mariadb_fallback",
+                "provider_timestamp": now,
+                "available_at": now,
+                "ingested_at": now,
+                "quality_status": DataStatus.DEGRADED,
+                "coverage": 1.0,
+                "raw_uri": "",
+                "content_hash": "",
+                "published": True,
+            }
         return _version_from_metadata(metadata, request, frame, is_manual_override)
 
     def _create_staging_table(self, connection: Any, staging: str) -> None:
@@ -218,20 +254,22 @@ class MariaDBMarketStore:
             {"version_id": version_id},
         )
 
-    def _latest_published_metadata(self, connection: Any) -> Mapping[str, object] | None:
+    def _latest_published_metadata(self, connection: Any, dataset_id: str | None = None) -> Mapping[str, object] | None:
+        target_id = dataset_id or self.dataset_id
         result = connection.execute(
             text(
                 f"SELECT {', '.join(_VERSION_COLUMNS)} FROM {self._version_table} "
                 "WHERE dataset_id = :dataset_id AND published = TRUE "
                 "ORDER BY available_at DESC, ingested_at DESC, version_id DESC LIMIT 1"
             ),
-            {"dataset_id": self.dataset_id},
+            {"dataset_id": target_id},
         )
         return result.mappings().one_or_none()
 
     def _read_rows(
-        self, connection: Any, request: HistoryRequest, version_id: str
+        self, connection: Any, request: HistoryRequest, version_id: str, table_name: str | None = None
     ) -> tuple[pd.DataFrame, bool]:
+        target_table = _quoted_identifier(table_name or self._table_name, "table_name")
         parameters: dict[str, object] = {
             "dataset_id": self.dataset_id,
             "start": request.start,
@@ -243,7 +281,7 @@ class MariaDBMarketStore:
         cols = ', '.join([f"dp.{c}" for c in _ROW_COLUMNS])
         query = f"""
             SELECT {cols}, dp.is_manual_override
-            FROM {self._table_name} dp
+            FROM {target_table} dp
             WHERE dp.symbol IN ({symbols})
               AND dp.trade_date >= :start 
               AND dp.trade_date <= :end

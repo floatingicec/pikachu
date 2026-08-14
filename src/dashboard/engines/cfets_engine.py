@@ -2,10 +2,13 @@ from __future__ import annotations
 
 def _safe_data(res):
     import pandas as pd
-    if hasattr(res, 'require_usable'):
-        return res.require_usable()
     if hasattr(res, 'data') and res.data is not None:
         return res.data
+    if hasattr(res, 'require_usable'):
+        try:
+            return res.require_usable()
+        except Exception:
+            return pd.DataFrame()
     return pd.DataFrame()
 
 

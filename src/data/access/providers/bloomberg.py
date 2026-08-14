@@ -361,11 +361,13 @@ class BloombergProvider:
         if not isinstance(request, HistoryRequest):
             raise TypeError("request must be a HistoryRequest")
         try:
+            start_fmt = request.start.strftime("%Y%m%d") if hasattr(request.start, "strftime") else str(request.start).replace("-", "")
+            end_fmt = request.end.strftime("%Y%m%d") if hasattr(request.end, "strftime") else str(request.end).replace("-", "")
             response = self._client.bdh(
                 list(request.symbols),
                 list(request.fields),
-                request.start.strftime("%Y%m%d"),
-                request.end.strftime("%Y%m%d"),
+                start_fmt,
+                end_fmt,
                 ovrds=[],
                 elms=[],
                 longdata=False,

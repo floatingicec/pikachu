@@ -11,11 +11,12 @@ from src.data.access.providers.base import (
     ProviderUnavailableError,
 )
 
-try:
-    from pykrx import stock
-    HAS_PYKRX = True
-except ImportError:
-    HAS_PYKRX = False
+def _check_pykrx() -> bool:
+    try:
+        import importlib.util
+        return importlib.util.find_spec("pykrx") is not None
+    except Exception:
+        return False
 
 class KRXProvider:
     """Fetch raw KRX history via pykrx without quality or cache policy."""
@@ -77,15 +78,15 @@ class KRXProvider:
         if not isinstance(request, HistoryRequest):
             raise TypeError("request must be a HistoryRequest")
             
-        if not HAS_PYKRX:
+        if not _check_pykrx():
             raise ProviderUnavailableError("pykrx library is not installed")
             
         # The main use case is foreign flows.
         # We will assume a specific request field maps to the foreign net buy.
         # Request symbols like "KOSPI"
         
-        start_str = request.start.strftime("%Y%m%d")
-        end_str = request.end.strftime("%Y%m%d")
+        start_str = request.start.strftime("%Y%m%d") if hasattr(request.start, "strftime") else str(request.start).replace("-", "")
+        end_str = request.end.strftime("%Y%m%d") if hasattr(request.end, "strftime") else str(request.end).replace("-", "")
         
         try:
 
@@ -139,7 +140,7 @@ class KRXProvider:
     def health(self) -> ProviderHealth:
         return ProviderHealth(
             provider=self.name,
-            available=HAS_PYKRX,
+            available=_check_pykrx(),
             checked_at=datetime.now(timezone.utc),
-            message=None if HAS_PYKRX else "pykrx is not installed",
+            message=None if _check_pykrx() else "pykrx is not installed",
         )

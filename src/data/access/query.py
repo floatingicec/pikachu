@@ -256,11 +256,17 @@ class QueryCoordinator:
             )
         symbols = request.symbols
         end = (started_at - timedelta(days=1)).date()
+        try:
+            contract = self._registry.get(request.dataset_id)
+            fields = contract.canonical_fields
+        except Exception:
+            fields = ("close_price",)
         history_request = HistoryRequest(
             symbols=symbols,
             start=end - timedelta(days=7),
             end=end,
-            fields=("close_price",),
+            fields=fields,
+            dataset_id=request.dataset_id,
         )
         if not request.force:
             result = self.history(history_request)
@@ -396,7 +402,7 @@ class QueryCoordinator:
                     "warning", f"{provider_name} is not configured", request, correlation_id,
                 )
                 continue
-            if self._breaker_open(provider_name, "fetch_history", started_at):
+            if self._breaker_open(provider_name, "fetch_history", started_at, dataset_id=contract.dataset_id):
                 warning = self._provider_warning(
                     provider_name, "provider circuit breaker is open", "PROVIDER_BREAKER_OPEN"
                 )
@@ -409,7 +415,7 @@ class QueryCoordinator:
             try:
                 batch = provider.fetch_history(canonical_request)
             except Exception as exc:
-                self._breaker_failure(provider_name, "fetch_history", self._now())
+                self._breaker_failure(provider_name, "fetch_history", self._now(), dataset_id=contract.dataset_id)
                 code = "PRIMARY_REFRESH_FAILED" if position == 0 else "PROVIDER_REFRESH_FAILED"
                 message = f"{provider_name} refresh failed: {exc}"
                 warnings.append(
@@ -417,7 +423,7 @@ class QueryCoordinator:
                 )
                 self._record_issue(contract, code, "warning", message, request, correlation_id)
                 continue
-            self._breaker_success(provider_name, "fetch_history")
+            self._breaker_success(provider_name, "fetch_history", dataset_id=contract.dataset_id)
 
             try:
                 if cancelled.is_set():
@@ -839,8 +845,8 @@ class QueryCoordinator:
             request.snapshot_id, request.knowledge_cutoff,
         )
 
-    def _breaker_open(self, provider: str, operation: str, now: datetime) -> bool:
-        key = (provider, operation)
+    def _breaker_open(self, provider: str, operation: str, now: datetime, dataset_id: str | None = None) -> bool:
+        key = (provider, operation, dataset_id or "")
         with self._lock:
             state = self._breakers.get(key)
             if state is None or state.opened_at is None:
@@ -851,16 +857,18 @@ class QueryCoordinator:
                 return False
             return True
 
-    def _breaker_failure(self, provider: str, operation: str, now: datetime) -> None:
+    def _breaker_failure(self, provider: str, operation: str, now: datetime, dataset_id: str | None = None) -> None:
+        key = (provider, operation, dataset_id or "")
         with self._lock:
-            state = self._breakers.setdefault((provider, operation), _Breaker())
+            state = self._breakers.setdefault(key, _Breaker())
             state.failures += 1
             if state.failures >= self._breaker_threshold:
                 state.opened_at = now
 
-    def _breaker_success(self, provider: str, operation: str) -> None:
+    def _breaker_success(self, provider: str, operation: str, dataset_id: str | None = None) -> None:
+        key = (provider, operation, dataset_id or "")
         with self._lock:
-            self._breakers.pop((provider, operation), None)
+            self._breakers.pop(key, None)
 
     @staticmethod
     def _provider_warning(
