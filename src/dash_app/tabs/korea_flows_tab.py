@@ -22,9 +22,9 @@ from src.data.korea_flows.chart import prepare_krx_flow_frame, prepare_seibro_fl
 MARKET_SNAPSHOT_SERIES = (
     ("KOSPI Index", "KOSPI Index", "index"),
     ("USDKRW Curncy", "USDKRW", "fx"),
-    ("KTB 10Y Govt", "KTB 10Y", "rate"),
+    ("KWSW10 Curncy", "KTB 10Y", "rate"),
     ("KOSDAQ Index", "KOSDAQ", "index"),
-    ("USDKRW 1M NDF Curncy", "KRW NDF 1M", "fx"),
+    ("KWN+1M Curncy", "KRW NDF 1M", "fx"),
 )
 
 
@@ -180,7 +180,7 @@ def layout():
 
 def _load_market_snapshot() -> list:
     end_dt = date.today()
-    start_dt = end_dt - timedelta(days=7)
+    start_dt = end_dt - timedelta(days=90)
     cards = []
     for symbol, label, kind in MARKET_SNAPSHOT_SERIES:
         try:

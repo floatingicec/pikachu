@@ -28,13 +28,13 @@ def _fetch_market_snapshot():
     from src.data import dao
 
     end_dt = date.today()
-    start_dt = end_dt - timedelta(days=7)
+    start_dt = end_dt - timedelta(days=90)
     series = (
         ("KOSPI Index", "KOSPI"),
         ("USDKRW Curncy", "USDKRW"),
-        ("KTB 10Y Govt", "KTB 10Y"),
+        ("KWSW10 Curncy", "KTB 10Y"),
         ("KOSDAQ Index", "KOSDAQ"),
-        ("USDKRW 1M NDF Curncy", "KRW NDF 1M"),
+        ("KWN+1M Curncy", "KRW NDF 1M"),
     )
     snapshot = {}
     for symbol, label in series:
