@@ -14,9 +14,9 @@
     "symbol",
     "trade_date"
   ],
-  "frequency": "business_daily",
-  "freshness_target_seconds": 86400,
-  "maximum_usable_age_seconds": 604800,
+  "frequency": "monthly",
+  "freshness_target_seconds": 2592000,
+  "maximum_usable_age_seconds": 31536000,
   "minimum_coverage": 0.0,
   "duplicate_policy": "reject",
   "null_limits": {

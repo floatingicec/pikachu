@@ -127,16 +127,17 @@ class DatasetRegistry:
             raise ValueError(f"unsupported history frequency: {request.frequency!r}")
         dataset_id = getattr(request, "dataset_id", "market.daily_prices")
         contract = self.get(dataset_id)
-        if contract.frequency != "business_daily":
+        valid_frequencies = {"business_daily", "daily", "monthly", "quarterly", "weekly", "as_released"}
+        if contract.frequency not in valid_frequencies:
             raise ValueError(
-                f"{dataset_id} must declare frequency 'business_daily' for history"
+                f"{dataset_id} must declare a valid frequency {valid_frequencies!r} for history, got {contract.frequency!r}"
             )
         return contract
 
 
 def _load_contract(path: Path) -> DatasetContract:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+        payload = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique_object)
     except (OSError, ValueError) as exc:
         raise ValueError(f"invalid contract JSON: {path}") from exc
     if not isinstance(payload, dict):

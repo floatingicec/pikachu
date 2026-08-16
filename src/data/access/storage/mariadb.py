@@ -96,6 +96,13 @@ def _prepare_frame(frame: pd.DataFrame) -> pd.DataFrame:
     prepared = frame.copy(deep=True)
     if "trade_date" not in prepared and "datetime" in prepared:
         prepared = prepared.rename(columns={"datetime": "trade_date"})
+    if "field" not in prepared.columns:
+        prepared["field"] = "value"
+    if "close_price" not in prepared.columns and "value" in prepared.columns:
+        prepared["close_price"] = prepared["value"]
+    for col in _ROW_COLUMNS:
+        if col not in prepared.columns:
+            prepared[col] = pd.NA
     missing = {"symbol", "field", "trade_date"} - set(prepared.columns)
     if missing:
         raise DataStoreWriteError(f"canonical frame is missing required columns: {sorted(missing)!r}")
@@ -154,7 +161,7 @@ class MariaDBMarketStore:
 
     def publish_version(self, batch: CanonicalBatch) -> CanonicalVersion:
         """Atomically make one fully staged canonical batch visible to readers."""
-        if batch.dataset_id != self.dataset_id:
+        if batch.dataset_id != self.dataset_id and batch.dataset_id not in self.DATASET_TABLE_MAP:
             raise DataStoreWriteError(f"store cannot publish dataset {batch.dataset_id!r}")
         frame = _prepare_frame(batch.frame)
         staging = _quoted_identifier(f"_uda_prices_{batch.version_id[:24]}", "staging table")

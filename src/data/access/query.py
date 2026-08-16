@@ -277,9 +277,18 @@ class QueryCoordinator:
         try:
             contract = self._registry.get(request.dataset_id)
             fields = contract.canonical_fields
+            # Compute lookback dynamically from contract SLA and age limits
+            if contract.maximum_usable_age_seconds and contract.maximum_usable_age_seconds > 86400:
+                lookback_days = max(7, int(contract.maximum_usable_age_seconds / 86400))
+            elif getattr(contract, "frequency", "") in {"monthly", "quarterly", "annual"}:
+                lookback_days = 365
+            else:
+                lookback_days = 7
         except Exception:
+            contract = None
             fields = ("close_price",)
-        lookback_days = 365 if ('macro' in request.dataset_id or 'economic' in request.dataset_id) else 7
+            lookback_days = 7
+
         history_request = HistoryRequest(
             symbols=symbols,
             start=end - timedelta(days=lookback_days),
@@ -923,15 +932,38 @@ class QueryCoordinator:
 
 
 def _normalize_history(batch: ProviderBatch, contract: DatasetContract) -> pd.DataFrame:
+    """DAO Coordinator: Unconditionally normalize any provider output into canonical contract schema."""
     frame = batch.frame.copy(deep=True)
+
+    # Path 1: Frame already contains tabular symbol & trade_date columns
     if {"symbol", "trade_date"}.issubset(frame.columns):
         frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
+        # Handle field alias mappings if provider emitted alternative canonical columns
+        if "value" in contract.canonical_fields and "value" not in frame.columns:
+            for alt in ("close_price", "price", "PX_LAST", "PX_CLOSE"):
+                if alt in frame.columns:
+                    frame["value"] = frame[alt]
+                    break
+        if "close_price" in contract.canonical_fields and "close_price" not in frame.columns:
+            for alt in ("value", "price", "PX_LAST"):
+                if alt in frame.columns:
+                    frame["close_price"] = frame[alt]
+                    break
+
         for field in contract.canonical_fields:
             if field not in frame.columns:
                 frame[field] = pd.NA
-        cols = list(dict.fromkeys(list(contract.canonical_fields)))
-        return frame.loc[:, cols].copy()
 
+        # Deduplicate strictly on the contract's natural key
+        key_cols = [k for k in contract.natural_key if k in frame.columns]
+        if key_cols:
+            frame = frame.drop_duplicates(subset=key_cols, keep="last")
+
+        cols = list(dict.fromkeys(list(contract.natural_key) + list(contract.canonical_fields)))
+        available_cols = [c for c in cols if c in frame.columns]
+        return frame.loc[:, available_cols].copy()
+
+    # Path 2: Frame is a wide matrix indexed by date
     dates = pd.to_datetime(frame.index, errors="coerce")
     if dates.isna().any():
         raise ValueError("provider history index contains invalid dates")
@@ -943,14 +975,30 @@ def _normalize_history(batch: ProviderBatch, contract: DatasetContract) -> pd.Da
             values: dict[str, object] = {}
             for field in fields:
                 values[field] = _provider_value(frame, row_number, symbol, field, batch)
-            for field in fields:
-                row: dict[str, object] = {
-                    "symbol": symbol, "trade_date": trade_date, "field": field,
-                }
+            # If contract uses 1 row per (symbol, date) with value
+            if "field" not in contract.natural_key:
+                row = {"symbol": symbol, "trade_date": trade_date}
                 row.update({name: pd.NA for name in contract.canonical_fields})
                 row.update(values)
+                if "value" in contract.canonical_fields and "value" not in row and values:
+                    row["value"] = next(iter(values.values()))
                 rows.append(row)
-    return pd.DataFrame(rows, columns=list(contract.natural_key) + list(contract.canonical_fields))
+            else:
+                for field in fields:
+                    row = {"symbol": symbol, "trade_date": trade_date, "field": field}
+                    row.update({name: pd.NA for name in contract.canonical_fields})
+                    row.update(values)
+                    rows.append(row)
+
+    df_out = pd.DataFrame(rows)
+    key_cols = [k for k in contract.natural_key if k in df_out.columns]
+    if key_cols:
+        df_out = df_out.drop_duplicates(subset=key_cols, keep="last")
+    target_cols = list(dict.fromkeys(list(contract.natural_key) + list(contract.canonical_fields)))
+    for col in target_cols:
+        if col not in df_out.columns:
+            df_out[col] = pd.NA
+    return df_out.loc[:, target_cols]
 
 
 def _provider_value(

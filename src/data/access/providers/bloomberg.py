@@ -300,32 +300,25 @@ finally:
         if not observations:
             raise ProviderResponseError("Bloomberg response contained no observations")
 
-        # Macro indicators and single-value series expect 1 row per (symbol, trade_date)
-        if "value" in fields:
-            rows = []
-            for (symbol, trade_date), values in observations.items():
-                val = values.get("value", values.get("PX_LAST", pd.NA))
-                rows.append({
-                    "symbol": symbol,
-                    "trade_date": trade_date,
-                    "value": val
-                })
-            df = pd.DataFrame(rows).dropna(subset=["value"])
-            return df.drop_duplicates(subset=["symbol", "trade_date"], keep="last")
-
-        # Standard OHLCV market daily prices datasets expand across canonical fields
+        # Emit raw tabular observations directly; DAO coordinator handles schema projection and key deduplication
         rows: list[dict[str, object]] = []
-        canonical_fields = ("open_price", "high_price", "low_price", "close_price", "volume")
         for (symbol, trade_date), values in observations.items():
-            observation = {
+            row = {
                 "symbol": symbol,
                 "trade_date": trade_date,
-                **{field: values.get(field, pd.NA) for field in canonical_fields},
+                "open_price": values.get("open_price", values.get("PX_OPEN", pd.NA)),
+                "high_price": values.get("high_price", values.get("PX_HIGH", pd.NA)),
+                "low_price": values.get("low_price", values.get("PX_LOW", pd.NA)),
+                "close_price": values.get("close_price", values.get("PX_LAST", pd.NA)),
+                "volume": values.get("volume", values.get("PX_VOLUME", pd.NA)),
+                "value": values.get("value", values.get("PX_LAST", pd.NA)),
             }
-            for field in canonical_fields:
-                rows.append({**observation, "field": field})
-        df = pd.DataFrame(rows)
-        return df.drop_duplicates(subset=["symbol", "trade_date", "field"], keep="last")
+            # Include any extra raw vendor fields verbatim
+            for k, v in values.items():
+                if k not in row:
+                    row[k] = v
+            rows.append(row)
+        return pd.DataFrame(rows)
 
     def bulkref(self, ticker: str, field: str) -> pd.DataFrame:
         """Fetch one Bloomberg bulk reference field through the legacy bridge."""
