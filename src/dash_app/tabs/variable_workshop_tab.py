@@ -142,7 +142,7 @@ def render_chart_explorer(universes, custom_vars):
         
         dbc.Row([
             dbc.Col([
-                html.Label("Select tickers to chart"),
+                dbc.Row([dbc.Col(html.Label("Select tickers to chart", className="fw-bold mb-0"), width="auto"), dbc.Col([dbc.Button("Select All", id="chart-exp-select-all", size="sm", color="link", className="p-0 text-info small me-2 text-decoration-none"), dbc.Button("Clear", id="chart-exp-clear", size="sm", color="link", className="p-0 text-muted small text-decoration-none")], width="auto")], align="center", className="justify-content-between mb-1"),
                 dcc.Dropdown(id="chart-exp-tickers", multi=True, className="text-light")
             ], md=9),
             dbc.Col([
@@ -383,18 +383,25 @@ def load_snapshot(selected_uni):
     Output("chart-exp-tickers", "options"),
     Output("chart-exp-tickers", "value"),
     Input("chart-exp-uni", "value"),
+    Input("chart-exp-select-all", "n_clicks"),
+    Input("chart-exp-clear", "n_clicks"),
     State("workshop-universes-store", "data"),
-    State("workshop-custom-vars-store", "data")
+    State("workshop-custom-vars-store", "data"),
+    State("chart-exp-tickers", "value")
 )
-def update_chart_tickers(selected_uni, universes, custom_vars):
+def update_chart_tickers(selected_uni, select_all_clicks, clear_clicks, universes, custom_vars, current_vals):
+    ctx = dash.callback_context
+    trigger = ctx.triggered[0]["prop_id"].split(".")[0] if ctx.triggered else ""
     if not universes or not custom_vars:
         universes = engine.load_universes()
         custom_vars = engine.load_custom_vars()
-        
     all_tickers = universes.get(selected_uni, []) + [f"[custom] {k}" for k in custom_vars.keys()]
     opts = [{"label": t, "value": t} for t in all_tickers]
+    if trigger == "chart-exp-select-all":
+        return opts, all_tickers
+    elif trigger == "chart-exp-clear":
+        return opts, []
     default_vals = all_tickers[:3] if all_tickers else []
-    
     return opts, default_vals
 
 

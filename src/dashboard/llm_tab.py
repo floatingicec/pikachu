@@ -4,12 +4,52 @@ from src.strategies.central_bank_nlp import get_central_bank_sentiment, get_roll
 from src.core.llm_agent import run_agent, stream_agent, build_messages
 from src.core.llm_providers import build_models_endpoint_url, list_provider_models, load_provider_config
 
+import json
+import os
+
 _HISTORY_KEY = "llm_chat_history"
+CONFIG_FILE_PATH = os.path.join(os.path.dirname(__file__), "llm_config.json")
+
+
+def _save_current_config() -> None:
+    try:
+        config_data = {
+            "provider": st.session_state.get("llm_provider", "openai"),
+            "model": st.session_state.get("llm_model", ""),
+            "temperature": st.session_state.get("llm_temperature", 0.3),
+            "max_tokens": st.session_state.get("llm_max_tokens", 2048),
+            "custom_base_url": st.session_state.get("llm_custom_base_url", ""),
+            "custom_api_key": st.session_state.get("llm_custom_api_key", ""),
+            "custom_agent_mode": st.session_state.get("llm_custom_agent_mode", False),
+            "custom_streaming": st.session_state.get("llm_custom_streaming", False),
+        }
+        with open(CONFIG_FILE_PATH, "w", encoding="utf-8") as f:
+            json.dump(config_data, f, indent=2)
+    except Exception:
+        pass
+
+
+def _load_saved_config() -> None:
+    try:
+        if os.path.exists(CONFIG_FILE_PATH):
+            with open(CONFIG_FILE_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            st.session_state["llm_provider"] = data.get("provider", "openai")
+            st.session_state["llm_model"] = data.get("model", "")
+            st.session_state["llm_temperature"] = data.get("temperature", 0.3)
+            st.session_state["llm_max_tokens"] = data.get("max_tokens", 2048)
+            st.session_state["llm_custom_base_url"] = data.get("custom_base_url", "")
+            st.session_state["llm_custom_api_key"] = data.get("custom_api_key", "")
+            st.session_state["llm_custom_agent_mode"] = data.get("custom_agent_mode", False)
+            st.session_state["llm_custom_streaming"] = data.get("custom_streaming", False)
+    except Exception:
+        pass
 
 
 def _init_chat_state() -> None:
     if _HISTORY_KEY not in st.session_state:
         st.session_state[_HISTORY_KEY] = []
+    _load_saved_config()
 
 
 def _render_chat_history() -> None:
@@ -75,8 +115,9 @@ def _active_provider_block() -> None:
     Render the provider/model/temperature controls and remember them in
     ``st.session_state`` so the chat input below can read them.
     """
-    providers = ["openai", "deepseek", "anthropic", "minimax", "groq", "ollama", "custom"]
+    providers = ["litellm", "openai", "deepseek", "anthropic", "minimax", "groq", "ollama", "custom"]
     provider_labels = {
+        "litellm": "LiteLLM (Universal Gateway)",
         "openai": "OpenAI",
         "deepseek": "DeepSeek",
         "anthropic": "Anthropic",

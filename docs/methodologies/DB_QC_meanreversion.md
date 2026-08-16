@@ -11,7 +11,7 @@ Quantitative Strategist
 trading and analytical models across different asset classes.
 +44-20-754-53460
 In March 2021 we published a report introducing our cross-sectional mean Research Team
-reversion factor and, since then, we have been tracking its performance out-of- Vivek Anand
+reversion factor and, since then, we have been tracking its performance out-of- Vrate Anand
 sample, with index levels available daily on Bloomberg (ticker: DBRPGERU). Clayton Gillespie
 Caio Natividade
 In this new report we expand on our previous work, by describing tweaks both at

@@ -11,7 +11,7 @@ trading and analytical models across different asset classes.
 +44-20-754-53736
 This report presents a framework for using vanilla put options to hedge against tail
 risk. In particular, we cover its measurement, optimisation, and portfolio Research Team
-Vivek Anand
+Vrate Anand
 construction.
 Clayton Gillespie
 Caio Natividade

@@ -27,22 +27,30 @@ class EventStudyEngine:
 
     @staticmethod
     def _normalize_history(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
-        date_column = "trade_date" if "trade_date" in frame.columns else "datetime"
-        if date_column not in frame.columns or "close_price" not in frame.columns:
-            raise ValueError(
-                "Unified DAO history must include trade_date/datetime and close_price."
-            )
-        normalized = frame.copy()
-        if "symbol" in normalized.columns:
-            normalized = normalized[normalized["symbol"] == symbol]
-        normalized[date_column] = pd.to_datetime(normalized[date_column])
-        return (
-            normalized.rename(
-                columns={date_column: "datetime", "close_price": "close"}
-            )
-            .set_index("datetime")
-            .sort_index()[["close"]]
-        )
+        if frame is None or frame.empty:
+            raise ValueError(f"History frame for {symbol} is empty.")
+        if symbol in frame.columns:
+            res = frame[[symbol]].copy()
+            res.columns = ["close"]
+            if not isinstance(res.index, pd.DatetimeIndex):
+                res.index = pd.to_datetime(res.index)
+            return res.dropna().sort_index()
+        if (isinstance(frame.index, pd.DatetimeIndex) or frame.index.name in ("datetime", "trade_date")) and len(frame.columns) == 1:
+            res = frame.copy()
+            res.columns = ["close"]
+            if not isinstance(res.index, pd.DatetimeIndex):
+                res.index = pd.to_datetime(res.index)
+            return res.dropna().sort_index()
+        date_column = "trade_date" if "trade_date" in frame.columns else ("datetime" if "datetime" in frame.columns else None)
+        if date_column is not None:
+            normalized = frame.copy()
+            if "symbol" in normalized.columns:
+                normalized = normalized[normalized["symbol"] == symbol]
+            close_col = next((c for c in ("close_price", "close", "price", "value", "rate", "sett_price") if c in normalized.columns), None)
+            if close_col:
+                normalized[date_column] = pd.to_datetime(normalized[date_column])
+                return normalized.rename(columns={date_column: "datetime", close_col: "close"}).set_index("datetime").sort_index()[["close"]].dropna()
+        raise ValueError(f"Unified DAO history format unrecognized for {symbol}.")
 
     def _market_history(self, symbol: str, start, end) -> tuple[pd.DataFrame, list[str]]:
         result = self._dao.market.history(
@@ -55,52 +63,60 @@ class EventStudyEngine:
         warnings = [warning.message for warning in result.warnings]
         return self._normalize_history(frame, symbol), warnings
 
-    def _get_table_names(self, asset_class: str, ticker: str) -> tuple[str, str]:
+    def _get_table_names(self, asset_class: str, ticker: str) -> tuple[str, str | None]:
         """
         Maps standard asset class ticker keys to database tables: (Spot Table, Roll/Fwd Table)
         """
-        ac = asset_class.lower()
-        t = ticker.upper()
+        ac = (asset_class or "").lower()
+        t = (ticker or "").upper()
 
         if ac == "fx":
             mapping = {
-                "EURUSD": ("EUR Curncy", "fx_carry"),
-                "GBPUSD": ("GBP Curncy", "fx_carry"),
-                "USDJPY": ("JPY Curncy", "fx_carry"),
-                "AUDUSD": ("AUD Curncy", "fx_carry"),
-                "NZDUSD": ("NZD Curncy", "fx_carry"),
-                "USDSGD": ("SGD Curncy", "fx_carry"),
-                "USDKRW": ("KRW Curncy", "fx_carry"),
-                "USDILS": ("ILS Curncy", "fx_carry"),
-                "USDTHB": ("THB Curncy", "fx_carry")
+                "EURUSD": ("EURUSD Curncy", "fx_carry"),
+                "GBPUSD": ("GBPUSD Curncy", "fx_carry"),
+                "USDJPY": ("USDJPY Curncy", "fx_carry"),
+                "AUDUSD": ("AUDUSD Curncy", "fx_carry"),
+                "NZDUSD": ("NZDUSD Curncy", "fx_carry"),
+                "USDSGD": ("USDSGD Curncy", "fx_carry"),
+                "USDKRW": ("USDKRW Curncy", "fx_carry"),
+                "USDILS": ("USDILS Curncy", "fx_carry"),
+                "USDTHB": ("USDTHB Curncy", "fx_carry")
             }
-            return mapping.get(t, (f"{t[:3]} Curncy", "fx_carry"))
+            return mapping.get(t, (f"{t} Curncy", "fx_carry"))
             
         elif ac == "commodities":
             mapping = {
-                "GOLD": ("GC1 Comdty", "GC1 Comdty_1"),
-                "SILVER": ("XAG Curncy", "XAG Curncy_1"),
-                "COPPER": ("HGA Comdty", "HGA Comdty_1"),
-                "ALUMINUM": ("LA1 Comdty", "LA1 Comdty_1"),
-                "CO2": ("CO2 Comdty", "CO2 Comdty_1")
+                "GOLD": ("GC1 Comdty", None),
+                "SILVER": ("SI1 Comdty", None),
+                "COPPER": ("HG1 Comdty", None),
+                "ALUMINUM": ("LA1 Comdty", None),
+                "CO2": ("MO1 Comdty", None)
             }
-            return mapping.get(t, ("GC1 Comdty", "GC1 Comdty_1"))
+            return mapping.get(t, ("GC1 Comdty", None))
+
+        elif ac == "rates":
+            mapping = {
+                "USGG10YR": ("USGG10YR Index", None),
+                "USGG2YR": ("USGG2YR Index", None),
+                "GT10": ("GT10 Govt", None)
+            }
+            return mapping.get(t, (f"{t} Index", None))
 
         elif ac == "equities":
             mapping = {
-                "SPX": ("ES1 Index", "ES1 Index_1"),
-                "NASDAQ": ("NQ1 Index", "NQ1 Index_1"),
-                "HSI": ("HI1 Index", "HI1 Index_1"),
-                "KOSPI": ("KOSPI Index", "KOSPI Index_1")
+                "SPX": ("SPX Index", None),
+                "NASDAQ": ("CCMP Index", None),
+                "HSI": ("HSI Index", None),
+                "KOSPI": ("KOSPI Index", None)
             }
-            return mapping.get(t, ("ES1 Index", "ES1 Index_1"))
+            return mapping.get(t, (f"{t} Index", None))
 
-        return (f"{t} Curncy", f"{t} Curncy_1")
+        return (f"{t} Curncy", None)
 
     def run_event_study(self, 
-                        asset_class: str,
-                        ticker: str, 
-                        trigger_dates: list, 
+                        asset_class: str = "equities",
+                        ticker: str = "SPX", 
+                        trigger_dates: list = None, 
                         direction: str = "long", 
                         holding_months: int = 3,
                         roll_time_cut: str = "5pm_ny") -> dict:
@@ -145,7 +161,7 @@ class EventStudyEngine:
 
         # 2. Load Carry/Roll/Fwd prices based on Asset Class
         carry_df = pd.DataFrame()
-        ac = asset_class.lower()
+        ac = (asset_class or "equities").lower()
         
         if ac == "fx":
             try:
@@ -165,28 +181,27 @@ class EventStudyEngine:
                 warnings.append(
                     f"Carry history is unavailable for {ticker}; roll P&L is excluded."
                 )
-        elif ac in ["commodities", "equities"]:
-            # Roll yield computed from front vs second-month futures spread
-            try:
-                fwd_df, fwd_warnings = self._market_history(
-                    fwd_symbol, query_start, query_end
-                )
-                warnings.extend(fwd_warnings)
-                
-                # Align dates and compute daily spread in points
-                aligned = spot_df.join(fwd_df, lsuffix="_spot", rsuffix="_fwd").dropna()
-                # Carry Bps = (Front - Back) / Front * 365 (backwardation is positive roll)
-                aligned["carry_bps"] = ((aligned["close_spot"] - aligned["close_fwd"]) / aligned["close_spot"]) * 365.0 * 100.0
-                carry_df = aligned[["carry_bps"]].rename_axis("analysis_date")
-            except Exception as e:
-                logger.warning("Unified DAO futures roll failed for %s: %s", ticker, e)
+        elif ac in ["commodities", "equities", "rates"]:
+            if fwd_symbol is not None:
+                try:
+                    fwd_df, fwd_warnings = self._market_history(
+                        fwd_symbol, query_start, query_end
+                    )
+                    warnings.extend(fwd_warnings)
+                    aligned = spot_df.join(fwd_df, lsuffix="_spot", rsuffix="_fwd").dropna()
+                    aligned["carry_bps"] = ((aligned["close_spot"] - aligned["close_fwd"]) / aligned["close_spot"]) * 365.0 * 100.0
+                    carry_df = aligned[["carry_bps"]].rename_axis("analysis_date")
+                except Exception as e:
+                    logger.warning("Unified DAO futures roll failed for %s: %s", ticker, e)
+                    carry_df = pd.DataFrame()
+                    warnings.append(
+                        f"Forward history is unavailable for {ticker}; roll P&L is excluded."
+                    )
+            else:
                 carry_df = pd.DataFrame()
-                warnings.append(
-                    f"Forward history is unavailable for {ticker}; roll P&L is excluded."
-                )
 
         # Direction coefficient
-        dir_coef = 1.0 if direction.lower() == "long" else -1.0
+        dir_coef = 1.0 if (direction or "long").lower() == "long" else -1.0
 
         # Adjust daily roll rates based on target cut timing
         cut_spread_mult = 1.0

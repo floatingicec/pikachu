@@ -66,6 +66,20 @@ UPLOAD_EXTENSIONS = list(SUPPORTED_EXTENSIONS.keys())
 # Availability probes — cached at module level
 # ---------------------------------------------------------------------------
 _PADDLE_AVAILABLE: bool | None = None
+_DOCLING_AVAILABLE: bool | None = None
+
+def _docling_available() -> bool:
+    """True when docling package is importable."""
+    global _DOCLING_AVAILABLE
+    if _DOCLING_AVAILABLE is not None:
+        return _DOCLING_AVAILABLE
+    try:
+        from docling.document_converter import DocumentConverter as _TestDocling  # type: ignore
+        _DOCLING_AVAILABLE = True
+    except Exception:
+        _DOCLING_AVAILABLE = False
+    return _DOCLING_AVAILABLE
+
 
 def _paddle_available() -> bool:
     """True when both pymupdf and paddleocr are importable."""
@@ -82,6 +96,51 @@ def _paddle_available() -> bool:
     except Exception:
         _PADDLE_AVAILABLE = False
     return _PADDLE_AVAILABLE
+
+
+# ---------------------------------------------------------------------------
+# Docling engine (PDF & Research Reports)
+# ---------------------------------------------------------------------------
+class DoclingEngine:
+    """PDF → Markdown via IBM Docling (TableFormer & layout analysis).
+
+    State-of-the-art document intelligence for complex multi-column broker reports
+    (e.g., J.P. Morgan Markets, Goldman Sachs) with nested tables and callout boxes.
+    """
+
+    def __init__(self) -> None:
+        from docling.document_converter import DocumentConverter as _DoclingConverter  # type: ignore
+        self._converter = _DoclingConverter()
+
+    def convert_path(
+        self,
+        path: str | Path,
+        *,
+        page_callback: "((int, int) -> None) | None" = None,
+    ) -> dict:
+        path = Path(path)
+        if not path.exists():
+            return {"success": False, "error": f"File not found: {path}"}
+
+        try:
+            conv_result = self._converter.convert(str(path))
+            full_md = conv_result.document.export_to_markdown()
+            total_pages = getattr(conv_result.document, "num_pages", 1)
+
+            if page_callback:
+                page_callback(total_pages, total_pages)
+
+            return {
+                "success": True,
+                "text": full_md,
+                "pages": total_pages,
+                "engine": "docling",
+                "filename": path.name,
+                "ext": path.suffix.lower(),
+            }
+        except Exception as exc:
+            logger.exception("Docling conversion failed for %s", path)
+            return {"success": False, "error": str(exc)}
 
 
 # ---------------------------------------------------------------------------
@@ -384,24 +443,46 @@ class MarkItDownEngine:
 class DocumentConverter:
     """High-level converter that selects the best backend per file type.
 
+    Priority for PDFs:
+    1. Docling (IBM TableFormer for multi-column broker reports & tables)
+    2. PaddleOCR (PP-StructureV3 for scanned CJK documents)
+    3. MarkItDown (Universal fallback)
+
     Usage
     -----
     >>> conv = DocumentConverter()
     >>> result = conv.convert_path("/path/to/report.pdf")
-    >>> print(result["engine"])   # "paddleocr" or "markitdown"
+    >>> print(result["engine"])   # "docling", "paddleocr", or "markitdown"
     """
 
-    def __init__(self, ocr_lang: str = "ch", force_markitdown: bool = False) -> None:
+    def __init__(
+        self,
+        ocr_lang: str = "ch",
+        force_markitdown: bool = False,
+        preferred_pdf_backend: str = "auto",
+    ) -> None:
         self._force_markitdown = force_markitdown
         self._ocr_lang = ocr_lang
+        self._preferred_pdf_backend = preferred_pdf_backend
         self._markitdown: MarkItDownEngine | None = None
         self._paddle: PaddleOCREngine | None = None
+        self._docling: DoclingEngine | None = None
 
     # --- lazy init ---
     def _get_markitdown(self) -> MarkItDownEngine:
         if self._markitdown is None:
             self._markitdown = MarkItDownEngine()
         return self._markitdown
+
+    def _get_docling(self) -> "DoclingEngine | None":
+        if self._force_markitdown:
+            return None
+        if self._docling is None and _docling_available():
+            try:
+                self._docling = DoclingEngine()
+            except Exception as exc:
+                logger.warning("Docling init failed (%s); using fallback.", exc)
+        return self._docling
 
     def _get_paddle(self) -> "PaddleOCREngine | None":
         if self._force_markitdown:
@@ -420,17 +501,31 @@ class DocumentConverter:
         *,
         page_callback: "((int, int) -> None) | None" = None,
     ) -> dict:
-        """Convert a file to Markdown.  Returns the same dict shape as each engine."""
+        """Convert a file to Markdown. Returns the same dict shape as each engine."""
         ext = Path(file_path).suffix.lower()
         if ext == ".pdf":
-            paddle = self._get_paddle()
-            if paddle is not None:
-                return paddle.convert_path(file_path, page_callback=page_callback)
+            # 1. Try Docling if requested or auto
+            if self._preferred_pdf_backend in ("docling", "auto") and not self._force_markitdown:
+                docling = self._get_docling()
+                if docling is not None:
+                    return docling.convert_path(file_path, page_callback=page_callback)
+
+            # 2. Try PaddleOCR if requested or auto
+            if self._preferred_pdf_backend in ("paddleocr", "auto") and not self._force_markitdown:
+                paddle = self._get_paddle()
+                if paddle is not None:
+                    return paddle.convert_path(file_path, page_callback=page_callback)
+
         # Fallback / non-PDF
         return self._get_markitdown().convert_path(file_path)
 
     def convert_url(self, url: str) -> dict:
         return self._get_markitdown().convert_url(url)
+
+    @property
+    def docling_available(self) -> bool:
+        """True when IBM Docling is present in the environment."""
+        return _docling_available()
 
     @property
     def ocr_available(self) -> bool:
@@ -439,6 +534,12 @@ class DocumentConverter:
 
     @property
     def active_pdf_backend(self) -> str:
-        if not self._force_markitdown and _paddle_available():
-            return "PaddleOCR (PP-StructureV3)"
+        if not self._force_markitdown:
+            if self._preferred_pdf_backend == "docling" and _docling_available():
+                return "Docling (IBM TableFormer)"
+            if _docling_available() and self._preferred_pdf_backend == "auto":
+                return "Docling (IBM TableFormer)"
+            if _paddle_available():
+                return "PaddleOCR (PP-StructureV3)"
         return "MarkItDown"
+

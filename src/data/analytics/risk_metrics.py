@@ -1,6 +1,5 @@
 import numpy as np
 import pandas as pd
-import scipy.stats as stats
 import logging
 from typing import Dict, Any, List, Optional, Union
 
@@ -31,7 +30,7 @@ class RiskMetrics:
         if len(returns) == 0:
             return 0.0
             
-        return -np.percentile(returns, (1 - confidence_level) * 100)
+        return float(-np.percentile(returns, (1 - confidence_level) * 100))
 
     @staticmethod
     def cvar_historical(returns: Union[pd.Series, pd.DataFrame], confidence_level: float = 0.95) -> float:
@@ -56,15 +55,16 @@ class RiskMetrics:
         cvar_returns = returns[returns <= -var_value]
         
         if len(cvar_returns) == 0:
-            return var_value
+            return float(var_value)
             
-        return -cvar_returns.mean()
+        return float(-cvar_returns.mean())
         
     @staticmethod
     def var_parametric(returns: Union[pd.Series, pd.DataFrame], confidence_level: float = 0.95) -> float:
         """
         Calculate Parametric VAR using normal distribution assumption.
         """
+        import scipy.stats as stats
         if isinstance(returns, pd.DataFrame):
             returns = returns.iloc[:, 0]
             
@@ -76,4 +76,5 @@ class RiskMetrics:
         std_dev = np.std(returns)
         z_score = stats.norm.ppf(1 - confidence_level)
         
-        return -(mean + z_score * std_dev)
+        return float(-(mean + z_score * std_dev))
+

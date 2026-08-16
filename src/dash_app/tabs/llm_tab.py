@@ -25,7 +25,7 @@ def _build_agent_config(provider, model, temperature, max_tokens, custom_base_ur
         custom_base_url=custom_base_url, custom_api_key=custom_api_key, agent_mode=agent_mode, streaming=streaming
     )
 
-providers = ['openai', 'deepseek', 'anthropic', 'minimax', 'groq', 'ollama', 'custom']
+providers = ['litellm', 'openai', 'deepseek', 'anthropic', 'minimax', 'groq', 'ollama', 'custom']
 
 def layout():
     return html.Div([

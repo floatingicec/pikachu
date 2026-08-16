@@ -1,4 +1,4 @@
-﻿import os, logging, warnings
+import os, logging, warnings
 from pathlib import Path
 
 try:
@@ -304,7 +304,7 @@ def update_status_indicators(n_intervals):
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 8050))
-    print(f'Serving Dash app on http://0.0.0.0:{port}...')
+    print(f'Serving Dash app on http://0.0.0.0:{port}...', flush=True)
     from werkzeug.serving import make_server
 
     # Use the WSGI server directly so the entrypoint does not emit Flask's

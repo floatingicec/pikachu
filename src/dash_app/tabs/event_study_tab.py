@@ -21,7 +21,8 @@ layout = html.Div([
             dcc.Dropdown(id="ev-asset-class", options=[
                 {"label": "FX", "value": "FX"},
                 {"label": "Commodities", "value": "Commodities"},
-                {"label": "Equities", "value": "Equities"}
+                {"label": "Equities", "value": "Equities"},
+                {"label": "Rates", "value": "Rates"}
             ], value="FX", className="text-dark mb-3"),
             
             html.Label("Ticker"),
@@ -72,6 +73,9 @@ def update_tickers(asset_class):
     elif asset_class == "Commodities":
         opts = ["GOLD", "SILVER", "COPPER", "ALUMINUM", "CO2"]
         return [{"label": t, "value": t} for t in opts], "GOLD"
+    elif asset_class == "Rates":
+        opts = ["USGG10YR", "USGG2YR", "GT10"]
+        return [{"label": t, "value": t} for t in opts], "USGG10YR"
     else:
         opts = ["SPX", "NASDAQ", "HSI", "KOSPI"]
         return [{"label": t, "value": t} for t in opts], "SPX"
@@ -122,10 +126,10 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
     try:
         engine = EventStudyEngine()
         res = engine.run_event_study(
-            asset_class=asset_class,
-            ticker=ticker,
+            asset_class=asset_class or "Equities",
+            ticker=ticker or "SPX",
             trigger_dates=trigger_dates,
-            direction=direction.lower(),
+            direction=(direction or "long").lower(),
             holding_months=horizon,
             roll_time_cut=cut
         )
@@ -199,4 +203,7 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
             table
         ])
     except Exception as e:
-        return dbc.Alert(f"Execution Error: {e}", color="danger")
+        import traceback
+        tb_str = traceback.format_exc()
+        print("CALLBACK ERROR TRACEBACK:\n", tb_str)
+        return dbc.Alert(f"Execution Error: {e}\nTraceback: {tb_str}", color="danger")

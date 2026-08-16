@@ -584,245 +584,12 @@ def render_worksheet_tab():
 
 
 # ============================================================================
-# Tab 3: Data Prep — Variable Workshop
+# Tab Renderers & App Configuration
 # ============================================================================
 
 from src.dashboard.variable_workshop_tab import render_variable_workshop_tab
-
-
-
-# ============================================================================
-# Tab 3b: QuantLib Pricer & Curve Builder
-# ============================================================================
-
 from src.dashboard.quantlib_tab import render_quantlib_tab
-
-
-# ============================================================================
-# Tab 4: Data Analysis
-# ============================================================================
-
-@st.fragment
-def render_data_analysis_tab():
-    """Render the Data Analysis tab."""
-    st.title("📊 Data Analysis")
-    st.markdown("Analyze data using s_data_analysis functions")
-    
-    # Data input
-    st.subheader("1. Load Data")
-    
-    data_source = st.radio("Data Source", ["Database (Fast)", "Sample Data", "Upload CSV"], key="da_source")
-    
-    df = None
-    
-    # Database source - fast loading from MariaDB
-    if data_source == "Database (Fast)":
-        with st.expander("📂 Select from Database", expanded=True):
-            tables_dict = get_cached_tables()
-            
-            col_db1, col_db2 = st.columns(2)
-            with col_db1:
-                selected_db = st.selectbox("Database", list(tables_dict.keys()), key="da_db")
-            with col_db2:
-                tables = tables_dict.get(selected_db, [])
-                selected_table = st.selectbox("Table", tables, key="da_table") if tables else st.warning("No tables")
-            
-            if tables and selected_table:
-                col_load1, col_load2 = st.columns(2)
-                with col_load1:
-                    limit = st.number_input("Rows to load", 100, 10000, 2000, key="da_limit")
-                with col_load2:
-                    if st.button("Load from Database", key="load_da_db"):
-                        with st.spinner(f"Loading {selected_table}..."):
-                            df = load_data_from_db(selected_db, selected_table, limit)
-                        if not df.empty:
-                            st.session_state.da_data = df
-                            st.session_state.da_source_val = f"{selected_db}.{selected_table}"
-                            st.success(f"Loaded {len(df)} rows from {selected_db}.{selected_table}")
-
-                if st.session_state.get("da_data") is not None and st.session_state.get("da_source_val") == f"{selected_db}.{selected_table}":
-                    st.info(f"✓ Using cached data: {len(st.session_state.da_data)} rows")
-                    df = st.session_state.da_data
-    
-    elif data_source == "Sample Data":
-        @st.cache_data
-        def load_sample_data():
-            from src.dashboard.engines.data_analysis_engine import DataAnalysisEngine
-            engine = DataAnalysisEngine()
-            return engine.generate_sample_data()
-        df = load_sample_data()
-    else:
-        uploaded = st.file_uploader("Upload CSV", type="csv", key="da_upload")
-        if uploaded:
-            @st.cache_data
-            def load_uploaded_csv(uploaded_file):
-                df_up = pd.read_csv(uploaded_file)
-                if 'datetime' in df_up.columns:
-                    df_up['datetime'] = pd.to_datetime(df_up['datetime'])
-                    df_up = df_up.set_index('datetime')
-                return df_up
-            df = load_uploaded_csv(uploaded)
-    
-    if df is not None:
-        # PERFORMANCE FIX (Issue #6): Use proper dataframe pagination via column config
-        # This prevents Streamlit from trying to load 10,000+ DOM elements at once.
-        st.dataframe(
-            df, 
-            width='stretch', 
-            height=300, # Constrains height to enforce virtual scrolling
-        )
-        
-        # Analysis options
-        st.subheader("2. Select Analysis")
-        
-        analysis_type = st.selectbox(
-            "Analysis Type",
-            [
-                "Risk Scoring (VAR)",
-                "Bubble Detection",
-                "Historical Event Analysis",
-                "Momentum Analysis",
-                "Stress Test"
-            ]
-        )
-        
-        if analysis_type == "Risk Scoring (VAR)":
-            st.subheader("VAR Risk Scoring")
-            
-            col1, col2 = st.columns(2)
-            with col1:
-                periods = st.multiselect("Lookback Periods", [1, 5, 10, 20, 60], default=[5, 20])
-            with col2:
-                confidence = st.slider("Confidence Level", 0.90, 0.99, 0.95)
-            
-            if st.button("Calculate Risk Scores"):
-                with st.spinner("Calculating Risk Scores..."):
-                    try:
-                        from src.dashboard.engines.data_analysis_engine import DataAnalysisEngine
-                        engine = DataAnalysisEngine()
-                        result = engine.run_risk_scoring(df, periods, confidence)
-                        st.dataframe(result, width='stretch')
-                        
-                        # Visualize
-                        fig = go.Figure()
-                        fig.add_trace(go.Bar(
-                            x=result.index,
-                            y=result['VAR'],
-                            name='VAR Components'
-                        ))
-                        fig.update_layout(
-                            title="Risk Metrics", 
-                            template="plotly_white", 
-                            paper_bgcolor="rgba(0,0,0,0)", 
-                            plot_bgcolor="rgba(0,0,0,0)",
-                            margin=dict(l=20, r=20, t=40, b=20)
-                        )
-                        st.plotly_chart(fig, width='stretch')
-                    except Exception as e:
-                        st.error(f"Error calculating Risk Scores: {e}")
-        
-        elif analysis_type == "Bubble Detection":
-            st.subheader("Market Bubble Detection")
-            st.info("Bubble detection has been migrated to src/strategies/implementations")
-            try:
-                from src.strategies.implementations.bubble_detection import run_bubble_detection
-                if st.button("Run Bubble Detection"):
-                    with st.spinner("Running bubble detection..."):
-                        res = run_bubble_detection(df)
-                        st.dataframe(res, width='stretch')
-            except ImportError:
-                st.error("Bubble detection module not found in src/strategies/implementations/bubble_detection.py")
-        
-        elif analysis_type == "Historical Event Analysis":
-            st.subheader("Historical Event Analysis")
-            
-            # Simulated event dates
-            event_dates = st.text_input("Event Dates (YYYY-MM-DD, comma separated)", 
-                                        "2023-06-01, 2023-09-01, 2023-12-01")
-            
-            period = st.text_input("Period (e.g., [-3,-1,0,1,3,5,10])", "[-3,-1,0,1,3,5,10]")
-            
-            mode = st.selectbox("Mode", ["A", "M", "C", "SD"])
-            
-            if st.button("Run Analysis"):
-                try:
-                    from src.dashboard.engines.data_analysis_engine import DataAnalysisEngine
-                    engine = DataAnalysisEngine()
-                    dates_list = [d.strip() for d in event_dates.split(',')]
-                    result = engine.run_historical_event_analysis(df, dates_list, ast.literal_eval(period), mode)
-                    st.dataframe(result, width='stretch')
-                except Exception as e:
-                    st.error(f"Error: {e}")
-        
-        elif analysis_type == "Momentum Analysis":
-            st.subheader("Momentum Analysis")
-            
-            col1, col2, col3 = st.columns(3)
-            with col1:
-                lb = st.number_input("Lookback", 500, 5000, 2500)
-            with col2:
-                zlb = st.number_input("Z-Lookback", 50, 500, 252)
-            with col3:
-                avg = st.selectbox("Average Type", ["S", "E"])
-            
-            if st.button("Calculate Momentum"):
-                try:
-                    from src.dashboard.engines.data_analysis_engine import DataAnalysisEngine
-                    engine = DataAnalysisEngine()
-                    result_css = engine.run_momentum_analysis(df, lb, zlb, avg)
-                    
-                    st.subheader("Cross-Sectional Z-Score")
-                    st.dataframe(result_css.tail(20), width='stretch')
-                    
-                    # Chart
-                    if not result_css.empty:
-                        fig = go.Figure()
-                        for col in result_css.columns[:5]:
-                            fig.add_trace(go.Scatter(
-                                x=result_css.index,
-                                y=result_css[col],
-                                name=col
-                            ))
-                        fig.update_layout(title="Momentum Signals", template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-                        st.plotly_chart(fig, width='stretch')
-                except Exception as e:
-                    st.error(f"Error: {e}")
-        
-        elif analysis_type == "Stress Test":
-            st.subheader("Stress Test")
-            
-            shocks = st.text_input("Shock Percentages (comma separated)", "-5, -10, -15, -20, -25")
-            
-            if st.button("Run Stress Test"):
-                try:
-                    from src.dashboard.engines.data_analysis_engine import DataAnalysisEngine
-                    engine = DataAnalysisEngine()
-                    shock_list = [float(s.strip()) for s in shocks.split(',')]
-                    result = engine.run_stress_test(df, shock_list)
-                    st.dataframe(result, width='stretch')
-                    
-                    # Visualize
-                    fig = go.Figure()
-                    fig.add_trace(go.Bar(
-                        x=result['shock_pct'],
-                        y=result['loss_amount'],
-                        marker_color=['red' if x < 0 else 'green' for x in result['shock_pct']]
-                    ))
-                    fig.update_layout(title="Stress Test Results",
-                                     xaxis_title="Shock %",
-                                     yaxis_title="Loss Amount",
-                                     template="plotly_white",
-                                     paper_bgcolor="rgba(0,0,0,0)",
-                                     plot_bgcolor="rgba(0,0,0,0)")
-                    st.plotly_chart(fig, width='stretch')
-                except Exception as e:
-                    st.error(f"Error: {e}")
-
-
-# ============================================================================
-# New Tabs (Monte Carlo, Scenario Strategy, LLM Assistant)
-# ============================================================================
-
+from src.dashboard.data_analysis_tab import render_data_analysis_tab
 from src.dashboard.monte_carlo_tab import render_monte_carlo_tab
 from src.dashboard.scenario_tab import render_scenario_tab
 from src.dashboard.fxvol_tab import render_fxvol_tab
@@ -831,25 +598,6 @@ from src.dashboard.vol_lab_tab import render_vol_lab_tab
 from src.dashboard.quantamental_tab import render_quantamental_tab
 from src.dashboard.trade_scanner_tab import render_trade_scanner_tab
 from src.dashboard.event_study_tab import render_event_study_tab
-
-
-# ============================================================================
-# Main App
-# ============================================================================
-
-def load_css():
-    """Load custom CSS from assets file."""
-    css_path = os.path.join(os.path.dirname(__file__), "assets", "styles.css")
-    try:
-        with open(css_path, "r", encoding="utf-8") as f:
-            st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
-    except Exception as e:
-        logger.error(f"Failed to load CSS: {e}")
-
-load_css()
-
-from src.dashboard.theme_manager import get_theme_names, build_theme_css, DEFAULT_THEME
-
 from src.dashboard.llm_tab import render_llm_agent_tab
 from src.dashboard.kronos_tab import render_kronos_tab
 from src.dashboard.obsidian_tab import render_obsidian_tab
@@ -872,7 +620,20 @@ from src.dashboard.equity_tab import render_equity_tab
 from src.dashboard.trade_expression_tab import render_trade_expression_tab
 from src.dashboard.trade_idea_funnel_tab import render_trade_idea_funnel_tab
 from src.dashboard.korea_flows_tab import render_korea_flows_tab
+from src.dashboard.trade_scoring_tab import render_trade_scoring_tab
 
+def load_css():
+    """Load custom CSS from assets file."""
+    css_path = os.path.join(os.path.dirname(__file__), "assets", "styles.css")
+    try:
+        with open(css_path, "r", encoding="utf-8") as f:
+            st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
+    except Exception as e:
+        logger.error(f"Failed to load CSS: {e}")
+
+load_css()
+
+from src.dashboard.theme_manager import get_theme_names, build_theme_css, DEFAULT_THEME
 
 SECTIONS = [
     ("🗄️ DATA HUB", None),
@@ -900,6 +661,7 @@ SECTIONS = [
     ("📸 Vision Quant",        "vision_quant"),
     ("🔮 PLANNING",            None),
     ("🔮 Scenario Planner",   "scenario"),
+    ("🎯 Trade Scoring",      "trade_scoring"),
     (">> FX Trade Scanner", "trade_scanner"),
     ("🎯 Event Study Analyzer", "event_study"),
     ("📅 Bond Issuance",      "bond_issuance"),
@@ -952,7 +714,7 @@ def _realign_sections(sections):
         ("ANALYSIS: MARKET EVIDENCE", None),
         *entries("data_analysis", "cross_asset", "positioning", "event_study", "bond_issuance", "seasonality", "vision_quant"),
         ("PLANNING: IDEA SOURCING", None),
-        *entries("trade_scanner", "signal_radar", "playbook"),
+        *entries("trade_scoring", "trade_scanner", "signal_radar", "playbook"),
         ("PLANNING: TRADE DESIGN & RISK", None),
         ("Trade Idea Funnel", "trade_funnel"),
         *entries("trade_expression", "quantlib", "scenario", "riskv", "monte_carlo"),
@@ -1014,6 +776,7 @@ SECTION_TITLES = {
     "fx_carry":    "💱 FX Carry Model",
     "demark":      "📈 DeMark",
     "cbbc":        "🐂 CBBC",
+    "trade_scoring": "🎯 Trade Scoring",
 }
 
 def _render_section(section: str):
@@ -1048,6 +811,8 @@ def _render_section(section: str):
         render_trade_idea_funnel_tab()
     elif section == "trade_expression":
         render_trade_expression_tab()
+    elif section == "trade_scoring":
+        render_trade_scoring_tab()
     elif section == "trade_scanner":
         render_trade_scanner_tab()
     elif section == "event_study":

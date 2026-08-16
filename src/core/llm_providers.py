@@ -41,10 +41,12 @@ class ProviderConfig:
     max_tokens: int = 2048
     agent_mode: bool = True
     streaming: bool = True
+    fallbacks: List[str] = field(default_factory=list)
 
 
 # Default model lists per provider
 PROVIDER_MODELS: Dict[str, List[str]] = {
+    "litellm":   ["anthropic/claude-3-5-sonnet-20241022", "openai/gpt-4o", "openai/gpt-4o-mini", "deepseek/deepseek-chat", "deepseek/deepseek-reasoner", "gemini/gemini-2.0-flash", "gemini/gemini-1.5-pro", "groq/llama-3.3-70b-versatile", "minimax/MiniMax-M2.7", "ollama/llama3.2", "ollama/qwen2.5"],
     "openai":    ["claude-sonnet-4-6", "claude-opus-4-6", "gpt-oss-120b-medium", "gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo"],
     "anthropic": ["claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022", "claude-3-opus-20240229"],
     "gemini":    ["gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash"],
@@ -56,6 +58,7 @@ PROVIDER_MODELS: Dict[str, List[str]] = {
 }
 
 PROVIDER_BASE_URLS: Dict[str, str] = {
+    "litellm":   "",
     "openai":    "https://api.openai.com/v1",
     "anthropic": "",   # uses anthropic SDK directly
     "gemini":    "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -70,12 +73,14 @@ PROVIDER_BASE_URLS: Dict[str, str] = {
 def load_provider_config(provider: str, model: str = "",
                          temperature: float = 0.3, max_tokens: int = 2048,
                          custom_base_url: str = "", custom_api_key: str = "",
-                         agent_mode: bool = True, streaming: bool = True) -> ProviderConfig:
+                         agent_mode: bool = True, streaming: bool = True,
+                         fallbacks: Optional[List[str]] = None) -> ProviderConfig:
     """Build a ProviderConfig from environment variables.
 
     For 'custom' provider, use custom_base_url and custom_api_key overrides.
     """
     env_keys = {
+        "litellm":   "LITELLM_API_KEY",
         "openai":    "OPENAI_API_KEY",
         "anthropic": "ANTHROPIC_API_KEY",
         "gemini":    "GEMINI_API_KEY",
@@ -100,10 +105,11 @@ def load_provider_config(provider: str, model: str = "",
             max_tokens=max_tokens,
             agent_mode=agent_mode,
             streaming=streaming,
+            fallbacks=fallbacks or [],
         )
 
     key_env = env_keys.get(provider, "")
-    api_key = os.getenv(key_env, "") if key_env else "ollama"
+    api_key = os.getenv(key_env, "") if key_env else ("ollama" if provider == "ollama" else "")
 
     url_env = env_urls.get(provider, "")
     base_url = os.getenv(url_env, PROVIDER_BASE_URLS.get(provider, "")) if url_env else PROVIDER_BASE_URLS.get(provider, "")
@@ -116,8 +122,9 @@ def load_provider_config(provider: str, model: str = "",
         model=model or default_model,
         temperature=temperature,
         max_tokens=max_tokens,
-        agent_mode=True,
-        streaming=True,
+        agent_mode=agent_mode,
+        streaming=streaming,
+        fallbacks=fallbacks or [],
     )
 
 
@@ -504,6 +511,130 @@ class AnthropicProvider(BaseProvider):
         return ""
 
 
+
+# ---------------------------------------------------------------------------
+# LiteLLM Universal Gateway Provider
+# ---------------------------------------------------------------------------
+
+class LiteLLMProvider(BaseProvider):
+    """
+    LiteLLM Universal Gateway Provider.
+    Routes requests across 100+ LLMs with unified tool calling and automatic fallback support.
+    """
+
+    def __init__(self, config: ProviderConfig):
+        super().__init__(config)
+        self.fallbacks = config.fallbacks or []
+
+    def supports_native_tools(self) -> bool:
+        return True
+
+    def _prepare_messages(self, messages: List[Dict]) -> List[Dict]:
+        cleaned = []
+        for msg in messages:
+            item = {}
+            for k in ["role", "content", "name", "tool_calls", "tool_call_id"]:
+                if k in msg:
+                    val = msg[k]
+                    if val is not None:
+                        if k == "tool_calls" and isinstance(val, list) and len(val) == 0:
+                            continue
+                        item[k] = val
+            if item.get("role") == "assistant":
+                if ("content" not in item or item["content"] is None or item["content"] == "") and "tool_calls" not in item:
+                    continue
+            elif item.get("role") in ["user", "system", "tool"]:
+                if "content" not in item or item["content"] is None:
+                    item["content"] = ""
+            if item:
+                cleaned.append(item)
+        return cleaned
+
+    def chat_completion(
+        self,
+        messages: List[Dict],
+        tools: Optional[List[Dict]] = None,
+        stream: bool = False,
+    ) -> Any:
+        try:
+            import litellm
+            litellm.telemetry = False
+            litellm.drop_params = True
+        except ImportError:
+            raise RuntimeError(
+                "litellm package is not installed. Run `pip install litellm` to use LiteLLMProvider."
+            )
+
+        kwargs: Dict[str, Any] = {
+            "model": self.config.model,
+            "messages": self._prepare_messages(messages),
+            "temperature": self.config.temperature,
+            "max_tokens": self.config.max_tokens,
+            "stream": stream,
+        }
+        if self.config.api_key:
+            kwargs["api_key"] = self.config.api_key
+        if self.config.base_url:
+            kwargs["api_base"] = self.config.base_url
+        if tools:
+            kwargs["tools"] = tools
+        if self.fallbacks:
+            kwargs["fallbacks"] = self.fallbacks
+
+        return litellm.completion(**kwargs)
+
+    def stream_chat_completion(
+        self,
+        messages: List[Dict],
+        tools: Optional[List[Dict]] = None,
+    ) -> Generator[str, None, None]:
+        response = self.chat_completion(messages, tools=tools, stream=True)
+        for chunk in response:
+            if hasattr(chunk, "choices") and chunk.choices:
+                delta = chunk.choices[0].delta
+                if hasattr(delta, "content") and delta.content:
+                    yield delta.content
+
+    def parse_tool_calls(self, response: Any) -> List[ToolCall]:
+        tool_calls: List[ToolCall] = []
+        if not response or not hasattr(response, "choices") or not response.choices:
+            return tool_calls
+
+        message = response.choices[0].message
+        raw_tool_calls = getattr(message, "tool_calls", None)
+        if not raw_tool_calls:
+            return tool_calls
+
+        for tc in raw_tool_calls:
+            try:
+                tc_id = getattr(tc, "id", "") or (tc.get("id") if isinstance(tc, dict) else "")
+                func = getattr(tc, "function", None) or (tc.get("function") if isinstance(tc, dict) else None)
+                if func is None:
+                    continue
+                name = getattr(func, "name", "") or (func.get("name") if isinstance(func, dict) else "")
+                args_raw = getattr(func, "arguments", "{}") or (func.get("arguments") if isinstance(func, dict) else "{}")
+                args = json.loads(args_raw) if isinstance(args_raw, str) else (args_raw or {})
+                tool_calls.append(ToolCall(name=name, args=args, call_id=tc_id))
+            except Exception:
+                pass
+
+        return tool_calls
+
+    def format_tool_result(self, result: ToolResult) -> Dict[str, Any]:
+        return {
+            "role": "tool",
+            "tool_call_id": result.call_id or "call_0",
+            "content": result.content,
+        }
+
+    def extract_text(self, response: Any) -> str:
+        if not response or not hasattr(response, "choices") or not response.choices:
+            return ""
+        message = response.choices[0].message
+        content = getattr(message, "content", "")
+        return content or ""
+
+
 # ---------------------------------------------------------------------------
 # Provider factory
 # ---------------------------------------------------------------------------
@@ -511,6 +642,8 @@ class AnthropicProvider(BaseProvider):
 def get_provider(config: ProviderConfig) -> BaseProvider:
     if config.provider == "anthropic":
         return AnthropicProvider(config)
+    if config.provider == "litellm":
+        return LiteLLMProvider(config)
     # All others use OpenAI-compatible endpoint
     return OpenAICompatProvider(config)
 

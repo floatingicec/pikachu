@@ -10,7 +10,7 @@ Abstract Quantitative Strategist
 This is the forty-seventh edition of our Quantcraft series. This periodical outlines +44-20-754-59728
 new trading and analytical models across different asset classes.
 We propose a general framework for continuous research and development of Research Team
-directional investment strategies in intraday space. The framework was developed Vivek Anand
+directional investment strategies in intraday space. The framework was developed Vrate Anand
 on top of one of our earlier papers that tackled a prior-free top-down analysis of Clayton Gillespie
 intraday momentum and reversal patterns: would it be possible to identify top time Caio Natividade
 series patterns - momentum or reversal - via data mining?

@@ -1,9 +1,12 @@
 import dash
-from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+from dash import html, dcc, dash_table
+from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
 from datetime import date
+
+from src.dash_app.app import app
 from src.dashboard.utils import _load_universes
 from src.strategies.seasonality_scanner import SeasonalityScanner, pick_best_per_ticker
 
@@ -17,16 +20,16 @@ def _create_briefing_layout():
     return html.Div([
         dbc.Row([
             dbc.Col([
-                html.Label("Universe"),
-                dbc.Select(id="seas-briefing-uni", options=[{"label": u, "value": u} for u in uni_names], value=uni_names[0] if uni_names else None)
+                html.Label("Universe", className="fw-semibold text-light mb-1"),
+                dbc.Select(id="seas-briefing-uni", options=[{"label": u, "value": u} for u in uni_names], value=uni_names[0] if uni_names else None, className="bg-dark text-light border-secondary")
             ], width=4),
             dbc.Col([
-                html.Label("Rank by"),
-                dbc.Select(id="seas-briefing-rank", options=[{"label": r, "value": r} for r in _RANK_OPTIONS], value="Sharpe")
+                html.Label("Rank by", className="fw-semibold text-light mb-1"),
+                dbc.Select(id="seas-briefing-rank", options=[{"label": r, "value": r} for r in _RANK_OPTIONS], value="Sharpe", className="bg-dark text-light border-secondary")
             ], width=4),
             dbc.Col([
-                dbc.Button("🔄 Refresh", id="seas-briefing-refresh-btn", color="primary", className="mt-4")
-            ], width=2)
+                dbc.Button("🔄 Refresh", id="seas-briefing-refresh-btn", color="primary", className="mt-4 fw-semibold")
+            ], width=4)
         ], className="mb-4"),
         
         dcc.Loading([
@@ -41,29 +44,36 @@ def _create_workbench_layout():
     return html.Div([
         dbc.Row([
             dbc.Col([
-                html.Label("Universe"),
-                dbc.Select(id="seas-wb-uni", options=[{"label": u, "value": u} for u in uni_names], value=uni_names[0] if uni_names else None),
-                html.Label("Tickers", className="mt-2"),
-                dcc.Dropdown(id="seas-wb-tickers", multi=True)
+                html.Label("Universe", className="fw-semibold text-light mb-1"),
+                dbc.Select(id="seas-wb-uni", options=[{"label": u, "value": u} for u in uni_names], value=uni_names[0] if uni_names else None, className="bg-dark text-light border-secondary mb-2"),
+                dbc.Row([
+                    dbc.Col(html.Label("Tickers", className="fw-bold text-light mb-0 mt-2"), width="auto"),
+                    dbc.Col([
+                        dbc.Button("Select All", id="seas-wb-select-all", size="sm", color="link", className="p-0 text-info small me-2 text-decoration-none mt-2"),
+                        dbc.Button("Clear", id="seas-wb-clear", size="sm", color="link", className="p-0 text-muted small text-decoration-none mt-2")
+                    ], width="auto")
+                ], align="center", className="justify-content-between mb-1"),
+                dcc.Dropdown(id="seas-wb-tickers", multi=True, className="text-dark")
             ], width=6),
             dbc.Col([
-                html.Label("Windows"),
+                html.Label("Windows", className="fw-semibold text-light mb-1"),
                 dbc.Checklist(
                     id="seas-wb-windows",
                     options=[
-                        {"label": "7d", "value": 7},
-                        {"label": "14d", "value": 14},
-                        {"label": "30d", "value": 30}
+                        {"label": " 7d", "value": 7},
+                        {"label": " 14d", "value": 14},
+                        {"label": " 30d", "value": 30}
                     ],
                     value=[7, 14, 30],
                     inline=True,
-                    className="mb-2"
+                    className="mb-2 text-light"
                 ),
                 dbc.InputGroup([
-                    dbc.InputGroupText("Custom (days)"),
-                    dbc.Input(id="seas-wb-custom", type="number", min=3, max=90, value=21),
+                    dbc.InputGroupText("Custom (days)", className="bg-dark text-light border-secondary"),
+                    dbc.Input(id="seas-wb-custom", type="number", min=3, max=90, value=21, className="bg-dark text-light border-secondary"),
                     dbc.InputGroupText(
-                        dbc.Checkbox(id="seas-wb-use-custom", value=False, label=" Include")
+                        dbc.Checkbox(id="seas-wb-use-custom", value=False, label=" Include"),
+                        className="bg-dark text-light border-secondary"
                     )
                 ])
             ], width=6)
@@ -71,41 +81,38 @@ def _create_workbench_layout():
         
         dbc.Row([
             dbc.Col([
-                html.Label("Min Hit Rate"),
+                html.Label("Min Hit Rate", className="fw-semibold text-light mb-1"),
                 dcc.Slider(id="seas-wb-hit", min=0.50, max=0.95, step=0.05, value=0.65, marks={0.5:"50%", 0.95:"95%"})
             ], width=4),
             dbc.Col([
-                html.Label("Min Years"),
+                html.Label("Min Years", className="fw-semibold text-light mb-1"),
                 dcc.Slider(id="seas-wb-years", min=2, max=5, step=1, value=3, marks={2:"2", 5:"5"})
             ], width=4),
             dbc.Col([
-                html.Label("Rank by"),
-                dbc.Select(id="seas-wb-rank", options=[{"label": r, "value": r} for r in _RANK_OPTIONS], value="Sharpe")
+                html.Label("Rank by", className="fw-semibold text-light mb-1"),
+                dbc.Select(id="seas-wb-rank", options=[{"label": r, "value": r} for r in _RANK_OPTIONS], value="Sharpe", className="bg-dark text-light border-secondary")
             ], width=4)
         ], className="mb-4"),
         
-        dbc.Button("▶ Run Scan", id="seas-wb-run-btn", color="primary", className="mb-4"),
+        dbc.Button("▶ Run Scan", id="seas-wb-run-btn", color="primary", className="mb-4 fw-semibold"),
         
         dcc.Loading([
             html.Div(id="seas-wb-output")
         ])
     ])
 
-def layout():
-    return dbc.Container([
-        html.H2("🎯 Seasonality Scanner", className="mb-4 text-primary"),
-        html.P("Scan for historical seasonal trends using defined universes.", className="lead text-muted"),
-        
-        dbc.Tabs([
-            dbc.Tab(label="Briefing Panel", tab_id="seasonality-briefing-tab", children=[html.Div(_create_briefing_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Manual Workbench", tab_id="seasonality-workbench-tab", children=[html.Div(_create_workbench_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-        ], active_tab="seasonality-briefing-tab")
-    ], fluid=True, className="mt-4")
+layout = dbc.Container([
+    html.H2("🎯 Seasonality Scanner", className="mb-2 text-primary fw-bold"),
+    html.P("Scan for historical seasonal trends using defined universes.", className="lead text-muted mb-4"),
+    
+    dbc.Tabs([
+        dbc.Tab(label="Briefing Panel", tab_id="seasonality-briefing-tab", children=[html.Div(_create_briefing_layout(), className="p-3 border border-secondary border-top-0 rounded-bottom bg-dark")]),
+        dbc.Tab(label="Manual Workbench", tab_id="seasonality-workbench-tab", children=[html.Div(_create_workbench_layout(), className="p-3 border border-secondary border-top-0 rounded-bottom bg-dark")]),
+    ], active_tab="seasonality-briefing-tab")
+], fluid=True, className="mt-3")
 
 
-# --- Callbacks ---
-
-@callback(
+@app.callback(
     Output("seas-briefing-output", "children"),
     Input("seas-briefing-refresh-btn", "n_clicks"),
     State("seas-briefing-uni", "value"),
@@ -131,80 +138,56 @@ def run_briefing_scan(n_clicks, uni, rank_col):
     if df.empty:
         return html.Div("No seasonal signals found for this universe and threshold settings.", className="text-info")
         
-    # Active & Upcoming
-    active_children = []
-    visible = df[df["Status"].isin(["Active", "Upcoming"])].copy()
-    if visible.empty:
-        active_children.append(html.P("No Active or Upcoming signals right now.", className="text-muted"))
-    else:
-        cols_show = ["Ticker", "Dir", "Window", "Hit%", rank_col, "Status"]
-        tabs_children = []
-        for window in _BRIEFING_WINDOWS:
-            sub = visible[visible["window_days"] == window].sort_values(rank_col, ascending=False)
-            if sub.empty:
-                tabs_children.append(dbc.Tab(label=f"{window}d", children=[html.P("No signals for this window.", className="p-3 text-muted")]))
-            else:
-                table = dash_table.DataTable(
-                    data=sub[cols_show].to_dict('records'),
-                    columns=[{"name": i, "id": i} for i in cols_show],
-                    style_table={'overflowX': 'auto'},
-                    style_cell={'textAlign': 'left'},
-                    style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-                    style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
-                    style_data_conditional=[
-                        {'if': {'filter_query': '{Status} = "Active"', 'column_id': 'Status'}, 'color': '#00c853'},
-                        {'if': {'filter_query': '{Status} = "Upcoming"', 'column_id': 'Status'}, 'color': '#ff9800'},
-                        {'if': {'filter_query': '{Status} = "Past"', 'column_id': 'Status'}, 'color': '#9e9e9e'},
-                        {'if': {'filter_query': '{Dir} = "Long"', 'column_id': 'Dir'}, 'color': '#00c853'},
-                        {'if': {'filter_query': '{Dir} = "Short"', 'column_id': 'Dir'}, 'color': '#ff1744'},
-                    ]
-                )
-                tabs_children.append(dbc.Tab(label=f"{window}d", children=[html.Div(table, className="p-3")]))
+    cols_show = ["Ticker", "Dir", "Window", "Hit%", rank_col, "Status"]
+    tabs_children = []
+    for window in _BRIEFING_WINDOWS:
+        sub = df[df["window_days"] == window].sort_values(rank_col, ascending=False)
+        if sub.empty:
+            tabs_children.append(dbc.Tab(label=f"{window}d", children=[html.P("No signals for this window.", className="p-3 text-muted")]))
+            continue
+            
+        table = dash_table.DataTable(
+            data=sub.to_dict('records'),
+            columns=[{"name": i, "id": i} for i in sub.columns if i in cols_show or i in ["Ticker", "Dir", "Hit%", "Sharpe", "mean_ret", "Status"]],
+            style_table={'overflowX': 'auto'},
+            style_cell={'textAlign': 'left', 'backgroundColor': '#111111', 'color': 'white', 'padding': '8px'},
+            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+        )
+        tabs_children.append(dbc.Tab(label=f"{window}d", children=[html.Div(table, className="p-3")]))
         
-        active_children.append(dbc.Tabs(tabs_children))
-        
-    # Best per ticker
-    best = pick_best_per_ticker(df, rank_col)
-    cols_best = ["Ticker", "Dir", "window_days", "Window", "Hit%", "Sharpe", "Sortino", "Calmar", "Status"]
-    
-    best_table = dash_table.DataTable(
-        data=best[cols_best].to_dict('records'),
-        columns=[{"name": i, "id": i} for i in cols_best],
-        style_table={'overflowX': 'auto'},
-        style_cell={'textAlign': 'left'},
-        style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-        style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
-        style_data_conditional=[
-            {'if': {'filter_query': '{Status} = "Active"', 'column_id': 'Status'}, 'color': '#00c853'},
-            {'if': {'filter_query': '{Status} = "Upcoming"', 'column_id': 'Status'}, 'color': '#ff9800'},
-            {'if': {'filter_query': '{Dir} = "Long"', 'column_id': 'Dir'}, 'color': '#00c853'},
-            {'if': {'filter_query': '{Dir} = "Short"', 'column_id': 'Dir'}, 'color': '#ff1744'},
-        ]
-    )
-
     return html.Div([
-        html.H4("📅 Active & Upcoming"),
-        html.Div(active_children, className="mb-4"),
-        html.H4("🏆 Best Setup Per Ticker"),
-        html.Div(best_table)
+        html.H5("Active Seasonal Signals", className="mb-3 text-light"),
+        dbc.Tabs(tabs_children)
     ])
 
 
-@callback(
+@app.callback(
     Output("seas-wb-tickers", "options"),
     Output("seas-wb-tickers", "value"),
-    Input("seas-wb-uni", "value")
+    Input("seas-wb-uni", "value"),
+    Input("seas-wb-select-all", "n_clicks"),
+    Input("seas-wb-clear", "n_clicks"),
+    State("seas-wb-tickers", "value")
 )
-def update_wb_tickers(uni):
+def update_wb_tickers(uni, select_all_clicks, clear_clicks, current_tickers):
+    ctx = dash.callback_context
+    trigger = ctx.triggered[0]["prop_id"].split(".")[0] if ctx.triggered else ""
     if not uni:
         return [], []
     universes = _load_universes()
     all_tickers = [t for t in universes.get(uni, []) if not t.startswith("[custom]")]
     options = [{"label": t, "value": t} for t in all_tickers]
-    return options, all_tickers[:5] if all_tickers else []
+    if trigger == "seas-wb-select-all":
+        return options, all_tickers
+    elif trigger == "seas-wb-clear":
+        return options, []
+    valid_curr = [t for t in (current_tickers or []) if t in all_tickers]
+    if not valid_curr:
+        valid_curr = all_tickers[:5] if all_tickers else []
+    return options, valid_curr
 
 
-@callback(
+@app.callback(
     Output("seas-wb-output", "children"),
     Input("seas-wb-run-btn", "n_clicks"),
     State("seas-wb-tickers", "value"),
@@ -214,7 +197,7 @@ def update_wb_tickers(uni):
     State("seas-wb-hit", "value"),
     State("seas-wb-years", "value"),
     State("seas-wb-rank", "value"),
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def run_wb_scan(n_clicks, tickers, win_checkboxes, custom_w, use_custom, min_hit, min_years, rank_col):
     if not tickers:
@@ -245,22 +228,17 @@ def run_wb_scan(n_clicks, tickers, win_checkboxes, custom_w, use_custom, min_hit
             
         cols_show = ["Ticker", "Dir", "Hit%", "Sharpe", "Sortino", "Calmar", "mean_ret", "worst_year_ret", "Status"]
         
-        # Displaying a simplified version of workbench results
-        # A more complex version would require dynamic callbacks for drill-down charts
-        # Since Dash handles callbacks differently than Streamlit's re-run loop
-        
         table = dash_table.DataTable(
-            data=sub[cols_show].to_dict('records'),
-            columns=[{"name": i, "id": i} for i in cols_show],
+            data=sub[[c for c in cols_show if c in sub.columns]].to_dict('records'),
+            columns=[{"name": i, "id": i} for i in cols_show if i in sub.columns],
             style_table={'overflowX': 'auto'},
-            style_cell={'textAlign': 'left'},
-            style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-            style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
+            style_cell={'textAlign': 'left', 'backgroundColor': '#111111', 'color': 'white', 'padding': '8px'},
+            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
         )
         
         tabs_children.append(dbc.Tab(label=f"{window}d", children=[html.Div(table, className="p-3")]))
         
     return html.Div([
-        html.H5("Scan Results", className="mb-3"),
+        html.H5("Scan Results", className="mb-3 text-light"),
         dbc.Tabs(tabs_children)
     ])

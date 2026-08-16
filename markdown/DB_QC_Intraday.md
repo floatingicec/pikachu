@@ -8,7 +8,7 @@ Momentum and Reversal
 September 2023
 Research Team
 Blaz Zlicar, Ph.D.
-Vivek Anand
+Vrate Anand
 blaz.zlicar@db.com
 Clayton Gillespie
 Caio Natividade

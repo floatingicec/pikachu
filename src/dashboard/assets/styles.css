@@ -1,8 +1,6 @@
 /* ══════════════════════════════════════════════════════════════
    PIKACHU DARK THEME — Premium Hedge-Fund Terminal Aesthetic
    ══════════════════════════════════════════════════════════════ */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap');
-
 /* ── CSS Custom Properties ── */
 :root {
     --bg-primary:    #0a0a0c; /* Deepened background for absolute contrast */

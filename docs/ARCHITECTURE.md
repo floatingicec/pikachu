@@ -88,14 +88,17 @@ graph TD
 
 ```
 pikachu/
+├── fin_workflow.md             # Master Financial Practitioner Workflows (Macro, Vol, Rates, Backtest)
+├── workflow.md                 # Master System Integrity, UAT & Database Health Guide
+├── TODO.md                     # Project roadmap & backlog (OpenBB/AkShare fallback)
 ├── src/                        # All source packages
-│   ├── core/                   # Infrastructure: settings, LLM, OAuth, OMS, alerts
+│   ├── core/                   # Infrastructure: settings, LiteLLM gateway, LangGraph, OMS, alerts
 │   ├── data/                   # Data hub: ingestion, DAO, analytics
 │   │   ├── access/             # Unified DAO layer (facade, query, contracts, trading)
 │   │   ├── analytics/          # Data-layer analytics (momentum, risk metrics, events)
 │   │   └── korea_flows/        # Korea capital market flows engine
-│   ├── dashboard/              # Streamlit UI + engines
-│   │   ├── engines/            # Calculation engines (25 engines)
+│   ├── dashboard/              # Streamlit UI + calculation engines
+│   │   ├── engines/            # Calculation engines (Chronos-Bolt, Docling, Kronos, Macro)
 │   │   ├── widgets/            # Reusable UI components
 │   │   └── *_tab.py            # Streamlit tab files (46 files)
 │   ├── dash_app/               # Dash UI (primary)
@@ -103,19 +106,23 @@ pikachu/
 │   │   └── components/         # Shared Dash components
 │   ├── strategies/             # Trading signals, macro frameworks, event playbooks
 │   │   └── implementations/    # Strategy implementation details
-│   ├── pricing/                # Options, IR curves, FX, Monte Carlo
+│   ├── pricing/                # Options, IR curves, FX, Nixtla StatsForecast, Monte Carlo
 │   │   ├── curves/             # Yield curve construction
 │   │   └── models/             # Pricing model implementations
 │   ├── risk/                   # Risk analytics (36 modules)
-│   ├── backtest/               # Backtesting engines (portfolio, event study, rates RV)
-│   ├── models/                 # ML models (Kronos)
+│   ├── backtest/               # Consolidated backtesting engine (Portfolio, Event Study, RV)
+│   ├── models/                 # ML models (Kronos, Chronos-Bolt)
 │   ├── agents/                 # Agent definitions (code review, MLE review, security)
 │   ├── ai_quant_lab/           # ML model serving
 │   └── vision_quant/           # Image-based quant scoring
-├── backtest/                   # Standalone backtesting framework (separate from src/backtest/)
 ├── config/                     # Environment configs, curve registry, data contracts
 ├── scripts/                    # Operational scripts, migrations, data population
 ├── tests/                      # Test suites mirroring src/ structure
+│   ├── core/                   # LiteLLM & Agent Graph tests
+│   ├── dashboard/              # Chronos-Bolt, Docling & UI tests
+│   ├── pricing/                # StatsForecast & pricer tests
+│   ├── backtest/               # Backtest unit & integration tests
+│   └── data/                   # DAO staleness & query tests
 ├── data/                       # Data storage
 │   ├── db/                     # DuckDB database files
 │   ├── market/                 # Market data (CSVs, Excel)
@@ -124,6 +131,8 @@ pikachu/
 │   ├── raw/                    # Raw ingested data
 │   └── snapshots/              # Data snapshots
 ├── docs/                       # Documentation
+│   ├── MASTER_SPECIFICATION.md # Master technical blueprint
+│   ├── ARCHITECTURE.md         # System-wide architecture diagram (this file)
 │   ├── methodologies/          # Quant methodology whitepapers
 │   ├── plans/                  # Implementation plans
 │   └── runbooks/               # Operational runbooks
@@ -142,7 +151,9 @@ The project is structured around a strict separation of concerns, broken down in
 *   **Role**: Shared infrastructure services consumed by all other packages.
 *   **Key Modules**:
     *   `settings.py` — Centralized `AppSettings` via pydantic-settings (credentials, paths, env config).
-    *   `llm_agent.py` / `llm_providers.py` / `llm_tools.py` — LLM integration for AI-powered analytics and natural language interfaces.
+    *   `llm_providers.py` — Universal **LiteLLM Gateway** (`LiteLLMProvider`) supporting 100+ LLMs (Anthropic Claude, OpenAI GPT, DeepSeek, Google Gemini, Groq, Ollama) with automated fallback routing and unified tool-calling.
+    *   `agent_graph.py` & `agentic_workflow.py` — LangGraph-compiled multi-round tool loops and 7-stage research-to-approval workflow.
+    *   `llm_agent.py` / `llm_tools.py` — Agent orchestration and tool registries.
     *   `oms.py` — Abstract Order Management System interface (`TradeInitiationRequest`).
     *   `alert_engine.py` — Alerting and notification infrastructure.
     *   `date_engine.py` — Trading calendar and date utilities.
@@ -152,7 +163,7 @@ The project is structured around a strict separation of concerns, broken down in
 
 ### 2. Data Hub (`src/data/`)
 *   **Role**: Handles all data ingestion, caching, storage, and access.
-*   **External Providers**: Bloomberg (pdblp), WindPy, Yahoo Finance, AkShare (A-share/PBOC/SAFE/Customs data), and Crawl4AI (dynamic web scraping).
+*   **External Providers**: Bloomberg (pdblp), WindPy, Yahoo Finance, AkShare (A-share/PBOC/SAFE/Customs data), Crawl4AI (dynamic web scraping), and OpenBB/AkShare public fallback.
 *   **Storage**: Primary operational database schemas (`pikachu_v2`, `macro_data`, `daily_data`, `riskv`) on `nas-cy:3307`, with DuckDB / Parquet offline fallback.
 *   **Sub-packages**:
     *   `access/` — **Unified Data Access Object (DAO)** layer:

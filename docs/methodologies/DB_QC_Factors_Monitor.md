@@ -5,7 +5,7 @@ Global Factor Monitor
 #PositiveImpact
 April 2023
 Research Team
-Vivek Anand
+Vrate Anand
 Clayton Gillespie
 Caio Natividade
 Gianpaolo Tomasi
@@ -77,7 +77,7 @@ higherinrisk-onenvironments,whentheindextendstorallythushurtingthe
 shortlegofthe‘shortindex’implementationwhileatthesametimethe‘short
 stock’implementationstendtooutperform.
 Yours,
-Blaz,Caio,Clayton,Ganchi,Gianpaolo,andVivek
+Blaz,Caio,Clayton,Ganchi,Gianpaolo,andVrate
 | Deutsche Bank |     |     |     |     |     |     |     |     |     |     |     | DB QIS Research |     |
 | ------------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --------------- | --- |
 Source: DB CIB Research, Bloomberg Finance LP, Deutsche Bank
@@ -1773,7 +1773,7 @@ disclosures can also be found at https://research.db.com/Research/Disclosures/Di
 investing.
 Analyst Certification
 The views expressed in this report accurately reflect the personal views of the undersigned lead analyst(s). In addition, the undersigned lead analyst(s) has not and will
-not receive any compensation for providing a specific recommendation or view in this report. Gianpaolo Tomasi, Caio Natividade, Vivek Anand, Ganchi Zhang, Blaz
+not receive any compensation for providing a specific recommendation or view in this report. Gianpaolo Tomasi, Caio Natividade, Vrate Anand, Ganchi Zhang, Blaz
 Zlicar, Clayton Gillespie
 Deutsche Bank DB QIS Research
 Research gianpaolo.tomasi@db.com 70

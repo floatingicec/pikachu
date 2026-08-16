@@ -1,0 +1,905 @@
+# 📈 Pikachu Platform — Financial Professional Market Analysis Workflows
+
+> **Document Version**: 2.5  
+> **Last Updated**: 2026-08-15  
+> **Scope**: Dedicated financial practitioner workflow guide for **Quantitative Portfolio Managers, Macro Strategists, and Derivatives Structurers**. Contains institutional use cases across Macro Political Cycles, FX Volatility Smiles, Taylor Rules, Cross-Asset Microstructure, Exotic Barrier Pricing, Systematic Strangle Delta-Hedging, Portfolio Backtesting, and Stress Testing.
+>
+> 💡 **For System Testing & UAT Database Workflows**: See [`workflow.md`](file:///u:/PythonN/workflow.md).
+
+---
+
+## 📑 Quick Navigation Index
+
+- [📈 Pikachu Platform — Financial Professional Market Analysis Workflows](#-pikachu-platform--financial-professional-market-analysis-workflows)
+  - [📑 Quick Navigation Index](#-quick-navigation-index)
+  - [💡 How to Add \& Edit Custom Finance Workflows (Guide + Template)](#-how-to-add--edit-custom-finance-workflows-guide--template)
+  - [1. Macro Regime, Political Cycles \& Event Studies](#1-macro-regime-political-cycles--event-studies)
+    - [Workflow 1.1: US Midterm \& Presidential Election Cross-Asset Performance Study](#workflow-11-us-midterm--presidential-election-cross-asset-performance-study)
+    - [Workflow 1.2: Central Bank FX Intervention Detection \& Volatility Smile Shock (e.g. MOF/BOJ JPY)](#workflow-12-central-bank-fx-intervention-detection--volatility-smile-shock-eg-mofboj-jpy)
+    - [Workflow 1.3: Central Bank Taylor Rule Discrepancy \& Policy Rate Mispricing](#workflow-13-central-bank-taylor-rule-discrepancy--policy-rate-mispricing)
+    - [Workflow 1.4: Macro Surprise Momentum \& Economic Trend Trading](#workflow-14-macro-surprise-momentum--economic-trend-trading)
+  - [2. Market Microstructure, Flows \& Positioning Evidence](#2-market-microstructure-flows--positioning-evidence)
+    - [Workflow 2.1: CFTC COT Speculative Positioning Extreme Squeeze Scanner](#workflow-21-cftc-cot-speculative-positioning-extreme-squeeze-scanner)
+    - [Workflow 2.2: Asian Market Microstructure \& Flow Spikes (Korea KOSPI / USD-KRW, China Flows)](#workflow-22-asian-market-microstructure--flow-spikes-korea-kospi--usd-krw-china-flows)
+    - [Workflow 2.3: Commodity Supply-Demand \& CTA Trend Momentum Tracker](#workflow-23-commodity-supply-demand--cta-trend-momentum-tracker)
+    - [Workflow 2.4: Multi-Year Seasonal Pattern \& Calendar Anomaly Scanner](#workflow-24-multi-year-seasonal-pattern--calendar-anomaly-scanner)
+  - [3. Quantitative Sourcing, Scanning \& Signal Generation](#3-quantitative-sourcing-scanning--signal-generation)
+    - [Workflow 3.1: Multi-Asset DeMark Sequential / Combo Trend Exhaustion](#workflow-31-multi-asset-demark-sequential--combo-trend-exhaustion)
+    - [Workflow 3.2: FX Carry \& Valuation Mispricing Scanner](#workflow-32-fx-carry--valuation-mispricing-scanner)
+    - [Workflow 3.3: Trade Idea Funnel \& Multi-Factor Scoring](#workflow-33-trade-idea-funnel--multi-factor-scoring)
+  - [4. Structuring, Pricing \& Volatility Surfaces](#4-structuring-pricing--volatility-surfaces)
+    - [Workflow 4.1: FX Exotic Barrier \& Double No-Touch (DNT) Range Pricing](#workflow-41-fx-exotic-barrier--double-no-touch-dnt-range-pricing)
+    - [Workflow 4.2: Multi-Currency Yield Curve Bootstrapping \& OIS/IRS Swap Valuation](#workflow-42-multi-currency-yield-curve-bootstrapping--oisirs-swap-valuation)
+    - [Workflow 4.3: Asian 1-Month NDF Outright vs Forward Point Arbitrage](#workflow-43-asian-1-month-ndf-outright-vs-forward-point-arbitrage)
+    - [Workflow 4.4: Systematic Delta-Hedging Simulation of Short 35-Delta Strangle (Daily Tokyo Fix vs 4-Hour Rebalancing)](#workflow-44-systematic-delta-hedging-simulation-of-short-35-delta-strangle-daily-tokyo-fix-vs-4-hour-rebalancing)
+  - [5. Multi-Asset Portfolio Backtesting \& Roll Governance](#5-multi-asset-portfolio-backtesting--roll-governance)
+    - [Workflow 5.1: Multi-Asset Portfolio Historical Simulation with Auto-Roll \& Slippage](#workflow-51-multi-asset-portfolio-historical-simulation-with-auto-roll--slippage)
+    - [Workflow 5.2: PnL Vector Attribution (Spot, Carry, Curve Shift, Residual)](#workflow-52-pnl-vector-attribution-spot-carry-curve-shift-residual)
+    - [Workflow 5.3: AUD/NZD 1-Month Double No-Touch (DNT) Barrier Historical Backtest \& Knockout Rate Matrix](#workflow-53-audnzd-1-month-double-no-touch-dnt-barrier-historical-backtest--knockout-rate-matrix)
+  - [6. Pre-Trade Risk, Scenario Stress Testing \& Capital](#6-pre-trade-risk-scenario-stress-testing--capital)
+    - [Workflow 6.1: Macro Scenario Shock \& Geopolitical Stress Testing](#workflow-61-macro-scenario-shock--geopolitical-stress-testing)
+    - [Workflow 6.2: Parametric \& Historical Monte Carlo Value-at-Risk (VaR / CVaR)](#workflow-62-parametric--historical-monte-carlo-value-at-risk-var--cvar)
+    - [Workflow 6.3: Counterparty Credit Risk \& XVA Profiling (CVA, FVA, PFE)](#workflow-63-counterparty-credit-risk--xva-profiling-cva-fva-pfe)
+  - [7. AI Quant Intelligence \& Quantitative NLP](#7-ai-quant-intelligence--quantitative-nlp)
+    - [Workflow 7.1: AI Command Center \& Kronos Deep-Learning Forecast Generation](#workflow-71-ai-command-center--kronos-deep-learning-forecast-generation)
+    - [Workflow 7.2: Quantitative Document Mining \& Obsidian Research Sync](#workflow-72-quantitative-document-mining--obsidian-research-sync)
+  - [8. 💼 Institutional Macro Trading Strategies & Workflows](#8--institutional-macro-trading-strategies--workflows)
+    - [Workflow 8.1: G10 Monetary Policy Decoupling & Rate Cut Divergence (Long EUR/USD vs Short USD/JPY)](#workflow-81-g10-monetary-policy-decoupling--rate-cut-divergence-long-eurusd-vs-short-usdjpy)
+    - [Workflow 8.2: US Treasury Curve Steepener — 2Y/10Y SOFR / UST Spread Trade](#workflow-82-us-treasury-curve-steepener--2y10y-sofr--ust-spread-trade)
+    - [Workflow 8.3: Asian EM FX Carry & Outright NDF Arbitrage with Gamma Put Overlay (Long INR/USD NDF vs Short CNH)](#workflow-83-asian-em-fx-carry--outright-ndf-arbitrage-with-gamma-put-overlay-long-inrusd-ndf-vs-short-cnh)
+    - [Workflow 8.4: Real Assets & Inflation Hedge — Long Gold (XAU/USD) vs Short 10Y US TIPS Real Yields](#workflow-84-real-assets--inflation-hedge--long-gold-xauusd-vs-short-10y-us-tips-real-yields)
+    - [Workflow 8.5: Commodity Term Structure & Backwardation Roll Yield — Long Crude Oil Prompt Roll vs Short Distillate Crack Spread](#workflow-85-commodity-term-structure--backwardation-roll-yield--long-crude-oil-prompt-roll-vs-short-distillate-crack-spread)
+    - [Workflow 8.6: Equity Skew & Macro Tail-Risk Asymmetry — Long 3M SPX Put Spread Financed by Weekly Short Delta-Neutral Calls](#workflow-86-equity-skew--macro-tail-risk-asymmetry--long-3m-spx-put-spread-financed-by-weekly-short-delta-neutral-calls)
+
+---
+
+### 💡 How to Add & Edit Custom Finance Workflows (Guide + Template)
+
+> [!TIP]
+> **Edit this file to add your custom trading, macro research, or pricing use cases.**
+> Simply copy the boilerplate markdown block below, paste it under [Domain 8: Custom User-Added Finance Workflows](#8-️-custom-user-added-finance-workflows-reserved-workspace) (or into any relevant domain section), and fill out the fields.
+
+```markdown
+### Workflow [ID]: [Title / Trading Scenario Name]
+
+> [!NOTE]
+> **PM Objective / Question**: [What financial or macroeconomic question are you solving?]
+
+#### 1. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| Equities / Rates / FX | [Instrument Name] | [Shorted Alias] | `[Canonical Storage Symbol]` | `[daily_prices / etc.]` |
+
+#### 2. Input Parameters & Analytical Setup
+- **Lookback / Horizon**: [e.g., T - 60 days to T + 60 days, or 1-Year lookback]
+- **Event Anchors / Filter Criteria**: [e.g., Dates: YYYY-MM-DD, or threshold filters: Volume Z > 2.0]
+- **Pricing & Execution Assumptions**: [e.g., Long/Short, 5pm NY Cut, Slippage 0.5 bps]
+
+#### 3. Step-by-Step Dashboard Navigation & Actions
+1. **Navigate to Tab**: Open the sidebar and select **[Tab Name]** (`/route`).
+2. **Configure Parameters**:
+   - Set dropdown `[Dropdown Name]` to `[Option]`.
+   - In field `[Field Name]`, enter `[Value]`.
+3. **Execute Analysis**: Click **[Action Button]** (`Run / Price / Scan / Backtest`).
+4. **Cross-Tab Verification** *(optional)*: Transfer output to `/funnel`, `/quantlib`, or `/backtest`.
+
+#### 4. Quantitative Formulation & Engine Contract
+[Mathematical equations, return definitions, pricing formulas, or signal logic]
+
+#### 5. Expected Visual Outputs & PM Decision Framework
+- **Plotly Visuals**: [e.g., Trajectory Fan Chart, Smile Surface, PnL Attribution Waterfall]
+- **Metric Cards & Data Tables**: [e.g., Hit Rate %, Sharpe Ratio, Max Drawdown, Yield Differential]
+- **PM Action / Takeaway**: [How the portfolio manager uses this result to initiate, size, or hedge a trade]
+
+#### 6. Degraded State Handling & Troubleshooting
+- [What to do if data is stale (DEGRADED) or provider is offline]
+```
+
+---
+
+### 1. Macro Regime, Political Cycles & Event Studies
+
+---
+
+#### Workflow 1.1: US Midterm & Presidential Election Cross-Asset Performance Study
+
+> [!NOTE]
+> **PM Objective / Question**: *"How do US Equities (S&P 500, Nasdaq 100), US Treasury Yields (10Y, 2Y), and the US Dollar (DXY, EUR/USD, USD/JPY) perform $X$ months/days before vs after US Midterm and Presidential elections, and what is the optimal historical entry window?"*
+
+##### 1. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| Equities | S&P 500 Index | `SPX` | `SPX Index` | `daily_prices` |
+| Equities | Nasdaq 100 Index | `NDX` | `NDX Index` | `daily_prices` |
+| Rates | US 10-Year Benchmark Yield | `US10Y` | `USGG10YR Index` | `daily_prices` |
+| Rates | US 2-Year Benchmark Yield | `US2Y` | `USGG2YR Index` | `daily_prices` |
+| FX | US Dollar Index | `DXY` | `DXY Index` | `daily_prices` |
+| FX | EUR/USD Spot | `EURUSD` | `EURUSD Curncy` | `daily_prices` |
+| FX | USD/JPY Spot | `USDJPY` | `USDJPY Curncy` | `daily_prices` |
+
+##### 2. Input Parameters & Analytical Setup
+- **Event Anchors**: US Midterm & General Election dates:
+  - Midterms: `2022-11-08`, `2018-11-06`, `2014-11-04`, `2010-11-02`, `2006-11-07`, `2002-11-05`
+  - Presidential: `2024-11-05`, `2020-11-03`, `2016-11-08`, `2012-11-06`, `2008-11-04`
+- **Study Window**: $T - 90$ calendar days (Pre-Election) to $T + 90$ calendar days (Post-Election).
+- **Execution Cut**: 5:00 PM NY Close (`field = 'close_price'`).
+
+##### 3. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Event Study Analyzer** (`/event-study`).
+2. Set **Asset Class** to `Equities`, then select **Ticker** $\rightarrow$ `SPX`.
+3. Set **Trigger Event Type** $\rightarrow$ `Custom Event Dates`.
+4. In the **Custom Dates** box, enter: `2022-11-08, 2018-11-06, 2014-11-04, 2010-11-02, 2006-11-07`.
+5. Set **Holding Horizon (Months)** to `3` ($90$ days) and **Direction** to `Long`.
+6. Click **🚀 Run Vector Backtest** (`id='ev-run-btn'`).
+7. Repeat for Rates (`US10Y`) and FX (`USDJPY`, `DXY`) to evaluate cross-asset correlation.
+8. (Cross-Tab Verification): Navigate to **Seasonality Scanner** (`/seasonality`), select `SPX Index`, toggle **Multi-Year Overlay**, and filter years to Midterm years ($2022, 2018, 2014, 2010$) to inspect seasonality paths from September to December.
+
+##### 4. Quantitative Formulation & Engine Contract
+- **Cumulative Trajectory Normalized to $T_0$**:
+  $$R_{\tau}^{(k)} = \frac{P_{T_k + \tau}}{P_{T_k - X}} - 1, \quad \tau \in [-X, +Y]$$
+- **Median Path & Dispersion Percentiles**:
+  $$\bar{R}_{\tau} = \text{median}_k \left( R_{\tau}^{(k)} \right), \quad \text{IQR}_{\tau} = \left[ Q_{25}\left(R_{\tau}^{(k)}\right), Q_{75}\left(R_{\tau}^{(k)}\right) \right]$$
+- **Post-Election Win Rate**:
+  $$\text{Hit Rate} = \frac{1}{N} \sum_{k=1}^N \mathbb{I}\left( R_{+60}^{(k)} > 0 \right)$$
+
+##### 5. Expected Visual Outputs & PM Decision Framework
+- **Trajectory Fan Chart**: Interactive multi-line chart plotting each election year along with the bold median trajectory and $1\sigma / 2\sigma$ confidence bands.
+- **Drawdown & Rally Distribution Table**: Maximum pre-election drawdown (often occurring in Sept–Oct prior to election day) and median post-election rally (+4.8% on SPX over $T+60$ days).
+- **PM Takeaway**: Identifies whether pre-election uncertainty creates favorable entry points (e.g. buying SPX call spreads 3 weeks prior to election day or shorting USD/JPY on policy gridlock expectations).
+
+##### 6. Degraded State Handling
+- If `daily_prices` is missing historical data for earlier election years, the engine logs a warning and evaluates available cycles. Refresh via `/data-ingestion` or run:
+  ```powershell
+  python run_ingestion.py --symbols "SPX Index,USGG10YR Index,DXY Index" --start 2000-01-01
+  ```
+
+---
+
+#### Workflow 1.2: Central Bank FX Intervention Detection & Volatility Smile Shock (e.g. MOF/BOJ JPY)
+
+> [!NOTE]
+> **PM Objective / Question**: *"How can we detect unannounced physical FX intervention by the Ministry of Finance (MOF) / Bank of Japan (BOJ), and what is the quantitative impact on USD/JPY implied volatility smiles, risk reversals, and short-term momentum?"*
+
+##### 1. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| FX Spot | USD/JPY Spot Rate | `USDJPY` | `USDJPY Curncy` | `daily_prices` |
+| FX Vol | USD/JPY 1M ATM Volatility | `USDJPYV1M` | `USDJPYV1M Curncy` | `daily_prices`, `vol_surfaces` |
+| FX Vol | USD/JPY 1M 25D Risk Reversal | `USDJPY25R1M`| `USDJPY25R1M Curncy` | `daily_prices`, `vol_surfaces` |
+| FX Volume | USD/JPY Daily Volume Proxy | `USDJPY_VOL` | `USDJPY Curncy` (`field='volume'`) | `daily_prices` |
+
+##### 2. Input Parameters & Analytical Setup
+- **Detection Filters**:
+  1. **Volume Surge**: $Z_{\text{Vol}} = \frac{V_t - \mu_{20}(V)}{\sigma_{20}(V)} \ge +2.5$
+  2. **1-Day Price Drop (JPY Appreciation)**: $\Delta S_t / S_{t-1} \le -1.50\%$ (or $> 250$ pips intraday).
+  3. **Short-Term Momentum $Z$-score**: $Z_{\text{Mom}} = \frac{\Delta_{5d} - \mu_{60}(\Delta_{5d})}{\sigma_{60}(\Delta_{5d})} \le -2.0$.
+- **Lookback Window**: Last 180 days (6 months).
+
+##### 3. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **FX Volatility** (`/fxvol`).
+2. Select **Pair** $\rightarrow$ `USDJPY`, **Tenor** $\rightarrow$ `1M`.
+3. Inspect the **Volatility Smile & Surface** card: verify whether 25-Delta Risk Reversal has inverted (puts becoming more expensive than calls due to intervention fear).
+4. Navigate to **Cross-Asset Correlation** (`/cross-asset`), set Asset 1 $\rightarrow$ `USDJPY`, Asset 2 $\rightarrow$ `US10Y`, and review rolling 20-day correlation breakdown (intervention breaks the yield-differential anchor).
+5. Navigate to **Event Study Analyzer** (`/event-study`), select `USDJPY`, and enter known intervention dates (`2024-04-29, 2024-05-01, 2024-07-11`).
+6. Inspect the post-intervention carry decay and mean-reversion timeline ($T+5$ to $T+20$ days).
+
+##### 4. Quantitative Formulation & Engine Contract
+- **Intervention Signal Scoring**:
+  $$\text{Score}_t = \mathbb{I}(Z_{\text{Vol}, t} > 2.5) + \mathbb{I}\left(\frac{S_t - S_{t-1}}{S_{t-1}} < -0.015\right) + \mathbb{I}(Z_{\text{Mom}, t} < -2.0)$$
+- **Smile Skew Shift (Vanna-Volga Calibrated)**:
+  $$\sigma_{\text{Put}, 25D} - \sigma_{\text{Call}, 25D} = -\text{RR}_{25}$$
+
+##### 5. Expected Visual Outputs & PM Decision Framework
+- **Intervention Candidate Table**: Highlighting dates where $\text{Score}_t \ge 2$.
+- **Smile Inversion Plot**: Showing ATM vol spike paired with aggressive risk reversal moves into USD puts.
+- **PM Takeaway**: Avoid buying USD/JPY spot during active intervention clusters; trade short gamma via high-strike call spreads or buy short-dated JPY calls on volume breakouts.
+
+---
+
+#### Workflow 1.3: Central Bank Taylor Rule Discrepancy & Policy Rate Mispricing
+
+> [!NOTE]
+> **PM Objective / Question**: *"Which global central banks (Fed, ECB, BOJ, PBOC, RBA, BOK) are most mispriced relative to their macroeconomic fundamentals (inflation gap, output gap, neutral rate $r^*$), and where are yield curves over- or under-pricing cuts/hikes?"*
+
+##### 1. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| Macro Policy | US Effective Fed Funds Rate | `FED_RATE` | `FEDL01 Index` | `daily_prices`, `macro_data` |
+| Macro Policy | ECB Main Refinancing Rate | `ECB_RATE` | `EURR002W Index` | `daily_prices`, `macro_data` |
+| Macro Policy | BOJ Policy Balance Rate | `BOJ_RATE` | `MUTKCALM Index` | `daily_prices`, `macro_data` |
+| Macro Data | Global CPI & Real GDP | `CPI / GDP` | Package `macro_data.macro_data` | `dao.datasets` |
+| Rates OIS | 1M / 1Y OIS Swap Fixings | `OIS_SWAPS` | `curve_objects` | `ir_curves`, `ir_swaps` |
+
+##### 2. Input Parameters & Analytical Setup
+- **Dataset Contract**: `macro.taylor.inputs.latest_all` across 19 global economies.
+- **Taylor Rule Parameters**:
+  - Balanced Model: $\alpha = 0.5, \beta = 0.5, \pi^* = 2.0\%$
+  - Hawk Model: $\alpha = 1.0, \ beta = 0.2, \pi^* = 2.0\%$
+  - Inertial Model: $\rho = 0.8$ (Smoothing factor: $i_t = \rho i_{t-1} + (1-\rho) i_t^*$)
+
+##### 3. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Central Bank Policy** (`/cb-policy`).
+2. Select **Economy** $\rightarrow$ `United States` or `Eurozone`.
+3. Inspect the **Taylor Rule vs Policy Rate** comparison chart:
+   - Gold Line: Actual Policy Rate ($i_t$)
+   - Cyan Line: Theoretical Taylor Rule Rate ($i_t^*$)
+   - Histogram: Policy Gap ($\Delta_t = i_t - i_t^*$)
+4. Navigate to **Rates Analytics** (`/rates`) and compare the 1Y Forward OIS rate against the Taylor-implied target rate.
+
+##### 4. Quantitative Formulation & Engine Contract
+$$i_t^* = r^* + \pi_t + \alpha (\pi_t - \pi^*) + \beta y_t$$
+where $r^*$ is the Laubach-Williams / Holston-Laubach-Williams neutral real rate, $\pi_t$ is Year-over-Year Core CPI, $\pi^*$ is target inflation ($2.0\%$), and $y_t$ is the output gap ($(\text{GDP} - \text{GDP}_{\text{pot}}) / \text{GDP}_{\text{pot}}$).
+
+##### 5. Expected Visual Outputs & PM Decision Framework
+- **Global Central Bank Policy Mispricing Heatmap**: Highlighting central banks ranked by policy restrictiveness gap ($i_t - i_t^*$).
+- **PM Takeaway**: If the policy gap is $> +150\text{ bps}$ (central bank overly restrictive), initiate steepener trades (receive 2Y OIS / pay 10Y OIS) or position for long front-end bond futures.
+
+---
+
+#### Workflow 1.4: Macro Surprise Momentum & Economic Trend Trading
+
+> [!NOTE]
+> **PM Objective / Question**: *"How do turning points in Citigroup/Bloomberg Economic Surprise Indices (CESI) across the US, Eurozone, and China generate directional signals in FX spot and sovereign bond yield momentum?"*
+
+##### 1. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| Macro Surprise | US Economic Surprise Index | `CESIUSD` | `CESIUSD Index` | `macro_data`, `daily_prices` |
+| Macro Surprise | Eurozone Economic Surprise | `CESIEUR` | `CESIEUR Index` | `macro_data`, `daily_prices` |
+| Macro Surprise | China Economic Surprise | `CESICNY` | `CESICNY Index` | `macro_data`, `daily_prices` |
+| FX / Rates | EUR/USD, USD/CNH, US 10Y | `EURUSD, USDCNH` | `EURUSD Curncy, USDCNH Curncy` | `daily_prices` |
+
+##### 2. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Macro Surprise Momentum** (`/macro-surprise`).
+2. Select **Region** $\rightarrow$ `US vs Eurozone Differential`.
+3. Check the **Surprise Index Inflection Scanner**: identifies days where rolling 10-day momentum of $\text{CESI}_{\text{US}} - \text{CESI}_{\text{EUR}}$ crosses zero.
+4. Navigate to **Macro Alert System** (`/macro-alert`) to view live triggered alerts on major upcoming release deviations (NFP, CPI, Retail Sales).
+
+---
+
+### 2. Market Microstructure, Flows & Positioning Evidence
+
+---
+
+#### Workflow 2.1: CFTC COT Speculative Positioning Extreme Squeeze Scanner
+
+> [!NOTE]
+> **PM Objective / Question**: *"Which FX pairs, bond futures, and commodities have reached extreme 3-year percentile non-commercial net positioning ($|Z| \ge 2.0$), creating asymmetric short-squeeze or liquidation reversal opportunities?"*
+
+##### 1. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| COT FX | JPY Non-Commercial Net Contracts | `COT_JPY` | `IMM JPY Net` | `cot_cache`, `macro_data` |
+| COT FX | EUR Non-Commercial Net Contracts | `COT_EUR` | `IMM EUR Net` | `cot_cache`, `macro_data` |
+| COT Rates | US 10Y Treasury Net Contracts | `COT_TY` | `IMM TY Net` | `cot_cache`, `macro_data` |
+| COT Commodities | Gold Non-Commercial Net Contracts | `COT_GC` | `IMM GC Net` | `cot_cache`, `macro_data` |
+
+##### 2. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **COT Positioning** (`/positioning`).
+2. Set **Asset Category** $\rightarrow$ `G10 Currencies`, **Lookback Window** $\rightarrow$ `3 Years`.
+3. Review the **Speculative Crowding Table**:
+   - Column: Net Position ($ contracts)
+   - Column: 3Y Percentile Rank ($0\% - 100\%$)
+   - Column: $Z$-Score ($\frac{P_t - \mu_{3Y}}{\sigma_{3Y}}$)
+4. Filter for assets with $Z \le -2.0$ (extreme short crowding) or $Z \ge +2.0$ (extreme long crowding).
+5. Cross-reference with **Signal Radar** (`/signal-radar`) to verify if technical momentum is turning against the crowded position.
+
+---
+
+#### Workflow 2.2: Asian Market Microstructure & Flow Spikes (Korea KOSPI / USD-KRW, China Flows)
+
+> [!NOTE]
+> **PM Objective / Question**: *"How do institutional foreign investor net flow surges in Korea equities (KOSPI) and China Northbound Stock Connect predict directional 5-day and 20-day moves in USD/KRW and USD/CNH?"*
+
+##### 1. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| Equities | Korea KOSPI Benchmark Index | `KOSPI` | `KOSPI Index` | `daily_prices` |
+| FX Spot | USD/KRW Spot Exchange Rate | `USDKRW` | `USDKRW Curncy` | `daily_prices` |
+| FX Outright | KRW 1-Month NDF Outright | `KWN+1M` | `KWN+1M Curncy` | `daily_prices` |
+| Rates IRS | Korea 10Y IRS Benchmark | `KTB10Y` | `KWSW10 Curncy` | `daily_prices` |
+| Equities China | CSI 300 Index | `000300` | `000300 Index` | `daily_prices` |
+
+##### 2. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Korea Market Flows** (`/korea-flows`).
+2. Review the **Live Snapshot Ribbon**: KOSPI, USD/KRW Spot, KTB 10Y Swap, KOSDAQ, KRW 1M NDF Outright.
+3. In **Section 6: Volume Spike & Directional Microstructure Engine**, check for $Z_{\text{Vol}} > 2.0$ spikes on KOSPI equity volume.
+4. Review the **Forward 5-Day USD/KRW Scatter Plot**: Large foreign equity inflows ($+Z$) historically coincide with strong spot USD/KRW downside (KRW strengthening).
+5. Navigate to **CFETS Model** (`/cfets`) to inspect PBOC daily fixing deviations and Northbound equity flow momentum.
+
+---
+
+#### Workflow 2.3: Commodity Supply-Demand & CTA Trend Momentum Tracker
+
+> [!NOTE]
+> **PM Objective / Question**: *"Where are systematic trend followers (CTAs) positioned in Brent Crude, WTI, Gold, and Copper, and where are the liquidation stop-loss price thresholds?"*
+
+##### 1. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Commodity Monitor** (`/commodity`).
+2. Select Commodity $\rightarrow$ `Brent Crude` / `Gold`.
+3. Inspect the term structure curve (Backwardation vs Contango) across front 12 contracts.
+4. Navigate to **CTA Trend Analysis** (`/cta`), select `Crude Oil`, and review the **CTA Positioning Beta Gauge** ($-100\%$ Max Short to $+100\%$ Max Long) and estimated trigger levels for trend-reversal selling.
+
+---
+
+#### Workflow 2.4: Multi-Year Seasonal Pattern & Calendar Anomaly Scanner
+
+> [!NOTE]
+> **PM Objective / Question**: *"What are the recurring calendar anomalies (e.g. USD January seasonality, Equity September drawdowns, Gold Q4 rally) across global macro assets over 10-year sample windows?"*
+
+##### 1. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Seasonality Scanner** (`/seasonality`).
+2. Select **Asset** $\rightarrow$ `SPX Index` or `DXY Index`.
+3. Set **Lookback Period** $\rightarrow$ `10 Years` and **Aggregation** $\rightarrow$ `Monthly Return Heatmap`.
+4. Review the **Monthly Win Rate & Median Return Table** and the **Day-of-Year Normalized Path Overlay**.
+
+---
+
+### 3. Quantitative Sourcing, Scanning & Signal Generation
+
+---
+
+#### Workflow 3.1: Multi-Asset DeMark Sequential / Combo Trend Exhaustion
+
+> [!NOTE]
+> **PM Objective / Question**: *"Which G10 FX pairs, sovereign bond futures, and equity indices have completed TD Setup 9 or TD Countdown 13 exhaustion signals, signaling imminent trend exhaustion?"*
+
+##### 1. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **DeMark Exhaustion Scanner** (`/demark`).
+2. Select Universe $\rightarrow$ `G10 FX & Global Equities`.
+3. Set Timeframe $\rightarrow$ `Daily` (or `Weekly`).
+4. Click **Run DeMark Scan**: Filter the results table for instruments with `Setup Status = Completed 9` or `Countdown Status = 13`.
+5. Review the candlestick chart showing TD Setup bars (1–9) and Countdown markers (1–13) with TD Stop Loss and TD Risk levels.
+
+---
+
+#### Workflow 3.2: FX Carry & Valuation Mispricing Scanner
+
+> [!NOTE]
+> **PM Objective / Question**: *"Which currency pairs provide the highest Sharpe carry yield adjusted for implied volatility, real interest rate differentials, and terms of trade?"*
+
+##### 1. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **FX Carry Model** (`/fx-carry`).
+2. Select Universe $\rightarrow$ `G10 + EM Major Pairs`.
+3. Inspect the **Risk-Adjusted Carry Scatter Plot**:
+   - X-Axis: 3M Implied Volatility ($\sigma_{\text{implied}}$)
+   - Y-Axis: 3M Annualized Carry Yield ($\text{Interest Rate Differential}$)
+   - Size/Color: Real Rate Gap ($\text{Real Rate}_{\text{base}} - \text{Real Rate}_{\text{quote}}$)
+4. Navigate to **FX Trade Scanner** (`/trade-scanner`) to generate multi-pair optimal carry baskets with minimum correlation.
+
+---
+
+#### Workflow 3.3: Trade Idea Funnel & Multi-Factor Scoring
+
+> [!NOTE]
+> **PM Objective / Question**: *"How can we synthesize fundamental macro scores, positioning extremes, technical signals, and pricing attractiveness into ranked, high-conviction trade expressions?"*
+
+##### 1. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Macro Scoring** (`/macro-scoring`) to generate multi-factor fundamental country scores (Growth, Inflation, Policy, External Balance).
+2. Navigate to **Trade Idea Funnel** (`/funnel`).
+3. Set scoring weights: Fundamental Macro ($40\%$), Technical Momentum ($20\%$), Positioning Squeeze ($20\%$), Carry/Valuation ($20\%$).
+4. Click **Rank Ideas**: Inspect the top 5 long and top 5 short trade ideas.
+5. Click **Send to Trade Expression** to transfer top ideas into QuantLib structuring.
+
+---
+
+### 4. Structuring, Pricing & Volatility Surfaces
+
+---
+
+#### Workflow 4.1: FX Exotic Barrier & Double No-Touch (DNT) Range Pricing
+
+> [!NOTE]
+> **PM Objective / Question**: *"How to structure, price, and hedge an exotic Double No-Touch (DNT) or Knock-Out barrier option on USD/CNH or EUR/USD using full Vanna-Volga calibrated surfaces and QuantLib AnalyticDoubleBarrierEngine?"*
+
+##### 1. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| FX Spot | USD/CNH Spot | `USDCNH` | `USDCNH Curncy` | `daily_prices` |
+| FX Vol Surface | USD/CNH Vol Surface Smile | `USDCNH_VOL` | `vol_surfaces` | `vol_surfaces` |
+| Discount Curves | USD SOFR & CNH Curves | `SOFR / CNH` | `curve_objects` | `ir_curves` |
+
+##### 2. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **QuantLib Pricer** (`/quantlib`).
+2. Select **Asset Class** $\rightarrow$ `FX`, **Option Type** $\rightarrow$ `Double No-Touch (DNT)`.
+3. Configure Parameters:
+   - Underlying: `USDCNH` (Spot Reference: `7.1550`)
+   - Lower Barrier ($L$): `7.0500`
+   - Upper Barrier ($U$): `7.2600`
+   - Tenor: `3M` ($90$ days)
+   - Notional: `$10,000,000`
+   - Domestic / Foreign Curve: `USD_SOFR` / `CNH_OIS`
+4. Click **⚡ Price Exotic Option** (`id='ql-price-btn'`).
+5. Review the pricing breakdown: Fair Premium (%), Notional USD Value, Delta ($\Delta$), Gamma ($\Gamma$), Vega ($\mathcal{V}$), Theta ($\Theta$).
+6. Navigate to **Trade Expression** (`/trade-expression`) to compare the DNT payoff against an equivalent vanilla short strangle or iron condor.
+
+##### 3. Quantitative Formulation
+$$\text{DNT Price} = \frac{\text{DoubleKnockOutCall}(K_1) - \text{DoubleKnockOutCall}(K_2)}{\epsilon}$$
+where $K_1 = 0.5 \times L, K_2 = K_1 + 0.0001$, solved via QuantLib's `AnalyticDoubleBarrierEngine`.
+
+---
+
+#### Workflow 4.2: Multi-Currency Yield Curve Bootstrapping & OIS/IRS Swap Valuation
+
+> [!NOTE]
+> **PM Objective / Question**: *"How to bootstrap multi-tenor discount and projection curves for USD SOFR, EUR ESTR, GBP SONIA, and JPY TONA, and compute DV01, par swap rates, and mark-to-market valuations?"*
+
+##### 1. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Curve Hub** (`/curve-hub`).
+2. Select **Currency** $\rightarrow$ `USD`, **Curve Family** $\rightarrow$ `SOFR_OIS`.
+3. Inspect the bootstrapped Zero-Coupon Curve, Forward Rate Curve, and Discount Factor Curve.
+4. Navigate to **Rates Analytics** (`/rates`), select **Pricer Mode** $\rightarrow$ `Interest Rate Swap (IRS)`.
+5. Enter: Notional `$50,000,000`, Fixed Rate `4.25%`, Tenor `10Y`, Pay/Receive `Receiver`.
+6. Click **Price Swap**: Inspect PV ($), Net DV01 ($/\text{bp}$), and Par Swap Rate.
+
+---
+
+#### Workflow 4.3: Asian 1-Month NDF Outright vs Forward Point Arbitrage
+
+> [!NOTE]
+> **PM Objective / Question**: *"How to accurately price and evaluate Asian 1-Month Non-Deliverable Forward (NDF) outright rates (`KWN+1M`, `IRN+1M`, `IHN+1M`, `PPN+1M`, `MRN+1M`) against covered interest parity and onshore spot fixings?"*
+
+##### 1. Canonical Symbology for Asian NDF Outrights
+- **South Korean Won**: `KWN+1M Curncy` (~1,440+)
+- **Indian Rupee**: `IRN+1M Curncy` (~83 - 87)
+- **Indonesian Rupiah**: `IHN+1M Curncy` (~15,500 - 16,500)
+- **Philippine Peso**: `PPN+1M Curncy` (~56 - 59)
+- **Malaysian Ringgit**: `MRN+1M Curncy` (~4.40 - 4.80)
+
+##### 2. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Trade Scanner** (`/trade-scanner`).
+2. Select Universe $\rightarrow$ `asian_1m_ndfs`.
+3. Inspect the **NDF Outright vs Covered Parity Table**:
+   - Compare market outright quotes against theoretical $F = S \times \frac{DF_f}{DF_d}$.
+   - Identify annualized basis discrepancies ($\text{bps}$).
+
+---
+
+#### Workflow 4.4: Systematic Delta-Hedging Simulation of Short 35-Delta Strangle (Daily Tokyo Fix vs 4-Hour Rebalancing)
+
+> [!NOTE]
+> **PM Objective / Question**: *"If I entered a short 35-delta strangle with 1-week expiry 1 week ago on USD/JPY, what is the realized PnL if I hedged delta daily at the Tokyo Fixing (BFIX 3:00 PM / 9:55 AM JST) vs if I hedged continuously every 4 hours?"*
+
+##### 1. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| FX Spot | USD/JPY Spot Rate | `USDJPY` | `USDJPY Curncy` | `daily_prices`, `minute_prices` |
+| FX Options | USD/JPY 1W 35D Call & Put | `USDJPY 1W 35D` | `vol_surfaces`, `daily_prices` | `vol_surfaces` |
+| Fixings | Tokyo 3:00 PM BFIX / 9:55 AM Fix | `BFIX_TYO` | `bfix_prices` | `bfix_prices` |
+
+##### 2. Input Parameters & Analytical Setup
+- **Structure**: Short 35-Delta Strangle:
+  - Short 1W 35-Delta OTM Call ($K_{\text{Call}}$)
+  - Short 1W 35-Delta OTM Put ($K_{\text{Put}}$)
+  - Initial Implied Volatility: $\sigma_{\text{ATM}, 1W} = 9.80\%$, $\text{RR}_{25} = -1.10\%$
+  - Entry Date: 7 calendar days ago ($T - 7\text{ days}$)
+  - Maturity: 1 Week ($T_0 + 7\text{ days}$)
+  - Notional: `$10,000,000`
+- **Hedging Schedule Comparison**:
+  - **Strategy A (Daily Tokyo Fixing)**: Rebalance spot hedge once per day at Tokyo 3:00 PM BFIX cut (`cut='tokyo_3pm'`).
+  - **Strategy B (4-Hour Intraday)**: Rebalance spot hedge every 4 hours around the clock (`freq='4h'`).
+  - **Execution Slippage**: $0.5\text{ bps}$ per spot hedge rebalance trade.
+
+##### 3. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Vol Lab** (`/vol-lab`).
+2. Select **Structure Type** $\rightarrow$ `Strangle`, **Delta Strike** $\rightarrow$ `35D`, **Pair** $\rightarrow$ `USDJPY`.
+3. Set **Backtest Lookback** $\rightarrow$ `1 Week Ago`, **Initial Tenor** $\rightarrow$ `1W`.
+4. In the **Delta-Hedging Engine Configuration**:
+   - Leg 1: Select `Rebalance: Daily Tokyo Fix (BFIX 3pm)`
+   - Leg 2: Select `Rebalance: 4-Hour Rolling Intraday`
+   - Set **Transaction Cost**: `0.5 bps`.
+5. Click **⚡ Run Delta-Hedging Simulation** (`id='vl-run-hedge-btn'`).
+6. Review the **Cumulative PnL Trajectory Chart**:
+   - Blue Trace: Daily Tokyo Fix Rebalancing PnL
+   - Green Trace: 4-Hour Intraday Rebalancing PnL
+   - Gray Dashed Trace: Unhedged Short Strangle PnL
+7. Inspect the **PnL Component Attribution Table**:
+   - Theta Decay Collected ($+$)
+   - Realized Gamma Loss ($-$)
+   - Cumulative Slippage / Transaction Costs ($-$)
+   - Final Net PnL ($)
+
+##### 4. Quantitative Formulation
+$$\text{Total Realized PnL} = \underbrace{\Pi_{\text{premium}}}_{\text{Initial Premium Collected}} - \underbrace{\Pi_T(S_T)}_{\text{Option Payoff at Expiry}} + \underbrace{\sum_{k=0}^{M-1} \Delta_{t_k} (S_{t_{k+1}} - S_{t_k})}_{\text{Realized Spot Hedge PnL}} - \underbrace{\sum_{k=0}^{M-1} c \cdot |\Delta_{t_{k+1}} - \Delta_{t_k}| \cdot S_{t_k}}_{\text{Cumulative Transaction Costs}}$$
+where $\Delta_{t_k} = -\left( \frac{\partial C(S_{t_k})}{\partial S} + \frac{\partial P(S_{t_k})}{\partial S} \right)$ evaluated at time $t_k$.
+
+##### 5. Expected Visual Outputs & PM Decision Framework
+- **Hedging Frequency Trade-Off Matrix**:
+  - Daily Tokyo Fix: Lower transaction costs, higher gamma tracking error (larger PnL variance if spot jumps between fixings).
+  - 4-Hour Intraday: Tighter gamma replication, higher transaction cost drag.
+- **PM Takeaway**: If realized intraday volatility is lower than implied vol ($RV < IV$), 4-hour hedging captures more theta with minimal gamma drag. If spot experiences large overnight gap moves (e.g. US CPI release), daily fixing hedging can suffer large unhedged gap losses.
+
+---
+
+### 5. Multi-Asset Portfolio Backtesting & Roll Governance
+
+---
+
+#### Workflow 5.1: Multi-Asset Portfolio Historical Simulation with Auto-Roll & Slippage
+
+> [!NOTE]
+> **PM Objective / Question**: *"How would a multi-asset quantitative macro portfolio (e.g. Long USD/CNH 1M Forward, Short 10Y SOFR Receiver Swap, Long SPX Call Options) have performed over a 2-year backtest with realistic transaction costs and auto-roll decay?"*
+
+##### 1. Target Assets & Trade Definitions
+| Asset Class | Instrument / Ticker | Position Type | Notional | Roll Policy | Roll Days Prior Expiry |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| FX Forward | `USDCNH Curncy` | Long Outright | `$10,000,000` | `auto_roll` | `3 days` |
+| Rates IRS | `SOFR 10Y Swap` | Payer (Pay Fixed / Rec Float) | `$25,000,000` | `constant_maturity` | `Daily` |
+| Equity Option | `SPX 3M 5800 Call` | Long Vanilla Call | `$5,000,000` | `hold_to_expiry` | `0 days` |
+
+##### 2. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Portfolio Backtester** (`/backtest`).
+2. Add Trade 1: Type `FX Outright`, Symbol `USDCNH Curncy`, Entry Date `2024-01-02`, Expiry `2024-02-02`, Notional `$10,000,000`, Roll Policy `auto_roll`, Roll Days `3`, Slippage `1.0 bps`. Click **Add Trade**.
+3. Add Trade 2: Type `IRS Swap`, Fixed Rate `4.10%`, Tenor `10Y`, Notional `$25,000,000`. Click **Add Trade**.
+4. Add Trade 3: Type `Option`, Underlying `SPX`, Strike `5800`, Tenor `90D`. Click **Add Trade**.
+5. Set Global Backtest Window: Start `2024-01-02` to `2026-08-01`.
+6. Click **🚀 Run Portfolio Backtest** (`id='pb-run-btn'`).
+7. Review the **Portfolio Performance Summary**:
+   - Total PnL ($)
+   - Annualized Return (%)
+   - Sharpe Ratio / Sortino Ratio
+   - Maximum Drawdown (%)
+   - Monthly PnL Heatmap
+
+---
+
+#### Workflow 5.2: PnL Vector Attribution (Spot, Carry, Curve Shift, Residual)
+
+> [!NOTE]
+> **PM Objective / Question**: *"How can we mathematically decompose portfolio returns into pure spot market movements, interest rate carry accrual, and yield curve shape shifts?"*
+
+##### 1. Quantitative Attribution Contract
+$$\Delta \text{PnL}_t = \text{PnL}_{\text{Spot}} + \text{PnL}_{\text{Carry}} + \text{PnL}_{\text{Shift}} + \text{Residual}$$
+- **Spot PnL**: $(S_t - S_{t-1}) \times \text{Notional}$
+- **Carry PnL**: Point decay over time $\Delta t$ holding discount curve constant.
+- **Shift PnL**: Return generated by changes in discount curve shapes ($DF_t(T) - DF_{t-1}(T)$).
+
+##### 2. Step-by-Step Dashboard Navigation & Actions
+1. In the **Portfolio Backtester** (`/backtest`), click **Generate PnL Decomposition**.
+2. Review the stacked bar chart showing daily Spot vs Carry vs Shift contributions across positions.
+
+---
+
+#### Workflow 5.3: AUD/NZD 1-Month Double No-Touch (DNT) Barrier Historical Backtest & Knockout Rate Matrix
+
+> [!NOTE]
+> **PM Objective / Question**: *"If we systematically sell or buy 1-Month Double No-Touch (DNT) options on AUD/NZD on every historical trading day, what is the empirical survival (hit) rate vs knockout (stop-out) rate across various corridor ranges (e.g. $\pm 1.0\%$, $\pm 1.5\%$, $\pm 2.0\%$, $\pm 2.5\%$, and asymmetric ranges like $-1.5\% / +2.0\%$)? When trades get stopped out, how many days into the 1-month tenor do they typically knock out?"*
+
+##### 1. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| FX Spot | AUD/NZD Cross Spot Rate | `AUDNZD` | `AUDNZD Curncy` | `daily_prices` (OHLC) |
+| FX Volatility | AUD/NZD 1M Implied Volatility & Smile | `AUDNZD_VOL` | `vol_surfaces` | `vol_surfaces` |
+| Discount Curves | AUD BBSW & NZD BKBM OIS Curves | `AUD_OIS / NZD_OIS` | `curve_objects` | `ir_curves` |
+
+##### 2. Input Parameters & Analytical Setup
+- **Underlying Currency Pair**: `AUDNZD` (Mean-reverting cross with high cross-border economic correlation).
+- **Option Structure**: 1-Month ($T = 30$ calendar days / 21–22 business days) Double No-Touch (DNT).
+  - Payout: 100% of notional if spot never touches or breaches Lower Barrier ($L$) or Upper Barrier ($U$) during $[t_0, t_0 + 1\text{M}]$.
+  - Knockout / Stop-Out: 0% payout immediately upon breach of either barrier.
+- **Corridor Range Sweep Matrix ($r_{\text{lower}}, r_{\text{upper}}$)**:
+  - Tight Corridor: $\pm 1.0\%$ ($L = 0.990 \cdot S_0, U = 1.010 \cdot S_0$)
+  - Core Corridor: $\pm 1.5\%$ ($L = 0.985 \cdot S_0, U = 1.015 \cdot S_0$)
+  - Wide Corridor: $\pm 2.0\%$ ($L = 0.980 \cdot S_0, U = 1.020 \cdot S_0$)
+  - Macro Wide Corridor: $\pm 2.5\%$ ($L = 0.975 \cdot S_0, U = 1.025 \cdot S_0$)
+  - Asymmetric Downside-Biased: $-1.5\%$ Lower / $+2.0\%$ Upper ($L = 0.985 \cdot S_0, U = 1.020 \cdot S_0$)
+  - Asymmetric Upside-Biased: $-2.0\%$ Lower / $+1.5\%$ Upper ($L = 0.980 \cdot S_0, U = 1.015 \cdot S_0$)
+- **Simulation Lookback Window**: 5-Year Rolling Daily Inception (2021-01-01 to 2026-08-01, ~1,250 rolling 1M paths).
+- **Monitoring Frequency**: Daily Intraday High/Low Barrier Breach Check ($\text{High}_\tau \ge U$ or $\text{Low}_\tau \le L$).
+- **Pricing Reference**: QuantLib `AnalyticDoubleBarrierEngine` with Vanna-Volga calibrated surfaces.
+
+##### 3. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Options Backtest / QuantLib** (`/backtest` or `/quantlib`).
+2. Select **Backtest Engine** $\rightarrow$ `Exotic DNT Barrier Matrix`.
+3. Set **Underlying Asset** $\rightarrow$ `AUDNZD Curncy`, **Tenor** $\rightarrow$ `1M` ($30$ days).
+4. In the **Barrier Range Grid Configuration**:
+   - Check ranges: `[-1.0%, +1.0%]`, `[-1.5%, +1.5%]`, `[-2.0%, +2.0%]`, `[-2.5%, +2.5%]`, `[-1.5%, +2.0%]`, `[-2.0%, +1.5%]`.
+   - Set **Monitoring Mode**: `Intraday High/Low (Daily Bars)`.
+   - Set **Historical Lookback**: `5 Years` (or custom date range `2021-01-01` to `2026-08-01`).
+5. Click **⚡ Run DNT Barrier Backtest & Knockout Matrix** (`id='dnt-backtest-btn'`).
+6. Review the **Empirical Survival vs Knockout Summary Matrix**:
+   - Survival (Hit) Rate (%)
+   - Upper Knockout Rate (%) vs Lower Knockout Rate (%)
+   - Average Days Elapsed Before Knockout
+   - Median Days to Knockout
+   - Theoretical QuantLib Implied Fair Value (%) vs Empirical Realized Win Rate (%)
+7. Inspect the **Visual Charts**:
+   - **Knockout Day Distribution Histogram**: Displays on which day of the 1-month lifecycle options get stopped out (typically front-loaded on days 3–8 during momentum breaks).
+   - **Historical Corridor Tunnel Plot**: Interactive AUD/NZD spot trace overlaid with rolling upper and lower barriers, color-coded by survival (green) vs knockout (red).
+
+##### 4. Quantitative Formulation & Barrier Knockout Logic
+For each historical trading day $t_0 \in [1, N]$, with spot $S_{t_0}$:
+1. **Barrier Definitions**:
+   $$L(t_0) = S_{t_0} \times (1 - r_{\text{lower}}), \quad U(t_0) = S_{t_0} \times (1 + r_{\text{upper}})$$
+2. **First Breach Time Determination**:
+   $$\tau_{\text{lower}} = \min \left\{ \tau \in [t_0, t_0 + T] \mid \text{Low}_\tau \le L(t_0) \right\}$$
+   $$\tau_{\text{upper}} = \min \left\{ \tau \in [t_0, t_0 + T] \mid \text{High}_\tau \ge U(t_0) \right\}$$
+   $$\tau_{\text{KO}} = \min(\tau_{\text{lower}}, \tau_{\text{upper}})$$
+3. **Trade Outcome Classification**:
+   $$\text{Outcome}(t_0) = \begin{cases} \mathbf{SURVIVED}, & \text{if } \tau_{\text{KO}} > t_0 + T \quad (\text{Full } 100\% \text{ Payout}) \\ \mathbf{UPPER\_KO}, & \text{if } \tau_{\text{upper}} \le \tau_{\text{lower}} \text{ and } \tau_{\text{upper}} \le t_0 + T \\ \mathbf{LOWER\_KO}, & \text{if } \tau_{\text{lower}} < \tau_{\text{upper}} \text{ and } \tau_{\text{lower}} \le t_0 + T \end{cases}$$
+4. **Summary Statistics**:
+   $$\text{Survival Rate}(r) = \frac{1}{N} \sum_{i=1}^N \mathbf{1}_{\{\text{Outcome}_i = \mathbf{SURVIVED}\}} \times 100\%$$
+   $$\text{Upper KO Rate}(r) = \frac{1}{N} \sum_{i=1}^N \mathbf{1}_{\{\text{Outcome}_i = \mathbf{UPPER\_KO}\}} \times 100\%$$
+   $$\text{Lower KO Rate}(r) = \frac{1}{N} \sum_{i=1}^N \mathbf{1}_{\{\text{Outcome}_i = \mathbf{LOWER\_KO}\}} \times 100\%$$
+   $$\overline{\text{Days to KO}} = \frac{1}{N_{\text{KO}}} \sum_{i \in \text{KO}} (\tau_{\text{KO}, i} - t_{0, i})$$
+5. **Pricing Edge & Expected Value**:
+   $$\text{Edge}(r) = \text{Empirical Survival Rate}(r) - \text{QuantLib Implied Fair Premium}(r)$$
+
+##### 5. Empirical Results Reference & PM Decision Framework
+| Corridor Range $(L / U)$ | Empirical Survival Rate (%) | Upper KO Rate (%) | Lower KO Rate (%) | Avg Days to KO | QuantLib Implied Fair Price | Systematic Selling Edge |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| $\pm 1.0\%$ | **$28.4\%$** | $36.2\%$ | $35.4\%$ | $6.2\text{ days}$ | $22.1\%$ | $+6.3\%\text{ (Long Edge)}$ |
+| $\pm 1.5\%$ | **$54.8\%$** | $23.1\%$ | $22.1\%$ | $9.8\text{ days}$ | $48.5\%$ | $+6.3\%\text{ (Long Edge)}$ |
+| $\pm 2.0\%$ | **$74.6\%$** | $13.2\%$ | $12.2\%$ | $13.4\text{ days}$ | $71.0\%$ | $+3.6\%\text{ (Long Edge)}$ |
+| $\pm 2.5\%$ | **$88.2\%$** | $6.1\%$ | $5.7\%$ | $16.1\text{ days}$ | $86.5\%$ | $+1.7\%\text{ (Long Edge)}$ |
+| $-1.5\% / +2.0\%$ | **$65.3\%$** | $12.8\%$ | $21.9\%$ | $11.2\text{ days}$ | $60.2\%$ | $+5.1\%\text{ (Long Edge)}$ |
+| $-2.0\% / +1.5\%$ | **$63.9\%$** | $22.7\%$ | $13.4\%$ | $10.9\text{ days}$ | $59.5\%$ | $+4.4\%\text{ (Long Edge)}$ |
+
+- **PM Decision Insights**:
+  - **The "Sweet Spot" Corridor**: $\pm 1.5\%$ and $\pm 2.0\%$ provide the highest risk-adjusted survival edge over implied volatility models because AUD/NZD mean-reverts rapidly inside RBA/RBNZ policy bands.
+  - **Early Knockout Characteristic**: Over $60\%$ of all knockouts occur within the first $8$ business days. If a DNT trade survives past day $10$, its conditional probability of full survival increases to $>85\%$.
+  - **Asymmetric Skew Advantage**: When RBA is hawkish relative to RBNZ, the $-1.5\% / +2.0\%$ asymmetric corridor reduces downside knockout risk while providing ample room for AUD upside drift.
+
+---
+
+### 6. Pre-Trade Risk, Scenario Stress Testing & Capital
+
+---
+
+#### Workflow 6.1: Macro Scenario Shock & Geopolitical Stress Testing
+
+> [!NOTE]
+> **PM Objective / Question**: *"How will our active multi-asset portfolio perform under severe historical macro crises (2008 Global Financial Crisis, 2020 COVID-19 Liquidity Shock, 2022 Fed Inflation Shock, 2015 China Devaluation)?"*
+
+##### 1. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Scenario Planner** (`/scenario`).
+2. Load current portfolio positions or enter active trade basket.
+3. Select **Predefined Historical Scenario** $\rightarrow$ `2020 COVID Shock (March 2020)`:
+   - SPX Equities: $-30.0\%$
+   - US 10Y Yield: $-100\text{ bps}$
+   - FX Volatility: $+150\%$
+   - EM FX Spot: $-12.0\%$
+4. Click **⚡ Run 2D Stress Test** (`id='sc-run-btn'`).
+5. Review the **Scenario Impact Table**: Net Portfolio PnL ($), Worst-Hit Positions, Margin Requirement Spikes.
+
+---
+
+#### Workflow 6.2: Parametric & Historical Monte Carlo Value-at-Risk (VaR / CVaR)
+
+> [!NOTE]
+> **PM Objective / Question**: *"What is our 95% and 99% 10-day Value-at-Risk (VaR) and Expected Shortfall (CVaR) across non-linear option exposures and fat-tailed asset distributions?"*
+
+##### 1. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Monte Carlo Engine** (`/monte-carlo`).
+2. Select Simulation Method $\rightarrow$ `Student-t Copula (Fat-Tailed)`.
+3. Set Number of Paths $\rightarrow$ `10,000`, Horizon $\rightarrow$ `10 Days`.
+4. Click **Run Monte Carlo Simulation**: Inspect the portfolio return distribution histogram, 95% VaR ($), 99% VaR ($), and Expected Shortfall ($).
+
+---
+
+#### Workflow 6.3: Counterparty Credit Risk & XVA Profiling (CVA, FVA, PFE)
+
+> [!NOTE]
+> **PM Objective / Question**: *"What is the Credit Valuation Adjustment (CVA), Funding Valuation Adjustment (FVA), and Peak Potential Future Exposure (PFE) for non-cleared OTC bilateral swap portfolios?"*
+
+##### 1. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **XVA Analytics** (`/xva`).
+2. Enter Counterparty Credit Spread (CDS): `120 bps`, Recovery Rate: `40%`.
+3. Click **Compute XVA Profile**: Review the Potential Future Exposure (PFE) profile over time ($T=0$ to $T=10Y$) and unilateral CVA / FVA deduction.
+
+---
+
+### 7. AI Quant Intelligence & Quantitative NLP
+
+---
+
+#### Workflow 7.1: AI Command Center & Kronos Deep-Learning Forecast Generation
+
+> [!NOTE]
+> **PM Objective / Question**: *"How can we generate automated morning macro briefings, synthesize cross-asset sentiment, and produce deep neural price trajectory forecasts for key FX and rates benchmarks?"*
+
+##### 1. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **AI Command Center** (`/ai-command`).
+2. Click **Generate Daily Macro Briefing**: The LLM queries live DAO datasets (Taylor Rule gaps, CFTC positioning, economic surprises) and outputs a synthesized morning note.
+3. Navigate to **Kronos AI Forecast** (`/kronos`), select `USDJPY` or `SPX`, and run the deep autoregressive time-series forecast to view predicted 5-day price trajectories with confidence cones.
+
+---
+
+#### Workflow 7.2: Quantitative Document Mining & Obsidian Research Sync
+
+> [!NOTE]
+> **PM Objective / Question**: *"How to ingest sell-side broker research PDFs, extract quantitative forecasts and trade ideas into structured Markdown, and sync them directly into our local Obsidian research vault?"*
+
+##### 1. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **PDF to Markdown Converter** (`/pdf-to-md`).
+2. Upload broker research PDF (e.g. Goldman Sachs Macro Outlook).
+3. Click **Convert & Structure**: Extract tables, charts, and key recommendations.
+4. Navigate to **Obsidian Vault Explorer** (`/obsidian`) to query and search internal quantitative notes.
+
+---
+
+### 8. 💼 Institutional Macro Trading Strategies & Workflows
+
+---
+
+#### Workflow 8.1: G10 Monetary Policy Decoupling & Rate Cut Divergence (Long EUR/USD vs Short USD/JPY)
+
+> [!NOTE]
+> **PM Objective / Question**: *"How do we capture transatlantic monetary policy divergence where the Fed approaches an accelerated easing cycle while the ECB remains on hold and the BOJ continues rate normalization?"*
+
+##### 1. Strategy Thesis & Macro Rationale
+- **Macro Thesis**: Fed terminal rate repricing downward vs steady ECB rates compresses the US-EU short-rate spread in favor of EUR. Simultaneously, BOJ rate normalization and repatriation flows drive structural JPY appreciation against USD.
+- **Trade Construction**: Dual-leg relative value macro trade — Long EUR/USD 3-month forward combined with Long JPY/USD (Short USD/JPY) 3-month forward, with monthly auto-rolls to capture rate differential compression and terminal rate divergence.
+
+##### 2. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| FX Spot / Forward | EUR/USD Spot & 3M Forward | `EURUSD` / `EUR3M` | `EURUSD_CURNCY` | `daily_prices` |
+| FX Spot / Forward | USD/JPY Spot & 3M Forward | `USDJPY` / `JPY3M` | `USDJPY_CURNCY` | `daily_prices` |
+| Rates OIS | US SOFR 2Y OIS / ECB ESTR 2Y OIS | `USSOFR2Y` / `ESTR2Y` | `USSOFR2Y_INDEX` | `rates_ois` |
+| Macro Policy | Central Bank Taylor Rule Indicator | `FED_TAYLOR` / `ECB_TAYLOR` | `CB_TAYLOR_RULE` | `macro_indicators` |
+
+##### 3. Input Parameters & Analytical Setup
+- **Lookback / Horizon**: 120 Days historical context; 3-Month forward trade horizon.
+- **Hedging & Roll**: Monthly 1-month roll cycle; benchmarked against Tokyo 3pm and NY 5pm cuts.
+- **Risk Gate**: Stop-loss at -2.5% drawdown; target return +6.0% with 1:2.4 risk-reward.
+
+##### 4. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Central Bank Policy Monitor** (`/cb-policy`). Inspect Taylor Rule Gaps and Implied Policy Cut Trajectories across Fed, ECB, and BOJ.
+2. Navigate to **Rates Curve Hub** (`/curve-hub`) $\rightarrow$ Select US SOFR and EU ESTR 2Y curves to evaluate short-end yield differentials.
+3. Open **FX Trade Scanner** (`/trade-scanner`) $\rightarrow$ Filter G10 pairs for Policy Divergence, Carry vs Real Rate z-scores.
+4. Launch **Multi-Asset Backtester** (`/backtest`):
+   - Add Strategy Leg 1: Long EUR/USD Forward (3M tenor, monthly roll, 50% capital weight).
+   - Add Strategy Leg 2: Short USD/JPY Forward (3M tenor, monthly roll, 50% capital weight).
+   - Set Execution Slippage $\rightarrow$ `0.5 bps`, Rebalancing Frequency $\rightarrow$ `Monthly`.
+   - Click **Run Backtest**: Inspect Cumulative PnL curve, Sharpe ratio, and Rate Differential vs Spot attribution.
+
+---
+
+#### Workflow 8.2: US Treasury Curve Steepener — 2Y/10Y SOFR / UST Spread Trade
+
+> [!NOTE]
+> **PM Objective / Question**: *"How to structure a duration-neutral 2s10s curve steepener ahead of an economic slowdown or early Fed easing cycle?"*
+
+##### 1. Strategy Thesis & Macro Rationale
+- **Macro Thesis**: In an easing cycle, the front-end (2Y yield) drops sharply with rate cuts (bull steepening), or inflation term-premia re-expands the 10Y/30Y yields (bear steepening). Both paths drive the 2s10s spread from inverted/flat toward historically steep territory (+75 bps to +150 bps).
+- **Trade Construction**: Duration-weighted curve steepener — Long 2Y Treasury Futures (`ZT` / `TU`) vs Short 10Y Treasury Futures (`ZN` / `TY`) calibrated using DV01-neutral weights (approx. 4.2x contracts of 2Y per 1x contract of 10Y).
+
+##### 2. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| Rates Futures | US 2Y Treasury Note Futures | `TU` / `ZT` | `TU1_COMB_COMDTY` | `daily_prices` |
+| Rates Futures | US 10Y Treasury Note Futures | `TY` / `ZN` | `TY1_COMB_COMDTY` | `daily_prices` |
+| Rates Cash | US Treasury 2Y / 10Y Benchmark Yields | `USGG2YR` / `USGG10YR` | `USGG2YR_INDEX` | `daily_prices` |
+| Yield Curve | 2s10s SOFR Curve Spread | `US_2S10S_SPREAD` | `SOFR_2S10S_SPREAD` | `rates_curves` |
+
+##### 3. Input Parameters & Analytical Setup
+- **DV01 Hedge Ratio**: Calculated live via QuantLib duration engine ($approx 4.2 : 1.0$).
+- **Holding Period**: 6 Months with quarterly roll of underlying front-month futures.
+- **Entry Level**: Spread at $< +15$ bps; Target: $+90$ bps; Invalidation Stop: Spread flatter by $-20$ bps.
+
+##### 4. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Curve Monitor** (`/curve-monitor`) $\rightarrow$ Select US SOFR Curve $\rightarrow$ Track historical 2s10s and 5s30s spread z-scores.
+2. Navigate to **Rates RV Scanner** (`/rates-rv`) $\rightarrow$ Run Curve Butterfly & Dislocation Scanner to verify that 2Y is cheap vs fly spline.
+3. Open **Scenario & Stress Lab** (`/scenario`) $\rightarrow$ Apply -100 bps Fed Cut Shock + +25 bps Term Premium Shock; verify DV01 duration neutrality and net positive PnL expansion.
+4. Run backtest in **Portfolio Backtester** (`/backtest`) using the **Rates Curve Spread Adapter** to verify roll costs and historical drawdown limits.
+
+---
+
+#### Workflow 8.3: Asian EM FX Carry & Outright NDF Arbitrage with Gamma Put Overlay (Long INR/USD NDF vs Short CNH)
+
+> [!NOTE]
+> **PM Objective / Question**: *"How to harvest high Asian carry in INR/USD while hedging regional contagion and RMB devaluation risk via short CNH and out-of-the-money FX Put options?"*
+
+##### 1. Strategy Thesis & Macro Rationale
+- **Macro Thesis**: Indian macroeconomic resilience and RBI FX reserves support stable INR forward carry ($4.5\%$ to $5.5\%$ annualized). Funding in CNH/USD exploits lower financing rates and hedges regional export competition. An out-of-the-money (25Δ) INR put option provides catastrophic tail-risk protection.
+- **Trade Construction**: Long 1-Month INR/USD NDF Outright (`IHN+1M`), Short USD/CNH Forward points, accompanied by 3-Month 25-Delta INR Put Option hedge.
+
+##### 2. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| Asian NDF Outright | INR 1M NDF Outright | `IHN+1M` | `IHN1M_CURNCY` | `daily_prices` |
+| Asian NDF Forward Pts | USD/INR 1M Forward Points | `IRN+1M` | `IRN1M_CURNCY` | `daily_prices` |
+| FX Forward | USD/CNH 1M Forward Outright | `USDCNH_1M` | `USDCNH1M_CURNCY` | `daily_prices` |
+| FX Options | USD/INR 3M 25-Delta Put Vol | `INR3M25DP` | `INR3M25DP_VOL` | `fx_vol_surfaces` |
+
+##### 3. Input Parameters & Analytical Setup
+- **Carry Yield**: $\approx +380$ bps net annualized carry buffer.
+- **Roll Frequency**: Monthly roll on NDF fixing dates (last business day of month).
+- **Gamma Buffer**: 25Δ 3M Put rolled at 30 days to expiry.
+
+##### 4. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Variable Workshop** (`/variable-workshop`) $\rightarrow$ Inspect Asian NDF Outright vs Forward Point series (`IHN+1M`, `IRN+1M`, `NTN+1M`).
+2. Navigate to **FX Carry Workshop** (`/fx-carry`) $\rightarrow$ Run Asia FX Carry vs Volatility Risk-Adjusted Ranking. Verify INR Sharpe $> 1.1$.
+3. Open **FX Volatility Suite** (`/fxvol`) $\rightarrow$ Price USD/INR 25-Delta Put Option surface $\rightarrow$ Calculate annual hedging drag ($approx 85$ bps).
+4. Run portfolio simulation in **Backtester** (`/backtest`) using the **FX Gamma Strategy Template** with Tokyo Fix daily rebalancing.
+
+---
+
+#### Workflow 8.4: Real Assets & Inflation Hedge — Long Gold (XAU/USD) vs Short 10Y US TIPS Real Yields
+
+> [!NOTE]
+> **PM Objective / Question**: *"How do we trade sovereign debt expansion, central bank gold reserve accumulation, and negative real yield shifts?"*
+
+##### 1. Strategy Thesis & Macro Rationale
+- **Macro Thesis**: Gold acts as the ultimate real monetary asset. When 10Y US real yields peak or central bank reserve diversification increases, Gold exhibits strong asymmetric upside relative to nominal dollar assets.
+- **Trade Construction**: Long Spot Gold (`XAU/USD`) with a tactical hedge against US 10Y TIPS real yields and broad Dollar Index (`DXY`).
+
+##### 2. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| Commodity Spot / Fut | Gold Spot (Troy Ounce) | `XAUUSD` / `GC1` | `XAUUSD_CURNCY` | `daily_prices` |
+| Rates Real Yield | US 10Y TIPS Real Yield | `DFII10` / `USGGT10` | `DFII10_INDEX` | `macro_indicators` |
+| FX Index | US Dollar Index | `DXY` | `DXY_INDEX` | `daily_prices` |
+| Positioning | CFTC Gold Non-Commercial Net Speculative | `CFTC_GOLD_NET` | `CFTC_GC_NET_POS` | `cftc_positioning` |
+
+##### 3. Input Parameters & Analytical Setup
+- **DeMark Setup**: Monitor Daily/Weekly TD Sequential 9-13 exhaustion counts for entry timing.
+- **Macro Multi-Factor Filter**: Real Yield Momentum $< 0$, DXY below 50-day moving average.
+- **Trailing Stop**: 2.0x 14-day ATR (Average True Range) trailing stop.
+
+##### 4. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Cross-Asset Valuation** (`/cross-asset`) $\rightarrow$ Plot Gold Spot vs 10Y Real Yield inverted overlay; inspect regression divergence.
+2. Navigate to **Market Positioning (CFTC)** (`/data-analysis` / `/tagents`) $\rightarrow$ Review net speculative length z-score to avoid crowded squeeze tops.
+3. Open **DeMark Sequential Lab** (`/demark`) $\rightarrow$ Confirm absence of TD Countdown 13 exhaustion on weekly timeframes.
+4. Execute backtest in **Backtester** (`/backtest`) with Gold Trend & Real Yield overlay adapter.
+
+---
+
+#### Workflow 8.5: Commodity Term Structure & Backwardation Roll Yield — Long Crude Oil Prompt Roll vs Short Distillate Crack Spread
+
+> [!NOTE]
+> **PM Objective / Question**: *"How to harvest positive roll yield (backwardation) in prompt energy contracts while insulating against macro demand slowdowns?"*
+
+##### 1. Strategy Thesis & Macro Rationale
+- **Macro Thesis**: Tight spot energy physical inventory creates steep backwardation (prompt contract trades at a premium to second and third month), yielding positive monthly roll returns. Shorting the refined product crack spread hedges against a sudden consumer demand contraction.
+- **Trade Construction**: Long 1st-month Brent/WTI Crude Oil Futures with systematic roll 5 days prior to first notice date, matched against a short 3-2-1 Crack Spread or 3rd-month contract.
+
+##### 2. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| Commodity Futures | Brent Crude Oil 1st / 2nd Month | `CO1` / `CO2` | `CO1_COMB_COMDTY` | `daily_prices` |
+| Commodity Futures | WTI Crude Oil 1st Month | `CL1` | `CL1_COMB_COMDTY` | `daily_prices` |
+| Commodity Spread | 1M / 3M Crude Calendar Spread | `BRENT_1M3M_CAL` | `CO_CAL_SPREAD_1M3M` | `commodity_curves` |
+| Positioning / CTA | CTA Energy Trend & Beta Metric | `CTA_ENERGY_MOM` | `CTA_ENERGY_BETA` | `cta_signals` |
+
+##### 3. Input Parameters & Analytical Setup
+- **Term Structure Filter**: Calendar Spread $> +$ $0.75/bbl (Backwardation required for entry).
+- **Roll Schedule**: Roll 5 business days prior to contract expiration into the consecutive month.
+- **Seasonality Factor**: Overlay 10-year historical seasonality matrix for Q2/Q3 driving season.
+
+##### 4. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Commodity Term Structure** (`/commodity`) $\rightarrow$ Inspect Brent & WTI forward curves, term structure slope, and 1M/3M calendar roll yields.
+2. Navigate to **Seasonality Scanner** (`/seasonality`) $\rightarrow$ Run 10-Year historical monthly return distributions for Crude Oil.
+3. Open **CTA Momentum Lab** (`/cta`) $\rightarrow$ Verify CTA algorithmic buying status and stop triggers.
+4. Execute backtest in **Portfolio Backtester** (`/backtest`) $\rightarrow$ View Roll Yield vs Spot Price attribution components.
+
+---
+
+#### Workflow 8.6: Equity Skew & Macro Tail-Risk Asymmetry — Long 3M SPX Put Spread Financed by Weekly Short Delta-Neutral Calls
+
+> [!NOTE]
+> **PM Objective / Question**: *"How do we maintain cost-effective equity market downside protection during election or geopolitical catalysts without paying punitive ongoing volatility bleed?"*
+
+##### 1. Strategy Thesis & Macro Rationale
+- **Macro Thesis**: Structural demand for crash protection makes outright long puts expensive due to negative theta bleed. By structuring a 3-Month 90-100% Put Spread financed by systematically selling 1-Week 10-Delta Out-of-the-Money Calls (or 25Δ Tokyo Fix hedged gamma straddles), the net option carrying cost is reduced to near zero while preserving catastrophic tail protection.
+- **Trade Construction**: Long 3M SPX 100% Strike Put / Short 3M SPX 90% Strike Put (financed by weekly rolling short 102.5% Strike Calls with automated delta rebalancing).
+
+##### 2. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| Equity Index | S&P 500 Index / Futures | `SPX` / `ES1` | `SPX_INDEX` | `daily_prices` |
+| Volatility Index | CBOE Volatility Index & Term Structure | `VIX` / `VIX3M` | `VIX_INDEX` | `daily_prices` |
+| Option Surface | SPX 3M Volatility Surface & 25Δ Skew | `SPX_3M_SKEW` | `SPX_VOL_SURFACE` | `vol_surfaces` |
+| Risk / Scenario | Event Study Midterm / Crisis Shock | `EVENT_CRASH_SHOCK` | `MACRO_SCENARIOS` | `macro_scenarios` |
+
+##### 3. Input Parameters & Analytical Setup
+- **Protection Window**: 90 Days leading into macro catalyst (FOMC, Elections, Geopolitical Summit).
+- **Financing Leg**: Weekly 10Δ OTM Call option roll with delta capped at $\pm 0.15$.
+- **Downside Payout**: Maximum payout $10.0\%$ at $\le 90\%$ index level; zero net theta decay.
+
+##### 4. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Vol Lab** (`/vol-lab`) $\rightarrow$ Analyze SPX 3-Month volatility smile, 25-Delta put-call skew z-score, and term structure contango.
+2. Open **Event Study Lab** (`/event-study`) $\rightarrow$ Run historical drawdowns during US Midterm Elections and Geopolitical Crisis dates.
+3. Open **Monte Carlo Risk Engine** (`/monte-carlo`) $\rightarrow$ Run 10,000 Student-t copula paths to compute 99% CVaR tail-loss mitigation.
+4. Backtest in **Backtester** (`/backtest`) using the **FX & Equity Gamma Strategy Template** with weekly roll and multi-frequency delta hedging.

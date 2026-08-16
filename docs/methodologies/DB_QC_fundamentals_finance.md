@@ -16,7 +16,7 @@ a new source of factor premia and augment our existing Value and Quality
 strategies, which do not include financials.
 In summary:
 Research Team
-Vivek Anand
+Vrate Anand
 n We document the issues with neglecting the differences between Clayton Gillespie
 financials and other sectors and suggest separating out banks according to
 Caio Natividade

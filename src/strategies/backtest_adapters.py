@@ -195,6 +195,9 @@ def create_strategy_with_adapters(strategy_type: str, parameters: dict, bt_data=
         parameters['bt_data'] = bt_data
         parameters['symbol'] = symbol
         return CrossFXVECMAdapter(parameters)
+    elif strategy_type in ("fx_opt_straddle", "option_straddle"):
+        from src.strategies.fx_option_straddle import FXOptionStraddleAdapter
+        return FXOptionStraddleAdapter(parameters, data_access=data_access)
     
     return create_strategy(strategy_type, parameters)
 

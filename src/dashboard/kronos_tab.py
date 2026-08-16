@@ -1,3 +1,8 @@
+# -*- coding: utf-8 -*-
+"""
+kronos_tab.py (Streamlit) — Multi-Engine AI Financial Forecast & Foundation Models
+"""
+
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
@@ -5,33 +10,49 @@ import numpy as np
 from datetime import date, timedelta
 
 from src.data import dao
+from src.dashboard.engines.chronos_bolt_engine import ChronosBoltEngine
+from src.pricing.stats_forecast_engine import StatsForecastEngine
+
 
 def render_kronos_tab():
-    st.markdown("### 🤖 Kronos AI Financial Forecast")
-    st.caption("Foundation Model for the Language of Financial Markets (K-Lines). Predicts future price paths based on deep learning pattern recognition across 45+ global exchanges.")
+    st.markdown("### 🤖 AI Time-Series & Foundation Model Forecasts")
+    st.caption("Multi-engine probabilistic forecasting powered by Amazon Chronos-Bolt, Nixtla StatsForecast, and Kronos Foundation Models.")
     st.markdown("---")
     
     # UI controls
     col1, col2, col3 = st.columns(3)
     with col1:
         ticker = st.text_input("Ticker Symbol", value="EURUSD Curncy", help="Must match a table/ticker in your daily_data database")
-        model_size = st.selectbox("Model Size", ["mini", "small", "base"], index=1, help="'small' is standard. 'base' is smarter but uses more memory.")
+        engine_type = st.selectbox(
+            "Forecasting Engine",
+            ["Amazon Chronos-Bolt (Fast Foundation Model)", "Nixtla StatsForecast (AutoARIMA/ETS)", "Kronos K-Lines (Deep Pattern Recognition)"],
+            index=0
+        )
+        if "Chronos-Bolt" in engine_type:
+            model_name = st.selectbox("Model Size", ["bolt-tiny (9M - Ultra Fast)", "bolt-mini (20M)", "bolt-small (46M - Balanced)", "bolt-base (205M)"], index=0)
+            model_key = model_name.split()[0]
+        elif "Nixtla" in engine_type:
+            model_name = st.selectbox("Statistical Model", ["AutoARIMA", "AutoETS", "AutoTheta", "SeasonalNaive"], index=0)
+            model_key = model_name
+        else:
+            model_name = st.selectbox("Kronos Model Size", ["mini", "small", "base"], index=1)
+            model_key = model_name
+
     with col2:
-        lookback = st.slider("Lookback Context (Days)", min_value=100, max_value=512, value=400, step=10, help="How much history to feed the AI.")
-        predict_days = st.slider("Forecast Horizon (Days)", min_value=5, max_value=60, value=10, step=1, help="How far into the future to predict.")
+        lookback = st.slider("Lookback Context (Days)", min_value=60, max_value=512, value=250, step=10, help="How much history to feed the AI.")
+        predict_days = st.slider("Forecast Horizon (Days)", min_value=5, max_value=60, value=15, step=1, help="How far into the future to predict.")
     with col3:
-        temperature = st.slider("Temperature (Variance)", min_value=0.1, max_value=2.0, value=1.0, step=0.1, help="Higher = more creative/random paths.")
-        samples = st.slider("Monte Carlo Paths", min_value=1, max_value=10, value=3, step=1, help="Number of paths to average together.")
+        temperature = st.slider("Temperature / Variance", min_value=0.1, max_value=2.0, value=1.0, step=0.1, help="Higher = more variance in probabilistic sampling.")
+        samples = st.slider("Monte Carlo Paths", min_value=1, max_value=10, value=3, step=1, help="Number of paths to sample.")
 
     if st.button("🚀 Generate AI Forecast", type="primary"):
-        with st.spinner(f"Loading database history and running Kronos-{model_size} (this may take a moment on CPU)..."):
+        with st.spinner(f"Loading database history and running {engine_type} ({model_name})..."):
             try:
                 from src.dashboard.utils import apply_plotly_theme
-                from src.dashboard.engines.kronos_engine import KronosEngine
                 
                 result = dao.market.history(
                     symbols=(ticker,),
-                    start=date.today() - timedelta(days=(lookback + 50) * 2),
+                    start=date.today() - timedelta(days=(lookback + 60) * 2),
                     end=date.today(),
                     fields=(
                         "open_price",
@@ -51,27 +72,34 @@ def render_kronos_tab():
                         "close_price": "close",
                     }
                 )
-                df = df.sort_values("datetime", ascending=False).head(lookback + 50)
+                df = df.sort_values("datetime", ascending=False).head(lookback + 60)
                         
                 if df.empty:
                     st.warning(f"No historical data found for {ticker}")
                     return
                     
-                # Sort ascending for chronological order
                 df = df.sort_values('datetime').reset_index(drop=True)
                 
-                # Execute AI Forecast
-                kronos = KronosEngine(model_size=model_size, max_context=512)
-                res = kronos.forecast(
-                    df_prices=df,
-                    lookback_days=lookback,
-                    predict_days=predict_days,
-                    temperature=temperature,
-                    samples=samples
-                )
+                # Execute selected engine
+                if "Chronos-Bolt" in engine_type:
+                    engine = ChronosBoltEngine(model_size=model_key)
+                    res = engine.forecast(df_prices=df, predict_days=predict_days, lookback_days=lookback)
+                elif "Nixtla" in engine_type:
+                    engine = StatsForecastEngine(model_name=model_key)
+                    res = engine.forecast(df_prices=df, horizon=predict_days, lookback_days=lookback)
+                else:
+                    from src.dashboard.engines.kronos_engine import KronosEngine
+                    kronos = KronosEngine(model_size=model_key, max_context=512)
+                    res = kronos.forecast(
+                        df_prices=df,
+                        lookback_days=lookback,
+                        predict_days=predict_days,
+                        temperature=temperature,
+                        samples=samples
+                    )
                 
-                if not res.get("success", False):
-                    st.error(f"Forecast Error: {res.get('msg')}")
+                if not res or not res.get("success", False):
+                    st.error(f"Forecast Error: {res.get('msg', 'Unknown error')}")
                     return
                     
                 # Visualization
@@ -79,9 +107,6 @@ def render_kronos_tab():
                 pred_df = res['forecast_df']
                 
                 fig = go.Figure()
-                
-                # Plot OHLC candles for history instead of just a line
-                # Sample the last 60 days of history for better visibility
                 visible_hist = hist_df.tail(60)
                 
                 fig.add_trace(go.Candlestick(
@@ -95,15 +120,38 @@ def render_kronos_tab():
                     decreasing_line_color='#ef5350'
                 ))
                 
-                # Forecast Close Line (keep as dashed line to distinguish from actuals)
-                fig.add_trace(go.Scatter(
-                    x=pred_df.index, y=pred_df['close'],
-                    mode='lines+markers', name='Kronos AI Forecast',
-                    line=dict(color='#ff9f1c', width=3, dash='dashdot'),
-                    marker=dict(size=6, color='#ff9f1c')
-                ))
+                # Confidence cones
+                if 'q10' in pred_df.columns and 'q90' in pred_df.columns:
+                    fig.add_trace(go.Scatter(
+                        x=list(pred_df.index) + list(pred_df.index)[::-1],
+                        y=list(pred_df['q90']) + list(pred_df['q10'])[::-1],
+                        fill='toself',
+                        fillcolor='rgba(255, 159, 28, 0.12)',
+                        line=dict(color='rgba(255, 159, 28, 0)'),
+                        hoverinfo="skip",
+                        name='90% Confidence Cone'
+                    ))
+                if 'q25' in pred_df.columns and 'q75' in pred_df.columns:
+                    fig.add_trace(go.Scatter(
+                        x=list(pred_df.index) + list(pred_df.index)[::-1],
+                        y=list(pred_df['q75']) + list(pred_df['q25'])[::-1],
+                        fill='toself',
+                        fillcolor='rgba(255, 159, 28, 0.22)',
+                        line=dict(color='rgba(255, 159, 28, 0)'),
+                        hoverinfo="skip",
+                        name='50% Confidence Cone'
+                    ))
+                elif 'high' in pred_df.columns and 'low' in pred_df.columns:
+                    fig.add_trace(go.Scatter(
+                        x=list(pred_df.index) + list(pred_df.index)[::-1],
+                        y=list(pred_df['high']) + list(pred_df['low'])[::-1],
+                        fill='toself',
+                        fillcolor='rgba(255, 159, 28, 0.15)',
+                        line=dict(color='rgba(255,255,255,0)'),
+                        hoverinfo="skip",
+                        name='Projected Range'
+                    ))
                 
-                # Connection segment for seamless plotting
                 conn_x = [visible_hist.index[-1], pred_df.index[0]]
                 conn_y = [visible_hist['close'].iloc[-1], pred_df['close'].iloc[0]]
                 fig.add_trace(go.Scatter(
@@ -112,26 +160,22 @@ def render_kronos_tab():
                     showlegend=False
                 ))
 
-                # Add a shaded confidence/range band based on predicted Highs/Lows
                 fig.add_trace(go.Scatter(
-                    x=list(pred_df.index) + list(pred_df.index)[::-1],
-                    y=list(pred_df['high']) + list(pred_df['low'])[::-1],
-                    fill='toself',
-                    fillcolor='rgba(255, 159, 28, 0.15)',
-                    line=dict(color='rgba(255,255,255,0)'),
-                    hoverinfo="skip",
-                    name='Projected Range'
+                    x=pred_df.index, y=pred_df['close'],
+                    mode='lines+markers', name=f'{model_name} Forecast',
+                    line=dict(color='#ff9f1c', width=3, dash='dashdot'),
+                    marker=dict(size=6, color='#ff9f1c')
                 ))
 
                 apply_plotly_theme(fig)
                 fig.update_layout(
                     title=dict(
-                        text=f"<b>{ticker}</b> - {predict_days} Day Forecast using Kronos-{model_size}",
-                        font=dict(size=20)
+                        text=f"<b>{ticker}</b> — {predict_days} Day Forecast ({model_name})",
+                        font=dict(size=18)
                     ),
                     yaxis_title="Price",
                     xaxis_title="Date",
-                    height=600, # Taller chart for better candlestick visibility
+                    height=600,
                     hovermode="x unified",
                     xaxis_rangeslider_visible=False,
                     legend=dict(
@@ -146,16 +190,14 @@ def render_kronos_tab():
                 
                 st.plotly_chart(fig, width='stretch')
                 
-                # Metrics Output
+                # Metrics
                 ret = (res['forecast_target'] - res['last_price']) / res['last_price'] * 100
-                
                 m1, m2, m3, m4 = st.columns(4)
                 m1.metric("Last Spot Price", f"{res['last_price']:.4f}")
                 m2.metric("Target Price", f"{res['forecast_target']:.4f}", f"{ret:+.2f}%")
                 
-                # Convert volatility/range to approximate risk
-                expected_high = pred_df['high'].max()
-                expected_low = pred_df['low'].min()
+                expected_high = pred_df['high'].max() if 'high' in pred_df.columns else pred_df['close'].max()
+                expected_low = pred_df['low'].min() if 'low' in pred_df.columns else pred_df['close'].min()
                 m3.metric("Projected Peak", f"{expected_high:.4f}", f"{(expected_high-res['last_price'])/res['last_price']*100:+.2f}%")
                 m4.metric("Projected Trough", f"{expected_low:.4f}", f"{(expected_low-res['last_price'])/res['last_price']*100:+.2f}%")
                 

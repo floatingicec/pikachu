@@ -92,10 +92,50 @@ def get_initial_data():
 VISUAL_STRUCTURING_STRATEGIES = ['Call Spread', 'Put Spread', 'Digital Call', 'Digital Put', 'Knockout Call', 'Knockout Put', 'DNT', 'Worst-Of Basket Digital']
 
 def layout():
-    return html.Div([dbc.Alert('Data Source: Unified DAO', color='info', className='mb-3'), html.H3('📊 FX Volatility Suite'), html.P('Implied & Historical Vol, Forward Curve Structure, Vol-Carry, and Correlation Analysis', className='text-muted'), html.Hr(), html.Div([dbc.Alert(f'Vol Analyzer failed to load: {VOL_ERROR}', color='danger')]) if not HAS_VOL else html.Div(), dbc.Card([dbc.CardHeader('⚙️ Global FX Controls'), dbc.CardBody([dbc.Row([dbc.Col([html.Label('Universes'), dcc.Dropdown(id='fxv-unis', options=[{'label': u, 'value': u} for u in all_unis], value=[all_unis[0]], multi=True, className='text-light')]), dbc.Col([html.Label('FX Pairs'), dcc.Dropdown(id='fxv-pairs', options=[{'label': p, 'value': p} for p in initial_pairs], value=initial_pairs[:6] if len(initial_pairs) > 6 else initial_pairs, multi=True, className='text-light')]), dbc.Col([html.Label('Lookback (days)'), dcc.Slider(id='fxv-lb', min=60, max=730, step=10, value=370, marks={i: str(i) for i in [60, 365, 730]})])])])], className='mb-3', style={'position': 'relative', 'zIndex': 1050}), dbc.Card([dbc.CardHeader([dbc.Row([dbc.Col(html.Span('📅 Event Markers'), width='auto'), dbc.Col(dbc.Switch(id='fxv-ev-show', value=True, label='Show on charts'), width='auto')], align='center')]), dbc.Collapse(dbc.CardBody([dbc.Row([dbc.Col([html.Label('Event Types', className='fw-bold mb-1'), dbc.Checklist(id='fxv-ev-types', options=[{'label': f"{_EVENT_EMOJI.get(t, '')} {t}", 'value': t} for t in ALL_EVENT_TYPES], value=DEFAULT_EVENT_TYPES, inline=True, className='mb-2')], width=12)])]), id='fxv-ev-collapse', is_open=True)], className='mb-4'), dbc.Tabs([dbc.Tab(label='Vol Monitor', tab_id='tab-vol-mon'), dbc.Tab(label='RV Monitors', tab_id='tab-rv-mon'), dbc.Tab(label='Vol-Carry', tab_id='tab-vol-carry'), dbc.Tab(label='Vol Cone', tab_id='tab-vol-cone'), dbc.Tab(label='Correlation', tab_id='tab-correlation'), dbc.Tab(label='Options Scanners', tab_id='tab-options-scanners'), dbc.Tab(label='Visual Structuring', tab_id='tab-visual-structuring'), dbc.Tab(label='Macro Carry Model', tab_id='tab-macro-carry'), dbc.Tab(label='Microstructure', tab_id='tab-microstructure'), dbc.Tab(label='Crowded Trades', tab_id='tab-crowded-trades')], id='fxv-tabs', active_tab='tab-vol-mon'), html.Button(id='fxv-hidden-btn', style={'display': 'none'}), dcc.Loading(html.Div(id='fxv-tab-content', className='mt-4'))])
+    return html.Div([dbc.Alert('Data Source: Unified DAO', color='info', className='mb-3'), html.H3('📊 FX Volatility Suite'), html.P('Implied & Historical Vol, Forward Curve Structure, Vol-Carry, and Correlation Analysis', className='text-muted'), html.Hr(), html.Div([dbc.Alert(f'Vol Analyzer failed to load: {VOL_ERROR}', color='danger')]) if not HAS_VOL else html.Div(), dbc.Card([dbc.CardHeader('⚙️ Global FX Controls'), dbc.CardBody([dbc.Row([
+            dbc.Col([
+                dbc.Row([
+                    dbc.Col(html.Label('Universes', className='fw-bold mb-0'), width='auto'),
+                    dbc.Col(dbc.Button('Select All', id='fxv-unis-select-all', size='sm', color='link', className='p-0 text-info small text-decoration-none'), width='auto')
+                ], align='center', className='justify-content-between mb-1'),
+                dcc.Dropdown(id='fxv-unis', options=[{'label': u, 'value': u} for u in all_unis], value=[all_unis[0]], multi=True, className='text-light')
+            ], md=4),
+            dbc.Col([
+                dbc.Row([
+                    dbc.Col(html.Label('FX Pairs', className='fw-bold mb-0'), width='auto'),
+                    dbc.Col([
+                        dbc.Button('Select All', id='fxv-pairs-select-all', size='sm', color='link', className='p-0 text-info small me-2 text-decoration-none'),
+                        dbc.Button('Clear', id='fxv-pairs-clear', size='sm', color='link', className='p-0 text-muted small text-decoration-none')
+                    ], width='auto')
+                ], align='center', className='justify-content-between mb-1'),
+                dcc.Dropdown(id='fxv-pairs', options=[{'label': p, 'value': p} for p in initial_pairs], value=initial_pairs[:6] if len(initial_pairs) > 6 else initial_pairs, multi=True, className='text-light')
+            ], md=4),
+            dbc.Col([
+                html.Label('Lookback (days)', className='fw-bold mb-1'),
+                dcc.Slider(id='fxv-lb', min=60, max=730, step=10, value=370, marks={i: str(i) for i in [60, 365, 730]})
+            ], md=4)
+        ])])], className='mb-3', style={'position': 'relative', 'zIndex': 1050}), dbc.Card([dbc.CardHeader([dbc.Row([dbc.Col(html.Span('📅 Event Markers'), width='auto'), dbc.Col(dbc.Switch(id='fxv-ev-show', value=True, label='Show on charts'), width='auto')], align='center')]), dbc.Collapse(dbc.CardBody([dbc.Row([dbc.Col([html.Label('Event Types', className='fw-bold mb-1'), dbc.Checklist(id='fxv-ev-types', options=[{'label': f"{_EVENT_EMOJI.get(t, '')} {t}", 'value': t} for t in ALL_EVENT_TYPES], value=DEFAULT_EVENT_TYPES, inline=True, className='mb-2')], width=12)])]), id='fxv-ev-collapse', is_open=True)], className='mb-4'), dbc.Tabs([dbc.Tab(label='Vol Monitor', tab_id='tab-vol-mon'), dbc.Tab(label='RV Monitors', tab_id='tab-rv-mon'), dbc.Tab(label='Vol-Carry', tab_id='tab-vol-carry'), dbc.Tab(label='Vol Cone', tab_id='tab-vol-cone'), dbc.Tab(label='Correlation', tab_id='tab-correlation'), dbc.Tab(label='Options Scanners', tab_id='tab-options-scanners'), dbc.Tab(label='Visual Structuring', tab_id='tab-visual-structuring'), dbc.Tab(label='Macro Carry Model', tab_id='tab-macro-carry'), dbc.Tab(label='Microstructure', tab_id='tab-microstructure'), dbc.Tab(label='Crowded Trades', tab_id='tab-crowded-trades')], id='fxv-tabs', active_tab='tab-vol-mon'), html.Button(id='fxv-hidden-btn', style={'display': 'none'}), dcc.Loading(html.Div(id='fxv-tab-content', className='mt-4'))])
 
-@app.callback([Output('fxv-pairs', 'options'), Output('fxv-pairs', 'value')], Input('fxv-unis', 'value'), State('fxv-pairs', 'value'))
-def update_fx_pairs(unis, current_pairs):
+@app.callback(
+    Output('fxv-unis', 'value'),
+    Input('fxv-unis-select-all', 'n_clicks'),
+    prevent_initial_call=True
+)
+def select_all_universes(n_clicks):
+    if not n_clicks:
+        return dash.no_update
+    (unis, _, _, _) = get_initial_data()
+    return unis
+
+@app.callback(
+    [Output('fxv-pairs', 'options'), Output('fxv-pairs', 'value')],
+    [Input('fxv-unis', 'value'), Input('fxv-pairs-select-all', 'n_clicks'), Input('fxv-pairs-clear', 'n_clicks')],
+    [State('fxv-pairs', 'value'), State('fxv-pairs', 'options')]
+)
+def update_fx_pairs(unis, select_all_clicks, clear_clicks, current_pairs, current_options):
+    ctx = dash.callback_context
+    trigger = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else ''
+    
     (_, _, HAS_VOL_LOCAL, _) = get_initial_data()
     if not HAS_VOL_LOCAL or not unis:
         return (dash.no_update, dash.no_update)
@@ -105,11 +145,17 @@ def update_fx_pairs(unis, current_pairs):
         if not pairs:
             pairs = load_fx_pairs_from_universes(all_unis)
         opts = [{'label': p, 'value': p} for p in pairs]
+        
+        if trigger == 'fxv-pairs-select-all':
+            return (opts, pairs)
+        elif trigger == 'fxv-pairs-clear':
+            return (opts, [])
+            
         valid_curr = [p for p in current_pairs or [] if p in pairs]
         if not valid_curr:
             valid_curr = pairs[:6] if len(pairs) > 6 else pairs
         return (opts, valid_curr)
-    except:
+    except Exception:
         return (dash.no_update, dash.no_update)
 
 @app.callback(Output('fxv-ev-collapse', 'is_open'), Input('fxv-ev-show', 'value'))

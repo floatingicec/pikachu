@@ -426,8 +426,11 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
 )
 def trigger_pipeline(*args):
     """Trigger the data ingestion pipeline based on the clicked execute button."""
-    symbol_text = args[-1]
-    triggered_id = dash.ctx.triggered_id if dash.ctx.triggered_id else "dp-prices-btn"
+    symbol_text = args[-1] if args else None
+    try:
+        triggered_id = dash.ctx.triggered_id or "dp-prices-btn"
+    except Exception:
+        triggered_id = "dp-prices-btn"
     now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     # Resolve which dataset_id to refresh

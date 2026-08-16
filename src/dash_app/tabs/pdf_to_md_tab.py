@@ -16,6 +16,7 @@ from src.dashboard.engines.pdf_to_markdown_engine import (
     DocumentConverter,
     SUPPORTED_EXTENSIONS,
     _paddle_available,
+    _docling_available,
 )
 
 # Singleton converter (engines are lazy-inited on first use)
@@ -26,10 +27,21 @@ _converter = DocumentConverter()
 # Layout
 # ---------------------------------------------------------------------------
 def layout():
+    docling_ok = _docling_available()
     paddle_ok = _paddle_available()
-    pdf_backend_label = "PaddleOCR (PP-StructureV3)" if paddle_ok else "MarkItDown (fallback)"
-    pdf_badge_color   = "success" if paddle_ok else "warning"
-    pdf_badge_icon    = "✅" if paddle_ok else "⚠️"
+
+    if docling_ok:
+        pdf_backend_label = "Docling (IBM TableFormer & Multi-Column)"
+        pdf_badge_color   = "success"
+        pdf_badge_icon    = "⚡"
+    elif paddle_ok:
+        pdf_backend_label = "PaddleOCR (PP-StructureV3)"
+        pdf_badge_color   = "success"
+        pdf_badge_icon    = "✅"
+    else:
+        pdf_backend_label = "MarkItDown (fallback)"
+        pdf_badge_color   = "warning"
+        pdf_badge_icon    = "⚠️"
 
     backend_info = dbc.Alert([
         html.B("Active PDF backend: "),
@@ -37,9 +49,12 @@ def layout():
         html.Span("· Other formats: ", className="text-muted"),
         dbc.Badge("✅ MarkItDown", color="info"),
         html.Span(
-            " Install pymupdf + paddleocr to enable scanned PDF / CJK OCR support."
-            if not paddle_ok else
-            " Full OCR active — scanned PDFs, tables, and CJK text supported.",
+            " IBM Docling active — SOTA multi-column broker reports & nested financial tables supported."
+            if docling_ok else (
+                " Full OCR active — scanned PDFs, tables, and CJK text supported."
+                if paddle_ok else
+                " Install docling to enable high-fidelity financial table & report extraction."
+            ),
             className="ms-2 text-muted small",
         ),
     ], color="dark", className="mb-3 border-secondary")
@@ -62,12 +77,14 @@ def layout():
             ),
         ], md=4),
         dbc.Col([
-            html.Label("PDF Backend Override", className="fw-bold mb-1"),
+            html.Label("PDF Backend Selection", className="fw-bold mb-1"),
             dbc.RadioItems(
                 id="pdf-backend-select",
                 options=[
-                    {"label": "Auto (PaddleOCR if available)", "value": "auto"},
-                    {"label": "Force MarkItDown",              "value": "markitdown"},
+                    {"label": "Auto (Docling / SOTA)", "value": "auto"},
+                    {"label": "Force Docling (IBM)",   "value": "docling"},
+                    {"label": "Force PaddleOCR",       "value": "paddleocr"},
+                    {"label": "Force MarkItDown",      "value": "markitdown"},
                 ],
                 value="auto",
                 inline=True,

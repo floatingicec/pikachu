@@ -2,7 +2,7 @@ import os
 import streamlit as st
 from pathlib import Path
 
-from src.dashboard.engines.pdf_to_markdown_engine import MarkItDownEngine, SUPPORTED_EXTENSIONS, UPLOAD_EXTENSIONS
+from src.dashboard.engines.pdf_to_markdown_engine import DocumentConverter, SUPPORTED_EXTENSIONS, UPLOAD_EXTENSIONS
 
 _TMP_DIR = Path("/tmp/opencode") / "markitdown_uploads"
 
@@ -30,11 +30,11 @@ def _default_dir() -> str:
 def render_pdf_to_md_tab():
     st.title("Document → Markdown Converter")
     st.caption(
-        "Convert documents to clean, LLM-ready Markdown using **Microsoft MarkItDown**. "
-        "Supports PDF, Word, Excel, PowerPoint, HTML, CSV, JSON, XML, EPUB, images, audio, and more."
+        "Convert documents to clean, LLM-ready Markdown using **IBM Docling / MarkItDown**. "
+        "Supports PDF (financial reports & tables), Word, Excel, PowerPoint, HTML, CSV, and more."
     )
 
-    engine = MarkItDownEngine()
+    engine = DocumentConverter()
     input_mode = st.radio("Input", ["Upload File", "Browse Local Path", "URL"], horizontal=True, key="md_input_mode")
 
     if input_mode == "Upload File":

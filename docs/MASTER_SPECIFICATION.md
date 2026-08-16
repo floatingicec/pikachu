@@ -13,8 +13,11 @@ Pikachu is an institutional-grade quantitative platform designed for macro tradi
 ### Technology Stack
 - **Core Language**: Python 3.12+
 - **Quantitative Engine**: QuantLib (SWIG Python bindings)
-- **Data Access & Storage**: MariaDB / SQLite (Canonical Data Access Object — DAO)
-- **User Interface**: Plotly Dash + Dash Bootstrap Components
+- **AI & Time-Series Foundation Models**: Amazon Chronos-Bolt, Nixtla StatsForecast, Kronos Foundation Model
+- **Multi-Model LLM Gateway & Orchestration**: LiteLLM (100+ LLM Backends with Failover), LangGraph (7-Stage Agentic Research Graph)
+- **Document Intelligence**: IBM Docling (`TableFormer` for multi-column broker reports), Microsoft MarkItDown
+- **Data Access & Storage**: MariaDB / DuckDB / SQLite (Canonical Data Access Object — DAO)
+- **User Interface**: Plotly Dash + Dash Bootstrap Components, Streamlit
 - **Data Processing**: Pandas, NumPy, SciPy
 - **Settings & Config**: `pydantic-settings`, PyYAML
 - **Test Framework**: Pytest
@@ -25,24 +28,28 @@ Pikachu is an institutional-grade quantitative platform designed for macro tradi
 
 ```
 u:\PythonN\
+├── fin_workflow.md             # Master Financial Practitioner Workflows (Macro, Vol, Rates, Backtest)
+├── workflow.md                 # Master System Integrity, UAT & Database Health Guide
+├── TODO.md                     # Project backlog & roadmap enhancements
 ├── docs/                       # Specifications & Methodologies
 │   ├── ARCHITECTURE.md         # System-wide architecture diagram
 │   ├── MASTER_SPECIFICATION.md # Master technical blueprint (this file)
 │   └── methodologies/          # Mathematical research papers & specs
 ├── src/                        # Production Source Code
-│   ├── core/                   # System settings, OMS abstraction, APIs
+│   ├── core/                   # Infrastructure: settings, LiteLLM gateway, LangGraph agents, OMS
 │   ├── data/                   # Data Access Object (DAO) & storage
-│   ├── pricing/                # QuantLib pricers, FX vol surfaces, DNT engines
+│   ├── pricing/                # QuantLib pricers, Nixtla StatsForecast, FX vol surfaces, DNT engines
 │   ├── backtest/               # Backtesting engines (Portfolio, Event Study, RV)
-│   ├── dashboard/              # Dash engine adapters & tab layouts
+│   ├── dashboard/              # Dashboard calculation engines (Chronos-Bolt, Docling, Kronos)
 │   ├── dash_app/               # Dash application tabs & UI callbacks
 │   ├── risk/                   # Volatility analyzer & scenario risk
 │   └── strategies/             # Trading signals & strategy adapters
 ├── tests/                      # Pytest Test Suites
+│   ├── core/                   # LiteLLM provider & agent graph tests
+│   ├── dashboard/              # Chronos-Bolt, Docling & UI tests
+│   ├── pricing/                # StatsForecast & options/swap pricer tests
 │   ├── backtest/               # Backtest unit & integration tests
-│   ├── data/                   # DAO staleness & query tests
-│   ├── pricing/                # Options & swap pricer tests
-│   └── dashboard/              # UI engine tests
+│   └── data/                   # DAO staleness & query tests
 ├── run_ingestion.py            # Governed market data ingestion CLI
 ├── pikachu_dash.py             # Dashboard application entrypoint
 └── requirements.txt            # System dependencies
@@ -54,6 +61,8 @@ u:\PythonN\
 
 ### 3.1 Core Layer (`src/core/`)
 - **`settings.py`**: Manages environment variables and application paths using `pydantic-settings`.
+- **`llm_providers.py`**: Universal LLM Gateway featuring `LiteLLMProvider(BaseProvider)` supporting 100+ LLMs (Anthropic Claude, OpenAI GPT, DeepSeek, Google Gemini, Groq, local Ollama) with automated failover routing and unified tool-calling.
+- **`agent_graph.py` & `agentic_workflow.py`**: LangGraph-compiled multi-round agent tool loops and 7-stage research-to-approval state graph (`intake` $\rightarrow$ `research_plan` $\rightarrow$ `tool_run_queue` $\rightarrow$ `synthesis` $\rightarrow$ `risk_challenge` $\rightarrow$ `human_approval` $\rightarrow$ `handoff`).
 - **`oms.py`**: Abstract Order Management System (OMS) interface (`TradeInitiationRequest`) routing trade execution requests to `dao.trading.initiate_trade`.
 
 ### 3.2 Data Access Object (DAO) Layer (`src/data/`)
@@ -139,10 +148,33 @@ The Korea Flows tab provides real-time and historical cross-asset flow analytics
    - Rate benchmarks and IRS swap series stored in MariaDB `daily_prices` under packaged `field = 'OHLC'` or `field = 'close_price'` are normalized by `QueryCoordinator._canonical_slice` and `_public_history` to prevent validation drops.
 3. **Offline Fallback & Bloomberg Pre-Check**:
    - `_is_bloomberg_listening(port=8194)` conducts an instant non-blocking socket test, bypassing vendor subprocess delays when local Bloomberg terminal sessions are offline.
-4. **Volume Spike & Directional Microstructure Engine**:
-   - Section 6 evaluates rolling 20-day KOSPI volume mean and standard deviation:
-     $$Z_{\text{Vol}} = \frac{V_t - \mu_{20}(V)}{\sigma_{20}(V)}$$
-   - Flags directional alert signals ($Z > 2.0\sigma$) mapping volume surges to forward 5-day USD/KRW movement setups.
+### 3.6 Next-Gen Time-Series Forecasting Layer (`src/dashboard/engines/` & `src/pricing/`)
+
+1. **Amazon Chronos-Bolt Engine (`src/dashboard/engines/chronos_bolt_engine.py`)**:
+   - Zero-shot pretrained transformer foundation model from AWS AI Labs.
+   - Operates **~250x faster** than standard Chronos via direct patch projection.
+   - Generates probabilistic multi-quantile forecast cones ($10\%, 25\%, 50\%, 75\%, 90\%$) for FX spot and yield curves.
+   - Includes deterministic drift & volatility fallback for offline testing.
+2. **Nixtla StatsForecast Engine (`src/pricing/stats_forecast_engine.py`)**:
+   - High-performance statistical time-series forecasting wrapping C/Numba implementations of **AutoARIMA**, **AutoETS**, **AutoTheta**, and **SeasonalNaive**.
+   - Generates $80\%$ and $95\%$ prediction intervals with zero-GPU requirements.
+
+### 3.7 Document Intelligence & Table Recognition Layer (`src/dashboard/engines/pdf_to_markdown_engine.py`)
+
+1. **IBM Docling Engine (`DoclingEngine`)**:
+   - Industry-standard layout analysis and `TableFormer` model for complex, multi-column sell-side broker research reports (e.g. J.P. Morgan Markets, Goldman Sachs).
+   - Reconstructs nested financial data tables into clean GFM Markdown.
+2. **Dynamic Multi-Engine Fallback Pipeline (`DocumentConverter`)**:
+   - Automatic routing: `Docling` (SOTA Financial Layout) $\rightarrow$ `PaddleOCR` (Scanned CJK Documents) $\rightarrow$ `MarkItDown` (Universal Fallback).
+
+### 3.8 Master Workflow Architecture (`fin_workflow.md` vs `workflow.md`)
+
+The platform's operational workflows are strictly segregated into two dedicated documents:
+1. **`fin_workflow.md`** *(Financial Professional Market Analysis Workflows)*:
+   - 23 end-to-end quantitative macro, pricing, delta-hedging, and backtesting workflows across 8 domains.
+   - Includes a standardized, copy-pasteable boilerplate template at the top of the file for PM additions.
+2. **`workflow.md`** *(System Integrity, UAT & Quality Assurance Guide)*:
+   - 6 structured verification procedures covering database ingestion freshness, DAO alias governance, 24-tab Plotly UI rendering loops, curve caching, and OMS trade initiation.
 
 ---
 

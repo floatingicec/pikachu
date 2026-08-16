@@ -489,11 +489,15 @@ class VectorizedBacktestEngine:
         # Calculate returns
         returns = df['close_price'].pct_change()
         
-        # Apply strategy returns
-        strategy_returns = returns * signals.shift(1)
-        
+        if isinstance(signals, pd.DataFrame) and 'total_strat_pnl' in signals.columns:
+            strategy_returns = signals['total_strat_pnl'].copy()
+            trade_signals = signals['target_position'].diff().abs() if 'target_position' in signals.columns else pd.Series(0, index=df.index)
+        else:
+            sig = signals['signal'] if isinstance(signals, pd.DataFrame) and 'signal' in signals.columns else signals
+            strategy_returns = returns * sig.shift(1)
+            trade_signals = sig.diff().abs()
+            
         # Apply commission
-        trade_signals = signals.diff().abs()
         strategy_returns = strategy_returns - (trade_signals * self.commission_rate)
         
         # Calculate equity curve

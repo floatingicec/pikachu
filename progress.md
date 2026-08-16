@@ -115,3 +115,13 @@
 - Interactions: Inputs exercised, Dropdowns exercised, Buttons(3) clicked.
 - Render check: 0 charts detected.
 
+
+### Rates Analytics & Vrate Strategy Toolkit Migration
+- Status: [OK]
+- Engines Implemented:
+  1. RolldownMatrixEngine (`src/pricing/rates/rolldown_matrix.py`): Forward curve rolldown, carry, and Rolldown/Vol efficiency metric across USD, EUR, SGD, KRW, and INR.
+  2. EMRatesFactorModelEngine (`src/pricing/rates/em_rates_factor_model.py`): 1-Factor and 2-Factor OLS regression fair value model with residual z-scores and DV01 hedge ratios.
+  3. ButterflyEngine (`src/pricing/rates/butterfly_engine.py`): Spot vs 3M/6M forward butterfly curvature (1s2s5s, 2s5s10s, 3s5s7s, 5s7s10s) and curvature roll.
+  4. INRLiquidityEngine (`src/pricing/rates/inr_liquidity_engine.py`): India fixing spreads, IMM roll expectations, and residual liquidity premium modeling.
+- Dashboard Integration: `src/dash_app/tabs/rates_tab.py` sub-tabs added for Carry & Rolldown, EM Factor Model, and Butterfly Curvature.
+- Test Suite: `tests/test_rates_vrate_engines.py` passing 100%.

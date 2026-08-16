@@ -5,7 +5,7 @@ The End of the Tail
 January 2023
 Ganchi Zhang Research Team
 ganchi.zhang@db.com
-Vivek Anand
+Vrate Anand
 Clayton Gillespie
 Caio Natividade
 Gianpaolo Tomasi
