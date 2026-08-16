@@ -279,9 +279,10 @@ class QueryCoordinator:
             fields = contract.canonical_fields
         except Exception:
             fields = ("close_price",)
+        lookback_days = 365 if ('macro' in request.dataset_id or 'economic' in request.dataset_id) else 7
         history_request = HistoryRequest(
             symbols=symbols,
-            start=end - timedelta(days=7),
+            start=end - timedelta(days=lookback_days),
             end=end,
             fields=fields,
             dataset_id=request.dataset_id,
@@ -923,13 +924,13 @@ class QueryCoordinator:
 
 def _normalize_history(batch: ProviderBatch, contract: DatasetContract) -> pd.DataFrame:
     frame = batch.frame.copy(deep=True)
-    required_keys = {"symbol", "trade_date", "field"}
-    if required_keys.issubset(frame.columns):
+    if {"symbol", "trade_date"}.issubset(frame.columns):
         frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
         for field in contract.canonical_fields:
             if field not in frame.columns:
                 frame[field] = pd.NA
-        return frame.loc[:, list(contract.natural_key) + list(contract.canonical_fields)].copy()
+        cols = list(dict.fromkeys(list(contract.canonical_fields)))
+        return frame.loc[:, cols].copy()
 
     dates = pd.to_datetime(frame.index, errors="coerce")
     if dates.isna().any():

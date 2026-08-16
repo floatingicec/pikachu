@@ -184,6 +184,8 @@ class _LazyLegacyBloombergClient:
         "low_price": "PX_LOW",
         "close_price": "PX_LAST",
         "volume": "PX_VOLUME",
+        "value": "PX_LAST",
+        "price": "PX_LAST",
     }
 
     def bdh(
@@ -209,7 +211,13 @@ class _LazyLegacyBloombergClient:
                 "PIKACHU_BLOOMBERG_PYTHON to a Python executable with pdblp/blpapi."
             )
 
-        vendor_fields = [self._FIELD_MAP.get(field, field) for field in fields]
+        vendor_fields = list(dict.fromkeys([
+            self._FIELD_MAP.get(field, field)
+            for field in fields
+            if field not in {"symbol", "trade_date", "date", "ticker"}
+        ]))
+        if not vendor_fields:
+            vendor_fields = ["PX_LAST"]
         payload = {
             "tickers": tickers,
             "fields": vendor_fields,
@@ -268,19 +276,46 @@ finally:
         except json.JSONDecodeError as exc:
             raise ProviderResponseError("Bloomberg runtime returned malformed JSON") from exc
 
-        reverse = {vendor: canonical for canonical, vendor in self._FIELD_MAP.items()}
         observations: dict[tuple[object, object], dict[str, object]] = {}
         for raw in raw_rows:
-            canonical = reverse.get(str(raw.get("field", "")))
-            if canonical is None:
-                continue
-            key = (raw.get("ticker"), raw.get("date"))
-            observations.setdefault(key, {})[canonical] = raw.get("value")
+            raw_field = str(raw.get("field", ""))
+            raw_val = raw.get("value")
+            ticker = str(raw.get("ticker", ""))
+            raw_date = str(raw.get("date", "")).split()[0].split("T")[0]
+            key = (ticker, raw_date)
+            obs = observations.setdefault(key, {})
+            obs[raw_field] = raw_val
+            if raw_field == "PX_LAST":
+                obs["close_price"] = raw_val
+                obs["value"] = raw_val
+            elif raw_field == "PX_OPEN":
+                obs["open_price"] = raw_val
+            elif raw_field == "PX_HIGH":
+                obs["high_price"] = raw_val
+            elif raw_field == "PX_LOW":
+                obs["low_price"] = raw_val
+            elif raw_field == "PX_VOLUME":
+                obs["volume"] = raw_val
 
-        # The DAO's canonical natural key includes ``field`` but each row must
-        # retain the complete OHLCV observation for contract validation.
+        if not observations:
+            raise ProviderResponseError("Bloomberg response contained no observations")
+
+        # Macro indicators and single-value series expect 1 row per (symbol, trade_date)
+        if "value" in fields:
+            rows = []
+            for (symbol, trade_date), values in observations.items():
+                val = values.get("value", values.get("PX_LAST", pd.NA))
+                rows.append({
+                    "symbol": symbol,
+                    "trade_date": trade_date,
+                    "value": val
+                })
+            df = pd.DataFrame(rows).dropna(subset=["value"])
+            return df.drop_duplicates(subset=["symbol", "trade_date"], keep="last")
+
+        # Standard OHLCV market daily prices datasets expand across canonical fields
         rows: list[dict[str, object]] = []
-        canonical_fields = tuple(self._FIELD_MAP)
+        canonical_fields = ("open_price", "high_price", "low_price", "close_price", "volume")
         for (symbol, trade_date), values in observations.items():
             observation = {
                 "symbol": symbol,
@@ -289,9 +324,8 @@ finally:
             }
             for field in canonical_fields:
                 rows.append({**observation, "field": field})
-        if not rows:
-            raise ProviderResponseError("Bloomberg response contained no canonical fields")
-        return pd.DataFrame(rows)
+        df = pd.DataFrame(rows)
+        return df.drop_duplicates(subset=["symbol", "trade_date", "field"], keep="last")
 
     def bulkref(self, ticker: str, field: str) -> pd.DataFrame:
         """Fetch one Bloomberg bulk reference field through the legacy bridge."""
