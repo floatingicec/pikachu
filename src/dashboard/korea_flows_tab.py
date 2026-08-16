@@ -32,7 +32,7 @@ def _fetch_market_snapshot():
     series = (
         ("KOSPI Index", "KOSPI"),
         ("USDKRW Curncy", "USDKRW"),
-        ("KWSW10 Curncy", "KTB 10Y"),
+        ("GVSK10YR Index", "KTB 10Y"),
         ("KOSDAQ Index", "KOSDAQ"),
         ("KWN+1M Curncy", "KRW NDF 1M"),
     )

@@ -39,6 +39,8 @@ layout = html.Div([
     [Input("macro-surprise-refresh", "n_clicks")]
 )
 def update_macro_surprise(n_clicks):
+    if not n_clicks:
+        return html.Div(), html.Div(), html.Div(), go.Figure(), html.Div()
     try:
         composite, details, cn, be, yc, fx = MacroSurpriseEngine.fetch_all_data()
     except Exception as e:

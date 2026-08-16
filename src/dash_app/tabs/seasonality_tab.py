@@ -119,6 +119,8 @@ layout = dbc.Container([
     State("seas-briefing-rank", "value"),
 )
 def run_briefing_scan(n_clicks, uni, rank_col):
+    if not n_clicks:
+        return html.Div("Select universe and click 🔄 Refresh to scan seasonality signals.", className="text-muted p-3")
     if not uni:
         return html.Div("No universe selected.", className="text-warning")
         

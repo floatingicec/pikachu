@@ -27,7 +27,7 @@ from src.data.korea_flows.chart import prepare_krx_flow_frame, prepare_seibro_fl
 MARKET_SNAPSHOT_SERIES = (
     ("KOSPI Index", "KOSPI Index", "index"),
     ("USDKRW Curncy", "USDKRW", "fx"),
-    ("KWSW10 Curncy", "KTB 10Y", "rate"),
+    ("GVSK10YR Index", "KTB 10Y", "rate"),
     ("KOSDAQ Index", "KOSDAQ", "index"),
     ("KWN+1M Curncy", "KRW NDF 1M", "fx"),
 )

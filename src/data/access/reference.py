@@ -84,6 +84,12 @@ CANONICAL_TICKER_MAP: dict[str, str] = {
     "USD/MYR": "USDMYR Curncy",
     "USDPHP": "USDPHP Curncy",
     "USD/PHP": "USDPHP Curncy",
+    # Sovereign Bond Yields & Rates
+    "GVSK10YR": "GVSK10YR Index",
+    "GVSK10YR Index": "GVSK10YR Index",
+    "KTB10Y": "GVSK10YR Index",
+    "KTB 10Y": "GVSK10YR Index",
+    "KTB": "GVSK10YR Index",
     # Base Currencies & FX Indices
     "JPY": "JPY Curncy",
     "EUR": "EUR Curncy",
