@@ -228,23 +228,25 @@ def get_layout():
         ],
     )
 
-    return dmc.MantineProvider(
-        forceColorScheme="dark",
-        theme={"primaryColor": "cyan"},
-        children=[
-            dcc.Location(id="url"),
-            dcc.Store(id="global-state", storage_type="session"),
-            dcc.Store(id="copilot-ui-action-bus", data=None),
-            html.Div(id="global-notifications"),
-            dmc.AppShell(
-                navbar={"width": 255, "breakpoint": "sm"},
-                header={"height": 60},
-                padding="md",
-                children=[header, sidebar, main],
-            ),
-            render_copilot_widget(),
-        ],
-    )
+    return html.Div([
+        dcc.Location(id="url", refresh=False),
+        dcc.Store(id="global-state", storage_type="session"),
+        dcc.Store(id="copilot-ui-action-bus", data=None),
+        html.Div(id="global-notifications"),
+        dmc.MantineProvider(
+            forceColorScheme="dark",
+            theme={"primaryColor": "cyan"},
+            children=[
+                dmc.AppShell(
+                    navbar={"width": 255, "breakpoint": "sm"},
+                    header={"height": 60},
+                    padding="md",
+                    children=[header, sidebar, main],
+                ),
+                render_copilot_widget(),
+            ],
+        ),
+    ])
 
 
 @app.callback(
@@ -278,13 +280,6 @@ def _active_view_label(pathname: str) -> str:
 def _datafeed_status(pathname: str) -> dict[str, object]:
     label = _active_view_label(pathname)
     heartbeat = None
-    try:
-        if hasattr(dao, "market") and dao.market is not None and hasattr(dao.market, "history"):
-            heartbeat = dao.market.history(symbols=("EUR Curncy",), start=date.today() - timedelta(days=5), end=date.today())
-        elif hasattr(dao, "admin") and dao.admin is not None and hasattr(dao.admin, "browse"):
-            heartbeat = dao.admin.browse(database="pikachu_v2", table="daily_prices", limit=1)
-    except Exception:
-        heartbeat = None
 
     if heartbeat is not None and hasattr(heartbeat, "status"):
         status = {

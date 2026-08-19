@@ -1,9 +1,10 @@
-import warnings
+﻿import sys
 from pathlib import Path
+root_dir = str(Path(__file__).resolve().parents[2])
+if root_dir not in sys.path:
+    sys.path.insert(0, root_dir)
 
-# Dash 3.3 emits this upstream deprecation once for every existing DataTable.
-# The application intentionally retains these components to preserve the
-# established table layout and callback IDs; keep unrelated warnings visible.
+import warnings
 warnings.filterwarnings(
     "ignore",
     message=r"\s*The dash_table\.DataTable will be removed from the builtin dash components.*",
@@ -17,17 +18,15 @@ from flask_caching import Cache
 from dash import DiskcacheManager
 import diskcache
 from dash import Input, Output, html
+import dash_mantine_components as dmc
 
 # Setup background callback manager
 background_cache = diskcache.Cache(".dash_background_cache")
 background_callback_manager = DiskcacheManager(background_cache)
 
-# Initialize the Dash app with a modern dark theme
-import dash_mantine_components as dmc
-
 app = dash.Dash(
     __name__,
-    assets_folder=str(Path(__file__).resolve().parents[2] / "assets"),
+    assets_folder=str(Path(root_dir) / "assets"),
     suppress_callback_exceptions=True,
     external_stylesheets=[
         dbc.themes.CYBORG,
@@ -53,18 +52,14 @@ except ImportError:
     logging.warning("flask_caching not installed. Proceeding without server-side cache.")
     cache = None
 
+# Import layout, router, and tab modules so all @app.callback definitions register on app
+from src.dash_app.layout import get_layout
+import src.dash_app.router
+import src.dash_app.tabs.llm_tab
+import src.dash_app.tabs.llm_profiles_tab
+
+app.layout = get_layout()
+
 if __name__ == '__main__':
-    import sys, os; sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../'))); from src.dash_app.layout import get_layout
-    import importlib
-    for name in ['macro_monitor_tab', 'data_ingestion_tab']:
-        importlib.import_module(f'src.dash_app.tabs.{name}')
-    import src.dash_app.router
-    app.layout = get_layout()
-    app.validation_layout = html.Div([get_layout(), src.dash_app.router.display_page('/')])
-
-    import click; click.echo = lambda *args, **kwargs: None; app.run(debug=False, port=8050)
-
-
-
-
-
+    import click; click.echo = lambda *args, **kwargs: None
+    app.run(debug=False, port=8050, threaded=True)

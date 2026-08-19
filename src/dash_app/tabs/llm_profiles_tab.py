@@ -511,7 +511,10 @@ def populate_form(preset_name, clear_clicks, goto_create_clicks, edit_clicks):
             if val is not None and val != 0 and not hasattr(val, "_mock_return_value"):
                 active_triggers.append(t)
 
-    target_trigger = active_triggers[0] if active_triggers else (ctx.triggered[0] if isinstance(ctx.triggered[0], dict) else {})
+    if not active_triggers:
+        return (dash.no_update,) * 13
+
+    target_trigger = active_triggers[0]
     prop_id = target_trigger.get("prop_id", "")
     trigger_data = _extract_triggered_dict(ctx)
 
@@ -622,13 +625,16 @@ def handle_profile_actions(
     if not ctx.triggered:
         return dash.no_update, dash.no_update, trigger_counter
 
-    trigger_data = _extract_triggered_dict(ctx)
     active_triggers = [
         t for t in ctx.triggered
         if t.get("value") is not None and t.get("value") != 0
     ]
-    target_trigger = active_triggers[0] if active_triggers else ctx.triggered[0]
+    if not active_triggers:
+        return dash.no_update, dash.no_update, trigger_counter
+
+    target_trigger = active_triggers[0]
     prop_id = target_trigger.get("prop_id", "")
+    trigger_data = _extract_triggered_dict(ctx)
 
     # 1. Save Profile
     if "btn-save-profile" in prop_id:
