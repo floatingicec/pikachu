@@ -126,16 +126,40 @@ def layout():
                 className="shadow-sm border-0 mb-3",
                 style={"backgroundColor": "#1e1e1e", "borderRadius": "8px"},
             ),
-            html.Div(
-                id='llm-chat-display',
-                style={'height': '420px', 'overflowY': 'scroll', 'padding': '15px', 'backgroundColor': '#141414', 'border': '1px solid #333', 'borderRadius': '8px'},
-                className="mb-3",
+            dcc.Loading(
+                id='llm-chat-loading',
+                type='circle',
+                color='#0d6efd',
+                children=[
+                    html.Div(
+                        id='llm-chat-display',
+                        style={'height': '420px', 'overflowY': 'scroll', 'padding': '15px', 'backgroundColor': '#141414', 'border': '1px solid #333', 'borderRadius': '8px'},
+                        className="mb-3",
+                    ),
+                ],
             ),
             dbc.Row([
-                dbc.Col([dbc.Input(id='llm-chat-input', placeholder='Ask about market macro, FX rates, yields, or scenario impacts...', type='text')], width=9),
-                dbc.Col([dbc.Button('🚀 Send', id='llm-send-btn', color='primary', className='w-100')], width=1),
+                dbc.Col([dbc.Input(id='llm-chat-input', placeholder='Ask about market macro, FX rates, yields, or scenario impacts (Press Enter or Click Send)...', type='text')], width=9),
+                dbc.Col([
+                    dcc.Loading(
+                        id='llm-send-loading',
+                        type='dot',
+                        color='#ffffff',
+                        children=[
+                            dbc.Button('🚀 Send', id='llm-send-btn', color='primary', className='w-100'),
+                        ],
+                    ),
+                ], width=1),
                 dbc.Col([dbc.Button('🗑️ Clear', id='llm-clear-chat-btn', color='danger', outline=True, className='w-100')], width=2),
             ], className='mt-2'),
+            dcc.Loading(
+                id='llm-status-loading',
+                type='cube',
+                color='#0dcaf0',
+                children=[
+                    html.Div(id='llm-chat-status', className='text-muted small mt-2 ps-1', children='⚡ Ready for macro & market analysis queries.'),
+                ],
+            ),
         ], id='llm-chat-container'),
 
         html.Div(id='llm-nlp-container', style={'display': 'none'})
@@ -236,8 +260,16 @@ def switch_llm_tab(active_tab):
 
 
 @app.callback(
-    Output('llm-chat-display', 'children'),
-    [Input('llm-send-btn', 'n_clicks'), Input('llm-clear-chat-btn', 'n_clicks')],
+    [
+        Output('llm-chat-display', 'children'),
+        Output('llm-chat-input', 'value'),
+        Output('llm-chat-status', 'children'),
+    ],
+    [
+        Input('llm-send-btn', 'n_clicks'),
+        Input('llm-clear-chat-btn', 'n_clicks'),
+        Input('llm-chat-input', 'n_submit'),
+    ],
     [
         State('llm-provider', 'value'),
         State('llm-model', 'value'),
@@ -250,13 +282,18 @@ def switch_llm_tab(active_tab):
     ],
     prevent_initial_call=False
 )
-def handle_llm_chat(send_clicks, clear_clicks, provider, model, temp, chat_input, max_tokens, api_key_override, base_url_override, profile_name):
+def handle_llm_chat(send_clicks, clear_clicks, n_submit, provider, model, temp, chat_input, max_tokens, api_key_override, base_url_override, profile_name):
     ctx = callback_context
     triggered_id = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else None
 
+    input_val_out = dash.no_update
+    status_out = '⚡ Ready for macro & market analysis queries.'
+
     if triggered_id == 'llm-clear-chat-btn':
         llm_state.chat_history = []
-    elif triggered_id == 'llm-send-btn' and chat_input:
+        status_out = '🗑️ Chat history cleared.'
+    elif triggered_id in ('llm-send-btn', 'llm-chat-input') and chat_input:
+        input_val_out = ''
         llm_state.chat_history.append({'role': 'user', 'content': chat_input})
         try:
             # Build config based on form, falling back to active profile
@@ -317,4 +354,4 @@ def handle_llm_chat(send_clicks, clear_clicks, provider, model, temp, chat_input
                 )
             )
 
-    return chat_display
+    return chat_display, input_val_out, status_out
