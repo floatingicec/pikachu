@@ -26,6 +26,8 @@ from src.core.llm_profiles import (
     get_active_profile,
     get_profile,
     profile_to_provider_config,
+    is_profile_operational,
+    sort_profiles_by_catalog_order,
 )
 
 
@@ -39,8 +41,14 @@ providers = ['openai', 'anthropic', 'deepseek', 'gemini', 'groq', 'ollama', 'lit
 
 def layout():
     active_profile = get_active_profile()
-    profiles = load_profiles()
-    profile_options = [{"label": f"⭐ {p['name']}" if p.get('is_default') else p['name'], "value": p['name']} for p in profiles]
+    profiles = sort_profiles_by_catalog_order(load_profiles())
+    profile_options = [
+        {
+            "label": f"⭐ {p['name']} (Active)" if p.get('is_default') else (f"🟢 {p['name']} (Ready)" if is_profile_operational(p) else f"⚪ {p['name']}"),
+            "value": p['name']
+        }
+        for p in profiles
+    ]
 
     active_provider = active_profile.get("provider", "openai")
     active_model = active_profile.get("model", "")

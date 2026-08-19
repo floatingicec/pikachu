@@ -472,3 +472,43 @@ def get_env_keys_status() -> List[Dict[str, Any]]:
             }
         )
     return status_rows
+
+
+def is_profile_operational(profile: Dict[str, Any]) -> bool:
+    """Check whether a profile has valid operational credentials or local endpoint configured."""
+    provider = str(profile.get("provider", "openai")).lower().strip()
+    if provider in ("ollama", "custom"):
+        return True
+    if str(profile.get("api_key", "")).strip():
+        return True
+    env_map = {
+        "openai": "OPENAI_API_KEY",
+        "anthropic": "ANTHROPIC_API_KEY",
+        "deepseek": "DEEPSEEK_API_KEY",
+        "gemini": "GEMINI_API_KEY",
+        "groq": "GROQ_API_KEY",
+        "minimax": "MINIMAX_API_KEY",
+        "litellm": "LITELLM_API_KEY",
+    }
+    env_var = env_map.get(provider)
+    if env_var and os.getenv(env_var, "").strip():
+        return True
+    return False
+
+
+def sort_profiles_by_catalog_order(profiles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Sort profiles by catalog ranking:
+    1. Active / Default profile first (Priority 0).
+    2. Operational profiles with active credentials/endpoints next (Priority 1).
+    3. The rest (unconfigured / missing credentials) (Priority 2).
+    Preserves original stable ordering within each tier.
+    """
+    def _rank(p: Dict[str, Any]) -> int:
+        if p.get("is_default"):
+            return 0
+        if is_profile_operational(p):
+            return 1
+        return 2
+
+    return sorted(profiles, key=_rank)

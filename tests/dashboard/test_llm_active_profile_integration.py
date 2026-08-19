@@ -65,3 +65,15 @@ def test_llm_tab_uses_active_profile():
     from src.dash_app.tabs.llm_tab import layout
     comp = layout()
     assert comp is not None
+
+def test_profile_catalog_ordering():
+    from src.core.llm_profiles import is_profile_operational, sort_profiles_by_catalog_order
+    mock_profiles = [
+        {"name": "P_Unconfigured", "provider": "deepseek", "api_key": "", "is_default": False},
+        {"name": "P_Operational", "provider": "ollama", "api_key": "", "is_default": False},
+        {"name": "P_Active", "provider": "openai", "api_key": "", "is_default": True},
+    ]
+    sorted_p = sort_profiles_by_catalog_order(mock_profiles)
+    assert sorted_p[0]["name"] == "P_Active"
+    assert sorted_p[1]["name"] == "P_Operational"
+    assert sorted_p[2]["name"] == "P_Unconfigured"

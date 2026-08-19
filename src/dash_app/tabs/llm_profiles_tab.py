@@ -25,6 +25,8 @@ from src.core.llm_profiles import (
     get_env_keys_status,
     ping_profile_connectivity,
     discover_models_for_profile,
+    is_profile_operational,
+    sort_profiles_by_catalog_order,
     DEFAULT_PRESET_PROFILES,
 )
 from src.core.llm_providers import PROVIDER_MODELS
@@ -85,6 +87,7 @@ def _render_profile_card(p: Dict[str, Any]) -> dbc.Card:
     base_url = p.get("base_url", "")
     has_custom_key = bool(p.get("api_key"))
     is_default = bool(p.get("is_default", False))
+    is_operational = is_profile_operational(p)
     fallbacks = p.get("fallbacks", [])
     tags = p.get("tags", [])
 
@@ -113,7 +116,10 @@ def _render_profile_card(p: Dict[str, Any]) -> dbc.Card:
                     html.Div([
                         html.H5(name, className="text-light font-weight-bold d-inline me-2"),
                         dbc.Badge(provider.upper(), style={"backgroundColor": badge_color, "color": "white"}, className="me-2"),
-                        dbc.Badge("⭐ ACTIVE DEFAULT", color="success", className="me-2") if is_default else html.Span(),
+                        dbc.Badge("⭐ ACTIVE DEFAULT", color="success", className="me-2") if is_default else (
+                            dbc.Badge("🟢 OPERATIONAL", color="info", className="me-2") if is_operational else
+                            dbc.Badge("⚪ UNCONFIGURED", color="secondary", className="me-2")
+                        ),
                     ], className="mb-2"),
                     html.P(desc, className="text-muted small mb-2") if desc else html.Span(),
                 ], md=8),
@@ -452,6 +458,8 @@ def update_catalog_and_kpis(search_text, provider_filter, _trigger):
                 continue
         filtered.append(p)
 
+    filtered = sort_profiles_by_catalog_order(filtered)
+
     if not filtered:
         catalog_view = dbc.Alert("No profiles match your search criteria.", color="info", className="mt-3")
     else:
@@ -760,7 +768,7 @@ def run_batch_probes(n_clicks):
     if not n_clicks:
         return dash.no_update
 
-    profiles = load_profiles()
+    profiles = sort_profiles_by_catalog_order(load_profiles())
     results = []
 
     for p in profiles:
