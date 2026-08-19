@@ -206,6 +206,28 @@ class EventRelease:
 
 
 @dataclass
+class ReleaseDetail:
+    """Detailed event reaction path and metric units for a specific release."""
+    event_name: str
+    asset_name: str
+    release_date: _dt.date
+    release_price: float
+    metric_unit: str  # "bps" or "%"
+    t_minus_1_return: float
+    t_plus_1_return: float
+    reaction_path: pd.Series
+
+
+def _is_rate_asset(asset_name: str, ticker: str = "") -> bool:
+    name_up = asset_name.upper()
+    ticker_up = ticker.upper()
+    if any(k in name_up for k in ["10Y", "2Y", "3Y", "5Y", "30Y", "YIELD", "RATE", "USGG"]):
+        return True
+    if any(k in ticker_up for k in ["USGG", "INSO", "SDSOA", "JYSOA", "EUSA", "BPSWS"]):
+        return True
+    return False
+
+@dataclass
 class EventReaction:
     """Asset reaction around a single event release."""
     event_name: str
@@ -414,6 +436,79 @@ class EventPlaybook:
         self._price_cache[cache_key] = series
         return series
 
+    def get_release_history_table(self, event_name: str, lookback_years: int = 3) -> pd.DataFrame:
+        """Get past economic releases in a table format."""
+        releases = self.get_releases(event_name, lookback_years=lookback_years)
+        rows = []
+        for r in releases:
+            rows.append({
+                "release_id": f"{r.event_name}_{r.release_date}",
+                "Release Date": r.release_date,
+                "Event": r.event_name,
+                "Initial Print (PIT)": r.actual_pit,
+                "Revised Actual": r.actual_revised,
+                "Survey": r.survey,
+                "Whisper": r.whisper,
+                "Surprise": r.surprise,
+                "Surprise %": r.surprise_pct,
+                "Bucket": r.bucket,
+            })
+        return pd.DataFrame(rows)
+
+    def get_release_detail(
+        self,
+        event_name: str,
+        asset_name: str,
+        release_date: _dt.date,
+        lookback_years: int = 3,
+        horizons: Optional[List[int]] = None,
+    ) -> Optional[ReleaseDetail]:
+        """Get granular asset reaction path around a specific historical event release."""
+        if horizons is None:
+            horizons = [-1, 0, 1]
+        ticker = DEFAULT_REACTION_ASSETS.get(asset_name, asset_name)
+        prices = self._fetch_asset_prices(ticker, lookback_years)
+        if prices is None or prices.empty:
+            return None
+        rd = pd.Timestamp(release_date)
+        if rd not in prices.index:
+            idx = prices.index.searchsorted(rd)
+            if idx >= len(prices.index) or idx == 0:
+                return None
+            rd = prices.index[idx]
+        rd_pos = prices.index.get_loc(rd)
+        base_price = float(prices.iloc[rd_pos])
+        is_rate = _is_rate_asset(asset_name, ticker)
+        unit = "bps" if is_rate else "%"
+
+        reaction_values = {}
+        for h in horizons:
+            pos = rd_pos + h
+            if 0 <= pos < len(prices):
+                p = float(prices.iloc[pos])
+                if is_rate:
+                    val = (p - base_price) * 100.0
+                else:
+                    val = ((p - base_price) / base_price) * 100.0
+                reaction_values[h] = val
+            else:
+                reaction_values[h] = 0.0
+
+        reaction_path = pd.Series(reaction_values, name="Return")
+        t_minus_1 = reaction_values.get(-1, 0.0)
+        t_plus_1 = reaction_values.get(1, 0.0)
+
+        return ReleaseDetail(
+            event_name=event_name,
+            asset_name=asset_name,
+            release_date=release_date,
+            release_price=base_price,
+            metric_unit=unit,
+            t_minus_1_return=t_minus_1,
+            t_plus_1_return=t_plus_1,
+            reaction_path=reaction_path,
+        )
+
     def analyze_reaction(self, event_name: str, asset_name: str,
                          lookback_years: int = 5,
                          horizons: List[int] = None) -> Optional[EventPlaybookResult]:
@@ -550,8 +645,10 @@ class EventPlaybook:
 
         rows = []
         for r in results:
+            unit = "bps" if _is_rate_asset(r.asset) else "%"
             rows.append({
                 "Asset": r.asset,
+                "Move Unit": unit,
                 "N Events": r.n_events,
                 "Beats": r.n_beats,
                 "Misses": r.n_misses,

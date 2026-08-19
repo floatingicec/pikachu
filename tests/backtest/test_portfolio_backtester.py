@@ -2,6 +2,8 @@ import os
 import sys
 import unittest
 import datetime as dt
+from types import SimpleNamespace
+import pandas as pd
 
 # Ensure project root is in sys.path
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -10,11 +12,46 @@ if PROJECT_ROOT not in sys.path:
 
 from src.backtest.portfolio_backtester import PortfolioBacktester
 
+
+class _Result:
+    def __init__(self, data=None, error=None):
+        self._data = data
+        self._error = error
+
+    def require_usable(self):
+        if self._error is not None:
+            raise self._error
+        return self._data
+
+    @property
+    def data(self):
+        return self._data
+
+
 class TestPortfolioBacktester(unittest.TestCase):
     
     def setUp(self):
+        rates_data = pd.DataFrame(
+            {
+                "USOSFR2 Curncy": [3.62, 3.63, 3.62, 3.67],
+                "USOSFR10 Curncy": [4.03, 4.05, 4.09, 4.13],
+                "USOSFR30 Curncy": [4.34, 4.35, 4.41, 4.42],
+                "USGG10YR Index": [4.31, 4.31, 4.30, 4.34],
+            },
+            index=pd.to_datetime(["2026-03-31", "2026-04-01", "2026-04-02", "2026-04-03"]),
+        )
+        fake_dao = SimpleNamespace(
+            reference=SimpleNamespace(resolve_canonical=lambda t: t),
+            market=SimpleNamespace(
+                history=lambda symbols, start, end, **kwargs: _Result(
+                    rates_data[[s for s in symbols if s in rates_data.columns]]
+                )
+            ),
+        )
         # Create a backtester spanning from swap entry date to a few days later
-        self.backtester = PortfolioBacktester(dt.date(2026, 3, 31), dt.date(2026, 4, 3))
+        self.backtester = PortfolioBacktester(
+            dt.date(2026, 3, 31), dt.date(2026, 4, 3), data_access=fake_dao
+        )
         
     def test_add_trade(self):
         self.backtester.add_trade('Test_Swap', 'Swap', {

@@ -1,4 +1,4 @@
-"""The public, lazy facade for unified data access.
+﻿"""The public, lazy facade for unified data access.
 
 This module deliberately depends only on contracts that are safe to import.  The
 concrete query, provider, storage, and configuration graph is loaded by the
@@ -197,7 +197,7 @@ class _MarketNamespace:
 
         # Egress mapping: if caller queried with aliases (e.g. 'USDJPY', 'USD/JPY'),
         # map DataFrame columns back so client code indexing by requested symbol works smoothly.
-        if result.data is not None and not result.data.empty and raw_symbols != canonical_symbols:
+        if getattr(result, 'data', None) is not None and not getattr(result.data, 'empty', True) and raw_symbols != canonical_symbols:
             canonical_to_raw = {
                 resolve_canonical_symbol(raw): raw
                 for raw in raw_symbols
@@ -427,3 +427,4 @@ class _TradingNamespace:
 
 
 __all__ = ["DAOComponents", "DataAccessConfigurationError", "UnifiedDAO"]
+

@@ -1,4 +1,4 @@
-import sys
+﻿import sys
 from unittest.mock import MagicMock
 for _mod in ("blpapi", "pdblp", "blp", "bql"):
     if _mod not in sys.modules:
@@ -52,49 +52,61 @@ def mock_bloomberg_api(request):
 
         def fake_bbg_fetch(self, request):
             dates = pd.date_range(start=request.start, end=request.end, freq='B')
-            if len(request.fields) == 1:
-                data = {}
-                for symbol in request.symbols:
-                    data[symbol] = np.random.randn(len(dates)) * 2 + 100.0
-                df = pd.DataFrame(data, index=dates)
-            else:
-                columns = pd.MultiIndex.from_product([request.symbols, request.fields])
-                data = {}
-                for col in columns:
-                    data[col] = np.random.randn(len(dates)) * 2 + 100.0
-                df = pd.DataFrame(data, index=dates)
+            rows = []
+            for d in dates:
+                d_str = d.strftime('%Y-%m-%d')
+                for sym in request.symbols:
+                    val = 100.0 + float(np.random.randn() * 0.5)
+                    row = {
+                        'trade_date': d_str,
+                        'symbol': str(sym),
+                        'open_price': val,
+                        'high_price': val + 1.0,
+                        'low_price': val - 1.0,
+                        'close_price': val,
+                        'volume': 10000.0,
+                        'value': val,
+                    }
+                    rows.append(row)
+            df = pd.DataFrame(rows)
             return ProviderBatch(
                 request_id=uuid.uuid4().hex,
                 provider="bloomberg",
                 request=request,
                 frame=df,
                 received_at=datetime.now(timezone.utc),
-                provider_timestamp=None,
-                symbol_map={symbol: symbol for symbol in request.symbols},
+                provider_timestamp=datetime.now(timezone.utc),
+                symbol_map={str(sym): str(sym) for sym in request.symbols},
                 raw_metadata={},
             )
 
         def fake_wind_fetch(self, request):
             dates = pd.date_range(start=request.start, end=request.end, freq='B')
-            if len(request.fields) == 1:
-                data = {}
-                for symbol in request.symbols:
-                    data[symbol] = np.random.randn(len(dates)) * 2 + 100.0
-                df = pd.DataFrame(data, index=dates)
-            else:
-                columns = pd.MultiIndex.from_product([request.symbols, request.fields])
-                data = {}
-                for col in columns:
-                    data[col] = np.random.randn(len(dates)) * 2 + 100.0
-                df = pd.DataFrame(data, index=dates)
+            rows = []
+            for d in dates:
+                d_str = d.strftime('%Y-%m-%d')
+                for sym in request.symbols:
+                    val = 100.0 + float(np.random.randn() * 0.5)
+                    row = {
+                        'trade_date': d_str,
+                        'symbol': str(sym),
+                        'open_price': val,
+                        'high_price': val + 1.0,
+                        'low_price': val - 1.0,
+                        'close_price': val,
+                        'volume': 10000.0,
+                        'value': val,
+                    }
+                    rows.append(row)
+            df = pd.DataFrame(rows)
             return ProviderBatch(
                 request_id=uuid.uuid4().hex,
                 provider="wind",
                 request=request,
                 frame=df,
                 received_at=datetime.now(timezone.utc),
-                provider_timestamp=None,
-                symbol_map={symbol: symbol for symbol in request.symbols},
+                provider_timestamp=datetime.now(timezone.utc),
+                symbol_map={str(sym): str(sym) for sym in request.symbols},
                 raw_metadata={},
             )
 
@@ -110,9 +122,11 @@ def mock_bloomberg_api(request):
     mock_bdp = MagicMock()
     try:
         import src.core.api_bloomberg
-        mock_bdh = patch("src.core.api_bloomberg.bdh").start()
-        mock_bdp = patch("src.core.api_bloomberg.bdp").start()
-    except ImportError:
+        if hasattr(src.core.api_bloomberg, "bdh"):
+            mock_bdh = patch("src.core.api_bloomberg.bdh").start()
+        if hasattr(src.core.api_bloomberg, "bdp"):
+            mock_bdp = patch("src.core.api_bloomberg.bdp").start()
+    except Exception:
         pass
 
     yield {"bdh": mock_bdh, "bdp": mock_bdp}
@@ -163,9 +177,30 @@ def mock_sql_engines(monkeypatch):
     except ImportError:
         pass
         
-    def fake_read_sql(*args, **kwargs):
+    orig_read_sql = pd.read_sql
+    orig_read_sql_query = pd.read_sql_query
+
+    def fake_read_sql(sql, con, *args, **kwargs):
+        con_str = str(con).lower()
+        if 'sqlite' in con_str or hasattr(con, 'cursor'):
+            try:
+                return orig_read_sql(sql, con, *args, **kwargs)
+            except Exception:
+                pass
         raise Exception("Mock read_sql")
-        
-    # We patch pd.read_sql to raise an error so functions using it gracefully fallback
+
+    def fake_read_sql_query(sql, con, *args, **kwargs):
+        con_str = str(con).lower()
+        if 'sqlite' in con_str or hasattr(con, 'cursor'):
+            try:
+                return orig_read_sql_query(sql, con, *args, **kwargs)
+            except Exception:
+                pass
+        raise Exception("Mock read_sql")
+
     monkeypatch.setattr(pd, "read_sql", fake_read_sql)
-    monkeypatch.setattr(pd, "read_sql_query", fake_read_sql)
+    monkeypatch.setattr(pd, "read_sql_query", fake_read_sql_query)
+
+
+
+

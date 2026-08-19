@@ -157,19 +157,40 @@ def run_regression(pair: str, use_lags: bool = True) -> Optional[ForecastResult]
     )
 
 
-def run_all_regressions(pairs: Optional[List[str]] = None) -> List[ForecastResult]:
+
+def _normalise_model_pair(pair: str) -> Optional[str]:
+    if not pair or not isinstance(pair, str):
+        return None
+    raw = pair.strip().upper().replace('/', '').replace('_', '')
+    if '-' in raw:
+        parts = raw.split('-')
+        if len(parts) == 2:
+            raw = f"{parts[0]}{parts[1]}"
+    valid_pairs = {t.pair.replace('-', ''): t.pair for t in FX_TICKERS}
+    if raw in valid_pairs:
+        return valid_pairs[raw]
+    if len(raw) == 6:
+        base, quote = raw[:3], raw[3:]
+        if quote == 'USD' and f"USD{base}" in valid_pairs:
+            return valid_pairs[f"USD{base}"]
+        if base == 'USD' and f"USD{quote}" in valid_pairs:
+            return valid_pairs[f"USD{quote}"]
+    return None
+
+def run_all_regressions(pairs: Optional[List[str]] = None, use_lags: bool = True) -> List[ForecastResult]:
     """Run regression for all pairs"""
     if pairs is None:
         pairs = [t.pair for t in FX_TICKERS]
     
     results = []
     for pair in pairs:
-        logger.info(f"Running regression for {pair}...")
-        result = run_regression(pair)
+        norm_pair = _normalise_model_pair(pair) or pair
+        logger.info(f"Running regression for {norm_pair}...")
+        result = run_regression(norm_pair, use_lags=use_lags)
         if result is not None:
             results.append(result)
         else:
-            logger.warning(f"Regression failed for {pair}")
+            logger.warning(f"Regression failed for {norm_pair}")
     
     return results
 

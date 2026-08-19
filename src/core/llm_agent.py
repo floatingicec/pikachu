@@ -69,18 +69,30 @@ def build_system_prompt(provider: BaseProvider) -> str:
     return SYSTEM_PROMPT_BASE.format(tool_catalog=catalog).strip()
 
 
+def _resolve_config(config: Optional[ProviderConfig] = None) -> ProviderConfig:
+    if config is not None:
+        return config
+    try:
+        from src.core.llm_profiles import get_active_profile, profile_to_provider_config
+        return profile_to_provider_config(get_active_profile())
+    except Exception:
+        return load_provider_config(provider="openai", model="gpt-4o")
+
+
 # ---------------------------------------------------------------------------
 # Non-streaming agent call (tool loop)
 # ---------------------------------------------------------------------------
 
 def run_agent(
     messages: List[Dict],
-    config: ProviderConfig,
+    config: Optional[ProviderConfig] = None,
 ) -> Tuple[str, List[ToolCall]]:
     """
     Run the full agent loop (non-streaming).
+    If config is omitted, automatically uses the active engine from LLM_Profile.
     Returns (final_text, all_tool_calls_made).
     """
+    config = _resolve_config(config)
     provider = get_provider(config)
     reg = get_registry()
 
@@ -143,14 +155,16 @@ def run_agent(
 
 def stream_agent(
     messages: List[Dict],
-    config: ProviderConfig,
+    config: Optional[ProviderConfig] = None,
 ) -> Generator[str, None, None]:
     """
     Streaming agent. Yields text chunks.
+    If config is omitted, automatically uses the active engine from LLM_Profile.
     Tool calls are detected after the stream completes, executed, then
     a follow-up streaming call is made with results injected.
     Mirrors Fincept's streaming + tool detection pattern.
     """
+    config = _resolve_config(config)
     provider = get_provider(config)
     reg = get_registry()
 
@@ -295,13 +309,15 @@ def stream_agent(
 
 def build_messages(
     history: List[Dict],
-    config: ProviderConfig,
+    config: Optional[ProviderConfig] = None,
     extra_context: str = ""
 ) -> List[Dict]:
     """
     Prepend system prompt to chat history.
+    If config is omitted, automatically uses the active engine from LLM_Profile.
     Filters out any existing system messages from history.
     """
+    config = _resolve_config(config)
     provider = get_provider(config)
     system_content = build_system_prompt(provider)
     

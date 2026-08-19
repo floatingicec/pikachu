@@ -22,7 +22,7 @@ def test_vibe_tab_does_not_claim_unverified_live_activity(monkeypatch):
 
     monkeypatch.setattr(ai_command_center_tab, "callback_context", _Context())
 
-    content, _, _ = ai_command_center_tab.update_ai_cmd(
+    content, *rest = ai_command_center_tab.update_ai_cmd(
         "tab-vibe",
         None,
         None,

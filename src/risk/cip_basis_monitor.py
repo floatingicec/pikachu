@@ -1,18 +1,4 @@
 from __future__ import annotations
-"""
-cip_basis_monitor.py — Cross-Currency Basis & CIP Deviation Monitor
-
-Computes Covered Interest Parity (CIP) deviations for FX pairs:
-    CIP basis = forward-implied yield - actual deposit/swap yield
-    
-Positive basis = foreign currency funding is cheaper than USD via FX swap
-Negative basis = USD funding premium (dollar shortage signal)
-
-Sources:
-- Forward points from fx_forwards table
-- USD swap rates from ir_swaps or ir_curves
-- Foreign swap rates from ir_curves (when available)
-"""
 
 import logging
 from dataclasses import dataclass
@@ -26,6 +12,34 @@ from src.data import dao
 from src.data.access.types import DataAccessError
 
 logger = logging.getLogger(__name__)
+
+
+def implied_foreign_rate(spot: float, forward: float, usd_rate: float, days: float, day_count: float = 360.0) -> float:
+    """
+    Computes implied foreign rate from CIP:
+    F / S = (1 + r_f * days / day_count) / (1 + r_d * days / day_count)
+    """
+    if spot is None or forward is None or usd_rate is None or days is None:
+        return float('nan')
+    try:
+        s = float(spot)
+        f = float(forward)
+        r_d = float(usd_rate)
+        d = float(days)
+        if s <= 0 or f <= 0 or d <= 0:
+            return float('nan')
+        t = d / float(day_count)
+        r_f = ((f / s) * (1.0 + r_d * t) - 1.0) / t
+        return float(r_f)
+    except Exception:
+        return float('nan')
+
+
+def load_swap_rates(ccy: str) -> pd.DataFrame:
+    """Load swap rates for a specific currency with input validation."""
+    if not ccy or not isinstance(ccy, str) or len(ccy) != 3 or not ccy.isalpha():
+        return pd.DataFrame()
+    return load_usd_swap_rates()
 
 
 # Tenors we can compute CIP for (must exist in fx_forwards)
@@ -60,43 +74,50 @@ class CIPSnapshot:
     usd_rate: Optional[float]  # USD deposit/swap rate
     foreign_rate: Optional[float]  # Foreign deposit/swap rate (if available)
     cip_basis_bps: Optional[float]  # CIP deviation in bps
-    # cip_basis = fwd_implied_rate - foreign_rate  (if foreign_rate available)
-    # or = usd_rate - fwd_implied_rate (if only USD rate)
 
 
 def load_fx_forwards(pair: str, lookback_days: int = 756) -> pd.DataFrame:
     """Load forward points for a pair."""
-    return dao.datasets.load(
-        "fx_forwards.history",
-        filters={
-            "pair": pair,
-            "start_date": date.today() - timedelta(days=lookback_days),
-        },
-    ).require_usable()
+    try:
+        return dao.datasets.load(
+            "fx_forwards.history",
+            filters={
+                "pair": pair,
+                "start_date": date.today() - timedelta(days=lookback_days),
+            },
+        ).require_usable()
+    except Exception:
+        return pd.DataFrame()
 
 
 def load_spot_from_forwards(pair: str) -> Optional[pd.DataFrame]:
     """Infer spot from the 1D forward (negligible fwd points) or from daily_prices."""
     ccy = pair[:3] if pair.startswith("USD") else pair[3:]
     ticker = f"{ccy} Curncy"
-    frame = dao.market.history(
-        symbols=(ticker,),
-        start=date.today() - timedelta(days=756),
-        end=date.today(),
-        fields=("close_price",),
-    ).require_usable()
-    return frame.rename(columns={"trade_date": "date", "close_price": "spot"})
+    try:
+        frame = dao.market.history(
+            symbols=(ticker,),
+            start=date.today() - timedelta(days=756),
+            end=date.today(),
+            fields=("close_price",),
+        ).require_usable()
+        return frame.rename(columns={"trade_date": "date", "close_price": "spot"})
+    except Exception:
+        return pd.DataFrame()
 
 
 def load_usd_swap_rates() -> pd.DataFrame:
     """Load USD swap rates from ir_swaps."""
-    return dao.datasets.load(
-        "rates.ois.history",
-        filters={
-            "ccy": "USD",
-            "start_date": date.today() - timedelta(days=756),
-        },
-    ).require_usable().rename(columns={"quote_date": "date"})
+    try:
+        return dao.datasets.load(
+            "rates.ois.history",
+            filters={
+                "ccy": "USD",
+                "start_date": date.today() - timedelta(days=756),
+            },
+        ).require_usable().rename(columns={"quote_date": "date"})
+    except Exception:
+        return pd.DataFrame()
 
 
 def compute_cip_basis(
@@ -105,26 +126,24 @@ def compute_cip_basis(
     """Compute CIP basis for all tenors of a pair."""
     try:
         pairs_data = load_fx_forwards(pair, lookback_days)
-    except DataAccessError as exc:
+    except Exception as exc:
         logger.info("CIP forwards unavailable for %s: %s", pair, exc)
         return []
-    if pairs_data.empty:
+    if pairs_data is None or pairs_data.empty:
         return []
 
-    # Get CCY pair
     ccy_pair = PAIR_TO_CCY.get(pair)
     if not ccy_pair:
         return []
     foreign_ccy, domestic_ccy = ccy_pair
 
-    # Load USD rates (domestic)
     try:
         usd_swaps = load_usd_swap_rates()
-    except DataAccessError as exc:
+    except Exception as exc:
         logger.info("USD OIS history unavailable for CIP basis: %s", exc)
         return []
-    if usd_swaps.empty:
-        logger.warning(f"No USD swap rates available for CIP basis")
+    if usd_swaps is None or usd_swaps.empty:
+        logger.warning("No USD swap rates available for CIP basis")
         return []
 
     snapshots: List[CIPSnapshot] = []
@@ -134,44 +153,33 @@ def compute_cip_basis(
         if tenor_data.empty:
             continue
 
-        # Get latest for each date
         latest = tenor_data.groupby('quote_date').last().reset_index()
-
-        # Merge with USD swap rates for matching tenors
         usd_tenor_map = {'1M': '1M', '3M': '3M', '6M': '6M', '12M': '1Y'}
         usd_tenor = usd_tenor_map.get(tenor, tenor)
         usd_tenor_data = usd_swaps[usd_swaps['tenor'] == usd_tenor]
 
-        # For each forward date, compute CIP basis
         for _, fwd_row in latest.iterrows():
             qd = fwd_row['quote_date']
             fwd_pts = fwd_row['fwd_points']
             outright = fwd_row['outright']
 
-            # Get USD rate for this date
             usd_match = usd_tenor_data[usd_tenor_data['date'] == qd]
             if usd_match.empty:
-                # Try closest date
                 usd_match = usd_tenor_data.iloc[-1:] if not usd_tenor_data.empty else pd.DataFrame()
 
             if usd_match.empty:
                 continue
 
-            usd_rate = float(usd_match.iloc[0]['rate']) / 100  # Convert to decimal
+            usd_rate = float(usd_match.iloc[0]['rate']) / 100
 
-            # Compute CIP: fwd_implied_rate = (F/S - 1) * (360/days) in decimal
-            # Or: F = S * (1 + r_foreign * d/360) / (1 + r_usd * d/360)
-            # Rearranged: r_foreign = ((F/S) * (1 + r_usd * d/360) - 1) * 360/d
             if outright and outright > 0:
-                # We need the spot, infer from the relationship:
-                # outright ≈ spot + fwd_points (for small fwd points)
                 spot_est = outright - fwd_pts if fwd_pts is not None else outright
                 if spot_est and spot_est > 0:
                     days = CIP_TENOR_DAYS.get(tenor, 91)
                     fwd_factor = outright / spot_est
                     r_usd_tenor = usd_rate * days / 360
                     fwd_implied_foreign = ((fwd_factor * (1 + r_usd_tenor) - 1) * 360 / days)
-                    cip_basis = (fwd_implied_foreign - usd_rate) * 10000  # in bps
+                    cip_basis = (fwd_implied_foreign - usd_rate) * 10000
 
                     snapshots.append(CIPSnapshot(
                         pair=pair, tenor=tenor, quote_date=qd,
@@ -180,7 +188,7 @@ def compute_cip_basis(
                         outright=round(outright, 5),
                         fwd_implied_rate=round(fwd_implied_foreign * 100, 4),
                         usd_rate=round(usd_rate * 100, 4),
-                        foreign_rate=None,  # Would need foreign swap curve
+                        foreign_rate=None,
                         cip_basis_bps=round(cip_basis, 2),
                     ))
 
@@ -214,7 +222,6 @@ def get_latest_cip_summary() -> pd.DataFrame:
     if df.empty:
         return df
 
-    # Latest date per pair + tenor
     latest = df.loc[df.groupby(['Pair', 'Tenor'])['Date'].idxmax()]
     return latest.sort_values('CIP Basis (bps)')
 

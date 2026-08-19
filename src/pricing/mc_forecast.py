@@ -1,60 +1,93 @@
 from datetime import date, timedelta
 import numpy as np
 import pandas as pd
-from typing import Dict, Tuple, Any
+from typing import Dict, Tuple, Any, Optional
 from scipy.stats import norm
 
 from src.data import dao
 
 
-def get_latest_market_params(ticker: str = "SPX Index") -> Dict[str, float]:
+def get_latest_market_params(
+    ticker_or_engine: Any = "SPX Index",
+    ticker: Optional[str] = None,
+    *,
+    data_access: Any = None,
+) -> Dict[str, float]:
     """
     Fetch S0 (latest close price for ticker),
     implied volatility (from VIX Index),
     and risk-free rate (from USGG3YR Index) from daily_prices.
     """
-    symbols = (ticker, "VIX Index", "USGG3YR Index")
-    frame = dao.market.history(
+    actual_ticker = ticker if ticker is not None else (ticker_or_engine if isinstance(ticker_or_engine, str) else "SPX Index")
+    _dao = data_access or dao
+    symbols = (actual_ticker, "VIX Index", "USGG3YR Index")
+    frame = _dao.market.history(
         symbols=symbols,
         start=date.today() - timedelta(days=30),
         end=date.today(),
         fields=("close_price",),
     ).require_usable()
-    latest = (
-        frame.sort_values("trade_date")
-        .groupby("symbol", as_index=False)
-        .tail(1)
-        .set_index("symbol")["close_price"]
-        .astype(float)
-    )
+    
+    if "trade_date" in frame.columns and "symbol" in frame.columns:
+        latest = (
+            frame.sort_values("trade_date")
+            .groupby("symbol", as_index=False)
+            .tail(1)
+            .set_index("symbol")["close_price"]
+            .astype(float)
+        )
+        s0_val = float(latest.loc[actual_ticker])
+        vix_val = float(latest.loc["VIX Index"])
+        rfr_val = float(latest.loc["USGG3YR Index"])
+    else:
+        s0_val = float(pd.to_numeric(frame[actual_ticker], errors="coerce").dropna().iloc[-1])
+        vix_val = float(pd.to_numeric(frame["VIX Index"], errors="coerce").dropna().iloc[-1])
+        rfr_val = float(pd.to_numeric(frame["USGG3YR Index"], errors="coerce").dropna().iloc[-1])
+        
     return {
-        "S0": float(latest.loc[ticker]),
-        "implied_vol": float(latest.loc["VIX Index"]) / 100.0,
-        "rfr": float(latest.loc["USGG3YR Index"]) / 100.0,
+        "S0": s0_val,
+        "implied_vol": vix_val / 100.0,
+        "rfr": rfr_val / 100.0,
     }
 
 
 def fetch_historical_returns(
-    ticker: str = "SPX Index",
-    lookback_days: int = 1260,
+    ticker_or_engine: Any = "SPX Index",
+    ticker_or_lookback: Any = 1260,
+    lookback_days: Optional[int] = None,
+    *,
+    data_access: Any = None,
 ) -> np.ndarray:
     """
     Fetch historical daily prices for ticker from daily_prices,
     calculate daily simple returns.
     """
-    df = dao.market.history(
-        symbols=(ticker,),
-        start=date.today() - timedelta(days=lookback_days),
+    if isinstance(ticker_or_engine, str):
+        actual_ticker = ticker_or_engine
+        actual_lookback = ticker_or_lookback if isinstance(ticker_or_lookback, int) else (lookback_days or 1260)
+    else:
+        actual_ticker = ticker_or_lookback if isinstance(ticker_or_lookback, str) else "SPX Index"
+        actual_lookback = lookback_days if lookback_days is not None else (ticker_or_lookback if isinstance(ticker_or_lookback, int) else 1260)
+    _dao = data_access or dao
+    df = _dao.market.history(
+        symbols=(actual_ticker,),
+        start=date.today() - timedelta(days=actual_lookback),
         end=date.today(),
         fields=("close_price",),
     ).require_usable()
     if len(df) < 5:
-        raise ValueError(f"Insufficient historical returns for {ticker!r}")
+        raise ValueError(f"Insufficient historical returns for {actual_ticker!r}")
         
-    df = df.sort_values("trade_date")
-    df["close_price"] = df["close_price"].astype(float)
-    df["returns"] = df["close_price"].pct_change()
-    return df["returns"].dropna().values
+    if "trade_date" in df.columns and "close_price" in df.columns:
+        df = df.sort_values("trade_date")
+        df["close_price"] = df["close_price"].astype(float)
+        df["returns"] = df["close_price"].pct_change()
+        return df["returns"].dropna().values
+    else:
+        col = pd.to_numeric(df[actual_ticker], errors="coerce").dropna()
+        if len(col) < 5:
+            raise ValueError(f"Insufficient historical returns for {actual_ticker!r}")
+        return col.pct_change().dropna().values
 
 def run_gbm_simulation(S0: float, mu: float, sigma: float, T_days: float, n_paths: int = 10000, seed: int = 42) -> np.ndarray:
     """

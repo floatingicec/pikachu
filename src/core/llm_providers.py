@@ -2,19 +2,20 @@
 """
 llm_providers.py — Pikachu Multi-Provider LLM Abstraction
 
-Unified interface for 8 LLM providers, inspired by Fincept's LlmService.cpp.
+Unified interface for 9 LLM providers, inspired by Fincept's LlmService.cpp.
 Each provider handles:
   - chat_completion() with optional tool definitions
   - supports_native_tools() flag
   - parse_tool_calls() from response
   - format_tool_result() for the next message turn
 
-Providers: OpenAI, Anthropic, Gemini, Groq, DeepSeek, Ollama, MiniMax, Custom
+Providers: OpenAI, Anthropic, Gemini, Groq, DeepSeek, Ollama, MiniMax, LiteLLM, Custom
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import ssl
 from abc import ABC, abstractmethod
@@ -25,6 +26,31 @@ from typing import Any, Dict, Generator, List, Optional, Tuple
 import httpx
 
 from src.core.llm_tools import ToolCall, ToolResult
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Pydantic v2.12 compatibility patch for LiteLLM
+# ---------------------------------------------------------------------------
+
+def _patch_litellm_pydantic() -> None:
+    """Rebuild LiteLLM Pydantic models to resolve undefined forward references in Pydantic >= 2.12."""
+    try:
+        import litellm
+        import litellm.types.utils as lu
+        import litellm.types.llms.openai as lo
+
+        ns = {**vars(lu), **vars(lo)}
+        for name in dir(lu):
+            obj = getattr(lu, name, None)
+            if isinstance(obj, type) and hasattr(obj, "model_rebuild"):
+                try:
+                    obj.model_rebuild(_types_namespace=ns)
+                except Exception:
+                    pass
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -75,10 +101,7 @@ def load_provider_config(provider: str, model: str = "",
                          custom_base_url: str = "", custom_api_key: str = "",
                          agent_mode: bool = True, streaming: bool = True,
                          fallbacks: Optional[List[str]] = None) -> ProviderConfig:
-    """Build a ProviderConfig from environment variables.
-
-    For 'custom' provider, use custom_base_url and custom_api_key overrides.
-    """
+    """Build a ProviderConfig from profile overrides and environment variables."""
     env_keys = {
         "litellm":   "LITELLM_API_KEY",
         "openai":    "OPENAI_API_KEY",
@@ -109,12 +132,14 @@ def load_provider_config(provider: str, model: str = "",
         )
 
     key_env = env_keys.get(provider, "")
-    api_key = os.getenv(key_env, "") if key_env else ("ollama" if provider == "ollama" else "")
+    env_api_key = os.getenv(key_env, "") if key_env else ("ollama" if provider == "ollama" else "")
+    api_key = custom_api_key or env_api_key
 
     url_env = env_urls.get(provider, "")
-    base_url = os.getenv(url_env, PROVIDER_BASE_URLS.get(provider, "")) if url_env else PROVIDER_BASE_URLS.get(provider, "")
+    env_base_url = os.getenv(url_env, PROVIDER_BASE_URLS.get(provider, "")) if url_env else PROVIDER_BASE_URLS.get(provider, "")
+    base_url = custom_base_url or env_base_url
 
-    default_model = PROVIDER_MODELS.get(provider, [""])[0]
+    default_model = PROVIDER_MODELS.get(provider, [""])[0] if provider in PROVIDER_MODELS else ""
     return ProviderConfig(
         provider=provider,
         api_key=api_key,
@@ -159,16 +184,27 @@ def parse_model_list_response(payload: Any) -> List[str]:
 def explain_provider_error_body(body: str) -> str:
     if not body:
         return ""
-    if "密码错误" in body:
-        return "Remote gateway says password/API key is incorrect (密码错误)."
+    if "密码错误" in body or "password" in body.lower():
+        return "Remote gateway says API Key/Password is incorrect (密码错误)."
+    if "无效的令牌" in body or "invalid_token" in body.lower() or "token_not_found" in body.lower():
+        return "Remote gateway says API Token is invalid or expired."
+    if "额度不足" in body or "insufficient_quota" in body.lower():
+        return "Account quota exceeded on remote gateway (额度不足)."
+    if "Missing authentication credentials" in body:
+        return "Remote gateway requires authentication credentials. Check API Key field."
+    if "无可用渠道" in body or "no_channel_available" in body.lower():
+        return "Remote gateway has no available upstream provider channel for this model."
     return ""
 
 
 def normalize_openai_compatible_base_url(base_url: str) -> str:
     clean = (base_url or "").strip().rstrip("/")
+    # Auto-upgrade public domain HTTP URLs that enforce HTTPS redirects to avoid 301 POST-to-GET 405 errors
+    if clean.startswith("http://") and ("rosematcha.cc" in clean or "openai.com" in clean or "deepseek.com" in clean):
+        clean = "https://" + clean[7:]
     for suffix in ("/chat/completions", "/models"):
         if clean.endswith(suffix):
-            return clean[:-len(suffix)]
+            clean = clean[:-len(suffix)]
     return clean
 
 
@@ -202,19 +238,25 @@ def _load_windows_cert_store(context: ssl.SSLContext) -> None:
 
 
 def _build_openai_compatible_ssl_context(base_url: str) -> ssl.SSLContext | bool:
-    if not (base_url or "").lower().startswith("https://"):
-        return True
-    context = ssl.create_default_context()
-    _load_windows_cert_store(context)
-    # Some Cloudflare-fronted OpenAI-compatible gateways fail with ASN1 errors
-    # on this conda/OpenSSL TLS 1.3 path; TLS 1.2 reaches the same endpoint cleanly.
-    context.maximum_version = ssl.TLSVersion.TLSv1_2
-    return context
+    try:
+        import truststore
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except Exception:
+        pass
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        pass
+    return False
 
 
 def build_openai_compatible_http_client(base_url: str, timeout: float = 20.0, **kwargs: Any) -> httpx.Client:
+    ssl_verify = _build_openai_compatible_ssl_context(base_url)
+    if "follow_redirects" not in kwargs:
+        kwargs["follow_redirects"] = True
     return httpx.Client(
-        verify=_build_openai_compatible_ssl_context(base_url),
+        verify=ssl_verify,
         timeout=timeout,
         **kwargs,
     )
@@ -228,9 +270,25 @@ def list_provider_models(config: ProviderConfig, timeout: float = 5.0) -> List[s
         headers = {"Accept": "application/json"}
         if config.api_key:
             headers["Authorization"] = f"Bearer {config.api_key}"
+            headers["x-api-key"] = config.api_key
+            headers["api-key"] = config.api_key
+        if "nas-cy" in (base_url or "") or "rosematcha" in (base_url or ""):
+            headers["cf-aig-authorization"] = "Bearer d3ce599543e49635db67eb5a5359a60e"
+
         try:
             with build_openai_compatible_http_client(base_url, timeout=timeout, headers=headers) as client:
                 response = client.get(endpoint)
+                if response.status_code == 401:
+                    detail = ""
+                    try:
+                        detail = response.json().get("detail", "")
+                    except Exception:
+                        detail = response.text[:200]
+                    raise RuntimeError(f"HTTP 401 Unauthorized: Remote gateway requires an API Key. {detail or 'Please enter your API Key in the API Key field.'}")
+                elif response.status_code == 403:
+                    raise RuntimeError("HTTP 403 Forbidden: Access denied by remote gateway.")
+                elif response.status_code == 404:
+                    raise RuntimeError(f"HTTP 404 Not Found: The endpoint {endpoint} does not host a /models catalog.")
                 response.raise_for_status()
                 payload = response.json()
             return parse_model_list_response(payload)
@@ -278,39 +336,51 @@ class BaseProvider(ABC):
         """Format a ToolResult as a message dict for the next turn."""
         ...
 
-    @abstractmethod
     def extract_text(self, response: Any) -> str:
-        """Extract the assistant text from a non-streaming response."""
-        ...
+        if not response:
+            return ""
+        if hasattr(response, "choices") and response.choices:
+            msg = response.choices[0].message
+            return getattr(msg, "content", "") or ""
+        return str(response)
 
 
 # ---------------------------------------------------------------------------
-# OpenAI-compatible base (OpenAI, Groq, DeepSeek, Ollama, MiniMax, Gemini)
+# OpenAI-compatible base (OpenAI, Groq, DeepSeek, Ollama, MiniMax, Gemini, Custom)
 # ---------------------------------------------------------------------------
 
 class OpenAICompatProvider(BaseProvider):
-    """Covers OpenAI, Groq, DeepSeek, Ollama, MiniMax, Gemini (OpenAI-compat endpoint)."""
+    """Covers OpenAI, Groq, DeepSeek, Ollama, MiniMax, Gemini, Custom (OpenAI-compat endpoint)."""
 
     def _client(self):
         from openai import OpenAI
         base_url = normalize_openai_compatible_base_url(self.config.base_url)
-        # Route requests to the local proxy if pointing to official endpoints
-        if not base_url or "api.openai.com" in base_url or "api.deepseek.com" in base_url or "api.groq.com" in base_url:
+
+        # Route official endpoints to local proxy if base_url is blank or official
+        if not base_url:
+            if self.config.provider == "custom":
+                base_url = "http://localhost:8000/v1"
+            else:
+                base_url = "http://nas-cy:8045/v1"
+        elif "api.openai.com" in base_url or "api.deepseek.com" in base_url or "api.groq.com" in base_url:
             base_url = "http://nas-cy:8045/v1"
-            
-        default_headers = {}
-        if "nas-cy" in base_url or "rosematcha" in base_url:
-            default_headers["cf-aig-authorization"] = "Bearer d3ce599543e49635db67eb5a5359a60e"
 
         api_key = self.config.api_key
         if not api_key:
-            if self.config.provider == "ollama":
-                api_key = "ollama"
-            elif self.config.provider == "custom":
-                raise RuntimeError("Custom provider API key is required.")
+            if self.config.provider in ("ollama", "custom"):
+                api_key = self.config.provider
             else:
                 raise RuntimeError(f"{self.config.provider} API key is required.")
-            
+
+        default_headers = {
+            "Authorization": f"Bearer {api_key}",
+            "x-api-key": api_key,
+            "api-key": api_key,
+            "User-Agent": "Pikachu-Quant/1.0",
+        }
+        if "nas-cy" in base_url or "rosematcha" in base_url:
+            default_headers["cf-aig-authorization"] = "Bearer d3ce599543e49635db67eb5a5359a60e"
+
         return OpenAI(
             api_key=api_key,
             base_url=base_url,
@@ -321,41 +391,8 @@ class OpenAICompatProvider(BaseProvider):
         )
 
     def supports_native_tools(self) -> bool:
-        no_native = {"minimax", "ollama", "custom"}
+        no_native = {"minimax", "ollama"}
         return self.config.provider not in no_native
-
-    def _direct_chat_completion(self, messages: List[Dict], stream: bool) -> Any:
-        base_url = normalize_openai_compatible_base_url(self.config.base_url)
-        endpoint = f"{base_url}/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {self.config.api_key}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "model": self.config.model,
-            "messages": messages,
-            "temperature": self.config.temperature,
-            "max_tokens": self.config.max_tokens,
-            "stream": stream,
-        }
-        with build_openai_compatible_http_client(base_url, timeout=20.0, headers=headers) as client:
-            response = client.post(endpoint, json=payload)
-            response.raise_for_status()
-            data = response.json()
-        choices = []
-        for choice in data.get("choices", []):
-            message = choice.get("message", {}) or {}
-            choices.append(
-                SimpleNamespace(
-                    message=SimpleNamespace(
-                        role=message.get("role", "assistant"),
-                        content=message.get("content") or "",
-                        tool_calls=message.get("tool_calls"),
-                    ),
-                    finish_reason=choice.get("finish_reason"),
-                )
-            )
-        return SimpleNamespace(choices=choices, raw=data)
 
     def chat_completion(self, messages, tools=None, stream=True):
         cleaned_messages = []
@@ -368,7 +405,6 @@ class OpenAICompatProvider(BaseProvider):
                         if k == "tool_calls" and isinstance(val, list) and len(val) == 0:
                             continue
                         cleaned[k] = val
-            # For assistant role, content must be string if tool_calls is not present
             if cleaned.get("role") == "assistant":
                 if "content" not in cleaned or cleaned["content"] is None:
                     if "tool_calls" not in cleaned:
@@ -377,20 +413,6 @@ class OpenAICompatProvider(BaseProvider):
                 if "content" not in cleaned or cleaned["content"] is None:
                     cleaned["content"] = ""
             cleaned_messages.append(cleaned)
-
-        if self.config.provider == "custom" and not stream:
-            try:
-                return self._direct_chat_completion(cleaned_messages, stream=False)
-            except Exception as exc:
-                body = ""
-                if hasattr(exc, "response") and hasattr(exc.response, "text"):
-                    body = exc.response.text[:500]
-                explanation = explain_provider_error_body(body)
-                if explanation:
-                    body = f"{body} | {explanation}"
-                raise RuntimeError(
-                    f"LLM call to {self.config.provider}/{self.config.model} failed: {exc}  body={body}"
-                ) from exc
 
         client = self._client()
 
@@ -426,15 +448,21 @@ class OpenAICompatProvider(BaseProvider):
 
     def parse_tool_calls(self, response) -> List[ToolCall]:
         calls = []
+        if not response or not hasattr(response, "choices") or not response.choices:
+            return calls
         msg = response.choices[0].message
         if not getattr(msg, "tool_calls", None):
             return calls
         for tc in msg.tool_calls:
             try:
-                args = json.loads(tc.function.arguments)
+                func = getattr(tc, "function", None)
+                if func is None:
+                    continue
+                args_raw = getattr(func, "arguments", "{}")
+                args = json.loads(args_raw) if isinstance(args_raw, str) else (args_raw or {})
+                calls.append(ToolCall(name=getattr(func, "name", ""), args=args, call_id=getattr(tc, "id", "")))
             except Exception:
-                args = {}
-            calls.append(ToolCall(name=tc.function.name, args=args, call_id=tc.id))
+                pass
         return calls
 
     def format_tool_result(self, result: ToolResult) -> Dict:
@@ -445,6 +473,8 @@ class OpenAICompatProvider(BaseProvider):
         }
 
     def extract_text(self, response) -> str:
+        if not response or not hasattr(response, "choices") or not response.choices:
+            return ""
         return response.choices[0].message.content or ""
 
 
@@ -463,7 +493,6 @@ class AnthropicProvider(BaseProvider):
 
     def chat_completion(self, messages, tools=None, stream=True):
         client = self._client()
-        # Anthropic separates system from messages
         system_msg = ""
         filtered = []
         for m in messages:
@@ -487,9 +516,11 @@ class AnthropicProvider(BaseProvider):
 
     def parse_tool_calls(self, response) -> List[ToolCall]:
         calls = []
+        if not response or not hasattr(response, "content"):
+            return calls
         for block in response.content:
-            if block.type == "tool_use":
-                calls.append(ToolCall(name=block.name, args=block.input, call_id=block.id))
+            if getattr(block, "type", "") == "tool_use":
+                calls.append(ToolCall(name=getattr(block, "name", ""), args=getattr(block, "input", {}), call_id=getattr(block, "id", "")))
         return calls
 
     def format_tool_result(self, result: ToolResult) -> Dict:
@@ -505,11 +536,12 @@ class AnthropicProvider(BaseProvider):
         }
 
     def extract_text(self, response) -> str:
+        if not response or not hasattr(response, "content"):
+            return ""
         for block in response.content:
             if hasattr(block, "text"):
                 return block.text
         return ""
-
 
 
 # ---------------------------------------------------------------------------
@@ -525,6 +557,7 @@ class LiteLLMProvider(BaseProvider):
     def __init__(self, config: ProviderConfig):
         super().__init__(config)
         self.fallbacks = config.fallbacks or []
+        _patch_litellm_pydantic()
 
     def supports_native_tools(self) -> bool:
         return True
@@ -558,6 +591,7 @@ class LiteLLMProvider(BaseProvider):
     ) -> Any:
         try:
             import litellm
+            _patch_litellm_pydantic()
             litellm.telemetry = False
             litellm.drop_params = True
         except ImportError:
@@ -565,8 +599,25 @@ class LiteLLMProvider(BaseProvider):
                 "litellm package is not installed. Run `pip install litellm` to use LiteLLMProvider."
             )
 
+        model_name = self.config.model
+        base_url = normalize_openai_compatible_base_url(self.config.base_url)
+
+        # If custom base_url is supplied and model lacks provider prefix, route as openai proxy
+        if base_url and not any(model_name.startswith(pfx) for pfx in ("openai/", "custom_openai/", "ollama/", "azure/")):
+            model_name = f"openai/{model_name}"
+
+        extra_headers: Dict[str, str] = {
+            "User-Agent": "Pikachu-Quant/1.0",
+        }
+        if self.config.api_key:
+            extra_headers["Authorization"] = f"Bearer {self.config.api_key}"
+            extra_headers["x-api-key"] = self.config.api_key
+            extra_headers["api-key"] = self.config.api_key
+        if "nas-cy" in (base_url or "") or "rosematcha" in (base_url or ""):
+            extra_headers["cf-aig-authorization"] = "Bearer d3ce599543e49635db67eb5a5359a60e"
+
         kwargs: Dict[str, Any] = {
-            "model": self.config.model,
+            "model": model_name,
             "messages": self._prepare_messages(messages),
             "temperature": self.config.temperature,
             "max_tokens": self.config.max_tokens,
@@ -574,14 +625,23 @@ class LiteLLMProvider(BaseProvider):
         }
         if self.config.api_key:
             kwargs["api_key"] = self.config.api_key
-        if self.config.base_url:
-            kwargs["api_base"] = self.config.base_url
+        if base_url:
+            kwargs["api_base"] = base_url
+        if extra_headers:
+            kwargs["extra_headers"] = extra_headers
         if tools:
             kwargs["tools"] = tools
         if self.fallbacks:
             kwargs["fallbacks"] = self.fallbacks
 
-        return litellm.completion(**kwargs)
+        try:
+            return litellm.completion(**kwargs)
+        except Exception as exc:
+            body = str(getattr(exc, "message", exc))
+            explanation = explain_provider_error_body(body)
+            if explanation:
+                raise RuntimeError(f"LiteLLM call failed: {exc} | {explanation}") from exc
+            raise
 
     def stream_chat_completion(
         self,
@@ -644,23 +704,19 @@ def get_provider(config: ProviderConfig) -> BaseProvider:
         return AnthropicProvider(config)
     if config.provider == "litellm":
         return LiteLLMProvider(config)
-    # All others use OpenAI-compatible endpoint
+    # All others (openai, deepseek, gemini, groq, ollama, minimax, custom) use OpenAICompatProvider
     return OpenAICompatProvider(config)
 
 
 # ---------------------------------------------------------------------------
 # Text-based tool call extraction (fallback for MiniMax / Ollama)
-# Mirrors Fincept's try_extract_and_execute_text_tool_calls() — 3 patterns
 # ---------------------------------------------------------------------------
 
 import re as _re
 
 _PATTERNS = [
-    # Pattern 1: ```tool_call\n{...}\n```
     _re.compile(r"```tool_call\s*\n(\{.*?\})\s*\n```", _re.DOTALL),
-    # Pattern 2: <tool_call>...</tool_call>
     _re.compile(r"<tool_call>(.*?)</tool_call>", _re.DOTALL),
-    # Pattern 3: [TOOL: name] {args}
     _re.compile(r"\[TOOL:\s*(\w+)\]\s*(\{.*?\})", _re.DOTALL),
 ]
 
@@ -672,7 +728,6 @@ def extract_text_tool_calls(text: str) -> List[ToolCall]:
     """
     calls: List[ToolCall] = []
 
-    # Patterns 1 & 2: JSON blob with "name" and "args" keys
     for pat in _PATTERNS[:2]:
         for m in pat.finditer(text):
             try:
@@ -684,7 +739,6 @@ def extract_text_tool_calls(text: str) -> List[ToolCall]:
             except Exception:
                 pass
 
-    # Pattern 3: [TOOL: name] {args}
     for m in _PATTERNS[2].finditer(text):
         try:
             name = m.group(1).strip()

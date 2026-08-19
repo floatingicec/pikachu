@@ -232,10 +232,15 @@ def _tenor_to_period(tenor_str: str) -> Optional[Any]:
 
 
 # =============================================================================
+from src.pricing.rates.live_curve_loader import fetch_live_rates_curves, RATE_TICKER_MAP, DEFAULT_MARKET_CURVES
+_fetch_live_rates_curves = fetch_live_rates_curves
+
+# =============================================================================
 # Data Source Interfaces
 # =============================================================================
 
 class DataSource(Enum):
+    DAO = "dao"
     BLOOMBERG_API = "bloomberg_api"
     BLOOMBERG_BQL = "bloomberg_bql"
     SQL = "sql"
@@ -933,7 +938,15 @@ class CurveSet:
             deposits = loader.load_deposit_curve(os.path.join(csv_path, f"{currency.value}_deposits.csv"))
             swaps = loader.load_swap_curve(os.path.join(csv_path, f"{currency.value}_swaps.csv"))
             md.deposits.extend(zip(deposits["Tenor"].tolist(), deposits["Rate"].tolist()))
-            md.swaps.extend(zip(swaps["Tenor"].tolist(), swaps["Rate"].tolist()))
+        elif source == DataSource.DAO:
+            curves = fetch_live_rates_curves([currency.value])
+            ccy_curve = curves.get(currency.value, {})
+            md = MarketData(currency=currency, valuation_date=val_date, source=source)
+            for tenor, rate in ccy_curve.items():
+                if "M" in tenor or tenor in ["ON", "TN", "1W"]:
+                    md.deposits.append((tenor, rate / 100.0))
+                else:
+                    md.swaps.append((tenor, rate / 100.0))
         else:
             raise ValueError(f"Unknown source: {source}")
         

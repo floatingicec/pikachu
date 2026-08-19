@@ -14,6 +14,7 @@ def test_vision_quant_imports_without_openai_package():
 
 def test_vision_quant_reports_missing_openai_package(monkeypatch):
     sys.modules.pop("src.dash_app.tabs.vision_quant_tab", None)
+    monkeypatch.setitem(sys.modules, "openai", None)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     module = importlib.import_module("src.dash_app.tabs.vision_quant_tab")
 

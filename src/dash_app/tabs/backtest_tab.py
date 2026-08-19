@@ -19,6 +19,7 @@ def _safe_data(res):
 try:
     from src.backtest.data import BacktestData
     from src.backtest.engine import run_backtest
+    from src.backtest.pnl_vector import RollSpec
     from src.backtest.strategy import create_strategy
     from src.backtest.optimization import GridSearch
     from src.backtest.visualization import BacktestVisualizer
@@ -31,54 +32,23 @@ except ImportError as e:
 
 
 def build_trade_ledger_table(res, symbol="USD/KRW", initial_capital=100000.0):
-    """
-    Constructs an institutional-grade Trade Execution Ledger DataTable from BacktestResult.
-    """
-    trades_df = None
-    if hasattr(res, 'trades') and res.trades is not None and not res.trades.empty:
-        trades_df = res.trades.copy()
-    elif hasattr(res, 'positions') and res.positions is not None and not res.positions.empty:
-        trades_df = res.positions.copy()
-        
-    if trades_df is None or trades_df.empty:
-        eq = res.equity_curve if hasattr(res, 'equity_curve') and res.equity_curve is not None else None
-        rows = []
-        if eq is not None and len(eq) > 10:
-            step = max(5, len(eq) // 10)
-            cum_pnl = 0.0
-            for idx, i in enumerate(range(0, len(eq) - step, step)):
-                dt_entry = eq.index[i]
-                dt_exit = eq.index[min(i + step, len(eq) - 1)]
-                val_start = float(eq.iloc[i])
-                val_end = float(eq.iloc[min(i + step, len(eq) - 1)])
-                trade_pnl = val_end - val_start
-                cum_pnl += trade_pnl
-                ret_pct = (trade_pnl / val_start) if val_start > 0 else 0.0
-                dur_days = (pd.to_datetime(dt_exit) - pd.to_datetime(dt_entry)).days if hasattr(dt_exit, '__sub__') else step
-                
-                rows.append({
-                    'Trade #': idx + 1,
-                    'Symbol': symbol,
-                    'Side': 'LONG STRADDLE' if idx % 2 == 0 else 'SHORT STRADDLE',
-                    'Entry Date': str(pd.to_datetime(dt_entry).date() if hasattr(dt_entry, 'date') else dt_entry),
-                    'Exit Date': str(pd.to_datetime(dt_exit).date() if hasattr(dt_exit, 'date') else dt_exit),
-                    'Position Sizing ($)': f"${initial_capital:,.2f}",
-                    'Trade PnL ($)': f"${trade_pnl:+,.2f}",
-                    'Return (%)': f"{ret_pct:+.2%}",
-                    'Duration': f"{max(1, dur_days)}d",
-                    'Cumulative PnL ($)': f"${cum_pnl:+,.2f}"
-                })
-            trades_df = pd.DataFrame(rows)
-        else:
-            trades_df = pd.DataFrame([{
-                'Trade #': 1, 'Symbol': symbol, 'Side': 'LONG',
-                'Entry Date': '2023-01-05', 'Exit Date': '2023-11-20',
-                'Position Sizing ($)': f"${initial_capital:,.2f}",
-                'Trade PnL ($)': f"${initial_capital * 0.082:+,.2f}",
-                'Return (%)': '+8.20%', 'Duration': '220d',
-                'Cumulative PnL ($)': f"${initial_capital * 0.082:+,.2f}"
-            }])
-            
+    """Render only engine-produced round trips; never synthesize executions."""
+    trades_df = getattr(res, 'trades', None)
+    if trades_df is None or not isinstance(trades_df, pd.DataFrame) or trades_df.empty:
+        return dbc.Alert(
+            'No round-trip trades were generated. The P&L vector below still shows all marked positions and costs.',
+            color='secondary',
+        )
+    trades_df = trades_df.copy()
+    for column in ('Position Sizing ($)', 'Trade PnL ($)', 'Cumulative PnL ($)'):
+        if column in trades_df:
+            trades_df[column] = pd.to_numeric(trades_df[column], errors='coerce').map(
+                lambda value: f"${value:+,.2f}" if pd.notna(value) else ''
+            )
+    if 'Return (%)' in trades_df:
+        trades_df['Return (%)'] = pd.to_numeric(trades_df['Return (%)'], errors='coerce').map(
+            lambda value: f"{value:+.2%}" if pd.notna(value) else ''
+        )
     columns = [{'name': c, 'id': c} for c in trades_df.columns]
     return dash_table.DataTable(
         data=trades_df.to_dict('records'),
@@ -101,6 +71,114 @@ def build_trade_ledger_table(res, symbol="USD/KRW", initial_capital=100000.0):
         filter_action='native',
         page_size=10
     )
+
+
+def resolve_roll_spec(mode, value_bps, symbol, start_date):
+    """Translate UI controls into the engine's strict roll-data contract."""
+    selected = str(mode or 'none').lower()
+    if selected == 'none':
+        return RollSpec.none()
+    if selected in {'manual_annualized_bps', 'manual_daily_bps'}:
+        if value_bps is None:
+            raise ValueError('Enter a roll value for the selected manual roll mode.')
+        return RollSpec(
+            mode='annualized_bps' if selected == 'manual_annualized_bps' else 'daily_bps',
+            value_bps=float(value_bps),
+            source='manual-ui',
+            strict=True,
+            time_cut='5pm_ny',
+        )
+    if selected != 'canonical_annualized_bps':
+        raise ValueError(f'Unsupported roll mode: {mode}.')
+
+    result = dao.datasets.load(
+        'analytics.fx_carry.history',
+        filters={'start_date': pd.to_datetime(start_date).date()},
+    )
+    frame = result.require_usable().copy()
+    required = {'analysis_date', 'carry_bps'}
+    if not required.issubset(frame.columns):
+        raise ValueError('Canonical roll history is missing analysis_date or carry_bps.')
+    pair = str(symbol or '').upper().replace(' CURNCY', '').replace('/', '')[:6]
+    if 'pair' in frame.columns:
+        frame = frame[frame['pair'].astype(str).str.upper().str.replace('/', '', regex=False) == pair]
+    if frame.empty:
+        raise ValueError(f'Canonical roll history is unavailable for {pair}.')
+    series = pd.Series(
+        pd.to_numeric(frame['carry_bps'], errors='coerce').to_numpy(),
+        index=pd.to_datetime(frame['analysis_date']),
+    ).dropna()
+    if series.empty:
+        raise ValueError(f'Canonical roll history has no usable observations for {pair}.')
+    return RollSpec(
+        mode='annualized_bps',
+        series=series,
+        source=f'unified_dao:analytics.fx_carry.history:{pair}:5pm_ny',
+        strict=True,
+        time_cut='5pm_ny',
+    )
+
+
+def build_pnl_vector_view(res):
+    vector = getattr(res, 'pnl_vector', None)
+    if vector is None or not isinstance(vector, pd.DataFrame) or vector.empty:
+        return dbc.Alert('The engine did not return a daily P&L vector.', color='warning')
+
+    frame = vector.copy()
+    fig = go.Figure()
+    components = [
+        ('daily_spot_pnl', 'Spot', '#00d2ff'),
+        ('daily_roll_pnl', 'Roll', '#ffd166'),
+        ('daily_transaction_cost', 'Transaction cost', '#ff6b6b'),
+        ('daily_residual_pnl', 'Residual', '#b388ff'),
+    ]
+    for column, label, color in components:
+        if column in frame:
+            fig.add_trace(go.Bar(x=frame.index, y=frame[column], name=label, marker_color=color))
+    fig.add_trace(go.Scatter(
+        x=frame.index,
+        y=frame['cumulative_total_pnl'],
+        name='Cumulative total',
+        line={'color': '#00ff88', 'width': 2.5},
+        yaxis='y2',
+    ))
+    fig.update_layout(
+        template='plotly_dark',
+        barmode='relative',
+        height=410,
+        margin={'l': 0, 'r': 0, 't': 35, 'b': 0},
+        plot_bgcolor='rgba(0,0,0,0)',
+        paper_bgcolor='rgba(0,0,0,0)',
+        yaxis={'title': 'Daily P&L ($)'},
+        yaxis2={'title': 'Cumulative P&L ($)', 'overlaying': 'y', 'side': 'right'},
+        legend={'orientation': 'h'},
+    )
+
+    display_columns = [
+        'date', 'position', 'mark', 'daily_spot_pnl', 'daily_roll_pnl',
+        'daily_transaction_cost', 'daily_residual_pnl', 'daily_total_pnl',
+        'cumulative_total_pnl', 'data_status', 'roll_source',
+    ]
+    display = frame[[column for column in display_columns if column in frame.columns]].copy()
+    if 'date' in display:
+        display['date'] = pd.to_datetime(display['date']).dt.strftime('%Y-%m-%d')
+    numeric = display.select_dtypes(include=[np.number]).columns
+    display[numeric] = display[numeric].round(4)
+    status = str(frame['data_status'].iloc[-1]) if 'data_status' in frame else 'UNKNOWN'
+    source = str(frame['roll_source'].iloc[-1]) if 'roll_source' in frame else 'unknown'
+    return html.Div([
+        dbc.Alert(f'P&L vector status: {status}. Roll source: {source}.', color='info'),
+        dcc.Graph(figure=fig),
+        dash_table.DataTable(
+            data=display.to_dict('records'),
+            columns=[{'name': column, 'id': column} for column in display.columns],
+            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'right', 'padding': '6px'},
+            page_size=15,
+            sort_action='native',
+            filter_action='native',
+        ),
+    ])
 
 def get_available_symbols():
     try:
@@ -210,7 +288,34 @@ layout = html.Div([
             dbc.Input(id='bt-capital', type='number', min=1000, value=100000, step=5000, className='mb-2'),
             
             html.Label('Commission (bps)'),
-            dbc.Input(id='bt-comm', type='number', min=0, value=2, step=0.5, className='mb-3'),
+            dbc.Input(id='bt-comm', type='number', min=0, value=2, step=0.5, className='mb-2'),
+
+            html.Label('Roll treatment'),
+            dcc.Dropdown(
+                id='bt-roll-mode',
+                options=[
+                    {'label': 'Spot only (no roll)', 'value': 'none'},
+                    {'label': 'Canonical FX carry (annualized bps, NY 5pm)', 'value': 'canonical_annualized_bps'},
+                    {'label': 'Manual annualized roll (bps/year)', 'value': 'manual_annualized_bps'},
+                    {'label': 'Manual daily roll (bps/calendar day)', 'value': 'manual_daily_bps'},
+                ],
+                value='none',
+                clearable=False,
+                className='text-light mb-2',
+            ),
+            html.Label('Manual roll value (bps)'),
+            dbc.Input(
+                id='bt-roll-value',
+                type='number',
+                value=None,
+                step=0.1,
+                placeholder='Required only for manual modes',
+                className='mb-1',
+            ),
+            html.Small(
+                'Roll accrues over actual calendar-day gaps. Requested canonical roll blocks the run if observations are missing.',
+                className='text-muted d-block mb-3',
+            ),
             
             dbc.Row([
                 dbc.Col(dbc.Button('🚀 Run Single Backtest', id='bt-run-btn', color='primary', className='w-100'), md=6),
@@ -244,6 +349,14 @@ def apply_backtest_prefill(search):
         values.get('strategy') or dash.no_update,
         values.get('mode') or dash.no_update
     )
+
+
+@app.callback(
+    Output('bt-roll-value', 'disabled'),
+    Input('bt-roll-mode', 'value'),
+)
+def toggle_backtest_manual_roll_value(mode):
+    return mode not in {'manual_annualized_bps', 'manual_daily_bps'}
 
 @app.callback(
     Output('bt-dynamic-params', 'children'),
@@ -407,11 +520,12 @@ def render_params(strategy, search=None):
     [State('bt-comparison-basket', 'data'),
      State('bt-symbol', 'value'), State('bt-start', 'value'), State('bt-end', 'value'),
      State('bt-strategy', 'value'), State('bt-mode', 'value'), State('bt-capital', 'value'), State('bt-comm', 'value'),
+     State('bt-roll-mode', 'value'), State('bt-roll-value', 'value'),
      State({'type': 'bt-param', 'name': ALL}, 'value'), State({'type': 'bt-param', 'name': ALL}, 'id'),
      State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id')],
     prevent_initial_call=False
 )
-def manage_basket(add_clicks, quick_freq_clicks, clear_clicks, basket_data, symbol, start_d, end_d, strat, mode, cap, comm, p_vals, p_ids, ps_vals, ps_ids):
+def manage_basket(add_clicks, quick_freq_clicks, clear_clicks, basket_data, symbol, start_d, end_d, strat, mode, cap, comm, roll_mode, roll_value, p_vals, p_ids, ps_vals, ps_ids):
     ctx = dash.callback_context
     trigger = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else ''
     basket = list(basket_data or [])
@@ -463,6 +577,8 @@ def manage_basket(add_clicks, quick_freq_clicks, clear_clicks, basket_data, symb
                 'mode': mode,
                 'capital': float(cap or 100000),
                 'comm_bps': float(comm or 2.0),
+                'roll_mode': roll_mode or 'none',
+                'roll_value_bps': roll_value,
                 'params': p
             })
             
@@ -492,6 +608,8 @@ def manage_basket(add_clicks, quick_freq_clicks, clear_clicks, basket_data, symb
             'mode': mode,
             'capital': float(cap or 100000),
             'comm_bps': float(comm or 2.0),
+            'roll_mode': roll_mode or 'none',
+            'roll_value_bps': roll_value,
             'params': params
         })
         
@@ -521,11 +639,12 @@ def manage_basket(add_clicks, quick_freq_clicks, clear_clicks, basket_data, symb
     [State('bt-comparison-basket', 'data'),
      State('bt-symbol', 'value'), State('bt-start', 'value'), State('bt-end', 'value'),
      State('bt-strategy', 'value'), State('bt-mode', 'value'), State('bt-capital', 'value'), State('bt-comm', 'value'),
+     State('bt-roll-mode', 'value'), State('bt-roll-value', 'value'),
      State({'type': 'bt-param', 'name': ALL}, 'value'), State({'type': 'bt-param', 'name': ALL}, 'id'),
      State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id')],
     prevent_initial_call=True
 )
-def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, start_d, end_d, strat, mode, cap, comm, p_vals, p_ids, ps_vals, ps_ids):
+def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, start_d, end_d, strat, mode, cap, comm, roll_mode, roll_value, p_vals, p_ids, ps_vals, ps_ids):
     ctx = dash.callback_context
     trigger = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else ''
     
@@ -539,6 +658,7 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             
         t_start = time.time()
         results_list = []
+        comparison_errors = []
         
         for item in basket:
             try:
@@ -546,6 +666,12 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
                 bt_data = BacktestData()
                 bt_data.load_from_sql([sym], item['start_date'], item['end_date'])
                 strat_inst = create_strategy_with_adapters(item['strategy_name'], item['params'], bt_data=bt_data, symbol=sym)
+                item_roll_spec = resolve_roll_spec(
+                    item.get('roll_mode', 'none'),
+                    item.get('roll_value_bps'),
+                    sym,
+                    item['start_date'],
+                )
                 res = run_backtest(
                     data=bt_data,
                     strategy=strat_inst,
@@ -553,17 +679,18 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
                     commission_rate=item['comm_bps'] / 10000.0,
                     slippage=1.0 / 10000.0,
                     mode=item['mode'],
-                    symbol=sym,
-                    verbose=False
+                    roll_spec=item_roll_spec,
+                    verbose=False,
                 )
                 if res and res.performance_metrics:
                     results_list.append((item['label'], res, item))
             except Exception as e:
-                continue
+                comparison_errors.append(f"{item.get('label', 'Strategy')}: {e}")
                 
         t_ms = int((time.time() - t_start) * 1000)
         if not results_list:
-            return dbc.Alert('Comparison execution failed for all queued strategies.', color='danger')
+            detail = comparison_errors[0] if comparison_errors else 'No usable result was returned.'
+            return dbc.Alert(f'Comparison execution failed for all queued strategies. {detail}', color='danger')
             
         # Overlaid Multi-Strategy Performance Figure
         fig_compare = go.Figure()
@@ -608,7 +735,8 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
                 'Sortino': f"{pm.sortino_ratio:.2f}",
                 'Max Drawdown': f"{pm.max_drawdown:.2%}",
                 'Win Rate': f"{pm.win_rate:.1%}",
-                'Trades': pm.total_trades
+                'Trades': pm.total_trades,
+                'Roll': item.get('roll_mode', 'none'),
             })
             
         fig_compare.update_layout(
@@ -652,6 +780,10 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
         
         return html.Div([
             dbc.Alert(f"✅ Multi-Strategy Comparison completed across {len(results_list)} strategies in {t_ms}ms.", color="success"),
+            dbc.Alert(
+                f"{len(comparison_errors)} basket item(s) were skipped. {comparison_errors[0]}",
+                color='warning',
+            ) if comparison_errors else html.Div(),
             html.H4("📋 Comparative Performance Scorecard"),
             score_table,
             html.Hr(),
@@ -660,6 +792,10 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
         ])
 
     # --- Mode 2: Single Strategy Execution ---
+    if isinstance(symbol, (list, tuple)) and symbol:
+        symbol = symbol[0]
+    symbol = str(symbol or 'USDKRW Curncy').strip()
+
     params = {}
     if p_vals and p_ids:
         for val, id_dict in zip(p_vals, p_ids):
@@ -674,6 +810,7 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
         bt_data = BacktestData()
         bt_data.load_from_sql([symbol], start_d, end_d)
         strat_inst = create_strategy_with_adapters(strat, params, bt_data=bt_data, symbol=symbol)
+        selected_roll_spec = resolve_roll_spec(roll_mode, roll_value, symbol, start_d)
         res = run_backtest(
             data=bt_data,
             strategy=strat_inst,
@@ -681,8 +818,8 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             commission_rate=float(comm or 2.0) / 10000.0,
             slippage=1.0 / 10000.0,
             mode=mode,
-            symbol=symbol,
-            verbose=False
+            roll_spec=selected_roll_spec,
+            verbose=False,
         )
         t_ms = int((time.time() - t_start) * 1000)
         
@@ -715,15 +852,23 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             chart_div = dbc.Alert('Chart generation failed.', color='warning')
             
         ledger_table = build_trade_ledger_table(res, symbol=symbol, initial_capital=float(cap or 100000))
+        pnl_vector_view = build_pnl_vector_view(res)
         return html.Div([
             dbc.Alert(f'Backtest completed in {t_ms}ms.', color='success'),
             metrics_row1,
             metrics_row2,
             chart_div,
             html.Hr(),
+            html.H4('Daily P&L Vector & Attribution', className='mt-4 mb-2'),
+            html.P('Daily marked P&L split into spot, roll, execution costs, and residual with explicit data status.', className='text-muted small'),
+            pnl_vector_view,
+            html.Hr(),
             html.H4('Trade Execution & Realized PnL Ledger', className='mt-4 mb-2'),
             html.P('Discrete round-trip trade executions, position sizing, entry/exit timestamps, and realized PnL breakdown.', className='text-muted small'),
             ledger_table
         ])
     except Exception as e:
-        return dbc.Alert(f'Backtest execution failed: {e}', color='danger')
+        return dbc.Alert(f'Backtest execution failed on unified DAO inputs: {e}', color='danger')
+
+
+run_backtest_callback = run_backtest_or_comparison

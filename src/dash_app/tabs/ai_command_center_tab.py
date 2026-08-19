@@ -350,7 +350,7 @@ def _render_vibe_trading_tab():
             dbc.Alert(
                 [
                     html.I(className="bi bi-exclamation-triangle-fill me-2"),
-                    "Capability preview only. Live agent telemetry and verified trade activity are isolated; execution claims remain gated.",
+                    "Capability preview only. Live agent telemetry: Not connected; verified trade activity is isolated; execution claims remain gated.",
                 ],
                 color="warning",
                 className="py-2 mb-4",

@@ -385,8 +385,8 @@ class BreakoutStrategy(Strategy):
             
         lookback = self.parameters.get('lookback', 20)
         
-        high = self.data['high_price'].values
-        close = self.data['close_price'].values
+        close = (self.data['close_price'] if 'close_price' in self.data.columns else self.data.iloc[:, 0]).values
+        high = (self.data['high_price'] if 'high_price' in self.data.columns else close).values if hasattr(self.data, 'columns') else close
         
         # Calculate rolling high
         rolling_high = pd.Series(high).rolling(lookback).max().shift(1)

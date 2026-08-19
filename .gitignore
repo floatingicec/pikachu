@@ -99,3 +99,7 @@ dash_out.log
 dash_err.log
 *.pid
 
+
+data/raw/
+data/snapshots/
+dash_pid.txt

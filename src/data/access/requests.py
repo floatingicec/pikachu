@@ -36,13 +36,25 @@ def _require_table_identifier(value: str, label: str) -> None:
 def _normalize_nonempty_strings(values: tuple[str, ...], label: str) -> tuple[str, ...]:
     normalized: list[str] = []
     seen: set[str] = set()
-    for value in values:
-        if not isinstance(value, str):
-            raise ValueError(f"{label} must contain strings")
-        value = value.strip()
-        if value and value not in seen:
-            normalized.append(value)
-            seen.add(value)
+
+    def _collect(items):
+        if items is None:
+            return
+        if isinstance(items, str):
+            v = items.strip()
+            if v and v not in seen:
+                normalized.append(v)
+                seen.add(v)
+        elif isinstance(items, (list, tuple, set)):
+            for elem in items:
+                _collect(elem)
+        else:
+            v = str(items).strip()
+            if v and v not in seen:
+                normalized.append(v)
+                seen.add(v)
+
+    _collect(values)
     if not normalized:
         raise ValueError(f"{label} must not be empty")
     return tuple(normalized)

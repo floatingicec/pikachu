@@ -35,6 +35,26 @@ class OHLCVColumns:
     OPEN_INTEREST = 'open_interest'
 
 
+def _flatten_and_sanitize_symbols(symbols: object) -> list[str]:
+    """Ensure symbols is a flat list of non-empty strings."""
+    if symbols is None:
+        return []
+    if isinstance(symbols, str):
+        return [symbols.strip()] if symbols.strip() else []
+    result = []
+    if isinstance(symbols, (list, tuple, set)):
+        for item in symbols:
+            if isinstance(item, (list, tuple, set)):
+                result.extend(_flatten_and_sanitize_symbols(item))
+            elif item is not None and str(item).strip():
+                result.append(str(item).strip())
+    else:
+        s = str(symbols).strip()
+        if s:
+            result.append(s)
+    return list(dict.fromkeys(result))
+
+
 class BacktestData:
     """
     Data container for backtesting with multiple asset support
@@ -55,9 +75,7 @@ class BacktestData:
         Args:
             symbols: Single symbol or list of symbols to load
         """
-        if isinstance(symbols, str):
-            symbols = [symbols]
-        self.symbols = symbols or []
+        self.symbols = _flatten_and_sanitize_symbols(symbols)
         self._dao = data_access
         self._data: Dict[str, pd.DataFrame] = {}
         self._merged_data: Optional[pd.DataFrame] = None
@@ -121,6 +139,7 @@ class BacktestData:
         end_date: Union[str, datetime],
         period: str,
     ) -> 'BacktestData':
+        symbols = _flatten_and_sanitize_symbols(symbols)
         start = pd.to_datetime(start_date).date()
         end = pd.to_datetime(end_date).date()
         frequency = "DAILY" if period.upper() == "D" else period.upper()
@@ -429,6 +448,7 @@ class DataIterator:
         """Prepare aligned data across all symbols"""
         if not self.data.data:
             self._aligned = pd.DataFrame()
+            self._aligned_by_symbol = {}
             return
             
         # Get union of all dates
@@ -437,16 +457,21 @@ class DataIterator:
             all_dates.update(df.index)
             
         # Create aligned DataFrame
-        aligned = pd.DataFrame(index=sorted(all_dates))
+        common_index = pd.DatetimeIndex(sorted(all_dates))
+        aligned = pd.DataFrame(index=common_index)
+        self._aligned_by_symbol = {}
         
         for symbol in self.symbols:
             df = self.data.data.get(symbol)
             if df is None:
                 continue
+
+            reindexed = df.reindex(common_index).ffill()
+            self._aligned_by_symbol[symbol] = reindexed
                 
             for col in df.columns:
                 col_name = f"{symbol}_{col}"
-                aligned[col_name] = df[col].reindex(aligned.index)
+                aligned[col_name] = reindexed[col]
                 
         self._aligned = aligned.ffill()
         
@@ -479,16 +504,18 @@ class DataIterator:
         bar_data = {}
         
         for symbol in self.symbols:
-            df = self.data.data.get(symbol)
+            df = self._aligned_by_symbol.get(symbol)
             if df is None or df.empty:
                 continue
-                
-            # Get data up to current date
-            mask = df.index <= date
-            if not mask.any():
+
+            if date not in df.index:
                 continue
-                
-            bar = df[mask].iloc[-1].to_dict()
+            row = df.loc[date]
+            if isinstance(row, pd.DataFrame):
+                row = row.iloc[-1]
+            if row.isna().all():
+                continue
+            bar = row.to_dict()
             bar['datetime'] = date
             bar_data[symbol] = bar
             

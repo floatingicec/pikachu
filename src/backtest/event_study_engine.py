@@ -7,6 +7,7 @@ import logging
 # Overlapping/importing existing modules
 from src.data.s_data_analysis import s_data_analysis
 from src.data import dao
+from src.backtest.pnl_vector import RollDataRequiredError, RollSpec, interval_roll_bps
 
 # Try importing quantstats for world-class metrics, fallback to local computations
 try:
@@ -45,7 +46,9 @@ class EventStudyEngine:
         if date_column is not None:
             normalized = frame.copy()
             if "symbol" in normalized.columns:
-                normalized = normalized[normalized["symbol"] == symbol]
+                sym_matches = normalized[normalized["symbol"] == symbol]
+                if not sym_matches.empty:
+                    normalized = sym_matches
             close_col = next((c for c in ("close_price", "close", "price", "value", "rate", "sett_price") if c in normalized.columns), None)
             if close_col:
                 normalized[date_column] = pd.to_datetime(normalized[date_column])
@@ -59,8 +62,8 @@ class EventStudyEngine:
             end=end,
             fields=("close_price",),
         )
-        frame = result.require_usable()
-        warnings = [warning.message for warning in result.warnings]
+        frame = result.data if getattr(result, "data", None) is not None and not getattr(result.data, "empty", True) else result.require_usable()
+        warnings = [warning.message for warning in getattr(result, "warnings", ())]
         return self._normalize_history(frame, symbol), warnings
 
     def _get_table_names(self, asset_class: str, ticker: str) -> tuple[str, str | None]:
@@ -119,10 +122,21 @@ class EventStudyEngine:
                         trigger_dates: list = None, 
                         direction: str = "long", 
                         holding_months: int = 3,
-                        roll_time_cut: str = "5pm_ny") -> dict:
+                        roll_time_cut: str = "5pm_ny",
+                        roll_mode: str = "legacy",
+                        roll_value_bps: float | None = None) -> dict:
         """
         Runs the multi-asset event study, calculating exact daily PnL vectors.
         """
+        normalized_ticker = str(ticker or "").upper().replace("/", "").strip()
+        if (asset_class or "").lower() == "fx" and (
+            len(normalized_ticker) != 6 or not normalized_ticker.isalpha()
+        ):
+            return {
+                "success": False,
+                "msg": f"FX pair {ticker!r} was not found: use a six-letter pair such as USDJPY.",
+            }
+        ticker = normalized_ticker if (asset_class or "").lower() == "fx" else ticker
         spot_symbol, fwd_symbol = self._get_table_names(asset_class, ticker)
         warnings: list[str] = []
         if not trigger_dates:
@@ -159,11 +173,14 @@ class EventStudyEngine:
                 ),
             }
 
-        # 2. Load Carry/Roll/Fwd prices based on Asset Class
+        # 2. Resolve the explicit Carry/Roll contract. ``legacy`` is retained
+        # for API compatibility; the active UI always sends an explicit mode.
         carry_df = pd.DataFrame()
         ac = (asset_class or "equities").lower()
-        
-        if ac == "fx":
+        requested_roll_mode = str(roll_mode or "legacy").strip().lower()
+        load_market_roll = requested_roll_mode in {"legacy", "canonical_annualized_bps"}
+
+        if ac == "fx" and load_market_roll:
             try:
                 carry_result = self._dao.datasets.load(
                     "analytics.fx_carry.history",
@@ -173,15 +190,20 @@ class EventStudyEngine:
                 warnings.extend(warning.message for warning in carry_result.warnings)
                 if "pair" in carry_df.columns:
                     carry_df = carry_df[carry_df["pair"] == ticker]
+                if "analysis_date" not in carry_df.columns or "carry_bps" not in carry_df.columns:
+                    raise ValueError("carry history requires analysis_date and carry_bps columns")
                 carry_df["analysis_date"] = pd.to_datetime(carry_df["analysis_date"])
                 carry_df = carry_df.set_index("analysis_date").sort_index()
             except Exception as e:
                 logger.warning("Unified DAO carry history failed for %s: %s", ticker, e)
                 carry_df = pd.DataFrame()
-                warnings.append(
-                    f"Carry history is unavailable for {ticker}; roll P&L is excluded."
-                )
-        elif ac in ["commodities", "equities", "rates"]:
+                if requested_roll_mode == "canonical_annualized_bps":
+                    return {
+                        "success": False,
+                        "msg": f"Requested canonical roll data is unavailable for {ticker}; the event study was not run.",
+                    }
+                warnings.append(f"Carry history is unavailable for {ticker}; legacy roll P&L is excluded.")
+        elif ac in ["commodities", "equities", "rates"] and load_market_roll:
             if fwd_symbol is not None:
                 try:
                     fwd_df, fwd_warnings = self._market_history(
@@ -194,24 +216,73 @@ class EventStudyEngine:
                 except Exception as e:
                     logger.warning("Unified DAO futures roll failed for %s: %s", ticker, e)
                     carry_df = pd.DataFrame()
-                    warnings.append(
-                        f"Forward history is unavailable for {ticker}; roll P&L is excluded."
-                    )
+                    if requested_roll_mode == "canonical_annualized_bps":
+                        return {
+                            "success": False,
+                            "msg": f"Requested canonical forward/roll data is unavailable for {ticker}; the event study was not run.",
+                        }
+                    warnings.append(f"Forward history is unavailable for {ticker}; legacy roll P&L is excluded.")
             else:
                 carry_df = pd.DataFrame()
+
+        if requested_roll_mode == "canonical_annualized_bps" and carry_df.empty:
+            return {
+                "success": False,
+                "msg": f"Requested canonical roll data is not configured for {ticker}; choose Spot only or a manual roll assumption.",
+            }
+
+        if requested_roll_mode in {"manual_annualized_bps", "annualized_bps"}:
+            roll_spec = RollSpec(
+                mode="annualized_bps",
+                value_bps=roll_value_bps,
+                source="manual",
+                strict=True,
+                time_cut=roll_time_cut,
+            )
+        elif requested_roll_mode in {"manual_daily_bps", "daily_bps"}:
+            roll_spec = RollSpec(
+                mode="daily_bps",
+                value_bps=roll_value_bps,
+                source="manual",
+                strict=True,
+                time_cut=roll_time_cut,
+            )
+        elif requested_roll_mode == "canonical_annualized_bps":
+            roll_spec = RollSpec(
+                mode="annualized_bps",
+                series=carry_df["carry_bps"],
+                source=f"unified_dao:{ticker}:{roll_time_cut}",
+                strict=True,
+                time_cut=roll_time_cut,
+            )
+        elif requested_roll_mode in {"none", "spot_only"}:
+            roll_spec = RollSpec.none()
+        elif requested_roll_mode == "legacy":
+            roll_spec = (
+                RollSpec(
+                    mode="annualized_bps",
+                    series=carry_df["carry_bps"],
+                    source=f"unified_dao:{ticker}:legacy",
+                    strict=False,
+                    time_cut=roll_time_cut,
+                )
+                if not carry_df.empty and "carry_bps" in carry_df.columns
+                else RollSpec.none()
+            )
+        else:
+            return {"success": False, "msg": f"Unsupported roll mode: {roll_mode}."}
+
+        if roll_spec.normalized_mode() != "none" and roll_spec.value_bps is None and roll_spec.series is None:
+            return {"success": False, "msg": "The selected manual roll mode requires a roll value in basis points."}
 
         # Direction coefficient
         dir_coef = 1.0 if (direction or "long").lower() == "long" else -1.0
 
-        # Adjust daily roll rates based on target cut timing
-        cut_spread_mult = 1.0
-        if roll_time_cut == "9am_london":
-            cut_spread_mult = 0.95
-        elif roll_time_cut == "4pm_london":
-            cut_spread_mult = 0.98
-
         results = []
         all_paths = []
+        all_spot_paths = []
+        all_roll_paths = []
+        pnl_vectors = []
         all_final_returns = []
         max_len = holding_months * 22  # approx trading days
 
@@ -238,8 +309,19 @@ class EventStudyEngine:
 
             holding_dates = spot_df.index[entry_idx:exit_idx+1]
             spot_path = spot_df.loc[holding_dates, "close"].values
+
+            try:
+                path_roll_bps = interval_roll_bps(
+                    pd.DatetimeIndex(holding_dates),
+                    pd.Series(1.0, index=holding_dates),
+                    roll_spec,
+                )
+            except RollDataRequiredError as exc:
+                return {"success": False, "msg": str(exc)}
             
             path_returns = []
+            cumulative_spot_path = []
+            cumulative_roll_path = []
             cum_carry_bps = 0.0
 
             for k in range(len(holding_dates)):
@@ -251,18 +333,39 @@ class EventStudyEngine:
                 
                 # Carry Roll
                 if k > 0:
-                    prev_dt = holding_dates[k-1]
-                    day_carry_bps = 0.0
-                    if prev_dt in carry_df.index:
-                        day_carry_bps = float(carry_df.loc[prev_dt, "carry_bps"])
-                        
-                    days_jump = (curr_dt - prev_dt).days
-                    cum_carry_bps += (day_carry_bps / 365.0) * days_jump * dir_coef * cut_spread_mult
+                    cum_carry_bps += float(path_roll_bps.iloc[k]) * dir_coef
 
                 total_ret_bps = (spot_ret_pct * 100.0) + cum_carry_bps
                 path_returns.append(total_ret_bps)
+                cumulative_spot_path.append(spot_ret_pct * 100.0)
+                cumulative_roll_path.append(cum_carry_bps)
 
             all_paths.append(path_returns)
+            all_spot_paths.append(cumulative_spot_path)
+            all_roll_paths.append(cumulative_roll_path)
+            spot_cumulative = pd.Series(cumulative_spot_path, index=holding_dates)
+            roll_cumulative = pd.Series(cumulative_roll_path, index=holding_dates)
+            total_cumulative = pd.Series(path_returns, index=holding_dates)
+            path_vector = pd.DataFrame({
+                "date": holding_dates,
+                "instrument": ticker,
+                "position": dir_coef,
+                "mark": spot_path,
+                "daily_spot_pnl": spot_cumulative.diff().fillna(spot_cumulative.iloc[0]),
+                "daily_carry_pnl": 0.0,
+                "daily_curve_pnl": 0.0,
+                "daily_roll_pnl": roll_cumulative.diff().fillna(roll_cumulative.iloc[0]),
+                "daily_transaction_cost": 0.0,
+                "daily_fx_conversion_pnl": 0.0,
+                "daily_residual_pnl": 0.0,
+                "daily_total_pnl": total_cumulative.diff().fillna(total_cumulative.iloc[0]),
+                "cumulative_total_pnl": total_cumulative,
+                "data_status": "SPOT_ONLY" if roll_spec.normalized_mode() == "none" else "COMPLETE",
+                "roll_source": roll_spec.source,
+                "pnl_unit": "bps",
+            }, index=holding_dates)
+            path_vector.index.name = "date_index"
+            pnl_vectors.append(path_vector)
             
             # Final Return for stats
             spot_ret_pct = ((exit_spot - entry_spot) / entry_spot) * 100.0 * dir_coef
@@ -289,14 +392,24 @@ class EventStudyEngine:
 
         # Standardize path lengths for averaging
         standardized_paths = []
-        for path in all_paths:
+        standardized_spot_paths = []
+        standardized_roll_paths = []
+        for path, spot_values, roll_values in zip(all_paths, all_spot_paths, all_roll_paths):
             if len(path) < max_len:
                 path = path + [path[-1]] * (max_len - len(path))
+                spot_values = spot_values + [spot_values[-1]] * (max_len - len(spot_values))
+                roll_values = roll_values + [roll_values[-1]] * (max_len - len(roll_values))
             else:
                 path = path[:max_len]
+                spot_values = spot_values[:max_len]
+                roll_values = roll_values[:max_len]
             standardized_paths.append(path)
+            standardized_spot_paths.append(spot_values)
+            standardized_roll_paths.append(roll_values)
 
         avg_path = np.mean(standardized_paths, axis=0)
+        avg_spot_path = np.mean(standardized_spot_paths, axis=0)
+        avg_roll_path = np.mean(standardized_roll_paths, axis=0)
         std_path = np.std(standardized_paths, axis=0)
 
         # Drawdown of the average path
@@ -348,8 +461,12 @@ class EventStudyEngine:
         return {
             "success": True,
             "data_source": "unified_dao",
+            "roll_status": "SPOT_ONLY" if roll_spec.normalized_mode() == "none" else "COMPLETE",
+            "roll_source": roll_spec.source,
+            "roll_time_cut": roll_time_cut,
             "warnings": warnings,
             "results_df": df_results,
+            "pnl_vectors": pnl_vectors,
             "summary": {
                 "Total Trades": len(df_results),
                 "Hit Rate (%)": round(win_rate, 1),
@@ -364,6 +481,160 @@ class EventStudyEngine:
                 "Time Under Water (%)": round(time_under_water, 1)
             },
             "avg_path": list(avg_path),
+            "avg_spot_path": list(avg_spot_path),
+            "avg_roll_path": list(avg_roll_path),
             "std_path": list(std_path),
             "drawdown_path": list(drawdown_path)
+        }
+
+    # ------------------------------------------------------------------
+    # Event Return Analyzer: symmetric before/after window
+    # ------------------------------------------------------------------
+
+    def run_event_return_analysis(
+        self,
+        symbol: str,
+        event_dates: list,
+        days_before: int = 30,
+        days_after: int = 30,
+    ) -> dict:
+        """
+        Analyse instrument returns in a symmetric window around event dates.
+
+        For each event date, fetches price history covering [T-days_before, T+days_after],
+        computes cumulative return indexed to T=0 (the event), and returns individual
+        paths plus the cross-event average path with standard deviation bands.
+
+        Parameters
+        ----------
+        symbol : str
+            Bloomberg-style ticker e.g. "SPX Index", "USDJPY Curncy", "GC1 Comdty".
+        event_dates : list[str | datetime]
+            One or more event timestamps / dates.
+        days_before : int
+            Trading days to look back before the event (default 30).
+        days_after : int
+            Trading days to look forward after the event (default 30).
+
+        Returns
+        -------
+        dict with keys: success, warnings, events (list of per-event dicts),
+        avg_path, std_path, t_axis, summary.
+        """
+        warnings: list[str] = []
+        if not event_dates:
+            return {"success": False, "msg": "At least one event date is required."}
+
+        parsed_dates = [pd.to_datetime(d) for d in event_dates]
+
+        # Generous calendar-day buffer so we have enough trading days
+        cal_buffer_before = int(days_before * 1.8) + 10
+        cal_buffer_after = int(days_after * 1.8) + 10
+        query_start = (min(parsed_dates) - timedelta(days=cal_buffer_before)).date()
+        query_end = (max(parsed_dates) + timedelta(days=cal_buffer_after)).date()
+
+        # Fetch price history
+        try:
+            spot_df, spot_warnings = self._market_history(symbol, query_start, query_end)
+            warnings.extend(spot_warnings)
+        except Exception as e:
+            logger.error("Market history failed for %s: %s", symbol, e)
+            return {
+                "success": False,
+                "msg": f"Could not load market data for {symbol}: {e}",
+            }
+
+        if spot_df.empty:
+            return {"success": False, "msg": f"No price history returned for {symbol}."}
+
+        total_window = days_before + days_after + 1
+        t_axis = list(range(-days_before, days_after + 1))
+
+        events = []
+        all_paths = []
+
+        for event_dt in parsed_dates:
+            # Find the closest trading day to the event date
+            try:
+                event_idx = spot_df.index.get_indexer([event_dt], method="nearest")[0]
+            except Exception:
+                warnings.append(f"Could not locate {event_dt.date()} in price data, skipping.")
+                continue
+            if event_idx < 0 or event_idx >= len(spot_df):
+                warnings.append(f"Event date {event_dt.date()} outside price range, skipping.")
+                continue
+
+            start_idx = event_idx - days_before
+            end_idx = event_idx + days_after
+
+            if start_idx < 0 or end_idx >= len(spot_df):
+                warnings.append(
+                    f"Insufficient data around {event_dt.date()} "
+                    f"(need {days_before}d before and {days_after}d after), skipping."
+                )
+                continue
+
+            window_prices = spot_df.iloc[start_idx : end_idx + 1]["close"].values
+            event_price = float(spot_df.iloc[event_idx]["close"])
+
+            # Cumulative return in % indexed to T=0
+            cum_returns = ((window_prices / event_price) - 1.0) * 100.0
+
+            if len(cum_returns) != total_window:
+                # Edge: pad or truncate
+                if len(cum_returns) < total_window:
+                    pad = [cum_returns[-1]] * (total_window - len(cum_returns))
+                    cum_returns = np.concatenate([cum_returns, pad])
+                else:
+                    cum_returns = cum_returns[:total_window]
+
+            all_paths.append(cum_returns.tolist())
+
+            actual_event_date = spot_df.index[event_idx]
+            ret_before = float(cum_returns[0])  # return at T=-days_before vs T=0
+            ret_after = float(cum_returns[-1])   # return at T=+days_after vs T=0
+
+            events.append({
+                "event_date": event_dt.strftime("%Y-%m-%d"),
+                "matched_date": actual_event_date.strftime("%Y-%m-%d"),
+                "event_price": round(event_price, 4),
+                "return_before_pct": round(-ret_before, 2),  # how much it moved into the event
+                "return_after_pct": round(ret_after, 2),
+                "path": cum_returns.tolist(),
+            })
+
+        if not events:
+            return {"success": False, "msg": "No events could be analysed with available data."}
+
+        # Cross-event statistics
+        paths_array = np.array(all_paths)
+        avg_path = np.mean(paths_array, axis=0).tolist()
+        std_path = np.std(paths_array, axis=0).tolist()
+        median_path = np.median(paths_array, axis=0).tolist()
+
+        # Summary stats on the post-event return (value at T=+days_after)
+        post_returns = [e["return_after_pct"] for e in events]
+        pre_returns = [e["return_before_pct"] for e in events]
+
+        summary = {
+            "events_analysed": len(events),
+            "symbol": symbol,
+            "window": f"T-{days_before} to T+{days_after}",
+            "avg_return_after_pct": round(np.mean(post_returns), 2),
+            "median_return_after_pct": round(np.median(post_returns), 2),
+            "best_return_after_pct": round(max(post_returns), 2),
+            "worst_return_after_pct": round(min(post_returns), 2),
+            "hit_rate_pct": round(sum(1 for r in post_returns if r > 0) / len(post_returns) * 100, 1),
+            "avg_return_before_pct": round(np.mean(pre_returns), 2),
+        }
+
+        return {
+            "success": True,
+            "warnings": warnings,
+            "events": events,
+            "avg_path": avg_path,
+            "std_path": std_path,
+            "median_path": median_path,
+            "t_axis": t_axis,
+            "summary": summary,
         }

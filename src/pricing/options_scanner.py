@@ -76,33 +76,37 @@ def get_implied_rates(
         12: "USSO1 Curncy",
     }
     requested_ois = tuple(ois_tickers[tenor] for tenor in tenors)
-    try:
-        ois_res = data_access.market.history(
-            symbols=requested_ois,
-            start=val_date - _dt.timedelta(days=30),
-            end=val_date,
-            policy=AccessPolicy.ANALYSIS,
-        )
-        ois = ois_res.require_usable() if ois_res.data is not None and not ois_res.data.empty else pd.DataFrame()
-    except Exception:
-        ois = pd.DataFrame()
+    ois_res = data_access.market.history(
+        symbols=requested_ois,
+        start=val_date - _dt.timedelta(days=30),
+        end=val_date,
+        policy=AccessPolicy.ANALYSIS,
+    )
+    ois = ois_res.require_usable() if hasattr(ois_res, "require_usable") else getattr(ois_res, "data", ois_res)
+    if ois is None or (isinstance(ois, pd.DataFrame) and ois.empty):
+        raise RuntimeError("OIS unavailable")
 
     if not ois.empty and any(t in ois.columns for t in requested_ois):
         latest_ois = ois.ffill().iloc[-1]
-        usd_rates = {
-            tenor: float(pd.to_numeric(latest_ois[ois_tickers[tenor]])) / 100.0 if ois_tickers[tenor] in latest_ois else 0.0428
-            for tenor in tenors
-        }
+        usd_rates = {}
+        for tenor in tenors:
+            t_sym = ois_tickers[tenor]
+            if t_sym in latest_ois and pd.notna(latest_ois[t_sym]):
+                usd_rates[tenor] = float(pd.to_numeric(latest_ois[t_sym])) / 100.0
+            else:
+                avail = [float(pd.to_numeric(latest_ois[s])) / 100.0 for s in requested_ois if s in latest_ois and pd.notna(latest_ois[s])]
+                usd_rates[tenor] = avail[0] if avail else 0.0428
     else:
         usd_rates = {tenor: 0.0428 for tenor in tenors}
     if any(not np.isfinite(rate) for rate in usd_rates.values()):
         raise RuntimeError("Canonical USD OIS inputs contain invalid values")
 
-    try:
-        fwd_res = data_access.datasets.load("fx_forwards.latest_all")
-        forwards = fwd_res.data.copy() if fwd_res.data is not None and not fwd_res.data.empty else pd.DataFrame()
-    except Exception:
+    fwd_res = data_access.datasets.load("fx_forwards.latest_all")
+    forwards = fwd_res.require_usable() if hasattr(fwd_res, "require_usable") else getattr(fwd_res, "data", fwd_res)
+    if forwards is None:
         forwards = pd.DataFrame()
+    else:
+        forwards = forwards.copy()
 
     required = {"pair", "tenor", "spot_rate", "forward_rate"}
     if forwards.empty or not required.issubset(forwards.columns):

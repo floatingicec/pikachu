@@ -1,19 +1,22 @@
+# -*- coding: utf-8 -*-
+import importlib
+import os
+import sys
 
 from dash import Input, Output, html
 from src.dash_app.app import app
-import importlib
-import sys, os
+
 
 @app.callback(
     Output("page-content", "children"),
     Input("url", "pathname"),
-    prevent_initial_call=False
+    prevent_initial_call=False,
 )
 def display_page(pathname):
     if not pathname or pathname == "/":
         from src.dash_app.tabs.home_tab import layout
         return layout() if callable(layout) else layout
-    
+
     # Simple router
     tab_map = {
         "/database": "database_tab",
@@ -61,17 +64,18 @@ def display_page(pathname):
         "/portfolio": "portfolio_tab",
         "/cta": "cta_analysis_tab",
         "/vol-lab": "vol_lab_tab",
+        "/llm-profiles": "llm_profiles_tab",
     }
-    
+
     module_name = tab_map.get(pathname)
     if module_name:
         try:
-            module = importlib.import_module(f'src.dash_app.tabs.{module_name}')
+            module = importlib.import_module(f"src.dash_app.tabs.{module_name}")
             layout = getattr(module, "layout", None)
             if layout is None:
                 return html.Div(f"Error loading {module_name}: missing layout")
             return layout() if callable(layout) else layout
         except Exception as e:
             return html.Div(f"Error loading {module_name}: {e}")
-    
+
     return html.Div(f"404 - Page {pathname} not found")

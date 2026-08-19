@@ -87,3 +87,44 @@ def test_event_study_blocks_when_market_history_is_unavailable():
 
     assert result["success"] is False
     assert "unified dao" in result["msg"].lower()
+
+
+def test_explicit_canonical_roll_blocks_instead_of_becoming_zero():
+    dates = pd.bdate_range("2024-01-02", periods=45)
+    prices = pd.DataFrame({"USDJPY Curncy": 150.0}, index=dates)
+    fake_dao = _DAO(_result(prices), _result(None, DataStatus.UNAVAILABLE))
+
+    result = EventStudyEngine(data_access=fake_dao).run_event_study(
+        asset_class="FX",
+        ticker="USDJPY",
+        trigger_dates=["2024-01-02"],
+        holding_months=1,
+        roll_mode="canonical_annualized_bps",
+    )
+
+    assert result["success"] is False
+    assert "canonical roll data" in result["msg"].lower()
+
+
+def test_manual_annualized_roll_uses_calendar_days_without_loading_dataset():
+    dates = pd.bdate_range("2024-01-02", periods=45)
+    prices = pd.DataFrame({"USDJPY Curncy": 150.0}, index=dates)
+    fake_dao = _DAO(_result(prices), _result(None, DataStatus.UNAVAILABLE))
+
+    result = EventStudyEngine(data_access=fake_dao).run_event_study(
+        asset_class="FX",
+        ticker="USDJPY",
+        trigger_dates=["2024-01-02"],
+        holding_months=1,
+        roll_mode="manual_annualized_bps",
+        roll_value_bps=365.0,
+    )
+
+    assert result["success"] is True
+    assert result["roll_status"] == "COMPLETE"
+    assert result["results_df"].iloc[0]["Roll Return (bps)"] == 30.0
+    assert fake_dao.datasets.calls == []
+    vector = result["pnl_vectors"][0]
+    assert vector["pnl_unit"].eq("bps").all()
+    assert vector["daily_total_pnl"].sum() == 30.0
+    assert vector["daily_roll_pnl"].sum() == 30.0

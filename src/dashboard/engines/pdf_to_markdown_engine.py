@@ -502,7 +502,10 @@ class DocumentConverter:
         page_callback: "((int, int) -> None) | None" = None,
     ) -> dict:
         """Convert a file to Markdown. Returns the same dict shape as each engine."""
-        ext = Path(file_path).suffix.lower()
+        path = Path(file_path)
+        if not path.exists():
+            return {"success": False, "error": f"File not found: {file_path}"}
+        ext = path.suffix.lower()
         if ext == ".pdf":
             # 1. Try Docling if requested or auto
             if self._preferred_pdf_backend in ("docling", "auto") and not self._force_markitdown:

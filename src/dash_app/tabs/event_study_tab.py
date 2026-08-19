@@ -53,7 +53,28 @@ layout = html.Div([
                 {"label": "9am_london", "value": "9am_london"},
                 {"label": "4pm_london", "value": "4pm_london"},
                 {"label": "5pm_ny", "value": "5pm_ny"}
-            ], value="5pm_ny", className="text-dark mb-3")
+            ], value="5pm_ny", className="text-dark mb-3"),
+
+            html.Label("Roll treatment"),
+            dcc.Dropdown(id="ev-roll-mode", options=[
+                {"label": "Spot only (no roll)", "value": "none"},
+                {"label": "Canonical market roll (annualized bps)", "value": "canonical_annualized_bps"},
+                {"label": "Manual annualized roll (bps/year)", "value": "manual_annualized_bps"},
+                {"label": "Manual daily roll (bps/calendar day)", "value": "manual_daily_bps"}
+            ], value="none", clearable=False, className="text-dark mb-2"),
+            html.Label("Manual roll value (bps)"),
+            dbc.Input(
+                id="ev-roll-value",
+                type="number",
+                value=None,
+                step=0.1,
+                placeholder="Required only for manual modes",
+                className="mb-1",
+            ),
+            html.Small(
+                "Roll uses actual calendar-day gaps; requested market roll must be complete.",
+                className="text-muted",
+            )
         ], md=4)
     ]),
     
@@ -97,15 +118,24 @@ def update_custom_input(event_type):
         style={"display": "block" if event_type == "Custom Event Dates" else "none"},
     )
 
+
+@app.callback(
+    Output("ev-roll-value", "disabled"),
+    Input("ev-roll-mode", "value"),
+)
+def toggle_event_manual_roll_value(mode):
+    return mode not in {"manual_annualized_bps", "manual_daily_bps"}
+
 @app.callback(
     Output("ev-results-container", "children"),
     Input("ev-run-btn", "n_clicks"),
     [State("ev-asset-class", "value"), State("ev-ticker", "value"),
      State("ev-dir", "value"), State("ev-horizon", "value"),
      State("ev-type", "value"), State("ev-cut", "value"),
+     State("ev-roll-mode", "value"), State("ev-roll-value", "value"),
      State("ev-custom-dates", "value", allow_optional=True)]
 )
-def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, cut, custom_dates):
+def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, cut, roll_mode, roll_value, custom_dates):
     if not n_clicks:
         return dash.no_update
         
@@ -131,7 +161,9 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
             trigger_dates=trigger_dates,
             direction=(direction or "long").lower(),
             holding_months=horizon,
-            roll_time_cut=cut
+            roll_time_cut=cut,
+            roll_mode=roll_mode or "none",
+            roll_value_bps=roll_value,
         )
         
         if not res.get("success", False):
@@ -140,12 +172,19 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
         summary = res["summary"]
         results_df = res["results_df"]
         avg_path = res["avg_path"]
+        avg_spot_path = res.get("avg_spot_path", [0.0] * len(avg_path))
+        avg_roll_path = res.get("avg_roll_path", [0.0] * len(avg_path))
         std_path = res["std_path"]
         drawdown_path = res["drawdown_path"]
         data_warnings = [
             dbc.Alert(message, color="warning")
             for message in res.get("warnings", [])
         ]
+        roll_status = dbc.Alert(
+            f"P&L vector status: {res.get('roll_status', 'UNKNOWN')}. "
+            f"Roll source: {res.get('roll_source', 'unknown')}. Pricing cut: {res.get('roll_time_cut', cut)}.",
+            color="info",
+        )
         
         # Build layout
         stat_rows = dbc.Row([
@@ -164,6 +203,8 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
         y_lower = [avg_path[i] - std_path[i] for i in range(len(avg_path))]
         fig1.add_trace(go.Scatter(x=x_days + x_days[::-1], y=y_upper + y_lower[::-1], fill='toself', fillcolor='rgba(0, 210, 255, 0.1)', line=dict(color='rgba(255,255,255,0)'), hoverinfo="skip", name='1 Std Dev'))
         fig1.add_trace(go.Scatter(x=x_days, y=avg_path, mode='lines', line=dict(color='#00d2ff', width=3), name='Mean Return Path'))
+        fig1.add_trace(go.Scatter(x=x_days, y=avg_spot_path, mode='lines', line=dict(color='#00ff88', width=1.5, dash='dash'), name='Mean Spot Attribution'))
+        fig1.add_trace(go.Scatter(x=x_days, y=avg_roll_path, mode='lines', line=dict(color='#ffd166', width=1.5, dash='dot'), name='Mean Roll Attribution'))
         fig1.update_layout(template="plotly_dark", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", xaxis_title="Trading Days", yaxis_title="Total Return (bps)", height=350, margin=dict(l=0, r=0, t=30, b=0))
         
         # Drawdown chart
@@ -190,6 +231,7 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
         
         return html.Div([
             *data_warnings,
+            roll_status,
             html.H4("📊 Performance & Risk Metrics"),
             stat_rows,
             html.Hr(),
@@ -203,7 +245,4 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
             table
         ])
     except Exception as e:
-        import traceback
-        tb_str = traceback.format_exc()
-        print("CALLBACK ERROR TRACEBACK:\n", tb_str)
-        return dbc.Alert(f"Execution Error: {e}\nTraceback: {tb_str}", color="danger")
+        return dbc.Alert(f"Event-study execution failed: {e}", color="danger")

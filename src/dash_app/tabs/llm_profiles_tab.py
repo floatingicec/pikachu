@@ -1,0 +1,828 @@
+# -*- coding: utf-8 -*-
+"""
+llm_profiles_tab.py — Interactive LLM Model Profiles Manager Tab
+
+Full visual CRUD manager, latency tester, endpoint model discovery, and direct
+configuration dashboard for all LLM providers and custom model profiles.
+"""
+
+import json
+import logging
+from typing import Any, Dict, List, Optional
+
+import dash
+from dash import html, dcc, dash_table, callback_context, ALL
+from dash.dependencies import Input, Output, State
+import dash_bootstrap_components as dbc
+
+from src.dash_app.app import app
+from src.core.llm_profiles import (
+    load_profiles,
+    save_profiles,
+    get_profile,
+    get_active_profile,
+    set_active_profile,
+    get_env_keys_status,
+    ping_profile_connectivity,
+    discover_models_for_profile,
+    DEFAULT_PRESET_PROFILES,
+)
+from src.core.llm_providers import PROVIDER_MODELS
+
+logger = logging.getLogger(__name__)
+
+
+def _extract_triggered_dict(ctx) -> dict:
+    """Safely extract dict from pattern-matching callback triggered property."""
+    if not ctx or not ctx.triggered:
+        return {}
+    triggered_id = getattr(ctx, "triggered_id", None)
+    if isinstance(triggered_id, dict) and not hasattr(triggered_id, "_mock_return_value"):
+        return triggered_id
+    
+    # Priority: find active trigger with non-None/truthy value
+    active_triggers = []
+    for t in ctx.triggered:
+        if isinstance(t, dict):
+            val = t.get("value")
+            if val is not None and val != 0 and not hasattr(val, "_mock_return_value"):
+                active_triggers.append(t)
+    
+    target_trigger = active_triggers[0] if active_triggers else (ctx.triggered[0] if isinstance(ctx.triggered[0], dict) else {})
+    prop_id = target_trigger.get("prop_id", "")
+    
+    if ".n_clicks" in prop_id:
+        raw_json = prop_id.rsplit(".n_clicks", 1)[0]
+    elif "." in prop_id:
+        raw_json = prop_id.rsplit(".", 1)[0]
+    else:
+        raw_json = prop_id
+    try:
+        return json.loads(raw_json)
+    except Exception:
+        return {}
+
+
+def _create_kpi_card(title: str, value: str, subtitle: str, color: str = "primary") -> dbc.Card:
+    return dbc.Card(
+        dbc.CardBody([
+            html.Div(title, className="small text-muted text-uppercase font-weight-bold"),
+            html.H3(value, className=f"text-{color} font-weight-bold mb-1"),
+            html.Div(subtitle, className="small text-muted"),
+        ]),
+        style={"backgroundColor": "#1e1e1e", "borderRadius": "8px"},
+        className="shadow-sm border-0",
+    )
+
+
+def _render_profile_card(p: Dict[str, Any]) -> dbc.Card:
+    name = p.get("name", "Unnamed Profile")
+    provider = p.get("provider", "openai")
+    model = p.get("model", "N/A")
+    desc = p.get("description", "")
+    temp = p.get("temperature", 0.3)
+    max_tokens = p.get("max_tokens", 2048)
+    base_url = p.get("base_url", "")
+    has_custom_key = bool(p.get("api_key"))
+    is_default = bool(p.get("is_default", False))
+    fallbacks = p.get("fallbacks", [])
+    tags = p.get("tags", [])
+
+    provider_colors = {
+        "openai": "#10a37f",
+        "anthropic": "#d97706",
+        "deepseek": "#3b82f6",
+        "gemini": "#8b5cf6",
+        "groq": "#f97316",
+        "ollama": "#06b6d4",
+        "litellm": "#ec4899",
+        "minimax": "#14b8a6",
+        "custom": "#6b7280",
+    }
+    badge_color = provider_colors.get(provider.lower(), "#6b7280")
+
+    tag_badges = [
+        dbc.Badge(tag, color="secondary", className="me-1 text-light", style={"fontSize": "0.75rem"})
+        for tag in tags
+    ]
+
+    return dbc.Card(
+        dbc.CardBody([
+            dbc.Row([
+                dbc.Col([
+                    html.Div([
+                        html.H5(name, className="text-light font-weight-bold d-inline me-2"),
+                        dbc.Badge(provider.upper(), style={"backgroundColor": badge_color, "color": "white"}, className="me-2"),
+                        dbc.Badge("⭐ ACTIVE DEFAULT", color="success", className="me-2") if is_default else html.Span(),
+                    ], className="mb-2"),
+                    html.P(desc, className="text-muted small mb-2") if desc else html.Span(),
+                ], md=8),
+                dbc.Col([
+                    html.Div([
+                        html.Span("Model: ", className="text-muted small"),
+                        html.Code(model, className="text-info font-weight-bold small me-3"),
+                        html.Span("Temp: ", className="text-muted small"),
+                        html.Span(f"{temp}", className="text-light small me-3"),
+                        html.Span("Max Tokens: ", className="text-muted small"),
+                        html.Span(f"{max_tokens}", className="text-light small"),
+                    ], className="text-md-end mb-2"),
+                ], md=4),
+            ]),
+            dbc.Row([
+                dbc.Col([
+                    html.Div([
+                        html.Span("Base URL: ", className="text-muted small me-2"),
+                        html.Code(base_url if base_url else "(Standard Provider Gateway)", className="text-muted small"),
+                    ], className="mb-1"),
+                ], md=6),
+                dbc.Col([
+                    html.Div([
+                        html.Span("API Key: ", className="text-muted small me-2"),
+                        dbc.Badge("Custom Profile Key", color="success", className="small") if has_custom_key else dbc.Badge("Reads Environment (.env)", color="secondary", className="small"),
+                    ], className="text-md-end mb-1"),
+                ], md=6),
+            ], className="mb-2"),
+            html.Div([
+                html.Span("Fallbacks: ", className="text-muted small me-2"),
+                html.Span(
+                    ", ".join(fallbacks) if fallbacks else "None configured",
+                    className="text-muted small",
+                ),
+            ], className="mb-3") if fallbacks else html.Div(className="mb-2"),
+            html.Div(tag_badges, className="mb-3") if tag_badges else html.Div(),
+            html.Hr(style={"borderColor": "#333"}),
+            html.Div([
+                dbc.Button(
+                    "✏️ Edit",
+                    id={"type": "btn-edit-profile", "index": name},
+                    color="primary",
+                    size="sm",
+                    className="me-2",
+                ),
+                dbc.Button(
+                    "⭐ Set Active",
+                    id={"type": "btn-activate-profile", "index": name},
+                    color="success",
+                    outline=True,
+                    size="sm",
+                    className="me-2",
+                    disabled=is_default,
+                ),
+                dbc.Button(
+                    "🧪 Ping Probe",
+                    id={"type": "btn-ping-profile", "index": name},
+                    color="info",
+                    outline=True,
+                    size="sm",
+                    className="me-2",
+                ),
+                dbc.Button(
+                    "🗑️ Delete",
+                    id={"type": "btn-delete-profile", "index": name},
+                    color="danger",
+                    outline=True,
+                    size="sm",
+                    className="me-2",
+                    disabled=is_default,
+                ),
+            ], className="d-flex justify-content-end"),
+        ]),
+        className="shadow-sm border-0 mb-4",
+        style={
+            "backgroundColor": "#1e1e1e",
+            "borderLeft": f"4px solid {badge_color}",
+            "borderRadius": "8px",
+        },
+    )
+
+
+def layout():
+    profiles = load_profiles()
+    active_profile = get_active_profile()
+    env_keys = get_env_keys_status()
+    configured_keys_count = sum(1 for k in env_keys if k["status"] == "Configured")
+
+    kpi_cards = html.Div(
+        id="llm-kpi-container",
+        children=dbc.Row([
+            dbc.Col(_create_kpi_card("Total Profiles", str(len(profiles)), "Registered in system", "info"), md=3),
+            dbc.Col(_create_kpi_card("Active Engine", active_profile.get("name", "None"), f"Model: {active_profile.get('model', 'N/A')}", "success"), md=4),
+            dbc.Col(_create_kpi_card("API Key Status", f"{configured_keys_count} / {len(env_keys)}", "Active in Environment", "primary"), md=3),
+            dbc.Col(_create_kpi_card("Gateway Protocol", "OpenAI / Anthropic", "Native Tool-Calling", "warning"), md=2),
+        ], className="mb-4"),
+    )
+
+    providers_list = ["openai", "anthropic", "deepseek", "gemini", "groq", "ollama", "litellm", "minimax", "custom"]
+    preset_template_options = [{"label": p["name"], "value": p["name"]} for p in DEFAULT_PRESET_PROFILES]
+
+    # Tab 1: Catalog
+    catalog_content = html.Div([
+        html.Div(id="llm-catalog-feedback", className="mb-3"),
+        dbc.Row([
+            dbc.Col([
+                dbc.Input(
+                    id="llm-profile-search",
+                    placeholder="🔍 Search profiles by name, model, provider, or tag...",
+                    type="text",
+                    className="mb-3",
+                ),
+            ], md=6),
+            dbc.Col([
+                dbc.Select(
+                    id="llm-profile-filter-provider",
+                    options=[{"label": "All Providers", "value": "all"}] + [{"label": p.upper(), "value": p} for p in providers_list],
+                    value="all",
+                    className="mb-3",
+                ),
+            ], md=3),
+            dbc.Col([
+                dbc.Button("➕ Create New Profile", id="btn-goto-create-profile", color="primary", className="w-100 mb-3"),
+            ], md=3),
+        ]),
+        html.Div(id="llm-profiles-catalog-container"),
+    ])
+
+    # Tab 2: Create / Edit Form
+    editor_content = html.Div([
+        dbc.Card(
+            dbc.CardBody([
+                html.H5("Configure LLM Profile", className="text-light mb-3"),
+                dbc.Row([
+                    dbc.Col([
+                        html.Label("⚡ Quick Fill from Preset Template", className="small text-muted"),
+                        dcc.Dropdown(
+                            id="llm-preset-select",
+                            options=preset_template_options,
+                            placeholder="Select a preset template to auto-populate...",
+                            className="text-dark mb-3",
+                        ),
+                    ], md=12),
+                ]),
+                html.Hr(style={"borderColor": "#333"}),
+                dbc.Row([
+                    dbc.Col([
+                        html.Label("Profile Name *", className="small text-muted font-weight-bold"),
+                        dbc.Input(id="form-profile-name", placeholder="e.g. OpenAI GPT-4o (Production)", type="text", className="mb-3"),
+                    ], md=6),
+                    dbc.Col([
+                        html.Label("Provider *", className="small text-muted font-weight-bold"),
+                        dbc.Select(
+                            id="form-profile-provider",
+                            options=[{"label": p.upper(), "value": p} for p in providers_list],
+                            value="openai",
+                            className="mb-3",
+                        ),
+                    ], md=3),
+                    dbc.Col([
+                        html.Label("Model Identifier", className="small text-muted font-weight-bold"),
+                        dbc.Input(id="form-profile-model", placeholder="e.g. gpt-4o or claude-3-5-sonnet-20241022", type="text", className="mb-3"),
+                    ], md=3),
+                ]),
+                dbc.Row([
+                    dbc.Col([
+                        html.Label("Base URL (Optional Gateway / Local Node)", className="small text-muted"),
+                        dbc.Input(id="form-profile-base-url", placeholder="e.g. https://api.openai.com/v1 or http://localhost:11434/v1", type="text", className="mb-3"),
+                    ], md=6),
+                    dbc.Col([
+                        html.Label("API Key Override (Optional - overrides .env)", className="small text-muted"),
+                        dbc.Input(id="form-profile-api-key", placeholder="sk-... (leave blank to use environment variable)", type="password", className="mb-3"),
+                    ], md=6),
+                ]),
+                dbc.Row([
+                    dbc.Col([
+                        html.Label("Temperature (0.0 to 1.5)", className="small text-muted"),
+                        dcc.Slider(id="form-profile-temp", min=0.0, max=1.5, step=0.05, value=0.3, marks={0.0: "0.0", 0.7: "0.7", 1.5: "1.5"}),
+                    ], md=4),
+                    dbc.Col([
+                        html.Label("Max Tokens", className="small text-muted"),
+                        dbc.Input(id="form-profile-max-tokens", type="number", min=128, max=32768, step=128, value=2048, className="mb-3"),
+                    ], md=4),
+                    dbc.Col([
+                        html.Label("Fallback Models (Comma separated)", className="small text-muted"),
+                        dbc.Input(id="form-profile-fallbacks", placeholder="e.g. gpt-4o-mini, claude-3-5-haiku-20241022", type="text", className="mb-3"),
+                    ], md=4),
+                ], className="mb-3"),
+                dbc.Row([
+                    dbc.Col([
+                        html.Label("Description & Purpose", className="small text-muted"),
+                        dbc.Input(id="form-profile-desc", placeholder="e.g. High-accuracy model for quant research and scenario analysis.", type="text", className="mb-3"),
+                    ], md=8),
+                    dbc.Col([
+                        html.Label("Tags (Comma separated)", className="small text-muted"),
+                        dbc.Input(id="form-profile-tags", placeholder="e.g. Production, Tool-Calling, Fast", type="text", className="mb-3"),
+                    ], md=4),
+                ]),
+                dbc.Row([
+                    dbc.Col([
+                        dbc.Checkbox(
+                            id="form-profile-is-default",
+                            label="Set as Global Default / Active Engine",
+                            value=False,
+                            className="text-light mb-3",
+                        ),
+                    ], md=12),
+                ]),
+                html.Hr(style={"borderColor": "#333"}),
+                dbc.Row([
+                    dbc.Col([
+                        dbc.Button("💾 Save Profile", id="btn-save-profile", color="primary", className="me-2 px-4"),
+                        dbc.Button("🧪 Test Connection (Ping)", id="btn-form-ping", color="info", outline=True, className="me-2"),
+                        dbc.Button("🔍 Discover Models from Endpoint", id="btn-form-discover", color="secondary", outline=True, className="me-2"),
+                        dbc.Button("➕ Clear Form", id="btn-clear-form", color="dark", outline=True),
+                    ], md=12),
+                ]),
+                dcc.Loading(html.Div(id="llm-form-feedback", className="mt-3")),
+            ]),
+            style={"backgroundColor": "#1e1e1e", "borderRadius": "8px"},
+            className="shadow-sm border-0 mb-4",
+        ),
+    ])
+
+    # Tab 3: Diagnostics Arena
+    env_table_data = [
+        {"Provider": k["provider_name"], "Env Variable": k["env_variable"], "Status": k["status"], "Key Preview": k["preview"], "Documentation": k["doc_link"]}
+        for k in env_keys
+    ]
+
+    diagnostics_content = html.Div([
+        dbc.Card(
+            dbc.CardBody([
+                html.H5("Environment API Key Status", className="text-light mb-3"),
+                html.P("These environment variables are read automatically when a profile does not provide a custom API key.", className="text-muted small mb-3"),
+                dash_table.DataTable(
+                    data=env_table_data,
+                    columns=[{"name": c, "id": c} for c in ["Provider", "Env Variable", "Status", "Key Preview", "Documentation"]],
+                    style_header={"backgroundColor": "#222", "color": "white", "fontWeight": "bold"},
+                    style_cell={"backgroundColor": "#111", "color": "white", "textAlign": "left", "padding": "10px"},
+                    style_data_conditional=[
+                        {"if": {"filter_query": '{Status} eq "Configured"', "column_id": "Status"}, "color": "#10a37f", "fontWeight": "bold"},
+                        {"if": {"filter_query": '{Status} eq "Missing"', "column_id": "Status"}, "color": "#ef4444"},
+                    ],
+                ),
+            ]),
+            style={"backgroundColor": "#1e1e1e", "borderRadius": "8px"},
+            className="shadow-sm border-0 mb-4",
+        ),
+        dbc.Card(
+            dbc.CardBody([
+                html.Div([
+                    html.H5("Batch Health & Latency Probe", className="text-light mb-1"),
+                    html.P("Send a test ping across all configured profiles to evaluate connectivity, tool calling, and latency.", className="text-muted small mb-3"),
+                    dbc.Button("🚀 Run Full Profile Health Check", id="btn-run-all-probes", color="primary", className="mb-3"),
+                ]),
+                dcc.Loading(html.Div(id="llm-batch-probe-results")),
+            ]),
+            style={"backgroundColor": "#1e1e1e", "borderRadius": "8px"},
+            className="shadow-sm border-0 mb-4",
+        ),
+    ])
+
+    # Tab 4: Raw JSON Config
+    raw_json_content = html.Div([
+        dbc.Card(
+            dbc.CardBody([
+                html.H5("Direct JSON Profile Configuration", className="text-light mb-2"),
+                html.P("View or update the underlying config/llm_profiles.json directly.", className="text-muted small mb-3"),
+                dbc.Textarea(
+                    id="llm-raw-json-area",
+                    value=json.dumps(profiles, indent=2, ensure_ascii=False),
+                    style={"height": "400px", "fontFamily": "monospace", "backgroundColor": "#111", "color": "#00d2ff"},
+                    className="mb-3",
+                ),
+                html.Div([
+                    dbc.Button("💾 Apply Raw JSON Changes", id="btn-save-raw-json", color="primary", className="me-2"),
+                    dbc.Button("🔄 Reload from Disk", id="btn-reload-raw-json", color="secondary", outline=True, className="me-2"),
+                    dbc.Button("⚠️ Reset to Factory Presets", id="btn-reset-factory-profiles", color="danger", outline=True),
+                ]),
+                html.Div(id="llm-raw-json-feedback", className="mt-3"),
+            ]),
+            style={"backgroundColor": "#1e1e1e", "borderRadius": "8px"},
+            className="shadow-sm border-0 mb-4",
+        ),
+    ])
+
+    return html.Div([
+        html.Div([
+            html.H3("⚙️ LLM Model Profiles Manager", className="text-light font-weight-bold"),
+            html.P("Configure, test, and manage multi-provider LLM models, API gateways, local Ollama nodes, and fallback chains.", className="text-muted"),
+        ], className="mb-4"),
+        kpi_cards,
+        dbc.Tabs([
+            dbc.Tab(catalog_content, label="📋 Profile Catalog", tab_id="tab-catalog"),
+            dbc.Tab(editor_content, label="✏️ Create / Edit Profile", tab_id="tab-editor"),
+            dbc.Tab(diagnostics_content, label="🔬 Diagnostics & Health", tab_id="tab-diag"),
+            dbc.Tab(raw_json_content, label="📄 Raw JSON Config", tab_id="tab-json"),
+        ], id="llm-profile-tabs", active_tab="tab-catalog"),
+        dcc.Store(id="llm-profile-store-refresh-trigger", data=0),
+    ])
+
+
+# ---------------------------------------------------------------------------
+# Callbacks
+# ---------------------------------------------------------------------------
+
+@app.callback(
+    [
+        Output("llm-profiles-catalog-container", "children"),
+        Output("llm-kpi-container", "children"),
+    ],
+    [
+        Input("llm-profile-search", "value"),
+        Input("llm-profile-filter-provider", "value"),
+        Input("llm-profile-store-refresh-trigger", "data"),
+    ],
+)
+def update_catalog_and_kpis(search_text, provider_filter, _trigger):
+    profiles = load_profiles()
+    active_profile = get_active_profile()
+    env_keys = get_env_keys_status()
+    configured_keys_count = sum(1 for k in env_keys if k["status"] == "Configured")
+
+    filtered = []
+    for p in profiles:
+        if provider_filter and provider_filter != "all" and p.get("provider") != provider_filter:
+            continue
+        if search_text:
+            st = search_text.lower()
+            name_match = st in p.get("name", "").lower()
+            model_match = st in p.get("model", "").lower()
+            provider_match = st in p.get("provider", "").lower()
+            tag_match = any(st in str(t).lower() for t in p.get("tags", []))
+            if not (name_match or model_match or provider_match or tag_match):
+                continue
+        filtered.append(p)
+
+    if not filtered:
+        catalog_view = dbc.Alert("No profiles match your search criteria.", color="info", className="mt-3")
+    else:
+        catalog_view = html.Div([_render_profile_card(p) for p in filtered], className="mt-3")
+
+    kpi_view = dbc.Row([
+        dbc.Col(_create_kpi_card("Total Profiles", str(len(profiles)), "Registered in system", "info"), md=3),
+        dbc.Col(_create_kpi_card("Active Engine", active_profile.get("name", "None"), f"Model: {active_profile.get('model', 'N/A')}", "success"), md=4),
+        dbc.Col(_create_kpi_card("API Key Status", f"{configured_keys_count} / {len(env_keys)}", "Active in Environment", "primary"), md=3),
+        dbc.Col(_create_kpi_card("Gateway Protocol", "OpenAI / Anthropic", "Native Tool-Calling", "warning"), md=2),
+    ], className="mb-4")
+
+    return catalog_view, kpi_view
+
+
+@app.callback(
+    [
+        Output("form-profile-name", "value"),
+        Output("form-profile-provider", "value"),
+        Output("form-profile-model", "value"),
+        Output("form-profile-base-url", "value"),
+        Output("form-profile-api-key", "value"),
+        Output("form-profile-temp", "value"),
+        Output("form-profile-max-tokens", "value"),
+        Output("form-profile-fallbacks", "value"),
+        Output("form-profile-desc", "value"),
+        Output("form-profile-tags", "value"),
+        Output("form-profile-is-default", "value"),
+        Output("llm-preset-select", "value"),
+        Output("llm-profile-tabs", "active_tab"),
+    ],
+    [
+        Input("llm-preset-select", "value"),
+        Input("btn-clear-form", "n_clicks"),
+        Input("btn-goto-create-profile", "n_clicks"),
+        Input({"type": "btn-edit-profile", "index": ALL}, "n_clicks"),
+    ],
+    prevent_initial_call=True,
+)
+def populate_form(preset_name, clear_clicks, goto_create_clicks, edit_clicks):
+    ctx = callback_context
+    if not ctx.triggered:
+        return (dash.no_update,) * 13
+
+    active_triggers = []
+    for t in ctx.triggered:
+        if isinstance(t, dict):
+            val = t.get("value")
+            if val is not None and val != 0 and not hasattr(val, "_mock_return_value"):
+                active_triggers.append(t)
+
+    target_trigger = active_triggers[0] if active_triggers else (ctx.triggered[0] if isinstance(ctx.triggered[0], dict) else {})
+    prop_id = target_trigger.get("prop_id", "")
+    trigger_data = _extract_triggered_dict(ctx)
+
+    def _format_list(val):
+        if isinstance(val, list):
+            return ", ".join(str(x) for x in val)
+        return str(val or "")
+
+    # 1. Edit Profile button on card clicked
+    if trigger_data.get("type") == "btn-edit-profile":
+        profile_name = trigger_data.get("index")
+        p = get_profile(profile_name)
+        if p:
+            return (
+                p.get("name", ""),
+                str(p.get("provider", "openai")).lower().strip(),
+                p.get("model", ""),
+                p.get("base_url", ""),
+                p.get("api_key", ""),
+                float(p.get("temperature", 0.3)),
+                int(p.get("max_tokens", 2048)),
+                _format_list(p.get("fallbacks", [])),
+                p.get("description", ""),
+                _format_list(p.get("tags", [])),
+                bool(p.get("is_default", False)),
+                None,
+                "tab-editor",
+            )
+
+    # 2. Clear Form / Create New
+    if "btn-clear-form" in prop_id or "btn-goto-create-profile" in prop_id:
+        return "", "openai", "", "", "", 0.3, 2048, "", "", "", False, None, "tab-editor"
+
+    # 3. Preset dropdown selected
+    if "llm-preset-select" in prop_id and preset_name:
+        for p in DEFAULT_PRESET_PROFILES:
+            if p["name"] == preset_name:
+                return (
+                    p.get("name", ""),
+                    str(p.get("provider", "openai")).lower().strip(),
+                    p.get("model", ""),
+                    p.get("base_url", ""),
+                    p.get("api_key", ""),
+                    float(p.get("temperature", 0.3)),
+                    int(p.get("max_tokens", 2048)),
+                    _format_list(p.get("fallbacks", [])),
+                    p.get("description", ""),
+                    _format_list(p.get("tags", [])),
+                    bool(p.get("is_default", False)),
+                    preset_name,
+                    "tab-editor",
+                )
+
+    return (dash.no_update,) * 13
+
+
+@app.callback(
+    [
+        Output("llm-form-feedback", "children"),
+        Output("llm-catalog-feedback", "children"),
+        Output("llm-profile-store-refresh-trigger", "data"),
+    ],
+    [
+        Input("btn-save-profile", "n_clicks"),
+        Input("btn-form-ping", "n_clicks"),
+        Input("btn-form-discover", "n_clicks"),
+        Input({"type": "btn-activate-profile", "index": ALL}, "n_clicks"),
+        Input({"type": "btn-delete-profile", "index": ALL}, "n_clicks"),
+        Input({"type": "btn-ping-profile", "index": ALL}, "n_clicks"),
+    ],
+    [
+        State("form-profile-name", "value"),
+        State("form-profile-provider", "value"),
+        State("form-profile-model", "value"),
+        State("form-profile-base-url", "value"),
+        State("form-profile-api-key", "value"),
+        State("form-profile-temp", "value"),
+        State("form-profile-max-tokens", "value"),
+        State("form-profile-fallbacks", "value"),
+        State("form-profile-desc", "value"),
+        State("form-profile-tags", "value"),
+        State("form-profile-is-default", "value"),
+        State("llm-profile-store-refresh-trigger", "data"),
+    ],
+    prevent_initial_call=True,
+)
+def handle_profile_actions(
+    save_clicks,
+    ping_clicks,
+    discover_clicks,
+    activate_clicks,
+    delete_clicks,
+    card_ping_clicks,
+    name,
+    provider,
+    model,
+    base_url,
+    api_key,
+    temp,
+    max_tokens,
+    fallbacks,
+    desc,
+    tags,
+    is_default,
+    trigger_counter,
+):
+    ctx = callback_context
+    if not ctx.triggered:
+        return dash.no_update, dash.no_update, trigger_counter
+
+    trigger_data = _extract_triggered_dict(ctx)
+    active_triggers = [
+        t for t in ctx.triggered
+        if t.get("value") is not None and t.get("value") != 0
+    ]
+    target_trigger = active_triggers[0] if active_triggers else ctx.triggered[0]
+    prop_id = target_trigger.get("prop_id", "")
+
+    # 1. Save Profile
+    if "btn-save-profile" in prop_id:
+        if not name or not name.strip():
+            return dbc.Alert("⚠️ Profile Name is required.", color="warning"), dash.no_update, trigger_counter
+
+        profiles = load_profiles()
+        fallbacks_list = [f.strip() for f in (fallbacks or "").split(",") if f.strip()]
+        tags_list = [t.strip() for t in (tags or "").split(",") if t.strip()]
+
+        new_profile = {
+            "name": name.strip(),
+            "provider": provider or "openai",
+            "model": (model or "").strip() or PROVIDER_MODELS.get(provider, [""])[0],
+            "base_url": (base_url or "").strip(),
+            "api_key": (api_key or "").strip(),
+            "temperature": float(temp or 0.3),
+            "max_tokens": int(max_tokens or 2048),
+            "agent_mode": True,
+            "streaming": True,
+            "fallbacks": fallbacks_list,
+            "description": (desc or "").strip(),
+            "tags": tags_list,
+            "is_default": bool(is_default),
+        }
+
+        # If set as default, unset others
+        if new_profile["is_default"]:
+            for p in profiles:
+                p["is_default"] = False
+
+        # Update or append
+        existing_idx = next((i for i, p in enumerate(profiles) if p.get("name") == new_profile["name"]), None)
+        if existing_idx is not None:
+            profiles[existing_idx] = new_profile
+            action_msg = f"Profile '{new_profile['name']}' updated successfully."
+        else:
+            profiles.append(new_profile)
+            action_msg = f"New profile '{new_profile['name']}' created successfully."
+
+        save_profiles(profiles)
+        return dbc.Alert(f"✅ {action_msg}", color="success"), dash.no_update, trigger_counter + 1
+
+    # 2. Form Ping Test
+    if "btn-form-ping" in prop_id:
+        probe_profile = {
+            "name": name or "Probe",
+            "provider": provider or "openai",
+            "model": (model or "").strip() or PROVIDER_MODELS.get(provider, [""])[0],
+            "base_url": (base_url or "").strip(),
+            "api_key": (api_key or "").strip(),
+            "temperature": float(temp or 0.3),
+            "max_tokens": int(max_tokens or 2048),
+        }
+        res = ping_profile_connectivity(probe_profile)
+        if res.get("success"):
+            alert = dbc.Alert([
+                html.Strong(f"✅ Ping Successful ({res.get('latency_ms')} ms): "),
+                html.Span(f"Model [{res.get('model_used')}] responded: \"{res.get('response')}\""),
+                html.Br(),
+                html.Small(f"Tool calling support: {'Yes' if res.get('supports_tools') else 'No'}"),
+            ], color="success")
+        else:
+            alert = dbc.Alert([
+                html.Strong(f"❌ Connection Failed ({res.get('latency_ms')} ms): "),
+                html.Span(res.get("error", "Unknown error")),
+            ], color="danger")
+        return alert, dash.no_update, trigger_counter
+
+    # 3. Form Discover Models
+    if "btn-form-discover" in prop_id:
+        probe_profile = {
+            "name": name or "Probe",
+            "provider": provider or "openai",
+            "model": model or "",
+            "base_url": (base_url or "").strip(),
+            "api_key": (api_key or "").strip(),
+        }
+        res = discover_models_for_profile(probe_profile)
+        if res.get("success"):
+            models_list = res.get("models", [])
+            preview = ", ".join(models_list[:15]) + ("..." if len(models_list) > 15 else "")
+            alert = dbc.Alert([
+                html.Strong(f"🔍 Discovered {res.get('count')} models ({res.get('latency_ms')} ms): "),
+                html.Br(),
+                html.Code(preview, className="text-light"),
+            ], color="info")
+        else:
+            fallback_models = res.get("models", [])
+            alert = dbc.Alert([
+                html.Strong("⚠️ Live endpoint discovery failed: "),
+                html.Span(res.get("error", "")),
+                html.Br(),
+                html.Small(f"Showing standard default models for {provider}: {', '.join(fallback_models[:8])}"),
+            ], color="warning")
+        return alert, dash.no_update, trigger_counter
+
+    # 4. Activate Profile from Card
+    if trigger_data.get("type") == "btn-activate-profile":
+        target_name = trigger_data.get("index")
+        if target_name:
+            set_active_profile(target_name)
+            alert = dbc.Alert(f"⭐ Active engine switched to: '{target_name}'", color="success", dismissable=True)
+            return dash.no_update, alert, trigger_counter + 1
+
+    # 5. Delete Profile from Card
+    if trigger_data.get("type") == "btn-delete-profile":
+        target_name = trigger_data.get("index")
+        if target_name:
+            profiles = load_profiles()
+            profiles = [p for p in profiles if p.get("name") != target_name]
+            save_profiles(profiles)
+            alert = dbc.Alert(f"🗑️ Profile '{target_name}' deleted.", color="warning", dismissable=True)
+            return dash.no_update, alert, trigger_counter + 1
+
+    # 6. Ping Profile from Card
+    if trigger_data.get("type") == "btn-ping-profile":
+        target_name = trigger_data.get("index")
+        p = get_profile(target_name)
+        if p:
+            res = ping_profile_connectivity(p)
+            if res.get("success"):
+                alert = dbc.Alert(f"✅ '{target_name}' ({res.get('latency_ms')} ms): {res.get('response')}", color="success", dismissable=True)
+            else:
+                alert = dbc.Alert(f"❌ '{target_name}' Failed: {res.get('error')}", color="danger", dismissable=True)
+            return dash.no_update, alert, trigger_counter
+
+    return dash.no_update, dash.no_update, trigger_counter
+
+
+@app.callback(
+    Output("llm-batch-probe-results", "children"),
+    Input("btn-run-all-probes", "n_clicks"),
+    prevent_initial_call=True,
+)
+def run_batch_probes(n_clicks):
+    if not n_clicks:
+        return dash.no_update
+
+    profiles = load_profiles()
+    results = []
+
+    for p in profiles:
+        res = ping_profile_connectivity(p)
+        status_str = "Operational" if res.get("success") else "Failed"
+        results.append({
+            "Profile": p.get("name", "N/A"),
+            "Provider": p.get("provider", "N/A").upper(),
+            "Model": p.get("model", "N/A"),
+            "Status": status_str,
+            "Latency (ms)": res.get("latency_ms", 0),
+            "Diagnostics / Output": res.get("response") if res.get("success") else res.get("error", "Failed"),
+        })
+
+    return dash_table.DataTable(
+        data=results,
+        columns=[{"name": c, "id": c} for c in ["Profile", "Provider", "Model", "Status", "Latency (ms)", "Diagnostics / Output"]],
+        style_header={"backgroundColor": "#222", "color": "white", "fontWeight": "bold"},
+        style_cell={"backgroundColor": "#111", "color": "white", "textAlign": "left", "padding": "10px"},
+        style_data_conditional=[
+            {"if": {"filter_query": '{Status} eq "Operational"', "column_id": "Status"}, "color": "#10a37f", "fontWeight": "bold"},
+            {"if": {"filter_query": '{Status} eq "Failed"', "column_id": "Status"}, "color": "#ef4444", "fontWeight": "bold"},
+        ],
+    )
+
+
+@app.callback(
+    [
+        Output("llm-raw-json-area", "value"),
+        Output("llm-raw-json-feedback", "children"),
+    ],
+    [
+        Input("btn-save-raw-json", "n_clicks"),
+        Input("btn-reload-raw-json", "n_clicks"),
+        Input("btn-reset-factory-profiles", "n_clicks"),
+    ],
+    [State("llm-raw-json-area", "value")],
+    prevent_initial_call=True,
+)
+def handle_raw_json_actions(save_clicks, reload_clicks, reset_clicks, raw_text):
+    ctx = callback_context
+    if not ctx.triggered:
+        return dash.no_update, dash.no_update
+
+    prop_id = ctx.triggered[0]["prop_id"]
+
+    if "btn-save-raw-json" in prop_id:
+        try:
+            parsed = json.loads(raw_text)
+            if not isinstance(parsed, list):
+                return dash.no_update, dbc.Alert("JSON must be an array of profile objects.", color="danger")
+            save_profiles(parsed)
+            return json.dumps(parsed, indent=2, ensure_ascii=False), dbc.Alert("✅ Raw JSON profiles saved to disk.", color="success")
+        except Exception as exc:
+            return dash.no_update, dbc.Alert(f"Invalid JSON: {exc}", color="danger")
+
+    if "btn-reload-raw-json" in prop_id:
+        profiles = load_profiles()
+        return json.dumps(profiles, indent=2, ensure_ascii=False), dbc.Alert("🔄 Reloaded profiles from disk.", color="info")
+
+    if "btn-reset-factory-profiles" in prop_id:
+        save_profiles(DEFAULT_PRESET_PROFILES)
+        return json.dumps(DEFAULT_PRESET_PROFILES, indent=2, ensure_ascii=False), dbc.Alert("⚠️ Reset all profiles to factory defaults.", color="warning")
+
+    return dash.no_update, dash.no_update

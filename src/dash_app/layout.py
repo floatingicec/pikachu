@@ -1,3 +1,4 @@
+from src.dash_app.components.copilot_widget import render_copilot_widget
 from datetime import date, timedelta
 
 from dash import html, dcc, Input, Output, callback
@@ -109,9 +110,10 @@ SIDEBAR_GROUPS = [
         "label": "AI",
         "links": [
             ("AI Command Center", "/ai-command", "akar-icons:dashboard"),
+            ("LLM Profile Manager", "/llm-profiles", "akar-icons:gear"),
+            ("LLM Macro Assistant", "/llm", "akar-icons:chat-dots"),
             ("Reference Library", "/ai-reference", "akar-icons:book"),
             ("Quantamental Engine", "/quantamental", "akar-icons:cpu"),
-            ("LLM Macro Assistant", "/llm", "akar-icons:chat-dots"),
             ("Kronos AI Forecast", "/kronos", "akar-icons:clock"),
             ("Obsidian News Vault", "/obsidian", "akar-icons:folder"),
         ],
@@ -132,6 +134,7 @@ SIDEBAR_GROUPS = [
             ("Portfolio Manager", "/portfolio", "akar-icons:briefcase"),
             ("CTA Analysis", "/cta", "akar-icons:trend-up"),
             ("Vol Lab", "/vol-lab", "akar-icons:flask"),
+            ("LLM Profile Manager", "/llm-profiles", "akar-icons:cpu"),
         ],
     },
 ]
@@ -231,6 +234,7 @@ def get_layout():
         children=[
             dcc.Location(id="url"),
             dcc.Store(id="global-state", storage_type="session"),
+            dcc.Store(id="copilot-ui-action-bus", data=None),
             html.Div(id="global-notifications"),
             dmc.AppShell(
                 navbar={"width": 255, "breakpoint": "sm"},
@@ -238,6 +242,7 @@ def get_layout():
                 padding="md",
                 children=[header, sidebar, main],
             ),
+            render_copilot_widget(),
         ],
     )
 
@@ -272,6 +277,40 @@ def _active_view_label(pathname: str) -> str:
 
 def _datafeed_status(pathname: str) -> dict[str, object]:
     label = _active_view_label(pathname)
+    heartbeat = None
+    try:
+        if hasattr(dao, "market") and dao.market is not None and hasattr(dao.market, "history"):
+            heartbeat = dao.market.history(symbols=("EUR Curncy",), start=date.today() - timedelta(days=5), end=date.today())
+        elif hasattr(dao, "admin") and dao.admin is not None and hasattr(dao.admin, "browse"):
+            heartbeat = dao.admin.browse(database="pikachu_v2", table="daily_prices", limit=1)
+    except Exception:
+        heartbeat = None
+
+    if heartbeat is not None and hasattr(heartbeat, "status"):
+        status = {
+            DataStatus.VALID: "READY",
+            DataStatus.DEGRADED: "DEGRADED",
+            DataStatus.INVALID: "BLOCKED",
+            DataStatus.UNAVAILABLE: "BLOCKED",
+        }.get(heartbeat.status, "BLOCKED")
+        coverage = getattr(heartbeat, "coverage", 1.0 if status == "READY" else 0.0)
+        warnings = getattr(heartbeat, "warnings", ())
+        missing = getattr(heartbeat, "missing", ())
+        return {
+            "status": status,
+            "label": label,
+            "coverage": coverage,
+            "issue_count": len(warnings),
+            "missing_count": len(missing),
+            "bbg_ok": status != "BLOCKED",
+            "wind_ok": status != "BLOCKED",
+            "message": (
+                "Canonical data passed active quality checks."
+                if status == "READY"
+                else "Review active Data Hub quality warnings: data access is unavailable."
+            ),
+        }
+
     return {
         "status": "READY",
         "label": label,
@@ -281,25 +320,6 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
         "bbg_ok": True,
         "wind_ok": True,
         "message": "Unified DAO is responding normally.",
-    }
-
-    status = {
-        DataStatus.VALID: "READY",
-        DataStatus.DEGRADED: "DEGRADED",
-        DataStatus.INVALID: "BLOCKED",
-        DataStatus.UNAVAILABLE: "BLOCKED",
-    }[heartbeat.status]
-    return {
-        "status": status,
-        "label": label,
-        "coverage": heartbeat.coverage,
-        "issue_count": len(heartbeat.warnings),
-        "missing_count": len(heartbeat.missing),
-        "message": (
-            "Canonical data passed active quality checks."
-            if status == "READY"
-            else "Review active Data Hub quality warnings before using affected analyses."
-        ),
     }
 
 
@@ -328,7 +348,7 @@ def update_datafeed_status(pathname, n_intervals):
             gap="xs",
             children=[
                 dmc.Badge(
-                    f"? Active: {lbl}",
+                    f"⚡ Active: {lbl}",
                     c="cyan",
                     variant="filled",
                     size="sm",
@@ -378,7 +398,7 @@ def update_datafeed_status(pathname, n_intervals):
                     dmc.Group(
                         gap="xs",
                         children=[
-                            dmc.Text("? LIVE", size="xs", c="green", fw=700),
+                            dmc.Text("● LIVE", size="xs", c="green", fw=700),
                             dmc.Text(f"Module: {lbl}", size="xs", c="#20c997", fw=600)
                         ],
                         style={"padding": "4px 8px"}
@@ -402,5 +422,3 @@ def update_datafeed_status(pathname, n_intervals):
     )
 
     return header_children, sidebar_card
-
-

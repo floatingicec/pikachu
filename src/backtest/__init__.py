@@ -1,28 +1,12 @@
 # -*- coding: utf-8 -*-
-"""
-Backtesting Module for Financial Trading
+"""Backtesting public API with lazy imports.
 
-A comprehensive modular backtesting framework with:
-- Event-driven backtesting engine
-- Multi-asset portfolio support
-- Strategy development framework
-- Risk metrics and performance analysis
-- Parameter optimization
-- Visualization utilities
-
-Author: carso
+Importing a small accounting helper must not initialize plotting, QuantLib,
+data-access providers, and every strategy engine.  Public names remain
+backward compatible and are loaded only when requested.
 """
 
-from .engine import BacktestEngine, BacktestResult, run_backtest, VectorizedBacktestEngine
-from .data import BacktestData, DataSource
-from .strategy import Strategy, Signal, SignalType, create_strategy, STRATEGY_REGISTRY
-from .portfolio import Portfolio, Position, Order, OrderType
-from .metrics import PerformanceMetrics, RiskMetrics
-from .optimization import ParameterOptimizer, GridSearch, WalkForwardAnalysis, RandomSearch
-from .visualization import BacktestVisualizer, plot_optimization_results, create_backtest_report
-from .portfolio_backtester import PortfolioBacktester
-from .event_study_engine import EventStudyEngine
-from .rates_rv_backtester import RatesRVBacktester
+from importlib import import_module
 
 __version__ = "1.0.0"
 
@@ -55,4 +39,49 @@ __all__ = [
     "EventStudyEngine",
     "RatesRVBacktester",
 ]
+
+
+_LAZY_EXPORTS = {
+    "BacktestEngine": (".engine", "BacktestEngine"),
+    "VectorizedBacktestEngine": (".engine", "VectorizedBacktestEngine"),
+    "run_backtest": (".engine", "run_backtest"),
+    "BacktestResult": (".engine", "BacktestResult"),
+    "BacktestData": (".data", "BacktestData"),
+    "DataSource": (".data", "DataSource"),
+    "Strategy": (".strategy", "Strategy"),
+    "create_strategy": (".strategy", "create_strategy"),
+    "STRATEGY_REGISTRY": (".strategy", "STRATEGY_REGISTRY"),
+    "Signal": (".strategy", "Signal"),
+    "SignalType": (".strategy", "SignalType"),
+    "Portfolio": (".portfolio", "Portfolio"),
+    "Position": (".portfolio", "Position"),
+    "Order": (".portfolio", "Order"),
+    "OrderType": (".portfolio", "OrderType"),
+    "PerformanceMetrics": (".metrics", "PerformanceMetrics"),
+    "RiskMetrics": (".metrics", "RiskMetrics"),
+    "ParameterOptimizer": (".optimization", "ParameterOptimizer"),
+    "GridSearch": (".optimization", "GridSearch"),
+    "WalkForwardAnalysis": (".optimization", "WalkForwardAnalysis"),
+    "RandomSearch": (".optimization", "RandomSearch"),
+    "BacktestVisualizer": (".visualization", "BacktestVisualizer"),
+    "plot_optimization_results": (".visualization", "plot_optimization_results"),
+    "create_backtest_report": (".visualization", "create_backtest_report"),
+    "PortfolioBacktester": (".portfolio_backtester", "PortfolioBacktester"),
+    "EventStudyEngine": (".event_study_engine", "EventStudyEngine"),
+    "RatesRVBacktester": (".rates_rv_backtester", "RatesRVBacktester"),
+}
+
+
+def __getattr__(name):
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attribute = target
+    value = getattr(import_module(module_name, __name__), attribute)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))
 

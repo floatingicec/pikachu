@@ -23,6 +23,7 @@ class PerformanceMetrics:
     equity_curve: pd.Series = None
     initial_capital: float = 100000.0
     risk_free_rate: float = 0.0
+    trade_returns: pd.Series = None
     
     # Calculated fields
     total_return: float = 0.0
@@ -143,12 +144,14 @@ class PerformanceMetrics:
             
     def _calculate_trade_metrics(self):
         """Calculate trade-level metrics"""
-        if len(self.returns) == 0:
+        observations = self.trade_returns if self.trade_returns is not None else self.returns
+        if observations is None or len(observations) == 0:
             return
-            
+
+        observations = pd.to_numeric(observations, errors="coerce").dropna()
         # Win rate
-        winning = self.returns[self.returns > 0]
-        losing = self.returns[self.returns < 0]
+        winning = observations[observations > 0]
+        losing = observations[observations < 0]
         
         self.winning_trades = len(winning)
         self.losing_trades = len(losing)
@@ -171,7 +174,7 @@ class PerformanceMetrics:
             self.profit_factor = abs(self.avg_win / self.avg_loss) * (self.winning_trades / max(1, self.losing_trades))
             
         # Average trade return
-        self.avg_trade_return = self.returns.mean()
+        self.avg_trade_return = observations.mean()
         
     def _calculate_distribution_metrics(self):
         """Calculate distribution statistics"""

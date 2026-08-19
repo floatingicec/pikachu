@@ -13,43 +13,43 @@ ASIAN_CCYS = ["HKD", "SGD", "KRW", "THB", "MYR", "TWD", "INR", "PHP", "IDR", "CN
 
 # Map currency to spot FX ticker in daily_prices
 SPOT_TICKERS = {
-    "HKD": "SGD Curncy",        # Proxy (pegged to USD)
+    "HKD": "HKD Curncy",
     "SGD": "SGD Curncy",
     "KRW": "KRW Curncy",
     "THB": "THB Curncy",
-    "MYR": "CNH Curncy",        # Proxy
-    "TWD": "SGD Curncy",        # Proxy
-    "INR": "SGD Curncy",        # Proxy
-    "PHP": "SGD Curncy",        # Proxy
-    "IDR": "SGD Curncy",        # Proxy
+    "MYR": "MYR Curncy",
+    "TWD": "TWD Curncy",
+    "INR": "INR Curncy",
+    "PHP": "PHP Curncy",
+    "IDR": "IDR Curncy",
     "CNH": "CNH Curncy",
 }
 
 # Map currency to swap / yield ticker in daily_prices
 YIELD_TICKERS = {
-    "HKD": "CCSWNI5 Curncy",    # Proxy
-    "SGD": "CCSWNI5 Curncy",    # Proxy
-    "KRW": "GCNY5YR Index",     # Proxy
-    "THB": "GCNY5YR Index",     # Proxy
-    "MYR": "GCNY5YR Index",     # Proxy
-    "TWD": "GCNY5YR Index",     # Proxy
-    "INR": "CCSWNI5 Curncy",
-    "PHP": "CCSWNI5 Curncy",    # Proxy
-    "IDR": "CCSWNI5 Curncy",    # Proxy
-    "CNH": "CNRR007 Index",     # China Repo rate index
+    "HKD": "HDSW5 Curncy",
+    "SGD": "SDSOA5 Curncy",
+    "KRW": "KWSW5 Curncy",
+    "THB": "THBOS5 Curncy",
+    "MYR": "MYSW5 Curncy",
+    "TWD": "NTSW5 Curncy",
+    "INR": "INSO5 Curncy",
+    "PHP": "PSSW5 Curncy",
+    "IDR": "IESW5 Curncy",
+    "CNH": "CCSWNI5 Curncy",
 }
 
 # Map currency to macro country code
 COUNTRY_CODES = {
-    "HKD": "SG",  # Proxy
+    "HKD": "HK",
     "SGD": "SG",
     "KRW": "KR",
     "THB": "TH",
-    "MYR": "CN",  # Proxy
-    "TWD": "SG",  # Proxy
-    "INR": "US",  # Proxy (or default)
-    "PHP": "US",  # Proxy
-    "IDR": "US",  # Proxy
+    "MYR": "MY",
+    "TWD": "TW",
+    "INR": "IN",
+    "PHP": "PH",
+    "IDR": "ID",
     "CNH": "CN",
 }
 

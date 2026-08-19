@@ -155,7 +155,7 @@ def compute_decomp(n_clicks):
                 decomp_component = html.Div(elements, className='mt-4')
         except Exception:
             pass
-        return html.Div([dcc.Graph(figure=fig_annual), decomp_component if decomp_component else html.Div()])
+        return html.Div([dcc.Graph(figure=fig_annual), decomp_component]) if decomp_component else dcc.Graph(figure=fig_annual)
     except Exception as e:
         return dbc.Alert(f'Return decomposition is blocked by unavailable or incomplete inputs: {e}', color='warning')
 
@@ -195,7 +195,7 @@ def compute_vol(n_clicks):
                 vol_surface_component = html.Div(elements, className='mt-4')
         except Exception as surf_exc:
             pass
-        return html.Div([dcc.Graph(figure=fig), vol_surface_component if vol_surface_component else html.Div()])
+        return html.Div([dcc.Graph(figure=fig), vol_surface_component]) if vol_surface_component else dcc.Graph(figure=fig)
     except Exception as e:
         return dbc.Alert(f'Volatility analysis is blocked by unavailable or incomplete inputs: {e}', color='warning')
 

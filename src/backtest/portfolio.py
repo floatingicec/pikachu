@@ -175,11 +175,16 @@ class Portfolio:
         self.cash_curve: List[float] = []
         self.positions_value: List[float] = []
         self.timestamps: List[datetime] = []
+        self.position_snapshots: List[Dict[str, float]] = []
+        self.roll_pnl_by_date: Dict[datetime, float] = {}
+        self.transaction_cost_by_date: Dict[datetime, float] = {}
         
     @property
     def equity(self) -> float:
         """Current total equity"""
-        positions_value = sum(p.value for p in self.positions.values() if p.is_open)
+        positions_value = sum(
+            p.value * p.side for p in self.positions.values() if p.is_open
+        )
         # self.cash already includes realized PnL, do not double count
         return self.cash + positions_value
     
@@ -265,6 +270,12 @@ class Portfolio:
         # Calculate commission
         commission = abs(execution_price * order.quantity * self.commission_rate)
         order.commission = commission
+        slippage_cost = abs(execution_price - current_price) * order.quantity
+        self.transaction_cost_by_date[current_time] = (
+            self.transaction_cost_by_date.get(current_time, 0.0)
+            - commission
+            - slippage_cost
+        )
         
         # Update positions
         if order.is_buy:
@@ -294,6 +305,18 @@ class Portfolio:
     
     def _execute_buy(self, order: Order, commission: float):
         """Execute a buy order"""
+        existing = self.positions.get(order.symbol)
+        if existing is not None and existing.side == -1:
+            cover_qty = min(order.filled_quantity, existing.quantity)
+            cover_commission = commission * cover_qty / max(order.filled_quantity, 1e-12)
+            cover_cost = order.filled_price * cover_qty + cover_commission
+            if self.cash < cover_cost:
+                order.status = "rejected"
+                return
+            self.cash -= cover_cost
+            self._handle_short_cover(order, cover_commission, cover_qty)
+            return
+
         cost = order.filled_price * order.filled_quantity + commission
         
         if self.cash < cost:
@@ -312,8 +335,8 @@ class Portfolio:
                 pos.quantity = total_qty
                 pos.entry_price = avg_price
                 pos.commission += commission
-            else:  # Close short, go long
-                self._handle_short_cover(order, commission)
+            else:  # Guarded above; retained for defensive compatibility.
+                self._handle_short_cover(order, commission, order.filled_quantity)
         else:
             # Open new long position
             self.positions[order.symbol] = Position(
@@ -331,6 +354,7 @@ class Portfolio:
         if order.symbol not in self.positions:
             # Open new short if allowed
             if self.allow_shorting:
+                self.cash += order.filled_price * order.filled_quantity - commission
                 self.positions[order.symbol] = Position(
                     symbol=order.symbol,
                     side=-1,  # Short
@@ -358,28 +382,27 @@ class Portfolio:
             pos.commission += commission
             self.cash += order.filled_price * order.filled_quantity - commission
             
-    def _handle_short_cover(self, order: Order, commission: float):
+    def _handle_short_cover(
+        self,
+        order: Order,
+        commission: float,
+        cover_qty: Optional[float] = None,
+    ):
         """Handle covering a short position"""
         pos = self.positions[order.symbol]
-        
-        # Calculate cover quantity
-        cover_qty = min(order.filled_quantity, pos.quantity)
-        
-        # Realized PnL from cover
-        commission_prorated = commission * cover_qty / pos.quantity
-        pnl = (pos.entry_price - order.filled_price) * cover_qty - commission_prorated
-        pos.realized_pnl += pnl
+        original_qty = pos.quantity
+        cover_qty = min(cover_qty if cover_qty is not None else order.filled_quantity, original_qty)
+        pnl = (pos.entry_price - order.filled_price) * cover_qty - commission
         pos.commission += commission
-        
-        # Update or close position
-        pos.quantity -= cover_qty
-        
-        if pos.quantity <= 0:
+
+        if cover_qty >= original_qty:
+            pos.quantity = original_qty
             pos.close(order.filled_price, order.filled_time, commission)
             self.closed_positions.append(pos)
             del self.positions[order.symbol]
-            
-        self.cash += order.filled_price * cover_qty - commission_prorated
+        else:
+            pos.realized_pnl += pnl
+            pos.quantity = original_qty - cover_qty
         
     def update_prices(self, prices: Dict[str, float], current_time: datetime):
         """
@@ -392,6 +415,20 @@ class Portfolio:
         for symbol, price in prices.items():
             if symbol in self.positions:
                 self.positions[symbol].update_price(price)
+
+    def apply_roll_bps(self, roll_bps: float, current_time: datetime) -> float:
+        """Accrue interval roll to positions held before ``current_time``."""
+        if not self.positions or not roll_bps:
+            self.roll_pnl_by_date.setdefault(current_time, 0.0)
+            return 0.0
+        pnl = sum(
+            pos.side * pos.current_price * pos.quantity * float(roll_bps) / 10_000.0
+            for pos in self.positions.values()
+            if pos.is_open
+        )
+        self.cash += pnl
+        self.roll_pnl_by_date[current_time] = self.roll_pnl_by_date.get(current_time, 0.0) + pnl
+        return pnl
                 
     def record_state(self, current_time: datetime):
         """Record current portfolio state"""
@@ -399,6 +436,11 @@ class Portfolio:
         self.cash_curve.append(self.cash)
         self.positions_value.append(self.get_positions_value())
         self.timestamps.append(current_time)
+        self.position_snapshots.append({
+            symbol: float(position.side * position.quantity)
+            for symbol, position in self.positions.items()
+            if position.is_open
+        })
         
     def get_equity_curve_df(self) -> pd.DataFrame:
         """Get equity curve as DataFrame"""
@@ -436,6 +478,18 @@ class Portfolio:
             })
             
         return pd.DataFrame(data)
+
+    def get_position_history_df(self) -> pd.DataFrame:
+        """Return signed quantities by date without fabricating closed trades."""
+        if not self.timestamps:
+            return pd.DataFrame()
+        return pd.DataFrame(self.position_snapshots, index=self.timestamps).fillna(0.0)
+
+    def get_roll_pnl_series(self) -> pd.Series:
+        return pd.Series(self.roll_pnl_by_date, dtype=float).sort_index()
+
+    def get_transaction_cost_series(self) -> pd.Series:
+        return pd.Series(self.transaction_cost_by_date, dtype=float).sort_index()
     
     def reset(self):
         """Reset portfolio to initial state"""
@@ -449,3 +503,6 @@ class Portfolio:
         self.cash_curve.clear()
         self.positions_value.clear()
         self.timestamps.clear()
+        self.position_snapshots.clear()
+        self.roll_pnl_by_date.clear()
+        self.transaction_cost_by_date.clear()

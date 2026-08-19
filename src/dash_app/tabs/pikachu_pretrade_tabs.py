@@ -107,7 +107,7 @@ def _create_event_playbook_layout():
                     html.P("Select a macro event and target assets to see historical reaction patterns.", className="text-muted"),
                     dbc.Row([
                         dbc.Col([html.Label("Macro Event"), dcc.Dropdown(id="ep-event", options=event_options, value=events[0] if events else None, className="text-dark")], width=4),
-                        dbc.Col([dbc.Row([dbc.Col(html.Label("Target Assets", className="fw-bold mb-0"), width="auto"), dbs.Col([dbc.Button("Select All", id="ep-assets-select-all", size="sm", color="link", className="p-0 text-info small me-2 text-decoration-none"), dbc.Button("Clear", id="ep-assets-clear", size="sm", color="link", className="p-0 text-muted small text-decoration-none")], width="auto")], align="center", className="justify-content-between mb-1"), dcc.Dropdown(id="ep-assets", options=asset_options, value=["USDCNH", "EURUSD", "Gold", "US 10Y", "DXY"], multi=True, className="text-dark")], width=4),
+                        dbc.Col([dbc.Row([dbc.Col(html.Label("Target Assets", className="fw-bold mb-0"), width="auto"), dbc.Col([dbc.Button("Select All", id="ep-assets-select-all", size="sm", color="link", className="p-0 text-info small me-2 text-decoration-none"), dbc.Button("Clear", id="ep-assets-clear", size="sm", color="link", className="p-0 text-muted small text-decoration-none")], width="auto")], align="center", className="justify-content-between mb-1"), dcc.Dropdown(id="ep-assets", options=asset_options, value=["USDCNH", "EURUSD", "Gold", "US 10Y", "DXY"], multi=True, className="text-dark")], width=4),
                         dbc.Col([html.Label("Lookback (years)"), dcc.Slider(id="ep-lb", min=1, max=10, step=1, value=5)], width=4)
                     ], className="mb-3"),
                     dbc.Button("📊 Run Playbook", id="ep-run-btn", color="primary", className="mb-3"),
@@ -475,7 +475,7 @@ def fetch_ep_rel(n_clicks, event, yrs):
 
 @app.callback(
     Output("ep-assets", "value"),
-    Input("ep-assets-select-all", "nclicks"),
+    Input("ep-assets-select-all", "n_clicks"),
     Input("ep-assets-clear", "n_clicks"),
     State("ep-assets", "options"),
     prevent_initial_call=True
@@ -492,7 +492,7 @@ def update_ep_assets_select(select_all, clear, options):
 @app.callback(
     Output("pos-ccy-dropdown", "value"),
     Input("pos-ccy-select-all", "n_clicks"),
-    Input("pos-ccy-clear", "nclicks"),
+    Input("pos-ccy-clear", "n_clicks"),
     State("pos-ccy-dropdown", "options"),
     prevent_initial_call=True
 )

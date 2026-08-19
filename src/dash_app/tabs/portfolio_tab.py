@@ -317,9 +317,8 @@ def generate_ai_alert(n_clicks, portfolio_id, news_input):
         system_prompt = "You are a portfolio management AI analyst. Evaluate the market news against the current portfolio positions and provide a concise, bulleted Impact Alert summarizing risks and recommended actions."
         user_prompt = f"News: {news_input}\n\nCurrent Positions:\n{positions_str}"
         
-        config = ProviderConfig(provider="openai", model="gpt-4o")
         messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
-        final_text, _ = run_agent_graph(messages, config)
+        final_text, _ = run_agent_graph(messages)
         return html.Div([dbc.Alert("Synthesis Complete", color="success"), dcc.Markdown(final_text)])
     except Exception as e:
         return dbc.Alert(f"Failed to generate alert: {e}", color="danger")

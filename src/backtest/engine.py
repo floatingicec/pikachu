@@ -18,6 +18,14 @@ from .data import BacktestData, DataIterator
 from .strategy import Strategy, Signal, SignalType, create_strategy
 from .portfolio import Portfolio, Order, OrderType, OrderSide
 from .metrics import PerformanceMetrics, RiskMetrics, calculate_metrics_from_equity
+from .pnl_vector import (
+    RollSpec,
+    build_equity_pnl_vector,
+    build_return_pnl_vector,
+    build_round_trip_trades,
+    instructions_to_target_positions,
+    interval_roll_bps,
+)
 
 
 @dataclass
@@ -37,6 +45,8 @@ class BacktestResult:
     returns: pd.Series = None
     trades: pd.DataFrame = None
     positions: pd.DataFrame = None
+    position_history: pd.DataFrame = None
+    pnl_vector: pd.DataFrame = None
     
     # Metrics
     performance_metrics: PerformanceMetrics = None
@@ -92,7 +102,8 @@ class BacktestEngine:
                  slippage: float = 0.0,
                  allow_shorting: bool = True,
                  position_sizing: str = "equal",  # equal, risk_parity, custom
-                 parameters: Dict[str, Any] = None):
+                 parameters: Dict[str, Any] = None,
+                 roll_spec: RollSpec = None):
         """
         Initialize backtest engine
         
@@ -112,6 +123,7 @@ class BacktestEngine:
         self.slippage = slippage
         self.allow_shorting = allow_shorting
         self.position_sizing = position_sizing
+        self.roll_spec = roll_spec or RollSpec.none()
         
         # Setup strategy
         if isinstance(strategy, str):
@@ -132,6 +144,9 @@ class BacktestEngine:
         self.current_date = None
         self.is_running = False
         self.results: Optional[BacktestResult] = None
+        self._precomputed_signals = None
+        self._pending_signals: Dict[str, Signal] = {}
+        self._interval_roll_bps = pd.Series(dtype=float)
         
         # Callbacks
         self.on_bar_callback: Optional[Callable] = None
@@ -157,6 +172,7 @@ class BacktestEngine:
         """
         self.is_running = True
         self.portfolio.reset()
+        self._pending_signals = {}
         
         # Determine symbols to trade
         symbols = symbols or list(self.data.data.keys())
@@ -166,6 +182,39 @@ class BacktestEngine:
         
         # Set strategy data
         self.strategy.set_data(self.data)
+        try:
+            self._precomputed_signals = self.strategy.generate_signals()
+        except Exception:
+            # Strategies that are genuinely event-driven may implement on_bar
+            # without implementing a vector signal frame.
+            self._precomputed_signals = None
+
+        dates = pd.DatetimeIndex(data_iter._dates)
+        # Strict roll completeness applies only to intervals with exposure.
+        # Signals execute on the next bar, so the validation path is shifted
+        # by one bar as well.  Unknown on_bar strategies remain conservative.
+        validation_positions = pd.Series(1.0, index=dates)
+        if self._precomputed_signals is not None and not getattr(self._precomputed_signals, "empty", True):
+            precomputed = self._precomputed_signals.copy()
+            precomputed.index = pd.to_datetime(precomputed.index)
+            if isinstance(precomputed, pd.DataFrame) and "target_position" in precomputed.columns:
+                targets = pd.to_numeric(precomputed["target_position"], errors="coerce").reindex(dates).ffill().fillna(0.0)
+            elif isinstance(precomputed, pd.DataFrame) and "signal" in precomputed.columns:
+                targets = instructions_to_target_positions(precomputed["signal"].reindex(dates).fillna(0.0))
+            elif isinstance(precomputed, pd.Series):
+                targets = instructions_to_target_positions(precomputed.reindex(dates).fillna(0.0))
+            else:
+                instruction_columns = [
+                    instructions_to_target_positions(precomputed[column].reindex(dates).fillna(0.0)).abs()
+                    for column in precomputed.columns
+                ]
+                targets = pd.concat(instruction_columns, axis=1).max(axis=1) if instruction_columns else pd.Series(0.0, index=dates)
+            validation_positions = targets.shift(1).fillna(0.0)
+        self._interval_roll_bps = interval_roll_bps(
+            dates,
+            validation_positions,
+            self.roll_spec,
+        )
         
         if verbose:
             print(f"Starting backtest: {self.strategy.name}")
@@ -194,15 +243,19 @@ class BacktestEngine:
         for symbol, data in bar_data.items():
             if 'close_price' in data:
                 prices[symbol] = data['close_price']
-                
+
+        # Roll accrues over the preceding interval on positions that were held
+        # before today's execution.  The roll series has already been strictly
+        # validated in ``run``.
+        roll_bps = float(self._interval_roll_bps.get(date, 0.0))
+        self.portfolio.apply_roll_bps(roll_bps, date)
+
         # Update portfolio prices
         self.portfolio.update_prices(prices, date)
-        
-        # Generate signals from strategy
-        signals = self._generate_signals(bar_data, date)
-        
-        # Process signals into orders
-        for symbol, signal in signals.items():
+
+        # Execute the prior bar's instructions at today's mark.  This removes
+        # same-close look-ahead from the event-driven mode.
+        for symbol, signal in self._pending_signals.items():
             if signal is None:
                 continue
                 
@@ -226,50 +279,58 @@ class BacktestEngine:
                 
                 # Execute order immediately at current price
                 self.portfolio.execute_order(order, current_price, date)
-                
+
+        # Today's signal becomes tomorrow's pending instruction.
+        self._pending_signals = self._generate_signals(bar_data, date)
+
         # Record portfolio state
         self.portfolio.record_state(date)
         
     def _generate_signals(self, bar_data: Dict[str, Dict], date: datetime) -> Dict[str, Signal]:
         """Generate trading signals from strategy"""
         signals = {}
-        
-        # Try vectorized approach first
-        try:
-            # Get full signals from strategy
-            signal_df = self.strategy.generate_signals()
-            
-            # Find signal for current date
-            if signal_df is not None and not signal_df.empty:
-                # Find closest date
-                dates = signal_df.index
-                idx = dates.searchsorted(date)
-                
-                if idx < len(dates) and dates[idx] == date:
-                    signal_value = signal_df.iloc[idx]
-                elif idx > 0:
-                    signal_value = signal_df.iloc[idx - 1]
-                else:
-                    signal_value = 0
-                    
-                # Convert to signal for each symbol
-                for symbol in bar_data.keys():
-                    if isinstance(signal_value, pd.Series):
-                        sig = signal_value.get(symbol, 0)
+
+        signal_df = self._precomputed_signals
+        if signal_df is not None and not getattr(signal_df, "empty", True):
+            signal_df = signal_df.copy()
+            signal_df.index = pd.to_datetime(signal_df.index)
+            if date not in signal_df.index:
+                return signals
+            signal_value = signal_df.loc[date]
+            if isinstance(signal_value, pd.DataFrame):
+                signal_value = signal_value.iloc[-1]
+
+            for symbol in bar_data.keys():
+                if isinstance(signal_value, pd.Series):
+                    if "signal" in signal_value:
+                        raw = signal_value["signal"]
+                    elif symbol in signal_value:
+                        raw = signal_value[symbol]
                     else:
-                        sig = signal_value
-                        
-                    if sig == SignalType.BUY.value:
-                        signals[symbol] = Signal(symbol=symbol, signal_type=SignalType.BUY, 
-                                               timestamp=date, price=bar_data[symbol].get('close_price'))
-                    elif sig == SignalType.SELL.value:
-                        signals[symbol] = Signal(symbol=symbol, signal_type=SignalType.SELL,
-                                                timestamp=date, price=bar_data[symbol].get('close_price'))
-                        
-        except Exception as e:
-            # Fallback to event-driven approach
-            pass
-            
+                        raw = signal_value.iloc[0] if len(signal_value) else 0
+                else:
+                    raw = signal_value
+                mapping = {
+                    SignalType.BUY.value: SignalType.BUY,
+                    SignalType.SELL.value: SignalType.SELL,
+                    SignalType.CLOSE_LONG.value: SignalType.CLOSE_LONG,
+                    SignalType.CLOSE_SHORT.value: SignalType.CLOSE_SHORT,
+                }
+                signal_type = mapping.get(raw)
+                if signal_type is not None:
+                    signals[symbol] = Signal(
+                        symbol=symbol,
+                        signal_type=signal_type,
+                        timestamp=date,
+                        price=bar_data[symbol].get("close_price"),
+                    )
+            return signals
+
+        # Genuine event-driven strategy fallback.
+        for symbol, bar in bar_data.items():
+            signal = self.strategy.on_bar(bar, symbol)
+            if signal is not None:
+                signals[symbol] = signal
         return signals
         
     def _get_action_from_signal(self, signal: Signal, symbol: str, current_price: float) -> Optional[Order]:
@@ -283,6 +344,8 @@ class BacktestEngine:
             # Check if we already have a long position
             if position and position.side == 1:
                 return None  # Already long
+            if position and position.side == -1:
+                quantity = position.quantity
             return Order(
                 symbol=symbol,
                 side=OrderSide.BUY,
@@ -375,20 +438,40 @@ class BacktestEngine:
         # Create returns series
         equity = equity_df['equity']
         returns = equity.pct_change().dropna()
-        
-        # Calculate performance metrics
+
+        symbol = list(self.data.data.keys())[0]
+        marks = self.data.data[symbol]["close_price"].reindex(equity.index).ffill()
+        raw_position_history = self.portfolio.get_position_history_df().reindex(equity.index).fillna(0.0)
+        quantities = (
+            raw_position_history[symbol]
+            if symbol in raw_position_history.columns
+            else pd.Series(0.0, index=equity.index)
+        )
+        position_weights = quantities.mul(marks).div(equity.replace(0.0, np.nan)).fillna(0.0)
+        pnl_vector = build_equity_pnl_vector(
+            equity,
+            instrument=symbol,
+            initial_capital=self.initial_capital,
+            positions=position_weights,
+            marks=marks,
+            roll_pnl=self.portfolio.get_roll_pnl_series(),
+            transaction_cost=self.portfolio.get_transaction_cost_series(),
+            roll_spec=self.roll_spec,
+        )
+        trades_df = build_round_trip_trades(pnl_vector, instrument=symbol)
+        positions_df = self.portfolio.get_positions_summary()
+
+        trade_returns = (
+            pd.to_numeric(trades_df["Return (%)"], errors="coerce").dropna()
+            if not trades_df.empty else pd.Series(dtype=float)
+        )
         perf_metrics = PerformanceMetrics(
             returns=returns,
             equity_curve=equity,
-            initial_capital=self.initial_capital
+            initial_capital=self.initial_capital,
+            trade_returns=trade_returns,
         )
-        
-        # Calculate risk metrics
         risk_metrics = RiskMetrics(returns=returns)
-        
-        # Get trades
-        trades_df = self.portfolio.get_trades_df()
-        positions_df = self.portfolio.get_positions_summary()
         
         # Create result
         self.results = BacktestResult(
@@ -399,6 +482,8 @@ class BacktestEngine:
             returns=returns,
             trades=trades_df,
             positions=positions_df,
+            position_history=raw_position_history,
+            pnl_vector=pnl_vector,
             performance_metrics=perf_metrics,
             risk_metrics=risk_metrics,
             trade_log=self.portfolio.trades,
@@ -437,7 +522,9 @@ class VectorizedBacktestEngine:
                  data: BacktestData,
                  strategy: Union[Strategy, str],
                  initial_capital: float = 100000.0,
-                 commission_rate: float = 0.0):
+                 commission_rate: float = 0.0,
+                 slippage: float = 0.0,
+                 roll_spec: RollSpec = None):
         """
         Initialize vectorized backtest engine
         
@@ -450,6 +537,8 @@ class VectorizedBacktestEngine:
         self.data = data
         self.initial_capital = initial_capital
         self.commission_rate = commission_rate
+        self.slippage = slippage
+        self.roll_spec = roll_spec or RollSpec.none()
         
         # Setup strategy
         if isinstance(strategy, str):
@@ -486,29 +575,45 @@ class VectorizedBacktestEngine:
         # Generate signals
         signals = self.strategy.generate_signals(df)
         
-        # Calculate returns
-        returns = df['close_price'].pct_change()
-        
-        if isinstance(signals, pd.DataFrame) and 'total_strat_pnl' in signals.columns:
-            strategy_returns = signals['total_strat_pnl'].copy()
-            trade_signals = signals['target_position'].diff().abs() if 'target_position' in signals.columns else pd.Series(0, index=df.index)
+        if isinstance(signals, pd.DataFrame) and 'target_position' in signals.columns:
+            target_positions = pd.to_numeric(
+                signals['target_position'], errors='coerce'
+            ).reindex(df.index).ffill().fillna(0.0)
         else:
             sig = signals['signal'] if isinstance(signals, pd.DataFrame) and 'signal' in signals.columns else signals
-            strategy_returns = returns * sig.shift(1)
-            trade_signals = sig.diff().abs()
-            
-        # Apply commission
-        strategy_returns = strategy_returns - (trade_signals * self.commission_rate)
-        
-        # Calculate equity curve
-        equity = (1 + strategy_returns.fillna(0)).cumprod() * self.initial_capital
-        
-        # Calculate metrics
+            target_positions = instructions_to_target_positions(
+                pd.Series(sig, index=df.index)
+            )
+
+        base_returns = None
+        if isinstance(signals, pd.DataFrame) and 'total_strat_pnl' in signals.columns:
+            base_returns = signals['total_strat_pnl']
+
+        pnl_vector = build_return_pnl_vector(
+            df['close_price'],
+            target_positions,
+            instrument=symbol,
+            initial_capital=self.initial_capital,
+            commission_rate=self.commission_rate,
+            slippage=self.slippage,
+            roll_spec=self.roll_spec,
+            base_returns=base_returns,
+        )
+        strategy_returns = pnl_vector['strategy_return']
+        equity = pnl_vector['equity']
+        trades_df = build_round_trip_trades(pnl_vector, instrument=symbol)
+        trade_returns = (
+            pd.to_numeric(trades_df['Return (%)'], errors='coerce').dropna()
+            if not trades_df.empty else pd.Series(dtype=float)
+        )
         perf_metrics = PerformanceMetrics(
             returns=strategy_returns.dropna(),
             equity_curve=equity,
-            initial_capital=self.initial_capital
+            initial_capital=self.initial_capital,
+            trade_returns=trade_returns,
         )
+        risk_metrics = RiskMetrics(returns=strategy_returns.dropna())
+        position_history = pd.DataFrame({symbol: target_positions}, index=df.index)
         
         # Create results
         self.results = BacktestResult(
@@ -517,7 +622,11 @@ class VectorizedBacktestEngine:
             initial_capital=self.initial_capital,
             equity_curve=equity,
             returns=strategy_returns,
+            trades=trades_df,
+            position_history=position_history,
+            pnl_vector=pnl_vector,
             performance_metrics=perf_metrics,
+            risk_metrics=risk_metrics,
             summary=perf_metrics.to_dict()
         )
         
@@ -555,6 +664,9 @@ def run_backtest(data: BacktestData,
     Returns:
         BacktestResult
     """
+    # Safely handle helper kwargs.
+    kwargs.pop('symbol', None)
+    roll_spec = kwargs.pop("roll_spec", None) or RollSpec.none()
     strategy_params = strategy_params or {}
     
     kwargs_for_run = {}
@@ -572,7 +684,9 @@ def run_backtest(data: BacktestData,
             data=data,
             strategy=strategy,
             initial_capital=initial_capital,
-            commission_rate=commission_rate
+            commission_rate=commission_rate,
+            slippage=slippage,
+            roll_spec=roll_spec,
         )
     else:
         engine = BacktestEngine(
@@ -581,6 +695,7 @@ def run_backtest(data: BacktestData,
             initial_capital=initial_capital,
             commission_rate=commission_rate,
             slippage=slippage,
+            roll_spec=roll_spec,
             **kwargs
         )
         

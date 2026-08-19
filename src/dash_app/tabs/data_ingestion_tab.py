@@ -457,6 +457,26 @@ def _resolve_daily_price_symbols(symbol_text: str | None) -> tuple[str, ...]:
             for symbol in symbol_text.split(",")
             if symbol.strip()
         )
+    try:
+        from src.data import dao
+        if hasattr(dao, "reference"):
+            ref = dao.reference
+            if hasattr(ref, "instruments"):
+                res = ref.instruments()
+                df = getattr(res, "data", res)
+                if df is not None and not df.empty and "symbol" in df.columns:
+                    symbols = sorted([str(s) for s in df["symbol"].dropna().unique() if str(s).strip()])
+                    if symbols:
+                        return tuple(symbols)
+            elif hasattr(ref, "active_universe"):
+                res = ref.active_universe(category="daily_prices")
+                df = getattr(res, "data", res)
+                if df is not None and not df.empty and "symbol" in df.columns:
+                    symbols = sorted([str(s) for s in df["symbol"].dropna().unique() if str(s).strip()])
+                    if symbols:
+                        return tuple(symbols)
+    except Exception:
+        pass
     return _DEFAULT_DATASET_SYMBOLS["market.daily_prices"]
 
 

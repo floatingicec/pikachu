@@ -1,3 +1,11 @@
+# -*- coding: utf-8 -*-
+"""
+llm_tab.py — LLM Macro Assistant & Central Bank NLP Tab
+
+Unified LLM chat assistant powered by active LLM Model Profiles,
+multi-provider tool calling, and central bank sentiment analytics.
+"""
+
 import dash
 from dash import html, dcc, dash_table, callback_context
 from dash.dependencies import Input, Output, State
@@ -12,51 +20,153 @@ from src.strategies.central_bank_nlp import (
     load_central_bank_communications,
 )
 from src.core.llm_agent import run_agent, build_messages
-from src.core.llm_providers import build_models_endpoint_url, list_provider_models, load_provider_config
+from src.core.llm_providers import load_provider_config, PROVIDER_MODELS
+from src.core.llm_profiles import (
+    load_profiles,
+    get_active_profile,
+    get_profile,
+    profile_to_provider_config,
+)
+
 
 class LLMState:
     chat_history = []
-    
+
+
 llm_state = LLMState()
+providers = ['openai', 'anthropic', 'deepseek', 'gemini', 'groq', 'ollama', 'litellm', 'minimax', 'custom']
 
-def _build_agent_config(provider, model, temperature, max_tokens, custom_base_url='', custom_api_key='', agent_mode=True, streaming=False):
-    return load_provider_config(
-        provider=provider, model=model, temperature=temperature, max_tokens=max_tokens,
-        custom_base_url=custom_base_url, custom_api_key=custom_api_key, agent_mode=agent_mode, streaming=streaming
-    )
-
-providers = ['litellm', 'openai', 'deepseek', 'anthropic', 'minimax', 'groq', 'ollama', 'custom']
 
 def layout():
+    active_profile = get_active_profile()
+    profiles = load_profiles()
+    profile_options = [{"label": f"⭐ {p['name']}" if p.get('is_default') else p['name'], "value": p['name']} for p in profiles]
+
+    active_provider = active_profile.get("provider", "openai")
+    active_model = active_profile.get("model", "")
+    active_temp = float(active_profile.get("temperature", 0.3))
+    active_max_tokens = int(active_profile.get("max_tokens", 2048))
+    active_base_url = active_profile.get("base_url", "")
+    active_api_key = active_profile.get("api_key", "")
+
     return html.Div([
-        html.H3('🤖 LLM Assistant & NLP'),
+        html.Div([
+            html.H3('🤖 LLM Macro Assistant & NLP', className="text-light font-weight-bold"),
+            html.P(
+                'Interactive quantitative assistant with tool calling and central-bank NLP sentiment. '
+                'Powered by your default LLM Profile.',
+                className="text-muted",
+            ),
+        ], className="mb-3"),
         html.Hr(),
-        
+
         dbc.Tabs([
-            dbc.Tab(label='Chat Assistant', tab_id='tab-chat'),
-            dbc.Tab(label='Central Bank NLP', tab_id='tab-nlp')
+            dbc.Tab(label='💬 Chat Assistant', tab_id='tab-chat'),
+            dbc.Tab(label='🏛️ Central Bank NLP', tab_id='tab-nlp')
         ], id='llm-tabs', active_tab='tab-chat'),
 
         html.Div([
-            html.H5('Chat Settings'),
+            dbc.Card(
+                dbc.CardBody([
+                    dbc.Row([
+                        dbc.Col([
+                            html.Label('⚡ Active LLM Engine Profile', className='small text-uppercase font-weight-bold text-info'),
+                            dcc.Dropdown(
+                                id='llm-profile-selector',
+                                options=profile_options,
+                                value=active_profile.get('name'),
+                                className='text-dark mb-2',
+                                clearable=False,
+                            ),
+                        ], md=8),
+                        dbc.Col([
+                            html.Div([
+                                dcc.Link(
+                                    dbc.Button("⚙️ Manage LLM Profiles", color="secondary", outline=True, size="sm", className="mt-4 w-100"),
+                                    href="/llm-profiles",
+                                ),
+                            ]),
+                        ], md=4),
+                    ], className="mb-2"),
+                    html.Hr(style={"borderColor": "#333"}),
+                    dbc.Row([
+                        dbc.Col([
+                            html.Label('Provider', className='small text-muted'),
+                            dcc.Dropdown(
+                                id='llm-provider',
+                                options=[{'label': p.upper(), 'value': p} for p in providers],
+                                value=active_provider,
+                                className='text-dark',
+                            ),
+                        ], md=4),
+                        dbc.Col([
+                            html.Label('Model', className='small text-muted'),
+                            dbc.Input(id='llm-model', value=active_model, type='text'),
+                        ], md=4),
+                        dbc.Col([
+                            html.Label('Temperature', className='small text-muted'),
+                            dcc.Slider(id='llm-temp', min=0.0, max=1.5, value=active_temp, step=0.05, marks={0.0: "0.0", 0.7: "0.7", 1.5: "1.5"}),
+                        ], md=4),
+                    ], className='mb-3'),
+                    dbc.Row([
+                        dbc.Col([
+                            html.Label('Max Tokens', className='small text-muted'),
+                            dbc.Input(id='llm-max-tokens', type='number', min=128, max=32768, step=128, value=active_max_tokens),
+                        ], md=4),
+                        dbc.Col([
+                            html.Label('API Key Override (Optional)', className='small text-muted'),
+                            dbc.Input(id='llm-api-key', type='password', value=active_api_key, placeholder='sk-... (leave blank to use .env)'),
+                        ], md=4),
+                        dbc.Col([
+                            html.Label('Base URL (Optional)', className='small text-muted'),
+                            dbc.Input(id='llm-base-url', type='text', value=active_base_url, placeholder='https://...'),
+                        ], md=4),
+                    ], className='mb-2'),
+                ]),
+                className="shadow-sm border-0 mb-3",
+                style={"backgroundColor": "#1e1e1e", "borderRadius": "8px"},
+            ),
+            html.Div(
+                id='llm-chat-display',
+                style={'height': '420px', 'overflowY': 'scroll', 'padding': '15px', 'backgroundColor': '#141414', 'border': '1px solid #333', 'borderRadius': '8px'},
+                className="mb-3",
+            ),
             dbc.Row([
-                dbc.Col([html.Label('Provider'), dcc.Dropdown(id='llm-provider', options=[{'label': p, 'value': p} for p in providers], value='openai', className='text-dark')], md=4),
-                dbc.Col([html.Label('Model (optional)'), dbc.Input(id='llm-model', value='', type='text')], md=4),
-                dbc.Col([html.Label('Temperature'), dcc.Slider(id='llm-temp', min=0.0, max=1.5, value=0.3, step=0.05)], md=4)
-            ], className='mb-3'),
-            dbc.Row([
-                dbc.Col([html.Label('Max Tokens'), dbc.Input(id='llm-max-tokens', type='number', min=128, max=8192, step=128, value=2048)], md=4)
-            ], className='mb-4'),
-            html.Div(id='llm-chat-display', style={'height': '400px', 'overflowY': 'scroll', 'padding': '10px', 'border': '1px solid #444', 'borderRadius': '5px'}),
-            dbc.Row([
-                dbc.Col([dbc.Input(id='llm-chat-input', placeholder='Enter your message...', type='text')], width=9),
-                dbc.Col([dbc.Button('Send', id='llm-send-btn', color='primary', className='w-100')], width=1),
-                dbc.Col([dbc.Button('Clear Chat', id='llm-clear-chat-btn', color='danger', className='w-100')], width=2)
-            ], className='mt-3')
+                dbc.Col([dbc.Input(id='llm-chat-input', placeholder='Ask about market macro, FX rates, yields, or scenario impacts...', type='text')], width=9),
+                dbc.Col([dbc.Button('🚀 Send', id='llm-send-btn', color='primary', className='w-100')], width=1),
+                dbc.Col([dbc.Button('🗑️ Clear', id='llm-clear-chat-btn', color='danger', outline=True, className='w-100')], width=2),
+            ], className='mt-2'),
         ], id='llm-chat-container'),
 
         html.Div(id='llm-nlp-container', style={'display': 'none'})
     ])
+
+
+@app.callback(
+    [
+        Output('llm-provider', 'value'),
+        Output('llm-model', 'value'),
+        Output('llm-temp', 'value'),
+        Output('llm-max-tokens', 'value'),
+        Output('llm-api-key', 'value'),
+        Output('llm-base-url', 'value'),
+    ],
+    [Input('llm-profile-selector', 'value')],
+    prevent_initial_call=True,
+)
+def switch_profile_in_chat(profile_name):
+    if not profile_name:
+        return dash.no_update
+    p = get_profile(profile_name) or get_active_profile()
+    return (
+        p.get("provider", "openai"),
+        p.get("model", ""),
+        float(p.get("temperature", 0.3)),
+        int(p.get("max_tokens", 2048)),
+        p.get("api_key", ""),
+        p.get("base_url", ""),
+    )
+
 
 @app.callback(
     [Output('llm-chat-container', 'style'), Output('llm-nlp-container', 'style'), Output('llm-nlp-container', 'children')],
@@ -124,14 +234,23 @@ def switch_llm_tab(active_tab):
     else:
         return {'display': 'block'}, {'display': 'none'}, dash.no_update
 
+
 @app.callback(
     Output('llm-chat-display', 'children'),
     [Input('llm-send-btn', 'n_clicks'), Input('llm-clear-chat-btn', 'n_clicks')],
-    [State('llm-provider', 'value'), State('llm-model', 'value'), State('llm-temp', 'value'),
-     State('llm-chat-input', 'value'), State('llm-max-tokens', 'value')],
+    [
+        State('llm-provider', 'value'),
+        State('llm-model', 'value'),
+        State('llm-temp', 'value'),
+        State('llm-chat-input', 'value'),
+        State('llm-max-tokens', 'value'),
+        State('llm-api-key', 'value'),
+        State('llm-base-url', 'value'),
+        State('llm-profile-selector', 'value'),
+    ],
     prevent_initial_call=False
 )
-def handle_llm_chat(send_clicks, clear_clicks, provider, model, temp, chat_input, max_tokens):
+def handle_llm_chat(send_clicks, clear_clicks, provider, model, temp, chat_input, max_tokens, api_key_override, base_url_override, profile_name):
     ctx = callback_context
     triggered_id = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else None
 
@@ -140,23 +259,62 @@ def handle_llm_chat(send_clicks, clear_clicks, provider, model, temp, chat_input
     elif triggered_id == 'llm-send-btn' and chat_input:
         llm_state.chat_history.append({'role': 'user', 'content': chat_input})
         try:
-            config = _build_agent_config(
-                provider=provider or 'openai', model=model or '', temperature=float(temp or 0.3), max_tokens=int(max_tokens or 2048), streaming=False
+            # Build config based on form, falling back to active profile
+            active_p = (get_profile(profile_name) if profile_name else None) or get_active_profile()
+            prov = provider or active_p.get("provider", "openai")
+            mod = model or active_p.get("model", "") or PROVIDER_MODELS.get(prov, [""])[0]
+            temperature = float(temp if temp is not None else active_p.get("temperature", 0.3))
+            max_toks = int(max_tokens if max_tokens is not None else active_p.get("max_tokens", 2048))
+            custom_url = base_url_override or active_p.get("base_url", "")
+            custom_key = api_key_override or active_p.get("api_key", "")
+
+            config = load_provider_config(
+                provider=prov,
+                model=mod,
+                temperature=temperature,
+                max_tokens=max_toks,
+                custom_base_url=custom_url,
+                custom_api_key=custom_key,
+                agent_mode=True,
+                streaming=False,
             )
-            if not config.api_key and (provider or 'openai') not in ('ollama', 'custom'):
-                llm_state.chat_history.append({'role': 'assistant', 'content': f'⚠️ No API key found in environment for {provider}. Set API key to enable live LLM responses.'})
+            if custom_key:
+                config.api_key = custom_key
+            if custom_url:
+                config.base_url = custom_url
+
+            if not config.api_key and prov not in ('ollama', 'custom'):
+                llm_state.chat_history.append({
+                    'role': 'assistant',
+                    'content': f'⚠️ No API key found for {prov.upper()} in profile or environment. Paste your API key or configure it in LLM Profile Manager.'
+                })
             else:
                 messages = build_messages(llm_state.chat_history[:-1] + [{'role': 'user', 'content': chat_input}], config)
-                text, _ = run_agent(messages, config)
-                llm_state.chat_history.append({'role': 'assistant', 'content': text})
+                text, tool_calls = run_agent(messages, config)
+                tool_note = f"\n\n*(Executed {len(tool_calls)} tool calls: {', '.join(tc.name for tc in tool_calls)})*" if tool_calls else ""
+                llm_state.chat_history.append({'role': 'assistant', 'content': text + tool_note})
         except Exception as e:
-            llm_state.chat_history.append({'role': 'assistant', 'content': f'LLM error: {e}'})
+            llm_state.chat_history.append({'role': 'assistant', 'content': f'❌ LLM error: {e}'})
 
     chat_display = []
     for msg in llm_state.chat_history:
         if msg['role'] == 'user':
-            chat_display.append(dbc.Alert(msg['content'], color='primary', className='ms-auto', style={'width': '75%', 'textAlign': 'right'}))
+            chat_display.append(
+                dbc.Alert(
+                    msg['content'],
+                    color='primary',
+                    className='ms-auto mb-2 text-white',
+                    style={'width': '80%', 'backgroundColor': '#0d6efd', 'borderRadius': '12px 12px 2px 12px'},
+                )
+            )
         else:
-            chat_display.append(dbc.Alert(dcc.Markdown(msg['content']), color='secondary', className='me-auto', style={'width': '90%', 'textAlign': 'left'}))
+            chat_display.append(
+                dbc.Alert(
+                    dcc.Markdown(msg['content']),
+                    color='secondary',
+                    className='me-auto mb-2',
+                    style={'width': '92%', 'backgroundColor': '#212529', 'borderColor': '#373b3e', 'borderRadius': '12px 12px 12px 2px'},
+                )
+            )
 
     return chat_display

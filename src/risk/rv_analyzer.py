@@ -529,17 +529,24 @@ class RVAnalyzer:
             logger.error(f"[rv_analyzer] PCA error: {e}")
             return {}
 
+    TABLE_WHITELIST = {
+        "fx_carry_analysis", "macro_cycle_scores", "macro_monitor_history",
+        "equity_market_history", "fx_forwards", "daily_prices", "rates_curves"
+    }
+
     def compute_pair_cointegration(self, pair1: str, pair2: str, table: str = "fx_carry_analysis", col: str = "carry_bps") -> Dict:
         """
         Test cointegration between two assets/metrics and calculate mean-reversion half-life.
         """
+        if table not in self.TABLE_WHITELIST or ";" in table or "--" in table or " " in table:
+            return {"error": f"Table '{table}' is not in whitelist"}
+            
         if not HAS_DUCKDB or not HAS_ADVANCED_STATS:
             return {"error": "Missing stats libraries"}
             
         con = self.get_duckdb()
         try:
             # Query the target table
-            # Assuming schema has date column (analysis_date or val_date etc.)
             date_col = "analysis_date" if "carry" in table else "date"
             
             query = f"""
@@ -550,7 +557,7 @@ class RVAnalyzer:
             """
             df = con.sql(query).df()
             if df.empty:
-                return {}
+                return {"error": "No data found"}
                 
             pivot = df.pivot(index='dt', columns='pair', values='val').dropna()
             if len(pivot) < 50:
@@ -603,7 +610,7 @@ class RVAnalyzer:
             }
         except Exception as e:
             logger.error(f"[rv_analyzer] Cointegration error: {e}")
-            return {}
+            return {"error": str(e)}
     
     def __del__(self):
         if hasattr(self, 'duckdb') and self.duckdb is not None:

@@ -6,7 +6,7 @@ Defines the state-machine graph for multi-round tool execution and LLM reasoning
 Fully compatible with the existing multi-provider abstractions.
 """
 
-from typing import Any, Dict, List, Literal, Tuple, TypedDict
+from typing import Any, Dict, List, Literal, Optional, Tuple, TypedDict
 from langgraph.graph import StateGraph, START, END
 from src.core.llm_tools import ToolCall, ToolResult, get_registry
 from src.core.llm_providers import (
@@ -126,14 +126,26 @@ workflow.add_edge("execute_tools", "call_model")
 agent_graph = workflow.compile()
 
 
+def _resolve_config(config: Optional[ProviderConfig] = None) -> ProviderConfig:
+    if config is not None:
+        return config
+    try:
+        from src.core.llm_profiles import get_active_profile, profile_to_provider_config
+        return profile_to_provider_config(get_active_profile())
+    except Exception:
+        return load_provider_config(provider="openai", model="gpt-4o")
+
+
 def run_agent_graph(
     messages: List[Dict[str, Any]],
-    config: ProviderConfig,
+    config: Optional[ProviderConfig] = None,
 ) -> Tuple[str, List[ToolCall]]:
     """
     Runner helper wrapping the compiled LangGraph execution.
+    If config is omitted, automatically uses the active engine from LLM_Profile.
     Returns (final_text, all_tool_calls_made).
     """
+    config = _resolve_config(config)
     initial_state: AgentGraphState = {
         "messages": list(messages),
         "config": config,
@@ -148,11 +160,13 @@ def run_agent_graph(
 
 def run_agent_graph_stream(
     messages: List[Dict[str, Any]],
-    config: ProviderConfig,
+    config: Optional[ProviderConfig] = None,
 ):
     """
     Generator yielding step updates from LangGraph tool loop execution.
+    If config is omitted, automatically uses the active engine from LLM_Profile.
     """
+    config = _resolve_config(config)
     initial_state: AgentGraphState = {
         "messages": list(messages),
         "config": config,

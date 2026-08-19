@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright
 
 def test_routes():
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(headless=True, channel="msedge")
         try:
             page = browser.new_page()
             print("Going to http://127.0.0.1:8050/ ...")
@@ -49,4 +49,5 @@ def test_routes():
         finally:
             browser.close()
 
-test_routes()
+if __name__ == "__main__":
+    test_routes()

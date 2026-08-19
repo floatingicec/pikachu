@@ -104,22 +104,57 @@ class PortfolioBacktester:
         self.trades.append(specs)
 
     def _load_ticker_data(self, ticker: str):
-        """Load one canonical price/rate series into the in-memory cache."""
-        canonical_ticker = self._dao.reference.resolve_canonical(ticker) if hasattr(self._dao, 'reference') else ticker
-        res = self._dao.market.history(
-            symbols=(ticker,),
-            start=self.start_date,
-            end=self.end_date,
-            fields=("close_price",),
-            policy=AccessPolicy.ANALYSIS,
-        )
-        frame = res.data if res.data is not None and not res.data.empty else pd.DataFrame()
-        matched_col = ticker if ticker in frame.columns else (canonical_ticker if canonical_ticker in frame.columns else None)
-        if matched_col is None:
-            # Fallback if ticker slice is missing in canonical history mock
+        """Load one canonical price/rate series into the in-memory cache with alias fallback."""
+        alias_candidates = [ticker]
+        if hasattr(self._dao, 'reference') and hasattr(self._dao.reference, 'resolve_canonical'):
+            try:
+                canonical = self._dao.reference.resolve_canonical(ticker)
+                if canonical and canonical not in alias_candidates:
+                    alias_candidates.append(canonical)
+            except Exception:
+                pass
+
+        fallback_map = {
+            'USOSFR2 Curncy': ['USSW2 Curncy', 'USGG2YR Index', 'USGG2Y Index'],
+            'USOSFR5 Curncy': ['USSW5 Curncy', 'USGG5YR Index', 'USGG5Y Index'],
+            'USOSFR10 Curncy': ['USSW10 Curncy', 'USGG10YR Index', 'USGG10Y Index'],
+            'USOSFR30 Curncy': ['USSW30 Curncy', 'USGG30YR Index', 'USGG30Y Index'],
+            'US0003M Index': ['USGG3M Index', 'USGG3MYR Index'],
+        }
+        for alt in fallback_map.get(ticker, []):
+            if alt not in alias_candidates:
+                alias_candidates.append(alt)
+
+        frame = pd.DataFrame()
+        used_sym = None
+        for sym in alias_candidates:
+            try:
+                res = self._dao.market.history(
+                    symbols=(sym,),
+                    start=self.start_date,
+                    end=self.end_date,
+                    fields=("close_price",),
+                    policy=AccessPolicy.ANALYSIS,
+                )
+                if getattr(res, "data", None) is not None and not getattr(res.data, "empty", True):
+                    frame = res.data
+                    used_sym = sym
+                    break
+                elif hasattr(res, "require_usable"):
+                    frame = res.require_usable()
+                    if frame is not None and not frame.empty:
+                        used_sym = sym
+                        break
+            except Exception as exc:
+                if sym == ticker and ticker not in fallback_map:
+                    raise exc
+                continue
+
+        if frame is None or getattr(frame, "empty", True):
             self.data_cache[ticker] = {}
             return
-            
+
+        matched_col = used_sym if used_sym in frame.columns else (ticker if ticker in frame.columns else frame.columns[0])
         series = pd.to_numeric(frame[matched_col], errors="coerce").dropna()
         self.data_cache[ticker] = {
             timestamp.date(): float(value)
@@ -198,7 +233,7 @@ class PortfolioBacktester:
         notional = t.get('notional', 1_000_000.0)
         adv = t.get('adv', 500_000_000.0) # Default $500M Average Daily Volume
         asset_vol = t.get('daily_vol', 0.005) # Default 0.5% daily volatility
-        gamma = t.get('impact_gamma', 0.5)
+        gamma = t.get('impact_gamma', 0.5 if 'adv' in t else 0.0)
         
         market_impact_bps = gamma * asset_vol * math.sqrt(max(0.0, notional) / max(1.0, adv)) * 10000.0
         total_cost_factor = (slippage_bps + (bid_ask_bps / 2.0) + market_impact_bps) / 10000.0
@@ -228,7 +263,11 @@ class PortfolioBacktester:
 
         # Trigger Auto-Roll if threshold met
         rolled_today = False
-        if roll_policy in ('auto_roll', 'constant_maturity') and days_to_expiry <= roll_days_threshold and d < self.end_date:
+        should_roll = (
+            roll_policy == 'constant_maturity'
+            or (roll_policy == 'auto_roll' and days_to_expiry <= roll_days_threshold)
+        )
+        if should_roll and d < self.end_date:
             rolled_today = True
             old_contract_rate = active_contract_rate
             old_expiry = active_expiry
@@ -288,7 +327,13 @@ class PortfolioBacktester:
         cost_adjustment = spot * total_cost_factor * (1.0 if direction == 'long' else -1.0)
         effective_contract_rate = active_contract_rate + cost_adjustment
         
-        npv = (forward_rate - effective_contract_rate) * t['notional'] * discount_factor
+        direction_factor = 1.0 if direction == 'long' else -1.0
+        npv = direction_factor * (forward_rate - effective_contract_rate) * t['notional'] * discount_factor
+        roll_execution_pnl = (
+            -spot * ((roll_cost_bps + market_impact_bps) / 10000.0) * t['notional'] * discount_factor
+            if rolled_today
+            else 0.0
+        )
         
         return {
             'spot': spot,
@@ -300,6 +345,7 @@ class PortfolioBacktester:
             'effective_contract_rate': effective_contract_rate,
             'market_impact_bps': market_impact_bps,
             'npv': npv,
+            'roll_execution_pnl': roll_execution_pnl,
             'rolled_today': rolled_today,
             'roll_count': len(t.get('_roll_history', []))
         }
@@ -439,17 +485,31 @@ class PortfolioBacktester:
         ql_expiry = ql.Date(t['expiry'].day, t['expiry'].month, t['expiry'].year)
         dc = ql.Actual365Fixed()
         tau = dc.yearFraction(ql_d, ql_expiry)
-        
+
         calc_fut = spot * math.exp((rf_rate - t.get('div_yield', 0.015)) * tau)
         price = market_fut if market_fut is not None else calc_fut
-        npv = (price - t['entry_price']) * t['multiplier']
+
+        num_contracts = t.get('num_contracts', 1)
+        multiplier = t.get('multiplier', 1.0)
+        tick_size = t.get('tick_size', 0.25)
+
+        total_notional = spot * multiplier * num_contracts
+        initial_margin_total = t.get('initial_margin', 0.0) * num_contracts
+        cost_of_carry = spot * (math.exp((rf_rate - t.get('div_yield', 0.015)) * tau) - 1.0)
+        ticks_gained = (price - t['entry_price']) / tick_size if tick_size else 0.0
+        npv = (price - t['entry_price']) * multiplier * num_contracts
         
         return {
             'spot': spot,
             'rf': rf_rate,
             'tau': tau,
             'price': price,
-            'npv': npv
+            'npv': npv,
+            'total_notional': total_notional,
+            'initial_margin_total': initial_margin_total,
+            'cost_of_carry': cost_of_carry,
+            'ticks_gained': ticks_gained,
+            'num_contracts': num_contracts,
         }
 
     # -------------------------------------------------------------------------
@@ -539,14 +599,19 @@ class PortfolioBacktester:
             curr = self.results[trade_id][d]
             
             if i == 0:
-                curr['daily_pnl'] = 0.0
                 if t_type == 'fx':
+                    initial_roll = float(curr.get('roll_execution_pnl', 0.0))
+                    curr['daily_pnl'] = initial_roll
                     curr['pnl_spot'] = curr['pnl_carry'] = curr['pnl_shift'] = curr['pnl_residual'] = 0.0
+                    curr['pnl_roll'] = initial_roll
                 elif t_type == 'swap':
+                    curr['daily_pnl'] = 0.0
                     curr['pnl_shift'] = curr['pnl_rolldown'] = curr['pnl_decay'] = curr['pnl_residual'] = 0.0
                 elif t_type == 'future':
+                    curr['daily_pnl'] = 0.0
                     curr['pnl_spot'] = curr['pnl_rate'] = curr['pnl_time'] = curr['pnl_residual'] = 0.0
                 elif t_type == 'option':
+                    curr['daily_pnl'] = 0.0
                     curr['pnl_delta'] = curr['pnl_gamma'] = curr['pnl_vega'] = curr['pnl_theta'] = curr['pnl_rho'] = curr['pnl_residual'] = 0.0
             else:
                 prev_d = dates[i-1]
@@ -555,19 +620,26 @@ class PortfolioBacktester:
                 curr['daily_pnl'] = total_pnl
                 
                 if t_type == 'fx':
-                    pnl_spot = (curr['spot'] - prev['spot']) * t['notional']
+                    direction_factor = 1.0 if t.get('direction', 'long').lower() == 'long' else -1.0
+                    pnl_spot = direction_factor * (curr['spot'] - prev['spot']) * t['notional']
                     
                     pip_scale = t.get('pip_scale', 10000.0)
                     
                     pts_prev_curve_curr_tenor = prev['p1m'] + (prev['p3m'] - prev['p1m']) * (curr['days_to_expiry'] - 30) / (90 - 30)
-                    pnl_carry = ((pts_prev_curve_curr_tenor - prev['pts']) / pip_scale) * t['notional']
+                    pnl_carry = direction_factor * ((pts_prev_curve_curr_tenor - prev['pts']) / pip_scale) * t['notional']
                     
-                    pnl_shift = ((curr['pts'] - pts_prev_curve_curr_tenor) / pip_scale) * t['notional']
+                    pnl_shift = direction_factor * ((curr['pts'] - pts_prev_curve_curr_tenor) / pip_scale) * t['notional']
+                    pnl_roll = float(curr.get('roll_execution_pnl', 0.0))
                     
                     curr['pnl_spot'] = pnl_spot
                     curr['pnl_carry'] = pnl_carry
                     curr['pnl_shift'] = pnl_shift
-                    curr['pnl_residual'] = total_pnl - (pnl_spot + pnl_carry + pnl_shift)
+                    curr['pnl_roll'] = pnl_roll
+                    if curr.get('rolled_today', False):
+                        curr['daily_pnl'] = pnl_spot + pnl_carry + pnl_shift + pnl_roll
+                        curr['pnl_residual'] = 0.0
+                    else:
+                        curr['pnl_residual'] = total_pnl - (pnl_spot + pnl_carry + pnl_shift)
                     
                 elif t_type == 'swap':
                     if curr['maturity'] >= 10.0:
@@ -676,20 +748,113 @@ class PortfolioBacktester:
         for d in dates:
             day_pnl = 0.0
             day_npv = 0.0
+            day_roll_pnl = 0.0
             details = {}
             for t in self.trades:
                 t_id = t['trade_id']
                 if d in self.results[t_id]:
                     day_pnl += self.results[t_id][d]['daily_pnl']
                     day_npv += self.results[t_id][d]['npv']
+                    day_roll_pnl += self.results[t_id][d].get('pnl_roll', 0.0)
                     details[t_id] = self.results[t_id][d]
             aggregated.append({
                 'date': d,
                 'portfolio_npv': day_npv,
                 'portfolio_pnl': day_pnl,
+                'portfolio_roll_pnl': day_roll_pnl,
                 'details': details
             })
         return aggregated
+
+    def get_pnl_vector(
+        self,
+        *,
+        initial_capital: float = 0.0,
+        reporting_currency: str = 'USD',
+    ) -> pd.DataFrame:
+        """Export instrument attribution through the canonical daily schema.
+
+        The pricers retain their native P&L units.  ``daily_fx_conversion_pnl``
+        is therefore zero unless a reporting-currency conversion layer is
+        explicitly added by a caller.
+        """
+        native_currencies = set()
+        for trade in self.trades:
+            trade_type = trade.get('trade_type', '').lower()
+            if trade_type == 'fx':
+                pair = str(trade.get('spot_ticker', '')).upper().replace('/', '')[:6]
+                if len(pair) == 6:
+                    native_currencies.add(pair[3:6])
+            else:
+                native_currencies.add(str(trade.get('currency', 'USD')).upper())
+        requested_currency = str(reporting_currency or 'NATIVE').upper()
+        conversion_required = (
+            requested_currency != 'NATIVE'
+            and (len(native_currencies) != 1 or requested_currency not in native_currencies)
+        )
+        data_status = 'NATIVE_UNCONVERTED' if conversion_required else 'COMPLETE'
+        rows = []
+        cumulative = 0.0
+        for aggregate in self.get_aggregated_results():
+            spot = carry = curve = roll = residual = 0.0
+            signed_notional = 0.0
+            for trade in self.trades:
+                detail = aggregate['details'].get(trade['trade_id'])
+                if not detail:
+                    continue
+                trade_type = trade['trade_type'].lower()
+                if trade_type == 'fx':
+                    spot += detail.get('pnl_spot', 0.0)
+                    carry += detail.get('pnl_carry', 0.0)
+                    curve += detail.get('pnl_shift', 0.0)
+                    roll += detail.get('pnl_roll', 0.0)
+                    signed_notional += (
+                        1.0 if trade.get('direction', 'long').lower() == 'long' else -1.0
+                    ) * trade.get('notional', 0.0)
+                elif trade_type == 'swap':
+                    curve += detail.get('pnl_shift', 0.0)
+                    carry += detail.get('pnl_rolldown', 0.0) + detail.get('pnl_decay', 0.0)
+                elif trade_type == 'future':
+                    spot += detail.get('pnl_spot', 0.0)
+                    curve += detail.get('pnl_rate', 0.0)
+                    carry += detail.get('pnl_time', 0.0)
+                elif trade_type == 'option':
+                    spot += detail.get('pnl_delta', 0.0) + detail.get('pnl_gamma', 0.0)
+                    curve += detail.get('pnl_vega', 0.0) + detail.get('pnl_rho', 0.0)
+                    carry += detail.get('pnl_theta', 0.0)
+                residual += detail.get('pnl_residual', 0.0)
+
+            total = float(aggregate['portfolio_pnl'])
+            explained = spot + carry + curve + roll + residual
+            residual += total - explained
+            cumulative += total
+            equity = float(initial_capital) + cumulative
+            rows.append({
+                'date': pd.Timestamp(aggregate['date']),
+                'instrument': 'PORTFOLIO',
+                'position': signed_notional,
+                'mark': float(aggregate['portfolio_npv']),
+                'daily_spot_pnl': spot,
+                'daily_carry_pnl': carry,
+                'daily_curve_pnl': curve,
+                'daily_roll_pnl': roll,
+                'daily_transaction_cost': 0.0,
+                'daily_fx_conversion_pnl': 0.0,
+                'daily_residual_pnl': residual,
+                'daily_total_pnl': total,
+                'cumulative_total_pnl': cumulative,
+                'equity': equity,
+                'strategy_return': total / (equity - total) if (equity - total) else 0.0,
+                'data_status': data_status,
+                'roll_source': 'portfolio_pricers',
+                'native_currency': ','.join(sorted(native_currencies)) or 'UNKNOWN',
+                'reporting_currency': requested_currency,
+            })
+        if not rows:
+            return pd.DataFrame()
+        frame = pd.DataFrame(rows).set_index('date', drop=False)
+        frame.index.name = 'date_index'
+        return frame
 
     def save_to_csv(self, file_path: str):
         agg = self.get_aggregated_results()

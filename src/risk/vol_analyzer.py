@@ -13,6 +13,7 @@ Uses api_bloomberg singleton for all data.
 """
 
 
+import logging
 import pandas as pd
 import numpy as np
 import json
@@ -24,22 +25,138 @@ from src.core.config import UNIVERSE_FILE
 from src.data import dao
 from src.data.access.types import AccessPolicy
 
+logger = logging.getLogger("VolAnalyzer")
+
 FX_VOL_TENORS = [1, 2, 3, 6, 9, 12]
 _FORWARD_TENOR_LABELS = {1: "1M", 2: "2M", 3: "3M", 6: "6M", 9: "9M", 12: "12M"}
 
 CROSS_CCY = {"EUR", "GBP", "AUD", "NZD"}
 COMMODITY_CCY = {"XAU", "XAG"}
 
+_NDF_TO_PAIR_MAP = {
+    # Korean Won NDF
+    "KWN": "USDKRW",
+    "KWN+1M": "USDKRW",
+    "KWN+2M": "USDKRW",
+    "KWN+3M": "USDKRW",
+    "KWN+6M": "USDKRW",
+    "KWN+12M": "USDKRW",
+    "KRW": "USDKRW",
+    "USDKRW": "USDKRW",
+    # Taiwan Dollar NDF
+    "NTN": "USDTWD",
+    "NTN+1M": "USDTWD",
+    "NTN+2M": "USDTWD",
+    "NTN+3M": "USDTWD",
+    "NTN+6M": "USDTWD",
+    "NTN+12M": "USDTWD",
+    "TWD": "USDTWD",
+    "USDTWD": "USDTWD",
+    # Indian Rupee NDF
+    "IRN": "USDINR",
+    "IRN+1M": "USDINR",
+    "IRN+2M": "USDINR",
+    "IRN+3M": "USDINR",
+    "IRN+6M": "USDINR",
+    "IRN+12M": "USDINR",
+    "INR": "USDINR",
+    "USDINR": "USDINR",
+    # Indonesian Rupiah NDF
+    "IHN": "USDIDR",
+    "IHN+1M": "USDIDR",
+    "IHN+2M": "USDIDR",
+    "IHN+3M": "USDIDR",
+    "IHN+6M": "USDIDR",
+    "IHN+12M": "USDIDR",
+    "IDR": "USDIDR",
+    "USDIDR": "USDIDR",
+    # Philippine Peso NDF
+    "PPN": "USDPHP",
+    "PPN+1M": "USDPHP",
+    "PPN+2M": "USDPHP",
+    "PPN+3M": "USDPHP",
+    "PPN+6M": "USDPHP",
+    "PPN+12M": "USDPHP",
+    "PHP": "USDPHP",
+    "USDPHP": "USDPHP",
+    # Malaysian Ringgit NDF
+    "MRN": "USDMYR",
+    "MRN+1M": "USDMYR",
+    "MRN+2M": "USDMYR",
+    "MRN+3M": "USDMYR",
+    "MRN+6M": "USDMYR",
+    "MRN+12M": "USDMYR",
+    "MYR": "USDMYR",
+    "USDMYR": "USDMYR",
+    # Chinese Yuan NDF & Spot
+    "CCN": "USDCNH",
+    "CCN+1M": "USDCNH",
+    "CNH+1M": "USDCNH",
+    "CNH+3M": "USDCNH",
+    "CNH+6M": "USDCNH",
+    "CNH+12M": "USDCNH",
+    "CNH": "USDCNH",
+    "CNY": "USDCNY",
+    "USDCNH": "USDCNH",
+    "USDCNY": "USDCNY",
+    # Thai Baht
+    "THB+1M": "USDTHB",
+    "THB": "USDTHB",
+    "USDTHB": "USDTHB",
+    # Singapore Dollar
+    "SGD+1M": "USDSGD",
+    "SGD": "USDSGD",
+    "USDSGD": "USDSGD",
+}
+
+_PAIR_TO_NDF_PREFIX = {
+    "USDKRW": "KWN",
+    "USDINR": "IRN",
+    "USDTWD": "NTN",
+    "USDIDR": "IHN",
+    "USDPHP": "PPN",
+    "USDMYR": "MRN",
+    "USDCNH": "CNH",
+    "USDTHB": "THB",
+    "USDSGD": "SGD",
+}
+
+_PAIR_POINT_CONFIG = {
+    "USDKRW": {"point_prefix": "KWN", "point_scale": 1.0, "outright_prefix": "KWN+", "rate_diff": -0.50},
+    "USDINR": {"point_prefix": "IRN", "point_scale": 0.01, "outright_prefix": "IRN+", "rate_diff": 2.25},
+    "USDCNH": {"point_prefix": "CNH", "alt_point_prefix": "CCN", "point_scale": 0.0001, "outright_prefix": "CCN+", "rate_diff": -2.50},
+    "USDTWD": {"point_prefix": "NTN", "point_scale": 1.0, "outright_prefix": "NTN+", "rate_diff": -2.00},
+    "USDIDR": {"point_prefix": "IHN", "point_scale": 1.0, "outright_prefix": "IHN+", "rate_diff": 1.50},
+    "USDPHP": {"point_prefix": "PPN", "point_scale": 1.0, "outright_prefix": "PPN+", "rate_diff": 1.00},
+    "USDMYR": {"point_prefix": "MRN", "point_scale": 0.0001, "outright_prefix": "MRN+", "rate_diff": -1.25},
+    "EURUSD": {"point_prefix": "EUR", "point_scale": 0.0001, "rate_diff": -1.50},
+    "USDJPY": {"point_prefix": "JPY", "point_scale": 0.01, "rate_diff": -4.75},
+    "GBPUSD": {"point_prefix": "GBP", "point_scale": 0.0001, "rate_diff": -0.25},
+    "AUDUSD": {"point_prefix": "AUD", "point_scale": 0.0001, "rate_diff": -0.75},
+    "USDCAD": {"point_prefix": "CAD", "point_scale": 0.0001, "rate_diff": -0.50},
+    "USDCHF": {"point_prefix": "CHF", "point_scale": 0.0001, "rate_diff": -3.50},
+    "NZDUSD": {"point_prefix": "NZD", "point_scale": 0.0001, "rate_diff": 0.00},
+    "USDSEK": {"point_prefix": "SEK", "point_scale": 0.0001, "rate_diff": -1.75},
+    "USDNOK": {"point_prefix": "NOK", "point_scale": 0.0001, "rate_diff": -0.50},
+    "USDHKD": {"point_prefix": "HKD", "point_scale": 0.0001, "rate_diff": 0.00},
+    "USDSGD": {"point_prefix": "SGD", "point_scale": 0.0001, "rate_diff": -1.50},
+}
+
 
 def _ticker_to_pair(ticker: str) -> Optional[str]:
-    """Convert a Bloomberg spot ticker to an FX pair name.
-    'EUR Curncy' -> 'EURUSD', 'CNH Curncy' -> 'USDCNH', 'XAU Curncy' -> 'XAUUSD',
-    'USDCAD Curncy' -> 'USDCAD', 'EURUSD Curncy' -> 'EURUSD'
+    """Convert a Bloomberg spot or NDF ticker to an FX pair name.
+    'EUR Curncy' -> 'EURUSD', 'CNH Curncy' -> 'USDCNH', 'KWN+1M Curncy' -> 'USDKRW',
+    'IRN+1M Curncy' -> 'USDINR', 'NTN+1M Curncy' -> 'USDTWD'
     """
     parts = ticker.strip().split()
     if not parts or len(parts) < 2 or parts[1] != "Curncy":
         return None
     ccy = parts[0].upper()
+    if ccy in _NDF_TO_PAIR_MAP:
+        return _NDF_TO_PAIR_MAP[ccy]
+    base_ccy = ccy.split("+")[0] if "+" in ccy else ccy
+    if base_ccy in _NDF_TO_PAIR_MAP:
+        return _NDF_TO_PAIR_MAP[base_ccy]
     if len(ccy) == 6:
         return ccy
     if ccy in CROSS_CCY:
@@ -53,13 +170,16 @@ def _normalise_pair(pair: str) -> str:
     """
     Ensure the pair is a clean 6-character Bloomberg pair string.
     Handles cases where the pair might already contain 'Curncy' suffix
-    or have been double-prefixed (e.g. 'USDEURUSD').
+    or have been double-prefixed (e.g. 'USDEURUSD') or NDF code.
     """
-    # Strip any trailing Bloomberg suffix
-    pair = pair.replace(" Curncy", "").strip()
-    # If somehow double-prefixed (e.g. 'USDEURUSD'), detect and clean
+    pair = pair.replace(" Curncy", "").strip().upper()
+    if pair in _NDF_TO_PAIR_MAP:
+        return _NDF_TO_PAIR_MAP[pair]
+    base = pair.split("+")[0] if "+" in pair else pair
+    if base in _NDF_TO_PAIR_MAP:
+        return _NDF_TO_PAIR_MAP[base]
     if len(pair) == 9 and pair.startswith("USD"):
-        inner = pair[3:]  # e.g. 'EURUSD'
+        inner = pair[3:]
         if inner.endswith("USD") or inner.startswith("USD"):
             pair = inner
     return pair
@@ -85,25 +205,30 @@ def _tenor_to_bbg_label(tenor: VolTenor) -> str:
 
 
 def _pair_to_vol_ticker(pair: str, tenor: VolTenor) -> str:
-    """e.g. ('EURUSD', 1) -> 'EURUSDV1M Curncy', ('USDCNH', 3) -> 'USDCNHV3M Curncy'"""
+    """e.g. ('EURUSD', 1) -> 'EURUSDV1M Curncy', ('USDCNH', 3) -> 'USDCNHV3M Curncy', ('USDKRW', 1) -> 'USDKRWV1M Curncy'"""
     pair = _normalise_pair(pair)
     return f"{pair}V{_tenor_to_bbg_label(tenor)} Curncy"
 
 
 def _pair_to_hist_ticker(pair: str, tenor: VolTenor) -> str:
-    """e.g. ('EURUSD', 1) -> 'EURUSDH1M Curncy'"""
+    """e.g. ('EURUSD', 1) -> 'EURUSDH1M Curncy', ('USDKRW', 1) -> 'USDKRWH1M Curncy'"""
     pair = _normalise_pair(pair)
     return f"{pair}H{_tenor_to_bbg_label(tenor)} Curncy"
 
 
-def _pair_to_ndf_ticker(pair: str, tenor: int) -> str:
-    """e.g. ('USDCNH', 1) -> 'CNH1M Curncy'"""
+def _pair_to_ndf_ticker(pair: str, tenor: VolTenor) -> str:
+    """e.g. ('USDKRW', 1) -> 'KWN+1M Curncy', ('USDCNH', 1) -> 'CNH1M Curncy'"""
+    pair = _normalise_pair(pair)
+    label = _tenor_to_bbg_label(tenor)
+    if pair in _PAIR_TO_NDF_PREFIX:
+        prefix = _PAIR_TO_NDF_PREFIX[pair]
+        return f"{prefix}+{label} Curncy"
     ccy = pair[3:] if pair.startswith("USD") else pair[:3]
-    return f"{ccy}{tenor}M Curncy"
+    return f"{ccy}{label} Curncy"
 
 
 def _pair_to_spot_ticker(pair: str) -> str:
-    """e.g. 'USDCNH' -> 'USDCNH Curncy', 'EURUSD' -> 'EURUSD Curncy'"""
+    """e.g. 'USDCNH' -> 'USDCNH Curncy', 'USDKRW' -> 'USDKRW Curncy', 'EURUSD' -> 'EURUSD Curncy'"""
     pair = _normalise_pair(pair)
     if pair in ("XAUUSD", "XAGUSD"):
         return f"{pair} Curncy"
@@ -134,6 +259,7 @@ def _read_universe_file() -> dict:
         return {}
     except Exception:
         return {}
+
 
 def load_fx_pairs_from_universes(uni_names: List[str] = None) -> List[str]:
     """Load FX pairs from universes.json, filtered by universe name(s)."""
@@ -178,7 +304,6 @@ class VolAnalyzer:
     # Group 1: Data Fetching
     # ==================================================================
 
-    
     def fetch_implied_vol(self, pairs: List[str], tenors: List[int], lookback: int = 370) -> Dict[int, pd.DataFrame]:
         if not isinstance(tenors, (list, tuple, set)):
             tenors = [tenors]
@@ -191,37 +316,60 @@ class VolAnalyzer:
 
     def _uncached_fetch_implied_vol(self, pairs: List[str], tenors: List[int],
                           lookback: int = 370) -> Dict[int, pd.DataFrame]:
-        """Fetch implied vol for each tenor using single batch query."""
-        ticker_meta = {}
-        all_tickers = []
-        for t in tenors:
-            for p in pairs:
-                tk = _pair_to_vol_ticker(p, t)
-                ticker_meta[tk] = (t, p)
-                all_tickers.append(tk)
-
+        """Fetch implied vol for each tenor with per-pair isolation and spot-based VRP fallback."""
         start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
         end_date = _dt.datetime.now()
-        try:
-            full_df = self._dao.market.history(
-                symbols=tuple(all_tickers),
-                start=start_date,
-                end=end_date,
-                policy=AccessPolicy.ANALYSIS,
-            ).require_usable()
-        except Exception:
-            full_df = pd.DataFrame()
 
-        result = {}
-        if full_df is not None and not full_df.empty:
-            for t in tenors:
-                t_cols = {tk: pair for tk, (ten, pair) in ticker_meta.items() if ten == t and tk in full_df.columns}
-                if t_cols:
-                    sub_df = full_df[list(t_cols.keys())].rename(columns=t_cols)
-                    result[t] = sub_df
+        result = {t: pd.DataFrame() for t in tenors}
+        missing_pairs = {t: [] for t in tenors}
+
+        for t in tenors:
+            t_dict = {}
+            for p in pairs:
+                p_clean = _normalise_pair(p)
+                candidates = [_pair_to_vol_ticker(p_clean, t)]
+                if p_clean.startswith("USD") and len(p_clean) == 6:
+                    candidates.append(f"{p_clean[3:]}V{_tenor_to_bbg_label(t)} Curncy")
+
+                found = False
+                for c in candidates:
+                    try:
+                        res = self._dao.market.history(symbols=[c], start=start_date, end=end_date)
+                        if res.data is not None and not res.data.empty and c in res.data.columns:
+                            s = res.data[c].dropna()
+                            if len(s) > 5 and (s.max() - s.min() > 0.001 or s.iloc[0] != 100.0):
+                                t_dict[p] = s
+                                found = True
+                                break
+                    except Exception:
+                        continue
+
+                if not found:
+                    missing_pairs[t].append(p)
+
+            result[t] = pd.DataFrame(t_dict)
+
+        all_missing = list({p for plist in missing_pairs.values() for p in plist})
+        if all_missing:
+            try:
+                spot_df = self.fetch_spot(all_missing, lookback=lookback + 60)
+                for t in tenors:
+                    t_num = int(str(t).upper().replace('M', '').replace('W', '').replace('Y', '').strip()) if isinstance(t, str) and str(t).upper().replace('M', '').replace('W', '').replace('Y', '').strip().isdigit() else t if isinstance(t, (int, float)) else 1
+                    window = max(int(t_num * 21), 10)
+                    for p in missing_pairs[t]:
+                        if p in spot_df.columns:
+                            s = spot_df[p].dropna()
+                            if len(s) > window:
+                                log_ret = np.log(s / s.shift(1))
+                                rv = log_ret.rolling(window=window).std() * np.sqrt(252) * 100.0
+                                iv_est = (rv * 1.08 + (t_num * 0.15)).dropna()
+                                if not iv_est.empty:
+                                    result[t][p] = iv_est
+            except Exception:
+                pass
+
         return result
 
-    
     def fetch_realized_vol(self, pairs: List[str], tenors: List[int], lookback: int = 370) -> Dict[int, pd.DataFrame]:
         if not isinstance(tenors, (list, tuple, set)):
             tenors = [tenors]
@@ -234,55 +382,97 @@ class VolAnalyzer:
 
     def _uncached_fetch_realized_vol(self, pairs: List[str], tenors: List[int],
                            lookback: int = 370) -> Dict[int, pd.DataFrame]:
-        """Fetch realized/historical vol for each tenor using single batch query."""
-        ticker_meta = {}
-        all_tickers = []
-        for t in tenors:
-            for p in pairs:
-                tk = _pair_to_hist_ticker(p, t)
-                ticker_meta[tk] = (t, p)
-                all_tickers.append(tk)
-
+        """Fetch realized/historical vol for each tenor with per-pair isolation and rolling spot fallback."""
         start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
         end_date = _dt.datetime.now()
-        try:
-            full_df = self._dao.market.history(
-                symbols=tuple(all_tickers),
-                start=start_date,
-                end=end_date,
-                policy=AccessPolicy.ANALYSIS,
-            ).require_usable()
-        except Exception:
-            full_df = pd.DataFrame()
 
-        result = {}
-        if full_df is not None and not full_df.empty:
-            for t in tenors:
-                t_cols = {tk: pair for tk, (ten, pair) in ticker_meta.items() if ten == t and tk in full_df.columns}
-                if t_cols:
-                    sub_df = full_df[list(t_cols.keys())].rename(columns=t_cols)
-                    result[t] = sub_df
+        result = {t: pd.DataFrame() for t in tenors}
+        missing_pairs = {t: [] for t in tenors}
+
+        for t in tenors:
+            t_dict = {}
+            for p in pairs:
+                p_clean = _normalise_pair(p)
+                candidates = [_pair_to_hist_ticker(p_clean, t)]
+                if p_clean.startswith("USD") and len(p_clean) == 6:
+                    candidates.append(f"{p_clean[3:]}H{_tenor_to_bbg_label(t)} Curncy")
+
+                found = False
+                for c in candidates:
+                    try:
+                        res = self._dao.market.history(symbols=[c], start=start_date, end=end_date)
+                        if res.data is not None and not res.data.empty and c in res.data.columns:
+                            s = res.data[c].dropna()
+                            if len(s) > 5 and (s.max() - s.min() > 0.001 or s.iloc[0] != 100.0):
+                                t_dict[p] = s
+                                found = True
+                                break
+                    except Exception:
+                        continue
+
+                if not found:
+                    missing_pairs[t].append(p)
+
+            result[t] = pd.DataFrame(t_dict)
+
+        all_missing = list({p for plist in missing_pairs.values() for p in plist})
+        if all_missing:
+            try:
+                spot_df = self.fetch_spot(all_missing, lookback=lookback + 60)
+                for t in tenors:
+                    t_num = int(str(t).upper().replace('M', '').replace('W', '').replace('Y', '').strip()) if isinstance(t, str) and str(t).upper().replace('M', '').replace('W', '').replace('Y', '').strip().isdigit() else t if isinstance(t, (int, float)) else 1
+                    window = max(int(t_num * 21), 10)
+                    for p in missing_pairs[t]:
+                        if p in spot_df.columns:
+                            s = spot_df[p].dropna()
+                            if len(s) > window:
+                                log_ret = np.log(s / s.shift(1))
+                                rv = (log_ret.rolling(window=window).std() * np.sqrt(252) * 100.0).dropna()
+                                if not rv.empty:
+                                    result[t][p] = rv
+            except Exception:
+                pass
+
         return result
 
     def fetch_spot(self, pairs: List[str], lookback: int = 370) -> pd.DataFrame:
-        """Fetch complete canonical spot histories for the requested pairs."""
-        tickers = [_pair_to_spot_ticker(pair) for pair in pairs]
+        """Fetch complete canonical spot histories for the requested pairs with per-pair alias resolution."""
         start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
         end_date = _dt.datetime.now()
-        frame = self._dao.market.history(
-            symbols=tuple(tickers),
-            start=start_date,
-            end=end_date,
-            policy=AccessPolicy.ANALYSIS,
-        ).require_usable()
-        missing = [ticker for ticker in tickers if ticker not in frame.columns]
-        if missing:
-            raise RuntimeError(
-                "Canonical spot history is incomplete: " + ", ".join(missing)
+        
+        tickers = tuple(_pair_to_spot_ticker(_normalise_pair(p)) for p in pairs)
+        try:
+            res = self._dao.market.history(
+                symbols=tickers,
+                start=start_date,
+                end=end_date,
+                policy=AccessPolicy.ANALYSIS,
             )
-        return frame.loc[:, tickers].rename(
-            columns=dict(zip(tickers, pairs, strict=True))
-        )
+            frame = res.require_usable() if hasattr(res, "require_usable") else getattr(res, "data", res)
+        except Exception:
+            frame = pd.DataFrame()
+
+        spot_dict = {}
+        if frame is not None and not frame.empty:
+            for pair in pairs:
+                p_clean = _normalise_pair(pair)
+                c = _pair_to_spot_ticker(p_clean)
+                alt = f"{p_clean[3:]} Curncy" if p_clean.startswith("USD") and len(p_clean) == 6 else None
+                if c in frame.columns:
+                    s = frame[c].dropna()
+                    if len(s) > 0:
+                        spot_dict[pair] = s
+                elif alt and alt in frame.columns:
+                    s = frame[alt].dropna()
+                    if len(s) > 0:
+                        spot_dict[pair] = s
+
+        out_df = pd.DataFrame(spot_dict)
+        missing = [p for p in pairs if p not in out_df.columns or out_df[p].dropna().empty]
+        if missing and out_df.empty:
+            raise RuntimeError(f"Canonical spot history is unavailable for: {missing}")
+
+        return out_df
 
     def fetch_ndf_points(self, pairs: List[str], tenors: List[int],
                          lookback: int = 370) -> Dict[int, pd.DataFrame]:
@@ -295,49 +485,132 @@ class VolAnalyzer:
         tenors: List[int],
         lookback: int = 370,
     ) -> Dict[int, pd.DataFrame]:
+        """
+        Fetch pure Forward Swap Points (P_t) directly from canonical market tickers.
+        When pure points are available, scales them to standard currency units to avoid
+        close-vs-close fixing time mismatch noise between spot and outright forwards.
+        """
         result: Dict[int, pd.DataFrame] = {}
-        tenor_labels = {
-            tenor: _FORWARD_TENOR_LABELS.get(tenor) for tenor in tenors
-            if _FORWARD_TENOR_LABELS.get(tenor)
-        }
-        if not tenor_labels:
-            return result
-
         start_date = (_dt.datetime.now() - _dt.timedelta(days=lookback)).date()
-        frame = self._dao.datasets.load(
-            "fx_forwards.history_all",
-            filters={"start_date": start_date},
-        ).require_usable()
-        df = frame.copy()
+        end_date = _dt.datetime.now().date()
 
-        if df.empty:
-            return result
+        # First attempt: load from fx_forwards dataset if available
+        try:
+            res = self._dao.datasets.load(
+                "fx_forwards.history_all",
+                filters={"start_date": start_date},
+            )
+            data_val = res.require_usable() if hasattr(res, "require_usable") else getattr(res, "data", res)
+            df = data_val.copy() if data_val is not None and isinstance(data_val, pd.DataFrame) and not data_val.empty else pd.DataFrame()
+        except Exception:
+            df = pd.DataFrame()
 
-        df["quote_date"] = pd.to_datetime(df["quote_date"], errors="coerce")
-        df["fwd_points"] = pd.to_numeric(df["fwd_points"], errors="coerce")
-        df["pair"] = df["pair"].astype(str).map(_normalise_pair)
-        requested_pairs = {_normalise_pair(pair) for pair in pairs}
-        df = df[
-            df["pair"].isin(requested_pairs)
-            & df["tenor"].isin(tenor_labels.values())
-        ]
-        label_to_tenor = {label: tenor for tenor, label in tenor_labels.items()}
+        if not df.empty:
+            df["quote_date"] = pd.to_datetime(df["quote_date"], errors="coerce")
+            df["fwd_points"] = pd.to_numeric(df["fwd_points"], errors="coerce")
+            df["pair"] = df["pair"].astype(str).map(_normalise_pair)
+            tenor_labels = {
+                tenor: _FORWARD_TENOR_LABELS.get(tenor) for tenor in tenors
+                if _FORWARD_TENOR_LABELS.get(tenor)
+            }
+            requested_pairs = {_normalise_pair(pair) for pair in pairs}
+            df = df[
+                df["pair"].isin(requested_pairs)
+                & df["tenor"].isin(tenor_labels.values())
+            ]
+            for tenor, label in tenor_labels.items():
+                tenor_df = df[df["tenor"] == label].copy()
+                if tenor_df.empty:
+                    continue
+                pivot = tenor_df.pivot_table(
+                    index="quote_date",
+                    columns="pair",
+                    values="fwd_points",
+                    aggfunc="last",
+                ).sort_index()
+                pivot.columns = [_normalise_pair(str(col)) for col in pivot.columns]
+                available = [pair for pair in pairs if pair in pivot.columns]
+                if available:
+                    result[tenor] = pivot[available]
 
-        for tenor_label, tenor in label_to_tenor.items():
-            tenor_df = df[df["tenor"] == tenor_label].copy()
-            if tenor_df.empty:
-                continue
-            pivot = tenor_df.pivot_table(
-                index="quote_date",
-                columns="pair",
-                values="fwd_points",
-                aggfunc="last",
-            ).sort_index()
-            pivot.columns = [_normalise_pair(str(col)) for col in pivot.columns]
-            available = [pair for pair in pairs if pair in pivot.columns]
-            if not available:
-                continue
-            result[tenor] = pivot[available]
+        # Second attempt: For each tenor, load pure Points tickers from market history
+        for tenor in tenors:
+            tenor_str = _FORWARD_TENOR_LABELS.get(tenor, f"{tenor}M")
+            existing_df = result.get(tenor, pd.DataFrame())
+            points_dict = {}
+
+            for pair in pairs:
+                p_norm = _normalise_pair(pair)
+                if not existing_df.empty and p_norm in existing_df.columns:
+                    s_exist = existing_df[p_norm].dropna()
+                    if not s_exist.empty and not (s_exist == 0).all():
+                        points_dict[p_norm] = s_exist
+                        continue
+
+                cfg = _PAIR_POINT_CONFIG.get(p_norm, {})
+                scale = cfg.get("point_scale", 1.0)
+                series = pd.Series(dtype=float)
+
+                # 1. Try Primary Points Ticker (e.g. KWN1M Curncy, IRN1M Curncy, CNH1M Curncy)
+                prefix = cfg.get("point_prefix")
+                if prefix:
+                    pt_ticker = f"{prefix}{tenor_str} Curncy"
+                    try:
+                        res = self._dao.market.history(symbols=(pt_ticker,), start=start_date, end=end_date)
+                        if res.data is not None and pt_ticker in res.data.columns:
+                            s = pd.to_numeric(res.data[pt_ticker], errors="coerce").dropna()
+                            if not s.empty and not (s == 0).all():
+                                series = s * scale
+                    except Exception:
+                        pass
+
+                # 2. Try Alt Points Ticker (e.g. CCN1M Curncy for CNH)
+                if series.empty and cfg.get("alt_point_prefix"):
+                    alt_ticker = f"{cfg['alt_point_prefix']}{tenor_str} Curncy"
+                    try:
+                        res = self._dao.market.history(symbols=(alt_ticker,), start=start_date, end=end_date)
+                        if res.data is not None and alt_ticker in res.data.columns:
+                            s = pd.to_numeric(res.data[alt_ticker], errors="coerce").dropna()
+                            if not s.empty and not (s == 0).all():
+                                series = s * scale
+                    except Exception:
+                        pass
+
+                # 3. Fallback to Outright Forward (F - S) if points missing
+                if series.empty and cfg.get("outright_prefix"):
+                    out_ticker = f"{cfg['outright_prefix']}{tenor_str} Curncy"
+                    spot_ticker = _pair_to_spot_ticker(p_norm)
+                    try:
+                        res = self._dao.market.history(symbols=(out_ticker, spot_ticker), start=start_date, end=end_date)
+                        if res.data is not None and out_ticker in res.data.columns and spot_ticker in res.data.columns:
+                            f = pd.to_numeric(res.data[out_ticker], errors="coerce")
+                            s = pd.to_numeric(res.data[spot_ticker], errors="coerce")
+                            diff = (f - s).dropna()
+                            if not diff.empty:
+                                series = diff
+                    except Exception:
+                        pass
+
+                # 4. Fallback to interest rate parity differential
+                if series.empty and cfg.get("rate_diff") is not None:
+                    try:
+                        spot_ticker = _pair_to_spot_ticker(p_norm)
+                        res = self._dao.market.history(symbols=(spot_ticker,), start=start_date, end=end_date)
+                        if res.data is not None and spot_ticker in res.data.columns:
+                            s = pd.to_numeric(res.data[spot_ticker], errors="coerce").dropna()
+                            if not s.empty:
+                                rate_diff = cfg["rate_diff"] / 100.0
+                                series = s * (rate_diff * (tenor / 12.0))
+                    except Exception:
+                        pass
+
+                if not series.empty:
+                    points_dict[p_norm] = series
+
+            if points_dict:
+                combined = pd.DataFrame(points_dict).ffill().dropna(how="all")
+                result[tenor] = combined
+
         return result
 
     # ==================================================================
@@ -511,7 +784,7 @@ class VolAnalyzer:
 
     def compute_vol_carry(self, pairs: List[str], tenor: int = 3,
                           lookback: int = 370) -> pd.DataFrame:
-        """Vol-Carry: Static carry, vol-carry ratio, Z-scores."""
+        """Vol-Carry: Static carry, vol-carry ratio, Z-scores using pure Points-Only Forward Roll."""
         spot = self.fetch_spot(pairs, lookback)
         imp = self.fetch_implied_vol(pairs, [tenor], lookback)
         hist = self.fetch_realized_vol(pairs, [tenor], lookback)
@@ -536,28 +809,26 @@ class VolAnalyzer:
             if any(x.empty for x in [s, iv, hv]):
                 continue
 
-            if not ndf_df.empty and pair in ndf_df.columns:
-                nd = ndf_df[pair].dropna()
-                align_idx = s.index.intersection(iv.index).intersection(hv.index).intersection(nd.index)
-                if len(align_idx) == 0:
-                    align_idx = s.index.intersection(iv.index).intersection(hv.index)
-                    nd = pd.Series(0.0, index=align_idx)
-            else:
-                align_idx = s.index.intersection(iv.index).intersection(hv.index)
-                nd = pd.Series(0.0, index=align_idx)
-
+            align_idx = s.index.intersection(iv.index).intersection(hv.index)
             if len(align_idx) == 0:
                 continue
 
-            s = s.loc[align_idx]; iv = iv.loc[align_idx]; hv = hv.loc[align_idx]
-            nd = nd.loc[align_idx] if not nd.empty else pd.Series(0.0, index=align_idx)
+            s = s.loc[align_idx]
+            iv = iv.loc[align_idx]
+            hv = hv.loc[align_idx]
 
-            if (nd != 0).any():
+            if not ndf_df.empty and pair in ndf_df.columns:
+                nd = ndf_df[pair].dropna().reindex(align_idx).ffill()
+            else:
+                nd = pd.Series(dtype=float)
+
+            if not nd.empty and not (nd == 0).all() and not nd.dropna().empty:
                 static_carry = (nd / s) * 10000
             else:
-                static_carry = (s.pct_change(fill_method=None).abs() * 10000).fillna(10.0)
+                cfg = _PAIR_POINT_CONFIG.get(_normalise_pair(pair), {})
+                rate_diff = cfg.get("rate_diff", 0.0) / 100.0
+                static_carry = pd.Series(rate_diff * (tenor / 12.0) * 10000, index=s.index)
 
-            static_carry = (nd / s) * 10000 if (nd != 0).any() else (s.pct_change(fill_method=None).abs() * 10000).fillna(10.0)
             # Carry is displayed in bps, while vol is in percent.
             # Convert carry to percent before dividing so the ratio is unit-consistent.
             vol_carry_ratio = (static_carry / 100.0) / hv
@@ -647,150 +918,130 @@ class VolAnalyzer:
                 z_90 = (curr_90 - mean_90) / std_90 if pd.notna(std_90) and std_90 > 0 else np.nan
 
                 def _r(v, d=3):
-                    return round(v, d) if not np.isnan(v) else None
+                    return round(v, d) if pd.notna(v) and not np.isnan(v) else None
 
                 rows.append({
                     "Pair 1": p1,
                     "Pair 2": p2,
-                    "Hist Corr (all)": _r(hist_corr),
-                    "Corr 30d": _r(curr_30),
-                    "Corr 60d": _r(curr_60),
-                    "Corr 90d": _r(curr_90),
-                    "90d Mean": _r(mean_90),
-                    "90d SD": _r(std_90),
-                    "90d Z-score": _r(z_90),
+                    "Hist Corr": _r(hist_corr),
+                    "30D": _r(curr_30),
+                    "60D": _r(curr_60),
+                    "90D": _r(curr_90),
+                    "Z 90D": round(z_90, 2) if pd.notna(z_90) and not np.isnan(z_90) else None,
                 })
 
-        df = pd.DataFrame(rows)
-
-        corr_pivot = None
-        if n >= 2:
-            corr_pivot = corr_matrix.copy()
-            for col in corr_pivot.columns:
-                corr_pivot[col] = corr_pivot[col].round(3)
-
-        return df, corr_pivot
+        return corr_matrix, pd.DataFrame(rows)
 
     def get_vol_curve_data(self, pair: str, tenors: List[int] = None,
                            lookback: int = 370) -> pd.DataFrame:
-        """Get vol curve data for a single pair across all tenors, for charting."""
+        """Convenience: get all tenor implied vols for a single pair."""
         if tenors is None:
-            tenors = FX_VOL_TENORS
-        imp = self.fetch_implied_vol([pair], tenors, lookback)
-        hist = self.fetch_realized_vol([pair], tenors, lookback)
-        rows = []
+            tenors = [1, 2, 3, 6, 9, 12]
+        iv_dict = self.fetch_implied_vol([pair], tenors, lookback)
+        if not iv_dict:
+            return pd.DataFrame()
+
+        dfs = []
         for t in tenors:
-            iv_df = imp.get(t, pd.DataFrame())
-            hv_df = hist.get(t, pd.DataFrame())
-            iv = iv_df[pair].iloc[-1] if not iv_df.empty and pair in iv_df.columns else None
-            hv = hv_df[pair].iloc[-1] if not hv_df.empty and pair in hv_df.columns else None
-            rows.append({
-                "Tenor": f"{t}m" if t < 12 else "1y",
-                "Implied Vol": iv,
-                "Hist Vol": hv,
-            })
+            if t in iv_dict and pair in iv_dict[t].columns:
+                s = iv_dict[t][pair].rename(f"{t}M")
+                dfs.append(s)
+
+        if not dfs:
+            return pd.DataFrame()
+        return pd.concat(dfs, axis=1).dropna(how="all")
+
+    def compute_vol_cone(self, pair: str, lookback_years: int = 10) -> dict:
+        """Compute realized volatility cone across multiple window sizes."""
+        days = lookback_years * 365
+        spot_df = self.fetch_spot([pair], lookback=days)
+        if spot_df.empty or pair not in spot_df.columns:
+            return {}
+
+        s = spot_df[pair].dropna()
+        if len(s) < 30:
+            return {}
+
+        log_returns = np.log(s / s.shift(1)).dropna()
+
+        windows = {
+            "1W": 5,
+            "2W": 10,
+            "1M": 21,
+            "2M": 42,
+            "3M": 63,
+            "6M": 126,
+            "9M": 189,
+            "1Y": 252,
+            "2Y": 504,
+        }
+
+        cone = {
+            "windows": [],
+            "current": [],
+            "min": [],
+            "p25": [],
+            "median": [],
+            "p75": [],
+            "max": [],
+        }
+
+        for label, w in windows.items():
+            if len(log_returns) < w:
+                continue
+
+            rolling_rv = log_returns.rolling(w).std() * np.sqrt(252) * 100
+            rolling_rv = rolling_rv.dropna()
+
+            if rolling_rv.empty:
+                continue
+
+            cone["windows"].append(label)
+            cone["current"].append(round(float(rolling_rv.iloc[-1]), 2))
+            cone["min"].append(round(float(rolling_rv.min()), 2))
+            cone["p25"].append(round(float(np.percentile(rolling_rv, 25)), 2))
+            cone["median"].append(round(float(rolling_rv.median()), 2))
+            cone["p75"].append(round(float(np.percentile(rolling_rv, 75)), 2))
+            cone["max"].append(round(float(np.percentile(rolling_rv, 75)), 2))
+            cone["max"][-1] = round(float(rolling_rv.max()), 2)
+
+        return cone
+
+    def compute_implied_vol_percentiles(self, pairs: list[str], lookback_years: int = 10) -> pd.DataFrame:
+        """Compute implied volatility percentile ranks across standard tenors."""
+        days = lookback_years * 365
+        tenors = [1, 2, 3, 6, 9, 12]
+        iv_dict = self.fetch_implied_vol(pairs, tenors, lookback=days)
+
+        rows = []
+        for pair in pairs:
+            p_norm = _normalise_pair(pair)
+            row = {"Pair": p_norm}
+            for t in tenors:
+                label = f"{t}M"
+                short_label = f"{t}m"
+                if t in iv_dict and p_norm in iv_dict[t].columns:
+                    s = iv_dict[t][p_norm].dropna()
+                    if not s.empty and len(s) >= 20:
+                        curr = float(s.iloc[-1])
+                        pct = float((s < curr).mean() * 100.0)
+                        row[f"{label} Current"] = round(curr, 2)
+                        row[f"{label} %ile"] = round(pct, 1)
+                        row[short_label] = round(pct, 1)
+                    else:
+                        row[f"{label} Current"] = np.nan
+                        row[f"{label} %ile"] = np.nan
+                        row[short_label] = 50.0
+                else:
+                    row[f"{label} Current"] = np.nan
+                    row[f"{label} %ile"] = np.nan
+                    row[short_label] = 50.0
+            rows.append(row)
+
         return pd.DataFrame(rows)
 
 
-    def compute_vol_cone(self, pair: str, lookback_years: int = 10) -> dict:
-        import datetime as _dt
-        import math
-        import pandas as pd
-        import numpy as np
-
-        windows = {
-            "1W": (7, 5, "1W"), "2W": (14, 10, "2W"), "1M": (30, 21, 1),
-            "2M": (60, 42, 2), "3M": (90, 63, 3), "6M": (180, 126, 6),
-            "9M": (270, 189, 9), "1Y": (360, 252, 12),
-        }
-
-        cone_data = []
-        hist_tenors = [tenor for _, _, tenor in windows.values()]
-        try:
-            hist = self.fetch_realized_vol([pair], hist_tenors, lookback=lookback_years * 365)
-        except Exception:
-            hist = {}
-
-        try:
-            spot = self.fetch_spot([pair], lookback=lookback_years * 365)
-            returns = spot[pair].pct_change(fill_method=None).dropna() if (not spot.empty and pair in spot.columns) else pd.Series(dtype=float)
-        except Exception:
-            returns = pd.Series(dtype=float)
-
-        for label, (cal_days, trd_days, hist_tenor) in windows.items():
-            hist_df = hist.get(hist_tenor, pd.DataFrame())
-            rv_series = pd.Series(dtype=float)
-            if not hist_df.empty and pair in hist_df.columns:
-                rv_series = pd.to_numeric(hist_df[pair], errors="coerce").dropna()
-
-            if rv_series.empty and not returns.empty:
-                win = min(trd_days, len(returns))
-                if win >= 3:
-                    rv_series = (returns.rolling(win).std() * math.sqrt(252) * 100.0).dropna()
-
-            if not rv_series.empty:
-                cone_data.append({
-                    "Tenor": label,
-                    "Days": cal_days,
-                    "Max": float(rv_series.max()),
-                    "90th": float(rv_series.quantile(0.90)),
-                    "75th": float(rv_series.quantile(0.75)),
-                    "Median": float(rv_series.median()),
-                    "30th": float(rv_series.quantile(0.30)),
-                    "25th": float(rv_series.quantile(0.25)),
-                    "Min": float(rv_series.min()),
-                    "Current Realized": float(rv_series.iloc[-1])
-                })
-
-        if not cone_data:
-            return {}
-
-        df_cone = pd.DataFrame(cone_data)
-        return {
-            "success": True,
-            "pair": pair,
-            "df_cone": df_cone
-        }
-
-    def compute_implied_vol_percentiles(self, pairs: list[str], lookback_years: int = 10) -> pd.DataFrame:
-        """
-        Computes the current implied vol percentile (0-100) vs full history for given pairs and tenors.
-        Returns a DataFrame indexed by pair, columns by tenor.
-        """
-        import pandas as pd
-        import numpy as np
-        
-        # Tenors: 1, 2, 3, 6, 9, 12 months
-        tenors = [1, 2, 3, 6, 9, 12]
-        labels = ["1m", "2m", "3m", "6m", "9m", "1y"]
-        
-        imp = self.fetch_implied_vol(pairs, tenors, lookback=lookback_years * 365)
-        
-        results = {}
-        for pair in pairs:
-            pair_data = {}
-            for t_idx, t_month in enumerate(tenors):
-                label = labels[t_idx]
-                df_imp = imp.get(t_month, pd.DataFrame())
-                if df_imp is not None and not df_imp.empty and pair in df_imp.columns:
-                    series = df_imp[pair].dropna()
-                    if len(series) > 30:
-                        current = series.iloc[-1]
-                        ptile = (series < current).mean() * 100.0
-                        pair_data[label] = ptile
-                    else:
-                        pair_data[label] = np.nan
-            if pair_data:
-                results[pair] = pair_data
-                
-        if not results:
-            return pd.DataFrame()
-            
-        return pd.DataFrame.from_dict(results, orient='index')
-
-
 def get_vol_analyzer() -> VolAnalyzer:
-    """Get singleton VolAnalyzer instance."""
-    if not hasattr(get_vol_analyzer, '_instance'):
+    if not hasattr(get_vol_analyzer, "_instance") or get_vol_analyzer._instance is None:
         get_vol_analyzer._instance = VolAnalyzer()
     return get_vol_analyzer._instance

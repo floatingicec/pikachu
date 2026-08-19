@@ -34,6 +34,7 @@ def test_rates_rv_backtester():
         return {'s2_ticker': 'HDSW2 Curncy', 's10_ticker': 'HDSW10 Curncy', 'tenor': 2.0}
         
     backtester._map_tenor_to_tickers = mock_map_tenor
+    backtester.backtester.get_historical_price = lambda ticker, d: 4.2
     
     df = backtester.run(rebalance_days=10)
     

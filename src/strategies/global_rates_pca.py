@@ -55,19 +55,26 @@ class GlobalRatesPCA:
             X_scaled = X_scaled.fillna(0)
             
             try:
-                pca = PCA(n_components=3)
+                max_comp = min(X_scaled.shape[0], X_scaled.shape[1])
+                pca_full = PCA(n_components=max_comp)
+                pca_full.fit(X_scaled)
+                
+                cum_var = np.cumsum(pca_full.explained_variance_ratio_)
+                n_comp = int(np.searchsorted(cum_var, self.variance_threshold) + 1)
+                n_comp = max(1, min(n_comp, max_comp))
+                
+                pca = PCA(n_components=max(3, n_comp) if max_comp >= 3 else max_comp)
                 pca.fit(X_scaled)
                 
-                # Transform the current day's yield change onto the principal components
                 current_day = X_scaled.iloc[[-1]]
                 pc_scores = pca.transform(current_day)[0]
                 
                 pca_results.append({
                     'date': window_data.index[-1],
-                    'PC1_Level': pc_scores[0],  # Synchronized global parallel shift
-                    'PC2_Slope': pc_scores[1],  # Global curve steepening/flattening
-                    'PC3_Curve': pc_scores[2],  # Global convexity changes
-                    'Variance_Explained': pca.explained_variance_ratio_.sum()
+                    'PC1_Level': pc_scores[0],
+                    'PC2_Slope': pc_scores[1] if len(pc_scores) > 1 else 0.0,
+                    'PC3_Curve': pc_scores[2] if len(pc_scores) > 2 else 0.0,
+                    'Variance_Explained': float(cum_var[n_comp - 1])
                 })
             except Exception as e:
                 logger.warning(f"PCA failed on {window_data.index[-1]}: {e}")

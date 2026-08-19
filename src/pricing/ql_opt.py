@@ -606,10 +606,11 @@ class ql_opt:
                 if fallback_price_diff(low) * fallback_price_diff(high) > 0:
                     raise ValueError("DNT fallback could not bracket target")
                 width_solution = brentq(fallback_price_diff, low, high)
-                lower_bar = spot * np.exp(-width_solution)
-                upper_bar = spot * np.exp(width_solution)
+                otms_solution = float(width_solution)
+                lower_bar = spot * (1.0 - otms_solution)
+                upper_bar = spot * (1.0 + otms_solution)
                 return {
-                    'otms_pct': upper_bar / spot - 1.0,
+                    'otms_pct': otms_solution,
                     'lower_bar': lower_bar,
                     'upper_bar': upper_bar,
                     'price': target_price

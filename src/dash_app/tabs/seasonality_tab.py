@@ -2,6 +2,10 @@ import dash
 from dash import html, dcc, dash_table
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
+
+class _CallableContainer(dbc.Container):
+    def __call__(self):
+        return self
 import pandas as pd
 import plotly.graph_objects as go
 from datetime import date
@@ -101,7 +105,7 @@ def _create_workbench_layout():
         ])
     ])
 
-layout = dbc.Container([
+layout = _CallableContainer([
     html.H2("🎯 Seasonality Scanner", className="mb-2 text-primary fw-bold"),
     html.P("Scan for historical seasonal trends using defined universes.", className="lead text-muted mb-4"),
     

@@ -53,7 +53,7 @@ cycle_data = {
 }
 cycle_df = pd.DataFrame(cycle_data)
 
-def layout():
+def _build_layout():
     """Build the Macro Monitor layout on demand (defers engine calls to page visit)."""
     return html.Div([
         html.H3("🌐 Macro Monitor"),
@@ -83,6 +83,9 @@ def layout():
 
         dcc.Loading(html.Div(id="macro-monitor-tab-content", className="mt-4"))
     ])
+
+layout = _build_layout()
+
 
 
 @app.callback(

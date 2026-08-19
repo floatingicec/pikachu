@@ -45,8 +45,10 @@ from dash.dependencies import Input, Output, State
 
 _original_create_default_context = ssl.create_default_context
 
-def _patched_create_default_context(purpose=None, *, cafile=None, capath=None, cadata=None):
+def _patched_create_default_context(purpose=ssl.Purpose.SERVER_AUTH, *, cafile=None, capath=None, cadata=None):
     try:
+        if purpose is None:
+            purpose = ssl.Purpose.SERVER_AUTH
         return _original_create_default_context(purpose, cafile=cafile, capath=capath, cadata=cadata)
     except ssl.SSLError:
         ctx = ssl._create_unverified_context(cafile=cafile, capath=capath, cadata=cadata)
@@ -58,7 +60,7 @@ from src.dash_app.app import app
 from src.data import dao
 from src.dash_app.layout import get_layout
 from src.dash_app.tabs import home_tab, fx_carry_tab, macro_surprise_tab, macro_scoring_tab, macro_monitor_tab, commodity_tab, macro_alert_tab
-from src.dash_app.tabs import portfolio_tab, ai_command_center_tab, llm_tab
+from src.dash_app.tabs import portfolio_tab, ai_command_center_tab, llm_tab, llm_profiles_tab
 from src.dash_app.tabs import rates_tab, curve_hub_tab, curve_monitor_tab
 from src.dash_app.tabs import backtest_tab, event_study_tab
 from src.dash_app.tabs import fxvol_tab, vol_lab_tab
@@ -177,12 +179,14 @@ def display_page(pathname):
         tab_module = vision_quant_tab
     elif pathname == '/data-analysis':
         tab_module = data_analysis_tab
+    elif pathname == '/llm-profiles':
+        tab_module = llm_profiles_tab
     else:
         return html.Div([
             html.H3("404 - Page not found"),
             html.P(f"The route {pathname} was not recognized.")
         ])
-    
+
     if hasattr(tab_module, 'layout'):
         if callable(tab_module.layout):
             return tab_module.layout()

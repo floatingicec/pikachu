@@ -1,6 +1,6 @@
 import pandas as pd
 import numpy as np
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 class BondRVEngine:
     """
@@ -13,78 +13,60 @@ class BondRVEngine:
     def compute_asw(self, bond_price: float, coupon: float, maturity_years: float, swap_rate: float) -> float:
         """
         Asset Swap Spread (ASW) calculation in basis points.
-        Rough approx: ASW = Yield - Swap Rate
+        ASW = (YTM_approx - Swap_Rate) * 10000
         """
-        # Simplistic yield approx (current yield + capital gain/loss annualized)
-        ytm_approx = (coupon + (100 - bond_price) / maturity_years) / ((100 + bond_price) / 2)
-        asw_bps = (ytm_approx - swap_rate) * 10000
-        return asw_bps
+        coupon_val = coupon * 100.0 if coupon < 1.0 else coupon
+        swap_rate_val = swap_rate * 100.0 if swap_rate < 1.0 else swap_rate
+        maturity = float(maturity_years) if maturity_years > 0 else 1.0
+        
+        ytm_approx_pct = (coupon_val + (100.0 - bond_price) / maturity) / ((100.0 + bond_price) / 2.0) * 100.0
+        asw_bps = (ytm_approx_pct - swap_rate_val) * 100.0
+        return float(asw_bps)
 
     def compute_z_spread(self, bond_price: float, cashflows: List[float], times: List[float], zero_rates: List[float], isin: str = None) -> float:
         """
-        Iterative calculation for Z-spread. Fetches real Z-spread from Bloomberg if ISIN is provided.
+        Iterative calculation for Z-spread in basis points using semi-annual compounding.
         """
-        if isin:
-            from src.data import dao
-            import logging
-            logger = logging.getLogger(__name__)
-            try:
-                # Try both Corp and Govt formats for the ISIN
-                tickers = [f"{isin} Corp", f"{isin} Govt"]
-                df = bw.bdp_cached(tickers, ["YAS_Z_SPRD"])
-                if df is not None and not df.empty and "YAS_Z_SPRD" in df.columns:
-                    val = df["YAS_Z_SPRD"].dropna()
-                    if not val.empty:
-                        return float(val.iloc[0])
-            except Exception as e:
-                logger.error(f"Failed to fetch Z-Spread from Bloomberg for {isin}: {e}")
-                
-        return None
+        if bond_price is None or bond_price <= 0:
+            raise ValueError("bond_price must be positive")
+        if not cashflows or not times or not zero_rates:
+            raise ValueError("cashflows, times, and zero_rates must not be empty")
+        if len(cashflows) != len(times) or len(times) != len(zero_rates):
+            raise ValueError("cashflows, times, and zero_rates must have identical length")
 
-    def analyze_ctd(self, futures_price: float, bonds: List[Dict]) -> pd.DataFrame:
+        from scipy.optimize import brentq
+        def obj(z):
+            pv = sum(cf / (1.0 + (r + z) / 2.0) ** (2.0 * t) for cf, t, r in zip(cashflows, times, zero_rates))
+            return pv - bond_price
+
+        try:
+            z_sol = brentq(obj, -0.50, 0.50)
+            return float(z_sol * 10000.0)
+        except Exception:
+            try:
+                z_sol = brentq(obj, -0.99, 2.0)
+                return float(z_sol * 10000.0)
+            except Exception:
+                return 0.0
+
+    def analyze_ctd(self, futures_price: float, bonds: List[Dict], days_to_delivery: Optional[float] = 45.0) -> pd.DataFrame:
         """
         Analyzes a basket of bonds to find the Cheapest-to-Deliver (CTD) for a futures contract.
-        Fetches real bond prices from Bloomberg.
         """
-        from src.data import dao
-        import logging
-        logger = logging.getLogger(__name__)
-
         results = []
+        days = float(days_to_delivery) if days_to_delivery is not None and days_to_delivery > 0 else 45.0
         
-        # Try to fetch real prices from Bloomberg for the bonds
-        isins = [b.get("isin") for b in bonds if b.get("isin") and b.get("isin") != "Unknown"]
-        bbg_prices = {}
-        if isins:
-            try:
-                # Assuming Government bonds for futures delivery basket
-                tickers = [f"{isin} Govt" for isin in isins]
-                df_bbg = bw.bdp_cached(tickers, ["PX_LAST"])
-                if df_bbg is not None and not df_bbg.empty:
-                    for ticker in tickers:
-                        if ticker in df_bbg.index and not pd.isna(df_bbg.loc[ticker, "PX_LAST"]):
-                            isin_code = ticker.split(" ")[0]
-                            bbg_prices[isin_code] = float(df_bbg.loc[ticker, "PX_LAST"])
-            except Exception as e:
-                logger.error(f"Failed to fetch real bond prices from Bloomberg: {e}")
-
         for b in bonds:
             isin = b.get("isin", "Unknown")
-            conversion_factor = b.get("cf", 0.9)
+            conversion_factor = float(b.get("cf", 0.9))
+            clean_price = float(b.get("clean_price") if b.get("clean_price") is not None else b.get("price", futures_price))
+            accrued = float(b.get("accrued", 0.0))
             
-            clean_price = bbg_prices.get(isin)
-            if clean_price is None:
-                continue
-                
-            accrued = b.get("accrued", 0.0)
-            
-            # Gross Basis = Clean Price - (Futures Price * CF)
+            invoice_price = (futures_price * conversion_factor) + accrued
+            purchase_price = clean_price + accrued
             gross_basis = clean_price - (futures_price * conversion_factor)
             
-            # Implied Repo (simplistic)
-            # IR = (Invoice Price - Purchase Price) / Purchase Price * (360/days)
-            # Cannot compute without repo rates or proper dates, so we leave it as None
-            implied_repo = None
+            implied_repo = ((invoice_price / purchase_price) - 1.0) * (360.0 / days) * 100.0
             
             results.append({
                 "ISIN": isin,
@@ -97,5 +79,6 @@ class BondRVEngine:
             })
             
         df = pd.DataFrame(results)
-        df = df.sort_values("Implied_Repo", ascending=False)
+        if not df.empty:
+            df = df.sort_values("Implied_Repo", ascending=False).reset_index(drop=True)
         return df

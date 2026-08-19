@@ -48,8 +48,19 @@ def compute_trade_scanner(n_clicks, global_data):
     if not n_clicks:
         return dash.no_update
     try:
-        df_carry = _safe_data(dao.datasets.load('analytics.fx_carry.latest'))
-        df_signals = _safe_data(dao.datasets.load('analytics.fx_signals.recent', filters={'limit': 200}))
+        if hasattr(dao, 'load_latest_carry'):
+            df_carry = dao.load_latest_carry()
+        elif hasattr(dao, 'datasets'):
+            df_carry = _safe_data(dao.datasets.load('analytics.fx_carry.latest'))
+        else:
+            df_carry = None
+
+        if hasattr(dao, 'load_signal_log'):
+            df_signals = dao.load_signal_log(limit=200)
+        elif hasattr(dao, 'datasets'):
+            df_signals = _safe_data(dao.datasets.load('analytics.fx_signals.recent', filters={'limit': 200}))
+        else:
+            df_signals = None
         candidates = []
         excluded_incomplete = 0
         if df_carry is not None and (not df_carry.empty):

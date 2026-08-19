@@ -574,26 +574,42 @@ class FXAnalyticsEngine(VolAnalyzer):
 
     def compute_option_payoff_profile(
         self,
-        legs: list,
-        spot: float,
+        legs: list | None = None,
+        spot: float = 1.0,
         premium_pct: float = 0.0,
         points: int = 101,
         scenario_min: float = -0.15,
         scenario_max: float = 0.15,
+        *,
+        option_type: str | None = None,
+        lower_strike: float | None = None,
+        upper_strike: float | None = None,
+        strike: float | None = None,
+        payout_pct: float | None = None,
     ) -> pd.DataFrame:
-        """Return chart-ready payoff profiles for any strategy using its legs."""
+        """Return chart-ready payoff profiles for any strategy using its legs or explicit specification."""
         spot = float(spot)
         spots = spot * (1.0 + np.linspace(float(scenario_min), float(scenario_max), int(points)))
         
-        from src.pricing.option_strategy_builder import compute_leg_payoff
-        payoffs = np.zeros_like(spots)
-        for leg in legs:
-            payoffs += compute_leg_payoff(leg, spots)
+        if option_type == "call_spread" and lower_strike is not None and upper_strike is not None:
+            payoffs = np.maximum(0.0, spots - float(lower_strike)) - np.maximum(0.0, spots - float(upper_strike))
+            payoff_pct = (payoffs / spot) * 100.0
+        elif option_type == "digital_call" and strike is not None:
+            payout = float(payout_pct if payout_pct is not None else 100.0)
+            payoff_pct = np.where(spots >= float(strike), payout, 0.0)
+        elif option_type == "digital_put" and strike is not None:
+            payout = float(payout_pct if payout_pct is not None else 100.0)
+            payoff_pct = np.where(spots <= float(strike), payout, 0.0)
+        elif legs is not None:
+            from src.pricing.option_strategy_builder import compute_leg_payoff
+            payoffs = np.zeros_like(spots)
+            for leg in legs:
+                payoffs += compute_leg_payoff(leg, spots)
+            payoff_pct = (payoffs / spot) * 100.0
+        else:
+            payoff_pct = np.zeros_like(spots)
             
-        # Convert absolute payoff to percentage of spot
-        payoff_pct = (payoffs / spot) * 100.0
         net_payoff = payoff_pct - float(premium_pct)
-        
         return pd.DataFrame(
             {
                 "Spot": np.round(spots, 4),

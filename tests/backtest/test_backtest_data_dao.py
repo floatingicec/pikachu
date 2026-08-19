@@ -1,4 +1,4 @@
-import inspect
+﻿import inspect
 from types import SimpleNamespace
 
 import pandas as pd
@@ -44,8 +44,9 @@ def test_load_from_sql_is_one_canonical_dao_request():
 
 
 def test_backtest_data_has_no_legacy_loader_boundary():
-    source = inspect.getsource(__import__("backtest.data", fromlist=["BacktestData"]))
+    source = inspect.getsource(__import__("src.backtest.data", fromlist=["BacktestData"]))
 
     assert "s_data_load" not in source
     assert "load_bbg(" not in source
     assert "load_sql(" not in source
+
