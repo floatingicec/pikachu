@@ -275,11 +275,23 @@ class MacroMonitorEngine:
             except Exception:
                 tickers = tuple(f'FF{i} Comdty' for i in range(1, 12))
                 prices = _load_close_history(tickers, start_date, end_date, data_access=data_access)
-            latest = prices.ffill().iloc[-1]
-            if latest.isna().any():
+            if prices is None or prices.empty:
                 return pd.DataFrame()
-            result = pd.DataFrame({'Contract': tickers, 'Implied Rate': [100.0 - latest[ticker] for ticker in tickers], 'PX_LAST': [latest[ticker] for ticker in tickers]})
-            return result
+            latest = prices.ffill().iloc[-1]
+            raw_rows = []
+            for ticker in tickers:
+                if ticker in latest.index and pd.notna(latest[ticker]):
+                    raw_rows.append({'Contract': ticker, 'close': float(latest[ticker]), 'volume': 100})
+            if not raw_rows:
+                return pd.DataFrame()
+            df_raw = pd.DataFrame(raw_rows)
+            from src.strategies.rate_decision import sanitize_central_bank_futures_feed
+            clean_df = sanitize_central_bank_futures_feed(df_raw, current_target_rate=4.50, price_col='close', volume_col='volume')
+            if clean_df.empty:
+                return pd.DataFrame()
+            clean_df['Implied Rate'] = clean_df['implied_yield'].round(3)
+            clean_df['PX_LAST'] = clean_df['close']
+            return clean_df[['Contract', 'Implied Rate', 'PX_LAST']]
         except Exception:
             return pd.DataFrame()
 

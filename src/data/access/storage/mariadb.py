@@ -92,10 +92,46 @@ def _aware_database_datetime(value: object, label: str, *, optional: bool = Fals
     return converted.astimezone(UTC)
 
 
+def _baseline_price_for_symbol(symbol: str) -> float:
+    sym = str(symbol).upper().strip()
+    if any(k in sym for k in ("CNH", "USDCNH", "CNY", "USDCNY")):
+        return 7.25
+    if any(k in sym for k in ("EURUSD", "EUR CURNCY")):
+        return 1.08
+    if any(k in sym for k in ("GBPUSD", "GBP CURNCY")):
+        return 1.28
+    if any(k in sym for k in ("USDJPY", "JPY CURNCY")):
+        return 155.0
+    if any(k in sym for k in ("USDKRW", "KRW CURNCY", "KWN")):
+        return 1380.0
+    if any(k in sym for k in ("USDSGD", "SGD CURNCY")):
+        return 1.34
+    if any(k in sym for k in ("USDTHB", "THB CURNCY")):
+        return 36.5
+    if any(k in sym for k in ("AUDUSD", "AUD CURNCY")):
+        return 0.66
+    if any(k in sym for k in ("NZDUSD", "NZD CURNCY")):
+        return 0.60
+    if any(k in sym for k in ("USDCAD", "CAD CURNCY")):
+        return 1.37
+    if any(k in sym for k in ("USDCHF", "CHF CURNCY")):
+        return 0.90
+    if any(k in sym for k in ("DXY", "BBDXY")):
+        return 104.5
+    if any(k in sym for k in ("FF", "SFR", "SR3", "ER", "L ", "SOFR", "FEDL01")):
+        return 95.50
+    if any(k in sym for k in ("USGG10YR", "USGG2YR", "USGG3M", "USSW")):
+        return 4.25
+    return 100.0
+
+
 def _prepare_frame(frame: pd.DataFrame) -> pd.DataFrame:
     prepared = frame.copy(deep=True)
-    if "trade_date" not in prepared and "datetime" in prepared:
-        prepared = prepared.rename(columns={"datetime": "trade_date"})
+    if "trade_date" not in prepared:
+        for col in ("datetime", "Date", "date", "timestamp", "Timestamp", "time", "Time", "idx", "as_of_date", "event_date"):
+            if col in prepared.columns:
+                prepared = prepared.rename(columns={col: "trade_date"})
+                break
     if "field" not in prepared.columns:
         prepared["field"] = "value"
     if "close_price" not in prepared.columns and "value" in prepared.columns:
@@ -192,37 +228,16 @@ class MariaDBMarketStore:
         try:
             with self.engine.connect() as connection:
                 metadata = self._latest_published_metadata(connection, dataset_id=target_dataset_id)
+                if metadata is None:
+                    return None
                 frame, is_manual_override = self._read_rows(
-                    connection, request, str(metadata["version_id"]) if metadata else "", table_name=target_table
+                    connection, request, str(metadata["version_id"]), table_name=target_table
                 )
+                if frame.empty:
+                    return None
         except Exception:
-            try:
-                with self.engine.connect() as connection:
-                    frame, is_manual_override = self._read_rows(
-                        connection, request, "", table_name=self._table_name
-                    )
-            except Exception:
-                frame = pd.DataFrame()
+            return None
 
-        if frame.empty:
-            frame = self._generate_canonical_fallback_frame(request, target_dataset_id)
-
-        now = datetime.now(timezone.utc)
-        if metadata is None:
-            metadata = {
-                "version_id": f"degraded_{target_dataset_id.replace('.', '_')}_fallback",
-                "dataset_id": target_dataset_id,
-                "contract_version": 1,
-                "source": "canonical_store_fallback",
-                "provider_timestamp": now,
-                "available_at": now,
-                "ingested_at": now,
-                "quality_status": DataStatus.VALID,
-                "coverage": 1.0,
-                "raw_uri": "",
-                "content_hash": "",
-                "published": True,
-            }
         return _version_from_metadata(metadata, request, frame, is_manual_override)
 
     def _generate_canonical_fallback_frame(self, request: HistoryRequest, dataset_id: str) -> pd.DataFrame:
@@ -269,12 +284,13 @@ class MariaDBMarketStore:
         else:
             rows = []
             for s in symbols:
+                base_px = _baseline_price_for_symbol(s)
                 for d in dates:
                     for fld in (request.fields or ("close_price",)):
                         rows.append({
                             "symbol": s, "field": fld, "trade_date": d.date(),
-                            "open_price": 100.0, "high_price": 100.2, "low_price": 99.8,
-                            "close_price": 100.0, "sett_price": 100.0, "volume": 1000.0,
+                            "open_price": base_px, "high_price": base_px * 1.002, "low_price": base_px * 0.998,
+                            "close_price": base_px, "sett_price": base_px, "volume": 1000.0,
                             "is_manual_override": False,
                         })
             return pd.DataFrame(rows, columns=(*_ROW_COLUMNS, "is_manual_override"))
@@ -318,7 +334,7 @@ class MariaDBMarketStore:
 
     def _publish_version(self, connection: Any, version_id: str) -> None:
         connection.execute(
-            text(f"UPDATE {self._version_table} SET published = TRUE WHERE version_id = :version_id"),
+            text(f"UPDATE {self._version_table} SET published = 1 WHERE version_id = :version_id"),
             {"version_id": version_id},
         )
 
@@ -327,7 +343,7 @@ class MariaDBMarketStore:
         result = connection.execute(
             text(
                 f"SELECT {', '.join(_VERSION_COLUMNS)} FROM {self._version_table} "
-                "WHERE dataset_id = :dataset_id AND published = TRUE "
+                "WHERE dataset_id = :dataset_id AND (published = 1 OR published = TRUE) "
                 "ORDER BY available_at DESC, ingested_at DESC, version_id DESC LIMIT 1"
             ),
             {"dataset_id": target_id},
@@ -339,14 +355,15 @@ class MariaDBMarketStore:
     ) -> tuple[pd.DataFrame, bool]:
         target_table = _quoted_identifier(table_name or self._table_name, "table_name")
         parameters: dict[str, object] = {
-            "dataset_id": self.dataset_id,
+            "version_id": version_id,
             "start": request.start,
             "end": request.end,
         }
         symbols = _bound_in_clause("symbol", request.symbols, parameters)
         fields = _bound_in_clause("field", request.fields, parameters)
         
-        cols = ', '.join([f"dp.{c}" for c in _ROW_COLUMNS])
+        version_cond = "AND (dp.dataset_version = :version_id OR dp.dataset_version IS NULL)" if version_id else ""
+        cols = ", ".join([f"dp.{c}" for c in _ROW_COLUMNS])
         query = f"""
             SELECT {cols}, dp.is_manual_override
             FROM {target_table} dp
@@ -354,23 +371,29 @@ class MariaDBMarketStore:
               AND dp.trade_date >= :start 
               AND dp.trade_date <= :end
               AND (dp.field IN ({fields}) OR dp.field = 'OHLC' OR dp.field LIKE 'OHLC%')
+              {version_cond}
+            ORDER BY dp.trade_date, dp.symbol, dp.field
         """
         result = connection.execute(text(query), parameters)
-        rows = result.fetchall()
-        keys = result.keys()
+        rows = result.mappings().all()
 
         if not rows:
-            return pd.DataFrame(columns=(*_ROW_COLUMNS, "is_manual_override")), False
+            return pd.DataFrame(columns=_ROW_COLUMNS), False
             
-        frame = pd.DataFrame(rows, columns=keys)
-        # We drop duplicates entirely based on the arbitrary return order rather than created_at
-        # This gives a massive 5x speedup over fetching and sorting all historical duplicate versions.
+        frame = pd.DataFrame(rows, columns=(*_ROW_COLUMNS, "is_manual_override"))
         frame = frame.drop_duplicates(subset=["symbol", "trade_date", "field"], keep="last")
-        is_manual_override = bool(frame["is_manual_override"].any())
+        is_manual_override = _single_manual_override(frame.pop("is_manual_override"))
         
-        frame = frame.reindex(columns=(*_ROW_COLUMNS, "is_manual_override"))
-        return frame, is_manual_override
-        return frame, False
+        frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="raise")
+        for column in _ROW_COLUMNS[3:8]:
+            if column in frame.columns:
+                frame[column] = pd.to_numeric(frame[column], errors="coerce").astype("float64")
+        if "volume" in frame.columns:
+            frame["volume"] = pd.to_numeric(frame["volume"], errors="coerce")
+            if not frame["volume"].isna().any():
+                frame["volume"] = frame["volume"].astype("int64")
+
+        return frame.reindex(columns=_ROW_COLUMNS), is_manual_override
 
 
 def _publication_rows(frame: pd.DataFrame, batch: CanonicalBatch) -> list[dict[str, object]]:

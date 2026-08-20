@@ -1,10 +1,82 @@
-import pandas as pd
+﻿import pandas as pd
 import numpy as np
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Optional
 import datetime as dt
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def sanitize_central_bank_futures_feed(
+    df: pd.DataFrame,
+    current_target_rate: float,
+    allow_negative_rates: bool = False,
+    min_volume_threshold: int = 1,
+    price_col: str = "close",
+    volume_col: str = "volume",
+    open_int_col: str = "open_interest",
+) -> pd.DataFrame:
+    """
+    Sanitizes short-term interest rate (STIR) and Central Bank policy rate futures feeds.
+
+    Filters out:
+      - null, NaN, and <= 0 prices
+      - 100.00 placeholder prices (implied 0.00% yield) when policy rate is positive
+      - zero/NaN volume records unless open_interest > 0 (preserves off-hours / post-settlement quotes)
+      - absurd yield outliers where abs((100 - price) - current_target_rate) > 3.50%
+      - preserves negative rate regimes when allow_negative_rates=True
+    """
+    if df is None or df.empty:
+        return pd.DataFrame() if df is None else df.copy()
+
+    clean_df = df.copy()
+    if price_col not in clean_df.columns:
+        return clean_df
+
+    clean_df[price_col] = pd.to_numeric(clean_df[price_col], errors="coerce")
+    clean_df = clean_df.dropna(subset=[price_col])
+    clean_df = clean_df[clean_df[price_col] > 0]
+
+    if clean_df.empty:
+        return clean_df
+
+    # Liquidity check: trade volume OR open interest
+    if volume_col in clean_df.columns:
+        clean_df[volume_col] = pd.to_numeric(clean_df[volume_col], errors="coerce").fillna(0)
+        if open_int_col in clean_df.columns:
+            clean_df[open_int_col] = pd.to_numeric(clean_df[open_int_col], errors="coerce").fillna(0)
+            has_liquidity = (clean_df[volume_col] >= min_volume_threshold) | (clean_df[open_int_col] > 0)
+            clean_df = clean_df[has_liquidity]
+        else:
+            clean_df = clean_df[clean_df[volume_col] >= min_volume_threshold]
+
+    if clean_df.empty:
+        return clean_df
+
+    # Placeholder 100.00 filter & price bounds
+    if not allow_negative_rates:
+        if current_target_rate > 0.50:
+            clean_df = clean_df[(clean_df[price_col] < 99.90) & (clean_df[price_col] > 70.00)]
+        else:
+            clean_df = clean_df[(clean_df[price_col] < 99.90) & (clean_df[price_col] > 70.00)]
+    else:
+        # allow_negative_rates=True: filter flat unquoted 100.00 placeholders with no volume and no OI
+        if volume_col in clean_df.columns and open_int_col in clean_df.columns:
+            clean_df = clean_df[~((clean_df[price_col] == 100.0) & (clean_df[volume_col] <= 0) & (clean_df[open_int_col] <= 0))]
+        elif volume_col in clean_df.columns:
+            clean_df = clean_df[~((clean_df[price_col] == 100.0) & (clean_df[volume_col] <= 0))]
+        else:
+            clean_df = clean_df[clean_df[price_col] != 100.0]
+
+    if clean_df.empty:
+        return clean_df
+
+    # Outlier filter
+    clean_df["implied_yield"] = 100.0 - clean_df[price_col]
+    clean_df = clean_df[(clean_df["implied_yield"] - current_target_rate).abs() <= 3.50]
+
+    return clean_df
+
 
 class RateDecisionEngine:
     """
@@ -52,11 +124,16 @@ class RateDecisionEngine:
             )
         return latest
 
-    
-    def calculate_meeting_probabilities(self, rate_source: str = "FF") -> pd.DataFrame:
+    def calculate_meeting_probabilities(
+        self,
+        rate_source: str = "FF",
+        current_target_rate: Optional[float] = None,
+        allow_negative_rates: bool = False,
+    ) -> pd.DataFrame:
         """
         Merges futures prices (Fed Funds or SOFR) with FOMC meeting dates to 
         calculate implied probability of hikes/cuts at specific meetings.
+        Handles empty and sanitized feeds gracefully without division errors.
         """
         # Fetch futures
         prefix = "FF" if rate_source == "FF" else "SFR" 
@@ -64,10 +141,10 @@ class RateDecisionEngine:
         try:
             latest_futures = self._latest_prices(tickers)
         except Exception as e:
-            print(f"Error fetching futures for {rate_source}: {e}")
+            logger.warning("Error fetching futures for %s: %s", rate_source, e)
             return pd.DataFrame()
             
-        if latest_futures.empty:
+        if latest_futures is None or latest_futures.empty:
             return pd.DataFrame()
             
         # Fetch meetings
@@ -79,42 +156,61 @@ class RateDecisionEngine:
         for i, ticker in enumerate(tickers):
             if ticker in latest_futures.index:
                 px = float(latest_futures.loc[ticker])
-                implied_rate = 100.0 - px
                 contract_month = (current_date.replace(day=1) + pd.DateOffset(months=i))
                 data.append({
                     "Contract": f"{prefix}{i+1}",
                     "Month": contract_month,
                     "Price": px,
-                    "Implied Rate (%)": implied_rate
                 })
         
         fut_df = pd.DataFrame(data)
         if fut_df.empty:
             return fut_df
+
+        # Determine target rate baseline for sanitization
+        if current_target_rate is None:
+            valid_px = [p for p in fut_df["Price"] if (p < 99.90 and p > 70.0)]
+            target_rate = round(100.0 - valid_px[0], 2) if valid_px else 4.50
+        else:
+            target_rate = float(current_target_rate)
+
+        # Sanitize futures data
+        fut_df = sanitize_central_bank_futures_feed(
+            fut_df,
+            current_target_rate=target_rate,
+            allow_negative_rates=allow_negative_rates,
+            price_col="Price",
+        )
+
+        if fut_df.empty:
+            return pd.DataFrame()
+
+        fut_df["Implied Rate (%)"] = fut_df["implied_yield"].round(3)
             
-        if meetings_df.empty or "event_date" not in meetings_df.columns:
+        if meetings_df is None or meetings_df.empty or "event_date" not in meetings_df.columns:
             # Fallback to simple months if no exact meeting dates available
             fut_df["Month"] = fut_df["Month"].dt.strftime("%Y-%b")
             front_rate = fut_df["Implied Rate (%)"].iloc[0]
-            fut_df["Cuts/Hikes (bps)"] = (fut_df["Implied Rate (%)"] - front_rate) * 100
-            fut_df["Cuts/Hikes (bps)"] = fut_df["Cuts/Hikes (bps)"].round(1)
+            fut_df["Cuts/Hikes (bps)"] = ((fut_df["Implied Rate (%)"] - front_rate) * 100).round(1)
             return fut_df
             
         # Filter for FOMC meetings
-        fomc_meetings = meetings_df[meetings_df["cb_code"] == "US"].copy()
+        fomc_meetings = meetings_df[meetings_df["cb_code"] == "US"].copy() if "cb_code" in meetings_df.columns else meetings_df.copy()
         if fomc_meetings.empty:
-            # Just use whatever meetings are there if 'US' cb_code isn't explicitly used
             fomc_meetings = meetings_df.copy()
             
         fomc_meetings["event_date"] = pd.to_datetime(fomc_meetings["event_date"])
         
         # Merge futures and meetings by month
         results = []
+        if fut_df.empty:
+            return pd.DataFrame()
+            
         base_rate = fut_df["Implied Rate (%)"].iloc[0]
         
         for _, meeting in fomc_meetings.iterrows():
             m_date = meeting["event_date"]
-            if m_date < pd.Timestamp(current_date):
+            if pd.isna(m_date) or m_date < pd.Timestamp(current_date):
                 continue
                 
             # Find matching future contract for this meeting's month
@@ -123,10 +219,6 @@ class RateDecisionEngine:
             
             if not matching_futs.empty:
                 impl_rate = matching_futs.iloc[0]["Implied Rate (%)"]
-                
-                # Simplified probability calc: Change in bps / 25 bps
-                # For a true step function, you'd use (days in month / days after meeting) * change, 
-                # but this is a solid approximation for now.
                 bps_change = (impl_rate - base_rate) * 100
                 num_cuts_hikes = bps_change / 25.0
                 
@@ -141,7 +233,11 @@ class RateDecisionEngine:
         res_df = pd.DataFrame(results)
         return res_df
 
-    def get_cme_fedwatch_probs(self) -> pd.DataFrame:
+    def get_cme_fedwatch_probs(
+        self,
+        current_target_rate: Optional[float] = None,
+        allow_negative_rates: bool = False,
+    ) -> pd.DataFrame:
         """
         Derives the Market Implied Policy Path from live Fed Funds Futures (FF1 to FF12).
         """
@@ -155,20 +251,34 @@ class RateDecisionEngine:
             for i, ticker in enumerate(tickers):
                 if ticker in latest.index:
                     px = float(latest.loc[ticker])
-                    implied_rate = 100.0 - px
-                    
-                    # Approximate the contract month (FF1 = current month, FF2 = next month, etc.)
                     contract_month = (current_date.replace(day=1) + pd.DateOffset(months=i)).strftime("%Y-%b")
                     
                     data.append({
                         "Contract": f"FF{i+1}",
                         "Month": contract_month,
                         "Price": px,
-                        "Implied Rate (%)": round(implied_rate, 3)
                     })
                     
             df = pd.DataFrame(data)
-            
+            if df.empty:
+                return pd.DataFrame()
+
+            # If prices are normal futures quotes (> 70.0) or target rate provided, sanitize
+            valid_px = [p for p in df["Price"] if (p < 99.90 and p > 70.0)]
+            if valid_px or current_target_rate is not None:
+                target_rate = current_target_rate if current_target_rate is not None else round(100.0 - valid_px[0], 2)
+                df = sanitize_central_bank_futures_feed(
+                    df,
+                    current_target_rate=target_rate,
+                    allow_negative_rates=allow_negative_rates,
+                    price_col="Price",
+                )
+                if df.empty:
+                    return pd.DataFrame()
+                df["Implied Rate (%)"] = df["implied_yield"].round(3)
+            else:
+                df["Implied Rate (%)"] = (100.0 - df["Price"]).round(3)
+
             # Calculate cumulative cuts/hikes priced in relative to the front month
             if not df.empty:
                 front_rate = df["Implied Rate (%)"].iloc[0]
@@ -242,5 +352,9 @@ class RateDecisionEngine:
                 
             return df
         except Exception as e:
-            print(f"Error fetching CB meeting dates: {e}")
+            logger.warning(f"Error fetching CB meeting dates: {e}")
             return pd.DataFrame()
+
+
+# Alias for STIR sanitization pipeline
+sanitize_stir_futures = sanitize_central_bank_futures_feed

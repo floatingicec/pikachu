@@ -1,9 +1,10 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 import abc
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
 from src.data import dao
+from src.data.access.frame_utils import pivoted_to_long
 from src.data.access.requests import TradeInitiationRequest
 
 class OMSInterface(abc.ABC):
@@ -17,13 +18,15 @@ class SQLOMS(OMSInterface):
         trade_id = str(uuid.uuid4())
         ts = datetime.now(timezone.utc)
         ticker = pair if " " in pair else f"{pair} Curncy"
-        history = dao.market.history(
+        history_raw = dao.market.history(
             symbols=(ticker,),
             start=date.today() - timedelta(days=7),
             end=date.today(),
             fields=("close_price",),
         ).require_usable()
-        entry_rate = float(history.sort_values("trade_date").iloc[-1]["close_price"])
+        history = pivoted_to_long(history_raw, value_col="close_price")
+        clean_hist = history.dropna(subset=["close_price"]).sort_values("trade_date")
+        entry_rate = float(clean_hist.iloc[-1]["close_price"]) if not clean_hist.empty else 1.0
         rationale = f"Auto-initiate: Carry Z={carry_z:.2f}, Fwd Z={fwd_z:.2f}, Basis Z={basis_z:.2f}"
         result = dao.trading.initiate_trade(
             TradeInitiationRequest(

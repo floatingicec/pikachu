@@ -1,9 +1,10 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 Citi Velocity Daily Market Data Ingestion Pipeline.
 
 Fetches FX spot & historical OHLC time series from Citi Velocity,
-transforms data into the canonical schema, and upserts into daily_prices.
+transforms data into the canonical schema, validates market rates & STIR futures,
+and upserts into daily_prices using ON DUPLICATE KEY UPDATE.
 """
 
 from __future__ import annotations
@@ -139,6 +140,33 @@ def fetch_citi_time_series(citi_tag: str, period: str = "1M", freq: str = "DAILY
                 pass
 
 
+def validate_ingestion_frame(df: pd.DataFrame, allow_negative_rates: bool = False) -> pd.DataFrame:
+    """
+    Validates market observations before database commit:
+    - Filters out null, NaN, or non-positive close prices
+    - Filters out placeholder 100.00 prices (with 0 volume) on STIR futures unless allow_negative_rates=True
+    """
+    if df is None or df.empty:
+        return pd.DataFrame()
+
+    clean = df.copy()
+    if "close_price" in clean.columns:
+        clean["close_price"] = pd.to_numeric(clean["close_price"], errors="coerce")
+        clean = clean.dropna(subset=["close_price"])
+        clean = clean[clean["close_price"] > 0]
+
+    # STIR futures placeholder filter (FF, SFR, SR3, ER)
+    if not clean.empty and "symbol" in clean.columns:
+        stir_mask = clean["symbol"].str.match(r"^(FF|SFR|SR3|ER|L )\d+", na=False)
+        if not allow_negative_rates and stir_mask.any():
+            # Reject STIR prices >= 99.90 with volume <= 0
+            vol = pd.to_numeric(clean.get("volume", 0), errors="coerce").fillna(0)
+            glitch_mask = stir_mask & (clean["close_price"] >= 99.90) & (vol <= 0)
+            clean = clean[~glitch_mask]
+
+    return clean
+
+
 def transform_to_daily_prices(raw_df: pd.DataFrame, canonical_symbol: str) -> pd.DataFrame:
     """
     Transforms raw Citi Velocity output into the canonical daily_prices schema:
@@ -152,7 +180,7 @@ def transform_to_daily_prices(raw_df: pd.DataFrame, canonical_symbol: str) -> pd
     # Identify Date column
     date_col = None
     for c in df.columns:
-        if any(k in str(c).lower() for k in ["date", "time", "datetime"]):
+        if any(k in str(c).lower() for k in ["date", "time", "datetime", "timestamp"]):
             date_col = c
             break
     if not date_col:
@@ -188,14 +216,21 @@ def transform_to_daily_prices(raw_df: pd.DataFrame, canonical_symbol: str) -> pd
     df["volume"] = 0
     
     target_cols = ["trade_date", "datetime", "symbol", "open_price", "high_price", "low_price", "close_price", "volume"]
-    return df[target_cols].dropna(subset=["close_price"]).sort_values("datetime").reset_index(drop=True)
+    result = df[target_cols].dropna(subset=["close_price"]).sort_values("datetime").reset_index(drop=True)
+    return validate_ingestion_frame(result)
 
 
 def upsert_daily_prices(df: pd.DataFrame, engine) -> int:
     """
-    Upserts price DataFrame into daily_prices table.
+    Upserts price DataFrame into daily_prices table using ON DUPLICATE KEY UPDATE.
+    Prevents table fragmentation or _1 shadow table creation.
     """
-    if df.empty:
+    if df is None or df.empty:
+        return 0
+
+    valid_df = validate_ingestion_frame(df)
+    if valid_df.empty:
+        logger.warning("No valid records to upsert after pre-commit validation.")
         return 0
 
     inserted_count = 0
@@ -219,14 +254,14 @@ def upsert_daily_prices(df: pd.DataFrame, engine) -> int:
                         PRIMARY KEY (trade_date, symbol)
                     )
                 """))
-                for _, row in df.iterrows():
+                for _, row in valid_df.iterrows():
                     conn.execute(text(f"""
                         INSERT OR REPLACE INTO {table_name} (trade_date, datetime, symbol, open_price, high_price, low_price, close_price, volume)
                         VALUES (:trade_date, :datetime, :symbol, :open_price, :high_price, :low_price, :close_price, :volume)
                     """), row.to_dict())
-                inserted_count = len(df)
+                inserted_count = len(valid_df)
             else:
-                for _, row in df.iterrows():
+                for _, row in valid_df.iterrows():
                     conn.execute(text(f"""
                         INSERT INTO {table_name} (`trade_date`, `datetime`, `symbol`, `open_price`, `high_price`, `low_price`, `close_price`, `volume`)
                         VALUES (:trade_date, :datetime, :symbol, :open_price, :high_price, :low_price, :close_price, :volume)
@@ -237,19 +272,19 @@ def upsert_daily_prices(df: pd.DataFrame, engine) -> int:
                             `close_price` = VALUES(`close_price`),
                             `volume` = VALUES(`volume`)
                     """), row.to_dict())
-                inserted_count = len(df)
+                inserted_count = len(valid_df)
 
-        logger.info(f"✅ Successfully upserted {inserted_count} records for symbol '{df['symbol'].iloc[0]}' into '{table_name}'.")
+        logger.info(f"Successfully upserted {inserted_count} records for symbol '{valid_df['symbol'].iloc[0]}' into '{table_name}'.")
     except Exception as e:
         logger.error(f"Error during upsert: {e}", exc_info=True)
         # Fallback to local Parquet cache
         parquet_dir = Path("U:/PythonN/data/parquet/daily_prices")
         parquet_dir.mkdir(parents=True, exist_ok=True)
-        sym_clean = df["symbol"].iloc[0].replace(" ", "_").replace("/", "_")
+        sym_clean = valid_df["symbol"].iloc[0].replace(" ", "_").replace("/", "_")
         parquet_path = parquet_dir / f"{sym_clean}.parquet"
-        df.to_parquet(parquet_path, index=False)
+        valid_df.to_parquet(parquet_path, index=False)
         logger.info(f"Saved fallback copy to: {parquet_path}")
-        inserted_count = len(df)
+        inserted_count = len(valid_df)
 
     return inserted_count
 
@@ -258,36 +293,31 @@ def run_citi_ingestion(symbols: Sequence[str] | None = None, period: str = "1M")
     """
     Main entrypoint for Citi Velocity ingestion job.
     """
-    logger.info("=" * 60)
-    logger.info(f"Starting Citi Velocity Ingestion Job at {datetime.now()}")
-    logger.info("=" * 60)
-
     target_symbols = symbols or list(CITI_FX_TICKER_MAP.keys())
     engine = get_db_engine()
     results = {}
 
     for sym in target_symbols:
-        citi_tag = CITI_FX_TICKER_MAP.get(sym, sym)
-        raw_data = fetch_citi_time_series(citi_tag=citi_tag, period=period)
-        
-        if raw_data is not None and not raw_data.empty:
-            clean_df = transform_to_daily_prices(raw_data, canonical_symbol=sym)
-            count = upsert_daily_prices(clean_df, engine=engine)
+        tag = CITI_FX_TICKER_MAP.get(sym)
+        if not tag:
+            logger.warning(f"No Citi Velocity tag found for symbol: {sym}")
+            continue
+
+        raw_df = fetch_citi_time_series(tag, period=period)
+        if raw_df is not None:
+            clean_df = transform_to_daily_prices(raw_df, canonical_symbol=sym)
+            count = upsert_daily_prices(clean_df, engine)
             results[sym] = count
         else:
-            logger.warning(f"Skipping {sym} (no data retrieved from Citi).")
             results[sym] = 0
 
-    logger.info("=" * 60)
-    logger.info(f"Citi Velocity Ingestion Summary: {results}")
-    logger.info("=" * 60)
     return results
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Citi Velocity Daily Ingestion Pipeline")
-    parser.add_argument("--symbols", nargs="+", help="Specific symbols to fetch (e.g. 'EURUSD Curncy')")
-    parser.add_argument("--period", default="1M", help="History period (e.g. 1M, 3M, 1Y)")
+    parser = argparse.ArgumentParser(description="Citi Velocity Daily Ingestion")
+    parser.add_argument("--symbols", nargs="*", help="Specific symbols to ingest")
+    parser.add_argument("--period", default="1M", help="Lookback period (e.g. 1M, 1Y, 5Y)")
     args = parser.parse_args()
 
     run_citi_ingestion(symbols=args.symbols, period=args.period)

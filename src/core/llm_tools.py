@@ -148,15 +148,19 @@ def _tool_load_series(args: Dict) -> str:
     if not ticker:
         return "Error: ticker is required"
     try:
+        from src.data.access.frame_utils import pivoted_to_long
         end = date.today()
         start = end - timedelta(days=days)
-        df = dao.market.history(
+        df_raw = dao.market.history(
             symbols=(ticker,),
             start=start,
             end=end,
             fields=("open_price", "high_price", "low_price", "close_price", "volume"),
         ).require_usable()
-        return f"**{ticker} (last {days}d, {len(df)} rows):**\n```\n{df.tail(10).to_string()}\n```"
+        df = pivoted_to_long(df_raw)
+        tail_str = df.tail(10).to_string()
+        res_head = f"**{ticker} (last {days}d, {len(df)} rows):**"
+        return f"{res_head}\n`\n{tail_str}\n`"
     except Exception as e:
         return f"Error loading {ticker}: {e}"
 
@@ -233,17 +237,26 @@ def _tool_get_fx_rate(args: Dict) -> str:
     pair = args.get("pair", "CNH Curncy").strip()
     days = int(args.get("days", 5))
     try:
+        from src.data.access.frame_utils import pivoted_to_long
         end = date.today()
         start = end - timedelta(days=days)
-        df = dao.market.history(
+        df_raw = dao.market.history(
             symbols=(pair,),
             start=start,
             end=end,
             fields=("close_price",),
         ).require_usable()
-        last = df.sort_values("trade_date").iloc[-1]
-        close_col = "close_price"
-        return f"**{pair}** last {days}d — latest close: {last[close_col]:.4f}\n```\n{df.tail(5).to_string()}\n```"
+        df = pivoted_to_long(df_raw, value_col="close_price")
+        if df.empty or "close_price" not in df.columns:
+            return f"No price data found for {pair}"
+        df = df.dropna(subset=["close_price"]).sort_values("trade_date")
+        if df.empty:
+            return f"No price data found for {pair}"
+        last = df.iloc[-1]
+        val = float(last["close_price"])
+        tail_str = df.tail(5).to_string()
+        res_head = f"**{pair}** last {days}d — latest close: {val:.4f}"
+        return f"{res_head}\n`\n{tail_str}\n`"
     except Exception as e:
         return f"Error fetching {pair}: {e}"
 
