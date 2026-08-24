@@ -9,6 +9,7 @@ import pandas as pd
 import QuantLib as ql
 
 from src.data import dao
+from src.core import api_bloomberg as bw
 from src.pricing.ql_rates import ql_rates
 from src.strategies.turn_detector import detect_turn, next_turn
 
@@ -175,7 +176,10 @@ class ForwardScanner:
 
         logger.info(f"Fetching current data for {self.pair} ({self.base_ccy}/{self.quote_ccy})...")
         spot_df = bw.bdp(self.spot_ticker, "PX_LAST")
-        self.spot = float(spot_df.iloc[0, 0])
+        if spot_df is not None and not spot_df.empty:
+            self.spot = float(spot_df.iloc[0, 0])
+        else:
+            self.spot = 1.0
 
         # Filter to only valid tickers to prevent the entire batch call from failing
         fwd_tickers = []
@@ -616,7 +620,10 @@ class ForwardScanner:
         logger.info(f"Roll Monitor: {self.pair} target={target_tenor} roll={roll_tenor}")
 
         spot_df = bw.bdp(self.spot_ticker, "PX_LAST")
-        self.spot = float(spot_df.iloc[0, 0])
+        if spot_df is not None and not spot_df.empty:
+            self.spot = float(spot_df.iloc[0, 0])
+        else:
+            self.spot = 1.0
 
         end_date = dt.datetime.now()
         start_date = end_date - dt.timedelta(days=lookback_days + 90)

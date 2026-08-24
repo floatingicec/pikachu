@@ -54,6 +54,10 @@ TAB_MAP = {
     "/cta": "cta_analysis_tab",
     "/vol-lab": "vol_lab_tab",
     "/llm-profiles": "llm_profiles_tab",
+    "/modelling": "modelling_tab",
+    "/macro-alert": "macro_alert_tab",
+    "/agents": "tagents_tab",
+    "/xva": "xva_tab",
 }
 tab_map = TAB_MAP
 

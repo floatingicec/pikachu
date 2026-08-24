@@ -1,0 +1,77 @@
+﻿[
+  {
+    "route": "/equity",
+    "tab_name": "Equities Monitor",
+    "defect_type": "DATA_EMPTY_OR_MISMATCH",
+    "objecting_expert": "Fundamental Equity L/S PM",
+    "severity": "MEDIUM",
+    "user_interaction": {
+      "action": "Navigated to /equity via sidebar",
+      "selector": "a[href='/equity']"
+    },
+    "symptom": "Governed dataset alerts for equity.china.connect_flows and market_temperature indicate datasets are not published in unified store; qlib_pred.pkl missing.",
+    "stack_trace": null,
+    "affected_files": ["src/dash_app/tabs/equity_tab.py"],
+    "pm_impact": "Trader sees warning alerts when assessing China Connect cross-border liquidity."
+  },
+  {
+    "route": "/bfix",
+    "tab_name": "BFIX & PBOC Fixing Predictor",
+    "defect_type": "DATA_EMPTY_OR_MISMATCH",
+    "objecting_expert": "FX Portfolio Manager",
+    "severity": "LOW",
+    "user_interaction": {
+      "action": "Navigated to /bfix via sidebar",
+      "selector": "a[href='/bfix']"
+    },
+    "symptom": "Default today date on non-trading day shows notice that snapshot is unavailable.",
+    "stack_trace": null,
+    "affected_files": ["src/pricing/bfix_engine.py", "src/dash_app/tabs/bfix_tab.py"],
+    "pm_impact": "Requires user to select previous active trading date or click refresh."
+  },
+  {
+    "route": "/quantlib",
+    "tab_name": "QuantLib Pricer & Curves",
+    "defect_type": "DATA_EMPTY_OR_MISMATCH",
+    "objecting_expert": "Rates Relative Value (RV) PM",
+    "severity": "LOW",
+    "user_interaction": {
+      "action": "Navigated to /quantlib",
+      "selector": "a[href='/quantlib']"
+    },
+    "symptom": "ForwardScanner alerts that live forward tickers require active Bloomberg connection.",
+    "stack_trace": null,
+    "affected_files": ["src/strategies/fwdscanner.py", "src/dash_app/tabs/quantlib_tab.py"],
+    "pm_impact": "Forward points pricer informs user when live terminal feed is offline."
+  },
+  {
+    "route": "/pdf-parser",
+    "tab_name": "PDF & Document Parser",
+    "defect_type": "RESULT_UNUSABLE_OR_TRIVIAL",
+    "objecting_expert": "Quant Equity Market Neutral PM",
+    "severity": "LOW",
+    "user_interaction": {
+      "action": "Navigated to /pdf-parser",
+      "selector": "a[href='/pdf-parser']"
+    },
+    "symptom": "Docling engine not installed; running in MarkItDown fallback mode.",
+    "stack_trace": null,
+    "affected_files": ["src/dash_app/tabs/pdf_to_md_tab.py"],
+    "pm_impact": "Complex tabular PDF reports fall back to basic text markdown extraction."
+  },
+  {
+    "route": "/xva",
+    "tab_name": "XVA & Counterparty Risk",
+    "defect_type": "DATA_EMPTY_OR_MISMATCH",
+    "objecting_expert": "Bob Prince (Risk Parity & Systematic Risk)",
+    "severity": "LOW",
+    "user_interaction": {
+      "action": "Navigated to /xva",
+      "selector": "a[href='/xva']"
+    },
+    "symptom": "Alert reminds user that inputs are editable staging parameters rather than live booked trades.",
+    "stack_trace": null,
+    "affected_files": ["src/dash_app/tabs/xva_tab.py"],
+    "pm_impact": "Ensures risk managers do not mistake mock staging parameters for firm-wide production positions."
+  }
+]

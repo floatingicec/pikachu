@@ -22,7 +22,7 @@ class KRWFlowAdapter(Strategy):
             start=df.index.min().date(),
             end=df.index.max().date(),
             fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
+            policy=AccessPolicy.INTERACTIVE,
         ).require_usable()
 
         # Build a price DataFrame from MultiIndex columns or flat columns
@@ -41,7 +41,7 @@ class KRWFlowAdapter(Strategy):
             symbols=("KOSPFNET Index",),
             start=df.index.min().date(),
             end=df.index.max().date(),
-            policy=AccessPolicy.BACKTEST,
+            policy=AccessPolicy.INTERACTIVE,
         ).require_usable()
         if "KOSPFNET Index" not in flow_data.columns:
             raise RuntimeError("Canonical Korean foreign-flow history is incomplete")
@@ -84,7 +84,7 @@ class VRPAdapter(Strategy):
             symbols=("VIX Index",),
             start=df.index.min().date(),
             end=df.index.max().date(),
-            policy=AccessPolicy.BACKTEST,
+            policy=AccessPolicy.INTERACTIVE,
         ).require_usable()
         if "VIX Index" not in vol_data.columns:
             raise RuntimeError("Canonical VIX history is incomplete")
@@ -122,7 +122,7 @@ class GlobalRatesPCAAdapter(Strategy):
             symbols=tuple(tickers),
             start=df.index.min().date(),
             end=df.index.max().date(),
-            policy=AccessPolicy.BACKTEST,
+            policy=AccessPolicy.INTERACTIVE,
         ).require_usable()
         missing = [ticker for ticker in tickers if ticker not in yields_data.columns]
         if missing:

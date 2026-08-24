@@ -222,3 +222,72 @@ def run_research_workflow(run_card: dict[str, Any]) -> AgenticWorkflowState:
         "audit_log": [],
     }
     return compile_agentic_research_workflow().invoke(initial_state)
+
+
+def approve_workflow_run(state: AgenticWorkflowState, approver: str = 'PM', note: str = '') -> AgenticWorkflowState:
+    """Transition a workflow state from awaiting_human_approval to approved."""
+    approved_state = dict(state)
+    approval = {
+        'required': True,
+        'approved': True,
+        'approver': approver or 'PM',
+        'decision': 'approved',
+        'note': note or 'Approved for planning handoff and risk review.',
+    }
+    handoff = {
+        'targets': _handoff_targets(approved_state),
+        'enabled': True,
+        'reason': 'PM approval granted; ready for staging in downstream planning workbenches.',
+    }
+    approved_state['status'] = 'approved'
+    approved_state['approval'] = approval
+    approved_state['handoff'] = handoff
+    return _append_audit(approved_state, 'human_approval', f'Workflow approved by {approver}: {note or "Ready for planning."}')
+
+
+def reject_workflow_run(state: AgenticWorkflowState, reviewer: str = 'PM', reason: str = '') -> AgenticWorkflowState:
+    """Transition a workflow state to rejected."""
+    rejected_state = dict(state)
+    approval = {
+        'required': True,
+        'approved': False,
+        'approver': reviewer or 'PM',
+        'decision': 'rejected',
+        'note': reason or 'Rejected during PM review.',
+    }
+    handoff = {
+        'targets': _handoff_targets(rejected_state),
+        'enabled': False,
+        'reason': f'Rejected by {reviewer}: {reason or "Did not pass review."}',
+    }
+    rejected_state['status'] = 'rejected'
+    rejected_state['approval'] = approval
+    rejected_state['handoff'] = handoff
+    return _append_audit(rejected_state, 'human_approval', f'Workflow rejected by {reviewer}: {reason or "Did not pass review."}')
+
+
+def workflow_to_scenario_prefill(state: AgenticWorkflowState) -> dict[str, str]:
+    """Extract prefill parameters for Scenario Planner from a workflow run."""
+    run_card = state.get('run_card', {})
+    prompt = run_card.get('prompt', '')
+    preset_id = run_card.get('preset_id', '')
+    return {
+        'scenario_idea_title': prompt[:80] if prompt else f'AI Strategy: {preset_id}',
+        'scenario_idea_thesis': prompt,
+        'scenario_idea_source': f'AI Command Center ({preset_id})',
+    }
+
+
+def workflow_to_backtest_prefill(state: AgenticWorkflowState) -> dict[str, Any]:
+    """Extract prefill parameters for Strategy Backtester from a workflow run."""
+    run_card = state.get('run_card', {})
+    prompt = run_card.get('prompt', '').lower()
+    selected_tools = run_card.get('selected_tools', [])
+
+    if 'cnh' in prompt or 'usdcnh' in prompt:
+        return {'bt_symbol': 'USDCNH Curncy', 'bt_strategy': 'vol_risk', 'bt_mode': 'vectorized'}
+    if 'aud' in prompt or 'audusd' in prompt:
+        return {'bt_symbol': 'AUDUSD Curncy', 'bt_strategy': 'dnt_barrier', 'bt_mode': 'vectorized'}
+    if 'rates_rv_scanner' in selected_tools or 'rates' in prompt:
+        return {'bt_symbol': 'USGG10YR Index', 'bt_strategy': 'global_rates_pca', 'bt_mode': 'vectorized'}
+    return {'bt_symbol': 'EURUSD Curncy', 'bt_strategy': 'momentum', 'bt_mode': 'vectorized'}

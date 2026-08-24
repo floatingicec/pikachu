@@ -143,13 +143,14 @@ class BacktestData:
         start = pd.to_datetime(start_date).date()
         end = pd.to_datetime(end_date).date()
         frequency = "DAILY" if period.upper() == "D" else period.upper()
+        policy_to_use = AccessPolicy.BACKTEST if getattr(self, '_snapshot_id', None) is not None else AccessPolicy.INTERACTIVE
         frame = self._dao.market.history(
             symbols=tuple(symbols),
             start=start,
             end=end,
             fields=("close_price",),
             frequency=frequency,
-            policy=AccessPolicy.BACKTEST,
+            policy=policy_to_use,
         ).require_usable()
         missing = [symbol for symbol in symbols if symbol not in frame.columns]
         if missing:

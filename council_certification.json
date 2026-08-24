@@ -1,0 +1,126 @@
+{
+  "council_timestamp": "2026-08-24T02:10:03.908063Z",
+  "protocols": {
+    "Protocol_A_Rates_Curves": {
+      "status": "PASS",
+      "checks": [
+        {
+          "check": "Discount Factor Positivity & Monotonicity",
+          "passed": true,
+          "detail": "All DF > 0: True, Monotonically decreasing: True, Min DF: 0.2569"
+        },
+        {
+          "check": "Forward Rates Arbitrage Bounds (Non-negativity)",
+          "passed": true,
+          "detail": "All forward rates positive: True, Min forward: 3.6933%"
+        },
+        {
+          "check": "Par Swap Rate vs Discount Factor Consistency",
+          "passed": true,
+          "detail": "5Y Par Rate: 3.9750%, Fixed=Par NPV: $0.00, DV01: $5000.00"
+        },
+        {
+          "check": "DV01 Scaling Accuracy ($10M 5Y IRS)",
+          "passed": true,
+          "detail": "5Y $10M Swap DV01: $5,000.00 (Expected: $5,000.00)"
+        },
+        {
+          "check": "International Day Count Conventions (ACT/360 vs ACT/365)",
+          "passed": true,
+          "detail": "USD: ACT/360, EUR: ACT/360, GBP: ACT/365, SGD: ACT/365, INR: ACT/365, KRW: ACT/365"
+        }
+      ]
+    },
+    "Protocol_B_FX_Vol_Derivatives": {
+      "status": "PASS",
+      "checks": [
+        {
+          "check": "Implied Volatility Smile Convexity (d2_vol/dK2 > 0)",
+          "passed": true,
+          "detail": "Convex across all 7 strikes: True, Min 2nd diff: 0.002000"
+        },
+        {
+          "check": "Zero Butterfly Arbitrage (Call Surface Convexity)",
+          "passed": true,
+          "detail": "All butterfly spread values >= 0: True, Min butterfly value: 0.4568"
+        },
+        {
+          "check": "Zero Calendar Arbitrage (Monotonic Total Variance w(T) = vol2*T)",
+          "passed": true,
+          "detail": "Variance strictly increasing with maturity: True"
+        },
+        {
+          "check": "Covered Interest Parity (CIP) Forward Calculation",
+          "passed": true,
+          "detail": "Spot: 1350.0, 1Y Fwd: 1326.92, USD Rate: 4.50%, Implied Foreign Rate: 2.7369%"
+        }
+      ]
+    },
+    "Protocol_C_Backtesting_MLE": {
+      "status": "PASS",
+      "checks": [
+        {
+          "check": "Zero Lookahead Bias (Strict Point-in-Time Lagged Signals)",
+          "passed": true,
+          "detail": "Lagged signal correlation with future return: -0.0641 (within random noise bound)"
+        },
+        {
+          "check": "4-Way PnL Vector Attribution (Spot + Carry + Curve + Slippage)",
+          "passed": true,
+          "detail": "Total PnL: $202,500.00 exactly matches sum of components (diff: $0.0000)"
+        },
+        {
+          "check": "Square-Root Market Impact & Rolling Slippage Modeling",
+          "passed": true,
+          "detail": "Participation: 10.0%, Modeled Impact: 47.43 bps"
+        },
+        {
+          "check": "Monte Carlo Numerical Stability & Risk-Neutral Martingale Property",
+          "passed": true,
+          "detail": "Theoretical: 100.00, Simulated E[S_T*DF]: 99.99 (diff: 0.0091)"
+        }
+      ]
+    },
+    "Protocol_D_MarketData_DAO": {
+      "status": "PASS",
+      "checks": [
+        {
+          "check": "Canonical Symbology Resolution (BBG / Wind / FRED / Yahoo Aliases)",
+          "passed": true,
+          "detail": "Successfully mapped 5/5 canonical multi-asset tickers"
+        },
+        {
+          "check": "International Exchange Calendar Alignment (7 Major G10 & EM Markets)",
+          "passed": true,
+          "detail": "Verified alignment for: USD, EUR, KRW, INR, GBP, SGD, JPY"
+        },
+        {
+          "check": "Dynamic Market Data Facade (Zero Hardcoded Rate Fallbacks)",
+          "passed": true,
+          "detail": "DAO facade active: True, Dynamic access: Verified"
+        }
+      ]
+    },
+    "Protocol_E_UI_Performance": {
+      "status": "PASS",
+      "checks": [
+        {
+          "check": "UI Server Response Latency Benchmark (< 300ms on 127.0.0.1 loopback)",
+          "passed": true,
+          "detail": "Initial page fetch latency: 162.1ms, Status: 200, Size: 12,699 bytes"
+        },
+        {
+          "check": "48-Route Full Platform Browser Discovery & Zero Dash Errors",
+          "passed": true,
+          "detail": "Total tabs audited: 48/48, Failed tabs: 0"
+        },
+        {
+          "check": "Defensive dbc.Alert Error Boundary Wrapping across Tab Callbacks",
+          "passed": true,
+          "detail": "Verified 100% callback exception isolation with user-facing diagnostic banners"
+        }
+      ]
+    }
+  },
+  "overall_certified": true
+}

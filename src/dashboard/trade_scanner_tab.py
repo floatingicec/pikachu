@@ -183,6 +183,11 @@ def render_trade_scanner_tab() -> None:
                     else:
                         st.error("DB write failed. Check migration status.")
 
+                if st.button("🤖 Analyze with AI Committee", key=f"ai_analyze_{top['Pair']}", use_container_width=True):
+                    st.session_state["ai_cc_prompt"] = f"Evaluate FX Carry & Forward Trade: {top['Pair']} {top['Direction']} (Carry Z={top['Carry Z']}, Fwd Z={top['Fwd Z']}). Synthesize asymmetric hedging and risk challenge."
+                    st.session_state.current_section = "ai_command_center"
+                    st.rerun()
+
         # All scored pairs (expandable)
         with st.expander("All Scored Pairs"):
             st.dataframe(result_df[display_cols], use_container_width=True, hide_index=True)

@@ -127,14 +127,20 @@ SIDEBAR_GROUPS = [
         ],
     },
     {
-        "value": "system",
-        "label": "SYSTEM (DASH-ONLY LINKS)",
+        "value": "execution",
+        "label": "EXECUTION & PORTFOLIO",
         "links": [
-            ("PDF Parser", "/pdf-parser", "akar-icons:file"),
             ("Portfolio Manager", "/portfolio", "akar-icons:briefcase"),
+        ],
+    },
+    {
+        "value": "system",
+        "label": "SYSTEM & UTILITIES",
+        "links": [
+            ("AI Profitability Modelling", "/modelling", "akar-icons:calculator"),
+            ("PDF Parser", "/pdf-parser", "akar-icons:file"),
             ("CTA Analysis", "/cta", "akar-icons:trend-up"),
             ("Vol Lab", "/vol-lab", "akar-icons:flask"),
-            ("LLM Profile Manager", "/llm-profiles", "akar-icons:cpu"),
         ],
     },
 ]

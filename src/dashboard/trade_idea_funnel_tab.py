@@ -113,6 +113,10 @@ def render_trade_idea_funnel_tab() -> None:
                 st_mod.session_state[key] = value
             _open_section("signal_radar")
 
+        if st_mod.button("🤖 Analyze with AI Committee", use_container_width=True):
+            st_mod.session_state["ai_cc_prompt"] = f"Review candidate trade: {selected.get('Candidate', '')} ({selected.get('Asset Class', '')}). Source: {selected.get('Source', '')}. Evidence: {selected.get('Evidence', '')}"
+            _open_section("ai_command_center")
+
     st_mod.markdown("#### Source Workbenches")
     source_col, vol_col, rates_col = st_mod.columns(3)
     with source_col:

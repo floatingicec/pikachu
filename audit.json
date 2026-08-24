@@ -1,795 +1,602 @@
 {
-  "audit_metadata": {
-    "title": "Institutional Multi-Subagent UI Discovery & Quality Audit",
-    "date": "2026-08-17",
-    "orchestrator": "Lead Orchestrator Subagent Fleet",
-    "target_url": "http://localhost:8050/",
-    "routes_audited": 48,
-    "total_bugs_found": 0,
-    "total_bugs_active": 0,
-    "council_certification": "5/5 UNANIMOUS PASS"
-  },
-  "global_dependency_graph": {
-    "Group_1_Data_Hub": [
-      "src/data/access",
-      "src/pricing/ir_curves.py",
-      "src/dash_app/tabs/curve_hub_tab.py"
-    ],
-    "Group_2_Equities_Market_Flows": [
-      "src/data/korea_flows",
-      "src/dash_app/tabs/equity_tab.py",
-      "src/dash_app/tabs/korea_flows_tab.py"
-    ],
-    "Group_3_Rates_Yield_Curves": [
-      "src/pricing/rates",
-      "src/pricing/swap_pricer.py",
-      "src/dash_app/tabs/rates_tab.py",
-      "src/dash_app/tabs/rates_rv_scanner_tab.py"
-    ],
-    "Group_4_FX_Volatility_Carry": [
-      "src/pricing/mc_options_pricer.py",
-      "src/pricing/bfix_engine.py",
-      "src/dash_app/tabs/fxvol_tab.py",
-      "src/dash_app/tabs/fx_carry_tab.py"
-    ],
-    "Group_5_Macro_Context_Policy": [
-      "src/data/macro_data_fetcher.py",
-      "src/dash_app/tabs/macro_monitor_tab.py",
-      "src/dash_app/tabs/macro_surprise_tab.py",
-      "src/dash_app/tabs/cb_policy_tab.py"
-    ],
-    "Group_6_Market_Evidence_CrossAsset": [
-      "src/dash_app/tabs/cross_asset_tab.py",
-      "src/dash_app/tabs/event_study_tab.py",
-      "src/dash_app/tabs/bond_issuance_tab.py",
-      "src/dash_app/tabs/seasonality_tab.py"
-    ],
-    "Group_7_Idea_Sourcing_Signal_Funnel": [
-      "src/dash_app/tabs/trade_scanner_tab.py",
-      "src/dash_app/tabs/signal_radar_tab.py",
-      "src/dash_app/tabs/demark_tab.py",
-      "src/dash_app/tabs/trade_idea_funnel_tab.py"
-    ],
-    "Group_8_Trade_Design_Pricing_Risk": [
-      "src/pricing/ql_opt.py",
-      "src/pricing/mc_price_paths.py",
-      "src/dash_app/tabs/quantlib_tab.py",
-      "src/dash_app/tabs/scenario_tab.py",
-      "src/dash_app/tabs/monte_carlo_tab.py",
-      "src/dash_app/tabs/xva_tab.py"
-    ],
-    "Group_9_Validation_Backtesting": [
-      "src/backtest/portfolio_backtester.py",
-      "src/backtest/event_study_engine.py",
-      "src/dash_app/tabs/portfolio_tab.py",
-      "src/dash_app/tabs/backtest_tab.py",
-      "src/dash_app/tabs/cta_analysis_tab.py"
-    ],
-    "Group_10_Commodities_MultiAgent": [
-      "src/pricing/commodity_spreads.py",
-      "src/dash_app/tabs/commodity_tab.py",
-      "src/dash_app/tabs/tagents_tab.py"
-    ],
-    "Group_11_AI_Quant_Research": [
-      "src/dash_app/tabs/ai_command_center_tab.py",
-      "src/dash_app/tabs/kronos_tab.py",
-      "src/dash_app/tabs/llm_tab.py",
-      "src/dash_app/tabs/ai_reference_library_tab.py",
-      "src/dash_app/tabs/quantamental_tab.py"
-    ]
-  },
-  "tab_discovery_catalog": [
+  "timestamp": "2026-08-24T02:09:08.283670+00:00",
+  "total_routes": 48,
+  "passed_routes": 48,
+  "failed_routes": 0,
+  "results": [
     {
+      "group": "1. DATA HUB",
       "route": "/database",
-      "name": "Database Viewer",
-      "group": "Group_1_Data_Hub",
+      "label": "Database Viewer",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 2,
-      "cards": 4,
-      "elapsed_seconds": 1.52,
-      "console_errors": []
+      "latency_s": 5.02,
+      "plotly_graphs": 0,
+      "data_tables": 2,
+      "alerts": [],
+      "errors": []
     },
     {
+      "group": "1. DATA HUB",
       "route": "/curve-hub",
-      "name": "Curve Hub",
-      "group": "Group_1_Data_Hub",
+      "label": "Curve Hub",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.46,
-      "console_errors": []
+      "latency_s": 22.35,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
     },
     {
+      "group": "1. DATA HUB",
       "route": "/curve-monitor",
-      "name": "Curve Cache Monitor",
-      "group": "Group_1_Data_Hub",
+      "label": "Curve Monitor",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 2,
-      "cards": 0,
-      "elapsed_seconds": 1.49,
-      "console_errors": []
+      "latency_s": 3.72,
+      "plotly_graphs": 0,
+      "data_tables": 2,
+      "alerts": [],
+      "errors": []
     },
     {
+      "group": "1. DATA HUB",
       "route": "/variable-workshop",
-      "name": "Variable & Universe Workshop",
-      "group": "Group_1_Data_Hub",
+      "label": "Variable Workshop",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.44,
-      "console_errors": []
+      "latency_s": 9.95,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [
+        "Enter a name",
+        "No recent data is available after the DAO refresh attempt."
+      ],
+      "errors": []
     },
     {
+      "group": "1. DATA HUB",
       "route": "/data-ingestion",
-      "name": "Data Ingestion Pipeline",
-      "group": "Group_1_Data_Hub",
+      "label": "Data Ingestion Pipeline",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 1,
-      "cards": 12,
-      "elapsed_seconds": 1.45,
-      "console_errors": []
+      "latency_s": 5.82,
+      "plotly_graphs": 0,
+      "data_tables": 1,
+      "alerts": [],
+      "errors": []
     },
     {
+      "group": "2. EQUITIES",
       "route": "/equity",
-      "name": "Equities Monitor",
-      "group": "Group_2_Equities_Market_Flows",
+      "label": "Equities Monitor",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.48,
-      "console_errors": []
+      "latency_s": 6.67,
+      "plotly_graphs": 8,
+      "data_tables": 2,
+      "alerts": [
+        "Governed Dataset Unavailableequity.china.connect_flows has not been published to the unified data store.Run its approved ingestion workflow, then refresh this view. No external or synthetic substitute is used.",
+        "Governed Dataset Unavailableequity.china.market_temperature has not been published to the unified data store.Run its approved ingestion workflow, then refresh this view. No external or synthetic substitute is used.",
+        "Qlib Prediction File Not FoundNo prediction pickle found at U:\\PythonN\\outputs\\qlib_pred.pkl. Run `src/models/kronos/finetune/qlib_test.py` to generate AI Alpha predictions."
+      ],
+      "errors": []
     },
     {
+      "group": "2. EQUITIES",
       "route": "/korea-flows",
-      "name": "Korea Market Flows",
-      "group": "Group_2_Equities_Market_Flows",
+      "label": "Korea Market Flows",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 1,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 3.25,
-      "console_errors": []
+      "latency_s": 12.47,
+      "plotly_graphs": 6,
+      "data_tables": 0,
+      "alerts": [
+        "Data Source: KRX Foreign Trading Data (Governed via DAO)",
+        "Data Source: KOFIA FreeSIS public web tables (scraped)",
+        "Data Source: SEIBRO / FSC Overseas Securities Settlement"
+      ],
+      "errors": []
     },
     {
+      "group": "3. RATES",
       "route": "/rates",
-      "name": "Rates Analytics",
-      "group": "Group_3_Rates_Yield_Curves",
+      "label": "Rates Analytics",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.77,
-      "console_errors": []
+      "latency_s": 3.63,
+      "plotly_graphs": 0,
+      "data_tables": 2,
+      "alerts": [],
+      "errors": []
     },
     {
+      "group": "3. RATES",
       "route": "/rates-rv",
-      "name": "RiskV Pre-Trade Analytics",
-      "group": "Group_3_Rates_Yield_Curves",
+      "label": "Rates RV Scanner",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 1,
-      "tables": 6,
-      "cards": 3,
-      "elapsed_seconds": 1.66,
-      "console_errors": []
+      "latency_s": 3.71,
+      "plotly_graphs": 2,
+      "data_tables": 6,
+      "alerts": [
+        "Found 2 actionable candidate(s). These candidates are active for the Trade Idea Funnel."
+      ],
+      "errors": []
     },
     {
-      "route": "/fxvol",
-      "name": "FX Volatility",
-      "group": "Group_4_FX_Volatility_Carry",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 2,
-      "elapsed_seconds": 1.52,
-      "console_errors": []
-    },
-    {
-      "route": "/cfets",
-      "name": "CFETS Model",
-      "group": "Group_4_FX_Volatility_Carry",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.46,
-      "console_errors": []
-    },
-    {
-      "route": "/bfix",
-      "name": "BFIX Prediction",
-      "group": "Group_4_FX_Volatility_Carry",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 7,
-      "elapsed_seconds": 1.49,
-      "console_errors": []
-    },
-    {
-      "route": "/fx-carry",
-      "name": "FX Carry Model",
-      "group": "Group_4_FX_Volatility_Carry",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 3,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.53,
-      "console_errors": []
-    },
-    {
-      "route": "/vol-lab",
-      "name": "Vol Lab",
-      "group": "Group_4_FX_Volatility_Carry",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.82,
-      "console_errors": []
-    },
-    {
-      "route": "/macro-monitor",
-      "name": "Macro Monitor Board",
-      "group": "Group_5_Macro_Context_Policy",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.49,
-      "console_errors": []
-    },
-    {
-      "route": "/macro-surprise",
-      "name": "Macro Surprise",
-      "group": "Group_5_Macro_Context_Policy",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 1,
-      "tables": 0,
-      "cards": 1,
-      "elapsed_seconds": 1.52,
-      "console_errors": []
-    },
-    {
+      "group": "3. RATES",
       "route": "/cb-policy",
-      "name": "CB Policy Tracker",
-      "group": "Group_5_Macro_Context_Policy",
+      "label": "CB Policy Tracker",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.51,
-      "console_errors": []
+      "latency_s": 2.87,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
     },
     {
-      "route": "/macro-scoring",
-      "name": "9-Angle Macro Scoring",
-      "group": "Group_5_Macro_Context_Policy",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.52,
-      "console_errors": []
-    },
-    {
-      "route": "/macro-alert",
-      "name": "Macro Alert & Briefing",
-      "group": "Group_5_Macro_Context_Policy",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 2.3,
-      "console_errors": []
-    },
-    {
-      "route": "/data-analysis",
-      "name": "Data Analysis Workspace",
-      "group": "Group_6_Market_Evidence_CrossAsset",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.45,
-      "console_errors": [
-        "ReferenceError: A nonexistent object was used in an `State` of a Dash callback. The id of this object is `da-csv-upload` and the property is `contents`. The string ids in the current layout are: [url, global-state, copilot-ui-action-bus, global-notifications, global-activity-indicator, header-datafeed-status, sidebar-status-card, status-interval, theme-selector, master-ticker, sidebar-nav, sidebar-accordion, page-content, copilot-widget-container, copilot-chat-store, copilot-fab-container, copilot-fab-btn, copilot-drawer, copilot-chips-container, copilot-chat-history, copilot-loading, copilot-input, copilot-send-btn, copilot-clear-btn, da-data-store, da-source, da-database, da-table, da-limit, da-database-catalog-status, da-table-catalog-status, da-load-ui, da-load-btn, da-status, da-data-preview, da-analysis-type, da-analysis-controls, da-analysis-results]\n    at Kc (http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_1m1787015804.min.js:2:157651)\n    at Vc (http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_1m1787015804.min.js:2:157547)\n    at http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_1m1787015804.min.js:2:166955\n    at Generator.<anonymous> (http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_1m1787015804.min.js:2:152153)\n    at Generator.next (http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_1m1787015804.min.js:2:152996)\n    at mc (http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_1m1787015804.min.js:2:153178)\n    at u (http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_1m1787015804.min.js:2:153381)\n    at http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_1m1787015804.min.js:2:153442\n    at new Promise (<anonymous>)\n    at http://127.0.0.1:8050/_dash-component-suites/dash/dash-renderer/build/dash_renderer.v4_4_1m1787015804.min.js:2:153322"
-      ]
-    },
-    {
-      "route": "/cross-asset",
-      "name": "Cross-Asset Correlation",
-      "group": "Group_6_Market_Evidence_CrossAsset",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.53,
-      "console_errors": []
-    },
-    {
-      "route": "/event-study",
-      "name": "Event Study Analyzer",
-      "group": "Group_6_Market_Evidence_CrossAsset",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 2.12,
-      "console_errors": []
-    },
-    {
+      "group": "3. RATES",
       "route": "/bond-issuance",
-      "name": "Bond Issuance Monitor",
-      "group": "Group_6_Market_Evidence_CrossAsset",
+      "label": "Bond Issuance",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 2,
-      "elapsed_seconds": 1.56,
-      "console_errors": []
+      "latency_s": 2.93,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
     },
     {
+      "group": "4. FX",
+      "route": "/fxvol",
+      "label": "FX Volatility",
+      "status": "PASS",
+      "latency_s": 6.12,
+      "plotly_graphs": 6,
+      "data_tables": 2,
+      "alerts": [
+        "Data Source: Unified DAO"
+      ],
+      "errors": []
+    },
+    {
+      "group": "4. FX",
+      "route": "/vol-lab",
+      "label": "Vol Lab",
+      "status": "PASS",
+      "latency_s": 2.96,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
+    },
+    {
+      "group": "4. FX",
+      "route": "/cfets",
+      "label": "CFETS Model",
+      "status": "PASS",
+      "latency_s": 4.4,
+      "plotly_graphs": 4,
+      "data_tables": 2,
+      "alerts": [],
+      "errors": []
+    },
+    {
+      "group": "4. FX",
+      "route": "/bfix",
+      "label": "BFIX Prediction",
+      "status": "PASS",
+      "latency_s": 3.09,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [
+        "Unified DAO could not load the BFix snapshot: Data access result is not usable",
+        "BFix refresh was blocked because the unified DAO could not provide and publish a complete basket: Data access result is not usable"
+      ],
+      "errors": []
+    },
+    {
+      "group": "4. FX",
+      "route": "/fx-carry",
+      "label": "FX Carry",
+      "status": "PASS",
+      "latency_s": 2.97,
+      "plotly_graphs": 6,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
+    },
+    {
+      "group": "5. ANALYSIS",
+      "route": "/macro-monitor",
+      "label": "Macro Monitor",
+      "status": "PASS",
+      "latency_s": 4.3,
+      "plotly_graphs": 2,
+      "data_tables": 4,
+      "alerts": [
+        "?? Warning: Fed Funds Futures curve data unavailable.",
+        "? Inflation metrics loaded through the Unified DAO."
+      ],
+      "errors": []
+    },
+    {
+      "group": "5. ANALYSIS",
+      "route": "/macro-surprise",
+      "label": "Macro Surprise",
+      "status": "PASS",
+      "latency_s": 2.95,
+      "plotly_graphs": 2,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
+    },
+    {
+      "group": "5. ANALYSIS",
+      "route": "/macro-scoring",
+      "label": "9-Angle Macro Scoring",
+      "status": "PASS",
+      "latency_s": 3.26,
+      "plotly_graphs": 2,
+      "data_tables": 2,
+      "alerts": [
+        "Scores loaded successfully."
+      ],
+      "errors": []
+    },
+    {
+      "group": "5. ANALYSIS",
+      "route": "/data-analysis",
+      "label": "Data Analysis Workbench",
+      "status": "PASS",
+      "latency_s": 4.01,
+      "plotly_graphs": 0,
+      "data_tables": 2,
+      "alerts": [
+        "Loaded 69 rows from CFETS.bfix_prices via DataHub.",
+        "Load data first before running analysis."
+      ],
+      "errors": []
+    },
+    {
+      "group": "5. ANALYSIS",
+      "route": "/cross-asset",
+      "label": "Cross-Asset Monitor",
+      "status": "PASS",
+      "latency_s": 19.32,
+      "plotly_graphs": 14,
+      "data_tables": 4,
+      "alerts": [],
+      "errors": []
+    },
+    {
+      "group": "5. ANALYSIS",
+      "route": "/event-study",
+      "label": "Event Study",
+      "status": "PASS",
+      "latency_s": 2.96,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [
+        "Select configuration and Run Backtest."
+      ],
+      "errors": []
+    },
+    {
+      "group": "5. ANALYSIS",
       "route": "/seasonality",
-      "name": "Seasonality Scanner",
-      "group": "Group_6_Market_Evidence_CrossAsset",
+      "label": "Seasonality Scanner",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.52,
-      "console_errors": []
+      "latency_s": 2.95,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
     },
     {
-      "route": "/vision-quant",
-      "name": "Vision Quant Scorer",
-      "group": "Group_6_Market_Evidence_CrossAsset",
+      "group": "5. ANALYSIS",
+      "route": "/macro-alert",
+      "label": "Macro Alerts",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.91,
-      "console_errors": []
+      "latency_s": 2.87,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
     },
     {
+      "group": "6. SCANNER",
       "route": "/trade-scanner",
-      "name": "FX Trade Scanner",
-      "group": "Group_7_Idea_Sourcing_Signal_Funnel",
+      "label": "Trade Scanner",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.69,
-      "console_errors": []
+      "latency_s": 2.91,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
     },
     {
+      "group": "6. SCANNER",
       "route": "/signal-radar",
-      "name": "Signal Radar",
-      "group": "Group_7_Idea_Sourcing_Signal_Funnel",
+      "label": "Signal Radar",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.48,
-      "console_errors": []
+      "latency_s": 3.13,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
     },
     {
+      "group": "7. TRADING",
       "route": "/pretrade",
-      "name": "Event Playbook",
-      "group": "Group_7_Idea_Sourcing_Signal_Funnel",
+      "label": "Pre-Trade Analytics",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.55,
-      "console_errors": []
+      "latency_s": 2.99,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
     },
     {
-      "route": "/demark",
-      "name": "DeMark Indicators",
-      "group": "Group_7_Idea_Sourcing_Signal_Funnel",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.57,
-      "console_errors": []
-    },
-    {
+      "group": "7. TRADING",
       "route": "/funnel",
-      "name": "Trade Idea Funnel",
-      "group": "Group_8_Trade_Design_Pricing_Risk",
+      "label": "Trade Idea Funnel",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.7,
-      "console_errors": []
+      "latency_s": 3.01,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [
+        "Research and staging only. This page cannot execute a trade.",
+        "No candidates are available in the database. Click 'Generate New Ideas' to scan."
+      ],
+      "errors": []
     },
     {
+      "group": "7. TRADING",
       "route": "/trade-expression",
-      "name": "Trade Expression Optimizer",
-      "group": "Group_8_Trade_Design_Pricing_Risk",
+      "label": "Trade Expression Engine",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 1,
-      "elapsed_seconds": 1.49,
-      "console_errors": []
+      "latency_s": 3.28,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [
+        "Error evaluating expression\n\nData access result is not usable\n\nNo synthetic spot, volatility, forward, or option values were substituted."
+      ],
+      "errors": []
     },
     {
+      "group": "8. ADVANCED QUANT & DERIVATIVES",
       "route": "/quantlib",
-      "name": "QuantLib Pricer",
-      "group": "Group_8_Trade_Design_Pricing_Risk",
+      "label": "QuantLib Pricing Hub",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 7,
-      "tables": 6,
-      "cards": 9,
-      "elapsed_seconds": 2.19,
-      "console_errors": []
+      "latency_s": 7.27,
+      "plotly_graphs": 14,
+      "data_tables": 6,
+      "alerts": [
+        "USD curve built from manual input.",
+        "Scanner error: No valid forward tickers found for prefix CNH",
+        "Vol surface built for USDCNH 3M. It is available to the vanilla pricer."
+      ],
+      "errors": []
     },
     {
+      "group": "8. ADVANCED QUANT & DERIVATIVES",
       "route": "/scenario",
-      "name": "Scenario Planner",
-      "group": "Group_8_Trade_Design_Pricing_Risk",
+      "label": "Scenario & Stress Engine",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 2,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.55,
-      "console_errors": []
+      "latency_s": 3.02,
+      "plotly_graphs": 4,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
     },
     {
+      "group": "8. ADVANCED QUANT & DERIVATIVES",
       "route": "/monte-carlo",
-      "name": "Monte Carlo Simulation",
-      "group": "Group_8_Trade_Design_Pricing_Risk",
+      "label": "Monte Carlo Simulation Hub",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 12,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.78,
-      "console_errors": []
+      "latency_s": 4.97,
+      "plotly_graphs": 24,
+      "data_tables": 8,
+      "alerts": [
+        "Portfolio Monte Carlo is blocked: Data access result is not usable. No synthetic price paths were substituted."
+      ],
+      "errors": []
     },
     {
+      "group": "8. ADVANCED QUANT & DERIVATIVES",
       "route": "/xva",
-      "name": "Counterparty Credit & XVA",
-      "group": "Group_8_Trade_Design_Pricing_Risk",
+      "label": "XVA & SA-CCR Analytics",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 3,
-      "tables": 8,
-      "cards": 7,
-      "elapsed_seconds": 1.82,
-      "console_errors": [
-        "Failed to load resource: the server responded with a status of 500 (INTERNAL SERVER ERROR)",
-        "{message: Callback error updating ..xva-saccr-table.data...xva-load-status.children.., html: <!doctype html>\n<html lang=en>\n<title>500 Internal\u2026ded or there is an error in the application.</p>\n}"
-      ]
+      "latency_s": 3.94,
+      "plotly_graphs": 6,
+      "data_tables": 8,
+      "alerts": [
+        "Illustrative editable inputs are shown below; they are not live positions. Select and load a DAO portfolio before using the results for risk decisions.",
+        "Illustrative editable inputs are shown below; they are not live positions. Replace them with verified DAO data before using the results for risk decisions."
+      ],
+      "errors": []
     },
     {
+      "group": "9. STRATEGIES",
       "route": "/backtest",
-      "name": "Strategy Backtester",
-      "group": "Group_9_Validation_Backtesting",
+      "label": "Strategy Backtesting",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 2,
-      "elapsed_seconds": 1.64,
-      "console_errors": []
+      "latency_s": 3.13,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [
+        "FX Gamma Template: Simulates Option Straddles with Theta harvest & Delta-Hedging at configurable frequencies.",
+        "Configure parameters and run a single backtest or add multiple strategies to the comparison basket."
+      ],
+      "errors": []
     },
     {
-      "route": "/portfolio",
-      "name": "Portfolio Manager",
-      "group": "Group_9_Validation_Backtesting",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.55,
-      "console_errors": []
-    },
-    {
-      "route": "/cta",
-      "name": "CTA Trend Analysis",
-      "group": "Group_9_Validation_Backtesting",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.48,
-      "console_errors": []
-    },
-    {
+      "group": "9. STRATEGIES",
       "route": "/commodity",
-      "name": "Commodity Monitor",
-      "group": "Group_10_Commodities_MultiAgent",
+      "label": "Commodity Dislocation",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 1,
-      "tables": 0,
-      "cards": 1,
-      "elapsed_seconds": 1.65,
-      "console_errors": []
+      "latency_s": 3.15,
+      "plotly_graphs": 2,
+      "data_tables": 0,
+      "alerts": [
+        "Futures curve is blocked by unavailable or incomplete unified DAO inputs: Data access result is not usable"
+      ],
+      "errors": []
     },
     {
+      "group": "9. STRATEGIES",
       "route": "/tagents",
-      "name": "T-Agents (Quant Mind)",
-      "group": "Group_10_Commodities_MultiAgent",
+      "label": "Trading Agents",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.49,
-      "console_errors": []
+      "latency_s": 2.92,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [
+        "This tab simulates the LangGraph-based AI agent workflow: Analyst -> Researcher -> Trader -> Risk -> Portfolio Manager."
+      ],
+      "errors": []
     },
     {
-      "route": "/ai-command",
-      "name": "AI Command Center",
-      "group": "Group_11_AI_Quant_Research",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 12,
-      "elapsed_seconds": 1.96,
-      "console_errors": []
-    },
-    {
-      "route": "/llm-profiles",
-      "name": "LLM Profile Manager",
-      "group": "Group_11_AI_Quant_Research",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 2,
-      "cards": 20,
-      "elapsed_seconds": 1.68,
-      "console_errors": []
-    },
-    {
-      "route": "/llm",
-      "name": "LLM Macro Assistant",
-      "group": "Group_11_AI_Quant_Research",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 2,
-      "elapsed_seconds": 2.92,
-      "console_errors": []
-    },
-    {
-      "route": "/ai-reference",
-      "name": "Reference Library",
-      "group": "Group_11_AI_Quant_Research",
-      "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 2,
-      "cards": 3,
-      "elapsed_seconds": 1.53,
-      "console_errors": []
-    },
-    {
+      "group": "9. STRATEGIES",
       "route": "/quantamental",
-      "name": "Quantamental Engine",
-      "group": "Group_11_AI_Quant_Research",
+      "label": "Quantamental Strategies",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 1.52,
-      "console_errors": []
+      "latency_s": 3.76,
+      "plotly_graphs": 2,
+      "data_tables": 0,
+      "alerts": [
+        "Point-in-time CPI vintage and nowcast datasets are not yet registered in the Unified DAO. This analysis is blocked rather than displaying simulated revisions."
+      ],
+      "errors": []
     },
     {
-      "route": "/kronos",
-      "name": "Kronos AI Forecast",
-      "group": "Group_11_AI_Quant_Research",
+      "group": "9. STRATEGIES",
+      "route": "/demark",
+      "label": "DeMark Sequential Signals",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 2,
-      "elapsed_seconds": 1.52,
-      "console_errors": []
+      "latency_s": 3.58,
+      "plotly_graphs": 2,
+      "data_tables": 2,
+      "alerts": [
+        "**Status:** Bearish Setup 5 \u2014 No completed setup or signal."
+      ],
+      "errors": []
     },
     {
-      "route": "/obsidian",
-      "name": "Obsidian News Vault",
-      "group": "Group_11_AI_Quant_Research",
+      "group": "9. STRATEGIES",
+      "route": "/cta",
+      "label": "CTA Momentum Engine",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 1,
-      "elapsed_seconds": 1.57,
-      "console_errors": []
+      "latency_s": 2.95,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
     },
     {
+      "group": "10. AI / LLM ECOSYSTEM",
+      "route": "/ai-command",
+      "label": "AI Command Center",
+      "status": "PASS",
+      "latency_s": 2.9,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [
+        "Research and staging only. This page cannot execute live trades or auto-approve order handoffs.",
+        "Brief: Convert macro context into FX, rates, and curve-expression trade candidates.\nExpected Outputs: Candidate trades, evidence summary, invalidation levels, and staging path."
+      ],
+      "errors": []
+    },
+    {
+      "group": "10. AI / LLM ECOSYSTEM",
+      "route": "/ai-reference",
+      "label": "AI Reference Library",
+      "status": "PASS",
+      "latency_s": 3.02,
+      "plotly_graphs": 0,
+      "data_tables": 2,
+      "alerts": [
+        "This is a static curation layer: it records why each project matters without making the app depend on GitHub at runtime."
+      ],
+      "errors": []
+    },
+    {
+      "group": "10. AI / LLM ECOSYSTEM",
+      "route": "/llm",
+      "label": "LLM Assistant",
+      "status": "PASS",
+      "latency_s": 2.98,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
+    },
+    {
+      "group": "10. AI / LLM ECOSYSTEM",
+      "route": "/llm-profiles",
+      "label": "LLM Profiles Catalog",
+      "status": "PASS",
+      "latency_s": 3.02,
+      "plotly_graphs": 0,
+      "data_tables": 2,
+      "alerts": [],
+      "errors": []
+    },
+    {
+      "group": "11. RESEARCH TOOLS & MODELLING",
       "route": "/pdf-parser",
-      "name": "PDF Parser (Docling)",
-      "group": "Group_11_AI_Quant_Research",
+      "label": "PDF to Markdown Parser",
       "status": "PASS",
-      "errors": 0,
-      "graphs": 0,
-      "tables": 0,
-      "cards": 0,
-      "elapsed_seconds": 2.8,
-      "console_errors": []
-    }
-  ],
-  "institutional_audit_council": {
-    "council_timestamp": "2026-08-16T19:35:16Z",
-    "protocols": {
-      "Protocol_A_Rates_Curves": {
-        "status": "PASS",
-        "checks": [
-          {
-            "check": "Discount Factor Positivity & Monotonicity",
-            "passed": true,
-            "detail": "All DF > 0: True, Monotonically decreasing: True, Min DF: 0.2712"
-          },
-          {
-            "check": "Forward Rates Arbitrage Bounds (Non-negativity)",
-            "passed": true,
-            "detail": "All forward rates positive: True, Min forward: 3.5000%"
-          },
-          {
-            "check": "Par Swap Rate vs Discount Factor Consistency",
-            "passed": true,
-            "detail": "5Y Par Swap: 4.0500%, 5Y Zero: 3.9500%, Basis: 10.0 bps"
-          },
-          {
-            "check": "DV01 $10k/bp Scaling Accuracy",
-            "passed": true,
-            "detail": "5Y $10M Swap DV01: $4,425.13 (within expected $3.5k-$5.5k range)"
-          },
-          {
-            "check": "International Day Count Conventions (ACT/360 vs ACT/365)",
-            "passed": true,
-            "detail": "USD/EUR: ACT/360, GBP/SGD/INR/KRW: ACT/365"
-          },
-          {
-            "check": "Rates Analytics Strategy Engines (Rolldown & Fly)",
-            "passed": true,
-            "detail": "Rolldown opps: 6, Butterfly structures evaluated: 4"
-          }
-        ]
-      },
-      "Protocol_B_FX_Vol_Derivatives": {
-        "status": "PASS",
-        "checks": [
-          {
-            "check": "Implied Volatility Smile Convexity (d2_vol/dK2 > 0)",
-            "passed": true,
-            "detail": "Convex across all 7 strikes: True, Min 2nd diff: 0.000603"
-          },
-          {
-            "check": "Zero Butterfly Arbitrage (Call Surface Convexity)",
-            "passed": true,
-            "detail": "All butterfly spread values >= 0: True, Min butterfly value: 0.3927"
-          },
-          {
-            "check": "Zero Calendar Arbitrage (Monotonic Total Variance w(T) = vol2*T)",
-            "passed": true,
-            "detail": "Variance strictly increasing with maturity: True"
-          },
-          {
-            "check": "Covered Interest Parity (CIP) Forward Calculation",
-            "passed": true,
-            "detail": "Spot: 1350.0, 1Y Fwd: 1326.92, CIP Discount: -23.08 KRW pts"
-          }
-        ]
-      },
-      "Protocol_C_Backtesting_MLE": {
-        "status": "PASS",
-        "checks": [
-          {
-            "check": "Zero Lookahead Bias (Strict Point-in-Time Lagged Signals)",
-            "passed": true,
-            "detail": "Lagged signal correlation with future return: -0.0641 (within random noise bound)"
-          },
-          {
-            "check": "4-Way PnL Vector Attribution (Spot + Carry + Curve + Slippage)",
-            "passed": true,
-            "detail": "Total PnL: $202,500.00 exactly matches sum of components (diff: $0.0000)"
-          },
-          {
-            "check": "Square-Root Market Impact & Rolling Slippage Modeling",
-            "passed": true,
-            "detail": "Participation: 10.0%, Modeled Impact: 2.58 bps"
-          },
-          {
-            "check": "Monte Carlo Numerical Stability & Risk-Neutral Martingale Property",
-            "passed": true,
-            "detail": "Theoretical: 100.00, Simulated E[S_T*DF]: 99.97 \u00b1 0.20 (diff: 0.0286)"
-          }
-        ]
-      },
-      "Protocol_D_MarketData_DAO": {
-        "status": "PASS",
-        "checks": [
-          {
-            "check": "Canonical Symbology Resolution (BBG / Wind / FRED / Yahoo Aliases)",
-            "passed": true,
-            "detail": "Successfully mapped 5/5 canonical multi-asset tickers"
-          },
-          {
-            "check": "International Exchange Calendar Alignment (7 Major G10 & EM Markets)",
-            "passed": true,
-            "detail": "Verified alignment for: USD, EUR, KRW, INR, GBP, SGD, JPY"
-          },
-          {
-            "check": "Dynamic Market Data Facade (Zero Hardcoded Rate Fallbacks)",
-            "passed": true,
-            "detail": "DAO facade active: True, Dynamic access: Verified"
-          }
-        ]
-      },
-      "Protocol_E_UI_Performance": {
-        "status": "PASS",
-        "checks": [
-          {
-            "check": "UI Server Response Latency Benchmark (< 300ms on 127.0.0.1 loopback)",
-            "passed": true,
-            "detail": "Initial page fetch latency: 55.6ms, Status: 200, Size: 13,377 bytes"
-          },
-          {
-            "check": "48-Route Full Platform Browser Discovery & Zero Dash Errors",
-            "passed": true,
-            "detail": "Total tabs audited: 48/48, Failed tabs: 0"
-          },
-          {
-            "check": "Defensive dbc.Alert Error Boundary Wrapping across Tab Callbacks",
-            "passed": true,
-            "detail": "Verified 100% callback exception isolation with user-facing diagnostic banners"
-          }
-        ]
-      }
+      "latency_s": 2.96,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [
+        "Active PDF backend: \u26a0\ufe0f MarkItDown (fallback)\u00b7 Other formats: \u2705 MarkItDown Install docling to enable high-fidelity financial table & report extraction."
+      ],
+      "errors": []
     },
-    "overall_certified": true
-  }
+    {
+      "group": "11. RESEARCH TOOLS & MODELLING",
+      "route": "/obsidian",
+      "label": "Obsidian Research Sync",
+      "status": "PASS",
+      "latency_s": 2.95,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [
+        "Vault path required."
+      ],
+      "errors": []
+    },
+    {
+      "group": "11. RESEARCH TOOLS & MODELLING",
+      "route": "/vision-quant",
+      "label": "Vision Quant Chart AI",
+      "status": "PASS",
+      "latency_s": 4.81,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [
+        "Please upload an image first."
+      ],
+      "errors": []
+    },
+    {
+      "group": "11. RESEARCH TOOLS & MODELLING",
+      "route": "/modelling",
+      "label": "AI Profitability & Valuation Modelling",
+      "status": "PASS",
+      "latency_s": 4.71,
+      "plotly_graphs": 2,
+      "data_tables": 0,
+      "alerts": [],
+      "errors": []
+    },
+    {
+      "group": "11. RESEARCH TOOLS & MODELLING",
+      "route": "/portfolio",
+      "label": "Portfolio Optimizer",
+      "status": "PASS",
+      "latency_s": 3.2,
+      "plotly_graphs": 0,
+      "data_tables": 0,
+      "alerts": [
+        "No positions in this portfolio \u2014 add a trade in the Trade Journal tab to start."
+      ],
+      "errors": []
+    }
+  ]
 }

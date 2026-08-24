@@ -689,6 +689,7 @@ SECTIONS = [
     ("💱 FX Carry Model",      "fx_carry"),
     ("📈 DeMark",              "demark"),
     ("🐂 CBBC",                "cbbc"),
+    ("💼 Portfolio Manager",    "portfolio"),
 ]
 
 def _realign_sections(sections):
@@ -722,6 +723,8 @@ def _realign_sections(sections):
         *entries("backtest"),
         ("COMMODITIES", None),
         *entries("commodity_monitor", "tagents"),
+        ("EXECUTION & PORTFOLIO", None),
+        *entries("portfolio"),
         ("AI", None),
         ("AI Command Center", "ai_command_center"),
         ("Reference Library", "ai_reference_library"),
@@ -739,6 +742,7 @@ SECTIONS.insert(0, ("HOME", "home"))
 
 
 SECTION_TITLES = {
+    "portfolio":    "💼 Portfolio Manager",
     "db_viewer":    "🗄️ Database Viewer",
     "curve_browser": "📊 Curve Browser",
     "curve_cache":  "🔋 Curve Cache Monitor",

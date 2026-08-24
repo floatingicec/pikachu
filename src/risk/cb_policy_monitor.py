@@ -99,20 +99,25 @@ def fetch_breakeven_rates(days: int = 365) -> pd.DataFrame:
         fields=("close_price",),
     ).require_usable()
 
-    df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
-
-    pivot = df.pivot_table(
-        index="trade_date", columns="symbol", values="close_price", aggfunc="last",
-    ).sort_index().ffill()
-
     rename = {
         "USGGBE02 Index": "2Y",
         "USGGBE05 Index": "5Y",
         "USGGBE10 Index": "10Y",
         "USGGBE30 Index": "30Y",
     }
-    pivot = pivot.rename(columns=rename)
-    return pivot[list(rename.values())]
+
+    if {"trade_date", "symbol", "close_price"}.issubset(df.columns):
+        df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
+        pivot = df.pivot_table(
+            index="trade_date", columns="symbol", values="close_price", aggfunc="last",
+        ).sort_index().ffill()
+    else:
+        pivot = df.apply(pd.to_numeric, errors="coerce").ffill()
+
+    available_renames = {k: v for k, v in rename.items() if k in pivot.columns}
+    pivot = pivot.rename(columns=available_renames)
+    cols = [v for v in rename.values() if v in pivot.columns]
+    return pivot[cols] if cols else pivot
 
 
 def compute_real_yields(

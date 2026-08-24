@@ -228,7 +228,43 @@ Configurable per trade via `pb.add_trade()`:
 
 ---
 
-## 6. Step-by-Step System Rebuild Instructions
+## 6. AI Copilot & Conversational Quant Ecosystem (`src/core/`)
+
+The platform integrates an omnipresent **LangGraph ReAct AI Copilot** connected directly to the Dash Action Bus and backend quantitative calculation engines.
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│                        AI COPILOT ARCHITECTURE                         │
+├───────────────────────────────────┬────────────────────────────────────┤
+│ Component                         │ Role & Integration Target          │
+├───────────────────────────────────┼────────────────────────────────────┤
+│ LangGraph StateGraph ReAct Agent  │ `src/core/copilot_graph.py`        │
+│ Multi-LLM Profile Switcher        │ `src/core/llm_profiles.py` (9 LLMs)│
+│ Backend Headless Quant Tools      │ `src/core/llm_tools.py`            │
+│ Frontend UI Mutation & Plot Tools │ `src/core/copilot_ui_tools.py`     │
+│ Floating Chat Drawer & Action Bus │ `src/dash_app/components/`         │
+└───────────────────────────────────┴────────────────────────────────────┘
+```
+
+### 6.1 Backtesting & Strategy Execution Tools
+- **`run_backtest` (`src/core/llm_tools.py`)**:
+  - Headless invocation of `BacktestEngine` with dynamic strategy adapters (`momentum`, `carry`, `mean_reversion`, `breakout`, `rsi`, `sma`).
+  - Computes and returns formatted markdown scorecards: Total Return, Annualized Return, Sharpe Ratio, Sortino Ratio, Calmar Ratio, Max Drawdown %, Win Rate %, Profit Factor.
+  - Generates exact 4-way PnL vector decomposition: Spot Movement, Carry Yield, Curve Roll, Slippage Drag, and Net Total PnL.
+- **`plot_backtest_attribution` (`src/core/copilot_ui_tools.py`)**:
+  - Emits interactive Plotly `go.Waterfall` figures directly into the chat drawer displaying the 4-way attribution breakdown.
+- **`plot_backtest_equity_curve` (`src/core/copilot_ui_tools.py`)**:
+  - Emits dual-axis Plotly `go.Figure` rendering Cumulative Equity Index (left axis) and Underwater Drawdown % (right axis).
+
+### 6.2 UI Action Bus & State Synchronization
+The Copilot emits structured `UIAction` payloads (`navigate`, `filter`, `chart`, `alert`) consumed by Dash `dcc.Store`:
+- **Navigation**: Dynamically switches active routes across all 48+ platform tab groups.
+- **Parameter Mutation**: Updates target tickers, strategies, frequencies, and date ranges without page reloads.
+- **In-Chat Rendering**: Renders interactive Plotly JSON figures and Mantine alert notifications.
+
+---
+
+## 7. Step-by-Step System Rebuild Instructions
 
 To rebuild the platform from scratch:
 
@@ -239,18 +275,19 @@ python -m venv .venv312
 .\.venv312\Scripts\Activate.ps1
 
 # 2. Install Core Dependencies
-pip install QuantLib pandas numpy scipy plotly dash dash-bootstrap-components pytest pydantic-settings
+pip install QuantLib pandas numpy scipy plotly dash dash-bootstrap-components dash-mantine-components langchain-core langchain-openai langgraph pytest pydantic-settings
 ```
 
 ### Step 2: Source Code Assembly Order
 1. **Core Settings & OMS**: Implement `src/core/settings.py` and `src/core/oms.py`.
 2. **DAO Data Layer**: Implement `src/data/access/types.py`, `src/data/access/query.py`, and `src/data/access/facade.py`.
 3. **QuantLib Pricing Layer**: Implement `src/pricing/ql_opt.py` and `src/pricing/options_scanner.py`.
-4. **Portfolio Backtesting Engine**: Implement `src/backtest/portfolio_backtester.py`.
-5. **Dash UI & Engine Adapters**: Implement `src/dashboard/engines/` and `src/dash_app/tabs/`.
+4. **Portfolio Backtesting Engine**: Implement `src/backtest/portfolio_backtester.py` and `src/backtest/engine.py`.
+5. **AI Copilot & UI Tools**: Implement `src/core/copilot_graph.py`, `src/core/llm_tools.py`, and `src/core/copilot_ui_tools.py`.
+6. **Dash UI & Engine Adapters**: Implement `src/dashboard/engines/` and `src/dash_app/tabs/`.
 
 ### Step 3: Verification Test Execution
 Run the full pytest suite to verify all engines:
 ```powershell
-.\.venv312\Scripts\python.exe -m pytest tests/backtest/ tests/data/ tests/pricing/
+.\.venv312\Scripts\python.exe -m pytest tests/backtest/ tests/data/ tests/pricing/ tests/core/
 ```

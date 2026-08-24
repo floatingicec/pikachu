@@ -1,17 +1,14 @@
+import os
+import base64
 import dash
 from dash import html, dcc, Input, Output, State, callback
 import dash_bootstrap_components as dbc
-import base64
-import os
+from src.dash_app.app import background_callback_manager
 
-try:
-    from openai import OpenAI
-except ImportError:
-    OpenAI = None
 
 def layout():
     return dbc.Container([
-        html.H2("👁️ Vision Quant Analyst", className="mb-4 text-primary"),
+        html.H2("Vision Quant Analyst", className="mb-4 text-primary"),
         html.P("Upload charts or data screenshots. The Vision LLM will attempt to extract data points, explain the chart, or generate code to replicate it.", className="lead text-muted"),
         
         dbc.Row([
@@ -60,7 +57,6 @@ def update_preview(contents, filename):
         html.Img(src=contents, style={'maxWidth': '100%', 'maxHeight': '300px', 'borderRadius': '5px'})
     ])
 
-from src.dash_app.app import background_callback_manager
 
 @callback(
     Output("vision-output", "children"),
@@ -78,8 +74,10 @@ def analyze_image(n_clicks, contents, prompt):
         return dbc.Alert("Please provide a prompt.", color="warning")
         
     try:
-        if OpenAI is None:
-            return dbc.Alert("OpenAI package is not installed. Install `openai` to enable Vision Quant image analysis.", color="warning")
+        try:
+            from openai import OpenAI
+        except Exception as err:
+            return dbc.Alert(f"OpenAI package could not be initialized: {err}", color="warning")
 
         api_key = os.getenv("OPENAI_API_KEY", "")
         if not api_key:

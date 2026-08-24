@@ -85,12 +85,12 @@ def run_portfolio_risk(n_clicks, tickers_raw, method, rfr, n, horizon, lookback)
     try:
         prices = _load_portfolio_history(tickers, _start, _end)
         price_data = {ticker: prices[ticker].dropna() for ticker in tickers}
+        res = mc_portfolio_risk.run_portfolio_simulation(tickers=tickers, n_simulations=n, time_horizon=horizon, method=method, risk_free_rate=rfr, price_data=price_data, seed=42)
+        metrics_df = res.get('metrics_df', pd.DataFrame())
     except Exception as exc:
         message = f'Portfolio Monte Carlo is blocked: {exc}. No synthetic price paths were substituted.'
         figure = _unavailable_figure(message)
         return (dbc.Alert(message, color='danger'), figure, _unavailable_figure(message), _unavailable_figure(message))
-    res = mc_portfolio_risk.run_portfolio_simulation(tickers=tickers, n_simulations=n, time_horizon=horizon, method=method, risk_free_rate=rfr, price_data=price_data, seed=42)
-    metrics_df = res['metrics_df']
     if isinstance(metrics_df, pd.Series):
         metrics_df = metrics_df.to_frame().reset_index()
         metrics_df.columns = ['Metric', 'Value']

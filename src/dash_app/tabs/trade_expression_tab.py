@@ -1,4 +1,4 @@
-import dash
+﻿import dash
 from dash import html, dcc, Input, Output, State, callback, dash_table
 import dash_bootstrap_components as dbc
 import pandas as pd
@@ -6,7 +6,7 @@ from src.dashboard.engines.trade_expression_engine import TradeExpressionEngine
 
 def layout():
     return dbc.Container([
-        html.H2("🎯 Trade Expression Optimizer", className="mb-4 text-primary"),
+        html.H2("ðŸŽ¯ Trade Expression Optimizer", className="mb-4 text-primary"),
         html.P("Compare Spot, Forward, and Options payoffs for a given macro view.", className="lead text-muted"),
         
         dbc.Card([
@@ -114,3 +114,4 @@ def evaluate_trade(n_clicks, asset, view, target, horizon):
                 "No synthetic spot, volatility, forward, or option values were substituted."
             ),
         ], color="danger")
+

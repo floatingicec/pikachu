@@ -232,6 +232,14 @@ def render_rates_rv_scanner_tab() -> None:
 
         st.session_state["rates_rv_candidates"] = candidates
         st.dataframe(candidates, use_container_width=True, hide_index=True)
-        if st.button("Send candidates to Trade Idea Funnel", type="primary", key="rates_rv_to_funnel"):
-            st.session_state.current_section = "trade_funnel"
-            st.rerun()
+        btn_col1, btn_col2 = st.columns(2)
+        with btn_col1:
+            if st.button("Send candidates to Trade Idea Funnel", type="primary", key="rates_rv_to_funnel", use_container_width=True):
+                st.session_state.current_section = "trade_funnel"
+                st.rerun()
+        with btn_col2:
+            if st.button("🤖 Analyze with AI Committee", key="rates_rv_to_ai", use_container_width=True):
+                cand_summary = ", ".join(candidates["Tenor"].astype(str) + " (Z=" + candidates["Z-Score"].round(2).astype(str) + ")")
+                st.session_state["ai_cc_prompt"] = f"Analyze {currency} rates curve dislocations: {cand_summary}. Formulate steepener/flattener expressions."
+                st.session_state.current_section = "ai_command_center"
+                st.rerun()

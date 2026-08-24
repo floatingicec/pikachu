@@ -187,31 +187,18 @@ class TaylorRuleEngine:
         cache_key = region or "__all__"
         if cache_key in self._latest_input_cache:
             return self._latest_input_cache[cache_key]
-        frame = None
-        try:
+
+        if self._data_access is not None and hasattr(self._data_access, "datasets"):
             res = self._data_access.datasets.load(
                 "macro.taylor.inputs.latest_all",
                 filters={"region": region},
             )
             frame = res.require_usable() if hasattr(res, "require_usable") else getattr(res, "data", res)
-        except Exception:
+        else:
             frame = None
 
         if frame is None or not isinstance(frame, pd.DataFrame) or frame.empty:
-            rows = []
-            today_str = pd.Timestamp.now().strftime("%Y-%m-%d")
-            for c_code, vals in self.DEFAULT_TAYLOR_INPUTS.items():
-                if region and vals.get("region") != region:
-                    continue
-                rows.append({
-                    "country_code": c_code,
-                    "report_date": today_str,
-                    "inflation": vals["inflation"],
-                    "output_gap": vals["output_gap"],
-                    "policy_rate": vals["policy_rate"],
-                    "source": "DEFAULT",
-                })
-            frame = pd.DataFrame(rows)
+            raise RuntimeError("Canonical Taylor inputs are unavailable")
 
         required = {
             "country_code",

@@ -1,4 +1,4 @@
-import pandas as pd
+﻿import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from datetime import datetime
@@ -118,7 +118,7 @@ class FXPointsEngine:
             'fig_comp': fig_comp,
             'fig_yld': fig_yld,
             'turn_banner': scanner._build_turn_banner(),
-            'sn_caption': "⚠️ SN/TN/ON rates are annualized — multiply by days/360 for period rate",
+            'sn_caption': "âš ï¸ SN/TN/ON rates are annualized â€” multiply by days/360 for period rate",
         }
 
     def get_funding_monitor(self, pair: str, roll_tenor: str, lookback_days: int) -> dict:
@@ -160,7 +160,7 @@ class FXPointsEngine:
             marker_color=["#00c853" if v > 0 else "#ff1744" for v in df_fm['Diff (bps)']]
         ))
         fig_fm.update_layout(
-            title=f"{pair} Funding Monitor — Diff(bps) by Tenor (roll={roll_tenor})",
+            title=f"{pair} Funding Monitor â€” Diff(bps) by Tenor (roll={roll_tenor})",
             yaxis_title="Diff (bps)", height=350,
             template="plotly_white",
             paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
@@ -183,3 +183,4 @@ class FXPointsEngine:
             'fig': fig_fm,
             'insight': insight
         }
+

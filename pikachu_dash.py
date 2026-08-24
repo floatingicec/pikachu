@@ -70,7 +70,7 @@ from src.dash_app.tabs import cross_asset_tab, signal_radar_tab, kronos_tab, cta
 from src.dash_app.tabs import cfets_tab, quantamental_tab, demark_tab, rates_rv_scanner_tab, equity_tab, korea_flows_tab
 from src.dash_app.tabs import cb_policy_tab, bond_issuance_tab, trade_scanner_tab, trade_expression_tab, pikachu_pretrade_tabs, xva_tab
 from src.dash_app.tabs import database_tab, data_ingestion_tab, variable_workshop_tab, pdf_to_md_tab, obsidian_tab, vision_quant_tab, bfix_tab
-from src.dash_app.tabs import data_analysis_tab
+from src.dash_app.tabs import data_analysis_tab, modelling_tab
 
 app.layout = get_layout
 
@@ -79,121 +79,8 @@ def _dash_debug_enabled():
     """Return whether Dash debug mode was explicitly enabled by configuration."""
     return os.environ.get("DASH_DEBUG", "").strip().lower() in {"1", "true", "yes", "on"}
 
-@app.callback(Output('page-content', 'children'),
-              [Input('url', 'pathname')])
-def display_page(pathname):
-    tab_module = None
-    if pathname == '/':
-        tab_module = home_tab
-    elif pathname == '/fx-carry':
-        tab_module = fx_carry_tab
-    elif pathname == '/bfix':
-        tab_module = bfix_tab
-    elif pathname == '/macro-surprise':
-        tab_module = macro_surprise_tab
-    elif pathname == '/macro-scoring':
-        tab_module = macro_scoring_tab
-    elif pathname == '/macro-monitor':
-        tab_module = macro_monitor_tab
-    elif pathname == '/commodity':
-        tab_module = commodity_tab
-    elif pathname == '/macro-alert':
-        tab_module = macro_alert_tab
-    elif pathname == '/portfolio':
-        tab_module = portfolio_tab
-    elif pathname == '/ai-command':
-        tab_module = ai_command_center_tab
-    elif pathname == '/llm':
-        tab_module = llm_tab
-    elif pathname == '/rates':
-        tab_module = rates_tab
-    elif pathname == '/curve-hub':
-        tab_module = curve_hub_tab
-    elif pathname == '/curve-monitor':
-        tab_module = curve_monitor_tab
-    elif pathname == '/backtest':
-        tab_module = backtest_tab
-    elif pathname == '/event-study':
-        tab_module = event_study_tab
-    elif pathname == '/fxvol':
-        tab_module = fxvol_tab
-    elif pathname == '/vol-lab':
-        tab_module = vol_lab_tab
-    elif pathname == '/ai-reference':
-        tab_module = ai_reference_library_tab
-    elif pathname == '/funnel':
-        tab_module = trade_idea_funnel_tab
-    elif pathname in {'/agents', '/tagents'}:
-        tab_module = tagents_tab
-    elif pathname == '/quantlib':
-        tab_module = quantlib_tab
-    elif pathname == '/monte-carlo':
-        tab_module = monte_carlo_tab
-    elif pathname == '/scenario':
-        tab_module = scenario_tab
-    elif pathname == '/cross-asset':
-        tab_module = cross_asset_tab
-    elif pathname == '/signal-radar':
-        tab_module = signal_radar_tab
-    elif pathname == '/kronos':
-        tab_module = kronos_tab
-    elif pathname == '/cta':
-        tab_module = cta_analysis_tab
-    elif pathname == '/seasonality':
-        tab_module = seasonality_tab
-    elif pathname == '/cfets':
-        tab_module = cfets_tab
-    elif pathname == '/quantamental':
-        tab_module = quantamental_tab
-    elif pathname == '/demark':
-        tab_module = demark_tab
-    elif pathname == '/rates-rv':
-        tab_module = rates_rv_scanner_tab
-    elif pathname == '/equity':
-        tab_module = equity_tab
-    elif pathname == '/korea-flows':
-        tab_module = korea_flows_tab
-    elif pathname == '/cb-policy':
-        tab_module = cb_policy_tab
-    elif pathname == '/bond-issuance':
-        tab_module = bond_issuance_tab
-    elif pathname == '/trade-scanner':
-        tab_module = trade_scanner_tab
-    elif pathname == '/trade-expression':
-        tab_module = trade_expression_tab
-    elif pathname == '/pretrade':
-        tab_module = pikachu_pretrade_tabs
-    elif pathname == '/xva':
-        tab_module = xva_tab
-    elif pathname == '/database':
-        tab_module = database_tab
-    elif pathname == '/data-ingestion':
-        tab_module = data_ingestion_tab
-    elif pathname == '/variable-workshop':
-        tab_module = variable_workshop_tab
-    elif pathname == '/pdf-parser':
-        tab_module = pdf_to_md_tab
-    elif pathname == '/obsidian':
-        tab_module = obsidian_tab
-    elif pathname == '/vision-quant':
-        tab_module = vision_quant_tab
-    elif pathname == '/data-analysis':
-        tab_module = data_analysis_tab
-    elif pathname == '/llm-profiles':
-        tab_module = llm_profiles_tab
-    else:
-        return html.Div([
-            html.H3("404 - Page not found"),
-            html.P(f"The route {pathname} was not recognized.")
-        ])
-
-    if hasattr(tab_module, 'layout'):
-        if callable(tab_module.layout):
-            return tab_module.layout()
-        else:
-            import copy
-            return copy.deepcopy(tab_module.layout)
-    return html.Div("Module has no layout attribute.")
+import src.dash_app.router
+from src.dash_app.router import display_page
 
 
 import socket

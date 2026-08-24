@@ -49,7 +49,7 @@ def _load_close_history(symbols, start, end, *, data_access=None, policy=AccessP
                 frame = None
         if frame is None or frame.empty:
             try:
-                frame = _safe_data(dao.market.history(symbols=tuple(symbols), start=start, end=end, fields=('close_price',), policy=AccessPolicy.BACKTEST))
+                frame = _safe_data(dao.market.history(symbols=tuple(symbols), start=start, end=end, fields=('close_price',), policy=AccessPolicy.INTERACTIVE))
             except Exception:
                 frame = None
 

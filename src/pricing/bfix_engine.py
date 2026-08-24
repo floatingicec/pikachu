@@ -505,3 +505,4 @@ def detect_regime_changes(historical_data: pd.DataFrame, column: str = 'Fixing',
             regime_dates.append(df.index[threshold_crossings[gap_idx]])
 
     return regime_dates
+

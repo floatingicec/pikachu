@@ -68,6 +68,22 @@ def layout():
         dbc.Row([
             dbc.Col([
                 html.Div(id='da-load-ui', className='mb-2'),
+                dcc.Upload(
+                    id='da-csv-upload',
+                    children=html.Div(['Drag & Drop or ', html.A('Select CSV file')]),
+                    style={
+                        'width': '100%',
+                        'height': '60px',
+                        'lineHeight': '60px',
+                        'borderWidth': '1px',
+                        'borderStyle': 'dashed',
+                        'borderRadius': '5px',
+                        'textAlign': 'center',
+                        'backgroundColor': '#1a1a1a',
+                        'color': '#cccccc',
+                        'display': 'none'
+                    }
+                ),
                 dbc.Button('Load Data', id='da-load-btn', color='primary')
             ])
         ], className='mb-3'),
@@ -123,27 +139,37 @@ def populate_tables(db_name):
         return ([], None, dbc.Alert(f'The unified DAO returned no tables for {db_name}. Database-backed analysis is blocked.', color='warning'))
     return (opts, opts[0]['value'], html.Div())
 
-@callback(Output('da-load-ui', 'children'), Input('da-source', 'value'))
+@callback(
+    Output('da-load-ui', 'children'),
+    Output('da-csv-upload', 'style'),
+    Input('da-source', 'value')
+)
 def render_load_ui(source):
     if source == 'csv':
-        return dcc.Upload(
-            id='da-csv-upload',
-            children=html.Div(['Drag & Drop or ', html.A('Select CSV file')]),
-            style={
-                'width': '100%',
-                'height': '60px',
-                'lineHeight': '60px',
-                'borderWidth': '1px',
-                'borderStyle': 'dashed',
-                'borderRadius': '5px',
-                'textAlign': 'center',
-                'backgroundColor': '#1a1a1a',
-                'color': '#cccccc'
-            }
+        upload_style = {
+            'width': '100%',
+            'height': '60px',
+            'lineHeight': '60px',
+            'borderWidth': '1px',
+            'borderStyle': 'dashed',
+            'borderRadius': '5px',
+            'textAlign': 'center',
+            'backgroundColor': '#1a1a1a',
+            'color': '#cccccc',
+            'display': 'block',
+            'marginBottom': '10px'
+        }
+        return (
+            dbc.Alert('Upload a CSV file with date and price columns for research analysis.', color='secondary', className='py-1 mb-2'),
+            upload_style
         )
+    upload_style = {'display': 'none'}
     if source == 'sample':
-        return dbc.Alert('Built-in sample market data (USD/JPY synthetic series with volatility & intervention regimes).', color='info', className='py-2 mb-2')
-    return html.Div()
+        return (
+            dbc.Alert('Built-in sample market data (USD/JPY synthetic series with volatility & intervention regimes).', color='info', className='py-2 mb-2'),
+            upload_style
+        )
+    return (html.Div(), upload_style)
 
 def _parse_csv_contents(contents, filename):
     try:

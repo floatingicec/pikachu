@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 copilot_widget.py — Omnipresent AI Copilot Floating Widget & Chat Interface
 
@@ -15,11 +15,10 @@ import time
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import dash
-from dash import ALL, Input, Output, State, callback_context, dcc, html
+from dash import ALL, Input, Output, State, callback, callback_context, dcc, html
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 
-from src.dash_app.app import app
 from src.core.copilot_graph import run_copilot
 from src.core.copilot_ui_tools import UIAction
 from src.core.llm_profiles import get_active_profile
@@ -28,6 +27,8 @@ from src.core.llm_profiles import get_active_profile
 SUGGESTION_CHIPS = [
     ("Navigate to Rates RV", "/rates-rv"),
     ("Take me to Backtesting", "/backtest"),
+    ("Backtest USDKRW Carry", "Run backtest on USDKRW Carry with 4-hour hedge"),
+    ("Attribution Waterfall", "Plot attribution waterfall for USDKRW Carry"),
     ("Show USD/JPY carry", "Show USD/JPY carry"),
     ("Plot SPX 90d", "Plot SPX 90d"),
     ("Open Portfolio", "/portfolio"),
@@ -371,7 +372,7 @@ def render_copilot_widget() -> html.Div:
 # Dash Callbacks for Copilot Interaction & Global Action Bus
 # ---------------------------------------------------------------------------
 
-@app.callback(
+@callback(
     Output("copilot-drawer", "opened"),
     Input("copilot-fab-btn", "n_clicks"),
     State("copilot-drawer", "opened"),
@@ -384,7 +385,7 @@ def toggle_copilot_drawer(n_clicks: Optional[int], is_opened: bool) -> bool:
     return is_opened
 
 
-@app.callback(
+@callback(
     Output("copilot-chat-history", "children"),
     Output("copilot-chat-store", "data"),
     Output("copilot-input", "value"),
@@ -547,7 +548,7 @@ def process_action_bus_payload(
     return new_pathname, new_notification, new_master_ticker
 
 
-@app.callback(
+@callback(
     Output("url", "pathname", allow_duplicate=True),
     Output("global-notifications", "children"),
     Output("master-ticker", "value", allow_duplicate=True),

@@ -950,6 +950,13 @@ def _normalize_history(batch: ProviderBatch, contract: DatasetContract) -> pd.Da
                     frame["close_price"] = frame[alt]
                     break
 
+        for key in contract.natural_key:
+            if key not in frame.columns:
+                if key == "field":
+                    frame["field"] = "close_price" if "close_price" in frame.columns else ("value" if "value" in frame.columns else "price")
+                else:
+                    frame[key] = pd.NA
+
         for field in contract.canonical_fields:
             if field not in frame.columns:
                 frame[field] = pd.NA
@@ -960,8 +967,10 @@ def _normalize_history(batch: ProviderBatch, contract: DatasetContract) -> pd.Da
             frame = frame.drop_duplicates(subset=key_cols, keep="last")
 
         cols = list(dict.fromkeys(list(contract.natural_key) + list(contract.canonical_fields)))
-        available_cols = [c for c in cols if c in frame.columns]
-        return frame.loc[:, available_cols].copy()
+        for c in cols:
+            if c not in frame.columns:
+                frame[c] = pd.NA
+        return frame.loc[:, cols].copy()
 
     # Path 2: Frame is a wide matrix indexed by date
     dates = pd.to_datetime(frame.index, errors="coerce")

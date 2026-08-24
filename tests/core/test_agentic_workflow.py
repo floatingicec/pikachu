@@ -1,7 +1,11 @@
-from src.core.agentic_workflow import (
+﻿from src.core.agentic_workflow import (
     agentic_workflow_stages,
     compile_agentic_research_workflow,
     run_research_workflow,
+    approve_workflow_run,
+    reject_workflow_run,
+    workflow_to_scenario_prefill,
+    workflow_to_backtest_prefill,
 )
 
 
@@ -70,3 +74,41 @@ def test_run_research_workflow_queues_selected_tools_without_execution():
     assert queued_tools == ["llm_agent", "rates_rv_scanner", "riskv_review"]
     assert all(item["execution_mode"] == "dry_run" for item in result["tool_run_queue"])
     assert result["tool_results"] == []
+
+
+def test_approve_workflow_run_transitions_state_and_enables_handoff():
+    initial = run_research_workflow(_sample_run_card())
+    assert initial["status"] == "awaiting_human_approval"
+    assert initial["handoff"]["enabled"] is False
+
+    approved = approve_workflow_run(initial, approver="PM Carson", note="Conviction high, stage for sizing.")
+    assert approved["status"] == "approved"
+    assert approved["approval"]["approved"] is True
+    assert approved["approval"]["approver"] == "PM Carson"
+    assert approved["handoff"]["enabled"] is True
+    assert any("Workflow approved by PM Carson" in entry["message"] for entry in approved["audit_log"])
+
+
+def test_reject_workflow_run_transitions_state():
+    initial = run_research_workflow(_sample_run_card())
+    rejected = reject_workflow_run(initial, reviewer="PM Carson", reason="Catalyst timing too uncertain.")
+
+    assert rejected["status"] == "rejected"
+    assert rejected["approval"]["approved"] is False
+    assert rejected["handoff"]["enabled"] is False
+    assert any("Workflow rejected by PM Carson" in entry["message"] for entry in rejected["audit_log"])
+
+
+def test_workflow_to_scenario_and_backtest_prefill():
+    run_card = {
+        "prompt": "Sell USDCNH 1M Vol when at 3%",
+        "preset_id": "asian_ndf_carry_gamma",
+        "selected_tools": ["fx_trade_scanner", "kronos_forecast"],
+    }
+    state = run_research_workflow(run_card)
+    scen_prefill = workflow_to_scenario_prefill(state)
+    bt_prefill = workflow_to_backtest_prefill(state)
+
+    assert "USDCNH" in scen_prefill["scenario_idea_thesis"]
+    assert bt_prefill["bt_symbol"] == "USDCNH Curncy"
+    assert bt_prefill["bt_strategy"] == "vol_risk"

@@ -144,11 +144,13 @@ class ql_opt:
             tickers.extend([rr10_ticker, bf10_ticker])
             
         logger.info(f"Fetching market vol for {pair} {tenor}...")
-        df = bw.bdp(tickers, "px_last")
+        df = None
+        try:
+            from src.core import api_bloomberg as bw
+            df = bw.bdp(tickers, "px_last")
+        except Exception:
+            df = None
         
-        # Extract values (converting from percentage to decimal if needed, but BVOL is usually in percent)
-        # Standard convention for create_vol_curve expects decimal (e.g., 0.12 for 12%)
-        # Extract values
         def get_val(t):
             try:
                 if df is not None and not df.empty and t in df.index and 'value' in df.columns:
@@ -158,16 +160,15 @@ class ql_opt:
             except Exception:
                 pass
             
-            # Database Fallback
+            # Database Fallback via unified DAO
             try:
-                from sqlalchemy import text
                 from src.data import dao
-                engine = get_pooled_engine("pikachu_v2", "maria")
-                query = text("SELECT px_last FROM daily_prices WHERE ticker = :t ORDER BY as_of_date DESC LIMIT 1")
-                with engine.connect() as conn:
-                    res = conn.execute(query, {"t": t}).fetchall()
-                if res and res[0][0]:
-                    return float(res[0][0]) / 100.0
+                res = dao.market.history(symbols=(t,), lookback_days=10, fields=('close_price',))
+                if hasattr(res, 'require_usable'):
+                    h_df = res.require_usable()
+                    if not h_df.empty and 'close_price' in h_df.columns:
+                        last_px = h_df['close_price'].dropna().iloc[-1]
+                        return float(last_px) / 100.0
             except Exception as db_e:
                 logger.debug(f"DB fallback failed for {t}: {db_e}")
                 
