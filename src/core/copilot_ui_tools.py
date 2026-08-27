@@ -288,7 +288,7 @@ def plot_quick_chart(symbol: str, chart_type: str = "line", days: int = 90) -> s
     # Build Plotly Figure
     fig = go.Figure()
     date_col = "trade_date" if "trade_date" in df.columns else df.columns[0]
-    price_col = "close_price" if "close_price" in df.columns else ("close" if "close" in df.columns else df.columns[1])
+    price_col = "close_price" if "close_price" in df.columns else ("close" if "close" in df.columns else (df.columns[1] if len(df.columns) > 1 else df.columns[0]))
 
     if chart_type == "bar":
         fig.add_trace(go.Bar(

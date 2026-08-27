@@ -491,3 +491,38 @@ def event_label_controls(
                     custom_events = [{"date": custom_date, "label": custom_label, "color": custom_color}]
             return show, selected, custom_events
     return False, [], []
+
+# ---------------------------------------------------------------------------
+# UI Formatting & Token Sanitation Helpers
+# ---------------------------------------------------------------------------
+
+def sanitize_metric_value(val: Any, na_rep: str = "—", is_pct: bool = False, is_bps: bool = False, decimal_places: int = 2) -> str:
+    """Format numeric metrics safely, avoiding NaN / None / undefined strings."""
+    if val is None or (isinstance(val, (float, np.floating)) and (np.isnan(val) or np.isinf(val))):
+        return na_rep
+    try:
+        fval = float(val)
+        if not np.isfinite(fval):
+            return na_rep
+        if is_bps:
+            return f"{fval:+.{decimal_places}f} bp"
+        if is_pct:
+            return f"{fval * 100.0:.{decimal_places}f}%"
+        return f"{fval:.{decimal_places}f}"
+    except (TypeError, ValueError):
+        sval = str(val).strip()
+        return na_rep if sval.lower() in {"nan", "none", "null", "undefined", "none%"} else sval
+
+def sanitize_display_df(df: pd.DataFrame, decimal_places: int = 4, na_rep: str = "—") -> pd.DataFrame:
+    """Sanitize DataFrames for Dash DataTable display: round floats and replace NaN tokens."""
+    if df is None or df.empty:
+        return pd.DataFrame()
+    out = df.copy()
+    for col in out.columns:
+        if pd.api.types.is_float_dtype(out[col]):
+            out[col] = out[col].round(decimal_places).fillna(na_rep)
+        elif pd.api.types.is_numeric_dtype(out[col]):
+            out[col] = out[col].fillna(na_rep)
+        else:
+            out[col] = out[col].astype(str).replace({"nan": na_rep, "None": na_rep, "null": na_rep, "None%": na_rep})
+    return out

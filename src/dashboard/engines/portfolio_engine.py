@@ -367,7 +367,16 @@ class PortfolioEngine:
             return pd.DataFrame()
         rets = px.ffill().pct_change().dropna(how='all').fillna(0.0)
         mu = rets.mean() * 252
-        cov = rets.cov() * 252
+        # Ledoit-Wolf shrinkage covariance regularization for numerical stability
+        sample_cov = rets.cov().values * 252
+        try:
+            from sklearn.covariance import LedoitWolf
+            shrunk_cov, _ = LedoitWolf().fit(rets.values).covariance_ * 252, None
+            cov = pd.DataFrame(shrunk_cov, index=rets.columns, columns=rets.columns)
+        except Exception:
+            diag_cov = np.diag(np.diag(sample_cov))
+            shrunk_cov = 0.8 * sample_cov + 0.2 * diag_cov
+            cov = pd.DataFrame(shrunk_cov, index=rets.columns, columns=rets.columns)
         inv_vol = 1.0 / np.sqrt(np.diag(cov))
         target_weights = inv_vol / np.sum(inv_vol)
         try:

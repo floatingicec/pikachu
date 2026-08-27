@@ -471,48 +471,282 @@ def layout():
 
             dbc.Modal(
                 [
-                    dbc.ModalHeader(dbc.ModalTitle("3-Stage AI Profitability & Valuation Methodology")),
+                    dbc.ModalHeader(
+                        dbc.ModalTitle("📘 3-Stage AI Profitability & Valuation Methodology & Parameter Guide"),
+                        className="bg-dark text-white border-secondary",
+                    ),
                     dbc.ModalBody(
                         [
-                            html.H6("Core Mathematical Formulation (GMF Research, 2026)", className="fw-bold text-primary"),
-                            html.P(
-                                "The incremental enterprise value of AI is decomposed into three distinct phases:",
-                                className="small text-secondary mb-2",
-                            ),
-                            html.Div(
+                            dbc.Tabs(
                                 [
-                                    html.Code("Net M = V_explosion + V_waiting - V_cost", className="d-block p-2 bg-black rounded mb-2 text-warning"),
-                                    html.Ul(
-                                        [
-                                            html.Li("1. V_explosion = Ψ · σ* · G₀ · (1+g) · A_T (Terminal steady-state value discounted back)"),
-                                            html.Li("2. V_waiting = (1-τ) · m · σ₀ · G₀ · [(1+g)/(r-g)] · (1 - A_T) (After-tax operating profit during waiting)"),
-                                            html.Li("3. V_cost = C · [1 + (1-τ)(δ/r)] · B_T (Capital lock-in & ongoing depreciation maintenance)"),
+                                    dbc.Tab(
+                                        label="📖 Overview & 3 Stages",
+                                        tab_id="tab-method-overview",
+                                        children=[
+                                            html.Div(
+                                                className="p-3 text-light",
+                                                children=[
+                                                    html.H6("Core Framework: Is AI Value Creation or Destruction?", className="fw-bold text-primary mb-2"),
+                                                    html.P(
+                                                        "This model evaluates the aggregate economic profitability of the global AI ecosystem (hyperscalers, chipmakers, datacenters, and enterprise software). "
+                                                        "Rather than focusing purely on top-line revenue narrative, the framework decomposes enterprise value into three temporal cash-flow stages based on fundamental unit economics (GMF Research, 2026).",
+                                                        className="small text-secondary mb-3",
+                                                    ),
+                                                    html.Div(
+                                                        className="p-3 bg-black rounded border border-secondary mb-3",
+                                                        children=[
+                                                            html.Div("Net Increment Enterprise Value Formulation:", className="text-warning fw-bold small mb-2"),
+                                                            html.Code("Net M = V_explosion + V_waiting - V_cost", className="d-block text-info fs-6 fw-bold mb-2"),
+                                                            html.Ul(
+                                                                [
+                                                                    html.Li([html.Span("1. V_explosion (Terminal Scale PV): ", className="fw-bold text-success"), "The discounted present value of the perpetual steady-state economic profit once AI reaches mass market penetration."]),
+                                                                    html.Li([html.Span("2. V_waiting (Interim Incubation Profit PV): ", className="fw-bold text-primary"), "The present value of after-tax operating earnings generated during the gestation/waiting period before the demand inflection point."]),
+                                                                    html.Li([html.Span("3. V_cost (Cumulative Capex & Maintenance Burden PV): ", className="fw-bold text-danger"), "The present value of locked-in upfront infrastructure capital plus continuous ongoing depreciation replacement costs."]),
+                                                                ],
+                                                                className="small text-light mb-0",
+                                                            ),
+                                                        ],
+                                                    ),
+                                                    html.H6("The Real Option Floor (Rational Management Action)", className="fw-bold text-info mt-3 mb-1"),
+                                                    html.P(
+                                                        "If unit economics fail to clear the cost of capital (ROIC < r, resulting in Ψ < 0), rational corporate management will pause or abandon subsequent aggressive capacity expansion at horizon T. "
+                                                        "Thus, the rational downside is floored at the interim waiting earnings minus sunk construction costs, rather than compounding indefinite value destruction.",
+                                                        className="small text-secondary",
+                                                    ),
+                                                ],
+                                            ),
                                         ],
-                                        className="small text-light",
                                     ),
-                                ]
-                            ),
-                            html.Hr(className="border-secondary"),
-                            html.H6("Key Unit Economics", className="fw-bold text-info"),
-                            html.Ul(
-                                [
-                                    html.Li("ROIC = (1 - τ) · (m · s - δ)"),
-                                    html.Li("Tobin's Q = (ROIC - g) / (r - g) + 1"),
-                                    html.Li("Unit Revenue NPV: Ψ = (ROIC - r) / [s · (r - g)] = (Tobin Q - 1) / s"),
-                                    html.Li("Patience Tax Factor: A_T = [(1+g)/(1+r)]^T (Valuation drops ~4.2% per year of delayed explosion)"),
+                                    dbc.Tab(
+                                        label="⚙️ Parameters Dictionary",
+                                        tab_id="tab-method-params",
+                                        children=[
+                                            html.Div(
+                                                className="p-3 text-light",
+                                                style={"maxHeight": "550px", "overflowY": "auto"},
+                                                children=[
+                                                    html.H6("Detailed Parameter Dictionary & Financial Working", className="fw-bold text-primary mb-3"),
+                                                    html.Table(
+                                                        className="table table-dark table-sm table-striped table-bordered small align-middle",
+                                                        children=[
+                                                            html.Thead(
+                                                                html.Tr(
+                                                                    [
+                                                                        html.Th("Symbol", style={"width": "12%"}),
+                                                                        html.Th("Parameter Name", style={"width": "22%"}),
+                                                                        html.Th("Baseline", style={"width": "10%"}),
+                                                                        html.Th("Financial Meaning & Working", style={"width": "56%"}),
+                                                                    ],
+                                                                    className="text-info",
+                                                                )
+                                                            ),
+                                                            html.Tbody(
+                                                                [
+                                                                    html.Tr([
+                                                                        html.Td(html.Code("σ*", className="text-warning fw-bold")),
+                                                                        html.Td("Terminal GDP Revenue Share"),
+                                                                        html.Td("2.0%"),
+                                                                        html.Td("The percentage of global nominal GDP captured as annual AI ecosystem revenue at steady state. Scales terminal annual revenue as Revenue_T = σ* · G₀ · (1+g)^T. For example, 2.0% of $120T GDP represents ~$2.4T/year in steady-state AI sales.")
+                                                                    ]),
+                                                                    html.Tr([
+                                                                        html.Td(html.Code("T", className="text-warning fw-bold")),
+                                                                        html.Td("Waiting Horizon (Years)"),
+                                                                        html.Td("5.0 yrs"),
+                                                                        html.Td("The incubation horizon (in years) before mass-scale demand explosion occurs. Drives the 'Patience Tax' discount factor A_T = [(1+g)/(1+r)]^T. Each 1-year delay erodes ~4.15% of terminal valuation.")
+                                                                    ]),
+                                                                    html.Tr([
+                                                                        html.Td(html.Code("s", className="text-warning fw-bold")),
+                                                                        html.Td("Sales-to-Capital Ratio"),
+                                                                        html.Td("1.0x"),
+                                                                        html.Td("Capital turnover efficiency: dollars of annual AI revenue generated per $1.00 of cumulative invested capital. Pure software is ~2.5x-3.5x, semiconductors ~1.0x, cloud hyperscalers ~0.9x-1.1x, utilities ~0.4x.")
+                                                                    ]),
+                                                                    html.Tr([
+                                                                        html.Td(html.Code("m", className="text-warning fw-bold")),
+                                                                        html.Td("EBITDA Margin"),
+                                                                        html.Td("50.0%"),
+                                                                        html.Td("Operating cash margin before interest, tax, depreciation, and amortization. Reflects unit pricing power and operational scalability.")
+                                                                    ]),
+                                                                    html.Tr([
+                                                                        html.Td(html.Code("δ", className="text-warning fw-bold")),
+                                                                        html.Td("Depreciation Rate"),
+                                                                        html.Td("25.0%"),
+                                                                        html.Td("Annual physical/technological depreciation of AI infrastructure assets (e.g. 25% = 4-year useful GPU/server life; 33% = 3-year life). Higher depreciation increases ongoing maintenance capex requirements.")
+                                                                    ]),
+                                                                    html.Tr([
+                                                                        html.Td(html.Code("C", className="text-warning fw-bold")),
+                                                                        html.Td("Cumulative Initial Capex"),
+                                                                        html.Td("$2.0T"),
+                                                                        html.Td("Total cumulative upfront infrastructure capital deployed during Phase 1 across GPUs, custom silicon, high-voltage power grids, and liquid-cooled datacenter facilities.")
+                                                                    ]),
+                                                                    html.Tr([
+                                                                        html.Td(html.Code("M₀", className="text-warning fw-bold")),
+                                                                        html.Td("Current Market Pricing"),
+                                                                        html.Td("$5.5T"),
+                                                                        html.Td("Total enterprise valuation premium currently priced into global AI public equities. Used as the benchmark to evaluate market over- or under-valuation.")
+                                                                    ]),
+                                                                    html.Tr([
+                                                                        html.Td(html.Code("r", className="text-warning fw-bold")),
+                                                                        html.Td("Cost of Capital (WACC)"),
+                                                                        html.Td("8.5%"),
+                                                                        html.Td("The hurdle rate / discount rate, structured as Risk-Free Rate (4.0%) + Equity Risk Premium (4.5%). Sets the required benchmark return for ROIC.")
+                                                                    ]),
+                                                                    html.Tr([
+                                                                        html.Td(html.Code("g", className="text-warning fw-bold")),
+                                                                        html.Td("Perpetual GDP Growth"),
+                                                                        html.Td("4.0%"),
+                                                                        html.Td("Long-term perpetual nominal global GDP growth rate. Enters Gordon Growth denominators (r - g = 4.5%).")
+                                                                    ]),
+                                                                    html.Tr([
+                                                                        html.Td(html.Code("τ", className="text-warning fw-bold")),
+                                                                        html.Td("Corporate Tax Rate"),
+                                                                        html.Td("21.0%"),
+                                                                        html.Td("Effective corporate income tax rate applied to operating profits and depreciation tax shields.")
+                                                                    ]),
+                                                                    html.Tr([
+                                                                        html.Td(html.Code("G₀", className="text-warning fw-bold")),
+                                                                        html.Td("Global Nominal GDP"),
+                                                                        html.Td("$120.0T"),
+                                                                        html.Td("Base global economic output anchor (Trillion USD) used to scale GDP penetration percentages into actual currency cash flows.")
+                                                                    ]),
+                                                                ]
+                                                            ),
+                                                        ]
+                                                    ),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+                                    dbc.Tab(
+                                        label="📐 Core Formulas & Math",
+                                        tab_id="tab-method-math",
+                                        children=[
+                                            html.Div(
+                                                className="p-3 text-light",
+                                                children=[
+                                                    html.H6("Key Analytical Derivations", className="fw-bold text-primary mb-3"),
+                                                    dbc.Row(
+                                                        [
+                                                            dbc.Col(
+                                                                dbc.Card(
+                                                                    dbc.CardBody(
+                                                                        [
+                                                                            html.H6("1. Return on Invested Capital (ROIC)", className="fw-bold text-info"),
+                                                                            html.Code("ROIC = (1 - τ) · (m · s - δ)", className="d-block p-2 bg-black rounded text-warning mb-2"),
+                                                                            html.Small("After-tax operating profit generated per dollar of invested capital after deducting economic depreciation. Value is created if and only if ROIC > r.", className="text-secondary"),
+                                                                        ]
+                                                                    ),
+                                                                    className="bg-dark border-secondary mb-3",
+                                                                ),
+                                                                md=6,
+                                                            ),
+                                                            dbc.Col(
+                                                                dbc.Card(
+                                                                    dbc.CardBody(
+                                                                        [
+                                                                            html.H6("2. Tobin's Q Multiplier", className="fw-bold text-info"),
+                                                                            html.Code("Tobin's Q = ((ROIC - g) / (r - g)) + 1", className="d-block p-2 bg-black rounded text-warning mb-2"),
+                                                                            html.Small("Enterprise value generated per $1 of replacement capital. Q > 1.0 indicates capital multiplication; Q < 1.0 indicates capital erosion.", className="text-secondary"),
+                                                                        ]
+                                                                    ),
+                                                                    className="bg-dark border-secondary mb-3",
+                                                                ),
+                                                                md=6,
+                                                            ),
+                                                        ]
+                                                    ),
+                                                    dbc.Row(
+                                                        [
+                                                            dbc.Col(
+                                                                dbc.Card(
+                                                                    dbc.CardBody(
+                                                                        [
+                                                                            html.H6("3. Unit Revenue NPV (Ψ)", className="fw-bold text-info"),
+                                                                            html.Code("Ψ = (ROIC - r) / [s · (r - g)] = (Tobin's Q - 1) / s", className="d-block p-2 bg-black rounded text-warning mb-2"),
+                                                                            html.Small("The present value of excess economic profit created per $1.00 of steady-state annual revenue. If Ψ > 0, scaling revenue adds value; if Ψ < 0, scaling revenue destroys value.", className="text-secondary"),
+                                                                        ]
+                                                                    ),
+                                                                    className="bg-dark border-secondary mb-3",
+                                                                ),
+                                                                md=6,
+                                                            ),
+                                                            dbc.Col(
+                                                                dbc.Card(
+                                                                    dbc.CardBody(
+                                                                        [
+                                                                            html.H6("4. Patience Tax Factor (A_T)", className="fw-bold text-info"),
+                                                                            html.Code("A_T = [(1 + g) / (1 + r)]^T", className="d-block p-2 bg-black rounded text-warning mb-2"),
+                                                                            html.Small("Compounded discount factor capturing the opportunity cost of capital during the waiting horizon. With g=4% and r=8.5%, A_T = 0.9585^T (~4.15% decay/year).", className="text-secondary"),
+                                                                        ]
+                                                                    ),
+                                                                    className="bg-dark border-secondary mb-3",
+                                                                ),
+                                                                md=6,
+                                                            ),
+                                                        ]
+                                                    ),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+                                    dbc.Tab(
+                                        label="📊 Industry Benchmarks",
+                                        tab_id="tab-method-benchmarks",
+                                        children=[
+                                            html.Div(
+                                                className="p-3 text-light",
+                                                children=[
+                                                    html.H6("Historical Cross-Industry Unit Economics Comparison", className="fw-bold text-primary mb-2"),
+                                                    html.P(
+                                                        "How AI's unit economics compare with established global industries (GMF Research Cross-Section):",
+                                                        className="small text-secondary mb-3",
+                                                    ),
+                                                    html.Table(
+                                                        className="table table-dark table-sm table-striped table-bordered small align-middle",
+                                                        children=[
+                                                            html.Thead(
+                                                                html.Tr(
+                                                                    [
+                                                                        html.Th("Industry Sector"),
+                                                                        html.Th("GDP Share (σ)"),
+                                                                        html.Th("Sales/Cap (s)"),
+                                                                        html.Th("EBITDA (m)"),
+                                                                        html.Th("ROIC"),
+                                                                        html.Th("Unit NPV (Ψ)"),
+                                                                        html.Th("Economic Paradigm"),
+                                                                    ],
+                                                                    className="text-info",
+                                                                )
+                                                            ),
+                                                            html.Tbody(
+                                                                [
+                                                                    html.Tr([html.Td("Enterprise Software"), html.Td("1.0%"), html.Td("3.0x"), html.Td("45.0%"), html.Td(html.Badge("40.0%", color="success")), html.Td("+2.70"), html.Td("Asset-light, high gross margin")]),
+                                                                    html.Tr([html.Td("Digital Advertising"), html.Td("0.6%"), html.Td("2.5x"), html.Td("50.0%"), html.Td(html.Badge("50.0%", color="success")), html.Td("+4.10"), html.Td("High operating leverage, zero marginal cost")]),
+                                                                    html.Tr([html.Td("Semiconductor Fab"), html.Td("0.55%"), html.Td("1.0x"), html.Td("47.5%"), html.Td(html.Badge("20.0%", color="success")), html.Td("+2.60"), html.Td("High capex, strong pricing power")]),
+                                                                    html.Tr([html.Td("Cloud Hyperscalers (AI Baseline)"), html.Td("2.0%"), html.Td("1.0x"), html.Td("50.0%"), html.Td(html.Badge("19.8%", color="primary")), html.Td("+2.50"), html.Td("Capital intensive, high scale efficiency")]),
+                                                                    html.Tr([html.Td("Electricity / Utilities"), html.Td("2.5%"), html.Td("0.4x"), html.Td("37.5%"), html.Td(html.Badge("8.5%", color="secondary")), html.Td("0.00"), html.Td("Capital heavy, regulated rate-base")]),
+                                                                    html.Tr([html.Td("Telecom (2000 Era)"), html.Td("1.5%"), html.Td("0.45x"), html.Td("35.0%"), html.Td(html.Badge("5.0%", color="danger")), html.Td("-1.20"), html.Td("Overbuilt fiber, pricing commoditization")]),
+                                                                ]
+                                                            ),
+                                                        ]
+                                                    ),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
                                 ],
-                                className="small text-light",
-                            ),
+                                id="model-methodology-tabs",
+                                active_tab="tab-method-overview",
+                            )
                         ]
                     ),
                     dbc.ModalFooter(
-                        dbc.Button("Close", id="model-btn-info-close", className="ms-auto", n_clicks=0)
+                        dbc.Button("Close", id="model-btn-info-close", className="ms-auto", color="secondary", n_clicks=0)
                     ),
                 ],
                 id="model-modal-info",
-                size="lg",
+                size="xl",
                 is_open=False,
-            ),
+            )
         ],
     )
 

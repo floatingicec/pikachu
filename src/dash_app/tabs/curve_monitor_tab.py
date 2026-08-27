@@ -102,29 +102,18 @@ layout = html.Div(
                 ),
                 dbc.Col(
                     [
-                        dbc.ButtonGroup(
-                            [
-                                dbc.Button(
-                                    "Select all",
-                                    id="monitor-select-all-btn",
-                                    color="secondary",
-                                    outline=True,
-                                ),
-                                dbc.Button(
-                                    "Deselect all",
-                                    id="monitor-deselect-all-btn",
-                                    color="secondary",
-                                    outline=True,
-                                ),
-                            ],
-                            size="sm",
+                        dbc.Checkbox(
+                            id="monitor-select-all-checkbox",
+                            label="Select all visible",
+                            value=False,
+                            className="mt-2 d-inline-block align-middle text-light",
                         ),
                         dbc.Button(
                             "Apply preload changes",
                             id="monitor-apply-btn",
                             color="success",
                             size="sm",
-                            className="ms-2",
+                            className="ms-3 align-middle",
                             disabled=True,
                         ),
                     ],
@@ -350,19 +339,22 @@ def _filter_curve_scope(
 
 @app.callback(
     Output("monitor-datatable", "selected_rows", allow_duplicate=True),
-    [
-        Input("monitor-select-all-btn", "n_clicks"),
-        Input("monitor-deselect-all-btn", "n_clicks"),
-    ],
+    Input("monitor-select-all-checkbox", "value"),
     State("monitor-datatable", "data"),
     prevent_initial_call=True,
 )
-def select_visible_curves(_select_clicks, _deselect_clicks, data):
-    """Select or deselect every row currently visible under the active scope."""
-    if not data:
+def select_visible_curves(select_all_checked=None, deselect_clicks=None, data=None):
+    """Select or deselect every row currently visible using master checkbox."""
+    rows = data if data is not None else (deselect_clicks if isinstance(deselect_clicks, list) else [])
+    if not rows:
         return []
-    if dash.ctx.triggered_id == "monitor-select-all-btn":
-        return list(range(len(data)))
+    triggered = getattr(dash.ctx, "triggered_id", None)
+    if triggered == "monitor-select-all-btn" or select_all_checked is True or (select_all_checked == 1 and deselect_clicks is None):
+        return list(range(len(rows)))
+    if triggered == "monitor-deselect-all-btn" or select_all_checked is False:
+        return []
+    if select_all_checked:
+        return list(range(len(rows)))
     return []
 
 

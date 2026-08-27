@@ -156,12 +156,34 @@ def run_parity_prediction(n_clicks, prev_close, prev_mid, cfets_stable, wa, wb, 
 def load_db_records(n_clicks, date_str):
     if not date_str:
         return html.Div("Select a date.", className="text-warning")
-        
+
     try:
+        target_dt = pd.to_datetime(date_str)
+        resolved_note = ""
+        # If weekend (Saturday=5, Sunday=6), roll back to Friday
+        if target_dt.weekday() == 5:
+            target_dt = target_dt - pd.Timedelta(days=1)
+            date_str = target_dt.strftime("%Y-%m-%d")
+            resolved_note = f" (Adjusted from Saturday to previous business day: {date_str})"
+        elif target_dt.weekday() == 6:
+            target_dt = target_dt - pd.Timedelta(days=2)
+            date_str = target_dt.strftime("%Y-%m-%d")
+            resolved_note = f" (Adjusted from Sunday to previous business day: {date_str})"
+
         db_data = load_bfix_from_db(date_str)
         if not db_data:
+            # Try rolling back 1 to 3 days to find the most recent trading session snapshot
+            for roll_days in [1, 2, 3]:
+                prev_dt = (target_dt - pd.Timedelta(days=roll_days)).strftime("%Y-%m-%d")
+                db_data = load_bfix_from_db(prev_dt)
+                if db_data:
+                    date_str = prev_dt
+                    resolved_note = f" (Latest available business session: {date_str})"
+                    break
+
+        if not db_data:
             return dbc.Alert(
-                f"No usable governed BFix snapshot is available for {date_str}.",
+                f"No usable governed BFix snapshot is available for {date_str}. Click 'Refresh Latest via Unified DAO' below to fetch live fixings.",
                 color="warning",
             )
             
@@ -177,13 +199,16 @@ def load_db_records(n_clicks, date_str):
             })
             
         df = pd.DataFrame(rows)
-        return dash_table.DataTable(
+        table = dash_table.DataTable(
             data=df.to_dict('records'),
             columns=[{"name": i, "id": i} for i in df.columns],
             style_header={'backgroundColor': '#222222', 'color': 'white'},
             style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
             page_size=10
         )
+        if resolved_note:
+            return html.Div([dbc.Badge(resolved_note, color="info", className="mb-2"), table])
+        return table
     except Exception as e:
         return dbc.Alert(
             f"Unified DAO could not load the BFix snapshot: {e}",

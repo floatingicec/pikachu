@@ -64,9 +64,11 @@ def ping_database(n_clicks, n_intervals, load_trigger):
             dbc.Col(dbc.Card(dbc.CardBody([html.Small("QUALITY STATUS", className="text-muted"), html.H4(str(report.status), className="text-info")])), width=4),
             dbc.Col(dbc.Card(dbc.CardBody([html.Small("DATABASE ENGINE", className="text-muted"), html.H4("Online", className="text-success")])), width=4),
         ], className="mb-4")
+        from src.dashboard.utils import sanitize_display_df
+        clean_df = sanitize_display_df(frame)
         table = dash_table.DataTable(
-            data=frame.to_dict("records"),
-            columns=[{"name": str(c), "id": str(c)} for c in frame.columns],
+            data=clean_df.to_dict("records"),
+            columns=[{"name": str(c), "id": str(c)} for c in clean_df.columns],
             style_table={"overflowX": "auto"}, page_size=20,
         )
         return html.Div([metrics, html.H5("Recent daily_prices Sample"), table])

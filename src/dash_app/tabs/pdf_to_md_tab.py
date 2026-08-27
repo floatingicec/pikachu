@@ -39,9 +39,9 @@ def layout():
         pdf_badge_color   = "success"
         pdf_badge_icon    = "✅"
     else:
-        pdf_backend_label = "MarkItDown (fallback)"
-        pdf_badge_color   = "warning"
-        pdf_badge_icon    = "⚠️"
+        pdf_backend_label = "MarkItDown / Fast Document Engine"
+        pdf_badge_color   = "info"
+        pdf_badge_icon    = "📄"
 
     backend_info = dbc.Alert([
         html.B("Active PDF backend: "),

@@ -57,12 +57,17 @@ layout = html.Div([
         dbc.Col([
             html.Label("Select Curve"),
             dcc.Dropdown(id="curve-select", className="text-light")
-        ], md=8),
+        ], md=6),
         dbc.Col([
             html.Label("As of Date"),
             dcc.Dropdown(id="curve-date", className="text-light")
-        ], md=4)
+        ], md=4),
+        dbc.Col([
+            html.Label(" "),
+            dbc.Button("🔄 Refresh Live", id="curve-refresh-btn", color="primary", outline=True, className="w-100 mt-1")
+        ], md=2)
     ], className="mb-4"),
+    html.Div(id="curve-refresh-status", className="mb-3"),
     
     
     html.Div(id="curve-content"),
@@ -163,17 +168,32 @@ def filter_curves(region, currency, types, search, live_only):
     return options, default_val, f"Showing {len(res)} of {len(records)} curves"
 
 @app.callback(
-    [Output("curve-date", "options"), Output("curve-date", "value")],
-    Input("curve-select", "value")
+    [Output("curve-date", "options"), Output("curve-date", "value"), Output("curve-refresh-status", "children")],
+    [Input("curve-select", "value"), Input("curve-refresh-btn", "n_clicks")],
+    prevent_initial_call=False
 )
-def update_dates(curve_key):
-    if not curve_key: return [], None
+def update_dates(curve_key, n_clicks):
+    if not curve_key: return [], None, html.Div()
+    ctx = callback_context
+    status_msg = html.Div()
+    if ctx.triggered and ctx.triggered[0]["prop_id"].startswith("curve-refresh-btn") and n_clicks:
+        from src.data import dao
+        from src.data.access.requests import RefreshRequest
+        try:
+            req = RefreshRequest(dataset_id="curves.snapshots", symbols=(curve_key,))
+            res = dao.admin.refresh(req)
+            if res.status in ["COMPLETED", "PARTIAL"]:
+                status_msg = dbc.Alert(f"Successfully fetched latest {curve_key} snapshot from Bloomberg.", color="success", dismissable=True)
+            else:
+                status_msg = dbc.Alert(f"Bloomberg refresh for {curve_key}: {res.message or res.status}", color="warning", dismissable=True)
+        except Exception as exc:
+            status_msg = dbc.Alert(f"Refresh failed: {exc}", color="danger", dismissable=True)
     try:
         dates = engine.load_curve_dates(curve_key)
     except (DataAccessConfigurationError, DataUnavailableError):
-        return [], None
+        return [], None, status_msg
     options = [{"label": d.isoformat(), "value": d.isoformat()} for d in dates]
-    return options, options[0]["value"] if options else None
+    return options, (options[0]["value"] if options else None), status_msg
 
 @app.callback(
     Output("curve-content", "children"),

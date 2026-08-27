@@ -187,7 +187,7 @@ class MacroMonitorEngine:
 
     @staticmethod
     def get_regime_probabilities(lookback_days: int, *, data_access=None, as_of=None) -> pd.DataFrame:
-        """Estimate market-proxy regimes from canonical daily history."""
+        """Estimate real-time nowcast market regimes from high-frequency canonical daily history."""
         symbols = ('SPX Index', 'HYG US Equity', 'VIX Index', 'USGG10YR Index')
         end_date = as_of or _dt.date.today()
         start_date = end_date - _dt.timedelta(days=max(500, int(lookback_days) * 3))
@@ -196,7 +196,8 @@ class MacroMonitorEngine:
             if len(prices) < 60:
                 return pd.DataFrame()
             features = pd.DataFrame(index=prices.index)
-            features['Equity'] = prices['SPX Index'].pct_change(21)
+            features['Equity_Fast'] = prices['SPX Index'].pct_change(21)
+            features['Equity_Slow'] = prices['SPX Index'].pct_change(63)
             features['Credit'] = prices['HYG US Equity'].pct_change(21)
             features['Volatility'] = -prices['VIX Index'].pct_change(21)
             features['Rates'] = prices['USGG10YR Index'].pct_change(21)
@@ -206,16 +207,25 @@ class MacroMonitorEngine:
             minimum = min(60, len(features))
             means = features.rolling(126, min_periods=minimum).mean()
             deviations = features.rolling(126, min_periods=minimum).std().replace(0.0, np.nan)
-            zscores = ((features - means) / deviations).replace([np.inf, -np.inf], np.nan)
-            zscores = zscores.fillna(0.0)
-            risk = zscores[['Equity', 'Credit', 'Volatility']].mean(axis=1)
-            rates = zscores['Rates']
-            scores = pd.DataFrame({'Recovery': 0.8 * risk - 0.3 * rates, 'Expansion': risk + 0.3 * rates, 'Slowdown': -0.5 * risk + 0.5 * rates, 'Contraction': -risk - 0.2 * rates}, index=zscores.index)
+            zscores = ((features - means) / deviations).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+            
+            # High-frequency nowcast components
+            growth_nowcast = 0.5 * zscores['Equity_Fast'] + 0.3 * zscores['Equity_Slow'] + 0.2 * zscores['Credit']
+            inflation_nowcast = zscores['Rates']
+            vol_stress = -zscores['Volatility']
+            
+            scores = pd.DataFrame({
+                'Recovery': (1.2 * growth_nowcast - 0.4 * inflation_nowcast - 0.2 * vol_stress),
+                'Expansion': (1.5 * growth_nowcast + 0.5 * inflation_nowcast - 0.3 * vol_stress),
+                'Slowdown': (-0.6 * growth_nowcast + 1.2 * inflation_nowcast + 0.2 * vol_stress),
+                'Contraction': (-1.5 * growth_nowcast - 0.5 * inflation_nowcast + 0.8 * vol_stress)
+            }, index=zscores.index)
+            
             values = scores.to_numpy()
             exp_values = np.exp(values - values.max(axis=1, keepdims=True))
             probabilities = exp_values / exp_values.sum(axis=1, keepdims=True)
             result = pd.DataFrame(probabilities, index=scores.index, columns=scores.columns)
-            result['Dominant_Regime'] = result.idxmax(axis=1)
+            result['Dominant_Regime'] = result[['Recovery', 'Expansion', 'Slowdown', 'Contraction']].idxmax(axis=1)
             return result.tail(int(lookback_days))
         except Exception:
             return pd.DataFrame()

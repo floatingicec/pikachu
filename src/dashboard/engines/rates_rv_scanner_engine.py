@@ -124,7 +124,7 @@ class RatesRVScannerEngine:
         history = get_curve_history(curve_key, start_date=start_date, end_date=end_date)
         snapshot = RatesRVScannerEngine.build_rates_history_snapshot(history, lookback=lookback)
         if history.empty:
-            return snapshot, pd.DataFrame(), pd.DataFrame(columns=CANDIDATE_COLUMNS)
+            return snapshot, pd.DataFrame(), pd.DataFrame(columns=CANDIDATE_COLUMNS), pd.DataFrame()
 
         latest_rates = history.sort_values("as_of_date").iloc[-1]["tenor_rates"]
         carry_roll = RatesRVEngine().compute_carry_and_roll(
@@ -133,4 +133,23 @@ class RatesRVScannerEngine:
             forward_months=forward_months,
         )
         candidates = RatesRVScannerEngine.build_rates_rv_candidates(snapshot, carry_roll, currency)
-        return snapshot, carry_roll, candidates
+        
+        # Calculate Curvature Butterfly Metrics with Roll-Down Adjusted Z-Scores
+        from src.pricing.rates.butterfly_engine import ButterflyEngine
+        fly_engine = ButterflyEngine()
+        fly_metrics = fly_engine.analyze_butterflies_for_curve(currency, latest_rates if isinstance(latest_rates, dict) else {})
+        fly_df = pd.DataFrame([
+            {
+                "Structure": m.structure,
+                "Spot Fly (bp)": round(m.spot_fly_bps, 2),
+                "Fwd 3M Fly (bp)": round(m.forward_3m_fly_bps, 2),
+                "3M Roll (bp)": round(m.fly_roll_3m_bps, 2),
+                "Slope Adj (bp)": round(m.slope_adj_bps, 2),
+                "DV01 W2": round(m.dv01_w2_weight, 2),
+                "Roll-Adj Z": round(m.roll_adjusted_z_score, 2),
+                "Recommendation": m.recommendation
+            }
+            for m in fly_metrics
+        ])
+        
+        return snapshot, carry_roll, candidates, fly_df

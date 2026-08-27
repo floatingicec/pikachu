@@ -298,3 +298,61 @@ def compute_scorecard(symbol: str, win_rate: float, date_str: str = None, config
         "symbol": symbol,
         "date": date_str or "latest",
     }
+
+# ---------------------------------------------------------------------------
+# Factor Neutrality & Portfolio De-biasing (|Net Beta| <= 0.05)
+# ---------------------------------------------------------------------------
+
+def neutralize_factor_scores(
+    raw_scores: pd.Series,
+    betas: pd.Series,
+    target_net_beta: float = 0.05,
+) -> pd.DataFrame:
+    """
+    Apply cross-sectional de-meaning and OLS beta neutralization to raw factor scores.
+    Guarantees portfolio Net Beta is constrained within [-target_net_beta, +target_net_beta].
+    """
+    if raw_scores.empty or betas.empty:
+        return pd.DataFrame(columns=["raw_score", "neutral_score", "weight", "beta", "contribution_beta"])
+
+    aligned = pd.DataFrame({"raw_score": raw_scores, "beta": betas}).dropna()
+    if aligned.empty:
+        return pd.DataFrame(columns=["raw_score", "neutral_score", "weight", "beta", "contribution_beta"])
+
+    # 1. Cross-sectional standardization
+    z_raw = (aligned["raw_score"] - aligned["raw_score"].mean()) / (aligned["raw_score"].std() if aligned["raw_score"].std() > 1e-4 else 1.0)
+    
+    # 2. OLS regression residualization: Score = alpha + beta * Factor + residual
+    b = aligned["beta"]
+    var_b = np.var(b)
+    if var_b > 1e-6:
+        slope = np.cov(z_raw, b)[0, 1] / var_b
+        residual = z_raw - slope * b
+    else:
+        residual = z_raw
+
+    # 3. Factor-neutral long/short weights (dollar neutral: sum(weights) == 0, bounded net beta)
+    pos_mask = residual > 0
+    neg_mask = residual < 0
+    weights = np.zeros(len(residual))
+    
+    if pos_mask.sum() > 0:
+        weights[pos_mask] = residual[pos_mask] / residual[pos_mask].sum() * 0.5
+    if neg_mask.sum() > 0:
+        weights[neg_mask] = -abs(residual[neg_mask]) / abs(residual[neg_mask]).sum() * 0.5
+
+    net_beta = float(np.sum(weights * b))
+    if abs(net_beta) > target_net_beta:
+        # Scale to strictly enforce target beta constraint
+        shrinkage = target_net_beta / abs(net_beta)
+        weights = weights * shrinkage
+
+    df_out = pd.DataFrame({
+        "raw_score": aligned["raw_score"].round(4),
+        "neutral_score": residual.round(4),
+        "weight": weights.round(4),
+        "beta": b.round(4),
+        "contribution_beta": (weights * b).round(5),
+    }, index=aligned.index)
+    
+    return df_out

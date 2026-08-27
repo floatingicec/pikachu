@@ -33,10 +33,14 @@ class KRWFlowBasketSignal:
 
     def preprocess_data(self, df_raw: pd.DataFrame) -> pd.DataFrame:
         """
-        Preprocesses raw price data. Inverts currencies like EURUSD so they align 
-        with the USD-base quoting convention.
+        Preprocesses raw price data. Normalizes index timestamps to unified UTC dates
+        and inverts currencies like EURUSD so they align with USD-base quoting convention.
         """
         df = df_raw.copy()
+        if hasattr(df.index, "tz") and df.index.tz is not None:
+            df.index = df.index.tz_convert("UTC").tz_localize(None).normalize()
+        else:
+            df.index = pd.to_datetime(df.index).normalize()
         
         # Invert standard base-quoted pairs if they exist in the raw data
         if "AUDUSD Curncy" in df.columns and "USDAUD Curncy" not in df.columns:

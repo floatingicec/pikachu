@@ -102,7 +102,7 @@
             "num_swap_points": 96,
             "profile": "AUD.3m",
             "bbg_ticker": "YCSW0303 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 8,
             "region": "Asia"
         },
@@ -160,7 +160,7 @@
             "num_swap_points": 76,
             "profile": "AUD.OIS",
             "bbg_ticker": "YCSW0159 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 7,
             "region": "Asia"
         },
@@ -823,7 +823,7 @@
             "num_swap_points": 61,
             "profile": "HKD.3m",
             "bbg_ticker": "YCSW0010 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 3,
             "region": "Asia"
         },
@@ -869,7 +869,7 @@
             "num_swap_points": 96,
             "profile": "HKD.OIS",
             "bbg_ticker": "YCSW0145 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 4,
             "region": "Asia"
         },
@@ -1130,7 +1130,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0205 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 12,
             "region": "Asia"
         },
@@ -1142,7 +1142,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0057 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1267,7 +1267,7 @@
             "num_swap_points": 62,
             "profile": "NZD.3m",
             "bbg_ticker": "YCSW0015 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 9,
             "region": "Asia"
         },
@@ -1594,7 +1594,7 @@
             "num_swap_points": 96,
             "profile": "SGD.SORA",
             "bbg_ticker": "YCSW0527 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 6,
             "region": "Asia"
         },
@@ -1640,7 +1640,7 @@
             "num_swap_points": 96,
             "profile": "THB.NDOIS",
             "bbg_ticker": "YCSW0552 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 10,
             "region": "Asia"
         },
@@ -1652,7 +1652,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0146 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 13,
             "region": "Asia"
         },

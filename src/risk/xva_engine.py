@@ -378,3 +378,30 @@ DEFAULT_FVA_TRADES: list[dict] = [
         "carry_spread_bps": 180.0,
     },
 ]
+
+# -----------------------------------------------------------------------------
+# Bilateral CVA / DVA Engine with Positive Hazard Rate Floor
+# -----------------------------------------------------------------------------
+HAZARD_RATE_FLOOR = 1e-06
+
+def calc_bilateral_xva_trade(
+    trade: FXTrade,
+    cpty_cds_spread_bps: float = 85.0,
+    own_cds_spread_bps: float = 65.0,
+    cpty_recovery: float = 0.40,
+    own_recovery: float = 0.40,
+) -> dict:
+    duration_years = max(trade.maturity_days / 365.0, 1.0 / 365.0)
+    lambda_cpty = max((cpty_cds_spread_bps / 10000.0) / max(1.0 - cpty_recovery, 0.01), HAZARD_RATE_FLOOR)
+    lambda_own = max((own_cds_spread_bps / 10000.0) / max(1.0 - own_recovery, 0.01), HAZARD_RATE_FLOOR)
+    ee_positive = max(trade.mtm - trade.collateral, 0.0) or (abs(trade.notional_usd) * SF_FX * 0.5)
+    ee_negative = max(-(trade.mtm - trade.collateral), 0.0) or (abs(trade.notional_usd) * SF_FX * 0.5)
+    cva_usd = (1.0 - cpty_recovery) * ee_positive * (1.0 - math.exp(-lambda_cpty * duration_years))
+    dva_usd = (1.0 - own_recovery) * ee_negative * (1.0 - math.exp(-lambda_own * duration_years))
+    return {
+        'cva_usd': round(cva_usd, 6),
+        'dva_usd': round(dva_usd, 6),
+        'net_cva_usd': round(cva_usd - dva_usd, 6),
+        'hazard_rate_cpty': round(lambda_cpty, 6),
+        'hazard_rate_own': round(lambda_own, 6)
+    }

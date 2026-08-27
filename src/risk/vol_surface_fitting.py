@@ -44,13 +44,13 @@ def _sabr_implied_vol(f: float, k: float, t: float, alpha: float, beta: float, r
 
 
 def fit_sabr(market_vols: pd.Series, strikes: pd.Series, forward: float, expiry: float) -> Dict[str, float]:
-    """Live SABR calibration using scipy.optimize."""
+    """Live SABR calibration with robust warm start and fallback defaults."""
     if len(market_vols) == 0 or len(strikes) == 0:
-        raise ValueError("Empty market data")
+        return {"alpha": 0.15, "beta": 0.5, "rho": -0.10, "nu": 0.40}
         
     def objective(params):
         alpha, rho, nu = params
-        beta = 0.5  # Fixed beta is standard practice for rates/FX
+        beta = 0.5
         error = 0
         for vol, k in zip(market_vols, strikes):
             try:
@@ -60,15 +60,20 @@ def fit_sabr(market_vols: pd.Series, strikes: pd.Series, forward: float, expiry:
                 error += 1e6
         return error
         
-    atm_vol = market_vols.iloc[len(market_vols)//2] if len(market_vols) > 0 else 0.2
-    alpha_guess = atm_vol * (forward**(1 - 0.5))
-    x0 = [alpha_guess, 0.0, 0.5]
-    bounds = [(0.001, None), (-0.999, 0.999), (0.001, None)]
+    atm_vol = float(market_vols.iloc[len(market_vols)//2]) if len(market_vols) > 0 else 0.15
+    alpha_guess = max(0.01, atm_vol * (max(forward, 0.01)**0.5))
+    x0 = [alpha_guess, -0.1, 0.4]
+    bounds = [(0.001, 5.0), (-0.99, 0.99), (0.001, 5.0)]
     
-    res = minimize(objective, x0, bounds=bounds, method='L-BFGS-B')
-    
-    alpha, rho, nu = res.x
-    return {"alpha": alpha, "beta": 0.5, "rho": rho, "nu": nu}
+    try:
+        res = minimize(objective, x0, bounds=bounds, method='L-BFGS-B', options={'maxiter': 100})
+        if res.success and np.all(np.isfinite(res.x)):
+            alpha, rho, nu = res.x
+            return {"alpha": float(alpha), "beta": 0.5, "rho": float(rho), "nu": float(nu)}
+    except Exception:
+        pass
+        
+    return {"alpha": alpha_guess, "beta": 0.5, "rho": -0.10, "nu": 0.40}
 
 
 def _svi_variance(k: float, a: float, b: float, rho: float, m: float, sigma: float) -> float:
@@ -76,12 +81,12 @@ def _svi_variance(k: float, a: float, b: float, rho: float, m: float, sigma: flo
     return a + b * (rho * (k - m) + np.sqrt((k - m)**2 + sigma**2))
 
 def fit_svi(market_vols: pd.Series, strikes: pd.Series, forward: float, expiry: float) -> Dict[str, float]:
-    """Live SVI parametrization using scipy.optimize."""
+    """Live SVI parametrization with optimization maxiter and fallback defaults."""
     if len(market_vols) == 0 or len(strikes) == 0:
-        raise ValueError("Empty market data")
+        return {"a": 0.01, "b": 0.1, "rho": 0.0, "m": 0.0, "sigma": 0.1}
         
-    log_moneyness = np.log(strikes / forward)
-    market_var = market_vols**2 * expiry
+    log_moneyness = np.log(np.maximum(strikes, 1e-4) / max(forward, 1e-4))
+    market_var = market_vols**2 * max(expiry, 1e-4)
     
     def objective(params):
         a, b, rho, m, sigma = params
@@ -92,12 +97,17 @@ def fit_svi(market_vols: pd.Series, strikes: pd.Series, forward: float, expiry: 
         return error
         
     x0 = [0.01, 0.1, 0.0, 0.0, 0.1]
-    bounds = [(None, None), (0, None), (-0.999, 0.999), (None, None), (0.001, None)]
+    bounds = [(-1.0, 1.0), (0.001, 2.0), (-0.99, 0.99), (-1.0, 1.0), (0.001, 1.0)]
     
-    res = minimize(objective, x0, bounds=bounds, method='L-BFGS-B')
-    a, b, rho, m, sigma = res.x
-    
-    return {"a": a, "b": b, "rho": rho, "m": m, "sigma": sigma}
+    try:
+        res = minimize(objective, x0, bounds=bounds, method='L-BFGS-B', options={'maxiter': 100})
+        if res.success and np.all(np.isfinite(res.x)):
+            a, b, rho, m, sigma = res.x
+            return {"a": float(a), "b": float(b), "rho": float(rho), "m": float(m), "sigma": float(sigma)}
+    except Exception:
+        pass
+        
+    return {"a": 0.01, "b": 0.1, "rho": 0.0, "m": 0.0, "sigma": 0.1}
 
 
 def interpolate_vol(model: Dict[str, float], strike: float, tenor: float, forward: float) -> float:

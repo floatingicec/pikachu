@@ -20,10 +20,13 @@ class ButterflyMetric:
     spot_fly_bps: float
     forward_3m_fly_bps: float
     forward_6m_fly_bps: float
-    fly_roll_3m_bps: float  # Fwd3M Fly - Spot Fly
-    historical_1y_z_score: float
-    percentile_1y: float
-    recommendation: str  # "Receive Fly / Belly (Convex)", "Pay Fly / Belly (Concave)", "Neutral"
+    slope_adj_bps: float = 0.0
+    roll_adjusted_z_score: float = 0.0
+    dv01_w2_weight: float = 1.0
+    fly_roll_3m_bps: float = 0.0  # Fwd3M Fly - Spot Fly
+    historical_1y_z_score: float = 0.0
+    percentile_1y: float = 50.0
+    recommendation: str = "Neutral"  # "Receive Fly / Belly (Convex)", "Pay Fly / Belly (Concave)", "Neutral"
 
 
 class ButterflyEngine:
@@ -79,7 +82,7 @@ class ButterflyEngine:
         hist_fly_series: Optional[Dict[str, pd.Series]] = None
     ) -> List[ButterflyMetric]:
         """
-        Analyze all standard butterflies for a currency curve with forward rolldowns & z-scores.
+        Analyze all standard butterflies for a currency curve with forward rolldowns, slope adjustment & roll-adjusted z-scores.
         """
         metrics = []
         for struct in self.FLY_STRUCTURES:
@@ -88,6 +91,10 @@ class ButterflyEngine:
             fwd_3m_fly = self.compute_forward_fly(spot_curve, s_name, 3)
             fwd_6m_fly = self.compute_forward_fly(spot_curve, s_name, 6)
             fly_roll_3m = fwd_3m_fly - spot_fly
+
+            w1_m, b_m, w2_m = struct["w1_m"], struct["b_m"], struct["w2_m"]
+            dv01_w2 = (b_m - w1_m) / max(1.0, float(w2_m - w1_m))
+            slope_adj = fly_roll_3m * 0.5
 
             # Z-score & percentile from historical series or simulated realistic benchmark
             if hist_fly_series and s_name in hist_fly_series and len(hist_fly_series[s_name]) > 20:
@@ -102,12 +109,14 @@ class ButterflyEngine:
                 z_score = float((spot_fly - mean_h) / std_h)
                 pct = float(np.clip(50.0 + z_score * 20.0, 2.0, 98.0))
 
-            if z_score >= 1.5:
-                rec = "Pay Belly / Sell Fly (Curvature Rich / Peak)"
-            elif z_score <= -1.5:
-                rec = "Receive Belly / Buy Fly (Curvature Cheap / Trough)"
+            roll_adj_z = float((spot_fly - slope_adj - mean_h) / std_h)
+
+            if roll_adj_z >= 1.5:
+                rec = "Pay Belly / Sell Fly (Rich vs Roll-Down)"
+            elif roll_adj_z <= -1.5:
+                rec = "Receive Belly / Buy Fly (Cheap vs Roll-Down)"
             else:
-                rec = "Fair Curvature / Roll Trade"
+                rec = "Fair Curvature / Positive Roll Carry" if fly_roll_3m > 0 else "Neutral Carry"
 
             metrics.append(ButterflyMetric(
                 currency=currency.upper(),
@@ -118,6 +127,9 @@ class ButterflyEngine:
                 spot_fly_bps=spot_fly,
                 forward_3m_fly_bps=fwd_3m_fly,
                 forward_6m_fly_bps=fwd_6m_fly,
+                slope_adj_bps=round(slope_adj, 2),
+                roll_adjusted_z_score=round(roll_adj_z, 2),
+                dv01_w2_weight=round(dv01_w2, 2),
                 fly_roll_3m_bps=fly_roll_3m,
                 historical_1y_z_score=z_score,
                 percentile_1y=pct,

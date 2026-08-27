@@ -80,7 +80,12 @@ def layout():
 )
 def compute_rates_rv(n_clicks, currency, curve_key, lookback, forward_months):
     try:
-        snapshot, carry_roll, candidates = cached_load_rates_rv_scan(currency, curve_key, lookback, forward_months)
+        res = cached_load_rates_rv_scan(currency, curve_key, lookback, forward_months)
+        if len(res) == 4:
+            snapshot, carry_roll, candidates, fly_df = res
+        else:
+            snapshot, carry_roll, candidates = res
+            fly_df = pd.DataFrame()
     except Exception as e:
         return html.Div(f"Error computing RV scan: {e}", className="text-danger")
 
@@ -242,12 +247,34 @@ def compute_rates_rv(n_clicks, currency, curve_key, lookback, forward_months):
             dbc.Alert("No observations exceed the current 1.5 z-score threshold.", color="info", className="mt-2")
         ])
 
+    fly_section = html.Div()
+    if not fly_df.empty:
+        fly_section = html.Div([
+            html.Br(),
+            html.H5("🦋 Butterfly Curvature & Roll-Adjusted Z-Scores"),
+            dash_table.DataTable(
+                data=fly_df.to_dict('records'),
+                columns=[{"name": i, "id": i} for i in fly_df.columns],
+                style_table={'overflowX': 'auto', 'maxHeight': '300px', 'overflowY': 'auto'},
+                style_cell={'textAlign': 'left'},
+                style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
+                style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
+                sort_action="native",
+                filter_action="native",
+                style_data_conditional=[
+                    {'if': {'filter_query': '{Roll-Adj Z} >= 1.5', 'column_id': 'Roll-Adj Z'}, 'color': '#ff1744', 'fontWeight': 'bold'},
+                    {'if': {'filter_query': '{Roll-Adj Z} <= -1.5', 'column_id': 'Roll-Adj Z'}, 'color': '#00c853', 'fontWeight': 'bold'}
+                ]
+            )
+        ])
+
     return html.Div([
         metrics,
         plot_div,
         html.Br(),
         html.H5("Outright & Curve RV Snapshot"),
         table,
+        fly_section,
         carry_roll_table if carry_roll_table else html.Div(),
         candidates_section
     ])

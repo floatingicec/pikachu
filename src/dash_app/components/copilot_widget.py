@@ -44,7 +44,7 @@ def render_copilot_fab() -> html.Div:
             "position": "fixed",
             "bottom": "24px",
             "right": "24px",
-            "zIndex": 1050,
+            "zIndex": 99999,
         },
         children=[
             dmc.Tooltip(
@@ -294,6 +294,7 @@ def render_copilot_drawer() -> dmc.Drawer:
         opened=False,
         position="right",
         size="520px",
+        zIndex=100000,
         title=header_content,
         padding="md",
         styles={

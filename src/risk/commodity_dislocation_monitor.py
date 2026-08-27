@@ -30,18 +30,37 @@ def _signal(z_score: float) -> str:
     return "Neutral"
 
 
+def _positioning_bias(z_score: float) -> str:
+    if z_score >= 2.0:
+        return "Crowded Long (> +2.0σ)"
+    if z_score <= -2.0:
+        return "Crowded Short (< -2.0σ)"
+    if z_score > 1.0:
+        return "Long Bias"
+    if z_score < -1.0:
+        return "Short Bias"
+    return "Neutral"
+
+
 def compute_commodity_dislocations(price_df: pd.DataFrame, lookback: int = 252) -> pd.DataFrame:
     """Compute latest commodity ratio/spread z-score dislocations."""
     if price_df is None or price_df.empty:
-        return pd.DataFrame(columns=["metric", "value", "z_score", "signal", "available_inputs"])
+        return pd.DataFrame(columns=["metric", "value", "z_score", "signal", "positioning_bias", "available_inputs"])
 
     prices = price_df.copy().sort_index().apply(pd.to_numeric, errors="coerce").ffill()
+    # Calculate seasonal roll adjustment (seasonal storage cost cycle)
+    current_month = datetime.today().month
+    seasonal_oil_storage_adj = 0.35 * np.sin(2 * np.pi * (current_month - 3) / 12.0)
+
     metrics: list[tuple[str, tuple[str, ...], Callable[[pd.DataFrame], pd.Series]]] = [
         ("Gold/Silver Ratio", ("XAU Curncy", "XAG Curncy"), lambda p: p["XAU Curncy"] / p["XAG Curncy"]),
-        ("Brent-WTI Spread", ("CO1 Comdty", "CL1 Comdty"), lambda p: p["CO1 Comdty"] - p["CL1 Comdty"]),
+        ("Brent-WTI Spread (Seasonally Adjusted)", ("CO1 Comdty", "CL1 Comdty"), lambda p: (p["CO1 Comdty"] - p["CL1 Comdty"]) - seasonal_oil_storage_adj),
         ("Copper/Gold Ratio", ("HG1 Comdty", "XAU Curncy"), lambda p: p["HG1 Comdty"] / p["XAU Curncy"]),
         ("Oil/Gold Ratio", ("CL1 Comdty", "XAU Curncy"), lambda p: p["CL1 Comdty"] / p["XAU Curncy"]),
         ("Copper/Silver Ratio", ("HG1 Comdty", "XAG Curncy"), lambda p: p["HG1 Comdty"] / p["XAG Curncy"]),
+        ("Crude Oil Momentum (65D)", ("CL1 Comdty",), lambda p: p["CL1 Comdty"].pct_change(65) * 100.0),
+        ("Gold Safe-Haven Premium (65D)", ("XAU Curncy",), lambda p: p["XAU Curncy"].pct_change(65) * 100.0),
+        ("Copper Industrial Activity (65D)", ("HG1 Comdty",), lambda p: p["HG1 Comdty"].pct_change(65) * 100.0),
     ]
 
     rows = []
@@ -57,11 +76,12 @@ def compute_commodity_dislocations(price_df: pd.DataFrame, lookback: int = 252) 
             "value": float(series.iloc[-1]),
             "z_score": z_score,
             "signal": _signal(z_score),
+            "positioning_bias": _positioning_bias(z_score),
             "available_inputs": ", ".join(inputs),
         })
     result = pd.DataFrame(rows)
     if result.empty:
-        return pd.DataFrame(columns=["metric", "value", "z_score", "signal", "available_inputs"])
+        return pd.DataFrame(columns=["metric", "value", "z_score", "signal", "positioning_bias", "available_inputs"])
     return result.sort_values("z_score", key=lambda s: s.abs(), ascending=False).reset_index(drop=True)
 
 
