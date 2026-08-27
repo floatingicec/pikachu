@@ -7,7 +7,6 @@ from dash_iconify import DashIconify
 
 from src.data import dao
 from src.data.access import DataStatus
-from src.dash_app.app import app
 
 SIDEBAR_GROUPS = [
     {
@@ -255,7 +254,7 @@ def get_layout():
     ])
 
 
-@app.callback(
+@callback(
     Output("sidebar-accordion", "value"),
     Input("url", "pathname"),
 )
@@ -324,7 +323,7 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
     }
 
 
-@app.callback(
+@callback(
     Output("header-datafeed-status", "children"),
     Output("sidebar-status-card", "children"),
     Input("url", "pathname"),

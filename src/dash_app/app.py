@@ -1,4 +1,4 @@
-﻿import sys
+import sys
 from pathlib import Path
 root_dir = str(Path(__file__).resolve().parents[2])
 if root_dir not in sys.path:
@@ -55,6 +55,7 @@ except ImportError:
 # Import layout, router, and tab modules so all @app.callback definitions register on app
 from src.dash_app.layout import get_layout
 import src.dash_app.router
+import src.dash_app.tabs.equity_tab
 import src.dash_app.tabs.llm_tab
 import src.dash_app.tabs.llm_profiles_tab
 

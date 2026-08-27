@@ -3,8 +3,7 @@ import importlib
 import os
 import sys
 
-from dash import Input, Output, html
-from src.dash_app.app import app
+from dash import Input, Output, html, callback
 
 
 TAB_MAP = {
@@ -62,7 +61,7 @@ TAB_MAP = {
 tab_map = TAB_MAP
 
 
-@app.callback(
+@callback(
     Output("page-content", "children"),
     Input("url", "pathname"),
     prevent_initial_call=False,
