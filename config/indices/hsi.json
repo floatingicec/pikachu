@@ -1,0 +1,941 @@
+{
+  "index_code": "HSI",
+  "index_name": "Hang Seng Index",
+  "base_level": 20000.0,
+  "currency": "HKD",
+  "constituents": [
+    {
+      "symbol": "700 HK Equity",
+      "name": "Tencent Holdings Ltd",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Private",
+        "Large Cap",
+        "Gaming"
+      ],
+      "weight_pct": 6.502
+    },
+    {
+      "symbol": "1810 HK Equity",
+      "name": "Xiaomi Corp",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Private",
+        "Large Cap",
+        "Hardware"
+      ],
+      "weight_pct": 2.6006
+    },
+    {
+      "symbol": "9999 HK Equity",
+      "name": "NetEase Inc",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Private",
+        "Gaming"
+      ],
+      "weight_pct": 1.6254
+    },
+    {
+      "symbol": "9888 HK Equity",
+      "name": "Baidu Inc",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "AI",
+        "Private"
+      ],
+      "weight_pct": 1.219
+    },
+    {
+      "symbol": "981 HK Equity",
+      "name": "Semiconductor Manufacturing International Corp",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "SOE"
+      ],
+      "weight_pct": 1.219
+    },
+    {
+      "symbol": "1024 HK Equity",
+      "name": "Kuaishou Technology",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Private",
+        "Social Media"
+      ],
+      "weight_pct": 1.1377
+    },
+    {
+      "symbol": "992 HK Equity",
+      "name": "Lenovo Group Ltd",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Hardware",
+        "PC"
+      ],
+      "weight_pct": 0.8127
+    },
+    {
+      "symbol": "9988 HK Equity",
+      "name": "Alibaba Group Holding Ltd",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Tech",
+        "Private",
+        "Large Cap",
+        "E-Commerce"
+      ],
+      "weight_pct": 6.5014
+    },
+    {
+      "symbol": "3690 HK Equity",
+      "name": "Meituan",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Tech",
+        "Private",
+        "Large Cap",
+        "Platform"
+      ],
+      "weight_pct": 5.2824
+    },
+    {
+      "symbol": "1211 HK Equity",
+      "name": "BYD Company Ltd",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Tech",
+        "Private",
+        "Large Cap",
+        "EV"
+      ],
+      "weight_pct": 2.2755
+    },
+    {
+      "symbol": "9618 HK Equity",
+      "name": "JD.com Inc",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Tech",
+        "Private",
+        "Large Cap",
+        "E-Commerce"
+      ],
+      "weight_pct": 1.6254
+    },
+    {
+      "symbol": "9961 HK Equity",
+      "name": "Trip.com Group Ltd",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Tech",
+        "Travel",
+        "Private"
+      ],
+      "weight_pct": 1.0565
+    },
+    {
+      "symbol": "2020 HK Equity",
+      "name": "ANTA Sports Products Ltd",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Apparel",
+        "Private"
+      ],
+      "weight_pct": 0.9752
+    },
+    {
+      "symbol": "2015 HK Equity",
+      "name": "Li Auto Inc",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Auto",
+        "EV",
+        "Private"
+      ],
+      "weight_pct": 0.8939
+    },
+    {
+      "symbol": "27 HK Equity",
+      "name": "Galaxy Entertainment Group Ltd",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Gaming",
+        "Consumer",
+        "Private"
+      ],
+      "weight_pct": 0.8939
+    },
+    {
+      "symbol": "175 HK Equity",
+      "name": "Geely Automobile Holdings Ltd",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Auto",
+        "Private"
+      ],
+      "weight_pct": 0.7314
+    },
+    {
+      "symbol": "1928 HK Equity",
+      "name": "Sands China Ltd",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Gaming",
+        "Consumer"
+      ],
+      "weight_pct": 0.7314
+    },
+    {
+      "symbol": "6690 HK Equity",
+      "name": "Haier Smart Home Co Ltd",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Home Appliances"
+      ],
+      "weight_pct": 0.6501
+    },
+    {
+      "symbol": "2313 HK Equity",
+      "name": "Shenzhou International Group Holdings Ltd",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Manufacturing"
+      ],
+      "weight_pct": 0.5689
+    },
+    {
+      "symbol": "9987 HK Equity",
+      "name": "Yum China Holdings Inc",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Restaurant"
+      ],
+      "weight_pct": 0.4876
+    },
+    {
+      "symbol": "2331 HK Equity",
+      "name": "Li Ning Co Ltd",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Apparel",
+        "Private"
+      ],
+      "weight_pct": 0.4063
+    },
+    {
+      "symbol": "9868 HK Equity",
+      "name": "XPeng Inc",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Auto",
+        "EV",
+        "Private"
+      ],
+      "weight_pct": 0.3251
+    },
+    {
+      "symbol": "5 HK Equity",
+      "name": "HSBC Holdings plc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Old Economy",
+        "Large Cap",
+        "Global Bank"
+      ],
+      "weight_pct": 6.5014
+    },
+    {
+      "symbol": "1299 HK Equity",
+      "name": "AIA Group Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Old Economy",
+        "Large Cap",
+        "Insurance"
+      ],
+      "weight_pct": 4.8761
+    },
+    {
+      "symbol": "939 HK Equity",
+      "name": "China Construction Bank Corp",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "SOE",
+        "Old Economy",
+        "Large Cap",
+        "Banking"
+      ],
+      "weight_pct": 3.657
+    },
+    {
+      "symbol": "1398 HK Equity",
+      "name": "Industrial and Commercial Bank of China Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "SOE",
+        "Old Economy",
+        "Large Cap",
+        "Banking"
+      ],
+      "weight_pct": 2.438
+    },
+    {
+      "symbol": "388 HK Equity",
+      "name": "Hong Kong Exchanges and Clearing Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Large Cap",
+        "Exchange"
+      ],
+      "weight_pct": 2.438
+    },
+    {
+      "symbol": "2318 HK Equity",
+      "name": "Ping An Insurance Group Co of China Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Private",
+        "Large Cap",
+        "Insurance"
+      ],
+      "weight_pct": 2.0317
+    },
+    {
+      "symbol": "3988 HK Equity",
+      "name": "Bank of China Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "SOE",
+        "Old Economy",
+        "Large Cap",
+        "Banking"
+      ],
+      "weight_pct": 1.7879
+    },
+    {
+      "symbol": "3968 HK Equity",
+      "name": "China Merchants Bank Co Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Banking",
+        "SOE",
+        "Large Cap"
+      ],
+      "weight_pct": 1.4628
+    },
+    {
+      "symbol": "1288 HK Equity",
+      "name": "Agricultural Bank of China Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "SOE",
+        "Banking"
+      ],
+      "weight_pct": 1.219
+    },
+    {
+      "symbol": "2628 HK Equity",
+      "name": "China Life Insurance Co Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Insurance",
+        "SOE"
+      ],
+      "weight_pct": 0.8939
+    },
+    {
+      "symbol": "3328 HK Equity",
+      "name": "Bank of Communications Co Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "SOE",
+        "Banking"
+      ],
+      "weight_pct": 0.6501
+    },
+    {
+      "symbol": "11 HK Equity",
+      "name": "Hang Seng Bank Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Banking"
+      ],
+      "weight_pct": 0.5689
+    },
+    {
+      "symbol": "1658 HK Equity",
+      "name": "Postal Savings Bank of China Co Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "SOE",
+        "Banking"
+      ],
+      "weight_pct": 0.4876
+    },
+    {
+      "symbol": "2328 HK Equity",
+      "name": "PICC Property and Casualty Co Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Insurance",
+        "SOE"
+      ],
+      "weight_pct": 0.4876
+    },
+    {
+      "symbol": "883 HK Equity",
+      "name": "CNOOC Ltd",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "SOE",
+        "Old Economy",
+        "Large Cap",
+        "Oil & Gas"
+      ],
+      "weight_pct": 2.0317
+    },
+    {
+      "symbol": "857 HK Equity",
+      "name": "PetroChina Co Ltd",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "SOE",
+        "Old Economy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 1.1377
+    },
+    {
+      "symbol": "1088 HK Equity",
+      "name": "China Shenhua Energy Co Ltd",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "SOE",
+        "Old Economy",
+        "Coal"
+      ],
+      "weight_pct": 0.9752
+    },
+    {
+      "symbol": "386 HK Equity",
+      "name": "China Petroleum & Chemical Corp",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "SOE",
+        "Old Economy",
+        "Refining"
+      ],
+      "weight_pct": 0.8939
+    },
+    {
+      "symbol": "941 HK Equity",
+      "name": "China Mobile Ltd",
+      "sector": "Telecommunications",
+      "category_tags": [
+        "Telecom",
+        "SOE",
+        "Old Economy",
+        "Large Cap",
+        "5G"
+      ],
+      "weight_pct": 2.8444
+    },
+    {
+      "symbol": "728 HK Equity",
+      "name": "China Telecom Corp Ltd",
+      "sector": "Telecommunications",
+      "category_tags": [
+        "Telecom",
+        "SOE",
+        "5G"
+      ],
+      "weight_pct": 0.6501
+    },
+    {
+      "symbol": "762 HK Equity",
+      "name": "China Unicom Hong Kong Ltd",
+      "sector": "Telecommunications",
+      "category_tags": [
+        "Telecom",
+        "SOE",
+        "5G"
+      ],
+      "weight_pct": 0.4876
+    },
+    {
+      "symbol": "16 HK Equity",
+      "name": "Sun Hung Kai Properties Ltd",
+      "sector": "Properties & Construction",
+      "category_tags": [
+        "Real Estate",
+        "Old Economy",
+        "Private",
+        "HK Developer"
+      ],
+      "weight_pct": 1.219
+    },
+    {
+      "symbol": "823 HK Equity",
+      "name": "Link Real Estate Investment Trust",
+      "sector": "Properties & Construction",
+      "category_tags": [
+        "Real Estate",
+        "Old Economy",
+        "REIT",
+        "Dividend"
+      ],
+      "weight_pct": 1.1377
+    },
+    {
+      "symbol": "1109 HK Equity",
+      "name": "China Resources Land Ltd",
+      "sector": "Properties & Construction",
+      "category_tags": [
+        "Real Estate",
+        "SOE",
+        "Mainland Developer"
+      ],
+      "weight_pct": 0.8939
+    },
+    {
+      "symbol": "1113 HK Equity",
+      "name": "CK Asset Holdings Ltd",
+      "sector": "Properties & Construction",
+      "category_tags": [
+        "Real Estate",
+        "Old Economy",
+        "Private",
+        "HK Developer"
+      ],
+      "weight_pct": 0.8127
+    },
+    {
+      "symbol": "688 HK Equity",
+      "name": "China Overseas Land & Investment Ltd",
+      "sector": "Properties & Construction",
+      "category_tags": [
+        "Real Estate",
+        "SOE",
+        "Mainland Developer"
+      ],
+      "weight_pct": 0.6501
+    },
+    {
+      "symbol": "1997 HK Equity",
+      "name": "Wharf Real Estate Investment Co Ltd",
+      "sector": "Properties & Construction",
+      "category_tags": [
+        "Real Estate",
+        "Old Economy",
+        "Commercial"
+      ],
+      "weight_pct": 0.4063
+    },
+    {
+      "symbol": "12 HK Equity",
+      "name": "Henderson Land Development Co Ltd",
+      "sector": "Properties & Construction",
+      "category_tags": [
+        "Real Estate",
+        "Old Economy",
+        "Private",
+        "HK Developer"
+      ],
+      "weight_pct": 0.4063
+    },
+    {
+      "symbol": "83 HK Equity",
+      "name": "Sino Land Co Ltd",
+      "sector": "Properties & Construction",
+      "category_tags": [
+        "Real Estate",
+        "Old Economy",
+        "Private"
+      ],
+      "weight_pct": 0.3251
+    },
+    {
+      "symbol": "1209 HK Equity",
+      "name": "China Resources Mixc Lifestyle Services Ltd",
+      "sector": "Properties & Construction",
+      "category_tags": [
+        "Real Estate",
+        "SOE",
+        "Property Management"
+      ],
+      "weight_pct": 0.3251
+    },
+    {
+      "symbol": "960 HK Equity",
+      "name": "Longfor Group Holdings Ltd",
+      "sector": "Properties & Construction",
+      "category_tags": [
+        "Real Estate",
+        "Private",
+        "Mainland Developer"
+      ],
+      "weight_pct": 0.3251
+    },
+    {
+      "symbol": "101 HK Equity",
+      "name": "Hang Lung Properties Ltd",
+      "sector": "Properties & Construction",
+      "category_tags": [
+        "Real Estate",
+        "Old Economy",
+        "Commercial"
+      ],
+      "weight_pct": 0.2438
+    },
+    {
+      "symbol": "2269 HK Equity",
+      "name": "WuXi Biologics Cayman Inc",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Biotech",
+        "CDMO",
+        "Private"
+      ],
+      "weight_pct": 0.9752
+    },
+    {
+      "symbol": "1093 HK Equity",
+      "name": "CSPC Pharmaceutical Group Ltd",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma"
+      ],
+      "weight_pct": 0.5689
+    },
+    {
+      "symbol": "1801 HK Equity",
+      "name": "Innovent Biologics Inc",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Biotech",
+        "Oncology"
+      ],
+      "weight_pct": 0.4876
+    },
+    {
+      "symbol": "6160 HK Equity",
+      "name": "BeiGene Ltd",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Biotech",
+        "Oncology"
+      ],
+      "weight_pct": 0.4876
+    },
+    {
+      "symbol": "2359 HK Equity",
+      "name": "WuXi AppTec Co Ltd",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Biotech",
+        "CRO"
+      ],
+      "weight_pct": 0.4063
+    },
+    {
+      "symbol": "1177 HK Equity",
+      "name": "Sino Biopharmaceutical Ltd",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma"
+      ],
+      "weight_pct": 0.4063
+    },
+    {
+      "symbol": "1099 HK Equity",
+      "name": "Sinopharm Group Co Ltd",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "SOE",
+        "Distribution"
+      ],
+      "weight_pct": 0.3251
+    },
+    {
+      "symbol": "3692 HK Equity",
+      "name": "Hansoh Pharmaceutical Group Co Ltd",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma"
+      ],
+      "weight_pct": 0.3251
+    },
+    {
+      "symbol": "2 HK Equity",
+      "name": "CLP Holdings Ltd",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Old Economy",
+        "Power",
+        "Dividend"
+      ],
+      "weight_pct": 0.9752
+    },
+    {
+      "symbol": "3 HK Equity",
+      "name": "The Hong Kong and China Gas Co Ltd",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Old Economy",
+        "Gas",
+        "Dividend"
+      ],
+      "weight_pct": 0.6501
+    },
+    {
+      "symbol": "2688 HK Equity",
+      "name": "ENN Energy Holdings Ltd",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Private"
+      ],
+      "weight_pct": 0.5689
+    },
+    {
+      "symbol": "6 HK Equity",
+      "name": "Power Assets Holdings Ltd",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Old Economy",
+        "Power",
+        "Dividend"
+      ],
+      "weight_pct": 0.4876
+    },
+    {
+      "symbol": "836 HK Equity",
+      "name": "China Resources Power Holdings Co Ltd",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "SOE",
+        "Renewables"
+      ],
+      "weight_pct": 0.4876
+    },
+    {
+      "symbol": "1038 HK Equity",
+      "name": "CK Infrastructure Holdings Ltd",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Infrastructure",
+        "Old Economy"
+      ],
+      "weight_pct": 0.3657
+    },
+    {
+      "symbol": "669 HK Equity",
+      "name": "Techtronic Industries Co Ltd",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Manufacturing",
+        "Power Tools"
+      ],
+      "weight_pct": 1.219
+    },
+    {
+      "symbol": "66 HK Equity",
+      "name": "MTR Corp Ltd",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Transport",
+        "Railway",
+        "Old Economy"
+      ],
+      "weight_pct": 0.5689
+    },
+    {
+      "symbol": "316 HK Equity",
+      "name": "Orient Overseas International Ltd",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Shipping",
+        "SOE"
+      ],
+      "weight_pct": 0.3251
+    },
+    {
+      "symbol": "2899 HK Equity",
+      "name": "Zijin Mining Group Co Ltd",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Mining",
+        "Gold",
+        "Copper",
+        "SOE"
+      ],
+      "weight_pct": 1.0565
+    },
+    {
+      "symbol": "1378 HK Equity",
+      "name": "China Hongqiao Group Ltd",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Metals",
+        "Aluminum",
+        "Private"
+      ],
+      "weight_pct": 0.4063
+    },
+    {
+      "symbol": "2600 HK Equity",
+      "name": "Aluminum Corp of China Ltd",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Metals",
+        "Aluminum",
+        "SOE"
+      ],
+      "weight_pct": 0.3251
+    },
+    {
+      "symbol": "9633 HK Equity",
+      "name": "Nongfu Spring Co Ltd",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Beverage",
+        "Private"
+      ],
+      "weight_pct": 0.9752
+    },
+    {
+      "symbol": "291 HK Equity",
+      "name": "China Resources Beer Holdings Co Ltd",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Beverage",
+        "Beer",
+        "SOE"
+      ],
+      "weight_pct": 0.6501
+    },
+    {
+      "symbol": "2319 HK Equity",
+      "name": "China Mengniu Dairy Co Ltd",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Dairy",
+        "SOE"
+      ],
+      "weight_pct": 0.5689
+    },
+    {
+      "symbol": "288 HK Equity",
+      "name": "WH Group Ltd",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Pork"
+      ],
+      "weight_pct": 0.4063
+    },
+    {
+      "symbol": "1876 HK Equity",
+      "name": "Budweiser Brewing Co APAC Ltd",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Beverage",
+        "Beer"
+      ],
+      "weight_pct": 0.3251
+    },
+    {
+      "symbol": "1 HK Equity",
+      "name": "CK Hutchison Holdings Ltd",
+      "sector": "Conglomerates",
+      "category_tags": [
+        "Conglomerate",
+        "Old Economy",
+        "Ports",
+        "Retail"
+      ],
+      "weight_pct": 0.9752
+    },
+    {
+      "symbol": "267 HK Equity",
+      "name": "CITIC Ltd",
+      "sector": "Conglomerates",
+      "category_tags": [
+        "Conglomerate",
+        "SOE",
+        "Finance"
+      ],
+      "weight_pct": 0.5689
+    },
+    {
+      "symbol": "19 HK Equity",
+      "name": "Swire Pacific Ltd Class A",
+      "sector": "Conglomerates",
+      "category_tags": [
+        "Conglomerate",
+        "Old Economy",
+        "Aviation",
+        "Property"
+      ],
+      "weight_pct": 0.3251
+    }
+  ]
+}

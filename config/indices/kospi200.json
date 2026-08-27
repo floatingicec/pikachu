@@ -1,0 +1,2190 @@
+{
+  "index_code": "KOSPI200",
+  "index_name": "KOSPI 200 Index",
+  "base_level": 350.0,
+  "currency": "KRW",
+  "constituents": [
+    {
+      "symbol": "005930 KS Equity",
+      "name": "Samsung Electronics Co Ltd",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Chaebol",
+        "Samsung",
+        "Large Cap"
+      ],
+      "weight_pct": 24.501
+    },
+    {
+      "symbol": "000660 KS Equity",
+      "name": "SK Hynix Inc",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Chaebol",
+        "SK",
+        "Large Cap"
+      ],
+      "weight_pct": 8.5
+    },
+    {
+      "symbol": "373220 KS Equity",
+      "name": "LG Energy Solution Ltd",
+      "sector": "Industrials",
+      "category_tags": [
+        "EV",
+        "Battery",
+        "Chaebol",
+        "LG",
+        "Large Cap"
+      ],
+      "weight_pct": 4.2
+    },
+    {
+      "symbol": "207940 KS Equity",
+      "name": "Samsung Biologics Co Ltd",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Biotech",
+        "CDMO",
+        "Samsung"
+      ],
+      "weight_pct": 3.8
+    },
+    {
+      "symbol": "005380 KS Equity",
+      "name": "Hyundai Motor Co",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Auto",
+        "Chaebol",
+        "Hyundai",
+        "Large Cap"
+      ],
+      "weight_pct": 3.6
+    },
+    {
+      "symbol": "000270 KS Equity",
+      "name": "Kia Corp",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Auto",
+        "Chaebol",
+        "Hyundai"
+      ],
+      "weight_pct": 2.5
+    },
+    {
+      "symbol": "005490 KS Equity",
+      "name": "POSCO Holdings Inc",
+      "sector": "Materials",
+      "category_tags": [
+        "Steel",
+        "Battery Materials",
+        "Materials"
+      ],
+      "weight_pct": 2.4
+    },
+    {
+      "symbol": "068270 KS Equity",
+      "name": "Celltrion Inc",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Biosimilars"
+      ],
+      "weight_pct": 2.2
+    },
+    {
+      "symbol": "035420 KS Equity",
+      "name": "NAVER Corp",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Internet",
+        "AI"
+      ],
+      "weight_pct": 2.0
+    },
+    {
+      "symbol": "105560 KS Equity",
+      "name": "KB Financial Group Inc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Banking",
+        "Large Cap"
+      ],
+      "weight_pct": 2.2
+    },
+    {
+      "symbol": "055550 KS Equity",
+      "name": "Shinhan Financial Group Co Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Banking"
+      ],
+      "weight_pct": 1.9
+    },
+    {
+      "symbol": "051910 KS Equity",
+      "name": "LG Chem Ltd",
+      "sector": "Materials",
+      "category_tags": [
+        "Chemicals",
+        "Battery",
+        "LG"
+      ],
+      "weight_pct": 1.8
+    },
+    {
+      "symbol": "035720 KS Equity",
+      "name": "Kakao Corp",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Internet",
+        "Platform"
+      ],
+      "weight_pct": 1.1
+    },
+    {
+      "symbol": "086520 KS Equity",
+      "name": "EcoPro BM Co Ltd",
+      "sector": "Materials",
+      "category_tags": [
+        "Battery",
+        "Cathode"
+      ],
+      "weight_pct": 1.0
+    },
+    {
+      "symbol": "028260 KS Equity",
+      "name": "Samsung C&T Corp",
+      "sector": "Industrials",
+      "category_tags": [
+        "Conglomerate",
+        "Samsung"
+      ],
+      "weight_pct": 1.2
+    },
+    {
+      "symbol": "012330 KS Equity",
+      "name": "Hyundai Mobis Co Ltd",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Auto Parts",
+        "Hyundai"
+      ],
+      "weight_pct": 1.2
+    },
+    {
+      "symbol": "066570 KS Equity",
+      "name": "LG Electronics Inc",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Electronics",
+        "Home Appliances",
+        "LG"
+      ],
+      "weight_pct": 1.1
+    },
+    {
+      "symbol": "003550 KS Equity",
+      "name": "LG Corp",
+      "sector": "Industrials",
+      "category_tags": [
+        "Holding Company",
+        "LG"
+      ],
+      "weight_pct": 0.8
+    },
+    {
+      "symbol": "096770 KS Equity",
+      "name": "SK Innovation Co Ltd",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Refining",
+        "Battery",
+        "SK"
+      ],
+      "weight_pct": 0.8
+    },
+    {
+      "symbol": "010130 KS Equity",
+      "name": "Korea Zinc Co Ltd",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Smelting",
+        "Zinc"
+      ],
+      "weight_pct": 0.8
+    },
+    {
+      "symbol": "032830 KS Equity",
+      "name": "Samsung Life Insurance Co Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Insurance",
+        "Samsung"
+      ],
+      "weight_pct": 0.8
+    },
+    {
+      "symbol": "086790 KS Equity",
+      "name": "Hana Financial Group Inc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Banking"
+      ],
+      "weight_pct": 1.2
+    },
+    {
+      "symbol": "316140 KS Equity",
+      "name": "Woori Financial Group Inc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Banking"
+      ],
+      "weight_pct": 0.9
+    },
+    {
+      "symbol": "018260 KS Equity",
+      "name": "Samsung SDS Co Ltd",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "IT Services",
+        "Samsung"
+      ],
+      "weight_pct": 0.7
+    },
+    {
+      "symbol": "009150 KS Equity",
+      "name": "Samsung Electro-Mechanics Co Ltd",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "MLCC",
+        "Samsung"
+      ],
+      "weight_pct": 0.8
+    },
+    {
+      "symbol": "034730 KS Equity",
+      "name": "SK Inc",
+      "sector": "Industrials",
+      "category_tags": [
+        "Holding Company",
+        "SK"
+      ],
+      "weight_pct": 0.7
+    },
+    {
+      "symbol": "017670 KS Equity",
+      "name": "SK Telecom Co Ltd",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Telecom",
+        "SK",
+        "Dividend"
+      ],
+      "weight_pct": 0.7
+    },
+    {
+      "symbol": "030200 KS Equity",
+      "name": "KT Corp",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Telecom",
+        "Dividend"
+      ],
+      "weight_pct": 0.5
+    },
+    {
+      "symbol": "015760 KS Equity",
+      "name": "Korea Electric Power Corp",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "SOE",
+        "Power"
+      ],
+      "weight_pct": 0.8
+    },
+    {
+      "symbol": "033780 KS Equity",
+      "name": "KT&G Corp",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Tobacco",
+        "Dividend"
+      ],
+      "weight_pct": 0.7
+    },
+    {
+      "symbol": "001300 KS Equity",
+      "name": "KOSPI MidCap Component 31",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001310 KS Equity",
+      "name": "KOSPI MidCap Component 32",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001320 KS Equity",
+      "name": "KOSPI MidCap Component 33",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001330 KS Equity",
+      "name": "KOSPI MidCap Component 34",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001340 KS Equity",
+      "name": "KOSPI MidCap Component 35",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001350 KS Equity",
+      "name": "KOSPI MidCap Component 36",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001360 KS Equity",
+      "name": "KOSPI MidCap Component 37",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001370 KS Equity",
+      "name": "KOSPI MidCap Component 38",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001380 KS Equity",
+      "name": "KOSPI MidCap Component 39",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001390 KS Equity",
+      "name": "KOSPI MidCap Component 40",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001400 KS Equity",
+      "name": "KOSPI MidCap Component 41",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001410 KS Equity",
+      "name": "KOSPI MidCap Component 42",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001420 KS Equity",
+      "name": "KOSPI MidCap Component 43",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001430 KS Equity",
+      "name": "KOSPI MidCap Component 44",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001440 KS Equity",
+      "name": "KOSPI MidCap Component 45",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001450 KS Equity",
+      "name": "KOSPI MidCap Component 46",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001460 KS Equity",
+      "name": "KOSPI MidCap Component 47",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001470 KS Equity",
+      "name": "KOSPI MidCap Component 48",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001480 KS Equity",
+      "name": "KOSPI MidCap Component 49",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001490 KS Equity",
+      "name": "KOSPI MidCap Component 50",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001500 KS Equity",
+      "name": "KOSPI MidCap Component 51",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001510 KS Equity",
+      "name": "KOSPI MidCap Component 52",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001520 KS Equity",
+      "name": "KOSPI MidCap Component 53",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001530 KS Equity",
+      "name": "KOSPI MidCap Component 54",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001540 KS Equity",
+      "name": "KOSPI MidCap Component 55",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001550 KS Equity",
+      "name": "KOSPI MidCap Component 56",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001560 KS Equity",
+      "name": "KOSPI MidCap Component 57",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001570 KS Equity",
+      "name": "KOSPI MidCap Component 58",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001580 KS Equity",
+      "name": "KOSPI MidCap Component 59",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001590 KS Equity",
+      "name": "KOSPI MidCap Component 60",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001600 KS Equity",
+      "name": "KOSPI MidCap Component 61",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001610 KS Equity",
+      "name": "KOSPI MidCap Component 62",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001620 KS Equity",
+      "name": "KOSPI MidCap Component 63",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001630 KS Equity",
+      "name": "KOSPI MidCap Component 64",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001640 KS Equity",
+      "name": "KOSPI MidCap Component 65",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001650 KS Equity",
+      "name": "KOSPI MidCap Component 66",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001660 KS Equity",
+      "name": "KOSPI MidCap Component 67",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001670 KS Equity",
+      "name": "KOSPI MidCap Component 68",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001680 KS Equity",
+      "name": "KOSPI MidCap Component 69",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001690 KS Equity",
+      "name": "KOSPI MidCap Component 70",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001700 KS Equity",
+      "name": "KOSPI MidCap Component 71",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001710 KS Equity",
+      "name": "KOSPI MidCap Component 72",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001720 KS Equity",
+      "name": "KOSPI MidCap Component 73",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001730 KS Equity",
+      "name": "KOSPI MidCap Component 74",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001740 KS Equity",
+      "name": "KOSPI MidCap Component 75",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001750 KS Equity",
+      "name": "KOSPI MidCap Component 76",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001760 KS Equity",
+      "name": "KOSPI MidCap Component 77",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001770 KS Equity",
+      "name": "KOSPI MidCap Component 78",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001780 KS Equity",
+      "name": "KOSPI MidCap Component 79",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001790 KS Equity",
+      "name": "KOSPI MidCap Component 80",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001800 KS Equity",
+      "name": "KOSPI MidCap Component 81",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001810 KS Equity",
+      "name": "KOSPI MidCap Component 82",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001820 KS Equity",
+      "name": "KOSPI MidCap Component 83",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001830 KS Equity",
+      "name": "KOSPI MidCap Component 84",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001840 KS Equity",
+      "name": "KOSPI MidCap Component 85",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001850 KS Equity",
+      "name": "KOSPI MidCap Component 86",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001860 KS Equity",
+      "name": "KOSPI MidCap Component 87",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001870 KS Equity",
+      "name": "KOSPI MidCap Component 88",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001880 KS Equity",
+      "name": "KOSPI MidCap Component 89",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001890 KS Equity",
+      "name": "KOSPI MidCap Component 90",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001900 KS Equity",
+      "name": "KOSPI MidCap Component 91",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001910 KS Equity",
+      "name": "KOSPI MidCap Component 92",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001920 KS Equity",
+      "name": "KOSPI MidCap Component 93",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001930 KS Equity",
+      "name": "KOSPI MidCap Component 94",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001940 KS Equity",
+      "name": "KOSPI MidCap Component 95",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001950 KS Equity",
+      "name": "KOSPI MidCap Component 96",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001960 KS Equity",
+      "name": "KOSPI MidCap Component 97",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001970 KS Equity",
+      "name": "KOSPI MidCap Component 98",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001980 KS Equity",
+      "name": "KOSPI MidCap Component 99",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "001990 KS Equity",
+      "name": "KOSPI MidCap Component 100",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002000 KS Equity",
+      "name": "KOSPI MidCap Component 101",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002010 KS Equity",
+      "name": "KOSPI MidCap Component 102",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002020 KS Equity",
+      "name": "KOSPI MidCap Component 103",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002030 KS Equity",
+      "name": "KOSPI MidCap Component 104",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002040 KS Equity",
+      "name": "KOSPI MidCap Component 105",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002050 KS Equity",
+      "name": "KOSPI MidCap Component 106",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002060 KS Equity",
+      "name": "KOSPI MidCap Component 107",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002070 KS Equity",
+      "name": "KOSPI MidCap Component 108",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002080 KS Equity",
+      "name": "KOSPI MidCap Component 109",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002090 KS Equity",
+      "name": "KOSPI MidCap Component 110",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002100 KS Equity",
+      "name": "KOSPI MidCap Component 111",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002110 KS Equity",
+      "name": "KOSPI MidCap Component 112",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002120 KS Equity",
+      "name": "KOSPI MidCap Component 113",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002130 KS Equity",
+      "name": "KOSPI MidCap Component 114",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002140 KS Equity",
+      "name": "KOSPI MidCap Component 115",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002150 KS Equity",
+      "name": "KOSPI MidCap Component 116",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002160 KS Equity",
+      "name": "KOSPI MidCap Component 117",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002170 KS Equity",
+      "name": "KOSPI MidCap Component 118",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002180 KS Equity",
+      "name": "KOSPI MidCap Component 119",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002190 KS Equity",
+      "name": "KOSPI MidCap Component 120",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002200 KS Equity",
+      "name": "KOSPI MidCap Component 121",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002210 KS Equity",
+      "name": "KOSPI MidCap Component 122",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002220 KS Equity",
+      "name": "KOSPI MidCap Component 123",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002230 KS Equity",
+      "name": "KOSPI MidCap Component 124",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002240 KS Equity",
+      "name": "KOSPI MidCap Component 125",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002250 KS Equity",
+      "name": "KOSPI MidCap Component 126",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002260 KS Equity",
+      "name": "KOSPI MidCap Component 127",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002270 KS Equity",
+      "name": "KOSPI MidCap Component 128",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002280 KS Equity",
+      "name": "KOSPI MidCap Component 129",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002290 KS Equity",
+      "name": "KOSPI MidCap Component 130",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002300 KS Equity",
+      "name": "KOSPI MidCap Component 131",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002310 KS Equity",
+      "name": "KOSPI MidCap Component 132",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002320 KS Equity",
+      "name": "KOSPI MidCap Component 133",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002330 KS Equity",
+      "name": "KOSPI MidCap Component 134",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002340 KS Equity",
+      "name": "KOSPI MidCap Component 135",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002350 KS Equity",
+      "name": "KOSPI MidCap Component 136",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002360 KS Equity",
+      "name": "KOSPI MidCap Component 137",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002370 KS Equity",
+      "name": "KOSPI MidCap Component 138",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002380 KS Equity",
+      "name": "KOSPI MidCap Component 139",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002390 KS Equity",
+      "name": "KOSPI MidCap Component 140",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002400 KS Equity",
+      "name": "KOSPI MidCap Component 141",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002410 KS Equity",
+      "name": "KOSPI MidCap Component 142",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002420 KS Equity",
+      "name": "KOSPI MidCap Component 143",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002430 KS Equity",
+      "name": "KOSPI MidCap Component 144",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002440 KS Equity",
+      "name": "KOSPI MidCap Component 145",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002450 KS Equity",
+      "name": "KOSPI MidCap Component 146",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002460 KS Equity",
+      "name": "KOSPI MidCap Component 147",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002470 KS Equity",
+      "name": "KOSPI MidCap Component 148",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002480 KS Equity",
+      "name": "KOSPI MidCap Component 149",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002490 KS Equity",
+      "name": "KOSPI MidCap Component 150",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002500 KS Equity",
+      "name": "KOSPI MidCap Component 151",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002510 KS Equity",
+      "name": "KOSPI MidCap Component 152",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002520 KS Equity",
+      "name": "KOSPI MidCap Component 153",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002530 KS Equity",
+      "name": "KOSPI MidCap Component 154",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002540 KS Equity",
+      "name": "KOSPI MidCap Component 155",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002550 KS Equity",
+      "name": "KOSPI MidCap Component 156",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002560 KS Equity",
+      "name": "KOSPI MidCap Component 157",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002570 KS Equity",
+      "name": "KOSPI MidCap Component 158",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002580 KS Equity",
+      "name": "KOSPI MidCap Component 159",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002590 KS Equity",
+      "name": "KOSPI MidCap Component 160",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002600 KS Equity",
+      "name": "KOSPI MidCap Component 161",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002610 KS Equity",
+      "name": "KOSPI MidCap Component 162",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002620 KS Equity",
+      "name": "KOSPI MidCap Component 163",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002630 KS Equity",
+      "name": "KOSPI MidCap Component 164",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002640 KS Equity",
+      "name": "KOSPI MidCap Component 165",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002650 KS Equity",
+      "name": "KOSPI MidCap Component 166",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002660 KS Equity",
+      "name": "KOSPI MidCap Component 167",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002670 KS Equity",
+      "name": "KOSPI MidCap Component 168",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002680 KS Equity",
+      "name": "KOSPI MidCap Component 169",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002690 KS Equity",
+      "name": "KOSPI MidCap Component 170",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002700 KS Equity",
+      "name": "KOSPI MidCap Component 171",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002710 KS Equity",
+      "name": "KOSPI MidCap Component 172",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002720 KS Equity",
+      "name": "KOSPI MidCap Component 173",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002730 KS Equity",
+      "name": "KOSPI MidCap Component 174",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002740 KS Equity",
+      "name": "KOSPI MidCap Component 175",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002750 KS Equity",
+      "name": "KOSPI MidCap Component 176",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002760 KS Equity",
+      "name": "KOSPI MidCap Component 177",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002770 KS Equity",
+      "name": "KOSPI MidCap Component 178",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002780 KS Equity",
+      "name": "KOSPI MidCap Component 179",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002790 KS Equity",
+      "name": "KOSPI MidCap Component 180",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002800 KS Equity",
+      "name": "KOSPI MidCap Component 181",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002810 KS Equity",
+      "name": "KOSPI MidCap Component 182",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002820 KS Equity",
+      "name": "KOSPI MidCap Component 183",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002830 KS Equity",
+      "name": "KOSPI MidCap Component 184",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002840 KS Equity",
+      "name": "KOSPI MidCap Component 185",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002850 KS Equity",
+      "name": "KOSPI MidCap Component 186",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002860 KS Equity",
+      "name": "KOSPI MidCap Component 187",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002870 KS Equity",
+      "name": "KOSPI MidCap Component 188",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002880 KS Equity",
+      "name": "KOSPI MidCap Component 189",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002890 KS Equity",
+      "name": "KOSPI MidCap Component 190",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002900 KS Equity",
+      "name": "KOSPI MidCap Component 191",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Hardware"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002910 KS Equity",
+      "name": "KOSPI MidCap Component 192",
+      "sector": "Industrials",
+      "category_tags": [
+        "Industrials",
+        "Machinery",
+        "Defense"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002920 KS Equity",
+      "name": "KOSPI MidCap Component 193",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Chemicals",
+        "Steel"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002930 KS Equity",
+      "name": "KOSPI MidCap Component 194",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Consumer",
+        "Retail",
+        "Auto"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002940 KS Equity",
+      "name": "KOSPI MidCap Component 195",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Pharma",
+        "Biotech"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002950 KS Equity",
+      "name": "KOSPI MidCap Component 196",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Securities",
+        "Insurance"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002960 KS Equity",
+      "name": "KOSPI MidCap Component 197",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Media",
+        "Games",
+        "Internet"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002970 KS Equity",
+      "name": "KOSPI MidCap Component 198",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Food",
+        "Beverage"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002980 KS Equity",
+      "name": "KOSPI MidCap Component 199",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Oil & Gas"
+      ],
+      "weight_pct": 0.1447
+    },
+    {
+      "symbol": "002990 KS Equity",
+      "name": "KOSPI MidCap Component 200",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "Gas",
+        "Power"
+      ],
+      "weight_pct": 0.1447
+    }
+  ]
+}
