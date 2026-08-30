@@ -27,6 +27,6 @@ log.setLevel(logging.ERROR)
 
 print("Starting server without debug mode hot reloading...")
 try:
-    app.run(debug=False, port=8050, host='127.0.0.1')
+    app.run(debug=False, port=8050, host='127.0.0.1', threaded=True)
 except Exception as e:
     print(f"FAILED TO START SERVER: {e}")
