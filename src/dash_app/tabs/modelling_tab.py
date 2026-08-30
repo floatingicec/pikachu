@@ -719,12 +719,12 @@ def layout():
                                                             ),
                                                             html.Tbody(
                                                                 [
-                                                                    html.Tr([html.Td("Enterprise Software"), html.Td("1.0%"), html.Td("3.0x"), html.Td("45.0%"), html.Td(html.Badge("40.0%", color="success")), html.Td("+2.70"), html.Td("Asset-light, high gross margin")]),
-                                                                    html.Tr([html.Td("Digital Advertising"), html.Td("0.6%"), html.Td("2.5x"), html.Td("50.0%"), html.Td(html.Badge("50.0%", color="success")), html.Td("+4.10"), html.Td("High operating leverage, zero marginal cost")]),
-                                                                    html.Tr([html.Td("Semiconductor Fab"), html.Td("0.55%"), html.Td("1.0x"), html.Td("47.5%"), html.Td(html.Badge("20.0%", color="success")), html.Td("+2.60"), html.Td("High capex, strong pricing power")]),
-                                                                    html.Tr([html.Td("Cloud Hyperscalers (AI Baseline)"), html.Td("2.0%"), html.Td("1.0x"), html.Td("50.0%"), html.Td(html.Badge("19.8%", color="primary")), html.Td("+2.50"), html.Td("Capital intensive, high scale efficiency")]),
-                                                                    html.Tr([html.Td("Electricity / Utilities"), html.Td("2.5%"), html.Td("0.4x"), html.Td("37.5%"), html.Td(html.Badge("8.5%", color="secondary")), html.Td("0.00"), html.Td("Capital heavy, regulated rate-base")]),
-                                                                    html.Tr([html.Td("Telecom (2000 Era)"), html.Td("1.5%"), html.Td("0.45x"), html.Td("35.0%"), html.Td(html.Badge("5.0%", color="danger")), html.Td("-1.20"), html.Td("Overbuilt fiber, pricing commoditization")]),
+                                                                    html.Tr([html.Td("Enterprise Software"), html.Td("1.0%"), html.Td("3.0x"), html.Td("45.0%"), html.Td(dbc.Badge("40.0%", color="success")), html.Td("+2.70"), html.Td("Asset-light, high gross margin")]),
+                                                                    html.Tr([html.Td("Digital Advertising"), html.Td("0.6%"), html.Td("2.5x"), html.Td("50.0%"), html.Td(dbc.Badge("50.0%", color="success")), html.Td("+4.10"), html.Td("High operating leverage, zero marginal cost")]),
+                                                                    html.Tr([html.Td("Semiconductor Fab"), html.Td("0.55%"), html.Td("1.0x"), html.Td("47.5%"), html.Td(dbc.Badge("20.0%", color="success")), html.Td("+2.60"), html.Td("High capex, strong pricing power")]),
+                                                                    html.Tr([html.Td("Cloud Hyperscalers (AI Baseline)"), html.Td("2.0%"), html.Td("1.0x"), html.Td("50.0%"), html.Td(dbc.Badge("19.8%", color="primary")), html.Td("+2.50"), html.Td("Capital intensive, high scale efficiency")]),
+                                                                    html.Tr([html.Td("Electricity / Utilities"), html.Td("2.5%"), html.Td("0.4x"), html.Td("37.5%"), html.Td(dbc.Badge("8.5%", color="secondary")), html.Td("0.00"), html.Td("Capital heavy, regulated rate-base")]),
+                                                                    html.Tr([html.Td("Telecom (2000 Era)"), html.Td("1.5%"), html.Td("0.45x"), html.Td("35.0%"), html.Td(dbc.Badge("5.0%", color="danger")), html.Td("-1.20"), html.Td("Overbuilt fiber, pricing commoditization")]),
                                                                 ]
                                                             ),
                                                         ]

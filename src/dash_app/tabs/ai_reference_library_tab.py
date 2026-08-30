@@ -164,7 +164,8 @@ def _table_rows(projects: Iterable[dict[str, Any]]) -> pd.DataFrame:
 
 categories = ["All"] + sorted({str(project["category"]) for project in _REFERENCE_PROJECTS})
 
-layout = html.Div([
+def layout():
+    return html.Div([
     html.H3("📚 AI Reference Library"),
     html.P("Curated GitHub projects worth tracking as design references for this hedge-fund workflow dashboard.", className="text-muted"),
     dbc.Alert("This is a static curation layer: it records why each project matters without making the app depend on GitHub at runtime.", color="info"),
@@ -188,7 +189,7 @@ layout = html.Div([
         ], width=4)
     ], className="mb-3"),
     
-    html.Div(id="airl-table-container")
+    html.Div(id="airl-table-container", children=update_airl_table("All"))
 ])
 
 @app.callback(

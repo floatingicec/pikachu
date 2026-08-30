@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import pandas as pd
 from typing import Optional
 
@@ -11,8 +12,17 @@ try:
     from pykrx import stock
     HAS_PYKRX = True
 except ImportError:
-    logger.warning("pykrx library is not installed. KRX fetcher functions will return empty DataFrames.")
     HAS_PYKRX = False
+
+
+def _find_system_browser() -> Optional[str]:
+    paths = [
+        r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
+        r'C:\Program Files\Google\Chrome\Application\chrome.exe',
+        r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+        r'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
+    ]
+    return next((p for p in paths if os.path.exists(p)), None)
 
 
 def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -59,8 +69,13 @@ def _scrape_krx_playwright(start_date: str, end_date: str, market: str) -> pd.Da
     try:
         from playwright.sync_api import sync_playwright
         responses = []
+        exec_path = _find_system_browser()
+        launch_kwargs = {'headless': True}
+        if exec_path:
+            launch_kwargs['executable_path'] = exec_path
+
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
+            browser = p.chromium.launch(**launch_kwargs)
             context = browser.new_context(
                 user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
                 locale='ko-KR',
@@ -74,12 +89,13 @@ def _scrape_krx_playwright(start_date: str, end_date: str, market: str) -> pd.Da
                         data = response.json()
                         if 'output' in data:
                             responses.append(data['output'])
-                    except:
+                    except Exception:
                         pass
             page.on('response', handle_response)
             
             # Go directly to the main investor flow page
-            page.goto('http://data.krx.co.kr/contents/MDC/MDI/mdidi01000/MDIDI01004.cmd', wait_until='networkidle')
+            page.goto('http://data.krx.co.kr/contents/MDC/MDI/mdidi01000/MDIDI01004.cmd', wait_until='domcontentloaded')
+            page.wait_for_timeout(1000)
             
             # KRX DOM requires YYYYMMDD without hyphens
             start_yyyymmdd = pd.Timestamp(start_date).strftime('%Y%m%d')
@@ -89,9 +105,7 @@ def _scrape_krx_playwright(start_date: str, end_date: str, market: str) -> pd.Da
             page.evaluate(f"document.getElementById('endDd').value = '{end_yyyymmdd}'")
             
             mkt_val = 'STK' if market.upper() == 'KOSPI' else 'KSQ'
-            page.evaluate(f"document.querySelector('input[name=\\'mktId\\'][value=\\'{mkt_val}\\']').click()")
-            
-            # Click the actual UI search button
+            page.evaluate(f"document.querySelector('input[name=\'mktId\'][value=\'{mkt_val}\']').click()")
             page.evaluate("document.getElementById('jsSearchButton').click()")
             
             page.wait_for_timeout(3000)
@@ -102,22 +116,23 @@ def _scrape_krx_playwright(start_date: str, end_date: str, market: str) -> pd.Da
             return _normalize_columns(raw)
             
     except Exception as e:
-        logger.error(f"Playwright scrape failed: {e}")
+        logger.info(f"Playwright scrape failed/skipped: {e}")
         
     return pd.DataFrame(columns=["trade_date", "foreign_net_flow"])
+
 
 def fetch_investor_flows(start_date: str, end_date: str, market: str = 'KOSPI') -> pd.DataFrame:
     """
     Fetch daily trading value by investor category (KRW).
     1. Try Playwright scraper first.
     2. Fall back to pykrx if Playwright returns empty.
+    3. Fall back to DAO canonical dataset.
     All output is normalized to columns: [trade_date, foreign_net_flow].
     """
     # --- Attempt 1: Playwright scraper ---
     df = _scrape_krx_playwright(start_date, end_date, market)
     if not df.empty:
         return df
-    logger.info("Playwright scraper returned empty; attempting pykrx fallback.")
 
     # --- Attempt 2: pykrx library ---
     if HAS_PYKRX:
@@ -125,31 +140,42 @@ def fetch_investor_flows(start_date: str, end_date: str, market: str = 'KOSPI') 
             start_fmt = pd.Timestamp(start_date).strftime('%Y%m%d')
             end_fmt = pd.Timestamp(end_date).strftime('%Y%m%d')
             pykrx_df = stock.get_market_trading_value_by_date(start_fmt, end_fmt, market)
-            return _normalize_columns(pykrx_df.copy())
+            res = _normalize_columns(pykrx_df.copy())
+            if not res.empty:
+                return res
         except Exception as e:
-            logger.error(f"Failed to fetch KRX investor flows via pykrx: {e}")
+            logger.info(f"pykrx investor flows fetch unavailable: {e}")
+
+    # --- Attempt 3: DAO canonical history ---
+    try:
+        from src.data import dao
+        result = dao.datasets.load('equity.korea.flows', filters={'start_date': start_date, 'end_date': end_date})
+        if hasattr(result, 'data') and isinstance(result.data, pd.DataFrame) and not result.data.empty:
+            return _normalize_columns(result.data)
+    except Exception as e:
+        logger.info(f"DAO equity.korea.flows fetch unavailable: {e}")
 
     return pd.DataFrame(columns=["trade_date", "foreign_net_flow"])
+
 
 def fetch_foreign_net_buying(start_date: str, end_date: str, market: str = 'KOSPI') -> pd.DataFrame:
     """
     Fetch top foreign net buying equities by ticker.
-    Verified pykrx signature: stock.get_market_net_purchases_of_equities_by_ticker(fromdate, todate, market, investor)
     """
     if not HAS_PYKRX:
         return pd.DataFrame()
         
     try:
-        df = stock.get_market_net_purchases_of_equities_by_ticker(start_date, end_date, market, "\uc678\uad6d\uc778")
+        df = stock.get_market_net_purchases_of_equities_by_ticker(start_date, end_date, market, "외국인")
         return df.copy()
     except Exception as e:
         logger.error(f"Failed to fetch KRX foreign net buying: {e}")
         return pd.DataFrame()
 
+
 def fetch_short_selling(start_date: str, end_date: str, market: str = 'KOSPI') -> pd.DataFrame:
     """
     Fetch daily short selling volume by investor type.
-    Verified pykrx signature: stock.get_shorting_investor_volume_by_date(fromdate, todate, market)
     """
     if not HAS_PYKRX:
         return pd.DataFrame()

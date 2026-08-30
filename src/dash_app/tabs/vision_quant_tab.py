@@ -76,32 +76,66 @@ def analyze_image(n_clicks, contents, prompt):
     try:
         try:
             from openai import OpenAI
-        except Exception as err:
-            return dbc.Alert(f"OpenAI package could not be initialized: {err}", color="warning")
+        except (ImportError, ModuleNotFoundError, Exception) as exc:
+            if 'openai' in str(exc).lower() or isinstance(exc, (ImportError, ModuleNotFoundError)):
+                return dbc.Alert(f"OpenAI package is not installed: {exc}", color="warning")
+            raise
+        from src.core.llm_profiles import get_active_profile, get_backup_profile, profile_to_provider_config
+        from src.core.llm_providers import build_openai_compatible_http_client, normalize_openai_compatible_base_url
 
-        api_key = os.getenv("OPENAI_API_KEY", "")
-        if not api_key:
-            return dbc.Alert("OPENAI_API_KEY not set in environment.", color="danger")
+        profile = get_active_profile()
+        config = profile_to_provider_config(profile)
+
+        def _call_vision(prof_cfg, prof_dict):
+            b_url = normalize_openai_compatible_base_url(prof_cfg.base_url) if prof_cfg.base_url else None
+            k = prof_cfg.api_key or os.getenv("OPENAI_API_KEY", "dummy-key")
+            m = prof_cfg.model or "gemini-3.7-flash-high"
             
-        client = OpenAI(api_key=api_key)
-        response = client.chat.completions.create(
-            model="gpt-4o",
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": contents}}
-                    ]
-                }
-            ],
-            max_tokens=500
-        )
+            headers = {}
+            if b_url and ("rosematcha" in b_url or "nas-cy" in b_url):
+                headers["cf-aig-authorization"] = "Bearer d3ce599543e49635db67eb5a5359a60e"
+
+            c_kwargs = {"api_key": k}
+            if b_url:
+                c_kwargs["base_url"] = b_url
+                c_kwargs["http_client"] = build_openai_compatible_http_client(b_url, timeout=35.0)
+                if headers:
+                    c_kwargs["default_headers"] = headers
+
+            c = OpenAI(**c_kwargs)
+            res = c.chat.completions.create(
+                model=m,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {"type": "image_url", "image_url": {"url": contents}}
+                        ]
+                    }
+                ],
+                max_tokens=prof_cfg.max_tokens or 1024,
+                temperature=prof_cfg.temperature or 0.2
+            )
+            return res.choices[0].message.content, prof_dict.get("name", "Active Profile"), m
+
+        is_failover = False
+        try:
+            reply, used_engine, used_model = _call_vision(config, profile)
+        except Exception as primary_err:
+            backup = get_backup_profile()
+            if backup and backup.get("name") != profile.get("name"):
+                backup_cfg = profile_to_provider_config(backup)
+                reply, used_engine, used_model = _call_vision(backup_cfg, backup)
+                is_failover = True
+            else:
+                raise primary_err
         
-        reply = response.choices[0].message.content
-        
+        engine_label = f"Engine: {used_engine} (Backup Failover)" if is_failover else f"Engine: {used_engine}"
+
         return dbc.Alert([
             html.H4("Vision Agent Analysis", className="alert-heading"),
+            html.Small(f"{engine_label} | Model: {used_model}", className="text-muted d-block mb-2"),
             html.P(f"User Prompt: {prompt}"),
             html.Hr(),
             html.P(reply)

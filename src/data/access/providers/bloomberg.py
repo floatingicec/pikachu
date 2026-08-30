@@ -199,6 +199,17 @@ class _LazyLegacyBloombergClient:
         elms: list[object],
         longdata: bool,
     ) -> object:
+        try:
+            from src.core import api_bloomberg
+            if hasattr(api_bloomberg, "get_connection"):
+                conn = api_bloomberg.get_connection()
+                if conn is None:
+                    raise ProviderUnavailableError("bloomberg session is unavailable")
+        except ProviderUnavailableError:
+            raise
+        except Exception as exc:
+            raise ProviderUnavailableError(f"bloomberg session is unavailable: {exc}") from exc
+
         if not _is_bloomberg_listening():
             raise ProviderUnavailableError("Bloomberg Desktop API (bbcomm/B-Pipe) is not listening on 127.0.0.1:8194")
         runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")

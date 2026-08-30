@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 copilot_graph.py — LangGraph ReAct Orchestrator for Pikachu AI Copilot
 
@@ -94,8 +94,8 @@ def get_chat_model(config_or_profile: Optional[Dict[str, Any]] = None):
     else:
         profile = config_or_profile
 
-    provider = str(profile.get("provider", "openai")).lower()
-    model_name = profile.get("model", "gpt-4o")
+    provider = str(profile.get("provider", "custom")).lower()
+    model_name = profile.get("model", "")
     temperature = float(profile.get("temperature", 0.2))
     base_url = profile.get("base_url", "").strip() or None
     api_key = profile.get("api_key", "").strip() or None
@@ -248,6 +248,33 @@ def run_copilot(
             - profile_name: Active profile identifier.
     """
     profile = config if config is not None else get_active_profile()
+    
+    try:
+        return _run_copilot_internal(messages, profile, model)
+    except Exception as exc:
+        if config is None:
+            from src.core.llm_profiles import get_backup_profile
+            backup = get_backup_profile()
+            if backup and backup.get("name") != profile.get("name"):
+                logger.warning(
+                    "Primary copilot engine '%s' failed: %s. Failing over to Backup Profile '%s'...",
+                    profile.get("name"), exc, backup.get("name")
+                )
+                try:
+                    res = _run_copilot_internal(messages, backup, None)
+                    res["final_response"] = f"*[Failover: {backup.get('name')}]*\n\n" + str(res.get("final_response", ""))
+                    return res
+                except Exception as backup_exc:
+                    logger.error("Backup copilot engine also failed: %s", backup_exc)
+                    raise backup_exc
+        raise exc
+
+
+def _run_copilot_internal(
+    messages: Union[str, List[Dict[str, Any]], List[BaseMessage]],
+    profile: Dict[str, Any],
+    model=None,
+) -> Dict[str, Any]:
     if model is None:
         model = get_chat_model(profile)
 

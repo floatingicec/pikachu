@@ -235,7 +235,7 @@ class SQLAdminRepository:
                     conn.close()
             except Exception:
                 pass
-            return 100
+            return 0
 
     def get_latest_published_version(self, dataset_id: str) -> str | None:
         with self._engine.connect() as connection:

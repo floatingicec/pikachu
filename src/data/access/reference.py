@@ -129,6 +129,17 @@ CANONICAL_TICKER_MAP: dict[str, str] = {
     "SPX": "SPX Index",
     "S&P500": "SPX Index",
     "SP500": "SPX Index",
+    "SPY": "SPY US Equity",
+    "QQQ": "QQQ US Equity",
+    "GLD": "GLD US Equity",
+    "TLT": "TLT US Equity",
+    "HYG": "HYG US Equity",
+    "EEM": "EEM US Equity",
+    "IWM": "IWM US Equity",
+    "DIA": "DIA US Equity",
+    "AGG": "AGG US Equity",
+    "EFA": "EFA US Equity",
+    "FXI": "FXI US Equity",
     "NDX": "NQA Index",
     "NASDAQ": "NQA Index",
     "NQA": "NQA Index",
@@ -178,6 +189,16 @@ CANONICAL_TICKER_MAP: dict[str, str] = {
 }
 
 
+ISO_CURRENCY_CODES: frozenset[str] = frozenset(
+    {
+        "USD", "EUR", "JPY", "GBP", "AUD", "CAD", "CHF", "NZD", "CNH", "CNY",
+        "HKD", "SGD", "KRW", "TWD", "INR", "IDR", "MYR", "PHP", "THB", "VND",
+        "ZAR", "MXN", "TRY", "BRL", "CLP", "COP", "PEN", "PLN", "CZK", "HUF",
+        "ILS", "SAR", "AED", "SEK", "NOK", "DKK", "RUB", "DXY",
+    }
+)
+
+
 def resolve_canonical_symbol(symbol: str) -> str:
     """Map any alias, shorthand, or slash notation to the single canonical storage symbol."""
     if not symbol or not isinstance(symbol, str):
@@ -205,10 +226,12 @@ def resolve_canonical_symbol(symbol: str) -> str:
 
     # 6-letter FX currency pair default
     if len(unslashed) == 6 and unslashed.isalpha():
-        return f"{unslashed} Curncy"
+        c1, c2 = unslashed[:3], unslashed[3:]
+        if c1 in ISO_CURRENCY_CODES or c2 in ISO_CURRENCY_CODES:
+            return f"{unslashed} Curncy"
 
-    # 3-letter base currency default
-    if len(unslashed) == 3 and unslashed.isalpha():
+    # 3-letter base currency default (strictly validated against ISO currencies)
+    if len(unslashed) == 3 and unslashed in ISO_CURRENCY_CODES:
         return f"{unslashed} Curncy"
 
     return cleaned

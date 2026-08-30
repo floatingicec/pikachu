@@ -109,7 +109,7 @@ _DATASET_QUERIES = {
                growth_score, financial_score, monetary_score, fiscal_score,
                tot_score, capital_flows_score, political_score,
                composite_score, overall_sentiment
-        FROM macro_data.macro_scores
+        FROM macro_scores
         WHERE country_code = :country_code
           AND (:end_date IS NULL OR report_date <= :end_date)
         ORDER BY report_date DESC
@@ -124,7 +124,7 @@ _DATASET_QUERIES = {
                    ROW_NUMBER() OVER (
                        PARTITION BY country_code ORDER BY report_date DESC
                    ) AS row_number
-            FROM macro_data.macro_scores
+            FROM macro_scores
         )
         SELECT country_code, report_date, bop_score, inflation_score,
                growth_score, financial_score, monetary_score, fiscal_score,
@@ -137,39 +137,39 @@ _DATASET_QUERIES = {
     "fx_forwards.records": """
         SELECT pair, COUNT(DISTINCT val_date) AS snapshots,
                MAX(val_date) AS latest_date
-        FROM riskv.fx_forwards
+        FROM fx_forwards
         GROUP BY pair
         ORDER BY pair
     """,
     "fx_forwards.dates": """
         SELECT DISTINCT val_date AS as_of_date
-        FROM riskv.fx_forwards
+        FROM fx_forwards
         WHERE pair = :pair
         ORDER BY val_date DESC
     """,
     "fx_forwards.snapshot": """
         SELECT pair, val_date, tenor, forward_points, forward_rate
-        FROM riskv.fx_forwards
+        FROM fx_forwards
         WHERE pair = :pair AND val_date = :as_of_date
         ORDER BY tenor
     """,
     "fx_forwards.history": """
         SELECT val_date AS quote_date, tenor, spot_rate,
                forward_points AS fwd_points, forward_rate AS outright
-        FROM riskv.fx_forwards
+        FROM fx_forwards
         WHERE pair = :pair AND val_date >= :start_date
         ORDER BY val_date, tenor
     """,
     "fx_forwards.history_all": """
         SELECT pair, val_date AS quote_date, tenor, spot_rate,
                forward_points AS fwd_points, forward_rate AS outright
-        FROM riskv.fx_forwards
+        FROM fx_forwards
         WHERE val_date >= :start_date
         ORDER BY val_date, pair, tenor
     """,
     "fx.vol_surfaces.history": """
         SELECT pair, tenor, surface_date, atm_vol, rr_25_vol, bf_25_vol
-        FROM riskv.vol_surfaces
+        FROM vol_surfaces
         WHERE (:tenor IS NULL OR tenor = :tenor)
           AND (:start_date IS NULL OR surface_date >= :start_date)
         ORDER BY surface_date, pair
@@ -181,7 +181,7 @@ _DATASET_QUERIES = {
                    ROW_NUMBER() OVER (
                        PARTITION BY pair, tenor ORDER BY val_date DESC
                    ) AS row_number
-            FROM riskv.fx_forwards
+            FROM fx_forwards
         )
         SELECT pair, tenor, val_date AS quote_date, spot_rate,
                forward_points, forward_rate
@@ -327,7 +327,7 @@ _DATASET_QUERIES = {
     """,
     "fx.bfix.snapshot": """
         SELECT currency, f043_base_price, f193_curr_price, is_ndf_fallback
-        FROM CFETS.bfix_prices
+        FROM bfix_prices
         WHERE date = :target_date
         ORDER BY currency
     """,
@@ -369,6 +369,14 @@ _DATASET_QUERIES = {
                MAX(trade_date) AS latest_date,
                COUNT(DISTINCT symbol) AS symbol_count
         FROM daily_prices
+    """,
+    "equity.korea.flows": """
+        SELECT trade_date, close_price AS foreign_net_flow, volume AS foreign_futures
+        FROM daily_prices
+        WHERE symbol = 'equity.korea.flows'
+          AND (:start_date IS NULL OR trade_date >= :start_date)
+          AND (:end_date IS NULL OR trade_date <= :end_date)
+        ORDER BY trade_date
     """,
 }
 
@@ -488,6 +496,29 @@ class SQLDatasetRepository:
             params["start_date"] = request.filters.get("start_date")
             params["end_date"] = request.filters.get("end_date")
             params["limit"] = _bounded_limit(request.filters.get("limit", 5_000))
+        elif request.dataset_id == "equity.korea.flows":
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            df = pd.DataFrame()
+            try:
+                df = pd.read_sql(text(statement), self._engine, params=params)
+            except Exception:
+                pass
+            if df.empty:
+                try:
+                    import duckdb
+                    from pathlib import Path
+                    db_path = Path("data/db/korea_flows.duckdb")
+                    if db_path.exists():
+                        conn = duckdb.connect(str(db_path), read_only=True)
+                        tables = [t[0] for t in conn.execute("SHOW TABLES").fetchall()]
+                        target = "krx_flows" if "krx_flows" in tables else (tables[0] if tables else None)
+                        if target:
+                            df = conn.execute(f"SELECT * FROM {target}").fetchdf()
+                        conn.close()
+                except Exception:
+                    pass
+            return df
         # market.daily_prices.probe has no bind parameters
         return pd.read_sql(text(statement), self._engine, params=params)
 
@@ -508,13 +539,13 @@ class SQLDatasetRepository:
         ]
         with self._engine.begin() as connection:
             connection.execute(
-                text("DELETE FROM CFETS.bfix_prices WHERE date = :target_date"),
+                text("DELETE FROM bfix_prices WHERE date = :target_date"),
                 {"target_date": request.target_date},
             )
             connection.execute(
                 text(
                     """
-                    INSERT INTO CFETS.bfix_prices
+                    INSERT INTO bfix_prices
                         (date, currency, f043_base_price, f193_curr_price,
                          is_ndf_fallback)
                     VALUES
@@ -564,11 +595,13 @@ class DatasetService:
 
 
 def _bounded_limit(value: object) -> int:
-    if type(value) is not int:
-        raise ValueError("limit must be an integer")
-    if not 1 <= value <= 10_000:
+    try:
+        numeric = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("limit must be an integer") from exc
+    if not 1 <= numeric <= 10_000:
         raise ValueError("limit must be between 1 and 10,000")
-    return value
+    return numeric
 
 
 def _required_filter(request: DatasetRequest, name: str) -> object:

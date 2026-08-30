@@ -1,4 +1,4 @@
-﻿from src.dash_app.tabs.curve_hub_tab import filter_curves
+from src.dash_app.tabs.curve_hub_tab import filter_curves
 import sys
 import dash
 

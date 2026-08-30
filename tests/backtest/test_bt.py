@@ -1,4 +1,4 @@
-﻿import warnings; warnings.filterwarnings('ignore')
+import warnings; warnings.filterwarnings('ignore')
 try:
     from src.backtest.portfolio_backtester import PortfolioBacktester
     from src.backtest.backtest_engine import BacktestConfig

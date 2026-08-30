@@ -1,4 +1,4 @@
-﻿"""Convert DAO pivoted history frames to long/tidy format and normalize heterogeneous schemas.
+"""Convert DAO pivoted history frames to long/tidy format and normalize heterogeneous schemas.
 
 The DAO's ``_public_history`` projects canonical rows into a wide/pivoted
 DataFrame: when a single field is requested the columns become ticker
@@ -116,6 +116,28 @@ def pivoted_to_long(frame: pd.DataFrame | None, *, value_col: str = "close_price
 
     df = frame.copy()
 
+    # Case 3: MultiIndex columns (symbol, field) - extract requested field before reset_index
+    if isinstance(df.columns, pd.MultiIndex):
+        if "field" in df.columns.names:
+            try:
+                df = df.xs(value_col, level="field", axis=1)
+            except (KeyError, ValueError):
+                try:
+                    first_field = df.columns.get_level_values("field")[0]
+                    df = df.xs(first_field, level="field", axis=1)
+                except Exception:
+                    df.columns = [f"{c[0]}_{c[1]}" for c in df.columns]
+        elif df.columns.nlevels == 2:
+            try:
+                if value_col in df.columns.get_level_values(1):
+                    df = df.xs(value_col, level=1, axis=1)
+                elif value_col in df.columns.get_level_values(0):
+                    df = df.xs(value_col, level=0, axis=1)
+                else:
+                    df.columns = [str(c[0]) for c in df.columns]
+            except Exception:
+                df.columns = [str(c[0]) for c in df.columns]
+
     # Resolve date column if already in DataFrame
     if "trade_date" not in df.columns:
         for col in DATE_CANDIDATES:
@@ -144,13 +166,6 @@ def pivoted_to_long(frame: pd.DataFrame | None, *, value_col: str = "close_price
             if col in df.columns:
                 df = df.rename(columns={col: "trade_date"})
                 break
-
-    # Case 3: MultiIndex columns (symbol, field)
-    if isinstance(df.columns, pd.MultiIndex):
-        try:
-            df = df.xs(value_col, level="field", axis=1)
-        except KeyError:
-            pass
 
     # Case 2: columns are ticker names -> melt to long
     if "symbol" not in df.columns and value_col not in df.columns:

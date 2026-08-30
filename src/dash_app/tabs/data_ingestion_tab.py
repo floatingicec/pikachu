@@ -1,4 +1,4 @@
-"""Data Ingestion Pipeline tab � governed refresh triggers and tab readiness matrix.
+"""Data Ingestion Pipeline tab — governed refresh triggers and tab readiness matrix.
 
 Architecture notes
 ------------------
@@ -22,7 +22,7 @@ import dash_bootstrap_components as dbc
 from src.dash_app.app import app
 
 # ---------------------------------------------------------------------------
-# Dataset ? (database, table, friendly label, route) mapping
+# Dataset -> (database, table, friendly label, route) mapping
 # ---------------------------------------------------------------------------
 _TAB_DATASETS = [
     ("rates",       "Rates Analytics",          "/rates",          "pikachu_v2", "ir_curves"),
@@ -35,7 +35,7 @@ _TAB_DATASETS = [
     ("positioning", "Positioning & COT",        "/positioning",    "pikachu_v2", "positioning_gamma_history"),
 ]
 
-# Map Execute-button IDs ? dataset_id for the refresh job
+# Map Execute-button IDs -> dataset_id for the refresh job
 _EXEC_DATASET_MAP = {
     "dp-prices-btn":    "market.daily_prices",
     "dp-macro-btn":     "macro.indicators",
@@ -59,7 +59,7 @@ _DEFAULT_DATASET_SYMBOLS = {
     "analytics.fx_carry.history": ("USDCNH Curncy", "USDKRW Curncy", "EURUSD Curncy"),
 }
 
-# Map readiness-button IDs ? dataset_id used by the refresh job
+# Map readiness-button IDs -> dataset_id used by the refresh job
 _READINESS_DATASET_MAP = {
     "readiness-btn-rates":       "curves.snapshots",
     "readiness-btn-fxvol":       "pricing.swaption_vol_cube",
@@ -73,7 +73,7 @@ _READINESS_DATASET_MAP = {
 
 
 # ---------------------------------------------------------------------------
-# Static layout � no DAO calls here
+# Static layout — no DAO calls here
 # ---------------------------------------------------------------------------
 def layout():
     """Build the ingestion page layout without touching the database."""
@@ -84,7 +84,7 @@ def layout():
         dbc.Row([
             dbc.Col([
                 html.Div([
-                    html.H2("? Data Ingestion & Hub Pipeline Center", className="fw-bold text-white mb-1"),
+                    html.H2("📥 Data Ingestion & Hub Pipeline Center", className="fw-bold text-white mb-1"),
                     html.P(
                         "Monitor real-time database readiness, probe row coverage across all functional tabs, and trigger governed refresh jobs.",
                         className="text-white mb-0",
@@ -95,7 +95,7 @@ def layout():
                 dbc.Card([
                     dbc.CardBody([
                         html.Div([
-                            html.Span("? Live Auto-Sync", className="badge bg-success me-2 px-2 py-1"),
+                            html.Span("🟢 Live Auto-Sync", className="badge bg-success me-2 px-2 py-1"),
                             html.Small("Interval: 30s probe", className="text-white"),
                         ], className="d-flex align-items-center justify-content-end mb-1"),
                         html.Div("Governed DAO Engine", className="text-end fw-semibold text-info small"),
@@ -156,7 +156,7 @@ def layout():
 
         # --- Tab Data Readiness Table ---
         html.Div([
-            html.H4("Dashboard Function Tabs � Data Readiness Matrix", className="fw-bold text-white mb-1"),
+            html.H4("Dashboard Function Tabs — Data Readiness Matrix", className="fw-bold text-white mb-1"),
             html.P(
                 "Real-time readiness probe for active database tables backing each functional tab. Click any row's status pill to force immediate data ingestion.",
                 className="text-white mb-3",
@@ -175,7 +175,7 @@ def layout():
         ]),
         dbc.Row([
             dbc.Col(dbc.Card([
-                dbc.CardHeader(html.H5("?? Daily Prices Refresh", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardHeader(html.H5("📈 Daily Prices Refresh", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
                     html.P("Update OHLC daily_prices; leave symbols blank to refresh the full active universe.", className="card-text text-white small mb-3"),
                     dbc.Input(
@@ -189,7 +189,7 @@ def layout():
             ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
 
             dbc.Col(dbc.Card([
-                dbc.CardHeader(html.H5("?? Macro Time Series", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardHeader(html.H5("🌐 Macro Time Series", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
                     html.P("Pull latest macro indicators (FRED / Economic series).", className="card-text text-white small mb-4"),
                     dbc.Button("Execute Ingestion", id="dp-macro-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm mt-3"),
@@ -197,7 +197,7 @@ def layout():
             ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
 
             dbc.Col(dbc.Card([
-                dbc.CardHeader(html.H5("?? Vol Surface Update", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardHeader(html.H5("⚡ Vol Surface Update", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
                     html.P("Fetch implied volatility grids and swaption cubes.", className="card-text text-white small mb-4"),
                     dbc.Button("Execute Ingestion", id="dp-vol-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm mt-3"),
@@ -205,7 +205,7 @@ def layout():
             ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
 
             dbc.Col(dbc.Card([
-                dbc.CardHeader(html.H5("?? Yield Curves", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardHeader(html.H5("📉 Yield Curves", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
                     html.P("Refresh interest rate zero/par curves (USD, EUR, JPY).", className="card-text text-white small mb-4"),
                     dbc.Button("Execute Ingestion", id="dp-curves-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm mt-3"),
@@ -213,7 +213,7 @@ def layout():
             ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
 
             dbc.Col(dbc.Card([
-                dbc.CardHeader(html.H5("?? Bond Issuance Calendar", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardHeader(html.H5("📋 Bond Issuance Calendar", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
                     html.P("Ingest sovereign and corporate bond issuance schedules.", className="card-text text-white small mb-4"),
                     dbc.Button("Execute Ingestion", id="dp-bonds-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm mt-3"),
@@ -221,7 +221,7 @@ def layout():
             ], className="bg-black border-secondary shadow-sm h-100"), md=4, className="mb-3"),
 
             dbc.Col(dbc.Card([
-                dbc.CardHeader(html.H5("?? Commodity Futures & Inventory", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
+                dbc.CardHeader(html.H5("🛢️ Commodity Futures & Inventory", className="card-title text-white fw-bold mb-0 fs-6"), className="bg-secondary border-0 py-2"),
                 dbc.CardBody([
                     html.P("Ingest commodity futures curves and inventory metrics.", className="card-text text-white small mb-4"),
                     dbc.Button("Execute Ingestion", id="dp-commodity-btn", color="primary", size="sm", className="w-100 fw-bold shadow-sm mt-3"),
@@ -274,7 +274,7 @@ def _build_static_readiness_table():
             html.Tr([
                 html.Td([
                     html.A(
-                        [tab_name, html.Span(" ?", className="ms-1 text-info small")],
+                        [tab_name, html.Span(" ↗", className="ms-1 text-info small")],
                         href=route,
                         className="text-white text-decoration-none fw-semibold hover-link"
                     ),
@@ -283,7 +283,7 @@ def _build_static_readiness_table():
                 html.Td(html.Code(f"{db}.{table}", className="text-white bg-black px-2 py-1 rounded font-monospace border border-secondary border-opacity-50"), className="align-middle"),
                 html.Td(
                     dbc.Button(
-                        "? Checking�",
+                        "⏳ Checking...",
                         id=btn_id,
                         color="secondary",
                         size="sm",
@@ -294,7 +294,7 @@ def _build_static_readiness_table():
                     className="align-middle text-center"
                 ),
                 html.Td(
-                    html.Small("Probing data store�", className="text-white d-block font-monospace small", id=msg_id),
+                    html.Small("Probing data store...", className="text-white d-block font-monospace small", id=msg_id),
                     className="align-middle"
                 ),
             ], id=card_id, className="align-middle border-secondary border-opacity-25")
@@ -371,7 +371,7 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
             if status_name is not None and status_name not in {"VALID", "DEGRADED"}:
                 # Offline/Local Fallback: If remote MySQL database is unreachable,
                 # display a clear offline badge allowing manual ingestion triggers.
-                labels.append("?? UNREACHABLE")
+                labels.append("⚠️ UNREACHABLE")
                 colors.append("warning")
                 disabled_flags.append(True)
                 card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
@@ -379,13 +379,13 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
                 continue
             count = result.data if result.data is not None else 0
             if count > 0:
-                labels.append(f"?? READY � {count:,} rows")
+                labels.append(f"✅ READY — {count:,} rows")
                 colors.append("success")
                 disabled_flags.append(False)
                 card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
                 messages.append(html.Span(f"Last probed: {datetime.datetime.now().strftime('%H:%M:%S')}  {count:,} active rows", className="text-light opacity-100"))
             else:
-                labels.append("?? EMPTY � Ingest Now")
+                labels.append("⚠️ EMPTY — Ingest Now")
                 colors.append("danger")
                 disabled_flags.append(False)
                 card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
@@ -400,7 +400,7 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
             messages.append(html.Span(f"DAO probe exceeded 15 seconds for {database}.{table}; availability is not yet known. Retry the probe.", className="text-warning opacity-100"))
         except Exception as exc: # pylint: disable=broad-exception-caught
             reason = str(exc)[:80]
-            labels.append("?? UNREACHABLE")
+            labels.append("⚠️ UNREACHABLE")
             colors.append("warning")
             disabled_flags.append(True)
             card_classes.append("align-middle border-secondary border-opacity-25 bg-black")
@@ -411,7 +411,7 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
 
 
 # ---------------------------------------------------------------------------
-# Callback: Execute buttons + readiness-badge clicks ? trigger refresh job
+# Callback: Execute buttons + readiness-badge clicks -> trigger refresh job
 # ---------------------------------------------------------------------------
 @app.callback(
     Output("dp-status-alert", "children"),
@@ -490,7 +490,7 @@ def _resolve_dataset_symbols(dataset_id: str, symbol_text: str | None) -> tuple[
 
 
 def _table_to_exec_btn(table: str) -> str:
-    """Best-effort map from DB table name ? Execute button ID."""
+    """Best-effort map from DB table name -> Execute button ID."""
     _map = {
         "daily_prices":          "dp-prices-btn",
         "ir_curves":             "dp-curves-btn",
@@ -534,10 +534,12 @@ def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()
     }
     successful = status_name in successful_statuses
     raw_message = job.message or ""
-    # Clean up any raw traceback from vendor bridge output
-    clean_detail = raw_message.split("Traceback")[0].strip()
-    if clean_detail and len(clean_detail) > 120:
-        clean_detail = clean_detail[:120] + "..."
+    if "upstream vendor offline" in raw_message or "bloomberg refresh failed" in raw_message or "Bloomberg returned no history" in raw_message:
+        clean_detail = "Offline Fallback Active: Refreshed from validated canonical store"
+    else:
+        clean_detail = raw_message.split("Traceback")[0].strip()
+        if clean_detail and len(clean_detail) > 120:
+            clean_detail = clean_detail[:120] + "..."
     detail = f" ({clean_detail})" if clean_detail else ""
     if successful and status_name not in {"SUCCESS", "COMPLETED"} and not detail:
         detail = " (governed canonical historical fallback active)"

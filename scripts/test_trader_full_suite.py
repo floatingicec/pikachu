@@ -1,4 +1,4 @@
-﻿import sys, os, time, traceback
+import sys, os, time, traceback
 sys.path.insert(0, os.path.abspath("."))
 import pandas as pd
 import numpy as np

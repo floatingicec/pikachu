@@ -328,7 +328,8 @@ def render_portfolio_tab():
                     system_prompt = "You are a portfolio management AI analyst. Evaluate the market news against the current portfolio positions and provide a concise, bulleted Impact Alert summarizing risks and recommended actions."
                     user_prompt = f"News: {news_input}\n\nCurrent Positions:\n{positions_str}"
                     
-                    config = ProviderConfig(provider="openai", model="gpt-4o")
+                    from src.core.llm_profiles import get_active_profile, profile_to_provider_config
+                    config = profile_to_provider_config(get_active_profile())
                     messages = [
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt}

@@ -1,4 +1,4 @@
-﻿import inspect
+import inspect
 from types import SimpleNamespace
 
 import pandas as pd

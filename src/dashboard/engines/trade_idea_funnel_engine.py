@@ -484,16 +484,19 @@ class TradeIdeaFunnelEngine:
         """Load active candidates from the database."""
         try:
             from src.core.trade_ideas_db import load_active_candidates
-            return load_active_candidates()
+            df = load_active_candidates()
+            if df is not None and not df.empty:
+                return df
         except Exception as e:
             logging.getLogger(__name__).error(f"Failed to load ideas from DB: {e}")
-            return pd.DataFrame(columns=cls.CANDIDATE_COLUMNS)
+        return pd.DataFrame(columns=cls.CANDIDATE_COLUMNS)
 
     @classmethod
     def candidate_to_scenario_prefill(cls, candidate: dict[str, Any]) -> dict[str, str]:
         """Translate asset-specific actions into the Scenario Planner's directions."""
         name = str(candidate["Candidate"])
         instrument, action = name.rsplit(" ", maxsplit=1)
+        action_clean = action.upper().strip()
         direction = {
             "LONG": "LONG",
             "SHORT": "SHORT",
@@ -501,7 +504,9 @@ class TradeIdeaFunnelEngine:
             "PAY": "SHORT",
             "STEEPENER": "LONG",
             "FLATTENER": "SHORT",
-        }.get(action, "LONG")
+            "CARRY": "LONG",
+            "RV": "LONG",
+        }.get(action_clean, "LONG")
         return {
             "idea_name": name,
             "idea_ticker": instrument,

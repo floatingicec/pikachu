@@ -70,19 +70,24 @@ The DAO provides a single, governed facade (`from src.data import dao`) enforcin
 
 #### Access Policies (`AccessPolicy`)
 1. **`ANALYSIS`** *(Default)*: Reads from local canonical database. If data is stale, attaches warnings without blocking UI.
-2. **`INTERACTIVE`**: High-speed local read. Skips provider fetches (`INTERACTIVE_FETCH_BLOCKED`).
-3. **`BACKTEST`**: Point-in-time snapshot reads enforcing immutable data reproducibility.
-4. **`LIVE`**: Forces live upstream provider queries.
+2. **`INTERACTIVE`**: High-speed local read. Bounded attempt to refresh stale data with visible degradation warnings.
+3. **`BACKTEST`**: Point-in-time snapshot reads enforcing immutable data reproducibility with `snapshot_id` or `knowledge_cutoff`.
+4. **`LIVE`**: Forces live upstream provider queries bypassing local cache.
+5. **`ADMIN_EDIT`**: Audited manual corrections producing new versioned canonical records without modifying raw Parquet.
 
 #### Data Staleness & Quality Governance (`src/data/access/query.py`)
-- **Staleness Target**: Evaluated against `contract.freshness_target_seconds` (e.g., 24 hours).
+- **Staleness Target**: Evaluated against `contract.freshness_target_seconds` (e.g., 26 hours for daily prices).
 - **Quality Status**: When data age exceeds freshness target:
-  - Attach `DataWarning(code="STALE_MARKET_DATA", message="Market data is stale (X days old...)")`.
+  - Attach `DataWarning(code="STALE_MARKET_DATA", message="Market data is stale (X days old, exceeding SLA target of Yh).")`.
   - Set `DataResult.status = DataStatus.DEGRADED`.
+- **Fallback Usability Limit**: Stale data is accepted as fallback only if $\text{age} \le \text{contract.maximum\_usable\_age\_seconds}$. Beyond this limit, data is rejected as `DataStatus.UNAVAILABLE`.
+- **Zero-Mock Policy**: `MariaDBMarketStore` strictly enforces zero fabricated mock ticks. On storage absence or provider outage, the DAO returns `DataStatus.UNAVAILABLE` with explanatory `DataWarning` rather than pseudo-random hash ticks.
+- **Foreign Symbol Isolation**: `QueryCoordinator._public_history` strictly isolates requested symbols. If a symbol is missing from the canonical store, it returns a structured empty DataFrame rather than falling back to unrelated assets.
 
 #### Macro & Central Bank Governance Datasets
 - **`macro.taylor.inputs.latest_all`**: Returns live point-in-time policy rates, inflation metrics, neutral real rates ($r^*$), and output gaps across 19 global economies.
-- **Data Source Ground Truth**: 100% database-driven, extracting short rates from `curve_objects` (1M OIS/IRS fixings) and `daily_prices` (`FEDL01 Index`, `CNRR007 Index`), combined with Bloomberg CPI and GDP metrics from `macro_data.macro_data`.
+- **Data Source Ground Truth**: 100% database-driven, extracting short rates from `curve_objects` (1M OIS/IRS fixings) and `daily_prices` (`FEDL01 Index`, `CNRR007 Index`), combined with Bloomberg CPI and GDP metrics from `macro_data`.
+- **Schema Uniformity**: All analytical dataset SQL queries in `src/data/access/datasets.py` operate against standard unqualified table names in the active database connection (`pikachu_v2`), eliminating hardcoded `riskv.*` or `CFETS.*` schema assumptions.
 
 ### 3.3 Canonical Symbology & Ticker Normalization Specification (`src/data/access/reference.py`)
 
@@ -92,6 +97,7 @@ The Unified DAO enforces the **Single Canonical Identifier Principle**:
                          [Incoming Query Formats]
              ┌─────────────────────┬─────────────────────┐
              │   Shorthand: USDJPY │   Slash: USD/JPY    │
+             │   Equity ETF: SPY   │   Bond Yield: US10Y │
              └──────────┬──────────┴──────────┬──────────┘
                         │                     │
                         ▼                     ▼
@@ -99,6 +105,7 @@ The Unified DAO enforces the **Single Canonical Identifier Principle**:
           │     DAO Reference Resolver (reference.py)       │
           │  Maps all aliases to ONE Canonical Storage Key  │
           │             "USDJPY" ──► "USDJPY Curncy"        │
+          │             "SPY"    ──► "SPY US Equity"        │
           │             "SPX"    ──► "SPX Index"            │
           │             "US10Y"  ──► "USGG10YR Index"       │
           └────────────────────────┬────────────────────────┘
@@ -116,9 +123,10 @@ The Unified DAO enforces the **Single Canonical Identifier Principle**:
              └───────────────────────────────────────────┘
 ```
 
-1. **One Canonical Identifier per Instrument**: Storage tables (`daily_prices`) store fully qualified symbols (e.g. `USDJPY Curncy`, `SPX Index`, `FEDL01 Index`, `USGG10YR Index`).
-2. **Transparent Ingress Normalization**: Callers may query using standard aliases (`USDJPY`, `USD/JPY`, `SPX`, `VIX`, `DXY`, `XAU`, `US10Y`, `FED_RATE`), and `ReferenceService` normalizes them automatically before SQL dispatch.
-3. **Egress Column Preservation**: The returned `DataResult[pd.DataFrame]` renames columns back to the caller's requested symbol names, preventing `KeyError` in client strategies and backtesting models.
+1. **One Canonical Identifier per Instrument**: Storage tables (`daily_prices`) store fully qualified symbols (e.g. `USDJPY Curncy`, `SPY US Equity`, `SPX Index`, `FEDL01 Index`, `USGG10YR Index`).
+2. **Transparent Ingress Normalization**: Callers may query using standard aliases (`USDJPY`, `USD/JPY`, `SPY`, `QQQ`, `GLD`, `TLT`, `SPX`, `VIX`, `DXY`, `XAU`, `US10Y`, `FED_RATE`), and `ReferenceService` normalizes them automatically before SQL dispatch.
+3. **Strict ISO Currency Whitelisting**: 3-letter strings are checked against an authoritative `ISO_CURRENCY_CODES` whitelist before assigning `Curncy` yellow keys, preventing equity tickers (e.g., `SPY`, `QQQ`, `GLD`, `TLT`) from being falsely converted to currencies.
+4. **Egress Column Preservation**: The returned `DataResult[pd.DataFrame]` renames columns back to the caller's requested symbol names, preventing `KeyError` in client strategies and backtesting models.
 
 
 ### 3.4 Governed Universes Specification (`config/data/universes.json` / `json/universes.json`)
@@ -264,7 +272,89 @@ The Copilot emits structured `UIAction` payloads (`navigate`, `filter`, `chart`,
 
 ---
 
-## 7. Step-by-Step System Rebuild Instructions
+## 7. Institutional Sell-Side Research RAG & Macro Intelligence Portal (`src/rag/`)
+
+The platform integrates an institutional-grade multi-modal research intelligence engine designed to parse, synthesize, and value trade ideas and central bank rhetoric from major sell-side investment bank publications (J.P. Morgan, Goldman Sachs, Morgan Stanley, BNP Paribas, Citi, Minsheng).
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│                   INSTITUTIONAL RAG PIPELINE                           │
+├───────────────────────────────────┬────────────────────────────────────┤
+│ Component                         │ Role & File Target                 │
+├───────────────────────────────────┼────────────────────────────────────┤
+│ Zero-Latency Sidecar Store        │ `src/rag/storage/sidecar_store.py` │
+│ Pydantic Schemas & Abstention     │ `src/rag/schemas/trade_ideas.py`   │
+│ Quantitative Trade Normalizer     │ `src/rag/normalizers/`             │
+│ Unified DAO MTM Valuation Engine  │ `src/rag/valuation/mtm_engine.py`  │
+│ 2-Tier CB Hawk/Dove Classifier    │ `src/rag/scorers/hawk_dove_cascade`│
+│ Hybrid Search & RRF with Decay    │ `src/rag/retrieval/hybrid_search.py`│
+│ Research RAG Dash Portal          │ `src/dash_app/tabs/research_rag_tab`│
+└───────────────────────────────────┴────────────────────────────────────┘
+```
+
+### 7.1 Multi-Modal Sidecars & Zero-Latency Metadata (`src/rag/storage/sidecar_store.py`)
+- Standardized directory layout: `data/processed/<DocID>/` with `<DocID>_source.md`, `sidecar.json`, and extracted chart figures (`figures/`).
+- In-memory sidecar catalog providing sub-millisecond document metadata lookups, dealer attribution, macro theme filtering, and trade idea indexing.
+
+### 7.2 Strict Schema Validation & Abstention Gates (`src/rag/schemas/`)
+- **`TradeIdeaSchema`**: Enforces strict quantitative fields: `ticker`, `direction`, `asset_class`, `instrument_type`, `entry_level`, `target_level`, `stop_loss`, `horizon_months`, `confidence_score` ($0.0 - 1.0$), and `catalysts`.
+- **Abstention Gate**: If document text contains ambiguous or non-actionable commentary, the extraction engine returns an empty trade list with an abstention flag (`ABSTAIN_LOW_CONFIDENCE`), eliminating hallucinated phantom trades.
+
+### 7.3 Quantitative Trade Normalizer & Unified DAO Pricing (`src/rag/normalizers/` & `src/rag/valuation/`)
+- Zero proprietary Amadis dependencies — 100% unified with canonical `src.data.dao`.
+- **FX Forward Outrights**: Prices forward contracts via dual discount curves: $F(t,T) = S_t \times \frac{DF_f(T)}{DF_d(T)}$.
+- **FX Options**: Prices European calls and puts with exact Garman-Kohlhagen closed-form formulas and computes analytical Delta sensitivities.
+- **Interest Rate Swaps (IRS)**: Calculates net present value (NPV) across fixed and floating legs using par swap forward rates and zero-coupon discount curves.
+- **Live MTM Blotter**: Real-time portfolio revaluation computing Mark-to-Market PnL, % return, distance to target/stop, and risk-weighted exposure.
+
+### 7.4 2-Tier Central Bank Hawk/Dove Cascade Classifier (`src/rag/scorers/`)
+- **Tier 1 (Heuristic Lexicon Scorer)**: Instant deterministic frequency scoring of hawkish vs dovish terms across central bank transcripts.
+- **Tier 2 (Active LLM Arbiter)**: Transparent escalation to the active primary AI engine when heuristic polarity is ambiguous ($|S| < 0.20$) or conflicting across sections.
+- **Dual-Linked UI**: Live classifier available under `ANALYSIS: MACRO CONTEXT` (`/cb-policy`) and integrated directly within the Research Portal (`/research-rag`).
+
+### 7.5 Hybrid Retrieval, RRF Ranking & Recency Decay (`src/rag/retrieval/`)
+- **Reciprocal Rank Fusion (RRF $k=60$)**: Merges dense semantic vector embeddings with sparse BM25 keyword matching for optimal financial nomenclature retrieval.
+- **Exponential Half-Life Recency Decay**: $\text{Score} = \text{RRF} \times \exp\left( - \frac{\ln(2) \cdot \Delta t}{90\text{ days}} \right)$, prioritizing recent dealer research while preserving foundational thematic papers.
+
+---
+
+## 8. Two-Tier Active & Backup Model Management & Failover (`src/core/`)
+
+The platform implements an institutional **Two-Tier AI Model Management and Resilient Failover Architecture** ensuring zero downtime during API disruptions.
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│                   ACTIVE & BACKUP AI GOVERNANCE                        │
+├───────────────────────────────────┬────────────────────────────────────┤
+│ Component                         │ Role & File Target                 │
+├───────────────────────────────────┼────────────────────────────────────┤
+│ Profile Model Registry & API      │ `src/core/llm_profiles.py`         │
+│ Profile Storage Configuration     │ `config/llm_profiles.json`         │
+│ Model Manager UI & Ping Probes    │ `src/dash_app/tabs/llm_profiles_tab`│
+│ Agent Execution Failover Handler  │ `src/core/llm_agent.py`            │
+│ Copilot State Machine Failover    │ `src/core/copilot_graph.py`        │
+│ LangGraph Workflow Failover       │ `src/core/agent_graph.py`          │
+│ Vision Multimodal Failover        │ `src/dash_app/tabs/vision_quant_tab`│
+└───────────────────────────────────┴────────────────────────────────────┘
+```
+
+### 8.1 Dual-Tier Assignment & Catalog Hierarchy
+- **`⭐ Active Profile` (`is_default: true`)**: The platform-wide primary engine. All agent graphs, Copilot sessions, macro syntheses, and vision tabs default to this engine.
+- **`🛡️ Backup Profile` (`is_backup: true`)**: The user-designated fallback engine. If the primary engine encounters a timeout (504), rate limit (429), or authentication error, the runner automatically redirects execution to the backup engine.
+- **Catalog Ordering Hierarchy**:
+  1. `Priority 0`: Active Profile (Gold Star ⭐)
+  2. `Priority 1`: Backup Profile (Blue Shield 🛡️)
+  3. `Priority 2`: Operational / Ready with configured credentials (Green Dot 🟢)
+  4. `Priority 3`: Unconfigured Profiles (White Dot ⚪)
+
+### 8.2 Interactive Model Management UI
+- **Live KPI Dashboard**: Visual status indicators for Active Engine, Backup Failover, Total Profiles, and Environment API Keys.
+- **Card Actions**: Instant assignment via `⭐ Set Active` and `🛡️ Set Backup` buttons with automatic mutual exclusion and disk persistence.
+- **Diagnostic Probes**: Single-click connection latency testing and live `/models` endpoint discovery.
+
+---
+
+## 9. Step-by-Step System Rebuild Instructions
 
 To rebuild the platform from scratch:
 
@@ -275,19 +365,24 @@ python -m venv .venv312
 .\.venv312\Scripts\Activate.ps1
 
 # 2. Install Core Dependencies
-pip install QuantLib pandas numpy scipy plotly dash dash-bootstrap-components dash-mantine-components langchain-core langchain-openai langgraph pytest pydantic-settings
+pip install QuantLib pandas numpy scipy plotly dash dash-bootstrap-components dash-mantine-components dash-iconify langchain-core langchain-openai langgraph pytest pydantic-settings
 ```
 
 ### Step 2: Source Code Assembly Order
-1. **Core Settings & OMS**: Implement `src/core/settings.py` and `src/core/oms.py`.
+1. **Core Settings, Profiles & OMS**: Implement `src/core/settings.py`, `src/core/llm_profiles.py`, and `src/core/oms.py`.
 2. **DAO Data Layer**: Implement `src/data/access/types.py`, `src/data/access/query.py`, and `src/data/access/facade.py`.
 3. **QuantLib Pricing Layer**: Implement `src/pricing/ql_opt.py` and `src/pricing/options_scanner.py`.
-4. **Portfolio Backtesting Engine**: Implement `src/backtest/portfolio_backtester.py` and `src/backtest/engine.py`.
-5. **AI Copilot & UI Tools**: Implement `src/core/copilot_graph.py`, `src/core/llm_tools.py`, and `src/core/copilot_ui_tools.py`.
-6. **Dash UI & Engine Adapters**: Implement `src/dashboard/engines/` and `src/dash_app/tabs/`.
+4. **Institutional RAG & Valuation Layer**: Implement `src/rag/storage/`, `src/rag/schemas/`, `src/rag/normalizers/`, and `src/rag/valuation/`.
+5. **Portfolio Backtesting Engine**: Implement `src/backtest/portfolio_backtester.py` and `src/backtest/engine.py`.
+6. **AI Copilot & UI Tools**: Implement `src/core/copilot_graph.py`, `src/core/llm_tools.py`, and `src/core/copilot_ui_tools.py`.
+7. **Dash UI & Engine Adapters**: Implement `src/dash_app/tabs/` (including `research_rag_tab.py`, `cb_policy_tab.py`, and `llm_profiles_tab.py`).
 
 ### Step 3: Verification Test Execution
-Run the full pytest suite to verify all engines:
+Run the verification test suites:
 ```powershell
-.\.venv312\Scripts\python.exe -m pytest tests/backtest/ tests/data/ tests/pricing/ tests/core/
+# Active & Backup AI profile verification
+.\.venv312\Scripts\python.exe u:\PythonN\run_profile_tests.py
+
+# Full Institutional RAG & DAO test suite
+.\.venv312\Scripts\python.exe u:\PythonN\run_rag_tests.py
 ```

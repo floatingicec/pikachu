@@ -228,11 +228,11 @@ def run_saccr(n_clicks, rows):
     portfolio = calc_saccr_portfolio(trades)
     
     metrics = dbc.Row([
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total RC"), html.H4(f"{portfolio.total_rc:.4f}")]))),
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total PFE"), html.H4(f"{portfolio.total_pfe:.4f}")]))),
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total EAD"), html.H4(f"{portfolio.total_ead:.4f}")]))),
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Capital"), html.H4(f"{portfolio.total_capital:.4f}")]))),
-    ])
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Replacement Cost (RC)"), html.H4(f"${portfolio.total_rc:,.2f}M", className="text-primary"), html.Small("Net MTM - Collateral", className="text-muted")]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Potential Future Exp (PFE)"), html.H4(f"${portfolio.total_pfe:,.2f}M", className="text-info"), html.Small("Multiplier × AddOn (SF=4%)", className="text-muted")]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Exposure at Default (EAD)"), html.H4(f"${portfolio.total_ead:,.2f}M", className="text-warning"), html.Small("α × (RC + PFE) | α=1.4", className="text-muted")]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Basel III Capital Charge"), html.H4(f"${portfolio.total_capital:,.2f}M", className="text-success"), html.Small("EAD × RW × 8% Minimum", className="text-muted")]))),
+    ], className="mb-4")
     
     df_saccr = pd.DataFrame(saccr_results_to_dicts(portfolio.trades))
     table = dash_table.DataTable(

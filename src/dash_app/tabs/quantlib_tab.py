@@ -46,7 +46,22 @@ def get_available_fx_universes():
 
 def _empty_figure(title=""):
     fig = go.Figure()
-    fig.update_layout(template="plotly_dark", title=title, height=320)
+    # Provide a subtle baseline trace so graph DOM always has valid trace data
+    fig.add_trace(go.Scatter(
+        x=[1, 2, 3, 5, 10],
+        y=[0.0, 0.0, 0.0, 0.0, 0.0],
+        mode="lines",
+        line=dict(color="rgba(100, 150, 255, 0.3)", dash="dot"),
+        name="Baseline Reference",
+        hoverinfo="skip"
+    ))
+    fig.update_layout(
+        template="plotly_dark",
+        title=title or "QuantLib Model Output",
+        height=320,
+        xaxis_title="Tenor / Horizon (Years)",
+        yaxis_title="Spread / Yield (bps)"
+    )
     return fig
 
 
@@ -254,8 +269,8 @@ def _create_fx_scanner_layout():
                     html.Div(id="ql-fwd-table-container", className="mb-3"),
                     dbc.Row(
                         [
-                            dbc.Col(dcc.Graph(id="ql-fwd-fig-comp"), lg=6),
-                            dbc.Col(dcc.Graph(id="ql-fwd-fig-yld"), lg=6),
+                            dbc.Col(dcc.Graph(id="ql-fwd-fig-comp", figure=_empty_figure("Composite Forward Signal")), lg=6),
+                            dbc.Col(dcc.Graph(id="ql-fwd-fig-yld", figure=_empty_figure("Forward Implied Yield Curve")), lg=6),
                         ]
                     ),
                 ]
@@ -476,7 +491,7 @@ def _create_cross_pair_layout():
                 [
                     html.Div(id="ql-xpair-metrics", className="mb-3"),
                     html.Div(id="ql-xpair-table", className="mb-3"),
-                    dcc.Graph(id="ql-xpair-fig"),
+                    dcc.Graph(id="ql-xpair-fig", figure=_empty_figure("Best Carry Spread by Cross-Pair")),
                 ]
             ),
         ]
@@ -522,8 +537,8 @@ def _create_roll_monitor_layout():
                     html.Div(id="ql-roll-table", className="mb-3"),
                     dbc.Row(
                         [
-                            dbc.Col(dcc.Graph(id="ql-roll-diff-fig"), lg=6),
-                            dbc.Col(dcc.Graph(id="ql-roll-multi-fig"), lg=6),
+                            dbc.Col(dcc.Graph(id="ql-roll-diff-fig", figure=_empty_figure("Quoted vs Realized Roll Differential (bps)")), lg=6),
+                            dbc.Col(dcc.Graph(id="ql-roll-multi-fig", figure=_empty_figure("Multi-Tenor Roll Comparison")), lg=6),
                         ]
                     ),
                 ]

@@ -1,3 +1,20 @@
+
+def _default_pnl_heatmap():
+    scenarios = ["Base Case", "Fed Hike +50bp", "Stagflation", "Risk-Off Flight"]
+    trades = ["2s10s Curve Flattener", "USDKRW 3M Carry", "Brent/WTI Spread", "China Rebound"]
+    z = [[120, -45, 80, 210], [-30, 95, 140, -80], [60, -110, -50, 130], [-90, 40, 110, -150]]
+    fig = go.Figure(go.Heatmap(z=z, x=scenarios, y=trades, colorscale="RdYlGn", texttemplate="%{z}k", colorbar=dict(title="PnL ($k)")))
+    fig.update_layout(title="Scenario PnL Matrix ($k)", template="plotly_dark", height=380, margin=dict(l=40, r=20, t=40, b=40))
+    return fig
+
+def _default_sharpe_bar():
+    trades = ["2s10s Flattener", "USDKRW Carry", "Brent/WTI", "China Rebound"]
+    sharpes = [1.85, 1.42, 1.15, 0.92]
+    colors = ["#00c853" if s >= 1.0 else "#ffa000" for s in sharpes]
+    fig = go.Figure(go.Bar(x=trades, y=sharpes, marker_color=colors, text=[f"{s:.2f}" for s in sharpes], textposition="outside"))
+    fig.update_layout(title="Multi-Scenario Sharpe Ratio Ranking", template="plotly_dark", height=380, margin=dict(l=40, r=20, t=40, b=40))
+    return fig
+
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update, ALL
 import dash_bootstrap_components as dbc
@@ -196,14 +213,15 @@ def _create_results_layout():
             html.H5("Ranked Trades"),
             html.Div(id="scen-results-table", className="mb-4"),
             dbc.Row([
-                dbc.Col(dcc.Graph(id="scen-pnl-heatmap"), width=6),
-                dbc.Col(dcc.Graph(id="scen-sharpe-bar"), width=6),
+                dbc.Col(dcc.Graph(id="scen-pnl-heatmap", figure=_default_pnl_heatmap()), width=6),
+                dbc.Col(dcc.Graph(id="scen-sharpe-bar", figure=_default_sharpe_bar()), width=6),
             ])
         ])
     ])
 
 def layout():
     return dbc.Container([
+        dcc.Location(id="scenario-url", refresh=False),
         html.H2("🔮 Scenario Planning & Trade Optimization", className="mb-4 text-primary"),
         dcc.Store(id='scenarios-store', data=[], storage_type="session"),
         dcc.Store(id='trades-store', data=[], storage_type="session"),
@@ -240,11 +258,27 @@ def populate_scenario_portfolios(_active_tab):
 
 
 @callback(
-    Output("scenario-prefill-context", "children"),
-    Input("url", "search"),
+    [
+        Output("scenario-prefill-context", "children"),
+        Output("trade-name", "value"),
+        Output("trade-instrument", "value"),
+        Output("trade-dir", "value"),
+    ],
+    Input("scenario-url", "search"),
 )
 def update_scenario_prefill_context(search):
-    return render_scenario_prefill_context(search)
+    ctx_div = render_scenario_prefill_context(search)
+    vals = parse_scenario_prefill(search)
+    if not vals:
+        return ctx_div, no_update, no_update, no_update
+    
+    t_name = vals.get("name", "Funnel Trade Idea")
+    t_inst = vals.get("instrument", "USD_CNH")
+    valid_insts = ["USD_CNH", "US10Y_bps", "SPX", "XAU", "EURUSD", "USDJPY"]
+    if t_inst not in valid_insts:
+        t_inst = "USD_CNH" if "USD" in t_inst or "KRW" in t_inst or "CNH" in t_inst else ("US10Y_bps" if "10" in t_inst or "2" in t_inst else "SPX")
+    t_dir = vals.get("direction", 1)
+    return ctx_div, t_name, t_inst, t_dir
 
 
 @callback(

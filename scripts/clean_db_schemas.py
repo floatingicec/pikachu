@@ -1,4 +1,4 @@
-﻿"""
+"""
 clean_db_schemas.py — Database Schema Cleanup and Deduplication Utility.
 
 Audits MariaDB/MySQL databases (daily_data, minute_data, pikachu_v2, CFETS, riskv):

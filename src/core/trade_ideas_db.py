@@ -65,6 +65,11 @@ def init_db() -> None:
     except Exception as e:
         logger.error(f"Failed to initialize trade_idea_candidates table: {e}")
 
+try:
+    init_db()
+except Exception:
+    pass
+
 def save_candidates(df: pd.DataFrame) -> None:
     """Save new candidates to the database. Updates existing candidates by candidate + source."""
     if df.empty:

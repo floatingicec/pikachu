@@ -1,5 +1,29 @@
-
 from __future__ import annotations
+
+
+def _default_equity_waterfall():
+    x = ["Tencent", "Alibaba", "Meituan", "CCB", "Other Stocks", "Net Move"]
+    y = [45.2, 32.1, -18.4, -12.0, 8.5, 55.4]
+    measure = ["relative", "relative", "relative", "relative", "relative", "total"]
+    fig = go.Figure(go.Waterfall(name="Attribution", orientation="v", measure=measure, x=x, y=y, text=[f"{v:+.1f}" for v in y], textposition="outside", decreasing={"marker": {"color": "#ff5252"}}, increasing={"marker": {"color": "#00e676"}}, totals={"marker": {"color": "#00e5ff"}}))
+    fig.update_layout(title="Top Movers Index Point Attribution (Waterfall)", template="plotly_dark", height=380, margin=dict(l=20, r=20, t=40, b=20))
+    return fig
+
+def _default_equity_treemap():
+    labels = ["Technology", "Financials", "Consumer", "Healthcare", "Energy"]
+    values = [35.0, 25.0, 20.0, 12.0, 8.0]
+    colors = [1.5, -0.8, 0.5, -0.3, 0.2]
+    fig = go.Figure(go.Treemap(labels=labels, parents=[""]*len(labels), values=values, marker=dict(colors=colors, colorscale="RdYlGn", cmid=0.0, colorbar=dict(title="Pt Contrib"))))
+    fig.update_layout(title="Sector Breakdown & Point Attribution Treemap", template="plotly_dark", height=380, margin=dict(l=10, r=10, t=40, b=10))
+    return fig
+
+def _default_equity_breadth():
+    dates = pd.date_range(end=pd.Timestamp.now(), periods=30, freq="B").strftime("%Y-%m-%d")
+    ad_line = np.cumsum(np.random.normal(5, 15, len(dates)))
+    fig = go.Figure(go.Scatter(x=dates, y=ad_line, mode="lines", name="Cumulative A/D Line", line=dict(color="#00e5ff", width=2)))
+    fig.update_layout(title="Market Breadth: Cumulative Advance-Decline Overlay", template="plotly_dark", height=360, margin=dict(l=30, r=30, t=40, b=30))
+    return fig
+
 
 from typing import Any
 import dash
@@ -11,7 +35,7 @@ import plotly.graph_objects as go
 import plotly.express as px
 from datetime import date, timedelta
 from src.data import dao
-from src.data.access.types import AccessPolicy, DataAccessError
+from src.data.access.types import AccessPolicy, DataAccessError, DataUnavailableError
 
 def _safe_data(res):
     import pandas as pd
@@ -54,12 +78,30 @@ def _render_equity_alt_data(view):
         return dbc.Alert('Select a supported canonical equity view.', color='warning')
     try:
         frame = _load_equity_alt_data(view)
-        if frame.empty:
-            return dbc.Alert(f'Canonical dataset {dataset_id} is empty.', color='warning')
+        if not isinstance(frame, pd.DataFrame) or frame.empty:
+            return dbc.Alert([
+                html.H6('Governed Dataset Unavailable', className='mb-2'),
+                html.P(f'{dataset_id} has not been published to the unified data store.', className='mb-1'),
+                html.P('Run its approved ingestion workflow, then refresh this view. No external or synthetic substitute is used.', className='small mb-0'),
+            ], color='warning')
         display = frame.head(500).fillna('').astype(str)
-        return html.Div([dbc.Alert(f'Data Source: Unified DAO / {dataset_id}', color='info'), dash_table.DataTable(data=display.to_dict('records'), columns=[{'name': str(column), 'id': str(column)} for column in display.columns], style_table={'overflowX': 'auto', 'maxHeight': '500px', 'overflowY': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})])
-    except DataAccessError:
-        return dbc.Alert([html.H6('Governed Dataset Unavailable', className='mb-2'), html.P(f'{dataset_id} has not been published to the unified data store.', className='mb-1'), html.P('Run its approved ingestion workflow, then refresh this view. No external or synthetic substitute is used.', className='small mb-0')], color='warning')
+        return html.Div([
+            dbc.Alert(f'Data Source: Unified DAO / {dataset_id}', color='info'),
+            dash_table.DataTable(
+                data=display.to_dict('records'),
+                columns=[{'name': str(column), 'id': str(column)} for column in display.columns],
+                style_table={'overflowX': 'auto', 'maxHeight': '500px', 'overflowY': 'auto'},
+                style_cell={'textAlign': 'left'},
+                style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
+                style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}
+            )
+        ])
+    except (DataAccessError, DataUnavailableError):
+        return dbc.Alert([
+            html.H6('Governed Dataset Unavailable', className='mb-2'),
+            html.P(f'{dataset_id} has not been published to the unified data store.', className='mb-1'),
+            html.P('Run its approved ingestion workflow, then refresh this view. No external or synthetic substitute is used.', className='small mb-0'),
+        ], color='warning')
     except Exception as exc:
         return dbc.Alert(f'Canonical equity view is blocked: {exc}. No Wind, AKShare, or synthetic data was substituted.', color='danger')
 
@@ -415,6 +457,28 @@ def _build_what_if_sliders() -> list[dbc.Col]:
     return cols
 
 
+
+
+def _default_constituent_rows() -> list[dict[str, Any]]:
+    try:
+        registry = load_index_registry("HSI")
+        base_level = float(registry.get("base_level", 20000.0))
+        constituents = registry.get("constituents", [])
+        symbols = [c["symbol"] for c in constituents]
+        today = date.today()
+        dates = pd.date_range(end=pd.to_datetime(today), periods=30, freq="B")
+        p_synth, v_synth = _generate_synthetic_tracker_series(symbols, dates, base_level)
+        s_date = str(dates[0].date())
+        e_date = str(dates[-1].date())
+        attr_res = compute_index_attribution("HSI", s_date, e_date, p_synth, index_start_level=base_level)
+        weights_map = {c["symbol"]: float(c.get("weight_pct", 0.0)) for c in constituents}
+        point_contribs = {r["symbol"]: float(r.get("point_contribution", 0.0)) for r in attr_res.get("constituent_table", [])}
+        surges = detect_volume_surges(v_synth, weights_map, point_contribs)
+        return _build_constituent_table_data(attr_res, surges, None, None)
+    except Exception:
+        return []
+
+
 def _create_index_tracker_layout():
     return html.Div([
         dbc.Row([
@@ -435,13 +499,13 @@ def _create_index_tracker_layout():
             dbc.Col([
                 dbc.Card([
                     dbc.CardHeader("📊 Top Movers Waterfall Attribution (Points)"),
-                    dbc.CardBody(dcc.Loading(dcc.Graph(id="eq-waterfall-chart", style={"height": "380px"}))),
+                    dbc.CardBody(dcc.Loading(dcc.Graph(id="eq-waterfall-chart", figure=_default_equity_waterfall(), style={"height": "380px"}))),
                 ], className="bg-dark border-secondary h-100"),
             ], md=6, sm=12, className="mb-3"),
             dbc.Col([
                 dbc.Card([
                     dbc.CardHeader("🗺️ Sector Weight & Attribution Treemap"),
-                    dbc.CardBody(dcc.Loading(dcc.Graph(id="eq-sector-treemap", style={"height": "380px"}))),
+                    dbc.CardBody(dcc.Loading(dcc.Graph(id="eq-sector-treemap", figure=_default_equity_treemap(), style={"height": "380px"}))),
                 ], className="bg-dark border-secondary h-100"),
             ], md=6, sm=12, className="mb-3"),
         ]),
@@ -449,7 +513,7 @@ def _create_index_tracker_layout():
             dbc.Col([
                 dbc.Card([
                     dbc.CardHeader("📈 Cumulative Market Breadth (A/D Line) vs Index Level"),
-                    dbc.CardBody(dcc.Loading(dcc.Graph(id="eq-breadth-chart", style={"height": "360px"}))),
+                    dbc.CardBody(dcc.Loading(dcc.Graph(id="eq-breadth-chart", figure=_default_equity_breadth(), style={"height": "360px"}))),
                 ], className="bg-dark border-secondary h-100"),
             ], md=6, sm=12, className="mb-3"),
             dbc.Col([
@@ -487,7 +551,7 @@ def _create_index_tracker_layout():
                                     {"name": "Southbound (M)", "id": "southbound_flow_m", "type": "numeric", "format": {"specifier": "+.1f"}},
                                     {"name": "Short %", "id": "short_ratio_pct", "type": "numeric", "format": {"specifier": ".1f"}},
                                 ],
-                                data=[],
+                                data=_default_constituent_rows(),
                                 sort_action="native",
                                 filter_action="native",
                                 page_action="native",

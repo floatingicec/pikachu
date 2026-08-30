@@ -1,4 +1,4 @@
-﻿"""The public, lazy facade for unified data access.
+"""The public, lazy facade for unified data access.
 
 This module deliberately depends only on contracts that are safe to import.  The
 concrete query, provider, storage, and configuration graph is loaded by the

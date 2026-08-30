@@ -1,4 +1,4 @@
-﻿import os, sys, json
+import os, sys, json
 from playwright.sync_api import sync_playwright
 
 warning_routes = [

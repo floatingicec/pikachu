@@ -102,7 +102,10 @@ def _safe_flow_frame(result):
 
 
 def _load_krx_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
-    """Load Chart 2 data from the DAO, with the local cache as a safe fallback."""
+    """Load Chart 2 data from the DAO, with the local cache as a safe fallback and auto-refresh."""
+    from src.data.korea_flows.cache import read_data, upsert_data, is_stale
+
+    # 1. Try DAO canonical dataset load
     try:
         result = dao.datasets.load(
             "equity.korea.flows",
@@ -110,13 +113,37 @@ def _load_krx_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
         )
         frame = _safe_flow_frame(result)
         if not frame.empty:
+            try:
+                upsert_data("krx", "investor_flows", frame)
+            except Exception:
+                pass
             return frame
     except Exception as exc:
         logger.info("Canonical Korea flow dataset unavailable; using cache: %s", exc)
 
-    from src.data.korea_flows.cache import read_data
+    # 2. Check local DuckDB cache
+    cached = pd.DataFrame()
+    try:
+        cached = read_data("krx", "investor_flows", start_str, end_str)
+        if not cached.empty and not is_stale("krx"):
+            return cached
+    except Exception as exc:
+        logger.info("KRX local cache read failed: %s", exc)
 
-    return read_data("krx", "investor_flows", start_str, end_str)
+    # 3. If stale or empty, trigger ingestion fetcher
+    try:
+        from src.data.korea_flows.krx_fetcher import fetch_investor_flows
+        fresh_df = fetch_investor_flows(start_str, end_str)
+        if not fresh_df.empty:
+            try:
+                upsert_data("krx", "investor_flows", fresh_df)
+            except Exception:
+                pass
+            return fresh_df
+    except Exception as exc:
+        logger.warning("KRX ingestion fetch failed: %s", exc)
+
+    return cached if not cached.empty else pd.DataFrame()
 
 
 def _load_seibro_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:

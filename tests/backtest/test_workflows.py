@@ -1,4 +1,4 @@
-﻿import sys
+import sys
 import datetime as dt
 import warnings
 warnings.filterwarnings('ignore')

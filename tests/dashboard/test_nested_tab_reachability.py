@@ -25,8 +25,9 @@ def test_equity_tabs_are_reachable():
     tabs = equity_tab.layout().children[2]
     _assert_tabs(
         tabs,
-        "equity-daily-analysis-tab",
+        "equity-index-tracker-tab",
         [
+            "equity-index-tracker-tab",
             "equity-daily-analysis-tab",
             "equity-china-edb-tab",
             "equity-akshare-tab",
@@ -44,7 +45,7 @@ def test_pretrade_tabs_are_reachable_at_every_level():
     _assert_tabs(
         top_tabs,
         "pretrade-positioning-tab",
-        ["pretrade-positioning-tab", "pretrade-event-playbooks-tab"],
+        ["pretrade-positioning-tab", "pretrade-event-playbooks-tab", "pretrade-staging-tab"],
     )
 
     positioning_tabs = (

@@ -1005,6 +1005,31 @@ class VolAnalyzer:
             cone["max"].append(round(float(np.percentile(rolling_rv, 75)), 2))
             cone["max"][-1] = round(float(rolling_rv.max()), 2)
 
+        df_cone = pd.DataFrame({
+            "Tenor": cone["windows"],
+            "Min": cone["min"],
+            "25th": cone["p25"],
+            "Median": cone["median"],
+            "75th": cone["p75"],
+            "Max": cone["max"],
+            "Current Realized": cone["current"],
+        })
+
+        implied_map = {}
+        try:
+            tenor_map = {"1M": 1, "2M": 2, "3M": 3, "6M": 6, "9M": 9, "1Y": 12}
+            imp_dict = self.fetch_implied_vol([pair], [1, 2, 3, 6, 9, 12], lookback=60)
+            for w_label, t_num in tenor_map.items():
+                if t_num in imp_dict and pair in imp_dict[t_num].columns:
+                    s_iv = imp_dict[t_num][pair].dropna()
+                    if not s_iv.empty:
+                        implied_map[w_label] = round(float(s_iv.iloc[-1]), 2)
+        except Exception:
+            pass
+
+        df_cone["Implied (T=0)"] = df_cone["Tenor"].map(implied_map)
+        cone["df_cone"] = df_cone
+
         return cone
 
     def compute_implied_vol_percentiles(self, pairs: list[str], lookback_years: int = 10) -> pd.DataFrame:

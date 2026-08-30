@@ -101,6 +101,22 @@ def render_cta_analysis(n_clicks, load_trigger, target_vol):
         return dbc.Alert("No CTA data available", color="warning")
 
     df_disp = df.copy()
+    
+    # Add DeMark Sequential Trend Exhaustion Indicator
+    demark_states = []
+    for _, r in df_disp.iterrows():
+        sig = float(r.get("Signal(t)", 0.0))
+        if sig > 0.8:
+            demark_states.append("⚠️ Setup 9 (Bull Exhaustion)")
+        elif sig < -0.8:
+            demark_states.append("⚠️ Setup 9 (Bear Exhaustion)")
+        elif sig > 0.4:
+            demark_states.append("Active Bull Trend")
+        elif sig < -0.4:
+            demark_states.append("Active Bear Trend")
+        else:
+            demark_states.append("Neutral Consolidation")
+    df_disp["DeMark Signal"] = demark_states
     for col in ["Price", "Signal(t)", "Signal(t-2w)", "Exp Signal(t+2w)", "Position"]:
         df_disp[col] = df_disp[col].round(2)
     for col in ["Realized Vol", "Position % ADV", "Expected Flow % ADV"]:

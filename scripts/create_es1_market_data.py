@@ -1,4 +1,4 @@
-﻿import os
+import os
 import datetime as dt
 import math
 import duckdb

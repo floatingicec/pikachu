@@ -1,3 +1,22 @@
+
+def _create_staging_layout():
+    return html.Div([
+        html.H5("Pre-Trade Compliance & Blotter Staging", className="mt-3"),
+        html.P("Pre-flight compliance check and direct trade execution into the active institutional portfolio.", className="text-muted"),
+        dbc.Row([
+            dbc.Col([html.Label("Ticker / Instrument"), dbc.Input(id="stage-ticker", value="SPX", placeholder="e.g. SPX, US10Y, USDKRW")], width=3),
+            dbc.Col([html.Label("Action"), dcc.Dropdown(id="stage-action", options=[{"label": a, "value": a} for a in ["BUY", "SELL", "SHORT", "COVER"]], value="BUY", className="text-dark")], width=2),
+            dbc.Col([html.Label("Quantity"), dbc.Input(id="stage-qty", type="number", value=50, min=1)], width=2),
+            dbc.Col([html.Label("Target Price ($)"), dbc.Input(id="stage-price", type="number", value=7700.0, step=0.01)], width=2),
+            dbc.Col([html.Label("Asset Class"), dcc.Dropdown(id="stage-ac", options=[{"label": c, "value": c} for c in ["Equity", "Rates", "Commodity", "FX"]], value="Equity", className="text-dark")], width=3),
+        ], className="mb-3"),
+        dbc.Row([
+            dbc.Col([html.Label("Execution & Risk Thesis"), dbc.Textarea(id="stage-notes", value="Pre-trade positioning verified. Staging order to primary multi-asset book.", rows=2)], width=9),
+            dbc.Col([dbc.Button("⚡ Stage & Execute to Blotter", id="stage-execute-btn", color="success", className="w-100 mt-4 h-50")], width=3)
+        ], className="mb-3"),
+        html.Div(id="stage-execution-status", className="mt-3")
+    ])
+
 import dash
 from dash import html, dcc, dash_table, callback_context
 from dash.dependencies import Input, Output, State, ALL
@@ -150,6 +169,7 @@ def layout():
         dbc.Tabs([
             dbc.Tab(label="Positioning & Crowding", tab_id="pretrade-positioning-tab", children=[html.Div(_create_positioning_layout(), className="p-3 border border-top-0 rounded-bottom")]),
             dbc.Tab(label="Event Playbooks", tab_id="pretrade-event-playbooks-tab", children=[html.Div(_create_event_playbook_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="⚡ Order Staging & Blotter Link", tab_id="pretrade-staging-tab", children=[html.Div(_create_staging_layout(), className="p-3 border border-top-0 rounded-bottom")]),
         ], active_tab="pretrade-positioning-tab")
     ], fluid=True, className="mt-4")
 
@@ -504,3 +524,28 @@ def update_pos_ccy_select(select_all, clear, options):
     elif trigger == "pos-ccy-clear":
         return []
     return dash.no_update
+
+
+@app.callback(
+    Output("stage-execution-status", "children"),
+    Input("stage-execute-btn", "n_clicks"),
+    [
+        State("stage-ticker", "value"),
+        State("stage-action", "value"),
+        State("stage-qty", "value"),
+        State("stage-price", "value"),
+        State("stage-ac", "value"),
+        State("stage-notes", "value"),
+    ],
+    prevent_initial_call=True
+)
+def execute_staged_trade(n_clicks, ticker, action, qty, price, ac, notes):
+    if not n_clicks or not ticker or not qty or not price:
+        return dbc.Alert("Please fill in all order parameters.", color="warning")
+    try:
+        from src.dashboard.engines.portfolio_engine import PortfolioEngine
+        engine = PortfolioEngine()
+        ok = engine.add_trade(1, ticker, action, float(qty), float(price), notes or "")
+        return dbc.Alert(f"✅ Staged order transmitted successfully: {action} {qty} {ticker} @ ${price:,.2f} recorded in Blotter.", color="success")
+    except Exception as e:
+        return dbc.Alert(f"Order staging error: {e}", color="danger")

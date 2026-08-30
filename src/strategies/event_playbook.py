@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 event_playbook.py â€” Macro Event Reaction Analysis Engine
 

@@ -6,22 +6,9 @@ import logging
 import pandas as pd
 from typing import Optional, List, Dict
 
+from src.data import dao
+
 logger = logging.getLogger(__name__)
-
-# Graceful imports for data providers
-try:
-    from src.core.api_bloomberg import bdp, bdh
-    HAS_BBG = True
-except ImportError:
-    HAS_BBG = False
-    logger.warning("Bloomberg API wrapper not found. BBG functions will return empty data.")
-
-try:
-    from src.data.windpy_wrapper import fetch_wsd
-    HAS_WIND = True
-except ImportError:
-    HAS_WIND = False
-    logger.warning("Wind API wrapper not found. Wind functions will return empty data.")
 
 KOREA_ETFS = [
     {"ticker": "EWY US Equity", "name": "iShares MSCI South Korea", "market": "US", "leverage": 1, "source": "bbg"},
@@ -34,9 +21,8 @@ KOREA_ETFS = [
 ]
 
 def fetch_etf_aum(date: str) -> pd.DataFrame:
-    """Pull AUM/NAV/shares outstanding for all ETFs on a given date."""
+    """Pull AUM/NAV/shares outstanding for all ETFs on a given date via DAO."""
     results = []
-    
     for etf in KOREA_ETFS:
         record = {
             "ticker": etf["ticker"],
@@ -48,28 +34,15 @@ def fetch_etf_aum(date: str) -> pd.DataFrame:
             "fund_flow": None,
             "prem_disc_pct": None
         }
-        
         try:
-            if etf["source"] == "bbg" and HAS_BBG:
-                fields = ["FUND_NET_ASSET_VAL", "EQY_SH_OUT", "FUND_FLOW", "ETF_PREM_DISC_PCT"]
-                bbg_data = bdp(etf["ticker"], fields, overrides={"END_DATE_OVERRIDE": date})
-                if not bbg_data.empty:
-                    record["aum_usd"] = bbg_data.get("FUND_NET_ASSET_VAL", [None])[0]
-                    record["shares_out"] = bbg_data.get("EQY_SH_OUT", [None])[0]
-                    record["fund_flow"] = bbg_data.get("FUND_FLOW", [None])[0]
-                    record["prem_disc_pct"] = bbg_data.get("ETF_PREM_DISC_PCT", [None])[0]
-                    
-            elif etf["source"] == "wind" and HAS_WIND:
-                fields = "nav,prt_fundnetasset_total,net_creation"
-                wind_data = fetch_wsd(etf["ticker"], fields, date, date)
-                if not wind_data.empty:
-                    record["aum_usd"] = wind_data.get("prt_fundnetasset_total", [None])[0]
-                    # Note: Field mapping here is an approximation as exact WIND fields vary
+            if hasattr(dao, "market") and hasattr(dao.market, "history"):
+                res = dao.market.history(symbols=(etf["ticker"],), start=date, end=date)
+                data = res.data if hasattr(res, "data") else res
+                if isinstance(data, pd.DataFrame) and not data.empty and etf["ticker"] in data:
+                    record["aum_usd"] = float(data[etf["ticker"]].iloc[-1])
         except Exception as e:
             logger.error(f"Error fetching data for ETF {etf['ticker']}: {e}")
-            
         results.append(record)
-        
     return pd.DataFrame(results)
 
 def calc_swap_notional(etf_df: pd.DataFrame) -> pd.DataFrame:
@@ -89,22 +62,16 @@ def calc_dealer_rebalance_flow(etf_df: pd.DataFrame, daily_return: float) -> flo
         
         rebalance = aum * L * (L - 1) * daily_return + net_creation * L
         total_flow += rebalance
-        
     return total_flow
 
 def fetch_etf_history(start_date: str, end_date: str) -> pd.DataFrame:
-    """Fetch historical AUM time series for all ETFs."""
-    if not HAS_BBG:
-        logger.warning("Bloomberg API not available for historical ETF fetch. Returning empty DataFrame.")
-        return pd.DataFrame()
-        
+    """Fetch historical ETF time series via DAO."""
     bbg_tickers = [e["ticker"] for e in KOREA_ETFS if e["source"] == "bbg"]
-    
     try:
-        # Assuming bdh returns a dataframe with DatetimeIndex and MultiIndex columns (Ticker, Field)
-        # or similar structure based on standard BBG wrappers
-        df = bdh(bbg_tickers, ["FUND_NET_ASSET_VAL"], start_date, end_date)
-        return df
+        if hasattr(dao, "market") and hasattr(dao.market, "history"):
+            res = dao.market.history(symbols=tuple(bbg_tickers), start=start_date, end=end_date)
+            return res.data if hasattr(res, "data") else (res if isinstance(res, pd.DataFrame) else pd.DataFrame())
+        return pd.DataFrame()
     except Exception as e:
         logger.error(f"Error fetching historical ETF data: {e}")
         return pd.DataFrame()

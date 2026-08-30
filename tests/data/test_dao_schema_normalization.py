@@ -1,4 +1,4 @@
-﻿"""
+"""
 Unit tests for DAO Schema Normalization, Date Column Aliasing, and STIR Futures Sanitization.
 """
 

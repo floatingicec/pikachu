@@ -2,8 +2,9 @@
 """
 llm_profiles.py — LLM Model Profile Registry and Manager
 
-Provides persistent storage, preset templates, discovery, and diagnostic ping probes
-for multi-provider LLM configurations across the Pikachu platform.
+Provides persistent storage, preset templates, discovery, active/backup profile
+assignment, and diagnostic ping probes for multi-provider LLM configurations across
+the Pikachu platform.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import os
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.core.llm_providers import (
     PROVIDER_BASE_URLS,
@@ -42,6 +43,7 @@ class LLMProfile:
     description: str = ""
     tags: List[str] = field(default_factory=list)
     is_default: bool = False
+    is_backup: bool = False
     created_at: str = ""
     updated_at: str = ""
 
@@ -64,6 +66,7 @@ class LLMProfile:
             "description",
             "tags",
             "is_default",
+            "is_backup",
             "created_at",
             "updated_at",
         }
@@ -81,6 +84,38 @@ class LLMProfile:
 
 DEFAULT_PRESET_PROFILES: List[Dict[str, Any]] = [
     {
+        "name": "Antigravity Gateway (Rosematcha)",
+        "provider": "custom",
+        "model": "gemini-3.7-flash-high",
+        "base_url": "https://model2.rosematcha.cc/antigravity/v1",
+        "api_key": "password1",
+        "temperature": 1.5,
+        "max_tokens": 4096,
+        "agent_mode": True,
+        "streaming": True,
+        "fallbacks": ["gemini-3.5-flash-low"],
+        "description": "Antigravity high-speed multi-model gateway hosted at model2.rosematcha.cc",
+        "tags": ["Antigravity", "Gemini", "Fast", "Tool-Calling"],
+        "is_default": True,
+        "is_backup": False,
+    },
+    {
+        "name": "gcli",
+        "provider": "custom",
+        "model": "gemini-3.5-flash-low",
+        "base_url": "https://model2.rosematcha.cc/antigravity/v1",
+        "api_key": "password1",
+        "temperature": 1.4,
+        "max_tokens": 2048,
+        "agent_mode": True,
+        "streaming": True,
+        "fallbacks": [],
+        "description": "Configurable endpoint for self-hosted enterprise model clusters, vLLM servers, or LM Studio instances.",
+        "tags": ["Custom", "Self-Hosted", "vLLM", "LM-Studio"],
+        "is_default": False,
+        "is_backup": True,
+    },
+    {
         "name": "OpenAI GPT-4o (Production)",
         "provider": "openai",
         "model": "gpt-4o",
@@ -93,7 +128,8 @@ DEFAULT_PRESET_PROFILES: List[Dict[str, Any]] = [
         "fallbacks": ["gpt-4o-mini", "claude-3-5-sonnet-20241022"],
         "description": "High-accuracy multi-modal engine for complex macro synthesis, math modeling, and PM briefs.",
         "tags": ["Production", "Tool-Calling", "High-Reasoning"],
-        "is_default": True,
+        "is_default": False,
+        "is_backup": False,
     },
     {
         "name": "OpenAI GPT-4o-mini (Fast / Lightweight)",
@@ -109,6 +145,7 @@ DEFAULT_PRESET_PROFILES: List[Dict[str, Any]] = [
         "description": "Low-latency, cost-efficient model for quick news summaries, ticker extraction, and sentiment parsing.",
         "tags": ["Fast", "Cost-Efficient", "Extraction"],
         "is_default": False,
+        "is_backup": False,
     },
     {
         "name": "Anthropic Claude 3.5 Sonnet",
@@ -122,38 +159,25 @@ DEFAULT_PRESET_PROFILES: List[Dict[str, Any]] = [
         "streaming": True,
         "fallbacks": ["claude-3-5-haiku-20241022"],
         "description": "State-of-the-art reasoning and quantitative code generation for algorithmic expressions and quantamental analysis.",
-        "tags": ["Quant-Coding", "Deep-Reasoning", "Analysis"],
+        "tags": ["Reasoning", "Code-Gen", "Quant"],
         "is_default": False,
+        "is_backup": False,
     },
     {
-        "name": "DeepSeek Reasoner (R1 Thinking)",
-        "provider": "deepseek",
-        "model": "deepseek-reasoner",
-        "base_url": "https://api.deepseek.com/v1",
-        "api_key": "",
-        "temperature": 0.6,
-        "max_tokens": 4096,
-        "agent_mode": True,
-        "streaming": True,
-        "fallbacks": ["deepseek-chat"],
-        "description": "Chain-of-thought reasoning model for difficult macro deduction, multi-step scenario stress testing, and rates RV.",
-        "tags": ["Thinking", "Reasoning", "Math-Heavy"],
-        "is_default": False,
-    },
-    {
-        "name": "DeepSeek Chat (V3)",
+        "name": "DeepSeek Chat (V3 / R1)",
         "provider": "deepseek",
         "model": "deepseek-chat",
         "base_url": "https://api.deepseek.com/v1",
         "api_key": "",
         "temperature": 0.3,
-        "max_tokens": 2048,
+        "max_tokens": 4096,
         "agent_mode": True,
         "streaming": True,
-        "fallbacks": [],
-        "description": "High-throughput general assistant for fast Q&A and trade log interpretations.",
-        "tags": ["General", "Fast", "High-Throughput"],
+        "fallbacks": ["deepseek-reasoner"],
+        "description": "Powerful open-weights reasoning architecture with high token throughput and native tool invocation.",
+        "tags": ["Open-Weights", "High-Throughput", "Reasoning"],
         "is_default": False,
+        "is_backup": False,
     },
     {
         "name": "Google Gemini 2.0 Flash",
@@ -166,12 +190,13 @@ DEFAULT_PRESET_PROFILES: List[Dict[str, Any]] = [
         "agent_mode": True,
         "streaming": True,
         "fallbacks": ["gemini-1.5-pro"],
-        "description": "Ultra-fast multimodal model with massive context window for reading extensive research PDFs and SEC filings.",
-        "tags": ["Ultra-Fast", "Large-Context", "Multi-Modal"],
+        "description": "Ultra high-speed multimodal processing and massive 1M+ context window for macro PDF deep scans.",
+        "tags": ["Long-Context", "Fast", "Multimodal"],
         "is_default": False,
+        "is_backup": False,
     },
     {
-        "name": "Groq Llama 3.3 70B Versatile",
+        "name": "Groq Llama 3.3 70B",
         "provider": "groq",
         "model": "llama-3.3-70b-versatile",
         "base_url": "https://api.groq.com/openai/v1",
@@ -181,88 +206,50 @@ DEFAULT_PRESET_PROFILES: List[Dict[str, Any]] = [
         "agent_mode": True,
         "streaming": True,
         "fallbacks": ["llama-3.1-8b-instant"],
-        "description": "Ultra-low latency LPU inference for real-time market sentiment streaming and intraday alert parsing.",
-        "tags": ["Ultra-Low-Latency", "LPU", "Open-Weights"],
+        "description": "Sub-second LPU inference speeds for high-frequency sentiment filtering and real-time execution.",
+        "tags": ["LPU", "Ultra-Fast", "Low-Latency"],
         "is_default": False,
+        "is_backup": False,
     },
     {
-        "name": "Ollama Local (Llama 3.2)",
+        "name": "Ollama Local Llama 3.2 (Offline)",
         "provider": "ollama",
         "model": "llama3.2",
         "base_url": "http://localhost:11434/v1",
-        "api_key": "",
+        "api_key": "ollama",
         "temperature": 0.3,
         "max_tokens": 2048,
         "agent_mode": True,
         "streaming": True,
-        "fallbacks": ["qwen2.5", "mistral"],
-        "description": "100% private local execution without internet connection or external API costs. Requires local Ollama running.",
-        "tags": ["Local", "Private", "Zero-Cost", "Offline"],
+        "fallbacks": ["qwen2.5"],
+        "description": "Zero-data-leakage local execution engine running on on-premise hardware with no cloud egress.",
+        "tags": ["Offline", "Privacy", "Local", "Air-Gapped"],
         "is_default": False,
-    },
-    {
-        "name": "LiteLLM Universal Gateway",
-        "provider": "litellm",
-        "model": "openai/gpt-4o",
-        "base_url": "",
-        "api_key": "",
-        "temperature": 0.3,
-        "max_tokens": 2048,
-        "agent_mode": True,
-        "streaming": True,
-        "fallbacks": [
-            "anthropic/claude-3-5-sonnet-20241022",
-            "deepseek/deepseek-chat",
-        ],
-        "description": "Universal dynamic router with automatic cross-provider load balancing and multi-vendor fallback chains.",
-        "tags": ["Router", "Multi-Vendor", "Gateway", "Failover"],
-        "is_default": False,
-    },
-    {
-        "name": "MiniMax M2.7 (Chinese Macro)",
-        "provider": "minimax",
-        "model": "MiniMax-M2.7",
-        "base_url": "https://api.minimax.io/v1",
-        "api_key": "",
-        "temperature": 0.3,
-        "max_tokens": 2048,
-        "agent_mode": True,
-        "streaming": True,
-        "fallbacks": ["MiniMax-M2.7-highspeed"],
-        "description": "Specialized high-capacity language model for Asian markets, PBOC communications, and CFETS analysis.",
-        "tags": ["Asian-Macro", "PBOC", "Chinese-NLP"],
-        "is_default": False,
-    },
-    {
-        "name": "Custom Local Gateway (vLLM / SGLang / LM Studio)",
-        "provider": "custom",
-        "model": "custom-model",
-        "base_url": "http://localhost:8000/v1",
-        "api_key": "",
-        "temperature": 0.3,
-        "max_tokens": 2048,
-        "agent_mode": True,
-        "streaming": True,
-        "fallbacks": [],
-        "description": "Configurable endpoint for self-hosted enterprise model clusters, vLLM servers, or LM Studio instances.",
-        "tags": ["Custom", "Self-Hosted", "vLLM", "LM-Studio"],
-        "is_default": False,
+        "is_backup": False,
     },
 ]
 
 
 def load_profiles() -> List[Dict[str, Any]]:
     """Load profiles from disk or initialize with presets."""
+    saved = []
     if CONFIG_PATH.is_file():
         try:
             with open(CONFIG_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 if isinstance(data, list) and len(data) > 0:
-                    return data
+                    saved = data
         except Exception:
             pass
 
-    # Ensure config directory exists
+    if saved:
+        saved_names = {p["name"] for p in saved if isinstance(p, dict) and "name" in p}
+        merged = list(saved)
+        for preset in DEFAULT_PRESET_PROFILES:
+            if preset["name"] not in saved_names:
+                merged.append(preset)
+        return merged
+
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     save_profiles(DEFAULT_PRESET_PROFILES)
     return list(DEFAULT_PRESET_PROFILES)
@@ -303,18 +290,54 @@ def get_active_profile() -> Dict[str, Any]:
 
 
 def set_active_profile(name: str) -> bool:
-    """Set the specified profile as default."""
+    """Set the specified profile as default active engine."""
     profiles = load_profiles()
     found = False
     for p in profiles:
         if p.get("name") == name:
             p["is_default"] = True
+            p["is_backup"] = False  # cannot be both active and backup
             found = True
         else:
             p["is_default"] = False
     if found:
         return save_profiles(profiles)
     return False
+
+
+def get_backup_profile() -> Optional[Dict[str, Any]]:
+    """Get the currently designated backup/failover profile."""
+    profiles = load_profiles()
+    for p in profiles:
+        if p.get("is_backup") and not p.get("is_default"):
+            return p
+    # Fallback to second available operational profile if not explicitly marked
+    active = get_active_profile()
+    for p in profiles:
+        if p.get("name") != active.get("name") and is_profile_operational(p):
+            return p
+    return None
+
+
+def set_backup_profile(name: str) -> bool:
+    """Set the specified profile as designated backup/failover engine."""
+    profiles = load_profiles()
+    found = False
+    for p in profiles:
+        if p.get("name") == name:
+            p["is_backup"] = True
+            p["is_default"] = False  # cannot be both active and backup
+            found = True
+        else:
+            p["is_backup"] = False
+    if found:
+        return save_profiles(profiles)
+    return False
+
+
+def get_active_and_backup_profiles() -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    """Return both active and backup profile dicts."""
+    return get_active_profile(), get_backup_profile()
 
 
 def profile_to_provider_config(profile: Dict[str, Any]) -> ProviderConfig:
@@ -423,7 +446,6 @@ def discover_models_for_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
         }
     except Exception as exc:
         latency_ms = int((time.time() - t0) * 1000)
-        # Fallback to standard provider models list if live endpoint probe failed
         provider = profile.get("provider", "")
         fallback_models = PROVIDER_MODELS.get(provider, [])
         return {
@@ -499,16 +521,18 @@ def is_profile_operational(profile: Dict[str, Any]) -> bool:
 def sort_profiles_by_catalog_order(profiles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     Sort profiles by catalog ranking:
-    1. Active / Default profile first (Priority 0).
-    2. Operational profiles with active credentials/endpoints next (Priority 1).
-    3. The rest (unconfigured / missing credentials) (Priority 2).
-    Preserves original stable ordering within each tier.
+    1. Active profile first (Priority 0).
+    2. Backup profile next (Priority 1).
+    3. Operational profiles with credentials (Priority 2).
+    4. Unconfigured profiles (Priority 3).
     """
     def _rank(p: Dict[str, Any]) -> int:
         if p.get("is_default"):
             return 0
-        if is_profile_operational(p):
+        if p.get("is_backup"):
             return 1
-        return 2
+        if is_profile_operational(p):
+            return 2
+        return 3
 
     return sorted(profiles, key=_rank)

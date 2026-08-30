@@ -22,6 +22,8 @@ from src.core.llm_profiles import (
     get_profile,
     get_active_profile,
     set_active_profile,
+    get_backup_profile,
+    set_backup_profile,
     get_env_keys_status,
     ping_profile_connectivity,
     discover_models_for_profile,
@@ -47,7 +49,7 @@ def _extract_triggered_dict(ctx) -> dict:
     for t in ctx.triggered:
         if isinstance(t, dict):
             val = t.get("value")
-            if val is not None and val != 0 and not hasattr(val, "_mock_return_value"):
+            if "value" not in t or (val is not None and val != 0 and not hasattr(val, "_mock_return_value")):
                 active_triggers.append(t)
     
     target_trigger = active_triggers[0] if active_triggers else (ctx.triggered[0] if isinstance(ctx.triggered[0], dict) else {})
@@ -87,6 +89,7 @@ def _render_profile_card(p: Dict[str, Any]) -> dbc.Card:
     base_url = p.get("base_url", "")
     has_custom_key = bool(p.get("api_key"))
     is_default = bool(p.get("is_default", False))
+    is_backup = bool(p.get("is_backup", False))
     is_operational = is_profile_operational(p)
     fallbacks = p.get("fallbacks", [])
     tags = p.get("tags", [])
@@ -105,8 +108,13 @@ def _render_profile_card(p: Dict[str, Any]) -> dbc.Card:
     badge_color = provider_colors.get(provider.lower(), "#6b7280")
 
     tag_badges = [
-        dbc.Badge(tag, color="secondary", className="me-1 text-light", style={"fontSize": "0.75rem"})
+        dbc.Badge(tag, color="dark", className="me-1 text-info border border-secondary", style={"fontSize": "0.75rem"})
         for tag in tags
+    ]
+
+    fallback_badges = [
+        dbc.Badge(fb, color="dark", className="me-1 text-warning border border-secondary", style={"fontSize": "0.75rem"})
+        for fb in fallbacks
     ]
 
     return dbc.Card(
@@ -116,84 +124,97 @@ def _render_profile_card(p: Dict[str, Any]) -> dbc.Card:
                     html.Div([
                         html.H5(name, className="text-light font-weight-bold d-inline me-2"),
                         dbc.Badge(provider.upper(), style={"backgroundColor": badge_color, "color": "white"}, className="me-2"),
-                        dbc.Badge("⭐ ACTIVE DEFAULT", color="success", className="me-2") if is_default else (
-                            dbc.Badge("🟢 OPERATIONAL", color="info", className="me-2") if is_operational else
-                            dbc.Badge("⚪ UNCONFIGURED", color="secondary", className="me-2")
+                        dbc.Badge("⭐ ACTIVE", color="success", className="me-2") if is_default else (
+                            dbc.Badge("🛡️ BACKUP", color="info", className="me-2") if is_backup else (
+                                dbc.Badge("🟢 READY", color="primary", className="me-2") if is_operational else
+                                dbc.Badge("⚪ UNCONFIGURED", color="secondary", className="me-2")
+                            )
                         ),
                     ], className="mb-2"),
-                    html.P(desc, className="text-muted small mb-2") if desc else html.Span(),
-                ], md=8),
+                    html.P(desc, className="text-muted small mb-3") if desc else html.Span(),
+                ], md=7),
                 dbc.Col([
                     html.Div([
-                        html.Span("Model: ", className="text-muted small"),
-                        html.Code(model, className="text-info font-weight-bold small me-3"),
-                        html.Span("Temp: ", className="text-muted small"),
-                        html.Span(f"{temp}", className="text-light small me-3"),
-                        html.Span("Max Tokens: ", className="text-muted small"),
-                        html.Span(f"{max_tokens}", className="text-light small"),
-                    ], className="text-md-end mb-2"),
-                ], md=4),
+                        dbc.Button(
+                            "✏️ Edit",
+                            id={"type": "btn-edit-profile", "index": name},
+                            color="primary",
+                            size="sm",
+                            className="me-1",
+                        ),
+                        dbc.Button(
+                            "⭐ Set Active",
+                            id={"type": "btn-activate-profile", "index": name},
+                            color="success",
+                            outline=True,
+                            size="sm",
+                            className="me-1",
+                            disabled=is_default,
+                        ),
+                        dbc.Button(
+                            "🛡️ Set Backup",
+                            id={"type": "btn-set-backup-profile", "index": name},
+                            color="info",
+                            outline=True,
+                            size="sm",
+                            className="me-1",
+                            disabled=is_backup or is_default,
+                        ),
+                        dbc.Button(
+                            "🧪 Ping",
+                            id={"type": "btn-ping-profile", "index": name},
+                            color="secondary",
+                            outline=True,
+                            size="sm",
+                            className="me-1",
+                        ),
+                        dbc.Button(
+                            "🗑️ Delete",
+                            id={"type": "btn-delete-profile", "index": name},
+                            color="danger",
+                            outline=True,
+                            size="sm",
+                            disabled=is_default or is_backup,
+                        ),
+                    ], className="d-flex justify-content-md-end flex-wrap gap-1 mb-2"),
+                ], md=5),
             ]),
             dbc.Row([
                 dbc.Col([
                     html.Div([
-                        html.Span("Base URL: ", className="text-muted small me-2"),
-                        html.Code(base_url if base_url else "(Standard Provider Gateway)", className="text-muted small"),
-                    ], className="mb-1"),
+                        html.Span("Model: ", className="text-muted small fw-bold me-1"),
+                        html.Code(model, className="text-info fw-bold me-3", style={"fontSize": "0.9rem"}),
+                        html.Span("Temp: ", className="text-muted small fw-bold me-1"),
+                        dbc.Badge(f"{temp}", color="dark", className="me-3 text-light border border-secondary"),
+                        html.Span("Max Tokens: ", className="text-muted small fw-bold me-1"),
+                        dbc.Badge(f"{max_tokens}", color="dark", className="text-light border border-secondary"),
+                    ], className="d-flex align-items-center flex-wrap mb-2"),
+                ], md=7),
+                dbc.Col([
+                    html.Div([
+                        html.Span("API Key: ", className="text-muted small fw-bold me-1"),
+                        dbc.Badge("Custom Key", color="success", className="small me-2") if has_custom_key else dbc.Badge("Reads .env", color="secondary", className="small me-2"),
+                        html.Span("Endpoint: ", className="text-muted small fw-bold me-1"),
+                        html.Code(base_url if base_url else "(Standard Gateway)", className="text-muted small"),
+                    ], className="d-flex align-items-center justify-content-md-end flex-wrap mb-2"),
+                ], md=5),
+            ]),
+            dbc.Row([
+                dbc.Col([
+                    html.Div([
+                        html.Span("Fallbacks: ", className="text-muted small fw-bold me-2"),
+                        html.Div(fallback_badges, className="d-inline-flex flex-wrap") if fallback_badges else html.Span("None configured", className="text-muted small"),
+                    ], className="d-flex align-items-center flex-wrap mb-1"),
                 ], md=6),
                 dbc.Col([
                     html.Div([
-                        html.Span("API Key: ", className="text-muted small me-2"),
-                        dbc.Badge("Custom Profile Key", color="success", className="small") if has_custom_key else dbc.Badge("Reads Environment (.env)", color="secondary", className="small"),
-                    ], className="text-md-end mb-1"),
+                        html.Span("Tags: ", className="text-muted small fw-bold me-2"),
+                        html.Div(tag_badges, className="d-inline-flex flex-wrap") if tag_badges else html.Span("No tags", className="text-muted small"),
+                    ], className="d-flex align-items-center justify-content-md-end flex-wrap mb-1"),
                 ], md=6),
-            ], className="mb-2"),
-            html.Div([
-                html.Span("Fallbacks: ", className="text-muted small me-2"),
-                html.Span(
-                    ", ".join(fallbacks) if fallbacks else "None configured",
-                    className="text-muted small",
-                ),
-            ], className="mb-3") if fallbacks else html.Div(className="mb-2"),
-            html.Div(tag_badges, className="mb-3") if tag_badges else html.Div(),
-            html.Hr(style={"borderColor": "#333"}),
-            html.Div([
-                dbc.Button(
-                    "✏️ Edit",
-                    id={"type": "btn-edit-profile", "index": name},
-                    color="primary",
-                    size="sm",
-                    className="me-2",
-                ),
-                dbc.Button(
-                    "⭐ Set Active",
-                    id={"type": "btn-activate-profile", "index": name},
-                    color="success",
-                    outline=True,
-                    size="sm",
-                    className="me-2",
-                    disabled=is_default,
-                ),
-                dbc.Button(
-                    "🧪 Ping Probe",
-                    id={"type": "btn-ping-profile", "index": name},
-                    color="info",
-                    outline=True,
-                    size="sm",
-                    className="me-2",
-                ),
-                dbc.Button(
-                    "🗑️ Delete",
-                    id={"type": "btn-delete-profile", "index": name},
-                    color="danger",
-                    outline=True,
-                    size="sm",
-                    className="me-2",
-                    disabled=is_default,
-                ),
-            ], className="d-flex justify-content-end"),
+            ]),
         ]),
-        className="shadow-sm border-0 mb-4",
+        className="shadow-sm border-0 mb-3",
         style={
             "backgroundColor": "#1e1e1e",
             "borderLeft": f"4px solid {badge_color}",
@@ -205,16 +226,20 @@ def _render_profile_card(p: Dict[str, Any]) -> dbc.Card:
 def layout():
     profiles = load_profiles()
     active_profile = get_active_profile()
+    backup_profile = get_backup_profile()
     env_keys = get_env_keys_status()
     configured_keys_count = sum(1 for k in env_keys if k["status"] == "Configured")
+
+    backup_name = backup_profile.get("name", "None Assigned") if backup_profile else "None Assigned"
+    backup_sub = f"Model: {backup_profile.get('model', 'None')}" if backup_profile else "Click 'Set Backup' on any card"
 
     kpi_cards = html.Div(
         id="llm-kpi-container",
         children=dbc.Row([
-            dbc.Col(_create_kpi_card("Total Profiles", str(len(profiles)), "Registered in system", "info"), md=3),
             dbc.Col(_create_kpi_card("Active Engine", active_profile.get("name", "None"), f"Model: {active_profile.get('model', 'N/A')}", "success"), md=4),
-            dbc.Col(_create_kpi_card("API Key Status", f"{configured_keys_count} / {len(env_keys)}", "Active in Environment", "primary"), md=3),
-            dbc.Col(_create_kpi_card("Gateway Protocol", "OpenAI / Anthropic", "Native Tool-Calling", "warning"), md=2),
+            dbc.Col(_create_kpi_card("Backup Failover", backup_name, backup_sub, "info"), md=4),
+            dbc.Col(_create_kpi_card("Total Profiles", str(len(profiles)), "Registered in system", "primary"), md=2),
+            dbc.Col(_create_kpi_card("API Key Status", f"{configured_keys_count} / {len(env_keys)}", "Active in Environment", "warning"), md=2),
         ], className="mb-4"),
     )
 
@@ -245,7 +270,7 @@ def layout():
                 dbc.Button("➕ Create New Profile", id="btn-goto-create-profile", color="primary", className="w-100 mb-3"),
             ], md=3),
         ]),
-        html.Div(id="llm-profiles-catalog-container"),
+        html.Div(id="llm-profiles-catalog-container", children=html.Div([_render_profile_card(p) for p in sort_profiles_by_catalog_order(profiles)], className="mt-3")),
     ])
 
     # Tab 2: Create / Edit Form
@@ -414,13 +439,36 @@ def layout():
         ], className="mb-4"),
         kpi_cards,
         dbc.Tabs([
-            dbc.Tab(catalog_content, label="📋 Profile Catalog", tab_id="tab-catalog"),
-            dbc.Tab(editor_content, label="✏️ Create / Edit Profile", tab_id="tab-editor"),
-            dbc.Tab(diagnostics_content, label="🔬 Diagnostics & Health", tab_id="tab-diag"),
-            dbc.Tab(raw_json_content, label="📄 Raw JSON Config", tab_id="tab-json"),
-        ], id="llm-profile-tabs", active_tab="tab-catalog"),
+            dbc.Tab(label="📋 Profile Catalog", tab_id="tab-catalog"),
+            dbc.Tab(label="✏️ Create / Edit Profile", tab_id="tab-editor"),
+            dbc.Tab(label="🔬 Diagnostics & Health", tab_id="tab-diag"),
+            dbc.Tab(label="📄 Raw JSON Config", tab_id="tab-json"),
+        ], id="llm-profile-tabs", active_tab="tab-catalog", className="mb-3"),
+        html.Div(catalog_content, id="llm-tab-catalog-pane", style={"display": "block"}),
+        html.Div(editor_content, id="llm-tab-editor-pane", style={"display": "none"}),
+        html.Div(diagnostics_content, id="llm-tab-diag-pane", style={"display": "none"}),
+        html.Div(raw_json_content, id="llm-tab-json-pane", style={"display": "none"}),
         dcc.Store(id="llm-profile-store-refresh-trigger", data=0),
     ])
+
+
+@app.callback(
+    [
+        Output("llm-tab-catalog-pane", "style"),
+        Output("llm-tab-editor-pane", "style"),
+        Output("llm-tab-diag-pane", "style"),
+        Output("llm-tab-json-pane", "style"),
+    ],
+    [Input("llm-profile-tabs", "active_tab")],
+)
+def switch_llm_profile_tab(active_tab):
+    active_tab = active_tab or "tab-catalog"
+    return (
+        {"display": "block" if active_tab == "tab-catalog" else "none"},
+        {"display": "block" if active_tab == "tab-editor" else "none"},
+        {"display": "block" if active_tab == "tab-diag" else "none"},
+        {"display": "block" if active_tab == "tab-json" else "none"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -465,11 +513,15 @@ def update_catalog_and_kpis(search_text, provider_filter, _trigger):
     else:
         catalog_view = html.Div([_render_profile_card(p) for p in filtered], className="mt-3")
 
+    backup_profile = get_backup_profile()
+    backup_name = backup_profile.get("name", "None Assigned") if backup_profile else "None Assigned"
+    backup_sub = f"Model: {backup_profile.get('model', 'None')}" if backup_profile else "Click 'Set Backup' on any card"
+
     kpi_view = dbc.Row([
-        dbc.Col(_create_kpi_card("Total Profiles", str(len(profiles)), "Registered in system", "info"), md=3),
         dbc.Col(_create_kpi_card("Active Engine", active_profile.get("name", "None"), f"Model: {active_profile.get('model', 'N/A')}", "success"), md=4),
-        dbc.Col(_create_kpi_card("API Key Status", f"{configured_keys_count} / {len(env_keys)}", "Active in Environment", "primary"), md=3),
-        dbc.Col(_create_kpi_card("Gateway Protocol", "OpenAI / Anthropic", "Native Tool-Calling", "warning"), md=2),
+        dbc.Col(_create_kpi_card("Backup Failover", backup_name, backup_sub, "info"), md=4),
+        dbc.Col(_create_kpi_card("Total Profiles", str(len(profiles)), "Registered in system", "primary"), md=2),
+        dbc.Col(_create_kpi_card("API Key Status", f"{configured_keys_count} / {len(env_keys)}", "Active in Environment", "warning"), md=2),
     ], className="mb-4")
 
     return catalog_view, kpi_view
@@ -501,15 +553,18 @@ def update_catalog_and_kpis(search_text, provider_filter, _trigger):
 )
 def populate_form(preset_name, clear_clicks, goto_create_clicks, edit_clicks):
     ctx = callback_context
-    if not ctx.triggered:
+    if not ctx or not ctx.triggered:
         return (dash.no_update,) * 13
 
     active_triggers = []
     for t in ctx.triggered:
         if isinstance(t, dict):
             val = t.get("value")
-            if val is not None and val != 0 and not hasattr(val, "_mock_return_value"):
+            if "value" not in t or (val is not None and val != 0 and not hasattr(val, "_mock_return_value")):
                 active_triggers.append(t)
+
+    if not active_triggers and ctx.triggered:
+        active_triggers = [t for t in ctx.triggered if isinstance(t, dict)]
 
     if not active_triggers:
         return (dash.no_update,) * 13
@@ -582,6 +637,7 @@ def populate_form(preset_name, clear_clicks, goto_create_clicks, edit_clicks):
         Input("btn-form-ping", "n_clicks"),
         Input("btn-form-discover", "n_clicks"),
         Input({"type": "btn-activate-profile", "index": ALL}, "n_clicks"),
+        Input({"type": "btn-set-backup-profile", "index": ALL}, "n_clicks"),
         Input({"type": "btn-delete-profile", "index": ALL}, "n_clicks"),
         Input({"type": "btn-ping-profile", "index": ALL}, "n_clicks"),
     ],
@@ -606,6 +662,7 @@ def handle_profile_actions(
     ping_clicks,
     discover_clicks,
     activate_clicks,
+    backup_clicks,
     delete_clicks,
     card_ping_clicks,
     name,
@@ -623,14 +680,14 @@ def handle_profile_actions(
 ):
     ctx = callback_context
     if not ctx.triggered:
-        return dash.no_update, dash.no_update, trigger_counter
+        return dash.no_update, dash.no_update, dash.no_update
 
     active_triggers = [
         t for t in ctx.triggered
         if t.get("value") is not None and t.get("value") != 0
     ]
     if not active_triggers:
-        return dash.no_update, dash.no_update, trigger_counter
+        return dash.no_update, dash.no_update, dash.no_update
 
     target_trigger = active_triggers[0]
     prop_id = target_trigger.get("prop_id", "")
@@ -659,6 +716,7 @@ def handle_profile_actions(
             "description": (desc or "").strip(),
             "tags": tags_list,
             "is_default": bool(is_default),
+            "is_backup": False,
         }
 
         # If set as default, unset others
@@ -740,6 +798,14 @@ def handle_profile_actions(
             alert = dbc.Alert(f"⭐ Active engine switched to: '{target_name}'", color="success", dismissable=True)
             return dash.no_update, alert, trigger_counter + 1
 
+    # 4b. Set Backup Profile from Card
+    if trigger_data.get("type") == "btn-set-backup-profile":
+        target_name = trigger_data.get("index")
+        if target_name:
+            set_backup_profile(target_name)
+            alert = dbc.Alert(f"🛡️ Backup failover engine assigned to: '{target_name}'", color="info", dismissable=True)
+            return dash.no_update, alert, trigger_counter + 1
+
     # 5. Delete Profile from Card
     if trigger_data.get("type") == "btn-delete-profile":
         target_name = trigger_data.get("index")
@@ -762,7 +828,7 @@ def handle_profile_actions(
                 alert = dbc.Alert(f"❌ '{target_name}' Failed: {res.get('error')}", color="danger", dismissable=True)
             return dash.no_update, alert, trigger_counter
 
-    return dash.no_update, dash.no_update, trigger_counter
+    return dash.no_update, dash.no_update, dash.no_update
 
 
 @app.callback(

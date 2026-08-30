@@ -3,7 +3,8 @@ import importlib
 import os
 import sys
 
-from dash import Input, Output, html, callback
+from dash import Input, Output, html
+from src.dash_app.app import app
 
 
 TAB_MAP = {
@@ -44,6 +45,7 @@ TAB_MAP = {
     "/ai-reference": "ai_reference_library_tab",
     "/quantamental": "quantamental_tab",
     "/llm": "llm_tab",
+    "/research-rag": "research_rag_tab",
     "/kronos": "kronos_tab",
     "/obsidian": "obsidian_tab",
     "/fx-carry": "fx_carry_tab",
@@ -61,7 +63,7 @@ TAB_MAP = {
 tab_map = TAB_MAP
 
 
-@callback(
+@app.callback(
     Output("page-content", "children"),
     Input("url", "pathname"),
     prevent_initial_call=False,

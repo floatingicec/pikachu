@@ -172,7 +172,7 @@ class WindProvider:
             frame=response,
             received_at=datetime.now(timezone.utc),
             provider_timestamp=None,
-            symbol_map=dict(zip(request.symbols, vendor_symbols, strict=True)),
+            symbol_map=MappingProxyType(dict(zip(request.symbols, vendor_symbols, strict=True))),
             raw_metadata={},
         )
 

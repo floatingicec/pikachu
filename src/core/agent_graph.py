@@ -129,11 +129,8 @@ agent_graph = workflow.compile()
 def _resolve_config(config: Optional[ProviderConfig] = None) -> ProviderConfig:
     if config is not None:
         return config
-    try:
-        from src.core.llm_profiles import get_active_profile, profile_to_provider_config
-        return profile_to_provider_config(get_active_profile())
-    except Exception:
-        return load_provider_config(provider="openai", model="gpt-4o")
+    from src.core.llm_profiles import get_active_profile, profile_to_provider_config
+    return profile_to_provider_config(get_active_profile())
 
 
 def run_agent_graph(
@@ -142,20 +139,42 @@ def run_agent_graph(
 ) -> Tuple[str, List[ToolCall]]:
     """
     Runner helper wrapping the compiled LangGraph execution.
-    If config is omitted, automatically uses the active engine from LLM_Profile.
+    If config is omitted, automatically uses the active engine from LLM_Profile,
+    with automatic failover to the designated Backup Profile if the active engine encounters errors.
     Returns (final_text, all_tool_calls_made).
     """
-    config = _resolve_config(config)
+    resolved_config = _resolve_config(config)
     initial_state: AgentGraphState = {
         "messages": list(messages),
-        "config": config,
+        "config": resolved_config,
         "current_tool_calls": [],
         "all_tool_calls": [],
         "last_text": "",
         "round": 0,
     }
-    final_state = agent_graph.invoke(initial_state)
-    return final_state["last_text"], final_state["all_tool_calls"]
+    try:
+        final_state = agent_graph.invoke(initial_state)
+        return final_state["last_text"], final_state["all_tool_calls"]
+    except Exception as exc:
+        if config is None:
+            from src.core.llm_profiles import get_backup_profile, profile_to_provider_config
+            backup = get_backup_profile()
+            if backup:
+                backup_config = profile_to_provider_config(backup)
+                backup_state: AgentGraphState = {
+                    "messages": list(messages),
+                    "config": backup_config,
+                    "current_tool_calls": [],
+                    "all_tool_calls": [],
+                    "last_text": "",
+                    "round": 0,
+                }
+                try:
+                    final_state = agent_graph.invoke(backup_state)
+                    return f"*[Failover: {backup.get('name')}]*\n\n" + str(final_state["last_text"]), final_state["all_tool_calls"]
+                except Exception as backup_exc:
+                    raise backup_exc
+        raise exc
 
 
 def run_agent_graph_stream(

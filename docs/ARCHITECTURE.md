@@ -18,8 +18,20 @@ graph TD
     %% Core Infrastructure
     subgraph "Core Infrastructure (src/core/)"
         Settings[AppSettings / Config]
-        LLM[LLM Agents / Providers]
+        LLM[Active ⭐ & Backup 🛡️ AI Model Profiles]
         OMS[OMS Abstraction]
+        Copilot[LangGraph ReAct Copilot]
+    end
+
+    %% Research & RAG Intelligence Layer
+    subgraph "Institutional RAG (src/rag/)"
+        PDFs[Sell-Side PDFs / Research]
+        Sidecars[Multi-Modal Sidecar Store]
+        Schemas[Schemas & Abstention Gates]
+        Normalizer[Trade Normalizer & DAO Pricer]
+        MTM[Unified DAO MTM Valuation]
+        HawkDove[2-Tier CB Hawk/Dove Classifier]
+        HybridSearch[Hybrid RRF + Recency Retrieval]
     end
 
     %% Data Hub Layer
@@ -27,7 +39,7 @@ graph TD
         Repo[Data Repositories & Fetchers]
         DAO[DAO Layer - src/data/access/]
         Analytics[Analytics - src/data/analytics/]
-        DuckDB[(DuckDB / data/db/)]
+        DuckDB[(DuckDB / MariaDB)]
     end
 
     %% Strategy & Signal Layer
@@ -109,6 +121,13 @@ pikachu/
 │   ├── pricing/                # Options, IR curves, FX, Nixtla StatsForecast, Monte Carlo
 │   │   ├── curves/             # Yield curve construction
 │   │   └── models/             # Pricing model implementations
+│   ├── rag/                    # Institutional Sell-Side Research RAG & Intelligence Portal
+│   │   ├── storage/            # Multi-modal sidecar catalog and document registry
+│   │   ├── schemas/            # Pydantic schemas (TradeIdeaSchema, HawkDoveSpeechSchema)
+│   │   ├── normalizers/        # Quantitative trade normalizers and formula verifiers
+│   │   ├── valuation/          # Unified DAO Mark-to-Market portfolio valuation (Zero-Amadis)
+│   │   ├── scorers/            # 2-Tier Central Bank Hawk/Dove Cascade and Heuristics
+│   │   └── retrieval/          # Hybrid search (RRF k=60), recency decay, and query planner
 │   ├── risk/                   # Risk analytics (36 modules)
 │   ├── backtest/               # Consolidated backtesting engine (Portfolio, Event Study, RV)
 │   ├── models/                 # ML models (Kronos, Chronos-Bolt)
@@ -212,7 +231,17 @@ The project is structured around a strict separation of concerns, broken down in
     *   `bfix_engine.py` — BFIX fixing analytics.
     *   Sub-packages: `curves/` (yield curve construction), `models/` (model implementations).
 
-### 6. Risk Analytics (`src/risk/`)
+### 6. Institutional Research RAG & Macro Intelligence (`src/rag/`)
+*   **Role**: Sell-side multi-modal research ingestion, zero-latency sidecar extraction, hybrid search, Unified DAO trade blotter, and central bank rhetoric scoring.
+*   **Key Modules**:
+    *   `storage/sidecar_store.py` — High-speed in-memory sidecar catalog and document registry (`data/processed/<DocID>/`).
+    *   `schemas/trade_ideas.py` & `schemas/hawk_dove.py` — Pydantic quantitative schemas and strict abstention gates.
+    *   `normalizers/trade_normalizer.py` — Trade normalization and pricing formula verification (FX Outrights, Garman-Kohlhagen Options, IRS).
+    *   `valuation/mtm_engine.py` & `valuation/dao_pricer.py` — Unified DAO Mark-to-Market valuation and real-time PnL blotters (Zero-Amadis).
+    *   `scorers/hawk_dove_cascade.py` & `scorers/hawk_dove_heuristics.py` — 2-Tier Central Bank speech classifier (Heuristic Lexicon + Active LLM Arbiter).
+    *   `retrieval/hybrid_search.py` & `retrieval/query_planner.py` — BM25 + Vector RRF ranking ($k=60$) with 90-day half-life recency decay.
+
+### 7. Risk Analytics (`src/risk/`)
 *   **Role**: Risk measurement, scenario analysis, and monitoring.
 *   **Key Modules**:
     *   `vol_analyzer.py` / `vol_carry_analyzer.py` / `vol_surface_fitting.py` — Volatility analytics suite.
@@ -226,7 +255,7 @@ The project is structured around a strict separation of concerns, broken down in
     *   `xva_engine.py` — XVA (Credit/Funding/Capital valuation adjustments).
     *   `taylor_rule_engine.py` — Taylor rule implementation for rate fair value.
 
-### 7. Backtesting (`src/backtest/` and `backtest/`)
+### 8. Backtesting (`src/backtest/` and `backtest/`)
 *   **Role**: Strategy backtesting and performance analysis.
 *   **`src/backtest/`** — Core backtesting engines integrated with the platform:
     *   `portfolio_backtester.py` — Full QuantLib-based portfolio backtesting (FX, Swaps, Futures, Options).
@@ -235,21 +264,21 @@ The project is structured around a strict separation of concerns, broken down in
     *   `c_ws.py` — Custom worksheet backtesting.
 *   **`backtest/`** (root) — Standalone backtesting framework with its own `engine.py`, `strategy.py`, `portfolio.py`, `optimization.py`, `visualization.py`, and `metrics.py`. Designed for independent use outside the dashboard.
 
-### 8. Presentation Layer
+### 9. Presentation Layer
 
 The platform currently has **two parallel UI frameworks**:
 
 #### Dash UI (Primary) — `src/dash_app/` and `pikachu_dash.py`
 *   **Role**: The primary Dash-based UI framework.
 *   **Mechanism**: `pikachu_dash.py` or `run_app_prod.py` initializes the Dash app and router. `src/dash_app/tabs/` contains 48 isolated, componentized tabs. `src/dash_app/components/` provides shared UI building blocks.
-*   **Key Tabs**: FX Vol, Macro Monitor, Rates, Cross-Asset, Curve Hub, Portfolio, QuantLib, Seasonality, Signal Radar, Trade Scanner, XVA, and more.
+*   **Key Tabs**: FX Vol, Macro Monitor, Rates, Cross-Asset, Curve Hub, Portfolio, QuantLib, Seasonality, Signal Radar, Trade Scanner, XVA, Research Portal RAG (`/research-rag`), Central Bank Policy (`/cb-policy`), and LLM Profiles (`/llm-profiles`).
 
 #### Streamlit UI (Legacy) — `src/dashboard/`
 *   **Role**: The original Streamlit-based UI, still fully operational.
 *   **Scope**: 46 tab files with parallel implementations of standard tabs. `src/dashboard/pikachu.py` (80KB) serves as the Streamlit entry point.
 *   **Status**: Active but targeted for eventual consolidation into the Dash UI.
 
-### 9. Supporting Packages
+### 10. Supporting Packages
 
 | Package | Role | Status |
 |---|---|---|

@@ -101,8 +101,11 @@ def get_implied_rates(
     if any(not np.isfinite(rate) for rate in usd_rates.values()):
         raise RuntimeError("Canonical USD OIS inputs contain invalid values")
 
-    fwd_res = data_access.datasets.load("fx_forwards.latest_all")
-    forwards = fwd_res.require_usable() if hasattr(fwd_res, "require_usable") else getattr(fwd_res, "data", fwd_res)
+    try:
+        fwd_res = data_access.datasets.load("fx_forwards.latest_all")
+        forwards = getattr(fwd_res, "data", fwd_res) if fwd_res is not None else None
+    except Exception:
+        forwards = None
     if forwards is None:
         forwards = pd.DataFrame()
     else:

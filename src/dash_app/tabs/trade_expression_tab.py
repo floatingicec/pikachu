@@ -1,4 +1,4 @@
-﻿import dash
+import dash
 from dash import html, dcc, Input, Output, State, callback, dash_table
 import dash_bootstrap_components as dbc
 import pandas as pd

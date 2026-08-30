@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 import pandas as pd
 import datetime as dt
 from unittest.mock import patch, MagicMock

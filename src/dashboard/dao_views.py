@@ -1,4 +1,4 @@
-﻿"""Dashboard projections built exclusively from unified DAO results."""
+"""Dashboard projections built exclusively from unified DAO results."""
 
 from __future__ import annotations
 

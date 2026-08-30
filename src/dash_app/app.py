@@ -14,6 +14,8 @@ warnings.filterwarnings(
 import dash
 import dash_bootstrap_components as dbc
 import logging
+logging.getLogger("streamlit.runtime.caching.cache_data_api").setLevel(logging.ERROR)
+logging.getLogger("streamlit").setLevel(logging.ERROR)
 from flask_caching import Cache
 from dash import DiskcacheManager
 import diskcache
@@ -55,9 +57,18 @@ except ImportError:
 # Import layout, router, and tab modules so all @app.callback definitions register on app
 from src.dash_app.layout import get_layout
 import src.dash_app.router
-import src.dash_app.tabs.equity_tab
-import src.dash_app.tabs.llm_tab
-import src.dash_app.tabs.llm_profiles_tab
+
+import importlib
+import pkgutil
+import src.dash_app.tabs
+
+# Auto-import all tab modules so all @app.callback and @callback definitions register with Dash at startup
+for _, _mod_name, _ in pkgutil.iter_modules(src.dash_app.tabs.__path__):
+    if not _mod_name.startswith("__"):
+        try:
+            importlib.import_module(f"src.dash_app.tabs.{_mod_name}")
+        except Exception as _e:
+            logging.warning(f"Could not pre-import tab {_mod_name}: {_e}")
 
 app.layout = get_layout()
 

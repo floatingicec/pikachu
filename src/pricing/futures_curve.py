@@ -70,12 +70,33 @@ class FuturesCurvePricer:
         if len(curve_df) <= months_out or 'Price' not in curve_df.columns:
             return 0.0
             
-        p1 = curve_df.iloc[0]['Price']
-        p2 = curve_df.iloc[months_out]['Price']
+        p1 = float(curve_df.iloc[0]['Price'])
+        p2 = float(curve_df.iloc[months_out]['Price'])
         
         if p1 == 0:
             return 0.0
-        return -((p2 - p1) / p1) * (12 / months_out)
+        return -((p2 - p1) / p1) * (12.0 / months_out)
+
+    def calculate_roll_yield_breakdown(self, curve_df: pd.DataFrame) -> dict[str, float]:
+        """
+        Returns multi-horizon annualized roll yields and convenience yield estimate.
+        """
+        if curve_df.empty or len(curve_df) < 2 or 'Price' not in curve_df.columns:
+            return {
+                "1M_roll_yield_ann": 0.0,
+                "3M_roll_yield_ann": 0.0,
+                "12M_roll_yield_ann": 0.0,
+                "estimated_convenience_yield": 0.0,
+            }
+        ry1 = self.calculate_roll_yield(curve_df, months_out=1)
+        ry3 = self.calculate_roll_yield(curve_df, months_out=min(3, len(curve_df) - 1))
+        ry12 = self.calculate_roll_yield(curve_df, months_out=min(11, len(curve_df) - 1))
+        return {
+            "1M_roll_yield_ann": ry1,
+            "3M_roll_yield_ann": ry3,
+            "12M_roll_yield_ann": ry12,
+            "estimated_convenience_yield": max(0.0, ry1),
+        }
         
     def get_curve_state(self, curve_df: pd.DataFrame) -> str:
         """

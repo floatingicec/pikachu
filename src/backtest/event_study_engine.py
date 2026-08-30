@@ -56,15 +56,22 @@ class EventStudyEngine:
         raise ValueError(f"Unified DAO history format unrecognized for {symbol}.")
 
     def _market_history(self, symbol: str, start, end) -> tuple[pd.DataFrame, list[str]]:
-        result = self._dao.market.history(
-            symbols=(symbol,),
-            start=start,
-            end=end,
-            fields=("close_price",),
-        )
-        frame = result.data if getattr(result, "data", None) is not None and not getattr(result.data, "empty", True) else result.require_usable()
-        warnings = [warning.message for warning in getattr(result, "warnings", ())]
-        return self._normalize_history(frame, symbol), warnings
+        from src.data.access.types import AccessPolicy
+        try:
+            result = self._dao.market.history(
+                symbols=(symbol,),
+                start=start,
+                end=end,
+                fields=("close_price",),
+                policy=AccessPolicy.ANALYSIS,
+            )
+            frame = result.data if getattr(result, "data", None) is not None and not getattr(result.data, "empty", True) else None
+            if frame is None or frame.empty:
+                return pd.DataFrame(), [warning.message for warning in getattr(result, "warnings", ())]
+            warnings = [warning.message for warning in getattr(result, "warnings", ())]
+            return self._normalize_history(frame, symbol), warnings
+        except Exception as e:
+            return pd.DataFrame(), [str(e)]
 
     def _get_table_names(self, asset_class: str, ticker: str) -> tuple[str, str | None]:
         """

@@ -1,4 +1,4 @@
-﻿from typing import Optional, Any
+from typing import Optional, Any
 import pandas as pd
 import numpy as np
 from datetime import datetime, time

@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 test_copilot_backtest_integration.py — TDD Test Suite for Copilot <-> Backtesting Integration
 """

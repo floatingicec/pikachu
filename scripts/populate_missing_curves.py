@@ -1,4 +1,4 @@
-﻿"""
+"""
 Populate missing curves into curve_objects:
   - HKD-3m   (Hong Kong Dollar HIBOR curve, curve_id=10)
   - SGD-OIS  (Singapore Dollar SORA OIS curve, curve_id=527)

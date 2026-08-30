@@ -1,4 +1,4 @@
-﻿import os
+import os
 import math
 import datetime as dt
 import csv

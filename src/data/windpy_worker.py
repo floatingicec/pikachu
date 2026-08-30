@@ -50,6 +50,15 @@ def _main() -> None:
 
     saved_fd = None
     try:
+        # Ensure native Wind DLL directories are registered
+        if hasattr(os, 'add_dll_directory'):
+            for p in (r"C:\Wind\Wind.NET.Client\WindNET\x64", r"C:\Wind\Wind.NET.Client\WindNET\bin"):
+                if os.path.exists(p):
+                    try:
+                        os.add_dll_directory(p)
+                    except Exception:
+                        pass
+
         # WindPy's C library prints a welcome banner to stdout during import.
         # Redirect stdout to nul before import, then restore it.
         saved_fd = _suppress_stdout_before_windpy()

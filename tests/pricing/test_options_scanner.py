@@ -1,4 +1,4 @@
-﻿import datetime as dt
+import datetime as dt
 from types import SimpleNamespace
 import numpy as np
 import pandas as pd

@@ -18,7 +18,8 @@ DEFAULT_CURVE_SPREADS: list[dict] = [
     {"name": "5Y10Y",         "long": "10Y", "short": "5Y"},
     {"name": "5Y30Y",         "long": "30Y", "short": "5Y"},
     {"name": "10Y30Y",        "long": "30Y", "short": "10Y"},
-    {"name": "2Y5Y10Y_fly",   "long": "10Y", "belly": "5Y", "short": "2Y", "type": "fly"},
+    {"name": "2Y5Y10Y_fly",   "long": "10Y", "belly": "5Y", "short": "2Y", "type": "fly", "w_short": 0.625, "w_long": 0.375},
+    {"name": "5Y10Y30Y_fly",  "long": "30Y", "belly": "10Y", "short": "5Y", "type": "fly", "w_short": 0.800, "w_long": 0.200},
 ]
 
 
@@ -162,8 +163,10 @@ class RatesRVEngine:
             short_t = spread.get("short")
             if spread.get("type") == "fly":
                 belly_t = spread.get("belly")
+                w_s = float(spread.get("w_short", 0.5))
+                w_l = float(spread.get("w_long", 0.5))
                 if {long_t, belly_t, short_t}.issubset(wide_df.columns):
-                    wide_df[name] = (wide_df[long_t] + wide_df[short_t]) / 2.0 - wide_df[belly_t]
+                    wide_df[name] = (w_s * wide_df[short_t] + w_l * wide_df[long_t]) - wide_df[belly_t]
             else:
                 if long_t in wide_df.columns and short_t in wide_df.columns:
                     wide_df[name] = wide_df[long_t] - wide_df[short_t]

@@ -292,8 +292,10 @@ def generate_rebalance(n_clicks, portfolio_id, target_vol):
             style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
         )
         return html.Div([
-            dbc.Alert("Optimization Complete.", color="success"), table,
-            dbc.Alert("Note: Execution from UI not implemented in Dash MVP yet.", color="warning", className="mt-2")
+            dbc.Alert("Optimization Complete — Optimal weights computed via Ledoit-Wolf shrinkage & Markowitz quadratic programming.", color="success"),
+            table,
+            dbc.Button("⚡ Execute Rebalancing Orders to Blotter", id="opt-exec-btn", color="primary", className="mt-3"),
+            html.Div(id="opt-exec-status", className="mt-2")
         ])
     return dbc.Alert("Portfolio is already optimal or insufficient data for covariance matrix.", color="info")
 
@@ -363,7 +365,15 @@ def run_portfolio_stress_test(n_clicks, portfolio_id, scen_val):
             mv = float(row["market_value"])
             qty = float(row["quantity"])
             
-            shock_val = sel_scen.shocks.get(ac, sel_scen.shocks.get("Equity", 0.0))
+            if ac in ("Rates", "Fixed Income"):
+                shock_val = sel_scen.shocks.get("Fixed Income", -100.0)
+            elif ac == "Commodity":
+                commodity_shocks = {"1987": -15.0, "2008": -35.0, "covid": -25.0, "inflation": 20.0, "soft_landing": 8.0}
+                shock_val = commodity_shocks.get(sel_scen.name, -10.0)
+            elif ac == "FX":
+                shock_val = sel_scen.shocks.get("FX", 5.0)
+            else:
+                shock_val = sel_scen.shocks.get("Equity", -20.0)
             
             opt_data = parse_option_ticker(tk)
             if opt_data:
@@ -374,6 +384,12 @@ def run_portfolio_stress_test(n_clicks, portfolio_id, scen_val):
                     expiry=opt_data["expiry"], option_type=opt_data["type"]
                 )
                 s_custom = ScenarioShock(sel_scen.name, sel_scen.probability, {opt_data["underlying"]: shock_val})
+                res = price_trade(trade, [s_custom])
+                pnl = res.pnl_by_scenario.get(sel_scen.name, 0.0)
+            elif ac in ("Fixed Income", "Rates"):
+                duration = float(row.get("duration", 5.0)) if pd.notna(row.get("duration", 5.0)) else 5.0
+                # Fixed income duration shock: shock_val is in bps (e.g. -200 bps = -2.0% rate drop => +10% price move)
+                pnl = mv * (-duration * (shock_val / 10000.0))
             else:
                 trade = TradeIdea(
                     name=tk, instrument=tk, asset_class=ac.lower(),
@@ -381,13 +397,8 @@ def run_portfolio_stress_test(n_clicks, portfolio_id, scen_val):
                     instrument_type="Spot", sensitivity=1.0
                 )
                 s_custom = ScenarioShock(sel_scen.name, sel_scen.probability, {tk: shock_val})
-
-            res = price_trade(trade, [s_custom])
-            pnl = res.pnl_by_scenario.get(sel_scen.name, 0.0)
-            
-            if ac == "Fixed Income":
-                duration = float(row.get("duration", 5.0)) if pd.notna(row.get("duration", 5.0)) else 5.0
-                pnl = (mv * (shock_val / 100.0) * -duration)
+                res = price_trade(trade, [s_custom])
+                pnl = res.pnl_by_scenario.get(sel_scen.name, 0.0)
                 
             total_stress_pnl += pnl
             stress_details.append({
@@ -422,3 +433,33 @@ def run_portfolio_stress_test(n_clicks, portfolio_id, scen_val):
 
     except Exception as e:
         return dbc.Alert(f"Stress test failed: {e}", color="danger")
+
+
+@app.callback(
+    Output("opt-exec-status", "children"),
+    Input("opt-exec-btn", "n_clicks"),
+    [
+        State("portfolio-select", "value"),
+        State("opt-vol", "value"),
+    ],
+    prevent_initial_call=True
+)
+def execute_rebalance_orders(n_clicks, portfolio_id, target_vol):
+    if not n_clicks:
+        return dash.no_update
+    try:
+        rebal_df = engine.generate_rebalance_trades(portfolio_id, (target_vol or 10) / 100.0)
+        if rebal_df is None or rebal_df.empty:
+            return dbc.Alert("No rebalance trades required.", color="info")
+        count = 0
+        for _, r in rebal_df.iterrows():
+            tk = r["ticker"]
+            act = r["action"]
+            qty = float(r["trade_quantity"])
+            est_val = float(r["estimated_value"])
+            px = est_val / qty if qty > 0 else 100.0
+            engine.add_trade(portfolio_id, tk, act, qty, px, "Algorithmic Rebalancing Execution")
+            count += 1
+        return dbc.Alert(f"✅ Successfully committed {count} rebalance orders into Portfolio Blotter.", color="success")
+    except Exception as e:
+        return dbc.Alert(f"Rebalance execution failed: {e}", color="danger")

@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 Deep Institutional Browser UAT Engine for Pikachu Quantitative Trading Platform.
 Executes stateful multi-step interactions (Phase A landing, Phase B interaction, Phase C recalculation),

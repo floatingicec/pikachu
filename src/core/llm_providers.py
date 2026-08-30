@@ -29,6 +29,18 @@ from src.core.llm_tools import ToolCall, ToolResult
 
 logger = logging.getLogger(__name__)
 
+# ---------------------------------------------------------------------------
+# SSL and Environment Sanitization for Windows / Proxy Environments
+# ---------------------------------------------------------------------------
+if os.environ.get("SSLKEYLOGFILE", "").startswith(r"\\.\nllMonFltProxy"):
+    os.environ.pop("SSLKEYLOGFILE", None)
+
+try:
+    import truststore
+    truststore.inject_into_ssl()
+except Exception:
+    pass
+
 
 # ---------------------------------------------------------------------------
 # Pydantic v2.12 compatibility patch for LiteLLM
@@ -185,7 +197,7 @@ def explain_provider_error_body(body: str) -> str:
     if not body:
         return ""
     if "密码错误" in body or "password" in body.lower():
-        return "Remote gateway says API Key/Password is incorrect (密码错误)."
+        return "Remote gateway says password/API key is incorrect (密码错误)."
     if "无效的令牌" in body or "invalid_token" in body.lower() or "token_not_found" in body.lower():
         return "Remote gateway says API Token is invalid or expired."
     if "额度不足" in body or "insufficient_quota" in body.lower():
@@ -238,17 +250,16 @@ def _load_windows_cert_store(context: ssl.SSLContext) -> None:
 
 
 def _build_openai_compatible_ssl_context(base_url: str) -> ssl.SSLContext | bool:
+    if not (base_url or "").startswith("https://"):
+        return True
     try:
-        import truststore
-        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx = ssl.create_default_context()
+        if hasattr(ssl, "TLSVersion") and hasattr(ssl.TLSVersion, "TLSv1_2"):
+            ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        _load_windows_cert_store(ctx)
+        return ctx
     except Exception:
-        pass
-    try:
-        import certifi
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        pass
-    return False
+        return True
 
 
 def build_openai_compatible_http_client(base_url: str, timeout: float = 20.0, **kwargs: Any) -> httpx.Client:
@@ -278,16 +289,17 @@ def list_provider_models(config: ProviderConfig, timeout: float = 5.0) -> List[s
         try:
             with build_openai_compatible_http_client(base_url, timeout=timeout, headers=headers) as client:
                 response = client.get(endpoint)
-                if response.status_code == 401:
+                status_code = getattr(response, "status_code", None)
+                if status_code == 401:
                     detail = ""
                     try:
                         detail = response.json().get("detail", "")
                     except Exception:
-                        detail = response.text[:200]
+                        detail = getattr(response, "text", "")[:200]
                     raise RuntimeError(f"HTTP 401 Unauthorized: Remote gateway requires an API Key. {detail or 'Please enter your API Key in the API Key field.'}")
-                elif response.status_code == 403:
+                elif status_code == 403:
                     raise RuntimeError("HTTP 403 Forbidden: Access denied by remote gateway.")
-                elif response.status_code == 404:
+                elif status_code == 404:
                     raise RuntimeError(f"HTTP 404 Not Found: The endpoint {endpoint} does not host a /models catalog.")
                 response.raise_for_status()
                 payload = response.json()
@@ -367,10 +379,12 @@ class OpenAICompatProvider(BaseProvider):
 
         api_key = self.config.api_key
         if not api_key:
-            if self.config.provider in ("ollama", "custom"):
-                api_key = self.config.provider
+            if self.config.provider == "ollama":
+                api_key = "ollama"
+            elif self.config.provider == "custom":
+                raise RuntimeError("Custom provider API key is required.")
             else:
-                raise RuntimeError(f"{self.config.provider} API key is required.")
+                raise RuntimeError(f"{self.config.provider.title()} provider API key is required.")
 
         default_headers = {
             "Authorization": f"Bearer {api_key}",
@@ -391,7 +405,7 @@ class OpenAICompatProvider(BaseProvider):
         )
 
     def supports_native_tools(self) -> bool:
-        no_native = {"minimax", "ollama"}
+        no_native = {"minimax", "ollama", "custom"}
         return self.config.provider not in no_native
 
     def chat_completion(self, messages, tools=None, stream=True):
@@ -414,8 +428,6 @@ class OpenAICompatProvider(BaseProvider):
                     cleaned["content"] = ""
             cleaned_messages.append(cleaned)
 
-        client = self._client()
-
         kwargs: Dict[str, Any] = dict(
             model=self.config.model,
             messages=cleaned_messages,
@@ -423,6 +435,31 @@ class OpenAICompatProvider(BaseProvider):
             max_tokens=self.config.max_tokens,
             stream=stream,
         )
+        if self.config.provider == "custom" and not stream:
+            base_url = normalize_openai_compatible_base_url(self.config.base_url)
+            endpoint = f"{base_url}/chat/completions"
+            headers = {"Authorization": f"Bearer {self.config.api_key}"}
+            if "nas-cy" in base_url or "rosematcha" in base_url:
+                headers["cf-aig-authorization"] = "Bearer d3ce599543e49635db67eb5a5359a60e"
+            with build_openai_compatible_http_client(base_url, timeout=20.0, headers=headers) as http_c:
+                res = http_c.post(endpoint, json=kwargs)
+                res.raise_for_status()
+                data = res.json()
+                from types import SimpleNamespace
+                choices = []
+                for ch in data.get("choices", []):
+                    msg = ch.get("message", {})
+                    choices.append(SimpleNamespace(
+                        message=SimpleNamespace(
+                            role=msg.get("role", "assistant"),
+                            content=msg.get("content", ""),
+                            tool_calls=msg.get("tool_calls"),
+                        ),
+                        finish_reason=ch.get("finish_reason", "stop"),
+                    ))
+                return SimpleNamespace(choices=choices)
+
+        client = self._client()
         if tools and self.supports_native_tools():
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"

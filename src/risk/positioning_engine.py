@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 # -*- coding: utf-8 -*-
 """
 positioning_engine.py â€” CFTC COT Positioning & Crowded Trade Detector

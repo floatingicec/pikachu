@@ -178,10 +178,9 @@ def test_no_standalone_marfa_universe_file():
 
 
 def test_datahub_has_no_marfa_property():
-    from src.data.s_data_hub import DataHub
+    from src.data import dao
 
-    hub = DataHub()
-    assert not hasattr(hub, "marfa")
+    assert not hasattr(dao, "marfa")
 
 
 def test_universes_has_no_marfa_universe():

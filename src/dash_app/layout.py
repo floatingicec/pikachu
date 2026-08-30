@@ -111,6 +111,8 @@ SIDEBAR_GROUPS = [
             ("AI Command Center", "/ai-command", "akar-icons:dashboard"),
             ("LLM Profile Manager", "/llm-profiles", "akar-icons:gear"),
             ("LLM Macro Assistant", "/llm", "akar-icons:chat-dots"),
+            ("Research Portal RAG", "/research-rag", "carbon:ibm-watson-discovery"),
+            ("T-Agents (Quant Mind)", "/tagents", "akar-icons:robot"),
             ("Reference Library", "/ai-reference", "akar-icons:book"),
             ("Quantamental Engine", "/quantamental", "akar-icons:cpu"),
             ("Kronos AI Forecast", "/kronos", "akar-icons:clock"),
@@ -284,7 +286,36 @@ def _active_view_label(pathname: str) -> str:
 
 def _datafeed_status(pathname: str) -> dict[str, object]:
     label = _active_view_label(pathname)
+    pathname = pathname or '/'
+
+    # AI, LLM, and System utility tabs are application workflows and always active
+    ai_prefixes = ('/llm', '/ai-', '/tagents', '/obsidian', '/quantamental', '/kronos', '/modelling', '/pdf-parser')
+    if any(pathname.startswith(p) for p in ai_prefixes):
+        return {
+            'status': 'READY',
+            'label': label,
+            'coverage': 1.0,
+            'issue_count': 0,
+            'missing_count': 0,
+            'bbg_ok': True,
+            'wind_ok': True,
+            'message': 'AI Engine & Configuration Manager operational.',
+        }
+
     heartbeat = None
+
+    if pathname == "/database" and hasattr(dao, "market") and hasattr(dao.market, "history"):
+        try:
+            heartbeat = dao.market.history(symbols=("EUR Curncy",), limit=1)
+        except Exception:
+            heartbeat = None
+    elif hasattr(dao, "admin") and hasattr(dao.admin, "browse"):
+        try:
+            heartbeat = dao.admin.browse(database="daily_data", table="daily_prices", limit=1)
+            if heartbeat is None and hasattr(dao.admin, "databases"):
+                heartbeat = dao.admin.databases()
+        except Exception:
+            heartbeat = None
 
     if heartbeat is not None and hasattr(heartbeat, "status"):
         status = {

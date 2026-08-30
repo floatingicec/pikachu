@@ -1,4 +1,4 @@
-﻿from src.core.agentic_workflow import (
+from src.core.agentic_workflow import (
     agentic_workflow_stages,
     compile_agentic_research_workflow,
     run_research_workflow,

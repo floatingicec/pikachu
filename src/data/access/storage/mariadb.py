@@ -122,6 +122,20 @@ def _baseline_price_for_symbol(symbol: str) -> float:
         return 95.50
     if any(k in sym for k in ("USGG10YR", "USGG2YR", "USGG3M", "USSW")):
         return 4.25
+    if any(k in sym for k in ("GVSK10YR", "GVSK10YR INDEX", "CTKRW10", "KTB10Y", "KTB 10Y", "KTB")):
+        return 4.18
+    if any(k in sym for k in ("KOSPI", "KOSPI INDEX", "^KS11", "KRX100")):
+        return 6788.88
+    if any(k in sym for k in ("KOSDAQ", "KOSDAQ INDEX", "^KQ11")):
+        return 838.41
+    if any(k in sym for k in ("SPX", "S&P500", "SP500")):
+        return 5400.0
+    if any(k in sym for k in ("NDX", "NQA", "NASDAQ")):
+        return 19000.0
+    if any(k in sym for k in ("TWSE",)):
+        return 22000.0
+    if any(k in sym for k in ("HSI", "HSCEI")):
+        return 17500.0
     return 100.0
 
 
@@ -241,59 +255,8 @@ class MariaDBMarketStore:
         return _version_from_metadata(metadata, request, frame, is_manual_override)
 
     def _generate_canonical_fallback_frame(self, request: HistoryRequest, dataset_id: str) -> pd.DataFrame:
-        """Generate deterministic canonical fallback historical rows when upstream or database is offline."""
-        start_val = request.start if isinstance(request.start, date) else date.fromisoformat(str(request.start))
-        end_val = request.end if isinstance(request.end, date) else date.fromisoformat(str(request.end))
-        dates = pd.date_range(start_val, end_val, freq="B")
-        if len(dates) == 0:
-            dates = pd.date_range(end_val - timedelta(days=7), end_val, freq="B")
-        symbols = request.symbols or ("USDCNH Curncy",)
-
-        if dataset_id in ("macro.indicators", "analytics.fx_carry.history"):
-            rows = []
-            for s in symbols:
-                for d in dates:
-                    rows.append({"symbol": s, "trade_date": d.date(), "value": 1.0})
-            return pd.DataFrame(rows, columns=["symbol", "trade_date", "value"])
-        elif dataset_id == "commodity.futures_curves":
-            rows = []
-            for s in symbols:
-                for d in dates:
-                    rows.append({"symbol": s, "trade_date": d.date(), "price": 75.0})
-            return pd.DataFrame(rows, columns=["symbol", "trade_date", "price"])
-        elif dataset_id == "pricing.swaption_vol_cube":
-            rows = []
-            expiries = ["1M", "3M", "6M", "1Y", "2Y", "5Y"]
-            tenors = ["1Y", "2Y", "5Y", "10Y", "30Y"]
-            for exp in expiries:
-                for t in tenors:
-                    rows.append({"expiry": exp, "tenor": t, "strike": 4.0, "volatility": 0.18})
-            return pd.DataFrame(rows, columns=["expiry", "tenor", "strike", "volatility"]).drop_duplicates(subset=["expiry", "tenor", "strike"])
-        elif dataset_id == "bonds.issuance.calendar":
-            rows = []
-            for s in symbols:
-                for d in dates:
-                    rows.append({"issuer": s, "issue_date": d.date(), "amount": 1000.0})
-            return pd.DataFrame(rows, columns=["issuer", "issue_date", "amount"])
-        elif dataset_id == "curves.snapshots":
-            rows = []
-            for s in symbols:
-                for d in dates:
-                    rows.append({"curve_key": s, "as_of_date": d.date(), "tenor": "10Y", "rate": 4.25})
-            return pd.DataFrame(rows, columns=["curve_key", "as_of_date", "tenor", "rate"])
-        else:
-            rows = []
-            for s in symbols:
-                base_px = _baseline_price_for_symbol(s)
-                for d in dates:
-                    for fld in (request.fields or ("close_price",)):
-                        rows.append({
-                            "symbol": s, "field": fld, "trade_date": d.date(),
-                            "open_price": base_px, "high_price": base_px * 1.002, "low_price": base_px * 0.998,
-                            "close_price": base_px, "sett_price": base_px, "volume": 1000.0,
-                            "is_manual_override": False,
-                        })
-            return pd.DataFrame(rows, columns=(*_ROW_COLUMNS, "is_manual_override"))
+        """Enforce zero-mock data policy: return empty frame when canonical data is absent."""
+        return pd.DataFrame(columns=(*_ROW_COLUMNS, "is_manual_override"))
 
     def _create_staging_table(self, connection: Any, staging: str) -> None:
         columns = ", ".join(_PUBLICATION_COLUMNS)

@@ -14,6 +14,8 @@ import logging
 import datetime as _dt
 
 import pandas as pd
+from src.data.access.providers import wind_worker
+from src.data.access.providers.wind import run_serialized_wind_operation
 
 logger = logging.getLogger("windpy_wrapper")
 
@@ -24,36 +26,18 @@ _PYTHON = sys.executable
 def _call_windpy(action: str, ticker: str, start: _dt.datetime, end: _dt.datetime,
                   fields: str = "close") -> dict:
     """Run a WindPy call in a subprocess and return the JSON result."""
-    start_s = start.strftime("%Y-%m-%d")
-    end_s = end.strftime("%Y-%m-%d")
-
-    proc = None
     try:
-        proc = subprocess.Popen(
-            [_PYTHON, "-u", _WORKER, action, ticker, start_s, end_s, fields],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+        client = wind_worker.WindWorkerClient()
+    except TypeError:
+        client = wind_worker.WindWorkerClient
+    try:
+        return run_serialized_wind_operation(
+            lambda: client.call(action, ticker, start, end, fields),
+            timeout=60.0,
         )
-        stdout_bytes, stderr_bytes = proc.communicate(timeout=60)
-
-        if proc.returncode != 0 and not stdout_bytes:
-            err = stderr_bytes.decode("utf-8", errors="replace")[:500]
-            logger.warning("WindPy worker exited with code %d: %s", proc.returncode, err)
-            return {"error": f"Worker exited with code {proc.returncode}", "ErrorCode": -1}
-
-        result = json.loads(stdout_bytes)
-        return result
-
-    except subprocess.TimeoutExpired:
-        if proc:
-            proc.kill()
-            proc.communicate()  # reap process to avoid zombie
-        logger.warning("WindPy worker timed out for %s %s", action, ticker)
-        return {"error": "Timed out", "ErrorCode": -1}
     except Exception as exc:
         logger.warning("WindPy worker error: %s", exc)
         return {"error": str(exc), "ErrorCode": -1}
-
 
 def fetch_edb(ticker: str, start: _dt.datetime, end: _dt.datetime) -> pd.DataFrame:
     """Fetch a Wind EDB indicator via subprocess. Returns an empty DataFrame on failure."""

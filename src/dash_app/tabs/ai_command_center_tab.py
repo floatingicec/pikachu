@@ -101,8 +101,9 @@ _WORKBENCH_ROUTES = {
 }
 
 
-layout = html.Div(
-    [
+def layout():
+    return html.Div(
+        [
         html.Div(
             [
                 html.H3("AI Command Center", className="fw-bold mb-1"),
@@ -202,7 +203,7 @@ layout = html.Div(
             active_tab="tab-cmd",
             className="nav-pills mb-3",
         ),
-        html.Div(id="ai-cmd-content", className="mt-3"),
+        html.Div(id="ai-cmd-content", children=_render_command_center_tab(), className="mt-3"),
     ],
     className="p-3",
 )
@@ -426,7 +427,7 @@ def _render_vibe_trading_tab():
                     {
                         "Agent ID": "Agent-Alpha",
                         "Role": "Macro Sentiment Monitor",
-                        "Model": "GPT-4o / Claude-3.5",
+                        "Model": "Active Profile (" + str(__import__('src.core.llm_profiles', fromlist=['get_active_profile']).get_active_profile().get('model', 'Active Engine')) + ")",
                         "Status": "Active (Dry Run)",
                         "Confidence": "88%",
                         "Guardrail": "No execution",

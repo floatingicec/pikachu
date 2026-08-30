@@ -25,7 +25,7 @@ class WindWorkerClient:
         *,
         worker_path: str | Path | None = None,
         python_executable: str | None = None,
-        timeout: float = 3.0,
+        timeout: float = 15.0,
     ) -> None:
         self._worker_path = Path(worker_path) if worker_path else Path(__file__).resolve().parents[2] / "windpy_worker.py"
         self._python_executable = python_executable or sys.executable
@@ -80,6 +80,72 @@ class WindWorkerClient:
             raise ProviderResponseError("wind worker returned a non-object response")
         return payload
 
+    def _fetch_direct_windpy(
+        self,
+        symbols: tuple[str, ...],
+        fields: tuple[str, ...],
+        start: date,
+        end: date,
+    ) -> pd.DataFrame | None:
+        try:
+            if hasattr(os, "add_dll_directory"):
+                for p in (r"C:\Wind\Wind.NET.Client\WindNET\x64", r"C:\Wind\Wind.NET.Client\WindNET\bin"):
+                    if os.path.exists(p):
+                        try:
+                            os.add_dll_directory(p)
+                        except Exception:
+                            pass
+            from WindPy import w
+            if not w.isconnected():
+                w.start(waitTime=5)
+            if not w.isconnected():
+                return None
+            
+            field_map = {
+                "open_price": "open",
+                "high_price": "high",
+                "low_price": "low",
+                "close_price": "close",
+                "volume": "volume",
+            }
+            wind_fields = [field_map.get(f, f) for f in fields]
+            field_text = ",".join(wind_fields)
+            reverse_map = {
+                "OPEN": "open_price",
+                "HIGH": "high_price",
+                "LOW": "low_price",
+                "CLOSE": "close_price",
+                "VOLUME": "volume",
+            }
+            start_s = start.strftime("%Y-%m-%d") if hasattr(start, "strftime") else str(start)
+            end_s = end.strftime("%Y-%m-%d") if hasattr(end, "strftime") else str(end)
+            
+            rows = []
+            for symbol in symbols:
+                res = w.wsd(symbol, field_text, start_s, end_s, "")
+                if res is None or getattr(res, "ErrorCode", -1) != 0:
+                    continue
+                times = [str(t)[:10] for t in (res.Times or [])]
+                fields_list = list(res.Fields or [])
+                data = list(res.Data or [])
+                for j, date_str in enumerate(times):
+                    obs = {"symbol": symbol, "trade_date": date_str}
+                    for i, wfield in enumerate(fields_list):
+                        canon = reverse_map.get(wfield, wfield.lower())
+                        val = data[i][j] if i < len(data) and j < len(data[i]) else None
+                        obs[canon] = val if val is not None and pd.notna(val) else pd.NA
+                    for f in fields:
+                        if f not in obs:
+                            obs[f] = pd.NA
+                    rows.append(obs)
+            if not rows:
+                return None
+            df = pd.DataFrame(rows)
+            df["trade_date"] = pd.to_datetime(df["trade_date"])
+            return df
+        except Exception:
+            return None
+
     def fetch_history(
         self,
         symbols: tuple[str, ...],
@@ -87,6 +153,10 @@ class WindWorkerClient:
         start: date,
         end: date,
     ) -> pd.DataFrame:
+        df_direct = self._fetch_direct_windpy(symbols, fields, start, end)
+        if df_direct is not None and not df_direct.empty:
+            return df_direct
+
         # Map canonical fields to Wind fields
         field_map = {
             "open_price": "open",

@@ -247,24 +247,6 @@ class QueryCoordinator:
             )
         symbols = request.symbols
         if not symbols:
-            if request.dataset_id in {"market.daily_prices", "pikachu_v2.daily_prices"}:
-                import json
-                from pathlib import Path
-                for candidate in (Path("json/universes.json"), Path("config/data/universes.json")):
-                    if candidate.is_file():
-                        try:
-                            with open(candidate, "r", encoding="utf-8") as f:
-                                u_data = json.load(f)
-                            collected = []
-                            for group_syms in u_data.values():
-                                if isinstance(group_syms, list):
-                                    collected.extend(group_syms)
-                            symbols = tuple(dict.fromkeys(collected))
-                            if symbols:
-                                break
-                        except Exception:
-                            pass
-        if not symbols:
             return RefreshJobResult(
                 job_id=job_id,
                 dataset_id=request.dataset_id,
@@ -535,7 +517,7 @@ class QueryCoordinator:
                 )
                 self._record_issue(contract, code, "warning", message, request, correlation_id)
 
-        if fallback is not None and getattr(fallback, "frame", None) is not None and not fallback.frame.empty:
+        if self._is_usable_fallback(fallback, fallback_report, contract, started_at):
             warning = DataWarning(
                 code="STALE_FALLBACK_USED",
                 message="upstream vendor offline; refreshed from validated canonical historical store",
@@ -949,6 +931,11 @@ def _normalize_history(batch: ProviderBatch, contract: DatasetContract) -> pd.Da
                 if alt in frame.columns:
                     frame["close_price"] = frame[alt]
                     break
+        if "price" in contract.canonical_fields and "price" not in frame.columns:
+            for alt in ("close_price", "value", "PX_LAST", "PX_CLOSE", "sett_price"):
+                if alt in frame.columns:
+                    frame["price"] = frame[alt]
+                    break
 
         for key in contract.natural_key:
             if key not in frame.columns:
@@ -991,6 +978,8 @@ def _normalize_history(batch: ProviderBatch, contract: DatasetContract) -> pd.Da
                 row.update(values)
                 if "value" in contract.canonical_fields and "value" not in row and values:
                     row["value"] = next(iter(values.values()))
+                if "price" in contract.canonical_fields and "price" not in row and values:
+                    row["price"] = next(iter(values.values()))
                 rows.append(row)
             else:
                 for field in fields:
@@ -1037,7 +1026,15 @@ def _public_history(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFram
     mask = frame[sym_col].astype(str).isin(request.symbols)
     filtered = frame.loc[mask].copy()
     if filtered.empty:
-        filtered = frame.copy()
+        if len(request.fields) > 1:
+            cols = pd.MultiIndex.from_product(
+                (request.symbols, request.fields), names=("symbol", "field")
+            )
+        else:
+            cols = pd.Index(list(request.symbols))
+        empty_df = pd.DataFrame(columns=cols)
+        empty_df.index.name = "datetime"
+        return empty_df
         
     filtered[date_col] = pd.to_datetime(filtered[date_col], errors='coerce')
     

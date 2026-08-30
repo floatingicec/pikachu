@@ -66,7 +66,9 @@ Task → description: "Review macro strategy code"
 ## Code Standards
 
 - **Data Access via DAO**: Always use `from src.data import dao` (`dao.market.history`, `dao.datasets.load`, `dao.reference.instruments`). Never execute direct raw SQL queries in UI tabs or trading strategies.
-- **Canonical Symbology**: Callers may pass standard shorthand aliases (`USDJPY`, `USD/JPY`, `SPX`, `VIX`, `DXY`, `XAU`, `US10Y`, `FED_RATE`). The DAO automatically resolves them to canonical storage symbols (`USDJPY Curncy`, `SPX Index`, etc.) and preserves requested column names on egress.
+- **Canonical Symbology**: Callers may pass standard shorthand aliases (`USDJPY`, `USD/JPY`, `SPY`, `QQQ`, `GLD`, `TLT`, `SPX`, `VIX`, `DXY`, `XAU`, `US10Y`, `FED_RATE`). The DAO automatically resolves them to canonical storage symbols (`USDJPY Curncy`, `SPY US Equity`, `SPX Index`, etc.) and preserves requested column names on egress.
+- **Strict ISO Currency Whitelisting**: 3-letter symbols are strictly checked against ISO currency codes (`USD`, `JPY`, `EUR`, etc.) before assigning `Curncy` yellow keys, preventing equity/ETF tickers from being mangled.
+- **Zero Mock / Synthetic Data**: Never fabricate synthetic or pseudo-random market data on storage/provider misses. The DAO returns `DataStatus.UNAVAILABLE` with typed `DataWarning` rather than mock ticks.
 - **Zero Hardcoded Policy Rates**: All macro rates, inflation metrics, and output gaps must be loaded dynamically via DAO datasets (e.g. `macro.taylor.inputs.latest_all`).
 - **Type hints on all public functions**.
 - **Parameterized SQL queries** (no string concatenation).

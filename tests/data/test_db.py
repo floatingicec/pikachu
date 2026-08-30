@@ -1,4 +1,4 @@
-﻿import logging
+import logging
 logging.basicConfig(level=logging.INFO)
 from src.core.db_pool import get_pooled_engine
 from sqlalchemy import text

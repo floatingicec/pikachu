@@ -21,7 +21,7 @@ from dash_iconify import DashIconify
 
 from src.core.copilot_graph import run_copilot
 from src.core.copilot_ui_tools import UIAction
-from src.core.llm_profiles import get_active_profile
+from src.core.llm_profiles import get_active_profile, get_backup_profile
 
 
 SUGGESTION_CHIPS = [
@@ -215,8 +215,28 @@ def _render_initial_welcome() -> List[html.Div]:
 def render_copilot_drawer() -> dmc.Drawer:
     """Render the slide-out drawer containing the Copilot chat workspace."""
     active_profile = get_active_profile()
-    provider = active_profile.get("provider", "openai").upper()
-    model = active_profile.get("model", "gpt-4o")
+    backup_profile = get_backup_profile()
+
+    provider = active_profile.get("provider", "custom").upper()
+    model = active_profile.get("model", "Active Profile")
+
+    backup_badges = []
+    if backup_profile:
+        b_model = backup_profile.get("model", "Backup")
+        backup_badges.append(
+            dmc.Tooltip(
+                label=f"Backup Failover Engine: {backup_profile.get('name')}",
+                withArrow=True,
+                children=[
+                    dmc.Badge(
+                        f"🛡️ {b_model}",
+                        variant="light",
+                        color="blue",
+                        size="sm",
+                    ),
+                ],
+            )
+        )
 
     # Header with active profile metadata
     header_content = dmc.Group(
@@ -254,6 +274,7 @@ def render_copilot_drawer() -> dmc.Drawer:
                             ),
                         ],
                     ),
+                ] + backup_badges + [
                     dmc.Tooltip(
                         label="Clear conversation",
                         withArrow=True,

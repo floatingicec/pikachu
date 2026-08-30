@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 Citi Velocity Daily Market Data Ingestion Pipeline.
 

@@ -1,4 +1,4 @@
-﻿"""
+"""
 Regional Market Regime & ETF Style Rotation Engine (Real Database Data)
 Calculates country-specific market regimes (USA, China, Korea), ETF sector rotations,
 and style factor shifts directly from database prices (pikachu_v2 daily_prices).

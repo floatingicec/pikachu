@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 Master Macro Investment Committee Simulation & Audit Engine for All 29 Workflows.
 Evaluates every analytical workflow from fin_workflow.md through the Ray Dalio & Stanley Druckenmiller

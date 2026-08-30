@@ -19,7 +19,10 @@ For streaming: yields text chunks; tool calls are executed silently between roun
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Dict, Generator, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 from src.core.llm_tools import ToolCall, ToolResult, get_registry
 from src.core.llm_providers import (
@@ -72,11 +75,8 @@ def build_system_prompt(provider: BaseProvider) -> str:
 def _resolve_config(config: Optional[ProviderConfig] = None) -> ProviderConfig:
     if config is not None:
         return config
-    try:
-        from src.core.llm_profiles import get_active_profile, profile_to_provider_config
-        return profile_to_provider_config(get_active_profile())
-    except Exception:
-        return load_provider_config(provider="openai", model="gpt-4o")
+    from src.core.llm_profiles import get_active_profile, profile_to_provider_config
+    return profile_to_provider_config(get_active_profile())
 
 
 # ---------------------------------------------------------------------------
@@ -89,10 +89,36 @@ def run_agent(
 ) -> Tuple[str, List[ToolCall]]:
     """
     Run the full agent loop (non-streaming).
-    If config is omitted, automatically uses the active engine from LLM_Profile.
+    If config is omitted, automatically uses the active engine from LLM_Profile,
+    with automatic failover to the designated Backup Profile if the active engine encounters errors.
     Returns (final_text, all_tool_calls_made).
     """
-    config = _resolve_config(config)
+    primary_config = _resolve_config(config)
+    try:
+        return _run_agent_internal(messages, primary_config)
+    except Exception as exc:
+        if config is None:
+            from src.core.llm_profiles import get_backup_profile, profile_to_provider_config
+            backup = get_backup_profile()
+            if backup:
+                backup_config = profile_to_provider_config(backup)
+                logger.warning(
+                    "Primary LLM engine '%s' (%s) failed: %s. Failing over to Backup Profile '%s'...",
+                    primary_config.provider, primary_config.model, exc, backup.get("name")
+                )
+                try:
+                    res_text, tool_calls = _run_agent_internal(messages, backup_config)
+                    return f"*[Failover: {backup.get('name')}]*\n\n{res_text}", tool_calls
+                except Exception as backup_exc:
+                    logger.error("Backup LLM engine failed: %s", backup_exc)
+                    raise backup_exc
+        raise exc
+
+
+def _run_agent_internal(
+    messages: List[Dict],
+    config: ProviderConfig,
+) -> Tuple[str, List[ToolCall]]:
     provider = get_provider(config)
     reg = get_registry()
 

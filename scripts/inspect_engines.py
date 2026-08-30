@@ -1,4 +1,4 @@
-﻿import sys, os, inspect
+import sys, os, inspect
 sys.path.insert(0, os.path.abspath("."))
 
 for mod_name in [

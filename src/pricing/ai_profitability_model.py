@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 AI Profitability & Valuation 3-Stage Financial Modeling Engine
 Based on GMF Research: 'From Story to Valuation: Is AI Value Creation or Value Destruction?'

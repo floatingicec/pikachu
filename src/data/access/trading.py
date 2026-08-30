@@ -67,20 +67,40 @@ class SQLTradingRepository:
         )
         return pd.read_sql(statement, self._engine, params=params)
 
-    def positions(self, portfolio_id: str) -> pd.DataFrame:
+    def positions(self, portfolio_id: str | int = "main") -> pd.DataFrame:
         import pandas as pd
 
-        if portfolio_id != "main":
-            raise LookupError(f"portfolio is not registered: {portfolio_id}")
-        statement = text(
-            """
-            SELECT trade_id, pair, direction, entry_date, status,
-                   current_mtm_pips, realised_pnl_pips
-            FROM fx_active_trades
-            ORDER BY entry_date DESC
-            """
-        )
-        return pd.read_sql(statement, self._engine)
+        pid_str = str(portfolio_id).strip().lower()
+        if pid_str in ("main", "fx", "default"):
+            statement = text(
+                """
+                SELECT trade_id, pair, direction, entry_date, status,
+                       current_mtm_pips, realised_pnl_pips
+                FROM fx_active_trades
+                ORDER BY entry_date DESC
+                """
+            )
+            return pd.read_sql(statement, self._engine)
+        elif pid_str.isdigit():
+            return self.portfolio_positions(int(pid_str))
+        else:
+            try:
+                statement = text(
+                    """
+                    SELECT pp.position_id, pp.portfolio_id, pp.ticker, pp.asset_class,
+                           pp.quantity, pp.average_cost
+                    FROM portfolio_positions pp
+                    JOIN portfolios p ON pp.portfolio_id = p.portfolio_id
+                    WHERE p.name = :pname
+                    ORDER BY pp.ticker
+                    """
+                )
+                df = pd.read_sql(statement, self._engine, params={"pname": str(portfolio_id)})
+                if df.empty:
+                    raise LookupError(f"portfolio is not registered: {portfolio_id}")
+                return df
+            except Exception:
+                raise LookupError(f"portfolio is not registered: {portfolio_id}")
 
     def performance(self) -> pd.DataFrame:
         import pandas as pd

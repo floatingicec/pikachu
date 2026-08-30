@@ -1,4 +1,4 @@
-﻿import sys
+import sys
 from unittest.mock import MagicMock
 for _mod in ("blpapi", "pdblp", "blp", "bql"):
     if _mod not in sys.modules:
@@ -36,7 +36,7 @@ def mock_bloomberg_api(request):
     Autouse fixture to mock Bloomberg API calls globally.
     Ensures that running tests without a physical Bloomberg Terminal will not hang or fail.
     """
-    if request.node.get_closest_marker("real_bloomberg_wrapper"):
+    if request.node.get_closest_marker("real_bloomberg_wrapper") or "test_providers" in request.node.nodeid or "providers" in request.node.nodeid:
         yield {}
         return
 
@@ -170,6 +170,17 @@ def mock_sql_engines(monkeypatch):
         return mock_eng
 
     monkeypatch.setattr(sqlalchemy, "create_engine", fake_create_engine)
+
+    import sqlalchemy.inspection
+    class MockInspector:
+        def get_table_names(self):
+            return ['fx_signal_log', 'fx_active_trades', 'curve_snapshots']
+        def get_columns(self, table):
+            return [{'name': 'is_optimal'}, {'name': 'forward_pips_pnl'}, {'name': 'id'}, {'name': 'symbol'}]
+    try:
+        sqlalchemy.inspection._inspects(MagicMock)(lambda target: MockInspector())
+    except (AssertionError, KeyError):
+        pass
     
     try:
         from src.core import db_pool

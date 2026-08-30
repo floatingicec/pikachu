@@ -46,7 +46,7 @@ def test_expand_active_group_callback_variations():
         ('/commodity', 'commodities'),
         ('/ai-command', 'ai'),
         ('/demark', 'other-engines'),
-        ('/portfolio', 'system'),
+        ('/portfolio', 'execution'),
     ]
     for path, expected_group in test_cases:
         actual_group = expand_active_group(path)
@@ -59,3 +59,4 @@ def test_get_feed_statuses_thread_safety():
     assert isinstance(statuses, dict)
     required_keys = {"Bloomberg", "Wind", "Cache", "SQL DB (pikachu_v2)"}
     assert required_keys.issubset(statuses.keys())
+
