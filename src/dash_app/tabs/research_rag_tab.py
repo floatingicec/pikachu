@@ -104,7 +104,7 @@ def layout():
 
         # Content Output
         dcc.Loading(
-            html.Div(id="rag-tab-content"),
+            html.Div(_render_rag_search_view(), id="rag-tab-content"),
             type="border",
             color="#0d6efd",
         )
@@ -251,6 +251,10 @@ def _render_rag_search_view():
     prevent_initial_call=False
 )
 def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str):
+    if not n_clicks:
+        return html.Div([
+            html.P("Enter a research query above or click a Quick Prompt to run 4-stage grounded RAG search.", className="text-muted text-center py-4 fs-6")
+        ])
     if not query or not query.strip():
         return html.Div("Please enter a research query above.", className="text-muted")
 

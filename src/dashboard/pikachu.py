@@ -1606,7 +1606,7 @@ def get_services_status() -> dict[str, bool]:
         try:
             python_exe = sys.executable
             cmd = [python_exe, "-c", "from WindPy import w; w.start(); print(w.isconnected())"]
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3.0)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3.0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
             wind_online = "True" in proc.stdout
         except Exception:
             pass

@@ -63,9 +63,15 @@ class FuturesCurvePricer:
             'Month_Offset': list(range(len(tickers))),
         })
 
-    def calculate_roll_yield(self, curve_df: pd.DataFrame, months_out: int = 1) -> float:
+    def calculate_roll_yield(
+        self,
+        curve_df: pd.DataFrame,
+        months_out: int = 1,
+        days_between: Optional[int] = None,
+    ) -> float:
         """
-        Calculates annualized roll yield between front month and months_out contract.
+        Calculates annualized roll yield using exact settlement calendar day-count normalization (ACT/365).
+        Prevents fixed 30-day carry distortions.
         """
         if len(curve_df) <= months_out or 'Price' not in curve_df.columns:
             return 0.0
@@ -75,7 +81,15 @@ class FuturesCurvePricer:
         
         if p1 == 0:
             return 0.0
-        return -((p2 - p1) / p1) * (12.0 / months_out)
+
+        # Exact settlement calendar-day normalization (ACT/365)
+        if days_between is not None and days_between > 0:
+            ann_factor = 365.0 / float(days_between)
+        else:
+            # Standard monthly settlement cycle (30.4375 days per month)
+            ann_factor = 365.0 / (float(months_out) * 30.4375)
+            
+        return -((p2 - p1) / p1) * ann_factor
 
     def calculate_roll_yield_breakdown(self, curve_df: pd.DataFrame) -> dict[str, float]:
         """

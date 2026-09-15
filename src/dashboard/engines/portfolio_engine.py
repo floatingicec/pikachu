@@ -391,11 +391,16 @@ class PortfolioEngine:
             out_rows.append({'ticker': tk, 'Delta': round(delta_d, 2), 'Beta': round(beta, 3), 'Theta_Drift': round(theta_d, 2), 'Vega': round(vega, 2)})
         return pd.DataFrame(out_rows)
 
-    def generate_rebalance_trades(self, portfolio_id: int, target_volatility: float=0.1) -> pd.DataFrame:
+    def generate_rebalance_trades(
+        self,
+        portfolio_id: int,
+        target_volatility: float = 0.1,
+        strategy: str = "ERC",
+    ) -> pd.DataFrame:
         """
         Algorithmic Portfolio Rebalancing:
-        Computes optimal weights using a simplified Mean-Variance Optimization (Markowitz) 
-        and returns recommended trades to reach the target portfolio weights.
+        Computes optimal weights using either Equal Risk Contribution (ERC) or Markowitz Mean-Variance
+        with Ledoit-Wolf shrinkage covariance regularization and strict SLSQP convergence (tol=1e-9).
         """
         df = self.mark_to_market(portfolio_id)
         if df.empty:
@@ -415,7 +420,7 @@ class PortfolioEngine:
         sample_cov = rets.cov().values * 252
         try:
             from sklearn.covariance import LedoitWolf
-            shrunk_cov, _ = LedoitWolf().fit(rets.values).covariance_ * 252, None
+            shrunk_cov = LedoitWolf().fit(rets.values).covariance_ * 252
             cov = pd.DataFrame(shrunk_cov, index=rets.columns, columns=rets.columns)
         except Exception:
             diag_cov = np.diag(np.diag(sample_cov))
@@ -427,14 +432,34 @@ class PortfolioEngine:
             from scipy.optimize import minimize
             n = len(tickers)
 
-            def objective(w):
-                port_ret = np.dot(w, mu)
-                port_vol = np.sqrt(np.dot(w.T, np.dot(cov, w)))
-                sharpe = port_ret / port_vol if port_vol > 0 else 0
-                return -sharpe
+            if strategy == "ERC" or strategy == "Equal Risk Contribution":
+                target_risk = 1.0 / n
+                def objective(w):
+                    port_var = np.dot(w.T, np.dot(cov.values, w))
+                    if port_var <= 0:
+                        return 0.0
+                    mrc = np.dot(cov.values, w)
+                    rc_norm = (w * mrc) / port_var
+                    return np.sum((rc_norm - target_risk) ** 2)
+            else:
+                def objective(w):
+                    port_ret = np.dot(w, mu)
+                    port_vol = np.sqrt(np.dot(w.T, np.dot(cov.values, w)))
+                    sharpe = port_ret / port_vol if port_vol > 0 else 0
+                    return -sharpe
+
             constraints = {'type': 'eq', 'fun': lambda w: np.sum(w) - 1.0}
-            bounds = tuple(((0.0, 1.0) for _ in range(n)))
-            res = minimize(objective, n * [1.0 / n], method='SLSQP', bounds=bounds, constraints=constraints)
+            bounds = tuple(((1e-4, 1.0) for _ in range(n)))
+            # Enforce strict 1e-9 tolerance to eliminate optimization drift
+            res = minimize(
+                objective,
+                n * [1.0 / n],
+                method='SLSQP',
+                bounds=bounds,
+                constraints=constraints,
+                tol=1e-9,
+                options={'ftol': 1e-9, 'maxiter': 1000}
+            )
             if res.success:
                 target_weights = res.x
         except ImportError:

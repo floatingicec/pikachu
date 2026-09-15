@@ -116,12 +116,65 @@ def _build_constituent_attribution_row(
     }
 
 
+def compute_index_level_series(
+    price_df: pd.DataFrame,
+    weights_map: dict[str, float],
+    base_level: float = 20000.0,
+) -> pd.Series:
+    """Compute exact capitalization-weighted compounded daily index level time series.
+
+    Formula:
+        r(t) = sum_{i} (w_i / sum(w)) * (P_i(t) - P_i(t-1)) / P_i(t-1)
+        I(0) = base_level
+        I(t) = I(t-1) * (1 + r(t))
+
+    Args:
+        price_df: Historical close prices (index=dates, columns=constituent tickers).
+        weights_map: Constituent weights mapping (in percent, e.g. 6.5 for 6.5%).
+        base_level: Headline index level at start_date (t=0).
+
+    Returns:
+        pd.Series of index levels indexed by date, starting at base_level.
+    """
+    if price_df.empty or len(price_df) == 0:
+        return pd.Series(dtype=float)
+
+    df = price_df.copy()
+    df.index = pd.to_datetime(df.index)
+    df = df.sort_index()
+
+    if len(df) == 1:
+        return pd.Series([float(base_level)], index=df.index, name="index_level")
+
+    # Align weights to present columns
+    w_series = {col: float(weights_map.get(col, 0.0)) for col in df.columns}
+    total_w = sum(w_series.values())
+    if total_w <= 0:
+        weights = pd.Series(1.0 / len(df.columns), index=df.columns)
+    else:
+        weights = pd.Series({col: w / total_w for col, w in w_series.items()})
+
+    # Daily percentage returns per constituent
+    pct_changes = df.pct_change().fillna(0.0)
+
+    # Capitalization-weighted daily market return
+    daily_weighted_ret = (pct_changes * weights).sum(axis=1)
+    daily_weighted_ret.iloc[0] = 0.0
+
+    # Compound index level progression from base_level
+    cum_growth = (1.0 + daily_weighted_ret).cumprod()
+    idx_series = float(base_level) * cum_growth
+    idx_series.name = "index_level"
+    return idx_series
+
+
 def compute_index_attribution(
     index_code: str,
     start_date: str,
     end_date: str,
     price_df: pd.DataFrame,
-    index_start_level: float = 20000.0,
+    index_start_level: float = 25500.0,
+    real_index_series: pd.Series | None = None,
 ) -> dict[str, Any]:
     """Decompose index return and point movement across constituents, sectors, and tags.
 
@@ -131,6 +184,7 @@ def compute_index_attribution(
         end_date: Attribution end date (ISO string).
         price_df: Historical close prices (index=dates, columns=constituent tickers).
         index_start_level: Base headline index level at start_date.
+        real_index_series: Optional real market daily close prices for the index.
 
     Returns:
         Attribution breakdown dictionary.
@@ -141,8 +195,23 @@ def compute_index_attribution(
     start_ts, end_ts = pd.to_datetime(start_date), pd.to_datetime(end_date)
 
     sub = df.loc[(df.index >= start_ts) & (df.index <= end_ts)]
-    p_start = sub.iloc[0] if len(sub) > 0 else df.iloc[0]
-    p_end = sub.iloc[-1] if len(sub) > 0 else df.iloc[-1]
+    if sub.empty:
+        sub = df
+    p_start = sub.iloc[0]
+    p_end = sub.iloc[-1]
+
+    if real_index_series is not None and not real_index_series.empty:
+        real_sub = real_index_series.loc[(real_index_series.index >= start_ts) & (real_index_series.index <= end_ts)]
+        if not real_sub.empty:
+            index_start_level = float(real_sub.iloc[0])
+            index_end_level = float(real_sub.iloc[-1])
+            total_pts = index_end_level - index_start_level
+            total_ret = (total_pts / index_start_level) * 100.0
+            index_level_ts = real_sub
+        else:
+            index_end_level = None
+    else:
+        index_end_level = None
 
     table = [
         _build_constituent_attribution_row(
@@ -151,17 +220,30 @@ def compute_index_attribution(
         for c in registry.get("constituents", [])
         if c["symbol"] in p_start.index and c["symbol"] in p_end.index
     ]
-    total_pts = sum(r["point_contribution"] for r in table)
-    total_ret = sum(r["pct_contribution"] for r in table)
+    raw_pts = sum(r["point_contribution"] for r in table)
+    raw_ret = sum(r["pct_contribution"] for r in table)
+
+    if index_end_level is None:
+        total_pts = raw_pts
+        total_ret = raw_ret
+        weights_map = {c["symbol"]: float(c.get("weight_pct", 0.0)) for c in registry.get("constituents", [])}
+        index_level_ts = compute_index_level_series(sub, weights_map, index_start_level)
+        index_end_level = index_start_level + total_pts
+
+    actual_start = str(sub.index[0].date()) if len(sub) > 0 else str(start_date)
+    actual_end = str(sub.index[-1].date()) if len(sub) > 0 else str(end_date)
 
     return {
         "index_code": index_code,
         "start_date": str(start_date),
         "end_date": str(end_date),
+        "actual_start_date": actual_start,
+        "actual_end_date": actual_end,
         "index_start_level": float(index_start_level),
-        "index_end_level": round(float(index_start_level + total_pts), 4),
+        "index_end_level": round(float(index_end_level), 4),
         "total_index_points_delta": round(float(total_pts), 4),
         "total_index_return_pct": round(float(total_ret), 4),
+        "index_level_series": index_level_ts,
         "constituent_table": table,
         "sector_summary": _aggregate_attribution_groups(table, "sector"),
         "tag_summary": _aggregate_attribution_groups(table, "category_tags", is_list_attr=True),

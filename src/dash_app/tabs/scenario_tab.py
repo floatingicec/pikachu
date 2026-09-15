@@ -221,7 +221,6 @@ def _create_results_layout():
 
 def layout():
     return dbc.Container([
-        dcc.Location(id="scenario-url", refresh=False),
         html.H2("🔮 Scenario Planning & Trade Optimization", className="mb-4 text-primary"),
         dcc.Store(id='scenarios-store', data=[], storage_type="session"),
         dcc.Store(id='trades-store', data=[], storage_type="session"),
@@ -258,27 +257,11 @@ def populate_scenario_portfolios(_active_tab):
 
 
 @callback(
-    [
-        Output("scenario-prefill-context", "children"),
-        Output("trade-name", "value"),
-        Output("trade-instrument", "value"),
-        Output("trade-dir", "value"),
-    ],
-    Input("scenario-url", "search"),
+    Output("scenario-prefill-context", "children"),
+    Input("url", "search"),
 )
 def update_scenario_prefill_context(search):
-    ctx_div = render_scenario_prefill_context(search)
-    vals = parse_scenario_prefill(search)
-    if not vals:
-        return ctx_div, no_update, no_update, no_update
-    
-    t_name = vals.get("name", "Funnel Trade Idea")
-    t_inst = vals.get("instrument", "USD_CNH")
-    valid_insts = ["USD_CNH", "US10Y_bps", "SPX", "XAU", "EURUSD", "USDJPY"]
-    if t_inst not in valid_insts:
-        t_inst = "USD_CNH" if "USD" in t_inst or "KRW" in t_inst or "CNH" in t_inst else ("US10Y_bps" if "10" in t_inst or "2" in t_inst else "SPX")
-    t_dir = vals.get("direction", 1)
-    return ctx_div, t_name, t_inst, t_dir
+    return render_scenario_prefill_context(search)
 
 
 @callback(

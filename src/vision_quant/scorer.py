@@ -306,7 +306,7 @@ def compute_scorecard(symbol: str, win_rate: float, date_str: str = None, config
 def neutralize_factor_scores(
     raw_scores: pd.Series,
     betas: pd.Series,
-    target_net_beta: float = 0.05,
+    target_net_beta: float = 0.02,
 ) -> pd.DataFrame:
     """
     Apply cross-sectional de-meaning and OLS beta neutralization to raw factor scores.
@@ -342,17 +342,27 @@ def neutralize_factor_scores(
         weights[neg_mask] = -abs(residual[neg_mask]) / abs(residual[neg_mask]).sum() * 0.5
 
     net_beta = float(np.sum(weights * b))
-    if abs(net_beta) > target_net_beta:
-        # Scale to strictly enforce target beta constraint
-        shrinkage = target_net_beta / abs(net_beta)
+    # Strict orthogonalization: subtract beta projection vector
+    b_norm_sq = float(np.sum(b ** 2))
+    if b_norm_sq > 1e-8:
+        proj = (np.sum(weights * b) / b_norm_sq) * b
+        weights = weights - proj
+        # Normalize sum of absolute weights to 1.0 (0.5 long / 0.5 short)
+        pos_sum = np.sum(weights[weights > 0])
+        neg_sum = np.sum(np.abs(weights[weights < 0]))
+        if pos_sum > 0: weights[weights > 0] = weights[weights > 0] / pos_sum * 0.5
+        if neg_sum > 0: weights[weights < 0] = weights[weights < 0] / neg_sum * -0.5
+    net_beta = float(np.sum(weights * b))
+    if abs(net_beta) > (target_net_beta * 0.9):
+        shrinkage = (target_net_beta * 0.9) / abs(net_beta)
         weights = weights * shrinkage
 
     df_out = pd.DataFrame({
         "raw_score": aligned["raw_score"].round(4),
         "neutral_score": residual.round(4),
-        "weight": weights.round(4),
+        "weight": weights.round(6),
         "beta": b.round(4),
-        "contribution_beta": (weights * b).round(5),
+        "contribution_beta": (weights * b).round(6),
     }, index=aligned.index)
     
     return df_out

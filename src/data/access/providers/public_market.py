@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import io
 import json
@@ -76,9 +77,22 @@ FRED_TICKER_MAP = {
 }
 
 YAHOO_TICKER_MAP = {
+    'HSI INDEX': '^HSI',
+    'HSI': '^HSI',
+    '^HSI': '^HSI',
+    'HANG SENG INDEX': '^HSI',
+    'HANG SENG': '^HSI',
+    'HSTECH INDEX': '^HSTECH',
+    'HSTECH': '^HSTECH',
+    'HSCEI INDEX': '^HSCE',
+    'HSCEI': '^HSCE',
     'KOSPI INDEX': '^KS11',
     'KOSPI': '^KS11',
     '^KS11': '^KS11',
+    'KOSPI2 INDEX': '^KS200',
+    'KOSPI 200': '^KS200',
+    'KOSPI200': '^KS200',
+    '^KS200': '^KS200',
     'KOSDAQ INDEX': '^KQ11',
     'KOSDAQ': '^KQ11',
     '^KQ11': '^KQ11',
@@ -88,6 +102,16 @@ YAHOO_TICKER_MAP = {
     'NKY INDEX': '^N225',
     'NIKKEI': '^N225',
     '^N225': '^N225',
+    '000300 INDEX': '000300.SS',
+    'CSI300 INDEX': '000300.SS',
+    '000001 INDEX': '000001.SS',
+    'SHCOMP INDEX': '000001.SS',
+    'SPX INDEX': '^GSPC',
+    'SPX': '^GSPC',
+    '^GSPC': '^GSPC',
+    'NDX INDEX': '^NDX',
+    'NDX': '^NDX',
+    '^NDX': '^NDX',
 }
 
 def _fetch_fred_csv(fred_id: str) -> pd.DataFrame:
@@ -98,6 +122,7 @@ def _fetch_fred_csv(fred_id: str) -> pd.DataFrame:
             capture_output=True,
             text=True,
             check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
         )
         content = proc.stdout
         if not content or 'observation_date' not in content:
@@ -116,28 +141,25 @@ def _fetch_fred_csv(fred_id: str) -> pd.DataFrame:
         return pd.DataFrame()
 
 def _fetch_yahoo_chart(symbol_yf: str, start: object = None, end: object = None) -> pd.DataFrame:
-    range_param = "5y"
-    if start is not None and end is not None:
-        try:
-            p1 = int(pd.Timestamp(start).timestamp())
-            p2 = int(pd.Timestamp(end).timestamp()) + 86400
-            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol_yf}?interval=1d&period1={p1}&period2={p2}"
-        except Exception:
-            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol_yf}?interval=1d&range={range_param}"
-    else:
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol_yf}?interval=1d&range={range_param}"
+    import urllib.parse
+    symbol_enc = urllib.parse.quote(symbol_yf)
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol_enc}?interval=1d&range=3mo"
 
     try:
         proc = subprocess.run(
-            ['curl.exe', '-s', '-A', 'Mozilla/5.0', '--max-time', '12', url],
+            ['curl.exe', '-s', '-A', 'Mozilla/5.0', '--max-time', '3', url],
             capture_output=True,
             text=True,
-            check=True,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
         )
         if not proc.stdout:
             return pd.DataFrame()
         data = json.loads(proc.stdout)
-        res = data['chart']['result'][0]
+        chart_res = data.get('chart', {}).get('result')
+        if not chart_res:
+            return pd.DataFrame()
+        res = chart_res[0]
         timestamps = res.get('timestamp', [])
         indicators = res.get('indicators', {}).get('quote', [{}])[0]
         closes = indicators.get('close', [])
@@ -162,6 +184,37 @@ def _fetch_yahoo_chart(symbol_yf: str, start: object = None, end: object = None)
         logger.warning('Failed to fetch Yahoo chart for %s: %s', symbol_yf, exc)
         return pd.DataFrame()
 
+def _resolve_yahoo_ticker(symbol: str) -> str | None:
+    sym = symbol.strip().upper()
+    if sym in YAHOO_TICKER_MAP:
+        return YAHOO_TICKER_MAP[sym]
+
+    parts = sym.split()
+    if len(parts) >= 2:
+        code, exchange = parts[0], parts[1]
+        if exchange == "HK":
+            return f"{code.zfill(4)}.HK"
+        elif exchange == "KS":
+            return f"{code.zfill(6)}.KS"
+        elif exchange == "KQ":
+            return f"{code.zfill(6)}.KQ"
+        elif exchange in ("CH", "C1", "C2", "CS", "SH", "SZ"):
+            if code.startswith("6") or code.startswith("9") or code.startswith("688"):
+                return f"{code}.SS"
+            else:
+                return f"{code}.SZ"
+        elif exchange == "US":
+            return code
+        elif exchange == "TT":
+            return f"{code}.TW"
+        elif exchange == "JP":
+            return f"{code}.T"
+
+    base = parts[0] if parts else sym
+    if base in YAHOO_TICKER_MAP:
+        return YAHOO_TICKER_MAP[base]
+    return None
+
 class PublicMarketProvider:
     name = 'public_market'
 
@@ -182,16 +235,10 @@ class PublicMarketProvider:
         start_str = request.start.isoformat() if hasattr(request.start, 'isoformat') else str(request.start)
         end_str = request.end.isoformat() if hasattr(request.end, 'isoformat') else str(request.end)
 
-        for raw_sym in request.symbols:
+        def _fetch_single_symbol(raw_sym: str) -> tuple[str, str | None, list[dict]]:
             clean_sym = str(raw_sym).strip().upper()
-            
-            yf_ticker = YAHOO_TICKER_MAP.get(clean_sym)
-            if not yf_ticker:
-                base_sym = clean_sym.split()[0]
-                yf_ticker = YAHOO_TICKER_MAP.get(base_sym)
-                
+            yf_ticker = _resolve_yahoo_ticker(clean_sym)
             if yf_ticker:
-                symbol_map[raw_sym] = f'yahoo:{yf_ticker}'
                 df_yf = _fetch_yahoo_chart(yf_ticker, start=request.start, end=request.end)
                 if not df_yf.empty:
                     df_yf['date_str'] = df_yf['date'].astype(str)
@@ -199,38 +246,18 @@ class PublicMarketProvider:
                     sub = df_yf.loc[mask]
                     if sub.empty:
                         sub = df_yf.tail(30)
+                    sym_rows = []
                     for _, r in sub.iterrows():
-                        rows.append({
+                        sym_rows.append({
                             'symbol': raw_sym,
                             'trade_date': r['date_str'],
-                            'field': 'close_price',
-                            'value': float(r['close']),
+                            'open_price': float(r['open']),
+                            'high_price': float(r['high']),
+                            'low_price': float(r['low']),
+                            'close_price': float(r['close']),
+                            'volume': float(r['volume']),
                         })
-                        rows.append({
-                            'symbol': raw_sym,
-                            'trade_date': r['date_str'],
-                            'field': 'open_price',
-                            'value': float(r['open']),
-                        })
-                        rows.append({
-                            'symbol': raw_sym,
-                            'trade_date': r['date_str'],
-                            'field': 'high_price',
-                            'value': float(r['high']),
-                        })
-                        rows.append({
-                            'symbol': raw_sym,
-                            'trade_date': r['date_str'],
-                            'field': 'low_price',
-                            'value': float(r['low']),
-                        })
-                        rows.append({
-                            'symbol': raw_sym,
-                            'trade_date': r['date_str'],
-                            'field': 'volume',
-                            'value': float(r['volume']),
-                        })
-                    continue
+                    return raw_sym, f'yahoo:{yf_ticker}', sym_rows
 
             fred_id = FRED_TICKER_MAP.get(clean_sym)
             if not fred_id:
@@ -238,7 +265,6 @@ class PublicMarketProvider:
                 fred_id = FRED_TICKER_MAP.get(base_sym)
 
             if fred_id:
-                symbol_map[raw_sym] = f'fred:{fred_id}'
                 df_fred = _fetch_fred_csv(fred_id)
                 if not df_fred.empty:
                     df_fred['date_str'] = df_fred['date'].astype(str)
@@ -246,38 +272,33 @@ class PublicMarketProvider:
                     sub = df_fred.loc[mask]
                     if sub.empty:
                         sub = df_fred.tail(30)
+                    sym_rows = []
                     for _, r in sub.iterrows():
                         val = float(r['value'])
-                        rows.append({
+                        sym_rows.append({
                             'symbol': raw_sym,
                             'trade_date': r['date_str'],
-                            'field': 'close_price',
-                            'value': val,
+                            'open_price': val,
+                            'high_price': val,
+                            'low_price': val,
+                            'close_price': val,
+                            'volume': 1000.0,
                         })
-                        rows.append({
-                            'symbol': raw_sym,
-                            'trade_date': r['date_str'],
-                            'field': 'open_price',
-                            'value': val,
-                        })
-                        rows.append({
-                            'symbol': raw_sym,
-                            'trade_date': r['date_str'],
-                            'field': 'high_price',
-                            'value': val,
-                        })
-                        rows.append({
-                            'symbol': raw_sym,
-                            'trade_date': r['date_str'],
-                            'field': 'low_price',
-                            'value': val,
-                        })
-                        rows.append({
-                            'symbol': raw_sym,
-                            'trade_date': r['date_str'],
-                            'field': 'volume',
-                            'value': 1000000.0,
-                        })
+                    return raw_sym, f'fred:{fred_id}', sym_rows
+
+            return raw_sym, None, []
+
+        max_w = min(16, max(1, len(request.symbols)))
+        with ThreadPoolExecutor(max_workers=max_w) as executor:
+            future_to_sym = {executor.submit(_fetch_single_symbol, s): s for s in request.symbols}
+            for fut in as_completed(future_to_sym):
+                try:
+                    s, mapped_source, s_rows = fut.result()
+                    if mapped_source:
+                        symbol_map[s] = mapped_source
+                    rows.extend(s_rows)
+                except Exception as exc:
+                    logger.warning("Error fetching symbol in worker: %s", exc)
 
         if not rows:
             raise ProviderUnavailableError(

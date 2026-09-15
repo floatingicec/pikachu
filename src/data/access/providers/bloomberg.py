@@ -275,6 +275,7 @@ finally:
             completed = subprocess.run(
                 [runtime, "-c", script], input=json.dumps(payload), text=True,
                 capture_output=True, timeout=30, check=False, env=bridge_env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ProviderUnavailableError(f"Bloomberg runtime failed: {exc}") from exc
@@ -366,6 +367,7 @@ finally:
             completed = subprocess.run(
                 [runtime, "-c", script], input=json.dumps(payload), text=True,
                 capture_output=True, timeout=30, check=False, env=bridge_env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ProviderUnavailableError(f"Bloomberg runtime failed: {exc}") from exc

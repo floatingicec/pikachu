@@ -284,6 +284,148 @@ def _active_view_label(pathname: str) -> str:
     return "Active View"
 
 
+
+ROUTE_WORKFLOW_MAP = {
+    "/equity": {
+        "workflow": "Equity Index Tracker & Attribution",
+        "dataset": "market.daily_prices (Baskets/Constituents)",
+        "action": "Decomposing point delta (ΔI) & market breadth",
+        "providers": "Bloomberg BDH Bridge | MariaDB",
+    },
+    "/korea-flows": {
+        "workflow": "Korea Capital Flows & Macro Sentiment",
+        "dataset": "equity.korea.flows / daily_prices",
+        "action": "Ingesting foreign flows & KTB/KOSPI positioning",
+        "providers": "KRX Scraper | DuckDB | Bloomberg",
+    },
+    "/database": {
+        "workflow": "Canonical Database Explorer & Storage Audit",
+        "dataset": "pikachu_v2.* (All Canonical Tables)",
+        "action": "Inspecting schema definitions & version manifests",
+        "providers": "MariaDB Market Store | SQLite",
+    },
+    "/curve-hub": {
+        "workflow": "Curve Hub & Tenor Rate Ingestion",
+        "dataset": "curves.ir_curves / curve_objects",
+        "action": "Constructing multi-currency zero & OIS curves",
+        "providers": "Bloomberg Curves | MariaDB",
+    },
+    "/curve-monitor": {
+        "workflow": "Curve Cache Monitor & SLA Freshness",
+        "dataset": "curves.snapshots / dataset_versions",
+        "action": "Auditing curve monotonicity & arbitrage bounds",
+        "providers": "Unified DAO QueryCoordinator",
+    },
+    "/rates": {
+        "workflow": "Rates Analytics & Term Structure Fitting",
+        "dataset": "curves.ir_curves / rates.ois.history",
+        "action": "Evaluating discount factors & par swap rates",
+        "providers": "Bloomberg Provider | Public Sovereign Feeds",
+    },
+    "/rates-rv": {
+        "workflow": "Rates Relative Value & Fly Scanner",
+        "dataset": "curves.ir_curves (Sovereign Curves)",
+        "action": "Computing box/fly curvature & historical Z-scores",
+        "providers": "Bloomberg Provider | DAO",
+    },
+    "/fxvol": {
+        "workflow": "FX Volatility Surface & Smile Analytics",
+        "dataset": "fx.vol_surfaces.history / 25D-10D Smiles",
+        "action": "Fitting cubic spline volatility smiles & term structure",
+        "providers": "Bloomberg FX Vol Bridge | DAO",
+    },
+    "/cfets": {
+        "workflow": "CFETS RMB Basket & Currency Fixings",
+        "dataset": "fx.bfix.snapshot / CFETS.bfix_prices",
+        "action": "Tracking CFETS RMB Index basket currency weights",
+        "providers": "CFETS Gateway | MariaDB",
+    },
+    "/bfix": {
+        "workflow": "BFIX Fixing Prediction & Flow Engine",
+        "dataset": "fx.bfix.snapshot / daily_prices",
+        "action": "Forecasting fixings order imbalance & execution drift",
+        "providers": "CFETS / Bloomberg | DAO",
+    },
+    "/macro-monitor": {
+        "workflow": "Macro Monitor & Economic Cycles",
+        "dataset": "macro.indicators / macro_data",
+        "action": "Tracking leading macro indicators & output gap",
+        "providers": "FRED API | BOK ECOS | Public Macro",
+    },
+    "/cb-policy": {
+        "workflow": "Central Bank Policy & Taylor Rule Tracker",
+        "dataset": "macro.central_bank_policy.latest",
+        "action": "Scoring central bank stance & policy meeting dates",
+        "providers": "FRED | Central Bank Official Feeds",
+    },
+    "/macro-scoring": {
+        "workflow": "9-Angle Macro Country Score Engine",
+        "dataset": "macro_data.macro_scores / country_matrix",
+        "action": "Evaluating BOP, fiscal, monetary & political scores",
+        "providers": "Macro Framework Engine | DAO",
+    },
+    "/cross-asset": {
+        "workflow": "Cross-Asset Correlation & Risk Vectors",
+        "dataset": "market.daily_prices / cot_data",
+        "action": "Computing rolling cross-asset correlation matrices",
+        "providers": "CFTC Portal | Bloomberg | DAO",
+    },
+    "/trade-scanner": {
+        "workflow": "FX Trade Idea Scanner & Directional Alerter",
+        "dataset": "analytics.fx_signals.recent / daily_prices",
+        "action": "Scanning high-probability macro & carry setups",
+        "providers": "DAO Trading Namespace | Signal Engine",
+    },
+    "/signal-radar": {
+        "workflow": "Multi-Asset Signal Radar & Z-Score Heatmap",
+        "dataset": "signals / fx_signal_log",
+        "action": "Tracking live signal states & threshold alerts",
+        "providers": "Trading Namespace | Signal Bus",
+    },
+    "/backtest": {
+        "workflow": "Quantitative Backtesting & PnL Attribution",
+        "dataset": "market.daily_prices (Point-in-Time)",
+        "action": "Simulating execution & 4-way PnL vector decomposition",
+        "providers": "Unified DAO Canonical Market Store",
+    },
+    "/commodity": {
+        "workflow": "Commodity Supply-Demand & Term Structure",
+        "dataset": "commodity.futures_curves / inventory",
+        "action": "Analyzing commodity curves & inventory drawdown",
+        "providers": "Commodity Registry | Public Gateways",
+    },
+    "/tagents": {
+        "workflow": "T-Agents Multi-Agent Quant Mind",
+        "dataset": "research_runs / tagents_knowledge_base",
+        "action": "Synthesizing multi-agent quant insights & strategy audit",
+        "providers": "LLM Orchestration Layer | DAO",
+    },
+    "/ai-command": {
+        "workflow": "AI Command Center & Task Dispatcher",
+        "dataset": "research_artifacts / run_steps",
+        "action": "Managing subagent workflows & institutional QA",
+        "providers": "OpenAI / Claude Inference Bus",
+    },
+    "/research-rag": {
+        "workflow": "Research Portal RAG & Vector Knowledge Vault",
+        "dataset": "research_rag.duckdb / embeddings",
+        "action": "Executing semantic retrieval on macro research PDFs",
+        "providers": "DuckDB Vector Store | Ingestion Daemon",
+    },
+    "/fx-carry": {
+        "workflow": "FX Carry Model & Rate Differential Matrix",
+        "dataset": "analytics.fx_carry.history / fx_forwards",
+        "action": "Computing carry Z-scores vs forward implied basis",
+        "providers": "DAO Analytics Namespace | MariaDB",
+    },
+    "/portfolio": {
+        "workflow": "Portfolio Risk Manager & VaR Stress Tester",
+        "dataset": "portfolio_positions / risk_metrics",
+        "action": "Decomposing factor risk & stress-testing scenario shocks",
+        "providers": "Trading & Risk Namespace | MariaDB",
+    },
+}
+
 def _datafeed_status(pathname: str) -> dict[str, object]:
     label = _active_view_label(pathname)
     pathname = pathname or '/'
@@ -449,6 +591,65 @@ def update_datafeed_status(pathname, n_intervals):
                 ]
             ),
             dmc.Text(message, size="xs", c="#909296"),
+            html.Div(
+                id="dao-live-status-message-container",
+                style={
+                    "marginTop": "10px",
+                    "padding": "8px 10px",
+                    "backgroundColor": "#090d16",
+                    "borderRadius": "6px",
+                    "border": "1px solid rgba(56, 189, 248, 0.4)",
+                    "boxShadow": "0 2px 8px rgba(0,0,0,0.4)",
+                },
+                children=[
+                    dmc.Group(
+                        justify="space-between",
+                        align="center",
+                        mb=4,
+                        children=[
+                            dmc.Group(
+                                gap="5px",
+                                align="center",
+                                children=[
+                                    DashIconify(icon="akar-icons:radio", width=13, color="#38bdf8"),
+                                    dmc.Text("DAO Live Workflow", size="xs", fw=700, c="#38bdf8"),
+                                ]
+                            ),
+                            dmc.Badge(
+                                "ACTIVE" if st == "READY" else ("DEGRADED" if st == "DEGRADED" else "STANDBY"),
+                                c="cyan" if st == "READY" else ("yellow" if st == "DEGRADED" else "red"),
+                                size="xs",
+                                variant="outline",
+                            ),
+                        ]
+                    ),
+                    dmc.Text(
+                        f"⚙️ {ROUTE_WORKFLOW_MAP.get(pathname, {}).get('workflow', f'{lbl} Analytics')}",
+                        size="xs",
+                        fw=700,
+                        c="#f1f5f9",
+                        style={"fontSize": "11px", "marginBottom": "2px"},
+                    ),
+                    dmc.Text(
+                        f"🎯 Dataset: {ROUTE_WORKFLOW_MAP.get(pathname, {}).get('dataset', 'market.daily_prices')}",
+                        size="xs",
+                        c="#94a3b8",
+                        style={"fontSize": "10px", "fontFamily": "ui-monospace, monospace", "marginBottom": "2px"},
+                    ),
+                    dmc.Text(
+                        f"⚡ Action: {ROUTE_WORKFLOW_MAP.get(pathname, {}).get('action', message)}",
+                        size="xs",
+                        c="#38bdf8",
+                        style={"fontSize": "10px", "marginBottom": "2px"},
+                    ),
+                    dmc.Text(
+                        f"🔌 Providers: {ROUTE_WORKFLOW_MAP.get(pathname, {}).get('providers', 'Bloomberg | MariaDB Market Store')}",
+                        size="xs",
+                        c="#64748b",
+                        style={"fontSize": "9px", "marginTop": "3px"},
+                    ),
+                ]
+            ),
         ]
     )
 

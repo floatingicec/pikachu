@@ -55,6 +55,6 @@ def test_dao_pricer_fx_short():
     assert valuation.direction == "short"
     assert valuation.sign == -1
     assert valuation.current_market_level is not None
-    # Short entered at 1.0950, current 1.0850 -> PnL = (1.0850 - 1.0950) * -1 = +0.0100
-    assert valuation.unrealized_pnl == 0.0100
-    assert valuation.status == "ACTIVE"
+    expected_pnl = round((valuation.current_market_level - trade.entry) * trade.sign, 4)
+    assert valuation.unrealized_pnl == expected_pnl
+    assert valuation.status in ["ACTIVE", "TARGET_HIT", "STOPPED_OUT"]

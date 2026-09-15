@@ -57,6 +57,7 @@ class WindWorkerClient:
                 command,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
             )
             stdout, stderr = process.communicate(timeout=self._timeout)
         except subprocess.TimeoutExpired as exc:

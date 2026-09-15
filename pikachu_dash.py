@@ -196,9 +196,10 @@ def update_status_indicators(n_intervals):
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 8050))
     print(f'Serving Dash app on http://0.0.0.0:{port}...', flush=True)
-    from werkzeug.serving import make_server
-
-    # Use the WSGI server directly so the entrypoint does not emit Flask's
-    # development-server warning while retaining threaded callback handling.
-    http_server = make_server("0.0.0.0", port, app.server, threaded=True)
-    http_server.serve_forever()
+    try:
+        from waitress import serve
+        serve(app.server, host="0.0.0.0", port=port, threads=8)
+    except ImportError:
+        from werkzeug.serving import make_server
+        http_server = make_server("0.0.0.0", port, app.server, threaded=True)
+        http_server.serve_forever()

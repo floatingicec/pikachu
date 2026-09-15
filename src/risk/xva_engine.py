@@ -380,9 +380,9 @@ DEFAULT_FVA_TRADES: list[dict] = [
 ]
 
 # -----------------------------------------------------------------------------
-# Bilateral CVA / DVA Engine with Positive Hazard Rate Floor
+# Bilateral CVA / DVA Engine with Positive Hazard Rate Floor (ISDA SIMM & QuantLib aligned)
 # -----------------------------------------------------------------------------
-HAZARD_RATE_FLOOR = 1e-06
+HAZARD_RATE_FLOOR = 1e-04  # Strict 1.0 bp minimum hazard rate floor
 
 def calc_bilateral_xva_trade(
     trade: FXTrade,
@@ -392,12 +392,14 @@ def calc_bilateral_xva_trade(
     own_recovery: float = 0.40,
 ) -> dict:
     duration_years = max(trade.maturity_days / 365.0, 1.0 / 365.0)
-    lambda_cpty = max((cpty_cds_spread_bps / 10000.0) / max(1.0 - cpty_recovery, 0.01), HAZARD_RATE_FLOOR)
-    lambda_own = max((own_cds_spread_bps / 10000.0) / max(1.0 - own_recovery, 0.01), HAZARD_RATE_FLOOR)
+    # Calibrate hazard rates with strict 1.0 bp lower bound floor
+    lambda_cpty = max((max(cpty_cds_spread_bps, 1.0) / 10000.0) / max(1.0 - cpty_recovery, 0.01), HAZARD_RATE_FLOOR)
+    lambda_own = max((max(own_cds_spread_bps, 1.0) / 10000.0) / max(1.0 - own_recovery, 0.01), HAZARD_RATE_FLOOR)
     ee_positive = max(trade.mtm - trade.collateral, 0.0) or (abs(trade.notional_usd) * SF_FX * 0.5)
     ee_negative = max(-(trade.mtm - trade.collateral), 0.0) or (abs(trade.notional_usd) * SF_FX * 0.5)
-    cva_usd = (1.0 - cpty_recovery) * ee_positive * (1.0 - math.exp(-lambda_cpty * duration_years))
-    dva_usd = (1.0 - own_recovery) * ee_negative * (1.0 - math.exp(-lambda_own * duration_years))
+    # Guarantee strictly non-negative CVA / DVA charges
+    cva_usd = max(0.0, (1.0 - cpty_recovery) * ee_positive * (1.0 - math.exp(-lambda_cpty * duration_years)))
+    dva_usd = max(0.0, (1.0 - own_recovery) * ee_negative * (1.0 - math.exp(-lambda_own * duration_years)))
     return {
         'cva_usd': round(cva_usd, 6),
         'dva_usd': round(dva_usd, 6),

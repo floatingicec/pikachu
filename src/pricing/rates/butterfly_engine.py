@@ -46,13 +46,28 @@ class ButterflyEngine:
     def __init__(self):
         pass
 
-    def compute_spot_fly(self, spot_curve: Dict[str, float], structure_name: str = "2s5s10s") -> float:
-        """Compute spot butterfly spread in bps."""
+    def compute_spot_fly(
+        self,
+        spot_curve: Dict[str, float],
+        structure_name: str = "2s5s10s",
+        weighting_scheme: str = "Unweighted",
+        repo_financing_bps: float = 0.0,
+    ) -> float:
+        """
+        Compute spot butterfly spread in bps.
+        Supports unweighted (50/50) and duration-weighted with repo financing netting.
+        """
         struct = next((s for s in self.FLY_STRUCTURES if s["name"] == structure_name), self.FLY_STRUCTURES[1])
         y_w1 = spot_curve.get(struct["w1"], 4.0)
         y_body = spot_curve.get(struct["body"], 4.2)
         y_w2 = spot_curve.get(struct["w2"], 4.5)
-        fly_bps = (2.0 * y_body - y_w1 - y_w2) * 100.0
+        if weighting_scheme == "Duration-Weighted":
+            w1_m, b_m, w2_m = struct["w1_m"], struct["b_m"], struct["w2_m"]
+            w2_weight = (b_m - w1_m) / max(1.0, float(w2_m - w1_m))
+            w1_weight = 1.0 - w2_weight
+            fly_bps = (y_body - (w1_weight * y_w1 + w2_weight * y_w2)) * 100.0 - repo_financing_bps
+        else:
+            fly_bps = (2.0 * y_body - y_w1 - y_w2) * 100.0
         return fly_bps
 
     def compute_forward_fly(

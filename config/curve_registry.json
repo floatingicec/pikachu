@@ -12,7 +12,7 @@
             "name": "UAE Dirham Swap vs 12m",
             "num_swap_points": 96,
             "profile": "AED.12m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -23,7 +23,7 @@
             "name": "UAE Dirham Swap vs 1m",
             "num_swap_points": 96,
             "profile": "AED.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -34,7 +34,7 @@
             "name": "UAE Dirham Swap vs 3m",
             "num_swap_points": 96,
             "profile": "AED.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -45,7 +45,7 @@
             "name": "UAE Dirham Swap vs 6m",
             "num_swap_points": 96,
             "profile": "AED.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -56,7 +56,7 @@
             "name": "AED 3m vs SD 3m Basis Swap",
             "num_swap_points": 96,
             "profile": "AED.Basis.3m.USD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -67,7 +67,7 @@
             "name": "Argentine Peso Swap vs 3m",
             "num_swap_points": 44,
             "profile": "ARS.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -79,7 +79,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0571 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -90,7 +90,7 @@
             "name": "Australia Dollar Swap vs 1m",
             "num_swap_points": 96,
             "profile": "AUD.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -114,7 +114,7 @@
             "num_swap_points": 96,
             "profile": "AUD.6m",
             "bbg_ticker": "YCSW0302 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -125,7 +125,7 @@
             "name": "AUD 3m vs EUR 3m Basis Swap",
             "num_swap_points": 76,
             "profile": "AUD.Basis.3m.EUR.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -136,7 +136,7 @@
             "name": "AUD CDSW Fixing Swap",
             "num_swap_points": 76,
             "profile": "AUD.Fixing.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -148,7 +148,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0001 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -171,7 +171,7 @@
             "name": "Bulgarian Lev Swap vs 3m",
             "num_swap_points": 56,
             "profile": "BGN.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -182,7 +182,7 @@
             "name": "Bahrain Dinar Swap vs 3m",
             "num_swap_points": 96,
             "profile": "BHD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -194,7 +194,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0387 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Latin America"
         },
@@ -205,7 +205,7 @@
             "name": "BRL BM&F Pre x DI Curve",
             "num_swap_points": 66,
             "profile": "BRL.Zero",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Latin America"
         },
@@ -216,7 +216,7 @@
             "name": "Canada Dollar Swap vs 1m",
             "num_swap_points": 96,
             "profile": "CAD.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "North America"
         },
@@ -227,7 +227,7 @@
             "name": "Canada Dollar Swap vs 3m",
             "num_swap_points": 76,
             "profile": "CAD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "North America"
         },
@@ -238,7 +238,7 @@
             "name": "CAD 3m vs USD 3m Basis Swap",
             "num_swap_points": 76,
             "profile": "CAD.Basis.3m.USD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "North America"
         },
@@ -249,7 +249,7 @@
             "name": "CAD CDSW Fixing Swap",
             "num_swap_points": 76,
             "profile": "CAD.Fixing.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "North America"
         },
@@ -261,7 +261,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0004 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "North America"
         },
@@ -272,7 +272,7 @@
             "name": "Canadian Dollar Overnight Swap (OIS)",
             "num_swap_points": 96,
             "profile": "CAD.OIS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "North America"
         },
@@ -283,7 +283,7 @@
             "name": "Swiss Franc Swap vs 1m",
             "num_swap_points": 96,
             "profile": "CHF.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -294,7 +294,7 @@
             "name": "Swiss Franc Swap vs 3m",
             "num_swap_points": 96,
             "profile": "CHF.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -305,7 +305,7 @@
             "name": "Swiss Franc Swap vs 6m",
             "num_swap_points": 76,
             "profile": "CHF.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -316,7 +316,7 @@
             "name": "CHF 3m vs USD 3m Basis Swap",
             "num_swap_points": 76,
             "profile": "CHF.Basis.3m.USD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -327,7 +327,7 @@
             "name": "CHF CDSW Fixing Swap",
             "num_swap_points": 76,
             "profile": "CHF.Fixing.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -339,7 +339,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0234 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -350,7 +350,7 @@
             "name": "Swiss Franc Overnight Swap (OIS)",
             "num_swap_points": 96,
             "profile": "CHF.OIS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -361,7 +361,7 @@
             "name": "CLP Fixed x Camara Swap",
             "num_swap_points": 58,
             "profile": "CLP.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Latin America"
         },
@@ -373,7 +373,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0193 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Latin America"
         },
@@ -384,7 +384,7 @@
             "name": "CNH/USD CCS Onshore Curve",
             "num_swap_points": 96,
             "profile": "CNH.CCS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -396,7 +396,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0368 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -407,7 +407,7 @@
             "name": "CNY Onshore Annual",
             "num_swap_points": 96,
             "profile": "CNY.12m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -418,7 +418,7 @@
             "name": "CNY 7d Repo Q IRS",
             "num_swap_points": 96,
             "profile": "CNY.ND7dRepo",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -429,7 +429,7 @@
             "name": "CNY Onshore Quarterly",
             "num_swap_points": 56,
             "profile": "CNY.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 2,
             "region": "Asia"
         },
@@ -441,7 +441,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0204 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 11,
             "region": "Other"
         },
@@ -452,7 +452,7 @@
             "name": "CNY/USD CCS Onshore Curve",
             "num_swap_points": 96,
             "profile": "CNY.CCS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -463,7 +463,7 @@
             "name": "CNY NDIRS Annual Swap",
             "num_swap_points": 96,
             "profile": "CNY.NDIRS.12m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -474,7 +474,7 @@
             "name": "CNY Overnight Swap (OIS)",
             "num_swap_points": 96,
             "profile": "CNY.OIS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -486,7 +486,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0181 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -497,7 +497,7 @@
             "name": "COP/USD CCS Non-Deliverable Swap",
             "num_swap_points": 55,
             "profile": "COP.NDCCS.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Latin America"
         },
@@ -509,7 +509,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0190 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Latin America"
         },
@@ -520,7 +520,7 @@
             "name": "Colombian Peso Overnight Swap (OIS)",
             "num_swap_points": 96,
             "profile": "COP.OIS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Latin America"
         },
@@ -531,7 +531,7 @@
             "name": "Czech Koruna Swap vs 3m",
             "num_swap_points": 96,
             "profile": "CZK.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -542,7 +542,7 @@
             "name": "Czech Koruna Swap vs 6m",
             "num_swap_points": 96,
             "profile": "CZK.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -553,7 +553,7 @@
             "name": "CZK 3m vs EUR 3m Basis Swap",
             "num_swap_points": 76,
             "profile": "CZK.Basis.3m.EUR.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -565,7 +565,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0037 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -576,7 +576,7 @@
             "name": "Danish Krone Swap vs 1m",
             "num_swap_points": 96,
             "profile": "DKK.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -587,7 +587,7 @@
             "name": "Danish Krone Swap vs 3m",
             "num_swap_points": 96,
             "profile": "DKK.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -598,7 +598,7 @@
             "name": "Danish Krone Swap vs 6m",
             "num_swap_points": 76,
             "profile": "DKK.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -609,7 +609,7 @@
             "name": "DKK 6m vs USD 3m Basis Swap",
             "num_swap_points": 96,
             "profile": "DKK.Basis.6m.USD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -620,7 +620,7 @@
             "name": "Danish Krone Overnight Swap (OIS)",
             "num_swap_points": 96,
             "profile": "DKK.OIS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -631,7 +631,7 @@
             "name": "Egyptian Pound Curve vs 3m",
             "num_swap_points": 96,
             "profile": "EGP.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -642,7 +642,7 @@
             "name": "Euro Swap vs 12m",
             "num_swap_points": 96,
             "profile": "EUR.12m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -653,7 +653,7 @@
             "name": "Euro Swap vs 1m",
             "num_swap_points": 96,
             "profile": "EUR.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -664,7 +664,7 @@
             "name": "Euro Swap vs 3m",
             "num_swap_points": 96,
             "profile": "EUR.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -675,7 +675,7 @@
             "name": "CHF ISDA Fixing Swap",
             "num_swap_points": 96,
             "profile": "EUR.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -686,7 +686,7 @@
             "name": "EUR CDSW Fixing Swap",
             "num_swap_points": 96,
             "profile": "EUR.Fixing.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -698,7 +698,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0045 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -710,7 +710,7 @@
             "num_swap_points": 96,
             "profile": "EUR.OIS",
             "bbg_ticker": "YCSW0514 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -721,7 +721,7 @@
             "name": "British Pound Swap vs 12m",
             "num_swap_points": 96,
             "profile": "GBP.12m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -732,7 +732,7 @@
             "name": "British Pound Swap vs 1m",
             "num_swap_points": 96,
             "profile": "GBP.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -743,7 +743,7 @@
             "name": "British Pound Swap vs 3m",
             "num_swap_points": 96,
             "profile": "GBP.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -754,7 +754,7 @@
             "name": "British Pound Swap vs 6m",
             "num_swap_points": 96,
             "profile": "GBP.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -765,7 +765,7 @@
             "name": "GBP 3m vs USD 3m Basis Swap",
             "num_swap_points": 96,
             "profile": "GBP.Basis.3M.USD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -776,7 +776,7 @@
             "name": "GBP CDSW Fixing Swap",
             "num_swap_points": 96,
             "profile": "GBP.Fixing.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -788,7 +788,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0141 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -800,7 +800,7 @@
             "num_swap_points": 96,
             "profile": "GBP.OIS",
             "bbg_ticker": "YCSW0141 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -811,7 +811,7 @@
             "name": "Hong Kong Dollar Swap vs 1m",
             "num_swap_points": 96,
             "profile": "HKD.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -834,7 +834,7 @@
             "name": "Hong Kong Dollar Swap vs 6m",
             "num_swap_points": 96,
             "profile": "HKD.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -845,7 +845,7 @@
             "name": "HKD CDSW Fixing Swap",
             "num_swap_points": 96,
             "profile": "HKD.Fixing.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -857,7 +857,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0010 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -880,7 +880,7 @@
             "name": "Hungarian Forint Swap vs 3m",
             "num_swap_points": 96,
             "profile": "HUF.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -891,7 +891,7 @@
             "name": "Hungarian Forint Swap vs 6m",
             "num_swap_points": 96,
             "profile": "HUF.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -903,7 +903,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0124 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -914,7 +914,7 @@
             "name": "Indonesian Rupiah Onshore vs IDR Fix",
             "num_swap_points": 96,
             "profile": "IDR.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -926,7 +926,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0038 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -937,7 +937,7 @@
             "name": "Indonesian Rupiah Overnight Swap (OIS)",
             "num_swap_points": 36,
             "profile": "IDR.OIS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -948,7 +948,7 @@
             "name": "Israeli Shekel Swap vs 3m",
             "num_swap_points": 62,
             "profile": "ILS.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -960,7 +960,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0162 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -971,7 +971,7 @@
             "name": "India Rupee MIFOR",
             "num_swap_points": 96,
             "profile": "INR.6m.Mifor",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -982,7 +982,7 @@
             "name": "INR/USD Onshore CCS Swap",
             "num_swap_points": 96,
             "profile": "INR.CCS.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -994,7 +994,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0046 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1005,7 +1005,7 @@
             "name": "INR NDOIS IRS Swap Curve",
             "num_swap_points": 96,
             "profile": "INR.NDOIS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1016,7 +1016,7 @@
             "name": "Icelandic Kronur Swap vs 3m",
             "num_swap_points": 44,
             "profile": "ISK.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -1027,7 +1027,7 @@
             "name": "Japanese Yen Swap vs 1m",
             "num_swap_points": 96,
             "profile": "JPY.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1038,7 +1038,7 @@
             "name": "Japanese Yen Swap vs 3m",
             "num_swap_points": 96,
             "profile": "JPY.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1049,7 +1049,7 @@
             "name": "Japanese Yen Swap vs 6m",
             "num_swap_points": 84,
             "profile": "JPY.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1060,7 +1060,7 @@
             "name": "JPY 3m vs USD 3m Basis Swap",
             "num_swap_points": 84,
             "profile": "JPY.Basis.3m.USD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1071,7 +1071,7 @@
             "name": "JPY CDSW Fixing Swap",
             "num_swap_points": 84,
             "profile": "JPY.Fixing.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1083,7 +1083,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0195 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1095,7 +1095,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0195 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1107,7 +1107,7 @@
             "num_swap_points": 96,
             "profile": "JPY.OIS",
             "bbg_ticker": "YCSW0195 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1118,7 +1118,7 @@
             "name": "South Korean Won Onshore Swap vs 3m",
             "num_swap_points": 60,
             "profile": "KRW.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 5,
             "region": "Asia"
         },
@@ -1153,7 +1153,7 @@
             "name": "Kuwaiti Dinar Swap vs 3m",
             "num_swap_points": 54,
             "profile": "KWD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -1164,7 +1164,7 @@
             "name": "Mexican Peso Swap vs 1m",
             "num_swap_points": 96,
             "profile": "MXN.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Latin America"
         },
@@ -1176,7 +1176,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0083 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Latin America"
         },
@@ -1187,7 +1187,7 @@
             "name": "Malaysian Ringgit Onshore Swap vs 3m",
             "num_swap_points": 52,
             "profile": "MYR.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1199,7 +1199,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0039 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1210,7 +1210,7 @@
             "name": "Onshore MYR/MYR OIS Swap Curve",
             "num_swap_points": 96,
             "profile": "MYR.OIS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1221,7 +1221,7 @@
             "name": "Norwegian Krone Swap vs 1m",
             "num_swap_points": 96,
             "profile": "NOK.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1232,7 +1232,7 @@
             "name": "Norwegian Krone Swap vs 3m",
             "num_swap_points": 96,
             "profile": "NOK.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1243,7 +1243,7 @@
             "name": "Norwegian Krone Swap vs 6m",
             "num_swap_points": 76,
             "profile": "NOK.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1255,7 +1255,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0016 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1279,7 +1279,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0015 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1290,7 +1290,7 @@
             "name": "New Zealand Dollar Overnight Swap (OIS)",
             "num_swap_points": 62,
             "profile": "NZD.OIS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1302,7 +1302,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0374 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Latin America"
         },
@@ -1313,7 +1313,7 @@
             "name": "Philippine Peso Onshore Swap vs 3m",
             "num_swap_points": 56,
             "profile": "PHP.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1325,7 +1325,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0081 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1336,7 +1336,7 @@
             "name": "Pakistani Rupee Swap vs 6m",
             "num_swap_points": 54,
             "profile": "PKR.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -1347,7 +1347,7 @@
             "name": "Polish Zloty Swap vs 3m",
             "num_swap_points": 96,
             "profile": "PLN.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1358,7 +1358,7 @@
             "name": "Polish Zloty Swap vs 6m",
             "num_swap_points": 96,
             "profile": "PLN.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1369,7 +1369,7 @@
             "name": "PLN 3m vs EUR 3m Basis Swap",
             "num_swap_points": 66,
             "profile": "PLN.Basis.3m.EUR.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1381,7 +1381,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0048 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1392,7 +1392,7 @@
             "name": "Polish Zloty Overnight Swap (OIS)",
             "num_swap_points": 96,
             "profile": "PLN.OIS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1403,7 +1403,7 @@
             "name": "Romanian Leu Swap vs 6m",
             "num_swap_points": 66,
             "profile": "RON.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -1415,7 +1415,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0225 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -1426,7 +1426,7 @@
             "name": "Russian Ruble Swap vs 3m",
             "num_swap_points": 54,
             "profile": "RUB.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -1437,7 +1437,7 @@
             "name": "Russian Ruble Overnight Swap (OIS)",
             "num_swap_points": 96,
             "profile": "RUB.OIS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Other"
         },
@@ -1448,7 +1448,7 @@
             "name": "Saudi Riyal Swap vs 12m",
             "num_swap_points": 96,
             "profile": "SAR.12m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -1459,7 +1459,7 @@
             "name": "Saudi Riyal Swap vs 1m",
             "num_swap_points": 96,
             "profile": "SAR.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -1470,7 +1470,7 @@
             "name": "Saudi Riyal Swap vs 3m",
             "num_swap_points": 52,
             "profile": "SAR.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -1481,7 +1481,7 @@
             "name": "Saudi Riyal Swap vs 6m",
             "num_swap_points": 96,
             "profile": "SAR.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -1492,7 +1492,7 @@
             "name": "Swedish Krona Swap vs 1m",
             "num_swap_points": 96,
             "profile": "SEK.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1503,7 +1503,7 @@
             "name": "Swedish Krona Swap vs 3m",
             "num_swap_points": 76,
             "profile": "SEK.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1514,7 +1514,7 @@
             "name": "Swedish Krona Swap vs 6m",
             "num_swap_points": 96,
             "profile": "SEK.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1526,7 +1526,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0020 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1537,7 +1537,7 @@
             "name": "Swedish Krone Overnight Swap (OIS)",
             "num_swap_points": 96,
             "profile": "SEK.OIS",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Europe"
         },
@@ -1548,7 +1548,7 @@
             "name": "Singapore Dollar Onshore Swap vs 1m",
             "num_swap_points": 96,
             "profile": "SGD.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1559,7 +1559,7 @@
             "name": "Singapore Dollar Onshore Swap vs 3m",
             "num_swap_points": 96,
             "profile": "SGD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1570,7 +1570,7 @@
             "name": "Singapore Dollar Onshore Swap vs 6m",
             "num_swap_points": 76,
             "profile": "SGD.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1582,7 +1582,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0527 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1605,7 +1605,7 @@
             "name": "Thai Baht Swap vs 6m",
             "num_swap_points": 64,
             "profile": "THB.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1616,7 +1616,7 @@
             "name": "THB 6m vs USD 6m Basis Swap",
             "num_swap_points": 96,
             "profile": "THB.Basis.6m.USD.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1628,7 +1628,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0172 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1663,7 +1663,7 @@
             "name": "Turkish Lira Swap vs 3m",
             "num_swap_points": 66,
             "profile": "TRY.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -1674,7 +1674,7 @@
             "name": "TRY 3m vs USD 3m Basis Swap",
             "num_swap_points": 66,
             "profile": "TRY.Basis.3m.USD.6m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -1685,7 +1685,7 @@
             "name": "TRY/USD CCS Swap vs 3m USD Libor",
             "num_swap_points": 66,
             "profile": "TRY.CCS.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -1697,7 +1697,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0164 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -1708,7 +1708,7 @@
             "name": "Taiwan Dollar Swap vs 3m",
             "num_swap_points": 96,
             "profile": "TWD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1719,7 +1719,7 @@
             "name": "TWD 3m vs USD 3m Basis Swap",
             "num_swap_points": 96,
             "profile": "TWD.Basis.3m.USD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1730,7 +1730,7 @@
             "name": "TWD/USD Onshore CCS Swap",
             "num_swap_points": 96,
             "profile": "TWD.CCS.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1742,7 +1742,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0386 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1753,7 +1753,7 @@
             "name": "US Dollar Swap vs 12m",
             "num_swap_points": 96,
             "profile": "USD.12m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "North America"
         },
@@ -1764,7 +1764,7 @@
             "name": "US Dollar Swap vs 3m",
             "num_swap_points": 96,
             "profile": "USD.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "North America"
         },
@@ -1775,7 +1775,7 @@
             "name": "USD 3M Libor vs USD 1M Libor Basis Swap",
             "num_swap_points": 96,
             "profile": "USD.Basis.3m.1m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "North America"
         },
@@ -1786,7 +1786,7 @@
             "name": "USD CDSW Fixing Swap",
             "num_swap_points": 96,
             "profile": "USD.Fixing.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "North America"
         },
@@ -1798,7 +1798,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0490 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 1,
             "region": "North America"
         },
@@ -1810,7 +1810,7 @@
             "num_swap_points": 96,
             "profile": "USD.OIS",
             "bbg_ticker": "YCSW0490 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 1,
             "region": "North America"
         },
@@ -1821,7 +1821,7 @@
             "name": "Vietnam Dong Swap vs 3m",
             "num_swap_points": 96,
             "profile": "VND.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "Asia"
         },
@@ -1832,7 +1832,7 @@
             "name": "South African Rand Swap vs 3m",
             "num_swap_points": 74,
             "profile": "ZAR.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -1843,7 +1843,7 @@
             "name": "ZAR 3m vs EUR 3m Basis Swap",
             "num_swap_points": 74,
             "profile": "ZAR.Basis.3m.EUR.3m",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         },
@@ -1855,7 +1855,7 @@
             "num_swap_points": null,
             "profile": "",
             "bbg_ticker": "YCSW0018 Index",
-            "preload": false,
+            "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
         }

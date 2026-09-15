@@ -1,7 +1,7 @@
 {
   "index_code": "HSI",
   "index_name": "Hang Seng Index",
-  "base_level": 20000.0,
+  "base_level": 25500.0,
   "currency": "HKD",
   "constituents": [
     {

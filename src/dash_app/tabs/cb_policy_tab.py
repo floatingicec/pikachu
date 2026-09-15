@@ -51,7 +51,7 @@ def layout():
             dbc.Tab(label="🎙️ Hawk/Dove Speech Classifier & 2-Tier Cascade", tab_id="cb-tab-hawk-dove", label_class_name="fw-semibold"),
         ], id="cb-main-tabs", active_tab="cb-tab-market", className="mb-4"),
 
-        html.Div(id="cb-tab-content"),
+        html.Div(_render_market_rates_view(), id="cb-tab-content"),
     ], fluid=True, className="mt-3")
 
 

@@ -272,3 +272,204 @@ td.text-muted, span.text-muted, p.text-muted {
     50% { opacity: 1.0; transform: scale(1.01); }
     100% { opacity: 0.6; transform: scale(0.99); }
 }
+
+
+/* ==========================================================================
+   Full Dash DatePickerRange (React-Dates) Dark Theme & High Contrast Overrides
+   ========================================================================== */
+.DateRangePicker {
+    display: block !important;
+    width: 100% !important;
+    position: relative !important;
+    z-index: 1050 !important;
+}
+
+.DateRangePickerInput,
+.DateRangePickerInput__withBorder {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    background-color: #141419 !important;
+    border: 1px solid #334155 !important;
+    border-radius: 6px !important;
+    width: 100% !important;
+    height: 38px !important;
+    padding: 0 4px !important;
+    box-sizing: border-box !important;
+}
+
+.DateRangePickerInput:hover,
+.DateRangePickerInput__withBorder:hover {
+    border-color: #3b82f6 !important;
+}
+
+.DateRangePickerInput__showClearDates {
+    padding-right: 0 !important;
+}
+
+.DateInput {
+    background: transparent !important;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    width: auto !important;
+    position: relative !important;
+    display: inline-block !important;
+}
+
+.DateInput_input {
+    background-color: transparent !important;
+    color: #f8fafc !important;
+    font-family: 'Inter', sans-serif !important;
+    font-size: 0.85rem !important;
+    font-weight: 500 !important;
+    border: none !important;
+    text-align: center !important;
+    padding: 6px 2px !important;
+    line-height: 1.4 !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+}
+
+.DateInput_input__focused {
+    border-bottom: 2px solid #3b82f6 !important;
+    outline: none !important;
+    background-color: rgba(59, 130, 246, 0.1) !important;
+}
+
+.DateInput_input__disabled {
+    background-color: #0f172a !important;
+    color: #64748b !important;
+}
+
+.DateRangePickerInput_arrow {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    color: #94a3b8 !important;
+    padding: 0 4px !important;
+    flex-shrink: 0 !important;
+}
+
+.DateRangePickerInput_arrow_svg {
+    fill: #94a3b8 !important;
+    height: 14px !important;
+    width: 14px !important;
+}
+
+.DateRangePickerInput_clearDates {
+    background: transparent !important;
+    border: none !important;
+    color: #94a3b8 !important;
+    padding: 0 4px !important;
+}
+
+.DateRangePickerInput_clearDates:hover {
+    background-color: rgba(239, 68, 68, 0.2) !important;
+    color: #ef4444 !important;
+    border-radius: 4px !important;
+}
+
+.DateRangePicker_picker,
+.DateRangePicker_picker__directionLeft,
+.DateRangePicker_picker__directionRight {
+    background-color: #141419 !important;
+    border: 1px solid #334155 !important;
+    border-radius: 8px !important;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.75) !important;
+    z-index: 99999 !important;
+    position: absolute !important;
+    top: 42px !important;
+}
+
+.DayPicker,
+.DayPicker__horizontal,
+.DayPicker_transitionContainer,
+.CalendarMonthGrid,
+.CalendarMonthGrid__horizontal,
+.CalendarMonth {
+    background-color: #141419 !important;
+    color: #f8fafc !important;
+}
+
+.CalendarMonth_caption {
+    color: #f8fafc !important;
+    font-weight: 600 !important;
+    font-size: 0.95rem !important;
+    padding-top: 18px !important;
+    padding-bottom: 38px !important;
+}
+
+.DayPicker_weekHeader {
+    color: #94a3b8 !important;
+}
+
+.DayPicker_weekHeader_li small {
+    font-weight: 600 !important;
+    color: #94a3b8 !important;
+}
+
+.CalendarDay__default {
+    background-color: #1e293b !important;
+    color: #e2e8f0 !important;
+    border: 1px solid #334155 !important;
+    font-weight: 500 !important;
+}
+
+.CalendarDay__default:hover {
+    background-color: #3b82f6 !important;
+    color: #ffffff !important;
+    border-color: #3b82f6 !important;
+}
+
+.CalendarDay__selected,
+.CalendarDay__selected:active,
+.CalendarDay__selected:hover {
+    background-color: #2563eb !important;
+    color: #ffffff !important;
+    border-color: #2563eb !important;
+    font-weight: 600 !important;
+}
+
+.CalendarDay__selected_span {
+    background-color: rgba(59, 130, 246, 0.25) !important;
+    color: #93c5fd !important;
+    border: 1px solid rgba(59, 130, 246, 0.4) !important;
+}
+
+.CalendarDay__selected_span:hover {
+    background-color: #3b82f6 !important;
+    color: #ffffff !important;
+}
+
+.CalendarDay__hovered_span,
+.CalendarDay__hovered_span:hover {
+    background-color: rgba(59, 130, 246, 0.35) !important;
+    color: #ffffff !important;
+    border: 1px solid #3b82f6 !important;
+}
+
+.CalendarDay__blocked_out_of_range,
+.CalendarDay__blocked_out_of_range:active,
+.CalendarDay__blocked_out_of_range:hover {
+    background-color: #0f172a !important;
+    color: #475569 !important;
+    border: 1px solid #1e293b !important;
+    cursor: default !important;
+}
+
+.DayPickerNavigation_button {
+    background-color: #1e293b !important;
+    border: 1px solid #334155 !important;
+    color: #f8fafc !important;
+    border-radius: 4px !important;
+    padding: 6px 9px !important;
+}
+
+.DayPickerNavigation_button:hover {
+    background-color: #334155 !important;
+    border-color: #3b82f6 !important;
+}
+
+.DayPickerNavigation_svg__horizontal {
+    fill: #f8fafc !important;
+}

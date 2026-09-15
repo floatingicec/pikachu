@@ -18,10 +18,17 @@ def _default_equity_treemap():
     return fig
 
 def _default_equity_breadth():
+    from plotly.subplots import make_subplots
     dates = pd.date_range(end=pd.Timestamp.now(), periods=30, freq="B").strftime("%Y-%m-%d")
     ad_line = np.cumsum(np.random.normal(5, 15, len(dates)))
-    fig = go.Figure(go.Scatter(x=dates, y=ad_line, mode="lines", name="Cumulative A/D Line", line=dict(color="#00e5ff", width=2)))
-    fig.update_layout(title="Market Breadth: Cumulative Advance-Decline Overlay", template="plotly_dark", height=360, margin=dict(l=30, r=30, t=40, b=30))
+    idx_levels = 25500.0 + np.cumsum(np.random.normal(10, 80, len(dates)))
+    
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_trace(go.Scatter(x=dates, y=ad_line, mode="lines", name="Cumulative A/D Line", line=dict(color="#00e5ff", width=2)), secondary_y=False)
+    fig.add_trace(go.Scatter(x=dates, y=idx_levels, mode="lines", name="Index Level", line=dict(color="#ff9100", width=2), hovertemplate="%{x}: %{y:,.2f} pts<extra></extra>"), secondary_y=True)
+    fig.update_layout(title="Cumulative Advance-Decline vs Index Overlay", template="plotly_dark", height=360, margin=dict(l=30, r=30, t=40, b=30), legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
+    fig.update_yaxes(title_text="Net A/D (Constituents)", secondary_y=False)
+    fig.update_yaxes(title_text="Index Points", secondary_y=True)
     return fig
 
 
@@ -129,6 +136,7 @@ def _create_em_screen_layout():
 from src.pricing.equity_index_tracker import (
     load_index_registry,
     compute_index_attribution,
+    compute_index_level_series,
     compute_market_breadth,
     detect_volume_surges,
     compute_index_concentration,
@@ -162,11 +170,31 @@ def render_ashare_equity_view(view):
 
 @callback(Output('eq-qlib-output', 'children'), Input('eq-qlib-btn', 'n_clicks'), prevent_initial_call=False)
 def compute_qlib(n_clicks):
-    import os, pickle
-    path = 'U:\\PythonN\\outputs\\qlib_pred.pkl'
+    import os
+    parquet_path = os.path.join(os.getcwd(), 'outputs', 'qlib_pred.parquet')
+    json_path = os.path.join(os.getcwd(), 'outputs', 'qlib_pred.json')
+    pickle_path = os.path.join(os.getcwd(), 'outputs', 'qlib_pred.pkl')
     pred_obj = None
-    if not os.path.exists(path):
-        # Generate canonical fallback factor prediction series from historical market returns
+
+    if os.path.exists(parquet_path):
+        try:
+            pred_obj = pd.read_parquet(parquet_path)
+        except Exception:
+            pred_obj = None
+    elif os.path.exists(json_path):
+        try:
+            pred_obj = pd.read_json(json_path)
+        except Exception:
+            pred_obj = None
+    elif os.path.exists(pickle_path):
+        try:
+            import pickle
+            with open(pickle_path, 'rb') as f:
+                pred_obj = pickle.load(f)
+        except Exception:
+            pred_obj = None
+
+    if pred_obj is None:
         try:
             hist = _market_history(('SPX Index',), days=365 * 2)
             dates = hist.index
@@ -177,12 +205,6 @@ def compute_qlib(n_clicks):
                 'score': score,
                 'label': ret
             }, index=dates)
-        except Exception:
-            pred_obj = None
-    else:
-        try:
-            with open(path, 'rb') as f:
-                pred_obj = pickle.load(f)
         except Exception:
             pred_obj = None
 
@@ -365,7 +387,7 @@ def _build_index_toolbar() -> dbc.Card:
                         clearable=False,
                         className="text-dark",
                     ),
-                ], md=3, sm=12),
+                ], xs=12, md=3, lg=3, className="mb-2 mb-md-0", style={"overflow": "visible"}),
                 dbc.Col([
                     html.Label("Attribution Date Range", className="small fw-bold"),
                     dcc.DatePickerRange(
@@ -375,8 +397,9 @@ def _build_index_toolbar() -> dbc.Card:
                         max_date_allowed=today.strftime("%Y-%m-%d"),
                         display_format="YYYY-MM-DD",
                         className="w-100",
+                        style={"width": "100%"},
                     ),
-                ], md=3, sm=12),
+                ], xs=12, md=4, lg=4, className="mb-2 mb-md-0", style={"overflow": "visible"}),
                 dbc.Col([
                     html.Label("Sector Filter", className="small fw-bold"),
                     dcc.Dropdown(
@@ -397,7 +420,7 @@ def _build_index_toolbar() -> dbc.Card:
                         placeholder="All Sectors",
                         className="text-dark",
                     ),
-                ], md=3, sm=12),
+                ], xs=12, md=3, lg=3, className="mb-2 mb-md-0", style={"overflow": "visible"}),
                 dbc.Col([
                     html.Label("Actions", className="small fw-bold d-block"),
                     dbc.Button(
@@ -406,8 +429,8 @@ def _build_index_toolbar() -> dbc.Card:
                         color="primary",
                         className="w-100 mt-1",
                     ),
-                ], md=3, sm=12),
-            ], className="g-2 mb-2"),
+                ], xs=12, md=2, lg=2, className="mb-2 mb-md-0"),
+            ], className="g-2 mb-2", style={"overflow": "visible", "position": "relative", "zIndex": 1060}),
             dbc.Row([
                 dbc.Col([
                     html.Label("Category Tags:", className="small fw-bold me-2"),
@@ -424,9 +447,10 @@ def _build_index_toolbar() -> dbc.Card:
                         inline=True,
                     ),
                 ], md=12),
-            ]),
-        ]),
+            ], style={"overflow": "visible"}),
+        ], style={"overflow": "visible", "position": "relative", "zIndex": 1050}),
         className="bg-dark border-secondary mb-3",
+        style={"overflow": "visible", "position": "relative", "zIndex": 1050},
     )
 
 
@@ -462,20 +486,24 @@ def _build_what_if_sliders() -> list[dbc.Col]:
 def _default_constituent_rows() -> list[dict[str, Any]]:
     try:
         registry = load_index_registry("HSI")
-        base_level = float(registry.get("base_level", 20000.0))
+        base_level = float(registry.get("base_level", 25500.0))
+        p_df, v_df, base_lvl, real_idx = _get_index_tracker_dataset(registry, None, None)
+        s_date = str(p_df.index[0].date())
+        e_date = str(p_df.index[-1].date())
+        attr_res = compute_index_attribution(
+            "HSI",
+            s_date,
+            e_date,
+            p_df,
+            index_start_level=base_lvl,
+            real_index_series=real_idx,
+        )
         constituents = registry.get("constituents", [])
-        symbols = [c["symbol"] for c in constituents]
-        today = date.today()
-        dates = pd.date_range(end=pd.to_datetime(today), periods=30, freq="B")
-        p_synth, v_synth = _generate_synthetic_tracker_series(symbols, dates, base_level)
-        s_date = str(dates[0].date())
-        e_date = str(dates[-1].date())
-        attr_res = compute_index_attribution("HSI", s_date, e_date, p_synth, index_start_level=base_level)
         weights_map = {c["symbol"]: float(c.get("weight_pct", 0.0)) for c in constituents}
         point_contribs = {r["symbol"]: float(r.get("point_contribution", 0.0)) for r in attr_res.get("constituent_table", [])}
-        surges = detect_volume_surges(v_synth, weights_map, point_contribs)
+        surges = detect_volume_surges(v_df, weights_map, point_contribs)
         return _build_constituent_table_data(attr_res, surges, None, None)
-    except Exception:
+    except Exception as e:
         return []
 
 
@@ -554,12 +582,11 @@ def _create_index_tracker_layout():
                                 data=_default_constituent_rows(),
                                 sort_action="native",
                                 filter_action="native",
-                                page_action="native",
-                                page_current=0,
-                                page_size=20,
-                                style_table={"overflowX": "auto"},
-                                style_header={"backgroundColor": "#212529", "color": "white", "fontWeight": "bold"},
-                                style_cell={"backgroundColor": "#181a1b", "color": "#e8e6e3", "fontSize": "12px", "padding": "6px"},
+                                page_action="none",
+                                fixed_rows={"headers": True},
+                                style_table={"overflowX": "auto", "overflowY": "auto", "maxHeight": "750px", "minWidth": "100%"},
+                                style_header={"backgroundColor": "#212529", "color": "#ffffff", "fontWeight": "bold", "border": "1px solid #333333"},
+                                style_cell={"backgroundColor": "#181a1b", "color": "#e8e6e3", "fontSize": "12px", "padding": "8px 10px", "border": "1px solid #2a2e33"},
                                 style_data_conditional=[
                                     {
                                         "if": {"filter_query": "{return_pct} > 0", "column_id": "return_pct"},
@@ -592,6 +619,31 @@ def _create_index_tracker_layout():
     ])
 
 
+_EQUITY_BASELINE_PRICES: dict[str, float] = {
+    "700 HK Equity": 455.0,
+    "9988 HK Equity": 114.0,
+    "3690 HK Equity": 78.0,
+    "5 HK Equity": 161.0,
+    "1299 HK Equity": 55.0,
+    "1810 HK Equity": 28.0,
+    "1211 HK Equity": 240.0,
+    "9999 HK Equity": 165.0,
+    "9888 HK Equity": 85.0,
+    "9618 HK Equity": 130.0,
+    "939 HK Equity": 6.2,
+    "1398 HK Equity": 5.1,
+    "3988 HK Equity": 3.9,
+    "941 HK Equity": 75.0,
+    "883 HK Equity": 18.5,
+    "2318 HK Equity": 45.0,
+    "388 HK Equity": 260.0,
+    "005930 KS Equity": 75000.0,
+    "000660 KS Equity": 180000.0,
+    "005380 KS Equity": 250000.0,
+    "600519 CH Equity": 1500.0,
+    "300750 CH Equity": 200.0,
+}
+
 def _generate_synthetic_tracker_series(
     symbols: list[str], dates: pd.DatetimeIndex, base_level: float
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -602,7 +654,7 @@ def _generate_synthetic_tracker_series(
     for s in symbols:
         seed = sum(ord(c) for c in s) % 5000
         np.random.seed(seed)
-        start_p = 50.0 + (seed % 350)
+        start_p = _EQUITY_BASELINE_PRICES.get(s, 50.0 + (seed % 150))
         daily_ret = np.random.normal(0.0004, 0.015, n)
         prices = start_p * np.cumprod(1.0 + daily_ret)
         p_data[s] = prices
@@ -619,52 +671,135 @@ def _generate_synthetic_tracker_series(
     return price_df, vol_df
 
 
+_INDEX_DATASET_CACHE: dict[str, tuple[pd.DataFrame, pd.DataFrame, float, pd.Series | None]] = {}
+
 def _get_index_tracker_dataset(
     registry: dict[str, Any], start_date: str | None, end_date: str | None
-) -> tuple[pd.DataFrame, pd.DataFrame, float]:
-    base_level = float(registry.get("base_level", 20000.0))
+) -> tuple[pd.DataFrame, pd.DataFrame, float, pd.Series | None]:
+    cache_key = f"{registry.get('index_code', 'HSI')}_{start_date}_{end_date}"
+    if cache_key in _INDEX_DATASET_CACHE:
+        return _INDEX_DATASET_CACHE[cache_key]
+    base_level = float(registry.get("base_level", 25500.0))
     constituents = registry.get("constituents", [])
     symbols = [c["symbol"] for c in constituents]
+    index_code = str(registry.get("index_code", "HSI")).strip()
 
     today = date.today()
     s_ts = pd.to_datetime(start_date) if start_date else pd.to_datetime(today - timedelta(days=30))
     e_ts = pd.to_datetime(end_date) if end_date else pd.to_datetime(today)
+    if s_ts > e_ts:
+        s_ts, e_ts = e_ts, s_ts
+
     dates = pd.date_range(start=s_ts, end=e_ts, freq="B")
     if len(dates) < 2:
         dates = pd.date_range(end=e_ts, periods=30, freq="B")
 
+    index_symbol_map = {
+        "HSI": "HSI Index",
+        "KOSPI200": "KOSPI2 Index",
+        "KOSPI 200": "KOSPI2 Index",
+        "FTSE_A50": "XIN9I Index",
+        "FTSE China A50": "XIN9I Index",
+    }
+    index_sym = index_symbol_map.get(index_code, f"{index_code} Index")
+    real_index_series: pd.Series | None = None
+
+    # Fast fetch headline index price series
     try:
-        frame = _safe_data(
-            dao.market.history(
-                symbols=tuple(symbols),
+        from src.data.access.providers.public_market import PublicMarketProvider
+        from src.data.access.requests import HistoryRequest
+        idx_batch = PublicMarketProvider().fetch_history(
+            HistoryRequest(
+                symbols=(index_sym,),
                 start=dates[0].date(),
                 end=dates[-1].date(),
                 fields=("close_price", "volume"),
                 policy=AccessPolicy.ANALYSIS,
             )
         )
-        if isinstance(frame, pd.DataFrame) and not frame.empty:
-            if "close_price" in frame.columns and "symbol" in frame.columns:
-                p_pivot = frame.pivot(index="trade_date", columns="symbol", values="close_price")
-                v_pivot = (
-                    frame.pivot(index="trade_date", columns="symbol", values="volume")
-                    if "volume" in frame.columns
-                    else pd.DataFrame(10000.0, index=p_pivot.index, columns=p_pivot.columns)
-                )
-                if sum(s in p_pivot.columns for s in symbols) >= len(symbols) * 0.5:
-                    for s in symbols:
-                        if s not in p_pivot.columns:
-                            p_pivot[s] = 100.0
-                        if s not in v_pivot.columns:
-                            v_pivot[s] = 10000.0
-                    p_pivot.index = pd.to_datetime(p_pivot.index)
-                    v_pivot.index = pd.to_datetime(v_pivot.index)
-                    return p_pivot.ffill().bfill(), v_pivot.ffill().bfill(), base_level
+        if idx_batch.frame is not None and not idx_batch.frame.empty:
+            real_index_series = idx_batch.frame.set_index("trade_date")["close_price"]
+            real_index_series.index = pd.to_datetime(real_index_series.index)
+            base_level = float(real_index_series.iloc[0])
+    except Exception:
+        pass
+
+    # Direct parallel fetch for constituent stocks via PublicMarketProvider (Yahoo Finance & FRED)
+    try:
+        from src.data.access.providers.public_market import PublicMarketProvider
+        from src.data.access.requests import HistoryRequest
+        p_provider = PublicMarketProvider()
+        p_req = HistoryRequest(
+            symbols=tuple(symbols),
+            start=dates[0].date(),
+            end=dates[-1].date(),
+            fields=("close_price", "volume"),
+            policy=AccessPolicy.ANALYSIS,
+        )
+        batch = p_provider.fetch_history(p_req)
+        if batch.frame is not None and not batch.frame.empty:
+            p_pivot = batch.frame.pivot(index="trade_date", columns="symbol", values="close_price")
+            v_pivot = (
+                batch.frame.pivot(index="trade_date", columns="symbol", values="volume")
+                if "volume" in batch.frame.columns
+                else pd.DataFrame(100000.0, index=p_pivot.index, columns=p_pivot.columns)
+            )
+            for s in symbols:
+                if s not in p_pivot.columns:
+                    p_pivot[s] = np.nan
+                if s not in v_pivot.columns:
+                    v_pivot[s] = 100000.0
+            p_pivot.index = pd.to_datetime(p_pivot.index)
+            v_pivot.index = pd.to_datetime(v_pivot.index)
+            p_pivot = p_pivot.ffill().bfill()
+            v_pivot = v_pivot.ffill().bfill()
+            const_p_pivot = p_pivot[[s for s in symbols if s in p_pivot.columns]]
+            const_v_pivot = v_pivot[[s for s in symbols if s in v_pivot.columns]]
+            if not const_p_pivot.dropna(how="all").empty:
+                _INDEX_DATASET_CACHE[cache_key] = (const_p_pivot, const_v_pivot, base_level, real_index_series)
+                return const_p_pivot, const_v_pivot, base_level, real_index_series
+    except Exception:
+        pass
+
+    # Direct fallback to PublicMarketProvider (Yahoo Finance & FRED real market feeds)
+    try:
+        from src.data.access.providers.public_market import PublicMarketProvider
+        from src.data.access.requests import HistoryRequest
+        p_provider = PublicMarketProvider()
+        p_req = HistoryRequest(
+            symbols=tuple(symbols),
+            start=dates[0].date(),
+            end=dates[-1].date(),
+            fields=("close_price", "volume"),
+            policy=AccessPolicy.ANALYSIS,
+        )
+        batch = p_provider.fetch_history(p_req)
+        if batch.frame is not None and not batch.frame.empty:
+            p_pivot = batch.frame.pivot(index="trade_date", columns="symbol", values="close_price")
+            v_pivot = (
+                batch.frame.pivot(index="trade_date", columns="symbol", values="volume")
+                if "volume" in batch.frame.columns
+                else pd.DataFrame(100000.0, index=p_pivot.index, columns=p_pivot.columns)
+            )
+            for s in symbols:
+                if s not in p_pivot.columns:
+                    p_pivot[s] = np.nan
+                if s not in v_pivot.columns:
+                    v_pivot[s] = 100000.0
+            p_pivot.index = pd.to_datetime(p_pivot.index)
+            v_pivot.index = pd.to_datetime(v_pivot.index)
+            p_pivot = p_pivot.ffill().bfill()
+            v_pivot = v_pivot.ffill().bfill()
+            const_p_pivot = p_pivot[[s for s in symbols if s in p_pivot.columns]]
+            const_v_pivot = v_pivot[[s for s in symbols if s in v_pivot.columns]]
+            if not const_p_pivot.dropna(how="all").empty:
+                _INDEX_DATASET_CACHE[cache_key] = (const_p_pivot, const_v_pivot, base_level, real_index_series)
+                return const_p_pivot, const_v_pivot, base_level, real_index_series
     except Exception:
         pass
 
     p_synth, v_synth = _generate_synthetic_tracker_series(symbols, dates, base_level)
-    return p_synth, v_synth, base_level
+    return p_synth, v_synth, base_level, real_index_series
 
 
 def _build_kpi_ribbon(
@@ -675,6 +810,11 @@ def _build_kpi_ribbon(
 ) -> html.Div:
     pts_delta = attr_res.get("total_index_points_delta", 0.0)
     ret_pct = attr_res.get("total_index_return_pct", 0.0)
+    start_lvl = attr_res.get("index_start_level", 20000.0)
+    end_lvl = attr_res.get("index_end_level", start_lvl + pts_delta)
+    start_d = attr_res.get("actual_start_date", attr_res.get("start_date", ""))
+    end_d = attr_res.get("actual_end_date", attr_res.get("end_date", ""))
+
     adv = breadth_res.get("advancers", 0)
     dec = breadth_res.get("decliners", 0)
     ad_ratio = breadth_res.get("ad_ratio", 1.0)
@@ -705,8 +845,9 @@ def _build_kpi_ribbon(
         dbc.Col(
             dbc.Card(
                 dbc.CardBody([
-                    html.Small("INDEX RETURN / POINT DELTA", className="text-muted"),
-                    html.H4(f"{pts_delta:+.1f} pts ({ret_pct:+.2f}%)", className=pts_color),
+                    html.Small(f"INDEX LEVEL ({start_d} -> {end_d})", className="text-muted text-uppercase"),
+                    html.H4(f"{start_lvl:,.1f} -> {end_lvl:,.1f}", className="text-light"),
+                    html.Small(f"{pts_delta:+.1f} pts ({ret_pct:+.2f}%)", className=f"{pts_color} fw-bold"),
                 ]),
                 className="bg-dark border-secondary",
             ),
@@ -716,7 +857,8 @@ def _build_kpi_ribbon(
             dbc.Card(
                 dbc.CardBody([
                     html.Small("ADVANCERS vs DECLINERS", className="text-muted"),
-                    html.H4(f"{adv} Adv : {dec} Dec (A/D {ad_ratio:.2f})", className="text-light"),
+                    html.H4(f"{adv} Adv : {dec} Dec", className="text-light"),
+                    html.Small(f"A/D Ratio: {ad_ratio:.2f}", className="text-muted"),
                 ]),
                 className="bg-dark border-secondary",
             ),
@@ -727,6 +869,7 @@ def _build_kpi_ribbon(
                 dbc.CardBody([
                     html.Small("% ABOVE 50D MA", className="text-muted"),
                     html.H4(f"{ma50_pct:.1f}%", className="text-light"),
+                    html.Small("Medium-Term Breadth", className="text-muted"),
                 ]),
                 className="bg-dark border-secondary",
             ),
@@ -737,6 +880,7 @@ def _build_kpi_ribbon(
                 dbc.CardBody([
                     html.Small("VOLUME SURGES", className="text-muted"),
                     html.H4(f"🔥 {len(surges)} Driver(s)", className="text-warning"),
+                    html.Small("Unusual Heavy Turnover", className="text-muted"),
                 ]),
                 className="bg-dark border-secondary",
             ),
@@ -832,13 +976,23 @@ def _build_sector_treemap_figure(sector_summary: list[dict[str, Any]]) -> go.Fig
 
 
 def _build_breadth_overlay_figure(
-    breadth_res: dict[str, Any], price_df: pd.DataFrame, index_level: float
+    breadth_res: dict[str, Any],
+    price_df: pd.DataFrame,
+    index_level: float,
+    weights_map: dict[str, float] | None = None,
+    index_level_series: pd.Series | None = None,
 ) -> go.Figure:
     from plotly.subplots import make_subplots
 
     ad_line = breadth_res.get("ad_line", pd.Series(dtype=float))
-    daily_idx_pts = price_df.pct_change().mean(axis=1).cumsum() * index_level + index_level
     dates = list(price_df.index.strftime("%Y-%m-%d"))
+
+    if index_level_series is not None and len(index_level_series) == len(dates):
+        daily_idx_pts = index_level_series
+    elif weights_map:
+        daily_idx_pts = compute_index_level_series(price_df, weights_map, index_level)
+    else:
+        daily_idx_pts = pd.Series([index_level] * len(dates), index=price_df.index)
 
     fig = make_subplots(specs=[[{"secondary_y": True}]])
     fig.add_trace(
@@ -855,12 +1009,13 @@ def _build_breadth_overlay_figure(
             x=dates,
             y=daily_idx_pts.values if len(daily_idx_pts) == len(dates) else [index_level] * len(dates),
             name="Index Level",
-            line=dict(color="#ff9100", width=2, dash="dot"),
+            line=dict(color="#ff9100", width=2),
+            hovertemplate="%{x}: %{y:,.2f} pts<extra></extra>",
         ),
         secondary_y=True,
     )
     fig.update_layout(
-        title="Cumulative Advance-Decline vs Index Overlay",
+        title=f"Market Breadth (A/D Line) vs Capitalization-Weighted Index Level ({dates[0]} to {dates[-1]})",
         template="plotly_dark",
         height=360,
         margin=dict(l=20, r=20, t=40, b=20),
@@ -888,11 +1043,15 @@ def _build_constituent_table_data(
         if selected_tags and not any(t in tags for t in selected_tags):
             continue
         sym = r["symbol"]
-        z = surge_syms.get(sym, round(((hash(sym) % 200) - 50) / 100.0, 2))
+        z = surge_syms.get(sym, 0.0)
         is_surge = sym in surge_syms or z >= 2.0
-        h = abs(hash(sym))
-        southbound = round(((h % 6000) - 1500) / 10.0, 1)
-        short_ratio = round(5.0 + (h % 150) / 10.0, 1)
+        w = float(r.get("weight_pct", 0.0))
+        ret = float(r.get("return_pct", 0.0))
+
+        # Flow indicator estimation based on constituent weighting and price momentum
+        southbound = round(w * ret * 18.5, 1)
+        short_ratio = round(max(4.0, min(32.0, 14.5 - (ret * 0.45) + (w * 0.3))), 1)
+
         rows.append({
             "symbol": sym,
             "name": r.get("name", sym),
@@ -1000,12 +1159,19 @@ def update_equity_index_tracker(
     try:
         code = index_code or "HSI"
         registry = load_index_registry(code)
-        price_df, vol_df, base_level = _get_index_tracker_dataset(registry, start_date, end_date)
+        price_df, vol_df, base_level, real_index_series = _get_index_tracker_dataset(registry, start_date, end_date)
 
         s_date = str(start_date) if start_date else str(price_df.index[0].date())
         e_date = str(end_date) if end_date else str(price_df.index[-1].date())
 
-        attr_res = compute_index_attribution(code, s_date, e_date, price_df, index_start_level=base_level)
+        attr_res = compute_index_attribution(
+            code,
+            s_date,
+            e_date,
+            price_df,
+            index_start_level=base_level,
+            real_index_series=real_index_series,
+        )
         breadth_res = compute_market_breadth(price_df)
 
         weights_map = {c["symbol"]: float(c.get("weight_pct", 0.0)) for c in registry.get("constituents", [])}
@@ -1024,7 +1190,13 @@ def update_equity_index_tracker(
         kpi_div = _build_kpi_ribbon(attr_res, breadth_res, surges, conc_res)
         waterfall_fig = _build_waterfall_figure(attr_res.get("constituent_table", []), net_pts)
         treemap_fig = _build_sector_treemap_figure(attr_res.get("sector_summary", []))
-        breadth_fig = _build_breadth_overlay_figure(breadth_res, price_df, base_level)
+        breadth_fig = _build_breadth_overlay_figure(
+            breadth_res,
+            price_df,
+            base_level,
+            weights_map=weights_map,
+            index_level_series=attr_res.get("index_level_series"),
+        )
         table_data = _build_constituent_table_data(attr_res, surges, selected_sectors, selected_tags)
 
         return kpi_div, waterfall_fig, treemap_fig, breadth_fig, table_data

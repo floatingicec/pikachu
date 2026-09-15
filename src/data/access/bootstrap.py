@@ -75,7 +75,11 @@ class UnifiedDAOSettings:
         database_url = (
             _optional_environment_value(values, "PIKACHU_DB_URL")
             or os.getenv("PIKACHU_DB_URL")
-            or "mysql+pymysql://Dbuser:Dbpw!23456@nas-cy:3307/pikachu_v2"
+            or (
+                f"mysql+pymysql://{values.get('DB_USER', '')}:{values.get('DB_PASSWORD', '')}@{values.get('DB_SERVER', 'localhost')}:{values.get('DB_PORT', '3307')}/{values.get('DB_NAME', 'pikachu_v2')}"
+                if values.get('DB_USER')
+                else f"sqlite:///{repository_root / 'data' / 'canonical.duckdb'}"
+            )
         )
         data_root = (
             _optional_environment_value(values, "PIKACHU_UNIFIED_DATA_ROOT")

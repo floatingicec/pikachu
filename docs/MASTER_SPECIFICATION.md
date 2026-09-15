@@ -282,17 +282,17 @@ The platform integrates an institutional-grade multi-modal research intelligence
 ├───────────────────────────────────┬────────────────────────────────────┤
 │ Component                         │ Role & File Target                 │
 ├───────────────────────────────────┼────────────────────────────────────┤
-│ Zero-Latency Sidecar Store        │ `src/rag/storage/sidecar_store.py` │
-│ Pydantic Schemas & Abstention     │ `src/rag/schemas/trade_ideas.py`   │
-│ Quantitative Trade Normalizer     │ `src/rag/normalizers/`             │
-│ Unified DAO MTM Valuation Engine  │ `src/rag/valuation/mtm_engine.py`  │
+│ Zero-Latency Sidecar Store        │ `src/rag/synthesis/sidecar_store.py` │
+│ Pydantic Schemas & Abstention     │ `src/rag/schemas/`                 │
+│ Quantitative Trade Normalizer     │ `src/rag/extractors/trade_normalizer`│
+│ Unified DAO MTM Valuation Engine  │ `src/rag/pricing/dao_pricer.py`    │
 │ 2-Tier CB Hawk/Dove Classifier    │ `src/rag/scorers/hawk_dove_cascade`│
 │ Hybrid Search & RRF with Decay    │ `src/rag/retrieval/hybrid_search.py`│
 │ Research RAG Dash Portal          │ `src/dash_app/tabs/research_rag_tab`│
 └───────────────────────────────────┴────────────────────────────────────┘
 ```
 
-### 7.1 Multi-Modal Sidecars & Zero-Latency Metadata (`src/rag/storage/sidecar_store.py`)
+### 7.1 Multi-Modal Sidecars & Zero-Latency Metadata (`src/rag/synthesis/sidecar_store.py`)
 - Standardized directory layout: `data/processed/<DocID>/` with `<DocID>_source.md`, `sidecar.json`, and extracted chart figures (`figures/`).
 - In-memory sidecar catalog providing sub-millisecond document metadata lookups, dealer attribution, macro theme filtering, and trade idea indexing.
 
@@ -300,7 +300,7 @@ The platform integrates an institutional-grade multi-modal research intelligence
 - **`TradeIdeaSchema`**: Enforces strict quantitative fields: `ticker`, `direction`, `asset_class`, `instrument_type`, `entry_level`, `target_level`, `stop_loss`, `horizon_months`, `confidence_score` ($0.0 - 1.0$), and `catalysts`.
 - **Abstention Gate**: If document text contains ambiguous or non-actionable commentary, the extraction engine returns an empty trade list with an abstention flag (`ABSTAIN_LOW_CONFIDENCE`), eliminating hallucinated phantom trades.
 
-### 7.3 Quantitative Trade Normalizer & Unified DAO Pricing (`src/rag/normalizers/` & `src/rag/valuation/`)
+### 7.3 Quantitative Trade Normalizer & Unified DAO Pricing (`src/rag/extractors/` & `src/rag/pricing/`)
 - Zero proprietary Amadis dependencies — 100% unified with canonical `src.data.dao`.
 - **FX Forward Outrights**: Prices forward contracts via dual discount curves: $F(t,T) = S_t \times \frac{DF_f(T)}{DF_d(T)}$.
 - **FX Options**: Prices European calls and puts with exact Garman-Kohlhagen closed-form formulas and computes analytical Delta sensitivities.
@@ -372,7 +372,7 @@ pip install QuantLib pandas numpy scipy plotly dash dash-bootstrap-components da
 1. **Core Settings, Profiles & OMS**: Implement `src/core/settings.py`, `src/core/llm_profiles.py`, and `src/core/oms.py`.
 2. **DAO Data Layer**: Implement `src/data/access/types.py`, `src/data/access/query.py`, and `src/data/access/facade.py`.
 3. **QuantLib Pricing Layer**: Implement `src/pricing/ql_opt.py` and `src/pricing/options_scanner.py`.
-4. **Institutional RAG & Valuation Layer**: Implement `src/rag/storage/`, `src/rag/schemas/`, `src/rag/normalizers/`, and `src/rag/valuation/`.
+4. **Institutional RAG & Valuation Layer**: Implement `src/rag/synthesis/`, `src/rag/schemas/`, `src/rag/extractors/`, and `src/rag/pricing/`.
 5. **Portfolio Backtesting Engine**: Implement `src/backtest/portfolio_backtester.py` and `src/backtest/engine.py`.
 6. **AI Copilot & UI Tools**: Implement `src/core/copilot_graph.py`, `src/core/llm_tools.py`, and `src/core/copilot_ui_tools.py`.
 7. **Dash UI & Engine Adapters**: Implement `src/dash_app/tabs/` (including `research_rag_tab.py`, `cb_policy_tab.py`, and `llm_profiles_tab.py`).

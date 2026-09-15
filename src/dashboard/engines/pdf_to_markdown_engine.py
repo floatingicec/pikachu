@@ -91,7 +91,7 @@ def _paddle_available() -> bool:
         return False
     try:
         import subprocess, sys
-        res = subprocess.run([sys.executable, "-c", "import fitz, paddleocr"], capture_output=True, timeout=2)
+        res = subprocess.run([sys.executable, "-c", "import fitz, paddleocr"], capture_output=True, timeout=2, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
         _PADDLE_AVAILABLE = (res.returncode == 0)
     except Exception:
         _PADDLE_AVAILABLE = False

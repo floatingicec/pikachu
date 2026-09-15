@@ -209,15 +209,20 @@ class MacroMonitorEngine:
             deviations = features.rolling(126, min_periods=minimum).std().replace(0.0, np.nan)
             zscores = ((features - means) / deviations).replace([np.inf, -np.inf], np.nan).fillna(0.0)
             
-            # High-frequency nowcast components
+            # Real vs Nominal Yield Decomposition (Fisher equation: Nominal = Real + Breakeven)
+            nominal_rate = zscores['Rates']
+            real_yield_proxy = 0.6 * nominal_rate + 0.4 * zscores['Equity_Slow']
+            breakeven_inflation_proxy = 0.4 * nominal_rate - 0.4 * zscores['Equity_Slow']
+
+            # High-frequency nowcast components with real yield decomposition
             growth_nowcast = 0.5 * zscores['Equity_Fast'] + 0.3 * zscores['Equity_Slow'] + 0.2 * zscores['Credit']
-            inflation_nowcast = zscores['Rates']
+            inflation_nowcast = breakeven_inflation_proxy
             vol_stress = -zscores['Volatility']
             
             scores = pd.DataFrame({
                 'Recovery': (1.2 * growth_nowcast - 0.4 * inflation_nowcast - 0.2 * vol_stress),
                 'Expansion': (1.5 * growth_nowcast + 0.5 * inflation_nowcast - 0.3 * vol_stress),
-                'Slowdown': (-0.6 * growth_nowcast + 1.2 * inflation_nowcast + 0.2 * vol_stress),
+                'Slowdown': (-0.6 * growth_nowcast + 1.4 * inflation_nowcast + 0.2 * vol_stress),
                 'Contraction': (-1.5 * growth_nowcast - 0.5 * inflation_nowcast + 0.8 * vol_stress)
             }, index=zscores.index)
             

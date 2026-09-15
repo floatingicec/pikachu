@@ -287,3 +287,58 @@ def test_simulate_what_if_impact():
     shocks = {"700 HK Equity": 5.0, "9988 HK Equity": -2.0}
     delta_pts = simulate_what_if_impact(20000.0, shocks, weights)
     assert pytest.approx(delta_pts, abs=0.1) == 48.0
+
+
+def test_compute_index_level_series_math():
+    """Verify exact capitalization-weighted compounded daily index level progression."""
+    from src.pricing.equity_index_tracker import compute_index_level_series
+
+    dates = pd.date_range("2026-01-01", periods=3, freq="B")
+    weights = {"SYM_A": 60.0, "SYM_B": 40.0}
+    
+    # SYM_A: 100 -> 110 (+10%) -> 121 (+10%)
+    # SYM_B: 200 -> 200 (0%) -> 210 (+5%)
+    # Day 1 -> Day 2: 0.6 * 10% + 0.4 * 0% = +6.0% return
+    # Day 2 -> Day 3: 0.6 * 10% + 0.4 * 5% = +8.0% return
+    price_df = pd.DataFrame(
+        {
+            "SYM_A": [100.0, 110.0, 121.0],
+            "SYM_B": [200.0, 200.0, 210.0],
+        },
+        index=dates,
+    )
+    
+    base_level = 20000.0
+    series = compute_index_level_series(price_df, weights, base_level=base_level)
+    
+    assert len(series) == 3
+    assert series.iloc[0] == 20000.0
+    assert pytest.approx(series.iloc[1], rel=1e-4) == 20000.0 * 1.06  # 21,200.0
+    assert pytest.approx(series.iloc[2], rel=1e-4) == 21200.0 * 1.08  # 22,896.0
+
+
+def test_compute_index_attribution_date_range_slicing():
+    """Verify that date range slicing correctly tracks starting/ending index levels and dates."""
+    dates = pd.date_range("2026-01-01", periods=10, freq="B")
+    reg = load_index_registry("HSI")
+    sym = reg["constituents"][0]["symbol"]
+    
+    price_df = pd.DataFrame(
+        {sym: [100.0 + i * 2.0 for i in range(10)]},
+        index=dates,
+    )
+    
+    res = compute_index_attribution(
+        index_code="HSI",
+        start_date="2026-01-05",
+        end_date="2026-01-09",
+        price_df=price_df,
+        index_start_level=20000.0,
+    )
+    
+    assert "index_level_series" in res
+    assert len(res["index_level_series"]) > 0
+    assert res["index_start_level"] == 20000.0
+    assert res["index_end_level"] > 20000.0
+    assert res["actual_start_date"] >= "2026-01-05"
+    assert res["actual_end_date"] <= "2026-01-09"
