@@ -37,7 +37,32 @@ ANALYSIS_MODES = [
     'Bubble Detection'
 ]
 
-DA_STORE = dcc.Store(id='da-data-store')
+def _create_data_table(result_df: pd.DataFrame, max_rows: int = 50) -> dash_table.DataTable:
+    if result_df.empty:
+        return dash_table.DataTable(data=[], columns=[])
+    res_reset = result_df.reset_index() if isinstance(result_df.index, (pd.DatetimeIndex, pd.Index)) and result_df.index.name else result_df
+    if not isinstance(res_reset, pd.DataFrame):
+        res_reset = pd.DataFrame(res_reset)
+    cols = []
+    for col in res_reset.columns:
+        col_str = str(col)
+        if pd.api.types.is_float_dtype(res_reset[col]):
+            cols.append({'name': col_str, 'id': col_str, 'type': 'numeric', 'format': {'specifier': '.4f'}})
+        elif pd.api.types.is_integer_dtype(res_reset[col]):
+            cols.append({'name': col_str, 'id': col_str, 'type': 'numeric', 'format': {'specifier': 'd'}})
+        else:
+            cols.append({'name': col_str, 'id': col_str})
+    return dash_table.DataTable(
+        data=res_reset.head(max_rows).to_dict('records'),
+        columns=cols,
+        page_size=10,
+        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left', 'padding': '6px'},
+        style_table={'overflowX': 'auto'}
+    )
+
+_sample_init_df = engine.generate_sample_data()
+DA_STORE = dcc.Store(id='da-data-store', data=_sample_init_df.reset_index().to_dict('records'))
 
 def layout():
     return html.Div([
@@ -48,7 +73,7 @@ def layout():
         dbc.Row([
             dbc.Col([
                 html.Label('Data Source'),
-                dcc.Dropdown(id='da-source', options=SAMPLE_MODES, value='db', className='text-light')
+                dcc.Dropdown(id='da-source', options=SAMPLE_MODES, value='sample', className='text-light')
             ], md=4),
             dbc.Col([
                 html.Label('Database'),
@@ -88,7 +113,10 @@ def layout():
             ])
         ], className='mb-3'),
         html.Div(id='da-status'),
-        dcc.Loading(html.Div(id='da-data-preview', className='mb-4')),
+        dcc.Loading(html.Div(id='da-data-preview', children=[
+            html.H5(f'Data Preview ({len(_sample_init_df)} rows)'),
+            _create_data_table(_sample_init_df, max_rows=50)
+        ], className='mb-4')),
         html.Hr(),
         html.H4('Analysis Tools'),
         dcc.Dropdown(
@@ -230,30 +258,6 @@ def load_data(n_clicks, source, db_name, table_name, limit, csv_contents=None, c
         return (df.to_dict('records'), msg)
 
     return (None, html.Div())
-
-def _create_data_table(result_df: pd.DataFrame, max_rows: int = 50) -> dash_table.DataTable:
-    if result_df.empty:
-        return dash_table.DataTable(data=[], columns=[])
-    res_reset = result_df.reset_index() if isinstance(result_df.index, (pd.DatetimeIndex, pd.Index)) and result_df.index.name else result_df
-    if not isinstance(res_reset, pd.DataFrame):
-        res_reset = pd.DataFrame(res_reset)
-    cols = []
-    for col in res_reset.columns:
-        col_str = str(col)
-        if pd.api.types.is_float_dtype(res_reset[col]):
-            cols.append({'name': col_str, 'id': col_str, 'type': 'numeric', 'format': {'specifier': '.4f'}})
-        elif pd.api.types.is_integer_dtype(res_reset[col]):
-            cols.append({'name': col_str, 'id': col_str, 'type': 'numeric', 'format': {'specifier': 'd'}})
-        else:
-            cols.append({'name': col_str, 'id': col_str})
-    return dash_table.DataTable(
-        data=res_reset.head(max_rows).to_dict('records'),
-        columns=cols,
-        page_size=10,
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left', 'padding': '6px'},
-        style_table={'overflowX': 'auto'}
-    )
 
 @callback(Output('da-data-preview', 'children'), Input('da-data-store', 'data'))
 def show_preview(store_data):

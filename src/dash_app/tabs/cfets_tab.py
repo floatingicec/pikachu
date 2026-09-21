@@ -5,22 +5,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import plotly.express as px
 
-def layout():
-    return dbc.Container([
-        html.H2("🇨🇳 CFETS RMB Index Monitor", className="mb-4 text-primary"),
-        html.P("Real-time replication of the CFETS RMB exchange rate index using official 2024 weights.", className="lead text-muted"),
-        
-        dbc.Button("🔄 Calculate Index", id="cfets-refresh-btn", color="primary", className="mb-4"),
-        
-        dcc.Loading([
-            html.Div(id="cfets-output-container")
-        ])
-    ], fluid=True, className="mt-4")
-
-
 @callback(
     Output("cfets-output-container", "children"),
-    Input("cfets-refresh-btn", "n_clicks")
+    Input("cfets-refresh-btn", "n_clicks"),
+    prevent_initial_call=False
 )
 def compute_cfets(n_clicks):
     try:
@@ -121,3 +109,17 @@ def compute_cfets(n_clicks):
         html.H5("1M Return Contribution"),
         table
     ])
+
+
+def layout():
+    return dbc.Container([
+        html.H2("🇨🇳 CFETS RMB Index Monitor", className="mb-4 text-primary"),
+        html.P("Real-time replication of the CFETS RMB exchange rate index using official 2024 weights.", className="lead text-muted"),
+        
+        dbc.Button("🔄 Calculate Index", id="cfets-refresh-btn", color="primary", className="mb-4"),
+        
+        dcc.Loading([
+            html.Div(id="cfets-output-container", children=compute_cfets(1))
+        ])
+    ], fluid=True, className="mt-4")
+

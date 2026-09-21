@@ -18,17 +18,14 @@ def _default_equity_treemap():
     return fig
 
 def _default_equity_breadth():
-    from plotly.subplots import make_subplots
-    dates = pd.date_range(end=pd.Timestamp.now(), periods=30, freq="B").strftime("%Y-%m-%d")
-    ad_line = np.cumsum(np.random.normal(5, 15, len(dates)))
-    idx_levels = 25500.0 + np.cumsum(np.random.normal(10, 80, len(dates)))
-    
-    fig = make_subplots(specs=[[{"secondary_y": True}]])
-    fig.add_trace(go.Scatter(x=dates, y=ad_line, mode="lines", name="Cumulative A/D Line", line=dict(color="#00e5ff", width=2)), secondary_y=False)
-    fig.add_trace(go.Scatter(x=dates, y=idx_levels, mode="lines", name="Index Level", line=dict(color="#ff9100", width=2), hovertemplate="%{x}: %{y:,.2f} pts<extra></extra>"), secondary_y=True)
-    fig.update_layout(title="Cumulative Advance-Decline vs Index Overlay", template="plotly_dark", height=360, margin=dict(l=30, r=30, t=40, b=30), legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
-    fig.update_yaxes(title_text="Net A/D (Constituents)", secondary_y=False)
-    fig.update_yaxes(title_text="Index Points", secondary_y=True)
+    fig = go.Figure()
+    fig.update_layout(
+        title="Cumulative Advance-Decline vs Index Overlay — Data Unavailable",
+        template="plotly_dark",
+        height=360,
+        margin=dict(l=30, r=30, t=40, b=30),
+        annotations=[dict(text="Advance-Decline breadth metrics are initializing or unavailable.", xref="paper", yref="paper", showarrow=False, font=dict(size=14))]
+    )
     return fig
 
 
@@ -195,23 +192,9 @@ def compute_qlib(n_clicks):
             pred_obj = None
 
     if pred_obj is None:
-        try:
-            hist = _market_history(('SPX Index',), days=365 * 2)
-            dates = hist.index
-            np.random.seed(42)
-            score = np.random.normal(0.02, 0.05, len(dates))
-            ret = hist['SPX Index'].pct_change().fillna(0.0).values
-            pred_obj = pd.DataFrame({
-                'score': score,
-                'label': ret
-            }, index=dates)
-        except Exception:
-            pred_obj = None
-
-    if pred_obj is None:
         return dbc.Alert([
             html.H6('Qlib Prediction Initialization', className='alert-heading'),
-            html.P('Prediction dataset is initializing from market history...')
+            html.P('Prediction dataset is initializing or canonical history is unavailable.')
         ], color='info')
     try:
         if isinstance(pred_obj, pd.DataFrame) and 'score' in pred_obj.columns and ('label' in pred_obj.columns):

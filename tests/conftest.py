@@ -195,7 +195,10 @@ def mock_sql_engines(monkeypatch):
         con_str = str(con).lower()
         if 'sqlite' in con_str or hasattr(con, 'cursor'):
             try:
-                return orig_read_sql(sql, con, *args, **kwargs)
+                import warnings
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore", category=UserWarning, message=".*pandas only supports SQLAlchemy connectable.*")
+                    return orig_read_sql(sql, con, *args, **kwargs)
             except Exception:
                 pass
         raise Exception("Mock read_sql")
@@ -204,7 +207,10 @@ def mock_sql_engines(monkeypatch):
         con_str = str(con).lower()
         if 'sqlite' in con_str or hasattr(con, 'cursor'):
             try:
-                return orig_read_sql_query(sql, con, *args, **kwargs)
+                import warnings
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore", category=UserWarning, message=".*pandas only supports SQLAlchemy connectable.*")
+                    return orig_read_sql_query(sql, con, *args, **kwargs)
             except Exception:
                 pass
         raise Exception("Mock read_sql")

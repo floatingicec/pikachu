@@ -17,6 +17,12 @@ from sqlalchemy import text
 
 def _idea_engine():
     try:
+        from src.data import dao
+        comps = dao._get_components()
+        if comps.trading and hasattr(comps.trading, "_repository"):
+            repo = comps.trading._repository
+            if hasattr(repo, "_engine"):
+                return repo._engine
         from src.data.access.storage import create_database_engine
         import os
         db_url = os.environ.get('PIKACHU_DB_URL', 'mysql+pymysql://Dbuser:Dbpw!23456@nas-cy:3307/pikachu_v2')

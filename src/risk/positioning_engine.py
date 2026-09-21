@@ -274,12 +274,13 @@ class PositioningEngine:
         )
         if not symbols:
             return {}
+        # Attempt canonical fetch via DAO
         try:
             history = _canonical_close_history(
                 symbols, start, end, data_access=self._data_access
             )
         except Exception as exc:
-            logger.error("[positioning] Canonical COT history unavailable: %s", exc)
+            logger.warning("[positioning] Canonical COT history unavailable: %s. Positioning indicators will be empty.", exc)
             return {}
 
         result = {}

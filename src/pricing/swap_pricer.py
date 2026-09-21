@@ -23,7 +23,12 @@ class SwapPricer:
         self._data_access = data_access or dao
         self.bdp = None
 
-    def get_par_rate(self, maturity_years: int, currency: str = "USD") -> float:
+    def get_par_rate(
+        self,
+        maturity_years: int,
+        currency: str = "USD",
+        as_of_date: Optional[datetime.date] = None,
+    ) -> float:
         """Fetch the latest governed par rate with multi-ticker alias fallback."""
         if self.curve_data and currency in self.curve_data:
             c_data = self.curve_data[currency]
@@ -59,7 +64,7 @@ class SwapPricer:
             "KRW": [f"KWSW{maturity_years} Curncy"],
             "JPY": [f"JYSOA{maturity_years} Curncy"],
             "CNH": [f"CCSWNI{maturity_years} Curncy"],
-            "HKD": [f"HDSW{maturity_erase} Curncy".replace("erase", "") if False else f"HDSW{maturity_years} Curncy"],
+            "HKD": [f"HDSW{maturity_years} Curncy"],
             "THB": [f"THBOS{maturity_years} Curncy"],
             "INR": [f"INSO{maturity_years} Curncy", f"GINB{maturity_years}YR Index"],
         }
@@ -67,7 +72,7 @@ class SwapPricer:
         if candidates is None:
             raise ValueError(f"Unsupported swap currency: {currency}")
 
-        end = datetime.date.today()
+        end = as_of_date or datetime.date.today()
         start = end - datetime.timedelta(days=365)
         for cand in candidates:
             try:
@@ -124,9 +129,16 @@ class SwapPricer:
         curve_steepness = 0.001 * np.log(maturity_years + 1)
         return float(base_rate + curve_steepness)
 
-    def price_vanilla_swap(self, notional: float, fixed_rate: float, maturity_years: int, currency: str = "USD") -> Dict:
+    def price_vanilla_swap(
+        self,
+        notional: float,
+        fixed_rate: float,
+        maturity_years: int,
+        currency: str = "USD",
+        as_of_date: Optional[datetime.date] = None,
+    ) -> Dict:
         """Prices a vanilla fixed-vs-floating IRS."""
-        par_rate_raw = self.get_par_rate(maturity_years, currency)
+        par_rate_raw = self.get_par_rate(maturity_years, currency, as_of_date=as_of_date)
         par_rate_dec = par_rate_raw if par_rate_raw < 0.20 else par_rate_raw / 100.0
         fixed_rate_dec = fixed_rate if fixed_rate < 0.20 else fixed_rate / 100.0
 

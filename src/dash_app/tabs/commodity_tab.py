@@ -72,7 +72,8 @@ layout = html.Div([html.H3('🛢️ Commodity Monitor'), html.P('Futures Curves,
 @app.callback(Output('commodity-tab-content', 'children'), [Input('commodity-tabs', 'active_tab')])
 def render_commodity_content(active_tab):
     if active_tab == 'tab-curves':
-        return html.Div([html.H4('📈 Futures Curve Structure'), dbc.Row([dbc.Col([html.Label('Select Commodity'), dcc.Dropdown(id='commodity-curves-select', options=[{'label': c, 'value': c} for c in ['WTI', 'Brent', 'Gold', 'Silver', 'Copper', 'Natural Gas', 'Corn', 'Soybeans']], value='WTI', className='text-light mb-4'), html.Div(id='commodity-curves-metrics'), html.Div(id='commodity-curves-table', className='mt-3')], md=4), dbc.Col([dcc.Graph(id='commodity-curves-chart', figure=_default_commodity_curve_fig('WTI'))], md=8)])])
+        init_m, init_t, init_f = update_curves('WTI')
+        return html.Div([html.H4('📈 Futures Curve Structure'), dbc.Row([dbc.Col([html.Label('Select Commodity'), dcc.Dropdown(id='commodity-curves-select', options=[{'label': c, 'value': c} for c in ['WTI', 'Brent', 'Gold', 'Silver', 'Copper', 'Natural Gas', 'Corn', 'Soybeans']], value='WTI', className='text-light mb-4'), html.Div(init_m, id='commodity-curves-metrics'), html.Div(init_t, id='commodity-curves-table', className='mt-3')], md=4), dbc.Col([dcc.Graph(id='commodity-curves-chart', figure=init_f)], md=8)])])
     elif active_tab == 'tab-agriquant':
         return html.Div([html.H4('?? AgriQuant Weather & Agricultural Futures Intelligence'), html.P('Predict price moves 48-72 hours early across OJ, Coffee, Cocoa, Sugar, Corn, and Wheat using satellite weather metrics.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Agricultural Commodity'), dcc.Dropdown(id='agri-select', options=[{'label': 'Corn (C 1 Index)', 'value': 'Corn'}, {'label': 'Soybeans (S 1 Index)', 'value': 'Soybeans'}, {'label': 'Wheat (W 1 Index)', 'value': 'Wheat'}, {'label': 'Coffee (KC1 Curncy)', 'value': 'Coffee'}, {'label': 'Cocoa (CC1 Curncy)', 'value': 'Cocoa'}, {'label': 'Sugar (SB1 Curncy)', 'value': 'Sugar'}], value='Corn', className='text-light mb-3'), dbc.Button('Run Weather & Crop Forecast', id='agri-btn', color='primary', className='w-100 mb-3')], md=4), dbc.Col([dcc.Loading(html.Div(id='agri-output'))], md=8)])])
     elif active_tab == 'tab-spreads':
@@ -86,7 +87,11 @@ def render_commodity_content(active_tab):
     elif active_tab == 'tab-dislocations':
         return html.Div([html.H4('🧭 Commodity Dislocation Monitor'), html.P('Latest relative-value z-scores across available gold, silver, copper, WTI, and Brent inputs.', className='text-muted'), html.Label('Z-score lookback'), dcc.Slider(id='commodity-dislocation-lookback', min=63, max=500, value=252, step=20, className='mb-4'), html.Div(id='commodity-dislocation-content')])
 
-@app.callback([Output('commodity-curves-metrics', 'children'), Output('commodity-curves-table', 'children'), Output('commodity-curves-chart', 'figure')], [Input('commodity-curves-select', 'value')])
+@app.callback(
+    [Output('commodity-curves-metrics', 'children'), Output('commodity-curves-table', 'children'), Output('commodity-curves-chart', 'figure')],
+    [Input('commodity-curves-select', 'value')],
+    prevent_initial_call=False
+)
 def update_curves(commodity):
     if not commodity:
         return (html.Div(), html.Div(), go.Figure())

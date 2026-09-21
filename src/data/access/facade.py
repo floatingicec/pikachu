@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from threading import RLock
 from typing import TYPE_CHECKING, Callable, Mapping, Protocol, Sequence
-from .types import AccessPolicy
+from .types import AccessPolicy, DataStatus
 
 
 if TYPE_CHECKING:
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from .types import (
         AccessPolicy,
         DataResult,
+        DataStatus,
         DatasetPublishResult,
         EditResult,
         RefreshJobResult,
@@ -355,8 +356,40 @@ class _DatasetNamespace:
         request: DatasetRequest | str,
         *,
         filters: Mapping[str, object] | None = None,
+        max_age_hours: float = 24.0,
     ) -> DataResult[pd.DataFrame]:
-        return self._get_service().load(request, filters=filters)
+        result = self._get_service().load(request, filters=filters)
+        
+        # Verify freshness: trigger refresh if data is stale or missing
+        is_stale = False
+        if result.data is not None:
+            # 1. Check explicit freshness_seconds field on DataResult
+            if getattr(result, 'freshness_seconds', None) is not None:
+                if result.freshness_seconds > (max_age_hours * 3600):
+                    is_stale = True
+            # 2. Check as_of timestamp if freshness_seconds was not populated
+            elif getattr(result, 'as_of', None) is not None:
+                as_of_naive = result.as_of.replace(tzinfo=None) if hasattr(result.as_of, 'replace') else result.as_of
+                age = (datetime.now() - as_of_naive).total_seconds() / 3600
+                if age > max_age_hours:
+                    is_stale = True
+        
+        # Auto-trigger backend ingestion on cache miss, empty results, or stale data
+        if is_stale or result.status == DataStatus.UNAVAILABLE or result.data is None or result.data.empty:
+            req_dataset_id = request if isinstance(request, str) else request.dataset_id
+            admin = getattr(self._dao, "admin", None)
+            if admin is not None:
+                try:
+                    # Attempt an on-demand governed refresh on backend providers
+                    refresh_job = admin.refresh(dataset_id=req_dataset_id, force=True)
+                    if refresh_job is not None:
+                        # Re-read newly ingested canonical data
+                        second_result = self._get_service().load(request, filters=filters)
+                        if second_result.data is not None and not second_result.data.empty:
+                            return second_result
+                except Exception:
+                    pass
+        return result
 
     def publish_bfix_snapshot(
         self,

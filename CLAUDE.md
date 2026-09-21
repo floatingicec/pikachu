@@ -24,6 +24,7 @@ outputs/        # Charts, reports, backtest results
 ## External Tools & Libraries Reference
 
 - **AkShare**: `akshare` — Primary open-source scraper for A-share, GACC Customs, SAFE, and PBOC public series.
+- **xbbg**: `xbbg` (powered by `blpapi`) — Preferred institutional Bloomberg API wrapper across `antig` and `venv312` for low-latency market data extraction (`bdp`, `bdh`, `bds`).
 - **Crawl4AI**: `crawl4ai` (GitHub: `unclecode/crawl4ai`) — #1 open-source AI web scraper for dynamic site parsing into LLM structured JSON / markdown.
 - **QuantLib**: `QuantLib` — Fixed income, IR curve bootstrapping, FX forward, and options analytics engine.
 

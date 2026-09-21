@@ -49,11 +49,10 @@ def upsert_data(source: str, category: str, df: pd.DataFrame) -> None:
                 min_date = pd.to_datetime(df[df_date_col], errors='coerce').min()
                 max_date = pd.to_datetime(df[df_date_col], errors='coerce').max()
                 if pd.notna(min_date) and pd.notna(max_date):
-                    conn.execute(f"""
-                        DELETE FROM {table_name}
-                        WHERE CAST({date_column} AS DATE) >= '{min_date.strftime('%Y-%m-%d')}'
-                          AND CAST({date_column} AS DATE) <= '{max_date.strftime('%Y-%m-%d')}'
-                    """)
+                    conn.execute(
+                        f"DELETE FROM {table_name} WHERE CAST({date_column} AS DATE) >= ? AND CAST({date_column} AS DATE) <= ?",
+                        [min_date.strftime('%Y-%m-%d'), max_date.strftime('%Y-%m-%d')]
+                    )
 
         conn.register('df_view', df)
         conn.execute(f"INSERT INTO {table_name} SELECT * FROM df_view")
@@ -79,12 +78,8 @@ def read_data(source: str, category: str, start_date: str, end_date: str) -> pd.
         if date_column is None:
             logger.warning("Cache table %s has no date column", table_name)
             return pd.DataFrame()
-        query = f"""
-            SELECT * FROM {table_name}
-            WHERE CAST({date_column} AS DATE) >= '{start_date}'
-              AND CAST({date_column} AS DATE) <= '{end_date}'
-        """
-        df = conn.execute(query).df()
+        query = f"SELECT * FROM {table_name} WHERE CAST({date_column} AS DATE) >= ? AND CAST({date_column} AS DATE) <= ?"
+        df = conn.execute(query, [str(start_date), str(end_date)]).df()
         return df
     except Exception as e:
         logger.error(f"Failed to read data from {table_name}: {e}")

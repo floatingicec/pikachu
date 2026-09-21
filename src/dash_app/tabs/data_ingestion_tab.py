@@ -30,9 +30,9 @@ _TAB_DATASETS = [
     ("macro",       "Macro Monitor",            "/macro-monitor",  "macro_data", "macro_scores"),
     ("equity",      "Equity Analytics",        "/equity",         "pikachu_v2", "daily_prices"),
     ("bond",        "Bond Issuance",            "/bond-issuance",  "pikachu_v2", "bond_issuance_calendar"),
-    ("commodity",   "Commodity Monitor",        "/commodity",      "pikachu_v2", "commodity_supply_demand"),
+    ("commodity",   "Commodity Monitor",        "/commodity",      "pikachu_v2", "daily_prices"),
     ("fxcarry",     "FX Carry",                 "/fx-carry",       "pikachu_v2", "fx_carry_analysis"),
-    ("positioning", "Positioning & COT",        "/positioning",    "pikachu_v2", "positioning_gamma_history"),
+    ("positioning", "Positioning & COT",        "/positioning",    "pikachu_v2", "cot_data"),
 ]
 
 # Map Execute-button IDs -> dataset_id for the refresh job

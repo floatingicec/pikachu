@@ -131,18 +131,22 @@ DataResult(
 - `BACKTEST`: Resolve and pin immutable point-in-time snapshots. Version resolution is bounded by a knowledge cutoff so a run cannot see revisions or observations that were unavailable at that time. A run may not silently mix dataset versions.
 - `ADMIN_EDIT`: Create audited corrections and a new canonical version without modifying raw provider data or existing snapshots.
 
-## 7. Retrieval and Publication Flow
+## 7. Retrieval, Ingestion and Publication Flow
 
 1. Normalize the request and resolve its dataset contract and market calendar.
 2. Determine whether the latest canonical version satisfies the freshness requirement.
-3. If refresh is required, coalesce concurrent requests using a single-flight key based on dataset and normalized request parameters.
-4. Fetch from the highest-priority healthy provider using bounded timeouts and transient-error retries.
-5. Persist the unmodified provider response to the immutable raw store.
-6. Normalize into the canonical schema.
-7. Apply schema, calendar, coverage, duplicate, null, range, discontinuity, and reconciliation checks.
-8. Publish a complete canonical dataset version transactionally through a staging step.
-9. Produce any configured immutable analytical snapshot.
-10. Return the newest usable result and persist structured issues when the result is degraded, invalid, or unavailable.
+3. **Autonomous Cache/Storage Miss Ingestion Trigger**:
+   - If canonical data is missing, incomplete, or stale, the coordinator immediately and automatically triggers an in-flight background refresh job (`_run_refresh`) rather than merely returning an empty DataFrame.
+   - For market history and pricing (`dao.market.history`), queries are routed to `BloombergProvider` (powered by `xbbg`) or configured public/exchange gateways.
+   - For derived tabular datasets (`dao.datasets.load`), storage misses dispatch an on-demand governed refresh request to the registered provider before falling back to local DuckDB/Parquet stores.
+4. If refresh is required, coalesce concurrent requests using a single-flight key based on dataset and normalized request parameters.
+5. Fetch from the highest-priority healthy provider using bounded timeouts and transient-error retries.
+6. Persist the unmodified provider response to the immutable raw store.
+7. Normalize into the canonical schema.
+8. Apply schema, calendar, coverage, duplicate, null, range, discontinuity, and reconciliation checks.
+9. Publish a complete canonical dataset version transactionally through a staging step.
+10. Produce any configured immutable analytical snapshot.
+11. Return the newest usable result and persist structured issues when the result is degraded, invalid, or unavailable.
 
 If refresh fails, the coordinator evaluates prior canonical or snapshot versions against the maximum usable age and coverage contract. An acceptable prior version is returned as `DEGRADED`; an unacceptable version results in `INVALID` or `UNAVAILABLE`.
 
@@ -187,7 +191,7 @@ UnifiedDAO
  ├── SnapshotManager
  ├── AlertManager
  ├── ProviderRegistry
- │    ├── BloombergProvider
+ │    ├── BloombergProvider (powered by xbbg across antig/venv312)
  │    ├── WindProvider
  │    └── WebProvider
  └── StorageRegistry
@@ -198,6 +202,7 @@ UnifiedDAO
 
 - **QueryCoordinator:** Source priority, freshness decisions, single-flight refresh, fallback selection, and result construction.
 - **DatasetRegistry:** Dataset identifiers, schemas, calendars, source priorities, and quality contracts.
+- **BloombergProvider (powered by xbbg):** Institutional extraction engine leveraging `xbbg` on top of Bloomberg C++ Desktop API (`blpapi` connecting to `127.0.0.1:8194`). Operates across both `antig` (Python 3.10) and `venv312` (Python 3.12) to provide low-latency BDP, BDH, and BDS queries with automatic session recovery and chunking. On cache/storage misses across all functional tabs, requests are routed to the provider to automatically initiate background ingestion, validate quality, and publish new canonical versions without manual intervention.
 - **QualityEngine:** Validation and reconciliation with structured issue output.
 - **SnapshotManager:** Immutable snapshot creation, resolution, and retention.
 - **AlertManager:** Issue persistence, deduplication, acknowledgement, and downstream notification.

@@ -79,6 +79,18 @@ This specification defines the Phase 1 Data Governance & DAO Normalization archi
 
 ---
 
+### 3.4 Bloomberg Provider Integration with `xbbg` Across Environments
+- **Primary Runtime Environments**:
+  - `antig` (`Python 3.10`): Contains native `blpapi` (v3.26.1.1) and `xbbg` (v1.4.12) connecting to Bloomberg Desktop API (`bbcomm.exe` on `127.0.0.1:8194`).
+  - `venv312` (`Python 3.12`): Production application virtual environment with `xbbg`, `pyarrow`, and `pandas 3.x`.
+- **Governed Egress & Ingestion Contract**:
+  - `BloombergProvider` (`src/data/access/providers/bloomberg.py`) utilizes `xbbg` (`blp.bdp`, `blp.bdh`, `blp.bds`) as its primary low-latency extraction engine.
+  - Automatically translates Bloomberg response structures (`ArrowTable` / MultiIndex DataFrames) into Pikachu's canonical flat schema (`[symbol, trade_date, open_price, high_price, low_price, close_price, volume, value]`).
+- **Autonomous Cache-Miss Triggering**:
+  - If a requested ticker or series is absent from the canonical storage (`MariaDBMarketStore` or Parquet), the DAO coordinator automatically initiates a background single-flight refresh (`QueryCoordinator._run_refresh`), queries Bloomberg via `xbbg`, executes quality checks, stages the batch, and atomically publishes the new version to MariaDB (`pikachu_v2`) before returning `DataStatus.VALID` to the caller.
+
+---
+
 ## 4. Verification Protocol (Mouse & Keyboard In-App Browser)
 1. **`/equity` View**: Navigate to China EDB and AKShare tabs -> Confirm tables and KPI status badges render with canonical DAO status.
 2. **`/korea-flows` View**: Navigate to Market Snapshot -> Confirm KOSPI, USDKRW, and Foreign Trading flow charts render with non-empty series.

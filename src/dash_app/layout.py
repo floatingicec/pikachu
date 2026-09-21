@@ -554,7 +554,7 @@ def update_datafeed_status(pathname, n_intervals):
         shadow="xs",
         padding="xs",
         mb="sm",
-        style={"backgroundColor": "#1a1b1e", "borderColor": "#2C2E33"},
+        style={"backgroundColor": "#1a1b1e", "borderColor": "#2C2E33", "pointerEvents": "none"},
         children=[
             dmc.Group(
                 justify="space-between",

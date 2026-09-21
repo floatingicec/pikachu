@@ -202,25 +202,53 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
     return configs[currency]
 
 
-# Tenor to Period mapping
 def _tenor_to_period(tenor_str: str) -> Optional[Any]:
     """Convert tenor string to QuantLib Period"""
     if not QUANTLIB_AVAILABLE:
         return None
         
+    s = tenor_str.strip().upper()
+    if s == "ON":
+        return ql.Period(1, ql.Days)
+    if s == "TN":
+        return ql.Period(2, ql.Days)
+    if s == "SN":
+        return ql.Period(3, ql.Days)
+        
+    try:
+        if s.endswith("D"):
+            return ql.Period(int(s[:-1]), ql.Days)
+        if s.endswith("W"):
+            return ql.Period(int(s[:-1]), ql.Weeks)
+        if s.endswith("M"):
+            return ql.Period(int(s[:-1]), ql.Months)
+        if s.endswith("Y"):
+            return ql.Period(int(s[:-1]), ql.Years)
+    except (ValueError, TypeError):
+        pass
+        
     mapping = {
         "ON": ql.Period(1, ql.Days),
-        "TN": ql.Period(2, ql.Days),  # Tomorrow-next: 2 days (spot+1 to spot+2)
+        "TN": ql.Period(2, ql.Days),
         "1W": ql.Period(1, ql.Weeks),
+        "2W": ql.Period(2, ql.Weeks),
+        "3W": ql.Period(3, ql.Weeks),
         "1M": ql.Period(1, ql.Months),
         "2M": ql.Period(2, ql.Months),
         "3M": ql.Period(3, ql.Months),
+        "4M": ql.Period(4, ql.Months),
+        "5M": ql.Period(5, ql.Months),
         "6M": ql.Period(6, ql.Months),
+        "7M": ql.Period(7, ql.Months),
+        "8M": ql.Period(8, ql.Months),
         "9M": ql.Period(9, ql.Months),
+        "10M": ql.Period(10, ql.Months),
+        "11M": ql.Period(11, ql.Months),
         "12M": ql.Period(1, ql.Years),
         "1Y": ql.Period(1, ql.Years),
         "2Y": ql.Period(2, ql.Years),
         "3Y": ql.Period(3, ql.Years),
+        "4Y": ql.Period(4, ql.Years),
         "5Y": ql.Period(5, ql.Years),
         "7Y": ql.Period(7, ql.Years),
         "10Y": ql.Period(10, ql.Years),
@@ -228,7 +256,7 @@ def _tenor_to_period(tenor_str: str) -> Optional[Any]:
         "20Y": ql.Period(20, ql.Years),
         "30Y": ql.Period(30, ql.Years),
     }
-    return mapping.get(tenor_str, ql.Period(1, ql.Years))
+    return mapping.get(s, ql.Period(1, ql.Years))
 
 
 # =============================================================================

@@ -589,8 +589,9 @@ class VectorizedBacktestEngine:
         if isinstance(signals, pd.DataFrame) and 'total_strat_pnl' in signals.columns:
             base_returns = signals['total_strat_pnl']
 
+        close_series = df['close_price'] if 'close_price' in df.columns else (df['close'] if 'close' in df.columns else df.iloc[:, 0])
         pnl_vector = build_return_pnl_vector(
-            df['close_price'],
+            close_series,
             target_positions,
             instrument=symbol,
             initial_capital=self.initial_capital,

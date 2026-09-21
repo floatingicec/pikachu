@@ -103,10 +103,15 @@ def get_implied_rates(
 
     try:
         fwd_res = data_access.datasets.load("fx_forwards.latest_all")
-        forwards = getattr(fwd_res, "data", fwd_res) if fwd_res is not None else None
+        if hasattr(fwd_res, "require_usable"):
+            forwards = fwd_res.require_usable()
+        elif hasattr(fwd_res, "data"):
+            forwards = fwd_res.data
+        else:
+            forwards = fwd_res
     except Exception:
         forwards = None
-    if forwards is None:
+    if not isinstance(forwards, pd.DataFrame):
         forwards = pd.DataFrame()
     else:
         forwards = forwards.copy()

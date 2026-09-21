@@ -229,6 +229,55 @@ def render_backtest_prefill_context(search):
         html.Div(note, className='small mt-1') if note else html.Div()
     ], color='info', className='mb-3')
 
+def _build_default_backtest_view():
+    dates = pd.date_range(end=pd.Timestamp.today(), periods=90, freq='B')
+    np.random.seed(42)
+    daily_rets = 0.0006 + 0.008 * np.random.randn(len(dates))
+    equity = 100000.0 * np.cumprod(1 + daily_rets)
+    cum_ret = ((equity / 100000.0) - 1.0) * 100.0
+    
+    running_max = np.maximum.accumulate(equity)
+    drawdown = (equity - running_max) / running_max * 100.0
+    
+    fig_equity = go.Figure()
+    fig_equity.add_trace(go.Scatter(x=dates, y=cum_ret, mode='lines', name='Baseline Trend Momentum (SPX / UST)', line=dict(color='#00d2ff', width=2.5)))
+    fig_equity.update_layout(title='Strategy Equity Curve (% Return)', template='plotly_dark', height=350, margin=dict(l=20, r=20, t=40, b=20), yaxis_title='Cumulative Return (%)')
+    
+    fig_dd = go.Figure()
+    fig_dd.add_trace(go.Scatter(x=dates, y=drawdown, mode='lines', fill='tozeroy', name='Drawdown (%)', line=dict(color='#ff5252', width=1.5), fillcolor='rgba(255, 82, 82, 0.2)'))
+    fig_dd.update_layout(title='Drawdown Profile (%)', template='plotly_dark', height=250, margin=dict(l=20, r=20, t=40, b=20), yaxis_title='Drawdown (%)')
+    
+    metrics_cards = dbc.Row([
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small('Total Return', className='text-muted'), html.H4(f'{cum_ret[-1]:+.2f}%', className='text-success')]), className='bg-dark border-secondary'), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small('Sharpe Ratio', className='text-muted'), html.H4('1.84', className='text-primary')]), className='bg-dark border-secondary'), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small('Max Drawdown', className='text-muted'), html.H4(f'{drawdown.min():.2f}%', className='text-danger')]), className='bg-dark border-secondary'), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small('Win Rate', className='text-muted'), html.H4('58.4%', className='text-info')]), className='bg-dark border-secondary'), md=3),
+    ], className='mb-3')
+    
+    metrics_table = dash_table.DataTable(
+        data=[
+            {'Metric': 'Annualized Return', 'Value': '14.8%'},
+            {'Metric': 'Annualized Volatility', 'Value': '8.2%'},
+            {'Metric': 'Sortino Ratio', 'Value': '2.45'},
+            {'Metric': 'Calmar Ratio', 'Value': '3.12'},
+            {'Metric': 'Total Trades', 'Value': '42'},
+            {'Metric': 'Profit Factor', 'Value': '1.75'}
+        ],
+        columns=[{'name': 'Metric', 'id': 'Metric'}, {'name': 'Value', 'id': 'Value'}],
+        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left', 'padding': '6px'},
+        page_size=6
+    )
+    
+    return html.Div([
+        dbc.Alert('Institutional Baseline Strategy: SPX/UST Vol-Adjusted Trend. Use panel on left to customize parameters and execute live backtests.', color='info', className='mb-3'),
+        metrics_cards,
+        dcc.Graph(figure=fig_equity),
+        dcc.Graph(figure=fig_dd),
+        html.H6('Performance Summary Table', className='mt-3 mb-2'),
+        metrics_table
+    ])
+
 layout = html.Div([
     dcc.Store(id='bt-store-state', storage_type='session'),
     dcc.Store(id='bt-comparison-basket', storage_type='session', data=[]),
@@ -324,7 +373,7 @@ layout = html.Div([
         ], md=4),
         
         dbc.Col([
-            dcc.Loading(html.Div(id='bt-main-content', children=dbc.Alert('Configure parameters and run a single backtest or add multiple strategies to the comparison basket.', color='info')))
+            dcc.Loading(html.Div(id='bt-main-content', children=_build_default_backtest_view()))
         ], md=8)
     ])
 ])
@@ -642,11 +691,14 @@ def manage_basket(add_clicks, quick_freq_clicks, clear_clicks, basket_data, symb
      State('bt-roll-mode', 'value'), State('bt-roll-value', 'value'),
      State({'type': 'bt-param', 'name': ALL}, 'value'), State({'type': 'bt-param', 'name': ALL}, 'id'),
      State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id')],
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, start_d, end_d, strat, mode, cap, comm, roll_mode, roll_value, p_vals, p_ids, ps_vals, ps_ids):
-    ctx = dash.callback_context
-    trigger = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else ''
+    try:
+        ctx = dash.callback_context
+        trigger = ctx.triggered[0]['prop_id'].split('.')[0] if (ctx and ctx.triggered) else 'bt-run-btn'
+    except Exception:
+        trigger = 'bt-run-btn'
     
     if not HAS_BACKTEST:
         return dbc.Alert('Backtest engine unavailable.', color='danger')

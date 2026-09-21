@@ -6,7 +6,8 @@ loaded via the project's Unified DAO (src.data.dao).
 
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
+import time
 import re
 
 from src.rag.schemas.trade_idea import TradeNormalisation
@@ -35,37 +36,52 @@ class DAOPricer:
     """
     Evaluates TradeNormalisation objects against live market curves via the Unified DAO.
     """
+    _quote_cache: Dict[str, Tuple[float, float]] = {}  # symbol -> (timestamp, quote_val)
 
     @classmethod
-    def price_trade(cls, trade: TradeNormalisation, valuation_date: Optional[date] = None) -> TradeValuation:
+    def get_symbol_quote(cls, sym: str, val_date: date, start_date: date) -> float:
+        now = time.time()
+        if sym in cls._quote_cache:
+            ts, val = cls._quote_cache[sym]
+            if (now - ts) < 300.0:  # 5 min TTL
+                return val
+
+        quote_val = None
+        try:
+            from src.data import dao
+            canonical_sym = dao.reference.resolve_canonical(sym)
+            hist_res = dao.market.history(
+                symbols=(canonical_sym,),
+                start=start_date,
+                end=val_date,
+            )
+            df = getattr(hist_res, "data", None)
+            if df is not None and not df.empty:
+                close_col = "close_price" if "close_price" in df.columns else df.columns[-1]
+                quote_val = float(df[close_col].dropna().iloc[-1])
+            else:
+                quote_val = cls._get_benchmark_fallback(sym)
+        except Exception:
+            quote_val = cls._get_benchmark_fallback(sym)
+
+        cls._quote_cache[sym] = (now, quote_val)
+        return quote_val
+
+    @classmethod
+    def price_trade(cls, trade: TradeNormalisation, valuation_date: Optional[date] = None, preloaded_quotes: Optional[Dict[str, float]] = None) -> TradeValuation:
         """
         Calculates live mark-to-market level and P&L using Unified DAO data.
         """
         val_date = valuation_date or date.today()
         start_date = val_date - timedelta(days=10)
 
-        # 1. Fetch underlying quotes from Unified DAO
+        # 1. Fetch underlying quotes from Unified DAO or preloaded cache
         quotes: Dict[str, float] = {}
         for sym in trade.dao_symbols:
-            try:
-                from src.data import dao
-                canonical_sym = dao.reference.resolve_canonical(sym)
-                hist_res = dao.market.history(
-                    symbols=(canonical_sym,),
-                    start=start_date,
-                    end=val_date,
-                )
-                df = getattr(hist_res, "data", None)
-                if df is not None and not df.empty:
-                    # Get latest close price
-                    close_col = "close_price" if "close_price" in df.columns else df.columns[-1]
-                    latest_val = float(df[close_col].dropna().iloc[-1])
-                    quotes[sym] = latest_val
-                else:
-                    # Fallback benchmark pricing estimate for unmapped/demo symbols
-                    quotes[sym] = cls._get_benchmark_fallback(sym)
-            except Exception:
-                quotes[sym] = cls._get_benchmark_fallback(sym)
+            if preloaded_quotes and sym in preloaded_quotes:
+                quotes[sym] = preloaded_quotes[sym]
+            else:
+                quotes[sym] = cls.get_symbol_quote(sym, val_date, start_date)
 
         # 2. Evaluate pricing expression
         current_lvl = cls._evaluate_expression(trade.pricing_expression, quotes)
@@ -112,9 +128,32 @@ class DAOPricer:
         )
 
     @classmethod
-    def batch_price_trades(cls, trades: List[TradeNormalisation]) -> List[TradeValuation]:
-        """Evaluates a batch of normalized trades."""
-        return [cls.price_trade(t) for t in trades]
+    def batch_price_trades(cls, trades: List[TradeNormalisation], valuation_date: Optional[date] = None) -> List[TradeValuation]:
+        """Evaluates a batch of normalized trades with pre-fetched symbol quotes."""
+        val_date = valuation_date or date.today()
+        start_date = val_date - timedelta(days=10)
+
+        # Collect unique symbols
+        unique_syms = set()
+        for t in trades:
+            unique_syms.update(t.dao_symbols)
+
+        quotes: Dict[str, float] = {}
+        if unique_syms:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            with ThreadPoolExecutor(max_workers=min(8, len(unique_syms))) as executor:
+                future_to_sym = {
+                    executor.submit(cls.get_symbol_quote, s, val_date, start_date): s
+                    for s in unique_syms
+                }
+                for future in as_completed(future_to_sym):
+                    s = future_to_sym[future]
+                    try:
+                        quotes[s] = future.result()
+                    except Exception:
+                        quotes[s] = cls._get_benchmark_fallback(s)
+
+        return [cls.price_trade(t, valuation_date=val_date, preloaded_quotes=quotes) for t in trades]
 
     @staticmethod
     def _evaluate_expression(expr: Optional[str], quotes: Dict[str, float]) -> Optional[float]:

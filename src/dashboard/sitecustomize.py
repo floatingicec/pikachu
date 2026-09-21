@@ -40,9 +40,7 @@ def _install_ssl_patch() -> bool:
                 ctx.check_hostname = True
                 return ctx
             except Exception:
-                # Last resort: unverified context
-                ctx = ssl._create_unverified_context(cafile=cafile, capath=capath, cadata=cadata)
-                return ctx
+                return _original_create_default_context(purpose, cafile=cafile, capath=capath, cadata=cadata)
 
     ssl.create_default_context = _patched_create_default_context
     return True

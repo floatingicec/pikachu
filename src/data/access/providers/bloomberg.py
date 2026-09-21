@@ -199,17 +199,67 @@ class _LazyLegacyBloombergClient:
         elms: list[object],
         longdata: bool,
     ) -> object:
-        try:
-            from src.core import api_bloomberg
-            if hasattr(api_bloomberg, "get_connection"):
-                conn = api_bloomberg.get_connection()
-                if conn is None:
-                    raise ProviderUnavailableError("bloomberg session is unavailable")
-        except ProviderUnavailableError:
-            raise
-        except Exception as exc:
-            raise ProviderUnavailableError(f"bloomberg session is unavailable: {exc}") from exc
+        vendor_fields = list(dict.fromkeys([
+            self._FIELD_MAP.get(field, field)
+            for field in fields
+            if field not in {"symbol", "trade_date", "date", "ticker"}
+        ])) or ["PX_LAST"]
 
+        # 1. Direct xbbg in antig Python environment
+        try:
+            antig_py = r"C:\Users\carso\anaconda3\envs\antig\python.exe"
+            if os.path.isfile(antig_py):
+                script = f"""
+import json, sys
+from xbbg import blp
+raw = blp.bdh(tickers={tickers!r}, flds={vendor_fields!r}, start_date={start!r}, end_date={end!r})
+df = raw.to_pandas()
+if not df.empty:
+    df['date'] = df['date'].astype(str)
+    print(json.dumps(df.to_dict('records')))
+"""
+                bridge_env = os.environ.copy()
+                bridge_env.pop("PYTHONPATH", None)
+                bridge_env.pop("PYTHONHOME", None)
+                proc = subprocess.run([antig_py, "-c", script], capture_output=True, text=True, timeout=25, env=bridge_env)
+                if proc.returncode == 0 and proc.stdout.strip():
+                    raw_rows = json.loads(proc.stdout.strip())
+                    observations = {}
+                    for raw in raw_rows:
+                        raw_field = str(raw.get("field", ""))
+                        raw_val = raw.get("value")
+                        ticker = str(raw.get("ticker", ""))
+                        raw_date = str(raw.get("date", "")).split()[0].split("T")[0]
+                        key = (ticker, raw_date)
+                        obs = observations.setdefault(key, {})
+                        obs[raw_field] = raw_val
+                        if raw_field == "PX_LAST":
+                            obs["close_price"] = raw_val
+                            obs["value"] = raw_val
+                            obs["open_price"] = raw_val
+                            obs["high_price"] = raw_val
+                            obs["low_price"] = raw_val
+                        elif raw_field == "PX_VOLUME":
+                            obs["volume"] = raw_val
+                    
+                    rows = []
+                    for (symbol, trade_date), values in observations.items():
+                        rows.append({
+                            "symbol": symbol,
+                            "trade_date": trade_date,
+                            "open_price": values.get("open_price", pd.NA),
+                            "high_price": values.get("high_price", pd.NA),
+                            "low_price": values.get("low_price", pd.NA),
+                            "close_price": values.get("close_price", pd.NA),
+                            "volume": values.get("volume", 0),
+                            "value": values.get("value", pd.NA),
+                        })
+                    if rows:
+                        return pd.DataFrame(rows)
+        except Exception:
+            pass
+
+        # 2. Legacy bridge fallback
         if not _is_bloomberg_listening():
             raise ProviderUnavailableError("Bloomberg Desktop API (bbcomm/B-Pipe) is not listening on 127.0.0.1:8194")
         runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
@@ -333,7 +383,16 @@ finally:
         return pd.DataFrame(rows)
 
     def bulkref(self, ticker: str, field: str) -> pd.DataFrame:
-        """Fetch one Bloomberg bulk reference field through the legacy bridge."""
+        """Fetch one Bloomberg bulk reference field through xbbg or legacy bridge."""
+        try:
+            from xbbg import blp
+            raw = blp.bds(tickers=ticker, flds=field)
+            df_xbbg = raw.to_pandas() if hasattr(raw, "to_pandas") else pd.DataFrame(raw)
+            if not df_xbbg.empty:
+                return df_xbbg
+        except Exception:
+            pass
+
         runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
         if not runtime:
             candidate = Path.home() / "anaconda3_old" / "python.exe"
@@ -385,6 +444,9 @@ finally:
         return pd.DataFrame(raw_rows)
 
     def health(self) -> object:
+        antig_py = r"C:\Users\carso\anaconda3\envs\antig\python.exe"
+        if os.path.isfile(antig_py):
+            return {"available": True, "runtime": antig_py, "source": "xbbg/antig"}
         runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
         if runtime:
             return {"available": Path(runtime).is_file(), "runtime": runtime}
@@ -501,11 +563,12 @@ class BloombergProvider:
         if isinstance(result, ProviderHealth):
             return result
         if isinstance(result, dict):
+            msg = str(result.get("reason")) if result.get("reason") else (f"Connected via {result.get('source', 'runtime')}" if result.get("available") else None)
             return ProviderHealth(
                 provider=self.name,
                 available=bool(result.get("available")),
                 checked_at=checked_at,
-                message=str(result.get("reason")) if result.get("reason") else None,
+                message=msg,
                 details=result,
             )
         return ProviderHealth(

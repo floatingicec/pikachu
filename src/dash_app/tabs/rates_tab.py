@@ -83,7 +83,7 @@ def layout():
             dbc.Tab(label="Butterfly Curvature (Vrate)", tab_id="tab-butterflies"),
         ], id="rates-tabs", active_tab="tab-irs"),
 
-        html.Div(id="rates-tab-content", className="mt-4")
+        html.Div(id="rates-tab-content", className="mt-4", children=render_rates_content("tab-irs"))
     ])
 
 
@@ -111,6 +111,33 @@ def render_rates_content(active_tab):
             style_cell={'backgroundColor': '#111', 'color': 'white', 'textAlign': 'left', 'padding': '6px'}
         )
         
+        dv01_fig = go.Figure()
+        tenors = [d.get("Tenor", "") for d in dv01_data]
+        dv01_vals = []
+        for d in dv01_data:
+            val = d.get("DV01 ($/bp)", 0.0)
+            if isinstance(val, str):
+                val = float(val.replace("$", "").replace(",", "").strip())
+            dv01_vals.append(float(val))
+
+        dv01_fig.add_trace(go.Bar(
+            x=tenors,
+            y=dv01_vals,
+            marker_color="#00bcd4",
+            text=[f"${v:,.0f}/bp" for v in dv01_vals],
+            textposition="outside"
+        ))
+        dv01_fig.update_layout(
+            title="Portfolio Term Structure DV01 Ladder ($/bp)",
+            xaxis_title="Tenor Pillar",
+            yaxis_title="DV01 ($/bp)",
+            template="plotly_dark",
+            plot_bgcolor="rgba(0,0,0,0)",
+            paper_bgcolor="rgba(0,0,0,0)",
+            height=320,
+            margin=dict(l=40, r=40, t=50, b=40)
+        )
+        
         return html.Div([
             html.H5("Vanilla IRS & Portfolio Risk Ladder"),
             dbc.Row([
@@ -130,6 +157,7 @@ def render_rates_content(active_tab):
             html.Div(id="irs-results", className="mt-3", children=[price_vanilla_swap(1, 10, 5, 3.0, "USD")]),
             html.Hr(),
             html.H5("Live Portfolio DV01 & Term Structure Risk Ladder"),
+            dcc.Graph(id="irs-dv01-chart", figure=dv01_fig),
             dv01_table
         ])
         
@@ -647,11 +675,11 @@ def _render_taylor_tab():
             table_data.append({
                 "Economy": row.get("name", row.get("country", "")),
                 "Code": row.get("country", ""),
-                "Central Bank": row.get("central_bank", ""),
+                "Central Bank": row.get("cb_name", row.get("central_bank", "")),
                 "Current Policy Rate": f"{row.get('actual_rate', 0.0):.2f}%",
-                "Taylor Prescribed": f"{row.get('prescribed_rate', 0.0):.2f}%",
-                "Gap (bps)": f"{row.get('gap_bps', 0.0):+.0f}",
-                "Stance": row.get("stance", "").capitalize(),
+                "Taylor Prescribed": f"{row.get('taylor_rate', row.get('prescribed_rate', 0.0)):.2f}%",
+                "Gap (bps)": f"{row.get('gap', 0.0) * 100 if abs(row.get('gap', 0.0)) < 15 else row.get('gap', 0.0):+.0f}",
+                "Stance": str(row.get("stance", "")).capitalize(),
                 "Inflation": f"{row.get('inflation', 0.0):.2f}%",
                 "Target": f"{row.get('inflation_target', 0.0):.2f}%",
                 "Output Gap": f"{row.get('output_gap', 0.0):+.2f}%",
@@ -774,11 +802,11 @@ def update_taylor_output(n_clicks, variant, region, country):
             table_data.append({
                 "Economy": row.get("name", row.get("country", "")),
                 "Code": row.get("country", ""),
-                "Central Bank": row.get("central_bank", ""),
+                "Central Bank": row.get("cb_name", row.get("central_bank", "")),
                 "Current Policy Rate": f"{row.get('actual_rate', 0.0):.2f}%",
-                "Taylor Prescribed": f"{row.get('prescribed_rate', 0.0):.2f}%",
-                "Gap (bps)": f"{row.get('gap_bps', 0.0):+.0f}",
-                "Stance": row.get("stance", "").capitalize(),
+                "Taylor Prescribed": f"{row.get('taylor_rate', row.get('prescribed_rate', 0.0)):.2f}%",
+                "Gap (bps)": f"{row.get('gap', 0.0) * 100 if abs(row.get('gap', 0.0)) < 15 else row.get('gap', 0.0):+.0f}",
+                "Stance": str(row.get("stance", "")).capitalize(),
                 "Inflation": f"{row.get('inflation', 0.0):.2f}%",
                 "Target": f"{row.get('inflation_target', 0.0):.2f}%",
                 "Output Gap": f"{row.get('output_gap', 0.0):+.2f}%",
@@ -824,7 +852,7 @@ def update_taylor_output(n_clicks, variant, region, country):
     deep_dive = _build_taylor_deep_dive(country, variant)
 
     gap_fig = go.Figure()
-    if not summary_df.empty:
+    if not summary_df.empty and "gap_bps" in summary_df.columns:
         sorted_df = summary_df.sort_values("gap_bps", ascending=True)
         colors = ["#ff5252" if g > 0 else "#00e676" for g in sorted_df["gap_bps"]]
         gap_fig.add_trace(go.Bar(
@@ -844,6 +872,12 @@ def update_taylor_output(n_clicks, variant, region, country):
             paper_bgcolor="rgba(0,0,0,0)",
         )
         gap_fig.add_hline(y=0, line_color="grey")
+    else:
+        gap_fig.add_annotation(
+            text="Macro Data Unavailable or Stale",
+            xref="paper", yref="paper", showarrow=False, font_size=16
+        )
+        gap_fig.update_layout(template="plotly_dark", height=300)
 
     return html.Div([
         dbc.Row([dbc.Col(dcc.Graph(figure=gap_fig), md=12)], className="mb-3"),
@@ -857,51 +891,62 @@ def update_taylor_output(n_clicks, variant, region, country):
 def _build_taylor_deep_dive(country_code: str, variant: str):
     """Build the single-country deep dive section."""
     try:
-        pres = taylor_engine.compute_prescription(country_code, variant=variant)
+        pres = taylor_engine.compute_taylor_rate(country_code, variant=variant)
         var_comp = taylor_engine.compare_variants(country_code)
-        history_df = taylor_engine.compute_historical_taylor(country_code, variant=variant)
-        sens_df = taylor_engine.sensitivity_matrix(country_code)
+        history_df = taylor_engine.get_historical_taylor(country_code, variant=variant)
+        sens_df = taylor_engine.sensitivity_analysis(country_code, variant=variant)
     except Exception as e:
         return dbc.Alert(f"Could not load deep dive for {country_code}: {e}", color="warning")
 
     cfg = TAYLOR_COUNTRY_CONFIG.get(country_code.upper(), {})
     country_name = cfg.get("name", country_code)
 
-    stance_color = "danger" if pres.stance == "restrictive" else "success" if pres.stance == "accommodative" else "secondary"
+    actual_rate = pres.get("actual_rate", 0.0)
+    taylor_rate = pres.get("taylor_rate", 0.0)
+    gap = pres.get("gap", 0.0)
+    gap_bps = gap * 100 if abs(gap) < 15 else gap
+    stance = str(pres.get("stance", "neutral")).lower()
+    stance_color = "danger" if "tight" in stance or "restrictive" in stance else "success" if "loose" in stance or "accommodative" in stance else "secondary"
+
+    r_star = pres.get("neutral_rate", 0.0)
+    inflation = pres.get("inflation", 0.0)
+    target_inflation = pres.get("inflation_target", 0.0)
+    inflation_gap = inflation - target_inflation
+    output_gap = pres.get("output_gap", 0.0)
 
     component_cards = dbc.Row([
         dbc.Col(dbc.Card([
             dbc.CardBody([
                 html.H6("Actual Policy Rate", className="text-muted"),
-                html.H4(f"{pres.actual_rate:.2f}%"),
-                html.Small(f"{cfg.get('central_bank', '')}", className="text-muted")
+                html.H4(f"{actual_rate:.2f}%"),
+                html.Small(f"{cfg.get('cb_name', '')}", className="text-muted")
             ])
         ], color="dark", inverse=True), md=2),
         dbc.Col(dbc.Card([
             dbc.CardBody([
                 html.H6("Taylor Prescribed", className="text-muted"),
-                html.H4(f"{pres.prescribed_rate:.2f}%", className=f"text-{stance_color}"),
-                html.Small(f"Gap: {pres.gap_bps:+.0f} bps", className="fw-bold")
+                html.H4(f"{taylor_rate:.2f}%", className=f"text-{stance_color}"),
+                html.Small(f"Gap: {gap_bps:+.0f} bps", className="fw-bold")
             ])
         ], color="dark", inverse=True), md=2),
         dbc.Col(dbc.Card([
             dbc.CardBody([
                 html.H6("Neutral Real Rate (r*)", className="text-muted"),
-                html.H4(f"{pres.components.get('r_star', 0.0):.2f}%"),
+                html.H4(f"{r_star:.2f}%"),
                 html.Small("Equilibrium real rate", className="text-muted")
             ])
         ], color="dark", inverse=True), md=2),
         dbc.Col(dbc.Card([
             dbc.CardBody([
                 html.H6("Inflation Gap (π - π*)", className="text-muted"),
-                html.H4(f"{pres.components.get('inflation_gap', 0.0):+.2f}%"),
-                html.Small(f"π: {pres.components.get('inflation', 0.0):.2f}% | π*: {pres.components.get('target_inflation', 0.0):.2f}%", className="text-muted")
+                html.H4(f"{inflation_gap:+.2f}%"),
+                html.Small(f"π: {inflation:.2f}% | π*: {target_inflation:.2f}%", className="text-muted")
             ])
         ], color="dark", inverse=True), md=3),
         dbc.Col(dbc.Card([
             dbc.CardBody([
                 html.H6("Output Gap (y)", className="text-muted"),
-                html.H4(f"{pres.components.get('output_gap', 0.0):+.2f}%"),
+                html.H4(f"{output_gap:+.2f}%"),
                 html.Small("Actual vs Potential GDP", className="text-muted")
             ])
         ], color="dark", inverse=True), md=3),
@@ -910,11 +955,13 @@ def _build_taylor_deep_dive(country_code: str, variant: str):
     var_rows = []
     if not var_comp.empty:
         for _, r in var_comp.iterrows():
+            r_gap = r.get('gap', 0.0)
+            r_gap_bps = r_gap * 100 if abs(r_gap) < 15 else r_gap
             var_rows.append({
-                "Variant": r.get("variant_name", r.get("variant", "")),
-                "Prescribed Rate": f"{r.get('prescribed_rate', 0.0):.2f}%",
-                "Gap (bps)": f"{r.get('gap_bps', 0.0):+.0f}",
-                "Stance": r.get("stance", "").capitalize(),
+                "Variant": r.get("label", r.get("variant", "")),
+                "Prescribed Rate": f"{r.get('taylor_rate', 0.0):.2f}%",
+                "Gap (bps)": f"{r_gap_bps:+.0f}",
+                "Stance": str(r.get("stance", "")).capitalize(),
             })
     var_table = dash_table.DataTable(
         data=var_rows,
@@ -926,7 +973,7 @@ def _build_taylor_deep_dive(country_code: str, variant: str):
     hist_fig = go.Figure()
     if not history_df.empty and "date" in history_df.columns:
         hist_fig.add_trace(go.Scatter(x=history_df["date"], y=history_df["actual_rate"], mode="lines", name="Actual Rate", line=dict(color="#00e676", width=2)))
-        hist_fig.add_trace(go.Scatter(x=history_df["date"], y=history_df["prescribed_rate"], mode="lines", name="Taylor Prescribed", line=dict(color="#2979ff", width=2, dash="dash")))
+        hist_fig.add_trace(go.Scatter(x=history_df["date"], y=history_df["taylor_rate"], mode="lines", name="Taylor Prescribed", line=dict(color="#2979ff", width=2, dash="dash")))
         hist_fig.update_layout(
             title=f"{country_name} Historical Policy Rate vs. Taylor Prescription",
             template="plotly_dark",
@@ -954,7 +1001,7 @@ def _build_taylor_deep_dive(country_code: str, variant: str):
         sensitivity_div = html.Div()
 
     return html.Div([
-        html.H5(f"Country Deep Dive: {country_name} ({country_code}) — {pres.stance.capitalize()} Monetary Stance"),
+        html.H5(f"Country Deep Dive: {country_name} ({country_code}) — {stance.capitalize()} Monetary Stance"),
         component_cards,
         dbc.Row([
             dbc.Col([

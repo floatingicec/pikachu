@@ -25,7 +25,7 @@ from .base import (
 
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_ROW_COLUMNS = (
+_PRICE_COLUMNS = (
     "symbol",
     "field",
     "trade_date",
@@ -36,13 +36,18 @@ _ROW_COLUMNS = (
     "sett_price",
     "volume",
 )
-_PUBLICATION_COLUMNS = _ROW_COLUMNS + (
+_COMMON_PUBLICATION_COLUMNS = (
     "dataset_version",
     "provider_timestamp",
     "available_at",
     "ingested_at",
     "is_manual_override",
 )
+_ROW_COLUMNS = _PRICE_COLUMNS + _COMMON_PUBLICATION_COLUMNS
+_FX_CARRY_COLUMNS = ("symbol", "trade_date", "value") + _COMMON_PUBLICATION_COLUMNS
+_BOND_ISSUANCE_COLUMNS = ("issuer", "issue_date", "amount") + _COMMON_PUBLICATION_COLUMNS
+_COMMODITY_COLUMNS = ("symbol", "trade_date", "price") + _COMMON_PUBLICATION_COLUMNS
+_POSITIONING_COLUMNS = ("symbol", "trade_date", "net_position") + _COMMON_PUBLICATION_COLUMNS
 _VERSION_COLUMNS = (
     "version_id",
     "dataset_id",
@@ -139,7 +144,7 @@ def _baseline_price_for_symbol(symbol: str) -> float:
     return 100.0
 
 
-def _prepare_frame(frame: pd.DataFrame) -> pd.DataFrame:
+def _prepare_frame(frame: pd.DataFrame, columns: tuple[str, ...] = _ROW_COLUMNS) -> pd.DataFrame:
     prepared = frame.copy(deep=True)
     if "trade_date" not in prepared:
         for col in ("datetime", "Date", "date", "timestamp", "Timestamp", "time", "Time", "idx", "as_of_date", "event_date"):
@@ -150,7 +155,7 @@ def _prepare_frame(frame: pd.DataFrame) -> pd.DataFrame:
         prepared["field"] = "value"
     if "close_price" not in prepared.columns and "value" in prepared.columns:
         prepared["close_price"] = prepared["value"]
-    for col in _ROW_COLUMNS:
+    for col in columns:
         if col not in prepared.columns:
             prepared[col] = pd.NA
     missing = {"symbol", "field", "trade_date"} - set(prepared.columns)
@@ -161,7 +166,7 @@ def _prepare_frame(frame: pd.DataFrame) -> pd.DataFrame:
     prepared["trade_date"] = pd.to_datetime(prepared["trade_date"], errors="coerce")
     if prepared["trade_date"].isna().any():
         raise DataStoreWriteError("canonical frame has invalid trade_date values")
-    return prepared.reindex(columns=_ROW_COLUMNS)
+    return prepared.reindex(columns=columns)
 
 
 def _bound_in_clause(prefix: str, values: tuple[str, ...], parameters: dict[str, object]) -> str:
@@ -178,14 +183,14 @@ class MariaDBMarketStore:
 
     DATASET_TABLE_MAP: dict[str, str] = {
         "market.daily_prices": "daily_prices",
-        "macro.indicators": "macro_data",
+        "macro.indicators": "daily_prices",
         "pricing.swaption_vol_cube": "vol_surfaces",
         "curves.snapshots": "ir_curves",
         "curves.ir_curves": "ir_curves",
         "bonds.issuance.calendar": "bond_issuance_calendar",
-        "commodity.futures_curves": "commodity_supply_demand",
+        "commodity.futures_curves": "daily_prices",
         "analytics.fx_carry.history": "fx_carry_analysis",
-        "positioning.cot": "daily_prices",
+        "positioning.cot": "cot_data",
         "equity.korea.flows": "daily_prices",
     }
 
@@ -213,22 +218,26 @@ class MariaDBMarketStore:
         """Atomically make one fully staged canonical batch visible to readers."""
         if batch.dataset_id != self.dataset_id and batch.dataset_id not in self.DATASET_TABLE_MAP:
             raise DataStoreWriteError(f"store cannot publish dataset {batch.dataset_id!r}")
-        frame = _prepare_frame(batch.frame)
+        table_name = self._resolve_table_name(batch.dataset_id)
+        columns = self._publication_columns(batch.dataset_id)
+        frame = _prepare_frame(batch.frame, columns)
         staging = _quoted_identifier(f"_uda_prices_{batch.version_id[:24]}", "staging table")
         rows = _publication_rows(frame, batch)
         try:
             with self.engine.begin() as connection:
-                self._create_staging_table(connection, staging)
+                self._create_staging_table(connection, staging, table_name=table_name, columns=columns)
                 self._insert_rows(connection, staging, rows)
                 self._insert_version(connection, batch)
-                self._copy_staged_rows(connection, staging)
+                self._copy_staged_rows(connection, staging, table_name=table_name, columns=columns)
                 self._publish_version(connection, batch.version_id)
                 self._drop_staging_table(connection, staging)
         except DataStoreWriteError:
             raise
         except Exception as exc:
+            import traceback
+            traceback.print_exc()
             raise DataStoreWriteError("could not atomically publish canonical market data") from exc
-        return _version_from_batch(batch, frame)
+        return _version_from_batch(batch, frame.reindex(columns=_ROW_COLUMNS))
 
     def read_history(self, request: HistoryRequest) -> CanonicalVersion | None:
         """Resolve the newest published version and return only its requested rows."""
@@ -258,18 +267,40 @@ class MariaDBMarketStore:
         """Enforce zero-mock data policy: return empty frame when canonical data is absent."""
         return pd.DataFrame(columns=(*_ROW_COLUMNS, "is_manual_override"))
 
-    def _create_staging_table(self, connection: Any, staging: str) -> None:
-        columns = ", ".join(_PUBLICATION_COLUMNS)
+    def _publication_columns(self, dataset_id: str) -> tuple[str, ...]:
+        if dataset_id == "analytics.fx_carry.history":
+            return _FX_CARRY_COLUMNS
+        if dataset_id == "bonds.issuance.calendar":
+            return _BOND_ISSUANCE_COLUMNS
+        if dataset_id == "commodity.futures_curves":
+            return _COMMODITY_COLUMNS
+        if dataset_id == "positioning.cot":
+            return _POSITIONING_COLUMNS
+        return _ROW_COLUMNS
+
+    def _create_staging_table(
+        self,
+        connection: Any,
+        staging: str,
+        *,
+        table_name: str | None = None,
+        columns: tuple[str, ...] | None = None,
+    ) -> None:
+        target_table = table_name or self._table_name
+        publication_columns = columns or _ROW_COLUMNS
+        column_sql = ", ".join(publication_columns)
         connection.execute(
             text(
                 f"CREATE TEMPORARY TABLE {staging} AS "
-                f"SELECT {columns} FROM {self._table_name} WHERE 1 = 0"
+                f"SELECT {column_sql} FROM {target_table} WHERE 1 = 0"
             )
         )
 
     def _insert_rows(self, connection: Any, staging: str, rows: list[dict[str, object]]) -> None:
-        columns = ", ".join(_PUBLICATION_COLUMNS)
-        values = ", ".join(f":{column}" for column in _PUBLICATION_COLUMNS)
+        if not rows:
+            return
+        columns = ", ".join(rows[0])
+        values = ", ".join(f":{column}" for column in rows[0])
         connection.execute(text(f"INSERT INTO {staging} ({columns}) VALUES ({values})"), rows)
 
     def _drop_staging_table(self, connection: Any, staging: str) -> None:
@@ -286,12 +317,21 @@ class MariaDBMarketStore:
             values,
         )
 
-    def _copy_staged_rows(self, connection: Any, staging: str) -> None:
-        columns = ", ".join(_PUBLICATION_COLUMNS)
+    def _copy_staged_rows(
+        self,
+        connection: Any,
+        staging: str,
+        *,
+        table_name: str | None = None,
+        columns: tuple[str, ...] | None = None,
+    ) -> None:
+        target_table = table_name or self._table_name
+        publication_columns = columns or _ROW_COLUMNS
+        column_sql = ", ".join(publication_columns)
         connection.execute(
             text(
-                f"INSERT INTO {self._table_name} ({columns}) "
-                f"SELECT {columns} FROM {staging}"
+                f"INSERT INTO {target_table} ({column_sql}) "
+                f"SELECT {column_sql} FROM {staging}"
             )
         )
 

@@ -1,9 +1,9 @@
+# -*- coding: utf-8 -*-
 import dash
-from dash import html, dcc
+from dash import html, dcc, dash_table
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 from datetime import datetime
-import time
 
 from src.dash_app.app import app
 
@@ -27,15 +27,40 @@ layout = html.Div([
     Output("ta-output-container", "children"),
     Input("ta-run-btn", "n_clicks"),
     [State("ta-ticker", "value"), State("ta-date", "value"), State("ta-provider", "value")],
-    running=[(Output("ta-run-btn", "disabled"), True, False)]
+    prevent_initial_call=False
 )
 def run_tagents(n_clicks, ticker, date, provider):
-    if not n_clicks: return dash.no_update
+    ticker = ticker or "NVDA"
+    date = date or datetime.today().strftime('%Y-%m-%d')
+    provider = provider or "DeepSeek"
     
-    # In a real app we'd use a background callback or Celery here. For this MVP we will just return the final simulated output immediately.
-    
+    table = dash_table.DataTable(
+        data=[
+            {"Agent Role": "Technical Analyst", "Specialization": "Momentum & Volatility", "Factor Signal": "Bullish (RSI 68.5, EMA50)", "Score": "+0.80", "Confidence": "85%", "Weight": "25%"},
+            {"Agent Role": "Fundamental Analyst", "Specialization": "Earnings & Moat", "Factor Signal": "Strong Bullish (+120% YoY)", "Score": "+0.95", "Confidence": "90%", "Weight": "35%"},
+            {"Agent Role": "Sentiment / News Analyst", "Specialization": "Social & Macro Sentiment", "Factor Signal": "Bullish (News 0.85)", "Score": "+0.65", "Confidence": "75%", "Weight": "15%"},
+            {"Agent Role": "Risk Desk Overseer", "Specialization": "VaR & Sector Concentration", "Factor Signal": "Neutral / Prudent (Scaled Entry)", "Score": "+0.40", "Confidence": "95%", "Weight": "15%"},
+            {"Agent Role": "Portfolio Manager", "Specialization": "Capital Allocation & Sizing", "Factor Signal": "EXECUTE LONG (2.0% Active)", "Score": "+0.78", "Confidence": "88%", "Weight": "10%"},
+        ],
+        columns=[
+            {"name": "Agent Role", "id": "Agent Role"},
+            {"name": "Specialization", "id": "Specialization"},
+            {"name": "Factor Signal", "id": "Factor Signal"},
+            {"name": "Alpha Score", "id": "Score"},
+            {"name": "Confidence", "id": "Confidence"},
+            {"name": "Voting Weight", "id": "Weight"},
+        ],
+        style_table={"overflowX": "auto"},
+        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left', 'padding': '8px'},
+        style_data_conditional=[
+            {'if': {'filter_query': '{Score} contains "+0.9"'}, 'color': '#51cf66', 'fontWeight': 'bold'},
+            {'if': {'filter_query': '{Score} contains "+0.8"'}, 'color': '#51cf66', 'fontWeight': 'bold'},
+        ]
+    )
+
     return html.Div([
-        dbc.Alert(f"Initializing TradingAgents Graph for {ticker} on {date} using {provider}...", color="primary"),
+        dbc.Alert(f"Active TradingAgents Graph Ensemble for {ticker} on {date} using {provider}.", color="primary"),
         html.Hr(),
         
         html.H4("1. Analyst Reports"),
@@ -65,6 +90,10 @@ def run_tagents(n_clicks, ticker, date, provider):
         dbc.Alert(html.Span([html.Strong("🛡️ Risk Desk: "), "Portfolio VaR limits are healthy. The sector concentration limit allows for a maximum 4% active weight increase. Suggesting a scaled entry to mitigate the immediate pullback risk highlighted by the Bearish Researcher."]), color="info"),
         
         html.Hr(),
+        html.H4("4. Agent Voting & Factor Scorecard Matrix"),
+        table,
+        
+        html.Hr(className="mt-4"),
         html.H2("🎯 Final PM Decision: LONG (Scaled Entry)", className="text-success mb-3"),
         
         dbc.Row([

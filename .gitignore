@@ -102,4 +102,21 @@ dash_err.log
 
 data/raw/
 data/snapshots/
+data/raw_research/
+data/processed/
+data/obsidian_vault/
 dash_pid.txt
+scratch/
+scratch_*.html
+test_krx_pw.py
+test_tab_imports.py
+profile_tab_imports.py
+reingest_all.py
+run_profile_tests.py
+run_rag_tests.py
+run_full_discovery_fleet.py
+audit_traversal.py
+demo_rag_portal.py
+update_styles.py
+
+

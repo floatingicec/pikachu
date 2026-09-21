@@ -85,3 +85,78 @@ CREATE TABLE IF NOT EXISTS central_bank_policy_snapshots (
     PRIMARY KEY (central_bank, as_of_date, provider_timestamp),
     INDEX idx_cb_policy_latest (central_bank, as_of_date, provider_timestamp)
 );
+
+-- Canonical tables for readiness-backed dashboard datasets.  The common
+-- publication columns mirror daily_prices so the versioned publisher can
+-- write them, while the domain columns satisfy the dataset read contracts.
+CREATE TABLE IF NOT EXISTS bond_issuance_calendar (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    symbol VARCHAR(64) NOT NULL,
+    field VARCHAR(32) NOT NULL DEFAULT 'issue_amount',
+    trade_date DATE NOT NULL,
+    issuer VARCHAR(128) NOT NULL,
+    issue_date DATE NOT NULL,
+    amount NUMERIC(24,8) NULL,
+    currency VARCHAR(8) NULL,
+    close_price NUMERIC(24,8) NULL,
+    sett_price NUMERIC(24,8) NULL,
+    volume BIGINT SIGNED NULL,
+    dataset_version VARCHAR(64) NULL,
+    provider_timestamp DATETIME NULL,
+    available_at DATETIME NULL,
+    ingested_at DATETIME NULL,
+    is_manual_override BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_bond_issuance_natural (issuer, issue_date),
+    INDEX idx_bond_issuance_date (issue_date),
+    INDEX idx_bond_issuance_version (dataset_version)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS commodity_supply_demand (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    symbol VARCHAR(64) NOT NULL,
+    field VARCHAR(32) NOT NULL DEFAULT 'price',
+    trade_date DATE NOT NULL,
+    commodity VARCHAR(64) NOT NULL,
+    report_year INT NOT NULL,
+    supply NUMERIC(24,8) NULL,
+    demand NUMERIC(24,8) NULL,
+    balance NUMERIC(24,8) NULL,
+    unit VARCHAR(32) NULL,
+    price NUMERIC(24,8) NULL,
+    close_price NUMERIC(24,8) NULL,
+    volume BIGINT SIGNED NULL,
+    dataset_version VARCHAR(64) NULL,
+    provider_timestamp DATETIME NULL,
+    available_at DATETIME NULL,
+    ingested_at DATETIME NULL,
+    is_manual_override BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_commodity_supply_demand_natural (commodity, report_year),
+    INDEX idx_commodity_supply_demand_date (trade_date),
+    INDEX idx_commodity_supply_demand_version (dataset_version)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS positioning_gamma_history (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    symbol VARCHAR(64) NOT NULL,
+    field VARCHAR(32) NOT NULL DEFAULT 'net_position',
+    trade_date DATE NOT NULL,
+    currency VARCHAR(16) NOT NULL,
+    net_position NUMERIC(24,8) NULL,
+    open_interest NUMERIC(24,8) NULL,
+    spot_price NUMERIC(24,8) NULL,
+    atm_vol NUMERIC(24,8) NULL,
+    value NUMERIC(24,8) NULL,
+    close_price NUMERIC(24,8) NULL,
+    volume BIGINT SIGNED NULL,
+    dataset_version VARCHAR(64) NULL,
+    provider_timestamp DATETIME NULL,
+    available_at DATETIME NULL,
+    ingested_at DATETIME NULL,
+    is_manual_override BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_positioning_gamma_natural (currency, trade_date),
+    INDEX idx_positioning_gamma_date (trade_date),
+    INDEX idx_positioning_gamma_version (dataset_version)
+) ENGINE=InnoDB;

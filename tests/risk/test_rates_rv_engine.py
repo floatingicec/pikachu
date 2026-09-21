@@ -77,7 +77,7 @@ def test_historical_zscores_computes_default_spreads() -> None:
     live_5Y = result.loc[result["Tenor"] == "5Y", "Live"].values[0]
     live_2Y = result.loc[result["Tenor"] == "2Y", "Live"].values[0]
     live_fly = result.loc[result["Tenor"] == "2Y5Y10Y_fly", "Live"].values[0]
-    assert np.isclose(live_fly, (live_10Y + live_2Y) / 2.0 - live_5Y)
+    assert np.isclose(live_fly, 0.625 * live_2Y + 0.375 * live_10Y - live_5Y)
 
 
 def test_historical_zscores_accepts_extra_spreads() -> None:

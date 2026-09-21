@@ -340,6 +340,28 @@ def _render_command_center_tab(preset_name=None, prompt=None, tool_names=None):
             ),
             html.H5("Integrated Research Workbenches", className="fw-bold text-light mb-3"),
             dbc.Row(workbench_cards),
+            html.Hr(className="my-4 border-secondary"),
+            html.H5("Active Institutional Hypotheses Blotter", className="fw-bold text-light mb-3"),
+            dash_table.DataTable(
+                data=INITIAL_HYPOTHESES,
+                columns=[
+                    {"name": "Created", "id": "created_at"},
+                    {"name": "Asset Class", "id": "asset_class"},
+                    {"name": "Research Hypothesis / Title", "id": "title"},
+                    {"name": "Investment Thesis", "id": "thesis"},
+                    {"name": "Audit Status", "id": "status"},
+                ],
+                style_table={"overflowX": "auto"},
+                style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+                style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left', 'padding': '8px'},
+                style_data_conditional=[
+                    {'if': {'filter_query': '{status} eq "validated"'}, 'color': '#51cf66', 'fontWeight': 'bold'},
+                    {'if': {'filter_query': '{status} eq "testing"'}, 'color': '#fcc419', 'fontWeight': 'bold'},
+                    {'if': {'filter_query': '{status} eq "exploring"'}, 'color': '#339af0', 'fontWeight': 'bold'},
+                    {'if': {'filter_query': '{status} eq "monitoring"'}, 'color': '#ff6b6b', 'fontWeight': 'bold'},
+                ],
+                page_size=10
+            )
         ]
     )
 

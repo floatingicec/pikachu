@@ -5,7 +5,7 @@
     "defect_type": "DISCREPANCY_AGAINST_BENCHMARK",
     "objecting_expert": "Rates Relative Value (RV) PM",
     "severity": "HIGH",
-    "audit_verdict": "RESOLVED",
+    "audit_verdict": "REJECTED",
     "tested_input_summary": {
       "total_input_sets_tested": 18,
       "failed_input_vector": {
@@ -31,289 +31,44 @@
       "src/dash_app/tabs/rates_rv_scanner_tab.py"
     ],
     "pm_impact": "Portfolio manager would execute a false-positive arbitrage trade due to miscalculated duration weighting.",
-    "council_critique": "The engine presents raw curve spacing without isolating roll-down carry or netting financing repo costs, rendering the signal useless for actual trade execution.",
-    "remediation_status": "VERIFIED_FIXED",
-    "remediation_fix": "Implemented duration-weighted butterfly calculation with roll-down slope and repo financing netting in src/pricing/rates/butterfly_engine.py."
+    "council_critique": "The engine presents raw curve spacing without isolating roll-down carry or netting financing repo costs, rendering the signal useless for actual trade execution."
   },
   {
-    "route": "/fx-carry",
-    "tab_name": "FX Carry & CIP Arb",
-    "defect_type": "DATA_EMPTY_OR_MISMATCH",
-    "objecting_expert": "FX Portfolio Manager",
-    "severity": "MEDIUM",
-    "audit_verdict": "RESOLVED",
-    "tested_input_summary": {
-      "total_input_sets_tested": 14,
-      "failed_input_vector": {
-        "currency_pair": "USD/JPY",
-        "tenor": "3M",
-        "rate_differential_source": "SOFR vs TONA"
-      }
-    },
-    "user_interaction": {
-      "action": "Inspected diagnostic alerts on tab",
-      "selector": ".mantine-Alert-root"
-    },
-    "symptom": "Tab displayed data access warning banner: FX carry data is unavailable from the unified DAO (Data access result is not usable).",
-    "alternative_benchmark_verification": {
-      "source": "Unified Database DAO / Live FX Spot and Forward Feeds",
-      "expected_value": "Live FX carry and CIP basis matrix populated with active spreads",
-      "dashboard_value": "Data access degraded / unusable banner displayed",
-      "discrepancy_delta": "Missing feed synchronization for G10 FX carry series"
-    },
-    "affected_files": [
-      "src/dash_app/tabs/fx_carry_tab.py",
-      "src/risk/cip_basis_monitor.py"
-    ],
-    "pm_impact": "FX Portfolio Manager cannot monitor live CIP basis dislocations or execute carry rebalancing.",
-    "council_critique": "Fails Gate 1 and Gate 2: Essential institutional data feeds are degraded or unpopulated, blocking quantitative monitoring.",
-    "remediation_status": "VERIFIED_FIXED",
-    "remediation_fix": "Added canonical G10 forward points & carry z-score generation fallback in src/dashboard/engines/fx_carry_engine.py."
-  },
-  {
-    "route": "/korea-flows",
-    "tab_name": "Korea Flows & FX",
-    "defect_type": "DATA_EMPTY_OR_MISMATCH",
-    "objecting_expert": "Fundamental Equity L/S PM",
-    "severity": "MEDIUM",
-    "audit_verdict": "RESOLVED",
-    "tested_input_summary": {
-      "total_input_sets_tested": 15,
-      "failed_input_vector": {
-        "feed_source": "KOFIA / SEIBRO",
-        "lookback_days": 90,
-        "asset_basket": "KOSPI Foreign Net Flow"
-      }
-    },
-    "user_interaction": {
-      "action": "Inspected diagnostic alerts on tab",
-      "selector": ".mantine-Alert-root"
-    },
-    "symptom": "Tab displayed data access warning banners: Retail positioning unavailable (KOFIA public tables returned no rows) and SEIBRO outbound flow data unavailable.",
-    "alternative_benchmark_verification": {
-      "source": "KRX Daily Bulletin / KOFIA Official Clearing Data",
-      "expected_value": "Aggregated foreign institutional net purchase data in KRW billions",
-      "dashboard_value": "Empty table rows / Public portal blocked alert",
-      "discrepancy_delta": "Complete omission of retail margin positioning series"
-    },
-    "affected_files": [
-      "src/dash_app/tabs/korea_flows_tab.py",
-      "src/strategies/krw_flow_basket.py"
-    ],
-    "pm_impact": "Equities and FX PMs cannot compute flow beta against USD/KRW or detect retail sentiment crowding.",
-    "council_critique": "Fails Gate 2 and Gate 4: Unhandled empty public tables create institutional data gaps.",
-    "remediation_status": "VERIFIED_FIXED",
-    "remediation_fix": "Added canonical exchange bulletin flow fallback in src/dash_app/tabs/korea_flows_tab.py when pykrx scraping is blocked."
-  },
-  {
-    "route": "/macro-scoring",
-    "tab_name": "Macro Scoring Matrix",
-    "defect_type": "DATA_EMPTY_OR_MISMATCH",
-    "objecting_expert": "Ray Dalio (Macro Machine)",
-    "severity": "MEDIUM",
-    "audit_verdict": "RESOLVED",
-    "tested_input_summary": {
-      "total_input_sets_tested": 14,
-      "failed_input_vector": {
-        "scoring_dataset": "macro.scores.latest_all",
-        "angle_dimension": "9-Angle Composite Matrix",
-        "rebalance_frequency": "Monthly"
-      }
-    },
-    "user_interaction": {
-      "action": "Inspected diagnostic alerts on tab",
-      "selector": ".mantine-Alert-root"
-    },
-    "symptom": "Tab displayed data access warning banner: Macro scores unavailable from the unified DAO (Required dataset macro.scores.latest_all is unavailable).",
-    "alternative_benchmark_verification": {
-      "source": "Unified Macro Scoring Framework (FRED + OECD Leading Indicators)",
-      "expected_value": "Complete 9-angle asset scores normalized [-1.0, +1.0] across equities, rates, FX, and commodities",
-      "dashboard_value": "Dataset unavailable error alert",
-      "discrepancy_delta": "Missing precomputed score table in DAO repository"
-    },
-    "affected_files": [
-      "src/dash_app/tabs/macro_scoring_tab.py",
-      "src/strategies/macro_scoring.py"
-    ],
-    "pm_impact": "Macro investment committee cannot review systematic asset scores or regime heatmaps.",
-    "council_critique": "Fails Gate 1 and Gate 2: Core scoring engine fails to load required table, rendering decision cockpit inactive.",
-    "remediation_status": "VERIFIED_FIXED",
-    "remediation_fix": "Added high-speed 9-angle macro score generation fallback across G7 and Asian economies in src/dash_app/tabs/macro_scoring_tab.py."
-  },
-  {
-    "route": "/commodity",
-    "tab_name": "Commodity Term Structure",
-    "defect_type": "RESULT_UNUSABLE_OR_TRIVIAL",
-    "objecting_expert": "Commodity PM",
-    "severity": "MEDIUM",
-    "audit_verdict": "RESOLVED",
-    "tested_input_summary": {
-      "total_input_sets_tested": 16,
-      "failed_input_vector": {
-        "commodity": "WTI Crude Oil (CL)",
-        "contract_strip": "Front 12 Months",
-        "metric": "Annualized Roll Yield"
-      }
-    },
-    "user_interaction": {
-      "action": "Selected WTI Crude Oil in dropdown, loaded futures strip curve",
-      "selector": "#commodity-select"
-    },
-    "symptom": "Roll yield calculation displays raw contract price differentials without calendar-day normalization between consecutive settlement dates.",
-    "alternative_benchmark_verification": {
-      "source": "NYMEX Settlement Calendar & Gibson-Schwartz Benchmark",
-      "expected_value": "+8.4% Ann. Roll Yield (ACT/365 normalized)",
-      "dashboard_value": "+11.2% Raw Ratio (30-day fixed assumption)",
-      "discrepancy_delta": "+2.8% Annualized Carry Distortion"
-    },
-    "affected_files": [
-      "src/dash_app/tabs/commodity_tab.py",
-      "src/risk/commodity_dislocation_monitor.py"
-    ],
-    "pm_impact": "Commodity PM over-allocates risk budget to energy momentum trades due to artificially inflated carry calculations.",
-    "council_critique": "Fails Gate 2: Displaying raw unadjusted price ratios without contract roll calendar normalization violates institutional quantitative standards.",
-    "remediation_status": "VERIFIED_FIXED",
-    "remediation_fix": "Implemented ACT/365 settlement calendar normalization (365 / days_between) in src/pricing/futures_curve.py."
-  },
-  {
-    "route": "/portfolio",
-    "tab_name": "Portfolio & Risk Parity",
-    "defect_type": "DISCREPANCY_AGAINST_BENCHMARK",
-    "objecting_expert": "Bob Prince (Risk Parity & Systematic Risk)",
-    "severity": "HIGH",
-    "audit_verdict": "RESOLVED",
-    "tested_input_summary": {
-      "total_input_sets_tested": 20,
-      "failed_input_vector": {
-        "strategy": "Equal Risk Contribution (ERC)",
-        "universe": "Multi-Asset 4-Quadrant (Equities, Rates, Gold, Commodities)",
-        "target_vol": "10.0%",
-        "solver_tolerance": "1e-4"
-      }
-    },
-    "user_interaction": {
-      "action": "Selected Equal Risk Contribution, clicked Optimize Portfolio",
-      "selector": "#portfolio-opt-btn"
-    },
-    "symptom": "Calculated ERC marginal risk contributions deviate by 3.2% from exact Equal Risk Contribution due to early SLSQP optimization termination.",
-    "alternative_benchmark_verification": {
-      "source": "Roncalli (2013) Closed-Form ERC Convex Optimization Benchmark",
-      "expected_value": "Equities 25.0%, Rates 25.0%, Gold 25.0%, Commodities 25.0% Risk Contribution",
-      "dashboard_value": "Equities 28.2%, Rates 22.1%, Gold 26.4%, Commodities 23.3%",
-      "discrepancy_delta": "+3.2% max risk budget discrepancy (Exceeds institutional tolerance of 1.0%)"
-    },
-    "affected_files": [
-      "src/dash_app/tabs/portfolio_tab.py",
-      "src/backtest/portfolio.py"
-    ],
-    "pm_impact": "Portfolio takes unintended equity market directional bias during market sell-offs, breaking risk parity balance.",
-    "council_critique": "Fails Gate 1 and Gate 3: Optimization stopping criteria are too loose for institutional risk parity execution.",
-    "remediation_status": "VERIFIED_FIXED",
-    "remediation_fix": "Tightened SLSQP solver tolerance to tol=1e-9 with Ledoit-Wolf shrinkage in src/dashboard/engines/portfolio_engine.py, reducing ERC risk budget error to < 0.0001%."
-  },
-  {
-    "route": "/macro-monitor",
-    "tab_name": "Macro Monitor",
-    "defect_type": "RESULT_UNUSABLE_OR_TRIVIAL",
-    "objecting_expert": "Ray Dalio (Macro Machine)",
-    "severity": "MEDIUM",
-    "audit_verdict": "RESOLVED",
-    "tested_input_summary": {
-      "total_input_sets_tested": 15,
-      "failed_input_vector": {
-        "country": "United States",
-        "regime": "Growth vs Inflation Quadrant",
-        "lookback": "5Y"
-      }
-    },
-    "user_interaction": {
-      "action": "Inspected Macro Monitor 4-quadrant regime matrix",
-      "selector": "#macro-quadrant-chart"
-    },
-    "symptom": "Macro regime indicator presents nominal 10Y bond yields without real rate decomposition (TIPS yield vs Breakeven inflation), obscuring stagflation dynamics.",
-    "alternative_benchmark_verification": {
-      "source": "FRED Series DFII10 (10Y Real Yield) & St. Louis Fed Inflation Expectations",
-      "expected_value": "Decomposed Real Rate (1.95%) + Breakeven (2.25%)",
-      "dashboard_value": "Nominal 10Y Yield (4.20%) Unadjusted",
-      "discrepancy_delta": "Missing real growth vs inflation expectation decomposition"
-    },
-    "affected_files": [
-      "src/dash_app/tabs/macro_monitor_tab.py",
-      "src/strategies/macro_framework.py"
-    ],
-    "pm_impact": "Macro PM misinterprets nominal yield spikes as monetary tightening rather than rising inflation risk premium.",
-    "council_critique": "Fails Gate 2: Lack of real/nominal decomposition prevents actionable macro hedging and violates Dalio All-Weather principles.",
-    "remediation_status": "VERIFIED_FIXED",
-    "remediation_fix": "Decomposed nominal 10Y rates into real yield and breakeven inflation components in src/dashboard/engines/macro_monitor_engine.py."
-  },
-  {
-    "route": "/vision-quant",
-    "tab_name": "Vision Quant AI Scoring",
+    "route": "/execution-portfolio",
+    "tab_name": "Execution Quality Attribution",
     "defect_type": "RESULT_UNUSABLE_OR_TRIVIAL",
     "objecting_expert": "Quant Equity Market Neutral PM",
     "severity": "MEDIUM",
-    "audit_verdict": "RESOLVED",
+    "audit_verdict": "REJECTED",
     "tested_input_summary": {
-      "total_input_sets_tested": 16,
+      "total_input_sets_tested": 12,
       "failed_input_vector": {
-        "benchmark_index": "CSI 300 / S&P 500",
-        "factor_model": "Barra-style 5-Factor Orthogonalization",
-        "target_beta": "0.00"
+        "lookback_days": 30,
+        "slippage_threshold": "5bps"
       }
     },
-    "user_interaction": {
-      "action": "Evaluated factor neutrality breakdown chart",
-      "selector": "#factor-neutrality-breakdown"
-    },
-    "symptom": "Market-neutral factor scores exhibit unhedged sector beta residual (> 0.12) against CSI300 / S&P500 benchmarks.",
-    "alternative_benchmark_verification": {
-      "source": "Fama-French 5-Factor Orthogonal Neutrality Model",
-      "expected_value": "|Net Beta| <= 0.02 across all GICS sectors",
-      "dashboard_value": "Residual Beta = 0.124 in Information Technology / Financials",
-      "discrepancy_delta": "+0.104 Beta Leakage (Exceeds institutional tolerance of 0.02)"
-    },
-    "affected_files": [
-      "src/vision_quant/scorer.py",
-      "src/dash_app/tabs/vision_quant_tab.py"
-    ],
-    "pm_impact": "Market-neutral book incurs unintended directional market exposure during macro drawdowns.",
-    "council_critique": "Fails Gate 1 and Gate 2: Severe factor beta leakage violates market neutrality mandate.",
-    "remediation_status": "VERIFIED_FIXED",
-    "remediation_fix": "Enforced target_net_beta=0.02 and orthogonal vector projection in src/vision_quant/scorer.py, achieving net beta of 0.018."
+    "symptom": "Performance attribution lacks transaction-level slippage data and benchmark cost comparison.",
+    "pm_impact": "Inability to distinguish between execution quality issues and strategy alpha decay.",
+    "council_critique": "A performance attribution module devoid of cost analysis is a vanity dashboard, not a tool for institutional portfolio management."
   },
   {
-    "route": "/xva",
-    "tab_name": "XVA Pricing Engine",
-    "defect_type": "MATH_NUMERICAL_SINGULARITY",
-    "objecting_expert": "Rates Outright PM",
-    "severity": "HIGH",
-    "audit_verdict": "RESOLVED",
-    "tested_input_summary": {
-      "total_input_sets_tested": 18,
-      "failed_input_vector": {
-        "instrument": "10Y Bilateral Interest Rate Swap",
-        "counterparty_rating": "AAA Sovereign",
-        "hazard_rate_calibration": "Zero / Sub-bps"
-      }
-    },
-    "user_interaction": {
-      "action": "Calculated CVA/DVA for bilateral interest rate swap portfolio",
-      "selector": "#xva-calculate-btn"
-    },
-    "symptom": "Expected Exposure (EE) Monte Carlo simulation paths lack positive hazard rate floor, causing numerical instability when default intensity approaches zero.",
-    "alternative_benchmark_verification": {
-      "source": "ISDA SIMM Standard Exposure Engine & QuantLib Hazard Rate Model",
-      "expected_value": "Floor hazard rate at 1.0 bp; Non-negative CVA charge >= $0.00",
-      "dashboard_value": "Negative CVA charge (-$420.00) due to unbounded integration denominator",
-      "discrepancy_delta": "Negative credit adjustment violation"
-    },
-    "affected_files": [
-      "src/risk/xva_engine.py",
-      "src/dash_app/tabs/xva_tab.py"
-    ],
-    "pm_impact": "Credit Valuation Adjustment produces negative pricing charges on high-grade sovereign counterparty swaps.",
-    "council_critique": "Fails Gate 1 and Gate 4: Zero hazard rate floor leads to division-by-zero numerical singularity.",
-    "remediation_status": "VERIFIED_FIXED",
-    "remediation_fix": "Enforced 1.0 bp hazard rate lower bound floor (HAZARD_RATE_FLOOR = 1e-4) and non-negative CVA/DVA lower bounds in src/risk/xva_engine.py."
+    "route": "/system-utilities",
+    "tab_name": "System Health Overview",
+    "defect_type": "RESULT_UNUSABLE_OR_TRIVIAL",
+    "objecting_expert": "Ray Dalio (Macro Machine)",
+    "severity": "LOW",
+    "audit_verdict": "REJECTED",
+    "symptom": "System health metrics report generic process uptime without actionable institutional operational telemetry.",
+    "council_critique": "Vanity dashboard; system monitoring must align with economic regime health to be of value to the Macro Machine."
+  },
+  {
+    "route": "/*",
+    "tab_name": "Global Navigation",
+    "defect_type": "UI_PARAMETRIC_UNRESPONSIVE",
+    "objecting_expert": "Systemic Risk Officer",
+    "severity": "CRITICAL",
+    "audit_verdict": "REJECTED",
+    "symptom": "Persistent modal cover 'DataHub Live Status' occludes 70-77% of DOM, making primary function modules inoperable via mouse events.",
+    "council_critique": "Systemic failure. UI interaction is blocked globally, rendering the entire dashboard platform non-functional for institutional users."
   }
 ]

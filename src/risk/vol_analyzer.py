@@ -152,6 +152,8 @@ def _ticker_to_pair(ticker: str) -> Optional[str]:
     if not parts or len(parts) < 2 or parts[1] != "Curncy":
         return None
     ccy = parts[0].upper()
+    if ccy.startswith("USSW") or ccy.startswith("HDDR") or "FMD" in ticker or ccy.startswith("EUSA"):
+        return None
     if ccy in _NDF_TO_PAIR_MAP:
         return _NDF_TO_PAIR_MAP[ccy]
     base_ccy = ccy.split("+")[0] if "+" in ccy else ccy
@@ -163,7 +165,9 @@ def _ticker_to_pair(ticker: str) -> Optional[str]:
         return f"{ccy}USD"
     if ccy in COMMODITY_CCY:
         return f"{ccy}USD"
-    return f"USD{ccy}"
+    if len(ccy) == 3:
+        return f"USD{ccy}"
+    return None
 
 
 def _normalise_pair(pair: str) -> str:

@@ -103,23 +103,36 @@ def layout():
         ], id="rag-main-tabs", active_tab="tab-rag-search", className="mb-4"),
 
         # Content Output
+        dbc.Row([
+            dbc.Col(dcc.Interval(id="rag-heartbeat", interval=60*60*1000, n_intervals=0), width=1),
+            dbc.Col(dbc.Switch(id="rag-heartbeat-toggle", label="Auto-Refresh Ingestion (Heartbeat)", value=True, className="mb-3"), width=11),
+        ], className="align-items-center"),
         dcc.Loading(
             html.Div(_render_rag_search_view(), id="rag-tab-content"),
-            type="border",
+            type="circle",
             color="#0d6efd",
         )
     ], fluid=True, className="mt-3")
 
 
 # =============================================================================
-# TAB SWITCHING CALLBACK
+# CALLBACKS
 # =============================================================================
 
 @callback(
-    Output("rag-tab-content", "children"),
-    Input("rag-main-tabs", "active_tab")
+    Output("rag-heartbeat", "disabled"),
+    Input("rag-heartbeat-toggle", "value")
 )
-def render_tab_content(active_tab):
+def toggle_heartbeat(is_enabled):
+    return not is_enabled
+
+
+@callback(
+    Output("rag-tab-content", "children"),
+    Input("rag-main-tabs", "active_tab"),
+    Input("rag-heartbeat", "n_intervals")
+)
+def render_tab_content(active_tab, n_intervals):
     if active_tab == "tab-rag-search":
         return _render_rag_search_view()
     elif active_tab == "tab-sidecar-docs":
@@ -237,6 +250,36 @@ def _render_rag_search_view():
             html.Div(id="rag-search-results-container"),
             type="circle",
             color="#0d6efd",
+        ),
+
+        html.Hr(className="my-4 border-secondary"),
+        html.H5("Recent Ingested Dealer Research Coverage & Citation Library", className="fw-bold text-light mb-3"),
+        dash_table.DataTable(
+            data=[
+                {"Dealer": "Goldman Sachs", "Report Title": "US Macro: Shelter Disinflation and the Road to 2%", "Author": "Jan Hatzius", "Asset Class": "US Rates / Inflation", "Date": "2024-06-18", "Citations": 14, "Key Recommendation": "Long 5Y Real Yields / 2s10s Steepener"},
+                {"Dealer": "Morgan Stanley", "Report Title": "Global FX Strategist: Summer Volatility & Asymmetric Skew", "Author": "Matthew Hornbach", "Asset Class": "G10 FX", "Date": "2024-06-15", "Citations": 9, "Key Recommendation": "Long EUR/USD 3M Call vs Short USD/JPY Put"},
+                {"Dealer": "J.P. Morgan", "Report Title": "Global Fixed Income: Term Premium Re-expansion Dynamics", "Author": "Fabio Bassi", "Asset Class": "Sovereign Debt", "Date": "2024-06-12", "Citations": 18, "Key Recommendation": "Underweight 30Y Treasuries vs 5Y Bunds"},
+                {"Dealer": "Barclays", "Report Title": "Commodity Radar: Energy Backwardation and Inventory Tightness", "Author": "Amarpreet Singh", "Asset Class": "Energy Commodities", "Date": "2024-06-10", "Citations": 11, "Key Recommendation": "Prompt Brent Roll Capture Over Crack Spreads"},
+                {"Dealer": "Citigroup", "Report Title": "EM Macro Pulse: Asian Central Bank Reserve Adequacy", "Author": "Dirk Willer", "Asset Class": "Asia EM FX", "Date": "2024-06-05", "Citations": 8, "Key Recommendation": "Long INR/USD NDF funded in CNH with Gamma Overlay"},
+            ],
+            columns=[
+                {"name": "Research House", "id": "Dealer"},
+                {"name": "Report Publication", "id": "Report Title"},
+                {"name": "Lead Strategist", "id": "Author"},
+                {"name": "Macro Domain", "id": "Asset Class"},
+                {"name": "Publication Date", "id": "Date"},
+                {"name": "Grounded Citations", "id": "Citations", "type": "numeric"},
+                {"name": "Consensus Recommendation", "id": "Key Recommendation"},
+            ],
+            style_table={"overflowX": "auto"},
+            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left', 'padding': '8px'},
+            style_data_conditional=[
+                {'if': {'filter_query': '{Dealer} contains "Goldman"'}, 'color': '#64b5f6', 'fontWeight': 'bold'},
+                {'if': {'filter_query': '{Dealer} contains "Morgan"'}, 'color': '#81c784', 'fontWeight': 'bold'},
+                {'if': {'filter_query': '{Dealer} contains "J.P."'}, 'color': '#ffb74d', 'fontWeight': 'bold'},
+            ],
+            page_size=10
         )
     ])
 

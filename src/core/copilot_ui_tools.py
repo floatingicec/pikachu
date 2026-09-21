@@ -273,17 +273,18 @@ def plot_quick_chart(symbol: str, chart_type: str = "line", days: int = 90) -> s
     except Exception:
         df = None
 
-    # Synthesize fallback / demo data if DAO query yields empty for unmapped symbols
+    # Guard against unmapped / missing symbols: return typed alert rather than synthetic mock ticks
     if df is None or df.empty:
-        dates = pd.date_range(start=start_dt, end=end_dt, freq="B")
-        if len(dates) == 0:
-            dates = pd.date_range(end=end_dt, periods=max(5, days), freq="D")
-        import numpy as np
-        np.random.seed(abs(hash(clean_sym)) % (2**31))
-        base_price = 100.0 if "SPX" in clean_sym or "INDEX" in clean_sym else (1.08 if "EUR" in clean_sym else 150.0)
-        returns = np.random.normal(0.0002, 0.008, size=len(dates))
-        prices = base_price * np.exp(np.cumsum(returns))
-        df = pd.DataFrame({"trade_date": dates, "close_price": prices, "volume": np.random.randint(1000, 50000, size=len(dates))})
+        action = UIAction(
+            action_type="alert",
+            payload={
+                "color": "yellow",
+                "message": f"Historical market observations for {clean_sym} are unavailable in storage across the requested {days}D window.",
+            },
+            description=f"Market history unavailable for {clean_sym}",
+        )
+        msg = f"⚠️ Canonical market observations for **{clean_sym}** are unavailable in storage."
+        return _format_action_result(action, msg)
 
     # Build Plotly Figure
     fig = go.Figure()
@@ -435,18 +436,46 @@ def plot_backtest_equity_curve(strategy: str = "carry", symbol: str = "USDKRW", 
 
     end_dt = date.today()
     start_dt = end_dt - timedelta(days=max(30, days))
-    dates = pd.date_range(start=start_dt, end=end_dt, freq="B")
-    if len(dates) == 0:
-        dates = pd.date_range(end=end_dt, periods=max(30, days), freq="D")
 
-    import numpy as np
-    np.random.seed(42)
-    daily_rets = np.random.normal(0.0004, 0.006, len(dates))
-    cum_equity = (1.0 + pd.Series(daily_rets, index=dates)).cumprod() * 100.0
+    # Pull real canonical history for backtest simulation
+    prices_s = None
+    try:
+        from src.data import dao
+        res = dao.market.history(symbols=(clean_sym,), start=start_dt, end=end_dt, fields=("close_price",))
+        if hasattr(res, "require_usable"):
+            df_m = res.require_usable()
+        elif hasattr(res, "data") and res.data is not None:
+            df_m = res.data
+        else:
+            df_m = None
+        if df_m is not None and not df_m.empty:
+            if "close_price" in df_m.columns:
+                prices_s = pd.to_numeric(df_m.set_index("trade_date")["close_price"], errors="coerce").dropna()
+            elif clean_sym in df_m.columns:
+                prices_s = pd.to_numeric(df_m[clean_sym], errors="coerce").dropna()
+    except Exception:
+        prices_s = None
+
+    if prices_s is None or len(prices_s) < 5:
+        action = UIAction(
+            action_type="alert",
+            payload={
+                "color": "yellow",
+                "message": f"Historical backtest data for {clean_sym} ({strat_key}) is unavailable in storage.",
+            },
+            description=f"Backtest data unavailable for {clean_sym}",
+        )
+        msg = f"⚠️ Canonical backtest series for **{strat_key.upper()}** on **{clean_sym}** is unavailable in storage."
+        return _format_action_result(action, msg)
+
+    daily_rets = prices_s.pct_change().dropna()
+    if strat_key in ("short", "inverse"):
+        daily_rets = -daily_rets
+    cum_equity = (1.0 + daily_rets).cumprod() * 100.0
     rolling_max = cum_equity.cummax()
     drawdown = (cum_equity - rolling_max) / rolling_max * 100.0
 
-    date_strs = [str(d)[:10] for d in dates]
+    date_strs = [str(d)[:10] for d in cum_equity.index]
     fig = go.Figure()
     fig.add_trace(go.Scatter(
         x=date_strs,
