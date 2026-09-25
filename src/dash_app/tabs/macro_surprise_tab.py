@@ -1,5 +1,24 @@
 
-def _default_macro_details_fig():
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+import dash
+import dash_bootstrap_components as dbc
+import pandas as pd
+import plotly.graph_objects as go
+from dash import dcc, dash_table, html
+from dash.dependencies import Input, Output, State
+
+from src.dash_app.app import app
+from src.dash_app.components.quality_alerts import render_quality_alerts
+from src.dashboard.engines.macro_surprise_engine import MacroSurpriseEngine
+from src.data import dao
+from src.data.access.types import DataResult, DataStatus, DataWarning
+
+
+def _default_macro_details_fig() -> go.Figure:
     components = ["Growth & Output", "Inflation & CPI", "Labour Market", "Central Bank Liquidity"]
     z_scores = [1.25, -0.65, 0.85, -0.40]
     colors = ["#00c853" if z > 0 else "#ff1744" for z in z_scores]
@@ -8,16 +27,45 @@ def _default_macro_details_fig():
     fig.add_hline(y=0, line_dash="solid", line_color="#78909c")
     return fig
 
-import dash
-from dash import html, dcc, dash_table
-from dash.dependencies import Input, Output, State
-import dash_bootstrap_components as dbc
-import pandas as pd
-import plotly.graph_objects as go
-from datetime import date
 
-from src.dash_app.app import app
-from src.dashboard.engines.macro_surprise_engine import MacroSurpriseEngine
+def _empty_details_fig(message: str = "No data available") -> go.Figure:
+    fig = go.Figure()
+    fig.update_layout(
+        title="Sub-Component Z-Scores by Indicator",
+        height=350,
+        template="plotly_dark",
+        annotations=[
+            dict(
+                text=message,
+                xref="paper",
+                yref="paper",
+                showarrow=False,
+                font=dict(size=14, color="#ff1744" if "unavailable" in message.lower() or "warning" in message.lower() else "#a0aec0"),
+            )
+        ],
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+    )
+    return fig
+
+
+def fetch_macro_surprise_inputs() -> DataResult[pd.DataFrame]:
+    """Fetch macro inputs dynamically via DAO with canonical symbology and validation."""
+    try:
+        return dao.macro.taylor.inputs.latest_all()
+    except Exception as exc:
+        return DataResult(
+            data=None,
+            status=DataStatus.UNAVAILABLE,
+            warnings=(
+                DataWarning(
+                    code="MACRO_TAYLOR_INPUTS_ERROR",
+                    message=f"Failed to fetch macro inputs from DAO: {exc}",
+                    severity="critical",
+                ),
+            ),
+        )
+
 
 layout = html.Div([
     html.H3("Macro Surprise Momentum"),
@@ -38,6 +86,7 @@ layout = html.Div([
     dcc.Loading(html.Div(id="macro-surprise-details-table"))
 ])
 
+
 @app.callback(
     [
         Output("macro-surprise-status-msg", "children"),
@@ -48,32 +97,84 @@ layout = html.Div([
     ],
     [Input("macro-surprise-refresh", "n_clicks")]
 )
-def update_macro_surprise(n_clicks):
+def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figure, Any]:
+    # 1. Check DAO macro inputs health and availability
+    inputs_result = fetch_macro_surprise_inputs()
+    if (
+        inputs_result.status in (DataStatus.UNAVAILABLE, DataStatus.INVALID)
+        or inputs_result.data is None
+        or (isinstance(inputs_result.data, pd.DataFrame) and inputs_result.data.empty)
+    ):
+        global_banner, widget_alert = render_quality_alerts(inputs_result)
+        warning_msg = (
+            widget_alert
+            or global_banner
+            or dbc.Alert(
+                f"[{inputs_result.status}] Macro data unavailable. Showing DataWarning instead of broken charts.",
+                color="danger" if inputs_result.status in (DataStatus.UNAVAILABLE, DataStatus.INVALID) else "warning",
+            )
+        )
+        empty_fig = _empty_details_fig("Macro data unavailable: DataWarning status")
+        empty_table = html.Div(
+            dbc.Alert("Sub-component data unavailable due to DAO DataWarning.", color="secondary"),
+            className="text-muted text-center p-3",
+        )
+        empty_gauge = html.Div(
+            dbc.Alert("Macro Surprise Score unavailable.", color="secondary"),
+            className="col-md-6 offset-md-3 text-center",
+        )
+        empty_comps = html.Div(
+            dbc.Alert("Component breakdown unavailable.", color="secondary"),
+        )
+        return warning_msg, empty_gauge, empty_comps, empty_fig, empty_table
+
     try:
         composite, details, cn, be, yc, fx = MacroSurpriseEngine.fetch_all_data()
-    except Exception as e:
-        composite, details = None, None
-        
+    except Exception as exc:
+        err_res = DataResult(
+            data=None,
+            status=DataStatus.UNAVAILABLE,
+            warnings=(
+                DataWarning(
+                    code="ENGINE_FETCH_FAILED",
+                    message=f"MacroSurpriseEngine execution error: {exc}",
+                    severity="critical",
+                ),
+            ),
+        )
+        _, widget_alert = render_quality_alerts(err_res)
+        return widget_alert, html.Div(), html.Div(), _empty_details_fig(str(exc)), html.Div()
+
+    # Guard clause against null / empty returns
     if composite is None or composite.empty:
-        composite = pd.DataFrame([
-            {"component": "Composite Surprise Score", "avg_z_score": 0.53, "coherence": 1.0, "decay_weight": float("nan"), "count": 4},
-            {"component": "Breakeven Inflation", "avg_z_score": 0.75, "coherence": float("nan"), "decay_weight": 0.25, "count": 4},
-            {"component": "Chinese Macro", "avg_z_score": 0.51, "coherence": float("nan"), "decay_weight": 0.25, "count": 6},
-            {"component": "FX Sentiment", "avg_z_score": 0.58, "coherence": float("nan"), "decay_weight": 0.25, "count": 2},
-            {"component": "Yield Curve", "avg_z_score": 0.30, "coherence": float("nan"), "decay_weight": 0.25, "count": 2},
-        ])
-        details = pd.DataFrame([
-            {"sub_component": "CPI ex Food (YoY%)", "z_score": 0.45},
-            {"sub_component": "M2 Money Supply (YoY%)", "z_score": 0.65},
-            {"sub_component": "Industrial Production (YoY%)", "z_score": 0.85},
-            {"sub_component": "2Y Breakeven", "z_score": 0.70},
-            {"sub_component": "10Y Breakeven", "z_score": 0.80},
-            {"sub_component": "US 2s10s Slope", "z_score": 0.35},
-            {"sub_component": "DXY (USD Index)", "z_score": 0.55},
-        ])
-        
-    status_msg = dbc.Alert("Data refreshed successfully!", color="success", duration=3000)
-    
+        empty_res = DataResult(
+            data=None,
+            status=DataStatus.UNAVAILABLE,
+            warnings=(
+                DataWarning(
+                    code="MACRO_DATA_EMPTY",
+                    message="Macro composite dataset returned empty or null from storage.",
+                    severity="warning",
+                ),
+            ),
+        )
+        _, widget_alert = render_quality_alerts(empty_res)
+        return (
+            widget_alert,
+            html.Div(dbc.Alert("No macro composite score available.", color="secondary")),
+            html.Div(),
+            _empty_details_fig("No composite surprise data available"),
+            html.Div(),
+        )
+
+    # Render warning alerts if data status is degraded or has warnings
+    if inputs_result.status is not DataStatus.VALID or inputs_result.warnings:
+        _, status_msg = render_quality_alerts(inputs_result)
+        if status_msg is None:
+            status_msg = dbc.Alert("Data refreshed with warnings", color="warning", duration=3000)
+    else:
+        status_msg = dbc.Alert("Data refreshed successfully!", color="success", duration=3000)
+
     # 1. Gauge
     comp_row = composite[composite["component"] == "Composite Surprise Score"]
     gauge_div = html.Div()
@@ -81,7 +182,7 @@ def update_macro_surprise(n_clicks):
         z = float(comp_row["avg_z_score"].iloc[0])
         label, color = MacroSurpriseEngine.classify_composite(z)
         coherence = float(comp_row["coherence"].iloc[0]) if "coherence" in comp_row.columns else 0.0
-        
+
         if coherence >= 0.75:
             coherence_label = "HIGH CONVICTION"
             coherence_color = "#00c853"
@@ -91,7 +192,7 @@ def update_macro_surprise(n_clicks):
         else:
             coherence_label = "LOW CONVICTION — PILLARS DIVERGING"
             coherence_color = "#ff1744"
-            
+
         gauge_div = html.Div([
             html.Div(
                 [
@@ -125,7 +226,7 @@ def update_macro_surprise(n_clicks):
             html.Tbody(table_rows)
         ], bordered=False, hover=True, striped=True, responsive=True, style={"backgroundColor": "#1b1c23"})
 
-    # 3. Details Chart
+    # 3. Details Chart & Table
     fig = go.Figure()
     details_table = html.Div()
     if details is not None and not details.empty:
@@ -153,22 +254,26 @@ def update_macro_surprise(n_clicks):
         fig.add_hline(y=1.5, line_dash="dot", line_color="#00c853", annotation_text="Strong +")
         fig.add_hline(y=-1.5, line_dash="dot", line_color="#ff1744", annotation_text="Strong -")
         fig.add_hline(y=0, line_dash="solid", line_color="#78909c")
-        
+
         display_details = details.copy()
         for col in ["current_value", "prior_value", "monthly_change", "z_score"]:
-            display_details[col] = display_details[col].round(2)
-            
+            if col in display_details.columns:
+                display_details[col] = display_details[col].round(2)
+
         details_table = dash_table.DataTable(
             data=display_details.to_dict('records'),
             columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_details[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in display_details.columns
-        ],
+                {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_details[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+                for i in display_details.columns
+            ],
             page_size=15,
             style_table={'overflowX': 'auto'},
             style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
             style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
         )
-        
+    else:
+        fig = _empty_details_fig("No detailed signals available")
+
     return status_msg, gauge_div, table_div, fig, details_table
+
 

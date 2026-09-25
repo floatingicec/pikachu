@@ -34,7 +34,7 @@ def layout():
         ], className="mb-4"),
         
         dcc.Loading([
-            html.Div(render_cta_analysis(1, True, 0.15), id="cta-output-container")
+            html.Div(id="cta-output-container")
         ])
     ], fluid=True, className="mt-4")
 

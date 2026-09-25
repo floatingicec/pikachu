@@ -81,7 +81,7 @@ def _build_layout():
             ], md=4),
         ], className="mt-3"),
 
-        dcc.Loading(html.Div(render_macro_monitor_content("tab-macro-data", "US"), id="macro-monitor-tab-content", className="mt-4"))
+        dcc.Loading(html.Div(id="macro-monitor-tab-content", className="mt-4"))
     ])
 
 def layout():

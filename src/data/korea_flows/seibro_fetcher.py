@@ -268,11 +268,13 @@ def normalize_overseas_settlements(frame: pd.DataFrame) -> pd.DataFrame:
     normalized["outbound_net_flow"] = normalized["buy_amount"] - normalized["sell_amount"]
     return normalized.sort_values("date").reset_index(drop=True)
 
+
 def _get_api_key() -> str:
     key = os.getenv("SEIBRO_API_KEY", "")
     if not key:
         logger.warning("SEIBRO_API_KEY not found in environment variables.")
     return key
+
 
 def fetch_overseas_settlements(start_date: str, end_date: str) -> pd.DataFrame:
     """
@@ -305,6 +307,7 @@ def fetch_outbound_flows(
         fetch_overseas_settlements(start.strftime("%Y%m%d"), end.strftime("%Y%m%d"))
     )
 
+
 def fetch_lockup_schedule(base_date: str) -> pd.DataFrame:
     """
     Fetch mandatory lock-up release schedule.
@@ -336,6 +339,7 @@ def fetch_lockup_schedule(base_date: str) -> pd.DataFrame:
     except Exception as e:
         logger.error(f"Error fetching lockup schedule: {e}")
         return pd.DataFrame()
+
 
 def fetch_foreign_ownership(stock_name: str = "삼성전자") -> pd.DataFrame:
     """

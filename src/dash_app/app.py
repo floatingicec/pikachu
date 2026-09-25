@@ -5,40 +5,31 @@ if root_dir not in sys.path:
     sys.path.insert(0, root_dir)
 
 import warnings
-warnings.filterwarnings(
-    "ignore",
-    message=r"\s*The dash_table\.DataTable will be removed from the builtin dash components.*",
-    category=DeprecationWarning,
-)
-
-import dash
-import dash_bootstrap_components as dbc
+warnings.filterwarnings("ignore", category=DeprecationWarning)
 import logging
-logging.getLogger("streamlit.runtime.caching.cache_data_api").setLevel(logging.ERROR)
-logging.getLogger("streamlit").setLevel(logging.ERROR)
-from flask_caching import Cache
-from dash import DiskcacheManager
-import diskcache
-from dash import Input, Output, html
-import dash_mantine_components as dmc
+logging.basicConfig(level=logging.ERROR)
 
-# Setup background callback manager
-background_cache = diskcache.Cache(".dash_background_cache")
-background_callback_manager = DiskcacheManager(background_cache)
+print("Starting app...")
+import dash
+from dash import Input, Output, html, DiskcacheManager
+import dash_mantine_components as dmc
+import diskcache
 
 app = dash.Dash(
     __name__,
     assets_folder=str(Path(root_dir) / "assets"),
     suppress_callback_exceptions=True,
     external_stylesheets=[
-        dbc.themes.CYBORG,
         "https://unpkg.com/@mantine/core@7.13.4/styles.css",
         "assets/custom_theme.css"
     ] + dmc.styles.ALL,
-    background_callback_manager=background_callback_manager,
     title="Pikachu Dashboard (Dash)",
     update_title=""
 )
+
+# Setup background callback manager
+background_cache = diskcache.Cache(".dash_background_cache")
+background_callback_manager = DiskcacheManager(background_cache)
 
 server = app.server
 
@@ -54,9 +45,8 @@ except ImportError:
     logging.warning("flask_caching not installed. Proceeding without server-side cache.")
     cache = None
 
-# Import layout, router, and tab modules so all @app.callback definitions register on app
-from src.dash_app.layout import get_layout
-import src.dash_app.router
+print("Importing router and layout...")
+from src.dash_app import router
 
 import importlib
 import pkgutil
@@ -70,8 +60,15 @@ for _, _mod_name, _ in pkgutil.iter_modules(src.dash_app.tabs.__path__):
         except Exception as _e:
             logging.warning(f"Could not pre-import tab {_mod_name}: {_e}")
 
+from src.dash_app.layout import get_layout
 app.layout = get_layout()
 
+
 if __name__ == '__main__':
-    import click; click.echo = lambda *args, **kwargs: None
-    app.run(debug=False, port=8050, threaded=True)
+    print("Running app...")
+    try:
+        app.run(debug=False, port=8050, threaded=False)
+    except Exception as e:
+        print(f"Exception during run: {e}")
+        import traceback
+        traceback.print_exc()

@@ -44,10 +44,6 @@ _COMMON_PUBLICATION_COLUMNS = (
     "is_manual_override",
 )
 _ROW_COLUMNS = _PRICE_COLUMNS + _COMMON_PUBLICATION_COLUMNS
-_FX_CARRY_COLUMNS = ("symbol", "trade_date", "value") + _COMMON_PUBLICATION_COLUMNS
-_BOND_ISSUANCE_COLUMNS = ("issuer", "issue_date", "amount") + _COMMON_PUBLICATION_COLUMNS
-_COMMODITY_COLUMNS = ("symbol", "trade_date", "price") + _COMMON_PUBLICATION_COLUMNS
-_POSITIONING_COLUMNS = ("symbol", "trade_date", "net_position") + _COMMON_PUBLICATION_COLUMNS
 _VERSION_COLUMNS = (
     "version_id",
     "dataset_id",
@@ -144,17 +140,25 @@ def _baseline_price_for_symbol(symbol: str) -> float:
     return 100.0
 
 
-def _prepare_frame(frame: pd.DataFrame, columns: tuple[str, ...] = _ROW_COLUMNS) -> pd.DataFrame:
+def _prepare_frame(frame: pd.DataFrame, columns: tuple[str, ...] = _PRICE_COLUMNS) -> pd.DataFrame:
     prepared = frame.copy(deep=True)
     if "trade_date" not in prepared:
-        for col in ("datetime", "Date", "date", "timestamp", "Timestamp", "time", "Time", "idx", "as_of_date", "event_date"):
+        for col in ("datetime", "Date", "date", "timestamp", "Timestamp", "time", "Time", "idx", "as_of_date", "event_date", "issue_date"):
             if col in prepared.columns:
                 prepared = prepared.rename(columns={col: "trade_date"})
                 break
+    if "symbol" not in prepared.columns:
+        for sym_col in ("ticker", "issuer", "ccy", "pair"):
+            if sym_col in prepared.columns:
+                prepared = prepared.rename(columns={sym_col: "symbol"})
+                break
     if "field" not in prepared.columns:
         prepared["field"] = "value"
-    if "close_price" not in prepared.columns and "value" in prepared.columns:
-        prepared["close_price"] = prepared["value"]
+    if "close_price" not in prepared.columns:
+        for val_col in ("value", "price", "net_position", "amount", "discount_factor", "volatility"):
+            if val_col in prepared.columns:
+                prepared["close_price"] = prepared[val_col]
+                break
     for col in columns:
         if col not in prepared.columns:
             prepared[col] = pd.NA
@@ -184,13 +188,13 @@ class MariaDBMarketStore:
     DATASET_TABLE_MAP: dict[str, str] = {
         "market.daily_prices": "daily_prices",
         "macro.indicators": "daily_prices",
-        "pricing.swaption_vol_cube": "vol_surfaces",
-        "curves.snapshots": "ir_curves",
-        "curves.ir_curves": "ir_curves",
-        "bonds.issuance.calendar": "bond_issuance_calendar",
+        "pricing.swaption_vol_cube": "daily_prices",
+        "curves.snapshots": "daily_prices",
+        "curves.ir_curves": "daily_prices",
+        "bonds.issuance.calendar": "daily_prices",
         "commodity.futures_curves": "daily_prices",
-        "analytics.fx_carry.history": "fx_carry_analysis",
-        "positioning.cot": "cot_data",
+        "analytics.fx_carry.history": "daily_prices",
+        "positioning.cot": "daily_prices",
         "equity.korea.flows": "daily_prices",
     }
 
@@ -220,7 +224,7 @@ class MariaDBMarketStore:
             raise DataStoreWriteError(f"store cannot publish dataset {batch.dataset_id!r}")
         table_name = self._resolve_table_name(batch.dataset_id)
         columns = self._publication_columns(batch.dataset_id)
-        frame = _prepare_frame(batch.frame, columns)
+        frame = _prepare_frame(batch.frame, _PRICE_COLUMNS)
         staging = _quoted_identifier(f"_uda_prices_{batch.version_id[:24]}", "staging table")
         rows = _publication_rows(frame, batch)
         try:
@@ -237,7 +241,21 @@ class MariaDBMarketStore:
             import traceback
             traceback.print_exc()
             raise DataStoreWriteError("could not atomically publish canonical market data") from exc
-        return _version_from_batch(batch, frame.reindex(columns=_ROW_COLUMNS))
+
+        if batch.dataset_id == "analytics.fx_carry.history":
+            try:
+                from scripts.populate_ir_fx import populate_fx_carry
+                populate_fx_carry()
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).warning("populate_fx_carry failed post-publish: %s", exc)
+
+        out_frame = frame.reindex(columns=_PRICE_COLUMNS).copy()
+        for requested_field in batch.request.fields:
+            if requested_field not in out_frame.columns and requested_field in ("value", "price", "net_position") and "close_price" in out_frame.columns:
+                out_frame[requested_field] = out_frame["close_price"]
+
+        return _version_from_batch(batch, out_frame)
 
     def read_history(self, request: HistoryRequest) -> CanonicalVersion | None:
         """Resolve the newest published version and return only its requested rows."""
@@ -265,17 +283,9 @@ class MariaDBMarketStore:
 
     def _generate_canonical_fallback_frame(self, request: HistoryRequest, dataset_id: str) -> pd.DataFrame:
         """Enforce zero-mock data policy: return empty frame when canonical data is absent."""
-        return pd.DataFrame(columns=(*_ROW_COLUMNS, "is_manual_override"))
+        return pd.DataFrame(columns=(*_PRICE_COLUMNS, "is_manual_override"))
 
     def _publication_columns(self, dataset_id: str) -> tuple[str, ...]:
-        if dataset_id == "analytics.fx_carry.history":
-            return _FX_CARRY_COLUMNS
-        if dataset_id == "bonds.issuance.calendar":
-            return _BOND_ISSUANCE_COLUMNS
-        if dataset_id == "commodity.futures_curves":
-            return _COMMODITY_COLUMNS
-        if dataset_id == "positioning.cot":
-            return _POSITIONING_COLUMNS
         return _ROW_COLUMNS
 
     def _create_staging_table(
@@ -368,7 +378,7 @@ class MariaDBMarketStore:
         version_cond = "AND (dp.dataset_version = :version_id OR dp.dataset_version IS NULL)" if version_id else ""
         cols = ", ".join([f"dp.{c}" for c in _ROW_COLUMNS])
         query = f"""
-            SELECT {cols}, dp.is_manual_override
+            SELECT {cols}
             FROM {target_table} dp
             WHERE dp.symbol IN ({symbols})
               AND dp.trade_date >= :start 
@@ -381,14 +391,14 @@ class MariaDBMarketStore:
         rows = result.mappings().all()
 
         if not rows:
-            return pd.DataFrame(columns=_ROW_COLUMNS), False
+            return pd.DataFrame(columns=_PRICE_COLUMNS), False
             
-        frame = pd.DataFrame(rows, columns=(*_ROW_COLUMNS, "is_manual_override"))
+        frame = pd.DataFrame(rows)
         frame = frame.drop_duplicates(subset=["symbol", "trade_date", "field"], keep="last")
-        is_manual_override = _single_manual_override(frame.pop("is_manual_override"))
+        is_manual_override = _single_manual_override(frame["is_manual_override"])
         
         frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="raise")
-        for column in _ROW_COLUMNS[3:8]:
+        for column in _PRICE_COLUMNS[3:8]:
             if column in frame.columns:
                 frame[column] = pd.to_numeric(frame[column], errors="coerce").astype("float64")
         if "volume" in frame.columns:
@@ -396,7 +406,12 @@ class MariaDBMarketStore:
             if not frame["volume"].isna().any():
                 frame["volume"] = frame["volume"].astype("int64")
 
-        return frame.reindex(columns=_ROW_COLUMNS), is_manual_override
+        ret_frame = frame.reindex(columns=_PRICE_COLUMNS).copy()
+        for requested_field in request.fields:
+            if requested_field not in ret_frame.columns and requested_field in ("value", "price", "net_position") and "close_price" in ret_frame.columns:
+                ret_frame[requested_field] = ret_frame["close_price"]
+
+        return ret_frame, is_manual_override
 
 
 def _publication_rows(frame: pd.DataFrame, batch: CanonicalBatch) -> list[dict[str, object]]:

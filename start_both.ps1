@@ -3,8 +3,7 @@ $env:OPENAI_API_KEY = "sk-9c32dfc4b36f4047b8a8d6c5927c1d2a"
 $env:MINIMAX_API_KEY = "sk-9c32dfc4b36f4047b8a8d6c5927c1d2a"
 $env:GROQ_API_KEY = "sk-9c32dfc4b36f4047b8a8d6c5927c1d2a"
 $env:GEMINI_API_KEY = "sk-9c32dfc4b36f4047b8a8d6c5927c1d2a"
-$env:DB_PASSWORD = ""
-$env:DB_USER = ""
+
 
 $logDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 

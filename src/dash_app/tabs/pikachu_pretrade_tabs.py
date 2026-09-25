@@ -66,7 +66,7 @@ def _create_positioning_layout():
                             dbc.Button("🔄 Fetch COT Data", id="pos-fetch-btn", color="primary", className="mt-4")
                         ], width=3)
                     ], className="mb-3"),
-                    dcc.Loading(html.Div(children=fetch_pos_heatmap(0, ["EUR", "JPY", "GBP", "AUD", "CAD", "CHF"]), id="pos-heatmap-output"))
+                    dcc.Loading(html.Div(id="pos-heatmap-output"))
                 ], className="p-3")
             ]),
             dbc.Tab(label="📈 Time Series", tab_id="positioning-timeseries-tab", children=[

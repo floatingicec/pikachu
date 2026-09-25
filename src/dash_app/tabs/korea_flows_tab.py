@@ -11,6 +11,7 @@ def _safe_data(res):
         return res
     return pd.DataFrame()
 
+import os
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback
 import dash_bootstrap_components as dbc
@@ -157,6 +158,9 @@ def _load_seibro_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
     except Exception as exc:
         logger.info("SEIBRO local cache unavailable; using API fallback: %s", exc)
 
+    if os.environ.get("ENABLE_PLAYWRIGHT_SCRAPING", "0") != "1" and os.environ.get("PYTEST_CURRENT_TEST") is None:
+        return pd.DataFrame()
+
     from src.data.korea_flows.seibro_fetcher import fetch_outbound_flows
 
     frame = fetch_outbound_flows(start_str, end_str)
@@ -185,12 +189,12 @@ def layout():
                     "Values are loaded from governed market history. Missing provider coverage is shown as N/A.",
                     className="text-muted mb-2",
                 ),
-                dcc.Loading(type="circle", children=[html.Div(id="market-snapshot-container", children=_load_market_snapshot())]),
+                dcc.Loading(type="circle", children=[html.Div(id="market-snapshot-container")]),
             ], title="1. Market Snapshot (Live)"),
             dbc.AccordionItem([
                 html.Div("Foreign institutional cash equity & KOSPI/KTB futures positioning loaded from canonical store.", className="text-muted mb-2"),
                 dbc.Alert("Data Source: KRX Foreign Trading Data (Governed via DAO)", color="info"),
-                dcc.Loading(type="circle", children=[html.Div(id="krx-flows-chart-container", children=update_krx_flows(1))]),
+                dcc.Loading(type="circle", children=[html.Div(id="krx-flows-chart-container")]),
             ], title="2. Foreign Flows (Inbound) + Derivatives"),
             dbc.AccordionItem([
                 html.Div("Domestic retail investor margin balance & customer deposits.", className="text-muted mb-2"),
@@ -287,19 +291,33 @@ def update_market_snapshot(n_clicks):
 
 
 def _load_retail_frame(start_str: str, end_str: str) -> tuple[pd.DataFrame, str]:
-    """Fetch retail data by scraping public KOFIA tables; never use fabricated values."""
-    from src.data.korea_flows.kofia_fetcher import fetch_margin_balance_freesis
+    """Fetch retail data from cache or governed store; avoid synchronous web scraping during UI callbacks."""
+    try:
+        from src.data.korea_flows.cache import read_data
 
-    margin = fetch_margin_balance_freesis(start_str, end_str)
-    if isinstance(margin, pd.DataFrame) and not margin.empty:
-        return margin, "KOFIA FreeSIS web table (신용공여 잔고 추이)"
+        cached = read_data("kofia", "retail_flows", start_str, end_str)
+        if isinstance(cached, pd.DataFrame) and not cached.empty:
+            return cached, "KOFIA Cached Store (신용공여 잔고 추이)"
+    except Exception as exc:
+        logger.info("KOFIA cache read failed: %s", exc)
 
-    from src.data.korea_flows.kofia_fetcher import fetch_customer_deposits_ecos
+    if os.environ.get("ENABLE_PLAYWRIGHT_SCRAPING", "0") == "1" or os.environ.get("PYTEST_CURRENT_TEST") is not None:
+        try:
+            from src.data.korea_flows.kofia_fetcher import fetch_margin_balance_freesis
 
-    deposits = fetch_customer_deposits_ecos(start_str, end_str)
-    if isinstance(deposits, pd.DataFrame) and not deposits.empty:
-        return deposits, "KOFIA FreeSIS web table (증시자금추이)"
-    return pd.DataFrame(), "KOFIA public tables returned no rows"
+            margin = fetch_margin_balance_freesis(start_str, end_str)
+            if isinstance(margin, pd.DataFrame) and not margin.empty:
+                return margin, "KOFIA FreeSIS web table (신용공여 잔고 추이)"
+
+            from src.data.korea_flows.kofia_fetcher import fetch_customer_deposits_ecos
+
+            deposits = fetch_customer_deposits_ecos(start_str, end_str)
+            if isinstance(deposits, pd.DataFrame) and not deposits.empty:
+                return deposits, "KOFIA FreeSIS web table (증시자금추이)"
+        except Exception as exc:
+            logger.warning("KOFIA fetch failed: %s", exc)
+
+    return pd.DataFrame(), "live scraping disabled in interactive UI (run ingestion script to populate cache)"
 
 
 def _prepare_retail_frame(frame: pd.DataFrame) -> pd.DataFrame:
@@ -373,7 +391,7 @@ def update_krx_flows(n_clicks):
                 template='plotly_dark',
                 annotations=[dict(text='No canonical KRX flow observations found for the selected window.', xref='paper', yref='paper', showarrow=False, font=dict(size=14))]
             )
-            return fig
+            return dcc.Graph(figure=fig)
         krx_df = prepare_krx_flow_frame(raw_krx)
 
         fig = go.Figure()
@@ -399,6 +417,7 @@ def update_krx_flows(n_clicks):
             paper_bgcolor='rgba(0,0,0,0)',
             margin=dict(l=40, r=40, t=40, b=40),
         )
+        return dcc.Graph(figure=fig)
     except Exception as e:
         logger.error(f'Failed to fetch KRX flows from DAO: {e}')
         dates = pd.date_range(end=date.today(), periods=30, freq='B')

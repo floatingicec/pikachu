@@ -32,6 +32,18 @@ from .trading import SQLTradingRepository, TradingService
 
 _PROJECT_ROOT = Path(__file__).parents[3]
 
+try:
+    from dotenv import load_dotenv
+    for _env_candidate in [".env", "config/.env", "../.env", "../../.env"]:
+        _env_path = _PROJECT_ROOT / _env_candidate
+        if _env_path.exists():
+            load_dotenv(str(_env_path), override=True)
+            break
+    else:
+        load_dotenv(override=True)
+except ImportError:
+    pass
+
 
 @dataclass(frozen=True)
 class UnifiedDAOSettings:

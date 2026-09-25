@@ -1,10 +1,7 @@
 # -*- coding: utf-8 -*-
 import importlib
-import os
-import sys
-
-from dash import Input, Output, html
-from src.dash_app.app import app
+import logging
+from dash import Input, Output, html, callback
 
 
 TAB_MAP = {
@@ -60,30 +57,51 @@ TAB_MAP = {
     "/agents": "tagents_tab",
     "/xva": "xva_tab",
 }
-tab_map = TAB_MAP
 
-
-@app.callback(
+@callback(
     Output("page-content", "children"),
     Input("url", "pathname"),
     prevent_initial_call=False,
 )
 def display_page(pathname):
-    if not pathname or pathname == "/":
-        from src.dash_app.tabs.home_tab import layout
-        return layout() if callable(layout) else layout
+    pathname = (pathname or "/").strip()
+    if pathname != "/":
+        pathname = pathname.rstrip("/")
+    if pathname in ("/home", ""):
+        pathname = "/"
 
-    tab_map = TAB_MAP
-
-    module_name = tab_map.get(pathname)
-    if module_name:
+    if pathname == "/":
         try:
-            module = importlib.import_module(f"src.dash_app.tabs.{module_name}")
-            layout = getattr(module, "layout", None)
-            if layout is None:
-                return html.Div(f"Error loading {module_name}: missing layout")
+            from src.dash_app.tabs.home_tab import layout
             return layout() if callable(layout) else layout
         except Exception as e:
-            return html.Div(f"Error loading {module_name}: {e}")
+            return html.Div(f"Error loading home tab: {e}")
+    
+    mod_name = TAB_MAP.get(pathname)
+    if mod_name:
+        try:
+            module = importlib.import_module(f"src.dash_app.tabs.{mod_name}")
+            layout = getattr(module, "layout", None)
+            if layout is None:
+                return html.Div(f"Error: {mod_name} layout missing.")
+            return layout() if callable(layout) else layout
+        except Exception as e:
+            logging.error(f"Error loading {mod_name}: {e}")
+            return html.Div(f"Error: {e}")
 
     return html.Div(f"404 - Page {pathname} not found")
+
+
+@callback(
+    Output("sidebar-accordion", "value"),
+    Input("url", "pathname"),
+    prevent_initial_call=False,
+)
+def update_sidebar_active(pathname):
+    from src.dash_app.layout import PATH_TO_GROUP
+    pathname = (pathname or "/").strip()
+    if pathname != "/":
+        pathname = pathname.rstrip("/")
+    return PATH_TO_GROUP.get(pathname, "equities")
+
+

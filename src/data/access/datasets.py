@@ -328,7 +328,7 @@ _DATASET_QUERIES = {
     "fx.bfix.snapshot": """
         SELECT currency, f043_base_price, f193_curr_price, is_ndf_fallback
         FROM bfix_prices
-        WHERE date = :target_date
+        WHERE bfix_date = :target_date
         ORDER BY currency
     """,
     "macro.taylor.inputs.latest_all": """
@@ -539,14 +539,14 @@ class SQLDatasetRepository:
         ]
         with self._engine.begin() as connection:
             connection.execute(
-                text("DELETE FROM bfix_prices WHERE date = :target_date"),
+                text("DELETE FROM bfix_prices WHERE bfix_date = :target_date"),
                 {"target_date": request.target_date},
             )
             connection.execute(
                 text(
                     """
                     INSERT INTO bfix_prices
-                        (date, currency, f043_base_price, f193_curr_price,
+                        (bfix_date, currency, f043_base_price, f193_curr_price,
                          is_ndf_fallback)
                     VALUES
                         (:target_date, :currency, :f043_base_price,

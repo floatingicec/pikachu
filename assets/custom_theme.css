@@ -44,8 +44,179 @@ body {
 }
 
 /* ==========================================================================
-   Full Dash Dropdown (React-Select) Dark Theme & High Contrast Overrides
+   Full Dash Dropdown (Legacy React-Select & Modern Dash 4+ Radix Dropdown)
+   Dark Theme & High Contrast Overrides
    ========================================================================== */
+
+/* Modern Dash (Dash 4+) CSS Variable Overrides for Dropdowns & Inputs */
+:root {
+    --Dash-Fill-Inverse-Strong: #141419 !important;
+    --Dash-Fill-Inverse-strong: #141419 !important;
+    --Dash-Text-Primary: #f8fafc !important;
+    --Dash-Text-Strong: #f8fafc !important;
+    --Dash-Text-Weak: #cbd5e1 !important;
+    --Dash-Text-Disabled: #64748b !important;
+    --Dash-Stroke-Strong: #334155 !important;
+    --Dash-Stroke-Weak: #1e293b !important;
+    --Dash-Fill-Primary-Hover: #1e293b !important;
+    --Dash-Fill-Primary-Active: #2563eb !important;
+    --Dash-Fill-Interactive-Strong: #38bdf8 !important;
+    --Dash-Fill-Interactive-Weak: #1e293b !important;
+    --Dash-Fill-Disabled: #334155 !important;
+    --Dash-Shading-Strong: rgba(0, 0, 0, 0.7) !important;
+    --Dash-Shading-Weak: rgba(0, 0, 0, 0.4) !important;
+}
+
+/* Modern Dash 4+ (.dash-dropdown, .dash-dropdown-content, .dash-options-list) */
+.dash-dropdown {
+    background-color: #141419 !important;
+    border: 1px solid #334155 !important;
+    border-radius: 6px !important;
+    color: #f8fafc !important;
+}
+
+.dash-dropdown:hover,
+.dash-dropdown:focus {
+    border-color: #38bdf8 !important;
+}
+
+.dash-dropdown-trigger {
+    background-color: #141419 !important;
+    color: #f8fafc !important;
+}
+
+.dash-dropdown-value,
+.dash-dropdown-value-item,
+.dash-dropdown-value-item span {
+    color: #f8fafc !important;
+    font-weight: 500 !important;
+}
+
+.dash-dropdown-placeholder {
+    color: #94a3b8 !important;
+}
+
+.dash-dropdown-value-count {
+    background-color: #1e293b !important;
+    color: #38bdf8 !important;
+    border: 1px solid #334155 !important;
+}
+
+.dash-dropdown-trigger-icon {
+    color: #94a3b8 !important;
+    fill: #94a3b8 !important;
+}
+
+.dash-dropdown-clear {
+    color: #94a3b8 !important;
+}
+
+.dash-dropdown-clear:hover {
+    color: #ef4444 !important;
+}
+
+/* Popover Content & Options List */
+.dash-dropdown-content {
+    background-color: #141419 !important;
+    border: 1px solid #334155 !important;
+    border-radius: 8px !important;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.8) !important;
+    color: #f8fafc !important;
+    z-index: 99999 !important;
+}
+
+.dash-dropdown-search-container {
+    background-color: #0f172a !important;
+    border: 1px solid #334155 !important;
+}
+
+.dash-dropdown-search {
+    color: #f8fafc !important;
+}
+
+.dash-dropdown-search::placeholder {
+    color: #94a3b8 !important;
+}
+
+.dash-dropdown-actions {
+    background-color: #0f172a !important;
+    border-color: #334155 !important;
+}
+
+.dash-dropdown-action-button {
+    color: #38bdf8 !important;
+}
+
+.dash-dropdown-action-button:hover {
+    color: #ffffff !important;
+}
+
+.dash-options-list {
+    background-color: #141419 !important;
+}
+
+.dash-options-list-option {
+    background-color: #141419 !important;
+    color: #f8fafc !important;
+    box-shadow: 0 -1px 0 0 #27272a inset !important;
+    transition: background-color 0.15s ease, color 0.15s ease !important;
+}
+
+.dash-options-list-option .dash-options-list-option-text,
+.dash-options-list-option .dash-options-list-option-text span {
+    color: #f8fafc !important;
+    font-size: 0.9rem !important;
+}
+
+.dash-options-list-option:hover,
+.dash-options-list-option:focus-within {
+    background-color: #1e293b !important;
+}
+
+.dash-options-list-option:hover .dash-options-list-option-text,
+.dash-options-list-option:hover .dash-options-list-option-text span,
+.dash-options-list-option:focus-within .dash-options-list-option-text,
+.dash-options-list-option:focus-within .dash-options-list-option-text span {
+    color: #38bdf8 !important;
+    font-weight: 600 !important;
+}
+
+.dash-options-list-option.selected {
+    background-color: #1e293b !important;
+}
+
+.dash-options-list-option.selected .dash-options-list-option-text,
+.dash-options-list-option.selected .dash-options-list-option-text span {
+    color: #00e5ff !important;
+    font-weight: 600 !important;
+}
+
+/* Mantine Select Dropdowns (dmc.Select) */
+.mantine-Select-dropdown,
+.mantine-Select-popover,
+.m_3943e498,
+.m_8fb7ebe7 {
+    background-color: #141419 !important;
+    border: 1px solid #334155 !important;
+    color: #f8fafc !important;
+}
+
+.mantine-Select-option,
+.mantine-Select-item,
+[data-combobox-option] {
+    background-color: #141419 !important;
+    color: #f8fafc !important;
+}
+
+.mantine-Select-option:hover,
+.mantine-Select-option[data-hovered],
+[data-combobox-option]:hover,
+[data-combobox-option][data-combobox-selected] {
+    background-color: #1e293b !important;
+    color: #38bdf8 !important;
+}
+
+/* Legacy Dash Dropdown (React-Select v1/v2) */
 .Select-control, .dash-dropdown .Select-control {
     background-color: #141419 !important;
     border: 1px solid #334155 !important;

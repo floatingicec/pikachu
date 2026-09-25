@@ -83,7 +83,7 @@ def layout():
         html.P("Real-time threshold breach monitoring and playbook suggestions based on the 7-pillar macro composite."),
         html.Hr(),
         dbc.Button("Run Analysis", id="macro-alert-refresh", color="primary", className="mb-4"),
-        html.Div(id="macro-alert-content", children=update_macro_alert(0))
+        dcc.Loading(html.Div(id="macro-alert-content"))
     ])
 
 @app.callback(

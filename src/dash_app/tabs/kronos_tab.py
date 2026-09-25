@@ -57,7 +57,6 @@ MODEL_OPTIONS = {
 
 
 def layout():
-    initial_forecast = run_ai_forecast(0, 'EURUSD Curncy', 'chronos-bolt', 'bolt-tiny', 250, 15, 1.0, 3)
     return dbc.Container([
         html.H2('🤖 AI Time-Series & Foundation Model Forecasts', className='mb-2 text-primary'),
         html.P(
@@ -90,7 +89,7 @@ def layout():
             ]),
             dbc.Button('🚀 Generate AI Forecast', id='generate-kronos-btn', color='primary', className='mt-4 w-100')
         ]), className='mb-4 shadow-sm'),
-        dcc.Loading([html.Div(initial_forecast, id='kronos-output-container')])
+        dcc.Loading([html.Div(id='kronos-output-container')])
     ], fluid=True, className='mt-3')
 
 
@@ -115,7 +114,7 @@ def update_model_options(engine_type):
     State('kronos-predict', 'value'),
     State('kronos-temp', 'value'),
     State('kronos-samples', 'value'),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict_days, temperature, samples):
     if not ticker:

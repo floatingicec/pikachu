@@ -27,6 +27,8 @@ REVIEW_COLUMNS = CANDIDATE_COLUMNS + [
     "Signal Name",
 ]
 
+from src.dashboard.engines.rates_rv_engine import RatesRVEngine
+
 class TradeIdeaFunnelEngine:
     CANDIDATE_COLUMNS = CANDIDATE_COLUMNS
     REVIEW_COLUMNS = REVIEW_COLUMNS
@@ -438,7 +440,6 @@ class TradeIdeaFunnelEngine:
             
         # 2. Rates RV
         try:
-            from src.risk.rates_rv_engine import RatesRVEngine
             import src.core.config_ideas as cfg
             engine = RatesRVEngine()
             for currency, curve_key in [("USD", "USD-IRS"), ("EUR", "EUR-IRS"), ("HKD", "HKD-OIS")]:

@@ -42,7 +42,7 @@ def layout():
             dbc.Tab(label='Strategy Builder', tab_id='tab-strat'),
             dbc.Tab(label='Cross-Asset Vol', tab_id='tab-cross')
         ], id='vl-tabs', active_tab='tab-surf'),
-        html.Div(id='vl-tab-content', children=render_tab('tab-surf') if HAS_VOLLAB else html.Div(), className='mt-4')
+        dcc.Loading(html.Div(id='vl-tab-content', className='mt-4'))
     ])
 
 @app.callback(Output('vl-tab-content', 'children'), Input('vl-tabs', 'active_tab'))

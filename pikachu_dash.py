@@ -11,7 +11,7 @@ except ImportError:  # pragma: no cover - deployment may provide env directly
 # commonly started directly with this module, so relying on another entrypoint
 # to load `.env` leaves configured database credentials invisible at runtime.
 if load_dotenv is not None:
-    load_dotenv(Path(__file__).resolve().with_name(".env"))
+    load_dotenv(Path(__file__).resolve().with_name(".env"), override=True)
 
 warnings.filterwarnings(
     "ignore",

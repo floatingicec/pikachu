@@ -1,5 +1,5 @@
 {
-  "council_timestamp": "2026-09-20T21:04:07.095144Z",
+  "council_timestamp": "2026-09-22T14:18:36.501463Z",
   "protocols": {
     "Protocol_A_Rates_Curves": {
       "status": "PASS",
@@ -17,7 +17,7 @@
         {
           "check": "Par Swap Rate Calibration & Zero NPV at Par",
           "passed": true,
-          "detail": "5Y Par Rate: 4.5922%, Fixed=Par NPV: $0.00, DV01: $5000.00"
+          "detail": "5Y Par Rate: 4.5536%, Fixed=Par NPV: $0.00, DV01: $5000.00"
         },
         {
           "check": "DV01 Scaling Accuracy ($10M 5Y IRS Calibrated to $10k/bp)",
@@ -147,7 +147,7 @@
         {
           "check": "UI Server Response Latency Benchmark (< 300ms on 127.0.0.1 loopback)",
           "passed": true,
-          "detail": "Initial page fetch latency: 190.8ms, Status: 200, Size: 12,699 bytes"
+          "detail": "Initial page fetch latency: 22.0ms, Status: 200, Size: 13,411 bytes"
         },
         {
           "check": "Full Platform Browser Discovery & Zero Dash Errors",

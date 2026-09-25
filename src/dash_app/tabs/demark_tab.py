@@ -23,7 +23,7 @@ def layout():
         ], className="mb-4"),
         
         dcc.Loading([
-            html.Div(compute_demark(0, DeMarkEngine.PAIRS[0]), id="demark-output-container")
+            html.Div(id="demark-output-container")
         ])
     ], fluid=True, className="mt-4")
 
@@ -31,7 +31,8 @@ def layout():
 @callback(
     Output("demark-output-container", "children"),
     Input("demark-refresh-btn", "n_clicks"),
-    State("demark-pair-select", "value")
+    State("demark-pair-select", "value"),
+    prevent_initial_call=False
 )
 def compute_demark(n_clicks, pair):
     pair = pair or (DeMarkEngine.PAIRS[0] if hasattr(DeMarkEngine, 'PAIRS') and DeMarkEngine.PAIRS else "USDJPY Curncy")

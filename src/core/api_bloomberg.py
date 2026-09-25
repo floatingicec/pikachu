@@ -6,17 +6,15 @@ Created on Fri Jul 31 14:24:09 2020
 """
 
 try:
-    import blpapi
-    import pdblp
+    from xbbg import blp
     HAS_BLP = True
 except ImportError:
-    blpapi = None
-    pdblp = None
+    blp = None
     HAS_BLP = False
 
 import pandas as pd
 import numpy as np
-# Dynamic patch for NumPy 2.0 compatibility with pdblp library
+# Dynamic patch for NumPy compatibility
 if not hasattr(np, "NaN"):
     np.NaN = np.nan
 
@@ -228,31 +226,11 @@ def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
         overrides = []
     field_ = _as_list(field_)
     tickers_ = _as_list(tickers_)
-    field = list(dict.fromkeys(field_))
-    tickers = list(dict.fromkeys(tickers_))
     try:
-        con = get_connection(timeout=30000)
-        if con is None:
-            raise BloombergUnavailable("Bloomberg connection is unavailable.")
-        with _bbg_io_lock:
-            quotes = con.ref(tickers,field,ovrds=overrides)
-        quotes = quotes.set_index('ticker')
-        r = quotes.pivot(columns='field',values='value')[field]
-        r = r.reindex(tickers)
-        if len(r.columns) > 1:
-            r = r[field_]   # rearrange col names
-        return r
+        return blp.bdp(tickers_, field_)
     except Exception as e:
-        logger.error("bw: bdp error")
-        logger.error(e)
-        # Only mark connection as failed if it's not a query-specific ValueError (like Unknown security or empty)
-        if not isinstance(e, ValueError):
-            global _bloomberg_failed
-            _bloomberg_failed = True
-        close_connection()  # Always close connection to prevent dirty state leakage
+        logger.error("bw: bdp error: %s", e)
         if raise_errors:
-            if isinstance(e, BloombergError):
-                raise
             raise BloombergQueryError(str(e)) from e
         return pd.DataFrame()
     
@@ -260,52 +238,23 @@ def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
 #bdh 
 def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=None, *, raise_errors=False):
     """
-    Compatibility facade for the provider-owned Bloomberg BDH client.
+    Compatibility facade for the provider-owned Bloomberg BDH client using xbbg.
     """
     if date1 is None:
         date1 = dt.datetime.now()-dt.timedelta(days=365)
     if date2 is None:
         date2 = dt.datetime.now()
-    if overrides is None:
-        overrides = []
-    if elements is None:
-        elements = []
-        
-    from src.data.access.providers.bloomberg import (
-        BloombergQueryFailure,
-        BloombergSessionUnavailable,
-        LegacyBloombergHistoryClient,
-    )
-
-    client = LegacyBloombergHistoryClient(
-        connection_factory=get_connection,
-        io_lock=_bbg_io_lock,
-    )
+    
     try:
-        logger.info(f"Fetching {tickers_} from Live Bloomberg API...")
-        return client.bdh(
+        logger.info(f"Fetching {tickers_} from xbbg...")
+        return blp.bdh(
             tickers_,
             field,
-            date1,
-            date2,
-            ovrds=overrides,
-            elms=elements,
-            longdata=False,
-            dates=dates,
+            start_date=date1,
+            end_date=date2,
         )
-    except BloombergSessionUnavailable as e:
-        logger.error("bw: bdh error")
-        logger.error(e)
-        global _bloomberg_failed
-        _bloomberg_failed = True
-        close_connection()
-        if raise_errors:
-            raise BloombergUnavailable(str(e)) from e
-        return pd.DataFrame()
-    except BloombergQueryFailure as e:
-        logger.error("bw: bdh error")
-        logger.error(e)
-        close_connection()
+    except Exception as e:
+        logger.error("bw: bdh error: %s", e)
         if raise_errors:
             raise BloombergQueryError(str(e)) from e
         return pd.DataFrame()
@@ -405,10 +354,7 @@ def bdbars(tickers_,date1,date2,barsize=5,timezone='Asia/Singapore'):
     return quotes
 
 def bulkref(tickers_,field,ovrds=None):
-    con = get_connection(timeout=8000)
-    with _bbg_io_lock:
-        bkref = con.bulkref(tickers_,field,ovrds)
-    return bkref
+    return blp.bds(tickers_, field)
 
 def beqs(namew="Core Capital Ratios",screen_typew="GLOBAL",optionw={"Group": "General"}):
     if bq is not None and hasattr(bq, 'beqs'):

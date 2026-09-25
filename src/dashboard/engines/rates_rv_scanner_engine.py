@@ -117,7 +117,7 @@ class RatesRVScannerEngine:
     ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         """Load cached curves and return statistics, carry/roll, and candidates."""
         from src.dashboard.curve_cache_manager import get_curve_history
-        from src.risk.rates_rv_engine import RatesRVEngine
+        from src.dashboard.engines.rates_rv_engine import RatesRVEngine
 
         end_date = dt.date.today()
         start_date = end_date - dt.timedelta(days=max(lookback * 3, 120))

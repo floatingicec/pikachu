@@ -119,7 +119,7 @@ def layout():
         dbc.Button("🔄 Calculate Index", id="cfets-refresh-btn", color="primary", className="mb-4"),
         
         dcc.Loading([
-            html.Div(id="cfets-output-container", children=compute_cfets(1))
+            html.Div(id="cfets-output-container")
         ])
     ], fluid=True, className="mt-4")
 

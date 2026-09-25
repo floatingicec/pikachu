@@ -136,9 +136,13 @@ class SwapPricer:
         maturity_years: int,
         currency: str = "USD",
         as_of_date: Optional[datetime.date] = None,
+        par_rate: Optional[float] = None,
     ) -> Dict:
         """Prices a vanilla fixed-vs-floating IRS."""
-        par_rate_raw = self.get_par_rate(maturity_years, currency, as_of_date=as_of_date)
+        if par_rate is not None:
+            par_rate_raw = par_rate
+        else:
+            par_rate_raw = self.get_par_rate(maturity_years, currency, as_of_date=as_of_date)
         par_rate_dec = par_rate_raw if par_rate_raw < 0.20 else par_rate_raw / 100.0
         fixed_rate_dec = fixed_rate if fixed_rate < 0.20 else fixed_rate / 100.0
 

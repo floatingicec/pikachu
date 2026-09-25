@@ -44,7 +44,7 @@ def layout():
             ])
         ], className="mb-4 bg-dark border-secondary"),
         
-        dcc.Loading(html.Div(evaluate_trade(0, "EURUSD Curncy", "bullish", 1.15, 90), id="te-output", className="mt-4"))
+        dcc.Loading(html.Div(id="te-output", className="mt-4"))
     ], fluid=True, className="mt-4")
 
 @callback(

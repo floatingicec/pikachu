@@ -38,9 +38,7 @@ def _benchmark_positions(portfolio_id="PORT-GLOBAL-001"):
     ])
 
 def layout():
-    init_ports = engine.get_portfolios()
-    if init_ports is None or init_ports.empty:
-        init_ports = _benchmark_portfolios()
+    init_ports = _benchmark_portfolios()
     port_opts = [{"label": row["name"], "value": row["portfolio_id"]} for _, row in init_ports.iterrows()]
     default_pid = port_opts[0]["value"] if port_opts else "PORT-GLOBAL-001"
 
@@ -67,7 +65,7 @@ def layout():
             dbc.Tab(label="AI Analyst", tab_id="tab-ai"),
         ], id="portfolio-tabs", active_tab="tab-blotter"),
         
-        dcc.Loading(html.Div(render_portfolio_content("tab-blotter", default_pid, 1), id="portfolio-tab-content", className="mt-4"))
+        dcc.Loading(html.Div(id="portfolio-tab-content", className="mt-4"))
     ])
 
 @app.callback(
@@ -85,7 +83,7 @@ def populate_portfolios(_):
 @app.callback(
     Output("portfolio-tab-content", "children"),
     [Input("portfolio-tabs", "active_tab"), Input("portfolio-select", "value"), Input("portfolio-refresh-btn", "n_clicks")],
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def render_portfolio_content(active_tab, portfolio_id, n_clicks):
     if not portfolio_id:

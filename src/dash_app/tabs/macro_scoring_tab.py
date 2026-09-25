@@ -1,4 +1,3 @@
-from src.risk.regional_regime_detector import RegionalRegimeDetector
 import dash
 from dash import html, dcc, dash_table
 from dash.dependencies import Input, Output, State
@@ -153,6 +152,7 @@ def _get_cached_regional_regimes():
     if _REGIONAL_REGIMES_MEMO["data"] is not None and (now - _REGIONAL_REGIMES_MEMO["timestamp"]) < 600:
         return _REGIONAL_REGIMES_MEMO["data"]
 
+    from src.risk.regional_regime_detector import RegionalRegimeDetector
     detector = RegionalRegimeDetector()
     try:
         usa = detector.compute_region_regime("USA")

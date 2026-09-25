@@ -84,6 +84,7 @@ class UnifiedDAO:
         self.reference = _ReferenceNamespace(self)
         self.datasets = _DatasetNamespace(self)
         self.trading = _TradingNamespace(self)
+        self.macro = _MacroNamespace(self)
     def snapshot_context(self, context=None, *, policy=AccessPolicy.BACKTEST, knowledge_cutoff=None):
         from .context import snapshot_context as _ctx
         return _ctx(context, policy=policy, knowledge_cutoff=knowledge_cutoff)
@@ -457,6 +458,45 @@ class _TradingNamespace:
         request: PortfolioTradeRequest,
     ) -> DatasetPublishResult:
         return self._get_service().record_portfolio_trade(request)
+
+
+class _TaylorInputsNamespace:
+    """Taylor rule macro inputs accessor."""
+
+    __slots__ = ("_dao",)
+
+    def __init__(self, dao: UnifiedDAO) -> None:
+        self._dao = dao
+
+    def latest_all(self, *, region: str | None = None) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "macro.taylor.inputs.latest_all",
+            filters={"region": region} if region else {},
+        )
+
+    def history(self, *, country_code: str, start_date: date | str) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "macro.taylor.inputs.history",
+            filters={"country_code": country_code, "start_date": start_date},
+        )
+
+
+class _TaylorNamespace:
+    """Taylor rule macro models accessor."""
+
+    __slots__ = ("inputs",)
+
+    def __init__(self, dao: UnifiedDAO) -> None:
+        self.inputs = _TaylorInputsNamespace(dao)
+
+
+class _MacroNamespace:
+    """Macro indicators and models namespace."""
+
+    __slots__ = ("taylor",)
+
+    def __init__(self, dao: UnifiedDAO) -> None:
+        self.taylor = _TaylorNamespace(dao)
 
 
 __all__ = ["DAOComponents", "DataAccessConfigurationError", "UnifiedDAO"]

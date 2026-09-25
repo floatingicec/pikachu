@@ -66,8 +66,16 @@ To satisfy **Gate 2 (Economic & Institutional Meaningfulness)** and **Gate 3 (Pa
      - Auto-render warrant and CBBC sensitivity table with effective gearing, call/put moneyness, distance to knock-out barrier, and delta exposure.
 
 8. **`/trade-scanner` — Trade Scanner**
-   - **File**: `src/dash_app/tabs/trade_scanner_tab.py`
-   - **Remediation**:
+   - **File**: `src/dash_app/tabs/trade_scanner_tab.py`, `src/dashboard/engines/fx_scanner_engine.py`
+   - **Engine Architecture & Remediation**:
+     - Powered by `FXScannerEngine` with zero raw SQL through `dao.market.history`, `dao.datasets.load`, and `dao.reference.instruments`.
+     - **PBOC/CFETS Parity Alignment**: Integrates official fixing (`CNY F043 Curncy`), onshore/offshore spot (`USDCNY`, `USDCNH`), forward points (`USDCNHH1M`), and NDFs (`CCN+1M`) to compute basis differentials.
+     - **Instrument Canonical Deduplication**: Uses `dao.reference.resolve_canonical` to deduplicate alias inputs (e.g. `USD/JPY`, `USDJPY`, `USDJPY Curncy`) to exactly one trade idea per verified universe asset.
+     - **Gaussian Z-Score Distribution Validation**:
+       - Rejects unphysical outliers ($> 5\sigma$) and normalizes distribution scores.
+       - Vectorized rolling Z-score calculation with strict `min_periods` check, safely handling series standard deviations and flat-variance series without truth-value ambiguity.
+     - **Sub-Daily Timestamp Freshness**: Replaces naive date-only truncation with microsecond/hour timestamps (`pd.Timestamp.now()`), alerting `STALE_DATA_DETECTED` when data exceeds configured `max_staleness_hours`.
+     - **Modular Code Standard**: All engine methods decomposed to strictly $\le 50$ lines.
      - Auto-run cross-asset scan on mount with threshold `|z| >= 1.5` across G10 FX and Sovereign Rates.
      - Display populated AG Grid / DataTable showing instrument, z-score, 30D roll-down carry, signal direction, and recommended expression.
 
