@@ -21,20 +21,31 @@ def trigger_detached_restart(delay_seconds: float = 0.5) -> None:
     def _run():
         time.sleep(delay_seconds)
         try:
-            root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-            pika_cmd = os.path.join(root_dir, "pika.cmd")
-            if os.path.exists(pika_cmd):
-                cmd = [pika_cmd, "restart", "dash"]
+            if os.path.exists(r"U:\PythonN\pika.ps1"):
+                root_dir = r"U:\PythonN"
             else:
-                cmd = ["powershell", "-ExecutionPolicy", "Bypass", "-File", os.path.join(root_dir, "pika.ps1"), "restart", "dash"]
+                root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
-            DETACHED_FLAGS = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+            script = os.path.join(root_dir, "pika.ps1")
+            log_path = os.path.join(root_dir, "restart.log")
+            cmd = [
+                "powershell.exe",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-NoProfile",
+                "-Command",
+                f"& '{script}' restart dash *>> '{log_path}'",
+            ]
+            # CREATE_NO_WINDOW (0x08000000) provides powershell with a valid hidden console host.
+            # CREATE_NEW_PROCESS_GROUP (0x00000200) ensures the process survives parent Dash termination.
+            SPAWN_FLAGS = 0x08000000 | 0x00000200 if os.name == "nt" else 0
             subprocess.Popen(
                 cmd,
                 cwd=root_dir,
-                creationflags=DETACHED_FLAGS if os.name == "nt" else 0,
-                shell=True,
+                creationflags=SPAWN_FLAGS,
                 close_fds=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             )
             logger.info("Detached restart command launched successfully: %s", cmd)
         except Exception as e:
@@ -53,120 +64,148 @@ def render_restart_button() -> dmc.Button:
         color="red",
         size="xs",
         radius="sm",
-        styles={"root": {"paddingLeft": "8px", "paddingRight": "10px", "height": "28px"}},
+        style={"paddingLeft": "8px", "paddingRight": "10px", "height": "28px", "cursor": "pointer"},
     )
 
 
 def render_restart_modal() -> html.Div:
     """Renders the confirmation modal, stores, and reload timer."""
-    return html.Div([
-        dmc.Modal(
-            id="restart-modal",
-            title=dmc.Group([
-                DashIconify(icon="material-symbols:restart-alt", width=22, color="#fa5252"),
-                dmc.Text("Restart Dash Server", fw=700, size="md", c="red"),
-            ], gap="xs"),
-            opened=False,
-            closeOnClickOutside=True,
-            closeOnEscape=True,
-            withCloseButton=True,
-            centered=True,
-            styles={
-                "content": {"backgroundColor": "#1a1b1e", "border": "1px solid #2C2E33"},
-                "header": {"backgroundColor": "#1a1b1e", "borderBottom": "1px solid #2C2E33"},
-            },
-            children=[
-                html.Div(
-                    id="restart-modal-content",
-                    children=[
-                        dmc.Text(
-                            "Are you sure you want to restart the Dash application? "
-                            "This will restart the backend server process and reload all tabs, "
-                            "styles, and code changes from disk.",
-                            size="sm",
-                            c="#c1c2c5",
-                            mb="lg",
-                        ),
-                        dmc.Group([
-                            dmc.Button("Cancel", id="btn-cancel-restart", variant="default", size="sm"),
-                            dmc.Button("Restart Server", id="btn-confirm-restart", color="red", size="sm"),
-                        ], justify="flex-end", gap="sm"),
-                    ],
-                ),
-            ],
-        ),
-        dcc.Interval(id="restart-countdown-interval", interval=1000, disabled=True, n_intervals=0),
-        dcc.Store(id="restart-state-store", data={"status": "idle"}),
-        html.Div(id="restart-dummy-output", style={"display": "none"}),
-    ])
+    return html.Div(
+        id="restart-modal-container",
+        children=[
+            dmc.Modal(
+                id="restart-modal",
+                title=dmc.Group([
+                    DashIconify(icon="material-symbols:restart-alt", width=22, color="#fa5252"),
+                    dmc.Text("Restart Dash Server", fw=700, size="md", c="red"),
+                ], gap="xs"),
+                opened=False,
+                keepMounted=True,
+                zIndex=99999,
+                closeOnClickOutside=True,
+                closeOnEscape=True,
+                withCloseButton=True,
+                centered=True,
+                styles={
+                    "content": {"backgroundColor": "#1a1b1e", "border": "1px solid #2C2E33"},
+                    "header": {"backgroundColor": "#1a1b1e", "borderBottom": "1px solid #2C2E33"},
+                },
+                children=[
+                    html.Div(
+                        id="restart-modal-body-confirm",
+                        style={"display": "block"},
+                        children=[
+                            dmc.Text(
+                                "Are you sure you want to restart the Dash application? "
+                                "This will restart the backend server process and reload all tabs, "
+                                "styles, and code changes from disk.",
+                                size="sm",
+                                c="#c1c2c5",
+                                mb="lg",
+                            ),
+                            dmc.Group([
+                                dmc.Button("Cancel", id="btn-cancel-restart", variant="default", size="sm", style={"cursor": "pointer"}),
+                                dmc.Button("Restart Server", id="btn-confirm-restart", color="red", size="sm", style={"cursor": "pointer"}),
+                            ], justify="flex-end", gap="sm"),
+                        ],
+                    ),
+                    html.Div(
+                        id="restart-modal-body-loading",
+                        style={"display": "none"},
+                        children=[
+                            dmc.Stack([
+                                dmc.Group([
+                                    dmc.Loader(color="red", size="sm"),
+                                    dmc.Text("Restarting backend server...", fw=700, size="sm", c="red"),
+                                ], gap="sm"),
+                                dmc.Text(
+                                    "The server process is restarting. The browser will automatically reconnect and reload the page in a few seconds.",
+                                    size="xs",
+                                    c="dimmed",
+                                ),
+                                dmc.Progress(value=100, animated=True, color="red", size="sm", mt="sm"),
+                            ], gap="xs", py="md"),
+                        ],
+                    ),
+                ],
+            ),
+            dcc.Interval(id="restart-countdown-interval", interval=1000, disabled=True, n_intervals=0),
+            dcc.Store(id="restart-state-store", data={"status": "idle"}),
+            html.Div(id="restart-dummy-output", style={"display": "none"}),
+        ]
+    )
 
+
+# ---------------------------------------------------------------------------
+# Instant Client-Side Interactions for Open / Close & View Reset
+# ---------------------------------------------------------------------------
+
+clientside_callback(
+    """
+    function(n_clicks) {
+        if (!n_clicks) return window.dash_clientside.no_update;
+        return true;
+    }
+    """,
+    Output("restart-modal", "opened", allow_duplicate=True),
+    Input("btn-open-restart-modal", "n_clicks"),
+    prevent_initial_call=True,
+)
+
+clientside_callback(
+    """
+    function(n_clicks) {
+        if (!n_clicks) return window.dash_clientside.no_update;
+        return false;
+    }
+    """,
+    Output("restart-modal", "opened", allow_duplicate=True),
+    Input("btn-cancel-restart", "n_clicks"),
+    prevent_initial_call=True,
+)
+
+clientside_callback(
+    """
+    function(n_clicks) {
+        if (!n_clicks) return [window.dash_clientside.no_update, window.dash_clientside.no_update];
+        return [{'display': 'block'}, {'display': 'none'}];
+    }
+    """,
+    [
+        Output("restart-modal-body-confirm", "style", allow_duplicate=True),
+        Output("restart-modal-body-loading", "style", allow_duplicate=True),
+    ],
+    Input("btn-open-restart-modal", "n_clicks"),
+    prevent_initial_call=True,
+)
+
+
+# ---------------------------------------------------------------------------
+# Server-Side Trigger for Process Restart
+# ---------------------------------------------------------------------------
 
 @callback(
     [
-        Output("restart-modal", "opened"),
-        Output("restart-modal-content", "children"),
+        Output("restart-modal-body-confirm", "style", allow_duplicate=True),
+        Output("restart-modal-body-loading", "style", allow_duplicate=True),
         Output("restart-countdown-interval", "disabled"),
-        Output("restart-countdown-interval", "n_intervals"),
         Output("restart-state-store", "data"),
     ],
-    [
-        Input("btn-open-restart-modal", "n_clicks"),
-        Input("btn-cancel-restart", "n_clicks"),
-        Input("btn-confirm-restart", "n_clicks"),
-    ],
-    [State("restart-state-store", "data")],
+    Input("btn-confirm-restart", "n_clicks"),
     prevent_initial_call=True,
 )
-def manage_restart_modal(open_clicks, cancel_clicks, confirm_clicks, current_state):
-    import dash
-    ctx = dash.callback_context
-    if not ctx.triggered:
-        return no_update, no_update, no_update, no_update, no_update
+def handle_confirm_restart(n_clicks):
+    if not n_clicks:
+        return no_update, no_update, no_update, no_update
 
-    trigger_id = ctx.triggered[0]["prop_id"].split(".")[0]
+    logger.info("Restart confirmed from UI by user. Scheduling detached restart...")
+    trigger_detached_restart(delay_seconds=0.6)
+    return {"display": "none"}, {"display": "block"}, False, {"status": "restarting"}
 
-    if trigger_id == "btn-open-restart-modal":
-        # Reset to initial confirmation view
-        initial_view = [
-            dmc.Text(
-                "Are you sure you want to restart the Dash application? "
-                "This will restart the backend server process and reload all tabs, "
-                "styles, and code changes from disk.",
-                size="sm",
-                c="#c1c2c5",
-                mb="lg",
-            ),
-            dmc.Group([
-                dmc.Button("Cancel", id="btn-cancel-restart", variant="default", size="sm"),
-                dmc.Button("Restart Server", id="btn-confirm-restart", color="red", size="sm"),
-            ], justify="flex-end", gap="sm"),
-        ]
-        return True, initial_view, True, 0, {"status": "idle"}
 
-    elif trigger_id == "btn-cancel-restart":
-        return False, no_update, True, 0, {"status": "idle"}
-
-    elif trigger_id == "btn-confirm-restart":
-        # Trigger the detached background restart
-        trigger_detached_restart(delay_seconds=0.6)
-
-        loading_view = dmc.Stack([
-            dmc.Group([
-                dmc.Loader(color="red", size="sm"),
-                dmc.Text("Restarting backend server...", fw=700, size="sm", c="red"),
-            ], gap="sm"),
-            dmc.Text(
-                "The server process is restarting. The browser will automatically reconnect and reload the page in a few seconds.",
-                size="xs",
-                c="dimmed",
-            ),
-            dmc.Progress(id="restart-progress-bar", value=20, animated=True, color="red", size="sm", mt="sm"),
-        ], gap="xs", py="md")
-
-        return True, loading_view, False, 0, {"status": "restarting"}
-
-    return no_update, no_update, no_update, no_update, no_update
-
+# ---------------------------------------------------------------------------
+# Client-Side Auto-Reconnect & Page Reload
+# ---------------------------------------------------------------------------
 
 clientside_callback(
     """
@@ -175,9 +214,9 @@ clientside_callback(
             return window.dash_clientside.no_update;
         }
 
-        // Wait at least 3 intervals (3s) before polling
-        if (n_intervals >= 3) {
-            fetch('/_dash-layout', { method: 'GET', cache: 'no-cache' })
+        // Wait at least 4 intervals (4s) before attempting to reconnect
+        if (n_intervals >= 4) {
+            fetch('/_dash-layout?_=' + Date.now(), { method: 'GET', cache: 'no-cache' })
                 .then(function(response) {
                     if (response.ok) {
                         window.location.reload();
