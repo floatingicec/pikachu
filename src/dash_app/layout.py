@@ -1,4 +1,5 @@
 from src.dash_app.components.copilot_widget import render_copilot_widget
+from src.dash_app.components.restart_modal import render_restart_button, render_restart_modal
 from datetime import date, timedelta
 
 from dash import html, dcc, Input, Output, callback
@@ -224,7 +225,10 @@ def get_layout():
                     dmc.Title("Pikachu Command Center", order=3, c="yellow"),
                     html.Div(id="global-activity-indicator", style={"marginLeft": "15px"}),
                 ], align="center"),
-                html.Div(id="header-datafeed-status", style={"display": "flex", "gap": "6px", "alignItems": "center"}),
+                dmc.Group([
+                    html.Div(id="header-datafeed-status", style={"display": "flex", "gap": "6px", "alignItems": "center"}),
+                    render_restart_button(),
+                ], gap="md", align="center"),
             ], align="center", h="100%", justify="space-between"),
         ],
     )
@@ -240,6 +244,7 @@ def get_layout():
         dcc.Store(id="global-state", storage_type="session"),
         dcc.Store(id="copilot-ui-action-bus", data=None),
         html.Div(id="global-notifications"),
+        render_restart_modal(),
         dmc.MantineProvider(
             forceColorScheme="dark",
             theme={"primaryColor": "cyan"},

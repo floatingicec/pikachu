@@ -17,3 +17,10 @@ def test_render_restart_modal():
 
 def test_trigger_detached_restart_callable():
     assert callable(trigger_detached_restart)
+
+def test_layout_contains_restart_components():
+    from src.dash_app.layout import get_layout
+    root = get_layout()
+    assert "btn-open-restart-modal" in str(root)
+    assert "restart-modal" in str(root)
+
