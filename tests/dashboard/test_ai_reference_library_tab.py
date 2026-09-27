@@ -50,3 +50,14 @@ def test_filter_reference_projects_by_category():
 
     assert filtered
     assert {project["category"] for project in filtered} == {"Backtesting and Trading Engines"}
+
+
+def test_reference_library_contains_arcticdb():
+    projects = github_reference_projects()
+    arctic = next((project for project in projects if project["repository"] == "man-group/ArcticDB"), None)
+
+    assert arctic is not None
+    assert arctic["category"] == "Quant Data Infrastructure"
+    assert "DataHub" in arctic["fit_for_project"]
+    assert "DataFrame" in arctic["why_useful"]
+

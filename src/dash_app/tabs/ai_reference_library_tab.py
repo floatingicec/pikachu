@@ -139,6 +139,16 @@ _REFERENCE_PROJECTS = (
         "status": "Research acceleration reference",
     },
     {
+        "name": "ArcticDB",
+        "repository": "man-group/ArcticDB",
+        "url": "https://github.com/man-group/ArcticDB",
+        "category": "Quant Data Infrastructure",
+        "why_useful": "Man Group's high-performance, serverless DataFrame database built for storing and querying billions of rows of tick data, time series, and quant panels with point-in-time versioning.",
+        "borrowable_patterns": ["tick and panel DataFrame storage", "point-in-time time-series versioning", "C++ fast-path decompression", "S3/NVMe serverless quant database"],
+        "fit_for_project": "DataHub, canonical market store, high-frequency tick caching, and historical curve/bar data storage.",
+        "status": "Architecture reference",
+    },
+    {
         "name": "Awesome Systematic Trading",
         "repository": "gerrymanoim/awesome-systematic-trading",
         "url": "https://github.com/gerrymanoim/awesome-systematic-trading",

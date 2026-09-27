@@ -34,6 +34,9 @@
 - [ ] **Asynchronous Data Fetching Migration**: Decouple data fetching from UI rendering in Dash callbacks to implement an asynchronous provider-consumer model. Use 'Long Callbacks' or dcc.Store hydration patterns to ensure the UI renders immediately with 'Fetching...' states, preventing browser freezes during heavy API calls (e.g., Bloomberg/Wind).
 - [ ] **OpenBB & AkShare Governed Public Data Fallback Pipeline**:
   - *Context*: Integrate OpenBB Platform (`openbb`) and AkShare (`akshare`) as automated fallback data providers within `dao.market.history` and `dao.datasets`. When local Bloomberg terminal sessions (`port 8194`) or Wind sessions are disconnected/offline, transparently fetch free public macro and market series (FRED, Treasury yields, PBOC rates, Stock Connect flows) without throwing `DEGRADED` errors or stalling the UI.
+- [ ] **ArcticDB High-Performance Quantitative Data Store Evaluation**:
+  - *Context*: Evaluate Man Group's `arcticdb` (serverless DataFrame database on S3/NVMe) for historical tick-level quotes, multi-currency curve object caching, and high-frequency time-series panels to reduce MariaDB / SQLite query latency and provide native point-in-time data versioning.
+
 
 ## Strategy & Backtesting
 - [x] **Upgrade Backtesting Engine to QuantLib Standards**

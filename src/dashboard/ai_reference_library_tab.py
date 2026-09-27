@@ -158,6 +158,21 @@ _REFERENCE_PROJECTS: tuple[dict[str, Any], ...] = (
         "status": "Research acceleration reference",
     },
     {
+        "name": "ArcticDB",
+        "repository": "man-group/ArcticDB",
+        "url": "https://github.com/man-group/ArcticDB",
+        "category": "Quant Data Infrastructure",
+        "why_useful": "Man Group's high-performance, serverless DataFrame database built for storing and querying billions of rows of tick data, time series, and quant panels with point-in-time versioning.",
+        "borrowable_patterns": [
+            "tick and panel DataFrame storage",
+            "point-in-time time-series versioning",
+            "C++ fast-path decompression",
+            "S3/NVMe serverless quant database",
+        ],
+        "fit_for_project": "DataHub, canonical market store, high-frequency tick caching, and historical curve/bar data storage.",
+        "status": "Architecture reference",
+    },
+    {
         "name": "Awesome Systematic Trading",
         "repository": "gerrymanoim/awesome-systematic-trading",
         "url": "https://github.com/gerrymanoim/awesome-systematic-trading",
@@ -239,7 +254,7 @@ def render_ai_reference_library_tab() -> None:
     selected_category = st.selectbox("Category", ["All", *categories], key="ai_reference_category")
     filtered = filter_reference_projects(projects, category=selected_category)
 
-    st.dataframe(pd.DataFrame(_table_rows(filtered)), width="stretch", hide_index=True)
+    st.dataframe(pd.DataFrame(_table_rows(filtered)), use_container_width=True, hide_index=True)
 
     st.markdown("#### Reference Notes")
     for project in filtered:
@@ -250,3 +265,4 @@ def render_ai_reference_library_tab() -> None:
             for pattern in project["borrowable_patterns"]:
                 st.markdown(f"- {pattern}")
             st.link_button("Open GitHub repository", project["url"])
+
