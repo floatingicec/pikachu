@@ -38,6 +38,9 @@ __all__ = [
     "PortfolioBacktester",
     "EventStudyEngine",
     "RatesRVBacktester",
+    "calculate_swap_annuity",
+    "calculate_swap_dv01",
+    "calculate_notional_for_target_dv01",
 ]
 
 
@@ -69,6 +72,9 @@ _LAZY_EXPORTS = {
     "PortfolioBacktester": (".portfolio_backtester", "PortfolioBacktester"),
     "EventStudyEngine": (".event_study_engine", "EventStudyEngine"),
     "RatesRVBacktester": (".rates_rv_backtester", "RatesRVBacktester"),
+    "calculate_swap_annuity": (".rates_rv_backtester", "calculate_swap_annuity"),
+    "calculate_swap_dv01": (".rates_rv_backtester", "calculate_swap_dv01"),
+    "calculate_notional_for_target_dv01": (".rates_rv_backtester", "calculate_notional_for_target_dv01"),
 }
 
 
