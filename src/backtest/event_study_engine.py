@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 import pandas as pd
 import numpy as np
+import hashlib
+import json
+import os
+import pickle
+import time
 from datetime import datetime, timedelta
 import logging
 
@@ -17,6 +22,9 @@ except ImportError:
     HAS_QS = False
 
 logger = logging.getLogger(__name__)
+
+_EVENT_STUDY_CACHE_DIR = os.path.abspath(os.path.join(".dash_cache", "event_study"))
+_MEMORY_CACHE: dict[str, tuple[dict, float]] = {}
 
 class EventStudyEngine:
     """
@@ -144,6 +152,40 @@ class EventStudyEngine:
                 "msg": f"FX pair {ticker!r} was not found: use a six-letter pair such as USDJPY.",
             }
         ticker = normalized_ticker if (asset_class or "").lower() == "fx" else ticker
+
+        # Check 2-tier disk + memory cache (24h TTL)
+        cache_key = None
+        try:
+            cache_payload = {
+                "ac": str(asset_class or "").lower(),
+                "t": str(ticker or "").upper(),
+                "dates": sorted(str(d) for d in (trigger_dates or [])),
+                "dir": str(direction or "long").lower(),
+                "h": int(holding_months or 3),
+                "cut": str(roll_time_cut or "16:30"),
+                "mode": str(roll_mode or "legacy"),
+                "val": float(roll_value_bps or 0.0)
+            }
+            cache_repr = json.dumps(cache_payload, sort_keys=True)
+            cache_key = hashlib.sha256(cache_repr.encode("utf-8")).hexdigest()
+
+            # Tier 1: In-memory cache
+            if cache_key in _MEMORY_CACHE:
+                cached_res, ts = _MEMORY_CACHE[cache_key]
+                if time.time() - ts < 86400:
+                    return cached_res
+
+            # Tier 2: Persistent disk cache
+            cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.pkl")
+            if os.path.exists(cache_file):
+                if time.time() - os.path.getmtime(cache_file) < 86400:
+                    with open(cache_file, "rb") as f:
+                        cached_res = pickle.load(f)
+                        _MEMORY_CACHE[cache_key] = (cached_res, time.time())
+                        return cached_res
+        except Exception:
+            pass
+
         spot_symbol, fwd_symbol = self._get_table_names(asset_class, ticker)
         warnings: list[str] = []
         if not trigger_dates:
@@ -465,7 +507,7 @@ class EventStudyEngine:
         # Calculate time under water percentage on the average path
         time_under_water = sum(1 for d in drawdown_path if d < 0) / len(drawdown_path) * 100.0 if len(drawdown_path) > 0 else 0.0
 
-        return {
+        out = {
             "success": True,
             "data_source": "unified_dao",
             "roll_status": "SPOT_ONLY" if roll_spec.normalized_mode() == "none" else "COMPLETE",
@@ -493,6 +535,18 @@ class EventStudyEngine:
             "std_path": list(std_path),
             "drawdown_path": list(drawdown_path)
         }
+
+        if cache_key:
+            try:
+                _MEMORY_CACHE[cache_key] = (out, time.time())
+                os.makedirs(_EVENT_STUDY_CACHE_DIR, exist_ok=True)
+                cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.pkl")
+                with open(cache_file, "wb") as f:
+                    pickle.dump(out, f, protocol=pickle.HIGHEST_PROTOCOL)
+            except Exception:
+                pass
+
+        return out
 
     # ------------------------------------------------------------------
     # Event Return Analyzer: symmetric before/after window
