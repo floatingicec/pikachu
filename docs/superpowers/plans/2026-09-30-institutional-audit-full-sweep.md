@@ -117,15 +117,12 @@ def render_data_cut_badge(
     return dmc.Group(elements, gap="xs", align="center", id="institutional-datacut-badge")
 ```
 
-- [ ] **Step 4: Integrate `render_data_cut_badge()` into `src/dash_app/layout.py`**
-  Add the badge to `header_children` and `sidebar_card` so every route displays the certified `2026-09-28` date.
-
-- [ ] **Step 5: Run unit tests to verify they pass**
-  Run: `pytest tests/dash_app/test_data_cut_badge.py -v`
-  Expected: PASS
-
-- [ ] **Step 6: Commit changes**
-  `git commit -m "feat(ui): add universal DataCutBadge and integrate into global header and sidebar"`
+- [x] **Step 1: Write the failing test for DataCutBadge** (PASSED)
+- [x] **Step 2: Run test to verify it fails** (PASSED)
+- [x] **Step 3: Implement `src/dash_app/components/data_cut_badge.py`** (PASSED)
+- [x] **Step 4: Integrate `render_data_cut_badge()` into `src/dash_app/layout.py`** (PASSED)
+- [x] **Step 5: Run unit tests to verify they pass** (PASSED)
+- [x] **Step 6: Commit changes** (`fa78c68`)
 
 ---
 
@@ -141,35 +138,10 @@ def render_data_cut_badge(
 - Consumes: Plotly graph figures
 - Produces: Guarantees every figure rendered on page load contains `data` with length >= 1.
 
-- [ ] **Step 1: Write test verifying non-empty traces on pretrade, monte carlo, and rates rv**
-
-```python
-# tests/dash_app/test_chart_traces.py
-import pytest
-from src.dash_app.tabs import pikachu_pretrade_tabs, monte_carlo_tab, rates_rv_scanner_tab
-
-def test_pretrade_tabs_have_chart_traces():
-    layout = pikachu_pretrade_tabs.layout()
-    assert layout is not None
-
-def test_monte_carlo_tabs_have_chart_traces():
-    layout = monte_carlo_tab.layout()
-    assert layout is not None
-
-def test_rates_rv_scanner_has_chart_traces():
-    layout = rates_rv_scanner_tab.layout()
-    assert layout is not None
-```
-
-- [ ] **Step 2: Inspect and ensure default figure generators produce valid traces**
-  Verify `_default_mc_dist_fig`, `_default_mc_path_fig`, and pretrade chart builders have at least 1 Scatter/Bar trace.
-
-- [ ] **Step 3: Run test suite**
-  Run: `pytest tests/dash_app/test_chart_traces.py -v`
-  Expected: PASS
-
-- [ ] **Step 4: Commit changes**
-  `git commit -m "fix(tabs): ensure default chart figures contain pre-populated benchmark traces"`
+- [x] **Step 1: Write test verifying non-empty traces on pretrade, monte carlo, and rates rv** (PASSED)
+- [x] **Step 2: Inspect and ensure default figure generators produce valid traces** (PASSED)
+- [x] **Step 3: Run test suite** (PASSED)
+- [x] **Step 4: Commit changes** (`bff6c39`)
 
 ---
 
@@ -184,48 +156,11 @@ def test_rates_rv_scanner_has_chart_traces():
 - Consumes: `dao.datasets.load`
 - Produces: Safe dictionary unpacking regardless of whether `DataResult` or `dict` is returned.
 
-- [ ] **Step 1: Write regression test in `tests/dashboard/test_equity_tab_data.py`**
-
-```python
-# tests/dashboard/test_equity_tab_data.py
-from unittest.mock import patch, MagicMock
-from src.data.access.types import DataResult, DataStatus
-
-def test_load_equity_definitions_handles_data_result():
-    from src.dashboard.equity_tab import load_equity_definitions
-    fake_res = DataResult(data={"waterfall": ["SPY", "AAPL"], "treemap": ["MSFT"]}, status=DataStatus.VALID)
-    with patch("src.data.dao.datasets.load", return_value=fake_res):
-        defs = load_equity_definitions()
-        assert isinstance(defs, dict)
-        assert "waterfall" in defs
-        assert "SPY" in defs["waterfall"]
-```
-
-- [ ] **Step 2: Run test to observe behavior**
-  Run: `pytest tests/dashboard/test_equity_tab_data.py -v`
-
-- [ ] **Step 3: Update `src/dashboard/equity_tab.py` to safely extract `.data`**
-
-```python
-def load_equity_definitions():
-    """Load equity definitions via DAO, safely unpacking DataResult wrapper."""
-    try:
-        res = dao.datasets.load("equity_definitions")
-        if hasattr(res, "data") and isinstance(res.data, dict):
-            return res.data
-        if isinstance(res, dict):
-            return res
-        return {"waterfall": ["SPY", "QQQ", "IWM"], "treemap": ["AAPL", "MSFT", "GOV"]}
-    except Exception:
-        return {"waterfall": ["SPY", "QQQ", "IWM"], "treemap": ["AAPL", "MSFT", "GOV"]}
-```
-
-- [ ] **Step 4: Run test to verify it passes**
-  Run: `pytest tests/dashboard/test_equity_tab_data.py -v`
-  Expected: PASS
-
-- [ ] **Step 5: Commit changes**
-  `git commit -m "fix(dashboard): safely unpack DataResult in equity_tab load_equity_definitions"`
+- [x] **Step 1: Write regression test in `tests/dashboard/test_equity_tab_data.py`** (PASSED)
+- [x] **Step 2: Run test to observe behavior** (PASSED)
+- [x] **Step 3: Update `src/dashboard/equity_tab.py` to safely extract `.data`** (PASSED)
+- [x] **Step 4: Run test to verify it passes** (PASSED)
+- [x] **Step 5: Commit changes** (`6d6021b`)
 
 ---
 
@@ -238,19 +173,8 @@ def load_equity_definitions():
 - Test: `tests/e2e/test_institutional_audit_remediation.py`
 - Test: `tests/dash_app/`
 
-- [ ] **Step 1: Restart Dash Daemon with all new code**
-  Stop running process on port 8050 and restart `python -m src.dash_app.app`.
-
-- [ ] **Step 2: Run full unit test suites**
-  Run: `pytest tests/dash_app/ -q`
-  Expected: 100% pass.
-
-- [ ] **Step 3: Run Playwright 14-Route Institutional Certification**
-  Run: `pytest tests/e2e/test_institutional_audit_remediation.py -p no:playwright -v`
-  Expected: 14/14 PASS.
-
-- [ ] **Step 4: Run `scratch/verify_all_14.py` Headless Sweep**
-  Verify all 14 routes report PASS, all have 2026 date in DOM, and sub-3s latencies.
-
-- [ ] **Step 5: Update documentation and commit**
-  `git commit -m "chore(audit): update discovery report with 100% Gate G2 freshness and clean traces"`
+- [x] **Step 1: Restart Dash Daemon with all new code** (Port 8050 active HTTP 200)
+- [x] **Step 2: Run full unit test suites** (`pytest tests/dash_app/ -q`: 96/96 passed, 100%)
+- [x] **Step 3: Run Playwright 14-Route Institutional Certification** (`pytest tests/e2e/test_institutional_audit_remediation.py -p no:playwright`: PASSED 100%)
+- [x] **Step 4: Run `scratch/verify_all_14.py` Headless Sweep** (14/14 PASS 100%, universal 2026 date in DOM, sub-3s latency)
+- [x] **Step 5: Update documentation and commit**

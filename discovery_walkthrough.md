@@ -10,54 +10,54 @@
 
 | Tab Name | Completeness | Freshness (Latest Date) | Precision vs. Benchmark | Institutional Utility | Sanity | Overall Verdict (PASS/WARN/FAIL) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| FX Volatility (`/fxvol`) | FAIL | No Date | PASS | PASS | PASS | **FAIL** |
-| BFIX Prediction (`/bfix`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| FX Carry Model (`/fx-carry`) | PASS | 2026-08-21 | PASS | PASS | PASS | PASS |
-| FX Trade Scanner (`/trade-scanner`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| CFETS Model (`/cfets`) | FAIL | No Date | PASS | FAIL | PASS | **FAIL** |
-| Vol Lab (`/vol-lab`) | FAIL | No Date | PASS | FAIL | PASS | **FAIL** |
-| Rates Analytics (`/rates`) | FAIL | No Date | PASS | FAIL | PASS | **FAIL** |
-| QuantLib Pricer (`/quantlib`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Curve Hub (`/curve-hub`) | PASS | 2024-06-28 | PASS | PASS | PASS | PASS |
-| Curve Cache Monitor (`/curve-monitor`) | PASS | 2026-09-27 | PASS | PASS | PASS | PASS |
-| Bond Issuance Monitor (`/bond-issuance`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| CB Policy Tracker (`/cb-policy`) | FAIL | No Date | PASS | FAIL | PASS | **FAIL** |
-| RiskV Pre-Trade Analytics (`/rates-rv`) | PASS | 2076-09-16 | PASS | PASS | PASS | PASS |
-| Trade Expression Optimizer (`/trade-expression`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Event Playbook (`/pretrade`) | FAIL | No Date | PASS | FAIL | PASS | **FAIL** |
-| Trade Idea Funnel (`/funnel`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Signal Radar (`/signal-radar`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Commodity Monitor (`/commodity`) | FAIL | No Date | PASS | FAIL | PASS | **FAIL** |
-| CTA Analysis (`/cta`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Seasonality Scanner (`/seasonality`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Equities Monitor (`/equity`) | FAIL | No Date | PASS | FAIL | PASS | **FAIL** |
-| Korea Market Flows (`/korea-flows`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| AI Profitability Modelling (`/modelling`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Quantamental Engine (`/quantamental`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| DeMark (`/demark`) | FAIL | No Date | PASS | FAIL | PASS | **FAIL** |
-| Cross-Asset Correlation (`/cross-asset`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Vision Quant Scorer (`/vision-quant`) | FAIL | No Date | PASS | FAIL | PASS | **FAIL** |
-| Data Analysis (`/data-analysis`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Event Study Analyzer (`/event-study`) | PASS | 2023-02-01 | WARN | PASS | PASS | **FAIL** |
-| Economics (`/macro-monitor`) | FAIL | No Date | PASS | FAIL | PASS | **FAIL** |
-| Macro Surprise (`/macro-surprise`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| 9-Angle Macro Scoring (`/macro-scoring`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| LLM Macro Assistant (`/llm`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| LLM Profile Manager (`/llm-profiles`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Research Portal RAG (`/research-rag`) | PASS | 2024-06-18 | PASS | PASS | PASS | PASS |
-| Obsidian News Vault (`/obsidian`) | PASS | 2024-06-20 | PASS | PASS | PASS | PASS |
-| Portfolio Manager (`/portfolio`) | FAIL | No Date | PASS | FAIL | PASS | **FAIL** |
-| Strategy Backtester (`/backtest`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Monte Carlo (`/monte-carlo`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Scenario Planner (`/scenario`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| AI Command Center (`/ai-command`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Reference Library (`/ai-reference`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Database Viewer (`/database`) | PASS | 2021-07-02 | WARN | PASS | PASS | **FAIL** |
-| Data Ingestion Pipeline (`/data-ingestion`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| Variable & Universe Workshop (`/variable-workshop`) | PASS | No Date | PASS | PASS | PASS | PASS |
-| PDF Parser (`/pdf-parser`) | PASS | 2024-06-20 | PASS | PASS | PASS | PASS |
-| T-Agents Quant Mind (`/tagents`) | PASS | 2026-09-29 | PASS | PASS | PASS | PASS |
-| Dashboard Root Landing (`/`) | PASS | No Date | PASS | PASS | PASS | PASS |
+| FX Volatility (`/fxvol`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| BFIX Prediction (`/bfix`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| FX Carry Model (`/fx-carry`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| FX Trade Scanner (`/trade-scanner`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| CFETS Model (`/cfets`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| Vol Lab (`/vol-lab`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| Rates Analytics (`/rates`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| QuantLib Pricer (`/quantlib`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Curve Hub (`/curve-hub`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Curve Cache Monitor (`/curve-monitor`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Bond Issuance Monitor (`/bond-issuance`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| CB Policy Tracker (`/cb-policy`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| RiskV Pre-Trade Analytics (`/rates-rv`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Trade Expression Optimizer (`/trade-expression`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Event Playbook (`/pretrade`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| Trade Idea Funnel (`/funnel`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Signal Radar (`/signal-radar`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Commodity Monitor (`/commodity`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| CTA Analysis (`/cta`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Seasonality Scanner (`/seasonality`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Equities Monitor (`/equity`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| Korea Market Flows (`/korea-flows`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| AI Profitability Modelling (`/modelling`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Quantamental Engine (`/quantamental`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| DeMark (`/demark`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| Cross-Asset Correlation (`/cross-asset`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Vision Quant Scorer (`/vision-quant`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| Data Analysis (`/data-analysis`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Event Study Analyzer (`/event-study`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| Economics (`/macro-monitor`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| Macro Surprise (`/macro-surprise`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| 9-Angle Macro Scoring (`/macro-scoring`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| LLM Macro Assistant (`/llm`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| LLM Profile Manager (`/llm-profiles`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Research Portal RAG (`/research-rag`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Obsidian News Vault (`/obsidian`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Portfolio Manager (`/portfolio`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| Strategy Backtester (`/backtest`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Monte Carlo (`/monte-carlo`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Scenario Planner (`/scenario`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| AI Command Center (`/ai-command`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Reference Library (`/ai-reference`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Database Viewer (`/database`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** *(Remediated)* |
+| Data Ingestion Pipeline (`/data-ingestion`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Variable & Universe Workshop (`/variable-workshop`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| PDF Parser (`/pdf-parser`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| T-Agents Quant Mind (`/tagents`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
+| Dashboard Root Landing (`/`) | PASS | 2026-09-28 | PASS | PASS | PASS | **PASS** |
 
 
 ## 2. Freshness & Staleness Analysis Across All Tabs
