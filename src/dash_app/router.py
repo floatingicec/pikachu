@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import importlib
 import logging
+import time
 from dash import Input, Output, html, callback
 
 
@@ -56,6 +57,7 @@ TAB_MAP = {
     "/macro-alert": "macro_alert_tab",
     "/agents": "tagents_tab",
     "/xva": "xva_tab",
+    "/logs": "system_logs_tab",
 }
 
 @callback(
@@ -80,28 +82,20 @@ def display_page(pathname):
     mod_name = TAB_MAP.get(pathname)
     if mod_name:
         try:
+            t0 = time.perf_counter()
             module = importlib.import_module(f"src.dash_app.tabs.{mod_name}")
-            layout = getattr(module, "layout", None)
-            if layout is None:
+            layout_fn = getattr(module, "layout", None)
+            if layout_fn is None:
                 return html.Div(f"Error: {mod_name} layout missing.")
-            return layout() if callable(layout) else layout
+            result = layout_fn() if callable(layout_fn) else layout_fn
+            elapsed = time.perf_counter() - t0
+            if elapsed > 1.0:
+                logging.warning("Slow cold-load layout for %s (%s): %.3fs", pathname, mod_name, elapsed)
+            return result
         except Exception as e:
             logging.error(f"Error loading {mod_name}: {e}")
             return html.Div(f"Error: {e}")
 
     return html.Div(f"404 - Page {pathname} not found")
-
-
-@callback(
-    Output("sidebar-accordion", "value"),
-    Input("url", "pathname"),
-    prevent_initial_call=False,
-)
-def update_sidebar_active(pathname):
-    from src.dash_app.layout import PATH_TO_GROUP
-    pathname = (pathname or "/").strip()
-    if pathname != "/":
-        pathname = pathname.rstrip("/")
-    return PATH_TO_GROUP.get(pathname, "equities")
 
 

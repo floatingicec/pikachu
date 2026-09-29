@@ -29,6 +29,7 @@ def _default_equity_breadth():
     return fig
 
 
+from functools import lru_cache
 from typing import Any
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
@@ -466,7 +467,21 @@ def _build_what_if_sliders() -> list[dbc.Col]:
 
 
 
+@lru_cache(maxsize=1)
 def _default_constituent_rows() -> list[dict[str, Any]]:
+    import os
+    import json
+    import time
+    cache_path = os.path.join(os.path.abspath(".dash_cache"), "equity_hsi_constituents.json")
+    if os.path.exists(cache_path):
+        try:
+            if time.time() - os.path.getmtime(cache_path) < 86400:
+                with open(cache_path, "r", encoding="utf-8") as f:
+                    rows = json.load(f)
+                    if isinstance(rows, list) and len(rows) > 0:
+                        return rows
+        except Exception:
+            pass
     try:
         registry = load_index_registry("HSI")
         base_level = float(registry.get("base_level", 25500.0))
@@ -485,7 +500,14 @@ def _default_constituent_rows() -> list[dict[str, Any]]:
         weights_map = {c["symbol"]: float(c.get("weight_pct", 0.0)) for c in constituents}
         point_contribs = {r["symbol"]: float(r.get("point_contribution", 0.0)) for r in attr_res.get("constituent_table", [])}
         surges = detect_volume_surges(v_df, weights_map, point_contribs)
-        return _build_constituent_table_data(attr_res, surges, None, None)
+        rows = _build_constituent_table_data(attr_res, surges, None, None)
+        try:
+            os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+            with open(cache_path, "w", encoding="utf-8") as f:
+                json.dump(rows, f)
+        except Exception:
+            pass
+        return rows
     except Exception as e:
         return []
 
