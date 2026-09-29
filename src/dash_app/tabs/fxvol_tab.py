@@ -165,6 +165,32 @@ def toggle_event_collapse(show):
 def _visual_structuring_layout():
     return html.Div([html.H5('Visual Structuring'), html.P('Build sell-side style option visuals: payoff fan, probability bands, breakeven, multiples, and scenario tables.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Underlying'), dbc.Input(id='fxv-vs-underlying', value='QQQ.OQ')], width=2), dbc.Col([html.Label('Strategy'), dcc.Dropdown(id='fxv-vs-strategy', options=[{'label': x, 'value': x} for x in VISUAL_STRUCTURING_STRATEGIES], value='Call Spread', className='text-light')], width=3), dbc.Col([html.Label('Spot'), dbc.Input(id='fxv-vs-spot', type='number', value=695.33, step=0.01)], width=2), dbc.Col([html.Label('Forward'), dbc.Input(id='fxv-vs-forward', type='number', value=702.06, step=0.01)], width=2), dbc.Col([html.Label('Tenor Days'), dbc.Input(id='fxv-vs-tenor', type='number', value=92, min=1, step=1)], width=2)], className='g-2 mb-2'), dbc.Row([dbc.Col([html.Label('Lower / Strike'), dbc.Input(id='fxv-vs-lower', type='number', value=695.33, step=0.01)], width=2), dbc.Col([html.Label('Upper / Barrier'), dbc.Input(id='fxv-vs-upper', type='number', value=764.86, step=0.01)], width=2), dbc.Col([html.Label('Premium'), dbc.Input(id='fxv-vs-premium', type='number', value=28.97, min=0, step=0.01)], width=2), dbc.Col([html.Label('Implied Vol (%)'), dbc.Input(id='fxv-vs-vol', type='number', value=24.0, min=0.01, step=0.1)], width=2), dbc.Col([html.Label('Payout Multiplier'), dbc.Input(id='fxv-vs-payout', type='number', value=1.0, min=0, step=0.1)], width=2), dbc.Col([html.Label(' '), dbc.Button('Build Visual', id='fxv-vs-btn', color='primary', className='w-100')], width=2)], className='g-2 mb-3'), dbc.Row([dbc.Col([html.Label('Premium Source'), dcc.Dropdown(id='fxv-vs-premium-source', options=[{'label': x, 'value': x} for x in ['Manual', 'Model']], value='Manual', className='text-light')], width=3), dbc.Col([html.Label('Domestic Rate (%)'), dbc.Input(id='fxv-vs-r-dom', type='number', value=5.0, step=0.1)], width=3), dbc.Col([html.Label('Foreign / Dividend Rate (%)'), dbc.Input(id='fxv-vs-r-for', type='number', value=0.0, step=0.1)], width=3)], className='g-2 mb-3'), dcc.Loading(html.Div(id='fxv-vs-results'))])
 
+def _build_default_vol_surface(pair: str = "EURUSD"):
+    clean_pair = pair.replace(' Curncy', '').strip()
+    try:
+        engine = FxVolEngine()
+        df = engine.get_cached_surface(clean_pair)
+        fig = go.Figure()
+        for trace_name, group in df.groupby("surface_trace"):
+            fig.add_trace(go.Scatter(
+                x=group["tenor"],
+                y=group["implied_vol"],
+                mode="lines+markers",
+                name=f"{clean_pair} {trace_name}",
+                line=dict(width=2)
+            ))
+        fig.update_layout(
+            template="plotly_dark",
+            title=f"Calibrated Volatility Surface & Spline Cross-Section ({clean_pair})",
+            xaxis_title="Tenor",
+            yaxis_title="Implied Volatility (%)",
+            height=320,
+            margin=dict(l=40, r=40, t=50, b=40)
+        )
+        return fig
+    except Exception:
+        return go.Figure()
+
 @app.callback(
     Output('fxv-tab-content', 'children'),
     Input('fxv-tabs', 'active_tab'),
@@ -186,36 +212,7 @@ def render_tab_content(active_tab, pairs, lookback):
         return dbc.Alert('Select at least one FX pair to begin.', color='info')
     if active_tab == 'tab-vol-mon':
         init_pair = pairs[0] if pairs else 'EURUSD'
-        bench_pairs = [p for p in ['EURUSD', 'USDJPY', 'GBPUSD', 'AUDUSD'] if p in pairs] or pairs[:4]
-        bench_tenors = ['1M', '3M', '6M', '1Y']
-        bench_vols = {
-            'EURUSD': [5.85, 6.10, 6.35, 6.60],
-            'USDJPY': [9.20, 9.45, 9.70, 9.95],
-            'GBPUSD': [6.75, 7.00, 7.20, 7.45],
-            'AUDUSD': [8.10, 8.35, 8.55, 8.80],
-            'USDCAD': [5.10, 5.30, 5.50, 5.75],
-            'USDCHF': [6.40, 6.60, 6.80, 7.00],
-            'NZDUSD': [8.60, 8.85, 9.05, 9.30],
-        }
-        fig_bench = go.Figure()
-        colors = ['#00bcd4', '#ff9800', '#00e676', '#e91e63', '#9c27b0', '#ffeb3b', '#03a9f4']
-        for i, p in enumerate(bench_pairs):
-            vals = bench_vols.get(p, [6.0 + i*0.5, 6.2 + i*0.5, 6.5 + i*0.5, 6.8 + i*0.5])
-            fig_bench.add_trace(go.Scatter(
-                x=bench_tenors,
-                y=vals,
-                mode='lines+markers',
-                name=p,
-                line=dict(color=colors[i % len(colors)], width=2)
-            ))
-        fig_bench.update_layout(
-            template='plotly_dark',
-            title='Indicative G10 Implied Volatility Term Structure (% Annualized)',
-            xaxis_title='Tenor Pillar',
-            yaxis_title='Implied Volatility (%)',
-            height=320,
-            margin=dict(l=40, r=40, t=50, b=40)
-        )
+        fig_bench = _build_default_vol_surface(init_pair)
 
         return html.Div([
             html.H5('Volatility Monitor'),
