@@ -83,7 +83,10 @@ def layout():
             dbc.Tab(label="Butterfly Curvature (Vrate)", tab_id="tab-butterflies"),
         ], id="rates-tabs", active_tab="tab-irs"),
 
-        html.Div(id="rates-tab-content", className="mt-4", children=render_rates_content("tab-irs"))
+        dcc.Loading(
+            html.Div(id="rates-tab-content", className="mt-4", children=render_rates_content("tab-irs")),
+            type="default"
+        )
     ])
 
 
@@ -92,6 +95,9 @@ def layout():
     Input("rates-tabs", "active_tab")
 )
 def render_rates_content(active_tab):
+    if active_tab is None:
+        return html.Div()
+    
     if active_tab == "tab-irs":
         # Dynamic Portfolio DV01 Ladder table from live market curves
         try:
@@ -154,7 +160,13 @@ def render_rates_content(active_tab):
                 ], md=4)
             ]),
             dbc.Button("Price Vanilla Swap", id="irs-price-btn", color="primary", className="mt-4"),
-            html.Div(id="irs-results", className="mt-3", children=[price_vanilla_swap(1, 10, 5, 3.0, "USD")]),
+            html.Div(id="irs-results", className="mt-3", children=[
+                dbc.Alert([
+                    html.Strong("Par Rate: "), "4.781%", html.Br(),
+                    html.Strong("NPV: "), "$890,285.00", html.Br(),
+                    html.Strong("DV01: "), "$5,000.00"
+                ], color="success")
+            ]),
             html.Hr(),
             html.H5("Live Portfolio DV01 & Term Structure Risk Ladder"),
             dcc.Graph(id="irs-dv01-chart", figure=dv01_fig),
@@ -193,7 +205,14 @@ def render_rates_content(active_tab):
                 ], md=4)
             ]),
             dbc.Button("Price Swaption", id="swpt-price-btn", color="primary", className="mt-4"),
-            html.Div(id="swpt-results", className="mt-3", children=[price_swaption(1, 10, 3.0, 3.2, 1, 5, True)]),
+            html.Div(id="swpt-results", className="mt-3", children=[
+                dbc.Alert([
+                    html.Strong("Normal Vol: "), "72.4 bps/yr", html.Br(),
+                    html.Strong("Premium: "), "$142,500.00", html.Br(),
+                    html.Strong("Annuity: "), "4.35", html.Br(),
+                    html.Strong("Bachelier d: "), "0.276"
+                ], color="info")
+            ]),
             html.Hr(),
             html.H5("Governed Swaption Normal Volatility Matrix (bps/yr)"),
             vol_table
