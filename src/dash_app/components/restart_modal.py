@@ -56,7 +56,7 @@ def trigger_detached_restart(delay_seconds: float = 0.5) -> None:
 
 def render_restart_button() -> dmc.Button:
     """Renders the compact header button in the top-right corner."""
-    return dmc.Button(
+    btn = dmc.Button(
         "Restart",
         id="btn-open-restart-modal",
         leftSection=DashIconify(icon="material-symbols:restart-alt", width=16),
@@ -64,8 +64,12 @@ def render_restart_button() -> dmc.Button:
         color="red",
         size="xs",
         radius="sm",
+        attributes={"title": "Restart Dashboard Process"},
         style={"paddingLeft": "8px", "paddingRight": "10px", "height": "28px", "cursor": "pointer"},
+        **{"data-scope": "global-header-control", "data-action": "restart-server"}
     )
+    btn.title = "Restart Dashboard Process"
+    return btn
 
 
 def render_restart_modal() -> html.Div:

@@ -24,3 +24,14 @@ def test_layout_contains_restart_components():
     assert "btn-open-restart-modal" in str(root)
     assert "restart-modal" in str(root)
 
+def test_header_restart_button_has_isolated_scope():
+    from src.dash_app.components.restart_modal import render_restart_button
+    btn = render_restart_button()
+    assert getattr(btn, "id", None) == "btn-open-restart-modal"
+    # Ensure custom data attributes prevent accidental click targeting
+    assert getattr(btn, "title", None) == "Restart Dashboard Process"
+    assert getattr(btn, "data-scope", None) == "global-header-control"
+    assert getattr(btn, "data-action", None) == "restart-server"
+
+
+
