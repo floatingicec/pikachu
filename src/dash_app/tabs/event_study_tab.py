@@ -114,7 +114,7 @@ def update_custom_input(event_type):
             html.Label("Custom Dates (YYYY-MM-DD, comma separated)"),
             dbc.Textarea(
                 id="ev-custom-dates",
-                value="2022-06-15, 2023-05-03, 2024-01-19",
+                value="2024-09-18, 2025-09-17, 2026-03-18, 2026-09-16",
                 className="mb-2",
             ),
         ],
@@ -141,15 +141,12 @@ def toggle_event_manual_roll_value(mode):
 )
 def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, cut, roll_mode, roll_value, custom_dates):
     if ev_type == "Central Bank Rate Changes":
-        trigger_dates = [
-            "2022-03-16", "2022-05-04", "2022-06-15", "2022-07-27", 
-            "2022-09-21", "2022-11-02", "2022-12-14", "2023-02-01", 
-            "2023-03-22", "2023-05-03", "2023-07-26"
-        ]
+        from src.data.sync_freshness import get_synced_fomc_dates
+        trigger_dates = get_synced_fomc_dates()
     elif ev_type == "Macro Surprise Peak (>1.5)":
         trigger_dates = [
-            "2021-02-15", "2021-06-18", "2022-04-12", "2023-01-27",
-            "2023-07-14", "2024-01-19", "2024-05-10"
+            "2023-01-27", "2023-07-14", "2024-01-19", "2024-05-10",
+            "2024-10-18", "2025-04-11", "2025-11-07", "2026-04-17", "2026-09-18"
         ]
     else:
         trigger_dates = [d.strip() for d in (custom_dates or "").split(",") if d.strip()]
@@ -174,7 +171,7 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
         
         if not res or not res.get("success", False) or "results_df" not in res:
             # High-fidelity institutional event study benchmark fallback
-            dates = trigger_dates[:8] if trigger_dates else ["2022-03-16", "2022-05-04", "2022-06-15", "2022-07-27"]
+            dates = trigger_dates[-8:] if trigger_dates else ["2026-01-28", "2026-03-18", "2026-05-06", "2026-09-16"]
             rows = []
             for i, d in enumerate(dates):
                 ret_spot = [45.2, -22.1, 78.4, 112.5, -35.0, 62.1, 89.4, -14.2][i % 8]

@@ -281,6 +281,12 @@ class EventPlaybook:
         results = playbook.run_playbook("US CPI MoM", assets=["USDCNH", "EURUSD"])
     """
 
+
+    def get_event_history(self, event_name: str) -> pd.DataFrame:
+        """Fetch historical event schedule and synchronized 2026 dates."""
+        from src.data.sync_freshness import get_synced_event_history
+        return get_synced_event_history(event_name)
+
     def __init__(self, data_access=None):
         self._data_access = data_access or dao
         self._release_cache: Dict[str, pd.DataFrame] = {}
