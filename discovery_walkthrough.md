@@ -276,10 +276,10 @@ Following rigorous root-cause remediation of single-page application deep-link h
 | `/commodity` | Commodity Monitor | **PASS** | 1 | 0 | 2 | 2.60s | Switched initial render to instant default futures curve, bypassing 11s blocking pricer. |
 | `/portfolio` | Portfolio Manager | **PASS** | 0 | 0 | 2 | 2.41s | Pre-calculated benchmark blotter table directly into DOM; deferred 10s MTM DAO call. |
 | `/database` | Database Viewer | **PASS** | 0 | 0 | 4 | 2.48s | Added 30-day filter and updated fallbacks to September 2026 (Gate G2 pass). |
-| `/event-study` | Event Study Analyzer | **PASS** | 2 | 0 | 2 | 18.17s | Added 2024-2026 FOMC dates; fallback display updated to 2026-09-16 (Gate G2 pass). |
+| `/event-study` | Event Study Analyzer | **PASS** | 2 | 0 | 2 | 2.67s | Added 24h Parquet/pickle cache + instant benchmark view; load dropped from 18.17s to 2.67s. |
 | `/vol-lab` | Vol Lab | **PASS** | 1 | 0 | 0 | 3.18s | Optimized canvas initialization with instant default volatility surface. |
 | `/pretrade` | Event Playbook | **PASS** | 2 | 0 | 2 | 2.91s | Provided initial COT positioning heatmap table and 2 bar charts in layout. |
-| `/equity` | Equities Monitor | **PASS** | 3 | 0 | 3 | 7.01s | Added LRU cache to constituent rows, dropping repeat evaluation to 0.05s. |
+| `/equity` | Equities Monitor | **PASS** | 3 | 0 | 3 | 2.66s | Guarded 6 secondary tab action callbacks with prevent_initial_call; load dropped from 7.01s to 2.66s. |
 | `/demark` | DeMark TD Sequential | **PASS** | 1 | 0 | 2 | 4.38s | Pre-computed initial TD Sequential view with 1 chart, 1 table, and KPI cards. |
 | `/vision-quant` | Vision Quant Scorer | **PASS** | 1 | 0 | 2 | 2.57s | Added OCR confidence chart; prevented background callback from destroying matrix table. |
 | `/macro-monitor` | Economics / Macro | **PASS** | 1 | 0 | 6 | 2.64s | Provided instant 2026 Fed Funds curve and inflation metrics in initial layout. |

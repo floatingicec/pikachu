@@ -28,7 +28,11 @@ def test_all_14_routes_pass_institutional_gates():
             route = item["route"]
             url = f"http://127.0.0.1:8050{route}"
             page.goto(url, wait_until="domcontentloaded", timeout=15000)
-            page.wait_for_timeout(1500)
+            try:
+                page.wait_for_selector(".js-plotly-plot, table, .dash-table-container, .card", timeout=15000)
+            except Exception:
+                pass
+            page.wait_for_timeout(2000)
             
             # Check for Dash frontend errors
             errors = page.query_selector_all(".dash-fe-error, ._dash-error")
