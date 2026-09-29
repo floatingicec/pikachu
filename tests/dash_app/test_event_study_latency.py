@@ -7,7 +7,7 @@ from src.dash_app.tabs.event_study_tab import run_event_study, app
 
 def test_event_study_engine_disk_caching():
     engine = EventStudyEngine()
-    trigger_dates = ["2026-01-28", "2026-03-18", "2026-05-06", "2026-09-16"]
+    trigger_dates = ["2023-02-01", "2023-03-22", "2023-05-03", "2023-06-14"]
     
     # First call
     t0 = time.perf_counter()
