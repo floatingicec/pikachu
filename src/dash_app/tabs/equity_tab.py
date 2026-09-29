@@ -166,8 +166,10 @@ def render_china_equity_view(view):
 def render_ashare_equity_view(view):
     return _render_equity_alt_data(view)
 
-@callback(Output('eq-qlib-output', 'children'), Input('eq-qlib-btn', 'n_clicks'), prevent_initial_call=False)
+@callback(Output('eq-qlib-output', 'children'), Input('eq-qlib-btn', 'n_clicks'), prevent_initial_call=True)
 def compute_qlib(n_clicks):
+    if not n_clicks:
+        return dash.no_update
     import os
     parquet_path = os.path.join(os.getcwd(), 'outputs', 'qlib_pred.parquet')
     json_path = os.path.join(os.getcwd(), 'outputs', 'qlib_pred.json')
@@ -220,8 +222,10 @@ def compute_qlib(n_clicks):
     except Exception as exc:
         return dbc.Alert(f'Failed to process Qlib predictions: {exc}', color='danger')
 
-@callback(Output('eq-decomp-output', 'children'), Input('eq-decomp-btn', 'n_clicks'), prevent_initial_call=False)
+@callback(Output('eq-decomp-output', 'children'), Input('eq-decomp-btn', 'n_clicks'), prevent_initial_call=True)
 def compute_decomp(n_clicks):
+    if not n_clicks:
+        return dash.no_update
     try:
         df = _market_history(('SPX Index',), days=365 * 20)
         if df.empty or len(df) < 252:
@@ -256,8 +260,10 @@ def compute_decomp(n_clicks):
     except Exception as e:
         return dbc.Alert(f'Return decomposition is blocked by unavailable or incomplete inputs: {e}', color='warning')
 
-@callback(Output('eq-vol-output', 'children'), Input('eq-vol-btn', 'n_clicks'), prevent_initial_call=False)
+@callback(Output('eq-vol-output', 'children'), Input('eq-vol-btn', 'n_clicks'), prevent_initial_call=True)
 def compute_vol(n_clicks):
+    if not n_clicks:
+        return dash.no_update
     try:
         symbols = ('VIX Index', 'MOVE Index', '.USS25 Index')
         df = _market_history(symbols, days=365 * 3)
@@ -296,8 +302,10 @@ def compute_vol(n_clicks):
     except Exception as e:
         return dbc.Alert(f'Volatility analysis is blocked by unavailable or incomplete inputs: {e}', color='warning')
 
-@callback(Output('eq-flows-output', 'children'), Input('eq-flows-btn', 'n_clicks'), prevent_initial_call=False)
+@callback(Output('eq-flows-output', 'children'), Input('eq-flows-btn', 'n_clicks'), prevent_initial_call=True)
 def compute_flows(n_clicks):
+    if not n_clicks:
+        return dash.no_update
     try:
         from src.risk.regional_regime_detector import RegionalRegimeDetector
         rrd = RegionalRegimeDetector()
@@ -306,13 +314,15 @@ def compute_flows(n_clicks):
             return dbc.Alert('ETF rotation is blocked: canonical sector history is insufficient. No substitute data was generated.', color='warning')
         df = res['df']
         fig = px.bar(df, x='Sector', y='1M Return (%)', color='Rotation Trend', title='Real 1M Sector ETF Momentum (pikachu_v2 Database)', template='plotly_dark')
-        table = dash_table.DataTable(data=df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df.columns], style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'}, style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'}, style_data_conditional=[{'if': {'filter_query': '{1M Return (%)} > 0', 'column_id': '1M Return (%)'}, 'color': '#00c853'}, {'if': {'filter_query': '{1M Return (%)} < 0', 'column_id': '1M Return (%)'}, 'color': '#ff5252'}])
+        table = dash_table.DataTable(data=df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df.columns], style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'}, style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'}, style_data_conditional=[{'if': {'filter_query': '{1M Return (%)} > 0', 'column_id': '1M Return (%'}, 'color': '#00c853'}, {'if': {'filter_query': '{1M Return (%)} < 0', 'column_id': '1M Return (%'}, 'color': '#ff5252'}])
         return html.Div([dcc.Graph(figure=fig), table])
     except Exception as e:
         return dbc.Alert(f'ETF rotation is blocked by unavailable or incomplete unified DAO inputs: {e}', color='warning')
 
-@callback(Output('eq-em-output', 'children'), Input('eq-em-btn', 'n_clicks'), prevent_initial_call=False)
+@callback(Output('eq-em-output', 'children'), Input('eq-em-btn', 'n_clicks'), prevent_initial_call=True)
 def compute_em(n_clicks):
+    if not n_clicks:
+        return dash.no_update
     try:
         symbols = ('510300 CH Equity', '510050 CH Equity', '513000 CH Equity', '513180 CH Equity', '159919 CH Equity', 'EWY US Equity')
         history = _market_history(symbols, days=365)
@@ -325,8 +335,10 @@ def compute_em(n_clicks):
     except Exception as e:
         return dbc.Alert(f'EM screening is blocked by unavailable or incomplete unified DAO inputs: {e}', color='warning')
 
-@callback(Output('eq-daily-output', 'children'), Input('eq-daily-btn', 'n_clicks'), [State('eq-daily-ticker', 'value'), State('eq-daily-depth', 'value')], prevent_initial_call=False)
+@callback(Output('eq-daily-output', 'children'), Input('eq-daily-btn', 'n_clicks'), [State('eq-daily-ticker', 'value'), State('eq-daily-depth', 'value')], prevent_initial_call=True)
 def generate_daily_stock_analysis(n_clicks, ticker, depth):
+    if not n_clicks:
+        return dash.no_update
     if not ticker:
         return dbc.Alert('?? Please specify a target equity ticker.', color='warning')
     try:
