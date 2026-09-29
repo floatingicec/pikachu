@@ -250,9 +250,9 @@ def _render_event_study_dom(res, cut="16:30"):
         html.Hr(),
         html.H4("📈 Return Profile"),
         dbc.Tabs([
-            dbc.Tab(dcc.Graph(figure=fig1), label="Mean Return Path"),
-            dbc.Tab(dcc.Graph(figure=fig2), label="Underwater Drawdowns")
-        ]),
+            dbc.Tab(dcc.Graph(figure=fig1), label="Mean Return Path", tab_id="tab-mean-path"),
+            dbc.Tab(dcc.Graph(figure=fig2), label="Underwater Drawdowns", tab_id="tab-drawdown")
+        ], id="ev-return-tabs", active_tab="tab-mean-path"),
         html.Hr(),
         html.H4("📋 Simulated Trades Blotter"),
         table

@@ -42,7 +42,7 @@ def layout():
             dbc.Tab(label='Strategy Builder', tab_id='tab-strat'),
             dbc.Tab(label='Cross-Asset Vol', tab_id='tab-cross')
         ], id='vl-tabs', active_tab='tab-surf'),
-        dcc.Loading(html.Div(id='vl-tab-content', className='mt-4'))
+        dcc.Loading(html.Div(id='vl-tab-content', children=render_tab('tab-surf'), className='mt-4'))
     ])
 
 @app.callback(Output('vl-tab-content', 'children'), Input('vl-tabs', 'active_tab'))
@@ -86,13 +86,15 @@ def calibrate_surface(n_clicks, asset, model):
     asset = asset or 'SPX'
     model = model or 'SABR'
     try:
-        try:
-            end_date = pd.Timestamp.today()
-            start_date = end_date - pd.Timedelta(days=30)
-            df = _safe_data(close_history((asset,), start=start_date.to_pydatetime(), end=end_date.to_pydatetime()))
-            current_price = float(df[asset].dropna().iloc[-1])
-        except Exception:
-            current_price = 5000.0 if asset == 'SPX' else 1.0850 if asset == 'EURUSD' else 4.25 if asset == 'US10Y' else 85.0
+        current_price = 5750.0 if asset == 'SPX' else 1.1120 if asset == 'EURUSD' else 3.75 if asset == 'US10Y' else 85.0
+        if n_clicks:
+            try:
+                end_date = pd.Timestamp.today()
+                start_date = end_date - pd.Timedelta(days=30)
+                df = _safe_data(close_history((asset,), start=start_date.to_pydatetime(), end=end_date.to_pydatetime()))
+                current_price = float(df[asset].dropna().iloc[-1])
+            except Exception:
+                pass
         forward = current_price
         strikes = pd.Series([forward * m for m in [0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15]])
         atm = 0.16 if asset == 'SPX' else 0.07 if asset == 'EURUSD' else 0.25
