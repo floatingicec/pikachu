@@ -1,5 +1,7 @@
+import dash_bootstrap_components as dbc
 from src.dash_app.components.copilot_widget import render_copilot_widget
 from src.dash_app.components.restart_modal import render_restart_button, render_restart_modal
+from src.dash_app.components.data_cut_badge import render_data_cut_badge
 from datetime import date, timedelta
 
 from dash import html, dcc, Input, Output, callback
@@ -244,7 +246,6 @@ def get_layout():
         dcc.Store(id="global-state", storage_type="session"),
         dcc.Store(id="copilot-ui-action-bus", data=None),
         html.Div(id="global-notifications"),
-        render_restart_modal(),
         dmc.MantineProvider(
             forceColorScheme="dark",
             theme={"primaryColor": "cyan"},
@@ -256,6 +257,7 @@ def get_layout():
                     children=[header, sidebar, main],
                 ),
                 render_copilot_widget(),
+                render_restart_modal(),
             ],
         ),
     ])
@@ -525,6 +527,7 @@ def update_datafeed_status(pathname, n_intervals):
         dmc.Group(
             gap="xs",
             children=[
+                render_data_cut_badge(),
                 dmc.Badge(
                     f"⚡ Active: {lbl}",
                     c="cyan",
@@ -570,6 +573,7 @@ def update_datafeed_status(pathname, n_intervals):
                     dmc.Badge(st, c=color, size="xs", variant="filled"),
                 ]
             ),
+            render_data_cut_badge(size="xs"),
             html.Div(
                 id="dash-loading-status-container",
                 children=[
