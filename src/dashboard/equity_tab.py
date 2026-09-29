@@ -5,6 +5,11 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import datetime as _dt
 import sys
+from pathlib import Path
+
+# Add project root to path
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.append(str(PROJECT_ROOT))
 
 # Import new modules
 from src.dashboard.engines.equity_engine import EquityEngine
@@ -13,8 +18,26 @@ from src.risk.equity_vol_surface import get_equity_vol_surface
 from src.data.etf_flows import get_etf_flows_monitor
 from src.strategies.em_equity_screen import get_em_equity_screen
 from src.data import dao
+from src.core.dao.registry import TickerRegistry
 
 engine = EquityEngine()
+registry = TickerRegistry()
+
+def load_equity_definitions() -> dict:
+    """Load equity definitions via DAO, safely unpacking DataResult wrapper."""
+    try:
+        res = dao.datasets.load("equity_definitions")
+        if hasattr(res, "data") and isinstance(res.data, dict):
+            return res.data
+        if isinstance(res, dict):
+            return res
+        return {"waterfall": ["SPY", "QQQ", "IWM"], "treemap": ["AAPL", "MSFT", "GOV"]}
+    except Exception:
+        return {"waterfall": ["SPY", "QQQ", "IWM"], "treemap": ["AAPL", "MSFT", "GOV"]}
+
+_equity_defs = load_equity_definitions()
+_default_equity_waterfall = _equity_defs.get("waterfall", []) if isinstance(_equity_defs, dict) else ["SPY", "QQQ", "IWM"]
+_default_equity_treemap = _equity_defs.get("treemap", []) if isinstance(_equity_defs, dict) else ["AAPL", "MSFT", "GOV"]
 
 # ---------------------------------------------------------------------------
 # Live-data helpers for China A-share / EDB / AkShare / Qlib tabs
@@ -33,7 +56,6 @@ def _akshare_call(method_name: str, **kwargs):
 def _akshare_available() -> bool:
     """Wrapper for EquityEngine akshare availability"""
     return engine.is_akshare_available()
-
 
 
 def _safe_strip(df: pd.DataFrame) -> pd.DataFrame:
@@ -71,45 +93,47 @@ def render_china_edb_tab():
             st.markdown("**Northbound Flows (Foreign to A-Shares)**")
             st.caption("Cumulative Northbound flow (SHSCNC.WI) vs CSI 300 — both pulled from Wind EDB.")
             sh_df = _wind_edb_indicator("SHSCNC.WI", start_d, end_d)
-            csi_df = dao.market.history(symbols=("SHSZ300 Index",), start=start_d, end=end_d).require_usable()
+            csi_ticker = registry.get_canonical('CSI 300')
+            csi_df = dao.market.history(symbols=(csi_ticker,), start=start_d, end=end_d).require_usable()
             if sh_df.empty and (csi_df is None or csi_df.empty):
-                st.error("Wind EDB and SQL cache returned no data for SHSCNC.WI / SHSZ300 Index.")
+                st.error(f"Wind EDB and SQL cache returned no data for SHSCNC.WI / {csi_ticker}.")
             else:
                 fig = make_subplots(specs=[[{"secondary_y": True}]])
                 if not sh_df.empty:
                     cum = sh_df["value"].cumsum()
                     fig.add_trace(go.Scatter(x=cum.index, y=cum.values, name="Northbound Flow (cum)"),
                                   secondary_y=False)
-                if csi_df is not None and not csi_df.empty and "SHSZ300 Index" in csi_df.columns:
-                    fig.add_trace(go.Scatter(x=csi_df.index, y=csi_df["SHSZ300 Index"], name="CSI 300"),
+                if csi_df is not None and not csi_df.empty and csi_ticker in csi_df.columns:
+                    fig.add_trace(go.Scatter(x=csi_df.index, y=csi_df[csi_ticker], name="CSI 300"),
                                   secondary_y=True)
                 fig.update_layout(template="plotly_white", height=380,
                                   title_text="Northbound Cumulative Flow vs CSI 300")
                 fig.update_yaxes(title_text="Cumulative Flow (CNY bn)", secondary_y=False)
                 fig.update_yaxes(title_text="CSI 300 Level", secondary_y=True)
-                st.plotly_chart(fig, width="stretch")
+                st.plotly_chart(fig, use_container_width=True)
 
         with col2:
             st.markdown("**Southbound Flows (Mainland to HK)**")
             st.caption("Cumulative Southbound flow (HKSCSH.WI) vs Hang Seng Tech Index.")
             shk_df = _wind_edb_indicator("HKSCSH.WI", start_d, end_d)
-            hstech_df = dao.market.history(symbols=("HSTECH Index",), start=start_d, end=end_d).require_usable()
+            hstech_ticker = 'HSTECH Index' # registry.get_canonical('HSTECH')
+            hstech_df = dao.market.history(symbols=(hstech_ticker,), start=start_d, end=end_d).require_usable()
             if shk_df.empty and (hstech_df is None or hstech_df.empty):
-                st.error("Wind EDB / SQL cache returned no data for HKSCSH.WI / HSTECH Index.")
+                st.error(f"Wind EDB / SQL cache returned no data for HKSCSH.WI / {hstech_ticker}.")
             else:
                 fig = make_subplots(specs=[[{"secondary_y": True}]])
                 if not shk_df.empty:
                     cum = shk_df["value"].cumsum()
                     fig.add_trace(go.Scatter(x=cum.index, y=cum.values, name="Southbound Flow (cum)"),
                                   secondary_y=False)
-                if hstech_df is not None and not hstech_df.empty and "HSTECH Index" in hstech_df.columns:
-                    fig.add_trace(go.Scatter(x=hstech_df.index, y=hstech_df["HSTECH Index"],
+                if hstech_df is not None and not hstech_df.empty and hstech_ticker in hstech_df.columns:
+                    fig.add_trace(go.Scatter(x=hstech_df.index, y=hstech_df[hstech_ticker],
                                              name="Hang Seng Tech"), secondary_y=True)
                 fig.update_layout(template="plotly_white", height=380,
                                   title_text="Southbound Cumulative Flow vs HSTECH")
                 fig.update_yaxes(title_text="Cumulative Flow (HKD bn)", secondary_y=False)
                 fig.update_yaxes(title_text="HSTECH Level", secondary_y=True)
-                st.plotly_chart(fig, width="stretch")
+                st.plotly_chart(fig, use_container_width=True)
 
     elif edb_tabs == "Credit Impulse & Macro":
         st.markdown("**China Credit Impulse vs CSI 300**")
@@ -117,10 +141,11 @@ def render_china_edb_tab():
 
         m2_df = _wind_edb_indicator("M0001385", start_d, end_d)
         tsf_df = _wind_edb_indicator("M0017126", start_d, end_d)
-        csi_df = dao.market.history(symbols=("SHSZ300 Index",), start=start_d, end=end_d).require_usable()
+        csi_ticker = registry.get_canonical('CSI 300')
+        csi_df = dao.market.history(symbols=(csi_ticker,), start=start_d, end=end_d).require_usable()
 
         if m2_df.empty and tsf_df.empty and (csi_df is None or csi_df.empty):
-            st.error("Could not fetch M2 / TSF / CSI 300 from Wind EDB or the local cache.")
+            st.error(f"Could not fetch M2 / TSF / {csi_ticker} from Wind EDB or the local cache.")
             return
 
         fig = make_subplots(specs=[[{"secondary_y": True}]])
@@ -130,52 +155,54 @@ def render_china_edb_tab():
         if not tsf_df.empty:
             fig.add_trace(go.Scatter(x=tsf_df.index, y=tsf_df["value"], name="TSF YoY %",
                                      line=dict(color="darkorange", dash="dot")), secondary_y=False)
-        if csi_df is not None and not csi_df.empty and "SHSZ300 Index" in csi_df.columns:
-            rebased = csi_df["SHSZ300 Index"] / csi_df["SHSZ300 Index"].iloc[0] * 100
+        if csi_df is not None and not csi_df.empty and csi_ticker in csi_df.columns:
+            rebased = csi_df[csi_ticker] / csi_df[csi_ticker].iloc[0] * 100
             fig.add_trace(go.Scatter(x=rebased.index, y=rebased.values, name="CSI 300 (rebased=100)",
                                      line=dict(color="firebrick", width=2)), secondary_y=True)
         fig.update_layout(template="plotly_white", height=420,
                           title_text="China Credit Impulse (M2 / TSF YoY) vs CSI 300")
         fig.update_yaxes(title_text="YoY %", secondary_y=False)
         fig.update_yaxes(title_text="CSI 300 (rebased)", secondary_y=True)
-        st.plotly_chart(fig, width="stretch")
+        st.plotly_chart(fig, use_container_width=True)
 
     elif edb_tabs == "High-Frequency Industry":
         st.markdown("**Real Estate: 30-City Daily Sales vs Developer Equities**")
         st.caption("30-City daily property sales (S2707371) vs HSMPI (Hang Seng Mainland Properties).")
 
         sales_df = _wind_edb_indicator("S2707371", start_d, end_d)
-        hsmpi_df = dao.market.history(symbols=("HSMPI Index",), start=start_d, end=end_d).require_usable()
+        hsmpi_ticker = 'HSMPI Index'
+        hsmpi_df = dao.market.history(symbols=(hsmpi_ticker,), start=start_d, end=end_d).require_usable()
 
         if sales_df.empty and (hsmpi_df is None or hsmpi_df.empty):
-            st.error("Wind EDB and SQL cache returned no data for S2707371 / HSMPI Index.")
+            st.error(f"Wind EDB and SQL cache returned no data for S2707371 / {hsmpi_ticker}.")
             return
 
         fig = make_subplots(specs=[[{"secondary_y": True}]])
         if not sales_df.empty:
             fig.add_trace(go.Bar(x=sales_df.index, y=sales_df["value"], name="30-City Sales (k sqm)",
                                  marker_color="seagreen"), secondary_y=False)
-        if hsmpi_df is not None and not hsmpi_df.empty and "HSMPI Index" in hsmpi_df.columns:
-            fig.add_trace(go.Scatter(x=hsmpi_df.index, y=hsmpi_df["HSMPI Index"],
+        if hsmpi_df is not None and not hsmpi_df.empty and hsmpi_ticker in hsmpi_df.columns:
+            fig.add_trace(go.Scatter(x=hsmpi_df.index, y=hsmpi_df[hsmpi_ticker],
                                      name="HSMPI Level", line=dict(color="indianred")),
                           secondary_y=True)
         fig.update_layout(template="plotly_white", height=420,
                           title_text="30-City Property Sales vs HSMPI")
         fig.update_yaxes(title_text="Sales (k sqm)", secondary_y=False)
         fig.update_yaxes(title_text="HSMPI Level", secondary_y=True)
-        st.plotly_chart(fig, width="stretch")
+        st.plotly_chart(fig, use_container_width=True)
 
     elif edb_tabs == "A-H Premium":
         st.markdown("**Hang Seng China AH Premium Index (HSCAHPI)**")
         st.caption("HSCAHPI tracks the relative premium of mainland A-shares over HK H-shares. "
                    "Z-score bands flag extreme mean-reversion setups.")
 
-        ah_df = dao.market.history(symbols=("HSCAHPI Index",), start=start_d, end=end_d).require_usable()
-        if ah_df is None or ah_df.empty or "HSCAHPI Index" not in ah_df.columns:
-            st.error("No data for HSCAHPI Index — verify the ticker is in the SQL cache.")
+        ah_ticker = 'HSCAHPI Index'
+        ah_df = dao.market.history(symbols=(ah_ticker,), start=start_d, end=end_d).require_usable()
+        if ah_df is None or ah_df.empty or ah_ticker not in ah_df.columns:
+            st.error(f"No data for {ah_ticker} — verify the ticker is in the SQL cache.")
             return
 
-        series = ah_df["HSCAHPI Index"].dropna()
+        series = ah_df[ah_ticker].dropna()
         z = (series - series.rolling(252).mean()) / series.rolling(252).std()
 
         fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.05,
@@ -187,7 +214,7 @@ def render_china_edb_tab():
         fig.add_hline(y=2, line_dash="dash", line_color="red", row=2, col=1)
         fig.add_hline(y=-2, line_dash="dash", line_color="green", row=2, col=1)
         fig.update_layout(template="plotly_white", height=520, showlegend=False)
-        st.plotly_chart(fig, width="stretch")
+        st.plotly_chart(fig, use_container_width=True)
 
 
 def render_akshare_tab():
@@ -231,7 +258,7 @@ def render_akshare_tab():
             st.markdown("##### Latest Limit-Up Pool")
             display = _safe_strip(zt_df.copy())
             cols = [c for c in ["代码", "名称", "最新价", "涨跌幅", "换手率", "成交额"] if c in display.columns]
-            st.dataframe(display[cols].head(20) if cols else display.head(20), width="stretch")
+            st.dataframe(display[cols].head(20) if cols else display.head(20), use_container_width=True)
 
     elif ak_view == "Dragon-Tiger List (Longhu Bang)":
         st.markdown("**Dragon-Tiger List (Institutional vs Retail)**")
@@ -245,15 +272,13 @@ def render_akshare_tab():
             st.error("No Longhu Bang data returned from AkShare for today.")
             return
         display = _safe_strip(lhb_df.copy())
-        st.dataframe(display.head(50), width="stretch")
+        st.dataframe(display.head(50), use_container_width=True)
 
     elif ak_view == "Margin Trading Balance":
         st.markdown("**Margin Financing & Securities Lending (融资融券)**")
         st.caption("SSE + SZSE margin balance (ak.stock_margin_underlying_info_szse + sh). "
                    "Peaks typically mark A-share tops.")
-        end_d = _dt.datetime.now().strftime("%Y%m%d")
-        start_d = (end_d and (_dt.datetime.now() - _dt.timedelta(days=90)).strftime("%Y%m%d"))
-
+        
         rzz = _akshare_call("stock_margin_underlying_info_szse")
         rzj = _akshare_call("stock_margin_sse")
 
@@ -268,18 +293,18 @@ def render_akshare_tab():
                 series = series.dropna().sort_index()
                 if not series.empty:
                     st.markdown(f"**{name} — 融资余额 (CNY)**")
-                    st.line_chart(series, height=260)
+                    st.line_chart(series)
 
 
 def render_qlib_tab():
     st.markdown("#### 🤖 AI Alpha Forecast (Powered by Microsoft Qlib)")
     st.caption("[GitHub: microsoft/qlib](https://github.com/microsoft/qlib) — AI-oriented quant platform for A-Shares.")
 
-    try:
-        import qlib  # noqa: F401
-    except ImportError:
+    from src.core.dependencies import QLIB_AVAILABLE
+    if not QLIB_AVAILABLE:
         st.error("Qlib not installed. Run `pip install pyqlib` to enable this tab.")
         return
+    import qlib  # noqa: F401
 
     st.write("Qlib is optimized for predicting the cross-section of CSI 300 / CSI 500 / CSI 1000. "
              "This tab reads a previously-saved prediction pickle (output of "
@@ -290,16 +315,18 @@ def render_qlib_tab():
         st.markdown("**Active AI Models**")
         st.selectbox("Alpha Model", ["LightGBM (Alpha158)", "ALSTM", "Transformer", "Kronos-A (Custom)"])
         st.selectbox("Universe", ["CSI 300", "CSI 500", "CSI 1000"])
+        qlib_path = PROJECT_ROOT / "outputs" / "qlib_pred.pkl"
         st.text_input("Prediction pickle path",
-                      value=r"U:\PythonN\outputs\qlib_pred.pkl",
+                      value=str(qlib_path),
                       key="qlib_pred_path")
 
     with col2:
         st.markdown("**Model Performance (Information Coefficient)**")
-        path = st.session_state.get("qlib_pred_path", "").strip()
-        if not path:
+        path_str = st.session_state.get("qlib_pred_path", "").strip()
+        if not path_str:
             st.info("Provide a prediction pickle path to view the rolling IC.")
         else:
+            path = Path(path_str)
             try:
                 import pickle
                 with open(path, "rb") as f:
@@ -324,7 +351,7 @@ def render_qlib_tab():
                                                  name="Cumulative IC", line=dict(color="orange")),
                                       row=2, col=1)
                         fig.update_layout(template="plotly_white", height=460, showlegend=False)
-                        st.plotly_chart(fig, width="stretch")
+                        st.plotly_chart(fig, use_container_width=True)
                         st.metric("IC Mean", f"{daily_ic.mean():.4f}")
                         st.metric("ICIR (IC mean / IC std)", f"{daily_ic.mean() / daily_ic.std():.2f}" if daily_ic.std() else "n/a")
                 else:
@@ -354,11 +381,11 @@ def render_decomposition_tab():
                 "1M_Return": "{:.2f}%",
                 "YTD_Return": "{:.2f}%",
                 "Contribution_YTD": "{:.2f}%"
-            }), width='stretch')
+            }), use_container_width=True)
 
             fig = go.Figure(data=[go.Pie(labels=df_sector['Sector'], values=df_sector['Weight'], hole=.3)])
             fig.update_layout(title="Sector Weights", margin=dict(t=30, b=0, l=0, r=0))
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, use_container_width=True)
 
     with col2:
         st.markdown("**Factor Exposures**")
@@ -372,13 +399,13 @@ def render_decomposition_tab():
                 "Exposure (Z-Score)": "{:.2f}",
                 "1M_Performance": "{:.2f}%",
                 "YTD_Performance": "{:.2f}%"
-            }), width='stretch')
+            }), use_container_width=True)
 
             fig2 = go.Figure(data=[
                 go.Bar(name='Exposure (Z-Score)', x=df_factor['Factor'], y=df_factor['Exposure (Z-Score)'])
             ])
             fig2.update_layout(title="Factor Exposures (Z-Score)", margin=dict(t=30, b=0, l=0, r=0))
-            st.plotly_chart(fig2, width='stretch')
+            st.plotly_chart(fig2, use_container_width=True)
 
 
 def render_vol_surface_tab():
@@ -395,14 +422,14 @@ def render_vol_surface_tab():
         if df_surf is None or df_surf.empty:
             st.error("No vol surface data returned.")
         else:
-            st.dataframe(df_surf.style.format("{:.1f}"), width='stretch')
+            st.dataframe(df_surf.style.format("{:.1f}"), use_container_width=True)
             fig = go.Figure(data=[go.Surface(z=df_surf.values, x=df_surf.columns, y=df_surf.index)])
             fig.update_layout(title="Implied Volatility Surface", scene=dict(
                 xaxis_title='Moneyness',
                 yaxis_title='Tenor',
                 zaxis_title='Implied Vol'
             ), margin=dict(l=0, r=0, b=0, t=30))
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, use_container_width=True)
 
     with col2:
         st.markdown("**Skew Term Structure**")
@@ -412,7 +439,7 @@ def render_vol_surface_tab():
         else:
             fig2 = go.Figure(data=[go.Scatter(x=df_skew['Tenor'], y=df_skew['Skew (25d P-C)'], mode='lines+markers')])
             fig2.update_layout(title="25d Put-Call Skew", margin=dict(l=0, r=0, b=0, t=30))
-            st.plotly_chart(fig2, width='stretch')
+            st.plotly_chart(fig2, use_container_width=True)
 
         st.markdown("**Variance Risk Premium (VRP)**")
         df_vrp = vol_surf.get_vrp(ticker)
@@ -426,7 +453,7 @@ def render_vol_surface_tab():
             fig3.update_layout(title="Implied vs Realized Volatility",
                                yaxis2=dict(title='VRP', overlaying='y', side='right'),
                                margin=dict(l=0, r=0, b=0, t=30))
-            st.plotly_chart(fig3, width='stretch')
+            st.plotly_chart(fig3, use_container_width=True)
 
 
 def render_etf_flows_tab():
@@ -449,13 +476,13 @@ def render_etf_flows_tab():
                 "1M Flow ($M)": "{:,.0f}",
                 "YTD Flow ($M)": "{:,.0f}",
                 "AUM ($B)": "{:,.1f}"
-            }), width='stretch')
+            }), use_container_width=True)
 
             fig = go.Figure(data=[
                 go.Bar(x=df_flows['Ticker'], y=df_flows['1W Flow ($M)'])
             ])
             fig.update_layout(title="1W Flow ($M)", margin=dict(l=0, r=0, b=0, t=30))
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, use_container_width=True)
 
     with col2:
         st.markdown("**Historical Flow Trajectory**")
@@ -472,7 +499,7 @@ def render_etf_flows_tab():
                 fig2.update_layout(title=f"{ticker} Flows",
                                    yaxis2=dict(title='Cumulative', overlaying='y', side='right'),
                                    margin=dict(l=0, r=0, b=0, t=30))
-                st.plotly_chart(fig2, width='stretch')
+                st.plotly_chart(fig2, use_container_width=True)
 
 
 def render_em_screen_tab():
@@ -494,7 +521,7 @@ def render_em_screen_tab():
         "RSI (14D)": "{:.1f}",
         "Macro Score (1-10)": "{:.1f}",
         "Composite Rank": "{:.1f}"
-    }).background_gradient(subset=['Composite Rank'], cmap='Greens'), width='stretch')
+    }).background_gradient(subset=['Composite Rank'], cmap='Greens'), use_container_width=True)
 
     st.markdown("**Valuation vs Momentum**")
     fig = go.Figure(data=go.Scatter(
@@ -513,7 +540,7 @@ def render_em_screen_tab():
     fig.update_layout(title="Valuation (P/E) vs YTD Return (Size=Macro Score, Color=1M Return)",
                       xaxis_title="P/E Ratio", yaxis_title="YTD Return (%)",
                       margin=dict(l=0, r=0, b=0, t=30))
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def render_equity_tab():
