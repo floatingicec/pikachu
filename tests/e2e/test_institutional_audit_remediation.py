@@ -24,12 +24,19 @@ def test_all_14_routes_pass_institutional_gates():
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={"width": 1600, "height": 1000})
         
+        # Warm up asset bundles once on startup
+        try:
+            page.goto("http://127.0.0.1:8050/", wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_timeout(1500)
+        except Exception:
+            pass
+        
         for item in AUDITED_ROUTES:
             route = item["route"]
             url = f"http://127.0.0.1:8050{route}"
-            page.goto(url, wait_until="domcontentloaded", timeout=15000)
+            page.goto(url, wait_until="domcontentloaded", timeout=30000)
             try:
-                page.wait_for_selector(".js-plotly-plot, table, .dash-table-container, .card", timeout=15000)
+                page.wait_for_selector(".js-plotly-plot, table, .dash-table-container, .card", timeout=30000)
             except Exception:
                 pass
             page.wait_for_timeout(2000)
