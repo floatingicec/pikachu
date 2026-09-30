@@ -129,13 +129,8 @@ def render_cross_asset_tab():
         try:
             from src.risk.regime_detector import RegimeDetector
         except ImportError:
-            st.warning("Regime Detector module not available.")
-            class RegimeDetector:  # type: ignore[no-redef]
-                def refresh(self):
-                    return None
-
-                def get_regime(self):
-                    return {}
+            st.error("Regime Detector module not available.")
+            return
 
         if st.button("Compute Regime", key="regime_refresh", type="primary"):
             with st.spinner("Running PCA regime classification..."):
@@ -240,9 +235,8 @@ def render_cross_asset_tab():
         try:
             from src.risk.cip_basis_monitor import get_latest_cip_summary
         except ImportError:
-            st.warning("CIP Basis Monitor module not available.")
-            def get_latest_cip_summary():  # type: ignore[no-redef]
-                return pd.DataFrame()
+            st.error("CIP Basis Monitor module not available.")
+            return
 
         if st.button("Compute CIP Basis", key="cip_refresh", type="primary"):
             with st.spinner("Computing CIP deviations from fx_forwards + ir_swaps..."):
@@ -276,7 +270,7 @@ def render_cross_asset_tab():
             styled = display_df.style.applymap(
                 _cip_color, subset=['CIP Basis (bps)']
             )
-            st.dataframe(styled, width='stretch', hide_index=True)
+            st.dataframe(styled, use_container_width=True, hide_index=True)
 
             # Bar chart by pair
             latest_3m = df[df['Tenor'] == '3M'].copy()
@@ -299,7 +293,7 @@ def render_cross_asset_tab():
                 fig.add_hline(y=-10, line_dash='dot', line_color='orange',
                               annotation_text='Stress threshold')
                 fig.add_hline(y=10, line_dash='dot', line_color='orange')
-                st.plotly_chart(fig, width='stretch')
+                st.plotly_chart(fig, use_container_width=True)
 
             st.info("CIP basis computed from fx_forwards + ir_swaps (USD). "
                     "Negative values indicate USD funding stress. "
@@ -551,7 +545,7 @@ def render_cross_asset_tab():
                             margin=dict(l=40, r=40, t=10, b=40),
                             yaxis=dict(range=[0, 3]),
                         )
-                        st.plotly_chart(fig, width='stretch')
+                        st.plotly_chart(fig, use_container_width=True)
 
                     # ── Per-pair breakdown ──────────────────────────────────
                     with col_pairs:
@@ -579,7 +573,7 @@ def render_cross_asset_tab():
                             fig2.add_hline(y=1.5, line_dash="dot", line_color="#00c853")
                             fig2.add_hline(y=-1.5, line_dash="dot", line_color="#ff1744")
                             fig2.add_hline(y=0, line_dash="solid", line_color="#78909c")
-                            st.plotly_chart(fig2, width='stretch')
+                            st.plotly_chart(fig2, use_container_width=True)
 
                 # ── CIP basis summary (appended if available) ──────────────
                 try:
@@ -596,7 +590,7 @@ def render_cross_asset_tab():
                                 if val > 10: return 'background: #b2ff59'
                                 return ''
                             styled = display.style.applymap(_color, subset=['CIP Basis (bps)'])
-                            st.dataframe(styled, width='stretch', hide_index=True)
+                            st.dataframe(styled, use_container_width=True, hide_index=True)
                 except ImportError:
                     pass
 
@@ -646,7 +640,7 @@ def render_fx_marfa_pca_tab():
     display = ranking.copy()
     display["residual_zscore"] = display["residual_zscore"].round(2)
     display["abs_zscore"] = display["abs_zscore"].round(2)
-    st.dataframe(display, width='stretch', hide_index=True)
+    st.dataframe(display, use_container_width=True, hide_index=True)
 
     top = ranking.head(15)
     colors = ["#ff1744" if z > 1.5 else "#00c853" if z < -1.5 else "#78909c" for z in top["residual_zscore"]]
@@ -655,7 +649,7 @@ def render_fx_marfa_pca_tab():
     fig.add_hline(y=1.5, line_dash="dot", line_color="#ff1744")
     fig.add_hline(y=-1.5, line_dash="dot", line_color="#00c853")
     fig.update_layout(title="Top FX PCA Residual Z-Scores", height=420, template="plotly_dark", yaxis_title="Residual Z-Score")
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def _render_bnp_backtest(name: str, result: Dict[str, Any]) -> None:
@@ -680,7 +674,7 @@ def _render_bnp_backtest(name: str, result: Dict[str, Any]) -> None:
         chart_df["Benchmark"] = (1.0 + chart_df["benchmark_return"].fillna(0.0)).cumprod()
         fig.add_trace(go.Scatter(x=chart_df.index, y=chart_df["Benchmark"], name="Benchmark", line=dict(color="#ffbe0b", dash="dash")))
     fig.update_layout(title=f"{name} Cumulative Return", height=280, template="plotly_dark", yaxis_title="Growth of $1")
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def render_bnp_signals_tab():
@@ -710,11 +704,13 @@ def render_bnp_signals_tab():
         display = signals.copy()
         display["score"] = display["score"].map(lambda x: f"{x:.2f}" if pd.notna(x) else "")
         display["confidence"] = display["confidence"].map(lambda x: f"{x:.0%}" if pd.notna(x) else "")
-        st.dataframe(display, width='stretch', hide_index=True)
+        st.dataframe(display, use_container_width=True, hide_index=True)
 
     st.markdown("---")
     st.markdown("#### Backtest Diagnostics")
     for name in ["Gold", "FX MarFA", "Commodity"]:
         with st.expander(name, expanded=(name == "Gold")):
             _render_bnp_backtest(name, backtests.get(name, {}))
+
+
 

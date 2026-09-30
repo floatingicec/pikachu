@@ -75,7 +75,7 @@ def render_data_analysis_tab():
             df = load_uploaded_csv(uploaded)
     
     if df is not None:
-        st.dataframe(df, width='stretch', height=300)
+        st.dataframe(df, use_container_width=True, height=300)
         
         st.subheader("2. Select Analysis")
         analysis_type = st.selectbox(
@@ -104,7 +104,7 @@ def render_data_analysis_tab():
                 with st.spinner("Calculating Risk Scores..."):
                     try:
                         result = engine.run_risk_scoring(df, periods, confidence)
-                        st.dataframe(result, width='stretch')
+                        st.dataframe(result, use_container_width=True)
                         
                         fig = go.Figure()
                         if not result.empty:
@@ -117,7 +117,7 @@ def render_data_analysis_tab():
                                 plot_bgcolor="rgba(0,0,0,0)",
                                 margin=dict(l=20, r=20, t=40, b=20)
                             )
-                            st.plotly_chart(fig, width='stretch')
+                            st.plotly_chart(fig, use_container_width=True)
                     except Exception as e:
                         st.error(f"Error calculating Risk Scores: {e}")
 
@@ -134,7 +134,7 @@ def render_data_analysis_tab():
                 with st.spinner("Running intervention detector..."):
                     try:
                         res = engine.run_jpy_intervention_detector(df, vol_z, px_pct)
-                        st.dataframe(res.tail(30), width='stretch')
+                        st.dataframe(res.tail(30), use_container_width=True)
                         
                         interventions = res[res['Is_Intervention'] == True]
                         fig = go.Figure()
@@ -153,7 +153,7 @@ def render_data_analysis_tab():
                             paper_bgcolor="rgba(0,0,0,0)",
                             plot_bgcolor="rgba(0,0,0,0)"
                         )
-                        st.plotly_chart(fig, width='stretch')
+                        st.plotly_chart(fig, use_container_width=True)
                     except Exception as e:
                         st.error(f"Error detecting interventions: {e}")
         
@@ -163,7 +163,7 @@ def render_data_analysis_tab():
                 with st.spinner("Running bubble detection..."):
                     try:
                         res = engine.run_bubble_detection(df)
-                        st.dataframe(res.tail(30), width='stretch')
+                        st.dataframe(res.tail(30), use_container_width=True)
                         
                         fig = go.Figure()
                         fig.add_trace(go.Scatter(x=res.index, y=res['Bubble Score'], mode='lines', name='Bubble Score', line=dict(color='#faad14')))
@@ -173,7 +173,7 @@ def render_data_analysis_tab():
                             paper_bgcolor="rgba(0,0,0,0)",
                             plot_bgcolor="rgba(0,0,0,0)"
                         )
-                        st.plotly_chart(fig, width='stretch')
+                        st.plotly_chart(fig, use_container_width=True)
                     except Exception as e:
                         st.error(f"Error running bubble detection: {e}")
         
@@ -187,7 +187,7 @@ def render_data_analysis_tab():
                 try:
                     dates_list = [d.strip() for d in event_dates.split(',') if d.strip()]
                     result = engine.run_historical_event_analysis(df, dates_list, ast.literal_eval(period), mode)
-                    st.dataframe(result, width='stretch')
+                    st.dataframe(result, use_container_width=True)
                 except Exception as e:
                     st.error(f"Error: {e}")
         
@@ -205,7 +205,7 @@ def render_data_analysis_tab():
                 try:
                     result_css = engine.run_momentum_analysis(df, lb, zlb, avg)
                     st.subheader("Momentum Signals & Scores")
-                    st.dataframe(result_css.tail(20), width='stretch')
+                    st.dataframe(result_css.tail(20), use_container_width=True)
                     
                     if not result_css.empty:
                         fig = go.Figure()
@@ -217,7 +217,7 @@ def render_data_analysis_tab():
                             paper_bgcolor="rgba(0,0,0,0)",
                             plot_bgcolor="rgba(0,0,0,0)"
                         )
-                        st.plotly_chart(fig, width='stretch')
+                        st.plotly_chart(fig, use_container_width=True)
                 except Exception as e:
                     st.error(f"Error: {e}")
         
@@ -229,7 +229,7 @@ def render_data_analysis_tab():
                 try:
                     shock_list = [float(s.strip()) for s in shocks.split(',') if s.strip()]
                     result = engine.run_stress_test(df, shock_list)
-                    st.dataframe(result, width='stretch')
+                    st.dataframe(result, use_container_width=True)
                     
                     fig = go.Figure()
                     fig.add_trace(go.Bar(
@@ -245,6 +245,8 @@ def render_data_analysis_tab():
                         paper_bgcolor="rgba(0,0,0,0)",
                         plot_bgcolor="rgba(0,0,0,0)"
                     )
-                    st.plotly_chart(fig, width='stretch')
+                    st.plotly_chart(fig, use_container_width=True)
                 except Exception as e:
                     st.error(f"Error: {e}")
+
+

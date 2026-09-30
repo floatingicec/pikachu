@@ -11,6 +11,7 @@ import plotly.graph_objects as go
 from datetime import datetime, date, timezone
 import datetime as dt
 import uuid
+from loguru import logger
 
 from src.data import dao
 from src.data.access.requests import SignalPublishRequest
@@ -60,10 +61,11 @@ def render_vision_quant_tab():
                         win_rate=win_rate,
                         date_str=date_input.strftime("%Y-%m-%d")
                     )
-                    
                     # Layout scorecard results
                     total_score = res["total_score"]
                     action = res["action"]
+                    
+                    logger.info(f"Successfully computed scorecard for {symbol} (Action: {action}, Score: {total_score})")
                     
                     # Action Color styling
                     color = "#26a69a" if action == "BUY" else ("#ff9f1c" if action == "WAIT" else "#ef5350")
@@ -104,7 +106,7 @@ def render_vision_quant_tab():
                         }
                     ))
                     fig.update_layout(height=280, margin=dict(t=30, b=10, l=10, r=10))
-                    st.plotly_chart(fig, width='stretch')
+                    st.plotly_chart(fig, use_container_width=True)
 
                     # Breakdown Details Table
                     st.markdown("#### Detail Breakdown")
@@ -137,7 +139,7 @@ def render_vision_quant_tab():
                         if st.button("➕ Push to Signal DB", width='stretch'):
                             try:
                                 end_d = date_input
-                                start_d = end_d - dt.timedelta(days=730)
+                                start_d = end_d - dt.timedelta(days=365)
                                 px_df = dao.market.history(
                                     symbols=(symbol,),
                                     start=start_d,
@@ -183,14 +185,8 @@ def render_vision_quant_tab():
         st.markdown("#### Batch Universe Scanner")
         
         # Load universes
-        try:
-            from src.dashboard.utils import _load_universes
-            universes = _load_universes()
-        except Exception:
-            universes = {
-                "G10 FX": ["EURUSD Curncy", "GBPUSD Curncy", "USDJPY Curncy"],
-                "US Equities": ["AAPL", "MSFT", "GOOGL", "AMZN"]
-            }
+        from src.core.dao.registry import get_available_universes
+        universes = get_available_universes()
 
         universe_name = st.selectbox("Select Universe", list(universes.keys()))
         assets = universes[universe_name]
@@ -200,12 +196,25 @@ def render_vision_quant_tab():
         scan_win_rate = st.slider("Scan Win Rate (%)", min_value=0.0, max_value=100.0, value=55.0, step=0.5, key="scan_win_rate")
         
         if st.button("▶ Run Batch Scan", type="primary"):
+            from src.data.computed_registry import ComputedRegistry
+            from src.core.dao.registry import TickerRegistry
+            
+            comp_reg = ComputedRegistry()
+            tick_reg = TickerRegistry()
+            
             progress_bar = st.progress(0.0)
             results = []
             
             for idx, asset in enumerate(assets):
                 try:
-                    res = compute_scorecard(symbol=asset, win_rate=scan_win_rate)
+                    # Check if asset is computed
+                    if asset in comp_reg.names:
+                        # If computed, resolve it; this is a placeholder path for the engine
+                        _ = comp_reg.resolve(asset)
+                        res = compute_scorecard(symbol=asset, win_rate=scan_win_rate)
+                    else:
+                        res = compute_scorecard(symbol=asset, win_rate=scan_win_rate)
+                    
                     results.append({
                         "Asset": asset,
                         "Total Score": res["total_score"],
@@ -216,7 +225,8 @@ def render_vision_quant_tab():
                         "P/E": res["fundamental"]["pe"],
                         "ROE (%)": res["fundamental"]["roe"]
                     })
-                except Exception:
+                except Exception as e:
+                    logger.error(f"Failed to compute scorecard for {asset}: {e}")
                     results.append({
                         "Asset": asset,
                         "Total Score": 0.0,
@@ -242,3 +252,30 @@ def render_vision_quant_tab():
                 st.dataframe(df_results.style.map(color_action, subset=["Action"]), width='stretch')
             else:
                 st.warning("No assets could be scanned.")
+
+
+
+class VisionQuantEngine:
+    """Engine for Vision Quant universe resolution and price history retrieval."""
+
+    def __init__(self, lookback: int = 365):
+        self.lookback = lookback
+
+    def get_assets_universe(self, universe: list[str]) -> list[str]:
+        resolved = []
+        for ticker in universe:
+            res = dao.registry.resolve_ticker(ticker)
+            resolved.append(res)
+        return resolved
+
+    def compute_price_history(self, symbol: str, lookback: int | None = None):
+        lb = lookback if lookback is not None else self.lookback
+        end_d = date.today()
+        start_d = end_d - dt.timedelta(days=lb)
+        return dao.market.history(
+            symbols=(symbol,),
+            start=start_d,
+            end=end_d,
+            fields=("close_price",),
+            lookback=lb,
+        )

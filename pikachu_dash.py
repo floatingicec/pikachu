@@ -67,7 +67,7 @@ ssl.create_default_context = _patched_create_default_context
 from src.dash_app.app import app
 from src.data import dao
 from src.dash_app.layout import get_layout
-from src.dash_app.tabs import home_tab, fx_carry_tab, macro_surprise_tab, macro_scoring_tab, macro_monitor_tab, commodity_tab, macro_alert_tab
+from src.dash_app.tabs import home_tab, fx_carry_tab, macro_surprise_tab, macro_scoring_tab, macro_monitor_tab, commodity_tab, macro_alert_tab, system_logs_tab
 from src.dash_app.tabs import portfolio_tab, ai_command_center_tab, llm_tab, llm_profiles_tab
 from src.dash_app.tabs import rates_tab, curve_hub_tab, curve_monitor_tab
 from src.dash_app.tabs import backtest_tab, event_study_tab

@@ -333,7 +333,7 @@ def render_llm_assistant_tab():
                     yaxis_title="NLP Score",
                     template="plotly_dark" if st.get_option("theme.base") == "dark" else "plotly_white",
                 )
-                st.plotly_chart(fig, width="stretch")
+                st.plotly_chart(fig, use_container_width=True)
 
         st.write("Recent Central Bank Communications Analysis")
         events_df = get_central_bank_sentiment()
@@ -355,3 +355,4 @@ def render_llm_assistant_tab():
 
 
 render_llm_agent_tab = render_llm_assistant_tab
+

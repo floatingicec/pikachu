@@ -4,7 +4,7 @@
     "provider": "custom",
     "model": "gemini-3.7-flash-high",
     "base_url": "https://model2.rosematcha.cc/antigravity/v1",
-    "api_key": "password1",
+    "api_key": "",
     "temperature": 1.5,
     "max_tokens": 4096,
     "agent_mode": true,
@@ -25,14 +25,16 @@
   {
     "name": "gcli",
     "provider": "custom",
-    "model": "gemini-3.5-flash-low",
+    "model": "gemini-3.8-flash-medium",
     "base_url": "https://model2.rosematcha.cc/antigravity/v1",
     "api_key": "password1",
     "temperature": 1.4,
     "max_tokens": 2048,
     "agent_mode": true,
     "streaming": true,
-    "fallbacks": [],
+    "fallbacks": [
+      "gemini-3.8-flash-low"
+    ],
     "description": "Configurable endpoint for self-hosted enterprise model clusters, vLLM servers, or LM Studio instances.",
     "tags": [
       "Custom",
@@ -336,7 +338,7 @@
     "provider": "ollama",
     "model": "llama3.2",
     "base_url": "http://localhost:11434/v1",
-    "api_key": "ollama",
+    "api_key": "",
     "temperature": 0.3,
     "max_tokens": 2048,
     "agent_mode": true,
@@ -344,7 +346,7 @@
     "fallbacks": [
       "qwen2.5"
     ],
-    "description": "Zero-data-leakage local execution engine running on on-premise hardware with no cloud egress.",
+    "description": "IMPORTANT: This file must not contain actual secrets. Use environment variables (e.g., OLLAMA_API_KEY) instead of hardcoding keys here.",
     "tags": [
       "Offline",
       "Privacy",

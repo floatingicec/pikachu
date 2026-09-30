@@ -188,7 +188,7 @@ def render_kronos_tab():
                     margin=dict(l=40, r=40, t=80, b=40)
                 )
                 
-                st.plotly_chart(fig, width='stretch')
+                st.plotly_chart(fig, use_container_width=True)
                 
                 # Metrics
                 ret = (res['forecast_target'] - res['last_price']) / res['last_price'] * 100
@@ -206,3 +206,4 @@ def render_kronos_tab():
 
             except Exception as e:
                 st.error(f"Error executing forecast: {e}")
+

@@ -25,16 +25,30 @@ _DEFAULT_MIN_HIT = 0.65
 _DEFAULT_MIN_YEARS = 3
 
 
+from src.strategies.cycle_detector import get_rate_cycle_state
+
 def render_seasonality_scanner() -> None:
     """Main entry point — renders both zones."""
     st.markdown('<p class="pika-section">🎯 Seasonality Scanner</p>', unsafe_allow_html=True)
-    _render_briefing_panel()
+    
+    # 1. Regime Status (Explainability)
+    current_regime = get_rate_cycle_state()
+    st.info(f"Current Market Regime: {current_regime}")
+    
+    # 2. Regime Filter Dropdown
+    regime_filter = st.multiselect(
+        "Filter by Policy Regime", 
+        ["Active Hiking", "Terminal Rate Plateau", "Pivot", "Active Cutting", "Neutral Plateau"],
+        default=[current_regime]
+    )
+
+    _render_briefing_panel(regime_filter)
     _render_workbench()
 
 
 # ── Zone 1: Briefing Panel ────────────────────────────────────────────────────
 
-def _render_briefing_panel() -> None:
+def _render_briefing_panel(regime_filter: list[str]) -> None:
     """Auto-loads seasonal signals from chosen universe. Cached per (universe, date)."""
     universes = _load_universes()
     uni_names = list(universes.keys())
@@ -67,6 +81,7 @@ def _render_briefing_panel() -> None:
                 tickers, _BRIEFING_WINDOWS,
                 min_hit_rate=_DEFAULT_MIN_HIT,
                 min_years=_DEFAULT_MIN_YEARS,
+                regime_filter=regime_filter,
             )
         st.session_state[cache_key] = df
 
@@ -244,6 +259,19 @@ def _render_drill_chart(row: pd.Series) -> None:
     m4.metric("Calmar", f"{row['Calmar']:.2f}")
     m5.metric("Mean Ret%", f"{row['mean_ret']:.2f}%")
     m6.metric("Worst Yr%", f"{row['worst_year_ret']:.2f}%")
+    
+    # Calculate Z-Score: (current_yr - mean_hist) / std_hist
+    import numpy as np
+    scanner = SeasonalityScanner()
+    chart_data = scanner.get_chart_data(ticker)
+    if not chart_data.empty:
+        current_year = str(_dt.datetime.now().year)
+        hist_cols = [c for c in chart_data.columns if c != current_year and c != "Seasonal Avg"]
+        if current_year in chart_data.columns and hist_cols:
+            current_val = chart_data[current_year].iloc[-1]
+            hist_vals = chart_data[hist_cols].iloc[-1]
+            z_score = (current_val - hist_vals.mean()) / hist_vals.std() if hist_vals.std() > 0 else 0
+            st.metric("Z-Score", f"{z_score:.2f}")
 
     st.markdown(f"**{ticker}** — {row['Window']}")
     scanner = SeasonalityScanner()

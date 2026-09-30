@@ -122,7 +122,7 @@ class GlobalRatesPCAAdapter(Strategy):
             symbols=tuple(tickers),
             start=df.index.min().date(),
             end=df.index.max().date(),
-            policy=AccessPolicy.INTERACTIVE,
+            policy=AccessPolicy.BACKTEST,
         ).require_usable()
         missing = [ticker for ticker in tickers if ticker not in yields_data.columns]
         if missing:

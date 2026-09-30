@@ -6,15 +6,24 @@ Created on Fri Jul 31 14:24:09 2020
 """
 
 try:
-    from xbbg import blp
+    import blpapi
+    import pdblp
     HAS_BLP = True
 except ImportError:
-    blp = None
+    blpapi = None
+    pdblp = None
     HAS_BLP = False
+
+try:
+    from xbbg import blp
+    HAS_XBBG = True
+except ImportError:
+    blp = None
+    HAS_XBBG = False
 
 import pandas as pd
 import numpy as np
-# Dynamic patch for NumPy compatibility
+# Dynamic patch for NumPy 2.0 compatibility with pdblp library
 if not hasattr(np, "NaN"):
     np.NaN = np.nan
 
@@ -159,11 +168,11 @@ def get_connection(timeout=60000):
 
         if not port_ok:
             if host_name in ('localhost', '127.0.0.1') and port_num == 8194:
-                import os
+                from src.core.config import PROJECT_ROOT
                 import subprocess
                 import time
-                bbcomm_path = r"C:\blp\DAPI\bbcomm.exe"
-                if os.path.exists(bbcomm_path):
+                bbcomm_path = PROJECT_ROOT / "blp" / "DAPI" / "bbcomm.exe"
+                if bbcomm_path.exists():
                     logger.info("Attempting to auto-start bbcomm.exe...")
                     try:
                         # CREATE_NO_WINDOW is 0x08000000
@@ -221,16 +230,85 @@ def close_connection():
 
 atexit.register(close_connection)
 
+def _format_overrides_for_xbbg(overrides):
+    """Normalize override parameter formats into dict/kwargs for xbbg."""
+    if not overrides:
+        return {}
+    if isinstance(overrides, dict):
+        return overrides
+    if isinstance(overrides, (list, tuple)):
+        # Could be list of tuples: [('BEST_FPE_CUR_YR', '2024'), ...]
+        ovr_dict = {}
+        for item in overrides:
+            if isinstance(item, (list, tuple)) and len(item) == 2:
+                ovr_dict[str(item[0])] = item[1]
+            elif isinstance(item, dict):
+                ovr_dict.update(item)
+        return ovr_dict
+    return {}
+
+
 def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
     if overrides is None:
         overrides = []
     field_ = _as_list(field_)
     tickers_ = _as_list(tickers_)
+    field = list(dict.fromkeys(field_))
+    tickers = list(dict.fromkeys(tickers_))
+    
+    # Try xbbg first if available
+    if HAS_XBBG and blp is not None:
+        try:
+            ovr_kwargs = _format_overrides_for_xbbg(overrides)
+            res = blp.bdp(tickers=tickers, flds=field, **ovr_kwargs)
+            if res is not None and not res.empty:
+                # If xbbg returns long format (ticker, field, value)
+                if isinstance(res, pd.DataFrame) and {"ticker", "field", "value"}.issubset(res.columns):
+                    r = res.pivot(index="ticker", columns="field", values="value")
+                    r = r.reindex(index=tickers, columns=field)
+                    r.index.name = "ticker"
+                    r.columns.name = "field"
+                    if len(r.columns) > 1:
+                        r = r[field_]
+                    if len(field_) == 1 and "value" not in r.columns:
+                        r["value"] = r.iloc[:, 0]
+                    return r
+                # If xbbg already pivoted to DataFrame (index=tickers, columns=fields)
+                elif isinstance(res, pd.DataFrame):
+                    r = res.reindex(index=tickers)
+                    if len(field_) == 1 and "value" not in r.columns and len(r.columns) > 0:
+                        r["value"] = r.iloc[:, 0]
+                    return r
+        except Exception as e:
+            logger.debug(f"xbbg bdp attempt failed, falling back to pdblp/con: {e}")
+            if raise_errors and not HAS_BLP:
+                raise BloombergQueryError(str(e)) from e
+
     try:
-        return blp.bdp(tickers_, field_)
+        con = get_connection(timeout=30000)
+        if con is None:
+            raise BloombergUnavailable("Bloomberg connection is unavailable.")
+        with _bbg_io_lock:
+            quotes = con.ref(tickers,field,ovrds=overrides)
+        quotes = quotes.set_index('ticker')
+        r = quotes.pivot(columns='field',values='value')[field]
+        r = r.reindex(tickers)
+        if len(r.columns) > 1:
+            r = r[field_]   # rearrange col names
+        if len(field_) == 1 and "value" not in r.columns and len(r.columns) > 0:
+            r["value"] = r.iloc[:, 0]
+        return r
     except Exception as e:
-        logger.error("bw: bdp error: %s", e)
+        logger.error("bw: bdp error")
+        logger.error(e)
+        # Only mark connection as failed if it's not a query-specific ValueError (like Unknown security or empty)
+        if not isinstance(e, ValueError):
+            global _bloomberg_failed
+            _bloomberg_failed = True
+        close_connection()  # Always close connection to prevent dirty state leakage
         if raise_errors:
+            if isinstance(e, BloombergError):
+                raise
             raise BloombergQueryError(str(e)) from e
         return pd.DataFrame()
     
@@ -238,23 +316,81 @@ def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
 #bdh 
 def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=None, *, raise_errors=False):
     """
-    Compatibility facade for the provider-owned Bloomberg BDH client using xbbg.
+    Compatibility facade for the provider-owned Bloomberg BDH client.
     """
     if date1 is None:
         date1 = dt.datetime.now()-dt.timedelta(days=365)
     if date2 is None:
         date2 = dt.datetime.now()
-    
+    if overrides is None:
+        overrides = []
+    if elements is None:
+        elements = []
+
+    from src.data.access.providers.bloomberg import (
+        BloombergQueryFailure,
+        BloombergSessionUnavailable,
+        LegacyBloombergHistoryClient,
+        _shape_legacy_bdh_response,
+    )
+
+    # Try xbbg first if available
+    if HAS_XBBG and blp is not None:
+        try:
+            s_dt = date1.strftime("%Y-%m-%d") if hasattr(date1, "strftime") else str(date1)
+            e_dt = date2.strftime("%Y-%m-%d") if hasattr(date2, "strftime") else str(date2)
+            ovr_kwargs = _format_overrides_for_xbbg(overrides)
+            res = blp.bdh(
+                tickers=tickers_,
+                flds=field,
+                start_date=s_dt,
+                end_date=e_dt,
+                **ovr_kwargs,
+            )
+            if res is not None and not res.empty:
+                if isinstance(res, pd.DataFrame) and {"ticker", "field", "value"}.issubset(res.columns):
+                    date_col = "date" if "date" in res.columns else res.columns[0]
+                    res[date_col] = pd.to_datetime(res[date_col])
+                    pivoted = res.pivot(index=date_col, columns=["ticker", "field"], values="value")
+                    shaped = _shape_legacy_bdh_response(pivoted, tickers_, field, dates=dates)
+                    return shaped
+                elif isinstance(res, pd.DataFrame):
+                    shaped = _shape_legacy_bdh_response(res, tickers_, field, dates=dates)
+                    return shaped
+        except Exception as e:
+            logger.debug(f"xbbg bdh attempt failed, falling back to legacy client: {e}")
+            if raise_errors and not HAS_BLP:
+                raise BloombergQueryError(str(e)) from e
+
+    client = LegacyBloombergHistoryClient(
+        connection_factory=get_connection,
+        io_lock=_bbg_io_lock,
+    )
     try:
-        logger.info(f"Fetching {tickers_} from xbbg...")
-        return blp.bdh(
+        logger.info(f"Fetching {tickers_} from Live Bloomberg API...")
+        return client.bdh(
             tickers_,
             field,
-            start_date=date1,
-            end_date=date2,
+            date1,
+            date2,
+            ovrds=overrides,
+            elms=elements,
+            longdata=False,
+            dates=dates,
         )
-    except Exception as e:
-        logger.error("bw: bdh error: %s", e)
+    except BloombergSessionUnavailable as e:
+        logger.error("bw: bdh error")
+        logger.error(e)
+        global _bloomberg_failed
+        _bloomberg_failed = True
+        close_connection()
+        if raise_errors:
+            raise BloombergUnavailable(str(e)) from e
+        return pd.DataFrame()
+    except BloombergQueryFailure as e:
+        logger.error("bw: bdh error")
+        logger.error(e)
+        close_connection()
         if raise_errors:
             raise BloombergQueryError(str(e)) from e
         return pd.DataFrame()
@@ -354,7 +490,26 @@ def bdbars(tickers_,date1,date2,barsize=5,timezone='Asia/Singapore'):
     return quotes
 
 def bulkref(tickers_,field,ovrds=None):
-    return blp.bds(tickers_, field)
+    if HAS_XBBG and blp is not None:
+        try:
+            ovr_kwargs = _format_overrides_for_xbbg(ovrds)
+            # xbbg's bds takes tickers and flds
+            raw = blp.bds(tickers=tickers_, flds=field, **ovr_kwargs)
+            df_xbbg = raw.to_pandas() if hasattr(raw, "to_pandas") else pd.DataFrame(raw)
+            if not df_xbbg.empty:
+                return df_xbbg
+        except Exception as e:
+            logger.debug(f"xbbg bds attempt failed, falling back to con.bulkref: {e}")
+
+    con = get_connection(timeout=8000)
+    with _bbg_io_lock:
+        bkref = con.bulkref(tickers_,field,ovrds)
+    return bkref
+
+
+def bds(tickers_, field, ovrds=None):
+    """Alias for bulkref using xbbg bds semantics."""
+    return bulkref(tickers_, field, ovrds)
 
 def beqs(namew="Core Capital Ratios",screen_typew="GLOBAL",optionw={"Group": "General"}):
     if bq is not None and hasattr(bq, 'beqs'):

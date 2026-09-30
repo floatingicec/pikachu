@@ -28,7 +28,7 @@ def render_snapshot_meta(snapshot: HubSnapshot) -> None:
 
 
 def render_snapshot_table(snapshot: HubSnapshot) -> None:
-    st.dataframe(build_snapshot_frame(snapshot), width="stretch", hide_index=True)
+    st.dataframe(build_snapshot_frame(snapshot), use_container_width=True, hide_index=True)
 
 
 def build_snapshot_chart(snapshot: HubSnapshot) -> go.Figure:
@@ -53,4 +53,6 @@ def build_snapshot_chart(snapshot: HubSnapshot) -> go.Figure:
 
 
 def render_snapshot_chart(snapshot: HubSnapshot) -> None:
-    st.plotly_chart(build_snapshot_chart(snapshot), width="stretch")
+    st.plotly_chart(build_snapshot_chart(snapshot), use_container_width=True)
+
+

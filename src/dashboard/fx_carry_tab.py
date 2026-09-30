@@ -76,7 +76,7 @@ def _render_zscore_bar_chart(df: pd.DataFrame) -> None:
         margin=dict(l=40, r=20, t=30, b=40),
     )
     fig.add_hline(y=0, line_dash="solid", line_color="#78909c")
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def _render_zscore_time_series(df: pd.DataFrame) -> None:
@@ -110,7 +110,7 @@ def _render_zscore_time_series(df: pd.DataFrame) -> None:
         margin=dict(l=40, r=20, t=30, b=40),
     )
     fig.add_hline(y=0, line_dash="solid", line_color="#78909c")
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def _render_drawdown_monitor(df: pd.DataFrame) -> None:
@@ -147,7 +147,7 @@ def _render_drawdown_monitor(df: pd.DataFrame) -> None:
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
         margin=dict(l=40, r=20, t=30, b=40),
     )
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def render_fx_carry_tab() -> None:
@@ -202,3 +202,4 @@ def render_fx_carry_tab() -> None:
         width="stretch",
         height=400,
     )
+

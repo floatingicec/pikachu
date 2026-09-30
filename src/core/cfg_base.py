@@ -2,6 +2,7 @@
 base dictionary
 """
 import os
+from pathlib import Path
 from datetime import datetime, timedelta
 import pandas as pd
 # exchange_calendars, talib, and s_data_prep are now lazy-loaded via __getattr__ at the bottom of this file.
@@ -20,7 +21,8 @@ try:
 except ImportError:
     pass
 
-default_csv_path = "S:\\python/csv/"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+default_csv_path = PROJECT_ROOT / "data" / "market"
 
 sql_sg = "nas-cy"
 sql_hk = "192.168.8.113"

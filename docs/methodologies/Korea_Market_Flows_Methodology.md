@@ -37,6 +37,7 @@ The dashboard snapshot header tracks 5 macro and cross-asset gauges:
 | **Lock-Up Expiry** | Scheduled lock-up release shares/notional | Forward lock-up expiry calendar (30/60/90 days) | SEIBRO (data.go.kr) | Published schedule |
 | **Offshore ETF / Swap Channel** | Offshore Korea ETF AUM $\rightarrow$ Implied Swap Notional | ETF creation/redemption $\rightarrow$ Dealer rebalance flow | Bloomberg / Wind | Live / Same-day close |
 | **Macro Balance of Payments** | FX Reserves, Net IIP Position | BoP capital & financial account portfolio investment | Bank of Korea (ECOS) | Monthly (~6 week lag) |
+| **NPS Institutional** | NPS net quarterly/monthly allocation into overseas vs domestic assets | Structural portfolio rebalancing flows | NPS Reports | Monthly (~1 month lag) |
 | **Domestic Liquidity** | Call rate (1d), CD (91d), RP rate levels | Rate spreads ($\text{CD} - \text{BOK Base}$), liquidity changes | Bank of Korea (ECOS) | Daily |
 
 ---

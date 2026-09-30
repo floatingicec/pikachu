@@ -74,8 +74,14 @@ class RatesFXSignalModel:
             end=dt.date.today(),
             fields=("close_price",),
         ).require_usable()
-        df["trade_date"] = pd.to_datetime(df["trade_date"])
-        series = df.set_index("trade_date")["close_price"].sort_index()
+        if symbol in df.columns:
+            series = df[symbol].sort_index()
+        elif "close_price" in df.columns and "trade_date" in df.columns:
+            series = df.set_index("trade_date")["close_price"].sort_index()
+        elif "close_price" in df.columns:
+            series = df["close_price"].sort_index()
+        else:
+            series = df.iloc[:, 0].sort_index()
         return series[series.notna()]
 
     @functools.lru_cache(maxsize=None)

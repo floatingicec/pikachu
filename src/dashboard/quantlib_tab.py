@@ -123,11 +123,11 @@ def render_solved_iv(ql_opt):
 
 def render_quantlib_tab():
     """QuantLib-powered IR curves, FX forward scanner, and options pricer."""
-    try:
-        import QuantLib as ql
-    except ImportError:
-        st.error("QuantLib not available. Activate the `b1` conda env and restart.")
+    from src.core.dependencies import QUANTLIB_AVAILABLE
+    if not QUANTLIB_AVAILABLE:
+        st.error("QuantLib not available. Please ensure the environment is correctly configured.")
         return
+    import QuantLib as ql
 
     from src.pricing.ql_rates import ql_rates
     from src.pricing.ql_opt import ql_opt

@@ -32,6 +32,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger("CitiVelocityIngest")
 
+# Project root for relative paths
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
 # Default Mapping of Canonical Symbol -> Citi Velocity Tag
 CITI_FX_TICKER_MAP = {
     "EURUSD Curncy": "FX.SPOT.EUR.USD.CITI",
@@ -49,7 +52,7 @@ CITI_FX_TICKER_MAP = {
     "EURJPY Curncy": "FX.SPOT.EUR.JPY.CITI",
 }
 
-CITI_XLL_PATH = Path(r"C:\Users\carso\AppData\Local\Citi\Citi.Velocity.Excel.Charting\bin\Excel_Charting\CitiVelocity-Ribbon-AddIn.xll")
+CITI_XLL_PATH = PROJECT_ROOT / "AppData" / "Local" / "Citi" / "Citi.Velocity.Excel.Charting" / "bin" / "Excel_Charting" / "CitiVelocity-Ribbon-AddIn.xll"
 
 
 def get_db_engine():

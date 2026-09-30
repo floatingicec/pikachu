@@ -322,6 +322,17 @@ layout = html.Div([
                 dbc.Col([html.Label('End Date'), dbc.Input(id='bt-end', type='date', value=date.today().isoformat())])
             ], className='mb-2'),
             
+            html.Label('Institutional Baseline Templates'),
+            dcc.Dropdown(
+                id='bt-template',
+                options=[
+                    {'label': 'Standard FX Carry (Canonical Roll)', 'value': 'fx_carry_canon'},
+                    {'label': 'Short Gamma Harvest (Tokyo Fix)', 'value': 'short_gamma_tokyo'},
+                    {'label': 'Vol-Hedged Tail Risk (SPX Put Spread)', 'value': 'tail_hedge'}
+                ],
+                placeholder="Select a baseline template to pre-fill...",
+                className='text-light mb-3',
+            ),
             html.Label('Strategy Template / Type'),
             dcc.Dropdown(id='bt-strategy', options=strategy_options, value='fx_opt_straddle', className='text-light mb-3'),
             html.Div(id='bt-dynamic-params'),
@@ -691,9 +702,11 @@ def manage_basket(add_clicks, quick_freq_clicks, clear_clicks, basket_data, symb
      State('bt-roll-mode', 'value'), State('bt-roll-value', 'value'),
      State({'type': 'bt-param', 'name': ALL}, 'value'), State({'type': 'bt-param', 'name': ALL}, 'id'),
      State({'type': 'bt-param-str', 'name': ALL}, 'value'), State({'type': 'bt-param-str', 'name': ALL}, 'id')],
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, start_d, end_d, strat, mode, cap, comm, roll_mode, roll_value, p_vals, p_ids, ps_vals, ps_ids):
+    if not single_clicks and not compare_clicks:
+        return dash.no_update
     try:
         ctx = dash.callback_context
         trigger = ctx.triggered[0]['prop_id'].split('.')[0] if (ctx and ctx.triggered) else 'bt-run-btn'
@@ -876,7 +889,9 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
         t_ms = int((time.time() - t_start) * 1000)
         
         if res is None or res.performance_metrics is None:
-            return dbc.Alert('Engine completed but no performance metrics were generated.', color='danger')
+            # Auto-Diagnostic on Failure
+            diag_msg = "Engine failed. Check if roll/price data is available for the date range."
+            return dbc.Alert(f'Backtest failure: {diag_msg}', color='danger')
             
         pm = res.performance_metrics
         metrics_row1 = dbc.Row([

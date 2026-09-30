@@ -12,24 +12,26 @@ logging.basicConfig(level=logging.ERROR)
 print("Starting app...")
 import dash
 from dash import Input, Output, html, DiskcacheManager
+import dash_bootstrap_components as dbc
 import dash_mantine_components as dmc
 import diskcache
+
+# Setup background callback manager
+background_cache = diskcache.Cache(".dash_background_cache")
+background_callback_manager = DiskcacheManager(background_cache)
 
 app = dash.Dash(
     __name__,
     assets_folder=str(Path(root_dir) / "assets"),
     suppress_callback_exceptions=True,
     external_stylesheets=[
+        dbc.themes.CYBORG,
         "https://unpkg.com/@mantine/core@7.13.4/styles.css",
-        "assets/custom_theme.css"
     ] + dmc.styles.ALL,
+    background_callback_manager=background_callback_manager,
     title="Pikachu Dashboard (Dash)",
     update_title=""
 )
-
-# Setup background callback manager
-background_cache = diskcache.Cache(".dash_background_cache")
-background_callback_manager = DiskcacheManager(background_cache)
 
 server = app.server
 
@@ -67,7 +69,7 @@ app.layout = get_layout()
 if __name__ == '__main__':
     print("Running app...")
     try:
-        app.run(debug=False, port=8050, threaded=False)
+        app.run(debug=False, host="127.0.0.1", port=8050, threaded=True)
     except Exception as e:
         print(f"Exception during run: {e}")
         import traceback

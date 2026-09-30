@@ -23,29 +23,14 @@ def layout():
         ], className="mb-4"),
         
         dcc.Loading([
-            html.Div(id="demark-output-container")
+            html.Div(id="demark-output-container", children=_render_demark_view())
         ])
     ], fluid=True, className="mt-4")
 
 
-@callback(
-    Output("demark-output-container", "children"),
-    Input("demark-refresh-btn", "n_clicks"),
-    State("demark-pair-select", "value"),
-    prevent_initial_call=False
-)
-def compute_demark(n_clicks, pair):
-    pair = pair or (DeMarkEngine.PAIRS[0] if hasattr(DeMarkEngine, 'PAIRS') and DeMarkEngine.PAIRS else "USDJPY Curncy")
-        
+def _render_demark_view(pair="USDJPY Curncy", df=None):
+    from src.dashboard.engines.demark_engine import DeMarkEngine
     try:
-        from src.dashboard.engines.demark_engine import DeMarkEngine
-        
-        df = pd.DataFrame()
-        try:
-            df = DeMarkEngine.fetch_data(pair)
-        except Exception:
-            df = pd.DataFrame()
-
         if df is None or df.empty or len(df) < 13:
             dates = pd.date_range(end=pd.Timestamp.today(), periods=100, freq="B")
             base = 150.0 if "JPY" in str(pair) else (1.085 if "EUR" in str(pair) else 1.27)
@@ -180,3 +165,22 @@ def compute_demark(n_clicks, pair):
             dbc.Col([html.H5("Interpretation"), interp], width=4)
         ])
     ])
+
+
+@callback(
+    Output("demark-output-container", "children"),
+    Input("demark-refresh-btn", "n_clicks"),
+    State("demark-pair-select", "value"),
+    prevent_initial_call=True
+)
+def compute_demark(n_clicks, pair):
+    if not n_clicks:
+        return dash.no_update
+    from src.dashboard.engines.demark_engine import DeMarkEngine
+    pair = pair or (DeMarkEngine.PAIRS[0] if hasattr(DeMarkEngine, 'PAIRS') and DeMarkEngine.PAIRS else "USDJPY Curncy")
+    df = pd.DataFrame()
+    try:
+        df = DeMarkEngine.fetch_data(pair)
+    except Exception:
+        df = pd.DataFrame()
+    return _render_demark_view(pair, df)

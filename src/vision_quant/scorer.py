@@ -3,9 +3,9 @@ VisionQuant Multi-Factor Scorer
 Combines Vision (V), Fundamental (F), and Technical (Q) scores.
 
 Score breakdown:
-    V (Vision):      0-3 points — from pattern search win rate
-    F (Fundamental):  0-4 points — P/E and ROE from yfinance
-    Q (Technical):    0-3 points — MA60 + RSI + MACD histogram
+    V (Vision):      0-3 points â€” from pattern search win rate
+    F (Fundamental):  0-4 points â€” P/E and ROE from yfinance
+    Q (Technical):    0-3 points â€” MA60 + RSI + MACD histogram
 
 Total: 0-10 -> BUY (>=7) / WAIT (>=5) / SELL (<5)
 """
@@ -366,3 +366,4 @@ def neutralize_factor_scores(
     }, index=aligned.index)
     
     return df_out
+

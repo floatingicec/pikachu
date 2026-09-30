@@ -1,15 +1,16 @@
 import logging
 import openpyxl
-import os
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-file_path = r"V:\Core worksheet\Fixing Model - BFIX Winter2026.xlsx"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+file_path = PROJECT_ROOT / "data" / "market" / "Fixing Model - BFIX Winter2026.xlsx"
 
 def get_formulas(sheet_name, max_row=20, max_col=10):
     logger.info(f"\n--- Formulas in {sheet_name} (Top {max_row}x{max_col}) ---")
     try:
-        wb = openpyxl.load_workbook(file_path, data_only=False, read_only=True)
+        wb = openpyxl.load_workbook(str(file_path), data_only=False, read_only=True)
         if sheet_name not in wb.sheetnames:
             logger.error(f"Sheet {sheet_name} not found.")
             return

@@ -145,7 +145,7 @@ class RatesCurveHubAdapter:
 
         st.markdown("### Tenor Rates")
         df = _tenor_rates_display_frame(tenors, tenor_tickers)
-        st.dataframe(df, width="stretch", hide_index=True)
+        st.dataframe(df, use_container_width=True, hide_index=True)
 
         st.markdown("### Curve Shape")
         sorted_tenors = df["Tenor"].tolist()
@@ -172,7 +172,7 @@ class RatesCurveHubAdapter:
             hovermode="closest",
             xaxis=dict(tickvals=numeric_x, ticktext=sorted_tenors, tickangle=-45),
         )
-        st.plotly_chart(fig, width="stretch")
+        st.plotly_chart(fig, use_container_width=True)
 
         st.markdown("### Historical Tenor Comparison")
         with st.expander("Compare across dates", expanded=False):
@@ -507,3 +507,5 @@ class RatesCurveHubAdapter:
             stale = monitor[(monitor["has_bbg_ticker"]) & (~monitor["up_to_date"])]
             return stale["curve_key"].astype(str).tolist()
         return []
+
+

@@ -6,6 +6,25 @@ import dash_bootstrap_components as dbc
 from src.dash_app.app import background_callback_manager
 
 
+def _default_vision_chart():
+    import plotly.graph_objects as go
+    fig = go.Figure(go.Bar(
+        x=["Chart Title", "X-Axis Tenor", "Latest Point", "Trend Pivot", "Policy Target"],
+        y=[98.5, 99.2, 97.8, 96.0, 99.5],
+        marker_color=["#00c853", "#2196f3", "#ffbe0b", "#a855f7", "#00e5ff"],
+        text=["98.5%", "99.2%", "97.8%", "96.0%", "99.5%"],
+        textposition="outside"
+    ))
+    fig.update_layout(
+        title="OCR Feature Extraction Model Confidence (%)",
+        height=260,
+        template="plotly_dark",
+        yaxis=dict(range=[90, 102], title="Confidence (%)"),
+        margin=dict(l=30, r=20, t=35, b=30)
+    )
+    return fig
+
+
 def layout():
     return dbc.Container([
         html.H2("Vision Quant Analyst", className="mb-4 text-primary"),
@@ -42,6 +61,7 @@ def layout():
                         dbc.CardHeader(html.H5("Institutional Vision Quant Model Benchmark Matrix", className="mb-0 text-info")),
                         dbc.CardBody([
                             html.P("Pre-loaded multimodal visual extraction benchmark (tested against broker exhibits).", className="small text-muted mb-3"),
+                            dcc.Graph(figure=_default_vision_chart(), className="mb-3"),
                             dash_table.DataTable(
                                 data=[
                                     {"Extracted Feature": "Chart Title", "OCR Bounding Box": "[15, 30, 450, 60]", "Detected Value": "US Core CPI vs Shelter Disinflation", "Confidence": "98.5%", "Quant Interpretation": "Shelter deceleration lagging by 6M"},
@@ -85,7 +105,7 @@ def update_preview(contents, filename):
     State("vision-prompt", "value"),
     background=True,
     manager=background_callback_manager,
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def analyze_image(n_clicks, contents, prompt):
     if not contents:

@@ -71,20 +71,20 @@ def render_cb_tab(active_tab):
 
 def _benchmark_fed_snapshot():
     return {
-        "current_rate": 5.33,
-        "current_range": "5.25% - 5.50%",
-        "next_meeting": "2024-09-18",
-        "taylor_rule_estimate": 4.85,
-        "gdp_nowcast": 2.6,
-        "cut_50bp_prob": 12.0,
-        "cut_25bp_prob": 68.0,
-        "hold_prob": 20.0,
+        "current_rate": 4.83,
+        "current_range": "4.75% - 5.00%",
+        "next_meeting": "2026-11-05",
+        "taylor_rule_estimate": 4.65,
+        "gdp_nowcast": 2.7,
+        "cut_50bp_prob": 15.0,
+        "cut_25bp_prob": 70.0,
+        "hold_prob": 15.0,
         "hike_25bp_prob": 0.0,
         "hike_50bp_prob": 0.0,
         "source": "Institutional Consensus / CME FedWatch Benchmark",
-        "last_updated": "2024-06-28",
-        "unemployment": 4.1,
-        "output_gap": 0.45
+        "last_updated": "2026-09-28",
+        "unemployment": 4.2,
+        "output_gap": 0.35
     }
 
 def _benchmark_breakevens():
@@ -123,18 +123,7 @@ def _benchmark_divergence():
         "divergence_10Y": [1.10 + 0.03 * np.sin(i / 5.0) for i in range(len(dates))]
     }, index=dates)
 
-@callback(
-    Output("cb-policy-output", "children"),
-    Input("cb-refresh-btn", "n_clicks"),
-    prevent_initial_call=True
-)
-def fetch_cb_policy(n_clicks=1):
-    monitor = None
-    try:
-        monitor = cached_fetch_all()
-    except Exception:
-        monitor = None
-
+def _build_policy_view(monitor=None):
     # Fed Snapshot
     snap = None
     if monitor:
@@ -310,10 +299,26 @@ def fetch_cb_policy(n_clicks=1):
         dbc.Row([dbc.Col(nlp_div, width=12)], className="mb-4"),
     ])
 
+@callback(
+    Output("cb-policy-output", "children"),
+    Input("cb-refresh-btn", "n_clicks"),
+    prevent_initial_call=True
+)
+def fetch_cb_policy(n_clicks):
+    if not n_clicks:
+        return dash.no_update
+    monitor = None
+    try:
+        monitor = cached_fetch_all()
+    except Exception:
+        monitor = None
+    return _build_policy_view(monitor)
+
+
 def _render_market_rates_view():
     return html.Div([
         dbc.Button("Refresh Policy Data", id="cb-refresh-btn", color="primary", className="mb-4"),
-        dcc.Loading(html.Div(id="cb-policy-output", children=fetch_cb_policy(1)))
+        dcc.Loading(html.Div(id="cb-policy-output", children=_build_policy_view(None)))
     ])
 
 
@@ -353,7 +358,7 @@ def _render_hawk_dove_classifier_view():
                                 dbc.Input(
                                     id="hd-speech-date",
                                     type="text",
-                                    value="2024-05-15",
+                                    value="2026-09-20",
                                     className="mb-3",
                                 )
                             ], width=6),
@@ -436,7 +441,7 @@ def evaluate_speech_stance(n_clicks, speaker_val, speech_date, speech_text):
         text=speech_text,
         speaker_name=speaker_name,
         institution=institution,
-        date=speech_date or "2024-05-15",
+        date=speech_date or "2026-09-20",
     )
 
     if not extract.expresses_conjuncture_view:

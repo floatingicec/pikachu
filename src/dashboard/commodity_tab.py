@@ -120,7 +120,7 @@ def render_futures_curve_tab():
             hovermode="x unified"
         )
         
-        st.plotly_chart(fig, width='stretch')
+        st.plotly_chart(fig, use_container_width=True)
 
 def render_spreads_tab():
     st.markdown("#### ⚖️ Commodity Spreads & Relative Value")
@@ -210,7 +210,7 @@ def render_spreads_tab():
             plot_bgcolor="rgba(0,0,0,0.05)",
             height=500
         )
-        st.plotly_chart(fig, width='stretch')
+        st.plotly_chart(fig, use_container_width=True)
 
 def render_fundamentals_tab():
     st.markdown("#### 📊 Physical Fundamentals & Inventories")
@@ -247,7 +247,7 @@ def render_fundamentals_tab():
                                  
         fig.update_layout(title=f"{inv_com} {inv_src} Inventories", template="plotly_dark", 
                           paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=350)
-        st.plotly_chart(fig, width='stretch')
+        st.plotly_chart(fig, use_container_width=True)
         
     with col2:
         st.markdown("**Supply / Demand Balances**")
@@ -296,7 +296,7 @@ def render_fundamentals_tab():
                                       hole=.4, marker_colors=['#00f5d4', '#ff6b6b'])])
         fig2.update_layout(title=f"{bal_com} Balance Breakdown ({bal_year})", 
                            template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", height=300)
-        st.plotly_chart(fig2, width='stretch')
+        st.plotly_chart(fig2, use_container_width=True)
 
 def render_precious_metals_tab():
     st.markdown("#### ? Precious Metals Macro Model")
@@ -337,7 +337,7 @@ def render_precious_metals_tab():
                          
     fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", 
                       plot_bgcolor="rgba(0,0,0,0.05)", height=500)
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def render_gold_bubble_monitor_tab():
@@ -370,7 +370,7 @@ def render_gold_bubble_monitor_tab():
     fig.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0.05)", height=520)
     fig.update_yaxes(title_text="Price", row=1, col=1)
     fig.update_yaxes(title_text="Confidence", tickformat=".0%", row=2, col=1)
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def render_commodity_dislocation_tab():
@@ -387,11 +387,13 @@ def render_commodity_dislocation_tab():
         st.info("Commodity dislocation monitor needs at least two covered commodity histories in daily_prices. No usable data was found.")
         return
 
-    st.dataframe(df, width='stretch', hide_index=True)
+    st.dataframe(df, use_container_width=True, hide_index=True)
     colors = ["#ff1744" if z > 1.5 else "#00c853" if z < -1.5 else "#78909c" for z in df["z_score"]]
     fig = go.Figure()
     fig.add_trace(go.Bar(x=df["metric"], y=df["z_score"], marker_color=colors, text=df["z_score"].round(2), textposition="outside"))
     fig.add_hline(y=1.5, line_dash="dot", line_color="#ff1744")
     fig.add_hline(y=-1.5, line_dash="dot", line_color="#00c853")
     fig.update_layout(title="Commodity Relative-Value Z-Scores", template="plotly_dark", height=380, yaxis_title="Z-Score")
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
+
+

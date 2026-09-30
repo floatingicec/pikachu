@@ -284,7 +284,7 @@ class MacroMonitorEngine:
     @classmethod
     def fetch_fed_funds_futures(cls, *, data_access=None, as_of=None) -> pd.DataFrame:
         """Load a complete Fed Funds futures curve through the unified DAO."""
-        if cls._cached_ff is not None and not cls._cached_ff.empty:
+        if data_access is None and cls._cached_ff is not None and not cls._cached_ff.empty:
             return cls._cached_ff.copy()
         tickers = tuple((f'FF{i} Comdty' for i in range(1, 13)))
         end_date = as_of or _dt.date.today()
@@ -309,10 +309,13 @@ class MacroMonitorEngine:
                         clean_df['Implied Rate'] = clean_df['implied_yield'].round(3)
                         clean_df['PX_LAST'] = clean_df['close']
                         res = clean_df[['Contract', 'Implied Rate', 'PX_LAST']]
-                        cls._cached_ff = res
+                        if data_access is None:
+                            cls._cached_ff = res
                         return res
         except Exception:
             pass
+        if data_access is not None:
+            return pd.DataFrame()
         benchmark_ff = pd.DataFrame([
             {'Contract': 'FFM24', 'Expiry': '2024-06', 'Price': 94.67, 'Implied Rate': 5.33, 'PX_LAST': 94.67},
             {'Contract': 'FFQ24', 'Expiry': '2024-08', 'Price': 94.75, 'Implied Rate': 5.25, 'PX_LAST': 94.75},
@@ -327,7 +330,7 @@ class MacroMonitorEngine:
     @classmethod
     def fetch_inflation_metrics(cls, *, data_access=None, as_of=None) -> pd.DataFrame:
         """Load CPI and wage-growth history through the unified DAO."""
-        if cls._cached_inf is not None and not cls._cached_inf.empty:
+        if data_access is None and cls._cached_inf is not None and not cls._cached_inf.empty:
             return cls._cached_inf.copy()
         end_date = as_of or _dt.date.today()
         start_date = end_date - _dt.timedelta(days=730)
@@ -341,10 +344,13 @@ class MacroMonitorEngine:
                     freq = 'ME' if pd.__version__ >= '2.2.0' else 'M'
                     res = prices.resample(freq).last().dropna(how='all').tail(12).sort_index(ascending=False)
                     if not res.empty:
-                        cls._cached_inf = res
+                        if data_access is None:
+                            cls._cached_inf = res
                         return res
             except Exception:
                 continue
+        if data_access is not None:
+            return pd.DataFrame()
         benchmark_inf = pd.DataFrame([
             {'Date': '2024-01-01', 'CPI Headline (YoY %)': 3.1, 'Core CPI (YoY %)': 3.9, 'PCE Deflator (YoY %)': 2.4, 'Wage Growth (YoY %)': 4.5},
             {'Date': '2024-02-01', 'CPI Headline (YoY %)': 3.2, 'Core CPI (YoY %)': 3.8, 'PCE Deflator (YoY %)': 2.5, 'Wage Growth (YoY %)': 4.3},

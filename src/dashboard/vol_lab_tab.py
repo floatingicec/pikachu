@@ -53,7 +53,7 @@ def render_vol_lab_tab():
                     st.write("### Calibrated SABR Parameters")
                     st.json(params)
                     fig = render_fitted_vs_market(params, pd.DataFrame())
-                    st.plotly_chart(fig, width='stretch')
+                    st.plotly_chart(fig, use_container_width=True)
                 else:
                     params = fit_svi(market_vols, strikes, forward)
                     st.write("### Calibrated SVI Parameters")
@@ -61,7 +61,7 @@ def render_vol_lab_tab():
                     # mock SVI plot reuse
                     fig = render_fitted_vs_market(params, pd.DataFrame())
                     fig.update_layout(title="Fitted SVI vs Market Volatility")
-                    st.plotly_chart(fig, width='stretch')
+                    st.plotly_chart(fig, use_container_width=True)
 
     with tab2:
         st.header("Multi-Leg Option Strategy Builder")
@@ -85,7 +85,7 @@ def render_vol_lab_tab():
             
         with col2:
             fig = render_payoff_diagram(strategy, [spot_price*0.7, spot_price*1.3])
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, use_container_width=True)
 
     with tab3:
         st.header("Variance & Volatility Swaps")
@@ -147,7 +147,7 @@ def render_vol_lab_tab():
             fig.add_trace(go.Scatter(x=dates, y=composite, mode='lines', name='Composite Vol'))
             
             fig.update_layout(title=f"Current Regime: {regime.iloc[-1]}")
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, use_container_width=True)
 
     with tab5:
         st.header("Skew & Smile Analytics")
@@ -166,8 +166,9 @@ def render_vol_lab_tab():
                 if "EURUSD25B1M Curncy" in df_skew.columns:
                     fig.add_trace(go.Scatter(x=df_skew.index, y=df_skew["EURUSD25B1M Curncy"].ffill(), name="EURUSD 25D Butterfly"))
                 fig.update_layout(title="Historical Skew Dynamics")
-                st.plotly_chart(fig, width='stretch')
+                st.plotly_chart(fig, use_container_width=True)
             else:
                 st.warning("Skew data unavailable for requested time period.")
         except Exception:
             st.error("Failed to load historical skew dynamics.")
+

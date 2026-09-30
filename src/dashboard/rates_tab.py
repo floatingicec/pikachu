@@ -163,11 +163,7 @@ def render_cycle_regime():
     st.subheader("Yield Curve Cycle Regime Clock")
     st.caption("Regime classification based on 2s10s slope, yield level percentiles, and weekly momentum.")
 
-    try:
-        from src.risk.cycle_regime_clock import get_regime_dataframe, get_current_regime
-    except ImportError:
-        st.warning("Cycle Regime Clock module not available.")
-        return
+    from src.risk.cycle_regime_clock import get_regime_dataframe, get_current_regime
 
     if st.button("🔄 Refresh Regime Clock", key="rates_cycle_refresh"):
         st.rerun()

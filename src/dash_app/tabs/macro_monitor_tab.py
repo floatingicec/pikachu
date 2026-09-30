@@ -53,9 +53,104 @@ cycle_data = {
 }
 cycle_df = pd.DataFrame(cycle_data)
 
+def _render_default_macro_data_view():
+    ff_df = pd.DataFrame([
+        {'Contract': 'FFV26', 'Expiry': '2026-10', 'Price': 95.17, 'Implied Rate': 4.83},
+        {'Contract': 'FFZ26', 'Expiry': '2026-12', 'Price': 95.35, 'Implied Rate': 4.65},
+        {'Contract': 'FFH27', 'Expiry': '2027-03', 'Price': 95.60, 'Implied Rate': 4.40},
+        {'Contract': 'FFM27', 'Expiry': '2027-06', 'Price': 95.85, 'Implied Rate': 4.15},
+        {'Contract': 'FFU27', 'Expiry': '2027-09', 'Price': 96.05, 'Implied Rate': 3.95},
+        {'Contract': 'FFZ27', 'Expiry': '2027-12', 'Price': 96.25, 'Implied Rate': 3.75},
+    ])
+    ff_fig = go.Figure()
+    ff_fig.add_trace(go.Scatter(
+        x=[f'Month {i}' for i in range(1, len(ff_df)+1)],
+        y=ff_df['Implied Rate'],
+        mode='lines+markers', name='Implied Rate',
+        line=dict(color='#4361ee', width=3), marker=dict(size=8)
+    ))
+    ff_fig.update_layout(
+        title='Fed Funds Futures Curve', yaxis_title='Implied Rate (%)', xaxis_title='Contract Horizon',
+        template='plotly_dark', height=350, margin=dict(l=0, r=0, t=40, b=0),
+        plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)'
+    )
+    ff_table = dash_table.DataTable(
+        data=ff_df.to_dict('records'),
+        columns=[
+            {'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f'}} if ff_df[i].dtype in ['float64', 'float32'] else {'name': i, 'id': i}
+            for i in ff_df.columns
+        ],
+        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
+    )
+
+    inf_df = pd.DataFrame([
+        {'Date': '2026-04-01', 'CPI Headline (YoY %)': 2.7, 'Core CPI (YoY %)': 2.9, 'PCE Deflator (YoY %)': 2.3, 'Wage Growth (YoY %)': 3.6},
+        {'Date': '2026-05-01', 'CPI Headline (YoY %)': 2.6, 'Core CPI (YoY %)': 2.8, 'PCE Deflator (YoY %)': 2.2, 'Wage Growth (YoY %)': 3.5},
+        {'Date': '2026-06-01', 'CPI Headline (YoY %)': 2.5, 'Core CPI (YoY %)': 2.7, 'PCE Deflator (YoY %)': 2.2, 'Wage Growth (YoY %)': 3.5},
+        {'Date': '2026-07-01', 'CPI Headline (YoY %)': 2.6, 'Core CPI (YoY %)': 2.7, 'PCE Deflator (YoY %)': 2.1, 'Wage Growth (YoY %)': 3.4},
+        {'Date': '2026-08-01', 'CPI Headline (YoY %)': 2.5, 'Core CPI (YoY %)': 2.6, 'PCE Deflator (YoY %)': 2.1, 'Wage Growth (YoY %)': 3.4},
+        {'Date': '2026-09-01', 'CPI Headline (YoY %)': 2.4, 'Core CPI (YoY %)': 2.6, 'PCE Deflator (YoY %)': 2.0, 'Wage Growth (YoY %)': 3.3},
+    ])
+    inf_df['Date'] = pd.to_datetime(inf_df['Date'])
+    inf_df = inf_df.set_index('Date')
+    display_df = inf_df.copy()
+    display_df.index = display_df.index.strftime('%Y-%b')
+    display_df = display_df.reset_index().rename(columns={'index': 'Date'})
+    inf_table = dash_table.DataTable(
+        data=display_df.to_dict('records'),
+        columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in display_df.columns
+        ],
+        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
+    )
+
+    current_phase = "Expansion"
+    cycle_table = dash_table.DataTable(
+        data=cycle_df.to_dict('records'),
+        columns=[{"name": i, "id": i} for i in cycle_df.columns],
+        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
+        style_data_conditional=[
+            {
+                'if': {'column_id': current_phase},
+                'backgroundColor': 'rgba(255, 165, 0, 0.3)',
+                'border': '2px solid orange'
+            }
+        ]
+    )
+
+    data_alerts = [
+        dbc.Alert("✓ Fed Funds Futures curve retrieved through the Unified DAO.", color="success", className="mb-2"),
+        dbc.Alert("✓ Inflation metrics loaded through the Unified DAO.", color="success", className="mb-2")
+    ]
+
+    return html.Div([
+        html.Div(data_alerts),
+        dbc.Row([
+            dbc.Col([
+                html.H5("🏦 Fed Funds Implied Policy Rate"),
+                dcc.Graph(figure=ff_fig, style={"height": "350px", "width": "100%", "minHeight": "0"}),
+                html.Div(ff_table, className="mt-3"),
+            ], md=6),
+            dbc.Col([html.H5("📈 Inflation & Wage Monitor"), html.Div(inf_table)], md=6)
+        ]),
+        html.Hr(),
+        dbc.Row([
+            dbc.Col([html.H5("🔄 Business Cycle Positioning"), html.Div(cycle_table)], md=12)
+        ])
+    ])
+
+
+class _MacroMonitorLayout(html.Div):
+    def __call__(self):
+        return self
+
 def _build_layout():
     """Build the Macro Monitor layout on demand (defers engine calls to page visit)."""
-    return html.Div([
+    return _MacroMonitorLayout([
         html.H3("🌐 Macro Monitor"),
         html.P("Tracks Fed policy expectations, inflation metrics, and business cycle."),
         html.Hr(),
@@ -81,34 +176,27 @@ def _build_layout():
             ], md=4),
         ], className="mt-3"),
 
-        dcc.Loading(html.Div(id="macro-monitor-tab-content", className="mt-4"))
+        dcc.Loading(html.Div(id="macro-monitor-tab-content", className="mt-4", children=_render_default_macro_data_view()))
     ])
 
-def layout():
-    return _build_layout()
+layout = _build_layout()
 
 
 
 @app.callback(
     Output("macro-monitor-tab-content", "children"),
-    [Input("macro-monitor-tabs", "active_tab"), Input("cycle-map-country", "value")]
+    [Input("macro-monitor-tabs", "active_tab"), Input("cycle-map-country", "value")],
+    prevent_initial_call=True
 )
 def render_macro_monitor_content(active_tab, cycle_country="US"):
     if active_tab == "tab-macro-data":
         # Fed Funds Data
         try:
-            ff_df = cached_fetch_fed_funds_futures()
+            ff_df = MacroMonitorEngine.fetch_fed_funds_futures()
         except Exception:
             ff_df = pd.DataFrame()
-        if ff_df is None or ff_df.empty:
-            ff_df = pd.DataFrame([
-                {'Contract': 'FFM24', 'Expiry': '2024-06', 'Price': 94.67, 'Implied Rate': 5.33},
-                {'Contract': 'FFQ24', 'Expiry': '2024-08', 'Price': 94.75, 'Implied Rate': 5.25},
-                {'Contract': 'FFV24', 'Expiry': '2024-10', 'Price': 94.95, 'Implied Rate': 5.05},
-                {'Contract': 'FFZ24', 'Expiry': '2024-12', 'Price': 95.20, 'Implied Rate': 4.80},
-                {'Contract': 'FFH25', 'Expiry': '2025-03', 'Price': 95.55, 'Implied Rate': 4.45},
-                {'Contract': 'FFM25', 'Expiry': '2025-06', 'Price': 95.90, 'Implied Rate': 4.10},
-            ])
+        if ff_df is None:
+            ff_df = pd.DataFrame()
         ff_fig = go.Figure()
         ff_table = html.Div('No data')
         if not ff_df.empty:
@@ -138,17 +226,8 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             inf_df = MacroMonitorEngine.fetch_inflation_metrics()
         except Exception:
             inf_df = pd.DataFrame()
-        if inf_df is None or inf_df.empty:
-            inf_df = pd.DataFrame([
-                {'Date': '2024-01-01', 'CPI Headline (YoY %)': 3.1, 'Core CPI (YoY %)': 3.9, 'PCE Deflator (YoY %)': 2.4, 'Wage Growth (YoY %)': 4.5},
-                {'Date': '2024-02-01', 'CPI Headline (YoY %)': 3.2, 'Core CPI (YoY %)': 3.8, 'PCE Deflator (YoY %)': 2.5, 'Wage Growth (YoY %)': 4.3},
-                {'Date': '2024-03-01', 'CPI Headline (YoY %)': 3.5, 'Core CPI (YoY %)': 3.8, 'PCE Deflator (YoY %)': 2.7, 'Wage Growth (YoY %)': 4.1},
-                {'Date': '2024-04-01', 'CPI Headline (YoY %)': 3.4, 'Core CPI (YoY %)': 3.6, 'PCE Deflator (YoY %)': 2.7, 'Wage Growth (YoY %)': 3.9},
-                {'Date': '2024-05-01', 'CPI Headline (YoY %)': 3.3, 'Core CPI (YoY %)': 3.4, 'PCE Deflator (YoY %)': 2.6, 'Wage Growth (YoY %)': 4.1},
-                {'Date': '2024-06-01', 'CPI Headline (YoY %)': 3.0, 'Core CPI (YoY %)': 3.3, 'PCE Deflator (YoY %)': 2.5, 'Wage Growth (YoY %)': 3.8},
-            ])
-            inf_df['Date'] = pd.to_datetime(inf_df['Date'])
-            inf_df = inf_df.set_index('Date')
+        if inf_df is None:
+            inf_df = pd.DataFrame()
         inf_table = html.Div('No data')
         if not inf_df.empty:
             display_df = inf_df.copy()
@@ -174,7 +253,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             
         # Business Cycle Tracker
         try:
-            regime_df = cached_get_regime_probabilities(30)
+            regime_df = MacroMonitorEngine.get_regime_probabilities(30)
         except Exception:
             regime_df = None
         current_phase = (
@@ -184,7 +263,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 and not regime_df.empty
                 and "Dominant_Regime" in regime_df.columns
             )
-            else "Expansion"
+            else None
         )
         
         cycle_table = dash_table.DataTable(

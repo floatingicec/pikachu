@@ -1,33 +1,90 @@
-# Design Proposal: Migrating from `pdblp` to `xbbg`
+# Bloomberg Integration: Migration from pdblp to xbbg Implementation Plan
 
-The objective is to replace `pdblp` with `xbbg` as the underlying Bloomberg API provider within `src.core.api_bloomberg.py`.
+> **面向 Agent 执行者：** 必需子技能：使用 superpower-subagent-driven-development（推荐）或 superpower-executing-plans 按任务逐项执行本计划。步骤使用复选框（`- [ ]`）语法进行跟踪。
 
-## 1. Mapping Strategy
+**目标：** 将 Bloomberg API 基础架构从 `pdblp` 迁移至 `xbbg`，确保 `RatesCurveEngine` 和策略引擎能够通过 facade 正常调用。
 
-| `pdblp` Method | `xbbg` Equivalent | Notes |
-| :--- | :--- | :--- |
-| `con.ref(tickers, fields)` | `xbbg.blp.bdp(tickers, fields)` | `xbbg` returns a DataFrame directly. |
-| `con.bdh(tickers, fields, ...)` | `xbbg.blp.bdh(tickers, fields, ...)` | `xbbg` handles historical date ranges cleanly. |
-| `con.bdib(...)` | `xbbg.blp.bdib(...)` | `xbbg` intraday supports similar arguments. |
-| `con.bulkref(ticker, field)` | `xbbg.blp.bds(ticker, field)` | `bds` (Bloomberg Data Set) is the standard `xbbg` equivalent. |
+**架构：** 在 `src.core.api_bloomberg` 中创建一个标准化 facade，处理 `pdblp` 到 `xbbg` 的调用转换，对外部（DAOs/Engines）隐藏库变更细节。
 
-## 2. Implementation Facade
-To maintain backward compatibility, I will update `src.core.api_bloomberg.py` to route all existing method names to the `xbbg.blp` functions.
+**技术栈：** `xbbg` (blp), `pandas`
 
-### Proposed Changes:
-1.  **Imports**: Replace `import pdblp` with `from xbbg import blp`.
-2.  **`get_connection` facade**: Since `xbbg` manages its own session/connection internally (and doesn't require a persistent `pdblp.BCon` object in the same way), I will keep `get_connection` as a no-op return or a wrapper that ensures the `xbbg` session is authenticated.
-3.  **Refactor `bdp`, `bdh`, `bdib`, `bulkref`**:
-    ```python
-    def bdp(tickers, fields, ...):
-        return blp.bdp(tickers, fields)
-    
-    def bdh(tickers, fields, ...):
-        return blp.bdh(tickers, fields, ...)
-    ```
+**规格：** [2026-09-22-xbbg-migration-plan.md](docs/superpowers/plans/2026-09-22-xbbg-migration-plan.md)
 
-## 3. Risk Assessment
-- **Return Type Consistency**: `pdblp` and `xbbg` return DataFrames, but column/index naming might differ. I will add a normalization step in the facade to ensure the return format matches what dashboard engines currently expect.
-- **BQL**: `xbbg` is primarily a wrapper for core Bloomberg API calls. The BQL logic already residing in `src.core.api_bloomberg` using `bql` module/`blp` library will remain untouched to minimize risk.
+## 全局约束
+- 保持 `src.core.api_bloomberg` 外部接口签名不变。
+- 必须确保 `ql_rates.py` 使用标准化的 bulkref 语义。
+- 每一项实现任务必须伴随 `pytest` 覆盖测试。
 
-Does this design look acceptable to you, and may I proceed with the implementation?
+---
+
+### 任务 1：接口规范化 facade 的实现
+
+**文件：**
+- 修改：`src/core/api_bloomberg.py`
+
+**接口：**
+- 产出：`bdp(tickers, fields)`, `bdh(tickers, fields, start, end)`, `bds(tickers, field)`
+
+- [ ] **步骤 1：重构 `api_bloomberg.py` 以引入 `xbbg.blp`**
+
+```python
+from xbbg import blp
+# ...
+def bdp(tickers, fields):
+    return blp.bdp(tickers, fields)
+# ...
+```
+
+- [ ] **步骤 2：提交更改**
+
+```bash
+git add src/core/api_bloomberg.py
+git commit -m "feat: migrate api_bloomberg to xbbg"
+```
+
+### 任务 2：更新 Rates Analysis 引擎兼容性
+
+**文件：**
+- 修改：`src/pricing/ql_rates.py`
+
+**接口：**
+- 依赖：任务 1
+- 产出：功能完备的 `ql_rates` 调用逻辑
+
+- [ ] **步骤 1：适配 `ql_rates` 以正确处理 `xbbg` 返回的数据结构**
+
+```python
+# In src/pricing/ql_rates.py, ensure df mapping is compliant with xbbg output format
+# xbbg's bdp/bds return DataFrames that may require renaming to 'Mid Yield'
+```
+
+- [ ] **步骤 2：提交更改**
+
+```bash
+git add src/pricing/ql_rates.py
+git commit -m "feat: update ql_rates for xbbg compatibility"
+```
+
+### 任务 3：回归测试与验证
+
+**文件：**
+- 新建：`tests/core/test_bloomberg_migration.py`
+
+- [ ] **步骤 1：编写针对 facade 的集成测试**
+
+```python
+def test_bdp_call():
+    # Test that bdp returns DataFrame and maps standard symbols
+    pass
+```
+
+- [ ] **步骤 2：运行回归测试**
+
+运行：`pytest tests/core/test_bloomberg_migration.py -v`
+预期：PASS
+
+- [ ] **步骤 3：最终集成提交**
+
+```bash
+git commit -m "test: add migration regression suite"
+```

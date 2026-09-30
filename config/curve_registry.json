@@ -15,7 +15,7 @@
             "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
-        },
+        , "bbg_ticker": "YCSW0336 Index"},
         "AED-1m": {
             "curve_id": 334,
             "currency": "AED",
@@ -26,7 +26,7 @@
             "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
-        },
+        , "bbg_ticker": "YCSW0334 Index"},
         "AED-3m": {
             "curve_id": 230,
             "currency": "AED",
@@ -37,7 +37,7 @@
             "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
-        },
+        , "bbg_ticker": "YCSW0230 Index"},
         "AED-6m": {
             "curve_id": 335,
             "currency": "AED",
@@ -48,7 +48,7 @@
             "preload": true,
             "refresh_priority": 999,
             "region": "EMEA"
-        },
+        , "bbg_ticker": "YCSW0335 Index"},
         "AED-Basis": {
             "curve_id": 231,
             "currency": "AED",

@@ -15,6 +15,10 @@ import streamlit as st
 logger = logging.getLogger(__name__)
 
 
+from src.core.dependencies import AKSHARE_AVAILABLE
+if AKSHARE_AVAILABLE:
+    import akshare as ak
+
 # ---------------------------------------------------------------------------
 # AkShare helpers
 # ---------------------------------------------------------------------------
@@ -22,25 +26,20 @@ logger = logging.getLogger(__name__)
 def _akshare_call(method_name: str, **kwargs):
     """Dynamic AkShare call.  Returns None when the library is unavailable
     or the call fails — never raises."""
+    if not AKSHARE_AVAILABLE:
+        return None
     try:
-        import akshare as ak
         method = getattr(ak, method_name, None)
         if method is None:
             return None
         return method(**kwargs)
-    except ImportError:
-        return None
     except Exception as exc:
         logger.debug("ak.%s failed: %s", method_name, exc)
         return None
 
 
 def _akshare_available() -> bool:
-    try:
-        import akshare  # noqa: F401
-        return True
-    except ImportError:
-        return False
+    return AKSHARE_AVAILABLE
 
 
 def _fetch_akshare_calendar() -> Optional[pd.DataFrame]:
@@ -98,7 +97,7 @@ def _show_dataframe(df: Optional[pd.DataFrame], empty_msg: str) -> None:
     if df is None or df.empty:
         st.warning(empty_msg)
         return
-    st.dataframe(df, width="stretch")
+    st.dataframe(df, use_container_width=True)
 
 
 def render_bond_issuance_tab():
@@ -136,7 +135,7 @@ def render_bond_issuance_tab():
                 df = get_table_data('pikachu_v2', 'bond_issuance_calendar')
                 if df.empty:
                     raise ValueError()
-                st.dataframe(df, width="stretch")
+                st.dataframe(df, use_container_width=True)
             except Exception as e:
                 st.error(f"Failed to fetch bond calendar from database: {e}")
         else:
@@ -146,7 +145,7 @@ def render_bond_issuance_tab():
                     df[c] = pd.to_datetime(df[c]).dt.strftime("%Y-%m-%d")
                 except Exception:
                     pass
-            st.dataframe(df, width="stretch")
+            st.dataframe(df, use_container_width=True)
 
     # --- Tab 2: Wind EDB volume history ---
     with sub[1]:
@@ -184,7 +183,7 @@ def render_bond_issuance_tab():
             c1.metric("Latest", f"{series.iloc[-1]:,.0f}" if not series.empty else "—")
             c2.metric("30d Mean", f"{series.tail(30).mean():,.0f}" if len(series) > 0 else "—")
             c3.metric("30d Max", f"{series.tail(30).max():,.0f}" if len(series) > 0 else "—")
-            st.dataframe(vol_df.tail(30), width="stretch")
+            st.dataframe(vol_df.tail(30), use_container_width=True)
 
     # --- Tab 3: About / data provenance ---
     with sub[2]:
@@ -203,3 +202,4 @@ def render_bond_issuance_tab():
             fabricating data.
             """
         )
+

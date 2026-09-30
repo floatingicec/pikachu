@@ -154,7 +154,7 @@ def render_scenario_tab():
             display_df["E[P&L]"] = display_df["E[P&L]"].apply(lambda x: f"${x:,.0f}")
             display_df["P&L Std"] = display_df["P&L Std"].apply(lambda x: f"${x:,.0f}")
             display_df["Scenario Sharpe"] = display_df["Scenario Sharpe"].apply(lambda x: f"{x:.2f}")
-            st.dataframe(display_df, width='stretch')
+            st.dataframe(display_df, use_container_width=True)
 
             st.markdown("---")
 
@@ -175,7 +175,7 @@ def render_scenario_tab():
             ))
             apply_plotly_theme(fig)
             fig.update_layout(height=400, xaxis_title="Scenario", yaxis_title="Trade")
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, use_container_width=True)
 
             st.markdown("#### Scenario Sharpe Ranking")
             fig_bar = go.Figure(data=go.Bar(
@@ -185,7 +185,7 @@ def render_scenario_tab():
             ))
             apply_plotly_theme(fig_bar)
             fig_bar.update_layout(height=400, xaxis_title="Trade", yaxis_title="Scenario Sharpe")
-            st.plotly_chart(fig_bar, width='stretch')
+            st.plotly_chart(fig_bar, use_container_width=True)
         else:
             st.warning("Add scenarios and trades to see results")
 
@@ -297,7 +297,7 @@ def render_scenario_tab():
                 legend_title="Currency",
                 hovermode="x unified",
             )
-            st.plotly_chart(fig_zero, width='stretch')
+            st.plotly_chart(fig_zero, use_container_width=True)
 
             st.markdown("### Forward Rates")
 
@@ -327,7 +327,7 @@ def render_scenario_tab():
                 legend_title="Currency",
                 hovermode="x unified",
             )
-            st.plotly_chart(fig_fwd, width='stretch')
+            st.plotly_chart(fig_fwd, use_container_width=True)
 
             col_diff, col_carry = st.columns(2)
 
@@ -350,7 +350,7 @@ def render_scenario_tab():
                             diff_data.append({"Currency": ccy.value, "1Y (%)": "N/A", "5Y (%)": "N/A", "10Y (%)": "N/A"})
 
                 if diff_data:
-                    st.dataframe(pd.DataFrame(diff_data), width='stretch', hide_index=True)
+                    st.dataframe(pd.DataFrame(diff_data), use_container_width=True, hide_index=True)
 
             with col_carry:
                 st.markdown("### Carry Trade Matrix (1Y)")
@@ -383,7 +383,7 @@ def render_scenario_tab():
                 ))
                 apply_plotly_theme(fig_heatmap)
                 fig_heatmap.update_layout(height=350, margin=dict(l=100, r=50))
-                st.plotly_chart(fig_heatmap, width='stretch')
+                st.plotly_chart(fig_heatmap, use_container_width=True)
 
             st.markdown("### Detailed Curve Data")
             if st.session_state.curve_df is not None:
@@ -415,3 +415,5 @@ def render_scenario_tab():
             - SQL Database: Pre-stored rates
             - CSV Files: Manual rate loading
             """)
+
+

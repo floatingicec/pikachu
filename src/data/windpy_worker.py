@@ -10,6 +10,11 @@ import os
 import json
 import datetime as _dt
 import pandas as pd
+from pathlib import Path
+
+# Project root based on the location of this file: src/data/windpy_worker.py
+# PROJECT_ROOT will be the repo root.
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _suppress_stdout_before_windpy() -> int:
@@ -52,10 +57,15 @@ def _main() -> None:
     try:
         # Ensure native Wind DLL directories are registered
         if hasattr(os, 'add_dll_directory'):
-            for p in (r"C:\Wind\Wind.NET.Client\WindNET\x64", r"C:\Wind\Wind.NET.Client\WindNET\bin"):
-                if os.path.exists(p):
+            # Define paths relative to the project root
+            # Assuming Wind is installed in C:\Wind relative to the drive root,
+            # but we can try to be more flexible if needed.
+            # Using absolute path for Wind installation as it is outside the project root.
+            wind_base = Path(r"C:\Wind\Wind.NET.Client\WindNET")
+            for p in (wind_base / "x64", wind_base / "bin"):
+                if p.exists():
                     try:
-                        os.add_dll_directory(p)
+                        os.add_dll_directory(str(p))
                     except Exception:
                         pass
 

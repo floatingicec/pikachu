@@ -91,7 +91,11 @@ class PortfolioEngine:
 
     def get_positions(self, portfolio_id: int) -> pd.DataFrame:
         try:
-            df = _safe_data(self._dao.trading.portfolio_positions(int(portfolio_id)))
+            pid_int = int(portfolio_id)
+        except (ValueError, TypeError):
+            pid_int = 1
+        try:
+            df = _safe_data(self._dao.trading.portfolio_positions(pid_int))
             if df is not None and not df.empty:
                 return df
         except Exception as exc:
@@ -99,11 +103,11 @@ class PortfolioEngine:
         
         # Institutional Multi-Asset Book default positions (SPX, US10Y, GLD, USDKRW, CL1)
         return pd.DataFrame([
-            {'position_id': 1, 'portfolio_id': int(portfolio_id), 'ticker': 'SPX', 'asset_class': 'Equity', 'quantity': 100.0, 'average_cost': 7200.0},
-            {'position_id': 2, 'portfolio_id': int(portfolio_id), 'ticker': 'US10Y', 'asset_class': 'Rates', 'quantity': 100000.0, 'average_cost': 4.5},
-            {'position_id': 3, 'portfolio_id': int(portfolio_id), 'ticker': 'GLD', 'asset_class': 'Commodity', 'quantity': 1000.0, 'average_cost': 140.0},
-            {'position_id': 4, 'portfolio_id': int(portfolio_id), 'ticker': 'USDKRW', 'asset_class': 'FX', 'quantity': 50000.0, 'average_cost': 1350.0},
-            {'position_id': 5, 'portfolio_id': int(portfolio_id), 'ticker': 'CL1', 'asset_class': 'Commodity', 'quantity': 500.0, 'average_cost': 80.0},
+            {'position_id': 1, 'portfolio_id': pid_int, 'ticker': 'SPX', 'asset_class': 'Equity', 'quantity': 100.0, 'average_cost': 7200.0},
+            {'position_id': 2, 'portfolio_id': pid_int, 'ticker': 'US10Y', 'asset_class': 'Rates', 'quantity': 100000.0, 'average_cost': 4.5},
+            {'position_id': 3, 'portfolio_id': pid_int, 'ticker': 'GLD', 'asset_class': 'Commodity', 'quantity': 1000.0, 'average_cost': 140.0},
+            {'position_id': 4, 'portfolio_id': pid_int, 'ticker': 'USDKRW', 'asset_class': 'FX', 'quantity': 50000.0, 'average_cost': 1350.0},
+            {'position_id': 5, 'portfolio_id': pid_int, 'ticker': 'CL1', 'asset_class': 'Commodity', 'quantity': 500.0, 'average_cost': 80.0},
         ])
 
     def mark_to_market(self, portfolio_id: int) -> pd.DataFrame:

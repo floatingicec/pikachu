@@ -43,9 +43,9 @@ def render_gbm_paths():
             
             apply_plotly_theme(res['fan_chart'])
             apply_plotly_theme(res['sample_chart'])
-            st.plotly_chart(res['fan_chart'], width='stretch')
-            st.plotly_chart(res['sample_chart'], width='stretch')
-            st.dataframe(res['stats'], width='stretch')
+            st.plotly_chart(res['fan_chart'], use_container_width=True)
+            st.plotly_chart(res['sample_chart'], use_container_width=True)
+            st.dataframe(res['stats'], use_container_width=True)
 
 
 @st.fragment
@@ -97,11 +97,11 @@ def render_portfolio_risk():
                     price_data=price_data,
                     seed=42
                 )
-                st.dataframe(res['metrics_df'], width='stretch')
+                st.dataframe(res['metrics_df'], use_container_width=True)
                 for fig_key in ('return_dist_fig', 'drawdown_dist_fig', 'sharpe_dist_fig'):
                     if fig_key in res and res[fig_key] is not None:
                         apply_plotly_theme(res[fig_key])
-                        st.plotly_chart(res[fig_key], width='stretch')
+                        st.plotly_chart(res[fig_key], use_container_width=True)
             except Exception as e:
                 st.error(f"Portfolio simulation error: {e}")
 
@@ -157,12 +157,12 @@ def render_options_pricer():
                 col_p, col_e = st.columns(2)
                 col_p.metric("MC Option Price", f"{res['price']:.4f}")
                 col_e.metric("Std Error", f"{res['std_error']:.6f}")
-                st.dataframe(res['summary'], width='stretch')
-                st.dataframe(res['greeks_df'], width='stretch')
+                st.dataframe(res['summary'], use_container_width=True)
+                st.dataframe(res['greeks_df'], use_container_width=True)
                 for fig_key in ('payoff_fig', 'paths_fig', 'greeks_fig'):
                     if fig_key in res and res[fig_key] is not None:
                         apply_plotly_theme(res[fig_key])
-                        st.plotly_chart(res[fig_key], width='stretch')
+                        st.plotly_chart(res[fig_key], use_container_width=True)
             except Exception as e:
                 st.error(f"Options simulation error: {e}")
 
@@ -202,11 +202,11 @@ def render_fx_forward():
                     sigma=fx_sigma, tenors=fx_tenors or ["1M", "3M", "6M", "1Y"],
                     n_paths=fx_n, seed=42
                 )
-                st.dataframe(res['summary_df'], width='stretch')
+                st.dataframe(res['summary_df'], use_container_width=True)
                 for fig_key in ('forward_dist_fig', 'carry_fig', 'paths_fig', 'vol_sensitivity_fig'):
                     if fig_key in res and res[fig_key] is not None:
                         apply_plotly_theme(res[fig_key])
-                        st.plotly_chart(res[fig_key], width='stretch')
+                        st.plotly_chart(res[fig_key], use_container_width=True)
             except Exception as e:
                 st.error(f"FX forward simulation error: {e}")
 
@@ -229,3 +229,5 @@ def render_monte_carlo_tab():
         
     with mc_tabs[3]:
         render_fx_forward()
+
+

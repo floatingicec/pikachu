@@ -617,7 +617,7 @@ def render_fxvol_tab():
                     )
                     fig4.add_hline(y=0, line_dash="dot", line_color="gray")
                     fig4.add_vline(x=0, line_dash="dot", line_color="gray")
-                    st.plotly_chart(fig4, width="stretch")
+                    st.plotly_chart(fig4, use_container_width=True)
 
         render_panel("Vol-Carry", _carry_compute, _carry_render, panel_key="vol_carry")
 
@@ -634,7 +634,7 @@ def render_fxvol_tab():
         try:
             from src.risk.vol_carry_analyzer import VolCarryAnalyzer
         except ImportError:
-            st.warning("Vol-Carry Analyzer module not available.")
+            st.error("Vol-Carry Analyzer module not available.")
             return
 
         vc_analyzer = VolCarryAnalyzer()
@@ -671,7 +671,7 @@ def render_fxvol_tab():
                              annotation_text="Blowup Risk")
             fig_vc.add_hline(y=-0.3, line_dash="dot", line_color="#00c853",
                              annotation_text="Add Risk")
-            st.plotly_chart(fig_vc, width='stretch')
+            st.plotly_chart(fig_vc, use_container_width=True)
 
             # Data table
             st.dataframe(
@@ -701,7 +701,7 @@ def render_fxvol_tab():
                 compute_crowding_scores,
             )
         except ImportError:
-            st.warning("Crowded Trade Monitor module not available.")
+            st.error("Crowded Trade Monitor module not available.")
             return
 
         if st.button("🔄 Refresh Crowding Signals", key="fxvol_crowded_refresh", type="primary"):
@@ -733,7 +733,7 @@ def render_fxvol_tab():
                     'background: #ffa000' if v == 'Moderate Crowding' else ''
                 ), subset=['Label']
             )
-            st.dataframe(styled, width='stretch', hide_index=True)
+            st.dataframe(styled, use_container_width=True, hide_index=True)
 
             fig_crowd = go.Figure()
             colors = ['#ff1744' if s >= 70 else '#ffa000' if s >= 40 else '#78909c'
@@ -753,7 +753,7 @@ def render_fxvol_tab():
                           annotation_text='Extreme')
             fig_crowd.add_hline(y=40, line_dash='dot', line_color='orange',
                           annotation_text='Moderate')
-            st.plotly_chart(fig_crowd, width='stretch')
+            st.plotly_chart(fig_crowd, use_container_width=True)
 
             with st.expander("Detailed Signal Breakdown"):
                 scores = compute_crowding_scores()
@@ -899,7 +899,7 @@ def render_fxvol_tab():
                 fig5.update_layout(
                     template="plotly_dark", height=450,
                 )
-                st.plotly_chart(fig5, width="stretch")
+                st.plotly_chart(fig5, use_container_width=True)
 
             st.markdown("**Pairwise Correlation Details**")
             st.dataframe(
@@ -936,7 +936,7 @@ def render_fxvol_tab():
                     )
                     fig6.add_hline(y=2, line_dash="dot", line_color="red")
                     fig6.add_hline(y=-2, line_dash="dot", line_color="red")
-                    st.plotly_chart(fig6, width="stretch")
+                    st.plotly_chart(fig6, use_container_width=True)
 
         render_panel(f"Correlation — {mode}", _corr_compute, _corr_render,
                      panel_key="correlation")
@@ -1231,7 +1231,7 @@ def render_fxvol_tab():
                         df_macro = results_to_dataframe(results)
                         
                         st.markdown("#### Regression Forecast Results")
-                        st.dataframe(df_macro, width='stretch', hide_index=True)
+                        st.dataframe(df_macro, use_container_width=True, hide_index=True)
                         
                         st.markdown("#### Variable Contributions to Forecast (%)")
                         # Prepare data for stacked bar chart
@@ -1258,7 +1258,7 @@ def render_fxvol_tab():
                             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
                         )
                         apply_plotly_theme(fig_macro)
-                        st.plotly_chart(fig_macro, width='stretch')
+                        st.plotly_chart(fig_macro, use_container_width=True)
                     else:
                         st.warning("Insufficient data to run regression for selected pairs.")
                 except Exception as e:
@@ -1425,7 +1425,7 @@ def render_fxvol_tab():
                             yaxis_title="Average Activity",
                             margin=dict(l=0, r=0, t=30, b=0)
                         )
-                        st.plotly_chart(fig_tod, width='stretch')
+                        st.plotly_chart(fig_tod, use_container_width=True)
 
                         # 3. Key Volume Nodes (VWAP Levels)
                         st.markdown("#### Key Volume Nodes & VWAP")
@@ -1466,7 +1466,7 @@ def render_fxvol_tab():
                             )
                             
                             fig_px.update_layout(height=400, yaxis_title="Price", title="Price vs Key Volume Levels (Last 7 Days)")
-                            st.plotly_chart(fig_px, width='stretch')
+                            st.plotly_chart(fig_px, use_container_width=True)
                             
                         except Exception as v_err:
                             st.error(f"Error calculating VWAP: {v_err}")
@@ -1520,7 +1520,7 @@ def render_fxvol_tab():
                                 margin=dict(l=0, r=0, t=30, b=0),
                                 yaxis=dict(tickformat=".4f")
                             )
-                            st.plotly_chart(fig_vp, width='stretch')
+                            st.plotly_chart(fig_vp, use_container_width=True)
                             
                         except Exception as vp_err:
                             st.error(f"Error calculating Volume Profile: {vp_err}")
@@ -1540,7 +1540,7 @@ def render_fxvol_tab():
                 compute_crowding_scores,
             )
         except ImportError:
-            st.warning("Crowded Trade Monitor module not available.")
+            st.error("Crowded Trade Monitor module not available.")
             return
 
         if st.button("🔄 Refresh Crowding Signals", key="fxvol_crowded_refresh", type="primary"):
@@ -1574,7 +1574,7 @@ def render_fxvol_tab():
                     'background: #ffa000' if v == 'Moderate Crowding' else ''
                 ), subset=['Label']
             )
-            st.dataframe(styled, width='stretch', hide_index=True)
+            st.dataframe(styled, use_container_width=True, hide_index=True)
 
             # Bar chart of crowding scores
             fig = go.Figure()
@@ -1595,7 +1595,7 @@ def render_fxvol_tab():
                           annotation_text='Extreme')
             fig.add_hline(y=40, line_dash='dot', line_color='orange',
                           annotation_text='Moderate')
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, use_container_width=True)
 
             # Show detailed signals
             with st.expander("Detailed Signal Breakdown"):
@@ -1608,3 +1608,5 @@ def render_fxvol_tab():
                                        f"(threshold={sig.threshold}) → {sig.direction}")
         else:
             st.info("No crowding signals detected. All pairs are within normal ranges.")
+
+

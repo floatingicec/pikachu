@@ -177,6 +177,18 @@ class BacktestEngine:
         # Determine symbols to trade
         symbols = symbols or list(self.data.data.keys())
         
+        # Validate dates against data bounds
+        for symbol in symbols:
+            df = self.data.get_symbol_data(symbol)
+            if not df.empty:
+                first_date = pd.Timestamp(df.index.min())
+                last_date = pd.Timestamp(df.index.max())
+                
+                if start_date and pd.Timestamp(start_date) < first_date:
+                     raise ValueError(f"Backtest start date {start_date} is before available data for {symbol} ({first_date})")
+                if end_date and pd.Timestamp(end_date) > last_date:
+                     raise ValueError(f"Backtest end date {end_date} is beyond available data for {symbol} ({last_date})")
+        
         # Prepare data iterator
         data_iter = DataIterator(self.data, symbols)
         

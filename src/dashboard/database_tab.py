@@ -136,9 +136,10 @@ def render_database_tab() -> None:
         st.session_state._advance_page = False
 
     if not df.empty:
-        st.dataframe(df, width='stretch', height=400)
+        st.dataframe(df, use_container_width=True, height=400)
         st.download_button("Download current page as CSV", data=df.to_csv(index=False).encode("utf-8"), file_name=f"{selected_db}_{selected_table}_page_{current_page}.csv", mime="text/csv", key="db_download_csv")
 
         with st.expander("ℹ️ Table Structure"):
             if not table_info.empty:
-                st.dataframe(table_info, width='stretch')
+                st.dataframe(table_info, use_container_width=True)
+

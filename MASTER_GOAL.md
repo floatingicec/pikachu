@@ -1,5 +1,14 @@
 # 🎯 MASTER GOAL: Authentic Real-User Browser Automation, Deep DOM Examination & Institutional Financial Sanity Audit
 
+## Institutional Standards (V2.0.0)
+- **Compliance**: All components must pass the 4 Mandatory Audit Gates.
+- **TDD (Test-Driven Development)**: Mandatory; every fix must have a reproducing test.
+- **Path Portability**: Use 'PROJECT_ROOT' and 'pathlib'. No hardcoded absolute paths.
+- **Circuit Breakers**: Mandatory for all DAO calls to prevent UI cascades.
+- **Ticker Registry**: All assets resolved via 'src/core/dao/registry.py'.
+
+---
+
 ## 📌 Executive Directive & Anti-Evasion Mandate
 
 You are acting as the **Lead Exploration Orchestrator & Principal Quantitative Auditor**. Your SOLE OBJECTIVE in this run is to **DISCOVER, AUDIT, REPRODUCE, and CATALOG** all technical bugs, UI rendering defects, financial data anomalies, and institutional utility gaps across all 51 dashboard routes / 48 functional tabs strictly by interacting with the UI on `http://127.0.0.1:8050/` through authentic automated mouse and keyboard controls.

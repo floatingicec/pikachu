@@ -2,6 +2,13 @@
 
 This document serves as the "North Star" for the Pikachu quantitative analytics and dashboard platform. It outlines how data flows from external providers into the local DuckDB data hub, gets processed by domain-specific engines, and is finally served to the user via the Dash UI.
 
+## Institutional Standards (V2.0.0)
+- **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, and Financial Sanity).
+- **TDD (Test-Driven Development)**: Mandatory; every fix must have a reproducing test.
+- **Path Portability**: Use 'PROJECT_ROOT' and 'pathlib'. No hardcoded absolute paths.
+- **Circuit Breakers**: Mandatory for all DAO calls to prevent UI cascades.
+- **Ticker Registry**: All assets resolved via 'src/core/dao/registry.py'.
+
 ## High-Level Data Flow
 
 ```mermaid

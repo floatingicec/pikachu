@@ -46,9 +46,9 @@ def render_macro_monitor_tab():
                     height=350,
                     margin=dict(l=0, r=0, t=40, b=0)
                 )
-                st.plotly_chart(fig, width='stretch')
+                st.plotly_chart(fig, use_container_width=True)
                 
-                st.dataframe(ff_df, width='stretch')
+                st.dataframe(ff_df, use_container_width=True)
             else:
                 st.info("Fed Funds data unavailable.")
                 
@@ -124,7 +124,7 @@ def render_macro_monitor_tab():
             yaxis_title="Probability", 
             template="plotly_dark" if st.get_option("theme.base") == "dark" else "plotly_white"
         )
-        st.plotly_chart(fig, width='stretch')
+        st.plotly_chart(fig, use_container_width=True)
         
         st.write("Current Dominant Regime:", f"**{regime_df['Dominant_Regime'].iloc[-1]}**")
 
@@ -155,7 +155,7 @@ def render_macro_monitor_tab():
             barmode='relative', 
             template="plotly_dark" if st.get_option("theme.base") == "dark" else "plotly_white"
         )
-        st.plotly_chart(fig2, width='stretch')
+        st.plotly_chart(fig2, use_container_width=True)
 
     with tab4:
         st.subheader("🧠 Market Driver Attribution")
@@ -196,12 +196,14 @@ def render_macro_monitor_tab():
                         height=500
                     )
                     
-                    st.plotly_chart(fig3, width='stretch')
+                    st.plotly_chart(fig3, use_container_width=True)
                     
                     # Display latest snapshot
                     st.write("### Latest Attribution Snapshot")
                     latest = decomposition_df.iloc[-1].sort_values(ascending=False) * 100
-                    st.dataframe(latest.to_frame(name="% Attribution").style.format("{:.1f}%"), width='stretch')
+                    st.dataframe(latest.to_frame(name="% Attribution").style.format("{:.1f}%"), use_container_width=True)
                     
                 except Exception as e:
                     st.error(f"Error during decomposition: {str(e)}")
+
+

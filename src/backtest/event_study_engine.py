@@ -155,36 +155,37 @@ class EventStudyEngine:
 
         # Check 2-tier disk + memory cache (24h TTL)
         cache_key = None
-        try:
-            cache_payload = {
-                "ac": str(asset_class or "").lower(),
-                "t": str(ticker or "").upper(),
-                "dates": sorted(str(d) for d in (trigger_dates or [])),
-                "dir": str(direction or "long").lower(),
-                "h": int(holding_months or 3),
-                "cut": str(roll_time_cut or "16:30"),
-                "mode": str(roll_mode or "legacy"),
-                "val": float(roll_value_bps or 0.0)
-            }
-            cache_repr = json.dumps(cache_payload, sort_keys=True)
-            cache_key = hashlib.sha256(cache_repr.encode("utf-8")).hexdigest()
+        if self._dao is None:
+            try:
+                cache_payload = {
+                    "ac": str(asset_class or "").lower(),
+                    "t": str(ticker or "").upper(),
+                    "dates": sorted(str(d) for d in (trigger_dates or [])),
+                    "dir": str(direction or "long").lower(),
+                    "h": int(holding_months or 3),
+                    "cut": str(roll_time_cut or "16:30"),
+                    "mode": str(roll_mode or "legacy"),
+                    "val": float(roll_value_bps or 0.0)
+                }
+                cache_repr = json.dumps(cache_payload, sort_keys=True)
+                cache_key = hashlib.sha256(cache_repr.encode("utf-8")).hexdigest()
 
-            # Tier 1: In-memory cache
-            if cache_key in _MEMORY_CACHE:
-                cached_res, ts = _MEMORY_CACHE[cache_key]
-                if time.time() - ts < 86400:
-                    return cached_res
-
-            # Tier 2: Persistent disk cache
-            cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.pkl")
-            if os.path.exists(cache_file):
-                if time.time() - os.path.getmtime(cache_file) < 86400:
-                    with open(cache_file, "rb") as f:
-                        cached_res = pickle.load(f)
-                        _MEMORY_CACHE[cache_key] = (cached_res, time.time())
+                # Tier 1: In-memory cache
+                if cache_key in _MEMORY_CACHE:
+                    cached_res, ts = _MEMORY_CACHE[cache_key]
+                    if time.time() - ts < 86400:
                         return cached_res
-        except Exception:
-            pass
+
+                # Tier 2: Persistent disk cache
+                cache_file = os.path.join(_EVENT_STUDY_CACHE_DIR, f"{cache_key}.pkl")
+                if os.path.exists(cache_file):
+                    if time.time() - os.path.getmtime(cache_file) < 86400:
+                        with open(cache_file, "rb") as f:
+                            cached_res = pickle.load(f)
+                            _MEMORY_CACHE[cache_key] = (cached_res, time.time())
+                            return cached_res
+            except Exception:
+                pass
 
         spot_symbol, fwd_symbol = self._get_table_names(asset_class, ticker)
         warnings: list[str] = []

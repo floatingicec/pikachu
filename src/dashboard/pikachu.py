@@ -546,7 +546,7 @@ def render_worksheet_tab():
             ws = load_worksheet(selected_worksheet, data_source, days_option, current_tickers_tuple, current_fields_tuple)
         
         if ws.ressheet is not None:
-            st.dataframe(ws.ressheet, width='stretch', height=300)
+            st.dataframe(ws.ressheet, use_container_width=True, height=300)
             
             # Simple chart
             st.subheader("📈 Timeseries Chart")
@@ -576,7 +576,7 @@ def render_worksheet_tab():
                             paper_bgcolor="rgba(0,0,0,0)",
                             plot_bgcolor="rgba(0,0,0,0)"
                         )
-                        st.plotly_chart(fig, width='stretch')
+                        st.plotly_chart(fig, use_container_width=True)
                 except Exception as e:
                     st.error(f"Error loading ticker: {e}")
     except Exception as e:
@@ -988,8 +988,7 @@ def render_economics_tab():
             display_df.columns = ["Code", "Country", "Score", "Sentiment", "Status"]
 
             st.dataframe(
-                display_df,
-                width='stretch',
+                display_df, use_container_width=True,
                 hide_index=True,
                 column_config={
                     "Score": st.column_config.NumberColumn(format="%.1f"),
@@ -1012,7 +1011,7 @@ def render_economics_tab():
                         angle_df = scores_df[["country_code", "country_name", score_col]].copy()
                         angle_df = angle_df.sort_values(score_col, ascending=False)
                         angle_df.columns = ["Code", "Country", "Score"]
-                        st.dataframe(angle_df, width='stretch', hide_index=True)
+                        st.dataframe(angle_df, use_container_width=True, hide_index=True)
                     else:
                         st.info(f"No data for {angle}")
 
@@ -1107,7 +1106,7 @@ def render_rv_monitor():
             
             if not zscore_df.empty:
                 st.markdown("**Z-Score Table:**")
-                st.dataframe(zscore_df, width='stretch')
+                st.dataframe(zscore_df, use_container_width=True)
                 
                 fig = go.Figure(data=[
                     go.Bar(x=zscore_df['pair'], y=zscore_df['zscore'],
@@ -1116,7 +1115,7 @@ def render_rv_monitor():
                 ])
                 fig.update_layout(title=f"{metric} Z-Scores by Pair",
                                  yaxis_title="Z-Score", height=300)
-                st.plotly_chart(fig, width='stretch')
+                st.plotly_chart(fig, use_container_width=True)
             else:
                 st.info("No data available. Run riskv_db.py to initialize database.")
         except Exception as e:
@@ -1131,7 +1130,7 @@ def render_rv_monitor():
             analyzer = get_rv_analyzer()
             carry_matrix = analyzer.get_carry_matrix()
             if not carry_matrix.empty:
-                st.dataframe(carry_matrix, width='stretch')
+                st.dataframe(carry_matrix, use_container_width=True)
             else:
                 st.info("No carry data available.")
         except Exception as e:
@@ -1142,7 +1141,7 @@ def render_rv_monitor():
         try:
             spreads = analyzer.compute_curve_spreads(ccy)
             if not spreads.empty:
-                st.dataframe(spreads, width='stretch')
+                st.dataframe(spreads, use_container_width=True)
             else:
                 st.info("No curve spread data available.")
         except Exception as e:
@@ -1178,11 +1177,11 @@ def render_rv_monitor():
                     c4.metric("Current Z-Score", m['zscore'], m['trade_dir'] if m['trade_dir'] != "N/A" else "")
                     c5.metric("Spread Percentile", f"{m['percentile']}%")
                     
-                    st.plotly_chart(res['fig_spread'], width='stretch')
+                    st.plotly_chart(res['fig_spread'], use_container_width=True)
                     
                     ch1, ch2 = st.columns(2)
-                    with ch1: st.plotly_chart(res['fig_hr'], width='stretch')
-                    with ch2: st.plotly_chart(res['fig_corr'], width='stretch')
+                    with ch1: st.plotly_chart(res['fig_hr'], use_container_width=True)
+                    with ch2: st.plotly_chart(res['fig_corr'], use_container_width=True)
             except Exception as e:
                 st.error(f"Pair analysis error: {e}")
 
@@ -1227,7 +1226,7 @@ def render_carry_analyzer():
                 fig.add_trace(go.Scatter(x=carry_df['analysis_date'], y=carry_df['ma'],
                                         mode='lines', name='MA', line=dict(dash='dash')))
                 fig.update_layout(title=f"{pair} Carry (bps)", height=250)
-                st.plotly_chart(fig, width='stretch')
+                st.plotly_chart(fig, use_container_width=True)
             else:
                 st.info("No carry history available.")
         except Exception as e:
@@ -1242,7 +1241,7 @@ def render_carry_analyzer():
             analyzer = get_rv_analyzer()
             carry_matrix = analyzer.get_carry_matrix()
             if not carry_matrix.empty:
-                st.dataframe(carry_matrix, width='stretch')
+                st.dataframe(carry_matrix, use_container_width=True)
             else:
                 st.info("No carry matrix data.")
         except Exception as e:
@@ -1255,7 +1254,7 @@ def render_carry_analyzer():
             if not zscore_df.empty:
                 alerts = zscore_df[zscore_df['alert'] != 'NORMAL']
                 if not alerts.empty:
-                    st.dataframe(alerts, width='stretch')
+                    st.dataframe(alerts, use_container_width=True)
                 else:
                     st.success("All pairs within normal range (±2σ)")
             else:
@@ -1331,7 +1330,7 @@ def render_bucket_risk():
                 fig.add_trace(go.Scatter(x=risk_df['metric_date'], y=risk_df['cvar_95'],
                                         mode='lines', name='CVaR 95%'))
                 fig.update_layout(title="VaR/CVaR Over Time", height=300)
-                st.plotly_chart(fig, width='stretch')
+                st.plotly_chart(fig, use_container_width=True)
             else:
                 st.info("No risk metrics history available.")
         except Exception as e:
@@ -1345,7 +1344,7 @@ def render_bucket_risk():
                 fig.add_trace(go.Scatter(x=risk_df['metric_date'], y=risk_df['sharpe_ratio'],
                                         mode='lines', name='Sharpe Ratio'))
                 fig.update_layout(title="Sharpe Ratio Over Time", height=300)
-                st.plotly_chart(fig, width='stretch')
+                st.plotly_chart(fig, use_container_width=True)
             else:
                 st.info("No Sharpe data available.")
         except Exception as e:
@@ -1426,7 +1425,7 @@ def render_signal_ensemble():
 
             perf_df = dao.trading.performance().require_usable()
             if not perf_df.empty:
-                st.dataframe(perf_df, width='stretch')
+                st.dataframe(perf_df, use_container_width=True)
             else:
                 st.info("No strategy performance data.")
         except Exception as e:
@@ -1440,7 +1439,7 @@ def render_signal_ensemble():
 
             signals_df = dao.trading.signals().require_usable()
             if not signals_df.empty:
-                st.dataframe(signals_df.head(10), width='stretch')
+                st.dataframe(signals_df.head(10), use_container_width=True)
             else:
                 st.info("No active signals.")
         except Exception as e:
@@ -1470,7 +1469,7 @@ def render_signal_ensemble():
                     }
                 ))
                 fig.update_layout(height=250)
-                st.plotly_chart(fig, width='stretch')
+                st.plotly_chart(fig, use_container_width=True)
             else:
                 st.info("No signals for ensemble calculation.")
         except Exception as e:
@@ -1717,5 +1716,7 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
 
 

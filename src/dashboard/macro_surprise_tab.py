@@ -206,7 +206,7 @@ def _render_detailed_signals(details: pd.DataFrame) -> None:
     fig.add_hline(y=-1.5, line_dash="dot", line_color="#ff1744",
                   annotation_text="Strong -")
     fig.add_hline(y=0, line_dash="solid", line_color="#78909c")
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def render_macro_surprise_tab() -> None:
@@ -264,3 +264,4 @@ def render_macro_surprise_tab() -> None:
         "Z-scores computed against trailing history. "
         "Chinese macro updates monthly; breakeven/FX data updates daily."
     )
+

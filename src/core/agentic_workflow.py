@@ -87,7 +87,7 @@ def _handoff_targets(state: AgenticWorkflowState) -> list[str]:
     return list(run_card.get("handoffs", ["Trade Idea Funnel", "Scenario Planner", "RiskV"]))
 
 
-def _intake_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
+def _intake_node(state: dict[str, Any]) -> dict[str, Any]:
     run_card = state.get("run_card", {})
     next_state: AgenticWorkflowState = {
         **state,
@@ -99,7 +99,7 @@ def _intake_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
     return _append_audit(next_state, "intake", "Captured research prompt and enforced no-execution guardrail.")
 
 
-def _research_plan_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
+def _research_plan_node(state: dict[str, Any]) -> dict[str, Any]:
     selected_tools = _selected_tools(state)
     plan = [
         {
@@ -122,7 +122,7 @@ def _research_plan_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
     return _append_audit(next_state, "research_plan", "Built ordered research plan from selected AI tools.")
 
 
-def _tool_run_queue_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
+def _tool_run_queue_node(state: dict[str, Any]) -> dict[str, Any]:
     queue = [
         {
             "tool_id": tool_id,
@@ -135,7 +135,7 @@ def _tool_run_queue_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
     return _append_audit(next_state, "tool_run_queue", "Queued selected tools in dry-run mode.")
 
 
-def _synthesis_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
+def _synthesis_node(state: dict[str, Any]) -> dict[str, Any]:
     run_card = state.get("run_card", {})
     synthesis = {
         "summary": "Draft research workflow staged. Live tool evidence has not been executed.",
@@ -147,7 +147,7 @@ def _synthesis_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
     return _append_audit(next_state, "synthesis", "Created preliminary synthesis shell without claiming live evidence.")
 
 
-def _risk_challenge_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
+def _risk_challenge_node(state: dict[str, Any]) -> dict[str, Any]:
     risk_challenge = {
         "required_checks": [
             "data freshness",
@@ -162,7 +162,7 @@ def _risk_challenge_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
     return _append_audit(next_state, "risk_challenge", "Added mandatory risk challenge before approval.")
 
 
-def _human_approval_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
+def _human_approval_node(state: dict[str, Any]) -> dict[str, Any]:
     approval = {
         "required": True,
         "approved": False,
@@ -174,7 +174,7 @@ def _human_approval_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
     return _append_audit(next_state, "human_approval", "Stopped workflow at PM approval gate.")
 
 
-def _handoff_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
+def _handoff_node(state: dict[str, Any]) -> dict[str, Any]:
     handoff = {
         "targets": _handoff_targets(state),
         "enabled": False,
@@ -191,7 +191,7 @@ def _handoff_node(state: AgenticWorkflowState) -> AgenticWorkflowState:
 
 def compile_agentic_research_workflow():
     """Compile the LangGraph workflow used by the AI Command Center."""
-    workflow = StateGraph(AgenticWorkflowState)
+    workflow = StateGraph(dict)
     workflow.add_node("intake", _intake_node)
     workflow.add_node("research_plan", _research_plan_node)
     workflow.add_node("tool_run_queue", _tool_run_queue_node)

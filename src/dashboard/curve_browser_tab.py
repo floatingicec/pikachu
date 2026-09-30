@@ -266,7 +266,7 @@ def render_curve_browser_tab() -> None:
         'Tenor': sorted_tenors,
         'Rate': [tenors[t] for t in sorted_tenors],
     })
-    st.dataframe(df, width='stretch', hide_index=True)
+    st.dataframe(df, use_container_width=True, hide_index=True)
 
     # --- Plot ---
     st.markdown("### Curve Shape")
@@ -296,7 +296,7 @@ def render_curve_browser_tab() -> None:
             tickangle=-45
         )
     )
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
     # --- Historical comparison ---
     st.markdown("### Historical Tenor Comparison")
@@ -347,7 +347,7 @@ def render_curve_browser_tab() -> None:
                     tickangle=-45
                 )
             )
-            st.plotly_chart(fig2, width='stretch')
+            st.plotly_chart(fig2, use_container_width=True)
 
             # Diff table
             common_tenors = [t for t in sorted_tenors if t in other_tenors]
@@ -358,6 +358,8 @@ def render_curve_browser_tab() -> None:
                     other_date_str: [other_tenors[t] for t in common_tenors],
                     'Change': [round(tenors[t] - other_tenors[t], 6) for t in common_tenors],
                 })
-                st.dataframe(df_diff, width='stretch', hide_index=True)
+                st.dataframe(df_diff, use_container_width=True, hide_index=True)
         else:
             st.info("Could not load comparison snapshot.")
+
+

@@ -55,7 +55,7 @@ def render_trade_expression_tab():
             df = optimizer.evaluate_expressions(view, asset, target_price, horizon_days)
             
             st.markdown("#### 📊 Expected Return vs Cost Profile")
-            st.dataframe(df, width='stretch', hide_index=True)
+            st.dataframe(df, use_container_width=True, hide_index=True)
             
             # Simple chart
             fig = go.Figure()
@@ -77,7 +77,7 @@ def render_trade_expression_tab():
                 template="plotly_white",
                 yaxis_title="Percentage (%)"
             )
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, use_container_width=True)
             
             st.divider()
             st.markdown("#### ⚡ One-Click Portfolio Execution")
@@ -124,3 +124,5 @@ def render_trade_expression_tab():
                             st.error("❌ Execution failed (database offline or error).")
             except Exception as e:
                 st.warning(f"Could not load portfolio engine for execution: {e}")
+
+

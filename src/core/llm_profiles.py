@@ -293,14 +293,25 @@ def set_active_profile(name: str) -> bool:
     """Set the specified profile as default active engine."""
     profiles = load_profiles()
     found = False
+    active_profile = None
     for p in profiles:
         if p.get("name") == name:
             p["is_default"] = True
             p["is_backup"] = False  # cannot be both active and backup
             found = True
+            active_profile = p
         else:
             p["is_default"] = False
     if found:
+        # Persist to shared config for external agents
+        import json
+        from pathlib import Path
+        config_path = Path("config/.active_llm_profile.json")
+        try:
+            with open(config_path, "w", encoding="utf-8") as f:
+                json.dump(active_profile, f, indent=4)
+        except Exception as e:
+            pass # Fail gracefully if permissions/paths block the sync
         return save_profiles(profiles)
     return False
 

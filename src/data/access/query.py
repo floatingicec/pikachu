@@ -36,6 +36,7 @@ class _Flight:
     participants: int = 0
     _publication_lock: Lock = field(default_factory=Lock, repr=False)
     _publication_claimed: bool = field(default=False, init=False, repr=False)
+    _data_lock: Lock = field(default_factory=Lock, repr=False)
 
     def cancel(self) -> bool:
         """Attempt cancellation and return whether that cancellation won."""

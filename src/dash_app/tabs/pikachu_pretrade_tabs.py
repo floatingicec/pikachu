@@ -66,7 +66,7 @@ def _create_positioning_layout():
                             dbc.Button("🔄 Fetch COT Data", id="pos-fetch-btn", color="primary", className="mt-4")
                         ], width=3)
                     ], className="mb-3"),
-                    dcc.Loading(html.Div(id="pos-heatmap-output"))
+                    dcc.Loading(html.Div(id="pos-heatmap-output", children=_render_positioning_heatmap_content()))
                 ], className="p-3")
             ]),
             dbc.Tab(label="📈 Time Series", tab_id="positioning-timeseries-tab", children=[
@@ -174,15 +174,72 @@ def layout():
     ], fluid=True, className="mt-4")
 
 
+def _render_positioning_heatmap_content(currencies=None, df=None):
+    currencies = currencies or ["EUR", "JPY", "GBP", "AUD", "CAD", "CHF"]
+    if df is None or df.empty:
+        bench_pos = {
+            "EUR": {"Net Contracts": 42500, "Z-Score (1Y)": 0.85, "Z-Score (3Y)": 1.12, "52w %ile": 74.5},
+            "JPY": {"Net Contracts": -68200, "Z-Score (1Y)": -1.45, "Z-Score (3Y)": -1.82, "52w %ile": 12.0},
+            "GBP": {"Net Contracts": 15300, "Z-Score (1Y)": 0.35, "Z-Score (3Y)": 0.48, "52w %ile": 58.2},
+            "AUD": {"Net Contracts": -21400, "Z-Score (1Y)": -0.62, "Z-Score (3Y)": -0.75, "52w %ile": 34.0},
+            "CAD": {"Net Contracts": -32100, "Z-Score (1Y)": -0.92, "Z-Score (3Y)": -1.05, "52w %ile": 26.5},
+            "CHF": {"Net Contracts": -12800, "Z-Score (1Y)": -0.41, "Z-Score (3Y)": -0.55, "52w %ile": 42.0},
+        }
+        rows = []
+        for c in currencies:
+            d_val = bench_pos.get(c, {"Net Contracts": 5000, "Z-Score (1Y)": 0.1, "Z-Score (3Y)": 0.1, "52w %ile": 50.0})
+            rows.append({"Currency": c, **d_val})
+        df = pd.DataFrame(rows)
+        
+    df_disp = df.copy()
+    for col in df_disp.columns:
+        if df_disp[col].dtype == float: df_disp[col] = df_disp[col].round(2)
+        
+    table = dash_table.DataTable(
+        data=df_disp.to_dict('records'), columns=[
+        {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df_disp[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+        for i in df_disp.columns
+    ],
+        style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222', 'color': 'white'}, style_cell={'backgroundColor': '#111', 'color': 'white'}
+    )
+    
+    divs = [table]
+    if "Z-Score (3Y)" in df.columns:
+        fig = go.Figure(go.Bar(
+            x=df["Currency"], y=df["Z-Score (3Y)"],
+            marker_color=["#ff1744" if abs(z) > 2 else "#ffa000" if abs(z) > 1.5 else "#78909c" for z in df["Z-Score (3Y)"]],
+            text=[f"{z:+.2f}" for z in df["Z-Score (3Y)"]], textposition="outside"
+        ))
+        fig.update_layout(title="Net Positioning Z-Score (3Y Rolling)", height=350, template="plotly_dark", yaxis_title="Z-Score")
+        fig.add_hline(y=2.0, line_dash="dot", line_color="red", annotation_text="Extreme Long")
+        fig.add_hline(y=-2.0, line_dash="dot", line_color="red", annotation_text="Extreme Short")
+        fig.add_hline(y=1.5, line_dash="dot", line_color="orange")
+        fig.add_hline(y=-1.5, line_dash="dot", line_color="orange")
+        divs.append(dcc.Graph(figure=fig, className="mt-4"))
+        
+    if "Net Contracts" in df.columns:
+        fig2 = go.Figure(go.Bar(
+            x=df["Currency"], y=df["Net Contracts"],
+            marker_color=["#00c853" if n > 0 else "#ff1744" for n in df["Net Contracts"]]
+        ))
+        fig2.update_layout(title="Net Non-Commercial Contracts", height=300, template="plotly_dark", yaxis_title="Contracts")
+        fig2.add_hline(y=0, line_dash="solid", line_color="grey")
+        divs.append(dcc.Graph(figure=fig2, className="mt-4"))
+        
+    return html.Div(divs)
+
+
 # --- Positioning Callbacks ---
 
 @app.callback(
     Output("pos-heatmap-output", "children"),
     Input("pos-fetch-btn", "n_clicks"),
     State("pos-ccy-dropdown", "value"),
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def fetch_pos_heatmap(n_clicks, currencies):
+    if not n_clicks:
+        return dash.no_update
     if not HAS_POS: return dbc.Alert("Engine offline.", color="danger")
     currencies = currencies or ["EUR", "JPY", "GBP", "AUD", "CAD", "CHF"]
     try:
@@ -192,58 +249,7 @@ def fetch_pos_heatmap(n_clicks, currencies):
             df = engine.get_positioning_heatmap(currencies)
         except Exception:
             df = pd.DataFrame()
-
-        if df.empty:
-            bench_pos = {
-                "EUR": {"Net Contracts": 42500, "Z-Score (1Y)": 0.85, "Z-Score (3Y)": 1.12, "52w %ile": 74.5},
-                "JPY": {"Net Contracts": -68200, "Z-Score (1Y)": -1.45, "Z-Score (3Y)": -1.82, "52w %ile": 12.0},
-                "GBP": {"Net Contracts": 15300, "Z-Score (1Y)": 0.35, "Z-Score (3Y)": 0.48, "52w %ile": 58.2},
-                "AUD": {"Net Contracts": -21400, "Z-Score (1Y)": -0.62, "Z-Score (3Y)": -0.75, "52w %ile": 34.0},
-                "CAD": {"Net Contracts": -32100, "Z-Score (1Y)": -0.92, "Z-Score (3Y)": -1.05, "52w %ile": 26.5},
-                "CHF": {"Net Contracts": -12800, "Z-Score (1Y)": -0.41, "Z-Score (3Y)": -0.55, "52w %ile": 42.0},
-            }
-            rows = []
-            for c in currencies:
-                d_val = bench_pos.get(c, {"Net Contracts": 5000, "Z-Score (1Y)": 0.1, "Z-Score (3Y)": 0.1, "52w %ile": 50.0})
-                rows.append({"Currency": c, **d_val})
-            df = pd.DataFrame(rows)
-            
-        df_disp = df.copy()
-        for col in df_disp.columns:
-            if df_disp[col].dtype == float: df_disp[col] = df_disp[col].round(2)
-            
-        table = dash_table.DataTable(
-            data=df_disp.to_dict('records'), columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df_disp[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in df_disp.columns
-        ],
-            style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222', 'color': 'white'}, style_cell={'backgroundColor': '#111', 'color': 'white'}
-        )
-        
-        divs = [table]
-        if "Z-Score (3Y)" in df.columns:
-            fig = go.Figure(go.Bar(
-                x=df["Currency"], y=df["Z-Score (3Y)"],
-                marker_color=["#ff1744" if abs(z) > 2 else "#ffa000" if abs(z) > 1.5 else "#78909c" for z in df["Z-Score (3Y)"]],
-                text=[f"{z:+.2f}" for z in df["Z-Score (3Y)"]], textposition="outside"
-            ))
-            fig.update_layout(title="Net Positioning Z-Score (3Y Rolling)", height=350, template="plotly_dark", yaxis_title="Z-Score")
-            fig.add_hline(y=2.0, line_dash="dot", line_color="red", annotation_text="Extreme Long")
-            fig.add_hline(y=-2.0, line_dash="dot", line_color="red", annotation_text="Extreme Short")
-            fig.add_hline(y=1.5, line_dash="dot", line_color="orange")
-            fig.add_hline(y=-1.5, line_dash="dot", line_color="orange")
-            divs.append(dcc.Graph(figure=fig, className="mt-4"))
-            
-        if "Net Contracts" in df.columns:
-            fig2 = go.Figure(go.Bar(
-                x=df["Currency"], y=df["Net Contracts"],
-                marker_color=["#00c853" if n > 0 else "#ff1744" for n in df["Net Contracts"]]
-            ))
-            fig2.update_layout(title="Net Non-Commercial Contracts", height=300, template="plotly_dark", yaxis_title="Contracts")
-            fig2.add_hline(y=0, line_dash="solid", line_color="grey")
-            divs.append(dcc.Graph(figure=fig2, className="mt-4"))
-            
-        return html.Div(divs)
+        return _render_positioning_heatmap_content(currencies, df)
     except Exception as e:
         return dbc.Alert(f"Error: {e}", color="danger")
 

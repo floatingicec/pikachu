@@ -78,7 +78,7 @@ def _render_weight_pie_chart() -> None:
         margin=dict(l=20, r=20, t=30, b=20),
         showlegend=False,
     )
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def _render_contribution_table(
@@ -146,7 +146,7 @@ def _render_index_chart(index: pd.Series) -> None:
         height=400,
         margin=dict(l=40, r=20, t=30, b=40),
     )
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def _render_correlation_heatmap(
@@ -186,7 +186,7 @@ def _render_correlation_heatmap(
         height=550,
         margin=dict(l=40, r=20, t=30, b=80),
     )
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def render_cfets_tab() -> None:
@@ -237,3 +237,4 @@ def render_cfets_tab() -> None:
     _render_index_chart(index)
     st.markdown("---")
     _render_correlation_heatmap(rates_cny, index)
+

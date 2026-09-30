@@ -357,3 +357,12 @@ def preload_curves(registry_path: str | Path = REGISTRY_PATH,
     if result.status != "COMPLETED" or result.records_updated <= 0:
         return []
     return curve_keys
+def refresh_selected_curves(curve_keys: tuple[str, ...],
+                            *,
+                            data_access=dao):
+    """Submit selected curve refresh job through the governed DAO refresh boundary."""
+    return data_access.admin.refresh(
+        dataset_id="curves.snapshots",
+        symbols=curve_keys,
+        force=True,
+    )

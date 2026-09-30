@@ -95,7 +95,7 @@ def _render_portfolio_trade_builder():
                 if st.button("Run 2D Stress Test", key="bt_port_stress"):
                     try:
                         stress = st.session_state.bt_portfolio_engine.run_stress_grid(date.today())
-                        st.dataframe(stress, width="stretch", hide_index=True)
+                        st.dataframe(stress, use_container_width=True, hide_index=True)
                     except Exception as exc:
                         st.warning(f"Stress-grid revaluation could not complete with current data: {exc}")
             elif st.session_state.get("bt_portfolio_attempted"):
@@ -354,7 +354,7 @@ def render_backtest_tab():
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
                 height=500
             )
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, use_container_width=True)
         else:
             st.warning("Plotly is not configured or failed to generate interactive charts.")
             
@@ -379,7 +379,7 @@ def render_backtest_tab():
                     if col in log_df.columns:
                         log_df[col] = log_df[col].apply(lambda x: f"{x:,.4f}" if abs(x) < 1.0 else f"{x:,.2f}")
                 
-                st.dataframe(log_df, width='stretch')
+                st.dataframe(log_df, use_container_width=True)
             else:
                 if saved["mode"] == "vectorized":
                     st.info("ℹ️ Trade logs and transaction details are only tracked in **Event-Driven (Detailed)** execution mode. Vectorized mode executes instantaneous mathematical calculations for speed.")
@@ -403,7 +403,7 @@ def render_backtest_tab():
                     v_str = str(v)
                 clean_metrics.append({"Metric": name_clean, "Value": v_str})
                 
-            st.dataframe(pd.DataFrame(clean_metrics), width='stretch', hide_index=True)
+            st.dataframe(pd.DataFrame(clean_metrics), use_container_width=True, hide_index=True)
             
         with tab_opt:
             st.markdown("##### ⚡ Strategy Parameter Optimization Grid")
@@ -458,7 +458,7 @@ def render_backtest_tab():
                         
                         # Style formatting
                         format_dict = {'score': '{:.3f}', 'return': '{:.2%}', 'sharpe': '{:.3f}', 'max_drawdown': '{:.2%}', 'total_trades': '{:.0f}'}
-                        st.dataframe(results_df.style.format(format_dict), width='stretch', hide_index=True)
+                        st.dataframe(results_df.style.format(format_dict), use_container_width=True, hide_index=True)
                 except Exception as e:
                     st.error(f"Optimization Sweep failed: {e}")
                     
@@ -466,3 +466,5 @@ if __name__ == "__main__":
     # Test stub
     st.set_page_config(layout="wide")
     render_backtest_tab()
+
+

@@ -10,6 +10,7 @@ import os
 import re
 import datetime as _dt
 import logging
+from pathlib import Path
 from typing import List, Dict, Optional
 
 import pandas as pd
@@ -28,12 +29,26 @@ _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 _TAG_RE = re.compile(r"(?:^|\s)#([A-Za-z][A-Za-z0-9_\-/]+)")
 
 
+def _is_safe_path(base_dir: str, target_path: str) -> bool:
+    """Check if target_path is within base_dir."""
+    try:
+        base = Path(base_dir).resolve()
+        target = Path(target_path).resolve()
+        return base in target.parents or base == target
+    except Exception:
+        return False
+
+
 def _resolve_vault_dir(user_input: str) -> Optional[str]:
     """Pick the first existing directory from the user's input or the
     default search list.  Returns ``None`` if nothing is found."""
     candidates: List[str] = []
     if user_input:
-        candidates.append(user_input)
+        # Sanitize and validate the user-provided directory
+        safe_path = Path(user_input).resolve()
+        if safe_path.is_dir():
+            candidates.append(str(safe_path))
+            
     candidates.extend(DEFAULT_VAULT_DIRS)
     for c in candidates:
         try:
@@ -179,13 +194,18 @@ def render_obsidian_tab():
     note_titles = (view["title"] + "  —  " + view["path"]).tolist()
     choice = st.selectbox("Open note", note_titles, key="obsidian_open")
     if choice:
-        path = choice.split("  —  ", 1)[1]
+        raw_path = choice.split("  —  ", 1)[1]
+        # Validate path
+        if not _is_safe_path(vault_dir, raw_path):
+            st.error(f"Access denied: {raw_path} is outside the vault directory.")
+            return
+
         try:
-            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            with open(raw_path, "r", encoding="utf-8", errors="ignore") as f:
                 content = f.read()
             st.divider()
-            st.markdown(f"#### 📄 {os.path.basename(path)}")
-            st.caption(f"`{path}`")
+            st.markdown(f"#### 📄 {os.path.basename(raw_path)}")
+            st.caption(f"`{raw_path}`")
             st.markdown(content)
         except OSError as exc:
-            st.error(f"Could not read {path}: {exc}")
+            st.error(f"Could not read {raw_path}: {exc}")

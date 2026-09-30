@@ -26,9 +26,10 @@ class MockStreamlit:
                 self.tables_cache = None
         return SessionState()
 
-# st = MockStreamlit() 
-# Commented out: The original code relies on `import streamlit as st`
-# I will instead provide a minimal shim that is only used if called.
+try:
+    import streamlit as st
+except ImportError:
+    st = MockStreamlit()
 
 # Constants
 DATABASES = ['pikachu_v2', 'minute_data']
@@ -219,6 +220,16 @@ WORKSHEET_TRANSFORM_OPTIONS = [
     "None", "close", "SMA", "EMA", "pct_chg", "diff", "mtdsum", "ytdsum", "Custom..."
 ]
 
+def worksheet_transform_options_for(existing_rows: list[list]) -> list[str]:
+    opts = list(WORKSHEET_TRANSFORM_OPTIONS)
+    for row in existing_rows:
+        if not row:
+            continue
+        val = str(row[0]).strip()
+        if val and val not in opts:
+            opts.append(val)
+    return opts
+
 def _get_close_from_df(df: pd.DataFrame) -> pd.Series:
     for col in ["close_price", "close", "Close", "CLOSE"]:
         if col in df.columns:
@@ -354,3 +365,169 @@ def add_event_labels(
                 yanchor="bottom",
             )
 
+
+def event_label_controls(
+    key_prefix: str = "evlbl",
+    default_types=None,
+    label: str = "📅 Event Markers",
+    collapsed: bool = True,
+) -> tuple[bool, list[str], list[dict]]:
+    """Streamlit widget block shim for event label configuration."""
+    if default_types is None:
+        default_types = DEFAULT_EVENT_TYPES
+    try:
+        import streamlit as st
+        with st.expander(label, expanded=not collapsed):
+            show = st.checkbox(
+                "Show event markers on charts",
+                value=True,
+                key=f"{key_prefix}_show",
+            )
+            if show:
+                selected = st.multiselect(
+                    "Event types",
+                    options=ALL_EVENT_TYPES,
+                    default=[t for t in default_types if t in ALL_EVENT_TYPES],
+                    format_func=lambda t: f"{_EVENT_EMOJI.get(t, '')} {t}",
+                    key=f"{key_prefix}_types",
+                )
+                with st.expander("➕ Add custom event", expanded=False):
+                    c1, c2, c3 = st.columns([2, 2, 1])
+                    custom_date = c1.text_input("Date (YYYY-MM-DD)", key=f"{key_prefix}_cdate")
+                    custom_label = c2.text_input("Label", key=f"{key_prefix}_clabel")
+                    custom_color = c3.color_picker("Color", value="#ffffff", key=f"{key_prefix}_ccolor")
+                    custom_events = []
+                    if custom_date and custom_label:
+                        custom_events = [{"date": custom_date, "label": custom_label, "color": custom_color}]
+                return show, selected, custom_events
+    except Exception:
+        pass
+    return False, [], []
+
+
+from .cache import CacheManager
+
+
+
+def get_databases() -> List[str]:
+    if not database_probe_enabled():
+        return list(DATABASES)
+    return list(dao.admin.databases().require_usable())
+
+@st.cache_data(ttl=60)
+def get_tables(db_name: str) -> List[str]:
+    if not database_probe_enabled():
+        return sorted(_ALLOWED_TABLES)
+    return list(dao.admin.tables(db_name).require_usable())
+
+@st.cache_data(ttl=60)
+def get_table_data(db_name: str, table_name: str, limit: int = 1000, offset: int = 0, last_seen_date: str = None) -> pd.DataFrame:
+    filters = {"datetime__lt": last_seen_date} if last_seen_date is not None else None
+    return dao.admin.browse(
+        database=db_name,
+        table=table_name,
+        filters=filters,
+        limit=limit,
+        offset=offset,
+    ).require_usable()
+
+@st.cache_data(ttl=60)
+def get_table_info(db_name: str, table_name: str) -> pd.DataFrame:
+    return dao.admin.table_info(db_name, table_name).require_usable()
+
+@st.cache_data(ttl=60)
+def get_table_row_count(db_name: str, table_name: str) -> int:
+    return dao.admin.row_count(db_name, table_name).require_usable()
+
+@st.cache_data(ttl=600)
+def load_data_from_db(db_name: str, table_name: str, limit: int = 2000) -> pd.DataFrame:
+    return dao.admin.browse(
+        database=db_name,
+        table=table_name,
+        limit=limit,
+    ).require_usable()
+
+def get_cached_tables():
+    """Get tables with session state caching."""
+    if not hasattr(st, "session_state") or 'tables_cache' not in st.session_state:
+        try:
+            st.session_state.tables_cache = None
+        except Exception:
+            pass
+        
+    try:
+        if st.session_state.tables_cache is not None:
+            return st.session_state.tables_cache
+    except Exception:
+        pass
+    
+    tables_dict = {}
+    for db in ['pikachu_v2', 'minute_data']:
+        try:
+            engine = get_engine(db)
+            inspector = inspect(engine)
+            tables = inspector.get_table_names()
+            tables = [t for t in tables if not t.endswith('_1')]
+            tables_dict[db] = sorted(tables)
+        except Exception:
+            tables_dict[db] = []
+    
+    try:
+        st.session_state.tables_cache = tables_dict
+    except Exception:
+        pass
+    return tables_dict
+
+@st.cache_data(ttl=600)
+def get_available_tables():
+    """Get all available tables from all databases (cached)."""
+    return get_cached_tables()
+
+@st.cache_data(ttl=3600)
+def get_table_data_cached(db_name: str, table_name: str, limit: int = 1000) -> pd.DataFrame:
+    """Wrapper to cache direct table fetches in Streamlit session memory."""
+    return get_table_data(db_name, table_name, limit=limit)
+
+def get_data_from_cache(db_name: str, table_name: str) -> Optional[pd.DataFrame]:
+    """Get data from session state cache (Legacy manual cache)."""
+    try:
+        if 'db_cache' not in st.session_state:
+            st.session_state.db_cache = {}
+        key = f"{db_name}_{table_name}"
+        return st.session_state.db_cache.get(key)
+    except Exception:
+        return None
+
+def set_data_to_cache(db_name: str, table_name: str, df: pd.DataFrame) -> None:
+    """Store data in session state cache."""
+    try:
+        if 'db_cache' not in st.session_state:
+            st.session_state.db_cache = {}
+        key = f"{db_name}_{table_name}"
+        st.session_state.db_cache[key] = df
+    except Exception:
+        pass
+
+def clear_cache():
+    """Clear all cached data."""
+    try:
+        st.session_state.db_cache = {}
+        st.session_state.tables_cache = None
+        st.session_state.da_data = None
+        st.session_state.da_source_val = None
+        st.session_state.dp_default_stage = None
+        st.session_state.dp_stage = "stage1"
+        st.session_state.hub_selection = "🗄️ Database Viewer"
+        st.cache_data.clear()
+    except Exception:
+        pass
+
+def clear_dp_data():
+    """Clear data prep session state."""
+    try:
+        st.session_state.dp_data = None
+        st.session_state.dp_source = None
+        st.session_state.dp_transform_result = None
+        st.session_state.dp_transform_type = None
+    except Exception:
+        pass

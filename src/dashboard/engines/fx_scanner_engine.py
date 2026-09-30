@@ -44,6 +44,28 @@ DEFAULT_FX_PAIRS: tuple[str, ...] = (
     "USDKRW",
 )
 
+def fetch_live_fixing_via_bdp(ticker: str = PBOC_FIXING_SYMBOL) -> Optional[float]:
+    """
+    Fetch the live fixing price via xbbg / Bloomberg facade bdp.
+    Ensures immediate real-time fixing alignment when historical cache is unpopulated or missing.
+    """
+    try:
+        from src.core import api_bloomberg as bw
+        res = bw.bdp([ticker], "PX_LAST")
+        if res is not None and not res.empty:
+            if "PX_LAST" in res.columns:
+                val = res.loc[ticker, "PX_LAST"] if ticker in res.index else res.iloc[0]["PX_LAST"]
+            elif "value" in res.columns:
+                val = res.loc[ticker, "value"] if ticker in res.index else res.iloc[0]["value"]
+            else:
+                val = res.iloc[0, 0]
+            if val is not None and pd.notna(val) and np.isfinite(val):
+                return float(val)
+    except Exception as exc:
+        logger.debug("Live bdp fixing lookup for %s failed: %s", ticker, exc)
+    return None
+
+
 
 @dataclass
 class FXTradeCandidate:
@@ -199,6 +221,9 @@ class FXScannerEngine:
             else latest_series.get(PBOC_ONSHORE_SPOT)
         )
         pboc_fixing = float(pboc_fixing_raw) if (pboc_fixing_raw is not None and pd.notna(pboc_fixing_raw)) else None
+        if pboc_fixing is None:
+            # Fallback to live Bloomberg / xbbg facade bdp
+            pboc_fixing = fetch_live_fixing_via_bdp(PBOC_FIXING_SYMBOL)
 
         rows: list[dict[str, Any]] = []
         for pair in clean_pairs:
@@ -297,7 +322,9 @@ class FXScannerEngine:
         if series.empty:
             return pd.Series(dtype=float)
 
-        s = pd.to_numeric(series, errors="coerce")
+        s = pd.to_numeric(series.replace([np.inf, -np.inf], np.nan), errors="coerce")
+        if s.dropna().empty:
+            return pd.Series(np.nan, index=series.index)
         if window is not None:
             mean = s.rolling(window, min_periods=min_periods).mean()
             std = s.rolling(window, min_periods=min_periods).std()

@@ -61,6 +61,7 @@ class DAOComponents:
     reference: ReferenceService | None = None
     datasets: DatasetService | None = None
     trading: TradingService | None = None
+    session: object | None = None # Added for DAO persistence support
 
     def __post_init__(self) -> None:
         if not callable(getattr(self.query, "history", None)):
@@ -85,6 +86,11 @@ class UnifiedDAO:
         self.datasets = _DatasetNamespace(self)
         self.trading = _TradingNamespace(self)
         self.macro = _MacroNamespace(self)
+        try:
+            from src.core.dao.registry import TickerRegistry
+            self.registry = TickerRegistry()
+        except Exception:
+            self.registry = None
     def snapshot_context(self, context=None, *, policy=AccessPolicy.BACKTEST, knowledge_cutoff=None):
         from .context import snapshot_context as _ctx
         return _ctx(context, policy=policy, knowledge_cutoff=knowledge_cutoff)
@@ -490,14 +496,30 @@ class _TaylorNamespace:
         self.inputs = _TaylorInputsNamespace(dao)
 
 
+class _SeasonalityNamespace:
+    """Seasonality metrics accessor."""
+
+    __slots__ = ("_dao",)
+
+    def __init__(self, dao: UnifiedDAO) -> None:
+        self._dao = dao
+
+    def get_store(self):
+        from .providers.seasonality_store import SeasonalityMetricsStore
+        return SeasonalityMetricsStore(self._dao._get_components().session)
+
+    def seasonality(self):
+        return self.get_store()
+
+
 class _MacroNamespace:
     """Macro indicators and models namespace."""
 
-    __slots__ = ("taylor",)
+    __slots__ = ("taylor", "seasonality")
 
     def __init__(self, dao: UnifiedDAO) -> None:
         self.taylor = _TaylorNamespace(dao)
+        self.seasonality = _SeasonalityNamespace(dao)
 
 
 __all__ = ["DAOComponents", "DataAccessConfigurationError", "UnifiedDAO"]
-

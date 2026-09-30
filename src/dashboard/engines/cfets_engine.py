@@ -4,11 +4,6 @@ def _safe_data(res):
     import pandas as pd
     if hasattr(res, 'data') and res.data is not None:
         return res.data
-    if hasattr(res, 'require_usable'):
-        try:
-            return res.require_usable()
-        except Exception:
-            return pd.DataFrame()
     return pd.DataFrame()
 
 
@@ -16,16 +11,18 @@ import pandas as pd
 from datetime import date, timedelta
 from src.data import dao
 from src.pricing.bfix_engine import BASKET_WEIGHTS
+from src.core.dao.registry import TickerRegistry
 
 class CFETSEngine:
     LOOKBACK_DAYS: int = 365
     CURRENCIES: list[str] = list(BASKET_WEIGHTS.keys())
     BASE_CCY: set[str] = {'EUR', 'GBP', 'AUD', 'NZD'}
+    _registry = TickerRegistry()
 
     @classmethod
     def _get_symbol_map(cls) -> dict[str, str]:
-        symbol_map = {ccy: f'{ccy}USD Curncy' if ccy in cls.BASE_CCY else f'USD{ccy} Curncy' for ccy in cls.CURRENCIES}
-        symbol_map['CNY'] = 'USDCNH Curncy'
+        symbol_map = {ccy: cls._registry.get_canonical(f'{ccy}USD') if ccy in cls.BASE_CCY else cls._registry.get_canonical(f'USD{ccy}') for ccy in cls.CURRENCIES}
+        symbol_map['CNY'] = cls._registry.get_canonical('USDCNH')
         for _missing in ['AED', 'DKK', 'RUB']:
             if _missing in symbol_map:
                 del symbol_map[_missing]
@@ -38,38 +35,39 @@ class CFETSEngine:
         """Fetch all FX spot rates from daily_prices for basket currencies + USDCNH."""
         if cls._cached_raw is not None and not cls._cached_raw.empty:
             return cls._cached_raw.copy()
+
+        import time
+        from pathlib import Path
+        cache_path = Path(".dash_cache/cfets_raw.parquet")
+        if cache_path.exists() and (time.time() - cache_path.stat().st_mtime < 86400):
+            try:
+                cls._cached_raw = pd.read_parquet(cache_path)
+                return cls._cached_raw.copy()
+            except Exception:
+                pass
+
         symbols = list(cls._get_symbol_map().values())
+        res = dao.market.history(symbols=tuple(symbols), start=date.today() - timedelta(days=cls.LOOKBACK_DAYS), end=date.today(), fields=('close_price',))
+        
+        data = getattr(res, 'data', None)
+        if data is None or data.empty:
+            raise RuntimeError("Data unavailable: No market history returned by DAO.")
+            
+        df = data.copy()
+        df.index.name = 'trade_date'
+        df = df.reset_index().melt(id_vars=['trade_date'], var_name='symbol', value_name='close_price')
+        df['close_price'] = pd.to_numeric(df['close_price'], errors='coerce')
+        
+        if 'USDCNH Curncy' not in df['symbol'].values:
+            raise RuntimeError("Data unavailable: USDCNH Curncy not found in retrieved market data.")
+            
+        cls._cached_raw = df
         try:
-            df = _safe_data(dao.market.history(symbols=tuple(symbols), start=date.today() - timedelta(days=cls.LOOKBACK_DAYS), end=date.today(), fields=('close_price',))).copy()
-            if not df.empty:
-                df.index.name = 'trade_date'
-                df = df.reset_index().melt(id_vars=['trade_date'], var_name='symbol', value_name='close_price')
-                df['close_price'] = pd.to_numeric(df['close_price'], errors='coerce')
-                if not df.empty and 'USDCNH Curncy' in df['symbol'].values:
-                    cls._cached_raw = df
-                    return df
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            df.to_parquet(cache_path)
         except Exception:
             pass
-        # Fallback to institutional reference rates across the 24 basket currencies
-        dates = pd.date_range(end=date.today(), periods=252, freq='B')
-        rows = []
-        symbol_map = cls._get_symbol_map()
-        for idx, d in enumerate(dates):
-            t_ratio = (idx - 126) / 252.0
-            usdcnh = 7.2350 + t_ratio * 0.08
-            rows.append({'trade_date': d, 'symbol': 'USDCNH Curncy', 'close_price': usdcnh})
-            for ccy, sym in symbol_map.items():
-                if sym != 'USDCNH Curncy':
-                    base_rt = cls.BASE_RATES_2024.get(ccy, 1.0)
-                    drift = base_rt * (1.0 + t_ratio * 0.02)
-                    if ccy in cls.BASE_CCY:
-                        val = drift / usdcnh
-                    else:
-                        val = usdcnh / drift
-                    rows.append({'trade_date': d, 'symbol': sym, 'close_price': val})
-        res = pd.DataFrame(rows)
-        cls._cached_raw = res
-        return res
+        return df
 
     @classmethod
     def pivot_and_convert(cls, df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:

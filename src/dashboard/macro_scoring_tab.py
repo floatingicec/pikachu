@@ -103,12 +103,12 @@ def render_macro_scoring_tab():
                 xaxis={'categoryorder':'total descending'}
             )
             apply_plotly_theme(fig)
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, use_container_width=True)
             
             # Simple datatable
             st.markdown("**Leaderboard Data**")
             cols_to_show = ["Country", "Composite Score", "Sentiment"]
-            st.dataframe(disp_df[cols_to_show], width='stretch', hide_index=True)
+            st.dataframe(disp_df[cols_to_show], use_container_width=True, hide_index=True)
 
     # ── Tab 2: Country Radar ──
     with macro_tabs[1]:
@@ -180,7 +180,7 @@ def render_macro_scoring_tab():
                 font=dict(color='#e6edf3')
             )
             
-            st.plotly_chart(fig_radar, width='stretch')
+            st.plotly_chart(fig_radar, use_container_width=True)
 
     # ── Tab 3: Framework Weights ──
     with macro_tabs[2]:
@@ -194,7 +194,7 @@ def render_macro_scoring_tab():
         
         c1, c2 = st.columns([1, 1])
         with c1:
-            st.dataframe(w_df, width='stretch', hide_index=True)
+            st.dataframe(w_df, use_container_width=True, hide_index=True)
             
         with c2:
             fig_pie = px.pie(w_df, values='Weight (%)', names='Angle', hole=0.4, 
@@ -206,7 +206,7 @@ def render_macro_scoring_tab():
                 showlegend=False
             )
             fig_pie.update_traces(textposition='inside', textinfo='percent+label')
-            st.plotly_chart(fig_pie, width='stretch')
+            st.plotly_chart(fig_pie, use_container_width=True)
             
         st.markdown("### Angle Definitions")
         for k, v in ANGLE_INFO.items():
@@ -228,4 +228,5 @@ def render_macro_scoring_tab():
                 else '' for v in s
             ]
             
-        st.dataframe(df_scores.style.apply(background_gradient), width='stretch', hide_index=True)
+        st.dataframe(df_scores.style.apply(background_gradient), use_container_width=True, hide_index=True)
+

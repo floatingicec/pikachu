@@ -82,6 +82,9 @@ def fetch_macro_scores(n_clicks):
             dao_result = dao.datasets.load("macro.scores.latest_all", filters={})
             df_scores = dao_result.require_usable()
             df_scores = standardize_df_scores(df_scores)
+        except DataAccessError as exc:
+            details = "; ".join(warning.message for warning in exc.warnings) or str(exc)
+            return dbc.Alert(f"Macro scores unavailable from the unified DAO: {details}", color="warning"), None
         except Exception:
             # High-speed benchmark fallback across G7 and Asian economies
             import datetime as _dt

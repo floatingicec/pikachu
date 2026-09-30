@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import re
+import os
 from datetime import datetime, timezone
 from typing import Any
 
 import pandas as pd
 import streamlit as st
+
+VALIDATION_REGEX = re.compile(r"^[a-zA-Z0-9\s.,!?-]{1,500}$")
+
+def is_input_valid(text: str) -> bool:
+    return bool(VALIDATION_REGEX.match(text))
 
 from src.core.agentic_workflow import (
     agentic_workflow_stages,
@@ -306,25 +313,31 @@ def _render_3pane_mission_control() -> None:
         btn_c1, btn_c2 = st.columns(2)
         with btn_c1:
             if st.button("⚡ Stage Draft", type="secondary", use_container_width=True):
-                card = build_research_run_card(
-                    prompt=prompt,
-                    preset_id=str(preset["id"]),
-                    selected_tools=[name_to_id[name] for name in selected_tool_names if name in name_to_id],
-                )
-                st.session_state["ai_research_runs"].insert(0, card)
-                st.toast("Draft run card staged.", icon=":material/drafts:")
+                if not is_input_valid(prompt):
+                    st.error("Invalid input in Research Prompt.")
+                else:
+                    card = build_research_run_card(
+                        prompt=prompt,
+                        preset_id=str(preset["id"]),
+                        selected_tools=[name_to_id[name] for name in selected_tool_names if name in name_to_id],
+                    )
+                    st.session_state["ai_research_runs"].insert(0, card)
+                    st.toast("Draft run card staged.", icon=":material/drafts:")
 
         with btn_c2:
             if st.button("🚀 Run Pipeline", type="primary", use_container_width=True):
-                card = build_research_run_card(
-                    prompt=prompt,
-                    preset_id=str(preset["id"]),
-                    selected_tools=[name_to_id[name] for name in selected_tool_names if name in name_to_id],
-                )
-                workflow = build_agentic_workflow_record(card)
-                st.session_state["ai_research_runs"].insert(0, card)
-                st.session_state["ai_workflow_runs"].insert(0, workflow)
-                st.toast("LangGraph workflow compiled & executed.", icon=":material/account_tree:")
+                if not is_input_valid(prompt):
+                    st.error("Invalid input in Research Prompt.")
+                else:
+                    card = build_research_run_card(
+                        prompt=prompt,
+                        preset_id=str(preset["id"]),
+                        selected_tools=[name_to_id[name] for name in selected_tool_names if name in name_to_id],
+                    )
+                    workflow = build_agentic_workflow_record(card)
+                    st.session_state["ai_research_runs"].insert(0, card)
+                    st.session_state["ai_workflow_runs"].insert(0, workflow)
+                    st.toast("LangGraph workflow compiled & executed.", icon=":material/account_tree:")
 
     with col_center:
         st.markdown("### 2. LangGraph Canvas")
@@ -381,17 +394,23 @@ def _render_3pane_mission_control() -> None:
             app_col1, app_col2 = st.columns(2)
             with app_col1:
                 if st.button("✅ Approve", type="primary", use_container_width=True, disabled=is_approved):
-                    updated_wf = approve_workflow_run(latest, approver="PM Carson", note=pm_note)
-                    st.session_state["ai_workflow_runs"][0] = updated_wf
-                    st.toast("Workflow approved! Downstream handoffs unlocked.", icon=":material/check_circle:")
-                    st.rerun()
+                    if not is_input_valid(pm_note):
+                        st.error("Invalid input in PM Note.")
+                    else:
+                        updated_wf = approve_workflow_run(latest, approver=os.getenv("USER_IDENTITY", "PM Carson"), note=pm_note)
+                        st.session_state["ai_workflow_runs"][0] = updated_wf
+                        st.toast("Workflow approved! Downstream handoffs unlocked.", icon=":material/check_circle:")
+                        st.rerun()
 
             with app_col2:
                 if st.button("❌ Reject", type="secondary", use_container_width=True, disabled=(curr_status == "rejected")):
-                    rejected_wf = reject_workflow_run(latest, reviewer="PM Carson", reason=pm_note)
-                    st.session_state["ai_workflow_runs"][0] = rejected_wf
-                    st.toast("Workflow marked rejected.", icon=":material/cancel:")
-                    st.rerun()
+                    if not is_input_valid(pm_note):
+                        st.error("Invalid input in PM Note.")
+                    else:
+                        rejected_wf = reject_workflow_run(latest, reviewer=os.getenv("USER_IDENTITY", "PM Carson"), reason=pm_note)
+                        st.session_state["ai_workflow_runs"][0] = rejected_wf
+                        st.toast("Workflow marked rejected.", icon=":material/cancel:")
+                        st.rerun()
 
             st.markdown("##### 🚀 1-Click Downstream Dispatch")
             if is_approved:

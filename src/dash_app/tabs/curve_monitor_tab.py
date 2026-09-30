@@ -91,6 +91,12 @@ layout = html.Div(
                             color="primary",
                         ),
                         dbc.Button(
+                            "Refresh Selected",
+                            id="monitor-refresh-selected-btn",
+                            color="info",
+                            className="ms-2",
+                        ),
+                        dbc.Button(
                             "Purge Local Cache",
                             id="monitor-purge-btn",
                             color="warning",
@@ -489,3 +495,51 @@ def _selected_curve_ids(selected_rows, data) -> set[str]:
         for index in (selected_rows or [])
         if isinstance(index, int) and 0 <= index < len(rows) and rows[index].get("id")
     }
+@app.callback(
+    Output("monitor-fetch-status", "children", allow_duplicate=True),
+    [
+        Input("monitor-fetch-btn", "n_clicks"),
+        Input("monitor-refresh-selected-btn", "n_clicks")
+    ],
+    [
+        State("monitor-datatable", "selected_rows"),
+        State("monitor-datatable", "data")
+    ],
+    prevent_initial_call=True,
+)
+def handle_refresh(fetch_clicks, selected_clicks, selected_rows, data):
+    ctx = dash.callback_context
+    if not ctx.triggered:
+        return dash.no_update
+    
+    triggered_id = ctx.triggered[0]['prop_id'].split('.')[0]
+    
+    try:
+        from src.dashboard.curve_cache_manager import refresh_preloaded_curves, refresh_selected_curves
+        
+        if triggered_id == "monitor-fetch-btn":
+            result = refresh_preloaded_curves()
+        elif triggered_id == "monitor-refresh-selected-btn":
+            if not selected_rows or not data:
+                return dbc.Alert("No curves selected.", color="warning")
+            curve_keys = tuple(data[i]["curve_key"] for i in selected_rows)
+            result = refresh_selected_curves(curve_keys)
+        else:
+            return dash.no_update
+            
+        if result.status == "COMPLETED":
+            return dbc.Alert(
+                f"Governed curve refresh completed; {result.records_updated} "
+                "records were updated.",
+                color="success",
+            )
+        detail = result.message or "No additional detail was supplied."
+        return dbc.Alert(
+            f"Governed curve refresh {result.status.lower()}: {detail}",
+            color="warning" if result.status in {"UNSUPPORTED", "PARTIAL"} else "danger",
+        )
+    except Exception as exc:
+        return dbc.Alert(
+            f"Curve refresh failed at the unified DAO boundary: {exc}",
+            color="danger",
+        )

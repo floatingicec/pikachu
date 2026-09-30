@@ -1,0 +1,17 @@
+{
+    "dataset_id": "macro.nps.flows",
+    "version": 1,
+    "frequency": "monthly",
+    "timezone": "UTC",
+    "provider_priority": ["nps_data_hub"],
+    "required_fields": ["trade_date", "net_outflow"],
+    "canonical_fields": ["trade_date", "net_outflow"],
+    "natural_key": ["trade_date"],
+    "null_limits": {"trade_date": 0.0, "net_outflow": 0.0},
+    "freshness_target_seconds": 2592000,
+    "maximum_usable_age_seconds": 31536000,
+    "minimum_coverage": 0.0,
+    "reconciliation_tolerance_bps": 1.0,
+    "duplicate_policy": "reject",
+    "manual_override_allowed": true
+}

@@ -36,10 +36,15 @@ def test_all_14_routes_pass_institutional_gates():
             url = f"http://127.0.0.1:8050{route}"
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
             try:
-                page.wait_for_selector(".js-plotly-plot, table, .dash-table-container, .card", timeout=30000)
+                if item.get("min_charts", 0) > 0:
+                    page.wait_for_selector(".js-plotly-plot", timeout=30000)
+                elif item.get("min_tables", 0) > 0:
+                    page.wait_for_selector("table, .dash-table-container", timeout=30000)
+                else:
+                    page.wait_for_selector(".js-plotly-plot, table, .dash-table-container, .card", timeout=30000)
             except Exception:
                 pass
-            page.wait_for_timeout(2000)
+            page.wait_for_timeout(1500)
             
             # Check for Dash frontend errors
             errors = page.query_selector_all(".dash-fe-error, ._dash-error")

@@ -2,14 +2,17 @@ import pandas as pd
 import openpyxl
 import os
 import logging
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-file_path = r"V:\Core worksheet\Fixing Model - BFIX Winter2026.xlsx"
+# Determine project root: src/core/analyze_excel.py -> 2 levels up
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+file_path = PROJECT_ROOT / "data" / "market" / "Fixing Model - BFIX Winter2026.xlsx"
 
 try:
     logger.info(f"Analyzing {file_path}...")
-    if not os.path.exists(file_path):
+    if not file_path.exists():
         logger.error("Error: Excel file does not exist.")
     else:
         xl = pd.ExcelFile(file_path)

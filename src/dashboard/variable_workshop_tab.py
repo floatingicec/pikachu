@@ -116,7 +116,7 @@ def render_variable_workshop_tab():
                                 else:
                                     snap_rows.append({"Ticker": t, "Last": "—", "1d Chg %": "—", "Date": "—", "Source": "No Data"})
                                     
-                            st.dataframe(pd.DataFrame(snap_rows), width='stretch', hide_index=True)
+                            st.dataframe(pd.DataFrame(snap_rows), use_container_width=True, hide_index=True)
                         else:
                             st.info("No recent data found in cache for this universe.")
                     except Exception as e:
@@ -336,7 +336,7 @@ def render_variable_workshop_tab():
                 yaxis_type="log" if log_scale else "linear",
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
             )
-            st.plotly_chart(fig, width='stretch')
+            st.plotly_chart(fig, use_container_width=True)
 
     # =========================================================
     # STAGE 3 — Transform & Save Custom Variable
@@ -395,7 +395,7 @@ def render_variable_workshop_tab():
                                               name=transform, line=dict(color='#ff9f1c', width=2)), row=2, col=1)
                     apply_plotly_theme(fig2)
                     fig2.update_layout(height=560, showlegend=False)
-                    st.plotly_chart(fig2, width='stretch')
+                    st.plotly_chart(fig2, use_container_width=True)
             except Exception as e:
                 st.error(f"Preview error: {e}")
 
@@ -442,4 +442,6 @@ def render_variable_workshop_tab():
                     "Created": meta.get("created", "")[:10]
                 })
             cdf = pd.DataFrame(rows)
-            st.dataframe(cdf, width='stretch', hide_index=True)
+            st.dataframe(cdf, use_container_width=True, hide_index=True)
+
+

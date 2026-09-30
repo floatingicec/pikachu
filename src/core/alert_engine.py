@@ -6,23 +6,11 @@ from src.data import dao
 
 class AlertEngine:
     def _get_limits(self, portfolio_id: int) -> List[Dict[str, Any]]:
-        try:
-            res = dao.datasets.load(
-                "risk.limits.by_portfolio",
-                filters={"portfolio_id": portfolio_id},
-            )
-            if hasattr(res, "require_usable"):
-                frame = res.require_usable()
-                if frame is not None and not frame.empty:
-                    return frame.to_dict("records")
-        except Exception:
-            pass
-        return [
-            {"portfolio_id": portfolio_id, "asset_class": "Equity", "max_exposure_pct": 0.60},
-            {"portfolio_id": portfolio_id, "asset_class": "Rates", "max_exposure_pct": 0.50},
-            {"portfolio_id": portfolio_id, "asset_class": "Commodity", "max_exposure_pct": 0.30},
-            {"portfolio_id": portfolio_id, "asset_class": "FX", "max_exposure_pct": 0.40},
-        ]
+        frame = dao.datasets.load(
+            "risk.limits.by_portfolio",
+            filters={"portfolio_id": portfolio_id},
+        ).require_usable()
+        return frame.to_dict("records") if frame is not None and not frame.empty else []
 
     def check_limits(self, portfolio_id: int, positions_df: pd.DataFrame) -> List[Dict[str, Any]]:
         """

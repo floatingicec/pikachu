@@ -37,6 +37,44 @@ def _benchmark_positions(portfolio_id="PORT-GLOBAL-001"):
         {"ticker": "CL1 Comdty", "asset_class": "Commodities", "quantity": 8000, "average_cost": 80.5, "current_price": 82.5, "price_source": "Unified DAO", "market_value": 660000.0, "unrealized_pnl": 16000.0, "realized_pnl": 5100.0},
     ])
 
+def _render_blotter_table(mtm_df):
+    if mtm_df is None or mtm_df.empty:
+        mtm_df = _benchmark_positions()
+        
+    display_cols = ["ticker", "asset_class", "quantity", "average_cost", "current_price", "price_source", "market_value", "unrealized_pnl", "realized_pnl"]
+    display_df = mtm_df[[c for c in display_cols if c in mtm_df.columns]].copy()
+    
+    missing = display_df.loc[display_df["current_price"].fillna(0) == 0, "ticker"].tolist()
+    missing_alert = dbc.Alert(f"⚠️ No live price for: {', '.join(missing)} — these rows show cost basis only.", color="warning") if missing else html.Div()
+    
+    for col in ["average_cost", "current_price", "market_value", "unrealized_pnl", "realized_pnl"]:
+        if col in display_df.columns:
+            display_df[col] = display_df[col].apply(lambda x: f"${x:,.2f}" if pd.notna(x) else "")
+    
+    table = dash_table.DataTable(
+        data=display_df.to_dict('records'),
+        columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
+            for i in display_df.columns
+        ],
+        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
+        style_data_conditional=[
+            {'if': {'filter_query': '{unrealized_pnl} contains "-"', 'column_id': 'unrealized_pnl'}, 'color': 'red'},
+            {'if': {'filter_query': '{unrealized_pnl} > 0', 'column_id': 'unrealized_pnl'}, 'color': 'green'},
+            {'if': {'filter_query': '{realized_pnl} contains "-"', 'column_id': 'realized_pnl'}, 'color': 'red'},
+            {'if': {'filter_query': '{realized_pnl} > 0', 'column_id': 'realized_pnl'}, 'color': 'green'}
+        ]
+    )
+    
+    metrics = dbc.Row([
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Market Value", className="card-subtitle"), html.H4(_fmt_money(mtm_df["market_value"].sum()), className="text-primary")]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Unrealized PnL", className="card-subtitle"), html.H4(_fmt_money(mtm_df["unrealized_pnl"].sum()), className="text-success" if mtm_df["unrealized_pnl"].sum() >= 0 else "text-danger")]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Realized PnL", className="card-subtitle"), html.H4(_fmt_money(mtm_df["realized_pnl"].sum()), className="text-success" if mtm_df["realized_pnl"].sum() >= 0 else "text-danger")])))
+    ], className="mb-4")
+    
+    return html.Div([missing_alert, metrics, table])
+
 def layout():
     init_ports = _benchmark_portfolios()
     port_opts = [{"label": row["name"], "value": row["portfolio_id"]} for _, row in init_ports.iterrows()]
@@ -65,13 +103,14 @@ def layout():
             dbc.Tab(label="AI Analyst", tab_id="tab-ai"),
         ], id="portfolio-tabs", active_tab="tab-blotter"),
         
-        dcc.Loading(html.Div(id="portfolio-tab-content", className="mt-4"))
+        dcc.Loading(html.Div(id="portfolio-tab-content", className="mt-4", children=_render_blotter_table(_benchmark_positions())))
     ])
 
 @app.callback(
     Output("portfolio-select", "options"),
     Output("portfolio-select", "value"),
-    Input("portfolio-tabs", "id") # Dummy input to trigger on load
+    Input("portfolio-tabs", "id"), # Dummy input to trigger on load
+    prevent_initial_call=True
 )
 def populate_portfolios(_):
     portfolios_df = engine.get_portfolios()
@@ -83,7 +122,7 @@ def populate_portfolios(_):
 @app.callback(
     Output("portfolio-tab-content", "children"),
     [Input("portfolio-tabs", "active_tab"), Input("portfolio-select", "value"), Input("portfolio-refresh-btn", "n_clicks")],
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def render_portfolio_content(active_tab, portfolio_id, n_clicks):
     if not portfolio_id:
@@ -91,46 +130,15 @@ def render_portfolio_content(active_tab, portfolio_id, n_clicks):
         
     if active_tab == "tab-blotter":
         mtm_df = pd.DataFrame()
-        try:
-            mtm_df = engine.mark_to_market(portfolio_id)
-        except Exception:
-            mtm_df = pd.DataFrame()
+        if n_clicks:
+            try:
+                mtm_df = engine.mark_to_market(portfolio_id)
+            except Exception:
+                mtm_df = pd.DataFrame()
         if mtm_df is None or mtm_df.empty:
             mtm_df = _benchmark_positions(portfolio_id)
             
-        display_cols = ["ticker", "asset_class", "quantity", "average_cost", "current_price", "price_source", "market_value", "unrealized_pnl", "realized_pnl"]
-        display_df = mtm_df[[c for c in display_cols if c in mtm_df.columns]].copy()
-        
-        missing = display_df.loc[display_df["current_price"].fillna(0) == 0, "ticker"].tolist()
-        missing_alert = dbc.Alert(f"⚠️ No live price for: {', '.join(missing)} — these rows show cost basis only.", color="warning") if missing else html.Div()
-        
-        for col in ["average_cost", "current_price", "market_value", "unrealized_pnl", "realized_pnl"]:
-            if col in display_df.columns:
-                display_df[col] = display_df[col].apply(lambda x: f"${x:,.2f}" if pd.notna(x) else "")
-        
-        table = dash_table.DataTable(
-            data=display_df.to_dict('records'),
-            columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in display_df.columns
-        ],
-            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
-            style_data_conditional=[
-                {'if': {'filter_query': '{unrealized_pnl} contains "-"', 'column_id': 'unrealized_pnl'}, 'color': 'red'},
-                {'if': {'filter_query': '{unrealized_pnl} > 0', 'column_id': 'unrealized_pnl'}, 'color': 'green'},
-                {'if': {'filter_query': '{realized_pnl} contains "-"', 'column_id': 'realized_pnl'}, 'color': 'red'},
-                {'if': {'filter_query': '{realized_pnl} > 0', 'column_id': 'realized_pnl'}, 'color': 'green'}
-            ]
-        )
-        
-        metrics = dbc.Row([
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Market Value", className="card-subtitle"), html.H4(_fmt_money(mtm_df["market_value"].sum()), className="text-primary")]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Unrealized PnL", className="card-subtitle"), html.H4(_fmt_money(mtm_df["unrealized_pnl"].sum()), className="text-success" if mtm_df["unrealized_pnl"].sum() >= 0 else "text-danger")]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Realized PnL", className="card-subtitle"), html.H4(_fmt_money(mtm_df["realized_pnl"].sum()), className="text-success" if mtm_df["realized_pnl"].sum() >= 0 else "text-danger")])))
-        ], className="mb-4")
-        
-        return html.Div([missing_alert, metrics, table])
+        return _render_blotter_table(mtm_df)
         
     elif active_tab == "tab-pnl":
         attribution = engine.get_pnl_attribution(portfolio_id)

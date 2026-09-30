@@ -47,7 +47,7 @@ def render_quantamental_tab():
                     fig.add_trace(go.Scatter(x=nowcast_dates, y=nowcast_series, mode='lines+markers', name='Nowcast Trajectory', line=dict(color='orange', dash='dash')))
                     
                     fig.update_layout(title="US CPI YoY: Vintage vs Final vs Nowcast", height=400, xaxis_title="Date", yaxis_title="Index Level")
-                    st.plotly_chart(fig, width='stretch')
+                    st.plotly_chart(fig, use_container_width=True)
                 else:
                     st.warning("Failed to fetch live CPI data. Bloomberg API or Database might be offline.")
             except Exception as e:
@@ -102,7 +102,7 @@ def render_quantamental_tab():
                                 fig2.add_trace(go.Scatter(x=inflation_beta.index, y=inflation_beta.values, name="Rates Beta Proxy (US2Y)", fill='tozeroy'))
                                 
                                 fig2.update_layout(title=f"Dynamic Macro Betas for {asset_choice} (Live Data)", height=400, xaxis_title="Date", yaxis_title="Beta Sensitivity")
-                                st.plotly_chart(fig2, width='stretch')
+                                st.plotly_chart(fig2, use_container_width=True)
                             else:
                                 st.warning("Insufficient data fetched to calculate betas.")
                         else:
@@ -178,3 +178,4 @@ def render_quantamental_tab():
                     st.warning("Failed to fetch sovereign yield data.")
             except Exception as e:
                 st.error(f"Error fetching fundamental rankings: {e}")
+

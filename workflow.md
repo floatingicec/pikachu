@@ -4,6 +4,13 @@
 > **Last Updated**: 2026-08-15  
 > **Scope**: Master specification covering **User Acceptance Testing (UAT), UI Reliability, DAO Governance & Database Integrity Workflows** for the Pikachu quantitative platform.
 
+## Institutional Standards (V2.0.0)
+- **Compliance**: All components must pass the 4 Mandatory Audit Gates.
+- **TDD (Test-Driven Development)**: Mandatory; every fix must have a reproducing test.
+- **Path Portability**: Use 'PROJECT_ROOT' and 'pathlib'. No hardcoded absolute paths.
+- **Circuit Breakers**: Mandatory for all DAO calls to prevent UI cascades.
+- **Ticker Registry**: All assets resolved via 'src/core/dao/registry.py'.
+
 ---
 
 > [!TIP]

@@ -8,6 +8,13 @@
 
 ## 1. System Overview & Technology Stack
 
+## Institutional Standards (V2.0.0)
+- **Compliance**: All components must pass the 4 Mandatory Audit Gates.
+- **TDD (Test-Driven Development)**: Mandatory; every fix must have a reproducing test.
+- **Path Portability**: Use 'PROJECT_ROOT' and 'pathlib'. No hardcoded absolute paths.
+- **Circuit Breakers**: Mandatory for all DAO calls to prevent UI cascades.
+- **Ticker Registry**: All assets resolved via 'src/core/dao/registry.py'.
+
 Pikachu is an institutional-grade quantitative platform designed for macro trading, FX/Rates options pricing, risk management, and portfolio backtesting.
 
 ### Technology Stack

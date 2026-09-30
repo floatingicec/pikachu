@@ -117,8 +117,17 @@ class RatesCurveEngine:
                 ct = curve_ticker_map.get(sel_ccy, "YCSW0490 Index")
                 curve_dict = ql_rates.fetch_curve(ct)
                 if curve_dict:
-                    md = self.create_sample_market_data(currency)
-                    md.swaps = [(k, v / 100) for k, v in curve_dict.items()]
+                    md = self.MarketData(
+                        currency=currency,
+                        valuation_date=_dt.date.today(),
+                        source=1,
+                    )
+                    for k, v in curve_dict.items():
+                        r = float(v) / 100.0
+                        if k.endswith("Y"):
+                            md.add_swap(k, r)
+                        elif k in ("ON", "TN", "1W", "2W", "3W", "1M", "2M", "3M", "6M", "9M", "12M"):
+                            md.add_deposit(k, r)
                     fallback_msg = None
                 else:
                     md = self.create_sample_market_data(currency)

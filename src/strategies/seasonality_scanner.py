@@ -7,6 +7,7 @@ No Streamlit imports — pure pandas/numpy.
 from __future__ import annotations
 
 import logging
+import datetime
 from datetime import date, datetime, timedelta
 from typing import Optional
 
@@ -86,10 +87,18 @@ class SeasonalityScanner:
             end=date.today(),
             fields=("close_price",),
         ).require_usable()
-        df = df.rename(columns={"trade_date": "datetime"}).copy()
-        df["datetime"] = pd.to_datetime(df["datetime"])
-        df["close_price"] = df["close_price"].astype(float)
-        df = df.set_index("datetime")
+        df = df.copy()
+        if "trade_date" in df.columns:
+            df = df.rename(columns={"trade_date": "datetime"}).set_index("datetime")
+        df.index = pd.to_datetime(df.index)
+        df.index.name = "datetime"
+        if "close_price" not in df.columns:
+            if ticker in df.columns:
+                df["close_price"] = df[ticker]
+            elif len(df.columns) > 0:
+                df["close_price"] = df.iloc[:, 0]
+        df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
+        df = df[["close_price"]].dropna()
         _historical_data_cache[cache_key] = df
         return df
 

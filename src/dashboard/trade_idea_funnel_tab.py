@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pandas as pd
+
 CANDIDATE_COLUMNS = [
     "Candidate",
     "Asset Class",
@@ -43,8 +45,38 @@ def candidate_to_scenario_prefill(candidate: dict[str, Any]) -> dict[str, str]:
     return _engine().candidate_to_scenario_prefill(candidate)
 
 
-def _load_candidates() -> Any:
-    return _engine().load_candidates()
+def _load_candidates() -> pd.DataFrame:
+    """Load source outputs without coupling the funnel to their UI."""
+    import datetime
+    from src.dashboard.trade_scanner_tab import load_latest_carry
+    from src.risk.rates_rv_engine import RatesRVEngine
+
+    frames = [build_fx_carry_candidates(load_latest_carry())]
+
+    # Rates RV session-state candidates (populated by rates_rv_scanner_tab)
+    st_mod = st if st is not None else _get_streamlit()
+    rates_session = st_mod.session_state.get("rates_rv_candidates") if hasattr(st_mod, "session_state") else None
+    if isinstance(rates_session, pd.DataFrame) and not rates_session.empty:
+        frames.append(rates_session.reindex(columns=CANDIDATE_COLUMNS))
+
+    # Rates RV engine ideas - proactive scan for common curves
+    try:
+        engine = RatesRVEngine()
+        for currency, curve_key in [("USD", "USD-IRS"), ("EUR", "EUR-IRS"), ("HKD", "HKD-OIS")]:
+            ideas = engine.generate_trade_ideas(
+                currency, curve_key, datetime.date.today(), lookback_days=65
+            )
+            frames.append(build_rates_rv_idea_candidates(ideas))
+    except Exception:
+        pass  # Rates RV engine unavailable - skip silently
+
+    valid_frames = [f for f in frames if f is not None and not f.empty]
+    if not valid_frames:
+        return pd.DataFrame(columns=CANDIDATE_COLUMNS)
+    return (
+        pd.concat(valid_frames, ignore_index=True)
+        .drop_duplicates(subset=["Candidate", "Source"])
+    )
 
 
 def _stage_candidate(candidate: dict[str, Any]) -> None:

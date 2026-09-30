@@ -227,11 +227,16 @@ class MariaDBMarketStore:
         frame = _prepare_frame(batch.frame, _PRICE_COLUMNS)
         staging = _quoted_identifier(f"_uda_prices_{batch.version_id[:24]}", "staging table")
         rows = _publication_rows(frame, batch)
+
+        # Stage data outside the primary transaction scope
+        with self.engine.begin() as staging_connection:
+            self._create_staging_table(staging_connection, staging, table_name=table_name, columns=columns)
+            self._insert_rows(staging_connection, staging, rows)
+            self._insert_version(staging_connection, batch)
+
+        # Atomic publication transaction
         try:
             with self.engine.begin() as connection:
-                self._create_staging_table(connection, staging, table_name=table_name, columns=columns)
-                self._insert_rows(connection, staging, rows)
-                self._insert_version(connection, batch)
                 self._copy_staged_rows(connection, staging, table_name=table_name, columns=columns)
                 self._publish_version(connection, batch.version_id)
                 self._drop_staging_table(connection, staging)
@@ -241,7 +246,7 @@ class MariaDBMarketStore:
             import traceback
             traceback.print_exc()
             raise DataStoreWriteError("could not atomically publish canonical market data") from exc
-
+        
         if batch.dataset_id == "analytics.fx_carry.history":
             try:
                 from scripts.populate_ir_fx import populate_fx_carry

@@ -136,7 +136,7 @@ def _render_breakeven_chart(monitor: CBPolicyMonitor) -> None:
     )
     fig.add_hline(y=2.0, line_dash="dot", line_color=SIGNAL_GREEN,
                   annotation_text="Fed Target")
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
     # Latest table
     st.dataframe(
@@ -173,12 +173,11 @@ def _render_real_yields(monitor: CBPolicyMonitor) -> None:
         margin=dict(l=40, r=40, t=40, b=40),
     )
     fig.add_hline(y=0, line_dash="solid", line_color=SIGNAL_GREY)
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
     # Latest table
     st.dataframe(
-        ry.tail(5).style.format("{:.2f}%"),
-        width="stretch",
+        ry.tail(5).style.format("{:.2f}%"), use_container_width=True,
     )
 
 
@@ -208,7 +207,7 @@ def _render_policy_divergence(monitor: CBPolicyMonitor) -> None:
             yaxis_title="Yield (%)",
             margin=dict(l=40, r=40, t=40, b=40),
         )
-        st.plotly_chart(fig, width='stretch')
+        st.plotly_chart(fig, use_container_width=True)
 
     if not div.empty:
         st.markdown("#### Policy Divergence Index (Cross-Currency Std Dev)")
@@ -229,7 +228,7 @@ def _render_policy_divergence(monitor: CBPolicyMonitor) -> None:
             hovermode="x unified",
             margin=dict(l=40, r=40, t=40, b=40),
         )
-        st.plotly_chart(fig2, width='stretch')
+        st.plotly_chart(fig2, use_container_width=True)
 
     if not yc.empty:
         st.markdown("#### Yield Comparison Details")
@@ -272,7 +271,7 @@ def _render_ois_curve(monitor: CBPolicyMonitor) -> None:
         yaxis_title="Rate (%)",
         hovermode="x unified",
     )
-    st.plotly_chart(fig, width='stretch')
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def render_cb_policy_tab() -> None:
@@ -321,3 +320,5 @@ def render_cb_policy_tab() -> None:
         "Fed probabilities from Kalshi/Polymarket prediction markets "
         "(aggregated via oddpool.com). Last manual sync: 2026-06-14."
     )
+
+

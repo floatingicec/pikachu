@@ -132,7 +132,7 @@ def toggle_heartbeat(is_enabled):
     Input("rag-main-tabs", "active_tab"),
     Input("rag-heartbeat", "n_intervals")
 )
-def render_tab_content(active_tab, n_intervals):
+def render_tab_content(active_tab, n_intervals=0):
     if active_tab == "tab-rag-search":
         return _render_rag_search_view()
     elif active_tab == "tab-sidecar-docs":

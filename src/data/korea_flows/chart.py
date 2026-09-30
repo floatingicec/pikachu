@@ -69,8 +69,14 @@ def prepare_seibro_flow_frame(frame: pd.DataFrame) -> pd.DataFrame:
             "outbound_net_flow": pd.to_numeric(frame[value_col], errors="coerce"),
         }
     ).dropna()
-    return (
-        normalized.drop_duplicates(subset=["trade_date"], keep="last")
-        .sort_values("trade_date")
-        .reset_index(drop=True)
-    )
+    return normalized
+
+def prepare_nps_flow_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    """Normalize NPS portfolio flow records."""
+    if frame is None or frame.empty:
+        return pd.DataFrame(columns=["trade_date", "flow_krw_bn"])
+    
+    # Standardize column names
+    frame = frame.rename(columns={"date": "trade_date", "net_outflow": "flow_krw_bn"})
+    return frame[["trade_date", "flow_krw_bn"]].dropna()
+

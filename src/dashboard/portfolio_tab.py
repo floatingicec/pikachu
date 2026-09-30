@@ -98,7 +98,7 @@ def render_portfolio_tab():
                 color="Unrealized PnL",
                 color_continuous_scale=px.colors.diverging.RdYlGn,
             )
-            st.plotly_chart(fig, width="stretch")
+            st.plotly_chart(fig, use_container_width=True)
         else:
             st.info("Not enough data for PnL attribution.")
 
@@ -342,3 +342,4 @@ def render_portfolio_tab():
                     
                 except Exception as e:
                     st.error(f"Failed to generate alert: {e}")
+

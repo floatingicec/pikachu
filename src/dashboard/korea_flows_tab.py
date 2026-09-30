@@ -230,3 +230,26 @@ def render_korea_flows_tab():
             st.info("No macro context data loaded. Click Refresh or configure API keys.")
         else:
             st.success("BOK data loaded.")
+
+    # Section 7 -- NPS & Institutional Structural Flows
+    with st.expander(f"7. NPS & Institutional Flows | {_freshness_badge('monthly')}"):
+        from src.data.korea_flows.nps_fetcher import fetch_nps_flows
+        from src.data.korea_flows.chart import prepare_nps_flow_frame
+        
+        nps_data = fetch_nps_flows()
+        if nps_data is None or nps_data.empty:
+            st.info("No NPS structural data loaded.")
+        else:
+            st.success("NPS structural data loaded.")
+            nps_df = prepare_nps_flow_frame(nps_data)
+            fig = go.Figure(
+                go.Bar(
+                    x=nps_df["trade_date"],
+                    y=nps_df["flow_krw_bn"],
+                    marker_color="purple",
+                    name="NPS Structural Flow"
+                )
+            )
+            fig.update_layout(title="NPS Portfolio Allocation Flows")
+            st.plotly_chart(fig, use_container_width=True)
+

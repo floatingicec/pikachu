@@ -130,7 +130,7 @@ def _render_price_chart(
         ),
         margin=dict(l=40, r=20, t=40, b=40),
     )
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def _render_signal_table(
@@ -239,3 +239,4 @@ def render_demark_tab() -> None:
         _render_signal_table(df, setup, countdown, buy, sell)
     with col2:
         _render_summary(summary)
+
