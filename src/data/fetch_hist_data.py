@@ -1,6 +1,6 @@
 
 import logging
-from src.data import dao
+from src.data import dao, unified_dao
 import pandas as pd
 import datetime as dt
 
@@ -30,3 +30,4 @@ def fetch_hist_data():
 
 if __name__ == "__main__":
     fetch_hist_data()
+

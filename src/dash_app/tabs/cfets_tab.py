@@ -12,7 +12,7 @@ def compute_cfets_content():
     cfets_idx = pd.Series(dtype=float)
     df_cny = pd.DataFrame()
     try:
-        from src.dashboard.engines.cfets_engine import CFETSEngine
+        from src.analytics.engines.cfets_engine import CFETSEngine
         df_raw = CFETSEngine.fetch_raw_prices()
         if not df_raw.empty:
             df_cny, df_raw_wide = CFETSEngine.pivot_and_convert(df_raw)

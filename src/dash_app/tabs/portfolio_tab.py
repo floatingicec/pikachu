@@ -7,7 +7,7 @@ import plotly.express as px
 import datetime as _dt
 
 from src.dash_app.app import app, background_callback_manager
-from src.dashboard.engines.portfolio_engine import PortfolioEngine
+from src.analytics.engines.portfolio_engine import PortfolioEngine
 from src.core.alert_engine import AlertEngine
 from src.core.llm_providers import ProviderConfig
 from src.core.agent_graph import run_agent_graph
@@ -378,7 +378,7 @@ def run_portfolio_stress_test(n_clicks, portfolio_id, scen_val):
     try:
         from src.risk.scenario_engine import ScenarioShock, TradeIdea
         from src.risk.scenario_pricer import price_trade
-        from src.dashboard.engines.portfolio_engine import parse_option_ticker
+        from src.analytics.engines.portfolio_engine import parse_option_ticker
 
         st_scenarios = [
             ScenarioShock("1987", 0.05, {"Equity": -20.0, "Fixed Income": -100.0, "FX": 5.0}),

@@ -13,8 +13,8 @@ from dash.dependencies import Input, Output, State
 
 from src.dash_app.app import app
 from src.dash_app.components.quality_alerts import render_quality_alerts
-from src.dashboard.engines.macro_surprise_engine import MacroSurpriseEngine
-from src.data import dao
+from src.analytics.engines.macro_surprise_engine import MacroSurpriseEngine
+from src.data import dao, unified_dao
 from src.data.access.types import DataResult, DataStatus, DataWarning
 
 
@@ -52,7 +52,7 @@ def _empty_details_fig(message: str = "No data available") -> go.Figure:
 def fetch_macro_surprise_inputs() -> DataResult[pd.DataFrame]:
     """Fetch macro inputs dynamically via DAO with canonical symbology and validation."""
     try:
-        return dao.macro.taylor.inputs.latest_all()
+        return unified_dao.macro.taylor.inputs.latest_all()
     except Exception as exc:
         return DataResult(
             data=None,
@@ -275,5 +275,6 @@ def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figur
         fig = _empty_details_fig("No detailed signals available")
 
     return status_msg, gauge_div, table_div, fig, details_table
+
 
 

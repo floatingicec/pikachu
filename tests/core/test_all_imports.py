@@ -8,10 +8,10 @@ if root_dir not in sys.path:
     sys.path.insert(0, root_dir)
 
 MODULES = [
-    "src.dashboard.pikachu",
-    "src.dashboard.quantlib_tab",
-    "src.dashboard.engines.data_analysis_engine",
-    "src.dashboard.engines.roll_monitor_engine",
+    "pikachu_dash",
+    "src.dash_app.tabs.quantlib_tab",
+    "src.analytics.engines.data_analysis_engine",
+    "src.analytics.engines.roll_monitor_engine",
     "src.data.analytics",
     "src.pricing.models",
     "src.strategies.signal_engine",

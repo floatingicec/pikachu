@@ -21,7 +21,7 @@ from plotly.subplots import make_subplots
 from datetime import date, timedelta
 import logging
 logger = logging.getLogger(__name__)
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.korea_flows.chart import prepare_krx_flow_frame, prepare_seibro_flow_frame
 
 
@@ -108,7 +108,7 @@ def _load_krx_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
 
     # 1. Try DAO canonical dataset load
     try:
-        result = dao.datasets.load(
+        result = unified_dao.datasets.load(
             "equity.korea.flows",
             filters={"start_date": start_str, "end_date": end_str, "limit": 100},
         )
@@ -234,7 +234,7 @@ def _load_market_snapshot() -> list:
     symbols = tuple(s[0] for s in MARKET_SNAPSHOT_SERIES)
     df_all = pd.DataFrame()
     try:
-        result = dao.market.history(
+        result = unified_dao.market.history(
             symbols=symbols,
             start=start_dt,
             end=end_dt,
@@ -478,11 +478,11 @@ def update_spike_analysis(n_clicks):
     if not n_clicks:
         return dash.no_update
     try:
-        from src.data import dao
+        from src.data import dao, unified_dao
         import numpy as np
         end_dt = date.today()
         start_dt = end_dt - timedelta(days=120)
-        res = _safe_data(dao.market.history(symbols=('KOSPI Index', 'USDKRW Curncy'), start=start_dt, end=end_dt, fields=('close_price', 'volume')))
+        res = _safe_data(unified_dao.market.history(symbols=('KOSPI Index', 'USDKRW Curncy'), start=start_dt, end=end_dt, fields=('close_price', 'volume')))
         if res.empty:
             return dbc.Alert('Could not load KOSPI / USDKRW canonical data.', color='warning')
 
@@ -548,3 +548,4 @@ def update_spike_analysis(n_clicks):
             )
         logger.exception('Failed to run spike analysis: %s', e)
         return dbc.Alert(f'Error running spike analysis: {e}', color='danger')
+

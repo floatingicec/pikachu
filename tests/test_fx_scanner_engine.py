@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 from unittest.mock import MagicMock
 
-from src.dashboard.engines.fx_scanner_engine import (
+from src.analytics.engines.fx_scanner_engine import (
     FXScannerEngine,
     FXScanResult,
     PBOC_FIXING_SYMBOL,

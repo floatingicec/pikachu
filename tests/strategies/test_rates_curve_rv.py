@@ -722,14 +722,14 @@ class TestRelativeValueEngine:
     """Tests for src/dashboard/engines/relative_value_engine.py"""
 
     def test_engine_initialization(self):
-        from src.dashboard.engines.relative_value_engine import RelativeValueEngine
+        from src.analytics.engines.relative_value_engine import RelativeValueEngine
         engine = RelativeValueEngine()
         # statsmodels should be available
         assert engine.statsmodels_available
 
     def test_get_pair_analysis_with_synthetic_data(self):
         """Test pair analysis with synthetic cointegrated data (no DB needed)."""
-        from src.dashboard.engines.relative_value_engine import RelativeValueEngine
+        from src.analytics.engines.relative_value_engine import RelativeValueEngine
         engine = RelativeValueEngine()
 
         # Monkey-patch _fetch_pair_data to return synthetic data
@@ -753,7 +753,7 @@ class TestRelativeValueEngine:
 
     def test_pair_analysis_insufficient_data(self):
         """Insufficient data should return failure."""
-        from src.dashboard.engines.relative_value_engine import RelativeValueEngine
+        from src.analytics.engines.relative_value_engine import RelativeValueEngine
         engine = RelativeValueEngine()
         # Return empty DataFrame
         engine._fetch_pair_data = lambda a, b, lookback_days=500: pd.DataFrame()

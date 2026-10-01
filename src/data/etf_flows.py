@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 import logging
 from datetime import datetime, timedelta
-from src.dashboard.utils import get_engine
+from src.dash_app.utils import get_engine
 from sqlalchemy import text
 
 logger = logging.getLogger(__name__)

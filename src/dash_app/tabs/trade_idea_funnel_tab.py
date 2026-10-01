@@ -20,7 +20,7 @@ except Exception as e:
     HAS_DB = False
     DB_ERROR = str(e)
 
-from src.dashboard.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
+from src.analytics.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
 
 AUDIT_STATUSES = ["Staged", "Reviewing", "Validated", "Monitoring", "Rejected"]
 

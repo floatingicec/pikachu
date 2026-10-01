@@ -5,7 +5,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from datetime import date
 
-from src.dashboard.engines.relative_value_engine import RelativeValueEngine
+from src.analytics.engines.relative_value_engine import RelativeValueEngine
 
 def _create_rv_pair_layout():
     return html.Div([

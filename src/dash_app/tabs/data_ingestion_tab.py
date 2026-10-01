@@ -4,8 +4,8 @@ Architecture notes
 ------------------
 * All DAO calls are deferred to callbacks (never called during layout construction)
   to prevent startup crashes when the database is unavailable.
-* Readiness is probed with ``dao.admin.row_count()`` rather than
-  ``dao.admin.quality_report()`` so the badges reflect *actual data presence*
+* Readiness is probed with ``unified_dao.admin.row_count()`` rather than
+  ``unified_dao.admin.quality_report()`` so the badges reflect *actual data presence*
   rather than the absence of quality alerts.
 * All 8 readiness button IDs are *always* rendered in the static layout so that
   Dash callback validation never raises ``NonExistentIdException``.
@@ -341,12 +341,12 @@ def _build_static_readiness_table():
 def refresh_readiness_badges(_n_intervals, *_btn_clicks):
     """Probe actual row counts to determine real data availability."""
     # pylint: disable=import-outside-toplevel
-    from src.data import dao
+    from src.data import dao, unified_dao
 
     labels, colors, disabled_flags, card_classes, messages = [], [], [], [], []
     probe_pool = ThreadPoolExecutor(max_workers=max(1, len(_TAB_DATASETS)))
     probe_futures = {
-        key: probe_pool.submit(dao.admin.row_count, database, table)
+        key: probe_pool.submit(unified_dao.admin.row_count, database, table)
         for key, _tab_name, _route, database, table in _TAB_DATASETS
     }
     completed, _ = wait(tuple(probe_futures.values()), timeout=15.0)
@@ -458,9 +458,9 @@ def _resolve_daily_price_symbols(symbol_text: str | None) -> tuple[str, ...]:
             if symbol.strip()
         )
     try:
-        from src.data import dao
+        from src.data import dao, unified_dao
         if hasattr(dao, "reference"):
-            ref = dao.reference
+            ref = unified_dao.reference
             if hasattr(ref, "instruments"):
                 res = ref.instruments()
                 df = getattr(res, "data", res)
@@ -507,11 +507,11 @@ def _table_to_exec_btn(table: str) -> str:
 
 def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()):
     # pylint: disable=import-outside-toplevel
-    from src.data import dao
+    from src.data import dao, unified_dao
     from src.data.access import RefreshRequest
 
     try:
-        job = dao.admin.refresh(
+        job = unified_dao.admin.refresh(
             RefreshRequest(
                 dataset_id=dataset_id,
                 symbols=symbols,
@@ -549,5 +549,6 @@ def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()
         color="success" if successful else "warning",
         className="mb-3 border-secondary shadow-sm",
     )
+
 
 

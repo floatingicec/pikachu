@@ -11,7 +11,7 @@ import pandas as pd
 import numpy as np
 import datetime as dt
 from typing import Dict, List, Any
-from src.data import dao
+from src.data import dao, unified_dao
 
 class TradeExpressionEngine:
 
@@ -19,8 +19,8 @@ class TradeExpressionEngine:
         self._dao = data_access or dao
 
     def _history(self, asset: str, start_d: dt.datetime, end_d: dt.datetime):
-        canonical_asset = self._dao.reference.resolve_canonical(asset) if hasattr(self._dao, 'reference') else asset
-        result = self._dao.market.history(symbols=(canonical_asset,), start=start_d.date(), end=end_d.date(), fields=('close_price',))
+        canonical_asset = self._unified_dao.reference.resolve_canonical(asset) if hasattr(self._dao, 'reference') else asset
+        result = self._unified_dao.market.history(symbols=(canonical_asset,), start=start_d.date(), end=end_d.date(), fields=('close_price',))
         frame = _safe_data(result)
         warnings = [warning.message for warning in result.warnings]
         if {'trade_date', 'symbol', 'close_price'}.issubset(frame.columns):
@@ -36,14 +36,14 @@ class TradeExpressionEngine:
 
     def _fx_forward_rate(self, pair: str, tenor: str, as_of_date: dt.date, spot: float = 1.0, horizon_days: int = 90) -> tuple[float, list[str]]:
         try:
-            dates_result = self._dao.datasets.load('fx_forwards.dates', filters={'pair': pair})
+            dates_result = self._unified_dao.datasets.load('fx_forwards.dates', filters={'pair': pair})
             dates = _safe_data(dates_result)
             date_column = 'as_of_date' if 'as_of_date' in dates.columns else 'val_date'
             available = pd.to_datetime(dates[date_column], errors='coerce').dropna()
             available = available[available.dt.date <= as_of_date]
             if not available.empty:
                 snapshot_date = available.max().date()
-                snapshot_result = self._dao.datasets.load('fx_forwards.snapshot', filters={'pair': pair, 'as_of_date': snapshot_date})
+                snapshot_result = self._unified_dao.datasets.load('fx_forwards.snapshot', filters={'pair': pair, 'as_of_date': snapshot_date})
                 snapshot = _safe_data(snapshot_result)
                 selected = snapshot[snapshot['tenor'].astype(str).str.upper() == tenor.upper()]
                 if not selected.empty:
@@ -184,3 +184,4 @@ class TradeExpressionEngine:
             data[-1]['Data Source'] = 'Unified DAO'
             data[-1]['Data Warnings'] = warning_text
         return pd.DataFrame(data)
+

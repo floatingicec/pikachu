@@ -2,7 +2,7 @@ import dash
 from dash import html, dcc, Input, Output, State, callback, dash_table
 import dash_bootstrap_components as dbc
 import pandas as pd
-from src.dashboard.engines.trade_expression_engine import TradeExpressionEngine
+from src.analytics.engines.trade_expression_engine import TradeExpressionEngine
 
 def layout():
     return dbc.Container([

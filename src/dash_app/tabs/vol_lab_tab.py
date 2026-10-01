@@ -20,7 +20,7 @@ import pandas as pd
 import numpy as np
 from src.pricing.option_strategy_builder import AVAILABLE_STRATEGIES
 from src.dash_app.app import app
-from src.dashboard.dao_views import close_history
+from src.analytics.dao_views import close_history
 try:
     from src.risk.vol_surface_fitting import fit_sabr, fit_svi, interpolate_vol, compute_local_vol, render_fitted_vs_market
     from src.pricing.option_strategy_builder import build_strategy, compute_net_premium, compute_strategy_greeks, compute_breakevens, render_payoff_diagram, preset_strategy

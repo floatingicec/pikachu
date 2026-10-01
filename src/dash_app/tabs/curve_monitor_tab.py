@@ -6,7 +6,7 @@ from datetime import date
 import pandas as pd
 
 from src.dash_app.app import app
-from src.dashboard.curve_cache_manager import (
+from src.analytics.curves.curve_cache_manager import (
     get_monitor_data,
     purge_curve_cache,
     refresh_preloaded_curves,
@@ -515,7 +515,7 @@ def handle_refresh(fetch_clicks, selected_clicks, selected_rows, data):
     triggered_id = ctx.triggered[0]['prop_id'].split('.')[0]
     
     try:
-        from src.dashboard.curve_cache_manager import refresh_preloaded_curves, refresh_selected_curves
+        from src.analytics.curves.curve_cache_manager import refresh_preloaded_curves, refresh_selected_curves
         
         if triggered_id == "monitor-fetch-btn":
             result = refresh_preloaded_curves()

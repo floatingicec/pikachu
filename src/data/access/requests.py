@@ -120,6 +120,7 @@ class TableBrowseRequest:
     filters: Mapping[str, object] = field(default_factory=dict)
     limit: int = 100
     offset: int = 0
+    order_by: str | None = None
 
     def __post_init__(self) -> None:
         _require_table_identifier(self.database, "database")
@@ -131,6 +132,21 @@ class TableBrowseRequest:
             raise ValueError("limit must be between 1 and 10_000")
         if type(self.offset) is not int or self.offset < 0:
             raise ValueError("offset must be a non-negative integer")
+        if self.order_by is not None:
+            if not isinstance(self.order_by, str) or not self.order_by.strip():
+                raise ValueError("order_by must be a non-empty string or None")
+            for part in self.order_by.split(","):
+                part = part.strip()
+                tokens = part.split()
+                if len(tokens) == 1:
+                    _require_table_identifier(tokens[0], "order_by column")
+                elif len(tokens) == 2:
+                    _require_table_identifier(tokens[0], "order_by column")
+                    if tokens[1].upper() not in {"ASC", "DESC"}:
+                        raise ValueError(f"invalid order direction: {tokens[1]!r}")
+                else:
+                    raise ValueError(f"invalid order_by segment: {part!r}")
+            object.__setattr__(self, "order_by", self.order_by.strip())
 
 
 @dataclass(frozen=True)

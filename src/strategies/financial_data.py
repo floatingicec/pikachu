@@ -37,7 +37,7 @@ import warnings
 from functools import lru_cache
 import re
 
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.access.types import AccessPolicy
 
 logger = logging.getLogger(__name__)
@@ -169,7 +169,7 @@ class DataRepository(ABC):
 
 
 class UnifiedDAORepository(DataRepository):
-    """Canonical repository backed only by the public unified DAO."""
+    """Canonical repository backed only by the public unified unified_dao."""
 
     _OHLCV_FIELDS = (
         "open_price",
@@ -214,7 +214,7 @@ class UnifiedDAORepository(DataRepository):
         period: str = "D",
     ) -> pd.DataFrame:
         self._require_daily(period)
-        frame = self._dao.market.history(
+        frame = self._unified_dao.market.history(
             symbols=(ticker.symbol,),
             start=start,
             end=end,
@@ -271,7 +271,7 @@ class UnifiedDAORepository(DataRepository):
             canonical_field = self._FIELD_ALIASES[field.strip().lower()]
         except KeyError as exc:
             raise ValueError(f"Unsupported canonical market field: {field}") from exc
-        frame = self._dao.market.history(
+        frame = self._unified_dao.market.history(
             symbols=(ticker.symbol,),
             start=start,
             end=end,
@@ -311,7 +311,7 @@ class UnifiedDAORepository(DataRepository):
 
 
 class BloombergRepository(UnifiedDAORepository):
-    """Compatibility name; all access is governed by the unified DAO."""
+    """Compatibility name; all access is governed by the unified unified_dao."""
 
     def __init__(self, cache_dir: str = None, *, data_access=dao):
         self.cache_dir = cache_dir
@@ -319,7 +319,7 @@ class BloombergRepository(UnifiedDAORepository):
 
 
 class SQLRepository(UnifiedDAORepository):
-    """Compatibility name; all access is governed by the unified DAO."""
+    """Compatibility name; all access is governed by the unified unified_dao."""
 
     def __init__(self, connection_string: str = None, *, data_access=dao):
         self.connection_string = connection_string
@@ -327,7 +327,7 @@ class SQLRepository(UnifiedDAORepository):
 
 
 class CSVRepository(UnifiedDAORepository):
-    """Compatibility name; local files must first be ingested into the DAO."""
+    """Compatibility name; local files must first be ingested into the unified_dao."""
 
     def __init__(self, base_path: str = "./csv", *, data_access=dao):
         self.base_path = base_path
@@ -833,3 +833,4 @@ if __name__ == "__main__":
     # Get correlation matrix
     corr = container.correlation_matrix()
     print(corr)
+

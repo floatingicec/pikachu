@@ -15,7 +15,7 @@ import sqlalchemy as sql
 import matplotlib.pyplot as plt
 import email.encoders
 from src.core.cfg_base import sql_string
-from src.data import dao
+from src.data import dao, unified_dao
 from src.pricing.c_vari import c_vari
 import logging
 
@@ -258,3 +258,4 @@ dfm = pd.merge(htable,hsi.df_raw,how='outer',left_on='updated',right_on='datetim
 qstr = "(`Call Level` < `high_price`) and (`Call Level` > `low_price`)"
 p=dfm.query(qstr)
 res = pd.pivot_table(p,values='Hedge',index='updated',aggfunc='sum')
+

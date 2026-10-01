@@ -180,3 +180,60 @@ def test_admin_browse_queries_canonical_store():
 
     assert isinstance(df, pd.DataFrame)
     assert not df.empty
+
+def test_table_browse_request_order_by_validation():
+    # Valid order_by clauses
+    req1 = TableBrowseRequest(database="main", table="prices", order_by="id DESC")
+    assert req1.order_by == "id DESC"
+
+    req2 = TableBrowseRequest(database="main", table="prices", order_by="trade_date DESC, id DESC")
+    assert req2.order_by == "trade_date DESC, id DESC"
+
+    req3 = TableBrowseRequest(database="main", table="prices", order_by="symbol")
+    assert req3.order_by == "symbol"
+
+    req4 = TableBrowseRequest(database="main", table="prices", order_by=None)
+    assert req4.order_by is None
+
+    # Invalid order_by clauses
+    with pytest.raises(ValueError):
+        TableBrowseRequest(database="main", table="prices", order_by="id; DROP TABLE prices")
+
+    with pytest.raises(ValueError):
+        TableBrowseRequest(database="main", table="prices", order_by="id INVALID_DIR")
+
+
+def test_sql_admin_repository_browse_with_order_by():
+    from sqlalchemy import create_engine, text
+    from src.data.access.admin import SQLAdminRepository
+
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE market_data (id INTEGER, symbol TEXT)"))
+        conn.execute(text("INSERT INTO market_data (id, symbol) VALUES (1, 'SPX')"))
+        conn.execute(text("INSERT INTO market_data (id, symbol) VALUES (2, 'NDX')"))
+
+    repo = SQLAdminRepository(engine)
+    df = repo.browse(TableBrowseRequest(database="main", table="market_data", order_by="id DESC"))
+
+    assert list(df["id"]) == [2, 1]
+    assert list(df["symbol"]) == ["NDX", "SPX"]
+
+
+def test_admin_browse_passes_order_by():
+    captured = []
+
+    class _CaptureStore(_MockCanonicalStore):
+        def browse(self, request: TableBrowseRequest) -> pd.DataFrame:
+            captured.append(request)
+            return super().browse(request)
+
+    store = _CaptureStore()
+    alerts = _MockAlertManager()
+    query = _MockQueryCoordinator()
+    admin = AdminService(store=store, alerts=alerts, query=query)
+
+    admin.browse(database="main", table="prices", order_by="id DESC")
+    assert len(captured) == 1
+    assert captured[0].order_by == "id DESC"
+

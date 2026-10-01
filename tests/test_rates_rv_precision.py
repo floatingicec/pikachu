@@ -2,7 +2,7 @@
 import pytest
 import numpy as np
 import datetime as dt
-from src.dashboard.engines.rates_rv_engine import RatesRVEngine
+from src.analytics.engines.rates_rv_engine import RatesRVEngine
 
 # Mocking the DAO for market data access
 class MockDAO:

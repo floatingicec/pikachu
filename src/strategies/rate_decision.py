@@ -83,7 +83,7 @@ class RateDecisionEngine:
     Handles central bank rate decision expectations using live Bloomberg data.
     """
     def __init__(self, data_access=None):
-        from src.data import dao
+        from src.data import dao, unified_dao
 
         self._data_access = data_access or dao
 
@@ -358,3 +358,4 @@ class RateDecisionEngine:
 
 # Alias for STIR sanitization pipeline
 sanitize_stir_futures = sanitize_central_bank_futures_feed
+

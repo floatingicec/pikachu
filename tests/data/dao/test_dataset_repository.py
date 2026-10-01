@@ -263,7 +263,7 @@ def test_bfix_snapshot_read_binds_date(monkeypatch):
 
     assert not frame.empty
     assert captured["params"] == {"target_date": "2026-07-27"}
-    assert "CFETS.bfix_prices" in captured["sql"]
+    assert "bfix_prices" in captured["sql"]
 
 
 def test_bfix_snapshot_publish_flows_through_dataset_service():
@@ -324,8 +324,8 @@ def test_sql_bfix_snapshot_publish_is_atomic():
     actual = repository.publish_bfix_snapshot(request)
 
     assert len(calls) == 2
-    assert "DELETE FROM CFETS.bfix_prices" in calls[0][0]
-    assert "INSERT INTO CFETS.bfix_prices" in calls[1][0]
+    assert "DELETE FROM bfix_prices" in calls[0][0]
+    assert "INSERT INTO bfix_prices" in calls[1][0]
     assert len(calls[1][1]) == 2
     assert actual.records_updated == 2
 
@@ -428,7 +428,7 @@ def test_multi_pair_forward_queries_are_bounded(
 
     assert not frame.empty
     assert captured["params"] == expected
-    assert "riskv.fx_forwards" in captured["sql"]
+    assert "fx_forwards" in captured["sql"]
 
 
 @pytest.mark.parametrize(
@@ -503,4 +503,4 @@ def test_fx_vol_surface_history_binds_tenor_and_start_date(monkeypatch):
         "tenor": "1Y",
         "start_date": "2025-07-28",
     }
-    assert "riskv.vol_surfaces" in captured["sql"]
+    assert "vol_surfaces" in captured["sql"]

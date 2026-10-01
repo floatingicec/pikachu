@@ -3,7 +3,7 @@ import abc
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.access.frame_utils import pivoted_to_long
 from src.data.access.requests import TradeInitiationRequest
 
@@ -18,7 +18,7 @@ class SQLOMS(OMSInterface):
         trade_id = str(uuid.uuid4())
         ts = datetime.now(timezone.utc)
         ticker = pair if " " in pair else f"{pair} Curncy"
-        history_raw = dao.market.history(
+        history_raw = unified_dao.market.history(
             symbols=(ticker,),
             start=date.today() - timedelta(days=7),
             end=date.today(),
@@ -28,7 +28,7 @@ class SQLOMS(OMSInterface):
         clean_hist = history.dropna(subset=["close_price"]).sort_values("trade_date")
         entry_rate = float(clean_hist.iloc[-1]["close_price"]) if not clean_hist.empty else 1.0
         rationale = f"Auto-initiate: Carry Z={carry_z:.2f}, Fwd Z={fwd_z:.2f}, Basis Z={basis_z:.2f}"
-        result = dao.trading.initiate_trade(
+        result = unified_dao.trading.initiate_trade(
             TradeInitiationRequest(
                 trade_id=trade_id,
                 signal_id=signal_id,
@@ -45,3 +45,4 @@ class SQLOMS(OMSInterface):
 
 def get_oms() -> OMSInterface:
     return SQLOMS()
+

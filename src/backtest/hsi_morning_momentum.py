@@ -24,7 +24,7 @@ import pandas as pd
 import numpy as np
 import logging
 
-from src.data import dao
+from src.data import dao, unified_dao
 
 logger = logging.getLogger(__name__)
 
@@ -384,9 +384,9 @@ def load_hsi_data_from_csv(filepath):
 
 
 def load_hsi_data_from_database(table_name='HIA Index', limit=5000):
-    """Load canonical HSI minute data through the unified DAO."""
+    """Load canonical HSI minute data through the unified unified_dao."""
     symbol = _validate_hsi_table(table_name)
-    df = dao.datasets.load(
+    df = unified_dao.datasets.load(
         "market.intraday.recent",
         filters={"symbol": symbol, "limit": limit},
     ).require_usable()
@@ -548,3 +548,4 @@ if __name__ == '__main__':
         commission=args.commission,
         strategy_class=args.strategy
     )
+

@@ -6,7 +6,7 @@ import csv
 import QuantLib as ql
 import pandas as pd
 
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.access.types import AccessPolicy
 
 class PortfolioBacktester:
@@ -106,9 +106,9 @@ class PortfolioBacktester:
     def _load_ticker_data(self, ticker: str):
         """Load one canonical price/rate series into the in-memory cache with alias fallback."""
         alias_candidates = [ticker]
-        if hasattr(self._dao, 'reference') and hasattr(self._dao.reference, 'resolve_canonical'):
+        if hasattr(self._dao, 'reference') and hasattr(self._unified_dao.reference, 'resolve_canonical'):
             try:
-                canonical = self._dao.reference.resolve_canonical(ticker)
+                canonical = self._unified_dao.reference.resolve_canonical(ticker)
                 if canonical and canonical not in alias_candidates:
                     alias_candidates.append(canonical)
             except Exception:
@@ -129,7 +129,7 @@ class PortfolioBacktester:
         used_sym = None
         for sym in alias_candidates:
             try:
-                res = self._dao.market.history(
+                res = self._unified_dao.market.history(
                     symbols=(sym,),
                     start=self.start_date,
                     end=self.end_date,
@@ -169,7 +169,7 @@ class PortfolioBacktester:
     def run_backtest(self, data_context=None):
         ctx = data_context or getattr(self, 'data_context', None)
         if hasattr(self._dao, 'snapshot_context'):
-            with self._dao.snapshot_context(ctx) as active_ctx:
+            with self._unified_dao.snapshot_context(ctx) as active_ctx:
                 self._run_backtest_internal()
                 self.data_snapshot_ids = dict(active_ctx.snapshot_ids)
         else:
@@ -1088,3 +1088,4 @@ def run_sample_portfolio():
     
 if __name__ == "__main__":
     run_sample_portfolio()
+

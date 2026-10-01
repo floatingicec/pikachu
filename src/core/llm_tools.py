@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Callable, Dict, List, Optional
 
-from src.data import dao
+from src.data import dao, unified_dao
 
 
 # ---------------------------------------------------------------------------
@@ -137,8 +137,8 @@ class ToolRegistry:
 
 def _tool_list_tables(args: Dict) -> str:
     lines = ["**Databases & Tables:**"]
-    for db in dao.admin.databases().require_usable():
-        tabs = dao.admin.tables(db).require_usable()
+    for db in unified_dao.admin.databases().require_usable():
+        tabs = unified_dao.admin.tables(db).require_usable()
         preview = ", ".join(tabs[:20])
         suffix = " ..." if len(tabs) > 20 else ""
         lines.append(f"- **{db}**: {preview}{suffix}")
@@ -154,7 +154,7 @@ def _tool_load_series(args: Dict) -> str:
         from src.data.access.frame_utils import pivoted_to_long
         end = date.today()
         start = end - timedelta(days=days)
-        df_raw = dao.market.history(
+        df_raw = unified_dao.market.history(
             symbols=(ticker,),
             start=start,
             end=end,
@@ -178,7 +178,7 @@ def _tool_query_db(args: Dict) -> str:
         filters = args.get("filters", {})
         if not isinstance(filters, dict):
             return "Error: filters must be an object"
-        df = dao.admin.browse(
+        df = unified_dao.admin.browse(
             database=database,
             table=table,
             filters=filters,
@@ -243,7 +243,7 @@ def _tool_get_fx_rate(args: Dict) -> str:
         from src.data.access.frame_utils import pivoted_to_long
         end = date.today()
         start = end - timedelta(days=days)
-        df_raw = dao.market.history(
+        df_raw = unified_dao.market.history(
             symbols=(pair,),
             start=start,
             end=end,
@@ -383,14 +383,14 @@ def _tool_run_backtest(args: Dict) -> str:
         from src.backtest.data import BacktestData
         from src.backtest.engine import BacktestEngine
         from src.backtest.strategy import create_strategy
-        from src.data import dao
+        from src.data import dao, unified_dao
         from src.data.access.reference import ReferenceService
 
         end = dt.date.today()
         start = end - dt.timedelta(days=max(30, days))
 
         try:
-            canonical_symbol = dao.reference.resolve_canonical_symbol(symbol)
+            canonical_symbol = unified_dao.reference.resolve_canonical_symbol(symbol)
         except Exception:
             canonical_symbol = symbol
         if not canonical_symbol:
@@ -499,7 +499,7 @@ def _tool_initiate_paper_trade(kwargs: Dict[str, Any]) -> str:
     direction = kwargs.get("direction", "LONG").upper()
     trade_id = f"PT-{uuid.uuid4().hex[:8].upper()}"
     try:
-        from src.data import dao
+        from src.data import dao, unified_dao
         from src.data.access.requests import TradeInitiationRequest
         req = TradeInitiationRequest(
             trade_id=trade_id,
@@ -508,8 +508,8 @@ def _tool_initiate_paper_trade(kwargs: Dict[str, Any]) -> str:
             asset_class="FX",
             status="Active",
         )
-        if hasattr(dao, "trading") and hasattr(dao.trading, "initiate_trade"):
-            dao.trading.initiate_trade(req)
+        if hasattr(dao, "trading") and hasattr(unified_dao.trading, "initiate_trade"):
+            unified_dao.trading.initiate_trade(req)
     except Exception:
         pass
     return (
@@ -758,3 +758,4 @@ _REGISTRY = _build_registry()
 def get_registry() -> ToolRegistry:
     """Return the global tool registry."""
     return _REGISTRY
+

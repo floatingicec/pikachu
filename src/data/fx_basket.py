@@ -14,8 +14,8 @@ import logging
 from typing import Dict, List, Optional, Union
 
 # Adjust to point to where load_fx_carry_duckdb and hub are defined
-from src.data import dao
-from src.data import dao
+from src.data import dao, unified_dao
+from src.data import dao, unified_dao
 
 logger = logging.getLogger('fx_basket')
 
@@ -182,3 +182,4 @@ class FXBasket:
         df['Cumulative_Total_Return'] = (1 + df['Total_Return']).cumprod()
         
         return df
+

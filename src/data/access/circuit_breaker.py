@@ -44,3 +44,7 @@ class CircuitBreaker:
                     warnings=(DataWarning(code="SERVICE_FAILURE", message=str(e), severity="critical"),)
                 )
         return wrapper
+
+
+def circuit_breaker(failure_threshold: int = 3, recovery_timeout: int = 60):
+    return CircuitBreaker(failure_threshold=failure_threshold, recovery_timeout=recovery_timeout)

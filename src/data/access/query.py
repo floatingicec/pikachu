@@ -478,22 +478,32 @@ class QueryCoordinator:
                     )
 
                 available_at = batch.provider_timestamp or batch.received_at
-                published = self._canonical_store.publish_version(
-                    CanonicalBatch(
-                        request=canonical_request,
-                        frame=canonical,
-                        source=batch.provider,
-                        contract_version=contract.version,
-                        provider_timestamp=batch.provider_timestamp,
-                        available_at=available_at,
-                        ingested_at=self._now(),
-                        quality_status=report.status,
-                        coverage=report.coverage,
-                        raw_uri=str(receipt.path),
-                        content_hash=receipt.content_hash,
-                        dataset_id=contract.dataset_id,
-                    )
+                canonical_batch = CanonicalBatch(
+                    request=canonical_request,
+                    frame=canonical,
+                    source=batch.provider,
+                    contract_version=contract.version,
+                    provider_timestamp=batch.provider_timestamp,
+                    available_at=available_at,
+                    ingested_at=self._now(),
+                    quality_status=report.status,
+                    coverage=report.coverage,
+                    raw_uri=str(receipt.path),
+                    content_hash=receipt.content_hash,
+                    dataset_id=contract.dataset_id,
                 )
+                try:
+                    published = self._canonical_store.publish_version(canonical_batch)
+                except Exception as pub_exc:
+                    code = "CANONICAL_PUBLISH_FAILED"
+                    message = f"canonical store write failed ({pub_exc}); serving ephemeral version from {provider_name}"
+                    warnings.append(
+                        DataWarning(code=code, message=message, severity="warning", details={"provider": provider_name})
+                    )
+                    self._record_issue(contract, code, "warning", message, request, correlation_id)
+                    from .storage.mariadb import _version_from_batch
+                    published = _version_from_batch(canonical_batch, canonical)
+
                 result = self._version_result(published, request, self._now(), report)
                 warnings.extend(_issue_warnings(report))
                 if position or warnings or result.status is DataStatus.DEGRADED:

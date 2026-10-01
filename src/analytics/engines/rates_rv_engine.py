@@ -3,7 +3,7 @@ Rates Relative Value (RV) Analytical Engine.
 
 Implements:
 1. Duration-weighted butterfly spread logic (with DV01/duration weighting and repo netting option).
-2. Carry & roll-down isolation using historical price data fetched through DAO.
+2. Carry & roll-down isolation using historical price data fetched through unified_dao.
 3. QuantLib / ISDA methodology for curve bootstrapping and strictly monotonic discount factors.
 4. Backward-compatibility with existing RatesRVEngine interfaces:
    - compute_carry_and_roll
@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import pandas as pd
 
-from src.data import dao
+from src.data import dao, unified_dao
 from src.analytics.curves.curve_cache_manager import get_curve_history
 from src.pricing.ir_curves import Currency, DataSource, IRCurve, MarketData, _get_currency_config, _tenor_to_period
 import src.core.config_ideas as cfg
@@ -257,7 +257,7 @@ class RatesRVEngine:
         as_of_date: Optional[dt.date] = None,
     ) -> pd.DataFrame:
         """
-        Isolate roll-down carry and forward carry using historical price/rate data from the DAO.
+        Isolate roll-down carry and forward carry using historical price/rate data from the unified_dao.
         """
         end_d = as_of_date or dt.date.today()
         start_d = end_d - dt.timedelta(days=90)
@@ -620,3 +620,4 @@ class RatesRVEngine:
         if not ideas:
             return _EMPTY
         return pd.DataFrame(ideas, columns=_COLS).sort_values("Conviction", ascending=False).reset_index(drop=True)
+

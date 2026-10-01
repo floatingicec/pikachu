@@ -7,8 +7,8 @@ import numpy as np
 import plotly.graph_objects as go
 from dash import html, dcc, dash_table, Input, Output, State, callback, ctx
 import dash_bootstrap_components as dbc
-from src.data import dao
-from src.dashboard.engines.data_analysis_engine import DataAnalysisEngine
+from src.data import dao, unified_dao
+from src.analytics.engines.data_analysis_engine import DataAnalysisEngine
 
 engine = DataAnalysisEngine()
 
@@ -141,9 +141,9 @@ def populate_databases(source):
     if source != 'db':
         return ([], None, html.Div())
     try:
-        dbs = _safe_data(dao.admin.databases())
+        dbs = _safe_data(unified_dao.admin.databases())
     except Exception:
-        return ([_unavailable_option('Database catalog unavailable')], None, dbc.Alert('Database catalog unavailable from the unified DAO. Database-backed analysis is blocked; review Data Hub warnings.', color='danger'))
+        return ([_unavailable_option('Database catalog unavailable')], None, dbc.Alert('Database catalog unavailable from the unified unified_dao. Database-backed analysis is blocked; review Data Hub warnings.', color='danger'))
     opts = [{'label': db, 'value': db} for db in dbs]
     if not opts:
         return ([], None, dbc.Alert('The unified DAO returned an empty database catalog. Database-backed analysis is blocked.', color='warning'))
@@ -159,9 +159,9 @@ def populate_tables(db_name):
     if not db_name or db_name == '__unavailable__':
         return ([], None, html.Div())
     try:
-        tables = _safe_data(dao.admin.tables(db_name))
+        tables = _safe_data(unified_dao.admin.tables(db_name))
     except Exception:
-        return ([_unavailable_option('Table catalog unavailable')], None, dbc.Alert(f'Table catalog unavailable for {db_name} from the unified DAO. Database-backed analysis is blocked.', color='danger'))
+        return ([_unavailable_option('Table catalog unavailable')], None, dbc.Alert(f'Table catalog unavailable for {db_name} from the unified unified_dao. Database-backed analysis is blocked.', color='danger'))
     opts = [{'label': t, 'value': t} for t in tables]
     if not opts:
         return ([], None, dbc.Alert(f'The unified DAO returned no tables for {db_name}. Database-backed analysis is blocked.', color='warning'))
@@ -249,7 +249,7 @@ def load_data(n_clicks, source, db_name, table_name, limit, csv_contents=None, c
         if not db_name or not table_name:
             return (None, dbc.Alert('Select a database and table.', color='warning'))
         try:
-            df = _safe_data(dao.admin.browse(database=db_name, table=table_name, limit=limit or 2000))
+            df = _safe_data(unified_dao.admin.browse(database=db_name, table=table_name, limit=limit or 2000))
         except Exception as e:
             return (None, dbc.Alert(f'Database query failed or data unavailable: {e}', color='danger'))
         if df.empty:
@@ -698,3 +698,4 @@ def run_analysis(*args, **kwargs):
         return dbc.Alert(f'Analysis failed: {e}\n{traceback.format_exc()}', color='danger')
 
     return html.Div()
+

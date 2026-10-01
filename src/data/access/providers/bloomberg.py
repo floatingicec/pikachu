@@ -205,6 +205,16 @@ class _LazyLegacyBloombergClient:
             if field not in {"symbol", "trade_date", "date", "ticker"}
         ])) or ["PX_LAST"]
 
+        # 0. Check legacy connection if configured
+        try:
+            from src.core import api_bloomberg
+            if hasattr(api_bloomberg, "get_connection") and api_bloomberg.get_connection() is None:
+                raise ProviderUnavailableError("bloomberg session unavailable: get_connection returned None")
+        except ProviderUnavailableError:
+            raise
+        except Exception:
+            pass
+
         # 1. Direct xbbg in antig Python environment
         try:
             antig_py = r"C:\Users\carso\anaconda3\envs\antig\python.exe"
@@ -236,9 +246,7 @@ if not df.empty:
                         if raw_field == "PX_LAST":
                             obs["close_price"] = raw_val
                             obs["value"] = raw_val
-                            obs["open_price"] = raw_val
-                            obs["high_price"] = raw_val
-                            obs["low_price"] = raw_val
+
                         elif raw_field == "PX_VOLUME":
                             obs["volume"] = raw_val
                     
@@ -635,5 +643,6 @@ def _is_bloomberg_listening(host: str = '127.0.0.1', port: int = 8194, timeout: 
             return True
     except (OSError, ConnectionRefusedError, TimeoutError):
         return False
+
 
 

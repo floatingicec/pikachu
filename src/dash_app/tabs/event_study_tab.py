@@ -9,7 +9,7 @@ from datetime import datetime
 
 from src.dash_app.app import app
 from src.backtest.event_study_engine import EventStudyEngine
-from src.dashboard.utils import apply_plotly_theme
+from src.dash_app.utils import apply_plotly_theme
 
 def layout():
     initial_content = _build_default_event_study_view()

@@ -8,7 +8,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.access.types import DataUnavailableError
 from src.analytics.curves.curve_hub_models import HubAssetCapabilities, HubRecord, HubSnapshot
 from src.pricing.futures_curve import FuturesCurvePricer
@@ -143,7 +143,7 @@ class CommodityCurveHubAdapter:
             return 0
 
     def _load_dates_frame(self, commodity: str) -> pd.DataFrame:
-        return dao.datasets.load(
+        return unified_dao.datasets.load(
             "curves.dates",
             filters={"curve_key": commodity},
         ).require_usable()
@@ -156,7 +156,7 @@ class CommodityCurveHubAdapter:
 
     def _load_db_curve_frame(self, commodity: str, as_of_date: date) -> pd.DataFrame:
         try:
-            frame = dao.datasets.load(
+            frame = unified_dao.datasets.load(
                 "curves.snapshot",
                 filters={"curve_key": commodity, "as_of_date": as_of_date},
             ).require_usable()
@@ -202,3 +202,4 @@ class CommodityCurveHubAdapter:
                 continue
             points.append((str(column), _contract_sort_value(str(column)), float(numeric_value)))
         return sorted(points, key=lambda item: (item[1], item[0]))
+

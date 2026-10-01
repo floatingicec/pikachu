@@ -66,9 +66,9 @@ class RatesFXSignalModel:
     @functools.lru_cache(maxsize=None)
     def _load_prices(self, symbol: str) -> pd.Series:
         """Load price series from daily_prices database."""
-        from src.data import dao
+        from src.data import dao, unified_dao
 
-        df = dao.market.history(
+        df = unified_dao.market.history(
             symbols=(symbol,),
             start=dt.date.today() - dt.timedelta(days=365 * 20),
             end=dt.date.today(),
@@ -87,14 +87,14 @@ class RatesFXSignalModel:
     @functools.lru_cache(maxsize=None)
     def _load_macro_score(self, country: str, score_type: str = "COMPOSITE_SCORE", as_of_date: Optional[dt.datetime] = None) -> float:
         """Load latest macro score from DuckDB up to as_of_date."""
-        from src.data import dao
+        from src.data import dao, unified_dao
 
         end_date = (
             as_of_date.date()
             if as_of_date is not None and hasattr(as_of_date, "date")
             else as_of_date
         )
-        df = dao.datasets.load(
+        df = unified_dao.datasets.load(
             "macro.scores.latest",
             filters={"country_code": country, "end_date": end_date},
         ).require_usable()

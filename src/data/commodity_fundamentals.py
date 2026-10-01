@@ -7,7 +7,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.data import dao
+from src.data import dao, unified_dao
 
 
 class CommodityFundamentals:
@@ -24,7 +24,7 @@ class CommodityFundamentals:
             raise ValueError("weeks must be positive")
         end_date = datetime.date.today()
         start_date = end_date - datetime.timedelta(weeks=weeks)
-        frame = self._dao.datasets.load(
+        frame = self._unified_dao.datasets.load(
             "commodities.inventory.history",
             filters={
                 "commodity": commodity,
@@ -64,7 +64,7 @@ class CommodityFundamentals:
         commodity: str,
         year: int,
     ) -> dict[str, Any]:
-        frame = self._dao.datasets.load(
+        frame = self._unified_dao.datasets.load(
             "commodities.supply_demand.year",
             filters={"commodity": commodity, "year": int(year)},
         ).require_usable().copy()
@@ -92,3 +92,4 @@ class CommodityFundamentals:
             "Unit": str(row["unit"]),
             "Status": "Deficit" if balance < 0 else "Surplus",
         }
+

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Backtest data container backed by the unified DAO."""
+"""Backtest data container backed by the unified unified_dao."""
 
 import pandas as pd
 import numpy as np
@@ -10,7 +10,7 @@ import warnings
 from pathlib import Path
 
 from src.core.cfg_base import agg_dict, default_csv_path
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.access.types import AccessPolicy
 
 
@@ -117,19 +117,27 @@ class BacktestData:
                       symbols: List[str],
                       start_date: Union[str, datetime],
                       end_date: Union[str, datetime],
-                      period: str = "D") -> 'BacktestData':
+                      period: str = "D",
+                      simulation_date: Optional[datetime] = None) -> 'BacktestData':
         """
-        Load data from SQL database
+        Load data from SQL database with optional look-ahead gating.
         
         Args:
             symbols: List of SQL table names
             start_date: Start date
-            end_date: End date  
+            end_date: End date
             period: Data period (D for daily, M for minute)
+            simulation_date: Optional constraint to prevent loading future data
             
         Returns:
             Self for chaining
         """
+        if simulation_date:
+            end = pd.to_datetime(end_date)
+            sim_date = pd.to_datetime(simulation_date)
+            if end > sim_date:
+                raise ValueError(f"Look-ahead detected: Requested end_date {end} is after simulation_date {sim_date}")
+        
         return self._load_from_dao(symbols, start_date, end_date, period)
 
     def _load_from_dao(
@@ -144,7 +152,7 @@ class BacktestData:
         end = pd.to_datetime(end_date).date()
         frequency = "DAILY" if period.upper() == "D" else period.upper()
         policy_to_use = AccessPolicy.BACKTEST
-        frame = self._dao.market.history(
+        frame = self._unified_dao.market.history(
             symbols=tuple(symbols),
             start=start,
             end=end,
@@ -529,3 +537,4 @@ class DataIterator:
     def reset(self):
         """Reset iterator to beginning"""
         self._index = 0
+

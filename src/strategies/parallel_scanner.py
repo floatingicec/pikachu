@@ -4,7 +4,7 @@ import pandas as pd
 from typing import List
 from src.strategies.seasonality_scanner import SeasonalityScanner
 from src.core.dao.registry import TickerRegistry
-from src.data import dao
+from src.data import dao, unified_dao
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +17,7 @@ class ParallelScanner:
     def run_all(self, tickers: List[str], window_days: int = 30) -> pd.DataFrame:
         # Circuit breaker: ensure DB is usable before spawning processes
         try:
-            dao.market.history(
+            unified_dao.market.history(
                 symbols=["SPX Index"], 
                 start=pd.Timestamp.today() - pd.Timedelta(days=5), 
                 end=pd.Timestamp.today(),

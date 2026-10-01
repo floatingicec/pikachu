@@ -3,7 +3,7 @@ import numpy as np
 import logging
 from datetime import date, timedelta
 
-from src.data import dao
+from src.data import dao, unified_dao
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class EMEquityScreen:
         
         tickers = list(self.etf_mapping.values())
         try:
-            df = dao.market.history(
+            df = unified_dao.market.history(
                 symbols=tuple(tickers),
                 start=date.today() - timedelta(days=365 * 5),
                 end=date.today(),
@@ -135,3 +135,4 @@ class EMEquityScreen:
 
 def get_em_equity_screen() -> EMEquityScreen:
     return EMEquityScreen()
+

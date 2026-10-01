@@ -15,7 +15,7 @@ class EquityEngine:
         or an empty DataFrame on failure. Runs WindPy in an isolated subprocess.
         """
         try:
-            from src.data import dao
+            from src.data import dao, unified_dao
             return fetch_edb(ticker, start_date, end_date)
         except Exception as exc:
             logger.warning(f"[EquityEngine] Wind EDB fetch failed for {ticker}: {exc}")
@@ -45,3 +45,4 @@ class EquityEngine:
             return True
         except ImportError:
             return False
+

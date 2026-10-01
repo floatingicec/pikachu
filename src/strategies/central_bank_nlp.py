@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 import pandas as pd
 
-from src.data import dao
+from src.data import dao, unified_dao
 
 
 _DISPLAY_COLUMNS = (
@@ -24,7 +24,7 @@ def load_central_bank_communications(
     *,
     data_access=dao,
 ) -> pd.DataFrame:
-    """Load a bounded, versioned communication history from the unified DAO."""
+    """Load a bounded, versioned communication history from the unified unified_dao."""
     if lookback_days < 1:
         raise ValueError("lookback_days must be positive")
     end_date = date.today()
@@ -123,3 +123,4 @@ def get_rolling_sentiment_timeseries(
     ).sort_index()
     pivot.columns.name = None
     return pivot.reindex(columns=["Fed_Sentiment", "ECB_Sentiment"])
+

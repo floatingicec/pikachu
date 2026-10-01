@@ -6,7 +6,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.data import dao
+from src.data import dao, unified_dao
 from src.analytics.curves.curve_hub_models import HubAssetCapabilities, HubRecord, HubSnapshot
 
 
@@ -210,16 +210,16 @@ class FxForwardsCurveHubAdapter:
         return sorted(refreshed_pairs.intersection(wanted))
 
     def _load_records_frame(self) -> pd.DataFrame:
-        return dao.datasets.load("fx_forwards.records").require_usable()
+        return unified_dao.datasets.load("fx_forwards.records").require_usable()
 
     def _load_dates_frame(self, pair: str) -> pd.DataFrame:
-        return dao.datasets.load(
+        return unified_dao.datasets.load(
             "fx_forwards.dates",
             filters={"pair": pair},
         ).require_usable()
 
     def _load_pair_frame(self, pair: str, as_of_date: date) -> pd.DataFrame:
-        return dao.datasets.load(
+        return unified_dao.datasets.load(
             "fx_forwards.snapshot",
             filters={"pair": pair, "as_of_date": as_of_date},
         ).require_usable()
@@ -233,3 +233,4 @@ class FxForwardsCurveHubAdapter:
         if "forward_rate" not in normalized.columns and "outright" in normalized.columns:
             normalized["forward_rate"] = normalized["outright"]
         return normalized
+

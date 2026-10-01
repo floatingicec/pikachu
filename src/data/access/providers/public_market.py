@@ -245,7 +245,8 @@ class PublicMarketProvider:
                     mask = (df_yf['date_str'] >= start_str) & (df_yf['date_str'] <= end_str)
                     sub = df_yf.loc[mask]
                     if sub.empty:
-                        sub = df_yf.tail(30)
+                        # LEAK REMEDIATION: Return empty and allow coordinator to handle as UNAVAILABLE
+                        return raw_sym, None, []
                     sym_rows = []
                     for _, r in sub.iterrows():
                         sym_rows.append({
@@ -271,7 +272,8 @@ class PublicMarketProvider:
                     mask = (df_fred['date_str'] >= start_str) & (df_fred['date_str'] <= end_str)
                     sub = df_fred.loc[mask]
                     if sub.empty:
-                        sub = df_fred.tail(30)
+                        # LEAK REMEDIATION: Return empty and allow coordinator to handle as UNAVAILABLE
+                        return raw_sym, None, []
                     sym_rows = []
                     for _, r in sub.iterrows():
                         val = float(r['value'])

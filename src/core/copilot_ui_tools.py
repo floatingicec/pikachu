@@ -251,7 +251,7 @@ def plot_quick_chart(symbol: str, chart_type: str = "line", days: int = 90) -> s
     # Attempt query from DAO
     df = None
     try:
-        from src.data import dao
+        from src.data import dao, unified_dao
         # Try history call
         candidate_symbols = [clean_sym]
         if " " not in clean_sym and len(clean_sym) == 6:
@@ -259,7 +259,7 @@ def plot_quick_chart(symbol: str, chart_type: str = "line", days: int = 90) -> s
 
         for sym in candidate_symbols:
             try:
-                hist = dao.market.history(
+                hist = unified_dao.market.history(
                     symbols=(sym,),
                     start=start_dt,
                     end=end_dt,
@@ -366,10 +366,10 @@ def plot_backtest_attribution(strategy: str = "carry", symbol: str = "USDKRW", d
     strat_key = strategy.strip().lower()
 
     try:
-        from src.data import dao
+        from src.data import dao, unified_dao
         start_d = date.today() - timedelta(days=max(30, days))
-        canonical = dao.reference.resolve_canonical(clean_sym)
-        hist = dao.market.history(symbols=(canonical,), start=start_d, end=date.today())
+        canonical = unified_dao.reference.resolve_canonical(clean_sym)
+        hist = unified_dao.market.history(symbols=(canonical,), start=start_d, end=date.today())
         df = getattr(hist, "data", None)
         if df is not None and not df.empty and len(df) > 5:
             close_col = "close_price" if "close_price" in df.columns else df.columns[-1]
@@ -440,8 +440,8 @@ def plot_backtest_equity_curve(strategy: str = "carry", symbol: str = "USDKRW", 
     # Pull real canonical history for backtest simulation
     prices_s = None
     try:
-        from src.data import dao
-        res = dao.market.history(symbols=(clean_sym,), start=start_dt, end=end_dt, fields=("close_price",))
+        from src.data import dao, unified_dao
+        res = unified_dao.market.history(symbols=(clean_sym,), start=start_dt, end=end_dt, fields=("close_price",))
         if hasattr(res, "require_usable"):
             df_m = res.require_usable()
         elif hasattr(res, "data") and res.data is not None:
@@ -553,3 +553,4 @@ def extract_ui_actions_from_tool_results(tool_outputs: List[Any]) -> List[UIActi
                 except Exception:
                     pass
     return actions
+

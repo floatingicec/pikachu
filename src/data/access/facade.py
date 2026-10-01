@@ -1,4 +1,4 @@
-"""The public, lazy facade for unified data access.
+﻿"""The public, lazy facade for unified data access.
 
 This module deliberately depends only on contracts that are safe to import.  The
 concrete query, provider, storage, and configuration graph is loaded by the
@@ -199,7 +199,12 @@ class _MarketNamespace:
                 values["policy"] = policy
             request = HistoryRequest(**values)  # type: ignore[arg-type]
 
-        result = self._dao._get_components().query.history(request)
+        from src.data.dao.base import circuit_breaker
+        @circuit_breaker(failure_threshold=3, recovery_timeout=60)
+        def _execute_history_query(req):
+            return self._dao._get_components().query.history(req)
+        
+        result = _execute_history_query(request)
         if data_context is not None and result.snapshot_id is not None:
             data_context.resolved_snapshots["market.daily_prices"] = result.snapshot_id
 
@@ -270,6 +275,7 @@ class _AdminNamespace:
         filters: Mapping[str, object] | None = None,
         limit: int = 100,
         offset: int = 0,
+        order_by: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         """Query canonical or raw operational data for administrative browsing."""
         return self._get_admin().browse(
@@ -280,6 +286,7 @@ class _AdminNamespace:
             filters=filters,
             limit=limit,
             offset=offset,
+            order_by=order_by,
         )
 
     def databases(self) -> DataResult[tuple[str, ...]]:
@@ -523,3 +530,4 @@ class _MacroNamespace:
 
 
 __all__ = ["DAOComponents", "DataAccessConfigurationError", "UnifiedDAO"]
+

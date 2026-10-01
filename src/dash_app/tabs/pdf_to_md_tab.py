@@ -12,7 +12,7 @@ import tempfile
 from dash import html, dcc, dash_table, Input, Output, State, callback, callback_context
 import dash_bootstrap_components as dbc
 
-from src.dashboard.engines.pdf_to_markdown_engine import (
+from src.analytics.engines.pdf_to_markdown_engine import (
     DocumentConverter,
     SUPPORTED_EXTENSIONS,
     _paddle_available,

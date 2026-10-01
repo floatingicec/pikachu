@@ -12,7 +12,7 @@ import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import logging
-from src.data import dao
+from src.data import dao, unified_dao
 logger = logging.getLogger(__name__)
 
 class RelativeValueEngine:
@@ -110,3 +110,4 @@ class RelativeValueEngine:
                 trade_dir = f'Long {asset1} / Short {asset2}'
         metrics = {'coint': 'YES' if is_coint else 'NO', 'hedge_ratio': round(hedge_ratio, 2), 'adf_pval': round(adf_pval, 3), 'half_life': int(half_life), 'zscore': round(current_z, 2), 'percentile': round(percentile, 1), 'trade_dir': trade_dir}
         return {'success': True, 'metrics': metrics, 'fig_spread': fig_spread, 'fig_hr': fig_hr, 'fig_corr': fig_corr}
+

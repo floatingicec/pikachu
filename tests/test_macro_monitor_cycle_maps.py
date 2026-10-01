@@ -1,6 +1,6 @@
 import pytest
 import pandas as pd
-from src.dashboard.engines.macro_monitor_engine import MacroMonitorEngine
+from src.analytics.engines.macro_monitor_engine import MacroMonitorEngine
 import src.dash_app.tabs.macro_monitor_tab as mmt
 from dash import html
 

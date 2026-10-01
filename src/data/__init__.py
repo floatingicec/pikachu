@@ -11,6 +11,7 @@ def _build_default_components():
 
 
 dao = UnifiedDAO(_build_default_components)
+unified_dao = dao
 
 
-__all__ = ["DataAccessConfigurationError", "UnifiedDAO", "dao"]
+__all__ = ["DataAccessConfigurationError", "UnifiedDAO", "dao", "unified_dao"]

@@ -12,7 +12,7 @@ from dash import html, dcc, dash_table, Input, Output, State, callback
 import dash_bootstrap_components as dbc
 import pandas as pd
 from typing import Any
-from src.data import dao
+from src.data import dao, unified_dao
 
 def _first_present(row: pd.Series, *keys: str, default: Any=None) -> Any:
     for key in keys:
@@ -57,16 +57,16 @@ def layout():
 def compute_trade_scanner(n_clicks, global_data):
     try:
         if hasattr(dao, 'load_latest_carry'):
-            df_carry = dao.load_latest_carry()
+            df_carry = unified_dao.load_latest_carry()
         elif hasattr(dao, 'datasets'):
-            df_carry = _safe_data(dao.datasets.load('analytics.fx_carry.latest'))
+            df_carry = _safe_data(unified_dao.datasets.load('analytics.fx_carry.latest'))
         else:
             df_carry = None
 
         if hasattr(dao, 'load_signal_log'):
-            df_signals = dao.load_signal_log(limit=200)
+            df_signals = unified_dao.load_signal_log(limit=200)
         elif hasattr(dao, 'datasets'):
-            df_signals = _safe_data(dao.datasets.load('analytics.fx_signals.recent', filters={'limit': 200}))
+            df_signals = _safe_data(unified_dao.datasets.load('analytics.fx_signals.recent', filters={'limit': 200}))
         else:
             df_signals = None
         candidates = []
@@ -113,3 +113,4 @@ def compute_trade_scanner(n_clicks, global_data):
         return html.Div(children)
     except Exception as e:
         return html.Div(f'Error scanning for trades: {e}', className='text-danger')
+

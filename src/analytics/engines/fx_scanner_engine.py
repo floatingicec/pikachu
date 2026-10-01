@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from src.data import dao
+from src.data import dao, unified_dao
 
 logger = logging.getLogger(__name__)
 
@@ -112,8 +112,8 @@ class FXScannerEngine:
         clean_pairs: list[str] = []
 
         for p in pairs:
-            if hasattr(self.dao, "reference") and hasattr(self.dao.reference, "resolve_canonical"):
-                c_sym = str(self.dao.reference.resolve_canonical(p))
+            if hasattr(self.dao, "reference") and hasattr(self.unified_dao.reference, "resolve_canonical"):
+                c_sym = str(self.unified_dao.reference.resolve_canonical(p))
             else:
                 from src.data.access.reference import resolve_canonical_symbol
                 c_sym = resolve_canonical_symbol(p)
@@ -133,7 +133,7 @@ class FXScannerEngine:
         end_date: dt.date,
     ) -> Optional[pd.Series]:
         """Fetch market history and extract latest price snapshot across symbols."""
-        hist_res = self.dao.market.history(
+        hist_res = self.unified_dao.market.history(
             symbols=tuple(sorted(symbols_to_query)),
             start=start_date,
             end=end_date,
@@ -203,7 +203,7 @@ class FXScannerEngine:
         end_date: Optional[dt.date] = None,
     ) -> pd.DataFrame:
         """
-        Fetch FX spot and forward rates via dao.market.history.
+        Fetch FX spot and forward rates via unified_dao.market.history.
         Ensures strict PBOC/CFETS official fixing alignment for CNY / CNH pairs.
         """
         if end_date is None:
@@ -227,7 +227,7 @@ class FXScannerEngine:
 
         rows: list[dict[str, Any]] = []
         for pair in clean_pairs:
-            canonical = self.dao.reference.resolve_canonical(pair)
+            canonical = self.unified_dao.reference.resolve_canonical(pair)
             row = self._compute_pair_rate_row(pair, canonical, latest_series, pboc_fixing)
             if row is not None:
                 rows.append(row)
@@ -249,7 +249,7 @@ class FXScannerEngine:
             return []
 
         # Load valid instruments from DAO metadata
-        inst_res = self.dao.reference.instruments()
+        inst_res = self.unified_dao.reference.instruments()
         try:
             inst_df = inst_res.require_usable()
             valid_canonical = set(inst_df["symbol"].dropna().unique())
@@ -265,7 +265,7 @@ class FXScannerEngine:
             if not raw_pair or not isinstance(raw_pair, str):
                 continue
 
-            canonical = self.dao.reference.resolve_canonical(raw_pair.strip())
+            canonical = self.unified_dao.reference.resolve_canonical(raw_pair.strip())
 
             # Validate against DAO reference universe if universe metadata is present
             if valid_canonical and canonical not in valid_canonical:
@@ -381,7 +381,7 @@ class FXScannerEngine:
     ) -> FXTradeCandidate:
         """Construct validated FXTradeCandidate from carry record and fixing diffs."""
         pair = str(record["pair"])
-        canonical = str(record.get("canonical_symbol", self.dao.reference.resolve_canonical(pair)))
+        canonical = str(record.get("canonical_symbol", self.unified_dao.reference.resolve_canonical(pair)))
         carry_bps = float(record.get("carry_bps") or 0.0)
         carry_z = float(record.get("carry_zscore") or 0.0)
         fwd_z = float(record.get("fwd_zscore") or 0.0)
@@ -465,7 +465,7 @@ class FXScannerEngine:
         ref_eval = as_of_date if as_of_date is not None else now_ts
 
         try:
-            carry_df = self.dao.datasets.load("analytics.fx_carry.latest").require_usable()
+            carry_df = self.unified_dao.datasets.load("analytics.fx_carry.latest").require_usable()
         except Exception as e:
             logger.warning("Failed to load analytics.fx_carry.latest: %s", e)
             carry_df = pd.DataFrame()
@@ -490,3 +490,4 @@ class FXScannerEngine:
             status_message="SUCCESS",
             df_summary=self._create_summary_dataframe(candidates),
         )
+

@@ -2,7 +2,7 @@ import logging
 
 import pandas as pd
 
-from src.data import dao
+from src.data import dao, unified_dao
 
 logger = logging.getLogger(__name__)
 
@@ -66,3 +66,4 @@ def run_mass_upsert_test():
 
 if __name__ == "__main__":
     run_mass_upsert_test()
+

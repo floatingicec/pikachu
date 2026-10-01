@@ -88,7 +88,7 @@ def test_daily_prices_contract_has_explicit_quality_limits(registry: DatasetRegi
     assert contract.minimum_coverage == pytest.approx(0.995)
     assert contract.required_fields == ("close_price",)
     assert contract.maximum_usable_age_seconds > contract.freshness_target_seconds
-    assert contract.provider_priority == ("bloomberg", "wind")
+    assert contract.provider_priority == ("bloomberg", "wind", "public_market")
 
 
 def test_default_lookup_selects_highest_registered_version(contract_directory: Path):

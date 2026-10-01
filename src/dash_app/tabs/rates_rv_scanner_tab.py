@@ -4,12 +4,12 @@ import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
 import plotly.express as px
-from src.dashboard.engines.rates_rv_scanner_engine import RatesRVScannerEngine
+from src.analytics.engines.rates_rv_scanner_engine import RatesRVScannerEngine
 from src.dash_app.app import cache
 
 def _parse_tenor_to_days(t):
     try:
-        from src.dashboard.curve_browser_tab import _tenor_to_years
+        from src.analytics.curves.tenor_utils import _tenor_to_years
         years = _tenor_to_years(str(t))
         if years > 0:
             return years * 365.0

@@ -561,7 +561,7 @@ def execute_staged_trade(n_clicks, ticker, action, qty, price, ac, notes):
     if not n_clicks or not ticker or not qty or not price:
         return dbc.Alert("Please fill in all order parameters.", color="warning")
     try:
-        from src.dashboard.engines.portfolio_engine import PortfolioEngine
+        from src.analytics.engines.portfolio_engine import PortfolioEngine
         engine = PortfolioEngine()
         ok = engine.add_trade(1, ticker, action, float(qty), float(price), notes or "")
         return dbc.Alert(f"✅ Staged order transmitted successfully: {action} {qty} {ticker} @ ${price:,.2f} recorded in Blotter.", color="success")

@@ -1,6 +1,6 @@
 import time
 import pytest
-from src.dashboard.utils.cache import CacheManager
+from src.dash_app.utils.cache import CacheManager
 
 def test_cache_manager_ttl():
     cache = CacheManager(ttl_seconds=5)

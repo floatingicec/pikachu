@@ -11,8 +11,8 @@ from dash import html, dcc, dash_table, Input, Output, State, callback, no_updat
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
-from src.data import dao
-from src.dashboard.dao_views import close_history
+from src.data import dao, unified_dao
+from src.analytics.dao_views import close_history
 import datetime as dt
 
 def _build_vintage_comparison_view():
@@ -151,3 +151,4 @@ def compute_rankings(n_clicks):
         return table
     except Exception as e:
         return html.Div(f'Error: {e}', className='text-danger')
+

@@ -1,6 +1,6 @@
 import pandas as pd
 from src.backtest.strategy import Strategy
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.access.types import AccessPolicy
 
 class KRWFlowAdapter(Strategy):
@@ -17,7 +17,7 @@ class KRWFlowAdapter(Strategy):
 
         # --- Fetch the full basket of peer currencies for multi-asset regression ---
         basket_tickers = list(self.krw_model.basket_tickers) + [self.krw_model.target_ticker]
-        basket_data = self._dao.market.history(
+        basket_data = self._unified_dao.market.history(
             symbols=tuple(basket_tickers),
             start=df.index.min().date(),
             end=df.index.max().date(),
@@ -37,7 +37,7 @@ class KRWFlowAdapter(Strategy):
         df_prices = df_prices.reindex(df.index).ffill()
 
         # --- Fetch KOSPFNET foreign flow data ---
-        flow_data = self._dao.market.history(
+        flow_data = self._unified_dao.market.history(
             symbols=("KOSPFNET Index",),
             start=df.index.min().date(),
             end=df.index.max().date(),
@@ -80,7 +80,7 @@ class VRPAdapter(Strategy):
         
     def generate_signals(self, data=None):
         df = data if data is not None else self.data
-        vol_data = self._dao.market.history(
+        vol_data = self._unified_dao.market.history(
             symbols=("VIX Index",),
             start=df.index.min().date(),
             end=df.index.max().date(),
@@ -118,7 +118,7 @@ class GlobalRatesPCAAdapter(Strategy):
     def generate_signals(self, data=None):
         df = data if data is not None else self.data
         tickers = list(self.pca_model.target_rates)
-        yields_data = self._dao.market.history(
+        yields_data = self._unified_dao.market.history(
             symbols=tuple(tickers),
             start=df.index.min().date(),
             end=df.index.max().date(),
@@ -223,3 +223,4 @@ def get_strategy_grid(strategy: str) -> dict:
     elif strategy == "breakout":
         return {"lookback": [10, 20, 30, 50]}
     return {}
+

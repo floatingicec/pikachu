@@ -1,21 +1,29 @@
 import pandas as pd
-import logging
+from loguru import logger
 from datetime import date, timedelta
 from typing import Optional
-from src.data import dao
-from src.strategies.signal_base import BaseStrategy, Signal, BBG_TICKERS
+from src.data import dao, unified_dao
+from src.core.dao.registry import TickerRegistry
+from src.strategies.signal_base import BaseStrategy, Signal
+from src.data.access.types import DataStatus
 
-logger = logging.getLogger(__name__)
+ticker_registry = TickerRegistry()
 
 def load_ohlc_series(asset: str, days: int = 300) -> Optional[pd.DataFrame]:
     """Load OHLC price series (High, Low, Close) for a given asset."""
-    ticker = BBG_TICKERS.get(asset, asset)
-    df = dao.market.history(
+    ticker = ticker_registry.resolve_ticker(asset)
+    result = unified_dao.market.history(
         symbols=(ticker,),
         start=date.today() - timedelta(days=days * 2),
         end=date.today(),
         fields=("high_price", "low_price", "close_price"),
-    ).require_usable()
+    )
+    
+    if result.status != DataStatus.AVAILABLE:
+        logger.warning(f"Data unavailable for asset {asset} (ticker: {ticker})")
+        return None
+        
+    df = result.data
     df = (
         df.sort_values("trade_date")
         .tail(days)
@@ -106,3 +114,4 @@ class DemarkSignal(BaseStrategy):
         except Exception as e:
             logger.error(f"DemarkSignal generate error for {asset}: {e}")
             return None
+

@@ -102,6 +102,7 @@ class AdminService:
         filters: Mapping[str, object] | None = None,
         limit: int = 100,
         offset: int = 0,
+        order_by: str | None = None,
     ) -> DataResult[pd.DataFrame]:
         """Query canonical or raw operational data for administrative browsing."""
         from .requests import TableBrowseRequest
@@ -114,6 +115,7 @@ class AdminService:
                 filters=filters or {},
                 limit=limit,
                 offset=offset,
+                order_by=order_by,
             )
         return _admin_read(
             dataset_id=f"admin.table.{request.database}.{request.table}",
@@ -184,9 +186,10 @@ class SQLAdminRepository:
             conditions.append(f"{column} {operator} :{parameter}")
             params[parameter] = value
         where_clause = " WHERE " + " AND ".join(conditions) if conditions else ""
+        order_clause = _order_by_clause(request.order_by)
         statement = text(
             f"SELECT {columns} FROM {database}.{table}"
-            f"{where_clause} LIMIT :limit OFFSET :offset"
+            f"{where_clause}{order_clause} LIMIT :limit OFFSET :offset"
         )
         return pd.read_sql(statement, self._engine, params=params)
 
@@ -314,6 +317,28 @@ def _filter_expression(value: str) -> tuple[str, str]:
         return column, operators[suffix]
     except KeyError as exc:
         raise ValueError(f"unsupported filter operator: {suffix!r}") from exc
+
+
+_ORDER_BY_SEGMENT = re.compile(
+    r"^([A-Za-z_][A-Za-z0-9_]*)(?:\s+(ASC|DESC))?$", re.IGNORECASE
+)
+
+
+def _order_by_clause(value: str | None) -> str:
+    if not value or not value.strip():
+        return ""
+    validated_parts = []
+    for part in value.split(","):
+        part = part.strip()
+        m = _ORDER_BY_SEGMENT.match(part)
+        if not m:
+            raise ValueError(f"invalid order_by segment: {part!r}")
+        col = _identifier(m.group(1), "order_by column")
+        dir_str = f" {m.group(2).upper()}" if m.group(2) else ""
+        validated_parts.append(f"{col}{dir_str}")
+    if not validated_parts:
+        return ""
+    return " ORDER BY " + ", ".join(validated_parts)
 
 
 def _admin_read(

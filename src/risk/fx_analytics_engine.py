@@ -741,7 +741,7 @@ class FXAnalyticsEngine(VolAnalyzer):
                         
         # Analyze Correlation Dislocations across valid cross pairs
         try:
-            from src.dashboard.fxvol_correlation import compute_implied_correlation
+            from src.analytics.fxvol_correlation import compute_implied_correlation
             from src.risk.vol_analyzer import load_fx_pairs_from_universes
             all_supported_pairs = load_fx_pairs_from_universes(None)
             df_long, _, _, _ = compute_implied_correlation(

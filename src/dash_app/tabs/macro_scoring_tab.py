@@ -7,10 +7,10 @@ import plotly.graph_objects as go
 import plotly.express as px
 
 from src.dash_app.app import app
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.access import DataAccessError
 from src.strategies.macro_framework import COUNTRY_INFO, DEFAULT_WEIGHTS, ANGLE_INFO, ANGLE_DISPLAY_NAMES, MacroFramework
-from src.dashboard.utils import apply_plotly_theme
+from src.dash_app.utils import apply_plotly_theme
 
 def standardize_df_scores(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
@@ -79,7 +79,7 @@ def fetch_macro_scores(n_clicks):
         # not collapsed into the generic empty DataFrame returned by the
         # legacy convenience wrapper.
         try:
-            dao_result = dao.datasets.load("macro.scores.latest_all", filters={})
+            dao_result = unified_dao.datasets.load("macro.scores.latest_all", filters={})
             df_scores = dao_result.require_usable()
             df_scores = standardize_df_scores(df_scores)
         except DataAccessError as exc:
@@ -114,7 +114,7 @@ def fetch_macro_scores(n_clicks):
             return (
                 dbc.Alert(
                     "No usable pre-computed macro scores are available from "
-                    "the unified DAO. No rankings were generated.",
+                    "the unified unified_dao. No rankings were generated.",
                     color="warning",
                 ),
                 None,
@@ -509,4 +509,5 @@ def layout():
         
         dcc.Loading(html.Div(id="macro-scoring-tab-content", children=render_tab_content("tab-regional-regimes", initial_data), className="mt-4"))
     ])
+
 

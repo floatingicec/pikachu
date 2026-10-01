@@ -10,8 +10,8 @@ Provides:
   5. Pre-trade positioning recommendations based on historical patterns
 
 Data boundaries:
-  - dao.datasets for point-in-time economic releases and consensus
-  - dao.market.history() for canonical reaction-price histories
+  - unified_dao.datasets for point-in-time economic releases and consensus
+  - unified_dao.market.history() for canonical reaction-price histories
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import datetime as _dt
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass, field
 
-from src.data import dao
+from src.data import dao, unified_dao
 import logging
 
 logger = logging.getLogger(__name__)
@@ -799,3 +799,4 @@ if __name__ == "__main__":
     print(summary)
 
     print("\n=== Test Complete ===")
+

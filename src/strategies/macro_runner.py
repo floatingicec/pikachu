@@ -22,7 +22,7 @@ from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
-from src.data import dao
+from src.data import dao, unified_dao
 from src.strategies.macro_framework import COUNTRY_INFO, DEFAULT_WEIGHTS
 from src.data.macro_data_fetcher import MacroDataCollector, fetch_macro_data
 from src.strategies.macro_scoring import MacroScoringEngine, compute_all_scores
@@ -212,7 +212,7 @@ def load_cached_scores(
     data_access=None,
 ) -> pd.DataFrame:
     """
-    Load the latest governed scores through the unified DAO.
+    Load the latest governed scores through the unified unified_dao.
 
     Returns latest scores for given countries (or all if not specified).
     """
@@ -281,3 +281,4 @@ if __name__ == "__main__":
     print(bop.to_string(index=False))
 
     print(f"\nLast run: {runner.last_run}")
+

@@ -10,7 +10,7 @@ def _safe_data(res):
 
 
 import pandas as pd
-from src.data import dao
+from src.data import dao, unified_dao
 
 class FXCarryEngine:
     PAIRS: list[str] = ['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'NZDUSD', 'USDCAD', 'USDCHF', 'USDCNH', 'USDSGD', 'USDKRW', 'USDINR']
@@ -19,7 +19,7 @@ class FXCarryEngine:
     def fetch_fx_carry_data(cls) -> pd.DataFrame:
         """Load all fx_carry_analysis data from the database with live fallback."""
         try:
-            res = dao.datasets.load('analytics.fx_carry.history')
+            res = unified_dao.datasets.load('analytics.fx_carry.history')
             df = _safe_data(res).copy()
         except Exception:
             df = pd.DataFrame()
@@ -86,3 +86,4 @@ class FXCarryEngine:
         running_max = pnl.expanding().max()
         drawdown = pnl - running_max
         return pd.DataFrame({'cumulative_pnl': pnl, 'running_max': running_max, 'drawdown': drawdown})
+

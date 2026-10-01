@@ -12,10 +12,10 @@ import datetime as dt
 from src.data.s_data_prep import s_data_prep as sdp
 from src.pricing.c_vari import c_vari
 from src.data.s_data_analysis import s_data_analysis as sda
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.s_data_plot import s_data_plot as sdplot
 import matplotlib.pyplot as plt
-from src.data import dao
+from src.data import dao, unified_dao
 from queue import Queue
 from threading import Thread
 import builtins
@@ -88,7 +88,7 @@ class c_ws:
 
         # Use unified hub for cache → SQL pool → concurrent BBG
         try:
-            from src.data import dao
+            from src.data import dao, unified_dao
             lookup_days = days if days > 0 else 7300
             all_preloaded_data = hub.get_bulk(self.tickers, days=lookup_days, period=self.period)
             logger.info(f"c_ws: hub.get_bulk returned {len(all_preloaded_data)}/{len(self.tickers)} tickers")

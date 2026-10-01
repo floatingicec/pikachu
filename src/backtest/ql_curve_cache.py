@@ -3,7 +3,7 @@ import QuantLib as ql
 import datetime as dt
 import threading
 from typing import Dict, Tuple
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.access import TableBrowseRequest
 
 _curve_cache_lock = threading.RLock()
@@ -12,7 +12,7 @@ _curve_cache: Dict[Tuple[str, dt.date], ql.YieldTermStructureHandle] = {}
 def build_and_cache_curves(ccy: str, curve_date: dt.date):
     """Builds QL Yield Curve from ir_curves table via unified DAO and caches it."""
     try:
-        df_all = dao.admin.browse(
+        df_all = unified_dao.admin.browse(
             TableBrowseRequest(database="main", table="ir_curves", limit=1000)
         ).require_usable()
         if not df_all.empty and "ccy" in df_all.columns:
@@ -76,3 +76,4 @@ def get_discount_factor(ccy: str, curve_date: dt.date, days_forward: int) -> flo
     ql.Settings.instance().evaluationDate = calc_date
     target_date = calc_date + ql.Period(days_forward, ql.Days)
     return handle.discount(target_date)
+

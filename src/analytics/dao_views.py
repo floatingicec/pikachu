@@ -8,7 +8,7 @@ from typing import Iterable
 
 import pandas as pd
 
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.access import AccessPolicy, DataResult, DataStatus, DataWarning
 
 
@@ -20,7 +20,7 @@ def close_history(
 ) -> DataResult[pd.DataFrame]:
     """Return canonical close history as a dates-by-symbol dashboard frame."""
     requested = tuple(dict.fromkeys(symbol.strip() for symbol in symbols if symbol.strip()))
-    result = dao.market.history(
+    result = unified_dao.market.history(
         symbols=requested,
         start=_as_date(start),
         end=_as_date(end),
@@ -122,3 +122,4 @@ def _as_date(value: date | datetime) -> date:
 
 
 __all__ = ["close_history"]
+

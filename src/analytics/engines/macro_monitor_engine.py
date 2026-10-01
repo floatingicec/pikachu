@@ -15,7 +15,7 @@ def _safe_data(res):
 import pandas as pd
 import numpy as np
 import datetime as _dt
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.access import AccessPolicy
 from src.risk.market_driver_engine import MarketDriverEngine
 
@@ -49,7 +49,7 @@ def _load_close_history(symbols, start, end, *, data_access=None, policy=AccessP
                 frame = None
         if frame is None or frame.empty:
             try:
-                frame = _safe_data(dao.market.history(symbols=tuple(symbols), start=start, end=end, fields=('close_price',), policy=AccessPolicy.INTERACTIVE))
+                frame = _safe_data(unified_dao.market.history(symbols=tuple(symbols), start=start, end=end, fields=('close_price',), policy=AccessPolicy.INTERACTIVE))
             except Exception:
                 frame = None
 
@@ -283,7 +283,7 @@ class MacroMonitorEngine:
 
     @classmethod
     def fetch_fed_funds_futures(cls, *, data_access=None, as_of=None) -> pd.DataFrame:
-        """Load a complete Fed Funds futures curve through the unified DAO."""
+        """Load a complete Fed Funds futures curve through the unified unified_dao."""
         if data_access is None and cls._cached_ff is not None and not cls._cached_ff.empty:
             return cls._cached_ff.copy()
         tickers = tuple((f'FF{i} Comdty' for i in range(1, 13)))
@@ -329,7 +329,7 @@ class MacroMonitorEngine:
 
     @classmethod
     def fetch_inflation_metrics(cls, *, data_access=None, as_of=None) -> pd.DataFrame:
-        """Load CPI and wage-growth history through the unified DAO."""
+        """Load CPI and wage-growth history through the unified unified_dao."""
         if data_access is None and cls._cached_inf is not None and not cls._cached_inf.empty:
             return cls._cached_inf.copy()
         end_date = as_of or _dt.date.today()
@@ -386,3 +386,4 @@ class MacroMonitorEngine:
                 factor_returns[name] = price_series.ffill().pct_change()
         factor_returns = factor_returns.dropna()
         return engine.decompose_drivers(df_target, factor_returns, window=window_size)
+

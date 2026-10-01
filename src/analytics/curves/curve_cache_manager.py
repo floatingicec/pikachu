@@ -12,7 +12,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.data import dao
+from src.data import dao, unified_dao
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ def get_curve_history(curve_key: str, start_date: date, end_date: date) -> pd.Da
     Return DataFrame of (as_of_date, tenor_rates) for a curve over a date range.
     Wrapped in st.cache_data by the caller.
     """
-    frame = dao.datasets.load(
+    frame = unified_dao.datasets.load(
         "curves.history",
         filters={
             "curve_key": curve_key,
@@ -266,7 +266,7 @@ def _parse_bulkref_result(result: pd.DataFrame) -> dict[str, float] | None:
 
 
 def fetch_curve_by_bdp_tenors(entry: dict) -> dict[str, float] | None:
-    """Deprecated compatibility shim; provider reads belong behind the DAO."""
+    """Deprecated compatibility shim; provider reads belong behind the unified_dao."""
     del entry
     logger.warning(
         "Direct tenor-provider fallback is disabled; submit a governed refresh."
@@ -353,3 +353,4 @@ def refresh_selected_curves(curve_keys: tuple[str, ...],
         symbols=curve_keys,
         force=True,
     )
+

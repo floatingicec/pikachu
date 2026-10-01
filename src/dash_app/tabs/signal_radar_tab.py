@@ -15,8 +15,8 @@ import numpy as np
 import json
 import os
 from pathlib import Path
-from src.data import dao
-from src.dashboard.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
+from src.data import dao, unified_dao
+from src.analytics.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 CONFIG_PATH = PROJECT_ROOT / 'json' / 'signals_config.json'
 
@@ -124,7 +124,7 @@ def render_live_signals(n_clicks):
                     from src.strategies.krw_flow_basket import KRWFlowBasketSignal
                     engine = KRWFlowBasketSignal(rolling_window=lookback)
                     tickers = [target] + engine.basket_tickers
-                    df = _safe_data(dao.market.history(symbols=tuple(tickers), start=start_date.date(), end=end_date.date()))
+                    df = _safe_data(unified_dao.market.history(symbols=tuple(tickers), start=start_date.date(), end=end_date.date()))
                     if not df.empty:
                         df_clean = engine.preprocess_data(df)
                         res = engine.calculate_residuals_ridge(df_clean)
@@ -135,7 +135,7 @@ def render_live_signals(n_clicks):
                             if std_val > 0:
                                 z_score = (current_val - mean_val) / std_val
                 else:
-                    df = _safe_data(dao.market.history(symbols=(target,), start=start_date.date(), end=end_date.date()))
+                    df = _safe_data(unified_dao.market.history(symbols=(target,), start=start_date.date(), end=end_date.date()))
                     if not df.empty and target in df.columns:
                         series = df[target].dropna()
                         if len(series) > lookback // 2:
@@ -196,3 +196,4 @@ def delete_signal(n_clicks, sig_to_delete):
         else:
             return (html.Div('Failed to save after deletion.', className='text-danger'), options)
     return (html.Div('Signal not found.', className='text-warning'), options)
+

@@ -9,7 +9,7 @@ from dash import html, dcc, dash_table, callback, Input, Output
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 
-from src.data import dao
+from src.data import dao, unified_dao
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +125,7 @@ def update_snapshot(*args):
 
     symbols = [b[2] for b in BENCHMARKS] + ["VIX Index", "MOVE Index"]
     try:
-        res = dao.market.history(symbols=symbols, start=start_dt, end=end_dt)
+        res = unified_dao.market.history(symbols=symbols, start=start_dt, end=end_dt)
         df = res.data if (hasattr(res, "data") and isinstance(res.data, pd.DataFrame)) else pd.DataFrame()
     except Exception as exc:
         logger.warning(f"Failed to query DAO for market snapshot: {exc}")
@@ -190,3 +190,4 @@ def update_snapshot(*args):
         })
 
     return rows
+

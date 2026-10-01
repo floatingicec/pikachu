@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 # Try to import Bloomberg API
 try:
-    from src.data import dao
+    from src.data import dao, unified_dao
     BBG_AVAILABLE = True
 except ImportError:
     BBG_AVAILABLE = False
@@ -901,3 +901,4 @@ if __name__ == "__main__":
     data = collector.fetch_all(lookback_years=2)
     for cc, df in data.items():
         print(f"   {cc}: {len(df)} records")
+

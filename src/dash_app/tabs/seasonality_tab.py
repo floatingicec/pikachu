@@ -11,7 +11,7 @@ import plotly.graph_objects as go
 from datetime import date
 
 from src.dash_app.app import app
-from src.dashboard.utils import _load_universes
+from src.dash_app.utils import _load_universes
 from src.strategies.seasonality_scanner import SeasonalityScanner, pick_best_per_ticker
 
 _BRIEFING_WINDOWS = [7, 14, 30]

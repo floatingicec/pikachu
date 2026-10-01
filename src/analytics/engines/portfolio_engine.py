@@ -13,7 +13,7 @@ portfolio_engine.py
 Portfolio management engine.
 
 Reads portfolios, positions, trades, and market history exclusively through
-the unified DAO. Missing portfolio or price data remains explicit; no random,
+the unified unified_dao. Missing portfolio or price data remains explicit; no random,
 hard-coded, or in-memory portfolio state is substituted.
 """
 import datetime as dt
@@ -21,7 +21,7 @@ import logging
 from typing import Dict, List, Optional, Any
 import numpy as np
 import pandas as pd
-from src.data import dao
+from src.data import dao, unified_dao
 logger = logging.getLogger(__name__)
 
 def parse_option_ticker(ticker: str) -> Optional[dict]:
@@ -34,7 +34,7 @@ def parse_option_ticker(ticker: str) -> Optional[dict]:
         expiry_str = match.group(2)
         opt_type = 'call' if match.group(3) == 'C' else 'put'
         strike = float(match.group(4))
-        underlying_lookup = dao.reference.resolve_canonical(underlying) if hasattr(dao, 'reference') else underlying
+        underlying_lookup = unified_dao.reference.resolve_canonical(underlying) if hasattr(dao, 'reference') else underlying
         return {'underlying': underlying_lookup, 'expiry': expiry_str, 'type': opt_type, 'strike': strike}
     return None
 
@@ -54,7 +54,7 @@ class PortfolioEngine:
 
     def _history(self, tickers, start, end) -> pd.DataFrame:
         try:
-            result = self._dao.market.history(symbols=tuple(tickers), start=start.date() if hasattr(start, 'date') else start, end=end.date() if hasattr(end, 'date') else end, fields=('close_price',))
+            result = self._unified_dao.market.history(symbols=tuple(tickers), start=start.date() if hasattr(start, 'date') else start, end=end.date() if hasattr(end, 'date') else end, fields=('close_price',))
             frame = _safe_data(result)
             if {'trade_date', 'symbol', 'close_price'}.issubset(frame.columns):
                 return frame.assign(trade_date=pd.to_datetime(frame['trade_date'])).pivot(index='trade_date', columns='symbol', values='close_price').sort_index()
@@ -65,7 +65,7 @@ class PortfolioEngine:
         frames = []
         for sym in tickers:
             try:
-                res = self._dao.market.history(symbols=(sym,), start=start.date() if hasattr(start, 'date') else start, end=end.date() if hasattr(end, 'date') else end, fields=('close_price',))
+                res = self._unified_dao.market.history(symbols=(sym,), start=start.date() if hasattr(start, 'date') else start, end=end.date() if hasattr(end, 'date') else end, fields=('close_price',))
                 f = _safe_data(res)
                 if {'trade_date', 'symbol', 'close_price'}.issubset(f.columns):
                     p = f.assign(trade_date=pd.to_datetime(f['trade_date'])).pivot(index='trade_date', columns='symbol', values='close_price')
@@ -80,7 +80,7 @@ class PortfolioEngine:
 
     def get_portfolios(self) -> pd.DataFrame:
         try:
-            df = _safe_data(self._dao.trading.portfolios())
+            df = _safe_data(self._unified_dao.trading.portfolios())
             if df is not None and not df.empty:
                 return df
         except Exception as exc:
@@ -95,7 +95,7 @@ class PortfolioEngine:
         except (ValueError, TypeError):
             pid_int = 1
         try:
-            df = _safe_data(self._dao.trading.portfolio_positions(pid_int))
+            df = _safe_data(self._unified_dao.trading.portfolio_positions(pid_int))
             if df is not None and not df.empty:
                 return df
         except Exception as exc:
@@ -484,10 +484,10 @@ class PortfolioEngine:
         return pd.DataFrame(rebalance_trades)
 
     def add_trade(self, portfolio_id: int, ticker: str, trade_type: str, quantity: float, price: float, notes: str='') -> bool:
-        """Persist a trade and its position update atomically through the DAO."""
+        """Persist a trade and its position update atomically through the unified_dao."""
         try:
             from src.data.access import PortfolioTradeRequest
-            result = self._dao.trading.record_portfolio_trade(PortfolioTradeRequest(portfolio_id=int(portfolio_id), ticker=ticker, trade_type=trade_type, quantity=float(quantity), price=float(price), notes=notes))
+            result = self._unified_dao.trading.record_portfolio_trade(PortfolioTradeRequest(portfolio_id=int(portfolio_id), ticker=ticker, trade_type=trade_type, quantity=float(quantity), price=float(price), notes=notes))
             return result.records_updated >= 2
         except Exception as exc:
             logger.error('add_trade failed: %s', exc)
@@ -495,7 +495,8 @@ class PortfolioEngine:
 
     def get_trades(self, portfolio_id: int, limit: int=100) -> pd.DataFrame:
         try:
-            return _safe_data(self._dao.trading.portfolio_trades(int(portfolio_id), int(limit)))
+            return _safe_data(self._unified_dao.trading.portfolio_trades(int(portfolio_id), int(limit)))
         except Exception as exc:
             logger.warning('get_trades: %s', exc)
             return pd.DataFrame()
+

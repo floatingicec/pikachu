@@ -89,7 +89,7 @@ engine.dispose()
 logger.info('database operation ended')
 #
 
-from src.data import dao
+from src.data import dao, unified_dao
 hsi = bw.bdp("HSI Index","PX_LAST",[]).values.item(0,0)
 #histogram
 dfcomb['agglevel50'] = dfcomb['Call Level'].apply(lambda x: x//50*50)
@@ -151,3 +151,4 @@ ax.yaxis.set_visible(False)
 plt.gcf().set_size_inches(4,4)
 pd.plotting.table(ax,table_n_piv)
 plt.savefig('png\CBBC_sql_S.png',dpi = 100,bbox_inches='tight')
+

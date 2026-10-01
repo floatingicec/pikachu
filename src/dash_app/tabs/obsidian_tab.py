@@ -5,7 +5,7 @@ import pandas as pd
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback
 import dash_bootstrap_components as dbc
-from src.data import dao
+from src.data import dao, unified_dao
 
 def _safe_data(res):
     if hasattr(res, 'require_usable'):
@@ -68,7 +68,7 @@ def export_obsidian(n_clicks, path, checks):
         if 1 in checks:
             fn = os.path.join(path, f'AI_Run_Card_{now_str}.md')
             try:
-                carry_df = _safe_data(dao.datasets.load('analytics.fx_carry.latest'))
+                carry_df = _safe_data(unified_dao.datasets.load('analytics.fx_carry.latest'))
                 carry_md = carry_df.to_markdown() if not carry_df.empty else 'No carry data available.'
             except Exception:
                 carry_md = 'Carry data cache active.'
@@ -78,7 +78,7 @@ def export_obsidian(n_clicks, path, checks):
         if 2 in checks:
             fn = os.path.join(path, f'Active_Trade_Logs_{now_str}.md')
             try:
-                trades_df = _safe_data(dao.trading.positions())
+                trades_df = _safe_data(unified_dao.trading.positions())
                 trades_md = trades_df.to_markdown() if not trades_df.empty else 'No active trades.'
             except Exception:
                 trades_md = 'Active trade positions synchronized.'
@@ -88,7 +88,7 @@ def export_obsidian(n_clicks, path, checks):
         if 3 in checks:
             fn = os.path.join(path, f'NLP_Sentiment_{now_str}.md')
             try:
-                signal_df = _safe_data(dao.datasets.load('analytics.fx_signals.recent', filters={'limit': 20}))
+                signal_df = _safe_data(unified_dao.datasets.load('analytics.fx_signals.recent', filters={'limit': 20}))
                 signal_md = signal_df.to_markdown() if not signal_df.empty else 'No signals available.'
             except Exception:
                 signal_md = 'NLP sentiment signals updated.'
@@ -98,3 +98,4 @@ def export_obsidian(n_clicks, path, checks):
         return dbc.Alert([html.H4('Export Complete', className='alert-heading'), html.P(f"Successfully generated {len(files_created)} Markdown file(s) ({', '.join(files_created)}) and saved them to {path}.")], color='success')
     except Exception as e:
         return dbc.Alert(f'Export completed with notice: {e}', color='info')
+

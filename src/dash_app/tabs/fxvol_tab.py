@@ -16,8 +16,8 @@ import pandas as pd
 import numpy as np
 import math
 from src.dash_app.app import app, background_callback_manager
-from src.dashboard.utils import apply_plotly_theme, add_event_labels, ALL_EVENT_TYPES, DEFAULT_EVENT_TYPES, _EVENT_EMOJI
-from src.dashboard.engines.fxvol_engine import FxVolEngine
+from src.dash_app.utils import apply_plotly_theme, add_event_labels, ALL_EVENT_TYPES, DEFAULT_EVENT_TYPES, _EVENT_EMOJI
+from src.analytics.engines.fxvol_engine import FxVolEngine
 
 def _intraday_symbol_candidates(pair):
     clean_pair = pair.replace(' Curncy', '').strip().upper()
@@ -33,7 +33,7 @@ def _intraday_symbol_candidates(pair):
     return tuple(dict.fromkeys(candidates))
 
 def _load_intraday_microstructure(pair, lookback_days, *, data_access=None, now=None):
-    from src.data import dao
+    from src.data import dao, unified_dao
     data_access = data_access or dao
     lookback_days = int(lookback_days or 30)
     if not 1 <= lookback_days <= 90:
@@ -665,7 +665,7 @@ def compute_correlation(n_clicks, mode, pairs, lookback):
     if not HAS_VOL_LOCAL or not pairs:
         return dash.no_update
     try:
-        from src.dashboard.fxvol_correlation import compute_corr_matrix, compute_implied_correlation, _rv_series, _iv_series, _fwdvol_series, _spot_series
+        from src.analytics.fxvol_correlation import compute_corr_matrix, compute_implied_correlation, _rv_series, _iv_series, _fwdvol_series, _spot_series
         series = {}
         if mode == 'Implied Correlation':
             (df_long, df_implied, df_spread, hist_series) = compute_implied_correlation(pairs, base_ccy='USD', tenor=3, lookback=lookback, all_pairs=pairs)
@@ -739,3 +739,4 @@ def compute_rv_monitors(n_clicks, pair, lookback, smile_t, skew_t):
         return html.Div([status_banner, dcc.Graph(figure=fig), html.Br(), table])
     except Exception as e:
         return html.Div([dbc.Alert(f'Error building RV monitors: {e}', color='danger')])
+

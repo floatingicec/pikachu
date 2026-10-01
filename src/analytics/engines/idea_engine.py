@@ -17,8 +17,8 @@ from sqlalchemy import text
 
 def _idea_engine():
     try:
-        from src.data import dao
-        comps = dao._get_components()
+        from src.data import dao, unified_dao
+        comps = unified_dao._get_components()
         if comps.trading and hasattr(comps.trading, "_repository"):
             repo = comps.trading._repository
             if hasattr(repo, "_engine"):
@@ -257,3 +257,4 @@ class IdeaEngine:
         except Exception as e:
             logger.error(f'IdeaEngine: Fallback batch update failed: {e}')
             return False
+

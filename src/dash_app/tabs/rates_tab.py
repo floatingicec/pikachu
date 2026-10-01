@@ -17,7 +17,7 @@ import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 
 from src.dash_app.app import app, cache
-from src.data import dao
+from src.data import dao, unified_dao
 from src.pricing.swap_pricer import SwapPricer
 from src.pricing.swaption_pricer import SwaptionPricer
 from src.pricing.inflation_engine import InflationEngine
@@ -433,7 +433,7 @@ def render_rates_content(active_tab):
             start_date = dt.date.today() - dt.timedelta(days=260)
             end_date = dt.date.today()
             syms = ('USOSFR5 Curncy', 'USGG2YR Index', 'USGG5YR Index', 'EUSA5 Curncy', 'BPSWS5 Curncy')
-            hist_res = dao.market.history(symbols=syms, start=start_date, end=end_date, fields=('close_price',))
+            hist_res = unified_dao.market.history(symbols=syms, start=start_date, end=end_date, fields=('close_price',))
             df = hist_res.data if hasattr(hist_res, 'data') else hist_res
             if df is not None and not df.empty:
                 df = df.dropna(how='all')
@@ -1042,7 +1042,7 @@ def update_cb_probs_table(source):
     
     if probs.empty:
         return dbc.Alert(
-            f"No complete governed {source} futures path or meetings are available from the unified DAO.",
+            f"No complete governed {source} futures path or meetings are available from the unified unified_dao.",
             color="warning",
         )
         
@@ -1073,7 +1073,7 @@ def _build_cb_dots_chart():
     except Exception as e:
         logger.warning(f"Error building FOMC dots chart: {e}")
     return dbc.Alert(
-        "No complete governed FOMC dot-plot inputs are currently available from the unified DAO.",
+        "No complete governed FOMC dot-plot inputs are currently available from the unified unified_dao.",
         color="warning",
     )
 
@@ -1082,7 +1082,7 @@ def _build_cb_meetings_table():
     meetings = rate_decision_engine.get_cb_meeting_dates()
     if meetings.empty:
         return dbc.Alert(
-            "No upcoming Central Bank meeting dates found via unified DAO.",
+            "No upcoming Central Bank meeting dates found via unified unified_dao.",
             color="info",
         )
     if "event_date" in meetings.columns:
@@ -1095,3 +1095,4 @@ def _build_cb_meetings_table():
         style_cell={'backgroundColor': '#111111', 'color': 'white', 'padding': '6px'}
     )
     return meetings_table
+

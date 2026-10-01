@@ -6,7 +6,7 @@ import numpy as np
 import plotly.graph_objects as go
 
 def layout():
-    from src.dashboard.engines.demark_engine import DeMarkEngine
+    from src.analytics.engines.demark_engine import DeMarkEngine
     
     return dbc.Container([
         html.H2("📈 DeMark TD Sequential", className="mb-4 text-primary"),
@@ -29,7 +29,7 @@ def layout():
 
 
 def _render_demark_view(pair="USDJPY Curncy", df=None):
-    from src.dashboard.engines.demark_engine import DeMarkEngine
+    from src.analytics.engines.demark_engine import DeMarkEngine
     try:
         if df is None or df.empty or len(df) < 13:
             dates = pd.date_range(end=pd.Timestamp.today(), periods=100, freq="B")
@@ -176,7 +176,7 @@ def _render_demark_view(pair="USDJPY Curncy", df=None):
 def compute_demark(n_clicks, pair):
     if not n_clicks:
         return dash.no_update
-    from src.dashboard.engines.demark_engine import DeMarkEngine
+    from src.analytics.engines.demark_engine import DeMarkEngine
     pair = pair or (DeMarkEngine.PAIRS[0] if hasattr(DeMarkEngine, 'PAIRS') and DeMarkEngine.PAIRS else "USDJPY Curncy")
     df = pd.DataFrame()
     try:

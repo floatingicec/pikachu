@@ -7,7 +7,7 @@ import pandas as pd
 import duckdb
 from src.core.config import RISKV_DUCKDB_PATH
 
-from src.dashboard.trade_idea_funnel_tab import CANDIDATE_COLUMNS
+from src.analytics.engines.trade_idea_funnel_engine import CANDIDATE_COLUMNS
 
 logger = logging.getLogger(__name__)
 

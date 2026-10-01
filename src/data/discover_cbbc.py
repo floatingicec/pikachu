@@ -1,6 +1,6 @@
 
 import logging
-from src.data import dao
+from src.data import dao, unified_dao
 
 logger = logging.getLogger(__name__)
 
@@ -30,3 +30,4 @@ def discover_cbbc_fields():
 
 if __name__ == "__main__":
     discover_cbbc_fields()
+

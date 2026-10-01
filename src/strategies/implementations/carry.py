@@ -12,24 +12,12 @@ class CarrySignal(BaseStrategy):
         # Carry requires interest rate data — use simple short-term rate proxy
         # For FX: use 1M fwd points as proxy for carry
         try:
-            from src.data import dao
-            import datetime as dt
-            ticker = BBG_TICKERS.get(asset, asset)
-            
-            end = dt.datetime.now()
-            start = end - dt.timedelta(days=30)
-
-            df = bw.bdh([ticker], ['PX_LAST'], start, end)
+            from src.data.access.facade import DataFacade
+            df = DataFacade.get_price_series(asset, days=30)
             if df is None or df.empty:
                 return None
 
-            prices = df['PX_LAST'].dropna() if 'PX_LAST' in df.columns else df.iloc[:, 0].dropna()
-            if len(prices) < 5:
-                return None
-
-            # Simple carry approximation: change in price over 1M
-            # For FX, carry ≈ interest rate differential
-            # Use 20-day price change as proxy (annualized)
+            prices = df['close'].dropna() if 'close' in df.columns else df.iloc[:, 0].dropna()
             if len(prices) < 20:
                 return None
 

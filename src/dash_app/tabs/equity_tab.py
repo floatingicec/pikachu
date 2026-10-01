@@ -39,7 +39,7 @@ import numpy as np
 import plotly.graph_objects as go
 import plotly.express as px
 from datetime import date, timedelta
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.access.types import AccessPolicy, DataAccessError, DataUnavailableError
 
 def _safe_data(res):
@@ -1226,4 +1226,5 @@ def update_equity_index_tracker(
             empty_fig,
             [],
         )
+
 

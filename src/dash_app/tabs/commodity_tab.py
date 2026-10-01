@@ -60,7 +60,7 @@ from src.pricing.futures_curve import FuturesCurvePricer
 from src.pricing.commodity_spreads import CommoditySpreadPricer
 from src.data.commodity_fundamentals import CommodityFundamentals
 from src.pricing.precious_metals import PreciousMetalsPricer
-from src.dashboard.utils import apply_plotly_theme
+from src.dash_app.utils import apply_plotly_theme
 
 def _warning_figure(message):
     figure = go.Figure()
@@ -250,10 +250,10 @@ def update_agriquant(n_clicks, agri_symbol):
         return html.Div()
     try:
         from datetime import date, timedelta
-        from src.data import dao
+        from src.data import dao, unified_dao
         mapping = {'Corn': 'C 1 Index', 'Soybeans': 'S 1 Index', 'Wheat': 'W 1 Index', 'Coffee': 'KC1 Curncy', 'Cocoa': 'CC1 Curncy', 'Sugar': 'SB1 Curncy'}
         sym = mapping.get(agri_symbol, 'C 1 Index')
-        df = _safe_data(dao.market.history(symbols=(sym,), start=date.today() - timedelta(days=240), end=date.today(), fields=('close_price',)))
+        df = _safe_data(unified_dao.market.history(symbols=(sym,), start=date.today() - timedelta(days=240), end=date.today(), fields=('close_price',)))
         df = df.sort_values('trade_date', ascending=False).head(120)
         latest_price = float(df['close_price'].iloc[0]) if not df.empty else 450.0
         soil_moisture_score = 0.82
@@ -269,3 +269,4 @@ def update_agriquant(n_clicks, agri_symbol):
         return html.Div([metrics, dcc.Graph(figure=fig), dbc.Card(dbc.CardBody(dcc.Markdown(report)), className='mt-3 bg-dark border-secondary')])
     except Exception as e:
         return dbc.Alert(f'AgriQuant calculation failed: {e}', color='danger')
+

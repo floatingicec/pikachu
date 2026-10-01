@@ -9,7 +9,7 @@ def _safe_data(res):
 
 import pandas as pd
 from datetime import date, timedelta
-from src.data import dao
+from src.data import dao, unified_dao
 from src.pricing.bfix_engine import BASKET_WEIGHTS
 from src.core.dao.registry import TickerRegistry
 
@@ -47,11 +47,11 @@ class CFETSEngine:
                 pass
 
         symbols = list(cls._get_symbol_map().values())
-        res = dao.market.history(symbols=tuple(symbols), start=date.today() - timedelta(days=cls.LOOKBACK_DAYS), end=date.today(), fields=('close_price',))
+        res = unified_dao.market.history(symbols=tuple(symbols), start=date.today() - timedelta(days=cls.LOOKBACK_DAYS), end=date.today(), fields=('close_price',))
         
         data = getattr(res, 'data', None)
         if data is None or data.empty:
-            raise RuntimeError("Data unavailable: No market history returned by DAO.")
+            raise RuntimeError("Data unavailable: No market history returned by unified_dao.")
             
         df = data.copy()
         df.index.name = 'trade_date'
@@ -125,3 +125,4 @@ class CFETSEngine:
         index = base_level * np.exp((log_ratio * weights).sum(axis=1))
         index.name = 'CFETS Index'
         return index
+

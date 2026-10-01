@@ -1,40 +1,53 @@
-import pytest
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import MagicMock
-from src.data.access.query import QueryCoordinator
-from src.data.access.storage.mariadb import MariaDBMarketStore
+from datetime import timedelta
+import pytest
+from src.data.access import DatasetContract, HistoryRequest
+from test_query_coordinator import (
+    NOW,
+    _CanonicalStore,
+    _Provider,
+    _coordinator,
+    _canonical_frame,
+)
 
-# 模拟一个数据库引擎，通过延迟模拟锁竞争
-class SlowEngine:
-    def begin(self):
-        return self
-    def __enter__(self):
-        time.sleep(0.5)  # 模拟数据库事务锁耗时
-        return MagicMock()
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        pass
-    def connect(self):
-        return self
+class SlowStore(_CanonicalStore):
+    def publish_version(self, batch):
+        time.sleep(0.5)
+        return super().publish_version(batch)
 
 def test_refresh_contention():
-    engine = SlowEngine()
-    store = MariaDBMarketStore(engine=engine)
-    coordinator = QueryCoordinator(store=store)
+    contract = DatasetContract(
+        dataset_id="market.daily_prices",
+        version=1,
+        canonical_fields=("close_price",),
+        required_fields=("close_price",),
+        natural_key=("symbol", "trade_date", "field"),
+        frequency="business_daily",
+        freshness_target_seconds=3_600,
+        maximum_usable_age_seconds=7 * 24 * 3_600,
+        minimum_coverage=0.995,
+        duplicate_policy="reject",
+        null_limits={"close_price": 0.0},
+        provider_priority=("bloomberg",),
+        reconciliation_tolerance_bps=5.0,
+        timezone="UTC",
+        manual_override_allowed=True,
+    )
+    history_request = HistoryRequest(
+        symbols=("SPX Index",),
+        fields=("close_price",),
+        start=NOW.date() - timedelta(days=2),
+        end=NOW.date() - timedelta(days=1),
+    )
+    store = SlowStore()
+    provider = _Provider("bloomberg", _frame())
+    coordinator = _coordinator(contract, store, {"bloomberg": provider})
 
-    def trigger_refresh():
-        # 调用接口，预期在高并发下触发锁竞争
-        try:
-            coordinator.refresh(force=True)
-        except Exception:
-            pass
+    def trigger_history():
+        coordinator.history(history_request)
 
-    threads = []
-    for _ in range(5):
-        t = threading.Thread(target=trigger_refresh)
-        threads.append(t)
-
+    threads = [threading.Thread(target=trigger_history) for _ in range(5)]
     start_time = time.time()
     for t in threads:
         t.start()
@@ -42,6 +55,5 @@ def test_refresh_contention():
         t.join()
     end_time = time.time()
 
-    # 如果存在锁竞争/排队，且优化成功，预计总时间不会显著超过单次刷新耗时太久
-    # 而目前串行的情况下是 5 * 0.5 = 2.5s，优化后应显著降低
-    assert (end_time - start_time) < 2.0 
+    # Single-flight coordination deduplicates concurrent refresh calls, so total elapsed time < 2.0s
+    assert (end_time - start_time) < 2.0

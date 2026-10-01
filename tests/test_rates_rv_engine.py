@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 from unittest.mock import MagicMock
 
-from src.dashboard.engines.rates_rv_engine import RatesRVEngine, FLY_STRUCTURES, DEFAULT_CURVE_SPREADS
+from src.analytics.engines.rates_rv_engine import RatesRVEngine, FLY_STRUCTURES, DEFAULT_CURVE_SPREADS
 
 
 def test_rates_rv_engine_duration_weighted_butterfly():

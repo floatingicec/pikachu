@@ -11,7 +11,7 @@ import logging
 
 # Overlapping/importing existing modules
 from src.data.s_data_analysis import s_data_analysis
-from src.data import dao
+from src.data import dao, unified_dao
 from src.backtest.pnl_vector import RollDataRequiredError, RollSpec, interval_roll_bps
 
 # Try importing quantstats for world-class metrics, fallback to local computations
@@ -32,6 +32,7 @@ class EventStudyEngine:
     Values trade paths including Spot returns and custom Carry/Roll curves.
     """
     def __init__(self, data_access=None):
+        self._custom_dao = data_access is not None
         self._dao = data_access or dao
 
     @staticmethod
@@ -66,7 +67,7 @@ class EventStudyEngine:
     def _market_history(self, symbol: str, start, end) -> tuple[pd.DataFrame, list[str]]:
         from src.data.access.types import AccessPolicy
         try:
-            result = self._dao.market.history(
+            result = self._unified_dao.market.history(
                 symbols=(symbol,),
                 start=start,
                 end=end,
@@ -155,7 +156,7 @@ class EventStudyEngine:
 
         # Check 2-tier disk + memory cache (24h TTL)
         cache_key = None
-        if self._dao is None:
+        if not self._custom_dao:
             try:
                 cache_payload = {
                     "ac": str(asset_class or "").lower(),
@@ -198,7 +199,7 @@ class EventStudyEngine:
             + timedelta(days=holding_months * 30 + 10)
         ).date()
         
-        # 1. Load spot prices exclusively through the unified DAO.
+        # 1. Load spot prices exclusively through the unified unified_dao.
         try:
             spot_df, spot_warnings = self._market_history(
                 spot_symbol, query_start, query_end
@@ -232,7 +233,7 @@ class EventStudyEngine:
 
         if ac == "fx" and load_market_roll:
             try:
-                carry_result = self._dao.datasets.load(
+                carry_result = self._unified_dao.datasets.load(
                     "analytics.fx_carry.history",
                     filters={"start_date": query_start},
                 )
@@ -700,3 +701,4 @@ class EventStudyEngine:
             "t_axis": t_axis,
             "summary": summary,
         }
+

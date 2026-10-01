@@ -1,12 +1,12 @@
 import pandas as pd
 from typing import List, Dict, Any
 
-from src.data import dao
+from src.data import dao, unified_dao
 
 
 class AlertEngine:
     def _get_limits(self, portfolio_id: int) -> List[Dict[str, Any]]:
-        frame = dao.datasets.load(
+        frame = unified_dao.datasets.load(
             "risk.limits.by_portfolio",
             filters={"portfolio_id": portfolio_id},
         ).require_usable()
@@ -73,3 +73,4 @@ class AlertEngine:
             icon = "🔴" if b["level"] == "Critical" else "🟠"
             report += f"* {icon} **{b['type']}**: {b['message']}\n"
         return report
+

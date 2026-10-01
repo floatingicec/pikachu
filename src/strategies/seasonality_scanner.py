@@ -14,7 +14,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
-from src.data import dao
+from src.data import dao, unified_dao
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,7 @@ class SeasonalityScanner:
             return _historical_data_cache[cache_key]
 
         cutoff = date.today() - timedelta(days=365 * self.lookback_years)
-        df = dao.market.history(
+        df = unified_dao.market.history(
             symbols=(ticker,),
             start=cutoff,
             end=date.today(),
@@ -245,3 +245,4 @@ def pick_best_per_ticker(df: pd.DataFrame, rank_col: str = "Sharpe") -> pd.DataF
         .first()
         .reset_index()
     )
+

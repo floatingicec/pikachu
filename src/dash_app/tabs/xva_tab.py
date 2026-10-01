@@ -3,7 +3,7 @@ from dash import html, dcc, dash_table, Input, Output, State, callback
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
-from src.dashboard.utils import apply_plotly_theme
+from src.dash_app.utils import apply_plotly_theme
 
 from src.risk.xva_engine import (
     trades_from_dicts,
@@ -12,7 +12,7 @@ from src.risk.xva_engine import (
     DEFAULT_SACCR_TRADES, DEFAULT_FVA_TRADES,
     RATING_RW,
 )
-from src.dashboard.engines.portfolio_engine import PortfolioEngine
+from src.analytics.engines.portfolio_engine import PortfolioEngine
 
 def _create_xva_layout():
     port_options = []

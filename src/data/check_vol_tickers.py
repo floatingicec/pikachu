@@ -1,6 +1,6 @@
 
 import logging
-from src.data import dao
+from src.data import dao, unified_dao
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -31,3 +31,4 @@ def check_tickers():
 
 if __name__ == "__main__":
     check_tickers()
+

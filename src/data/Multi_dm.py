@@ -46,7 +46,7 @@ except ImportError:
     FULL_DEMARK_AVAILABLE = False
 
 try:
-    from src.data import dao
+    from src.data import dao, unified_dao
     BBG_WRAP_AVAILABLE = True
 except ImportError:
     BBG_WRAP_AVAILABLE = False
@@ -467,4 +467,5 @@ if __name__ == "__main__":
     analyzer = MultiDemarkAnalyzer()
     analyzer.run()
     print(analyzer.results)
+
 

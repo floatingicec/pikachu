@@ -4,7 +4,7 @@ import uuid
 import logging
 from typing import List, Dict, Optional, Any
 
-from src.dashboard.engines.rates_rv_engine import RatesRVEngine
+from src.analytics.engines.rates_rv_engine import RatesRVEngine
 from src.backtest.portfolio_backtester import PortfolioBacktester
 
 logger = logging.getLogger(__name__)

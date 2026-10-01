@@ -7,8 +7,8 @@ import numpy as np
 import plotly.graph_objects as go
 
 from src.dash_app.app import app, cache
-from src.dashboard.engines.fx_carry_engine import FXCarryEngine
-from src.dashboard.utils import apply_plotly_theme
+from src.analytics.engines.fx_carry_engine import FXCarryEngine
+from src.dash_app.utils import apply_plotly_theme
 from src.data.access.types import DataUnavailableError
 
 @cache.memoize(timeout=300)

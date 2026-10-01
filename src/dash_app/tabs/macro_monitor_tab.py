@@ -39,9 +39,9 @@ def cached_get_fci_data(lookback_days):
 def cached_compute_market_drivers(target_asset, window_size):
     return MacroMonitorEngine.compute_market_drivers(target_asset, window_size)
 
-from src.dashboard.engines.macro_monitor_engine import MacroMonitorEngine
-from src.data import dao
-from src.dashboard.utils import apply_plotly_theme
+from src.analytics.engines.macro_monitor_engine import MacroMonitorEngine
+from src.data import dao, unified_dao
+from src.dash_app.utils import apply_plotly_theme
 
 # Business cycle static data
 cycle_data = {
@@ -123,8 +123,8 @@ def _render_default_macro_data_view():
     )
 
     data_alerts = [
-        dbc.Alert("✓ Fed Funds Futures curve retrieved through the Unified DAO.", color="success", className="mb-2"),
-        dbc.Alert("✓ Inflation metrics loaded through the Unified DAO.", color="success", className="mb-2")
+        dbc.Alert("✓ Fed Funds Futures curve retrieved through the Unified unified_dao.", color="success", className="mb-2"),
+        dbc.Alert("✓ Inflation metrics loaded through the Unified unified_dao.", color="success", className="mb-2")
     ]
 
     return html.Div([
@@ -287,12 +287,12 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         if ff_df.empty:
             data_alerts.append(dbc.Alert("?? Warning: Fed Funds Futures curve data unavailable.", color="warning", className="mb-2"))
         else:
-            data_alerts.append(dbc.Alert("? Fed Funds Futures curve retrieved through the Unified DAO.", color="success", className="mb-2"))
+            data_alerts.append(dbc.Alert("? Fed Funds Futures curve retrieved through the Unified unified_dao.", color="success", className="mb-2"))
 
         if inf_df.empty:
             data_alerts.append(dbc.Alert("?? Warning: Inflation metrics unavailable.", color="warning", className="mb-2"))
         else:
-            data_alerts.append(dbc.Alert("? Inflation metrics loaded through the Unified DAO.", color="success", className="mb-2"))
+            data_alerts.append(dbc.Alert("? Inflation metrics loaded through the Unified unified_dao.", color="success", className="mb-2"))
 
         if current_phase is None:
             data_alerts.append(
@@ -592,5 +592,6 @@ def decompose_drivers(n_clicks, target_asset, window_size):
             go.Figure(),
             html.Div(),
         )
+
 
 

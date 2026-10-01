@@ -16,8 +16,8 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 
-from src.data import dao
-from src.dashboard.engines.chronos_bolt_engine import ChronosBoltEngine
+from src.data import dao, unified_dao
+from src.analytics.engines.chronos_bolt_engine import ChronosBoltEngine
 from src.pricing.stats_forecast_engine import StatsForecastEngine
 
 
@@ -125,7 +125,7 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
         start_dt = date.today() - timedelta(days=(lookback + 60) * 2)
         df = pd.DataFrame()
         try:
-            res = dao.market.history(
+            res = unified_dao.market.history(
                 symbols=(ticker,),
                 start=start_dt,
                 end=date.today(),
@@ -171,7 +171,7 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
                     engine = StatsForecastEngine(model_name=model_name)
                     forecast_result = engine.forecast(df_prices=df, horizon=predict_days, lookback_days=lookback)
                 else:
-                    from src.dashboard.engines.kronos_engine import KronosEngine
+                    from src.analytics.engines.kronos_engine import KronosEngine
                     engine = KronosEngine(model_size=model_name, max_context=512)
                     forecast_result = engine.forecast(
                         df_prices=df,
@@ -348,3 +348,4 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
         ])
     except Exception as e:
         return html.Div(f'Error executing forecast: {e}', className='text-danger')
+

@@ -6,8 +6,8 @@ import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
 
-from src.dashboard.utils import _load_universes, apply_plotly_theme
-from src.dashboard.engines import quantlib_dash_engine as quantlib_service
+from src.dash_app.utils import _load_universes, apply_plotly_theme
+from src.analytics.engines import quantlib_dash_engine as quantlib_service
 
 DEFAULT_MANUAL_ROWS = [
     {"tenor": "ON", "rate_pct": 5.30, "instrument": "Deposit"},

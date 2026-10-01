@@ -22,11 +22,11 @@ import pandas as pd
 import plotly.graph_objects as go
 import copy
 
-from src.dashboard.utils import apply_plotly_theme
+from src.dash_app.utils import apply_plotly_theme
 from src.risk.scenario_engine import ScenarioShock, TradeIdea, PREDEFINED_SCENARIOS
 from src.risk.scenario_optimizer import rank_trades
-from src.dashboard.engines.portfolio_engine import PortfolioEngine
-from src.dashboard.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
+from src.analytics.engines.portfolio_engine import PortfolioEngine
+from src.analytics.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
 
 engine = PortfolioEngine()
 

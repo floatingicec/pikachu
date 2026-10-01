@@ -49,7 +49,7 @@ dfnew = dfnew.sort_values([df.columns[2],df.columns[10]], ascending =True)
 #hsi = round(y_hsi.info['regularMarketPrice'])
 #hsi = round(y_hsi.history(period="1d").iloc[-1,3])
 
-from src.data import dao
+from src.data import dao, unified_dao
 hsi = bw.bdp("HSI Index","PX_LAST",[]).values.item(0,0)
 #histogram
 dfnew['agglevel50'] = dfnew['Call Level'].apply(lambda x: x//50*50)
@@ -84,4 +84,5 @@ plt.gcf().savefig("png/CBBC.png", dpi = 200)
 
 
 #print (type(link))JUPYTER_ENABLE_LAB   JUPYTER_ALLOW_INSECURE_WRITES
+
 

@@ -434,8 +434,8 @@ class TradeIdeaFunnelEngine:
         # 1. FX Carry
         try:
             def load_latest_carry():
-                from src.data import dao
-                return dao.datasets.load("analytics.fx_carry.latest").require_usable()
+                from src.data import dao, unified_dao
+                return unified_dao.datasets.load("analytics.fx_carry.latest").require_usable()
 
             frames.append(cls.build_fx_carry_candidates(load_latest_carry()))
         except Exception as e:
@@ -517,3 +517,4 @@ class TradeIdeaFunnelEngine:
             "idea_direction": direction,
             "idea_thesis": str(candidate.get("Evidence", "")),
         }
+

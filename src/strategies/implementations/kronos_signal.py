@@ -18,7 +18,7 @@ class KronosSignal(BaseStrategy):
             return None
             
         try:
-            from src.dashboard.engines.kronos_engine import KronosEngine
+            from src.analytics.engines.kronos_engine import KronosEngine
             # Initialize with small model for speed in signal generation loop
             engine = KronosEngine(model_size="small", max_context=512)
             

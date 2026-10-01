@@ -5,7 +5,7 @@ from datetime import timedelta
 import logging
 
 from src.backtest.strategy import Strategy
-from src.data import dao
+from src.data import dao, unified_dao
 from src.data.access.types import AccessPolicy
 
 logger = logging.getLogger(__name__)
@@ -138,3 +138,4 @@ class FXOptionStraddleAdapter(Strategy):
             
         self.signals = signals
         return signals
+

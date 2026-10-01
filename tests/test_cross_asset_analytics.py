@@ -1,5 +1,5 @@
 import pytest
-from src.dashboard.engines.relative_value_engine import RelativeValueEngine
+from src.analytics.engines.relative_value_engine import RelativeValueEngine
 import src.dash_app.tabs.cross_asset_tab as ca_tab
 from dash import html
 

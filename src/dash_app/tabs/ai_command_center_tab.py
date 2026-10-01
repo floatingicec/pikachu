@@ -8,13 +8,13 @@ from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 
 from src.dash_app.app import app
-from src.dashboard.ai_command_center_tab import (
-    ai_tool_catalog,
+from src.core.agentic_workflow import (
+    agentic_workflow_stages,
     ai_committee_presets,
-    build_research_run_card,
+    ai_tool_catalog,
     build_agentic_workflow_record,
+    build_research_run_card,
 )
-from src.core.agentic_workflow import agentic_workflow_stages
 
 
 INITIAL_HYPOTHESES: list[dict[str, Any]] = [

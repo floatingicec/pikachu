@@ -1,7 +1,7 @@
 import pytest
 import pandas as pd
 from unittest.mock import MagicMock, patch
-from src.dashboard.engines.cfets_engine import CFETSEngine
+from src.analytics.engines.cfets_engine import CFETSEngine
 from src.data import dao
 from src.data.access.types import DataStatus
 

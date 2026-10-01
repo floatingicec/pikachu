@@ -7,9 +7,9 @@ import pandas as pd
 from datetime import date
 
 from src.dash_app.app import app
-from src.dashboard.engines.curve_browser_engine import CurveBrowserEngine
-from src.dashboard.curve_browser_tab import _tenor_sort_key, _tenor_to_years
-from src.dashboard.curve_cache_manager import load_registry
+from src.analytics.engines.curve_browser_engine import CurveBrowserEngine
+from src.analytics.curves.tenor_utils import _tenor_sort_key, _tenor_to_years
+from src.analytics.curves.curve_cache_manager import load_registry
 from src.data.access.facade import DataAccessConfigurationError
 from src.data.access.types import DataUnavailableError
 
@@ -246,11 +246,11 @@ def update_dates(curve_key, n_clicks):
     ctx = callback_context
     status_msg = html.Div()
     if ctx.triggered and ctx.triggered[0]["prop_id"].startswith("curve-refresh-btn") and n_clicks:
-        from src.data import dao
+        from src.data import dao, unified_dao
         from src.data.access.requests import RefreshRequest
         try:
             req = RefreshRequest(dataset_id="curves.snapshots", symbols=(curve_key,))
-            res = dao.admin.refresh(req)
+            res = unified_dao.admin.refresh(req)
             if res.status in ["COMPLETED", "PARTIAL"]:
                 status_msg = dbc.Alert(f"Successfully fetched latest {curve_key} snapshot from Bloomberg.", color="success", dismissable=True)
             else:
@@ -359,4 +359,5 @@ def render_curve_comparison(curve_key, date_str, compare_date_str):
         html.H5("Comparison Plot"),
         dcc.Graph(figure=fig2, style={"height": "450px", "width": "100%", "minHeight": "0"}),
     ])
+
 
