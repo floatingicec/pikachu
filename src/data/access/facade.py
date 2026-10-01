@@ -1,4 +1,4 @@
-﻿"""The public, lazy facade for unified data access.
+"""The public, lazy facade for unified data access.
 
 This module deliberately depends only on contracts that are safe to import.  The
 concrete query, provider, storage, and configuration graph is loaded by the
@@ -199,7 +199,7 @@ class _MarketNamespace:
                 values["policy"] = policy
             request = HistoryRequest(**values)  # type: ignore[arg-type]
 
-        from src.data.dao.base import circuit_breaker
+        from src.data.access.circuit_breaker import circuit_breaker
         @circuit_breaker(failure_threshold=3, recovery_timeout=60)
         def _execute_history_query(req):
             return self._dao._get_components().query.history(req)

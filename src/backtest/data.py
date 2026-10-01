@@ -77,6 +77,7 @@ class BacktestData:
         """
         self.symbols = _flatten_and_sanitize_symbols(symbols)
         self._dao = data_access
+        self._unified_dao = data_access if hasattr(data_access, 'market') else unified_dao
         self._data: Dict[str, pd.DataFrame] = {}
         self._merged_data: Optional[pd.DataFrame] = None
         
