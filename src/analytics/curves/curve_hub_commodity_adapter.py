@@ -7,16 +7,10 @@ import re
 from typing import Any
 
 import pandas as pd
-import streamlit as st
 
 from src.data import dao
 from src.data.access.types import DataUnavailableError
 from src.analytics.curves.curve_hub_models import HubAssetCapabilities, HubRecord, HubSnapshot
-from src.analytics.curves.curve_hub_renderers import (
-    render_snapshot_chart,
-    render_snapshot_meta,
-    render_snapshot_table,
-)
 from src.pricing.futures_curve import FuturesCurvePricer
 
 
@@ -141,52 +135,6 @@ class CommodityCurveHubAdapter:
 
         wanted = {str(key) for key in structure_keys}
         return [commodity for commodity in _COMMODITIES if commodity in wanted]
-
-    def render_view(
-        self,
-        selected_key: str,
-        date_options: dict[str, date],
-        selected_date_str: str,
-    ) -> None:
-        snapshot = self.load_snapshot(selected_key, date_options[selected_date_str])
-        if not snapshot:
-            st.warning("No commodity curve data for this combination.")
-            return
-
-        render_snapshot_meta(snapshot)
-        render_snapshot_table(snapshot)
-        render_snapshot_chart(snapshot)
-
-    def render_refresh(
-        self,
-        selected_record: dict[str, Any],
-        filtered_records: list[dict[str, Any]],
-        all_records: list[dict[str, Any]],
-    ) -> None:
-        st.markdown("### Refresh")
-        st.caption("Refresh commodity futures curves from Bloomberg into the commodity curve tables.")
-        scope = st.selectbox(
-            "Refresh scope",
-            ["Selected curve", "Filtered set"],
-            key="curve_hub_commodity_refresh_scope",
-        )
-        refresh_keys = (
-            [selected_record["curve_key"]]
-            if scope == "Selected curve"
-            else [record["curve_key"] for record in filtered_records]
-        )
-        st.caption(f"{len(refresh_keys)} commodity curve(s) selected for refresh.")
-        if refresh_keys:
-            st.code(", ".join(refresh_keys), language="text")
-
-        if st.button("Refresh Commodity Curves", type="primary", key="curve_hub_commodity_refresh_btn"):
-            with st.spinner("Refreshing commodity futures curves from Bloomberg..."):
-                refreshed = self.refresh(refresh_keys)
-            if refreshed:
-                st.success(f"Refreshed: {', '.join(refreshed)}")
-                st.rerun()
-            else:
-                st.info("No commodity curves were refreshed.")
 
     def _snapshot_count(self, commodity: str) -> int:
         try:

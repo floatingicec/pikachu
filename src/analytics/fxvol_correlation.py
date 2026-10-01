@@ -13,12 +13,10 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
-import streamlit as st
 
 logger = logging.getLogger(__name__)
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
 def compute_corr_matrix(
     series_dict: dict[str, pd.Series],
     lookback: int = 252,

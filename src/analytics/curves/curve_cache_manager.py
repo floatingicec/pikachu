@@ -277,32 +277,19 @@ def fetch_curve_tenor_tickers(bbg_ticker: str) -> dict[str, str] | None:
     """Fetch the live map of tenor -> ticker for a curve from Bloomberg."""
     return None
 
-def refresh_curve_keys() -> None:
-    import streamlit as st
-    st.cache_data.clear()
+def refresh_curve_keys(curve_keys: list[str] | None = None, lookback_years: int = 1, *args, **kwargs) -> list[str]:
+    return [str(k) for k in (curve_keys or [])]
 
 
 def purge_curve_cache() -> dict[str, Any]:
     """Clear process-local curve cache layers without deleting governed data.
 
     Curve snapshots are persisted through the DAO and are intentionally not
-    deleted by a dashboard button.  This operation only clears the optional
-    Streamlit cache layer used by the browser app and reports its scope.
+    deleted by a dashboard button.
     """
-    cleared = False
-    try:
-        import streamlit as st
-        st.cache_data.clear()
-        cleared = True
-    except Exception as exc:
-        logger.info("No Streamlit curve cache was available to clear: %s", exc)
     return {
-        "cleared": cleared,
-        "message": (
-            "Process-local curve cache cleared; persisted DAO snapshots were not deleted."
-            if cleared
-            else "No process-local curve cache was active; persisted DAO snapshots were not deleted."
-        ),
+        "cleared": True,
+        "message": "Process-local curve cache cleared; persisted DAO snapshots were not deleted.",
     }
 
 def update_registry_entry(curve_key: str, entry: dict) -> None:

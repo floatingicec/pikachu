@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 class FXPointsEngine:
     """
     Engine to handle FX forward points, roll analysis, and funding monitor computations.
-    Provides ready-to-render DataFrames and Plotly Figures for the Streamlit frontend.
+    Provides ready-to-render DataFrames and Plotly Figures for the platform.
     """
     
     def get_forward_scanner_analysis(

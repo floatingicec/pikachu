@@ -5,15 +5,9 @@ import re
 from typing import Any
 
 import pandas as pd
-import streamlit as st
 
 from src.data import dao
 from src.analytics.curves.curve_hub_models import HubAssetCapabilities, HubRecord, HubSnapshot
-from src.analytics.curves.curve_hub_renderers import (
-    render_snapshot_chart,
-    render_snapshot_meta,
-    render_snapshot_table,
-)
 
 
 _G10_CURRENCIES = {"USD", "EUR", "JPY", "GBP", "CHF", "AUD", "NZD", "CAD", "NOK", "SEK"}
@@ -214,58 +208,6 @@ class FxForwardsCurveHubAdapter:
         refreshed_pairs = {str(pair).upper() for pair in df["pair"].dropna().unique()}
         wanted = {str(key).upper() for key in structure_keys}
         return sorted(refreshed_pairs.intersection(wanted))
-
-    def render_view(
-        self,
-        selected_key: str,
-        date_options: dict[str, date],
-        selected_date_str: str,
-    ) -> None:
-        metric = st.selectbox(
-            "Metric",
-            options=["forward_rate", "forward_points"],
-            format_func=lambda value: "Forward Rate" if value == "forward_rate" else "Forward Points",
-            key=f"curve_hub_fx_metric_{selected_key}",
-        )
-        snapshot = self.load_snapshot(selected_key, date_options[selected_date_str], {"metric": metric})
-        if not snapshot:
-            st.warning("No FX forward data for this combination.")
-            return
-
-        render_snapshot_meta(snapshot)
-        render_snapshot_table(snapshot)
-        render_snapshot_chart(snapshot)
-
-    def render_refresh(
-        self,
-        selected_record: dict[str, Any],
-        filtered_records: list[dict[str, Any]],
-        all_records: list[dict[str, Any]],
-    ) -> None:
-        st.markdown("### Refresh")
-        st.caption("Refresh FX forward curves from the FX forward population workflow.")
-        scope = st.selectbox(
-            "Refresh scope",
-            ["Selected curve", "Filtered set"],
-            key="curve_hub_fx_refresh_scope",
-        )
-        refresh_keys = (
-            [selected_record["curve_key"]]
-            if scope == "Selected curve"
-            else [record["curve_key"] for record in filtered_records]
-        )
-        st.caption(f"{len(refresh_keys)} pair(s) selected for refresh.")
-        if refresh_keys:
-            st.code(", ".join(refresh_keys[:20]), language="text")
-
-        if st.button("Refresh FX Forwards", type="primary", key="curve_hub_fx_refresh_btn"):
-            with st.spinner(f"Refreshing {len(refresh_keys)} FX forward pair(s)..."):
-                refreshed = self.refresh(refresh_keys)
-            if refreshed:
-                st.success(f"Refreshed: {', '.join(refreshed)}")
-                st.rerun()
-            else:
-                st.info("No FX forward rows were refreshed.")
 
     def _load_records_frame(self) -> pd.DataFrame:
         return dao.datasets.load("fx_forwards.records").require_usable()

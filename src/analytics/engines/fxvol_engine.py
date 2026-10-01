@@ -3,7 +3,7 @@
 FX Volatility Engine
 
 This engine abstracts the data extraction and transformation logic for FX Volatility 
-features so that multiple UIs (Streamlit, Dash) can share the same backend.
+features for the analytics and UI layers.
 """
 
 import math
