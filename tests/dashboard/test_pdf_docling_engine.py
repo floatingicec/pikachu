@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 import pytest
 
-from src.dashboard.engines.pdf_to_markdown_engine import (
+from src.analytics.engines.pdf_to_markdown_engine import (
     DoclingEngine,
     DocumentConverter,
     _docling_available,

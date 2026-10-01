@@ -1,7 +1,7 @@
 import pandas as pd
 import math
 
-from src.dashboard.fxvol_tab import (
+from src.dash_app.tabs.fxvol_tab import (
     _build_fx_rv_pack,
     _build_vol_cross_section_dataframe,
     _count_abs_zscore_above,

@@ -2,7 +2,7 @@ import pytest
 import numpy as np
 import pandas as pd
 from unittest.mock import MagicMock
-from src.dashboard.engines.portfolio_engine import PortfolioEngine
+from src.analytics.engines.portfolio_engine import PortfolioEngine
 
 def test_portfolio_optimizer_erc_convergence_and_shrinkage(monkeypatch):
     """

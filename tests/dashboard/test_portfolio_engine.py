@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from src.data.access import DataResult, DataStatus, DatasetPublishResult
-from src.dashboard.engines.portfolio_engine import PortfolioEngine, parse_swap_ticker
+from src.analytics.engines.portfolio_engine import PortfolioEngine, parse_swap_ticker
 
 
 def _result(frame):

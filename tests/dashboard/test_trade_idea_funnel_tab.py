@@ -5,7 +5,7 @@ import pandas as pd
 sys.modules["blpapi"] = MagicMock()
 sys.modules["pdblp"] = MagicMock()
 
-from src.dashboard.trade_idea_funnel_tab import (
+from src.dash_app.tabs.trade_idea_funnel_tab import (
     CANDIDATE_COLUMNS,
     build_fx_carry_candidates,
     build_rates_rv_idea_candidates,
@@ -103,9 +103,9 @@ def test_build_rates_rv_idea_candidates_missing_columns() -> None:
     assert list(result.columns) == CANDIDATE_COLUMNS
 
 
-@patch("src.dashboard.trade_scanner_tab.load_latest_carry")
+@patch("src.dash_app.tabs.trade_scanner_tab.load_latest_carry")
 @patch("src.risk.rates_rv_engine.RatesRVEngine")
-@patch("src.dashboard.trade_idea_funnel_tab.st")
+@patch("src.dash_app.tabs.trade_idea_funnel_tab.st")
 def test_load_candidates_graceful_degradation(mock_st, mock_engine_cls, mock_load_carry):
     mock_load_carry.return_value = pd.DataFrame()
     mock_st.session_state.get.return_value = None

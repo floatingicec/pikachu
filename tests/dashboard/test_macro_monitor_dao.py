@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 
 import pandas as pd
 
-from src.dashboard.engines.macro_monitor_engine import MacroMonitorEngine
+from src.analytics.engines.macro_monitor_engine import MacroMonitorEngine
 from src.dash_app.tabs import macro_monitor_tab
 from src.data.access import AccessPolicy, DataResult, DataStatus
 from src.risk.market_driver_engine import MarketDriverEngine

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 
-cb = importlib.import_module("src.dashboard.curve_browser_tab")
+cb = importlib.import_module("src.dash_app.tabs.curve_browser_tab")
 
 
 def skip_test_curve_records_enrich_and_sort(monkeypatch):

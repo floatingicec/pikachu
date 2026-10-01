@@ -1,4 +1,4 @@
-from src.dashboard.ai_reference_library_tab import (
+from src.dash_app.tabs.ai_reference_library_tab import (
     filter_reference_projects,
     github_reference_projects,
     reference_categories,

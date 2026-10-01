@@ -1,7 +1,7 @@
 import pandas as pd
 import plotly.graph_objects as go
 
-from src.dashboard.engines import quantlib_dash_engine as quantlib_service
+from src.analytics.engines import quantlib_dash_engine as quantlib_service
 from src.dash_app.tabs import quantlib_tab
 
 

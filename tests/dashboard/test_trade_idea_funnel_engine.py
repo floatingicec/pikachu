@@ -1,6 +1,6 @@
 import pandas as pd
 
-from src.dashboard.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
+from src.analytics.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
 
 
 def test_enrich_candidates_for_review_scores_and_sorts_pm_queue():

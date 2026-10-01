@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 
 def test_build_auto_curve_sample_data():
-    from src.dashboard.engines.rates_curve_engine import RatesCurveEngine
+    from src.analytics.engines.rates_curve_engine import RatesCurveEngine
     engine = RatesCurveEngine()
     if not engine.ql_available:
         pytest.skip("QuantLib not available")
@@ -16,7 +16,7 @@ def test_build_auto_curve_sample_data():
 
 def test_build_auto_curve_bloomberg_live_no_fallback_msg():
     """When fetch_curve returns data, no fallback_msg is set even if curve build has issues."""
-    from src.dashboard.engines.rates_curve_engine import RatesCurveEngine
+    from src.analytics.engines.rates_curve_engine import RatesCurveEngine
     engine = RatesCurveEngine()
     if not engine.ql_available:
         pytest.skip("QuantLib not available")
@@ -30,7 +30,7 @@ def test_build_auto_curve_bloomberg_live_no_fallback_msg():
 
 
 def test_build_auto_curve_bloomberg_live_fallback():
-    from src.dashboard.engines.rates_curve_engine import RatesCurveEngine
+    from src.analytics.engines.rates_curve_engine import RatesCurveEngine
     engine = RatesCurveEngine()
     if not engine.ql_available:
         pytest.skip("QuantLib not available")
@@ -45,7 +45,7 @@ def test_build_auto_curve_bloomberg_live_fallback():
 
 def test_build_auto_curve_exception_includes_fallback_msg():
     """When an exception occurs, fallback_msg is still present in the error dict."""
-    from src.dashboard.engines.rates_curve_engine import RatesCurveEngine
+    from src.analytics.engines.rates_curve_engine import RatesCurveEngine
     engine = RatesCurveEngine()
     if not engine.ql_available:
         pytest.skip("QuantLib not available")
@@ -58,7 +58,7 @@ def test_build_auto_curve_exception_includes_fallback_msg():
 
 def test_build_auto_curve_quantlib_not_installed():
     """When QuantLib is not installed, fallback_msg should still be returned as None."""
-    from src.dashboard.engines.rates_curve_engine import RatesCurveEngine
+    from src.analytics.engines.rates_curve_engine import RatesCurveEngine
     engine = RatesCurveEngine()
     # Force self.ql_available to False to simulate QuantLib not being installed
     engine.ql_available = False

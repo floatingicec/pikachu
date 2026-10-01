@@ -1,6 +1,6 @@
 import json
 
-from src.dashboard.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
+from src.analytics.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
 from src.dash_app.tabs.backtest_tab import (
     apply_backtest_prefill,
     parse_backtest_prefill,

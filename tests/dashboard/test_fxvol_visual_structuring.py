@@ -6,7 +6,7 @@ from dash import dcc, dash_table
 from plotly.utils import PlotlyJSONEncoder
 
 from src.dash_app.tabs.fxvol_tab import compute_visual_structuring, render_tab_content
-from src.dashboard.engines.fxvol_engine import FxVolEngine
+from src.analytics.engines.fxvol_engine import FxVolEngine
 
 
 def _walk(component):

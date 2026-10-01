@@ -9,7 +9,7 @@ import os
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.append(str(PROJECT_ROOT))
 
-from src.dashboard.equity_tab import find_qlib_models
+from src.dash_app.tabs.equity_tab import find_qlib_models
 
 def test_find_qlib_models_returns_path_list():
     """Test that it returns a list of paths."""

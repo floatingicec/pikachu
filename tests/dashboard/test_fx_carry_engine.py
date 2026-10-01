@@ -1,6 +1,6 @@
 import pytest
 import pandas as pd
-from src.dashboard.engines.fx_carry_engine import FXCarryEngine
+from src.analytics.engines.fx_carry_engine import FXCarryEngine
 
 def test_fx_carry_data_governed_resilience():
     """Verify that FXCarryEngine returns robust G10/EM carry data and computes basket PnL."""

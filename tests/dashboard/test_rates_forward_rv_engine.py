@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from src.dashboard.engines.rates_forward_rv_engine import (
+from src.analytics.engines.rates_forward_rv_engine import (
     compute_rates_forward_rv_matrix,
     RatesForwardRVResult,
 )

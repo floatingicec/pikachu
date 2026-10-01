@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
-from src.dashboard.macro_alert_tab import _get_macro_state, render_radar_chart
+from src.dash_app.tabs.macro_alert_tab import _get_macro_state, render_radar_chart
 
 
 def test_render_radar_chart():
@@ -22,7 +22,7 @@ def test_render_radar_chart():
 def test_get_macro_state_empty():
     import streamlit as st
     st.session_state.clear()
-    with patch("src.dashboard.macro_alert_tab.MacroSurpriseMonitor") as MockMonitor:
+    with patch("src.dash_app.tabs.macro_alert_tab.MacroSurpriseMonitor") as MockMonitor:
         instance = MockMonitor.return_value
         instance.get_composite.return_value = pd.DataFrame()
 
@@ -33,7 +33,7 @@ def test_get_macro_state_empty():
 def test_get_macro_state_with_data():
     import streamlit as st
     st.session_state.clear()
-    with patch("src.dashboard.macro_alert_tab.MacroSurpriseMonitor") as MockMonitor:
+    with patch("src.dash_app.tabs.macro_alert_tab.MacroSurpriseMonitor") as MockMonitor:
         instance = MockMonitor.return_value
         df = pd.DataFrame([
             {

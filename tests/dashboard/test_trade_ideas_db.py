@@ -11,7 +11,7 @@ from src.core.trade_ideas_db import (
     load_action_audit,
     update_action_audit_status,
 )
-from src.dashboard.trade_idea_funnel_tab import CANDIDATE_COLUMNS
+from src.dash_app.tabs.trade_idea_funnel_tab import CANDIDATE_COLUMNS
 
 @pytest.fixture
 def mock_duckdb_con():

@@ -1,6 +1,6 @@
 import inspect
 
-from src.dashboard.engines import portfolio_engine
+from src.analytics.engines import portfolio_engine
 
 
 def test_structural_pricer_receives_portfolio_engine_dao():

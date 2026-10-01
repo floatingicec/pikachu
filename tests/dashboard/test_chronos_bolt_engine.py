@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.dashboard.engines.chronos_bolt_engine import ChronosBoltEngine, CHRONOS_BOLT_MODELS
+from src.analytics.engines.chronos_bolt_engine import ChronosBoltEngine, CHRONOS_BOLT_MODELS
 
 
 @pytest.fixture

@@ -42,27 +42,27 @@ def mock_scanner():
 
 def test_engine_passes_imply_quote(mock_scanner):
     """Engine instantiates ForwardScanner with imply_leg='quote' when passed 'quote'."""
-    from src.dashboard.engines.fx_points_engine import FXPointsEngine
+    from src.analytics.engines.fx_points_engine import FXPointsEngine
     engine = FXPointsEngine()
-    with patch("src.dashboard.engines.fx_points_engine.ForwardScanner", return_value=mock_scanner) as MockFS:
+    with patch("src.analytics.engines.fx_points_engine.ForwardScanner", return_value=mock_scanner) as MockFS:
         _ = engine.get_forward_scanner_analysis("USDCNH", 0.0, 0, imply_leg="quote")
     assert MockFS.call_args.kwargs.get("imply_leg") == "quote"
 
 
 def test_engine_passes_imply_base(mock_scanner):
     """Engine instantiates ForwardScanner with imply_leg='base' when passed 'base'."""
-    from src.dashboard.engines.fx_points_engine import FXPointsEngine
+    from src.analytics.engines.fx_points_engine import FXPointsEngine
     engine = FXPointsEngine()
-    with patch("src.dashboard.engines.fx_points_engine.ForwardScanner", return_value=mock_scanner) as MockFS:
+    with patch("src.analytics.engines.fx_points_engine.ForwardScanner", return_value=mock_scanner) as MockFS:
         _ = engine.get_forward_scanner_analysis("USDCNH", 0.0, 0, imply_leg="base")
     assert MockFS.call_args.kwargs.get("imply_leg") == "base"
 
 
 def test_engine_passes_turn_types(mock_scanner):
     """Engine instantiates ForwardScanner with turn_types when passed."""
-    from src.dashboard.engines.fx_points_engine import FXPointsEngine
+    from src.analytics.engines.fx_points_engine import FXPointsEngine
     engine = FXPointsEngine()
-    with patch("src.dashboard.engines.fx_points_engine.ForwardScanner", return_value=mock_scanner) as MockFS:
+    with patch("src.analytics.engines.fx_points_engine.ForwardScanner", return_value=mock_scanner) as MockFS:
         _ = engine.get_forward_scanner_analysis(
             "USDCNH", 0.0, 0, turn_types=["IMM", "Month-End"]
         )
@@ -71,9 +71,9 @@ def test_engine_passes_turn_types(mock_scanner):
 
 def test_engine_marks_sn_tn_on_rows(mock_scanner):
     """SN/TN/ON rows in the result df should have '*' suffix."""
-    from src.dashboard.engines.fx_points_engine import FXPointsEngine
+    from src.analytics.engines.fx_points_engine import FXPointsEngine
     engine = FXPointsEngine()
-    with patch("src.dashboard.engines.fx_points_engine.ForwardScanner", return_value=mock_scanner):
+    with patch("src.analytics.engines.fx_points_engine.ForwardScanner", return_value=mock_scanner):
         res = engine.get_forward_scanner_analysis("USDCNH", 0.0, 0)
     # Check that the index has been rewritten
     assert "SN*" in res['df_styled'].index or any("SN*" in str(idx) for idx in [res['df_styled'].index])
@@ -81,9 +81,9 @@ def test_engine_marks_sn_tn_on_rows(mock_scanner):
 
 def test_engine_returns_turn_banner(mock_scanner):
     """Engine return dict includes 'turn_banner' key."""
-    from src.dashboard.engines.fx_points_engine import FXPointsEngine
+    from src.analytics.engines.fx_points_engine import FXPointsEngine
     engine = FXPointsEngine()
-    with patch("src.dashboard.engines.fx_points_engine.ForwardScanner", return_value=mock_scanner):
+    with patch("src.analytics.engines.fx_points_engine.ForwardScanner", return_value=mock_scanner):
         res = engine.get_forward_scanner_analysis("USDCNH", 0.0, 0)
     assert "turn_banner" in res
     assert "IMM" in res["turn_banner"]
@@ -91,9 +91,9 @@ def test_engine_returns_turn_banner(mock_scanner):
 
 def test_engine_returns_sn_caption(mock_scanner):
     """Engine return dict includes 'sn_caption' for the Streamlit tab to render."""
-    from src.dashboard.engines.fx_points_engine import FXPointsEngine
+    from src.analytics.engines.fx_points_engine import FXPointsEngine
     engine = FXPointsEngine()
-    with patch("src.dashboard.engines.fx_points_engine.ForwardScanner", return_value=mock_scanner):
+    with patch("src.analytics.engines.fx_points_engine.ForwardScanner", return_value=mock_scanner):
         res = engine.get_forward_scanner_analysis("USDCNH", 0.0, 0)
     assert "sn_caption" in res
     assert "SN" in res["sn_caption"]

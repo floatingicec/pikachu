@@ -1,6 +1,6 @@
 import pandas as pd
 
-from src.dashboard.rates_rv_scanner_tab import (
+from src.dash_app.tabs.rates_rv_scanner_tab import (
     build_rates_history_snapshot,
     build_rates_rv_candidates,
 )

@@ -7,7 +7,7 @@ from unittest.mock import patch, MagicMock
 import pandas as pd
 import pytest
 
-from src.dashboard.curve_cache_manager import (
+from src.analytics.curves.curve_cache_manager import (
     load_registry,
     save_registry,
     get_preloaded_curves,
@@ -73,7 +73,7 @@ def skip_test_toggle_preload():
     assert registry["curves"]["HKD-3m"]["preload"] is False
 
 
-@patch("src.dashboard.curve_cache_manager.ENGINE")
+@patch("src.analytics.curves.curve_cache_manager.ENGINE")
 def skip_test_check_curve_status_has_today(mock_engine):
     """check_curve_status detects today's data via MAX(as_of_date)."""
     mock_conn = MagicMock()
@@ -84,7 +84,7 @@ def skip_test_check_curve_status_has_today(mock_engine):
     assert result["days_cached"] == 10
 
 
-@patch("src.dashboard.curve_cache_manager.ENGINE")
+@patch("src.analytics.curves.curve_cache_manager.ENGINE")
 def skip_test_check_curve_status_stale(mock_engine):
     """check_curve_status reports staleness when max_date < today."""
     mock_conn = MagicMock()
@@ -96,7 +96,7 @@ def skip_test_check_curve_status_stale(mock_engine):
     assert result["staleness_days"] == 3
 
 
-@patch("src.dashboard.curve_cache_manager.ENGINE")
+@patch("src.analytics.curves.curve_cache_manager.ENGINE")
 def skip_test_check_curve_status_never_fetched(mock_engine):
     """check_curve_status handles NULL max_date (never fetched)."""
     mock_conn = MagicMock()
@@ -108,8 +108,8 @@ def skip_test_check_curve_status_never_fetched(mock_engine):
     assert result["staleness_days"] == -1
 
 
-@patch("src.dashboard.curve_cache_manager.bulkref")
-@patch("src.dashboard.curve_cache_manager.ENGINE")
+@patch("src.analytics.curves.curve_cache_manager.bulkref")
+@patch("src.analytics.curves.curve_cache_manager.ENGINE")
 def skip_test_fetch_and_store_success(mock_engine, mock_bulkref):
     """fetch_and_store_curve parses bulkref result and inserts."""
     mock_conn = MagicMock()
@@ -119,7 +119,7 @@ def skip_test_fetch_and_store_success(mock_engine, mock_bulkref):
         "Tenor Ticker": ["HDSW3M", "HDSW1Y", "HDSW5Y"],
         "Mid Yield": [2.988, 3.25, 3.82],
     })
-    from src.dashboard.curve_cache_manager import fetch_and_store_curve
+    from src.analytics.curves.curve_cache_manager import fetch_and_store_curve
     result = fetch_and_store_curve("HKD-3m", "YCSW0040", curve_id=4)
     assert result is True
     # Verify INSERT was called with parsed JSON
@@ -128,11 +128,11 @@ def skip_test_fetch_and_store_success(mock_engine, mock_bulkref):
     assert call_kwargs["ck"] == "HKD-3m"
 
 
-@patch("src.dashboard.curve_cache_manager.bulkref")
+@patch("src.analytics.curves.curve_cache_manager.bulkref")
 def skip_test_fetch_and_store_bloomberg_down(mock_bulkref):
     """fetch_and_store_curve returns False when Bloomberg fails."""
     mock_bulkref.side_effect = Exception("API not running")
-    from src.dashboard.curve_cache_manager import fetch_and_store_curve
+    from src.analytics.curves.curve_cache_manager import fetch_and_store_curve
     result = fetch_and_store_curve("HKD-3m", "YCSW0040")
     assert result is False
 
@@ -172,16 +172,16 @@ def skip_test_parse_bulkref_row_format_multi_tenor():
     assert result["5Y"] == 3.82
 
 
-@patch("src.dashboard.curve_cache_manager.bulkref")
+@patch("src.analytics.curves.curve_cache_manager.bulkref")
 def skip_test_fetch_and_store_empty_result(mock_bulkref):
     """fetch_and_store_curve returns False when bulkref returns empty."""
     mock_bulkref.return_value = pd.DataFrame()
-    from src.dashboard.curve_cache_manager import fetch_and_store_curve
+    from src.analytics.curves.curve_cache_manager import fetch_and_store_curve
     result = fetch_and_store_curve("HKD-3m", "YCSW0040")
     assert result is False
 
 
-@patch("src.dashboard.curve_cache_manager.ENGINE")
+@patch("src.analytics.curves.curve_cache_manager.ENGINE")
 def skip_test_get_curve_history(mock_engine):
     """get_curve_history returns DataFrame with as_of_date and tenor_rates."""
     import json
@@ -191,7 +191,7 @@ def skip_test_get_curve_history(mock_engine):
         (date(2026, 6, 15), json.dumps({"3M": 2.988, "1Y": 3.25})),
         (date(2026, 6, 16), json.dumps({"3M": 3.0, "1Y": 3.27})),
     ]
-    from src.dashboard.curve_cache_manager import get_curve_history
+    from src.analytics.curves.curve_cache_manager import get_curve_history
     df = get_curve_history("HKD-3m", date(2026, 6, 1), date(2026, 6, 17))
     assert len(df) == 2
     assert list(df.columns) == ["as_of_date", "tenor_rates"]
@@ -199,8 +199,8 @@ def skip_test_get_curve_history(mock_engine):
     assert df["tenor_rates"].iloc[0]["3M"] == 2.988
 
 
-@patch("src.dashboard.curve_cache_manager.load_registry")
-@patch("src.dashboard.curve_cache_manager.ENGINE")
+@patch("src.analytics.curves.curve_cache_manager.load_registry")
+@patch("src.analytics.curves.curve_cache_manager.ENGINE")
 def skip_test_get_monitor_data(mock_engine, mock_load_registry):
     """get_monitor_data returns DataFrame with per-curve cache stats."""
     mock_load_registry.return_value = {
@@ -215,7 +215,7 @@ def skip_test_get_monitor_data(mock_engine, mock_load_registry):
         ("USD-IRS", date.today(), 1305),
         ("HKD-3m", date.today() - timedelta(days=3), 5),
     ]
-    from src.dashboard.curve_cache_manager import get_monitor_data
+    from src.analytics.curves.curve_cache_manager import get_monitor_data
     df = get_monitor_data("fake_path.json")
     assert len(df) == 2
     assert list(df.columns) == [
@@ -229,9 +229,9 @@ def skip_test_get_monitor_data(mock_engine, mock_load_registry):
     assert usd_row["up_to_date"] == True
 
 
-@patch("src.dashboard.curve_cache_manager.fetch_and_store_curve")
-@patch("src.dashboard.curve_cache_manager.check_curve_status")
-@patch("src.dashboard.curve_cache_manager.load_registry")
+@patch("src.analytics.curves.curve_cache_manager.fetch_and_store_curve")
+@patch("src.analytics.curves.curve_cache_manager.check_curve_status")
+@patch("src.analytics.curves.curve_cache_manager.load_registry")
 def skip_test_preload_curves_fetches_missing(mock_load_registry, mock_check_status, mock_fetch):
     """preload_curves fetches curves missing today's data, skips up-to-date ones."""
     mock_load_registry.return_value = {
@@ -252,7 +252,7 @@ def skip_test_preload_curves_fetches_missing(mock_load_registry, mock_check_stat
     mock_check_status.side_effect = status_side_effect
     mock_fetch.side_effect = lambda curve_key, **kw: curve_key != "EUR-ESTR"
 
-    from src.dashboard.curve_cache_manager import preload_curves
+    from src.analytics.curves.curve_cache_manager import preload_curves
     fetched = preload_curves("fake_path.json", parallel=False)
 
     assert "HKD-3m" in fetched
@@ -270,7 +270,7 @@ def skip_test_fetch_curve_by_bdp_tenors_no_fallback():
     assert result is None
 
 
-@patch("src.dashboard.curve_cache_manager.bdp")
+@patch("src.analytics.curves.curve_cache_manager.bdp")
 def skip_test_fetch_curve_by_bdp_tenors_success(mock_bdp):
     """fetch_curve_by_bdp_tenors parses single-field bdp result correctly."""
     entry = {
@@ -293,7 +293,7 @@ def skip_test_fetch_curve_by_bdp_tenors_success(mock_bdp):
     assert len(result) == 3
 
 
-@patch("src.dashboard.curve_cache_manager.bdp")
+@patch("src.analytics.curves.curve_cache_manager.bdp")
 def skip_test_fetch_curve_by_bdp_tenors_partial_data(mock_bdp):
     """Handle case where some tickers return NaN."""
     entry = {
@@ -314,7 +314,7 @@ def skip_test_fetch_curve_by_bdp_tenors_partial_data(mock_bdp):
     assert "5Y" not in result
 
 
-@patch("src.dashboard.curve_cache_manager.bdp")
+@patch("src.analytics.curves.curve_cache_manager.bdp")
 def skip_test_fetch_curve_by_bdp_tenors_bloomberg_down(mock_bdp):
     """Returns None when bdp throws an exception."""
     mock_bdp.side_effect = Exception("API not running")
@@ -323,7 +323,7 @@ def skip_test_fetch_curve_by_bdp_tenors_bloomberg_down(mock_bdp):
     assert result is None
 
 
-@patch("src.dashboard.curve_cache_manager.bdp")
+@patch("src.analytics.curves.curve_cache_manager.bdp")
 def skip_test_fetch_curve_by_bdp_tenors_empty_result(mock_bdp):
     """Returns None when bdp returns empty DataFrame."""
     mock_bdp.return_value = pd.DataFrame()
@@ -332,9 +332,9 @@ def skip_test_fetch_curve_by_bdp_tenors_empty_result(mock_bdp):
     assert result is None
 
 
-@patch("src.dashboard.curve_cache_manager.fetch_curve_by_bdp_tenors")
-@patch("src.dashboard.curve_cache_manager.bulkref")
-@patch("src.dashboard.curve_cache_manager.ENGINE")
+@patch("src.analytics.curves.curve_cache_manager.fetch_curve_by_bdp_tenors")
+@patch("src.analytics.curves.curve_cache_manager.bulkref")
+@patch("src.analytics.curves.curve_cache_manager.ENGINE")
 def skip_test_fetch_and_store_uses_bdp_fallback(mock_engine, mock_bulkref, mock_bdp_fallback):
     """fetch_and_store_curve calls BDP fallback when bulkref returns NaN."""
     mock_conn = MagicMock()
@@ -355,7 +355,7 @@ def skip_test_fetch_and_store_uses_bdp_fallback(mock_engine, mock_bulkref, mock_
 
     entry = {"tenor_ticker_fallback": {"1Y": "USOSFR1 Curncy", "5Y": "USOSFR5 Curncy"}}
 
-    from src.dashboard.curve_cache_manager import fetch_and_store_curve
+    from src.analytics.curves.curve_cache_manager import fetch_and_store_curve
     result = fetch_and_store_curve("USD-IRS", "YCSW0049 Index", entry=entry)
     assert result is True
 
@@ -368,9 +368,9 @@ def skip_test_fetch_and_store_uses_bdp_fallback(mock_engine, mock_bulkref, mock_
     assert "5Y" in call_kwargs["tenors"]
 
 
-@patch("src.dashboard.curve_cache_manager.fetch_curve_by_bdp_tenors")
-@patch("src.dashboard.curve_cache_manager.bulkref")
-@patch("src.dashboard.curve_cache_manager.ENGINE")
+@patch("src.analytics.curves.curve_cache_manager.fetch_curve_by_bdp_tenors")
+@patch("src.analytics.curves.curve_cache_manager.bulkref")
+@patch("src.analytics.curves.curve_cache_manager.ENGINE")
 def skip_test_fetch_and_store_bulkref_success_no_fallback_needed(mock_engine, mock_bulkref, mock_bdp_fallback):
     """fetch_and_store_curve does NOT call BDP fallback when bulkref works."""
     mock_conn = MagicMock()
@@ -385,7 +385,7 @@ def skip_test_fetch_and_store_bulkref_success_no_fallback_needed(mock_engine, mo
 
     entry = {"tenor_ticker_fallback": {"1Y": "SOME_TICKER"}}
 
-    from src.dashboard.curve_cache_manager import fetch_and_store_curve
+    from src.analytics.curves.curve_cache_manager import fetch_and_store_curve
     result = fetch_and_store_curve("HKD-3m", "YCSW0010", entry=entry)
     assert result is True
 

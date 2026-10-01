@@ -2,7 +2,7 @@ from datetime import date
 
 import pandas as pd
 
-from src.dashboard.curve_hub_fx_forwards_adapter import (
+from src.analytics.curves.curve_hub_fx_forwards_adapter import (
     FxForwardsCurveHubAdapter,
     _forward_tenor_years,
 )

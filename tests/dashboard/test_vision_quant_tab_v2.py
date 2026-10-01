@@ -1,6 +1,6 @@
 ﻿import pytest
 from unittest.mock import MagicMock, patch
-from src.dashboard.vision_quant_tab import VisionQuantEngine
+from src.dash_app.tabs.vision_quant_tab import VisionQuantEngine
 
 @pytest.fixture
 def mock_dao():

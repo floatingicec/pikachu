@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import pandas as pd
 import pytest
 
-from src.dashboard.engines.trade_expression_engine import TradeExpressionEngine
+from src.analytics.engines.trade_expression_engine import TradeExpressionEngine
 from src.data.access import DataResult, DataStatus
 
 

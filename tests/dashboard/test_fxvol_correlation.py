@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from src.dashboard.fxvol_correlation import compute_corr_matrix
+from src.analytics.fxvol_correlation import compute_corr_matrix
 
 
 def _make_series(n: int = 252, seed: int = 42, name: str = "X") -> pd.Series:
@@ -62,7 +62,7 @@ class TestComputeCorrMatrix:
 class TestSeriesBuilders:
     def test_rv_series_returns_one_per_pair(self):
         """_rv_series pulls 1M realized vol from cached_fetch_realized_vol."""
-        from src.dashboard.fxvol_correlation import _rv_series
+        from src.analytics.fxvol_correlation import _rv_series
         from unittest.mock import patch
 
         fake_df = pd.DataFrame(
@@ -70,7 +70,7 @@ class TestSeriesBuilders:
             index=pd.date_range("2025-01-01", periods=2, freq="B"),
         )
 
-        with patch("src.dashboard.fxvol_tab.cached_fetch_realized_vol",
+        with patch("src.dash_app.tabs.fxvol_tab.cached_fetch_realized_vol",
                    return_value={1: fake_df}):
             result = _rv_series(["EURUSD", "USDJPY"], 252)
 
@@ -78,7 +78,7 @@ class TestSeriesBuilders:
         assert isinstance(result["EURUSD"], pd.Series)
 
     def test_iv_series_filters_by_tenor(self):
-        from src.dashboard.fxvol_correlation import _iv_series
+        from src.analytics.fxvol_correlation import _iv_series
         from unittest.mock import patch
 
         fake_df = pd.DataFrame(
@@ -86,7 +86,7 @@ class TestSeriesBuilders:
             index=pd.date_range("2025-01-01", periods=2, freq="B"),
         )
 
-        with patch("src.dashboard.fxvol_tab.cached_fetch_implied_vol",
+        with patch("src.dash_app.tabs.fxvol_tab.cached_fetch_implied_vol",
                    return_value={3: fake_df}):
             result = _iv_series(["EURUSD"], tenor=3, lookback=252)
 
@@ -94,7 +94,7 @@ class TestSeriesBuilders:
         assert isinstance(result["EURUSD"], pd.Series)
 
     def test_spot_series_fetches_pair_prices(self):
-        from src.dashboard.fxvol_correlation import _spot_series
+        from src.analytics.fxvol_correlation import _spot_series
         from unittest.mock import patch, MagicMock
 
         fake_spot = pd.DataFrame(
@@ -111,7 +111,7 @@ class TestSeriesBuilders:
         assert result["EURUSD"].iloc[-1] == 1.2
 
     def test_fwdvol_series_keys_are_pair_tenor(self):
-        from src.dashboard.fxvol_correlation import _fwdvol_series
+        from src.analytics.fxvol_correlation import _fwdvol_series
         from unittest.mock import patch, MagicMock
 
         # mocked curve df has one row per (pair, tenor) combo
@@ -133,7 +133,7 @@ class TestSeriesBuilders:
                                        "USDJPY_1M", "USDJPY_3M"}
 
     def test_cross_uni_series_unions_two_lists(self):
-        from src.dashboard.fxvol_correlation import _cross_uni_series
+        from src.analytics.fxvol_correlation import _cross_uni_series
         from unittest.mock import patch
 
         fake_df_a = pd.DataFrame(
@@ -148,7 +148,7 @@ class TestSeriesBuilders:
         def side_effect(pairs, *args, **kwargs):
             return {1: fake_df_a if "EURUSD" in pairs else fake_df_b}
 
-        with patch("src.dashboard.fxvol_tab.cached_fetch_realized_vol",
+        with patch("src.dash_app.tabs.fxvol_tab.cached_fetch_realized_vol",
                    side_effect=side_effect):
             result = _cross_uni_series(["EURUSD"], ["USDCNH"], 252)
 
@@ -157,7 +157,7 @@ class TestSeriesBuilders:
 
 class TestComputeImpliedCorrelation:
     def test_triangulates_cross_pair_and_returns_implied_matrix(self):
-        from src.dashboard.fxvol_correlation import compute_implied_correlation
+        from src.analytics.fxvol_correlation import compute_implied_correlation
         from unittest.mock import patch
 
         dates = pd.date_range("2025-01-01", periods=260, freq="B")
@@ -178,8 +178,8 @@ class TestComputeImpliedCorrelation:
             index=dates,
         )
 
-        with patch("src.dashboard.fxvol_tab.cached_fetch_implied_vol", return_value={3: iv}), \
-             patch("src.dashboard.fxvol_tab.cached_fetch_realized_vol", return_value={1: rv}):
+        with patch("src.dash_app.tabs.fxvol_tab.cached_fetch_implied_vol", return_value={3: iv}), \
+             patch("src.dash_app.tabs.fxvol_tab.cached_fetch_realized_vol", return_value={1: rv}):
             df_long, df_implied, df_spread, hist_series = compute_implied_correlation(
                 ["EURUSD", "USDJPY"],
                 base_ccy="USD",

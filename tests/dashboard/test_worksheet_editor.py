@@ -1,4 +1,4 @@
-from src.dashboard.utils import WORKSHEET_TRANSFORM_OPTIONS, worksheet_transform_options_for
+from src.dash_app.utils import WORKSHEET_TRANSFORM_OPTIONS, worksheet_transform_options_for
 
 
 def test_worksheet_transform_options_cover_existing_china_macro_fields():

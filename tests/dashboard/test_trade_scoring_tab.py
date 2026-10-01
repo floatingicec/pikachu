@@ -1,6 +1,6 @@
 # tests/dashboard/test_trade_scoring_tab.py
 import pytest
-from src.dashboard.trade_scoring_tab import UNIVERSE_PRESETS, render_trade_scoring_tab
+from src.dash_app.tabs.trade_scoring_tab import UNIVERSE_PRESETS, render_trade_scoring_tab
 from src.strategies.trade_scoring_engine import TradeScoringWeights
 
 

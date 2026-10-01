@@ -7,8 +7,8 @@ import pandas as pd
 import pytest
 
 from src.data.access import AccessPolicy, DataResult, DataStatus, DataUnavailableError
-from src.dashboard import dao_views
-from src.dashboard.engines import idea_engine, quantlib_dash_engine
+from src.analytics import dao_views
+from src.analytics.engines import idea_engine, quantlib_dash_engine
 from src.dash_app.tabs import quantamental_tab, variable_workshop_tab, vol_lab_tab
 
 

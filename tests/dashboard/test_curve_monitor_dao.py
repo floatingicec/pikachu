@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from src.dashboard.curve_cache_manager import (
+from src.analytics.curves.curve_cache_manager import (
     get_monitor_data,
     refresh_preloaded_curves,
 )
@@ -60,7 +60,7 @@ def test_monitor_status_requires_usable_dao_stats(monkeypatch):
         )
     )
     monkeypatch.setattr(
-        "src.dashboard.curve_cache_manager.load_registry",
+        "src.analytics.curves.curve_cache_manager.load_registry",
         lambda _path: _registry(),
     )
 
@@ -79,7 +79,7 @@ def test_monitor_status_does_not_turn_dao_outage_into_never_fetched(monkeypatch)
         )
     )
     monkeypatch.setattr(
-        "src.dashboard.curve_cache_manager.load_registry",
+        "src.analytics.curves.curve_cache_manager.load_registry",
         lambda _path: _registry(),
     )
 
@@ -100,7 +100,7 @@ def test_curve_refresh_is_submitted_as_governed_dao_job(monkeypatch):
         )
     )
     monkeypatch.setattr(
-        "src.dashboard.curve_cache_manager.load_registry",
+        "src.analytics.curves.curve_cache_manager.load_registry",
         lambda _path: _registry(),
     )
 
@@ -117,7 +117,7 @@ def test_curve_refresh_is_submitted_as_governed_dao_job(monkeypatch):
 
 
 def test_curve_cache_manager_has_no_direct_provider_boundary():
-    from src.dashboard import curve_cache_manager
+    from src.analytics.curves import curve_cache_manager
 
     source = inspect.getsource(curve_cache_manager)
     tree = ast.parse(source)

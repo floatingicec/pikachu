@@ -1,18 +1,18 @@
 import pytest
 import pandas as pd
 from unittest.mock import MagicMock, patch, ANY
-from src.dashboard.equity_tab import render_china_edb_tab
+from src.dash_app.tabs.equity_tab import render_china_edb_tab
 
 # Mock the dao and streamlit
 @pytest.fixture
 def mock_dao():
-    with patch('src.dashboard.equity_tab.dao') as mocked_dao:
+    with patch('src.dash_app.tabs.equity_tab.dao') as mocked_dao:
         mocked_dao.market.history = MagicMock()
         yield mocked_dao
 
 @pytest.fixture
 def mock_st():
-    with patch('src.dashboard.equity_tab.st') as mocked_st:
+    with patch('src.dash_app.tabs.equity_tab.st') as mocked_st:
         # Mock streamlit widgets
         mocked_st.radio.return_value = "Stock Connect Flows"
         mocked_st.columns.return_value = (MagicMock(), MagicMock())
@@ -44,7 +44,7 @@ def test_render_china_edb_tab_handles_empty_data(mock_dao, mock_st):
 
 
 def test_load_equity_definitions_handles_data_result():
-    from src.dashboard.equity_tab import load_equity_definitions
+    from src.dash_app.tabs.equity_tab import load_equity_definitions
     from src.data.access.types import DataResult, DataStatus
     from src.data import dao
     fake_res = DataResult(data={"waterfall": ["SPY", "AAPL"], "treemap": ["MSFT"]}, status=DataStatus.VALID)

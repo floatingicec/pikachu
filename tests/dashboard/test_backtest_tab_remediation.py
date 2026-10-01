@@ -1,7 +1,7 @@
 import pytest
 import pandas as pd
 from datetime import date
-from src.dashboard.backtest_tab import render_backtest_tab
+from src.dash_app.tabs.backtest_tab import render_backtest_tab
 from unittest.mock import MagicMock, patch
 
 def test_backtest_tab_initialization():

@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.dashboard.engines.fx_scanner_engine import (
+from src.analytics.engines.fx_scanner_engine import (
     DEFAULT_FX_PAIRS,
     FXScannerEngine,
     FXScanResult,
@@ -94,7 +94,7 @@ def test_fx_scanner_xbbg_facade_bdp_fixing_fallback(mock_dao):
     mock_dao.market.history.return_value = res_mock
 
     # Mock xbbg / api_bloomberg.bdp returning official PBOC fixing
-    with patch("src.dashboard.engines.fx_scanner_engine.fetch_live_fixing_via_bdp") as mock_bdp:
+    with patch("src.analytics.engines.fx_scanner_engine.fetch_live_fixing_via_bdp") as mock_bdp:
         mock_bdp.return_value = 7.1850
 
         engine = FXScannerEngine(data_access=mock_dao)

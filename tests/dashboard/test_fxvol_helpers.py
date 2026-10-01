@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 from unittest.mock import patch, MagicMock
-from src.dashboard.fxvol_helpers import format_dataframe
+from src.analytics.fxvol_helpers import format_dataframe
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ class TestStyledMetricRow:
     @patch("streamlit.metric")
     @patch("streamlit.columns")
     def test_creates_one_metric_per_tuple(self, mock_columns, mock_metric):
-        from src.dashboard.fxvol_helpers import styled_metric_row
+        from src.analytics.fxvol_helpers import styled_metric_row
         mock_columns.return_value = [MagicMock() for _ in range(4)]
         metrics = [
             ("Label 1", "100", "+5%", [1, 2, 3, 4]),
@@ -57,7 +57,7 @@ class TestStyledMetricRow:
     @patch("streamlit.metric")
     @patch("streamlit.columns")
     def test_sparkline_passed_as_chart_data(self, mock_columns, mock_metric):
-        from src.dashboard.fxvol_helpers import styled_metric_row
+        from src.analytics.fxvol_helpers import styled_metric_row
         mock_columns.return_value = [MagicMock()]
         series = [10, 12, 15, 18]
         styled_metric_row([("Label", "100", None, series)], columns=1)
@@ -69,7 +69,7 @@ class TestStyledMetricRow:
     @patch("streamlit.metric")
     @patch("streamlit.columns")
     def test_no_sparkline_when_series_none(self, mock_columns, mock_metric):
-        from src.dashboard.fxvol_helpers import styled_metric_row
+        from src.analytics.fxvol_helpers import styled_metric_row
         mock_columns.return_value = [MagicMock()]
         styled_metric_row([("Label", "100", None, None)], columns=1)
         call_kwargs = mock_metric.call_args.kwargs
@@ -80,7 +80,7 @@ class TestRenderPanel:
     @patch("streamlit.error")
     @patch("streamlit.status")
     def test_calls_render_fn_on_success(self, mock_status, mock_error, mock_exception):
-        from src.dashboard.fxvol_helpers import render_panel
+        from src.analytics.fxvol_helpers import render_panel
         import pandas as pd
 
         ctx = MagicMock()
@@ -104,7 +104,7 @@ class TestRenderPanel:
     def test_shows_warning_on_empty_result(
         self, mock_status, mock_warning, mock_error, mock_exception
     ):
-        from src.dashboard.fxvol_helpers import render_panel
+        from src.analytics.fxvol_helpers import render_panel
         ctx = MagicMock()
         ctx.__enter__ = MagicMock(return_value=ctx)
         ctx.__exit__ = MagicMock(return_value=False)
@@ -125,7 +125,7 @@ class TestRenderPanel:
     def test_shows_exception_on_compute_error(
         self, mock_status, mock_error, mock_exception
     ):
-        from src.dashboard.fxvol_helpers import render_panel
+        from src.analytics.fxvol_helpers import render_panel
         ctx = MagicMock()
         ctx.__enter__ = MagicMock(return_value=ctx)
         ctx.__exit__ = MagicMock(return_value=False)

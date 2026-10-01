@@ -1,10 +1,10 @@
 import importlib
 from datetime import date
 
-from src.dashboard.curve_hub_models import HubAssetCapabilities, HubRecord, HubSnapshot
+from src.analytics.curves.curve_hub_models import HubAssetCapabilities, HubRecord, HubSnapshot
 
 
-hub = importlib.import_module("src.dashboard.curve_hub_tab")
+hub = importlib.import_module("src.dash_app.tabs.curve_hub_tab")
 
 
 class DummyRatesAdapter:

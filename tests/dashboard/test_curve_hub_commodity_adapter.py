@@ -2,7 +2,7 @@ from datetime import date
 
 import pandas as pd
 
-from src.dashboard.curve_hub_commodity_adapter import (
+from src.analytics.curves.curve_hub_commodity_adapter import (
     CommodityCurveHubAdapter,
     _contract_sort_value,
 )

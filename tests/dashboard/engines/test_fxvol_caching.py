@@ -2,7 +2,7 @@ import os
 import time
 import pytest
 import pandas as pd
-from src.dashboard.engines.fxvol_engine import FxVolEngine
+from src.analytics.engines.fxvol_engine import FxVolEngine
 
 def test_fxvol_surface_caching():
     engine = FxVolEngine()

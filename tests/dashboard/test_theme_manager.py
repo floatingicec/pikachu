@@ -1,4 +1,4 @@
-from src.dashboard.theme_manager import THEMES, build_theme_css, get_theme_names
+from src.dash_app.utils.theme_manager import THEMES, build_theme_css, get_theme_names
 
 
 def _hex_to_rgb(value: str) -> tuple[float, float, float]:

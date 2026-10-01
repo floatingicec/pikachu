@@ -7,7 +7,7 @@ def test_trade_idea_funnel_imports_without_streamlit_runtime_startup():
         [
             sys.executable,
             "-c",
-            "import src.dashboard.trade_idea_funnel_tab; print('import-ok')",
+            "import src.dash_app.tabs.trade_idea_funnel_tab; print('import-ok')",
         ],
         capture_output=True,
         text=True,

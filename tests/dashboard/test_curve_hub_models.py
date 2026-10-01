@@ -2,13 +2,13 @@ from datetime import date
 
 import pytest
 
-from src.dashboard.curve_hub_models import (
+from src.analytics.curves.curve_hub_models import (
     HubAssetCapabilities,
     HubRecord,
     HubSnapshot,
     build_snapshot_frame,
 )
-from src.dashboard.curve_hub_renderers import (
+from src.dash_app.components.curve_hub_renderers import (
     build_snapshot_chart,
     normalized_snapshot_meta,
 )

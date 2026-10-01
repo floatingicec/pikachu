@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from src.dashboard.engines.momentum_crossover_engine import (
+from src.analytics.engines.momentum_crossover_engine import (
     compute_momentum_crossover_matrix,
     MomentumCrossoverResult,
 )

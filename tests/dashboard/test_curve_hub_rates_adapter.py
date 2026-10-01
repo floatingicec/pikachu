@@ -1,7 +1,7 @@
 from datetime import date
 
-from src.dashboard.curve_hub_models import HubSnapshot
-from src.dashboard.curve_hub_rates_adapter import RatesCurveHubAdapter
+from src.analytics.curves.curve_hub_models import HubSnapshot
+from src.analytics.curves.curve_hub_rates_adapter import RatesCurveHubAdapter
 
 
 class FakeStreamlit:
@@ -74,16 +74,16 @@ def skip_test_rates_selection_actions_show_current_curve_fetch(monkeypatch):
     fake_st = FakeStreamlit()
     adapter = RatesCurveHubAdapter()
 
-    monkeypatch.setattr("src.dashboard.curve_hub_rates_adapter.st", fake_st)
+    monkeypatch.setattr("src.analytics.curves.curve_hub_rates_adapter.st", fake_st)
     monkeypatch.setattr(
-        "src.dashboard.curve_hub_rates_adapter.check_curve_status",
+        "src.analytics.curves.curve_hub_rates_adapter.check_curve_status",
         lambda curve_key: {
             "has_today": False,
             "max_date": date(2026, 7, 3),
             "days_cached": 12,
         },
     )
-    monkeypatch.setattr("src.dashboard.curve_hub_rates_adapter.date", type("FixedDate", (), {"today": staticmethod(lambda: date(2026, 7, 4))}))
+    monkeypatch.setattr("src.analytics.curves.curve_hub_rates_adapter.date", type("FixedDate", (), {"today": staticmethod(lambda: date(2026, 7, 4))}))
 
     adapter.render_selection_actions(
         {
@@ -108,15 +108,15 @@ def skip_test_render_view_uses_registry_fallback_tickers_when_live_map_missing(m
     fake_st = FakeStreamlit()
     adapter = RatesCurveHubAdapter()
 
-    monkeypatch.setattr("src.dashboard.curve_hub_rates_adapter.st", fake_st)
+    monkeypatch.setattr("src.analytics.curves.curve_hub_rates_adapter.st", fake_st)
     monkeypatch.setattr(adapter, "load_snapshot", lambda *args, **kwargs: _snapshot())
-    monkeypatch.setattr("src.dashboard.curve_hub_rates_adapter.fetch_curve_tenor_tickers", lambda ticker: None)
+    monkeypatch.setattr("src.analytics.curves.curve_hub_rates_adapter.fetch_curve_tenor_tickers", lambda ticker: None)
     monkeypatch.setattr(
-        "src.dashboard.curve_hub_rates_adapter.load_registry",
+        "src.analytics.curves.curve_hub_rates_adapter.load_registry",
         lambda: {"curves": {"USD-IRS": {"tenor_ticker_fallback": {"1Y": "USSW1 Curncy", "2Y": "USSW2 Curncy"}}}},
     )
-    monkeypatch.setattr("src.dashboard.curve_hub_rates_adapter._render_meta_strip", lambda *args, **kwargs: None)
-    monkeypatch.setattr("src.dashboard.curve_hub_rates_adapter.st.selectbox", lambda *args, **kwargs: "2026-07-04")
+    monkeypatch.setattr("src.analytics.curves.curve_hub_rates_adapter._render_meta_strip", lambda *args, **kwargs: None)
+    monkeypatch.setattr("src.analytics.curves.curve_hub_rates_adapter.st.selectbox", lambda *args, **kwargs: "2026-07-04")
 
     adapter.render_view("USD-IRS", {"2026-07-04": date(2026, 7, 4)}, "2026-07-04")
 
@@ -130,12 +130,12 @@ def skip_test_render_view_drops_blank_ticker_column_when_no_ticker_map(monkeypat
     fake_st = FakeStreamlit()
     adapter = RatesCurveHubAdapter()
 
-    monkeypatch.setattr("src.dashboard.curve_hub_rates_adapter.st", fake_st)
+    monkeypatch.setattr("src.analytics.curves.curve_hub_rates_adapter.st", fake_st)
     monkeypatch.setattr(adapter, "load_snapshot", lambda *args, **kwargs: _snapshot())
-    monkeypatch.setattr("src.dashboard.curve_hub_rates_adapter.fetch_curve_tenor_tickers", lambda ticker: None)
-    monkeypatch.setattr("src.dashboard.curve_hub_rates_adapter.load_registry", lambda: {"curves": {}})
-    monkeypatch.setattr("src.dashboard.curve_hub_rates_adapter._render_meta_strip", lambda *args, **kwargs: None)
-    monkeypatch.setattr("src.dashboard.curve_hub_rates_adapter.st.selectbox", lambda *args, **kwargs: "2026-07-04")
+    monkeypatch.setattr("src.analytics.curves.curve_hub_rates_adapter.fetch_curve_tenor_tickers", lambda ticker: None)
+    monkeypatch.setattr("src.analytics.curves.curve_hub_rates_adapter.load_registry", lambda: {"curves": {}})
+    monkeypatch.setattr("src.analytics.curves.curve_hub_rates_adapter._render_meta_strip", lambda *args, **kwargs: None)
+    monkeypatch.setattr("src.analytics.curves.curve_hub_rates_adapter.st.selectbox", lambda *args, **kwargs: "2026-07-04")
 
     adapter.render_view("USD-IRS", {"2026-07-04": date(2026, 7, 4)}, "2026-07-04")
 

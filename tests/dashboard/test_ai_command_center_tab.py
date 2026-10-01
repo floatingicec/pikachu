@@ -1,4 +1,4 @@
-from src.dashboard.ai_command_center_tab import (
+from src.dash_app.tabs.ai_command_center_tab import (
     ai_committee_presets,
     ai_tool_catalog,
     build_agentic_workflow_record,

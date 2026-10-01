@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import json
 import time
 from playwright.async_api import async_playwright
@@ -94,7 +94,8 @@ async def run_audit():
                     "elapsed": round(time.time() - t0, 2), "charts": charts,
                     "tables": tables, "buttons": buttons, "sample": sample
                 })
-                print(f"[{status}] {t_name:32} ({t_path:20}) | {round(time.time() - t0, 2)}s | charts:{charts} tbls:{tables} btns:{buttons} | {sample[:60]}")
+                safe_sample = sample[:60].encode("ascii", errors="replace").decode("ascii")
+                print(f"[{status}] {t_name:32} ({t_path:20}) | {round(time.time() - t0, 2)}s | charts:{charts} tbls:{tables} btns:{buttons} | {safe_sample}")
             except Exception as e:
                 results.append({"tab": t_name, "path": t_path, "status": "FAIL", "error": str(e)})
                 print(f"[FAIL] {t_name:32} ({t_path:20}) | EXCEPTION: {e}")

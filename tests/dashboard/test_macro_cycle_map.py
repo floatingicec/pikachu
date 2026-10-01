@@ -3,7 +3,7 @@ import pandas as pd
 from dash import dash_table, dcc
 
 from src.dash_app.tabs import macro_monitor_tab
-from src.dashboard.engines.macro_monitor_engine import MacroMonitorEngine
+from src.analytics.engines.macro_monitor_engine import MacroMonitorEngine
 
 
 def test_build_cycle_map_scores_multiple_marks_style_cycles():

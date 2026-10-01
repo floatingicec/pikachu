@@ -2,7 +2,7 @@ import importlib
 
 
 def test_trade_expression_section_routes_to_renderer(monkeypatch):
-    pikachu = importlib.import_module("src.dashboard.pikachu")
+    pikachu = importlib.import_module("pikachu_dash")
 
     calls = []
     monkeypatch.setattr(
@@ -17,7 +17,7 @@ def test_trade_expression_section_routes_to_renderer(monkeypatch):
 
 
 def test_ai_command_center_section_routes_to_renderer(monkeypatch):
-    pikachu = importlib.import_module("src.dashboard.pikachu")
+    pikachu = importlib.import_module("pikachu_dash")
 
     calls = []
     monkeypatch.setattr(
@@ -33,7 +33,7 @@ def test_ai_command_center_section_routes_to_renderer(monkeypatch):
 
 
 def test_ai_reference_library_section_routes_to_renderer(monkeypatch):
-    pikachu = importlib.import_module("src.dashboard.pikachu")
+    pikachu = importlib.import_module("pikachu_dash")
 
     calls = []
     monkeypatch.setattr(
