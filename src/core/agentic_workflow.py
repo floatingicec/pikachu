@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -69,6 +70,182 @@ _WORKFLOW_STAGES: tuple[dict[str, Any], ...] = (
 def agentic_workflow_stages() -> list[dict[str, Any]]:
     """Return the ordered agentic workflow stage definitions."""
     return [dict(stage) for stage in _WORKFLOW_STAGES]
+
+
+_TOOL_CATALOG: tuple[dict[str, str], ...] = (
+    {
+        "id": "llm_agent",
+        "route": "llm",
+        "name": "LLM Assistant",
+        "purpose": "Tool-aware market, macro, portfolio, and workflow reasoning.",
+        "asset_classes": "FX, Rates, Equities, Commodities, Macro",
+        "handoff": "Research note, tool trace, and next-step recommendation.",
+    },
+    {
+        "id": "kronos_forecast",
+        "route": "kronos",
+        "name": "Kronos Forecast",
+        "purpose": "Foundation-model price-path forecast from OHLC history.",
+        "asset_classes": "FX, Equities, Futures",
+        "handoff": "Directional path and projected range for scenario design.",
+    },
+    {
+        "id": "quantamental",
+        "route": "quantamental",
+        "name": "Quantamental",
+        "purpose": "Macro betas, nowcast framing, and cross-sectional ranking.",
+        "asset_classes": "Macro, Rates, FX, Equities",
+        "handoff": "Evidence package for candidate screening.",
+    },
+    {
+        "id": "obsidian_vault",
+        "route": "obsidian",
+        "name": "Obsidian Vault",
+        "purpose": "Read-only research note retrieval and thematic recall.",
+        "asset_classes": "Research Memory",
+        "handoff": "Linked notes and thesis evidence.",
+    },
+    {
+        "id": "rates_rv_scanner",
+        "route": "rates",
+        "name": "Rates RV Scanner",
+        "purpose": "Rates dislocation, curve, carry, and roll-down evidence.",
+        "asset_classes": "Rates",
+        "handoff": "Candidate rates trades for the idea funnel.",
+    },
+    {
+        "id": "fx_trade_scanner",
+        "route": "trade_scanner",
+        "name": "FX Trade Scanner",
+        "purpose": "FX carry, forward-value, and signal initiation evidence.",
+        "asset_classes": "FX",
+        "handoff": "Candidate FX trades for the idea funnel.",
+    },
+    {
+        "id": "riskv_review",
+        "route": "riskv",
+        "name": "RiskV",
+        "purpose": "Pre-trade relative value, carry, bucket risk, and what-if review.",
+        "asset_classes": "Cross-Asset",
+        "handoff": "Risk review before scenario or expression selection.",
+    },
+)
+
+_COMMITTEE_PRESETS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "macro_rates_fx_desk",
+        "name": "Macro Rates FX Desk",
+        "brief": "Convert macro context into FX, rates, and curve-expression trade candidates.",
+        "tool_ids": ["llm_agent", "quantamental", "rates_rv_scanner", "fx_trade_scanner", "riskv_review"],
+        "outputs": "Candidate trades, evidence summary, invalidation levels, and staging path.",
+    },
+    {
+        "id": "g10_policy_decoupling",
+        "name": "G10 Policy Decoupling Desk",
+        "brief": "Monetary policy divergence tracking: Fed rate cut repricing vs ECB hold & BOJ normalization (Long EURUSD / Short USDJPY).",
+        "tool_ids": ["llm_agent", "quantamental", "fx_trade_scanner", "rates_rv_scanner", "riskv_review"],
+        "outputs": "Relative value FX candidates, policy rate differentials, and roll execution paths.",
+    },
+    {
+        "id": "ust_curve_steepener",
+        "name": "Treasury Curve Steepener Committee",
+        "brief": "Duration-neutral 2s10s SOFR/UST curve steepener analysis across bull and bear steepening regimes.",
+        "tool_ids": ["rates_rv_scanner", "llm_agent", "riskv_review", "quantamental"],
+        "outputs": "DV01 hedge ratios, butterfly dislocation metrics, and term premium projections.",
+    },
+    {
+        "id": "asian_ndf_carry_gamma",
+        "name": "Asian NDF Carry & Gamma Desk",
+        "brief": "Asian 1M NDF outright vs forward carry harvesting (USD/CNH short vol @ 3%, INR vs CNH) with 25-Delta OTM Put gamma overlays.",
+        "tool_ids": ["fx_trade_scanner", "kronos_forecast", "riskv_review", "llm_agent"],
+        "outputs": "Net carry Sharpe, roll fixing schedules, and option hedging drag calculations.",
+    },
+    {
+        "id": "real_assets_inflation",
+        "name": "Real Assets & Inflation Committee",
+        "brief": "Cross-asset real asset allocation: Long Gold Spot vs US 10Y TIPS real yields and de-dollarization flows.",
+        "tool_ids": ["quantamental", "obsidian_vault", "llm_agent", "riskv_review"],
+        "outputs": "Real yield beta regressions, CFTC net speculative positioning, and TD countdown exhaustion.",
+    },
+    {
+        "id": "commodity_roll_backwardation",
+        "name": "Commodity Term Structure Desk",
+        "brief": "Energy physical tightness and prompt backwardation roll yield capture (Brent/WTI vs Crack Spreads).",
+        "tool_ids": ["kronos_forecast", "quantamental", "riskv_review", "llm_agent"],
+        "outputs": "Forward curve slopes, storage seasonality betas, and roll yield carry metrics.",
+    },
+    {
+        "id": "macro_political_cycles",
+        "name": "Macro Political Cycles & Event Study Desk",
+        "brief": "Event-driven cross-asset studies across US Presidential/Midterm election cycles and central bank rate shocks.",
+        "tool_ids": ["quantamental", "obsidian_vault", "llm_agent", "fx_trade_scanner"],
+        "outputs": "Historical drawdowns, recovery trajectories, and realized PnL vectors.",
+    },
+    {
+        "id": "asian_flow_microstructure",
+        "name": "Asian Microstructure & Flow Tracker",
+        "brief": "Institutional foreign flow monitoring (KOSPFNET / China Southbound) and Asian FX idiosyncratic pressure.",
+        "tool_ids": ["quantamental", "fx_trade_scanner", "rates_rv_scanner", "llm_agent"],
+        "outputs": "Flow regression betas, multi-currency basket signals, and liquidity warnings.",
+    },
+    {
+        "id": "risk_committee",
+        "name": "Risk Committee",
+        "brief": "Challenge a candidate trade before it reaches scenario planning.",
+        "tool_ids": ["llm_agent", "riskv_review", "obsidian_vault"],
+        "outputs": "Key risks, missing evidence, hedge ideas, and reject/advance recommendation.",
+    },
+    {
+        "id": "trade_expression_committee",
+        "name": "Trade Expression Committee",
+        "brief": "Compare spot, forwards, rates curves, and option-style expressions (e.g. AUD/USD DNT 2% Barrier).",
+        "tool_ids": ["llm_agent", "kronos_forecast", "rates_rv_scanner", "riskv_review"],
+        "outputs": "Expression shortlist with payoff, catalyst, and risk-control notes.",
+    },
+    {
+        "id": "research_memory_review",
+        "name": "Research Memory Review",
+        "brief": "Pull prior notes and compare them against current market evidence.",
+        "tool_ids": ["llm_agent", "obsidian_vault", "quantamental"],
+        "outputs": "Thesis continuity check and evidence deltas.",
+    },
+)
+
+
+def ai_tool_catalog() -> list[dict[str, str]]:
+    return [dict(tool) for tool in _TOOL_CATALOG]
+
+
+def ai_committee_presets() -> list[dict[str, Any]]:
+    return [
+        {
+            **preset,
+            "tool_ids": list(preset["tool_ids"]),
+        }
+        for preset in _COMMITTEE_PRESETS
+    ]
+
+
+def build_research_run_card(
+    prompt: str,
+    preset_id: str,
+    selected_tools: list[str],
+    created_at: str | None = None,
+) -> dict[str, Any]:
+    timestamp = created_at or datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return {
+        "created_at": timestamp,
+        "status": "draft",
+        "research_only": True,
+        "guardrail": "Research and staging only. No execution.",
+        "prompt": prompt.strip(),
+        "preset_id": preset_id,
+        "selected_tools": list(selected_tools),
+        "evidence": [],
+        "warnings": [],
+        "handoffs": ["Trade Idea Funnel", "Scenario Planner", "RiskV"],
+    }
+
 
 
 def _append_audit(state: AgenticWorkflowState, stage: str, message: str) -> AgenticWorkflowState:
@@ -222,6 +399,11 @@ def run_research_workflow(run_card: dict[str, Any]) -> AgenticWorkflowState:
         "audit_log": [],
     }
     return compile_agentic_research_workflow().invoke(initial_state)
+
+
+def build_agentic_workflow_record(run_card: dict[str, Any]) -> dict[str, Any]:
+    return dict(run_research_workflow(run_card))
+
 
 
 def approve_workflow_run(state: AgenticWorkflowState, approver: str = 'PM', note: str = '') -> AgenticWorkflowState:
