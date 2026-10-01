@@ -65,7 +65,7 @@ def _patched_create_default_context(purpose=ssl.Purpose.SERVER_AUTH, *, cafile=N
 ssl.create_default_context = _patched_create_default_context
 
 from src.dash_app.app import app
-from src.data import dao
+from src.data import unified_dao
 from src.dash_app.layout import get_layout
 from src.dash_app.tabs import home_tab, fx_carry_tab, macro_surprise_tab, macro_scoring_tab, macro_monitor_tab, commodity_tab, macro_alert_tab, system_logs_tab
 from src.dash_app.tabs import portfolio_tab, ai_command_center_tab, llm_tab, llm_profiles_tab
@@ -139,7 +139,7 @@ def _probe_feed_statuses_sync():
 
     # 4. SQL DB pikachu_v2 (Core Database Hub)
     try:
-        dao.admin.browse(database="pikachu_v2", table="daily_prices", limit=1).require_usable()
+        unified_dao.admin.browse(database="pikachu_v2", table="daily_prices", limit=1).require_usable()
         status["SQL DB (pikachu_v2)"] = True
     except Exception:
         status["SQL DB (pikachu_v2)"] = False
@@ -212,3 +212,4 @@ if __name__ == '__main__':
         from werkzeug.serving import make_server
         http_server = make_server("0.0.0.0", port, app.server, threaded=True)
         http_server.serve_forever()
+

@@ -107,3 +107,4 @@ class TickerRegistry:
 
     def resolve_ticker(self, symbol: str) -> str:
         return self.get_canonical(symbol)
+

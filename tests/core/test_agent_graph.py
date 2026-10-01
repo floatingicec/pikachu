@@ -59,7 +59,7 @@ def test_persistent_config_save_load(tmp_path):
     }
     
     # Import and patch CONFIG_FILE_PATH
-    import src.dashboard.llm_tab as llm_tab
+    import src.dash_app.tabs.llm_tab as llm_tab
     with patch.object(llm_tab, "CONFIG_FILE_PATH", str(temp_config)), \
          patch.object(llm_tab, "st") as mock_st:
          
