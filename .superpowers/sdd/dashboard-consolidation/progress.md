@@ -9,5 +9,5 @@
 - [x] Task 2: Migrate Computational Engines & Analytics Modules to src/analytics/ (commits f4174c1..c1b6f6d, review clean)
 - [x] Task 3: Migrate Presentation Utilities & Components to src/dash_app/ (commit 2eedd2a, review clean)
 - [x] Task 4: Rewrite Imports Across src/dash_app/tabs/, src/strategies/, src/risk/, and src/data/ (verified 56 routes, 0 src.dashboard refs)
-- [ ] Task 5: Simplify pika.ps1 CLI to Plotly Dash Standard
+- [x] Task 5: Simplify pika.ps1 CLI to Plotly Dash Standard (verified status, retirement notice, and help)
 - [ ] Task 6: Decommission src/dashboard/ & Final Verification

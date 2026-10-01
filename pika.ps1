@@ -1,18 +1,16 @@
 <#
 .SYNOPSIS
-    Pika - Unified CLI for Pikachu Quantitative Platform Dashboards.
+    Pika - Unified CLI for Pikachu Quantitative Platform Dashboard (Plotly Dash standard).
 .DESCRIPTION
-    Manages Plotly Dash (port 8050) and Streamlit (port 8503) services.
-    Supports starting, stopping, restarting, status checks, and log inspection.
+    Manages the official Plotly Dash dashboard service on port 8050.
+    Streamlit has been decommissioned in favor of the unified Plotly Dash platform.
 .EXAMPLE
     pika                 # Starts Dash (default)
-    pika status          # Checks health and port status of all dashboards
+    pika status          # Checks health and port status of Dash UI
     pika dash            # Starts Dash dashboard (port 8050)
-    pika streamlit       # Starts Streamlit dashboard (port 8503)
-    pika both            # Starts both dashboards
-    pika stop [target]   # Stops dash, streamlit, or all
-    pika restart [target]# Restarts dash, streamlit, or both
-    pika logs [target]   # Displays recent stdout/stderr logs
+    pika stop            # Stops Dash
+    pika restart         # Restarts Dash
+    pika logs            # Displays recent stdout/stderr logs
 #>
 
 [CmdletBinding()]
@@ -80,34 +78,22 @@ function Load-EnvFile {
 }
 
 # 4. Find Running Processes by Port or Command Line
-function Get-DashboardProcesses([string]$Name) {
+function Get-DashboardProcesses([string]$Name = "dash") {
     $pids = @()
-    if ($Name -eq "dash") {
-        $tcp = Get-NetTCPConnection -LocalPort 8050 -State Listen -ErrorAction SilentlyContinue
-        if ($tcp) {
-            $pids += ($tcp | Select-Object -ExpandProperty OwningProcess)
-        }
-        $procs = Get-CimInstance Win32_Process -Filter "name = 'python.exe' or name = 'pythonw.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -match "run_dash\.py|pikachu_dash\.py|dash_app[/\\]app\.py" }
-        if ($procs) {
-            $pids += ($procs | Select-Object -ExpandProperty ProcessId)
-        }
-    } elseif ($Name -eq "streamlit") {
-        $tcp = Get-NetTCPConnection -LocalPort 8503 -State Listen -ErrorAction SilentlyContinue
-        if ($tcp) {
-            $pids += ($tcp | Select-Object -ExpandProperty OwningProcess)
-        }
-        $procs = Get-CimInstance Win32_Process -Filter "name = 'python.exe' or name = 'pythonw.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -match "streamlit\s+run" }
-        if ($procs) {
-            $pids += ($procs | Select-Object -ExpandProperty ProcessId)
-        }
+    $tcp = Get-NetTCPConnection -LocalPort 8050 -State Listen -ErrorAction SilentlyContinue
+    if ($tcp) {
+        $pids += ($tcp | Select-Object -ExpandProperty OwningProcess)
+    }
+    $procs = Get-CimInstance Win32_Process -Filter "name = 'python.exe' or name = 'pythonw.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match "run_dash\.py|pikachu_dash\.py|dash_app[/\\]app\.py" }
+    if ($procs) {
+        $pids += ($procs | Select-Object -ExpandProperty ProcessId)
     }
     return ($pids | Select-Object -Unique | Where-Object { $_ -gt 0 })
 }
 
 # 5. Check Health Endpoint
-function Test-HttpHealth([int]$Port, [int]$TimeoutSec = 2) {
+function Test-HttpHealth([int]$Port = 8050, [int]$TimeoutSec = 2) {
     try {
         $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$Port" -UseBasicParsing -TimeoutSec $TimeoutSec -ErrorAction Stop
         return [PSCustomObject]@{
@@ -163,24 +149,6 @@ function Show-Status {
     }
 
     Write-Host ""
-
-    # Streamlit
-    $stPids = Get-DashboardProcesses "streamlit"
-    $stHealth = Test-HttpHealth 8503 2
-    if ($stHealth.Online) {
-        $pidStr = if ($stPids.Count -gt 0) { $stPids -join ", " } else { "Active" }
-        Write-Host " [ONLINE] Streamlit UI" -ForegroundColor Green
-        Write-Host "          URL    : http://localhost:8503"
-        Write-Host "          PID    : $pidStr"
-        Write-Host "          HTTP   : $($stHealth.StatusCode) OK"
-    } elseif ($stPids.Count -gt 0) {
-        Write-Host " [WARMING UP] Streamlit UI" -ForegroundColor Yellow
-        Write-Host "          PID    : $($stPids -join ', ')"
-        Write-Host "          Status : Initializing..."
-    } else {
-        Write-Host " [STOPPED] Streamlit UI (port 8503 is inactive)" -ForegroundColor Gray
-    }
-    Write-Host ""
 }
 
 # 8. Start Dash
@@ -189,7 +157,7 @@ function Start-Dash {
     $health = Test-HttpHealth 8050 1
     if ($health.Online) {
         Write-Host "[ALREADY RUNNING] Dash is already active on http://localhost:8050 (PID: $($existing -join ', '))." -ForegroundColor Yellow
-        Write-Host "Use 'pika restart dash' to reload." -ForegroundColor Gray
+        Write-Host "Use 'pika restart' to reload." -ForegroundColor Gray
         return
     }
 
@@ -204,9 +172,9 @@ function Start-Dash {
 
     Write-Host "Daemon launched (PID: $pidCreated). Initializing WSGI server..." -ForegroundColor Gray
 
-    # Poll for port ready up to 25 seconds
+    # Poll for port ready up to 45 seconds (allows cold-start imports over network share)
     $ready = $false
-    for ($i = 0; $i -lt 25; $i++) {
+    for ($i = 0; $i -lt 45; $i++) {
         Start-Sleep -Seconds 1
         $h = Test-HttpHealth 8050 1
         if ($h.Online) {
@@ -218,59 +186,21 @@ function Start-Dash {
     if ($ready) {
         Write-Host "[SUCCESS] Dash UI is live at: http://localhost:8050" -ForegroundColor Green
     } else {
-        Write-Host "[STARTED] Dash process launched. Check 'pika status' or 'pika logs dash'." -ForegroundColor Yellow
+        Write-Host "[STARTED] Dash process launched. Check 'pika status' or 'pika logs'." -ForegroundColor Yellow
     }
 }
 
-# 9. Start Streamlit
-function Start-Streamlit {
-    $existing = Get-DashboardProcesses "streamlit"
-    $health = Test-HttpHealth 8503 1
-    if ($health.Online) {
-        Write-Host "[ALREADY RUNNING] Streamlit is already active on http://localhost:8503 (PID: $($existing -join ', '))." -ForegroundColor Yellow
-        Write-Host "Use 'pika restart streamlit' to reload." -ForegroundColor Gray
-        return
-    }
-
-    $python = Get-PythonInterpreter
-    Load-EnvFile
-    $outLog = Join-Path $ProjectRoot "st_out.log"
-    $errLog = Join-Path $ProjectRoot "st_err.log"
-
-    Write-Host "Starting Streamlit dashboard on http://localhost:8503..." -ForegroundColor Cyan
-    $stScript = Join-Path $ProjectRoot "src\dashboard\pikachu.py"
-    $pidCreated = Start-DaemonProcess -Executable $python -Arguments "-u -m streamlit run `"$stScript`" --server.port 8503 --server.headless true" -WorkDir $ProjectRoot -OutLog $outLog -ErrLog $errLog
-
-    Write-Host "Daemon launched (PID: $pidCreated). Initializing..." -ForegroundColor Gray
-
-    $ready = $false
-    for ($i = 0; $i -lt 15; $i++) {
-        Start-Sleep -Seconds 1
-        $h = Test-HttpHealth 8503 1
-        if ($h.Online) {
-            $ready = $true
-            break
-        }
-    }
-
-    if ($ready) {
-        Write-Host "[SUCCESS] Streamlit UI is live at: http://localhost:8503" -ForegroundColor Green
-    } else {
-        Write-Host "[STARTED] Streamlit process running. Check logs with 'pika logs streamlit'." -ForegroundColor Yellow
-    }
-}
-
-# 10. Stop Process
-function Stop-Target([string]$Name) {
+# 9. Stop Process
+function Stop-Target([string]$Name = "dash") {
     $pids = Get-DashboardProcesses $Name
     if ($pids.Count -eq 0) {
-        Write-Host "No active $Name process found." -ForegroundColor Gray
+        Write-Host "No active Dash process found." -ForegroundColor Gray
         return
     }
     foreach ($procId in $pids) {
         try {
             Stop-Process -Id $procId -Force -ErrorAction Stop
-            Write-Host "Stopped $Name process (PID: $procId)." -ForegroundColor Green
+            Write-Host "Stopped Dash process (PID: $procId)." -ForegroundColor Green
         } catch {
             Write-Host "Could not stop PID $procId : $_" -ForegroundColor Red
         }
@@ -283,26 +213,21 @@ function Stop-Target([string]$Name) {
     }
 }
 
-# 11. Show Logs
-function Show-Logs([string]$Name, [int]$TailCount) {
-    if ($Name -eq "dash") {
-        $out = Join-Path $ProjectRoot "dash_out.log"
-        $err = Join-Path $ProjectRoot "dash_err.log"
-        Write-Host "=== Dash Standard Output ($out) ===" -ForegroundColor Cyan
-        if (Test-Path $out) { Get-Content $out -Tail $TailCount } else { Write-Host "(File does not exist)" -ForegroundColor Gray }
-        Write-Host "`n=== Dash Standard Error ($err) ===" -ForegroundColor Yellow
-        if (Test-Path $err) { Get-Content $err -Tail $TailCount } else { Write-Host "(File does not exist)" -ForegroundColor Gray }
-    } elseif ($Name -eq "streamlit") {
-        $out = Join-Path $ProjectRoot "st_out.log"
-        $err = Join-Path $ProjectRoot "st_err.log"
-        Write-Host "=== Streamlit Standard Output ($out) ===" -ForegroundColor Cyan
-        if (Test-Path $out) { Get-Content $out -Tail $TailCount } else { Write-Host "(File does not exist)" -ForegroundColor Gray }
-        Write-Host "`n=== Streamlit Standard Error ($err) ===" -ForegroundColor Yellow
-        if (Test-Path $err) { Get-Content $err -Tail $TailCount } else { Write-Host "(File does not exist)" -ForegroundColor Gray }
-    }
+# 10. Show Logs
+function Show-Logs([int]$TailCount = 30) {
+    $out = Join-Path $ProjectRoot "dash_out.log"
+    $err = Join-Path $ProjectRoot "dash_err.log"
+    Write-Host "=== Dash Standard Output ($out) ===" -ForegroundColor Cyan
+    if (Test-Path $out) { Get-Content $out -Tail $TailCount } else { Write-Host "(File does not exist)" -ForegroundColor Gray }
+    Write-Host "`n=== Dash Standard Error ($err) ===" -ForegroundColor Yellow
+    if (Test-Path $err) { Get-Content $err -Tail $TailCount } else { Write-Host "(File does not exist)" -ForegroundColor Gray }
 }
 
-# 12. Command Dispatcher
+function Show-StreamlitRetiredNotice {
+    Write-Host "[RETIRED] Streamlit has been decommissioned in favor of Plotly Dash. Unified dashboard is active on http://localhost:8050." -ForegroundColor Yellow
+}
+
+# 11. Command Dispatcher
 switch ($Command.ToLower()) {
     "status" {
         Show-Status
@@ -311,38 +236,27 @@ switch ($Command.ToLower()) {
         Start-Dash
     }
     "streamlit" {
-        Start-Streamlit
-    }
-    "start" {
-        if ($Target -eq "streamlit") { Start-Streamlit }
-        elseif ($Target -eq "both") { Start-Dash; Start-Streamlit }
-        else { Start-Dash }
+        Show-StreamlitRetiredNotice
     }
     "both" {
+        Show-StreamlitRetiredNotice
         Start-Dash
-        Start-Streamlit
+    }
+    "start" {
+        if ($Target -eq "streamlit") { Show-StreamlitRetiredNotice }
+        elseif ($Target -eq "both") { Show-StreamlitRetiredNotice; Start-Dash }
+        else { Start-Dash }
     }
     "stop" {
-        if ($Target -eq "all" -or $Target -eq "both") {
-            Stop-Target "dash"
-            Stop-Target "streamlit"
-        } elseif ($Target -eq "streamlit") {
-            Stop-Target "streamlit"
+        if ($Target -eq "streamlit") {
+            Show-StreamlitRetiredNotice
         } else {
             Stop-Target "dash"
         }
     }
     "restart" {
-        if ($Target -eq "all" -or $Target -eq "both") {
-            Stop-Target "dash"
-            Stop-Target "streamlit"
-            Start-Sleep -Seconds 1
-            Start-Dash
-            Start-Streamlit
-        } elseif ($Target -eq "streamlit") {
-            Stop-Target "streamlit"
-            Start-Sleep -Seconds 1
-            Start-Streamlit
+        if ($Target -eq "streamlit") {
+            Show-StreamlitRetiredNotice
         } else {
             Stop-Target "dash"
             Start-Sleep -Seconds 1
@@ -350,23 +264,27 @@ switch ($Command.ToLower()) {
         }
     }
     "logs" {
-        Show-Logs $Target $Lines
+        if ($Target -eq "streamlit") {
+            Show-StreamlitRetiredNotice
+        } else {
+            Show-Logs $Lines
+        }
     }
     default {
         if ($Command -in @("-h", "--help", "help")) {
             Write-Host @"
-Pikachu Quantitative Platform Dashboard CLI
+Pikachu Quantitative Platform Dashboard CLI (Plotly Dash Standard)
 
 Usage:
-  pika                     Start Dash dashboard (default)
-  pika status              Show status and health of all dashboards
+  pika                     Start Dash dashboard on port 8050 (default)
+  pika status              Show status and health of Dash UI
   pika dash                Start Dash dashboard on port 8050
-  pika streamlit           Start Streamlit dashboard on port 8503
-  pika both                Start both Dash and Streamlit dashboards
-  pika stop [target]       Stop running dashboard ('dash', 'streamlit', or 'all')
-  pika restart [target]    Restart dashboard ('dash', 'streamlit', or 'both')
-  pika logs [target]       Display recent logs ('dash' or 'streamlit')
+  pika stop                Stop running Dash dashboard
+  pika restart             Restart Dash dashboard
+  pika logs                Display recent logs
   pika help                Show this help message
+
+Note: Streamlit has been decommissioned in favor of Plotly Dash.
 "@
         } else {
             Write-Host "Unknown command: '$Command'. Run 'pika help' for usage." -ForegroundColor Red
