@@ -120,6 +120,51 @@ class UnifiedDAO:
                 self._factory = factory
             self._components = None
 
+    def switch_database_server(self, host: str, port: int | None = None) -> str:
+        """Dynamically switch the active database server host/port and rebuild DAO components.
+        
+        Updates environment variables DB_SERVER, DB_PORT, and PIKACHU_DB_URL,
+        then invalidates and re-composes the underlying component graph safely under lock.
+        Returns the new active database URL (masked).
+        """
+        import os
+        import re
+        from .bootstrap import UnifiedDAOSettings, build_components
+        
+        clean_host = host.strip()
+        if not clean_host:
+            raise ValueError("Host cannot be empty")
+        
+        # Parse host:port if provided as combined string (e.g. "nas-cy:3307")
+        if ":" in clean_host and port is None:
+            parts = clean_host.split(":", 1)
+            clean_host = parts[0].strip()
+            try:
+                port = int(parts[1].strip())
+            except ValueError:
+                pass
+        
+        with self._lock:
+            os.environ["DB_SERVER"] = clean_host
+            if port is not None:
+                os.environ["DB_PORT"] = str(port)
+            
+            current_url = os.environ.get("PIKACHU_DB_URL", "")
+            if current_url:
+                if port is not None:
+                    new_url = re.sub(r'@([^:/]+)(:\d+)?', rf'@{clean_host}:{port}', current_url)
+                else:
+                    new_url = re.sub(r'@([^:/]+)(:\d+)?', rf'@{clean_host}\2', current_url)
+                os.environ["PIKACHU_DB_URL"] = new_url
+            
+            new_settings = UnifiedDAOSettings.from_environment()
+            self._factory = lambda: build_components(new_settings)
+            self._components = None
+            # Trigger lazy rebuild under lock
+            comps = self._get_components()
+            masked_url = str(comps.query._canonical_store.engine.url)
+            return masked_url
+
 
 class _MarketNamespace:
     """Market-data methods; later tasks extend this namespace rather than the DAO root."""

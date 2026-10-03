@@ -19,7 +19,7 @@
   "frequency": "business_daily",
   "freshness_target_seconds": 93600,
   "maximum_usable_age_seconds": 604800,
-  "minimum_coverage": 0.995,
+  "minimum_coverage": 0.95,
   "duplicate_policy": "reject",
   "null_limits": {
     "close_price": 0

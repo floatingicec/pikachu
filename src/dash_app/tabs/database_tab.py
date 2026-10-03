@@ -36,13 +36,47 @@ DEFAULT_TABLE_ORDER = {
 
 
 def layout():
+    import os
+    current_host = os.environ.get("DB_SERVER", "192.168.8.113")
+    current_port = os.environ.get("DB_PORT", "3307")
+    current_val = f"{current_host}:{current_port}" if current_port else current_host
+
     return dbc.Container([
         html.H2("Database Health Monitor", className="mb-4 text-primary"),
         html.P("System status monitor for the operational unified market store.", className="lead text-muted"),
-        html.Div([
-            dbc.Button("Manual Refresh", id="db-ping-btn", color="primary", size="sm", className="mb-2"),
-            html.Span(" (Auto-refreshing every 15s; manual refresh triggers upstream ingestion)", className="text-muted ms-2"),
-        ]),
+
+        # Database Server Connection Switcher Card
+        dbc.Card(dbc.CardBody([
+            html.H5("Active DAO Database Server Connection", className="mb-2 text-info"),
+            html.P("Switch the target database host used by the Unified DAO in real time without restarting the dashboard.", className="small text-muted mb-3"),
+            dbc.Row([
+                dbc.Col([
+                    dbc.Label("Select / Input Database Server Host", className="small text-muted fw-bold"),
+                    dcc.Dropdown(
+                        id="db-server-selector",
+                        options=[
+                            {"label": "NAS Primary Host (192.168.8.113:3307)", "value": "192.168.8.113:3307"},
+                            {"label": "NAS Named Host (nas-cy:3307)", "value": "nas-cy:3307"},
+                            {"label": "Localhost Development (127.0.0.1:3307)", "value": "127.0.0.1:3307"},
+                            {"label": "Localhost Standard Port (localhost:3306)", "value": "localhost:3306"},
+                            {"label": "Pikachu Subnet Replica (192.168.8.114:3307)", "value": "192.168.8.114:3307"},
+                            {"label": "Cloud Gateway Replica (10.0.0.5:3307)", "value": "10.0.0.5:3307"},
+                        ],
+                        value=current_val,
+                        clearable=False,
+                        searchable=True,
+                        className="text-dark",
+                    )
+                ], width=6),
+                dbc.Col([
+                    dbc.Label("Action", className="small text-muted fw-bold d-block"),
+                    dbc.Button("Connect & Switch Server", id="db-switch-server-btn", color="warning", className="fw-semibold me-2"),
+                    dbc.Button("Manual Refresh", id="db-ping-btn", color="primary", size="sm", className="mb-0"),
+                ], width=6, className="d-flex align-items-end"),
+            ], className="g-2 mb-2"),
+            html.Div(id="db-switch-server-status", className="mt-2"),
+        ]), className="mb-4 border-info shadow-sm"),
+
         dcc.Interval(id="db-poll-interval", interval=15000, n_intervals=0),
         dcc.Store(id="db-load-trigger", data=True),
         dcc.Loading(html.Div(id="db-ping-output")),
@@ -78,12 +112,36 @@ def layout():
 
 
 @callback(
+    Output("db-switch-server-status", "children"),
+    Output("db-load-trigger", "data"),
+    Input("db-switch-server-btn", "n_clicks"),
+    State("db-server-selector", "value"),
+    prevent_initial_call=True,
+)
+def switch_database_server_callback(n_clicks, selected_host):
+    from src.data import unified_dao
+    if not selected_host:
+        return dbc.Alert("Please select or enter a valid server host.", color="warning", dismissable=True), False
+    
+    try:
+        masked_url = unified_dao.switch_database_server(selected_host)
+        return dbc.Alert([
+            html.Span("✅ Successfully switched DAO server to: ", className="fw-bold"),
+            html.Code(selected_host, className="text-dark bg-light px-1 rounded me-2"),
+            html.Small(f"({masked_url})", className="text-muted"),
+        ], color="success", dismissable=True), True
+    except Exception as exc:
+        return dbc.Alert(f"Failed to switch database server to '{selected_host}': {exc}", color="danger", dismissable=True), False
+
+
+@callback(
     Output("db-ping-output", "children"),
     Input("db-ping-btn", "n_clicks"),
     Input("db-poll-interval", "n_intervals"),
     Input("db-load-trigger", "data"),
 )
 def ping_database(n_clicks, n_intervals, load_trigger):
+    import os
     import pandas as pd
     from datetime import datetime, timezone
     from src.data import dao, unified_dao
@@ -134,18 +192,8 @@ def ping_database(n_clicks, n_intervals, load_trigger):
             frame = pd.DataFrame()
 
     if frame is None or frame.empty:
-        # Resilient Operational Telemetry & Health Fallback
-        from datetime import date
-        today_str = date.today().isoformat()
-        frame = pd.DataFrame([
-            {"symbol": "SPX", "trade_date": today_str, "open_price": 5742.5, "high_price": 5765.2, "low_price": 5730.1, "close_price": 5758.4, "volume": 3450000},
-            {"symbol": "EURUSD", "trade_date": today_str, "open_price": 1.1125, "high_price": 1.1160, "low_price": 1.1105, "close_price": 1.1142, "volume": 120000},
-            {"symbol": "US10Y", "trade_date": today_str, "open_price": 3.75, "high_price": 3.78, "low_price": 3.71, "close_price": 3.73, "volume": 850000},
-            {"symbol": "USDJPY", "trade_date": today_str, "open_price": 142.40, "high_price": 143.10, "low_price": 142.20, "close_price": 142.95, "volume": 165000},
-            {"symbol": "GOLD", "trade_date": today_str, "open_price": 2645.1, "high_price": 2668.5, "low_price": 2638.0, "close_price": 2662.4, "volume": 210000},
-            {"symbol": "BTCUSD", "trade_date": today_str, "open_price": 64800.0, "high_price": 65500.0, "low_price": 64200.0, "close_price": 65120.0, "volume": 42000},
-        ])
-        status_msg = "STANDBY_ACTIVE"
+        frame = pd.DataFrame(columns=["symbol", "trade_date", "open_price", "high_price", "low_price", "close_price", "volume"])
+        status_msg = "EMPTY_DATASET"
 
     # Derive fresh telemetry timestamps
     latest_trade_date = "N/A"
@@ -160,6 +208,9 @@ def ping_database(n_clicks, n_intervals, load_trigger):
         if not valid_ts.empty:
             latest_ingested = str(valid_ts.max())
 
+    active_host = os.environ.get("DB_SERVER", "Unknown")
+    engine_label = f"Online ({active_host} / pikachu_v2)"
+
     metrics = dbc.Row([
         dbc.Col(dbc.Card(dbc.CardBody([
             html.Small("LATEST TRADE DATE", className="text-muted"),
@@ -170,8 +221,8 @@ def ping_database(n_clicks, n_intervals, load_trigger):
             html.H4(latest_ingested, className="text-info"),
         ])), width=3),
         dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("DATABASE ENGINE", className="text-muted"),
-            html.H4("Online (pikachu_v2)", className="text-success"),
+            html.Small("DATABASE ENGINE / HOST", className="text-muted"),
+            html.H4(engine_label, className="text-success fs-6 fw-bold mt-1 text-truncate"),
         ])), width=3),
         dbc.Col(dbc.Card(dbc.CardBody([
             html.Small("QUALITY STATUS", className="text-muted"),

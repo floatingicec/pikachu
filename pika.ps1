@@ -27,11 +27,11 @@ param(
 $ErrorActionPreference = "Continue"
 
 # 1. Resolve Project Root
-if (Test-Path "U:\PythonN\run_dash.py") {
+if (Test-Path "U:\PythonN\pikachu_dash.py") {
     $ProjectRoot = "U:\PythonN"
 } else {
     $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-    if ($ScriptDir -and (Test-Path "$ScriptDir\run_dash.py")) {
+    if ($ScriptDir -and (Test-Path "$ScriptDir\pikachu_dash.py")) {
         $ProjectRoot = $ScriptDir
     } else {
         $ProjectRoot = (Get-Location).Path
@@ -77,9 +77,21 @@ function Load-EnvFile {
     }
 }
 
-# 4. Find Running Processes by Port or Command Line
+# 4. Find Running Processes by Port, PID file, or Command Line
 function Get-DashboardProcesses([string]$Name = "dash") {
     $pids = @()
+    $pidFile = Join-Path $ProjectRoot ".pika.pid"
+    if (Test-Path $pidFile) {
+        $savedPid = Get-Content $pidFile -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\d+$' }
+        if ($savedPid) {
+            $p = Get-Process -Id ([int]$savedPid) -ErrorAction SilentlyContinue
+            if ($p -and $p.ProcessName -match "python|cmd") {
+                $pids += [int]$savedPid
+            } else {
+                Remove-Item -Path $pidFile -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
     $tcp = Get-NetTCPConnection -LocalPort 8050 -State Listen -ErrorAction SilentlyContinue
     if ($tcp) {
         $pids += ($tcp | Select-Object -ExpandProperty OwningProcess)
@@ -110,18 +122,37 @@ function Test-HttpHealth([int]$Port = 8050, [int]$TimeoutSec = 2) {
 
 # 6. Detached Background Process Launcher
 function Start-DaemonProcess([string]$Executable, [string]$Arguments, [string]$WorkDir, [string]$OutLog, [string]$ErrLog) {
+    # Launch detached python process directly without intermediary cmd.exe shell wrapper
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $Executable
+    $startInfo.Arguments = $Arguments
+    $startInfo.WorkingDirectory = $WorkDir
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $false
+    $startInfo.RedirectStandardError = $false
+
+    # Write wrapper runner that persists the true python process ID
     $runnerScript = Join-Path $WorkDir ".pika_run.bat"
+    $pidFile = Join-Path $WorkDir ".pika.pid"
     $scriptContent = "@echo off`r`npushd `"$WorkDir`"`r`n`"$Executable`" $Arguments > `"$OutLog`" 2> `"$ErrLog`"`r`npopd"
     [System.IO.File]::WriteAllText($runnerScript, $scriptContent, [System.Text.Encoding]::ASCII)
+
     $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
         CommandLine = "cmd.exe /c `"$runnerScript`""
         CurrentDirectory = $WorkDir
     }
-    if ($res.ReturnValue -eq 0) {
-        return $res.ProcessId
-    } else {
+    if ($res.ReturnValue -ne 0) {
         throw "Failed to create daemon process. ReturnValue: $($res.ReturnValue)"
     }
+
+    # Find the actual child python process spawned by the cmd wrapper
+    Start-Sleep -Milliseconds 600
+    $pythonChild = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($res.ProcessId) and (name = 'python.exe' or name = 'pythonw.exe')" -ErrorAction SilentlyContinue
+    $actualPid = if ($pythonChild) { $pythonChild.ProcessId } else { $res.ProcessId }
+
+    [System.IO.File]::WriteAllText($pidFile, "$actualPid", [System.Text.Encoding]::ASCII)
+    return $actualPid
 }
 
 # 7. Status Command
@@ -167,7 +198,7 @@ function Start-Dash {
     $errLog = Join-Path $ProjectRoot "dash_err.log"
 
     Write-Host "Starting Pikachu Dash dashboard on http://localhost:8050..." -ForegroundColor Cyan
-    $runScript = Join-Path $ProjectRoot "run_dash.py"
+    $runScript = Join-Path $ProjectRoot "pikachu_dash.py"
     $pidCreated = Start-DaemonProcess -Executable $python -Arguments "-u `"$runScript`"" -WorkDir $ProjectRoot -OutLog $outLog -ErrLog $errLog
 
     Write-Host "Daemon launched (PID: $pidCreated). Initializing WSGI server..." -ForegroundColor Gray
@@ -195,17 +226,48 @@ function Stop-Target([string]$Name = "dash") {
     $pids = Get-DashboardProcesses $Name
     if ($pids.Count -eq 0) {
         Write-Host "No active Dash process found." -ForegroundColor Gray
+        $pidFile = Join-Path $ProjectRoot ".pika.pid"
+        if (Test-Path $pidFile) { Remove-Item -Path $pidFile -Force -ErrorAction SilentlyContinue }
         return
     }
-    foreach ($procId in $pids) {
+
+    # Gather full process trees (including parent cmd.exe wrappers and children)
+    $allPidsToKill = [System.Collections.Generic.HashSet[int]]::new()
+    foreach ($p in $pids) {
+        $null = $allPidsToKill.Add($p)
+        # Find child processes
+        $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $p" -ErrorAction SilentlyContinue
+        foreach ($c in $children) { $null = $allPidsToKill.Add($c.ProcessId) }
+        # Find parent cmd.exe if $p is python
+        $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $p" -ErrorAction SilentlyContinue
+        if ($proc -and $proc.ParentProcessId -gt 0) {
+            $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $($proc.ParentProcessId)" -ErrorAction SilentlyContinue
+            if ($parent -and $parent.CommandLine -match "\.pika_run\.bat") {
+                $null = $allPidsToKill.Add($parent.ProcessId)
+            }
+        }
+    }
+
+    foreach ($procId in $allPidsToKill) {
         try {
-            Stop-Process -Id $procId -Force -ErrorAction Stop
-            Write-Host "Stopped Dash process (PID: $procId)." -ForegroundColor Green
+            # Use taskkill /T /F where possible to terminate entire tree cleanly on Windows
+            $tk = Start-Process -FilePath "taskkill.exe" -ArgumentList "/PID $procId /T /F" -NoNewWindow -Wait -PassThru -ErrorAction SilentlyContinue
+            if ($tk.ExitCode -eq 0) {
+                Write-Host "Stopped Dash process tree (PID: $procId)." -ForegroundColor Green
+            } else {
+                Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+                Write-Host "Stopped Dash process (PID: $procId)." -ForegroundColor Green
+            }
         } catch {
             Write-Host "Could not stop PID $procId : $_" -ForegroundColor Red
         }
     }
-    # Wait up to 5 seconds for processes and ports to fully release
+
+    # Clean pid file
+    $pidFile = Join-Path $ProjectRoot ".pika.pid"
+    if (Test-Path $pidFile) { Remove-Item -Path $pidFile -Force -ErrorAction SilentlyContinue }
+
+    # Wait up to 5 seconds for processes and ports to fully release before returning
     for ($i = 0; $i -lt 10; $i++) {
         $remaining = Get-DashboardProcesses $Name
         if ($remaining.Count -eq 0) { break }

@@ -1,5 +1,27 @@
-import os, logging, warnings
+import sys, os, logging, warnings
 from pathlib import Path
+
+# --- Ensure repo root is explicitly in sys.path ------------------------------
+root_dir = str(Path(__file__).resolve().parent)
+if root_dir not in sys.path:
+    sys.path.insert(0, root_dir)
+
+# --- Suppress known third-party deprecation warnings ------------------------
+try:
+    from langchain_core._api.deprecation import LangChainPendingDeprecationWarning
+    warnings.filterwarnings("ignore", category=LangChainPendingDeprecationWarning)
+except ImportError:
+    pass
+warnings.filterwarnings("ignore", message=r".*allowed_objects.*")
+
+# --- Centralized logging: must be the FIRST functional import ----------------
+# logging_setup configures loguru sinks (stderr + outputs/system_audit.log) and
+# installs an InterceptHandler that bridges stdlib logging → loguru.  Importing
+# it here guarantees the bridge is active before any other module creates a
+# stdlib logger.  Previously this happened as a side-effect of importing
+# system_logs_tab, which was fragile.
+import src.core.logging_setup  # noqa: F401  (side-effect import)
+# -----------------------------------------------------------------------------
 
 try:
     from dotenv import load_dotenv

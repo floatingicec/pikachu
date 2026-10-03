@@ -13,30 +13,34 @@ def _statsmodels_api():
 
     return sm
 
-# CFETS Basket Weights (from the Excel Model)
+# CFETS Basket Weights (Latest PBOC CFETS RMB Currency Basket - Bloomberg CIX Formula)
+# Scale factor: 110.1252646566
 BASKET_WEIGHTS = {
-    "EUR": 0.1942,
-    "JPY": 0.1116,
-    "GBP": 0.0275,
-    "AUD": 0.0440,
-    "NZD": 0.0044,
-    "SGD": 0.0321,
-    "CHF": 0.0171,
-    "CAD": 0.0210,
-    "KRW": 0.0988,
-    "ZAR": 0.0101,
-    "AED": 0.0145,
-    "SAR": 0.0146,
-    "HUF": 0.0031,
-    "PLN": 0.0066,
-    "DKK": 0.0040,
-    "SEK": 0.0052,
-    "NOK": 0.0027,
-    "TRY": 0.0083,
-    "MXN": 0.0169,
-    "THB": 0.0396,
-    "MYR": 0.0375,
-    "RUB": 0.0345
+    "USD": 0.18306791,
+    "EUR": 0.178618846,
+    "KRW": 0.084557506,
+    "JPY": 0.081182352,
+    "AUD": 0.054093213,
+    "MYR": 0.051466544,
+    "RUB": 0.05040076,
+    "HKD": 0.040565282,
+    "THB": 0.03640688,
+    "SGD": 0.029977835,
+    "SAR": 0.028508432,
+    "MXN": 0.02782767,
+    "GBP": 0.027365948,
+    "AED": 0.026117158,
+    "CAD": 0.024332619,
+    "CHF": 0.01467956,
+    "ZAR": 0.013956757,
+    "PLN": 0.011876612,
+    "TRY": 0.011499902,
+    "NZD": 0.005432313,
+    "SEK": 0.005070452,
+    "HUF": 0.004648021,
+    "DKK": 0.004456066,
+    "NOK": 0.002792264,
+    "MOP": 0.001099096,
 }
 
 NDF_FALLBACK_MAPPING = {
@@ -336,11 +340,14 @@ def compute_cfets_parity(prev_close: float, prev_mid: float, cfets_stable: float
     Returns:
         dict with predicted_parity, market_bps, basket_bps, ccf_bps, etc.
     """
+    if prev_close <= 0 or prev_mid <= 0 or cfets_stable <= 0:
+        raise ValueError(f"All FX input rates must be strictly positive: prev_close={prev_close}, prev_mid={prev_mid}, cfets_stable={cfets_stable}")
+
     # 1. Market Factor in bps
     market_bps = (prev_close - prev_mid) * weight_a * 10000.0
 
     # 2. Basket Factor in bps
-    basket_bps = (cfets_stable - prev_mid) * weight_b * beta
+    basket_bps = (cfets_stable - prev_mid) * 10000.0 * weight_b * beta
 
     # 3. Predicted Parity (before CCF)
     predicted_parity = prev_mid + (market_bps + basket_bps) / 10000.0

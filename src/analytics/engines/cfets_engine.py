@@ -10,6 +10,7 @@ def _safe_data(res):
 import pandas as pd
 from datetime import date, timedelta
 from src.data import dao, unified_dao
+from src.data.access import AccessPolicy
 from src.pricing.bfix_engine import BASKET_WEIGHTS
 from src.core.dao.registry import TickerRegistry
 
@@ -41,13 +42,29 @@ class CFETSEngine:
         cache_path = Path(".dash_cache/cfets_raw.parquet")
         if cache_path.exists() and (time.time() - cache_path.stat().st_mtime < 86400):
             try:
-                cls._cached_raw = pd.read_parquet(cache_path)
-                return cls._cached_raw.copy()
+                cached = pd.read_parquet(cache_path)
+                # Financial sanity check: verify cached prices are not synthetic unit-100 baseline data
+                cnh_sample = cached.loc[cached['symbol'] == 'USDCNH Curncy', 'close_price'].dropna()
+                eur_sample = cached.loc[cached['symbol'] == 'EURUSD Curncy', 'close_price'].dropna()
+                is_sane = True
+                if not cnh_sample.empty and (cnh_sample.iloc[-1] > 20.0 or cnh_sample.iloc[-1] < 3.0):
+                    is_sane = False
+                if not eur_sample.empty and (eur_sample.iloc[-1] > 5.0 or eur_sample.iloc[-1] < 0.2):
+                    is_sane = False
+                if is_sane:
+                    cls._cached_raw = cached
+                    return cls._cached_raw.copy()
             except Exception:
                 pass
 
         symbols = list(cls._get_symbol_map().values())
-        res = unified_dao.market.history(symbols=tuple(symbols), start=date.today() - timedelta(days=cls.LOOKBACK_DAYS), end=date.today(), fields=('close_price',))
+        res = unified_dao.market.history(
+            symbols=tuple(symbols),
+            start=date.today() - timedelta(days=cls.LOOKBACK_DAYS),
+            end=date.today(),
+            fields=('close_price',),
+            policy=AccessPolicy.ANALYSIS,
+        )
         
         data = getattr(res, 'data', None)
         if data is None or data.empty:

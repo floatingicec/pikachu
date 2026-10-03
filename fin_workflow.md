@@ -32,6 +32,7 @@
     - [Workflow 4.2: Multi-Currency Yield Curve Bootstrapping \& OIS/IRS Swap Valuation](#workflow-42-multi-currency-yield-curve-bootstrapping--oisirs-swap-valuation)
     - [Workflow 4.3: Asian 1-Month NDF Outright vs Forward Point Arbitrage](#workflow-43-asian-1-month-ndf-outright-vs-forward-point-arbitrage)
     - [Workflow 4.4: Systematic Delta-Hedging Simulation of Short 35-Delta Strangle (Daily Tokyo Fix vs 4-Hour Rebalancing)](#workflow-44-systematic-delta-hedging-simulation-of-short-35-delta-strangle-daily-tokyo-fix-vs-4-hour-rebalancing)
+    - [Workflow 4.5: Global Cross-Currency Basis (FX Swap/NDF Implied Rate vs IRS) Term Structure & Arbitrage (Spot 3M vs 3x6M vs 6x9M vs 9x12M) — Focus: Korea Short-End](#workflow-45-global-cross-currency-basis-fx-swapndf-implied-rate-vs-irs-term-structure--arbitrage-spot-3m-vs-3x6m-vs-6x9m-vs-9x12m--focus-korea-short-end)
   - [5. Multi-Asset Portfolio Backtesting \& Roll Governance](#5-multi-asset-portfolio-backtesting--roll-governance)
     - [Workflow 5.1: Multi-Asset Portfolio Historical Simulation with Auto-Roll \& Slippage](#workflow-51-multi-asset-portfolio-historical-simulation-with-auto-roll--slippage)
     - [Workflow 5.2: PnL Vector Attribution (Spot, Carry, Curve Shift, Residual)](#workflow-52-pnl-vector-attribution-spot-carry-curve-shift-residual)
@@ -50,6 +51,8 @@
     - [Workflow 8.4: Real Assets & Inflation Hedge — Long Gold (XAU/USD) vs Short 10Y US TIPS Real Yields](#workflow-84-real-assets--inflation-hedge--long-gold-xauusd-vs-short-10y-us-tips-real-yields)
     - [Workflow 8.5: Commodity Term Structure & Backwardation Roll Yield — Long Crude Oil Prompt Roll vs Short Distillate Crack Spread](#workflow-85-commodity-term-structure--backwardation-roll-yield--long-crude-oil-prompt-roll-vs-short-distillate-crack-spread)
     - [Workflow 8.6: Equity Skew & Macro Tail-Risk Asymmetry — Long 3M SPX Put Spread Financed by Weekly Short Delta-Neutral Calls](#workflow-86-equity-skew--macro-tail-risk-asymmetry--long-3m-spx-put-spread-financed-by-weekly-short-delta-neutral-calls)
+    - [Workflow 8.7: Systematic Seasonality Screening & Walk-Forward Trade Backtesting (Seasonality Scanner → Backtester Verification)](#workflow-87-systematic-seasonality-screening--walk-forward-trade-backtesting-seasonality-scanner--backtester-verification)
+    - [Workflow 8.8: Asian Currency Basket & Intraday Valuation Monitor (CFETS, THB, SGD, TWD Basket Change within 180 Days)](#workflow-88-asian-currency-basket--intraday-valuation-monitor-cfets-thb-sgd-twd-basket-change-within-180-days)
 
 ---
 
@@ -431,6 +434,9 @@ where $K_1 = 0.5 \times L, K_2 = K_1 + 0.0001$, solved via QuantLib's `AnalyticD
 4. Navigate to **Rates Analytics** (`/rates`), select **Pricer Mode** $\rightarrow$ `Interest Rate Swap (IRS)`.
 5. Enter: Notional `$50,000,000`, Fixed Rate `4.25%`, Tenor `10Y`, Pay/Receive `Receiver`.
 6. Click **Price Swap**: Inspect PV ($), Net DV01 ($/\text{bp}$), and Par Swap Rate.
+   - **Discounted Annuity DV01**: Calculated via ISDA semi-annual discounted annuity formula:
+     $$\text{DV01} = \text{Notional} \times 10^{-4} \times \sum_{i=1}^{2M} \frac{0.5}{\left(1 + \frac{y}{2}\right)^i}$$
+     ensuring exact precision matching Bloomberg SWPM and QuantLib benchmarks.
 
 ---
 
@@ -508,6 +514,141 @@ where $\Delta_{t_k} = -\left( \frac{\partial C(S_{t_k})}{\partial S} + \frac{\pa
   - Daily Tokyo Fix: Lower transaction costs, higher gamma tracking error (larger PnL variance if spot jumps between fixings).
   - 4-Hour Intraday: Tighter gamma replication, higher transaction cost drag.
 - **PM Takeaway**: If realized intraday volatility is lower than implied vol ($RV < IV$), 4-hour hedging captures more theta with minimal gamma drag. If spot experiences large overnight gap moves (e.g. US CPI release), daily fixing hedging can suffer large unhedged gap losses.
+
+---
+
+#### Workflow 4.5: Global Cross-Currency Basis (FX Swap/NDF Implied Rate vs IRS) Term Structure & Arbitrage (Spot 3M vs 3x6M vs 6x9M vs 9x12M) — Focus: Korea Short-End
+
+> [!NOTE]
+> **PM Objective / Question**: *"How do we calculate, monitor, and trade the generalized Cross-Currency Basis ($\text{CRS} - \text{IRS}$ / FX Swap Implied Basis) across global markets by comparing onshore IRS forward rates against FX swap / NDF implied interest rates across consecutive forward quarters ($0\times 3\text{M}$, $3\times 6\text{M}$, $6\times 9\text{M}$, $9\times 12\text{M}$), implemented primarily for Korea (USD/KRW vs KRW IRS) and extensible to APAC/G10 peers (USD/JPY vs TONA, USD/EUR vs ESTR, USD/TWD vs TAIBOR, USD/INR vs MIBOR)?"*
+
+##### 1. Strategy Thesis & Macro Rationale
+- **Macro & Institutional Context**:
+  - The cross-currency basis is a universal structural monitor and macro trading strategy across global fixed income and foreign exchange markets. It arises from deviations from Covered Interest Parity (CIP), governed by regulatory balance sheet constraints (e.g. Basel III leverage ratios, liquidity coverage ratios), cross-border structural hedging demands, and central bank monetary divergence.
+  - While applicable across G10 (EUR, JPY) and EM/APAC (TWD, INR), the **Korean short end represents the archetype and primary implementation testbed** due to the pronounced structural bifurcation between the onshore rate market (KRW IRS based on CD 91D) and the offshore/FX swap market (USD/KRW FX Swaps & NDFs / Cross-Currency Swaps CRS).
+  - Through Covered Interest Parity (CIP), the forward exchange rate or FX forward points determine the **Generalized FX Implied Rate**:
+    $$R_{\text{FX\_implied}} \approx \frac{F - S}{S} \times \frac{\text{Basis}}{\tau} + R_{\text{USD}}$$
+  - The **Cross-Currency Basis (FX Implied Basis / CRS-IRS Basis)** represents the structural deviation between the FX swap implied funding yield and onshore IRS yields:
+    $$\text{Basis}_{t_1 \times t_2} = R_{\text{FX\_implied}}(t_1, t_2) - R_{\text{IRS\_fwd}}(t_1, t_2)$$
+    *(Conventionally expressed as $\text{CRS} - \text{IRS}$, where a negative basis indicates a structural USD scarcity / domestic funding discount relative to onshore rates).*
+  - Evaluating this basis across **consecutive forward 3-month buckets** ($0\times 3\text{M}$, $3\times 6\text{M}$, $6\times 9\text{M}$, $9\times 12\text{M}$) enables macro and balance-sheet RV desks to:
+    1. **Universal Funding Liquidity vs Credit Monitor**: A sharp blowout in spot $0\times 3\text{M}$ basis with flat forward basis points to transient USD funding stress in the domestic interbank/corporate sector (e.g. Korean shipbuilders/insurers, Japanese life insurers, or Taiwanese tech exporters).
+    2. **Exploit CIP Arbitrage Discrepancies**: Borrow domestic currency onshore via IRS / repo, convert to USD spot, invest in US SOFR / Treasury bills, and sell USD forward via FX swap / NDF to capture dislocations when the implied FX rate deviates significantly from onshore rates.
+    3. **Term Structure Curve Positioning (Forward Basis Steepener / Flattener)**: Forward quarters ($6\times 9\text{M}$, $9\times 12\text{M}$) isolate expected future changes in monetary policy divergence (Fed vs local Central Bank: BOK, BOJ, ECB) and structural institutional hedging flows without prompt cash liquidity noise.
+
+##### 2. Target Assets & Canonical Symbology (Live Bloomberg Verified via DAO)
+
+> [!IMPORTANT]
+> All canonical tickers, Bloomberg security names, field descriptions, and quote units below have been **verified against live Bloomberg via the DAO provider bridge** (`xbbg / blp.bdp` via `src/data/access/providers/bloomberg.py`).
+
+###### Global Cross-Currency Universe Overview
+| Market / Currency | FX Spot Ticker & Name | Forward / NDF Points & Outrights | Benchmark Swap Curves (Onshore & Offshore) | Benchmark Cash Fixing Rate | USD Collateral / Discount Curve |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Korea (KRW) [Primary]** | `USDKRW Curncy`<br>*(US DOLLAR/SOUTH KOREAN WON)* | **Outrights**: `KWN+1M`, `KWN+3M`, `KWN+6M`, `KWN+12M Curncy`<br>**Points**: `KWN1M`, `KWN3M`, `KWN6M`, `KWN12M Curncy` | **Offshore NDIRS**: `KWSWNIF` (6M), `KWSWNII` (9M), `KWSWNI1` (1Y), `KWSWNI2` (2Y), `KWSWNI5` (5Y)<br>**Onshore IRS**: `KWSWOF` (6M), `KWSWOI` (9M), `KWSWO1` (1Y), `KWSWO2` (2Y), `KWSWO5` (5Y) | `KWCDC Index` / `KWCDC Curncy`<br>*(KRW CD 91D Fixing)* | `SOFRRATE Index`<br>`USOSFR1 Curncy`<br>`USOSFR2 Curncy` |
+| **Japan (JPY)** | `USDJPY Curncy`<br>*(US DOLLAR/JAPANESE YEN)* | **Fwds/Points**: `JPY1M`, `JPY3M`, `JPY6M`, `JPY12M Curncy`<br>*(JAPANESE YEN Forward Points)* | **OIS Swaps**: `JYSO1 Curncy` (1Y), `JYSO2 Curncy` (2Y), `JYSO5 Curncy` (5Y)<br>*(JPY SWAP OIS)* | `MUTSCALM Index`<br>*(Unsecured ON Call Estimate BOJ - TONA)* | `SOFRRATE Index`<br>`USOSFR1 Curncy` |
+| **Eurozone (EUR)** | `EURUSD Curncy`<br>*(EURO/US DOLLAR)* | **Fwds/Points**: `EUR1M`, `EUR3M`, `EUR6M`, `EUR12M Curncy`<br>*(EURO Forward Points)* | **EUR IRS Swaps**: `EUSA1 Curncy` (1Y), `EUSA2 Curncy` (2Y), `EUSA5 Curncy` (5Y)<br>*(EUR SWAP ANN VS 6M)* | `ESTRON Index` *(€STR)*<br>`EUR003M Index` *(Euribor 3M)* | `SOFRRATE Index`<br>`USOSFR1 Curncy` |
+| **Taiwan (TWD)** | `USDTWD Curncy`<br>*(US DOLLAR/TAIWAN DOLLAR)* | **NDF Outrights**: `NTN+1M`, `NTN+3M`, `NTN+6M`, `NTN+12M Curncy`<br>*(TWD NDF OUTRIGHT)* | **TWD IRS**: Bootstrapped from TAIBOR forwards | `TAIBOR3M Index`<br>*(TAIBOR Fixing Rates 3M)* | `SOFRRATE Index`<br>`USOSFR1 Curncy` |
+
+###### Korea Detailed Canonical Symbology (Live Bloomberg Field Audit)
+| Asset Class | Instrument Description | Bloomberg Ticker | Bloomberg Security Name (`NAME`) | Quote Units | DAO Table / Storage |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| FX Spot | USD/KRW Spot Exchange Rate | `USDKRW Curncy` | `USD-KRW X-RATE` | KRW per USD | `market.daily_prices` |
+| FX NDF Outrights | USD/KRW 1M NDF Outright | `KWN+1M Curncy` | `KRW NDF OUTRIGHT 1 MO` | KRW per USD | `market.daily_prices` |
+| FX NDF Outrights | USD/KRW 2M NDF Outright | `KWN+2M Curncy` | `KRW NDF OUTRIGHT 2 MO` | KRW per USD | `market.daily_prices` |
+| FX NDF Outrights | USD/KRW 3M NDF Outright | `KWN+3M Curncy` | `KRW NDF OUTRIGHT 3 MO` | KRW per USD | `market.daily_prices` |
+| FX NDF Outrights | USD/KRW 6M NDF Outright | `KWN+6M Curncy` | `KRW NDF OUTRIGHT 6 MO` | KRW per USD | `market.daily_prices` |
+| FX NDF Outrights | USD/KRW 9M NDF Outright | `KWN+9M Curncy` | `KRW NDF OUTRIGHT 9 MO` | KRW per USD | `market.daily_prices` |
+| FX NDF Outrights | USD/KRW 12M NDF Outright | `KWN+12M Curncy` | `KRW NDF OUTRIGHT 12 MO` | KRW per USD | `market.daily_prices` |
+| FX NDF Points | USD/KRW 1M Forward Points | `KWN1M Curncy` | `KRW NDF POINTS 1 MO` | Forward Points (Won) | `market.daily_prices` |
+| FX NDF Points | USD/KRW 3M Forward Points | `KWN3M Curncy` | `KRW NDF POINTS 3 MO` | Forward Points (Won) | `market.daily_prices` |
+| FX NDF Points | USD/KRW 6M Forward Points | `KWN6M Curncy` | `KRW NDF POINTS 6 MO` | Forward Points (Won) | `market.daily_prices` |
+| FX NDF Points | USD/KRW 12M Forward Points | `KWN12M Curncy` | `KRW NDF POINTS 12 MO` | Forward Points (Won) | `market.daily_prices` |
+| Rates Cash Fixing | Korea 91-Day CD Fixing | `KWCDC Index` / `Curncy` | `KRW CD 3 MO` | Annual Yield (%) | `market.daily_prices` |
+| Offshore NDIRS | KRW 6M Non-Deliverable IRS | `KWSWNIF Curncy` | `KRW NDIRS Q (V 91D) 6M` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Offshore NDIRS | KRW 9M Non-Deliverable IRS | `KWSWNII Curncy` | `KRW NDIRS Q (V 91D) 9M` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Offshore NDIRS | KRW 1Y Non-Deliverable IRS | `KWSWNI1 Curncy` | `KRW NDIRS Q (V 91D) 1Y` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Offshore NDIRS | KRW 2Y Non-Deliverable IRS | `KWSWNI2 Curncy` | `KRW NDIRS Q (V 91D) 2Y` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Offshore NDIRS | KRW 3Y Non-Deliverable IRS | `KWSWNI3 Curncy` | `KRW NDIRS Q (V 91D) 3Y` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Offshore NDIRS | KRW 5Y Non-Deliverable IRS | `KWSWNI5 Curncy` | `KRW NDIRS Q (V 91D) 5Y` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Offshore NDIRS | KRW 10Y Non-Deliverable IRS | `KWSWNI10 Curncy` | `KRW NDIRS Q (V 91D) 10Y` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Onshore Deliverable IRS | KRW 6M Onshore IRS | `KWSWOF Curncy` | `KRW ON SWAP Q (V 91D) 6M` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Onshore Deliverable IRS | KRW 9M Onshore IRS | `KWSWOI Curncy` | `KRW ON SWAP Q (V 91D) 9M` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Onshore Deliverable IRS | KRW 1Y Onshore IRS | `KWSWO1 Curncy` | `KRW ON SWAP Q (V 91D) 1Y` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Onshore Deliverable IRS | KRW 2Y Onshore IRS | `KWSWO2 Curncy` | `KRW ON SWAP Q (V 91D) 2Y` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Onshore Deliverable IRS | KRW 3Y Onshore IRS | `KWSWO3 Curncy` | `KRW ON SWAP Q (V 91D) 3Y` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Onshore Deliverable IRS | KRW 5Y Onshore IRS | `KWSWO5 Curncy` | `KRW ON SWAP Q (V 91D) 5Y` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| Onshore Deliverable IRS | KRW 10Y Onshore IRS | `KWSWO10 Curncy` | `KRW ON SWAP Q (V 91D) 10Y` | Par Rate (% Act/365) | `rates.curves`, `daily_prices` |
+| US Cash Rate | US Secured Overnight Financing Rate | `SOFRRATE Index` | `United States SOFR Secured Ove` | Annual Rate (%) | `rates.ois.history` |
+| US OIS Par Swap | US SOFR OIS 1Y Par Swap | `USOSFR1 Curncy` | `USD OIS ANN VS SOFR 1Y` | Par Rate (% Act/360) | `rates.ois.history` |
+| US OIS Par Swap | US SOFR OIS 2Y Par Swap | `USOSFR2 Curncy` | `USD OIS ANN VS SOFR 2Y` | Par Rate (% Act/360) | `rates.ois.history` |
+| US OIS Par Swap | US SOFR OIS 5Y Par Swap | `USOSFR5 Curncy` | `USD OIS ANN VS SOFR 5Y` | Par Rate (% Act/360) | `rates.ois.history` |
+| US Reference Rate | ICE LIBOR USD 3 Month | `US0003M Index` | `ICE LIBOR USD 3 Month` | Annual Rate (%) | `market.daily_prices` |
+
+##### 3. Input Parameters & Analytical Setup
+- **Market Selection**: Currency / Economy Selector (`KRW (Korea) [Default]`, `JPY (Japan)`, `EUR (Eurozone)`, `TWD (Taiwan)`).
+- **Forward Tenor Horizon (4 Consecutive 3-Month Segments)**:
+  - Bucket 1: Spot 3-Month ($0\times 3\text{M}$, Day 0 to 91)
+  - Bucket 2: 3-Month Forward 3-Month ($3\times 6\text{M}$, Day 91 to 182)
+  - Bucket 3: 6-Month Forward 3-Month ($6\times 9\text{M}$, Day 182 to 273)
+  - Bucket 4: 9-Month Forward 3-Month ($9\times 12\text{M}$, Day 273 to 365)
+- **Quantitative Engine & Rate Derivation**:
+  1. **Onshore Forward IRS Rates ($F^{\text{IRS}}$)**:
+     Bootstrapped from local IRS curve zero rates ($P_{\text{IRS}}(0, t)$):
+     $$F^{\text{IRS}}(t_1, t_2) = \frac{1}{\tau_{\text{loc}}(t_1, t_2)} \left( \frac{P_{\text{IRS}}(0, t_1)}{P_{\text{IRS}}(0, t_2)} - 1 \right)$$
+     using local money market conventions (`Act/365` for KRW, `Act/360` for EUR/USD, `Act/365F` for JPY).
+  2. **Cumulative FX Implied Rates ($R_{\text{FX\_implied}}(0, T)$)**:
+     From covered interest parity with USD SOFR/OIS zero rates ($R_{\text{USD}}(0, T)$):
+     $$1 + R_{\text{FX\_implied}}(0, T) \times \frac{T}{\text{DayCount}_{\text{loc}}} = \frac{F_{\text{USD/CCY}}(T)}{S_{\text{USD/CCY}}} \times \left( 1 + R_{\text{USD}}(0, T) \times \frac{T}{360} \right)$$
+     $$P_{\text{FX\_implied}}(0, T) = \frac{1}{1 + R_{\text{FX\_implied}}(0, T) \times \frac{T}{\text{DayCount}_{\text{loc}}}}$$
+  3. **Forward-Forward FX Implied Rates ($F^{\text{FX\_implied}}$)**:
+     Decomposed into forward quarters from the implied discount factors:
+     $$F^{\text{FX\_implied}}(t_1, t_2) = \frac{1}{\tau(t_1, t_2)} \left( \frac{P_{\text{FX\_implied}}(0, t_1)}{P_{\text{FX\_implied}}(0, t_2)} - 1 \right)$$
+  4. **Implied Cross-Currency Basis Term Structure**:
+     $$\text{CCY\_Basis}_{i\times j} = F^{\text{FX\_implied}}(t_i, t_j) - F^{\text{IRS}}(t_i, t_j) \quad \text{for } (i, j) \in \{(0, 3\text{M}), (3\text{M}, 6\text{M}), (6\text{M}, 9\text{M}), (9\text{M}, 12\text{M})\}$$
+     *(Reported in basis points: $1\text{ bp} = 0.01\%$).*
+- **Term Structure Analytics**:
+  - **Forward Basis Slope**: $\Delta\text{Slope}_{\text{Fwd}} = \text{CCY\_Basis}_{9\times 12\text{M}} - \text{CCY\_Basis}_{0\times 3\text{M}}$.
+  - **Quarterly Butterfly Curvature**: $2 \times \text{CCY\_Basis}_{3\times 6\text{M}} - (\text{CCY\_Basis}_{0\times 3\text{M}} + \text{CCY\_Basis}_{6\times 9\text{M}})$.
+
+##### 4. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **Curve Hub** (`/curve-hub`):
+   - Set **Currency** $\rightarrow$ `KRW` (or `JPY`, `EUR`), select **Primary Curve** $\rightarrow$ `KRW_CD91_IRS` and **Collateral / Discount Curve** $\rightarrow$ `USD_SOFR`.
+   - Inspect the bootstrapped IRS zero rates and forward curve profiles.
+2. Navigate to **Rates RV Scanner** (`/rates-rv`):
+   - Switch tab to **Cross-Currency Basis & FX Implied Curve** (`/rates-rv#xccy-basis`).
+   - Select Base Pair: `USD/KRW` (or `USD/JPY`, `EUR/USD`), Segment Tenor: `3M`, Max Tenor: `1Y`.
+   - Review the **Cross-Currency Implied Basis Term Structure Table**:
+     - Row 1: Spot 3M ($0\times 3\text{M}$)
+     - Row 2: 3M Forward 3M ($3\times 6\text{M}$)
+     - Row 3: 6M Forward 3M ($6\times 9\text{M}$)
+     - Row 4: 9M Forward 3M ($9\times 12\text{M}$)
+     - Columns: `Forward IRS (%)`, `FX Implied Rate (%)`, `USD Fwd Rate (%)`, `Implied Basis (bps)`, `60D Historical Z-Score`.
+3. Analyze USD Liquidity & Inflow Pressures in **Korea Market Flows** (`/korea-flows`) / Cross-Asset Views:
+   - Cross-examine foreign flow z-scores and forward points momentum to verify if basis dislocation is flow-driven or policy-driven.
+4. Execute Valuation & Risk Hedge in **Rates Analytics** (`/rates`):
+   - Construct a forward-starting Cross-Currency Basis Trade:
+     - **Forward Basis Payer (Widen Basis)**: Pay Forward FX Swap Implied Rate (Lend USD / Borrow local CCY via FX swap) + Receive Forward IRS.
+     - **Forward Basis Receiver (Narrow Basis)**: Receive Forward FX Swap Implied Rate (Borrow USD / Lend local CCY via FX swap) + Pay Forward IRS.
+   - Verify DV01 and FX Delta ($) across the forward buckets to ensure delta-neutrality.
+
+##### 5. Expected Visual Outputs & PM Decision Framework
+- **Plotly Visuals**:
+  - **Comparative Term Structure Line Chart**: Overlays Forward KRW IRS Curve vs Forward FX Implied KRW Curve across $0\times 3\text{M}$, $3\times 6\text{M}$, $6\times 9\text{M}$, and $9\times 12\text{M}$.
+  - **4-Bar Implied Cross-Currency Basis Spectrum**: Displays the net basis spread (bps) per quarter with color coding (Green for widening, Red for tightening vs 30D historical moving average).
+  - **Historical Basis Time Series & Z-Score Ribbon**: Tracks the evolution of each 3-month forward basis bucket over the preceding 252 trading days.
+- **PM Decision Framework & Trade Triggers**:
+  - **Trigger 1: Front-End USD Squeeze (Spot Basis Deepening / Inversion)**:
+    - *Signal*: Spot $0\times 3\text{M}$ basis collapses to $-120\text{ bps}$ (Z-Score $< -2.2$), while $6\times 9\text{M}$ remains anchored at $-40\text{ bps}$.
+    - *Interpretation*: Severe short-term USD shortage onshore (quarter-end bank regulatory ratios or concentrated corporate FX hedging demand).
+    - *Action*: Enter spot basis mean-reversion trade: Provide USD liquidity via spot/3M FX swap (capture elevated FX implied KRW yield) and pay onshore 3M IRS. Hedge roll risk by selling $3\times 6\text{M}$ or $6\times 9\text{M}$ forward basis.
+  - **Trigger 2: Forward Basis Steepener (Anticipating Structural Policy Decoupling)**:
+    - *Signal*: $9\times 12\text{M}$ basis tightens toward $0\text{ bps}$ or turns positive, steepening sharply over $0\times 3\text{M}$ ($\Delta\text{Slope}_{\text{Fwd}} > +50\text{ bps}$).
+    - *Interpretation*: Market expects aggressive Fed rate cuts relative to BOK, relieving structural USD funding scarcity further out along the curve.
+    - *Action*: Pay $0\times 3\text{M}$ basis vs Receive $9\times 12\text{M}$ forward basis (basis curve steepener).
+
+##### 6. Degraded State Handling & Troubleshooting
+- **Missing Onshore Forward Outrights**: If direct onshore KRW forward quotes are unavailable or market-closed, the analytics engine dynamically interpolates from the offshore Non-Deliverable Forward (NDF) curve (`KWN+1M`, `KWN+3M`, `KWN+6M`, `KWN+1Y Curncy`) and applies onshore-offshore basis adjustment.
+- **Day-Count & Calendar Roll Alignment**: KRW IRS uses `Act/365`, while USD money markets and FX swaps use `Act/360`. The engine automatically adjusts year fractions $\tau$ on each quarterly leg to eliminate day-count distortion.
 
 ---
 
@@ -903,3 +1044,184 @@ For each historical trading day $t_0 \in [1, N]$, with spot $S_{t_0}$:
 2. Open **Event Study Lab** (`/event-study`) $\rightarrow$ Run historical drawdowns during US Midterm Elections and Geopolitical Crisis dates.
 3. Open **Monte Carlo Risk Engine** (`/monte-carlo`) $\rightarrow$ Run 10,000 Student-t copula paths to compute 99% CVaR tail-loss mitigation.
 4. Backtest in **Backtester** (`/backtest`) using the **FX & Equity Gamma Strategy Template** with weekly roll and multi-frequency delta hedging.
+
+---
+
+#### Workflow 8.7: Systematic Seasonality Screening & Walk-Forward Trade Backtesting (Seasonality Scanner → Backtester Verification)
+
+> [!NOTE]
+> **PM Objective / Question**: *"How do we systematically identify statistically significant calendar-anomaly patterns in the Seasonality Scanner (e.g., USD/JPY Autumn rally, EUR/USD late-summer drift) and objectively backtest them as hypothetical multi-year rule-based trades to verify whether the seasonal edge holds net of slippage, commissions, and drawdown risk?"*
+
+##### 1. Strategy Thesis & Macro Rationale
+- **Macro Thesis**: Global foreign exchange, fixed income, and commodities exhibit cyclical calendar patterns driven by commercial flows, fiscal year-ends (e.g. Japanese corporate repatriation in March/April, US tax dates in April), agricultural export cycles, and institutional portfolio rebalancing (quarter-end and year-end turns).
+- **Hypothesis Verification**: While single-window historical averages can be distorted by one anomalous outlier year, pairing the **Seasonality Scanner**'s Day-of-Year (DOY) metric engine (Hit Rate, Sharpe, Sortino, Calmar) with the **Portfolio Backtester** allows a quantitative PM to execute out-of-sample and multi-year trade simulations with explicit trade ledgers, drawdown attribution, and transaction costs.
+- **Trade Construction**:
+  - **Scanner Filter**: Minimum historical Hit Rate $\ge 65\%$, minimum Sharpe $\ge 1.20$, and minimum history of 3+ years.
+  - **Execution Rule**: Open trade at Day-of-Year $T_{\text{start}}$, hold for $N$-day window ($N \in \{7, 14, 30\}$ calendar days), and systematically close at $T_{\text{start}} + N$.
+
+##### 2. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| FX Major | US Dollar vs Japanese Yen | `USDJPY` | `USDJPY Curncy` | `daily_prices` |
+| FX Major | Euro vs US Dollar | `EURUSD` | `EURUSD Curncy` | `daily_prices` |
+| FX Major | British Pound vs US Dollar | `GBPUSD` | `GBPUSD Curncy` | `daily_prices` |
+| FX Commodity | Australian Dollar vs US Dollar | `AUDUSD` | `AUDUSD Curncy` | `daily_prices` |
+| Commodity Spot | Gold Spot (Troy Ounce) | `GOLD` / `XAUUSD` | `XAUUSD_CURNCY` / `XAUUSD` | `daily_prices` |
+| Equity Index | S&P 500 Benchmark Index | `SPX` | `SPX Index` | `daily_prices` |
+
+##### 3. Input Parameters & Analytical Setup
+- **Scanner Lookback**: 3 to 10 years of daily close prices via `unified_dao.market.history(..., policy=AccessPolicy.ANALYSIS)`.
+- **Candidate Evaluation Windows**: 7-Day (Tactical momentum), 14-Day (Bi-weekly rebalancing), 30-Day (Monthly macro cycle).
+- **Quality Filters**:
+  - $\text{Hit Rate} \ge 65\%$ (Percentage of positive forward years).
+  - $\text{Sharpe} = \frac{\mu_{\text{fwd}}}{\sigma_{\text{fwd}}} \ge 1.20$.
+  - $\text{Calmar} = \frac{\mu_{\text{fwd}}}{|\text{Worst Return}|} \ge 1.50$.
+- **Backtester Execution Parameters**:
+  - Initial Capital: $\$100,000$.
+  - Commission: $0.5$ to $2.0$ bps per transaction.
+  - Slippage: $0.5$ bps per side.
+  - Roll Treatment: Spot only or Canonical FX carry accrual.
+
+##### 4. Step-by-Step Dashboard Navigation & Actions
+1. **Navigate to Seasonality Scanner** (`/seasonality`):
+   - In the **Seasonality Briefing** module, select Universe (e.g. `G10 Currencies` or `Global Macro`).
+   - Choose ranking metric: `Sharpe`, `Sortino`, or `Calmar`.
+   - Click **Run Market Scan** to compute per-DOY forward returns across 7d, 14d, and 30d horizons.
+2. **Identify High-Conviction Suggestions**:
+   - Inspect the **Active Seasonal Signals** and **Upcoming Signals** tabs.
+   - Example 1: `USDJPY Long` at DOY 259 (approx. mid-September, 30-day window) showing $100\%$ historical hit rate and high annual return consistency.
+   - Example 2: `EURUSD Long` at DOY 211 (late July/August, 30-day window) with consistent summer euro outperformance.
+3. **Inspect the Underlying Distribution**:
+   - In the **Single-Asset Seasonality** section, select the candidate ticker (`USDJPY`).
+   - Review the **Day-of-Year Normalized Path Overlay** to confirm that the seasonal move is broad-based across individual years rather than driven by an isolated macro shock.
+   - Examine the **Monthly Return Heatmap** and **Monthly Win Rate & Median Return Table**.
+4. **Transition to Portfolio Backtester** (`/backtest`):
+   - Select Ticker: `USD/JPY` (or target asset).
+   - Set Lookback Start Date and End Date across the evaluation multi-year period.
+   - Configure Strategy parameters matching the seasonal entry window and holding duration.
+   - Select Engine Mode: **Vectorized (Fast)** for multi-year sweep or **Event-Driven (Detailed)** for trade ledger verification.
+5. **Evaluate Backtest Trade Ledger & PnL Vector**:
+   - Verify the **Cumulative Strategy P&L (%) vs Benchmark** curve.
+   - Review the **Trade Ledger Table**:
+     - Confirm entry dates correspond to the seasonal signal trigger.
+     - Inspect individual trade return, duration, and maximum drawdown per trade cycle.
+     - Check if cumulative performance generates positive risk-adjusted returns net of commissions.
+
+##### 5. Quantitative Formulation & Verification Contract
+
+###### A. Seasonality Metric Computation
+For asset $i$ at day-of-year $d$ with horizon $W \in \{7, 14, 30\}$ days over $Y$ historical years:
+$$R_{y, d, W} = \frac{P_{y, d + W} - P_{y, d}}{P_{y, d}}$$
+$$\text{Hit Rate}(d, W) = \frac{1}{Y} \sum_{y=1}^{Y} \mathbf{1}_{\{R_{y, d, W} > 0\}}$$
+$$\text{Sharpe}(d, W) = \frac{\mu(R_{\cdot, d, W})}{\sigma(R_{\cdot, d, W})}, \quad \text{Sortino}(d, W) = \frac{\mu(R_{\cdot, d, W})}{\sigma(R_{\cdot, d, W} \mid R < 0)}, \quad \text{Calmar}(d, W) = \frac{\mu(R_{\cdot, d, W})}{\max(0, -\min(R_{\cdot, d, W}))}$$
+
+###### B. Hypothetical Trade Simulation (Verification in Backtester)
+For each historical year $y \in \{y_1, \dots, y_K\}$:
+1. Signal entry order placed at bar $t = \tau(y, d)$ where $\text{DOY}(\tau) \approx d$.
+2. Simulated entry execution price: $\tilde{P}_{\text{entry}} = P_t \cdot (1 + \text{Slippage})$.
+3. Position held for $W$ calendar days.
+4. Simulated exit execution price: $\tilde{P}_{\text{exit}} = P_{t+W} \cdot (1 - \text{Slippage})$.
+5. Net Trade PnL:
+   $$\text{PnL}_y = Q \cdot (\tilde{P}_{\text{exit}} - \tilde{P}_{\text{entry}}) - \text{Commissions} + \text{Carry Roll Accrual}$$
+6. **Pass Criteria**: Trade series must demonstrate:
+   - Positive realized return across $\ge 65\%$ of tested walk-forward cycles.
+   - Maximum single-cycle drawdown $< 2 \times$ the average trade return.
+   - Net profit factor $> 1.50$.
+
+##### 6. Expected Visual Outputs & PM Decision Framework
+- **Plotly Visuals**:
+  - **Seasonal Trajectory Chart**: Multi-year overlaid price paths aligned to DOY with the active trading window highlighted in cyan.
+  - **Backtest Equity Curve**: Compares cumulative seasonal strategy performance against the passive buy-and-hold benchmark.
+  - **Drawdown Profile**: Visualizes underwater periods and recovery times between annual seasonal cycles.
+- **Metric Cards & Trade Ledger**:
+  - Strategy Sharpe Ratio, Max Drawdown %, Win Rate %, and Profit Factor.
+  - Granular round-trip trade table displaying entry date, exit date, holding period, and net dollar PnL.
+- **PM Action / Takeaway**:
+  - **Deploy Tactical Overlay**: If the seasonal pattern verifies with Sharpe $> 1.2$ and win rate $> 65\%$ in the backtester, schedule a tactical trading mandate or delta-hedging adjustment during the seasonal window.
+  - **Reject False Spikes**: If backtesting reveals that positive scanner Sharpe was driven entirely by a single macro crisis year (e.g. 2020 COVID shock or 2022 Fed hiking cycle) while failing in normal years, reject the suggestion and flag as an overfitted calendar artifact.
+
+##### 7. Degraded State Handling & Troubleshooting
+- **Data Gap / Non-Trading Days**: If calendar entry day $T_{\text{start}}$ falls on a weekend or exchange holiday, the engine automatically rolls execution to the next available business day.
+- **Leap Year Normalization**: DOY calculations normalize February 29 using standard 365-day projection index to prevent calendar date drift across multi-year cycles.
+- **Stale Market Feed**: If `unified_dao.market.history` returns `STATUS = DEGRADED`, the scanner falls back to cached benchmark briefing tables while logging a degraded data banner in the UI.
+
+---
+
+#### Workflow 8.8: Asian Currency Basket & Intraday Valuation Monitor (CFETS, THB, SGD, TWD Basket Change within 180 Days)
+
+> [!NOTE]
+> **PM Objective / Question**: *"How do we monitor relative basket valuation, currency strength divergence, and intraday/daily cumulative percentage changes across China (CFETS RMB Index) and key regional trade partners (THB, SGD, TWD) over a rolling 180-day window to identify regional monetary policy decoupling and tactical FX relative-value trade expressions?"*
+
+##### 1. Strategy Thesis & Macro Rationale
+- **Macro Rationale**:
+  - The **CFETS RMB Index** measures the trade-weighted effective exchange rate of the Renminbi against a basket of 24 currencies. China's export competitiveness and regional supply chain integration closely link the RMB to East Asian trade-partner currencies—specifically the **Thai Baht (USD/THB)**, **Singapore Dollar (USD/SGD)**, and **Taiwan Dollar (USD/TWD)**.
+  - When China eases monetary policy (PBOC cuts RRR or MLF rates) or manages the USD/CNY fixing to prevent depreciation, regional trade competitors experience asymmetric currency pressure.
+  - **S$NEER Tracking**: Singapore's Monetary Authority of Singapore (MAS) conducts policy via the nominal effective exchange rate band (S$NEER), with USD/SGD heavily influenced by CFETS and Asian regional trade weights.
+  - **Export Substitution & High-Tech Supply Chain (TWD)**: Taiwan's semiconductor export cycle creates cyclical co-movement between TWD and RMB/USD. Divergence in TWD performance vs CFETS often flags semiconductor cycle turns or geopolitical risk premia.
+  - **Tourism & Terms-of-Trade Sensitivity (THB)**: Thailand's currency exhibits high beta to Chinese outbound tourism and Asian energy import costs.
+- **Relative Value Trade Construction**:
+  - **CFETS vs Regional Peer Divergence**: A widening valuation spread where CFETS appreciates while peer currencies (THB, TWD) weaken signals relative overvaluation of the RMB against regional trading partners, favoring Long USD/CNH vs Short USD/THB or USD/TWD relative-value expressions.
+
+##### 2. Target Assets & Canonical Symbology
+| Asset Class | Currency / Index | Display Ticker | Canonical Storage Symbol | Basket Weight / Role | DAO Table |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Currency Index | CFETS RMB Index | `CFETS` | `CFETS Index` / Synthetic | Composite Benchmark (100.0 Base) | `analytics.cfets` / `daily_prices` |
+| G10 / APAC FX | Singapore Dollar | `USDSGD` | `USDSGD Curncy` | CFETS Weight: 3.21% (MAS S$NEER anchor) | `market.daily_prices` |
+| Asian EM FX | Thai Baht | `USDTHB` | `USDTHB Curncy` | CFETS Weight: 2.15% (SE Asian trade beta) | `market.daily_prices` |
+| Asian EM FX | Taiwan Dollar | `USDTWD` | `USDTWD Curncy` | CFETS Weight: 2.37% (Tech / Supply chain proxy) | `market.daily_prices` |
+| Onshore / Offshore | US Dollar / Offshore Yuan | `USDCNH` | `USDCNH Curncy` | Anchor Currency for CFETS Parity | `market.daily_prices` |
+
+##### 3. Input Parameters & Analytical Setup
+- **Evaluation Window**: Rolling 180 Days ($T - 180\text{d}$ to $T$).
+- **Sampling Frequency**: Business Daily Close + Intraday Live Tick Updates via Bloomberg BCon / DAO.
+- **Normalization Baseline**: 
+  - Standardized Base $100.0$ at $T - 180$ days ($P_{\text{norm}, t} = 100 \times \frac{P_t}{P_0}$).
+  - Rolling Cumulative % Change: $\Delta\%_t = \left(\frac{P_t}{P_0} - 1\right) \times 100\%$.
+- **Inversion Convention**: To display consistent currency strength against the USD, foreign quotation pairs (USD/THB, USD/SGD, USD/TWD) are inverted to represent Foreign Currency Value per USD ($1 / S_t$) or displayed as local currency appreciation vs USD.
+
+##### 4. Step-by-Step Dashboard Navigation & Actions
+1. **Navigate to CFETS Model & Asian Basket Hub** (`/cfets`):
+   - Review the **CFETS RMB Index History** interactive chart (anchored at base 99.54 / 100.0).
+   - Check the **Currency Weight Breakdown** pie chart verifying CFETS constituents (USD 19.8%, EUR 17.5%, JPY 9.2%, SGD 3.2%, TWD 2.4%, THB 2.1%).
+2. **Configure Lookback Window & Regional Basket**:
+   - Set Lookback Duration slider to **180 Days**.
+   - Check the multi-asset comparison overlay to include:
+     - `CFETS RMB Index`
+     - `SGD (USD/SGD inverted)`
+     - `THB (USD/THB inverted)`
+     - `TWD (USD/TWD inverted)`
+3. **Execute Valuation & Spread Analysis**:
+   - Click **🔄 Calculate Index & Basket Divergence**.
+   - Inspect the **180-Day Intraday & Daily Normalized Basket Trajectory Chart**:
+     - Trace 1 (Red): CFETS RMB Index (%)
+     - Trace 2 (Cyan): Singapore Dollar (%)
+     - Trace 3 (Orange): Thai Baht (%)
+     - Trace 4 (Green): Taiwan Dollar (%)
+4. **Transition to Trade Scanner / Carry Monitor** (`/trade-scanner` or `/fx-carry`):
+   - Assess 3M implied carry and volatility for the divergent currency pair.
+   - For example, if THB has underperformed the CFETS basket by $>3.5\%$ over 180 days while carry differentials remain stable, screen for an Asian mean-reversion long THB vs short CNH position.
+
+##### 5. Quantitative Formulation
+$$\Delta \%_{\text{CFETS}}(t) = \left( \frac{\text{CFETS}_t}{\text{CFETS}_{t-180}} - 1 \right) \times 100$$
+$$\Delta \%_{\text{CCY}_i}(t) = \left( \frac{S_{i, t-180}}{S_{i, t}} - 1 \right) \times 100 \quad \text{(Local currency appreciation vs USD)}$$
+$$\text{Basket Spread Dislocation}(t) = \Delta \%_{\text{CFETS}}(t) - \sum_{i \in \{\text{THB, SGD, TWD}\}} w_i \cdot \Delta \%_{\text{CCY}_i}(t)$$
+where $w_i = \frac{\omega_i}{\sum_{j} \omega_j}$ represents the normalized trade-weighted sub-basket weight within the CFETS currency hierarchy.
+
+##### 6. Expected Visual Outputs & PM Decision Framework
+- **Plotly Visuals**:
+  - **180-Day Normalized Performance Chart**: Overlaid comparative line plot of CFETS, THB, SGD, and TWD indexed to 100.0 at $T - 180$.
+  - **Rolling 30-Day Correlation Matrix**: Displays pairwise correlation between CFETS daily returns and USD/SGD, USD/THB, and USD/TWD.
+  - **Intraday Fixing vs Spot Gap**: Bar chart showing PBOC fixing deviation vs BFIX benchmark and regional intraday response.
+- **Metric Cards**:
+  - `CFETS 180D Return (%)`
+  - `SGD 180D Return (%)`
+  - `THB 180D Return (%)`
+  - `TWD 180D Return (%)`
+  - `Regional Basket Beta to RMB`
+- **PM Action / Takeaway**:
+  - **Macro Decoupling Signal**: If CFETS holds firm while SGD and TWD sell off sharply, it indicates unilateral PBOC fixing support. Expect eventual catch-down depreciation in CNH or tactical long SGD/THB vs CNH on fix exhaustion.
+  - **Hedge Formulation**: Use SGD as the lowest-volatility proxy hedge for broader Asian EM FX exposure given MAS band stability, while deploying THB for higher-beta cyclical recovery upside.
+
+##### 7. Degraded State Handling & Troubleshooting
+- **Missing TWD or THB Daily Quotes**: The engine automatically applies backward forward-filling (`ffill()`) up to 3 business days for local holidays (e.g. Songkran in Thailand or Taiwan National Day).
+- **Data Source Priority**: Spot rates are resolved via `UnifiedDAO` with primary fallback to Bloomberg `blp` -> Wind `w.wsd` -> Public exchange rates (`stooq/yahoo`).
