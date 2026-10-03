@@ -26,3 +26,20 @@ def test_get_latest_sora_curve():
     assert isinstance(tenors, dict)
     assert len(tenors) > 0
     assert "1Y" in tenors or "12M" in tenors
+
+def test_compute_piecewise_comparison_swaps():
+    df = SingaporeRatesEngine.compute_piecewise_comparison(as_of_date=datetime.date(2026, 9, 27), yield_mode="swaps")
+    assert not df.empty
+    assert "slice_label" in df.columns
+    assert "sora_yield_pct" in df.columns
+    assert "basket_yield_pct" in df.columns
+    assert "spread_bps" in df.columns
+    assert "usd_sgd_xccy_basis_bps" in df.columns
+    assert "1y1y" in df["slice_label"].values
+    assert "3m3m" in df["slice_label"].values
+
+def test_weights_auto_normalization_on_missing_partners():
+    w = {"USD": 0.5, "EUR": 0.25}
+    df = SingaporeRatesEngine.compute_piecewise_comparison(as_of_date=datetime.date(2026, 9, 27), yield_mode="swaps", custom_weights=w)
+    assert not df.empty
+
