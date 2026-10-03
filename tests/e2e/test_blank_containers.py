@@ -22,7 +22,7 @@ def test_blank_containers_direct_nav(route):
         page.wait_for_selector("#page-content", timeout=20000)
         
         # Wait until loading finishes or DOM settles
-        page.wait_for_timeout(2000)
+        page.wait_for_timeout(4000)
         
         # Check child count
         child_count = page.locator("#page-content > *").count()

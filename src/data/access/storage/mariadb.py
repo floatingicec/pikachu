@@ -228,15 +228,13 @@ class MariaDBMarketStore:
         staging = _quoted_identifier(f"_uda_prices_{batch.version_id[:24]}", "staging table")
         rows = _publication_rows(frame, batch)
 
-        # Stage data outside the primary transaction scope
-        with self.engine.begin() as staging_connection:
-            self._create_staging_table(staging_connection, staging, table_name=table_name, columns=columns)
-            self._insert_rows(staging_connection, staging, rows)
-            self._insert_version(staging_connection, batch)
-
-        # Atomic publication transaction
+        # Staging and atomic publication within a single connection
+        # (TEMPORARY tables in MariaDB/MySQL are connection-scoped)
         try:
             with self.engine.begin() as connection:
+                self._create_staging_table(connection, staging, table_name=table_name, columns=columns)
+                self._insert_rows(connection, staging, rows)
+                self._insert_version(connection, batch)
                 self._copy_staged_rows(connection, staging, table_name=table_name, columns=columns)
                 self._publish_version(connection, batch.version_id)
                 self._drop_staging_table(connection, staging)
