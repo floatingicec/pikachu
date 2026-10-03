@@ -22,6 +22,13 @@ Consequently, **Singapore domestic interest rates (SORA - Singapore Overnight Ra
 
 This institutional module delivers a hedge-fund grade rates analytics engine and visualization terminal that dissects **piecewise forward-sliced SORA OIS rates** against a **trade-weighted currency basket yield**, calculating exact **Cross-Currency Basis (XCCY)** dislocations, term structure steepness, and policy divergence carry spreads.
 
+### Official MAS Reference Data Integration
+To provide institutional provenance and regulatory alignment, the dashboard and pricing engine integrate direct reference links and contextual metadata to the **Monetary Authority of Singapore (MAS)** official data portal (`singapore_mas` in the Institutional Data Catalog):
+- **MAS SORA Benchmark Publication**: Official fixing methodology, volume metrics, and compounded indices ([MAS SORA Portal](https://www.mas.gov.sg/bonds-and-bills/sora)).
+- **MAS Monetary Policy Framework**: Official S$NEER policy statements, semi-annual policy reviews, and band mechanics ([MAS Monetary Policy](https://www.mas.gov.sg/monetary-policy/singapores-monetary-policy-framework)).
+- **SGS Benchmark Yields & Issuance**: MAS Bills & Singapore Government Securities benchmark curve releases ([MAS Financial Statistics & SGS](https://eservices.mas.gov.sg/statistics/masapi.html)).
+- **MAS Open Data API Linkage**: Direct lineage mapping to `singapore_mas` endpoints for automated data reconciliation.
+
 ---
 
 ## 2. Institutional Standards & 4-Gate Audit Compliance
@@ -193,6 +200,7 @@ class SingaporeRatesEngine:
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
 │  🇸🇬 Singapore Rates, SORA Term Structure & S$NEER Basket Analytics                     │
+│  🏛️ Official Data Provenance: [MAS SORA Portal] | [MAS S$NEER Framework] | [MAS SGS]   │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │  [📅 As-Of Date: 2026-09-27]  [Mode: 🏛️ Swaps | 💱 Implied XCCY | 📜 Bills/Bonds]      │
 │  [Preset: MAS S$NEER Default ▼]  [⚖️ Edit Basket Weights]  [🔄 Recalculate Engine]     │
@@ -211,6 +219,11 @@ class SingaporeRatesEngine:
 │  • SORA vs Basket Sliced Yields with Ribbon  │  • USDSGD Basis vs Basket Basis         │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │  CHART 3: Constituent Attribution Breakdown across Forward Horizons (Stacked Bar)      │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│  🏛️ REGULATORY & CENTRAL BANK PROVENANCE (MAS Reference Drawer / Footnote)             │
+│  • MAS Benchmark: SORA methodology per MAS Notice 637 / SORA Working Group             │
+│  • Basket Lineage: Trade-weighted proxy matching MAS Macroeconomic Review weights       │
+│  • External Feeds: Quick-launch links to MAS API & Data.gov.sg portals                 │
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
