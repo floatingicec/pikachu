@@ -163,6 +163,19 @@ Where each factor $Z_k = \frac{x_k - \mu_k(180D)}{\sigma_k(180D)}$ is a standard
 | $+0.5\sigma < Z \le +1.5\sigma$ | **Mild Tightening** | `🟡 TIGHTENING` | Front-end SORA elevated; FX swap implied yields diverge from OIS |
 | $Z > +1.5\sigma$ | **Acute Funding Stress**| `🔴 ACUTE STRESS`| Scarcity of SGD reserves; heavy collateral demand; basis dislocates |
 
+#### Dynamic Factor Attribution & Component Changes (Day-over-Day & Week-over-Week)
+To pinpoint *which specific liquidity channel* is shifting the aggregate gauge, the model computes and presents the **first-difference attribution** across periods $\Delta t \in \{1\text{D}, 5\text{D}\}$:
+
+$$\Delta Z = Z(t) - Z(t - \Delta t) = \sum_{k=1}^{4} \alpha_k \cdot \Delta Z_k$$
+
+Each factor's contribution to the change in liquidity stress is explicitly displayed:
+1. **$\Delta_{\text{Front}}$ Change**: Shifts in overnight SORA vs 1M OIS premium (in bps and $\sigma$-units).
+2. **$1\text{M}$ CIP Basis Change**: Widening/narrowing of USD/SGD FX swap basis (bps and $\sigma$-units).
+3. **Term Slope Change**: Flattening/steepening of the SORA curve ($2\text{Y}-1\text{M}$) indicating bank duration appetite.
+4. **Bills Spread Change**: Evolution of MAS Bill vs SGS yield spread capturing MAS open-market absorption.
+
+This component delta breakdown is rendered directly inside an interactive **"Liquidity Drivers & Component Changes"** breakdown drawer/card in the UI, highlighting which factor drove the latest liquidity tightening or loosening with green/red directional change badges.
+
 ---
 
 ## 4. Architecture & Module Design
@@ -244,8 +257,9 @@ class SingaporeRatesEngine:
 │  │    1.475%    │ │    1.812%    │ │    2.290%    │ │    2.845%    │ │   +55.5 bps  │ │
 │  └──────────────┘ └──────────────┘ └──────────────┘ └──────────────┘ └──────────────┘ │
 │  ┌──────────────────────────────────────────────────────────────────────────────────┐ │
-│  │ 🌊 SGD LIQUIDITY GAUGE: [🟢 AMPLE LIQUIDITY (Z = -1.24σ)]                        │ │
-│  │ • Front Spread: -12.4 bps | 1M CIP Basis: -8.5 bps | Term Slope (2Y-1M): +57.7bps│ │
+│  │ 🌊 SGD LIQUIDITY GAUGE: [🟢 AMPLE LIQUIDITY (Z = -1.24σ)]  [Δ1D: -0.18σ 🟢 Loosening] │ │
+│  │ • Front Spread: -12.4 bps (Δ1D: -1.2 bps) | 1M CIP Basis: -8.5 bps (Δ1D: +0.8 bps)│ │
+│  │ • Term Slope (2Y-1M): +57.7 bps (Δ1D: -2.1 bps) | Bills Spread: +3.2 bps (0.0 bps)│ │
 │  └──────────────────────────────────────────────────────────────────────────────────┘ │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │  CORE PIECEWISE COMPARISON TABLE (Dash DataTable with Green/Red Spreads & Badges)      │
