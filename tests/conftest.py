@@ -12,7 +12,7 @@ from unittest.mock import patch, MagicMock
 import sqlalchemy
 orig_create_engine = sqlalchemy.create_engine
 def fake_create_engine(url, *args, **kwargs):
-    if 'sqlite' in str(url):
+    if 'sqlite' in str(url) or 'mariadb' in str(url) or '192.168.8.113' in str(url):
         return orig_create_engine(url, *args, **kwargs)
     mock_eng = MagicMock()
     # If anything calls connect or begin, it raises
@@ -161,7 +161,7 @@ def mock_sql_engines(monkeypatch):
     orig_create_engine = sqlalchemy.create_engine
     
     def fake_create_engine(url, *args, **kwargs):
-        if 'sqlite' in str(url):
+        if 'sqlite' in str(url) or 'mariadb' in str(url) or '192.168.8.113' in str(url):
             return orig_create_engine(url, *args, **kwargs)
         
         # For remote DBs, return a MagicMock that raises an exception when connect is called
