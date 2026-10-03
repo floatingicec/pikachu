@@ -168,7 +168,7 @@ def compute_sharpe_ratio(
     annual_return = np.mean(returns, axis=1) * annualization
     annual_vol = np.std(returns, axis=1) * np.sqrt(annualization)
     
-    sharpe = (annual_return - risk_free_rate) / annual_vol
+    sharpe = np.where(annual_vol > 1e-9, (annual_return - risk_free_rate) / np.maximum(annual_vol, 1e-9), 0.0)
     
     return sharpe
 
@@ -202,7 +202,7 @@ def compute_sortino_ratio(
     per_sim_dr_sq_mean = np.mean(downside_returns**2, axis=1)
     annual_downside_dev = np.sqrt(per_sim_dr_sq_mean) * np.sqrt(annualization)
 
-    sortino = (annual_return - target_return) / annual_downside_dev
+    sortino = np.where(annual_downside_dev > 1e-9, (annual_return - target_return) / np.maximum(annual_downside_dev, 1e-9), 0.0)
     
     return sortino
 
