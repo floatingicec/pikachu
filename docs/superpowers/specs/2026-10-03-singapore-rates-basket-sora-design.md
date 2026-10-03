@@ -1,0 +1,245 @@
+# Institutional Specification: Singapore Rates, SORA Term Structure & S$NEER Basket Yield Engine
+
+**Document ID**: SPEC-2026-SG-RATES-V2  
+**Status**: Institutional Grade Approved Design  
+**Classification**: Proprietary Trading & Analytics / Production  
+**Target Modules**:
+- Engine: `src/pricing/rates/singapore_rates_engine.py`
+- Dash Tab: `src/dash_app/tabs/singapore_rates_tab.py`
+- Layout & Router: `src/dash_app/layout.py`
+- Test Suite: `tests/pricing/test_singapore_rates_engine.py`
+
+---
+
+## 1. Executive Summary & Trading Rationale
+
+Singapore operates a unique monetary policy framework administered by the Monetary Authority of Singapore (MAS). Rather than steering domestic interest rates directly via a policy target rate, the MAS manages the Singapore Dollar Nominal Effective Exchange Rate (**S$NEER**) within an undisclosed policy band. 
+
+Consequently, **Singapore domestic interest rates (SORA - Singapore Overnight Rate Average) are endogenously determined by**:
+1. Global interest rate differentials (principally US SOFR and trade partner rates).
+2. Expected appreciation/depreciation trajectory of the S$NEER basket.
+3. Cross-Currency Basis (XCCY) and offshore USD/SGD funding liquidity conditions.
+
+This institutional module delivers a hedge-fund grade rates analytics engine and visualization terminal that dissects **piecewise forward-sliced SORA OIS rates** against a **trade-weighted currency basket yield**, calculating exact **Cross-Currency Basis (XCCY)** dislocations, term structure steepness, and policy divergence carry spreads.
+
+---
+
+## 2. Institutional Standards & 4-Gate Audit Compliance
+
+To meet Pikachu's institutional standard (V2.1.0), this module enforces the **4 Mandatory Audit Gates**:
+
+| Gate | Compliance Mechanism |
+| :--- | :--- |
+| **1. Mathematical Precision** | Dual-curve QuantLib discounting with exact ISDA day-count conventions (`Actual/365 Fixed` for SORA/SGD/GBP/AUD, `Actual/360` for USD/EUR/JPY/CHF). Piecewise forward-forward rates are derived from exact discount factor ratios, not linear par approximations. |
+| **2. Economic Utility** | Decomposes SORA forward rate formation into **Covered Interest Parity (CIP)**, **Uncovered Interest Parity (UIP)** expectations, and **Offshore Funding Pressure (XCCY basis)**, directly serving macro RV, relative carry, and FX hedging desks. |
+| **3. Parametric Robustness** | Dynamic weight re-normalization ($\sum w_i = 1.0$), handling missing partner series gracefully with explicit `DataStatus.DEGRADED` warnings, preventing divide-by-zero on matching forward slice dates ($T_1 \to T_2$). |
+| **4. Financial Sanity & No-Arbitrage** | Positive forward discount factors ($P(T_2) \le P(T_1)$ in positive rate regimes), Monotonic tenor sequencing ($T_0 < T_1 < T_2$), and CIP boundary enforcement. |
+
+---
+
+## 3. Mathematical & Quantitative Framework
+
+### 3.1 Market Conventions & Day-Count Standards
+Let $t = 0$ be the trade evaluation date. For each currency $c \in \{\text{SGD}, \text{USD}, \text{EUR}, \text{JPY}, \text{CNH}, \dots\}$:
+- **SGD (SORA)**: `Actual/365 Fixed`, Annual compounding for swap slices, OIS compound floating leg.
+- **USD (SOFR)**: `Actual/360`, Annual compounding.
+- **EUR (€STR)**: `Actual/360`, Annual compounding.
+- **JPY (TONA)**: `Actual/365 Fixed`, Semi-Annual compounding.
+- **GBP (SONIA)**: `Actual/365 Fixed`, Annual compounding.
+
+### 3.2 Exact QuantLib Forward-Forward Slicing
+Let $P_c(t, T)$ be the discount factor at evaluation date $t$ for cash flow at maturity $T$ for currency $c$, obtained from a bootstrapped `QuantLib.DiscountCurve` or `QuantLib.ZeroCurve` with log-linear interpolation:
+$$\ln P_c(t, T) = \text{Interp}\left(\ln P_c(t, T_k)\right)$$
+
+For any discrete forward-starting interval $[T_1, T_2]$ where $t \le T_1 < T_2$:
+The forward discount factor is:
+$$P_c(T_1, T_2) = \frac{P_c(t, T_2)}{P_c(t, T_1)}$$
+
+The **exact annualized forward rate** $f_c(T_1, T_2)$ under ISDA convention with day count fraction $\tau_c(T_1, T_2)$ is:
+$$f_c(T_1, T_2) = \frac{1}{\tau_c(T_1, T_2)} \left( \frac{P_c(t, T_1)}{P_c(t, T_2)} - 1 \right)$$
+
+#### Standard Institutional Forward Slices:
+1. **Short End**: `1m1m` ($[1\text{M}, 2\text{M}]$), `3m3m` ($[3\text{M}, 6\text{M}]$), `6m6m` ($[6\text{M}, 12\text{M}]$)
+2. **Intermediate & Belly**: `1y1y` ($[1\text{Y}, 2\text{Y}]$), `2y1y` ($[2\text{Y}, 3\text{Y}]$), `3y2y` ($[3\text{Y}, 5\text{Y}]$)
+3. **Long End**: `5y5y` ($[5\text{Y}, 10\text{Y}]$), `10y10y` ($[10\text{Y}, 20\text{Y}]$)
+
+---
+
+### 3.3 Basket Sliced Yield Regimes & Cross-Currency Basis (XCCY)
+
+The user can evaluate the forward piecewise comparison under **3 distinct yield regimes**:
+
+```
+                       [ Singapore Forward Slices [T1, T2] ]
+                                      │
+           ┌──────────────────────────┼──────────────────────────┐
+           ▼                          ▼                          ▼
+ ┌───────────────────┐      ┌───────────────────┐      ┌───────────────────┐
+ │ Mode 1: Swaps/OIS │      │ Mode 2: Implied FX│      │ Mode 3: Sovereign │
+ │ Component Swaps   │      │ CIP XCCY Forwards │      │ Bills & Bonds     │
+ └─────────┬─────────┘      └─────────┬─────────┘      └─────────┬─────────┘
+           │                          │                          │
+           └──────────────────────────┼──────────────────────────┘
+                                      ▼
+                   [ S$NEER Basket Sliced Yield: F_Basket ]
+                                      │
+                   [ SORA OIS Sliced Yield: F_SORA ]
+                                      │
+                                      ▼
+                 ┌────────────────────────────────────────┐
+                 │ 1. Spread (bps) = F_Basket - F_SORA    │
+                 │ 2. USD/SGD XCCY Basis = CIP - SORA     │
+                 │ 3. Basket XCCY Basis = F_CIP - F_Swaps │
+                 └────────────────────────────────────────┘
+```
+
+#### Mode 1: Component Local Swap Rates (OIS / IRS)
+Evaluates what the unhedged, sovereign policy rate environment implies across trade partners:
+$$F_{\text{Basket}}^{\text{Swap}}(T_1, T_2) = \sum_{i=1}^{N} w_i \cdot f_i^{\text{Swap}}(T_1, T_2)$$
+where $w_i$ are the S$NEER weights and $f_i^{\text{Swap}}(T_1, T_2)$ is the forward slice computed from currency $i$'s benchmark swap/OIS curve from `curve_objects`.
+
+#### Mode 2: Implied FX Cross-Currency (XCCY) Rates (Covered Interest Parity)
+Evaluates the offshore implied Singapore dollar funding rate from each currency pair via FX outright forward points:
+By CIP against USD:
+$$\frac{F_{\text{USD}/C_i}(T)}{S_{\text{USD}/C_i}} = \frac{1 + r_{C_i}(T) \cdot \tau_{C_i}(0, T)}{1 + r_{\text{USD}}(T) \cdot \tau_{\text{USD}}(0, T)}$$
+Solving for the implied forward zero curve of each partner currency $C_i$ (or directly for USDSGD to extract offshore implied SGD rates):
+$$1 + r_{\text{SGD}}^{\text{implied}}(T) = \left( 1 + r_{\text{USD}}^{\text{SOFR}}(T) \right) \cdot \frac{S_{\text{USDSGD}}}{F_{\text{USDSGD}}(T)}$$
+The basket implied FX sliced rate aggregates partner cross-implied forward yields:
+$$F_{\text{Basket}}^{\text{CIP}}(T_1, T_2) = \sum_{i=1}^{N} w_i \cdot f_i^{\text{CIP}}(T_1, T_2)$$
+
+#### Mode 3: Sovereign Bills & Government Bond Yields
+Interpolates forward yield slices from benchmark sovereign curves (MAS Bills & SGS Bonds vs US Treasuries, German Bunds, JGBs, CGBs).
+
+---
+
+### 3.4 Cross-Currency Basis (XCCY) Decomposition
+Cross-Currency Basis represents the deviation from CIP and measures offshore USD balance sheet scarcity:
+1. **USD/SGD XCCY Basis ($b_{\text{USDSGD}}$)**:
+   $$b_{\text{USDSGD}}(T_1, T_2) = f_{\text{SGD}}^{\text{CIP}}(T_1, T_2) - f_{\text{SORA}}(T_1, T_2)$$
+   *Negative basis ($b < 0$)* indicates a premium paid to borrow USD against SGD collateral.
+2. **S$NEER Basket Cross-Currency Basis ($b_{\text{Basket}}$)**:
+   $$b_{\text{Basket}}(T_1, T_2) = F_{\text{Basket}}^{\text{CIP}}(T_1, T_2) - F_{\text{Basket}}^{\text{Swap}}(T_1, T_2)$$
+   Measures systemic global FX hedging strain across Singapore's entire trading partner complex.
+3. **Macro Carry / Divergence Spread ($\Delta(T_1, T_2)$)**:
+   $$\Delta(T_1, T_2) = \left( F_{\text{Basket}}(T_1, T_2) - f_{\text{SORA}}(T_1, T_2) \right) \times 10,000 \quad \text{[bps]}$$
+
+---
+
+## 4. Architecture & Module Design
+
+### 4.1 Data Lineage & Database Contracts
+All analytical data is sourced strictly through `src.data.dao` from MariaDB (`192.168.8.113:3307/pikachu_v2`):
+- `curve_objects`:
+  - `SGD-OIS` (`YCSW0527 Index`): SORA OIS Curve.
+  - `USD-OIS` (`YCSW0490 Index`): US SOFR OIS Curve.
+  - `EUR-OIS` (`YCSW0195 Index`): Euro €STR OIS Curve.
+  - `JPY-OIS` (`YCSW0142 Index`): JPY TONA OIS Curve.
+  - `CNY-OIS` / `CNY-ONSHORE` / `CNH-OFFSHORE`: Chinese Swap Curves.
+  - `KRW-OFFSHORE` / `MYR-OFFSHORE` / `INR-OFFSHORE` / `THB-OFFSHORE` / `TWD-OFFSHORE`.
+- `fx_forwards`:
+  - `USDSGD`, `EURUSD`, `USDJPY`, `USDCNH`, `USDKRW`, `USDMYR`, `USDTHB`, `USDTWD`, `USDINR`.
+- `daily_prices`:
+  - `SDSOA2 Curncy`, `SDSOA5 Curncy`, `SDSOA10 Curncy` (Market XCCY Basis Swap quotes).
+
+### 4.2 Class Structure: `SingaporeRatesEngine`
+Located in `src/pricing/rates/singapore_rates_engine.py`:
+
+```python
+class SingaporeRatesEngine:
+    """Institutional pricing engine for SORA curves, S$NEER basket yields, and XCCY basis."""
+
+    @classmethod
+    def get_latest_sora_curve(cls, as_of_date: Optional[date] = None) -> Dict[str, float]:
+        """Fetch latest SORA OIS tenor rates from curve_objects."""
+        ...
+
+    @classmethod
+    def build_quantlib_curve(
+        cls, 
+        tenor_rates: Dict[str, float], 
+        as_of_date: date,
+        day_counter: Optional[ql.DayCounter] = None,
+    ) -> ql.YieldTermStructureHandle:
+        """Construct QuantLib ZeroCurve with log-linear discount factors."""
+        ...
+
+    @classmethod
+    def compute_forward_slice(
+        cls, 
+        curve: ql.YieldTermStructure, 
+        start_tenor: str, 
+        end_tenor: str,
+        as_of_date: date,
+    ) -> float:
+        """Calculate exact forward-forward rate f(T1, T2) using QuantLib."""
+        ...
+
+    @classmethod
+    def compute_piecewise_comparison(
+        cls,
+        as_of_date: Optional[date] = None,
+        yield_mode: str = "swaps",  # 'swaps' | 'implied_xccy' | 'bonds'
+        custom_weights: Optional[Dict[str, float]] = None,
+    ) -> pd.DataFrame:
+        """Generate full comparison table: Slices, SORA Yield, Basket Yield, Spread bps, XCCY Basis."""
+        ...
+```
+
+---
+
+## 5. UI Layout & Visual Interface (`singapore_rates_tab.py`)
+
+### 5.1 Layout Blueprint
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│  🇸🇬 Singapore Rates, SORA Term Structure & S$NEER Basket Analytics                     │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│  [📅 As-Of Date: 2026-09-27]  [Mode: 🏛️ Swaps | 💱 Implied XCCY | 📜 Bills/Bonds]      │
+│  [Preset: MAS S$NEER Default ▼]  [⚖️ Edit Basket Weights]  [🔄 Recalculate Engine]     │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│  KPI CARDS:                                                                            │
+│  ┌──────────────┐ ┌──────────────┐ ┌──────────────┐ ┌──────────────┐ ┌──────────────┐ │
+│  │ SORA Fixing  │ │ 1Y SORA Par  │ │ 1y1y SORA Fwd│ │ 1y1y Basket  │ │ 1y1y Spread  │ │
+│  │    1.475%    │ │    1.812%    │ │    2.290%    │ │    2.845%    │ │   +55.5 bps  │ │
+│  └──────────────┘ └──────────────┘ └──────────────┘ └──────────────┘ └──────────────┘ │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│  CORE PIECEWISE COMPARISON TABLE (Dash DataTable with Green/Red Spreads & Badges)      │
+│  • Columns: Forward Slice | SORA Yield | Basket Yield | Spread (bps) | USD/SGD XCCY    │
+│             | Basket XCCY Basis | Net Imbalance | Key Constituent Contributors         │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│  CHART 1: Forward Curve Slices (Step Line)   │  CHART 2: Cross-Currency Basis (XCCY)   │
+│  • SORA vs Basket Sliced Yields with Ribbon  │  • USDSGD Basis vs Basket Basis         │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│  CHART 3: Constituent Attribution Breakdown across Forward Horizons (Stacked Bar)      │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 5.2 Interactive Weight Customizer Modal
+- Provides a clean modal with Dash `DataTable`:
+  - Columns: `Currency Code`, `Country / Entity`, `Weight (%)`, `Delete`.
+  - Action buttons: `➕ Add Currency`, `⚖️ Normalize to 100%`, `🔄 Reset to MAS Default`.
+
+---
+
+## 6. Implementation Plan & Work Breakdown
+
+1. **Step 1: Quant Engine (`src/pricing/rates/singapore_rates_engine.py`)**:
+   - Implement QuantLib forward-forward rate slicing.
+   - Implement Mode 1 (Swaps), Mode 2 (Implied XCCY CIP), Mode 3 (Sovereign).
+   - Implement XCCY basis extraction and basket aggregation.
+2. **Step 2: Test Suite (`tests/pricing/test_singapore_rates_engine.py`)**:
+   - Verify QuantLib discounting against known closed-form formulas.
+   - Verify weight normalization and zero-mock policy compliance.
+3. **Step 3: Dash Tab (`src/dash_app/tabs/singapore_rates_tab.py`)**:
+   - Build layout with responsive Bootstrap 5 theme matching Pikachu.
+   - Register callbacks for date selection, mode toggles, weight customizer, and chart updates.
+4. **Step 4: App Integration (`src/dash_app/layout.py` & `pikachu_dash.py`)**:
+   - Register `/singapore-rates` route in Dash router and add to navigation sidebar under `Rates & Curves`.
+5. **Step 5: E2E Verification**:
+   - Run pytest suite, verify data queries on `192.168.8.113:3307`, and confirm zero frontend errors.
+
+---
+
+## 7. Approval Sign-Off
+
+This document constitutes the authoritative institutional design for the Singapore Rates & SORA Basket module. Upon confirmation, implementation will proceed systematically.
