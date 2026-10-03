@@ -160,13 +160,7 @@ def render_rates_content(active_tab):
                 ], md=4)
             ]),
             dbc.Button("Price Vanilla Swap", id="irs-price-btn", color="primary", className="mt-4"),
-            html.Div(id="irs-results", className="mt-3", children=[
-                dbc.Alert([
-                    html.Strong("Par Rate: "), "4.781%", html.Br(),
-                    html.Strong("NPV: "), "$890,285.00", html.Br(),
-                    html.Strong("DV01: "), "$5,000.00"
-                ], color="success")
-            ]),
+            html.Div(id="irs-results", className="mt-3", children=[price_vanilla_swap(1, 10, 5, 3.0, "USD")]),
             html.Hr(),
             html.H5("Live Portfolio DV01 & Term Structure Risk Ladder"),
             dcc.Graph(id="irs-dv01-chart", figure=dv01_fig),
@@ -205,14 +199,7 @@ def render_rates_content(active_tab):
                 ], md=4)
             ]),
             dbc.Button("Price Swaption", id="swpt-price-btn", color="primary", className="mt-4"),
-            html.Div(id="swpt-results", className="mt-3", children=[
-                dbc.Alert([
-                    html.Strong("Normal Vol: "), "72.4 bps/yr", html.Br(),
-                    html.Strong("Premium: "), "$142,500.00", html.Br(),
-                    html.Strong("Annuity: "), "4.35", html.Br(),
-                    html.Strong("Bachelier d: "), "0.276"
-                ], color="info")
-            ]),
+            html.Div(id="swpt-results", className="mt-3", children=[price_swaption(1, 10, 3.0, 3.2, 1.0, 5.0, True)]),
             html.Hr(),
             html.H5("Governed Swaption Normal Volatility Matrix (bps/yr)"),
             vol_table
@@ -322,10 +309,11 @@ def render_rates_content(active_tab):
                 current_regime_str = "Active Macro Transition"
             
             fig1 = go.Figure()
-            if not regime_df.empty and "Spread (2s10s)" in regime_df.columns:
+            spread_col = "2s10s" if "2s10s" in regime_df.columns else ("Spread (2s10s)" if "Spread (2s10s)" in regime_df.columns else None)
+            if not regime_df.empty and spread_col:
                 fig1.add_trace(go.Bar(
                     x=regime_df["Currency"],
-                    y=pd.to_numeric(regime_df["Spread (2s10s)"].str.replace(" bps", "").str.replace("+", ""), errors="coerce"),
+                    y=pd.to_numeric(regime_df[spread_col].astype(str).str.replace(" bps", "").str.replace("+", ""), errors="coerce"),
                     marker_color="#2979ff",
                     name="2s10s Spread (bps)"
                 ))
@@ -555,7 +543,7 @@ def render_rates_content(active_tab):
     [State("irs-notional", "value"), State("irs-maturity", "value"), State("irs-rate", "value"), State("irs-currency", "value")]
 )
 def price_vanilla_swap(n_clicks, notional, maturity, rate, currency):
-    if not n_clicks: return html.Div()
+    # Auto-price on initial render or on click
     try:
         notional = 10.0 if notional is None else float(notional)
         maturity = 5 if maturity is None else int(maturity)
@@ -586,7 +574,7 @@ def price_vanilla_swap(n_clicks, notional, maturity, rate, currency):
     [State("swpt-notional", "value"), State("swpt-strike", "value"), State("swpt-fwd", "value"), State("swpt-expiry", "value"), State("swpt-tenor", "value"), State("swpt-payer", "value")]
 )
 def price_swaption(n_clicks, notional, strike, fwd, expiry, tenor, payer):
-    if not n_clicks: return html.Div()
+    # Auto-price on initial render or on click
     try:
         notional = 10.0 if notional is None else float(notional)
         strike = 3.0 if strike is None else float(strike)
@@ -613,7 +601,7 @@ def price_swaption(n_clicks, notional, strike, fwd, expiry, tenor, payer):
     [State("inf-mat", "value"), State("inf-not", "value"), State("inf-fix", "value")]
 )
 def price_zcis(n_clicks, maturity, notional, fixed):
-    if not n_clicks: return html.Div()
+    # Auto-price on initial render or on click
     try:
         maturity = 5 if maturity is None else int(maturity)
         notional = 10.0 if notional is None else float(notional)
@@ -637,7 +625,7 @@ def price_zcis(n_clicks, maturity, notional, fixed):
     [State("asw-price", "value"), State("asw-coupon", "value"), State("asw-mat", "value"), State("asw-swap", "value")]
 )
 def calc_asw(n_clicks, price, coupon, mat, swap):
-    if not n_clicks: return html.Div()
+    # Auto-price on initial render or on click
     try:
         price = 98.5 if price is None else float(price)
         coupon = 4.5 if coupon is None else float(coupon)
@@ -645,7 +633,27 @@ def calc_asw(n_clicks, price, coupon, mat, swap):
         swap = 4.2 if swap is None else float(swap)
         
         asw = bond_rv_engine.compute_asw(price, coupon / 100.0, mat, swap / 100.0)
-        return dbc.Alert(f"Calculated ASW: {asw:.1f} bps", color="success")
+        table_df = pd.DataFrame([{
+            "Clean Price ($)": f"${price:.2f}",
+            "Coupon (%)": f"{coupon:.2f}%",
+            "Tenor (Years)": f"{mat}Y",
+            "Par Swap Rate (%)": f"{swap:.2f}%",
+            "Asset Swap Spread (ASW)": f"{asw:+.1f} bps",
+            "Par ASW Premium": f"{asw / 100:.3f}%"
+        }])
+        table = dash_table.DataTable(
+            data=table_df.to_dict('records'),
+            columns=[{"name": i, "id": i} for i in table_df.columns],
+            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+            style_cell={'backgroundColor': '#111111', 'color': 'white', 'padding': '8px', 'textAlign': 'center'},
+            style_data_conditional=[
+                {'if': {'column_id': 'Asset Swap Spread (ASW)'}, 'color': '#00e676', 'fontWeight': 'bold'}
+            ]
+        )
+        return html.Div([
+            dbc.Alert(f"Calculated ASW: {asw:.1f} bps", color="success", className="mb-3"),
+            table
+        ])
     except Exception as e:
         return dbc.Alert(f"Error calculating ASW: {e}", color="danger")
 
