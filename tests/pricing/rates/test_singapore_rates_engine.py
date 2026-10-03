@@ -43,3 +43,15 @@ def test_weights_auto_normalization_on_missing_partners():
     df = SingaporeRatesEngine.compute_piecewise_comparison(as_of_date=datetime.date(2026, 9, 27), yield_mode="swaps", custom_weights=w)
     assert not df.empty
 
+def test_compute_sgd_liquidity_gauge():
+    res = SingaporeRatesEngine.compute_sgd_liquidity_gauge(as_of_date=datetime.date(2026, 9, 27))
+    assert "composite_z" in res
+    assert "regime" in res
+    assert "badge_color" in res
+    assert "factors" in res
+    assert "delta_1d" in res
+    assert "fx_swap_roll_wall" in res
+    assert "mas_bill_pipeline" in res
+    assert len(res["factors"]) >= 4
+
+
