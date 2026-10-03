@@ -132,47 +132,57 @@ Cross-Currency Basis represents the deviation from CIP and measures offshore USD
 
 ---
 
-### 3.5 SGD Liquidity Gauge Model (Multi-Factor Liquidity Index)
+### 3.5 SGD Liquidity Gauge Model (Structural Cash & Maturity Pipeline)
 
-To provide macro traders and treasurers with actionable insight into domestic money-market tightness, the engine incorporates a **Multi-Factor SGD Liquidity Stress Model**.
+To provide macro traders and treasurers with actionable insight into domestic money-market tightness, the engine incorporates an institutional **Multi-Factor SGD Liquidity Stress & Structural Maturity Model**.
 
-Singapore money market liquidity is driven by commercial bank reserve balances at MAS, offshore FX swap funding constraints, and MAS bill auction roll dynamics. The model synthesizes 4 complementary quantitative factors:
+Singapore money market liquidity is driven by commercial bank reserve balances at MAS, offshore FX swap funding constraints, **FX swap maturity redemption walls**, and **MAS bill issuance auction rolls**. The model synthesizes both price-based signals and structural cash-flow supply/demand schedules:
 
-$$\text{SGD Liquidity Stress Score } (Z) = \sum_{k=1}^{4} \alpha_k \cdot Z_k$$
+$$\text{SGD Liquidity Stress Score } (Z) = \sum_{k=1}^{6} \alpha_k \cdot Z_k$$
 
-Where each factor $Z_k = \frac{x_k - \mu_k(180D)}{\sigma_k(180D)}$ is a standardized 180-day rolling Z-score:
+Where each factor $Z_k = \frac{x_k - \mu_k(180D)}{\sigma_k(180D)}$ is a standardized rolling Z-score:
 
-1. **Factor 1: Cash / OIS Front-End Spread ($Z_1$, weight $\alpha_1 = 0.30$)**:
+#### Factor Matrix:
+1. **Factor 1: Cash / OIS Front-End Spread ($Z_1$, weight $\alpha_1 = 0.20$)**:
    $$\Delta_{\text{Front}} = \text{SORA}_{\text{ON}} - \text{SORA}_{1\text{M}}$$
    *Economic Intuition*: When overnight cash trades significantly above the 1M OIS fixing, domestic commercial banks are hoarding reserves and liquidity is scarce.
-2. **Factor 2: USD/SGD 1M FX Swap Implied Basis Dislocation ($Z_2$, weight $\alpha_2 = 0.30$)**:
+2. **Factor 2: USD/SGD 1M FX Swap Implied Basis Dislocation ($Z_2$, weight $\alpha_2 = 0.20$)**:
    $$\text{Basis}_{1\text{M}} = f_{\text{SGD, 1M}}^{\text{CIP}} - f_{\text{SORA, 1M}}$$
    *Economic Intuition*: Measures offshore dollar funding pressure. Negative spikes indicate acute dollar shortages where foreign institutions dump SGD in the FX swap market.
-3. **Factor 3: SORA Term Premium Slope ($Z_3$, weight $\alpha_3 = 0.20$)**:
+3. **Factor 3: FX Swap Maturity Roll Wall ($Z_3$, weight $\alpha_3 = 0.20$)**:
+   - Aggregates the volume of maturing USD/SGD forward and swap contracts rolling in the upcoming 7-day, 14-day, and 30-day windows.
+   - Heavy maturity clustering forces primary dealers and multinational corporate treasuries to refinance funding simultaneously, driving temporary spikes in front-end SORA and widening cross-currency basis.
+4. **Factor 4: MAS Bill Issuance & Net Absorption Schedule ($Z_4$, weight $\alpha_4 = 0.15$)**:
+   - Tracks the **Net Liquidity Injection / Drainage**:
+     $$\text{Net Drainage} = \text{MAS Bills Issued} - \text{MAS Bills Maturing}$$
+   - When MAS increases weekly 4-week, 12-week, or 24-week bill auction sizes without equivalent maturities, bank excess reserves are drained into government accounts, tightening domestic liquidity.
+5. **Factor 5: SORA Term Premium Slope ($Z_5$, weight $\alpha_5 = 0.15$)**:
    $$\text{Slope} = \text{SORA}_{2\text{Y}} - \text{SORA}_{1\text{M}}$$
    *Economic Intuition*: Inverted or flattened slopes signal liquidity withdrawal and tight monetary conditions.
-4. **Factor 4: MAS Bills vs SGS Benchmark Spread ($Z_4$, weight $\alpha_4 = 0.20$)**:
+6. **Factor 6: MAS Bills vs SGS Benchmark Spread ($Z_6$, weight $\alpha_6 = 0.10$)**:
    $$\text{Bill Spread} = y_{\text{MAS 3M Bill}} - y_{\text{SGS 3M Benchmark}}$$
-   *Economic Intuition*: Reflects MAS liquidity absorption intensity and bank demand for regulatory HQLA (High-Quality Liquid Assets).
+   *Economic Intuition*: Reflects bank demand for regulatory HQLA (High-Quality Liquid Assets) vs general sovereign collateral.
 
 #### Liquidity Regime Classification:
 | Composite Score ($Z$) | Liquidity State | Visual Badge | Macro Trading Implication |
 | :--- | :--- | :--- | :--- |
 | $Z < -1.0\sigma$ | **Ample Liquidity** | `🟢 AMPLE` | SORA trades soft; carry trades favored; downward pressure on short yields |
 | $-1.0\sigma \le Z \le +0.5\sigma$ | **Neutral / Balanced** | `🔵 NEUTRAL` | Interbank market functioning normally; S$NEER moves drive forward points |
-| $+0.5\sigma < Z \le +1.5\sigma$ | **Mild Tightening** | `🟡 TIGHTENING` | Front-end SORA elevated; FX swap implied yields diverge from OIS |
-| $Z > +1.5\sigma$ | **Acute Funding Stress**| `🔴 ACUTE STRESS`| Scarcity of SGD reserves; heavy collateral demand; basis dislocates |
+| $+0.5\sigma < Z \le +1.5\sigma$ | **Mild Tightening** | `🟡 TIGHTENING` | Front-end SORA elevated; FX swap implied yields diverge from OIS; bill absorption high |
+| $Z > +1.5\sigma$ | **Acute Funding Stress**| `🔴 ACUTE STRESS`| Scarcity of SGD reserves; heavy roll walls; collateral squeeze; basis dislocates |
 
 #### Dynamic Factor Attribution & Component Changes (Day-over-Day & Week-over-Week)
 To pinpoint *which specific liquidity channel* is shifting the aggregate gauge, the model computes and presents the **first-difference attribution** across periods $\Delta t \in \{1\text{D}, 5\text{D}\}$:
 
-$$\Delta Z = Z(t) - Z(t - \Delta t) = \sum_{k=1}^{4} \alpha_k \cdot \Delta Z_k$$
+$$\Delta Z = Z(t) - Z(t - \Delta t) = \sum_{k=1}^{6} \alpha_k \cdot \Delta Z_k$$
 
 Each factor's contribution to the change in liquidity stress is explicitly displayed:
 1. **$\Delta_{\text{Front}}$ Change**: Shifts in overnight SORA vs 1M OIS premium (in bps and $\sigma$-units).
 2. **$1\text{M}$ CIP Basis Change**: Widening/narrowing of USD/SGD FX swap basis (bps and $\sigma$-units).
-3. **Term Slope Change**: Flattening/steepening of the SORA curve ($2\text{Y}-1\text{M}$) indicating bank duration appetite.
-4. **Bills Spread Change**: Evolution of MAS Bill vs SGS yield spread capturing MAS open-market absorption.
+3. **FX Swap Roll Wall Pressure**: Net shift in upcoming 14-day FX swap refinancing volume.
+4. **MAS Net Drainage Shift**: Net weekly MAS bill issuance change relative to historical median.
+5. **Term Slope Change**: Flattening/steepening of the SORA curve ($2\text{Y}-1\text{M}$) indicating bank duration appetite.
+6. **Bills Spread Change**: Evolution of MAS Bill vs SGS yield spread capturing MAS open-market absorption.
 
 This component delta breakdown is rendered directly inside an interactive **"Liquidity Drivers & Component Changes"** breakdown drawer/card in the UI, highlighting which factor drove the latest liquidity tightening or loosening with green/red directional change badges.
 
@@ -270,6 +280,10 @@ class SingaporeRatesEngine:
 │  • SORA vs Basket Sliced Yields with Ribbon  │  • USDSGD Basis vs Basket Basis         │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │  CHART 3: Constituent Attribution Breakdown across Forward Horizons (Stacked Bar)      │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│  📊 CASH FLOW LIQUIDITY PIPELINE: FX SWAP MATURITY WALL & MAS BILL ISSUANCE (Waterfall)│
+│  • Left: Upcoming FX Swap Maturity Schedule (7D / 14D / 30D / 90D gross roll volumes)  │
+│  • Right: MAS Bill Issuance vs Maturity Net Drainage Timeline (4W / 12W / 24W auctions)│
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │  🏛️ REGULATORY & CENTRAL BANK PROVENANCE (MAS Reference Drawer / Footnote)             │
 │  • MAS Benchmark: SORA methodology per MAS Notice 637 / SORA Working Group             │
