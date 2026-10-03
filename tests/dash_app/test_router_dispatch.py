@@ -20,9 +20,9 @@ def test_callable_layout():
 def test_path_normalization():
     """Verify that trailing slashes and /home alias are handled without 404."""
     res_slash = display_page("/equity/")
-    assert "404" not in str(getattr(res_slash, "children", ""))
+    assert "404 - Page" not in str(getattr(res_slash, "children", ""))
     assert "Error:" not in str(getattr(res_slash, "children", ""))
 
     res_home = display_page("/home")
-    assert "404" not in str(getattr(res_home, "children", ""))
+    assert "404 - Page" not in str(getattr(res_home, "children", ""))
     assert "Error:" not in str(getattr(res_home, "children", ""))

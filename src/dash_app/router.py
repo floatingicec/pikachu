@@ -40,8 +40,11 @@ TAB_MAP = {
     "/commodity": "commodity_tab",
     "/tagents": "tagents_tab",
     "/ai-command": "ai_command_center_tab",
+    "/ai-command-center": "ai_command_center_tab",
     "/ai-reference": "ai_reference_library_tab",
     "/quantamental": "quantamental_tab",
+    "/rates-fx-signals": "rates_fx_signals_tab",
+    "/cross-asset-signals": "rates_fx_signals_tab",
     "/llm": "llm_tab",
     "/research-rag": "research_rag_tab",
     "/kronos": "kronos_tab",
@@ -49,6 +52,9 @@ TAB_MAP = {
     "/fx-carry": "fx_carry_tab",
     "/demark": "demark_tab",
     "/pdf-parser": "pdf_to_md_tab",
+    "/pdf-to-md": "pdf_to_md_tab",
+    "/cftc": "pikachu_pretrade_tabs",
+    "/positioning": "pikachu_pretrade_tabs",
     "/portfolio": "portfolio_tab",
     "/cta": "cta_analysis_tab",
     "/vol-lab": "vol_lab_tab",
@@ -58,6 +64,16 @@ TAB_MAP = {
     "/agents": "tagents_tab",
     "/xva": "xva_tab",
     "/logs": "system_logs_tab",
+    # Cluster B/C/D/G/H Canonical Route Aliases & Direct Remediations
+    "/correlations": "cross_asset_tab",
+    "/nowcast": "quantamental_tab",
+    "/macro-regime": "macro_monitor_tab",
+    "/central-bank": "cb_policy_tab",
+    "/basis": "rates_rv_scanner_tab",
+    "/yield-curve": "curve_hub_tab",
+    "/skfolio": "portfolio_tab",
+    "/risk": "portfolio_tab",
+    "/market-pulse": "macro_scoring_tab",
 }
 
 @callback(
