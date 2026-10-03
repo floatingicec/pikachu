@@ -132,6 +132,39 @@ Cross-Currency Basis represents the deviation from CIP and measures offshore USD
 
 ---
 
+### 3.5 SGD Liquidity Gauge Model (Multi-Factor Liquidity Index)
+
+To provide macro traders and treasurers with actionable insight into domestic money-market tightness, the engine incorporates a **Multi-Factor SGD Liquidity Stress Model**.
+
+Singapore money market liquidity is driven by commercial bank reserve balances at MAS, offshore FX swap funding constraints, and MAS bill auction roll dynamics. The model synthesizes 4 complementary quantitative factors:
+
+$$\text{SGD Liquidity Stress Score } (Z) = \sum_{k=1}^{4} \alpha_k \cdot Z_k$$
+
+Where each factor $Z_k = \frac{x_k - \mu_k(180D)}{\sigma_k(180D)}$ is a standardized 180-day rolling Z-score:
+
+1. **Factor 1: Cash / OIS Front-End Spread ($Z_1$, weight $\alpha_1 = 0.30$)**:
+   $$\Delta_{\text{Front}} = \text{SORA}_{\text{ON}} - \text{SORA}_{1\text{M}}$$
+   *Economic Intuition*: When overnight cash trades significantly above the 1M OIS fixing, domestic commercial banks are hoarding reserves and liquidity is scarce.
+2. **Factor 2: USD/SGD 1M FX Swap Implied Basis Dislocation ($Z_2$, weight $\alpha_2 = 0.30$)**:
+   $$\text{Basis}_{1\text{M}} = f_{\text{SGD, 1M}}^{\text{CIP}} - f_{\text{SORA, 1M}}$$
+   *Economic Intuition*: Measures offshore dollar funding pressure. Negative spikes indicate acute dollar shortages where foreign institutions dump SGD in the FX swap market.
+3. **Factor 3: SORA Term Premium Slope ($Z_3$, weight $\alpha_3 = 0.20$)**:
+   $$\text{Slope} = \text{SORA}_{2\text{Y}} - \text{SORA}_{1\text{M}}$$
+   *Economic Intuition*: Inverted or flattened slopes signal liquidity withdrawal and tight monetary conditions.
+4. **Factor 4: MAS Bills vs SGS Benchmark Spread ($Z_4$, weight $\alpha_4 = 0.20$)**:
+   $$\text{Bill Spread} = y_{\text{MAS 3M Bill}} - y_{\text{SGS 3M Benchmark}}$$
+   *Economic Intuition*: Reflects MAS liquidity absorption intensity and bank demand for regulatory HQLA (High-Quality Liquid Assets).
+
+#### Liquidity Regime Classification:
+| Composite Score ($Z$) | Liquidity State | Visual Badge | Macro Trading Implication |
+| :--- | :--- | :--- | :--- |
+| $Z < -1.0\sigma$ | **Ample Liquidity** | `🟢 AMPLE` | SORA trades soft; carry trades favored; downward pressure on short yields |
+| $-1.0\sigma \le Z \le +0.5\sigma$ | **Neutral / Balanced** | `🔵 NEUTRAL` | Interbank market functioning normally; S$NEER moves drive forward points |
+| $+0.5\sigma < Z \le +1.5\sigma$ | **Mild Tightening** | `🟡 TIGHTENING` | Front-end SORA elevated; FX swap implied yields diverge from OIS |
+| $Z > +1.5\sigma$ | **Acute Funding Stress**| `🔴 ACUTE STRESS`| Scarcity of SGD reserves; heavy collateral demand; basis dislocates |
+
+---
+
 ## 4. Architecture & Module Design
 
 ### 4.1 Data Lineage & Database Contracts
@@ -210,6 +243,10 @@ class SingaporeRatesEngine:
 │  │ SORA Fixing  │ │ 1Y SORA Par  │ │ 1y1y SORA Fwd│ │ 1y1y Basket  │ │ 1y1y Spread  │ │
 │  │    1.475%    │ │    1.812%    │ │    2.290%    │ │    2.845%    │ │   +55.5 bps  │ │
 │  └──────────────┘ └──────────────┘ └──────────────┘ └──────────────┘ └──────────────┘ │
+│  ┌──────────────────────────────────────────────────────────────────────────────────┐ │
+│  │ 🌊 SGD LIQUIDITY GAUGE: [🟢 AMPLE LIQUIDITY (Z = -1.24σ)]                        │ │
+│  │ • Front Spread: -12.4 bps | 1M CIP Basis: -8.5 bps | Term Slope (2Y-1M): +57.7bps│ │
+│  └──────────────────────────────────────────────────────────────────────────────────┘ │
 ├────────────────────────────────────────────────────────────────────────────────────────┤
 │  CORE PIECEWISE COMPARISON TABLE (Dash DataTable with Green/Red Spreads & Badges)      │
 │  • Columns: Forward Slice | SORA Yield | Basket Yield | Spread (bps) | USD/SGD XCCY    │
