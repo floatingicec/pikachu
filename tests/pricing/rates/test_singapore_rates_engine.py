@@ -54,4 +54,17 @@ def test_compute_sgd_liquidity_gauge():
     assert "mas_bill_pipeline" in res
     assert len(res["factors"]) >= 4
 
+def test_compute_sora_compounded_rates():
+    as_of = datetime.date(2026, 9, 27)
+    df_comp = SingaporeRatesEngine.compute_sora_compounded_rates(as_of_date=as_of)
+    assert not df_comp.empty
+    assert "duration_days" in df_comp.columns
+    assert "duration_label" in df_comp.columns
+    assert "compounded_rate_pct" in df_comp.columns
+    # Check durations e.g. 7D, 14D, 30D (1M), 90D (3M), 180D (6M), 365D (1Y)
+    durations = df_comp["duration_days"].tolist()
+    assert 30 in durations or 90 in durations
+    assert all(df_comp["compounded_rate_pct"] > 0)
+
+
 

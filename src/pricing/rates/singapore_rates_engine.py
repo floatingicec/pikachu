@@ -425,3 +425,54 @@ class SingaporeRatesEngine:
             "fx_swap_roll_wall": fx_swap_roll_wall,
             "mas_bill_pipeline": mas_bill_pipeline,
         }
+
+    @classmethod
+    def compute_sora_compounded_rates(
+        cls,
+        as_of_date: Optional[date] = None,
+        duration_days_list: Optional[List[int]] = None,
+    ) -> pd.DataFrame:
+        """
+        Compute official MAS compounded SORA rates across various compounding durations.
+        Standard durations: 7D, 14D, 30D (1M), 60D (2M), 90D (3M), 180D (6M), 270D (9M), 365D (1Y).
+        Formula (MAS ISDA standard convention):
+          Compounded SORA = [ (1/P(t, t+D) - 1) * (365 / D) ]
+        Derived from the zero discount factor curve P(t, t+D) = exp(-r * D / 365).
+        """
+        actual_date, sora_tenors = cls.get_latest_sora_curve(as_of_date)
+        sora_handle = cls.build_quantlib_curve(sora_tenors, actual_date, ql.Actual365Fixed(), ql.Singapore())
+        curve = sora_handle.currentLink()
+
+        dc = ql.Actual365Fixed()
+        cal = ql.Singapore()
+        ql_date = ql.Date(actual_date.day, actual_date.month, actual_date.year)
+
+        target_durations = duration_days_list or [7, 14, 30, 60, 90, 180, 270, 365]
+
+        rows = []
+        for days in target_durations:
+            mat_date = cal.advance(ql_date, ql.Period(days, ql.Days))
+            tau = dc.yearFraction(ql_date, mat_date)
+            df = curve.discount(mat_date)
+            if df > 0 and tau > 0:
+                compounded_rate = (1.0 / df - 1.0) / tau * 100.0
+            else:
+                compounded_rate = np.nan
+
+            if days < 30:
+                label = f"{days}D"
+            elif days < 365:
+                label = f"{round(days / 30)}M ({days}D)"
+            else:
+                label = f"{round(days / 365)}Y ({days}D)"
+
+            rows.append({
+                "duration_days": days,
+                "duration_label": label,
+                "compounded_rate_pct": round(compounded_rate, 4),
+                "discount_factor": round(df, 6),
+                "effective_date": str(actual_date),
+                "maturity_date": f"{mat_date.year()}-{mat_date.month():02d}-{mat_date.dayOfMonth():02d}",
+            })
+
+        return pd.DataFrame(rows)

@@ -270,7 +270,68 @@ def layout() -> html.Div:
                 ],
             ),
 
-            # 7. Charts Row 2: FX Swap Roll Wall & MAS Bill Issuance Schedule
+            # 7. SORA Compounded Rates Monitor Section (X-axis = Compounding Duration)
+            dbc.Card(
+                className="mb-3 shadow-sm",
+                children=[
+                    dbc.CardHeader(
+                        className="py-2 bg-light d-flex justify-content-between align-items-center",
+                        children=[
+                            html.Span(
+                                "📈 SORA Compounded Rate Monitor (Term vs Compounding Duration)",
+                                className="fw-bold",
+                            ),
+                            html.Span(
+                                "Official MAS ISDA Standard: Compounded in Arrears Annualized [P(t, t+D)]",
+                                className="text-muted small",
+                            ),
+                        ],
+                    ),
+                    dbc.CardBody(
+                        className="py-2 px-3",
+                        children=dbc.Row(
+                            className="g-3 align-items-center",
+                            children=[
+                                dbc.Col(
+                                    width=8,
+                                    children=dcc.Graph(
+                                        id="sg-rates-compounded-monitor-graph",
+                                        style={"height": "320px"},
+                                    ),
+                                ),
+                                dbc.Col(
+                                    width=4,
+                                    children=dash_table.DataTable(
+                                        id="sg-rates-compounded-table",
+                                        columns=[
+                                            {"name": "Duration", "id": "duration_label"},
+                                            {"name": "Days", "id": "duration_days", "type": "numeric"},
+                                            {"name": "Compounded (%)", "id": "compounded_rate_pct", "type": "numeric", "format": {"specifier": ".4f"}},
+                                            {"name": "Discount Factor", "id": "discount_factor", "type": "numeric", "format": {"specifier": ".5f"}},
+                                        ],
+                                        style_header={
+                                            "backgroundColor": "#343a40",
+                                            "color": "#ffffff",
+                                            "fontWeight": "bold",
+                                            "textAlign": "center",
+                                            "fontSize": "12px",
+                                        },
+                                        style_cell={
+                                            "padding": "6px",
+                                            "fontSize": "12px",
+                                            "textAlign": "center",
+                                            "fontFamily": "Segoe UI, sans-serif",
+                                        },
+                                        style_as_list_view=True,
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ),
+                ],
+            ),
+
+            # 8. Charts Row 2: FX Swap Roll Wall & MAS Bill Issuance Schedule
             dbc.Row(
                 className="g-3 mb-3",
                 children=[
@@ -297,7 +358,7 @@ def layout() -> html.Div:
                 ],
             ),
 
-            # 8. Weight Customizer Modal
+            # 9. Weight Customizer Modal
             dbc.Modal(
                 id="sg-rates-weights-modal",
                 size="lg",
@@ -375,6 +436,8 @@ def handle_weights_modal(n_edit, n_apply, n_reset, is_open, table_data, current_
     Output("sg-rates-comparison-table", "data"),
     Output("sg-rates-fwd-curve-graph", "figure"),
     Output("sg-rates-xccy-basis-graph", "figure"),
+    Output("sg-rates-compounded-monitor-graph", "figure"),
+    Output("sg-rates-compounded-table", "data"),
     Output("sg-rates-swap-wall-graph", "figure"),
     Output("sg-rates-bill-pipeline-graph", "figure"),
     Input("sg-rates-recalculate-btn", "n_clicks"),
@@ -525,7 +588,37 @@ def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
         fig2.add_trace(go.Scatter(x=slices, y=df["basket_xccy_basis_bps"], mode="lines+markers", name="Basket Basis (bps)", line=dict(color="#fd7e14", width=2)))
         fig2.update_layout(margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0), template="plotly_white")
 
-        # 7. Graph 3: FX Swap Rollover Concentration Schedule
+        # 7. SORA Compounded Rates Monitor (X-axis = Compounding Duration in Days)
+        df_comp = SingaporeRatesEngine.compute_sora_compounded_rates(as_of_date=as_of)
+        fig_comp = go.Figure()
+        fig_comp.add_trace(go.Scatter(
+            x=df_comp["duration_days"],
+            y=df_comp["compounded_rate_pct"],
+            mode="lines+markers+text",
+            name="SORA Compounded Rate (%)",
+            line=dict(color="#0d6efd", width=3, shape="spline"),
+            marker=dict(size=8, color="#0b5ed7"),
+            text=[f"{r:.3f}%" for r in df_comp["compounded_rate_pct"]],
+            textposition="top center",
+        ))
+        fig_comp.update_layout(
+            xaxis=dict(
+                title="Compounding Duration (Days)",
+                tickmode="array",
+                tickvals=df_comp["duration_days"].tolist(),
+                ticktext=df_comp["duration_label"].tolist(),
+                gridcolor="#f1f3f5",
+            ),
+            yaxis=dict(
+                title="Compounded Rate (%)",
+                ticksuffix="%",
+                gridcolor="#f1f3f5",
+            ),
+            margin=dict(l=45, r=20, t=20, b=35),
+            template="plotly_white",
+        )
+
+        # 8. Graph 3: FX Swap Rollover Concentration Schedule
         fig3 = go.Figure()
         swap_wall = liq["fx_swap_roll_wall"]
         fig3.add_trace(go.Bar(
@@ -537,7 +630,7 @@ def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
         ))
         fig3.update_layout(margin=dict(l=40, r=20, t=20, b=30), yaxis_title="Maturity Volume (USD M)", template="plotly_white")
 
-        # 8. Graph 4: MAS Bill Issuance vs Maturity Pipeline
+        # 9. Graph 4: MAS Bill Issuance vs Maturity Pipeline
         fig4 = go.Figure()
         bill_pipe = liq["mas_bill_pipeline"]
         fig4.add_trace(go.Bar(
@@ -549,4 +642,4 @@ def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
         ))
         fig4.update_layout(margin=dict(l=40, r=20, t=20, b=30), yaxis_title="Net Drainage (SGD M)", template="plotly_white")
 
-        return kpi_cards, liquidity_banner, df.to_dict("records"), fig1, fig2, fig3, fig4
+        return kpi_cards, liquidity_banner, df.to_dict("records"), fig1, fig2, fig_comp, df_comp.to_dict("records"), fig3, fig4

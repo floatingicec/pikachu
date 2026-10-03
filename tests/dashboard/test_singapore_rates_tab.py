@@ -11,4 +11,6 @@ def test_singapore_rates_tab_layout_elements():
     assert "sg-rates-comparison-table" in rendered_str
     assert "sg-rates-fwd-curve-graph" in rendered_str
     assert "sg-rates-xccy-basis-graph" in rendered_str
+    assert "sg-rates-compounded-monitor-graph" in rendered_str
+    assert "sg-rates-compounded-table" in rendered_str
     assert "mas.gov.sg" in rendered_str
