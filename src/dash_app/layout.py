@@ -36,6 +36,7 @@ SIDEBAR_GROUPS = [
         "label": "RATES",
         "links": [
             ("Rates Analytics", "/rates", "akar-icons:statistic-up"),
+            ("🇸🇬 Singapore Rates & SORA", "/singapore-rates", "akar-icons:statistic-up"),
         ],
     },
     {
@@ -328,6 +329,12 @@ ROUTE_WORKFLOW_MAP = {
         "dataset": "curves.ir_curves / rates.ois.history",
         "action": "Evaluating discount factors & par swap rates",
         "providers": "Bloomberg Provider | Public Sovereign Feeds",
+    },
+    "/singapore-rates": {
+        "workflow": "Singapore Rates, SORA & S$NEER Basket Analytics",
+        "dataset": "curves.snapshots / fx_forwards / daily_prices",
+        "action": "Evaluating forward sliced yields, XCCY basis & SGD liquidity gauge",
+        "providers": "Unified DAO | MAS Official Portal",
     },
     "/rates-rv": {
         "workflow": "Rates Relative Value & Fly Scanner",

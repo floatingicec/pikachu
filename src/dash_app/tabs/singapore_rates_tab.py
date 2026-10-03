@@ -15,6 +15,7 @@ from dash import html, dcc, dash_table, Input, Output, State, callback_context
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 
+from src.dash_app.app import app
 from src.pricing.rates.singapore_rates_engine import SingaporeRatesEngine
 from src.analytics.engines.currency_basket_engine import SGD_NEER_WEIGHTS
 
@@ -332,22 +333,19 @@ def layout() -> html.Div:
         ]
     )
 
-def register_callbacks(app) -> None:
-    """Register callbacks for Singapore rates tab."""
-
-    @app.callback(
-        Output("sg-rates-weights-modal", "is_open"),
-        Output("sg-rates-weights-table", "data"),
-        Output("sg-rates-weights-store", "data"),
-        Input("sg-rates-edit-weights-btn", "n_clicks"),
-        Input("sg-rates-weights-apply-btn", "n_clicks"),
-        Input("sg-rates-weights-reset-btn", "n_clicks"),
-        State("sg-rates-weights-modal", "is_open"),
-        State("sg-rates-weights-table", "data"),
-        State("sg-rates-weights-store", "data"),
-        prevent_initial_call=True,
-    )
-    def handle_weights_modal(n_edit, n_apply, n_reset, is_open, table_data, current_store):
+@app.callback(
+    Output("sg-rates-weights-modal", "is_open"),
+    Output("sg-rates-weights-table", "data"),
+    Output("sg-rates-weights-store", "data"),
+    Input("sg-rates-edit-weights-btn", "n_clicks"),
+    Input("sg-rates-weights-apply-btn", "n_clicks"),
+    Input("sg-rates-weights-reset-btn", "n_clicks"),
+    State("sg-rates-weights-modal", "is_open"),
+    State("sg-rates-weights-table", "data"),
+    State("sg-rates-weights-store", "data"),
+    prevent_initial_call=True,
+)
+def handle_weights_modal(n_edit, n_apply, n_reset, is_open, table_data, current_store):
         ctx = callback_context
         if not ctx.triggered:
             return is_open, table_data or [], current_store
@@ -371,20 +369,20 @@ def register_callbacks(app) -> None:
             return False, table_data, new_store or current_store
         return is_open, table_data or [], current_store
 
-    @app.callback(
-        Output("sg-rates-kpi-container", "children"),
-        Output("sg-rates-liquidity-gauge-banner", "children"),
-        Output("sg-rates-comparison-table", "data"),
-        Output("sg-rates-fwd-curve-graph", "figure"),
-        Output("sg-rates-xccy-basis-graph", "figure"),
-        Output("sg-rates-swap-wall-graph", "figure"),
-        Output("sg-rates-bill-pipeline-graph", "figure"),
-        Input("sg-rates-recalculate-btn", "n_clicks"),
-        Input("sg-rates-mode-toggle", "value"),
-        Input("sg-rates-date-picker", "date"),
-        Input("sg-rates-weights-store", "data"),
-    )
-    def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
+@app.callback(
+    Output("sg-rates-kpi-container", "children"),
+    Output("sg-rates-liquidity-gauge-banner", "children"),
+    Output("sg-rates-comparison-table", "data"),
+    Output("sg-rates-fwd-curve-graph", "figure"),
+    Output("sg-rates-xccy-basis-graph", "figure"),
+    Output("sg-rates-swap-wall-graph", "figure"),
+    Output("sg-rates-bill-pipeline-graph", "figure"),
+    Input("sg-rates-recalculate-btn", "n_clicks"),
+    Input("sg-rates-mode-toggle", "value"),
+    Input("sg-rates-date-picker", "date"),
+    Input("sg-rates-weights-store", "data"),
+)
+def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
         # 1. Parse Date
         as_of = None
         if date_str:

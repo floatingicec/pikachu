@@ -100,6 +100,7 @@ from src.dash_app.tabs import cross_asset_tab, signal_radar_tab, kronos_tab, cta
 from src.dash_app.tabs import cfets_tab, quantamental_tab, demark_tab, rates_rv_scanner_tab, equity_tab, korea_flows_tab
 from src.dash_app.tabs import cb_policy_tab, bond_issuance_tab, trade_scanner_tab, trade_expression_tab, pikachu_pretrade_tabs, xva_tab
 from src.dash_app.tabs import research_rag_tab
+from src.dash_app.tabs import singapore_rates_tab
 from src.dash_app.tabs import database_tab, data_ingestion_tab, variable_workshop_tab, pdf_to_md_tab, obsidian_tab, vision_quant_tab, bfix_tab
 from src.dash_app.tabs import data_analysis_tab, modelling_tab
 

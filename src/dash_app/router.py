@@ -64,6 +64,7 @@ TAB_MAP = {
     "/agents": "tagents_tab",
     "/xva": "xva_tab",
     "/logs": "system_logs_tab",
+    "/singapore-rates": "singapore_rates_tab",
     # Cluster B/C/D/G/H Canonical Route Aliases & Direct Remediations
     "/correlations": "cross_asset_tab",
     "/nowcast": "quantamental_tab",
