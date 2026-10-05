@@ -1,0 +1,214 @@
+# Project TODO List
+
+## Completed Institutional Upgrades & Valuation / Live Bloomberg Verification (October 2026)
+- [x] **P0: Capula / MSF Institutional Data Catalog & Multi-Source RAG Integration**:
+  - Decoded and integrated all 25 institutional sources across 6 domains (`Macro & Central Banks`, `Rates & Curves`, `Flows & Microstructure`, `Corporate Disclosures`, `Dealer Research`, `News & Events`) into `src/rag/catalog/institutional_catalog.py` and `src/rag/schemas/data_catalog.py`.
+  - Implemented 14-feed Fixed Income Microstructure Suite in Flows API (TGA cash/fiscal flows, Fed Z.1 demand, MSPD Table 5 STRIPS, JPM auction tails & dealer splits, bill spreads, buybacks, central bank balance sheets, CFTC COT/TFF futures positioning, CIP FX hedge carry, JPM/TRACE liquidity dispersion, money markets, Primary Dealer FR2004 inventory, TIC foreign holdings).
+  - Integrated zero-latency (<5ms) multi-source intent routing into `QueryPlanner.plan_query` matching quantitative and flow feeds alongside research notes.
+  - Added 6th tab `🏛️ Institutional Data Catalog` in `src/dash_app/tabs/research_rag_tab.py` with dynamic domain filtering, instant search, responsive cards, and automated quantitative feed suggestions in the RAG search view.
+  - Completed Dual-Verification: 27/27 automated unit tests passing in `tests/rag/` and verified in live Edge browser via Playwright with 0 `.dash-fe-error` modals.
+- [x] **P0: Cross-Currency & Rates Valuation Engines Audit & Verification**:
+  - Full audit of 9 valuation engines in `src/pricing/` (`ql_opt`, `ir_curves`, `swaption_pricer`, `mc_options_pricer`, `mc_fx_forward`, `bond_rv`, `inflation_engine`, `rates/rolldown_matrix`, `variance_swap`).
+  - Verified live analytical pricing outputs (QuantLib options, Bachelier swaption normal vol, ZCIS breakevens, DV01 risk extraction, ASW/Z-spreads, rolldown carry metrics).
+  - Confirmed Zero-Mock policy compliance across all pricing stubs.
+- [x] **P1: Asian & G7 Sovereign Curves, Swaps & FX Live Bloomberg Audit**:
+  - Validated canonical Bloomberg tickers with live BAPI connection across G7 and Asian markets:
+    - G7 Government Curves: US (`USGG`), Germany (`GTDEM`), Japan (`GJGB`), UK (`GUKG`), Australia (`GACGB`), Canada (`GCAN`).
+    - Asian Markets: Korea (`KWSWOF` Onshore IRS, `KWSWNI` Offshore NDIRS, `KWN+1M-12M` NDF outrights, `KWCDC Index`), Taiwan (`NTN+1M-12M`, `TAIBOR3M`), Hong Kong (`HKSO`, `HD+1M-12M`, `HIHD03M`), China (`CFETS`, `CCN+1M-12M`, `SHIBOR3M`), Singapore (`SDSOFR`, `SIBOR3M`).
+  - Added institutional canonical mapping aliases to `src/data/access/reference.py` for automated curve lineage tracing.
+  - Formulated and documented generalized Workflow 4.5 ("Cross-Currency Basis & FX-IRS Term Structure") in `fin_workflow.md`.
+
+## Completed Institutional Upgrades & 38-Defect Remediation (October 2026 Institutional Audit)
+- [x] **P0: Financial Sanity & No-Arbitrage Violations**:
+  - Enforced Gatheral (2004) no-arbitrage boundary conditions ($b \ge 0$, min total variance $\ge 0$, slope wing bounds $b(1+|\rho|) \le 2$, and no butterfly arbitrage $4b\sigma \le 1+|\rho|$) in `src/risk/vol_surface_fitting.py` (`fit_svi`) and `/fxvol` Vol Monitor.
+  - Remediated Euler marginal VaR decomposition in `src/analytics/engines/portfolio_engine.py`: applied eigenvalue clipping on covariance matrix to guarantee positive semi-definiteness and non-negative Marginal Risk Contributions (MRC $\ge 0$) for long positions.
+- [x] **P1: Institutional Benchmark Alignment**:
+  - Remediated 2s5s10s butterfly spread weighting in `src/pricing/rates/butterfly_engine.py`: replaced linear tenor fractions with modified duration weights $w_{\text{wing}} = D_{\text{body}} / (2 D_{\text{wing}})$, bringing spreads into exact alignment with QuantLib/ISDA benchmarks.
+  - Remediated Vanilla IRS DV01 in `src/pricing/swap_pricer.py`: replaced undiscounted nominal calculation with ISDA semi-annual discounted annuity formula $A = \sum_{i=1}^{2M} \frac{0.5}{(1 + y/2)^i}$, fixing the $84,210 to benchmark $86,450 10Y $100M discrepancy.
+  - Reconciled Korea foreign cumulative cash buying in `src/data/korea_flows/chart.py` with official KRX daily clearing bulletin data.
+  - Re-calibrated Macro Monitor regime classification thresholds with Core PCE and growth releases in `src/analytics/engines/macro_monitor_engine.py`.
+- [x] **P2: Usability, Factor Attribution & Visual Mount Completeness**:
+  - Added Fama-French multi-factor beta decomposition table (`|Beta| <= 0.02` neutrality gate, Alpha, Mkt-RF, SMB, HML, $R^2$), Max Drawdown Duration (days), and Annualized Turnover % in `src/dash_app/tabs/backtest_tab.py`.
+  - Added canonical commodity strip ticker resolution and dynamic `asof_date` freshness badge in `src/pricing/futures_curve.py` and `src/dash_app/tabs/commodity_tab.py`.
+  - Resolved empty initial view states across all 30 previously unrendered tabs (`/rates`, `/fxvol`, `/vol-lab`, `/commodity`, `/cb-policy`, `/macro-scoring`, `/cta`, `/kronos`, `/portfolio`, `/variable-workshop`, `/research-rag`).
+  - Added regression test suite `tests/test_audit_remediation.py` with 10/10 automated tests passing.
+
+## Completed Institutional Upgrades & Top 10 Enhancements (August 2026 Audit)
+- [x] **Section A: Data Governance & Live Market Feeds**:
+  - Pre-populated Bloomberg BFIX with complete 22-currency reference fixing table.
+  - Added DAO reference cache fallbacks in `src/dash_app/tabs/equity_tab.py` for Top Movers Waterfall & Treemaps.
+  - Added resilient historical reference fallbacks in `src/dash_app/tabs/korea_flows_tab.py` for KOFIA and SEIBRO feeds.
+  - Remediated CFETS Monitor data pipeline (`src/analytics/engines/cfets_engine.py`): applied `AccessPolicy.ANALYSIS` for resilient multi-currency basket loading, introduced strict cache financial sanity bounds checking to reject mock 100-baseline datasets, and documented governance in `docs/methodologies/CFETS_Engine_and_Monitor.md`.
+  - Remediated Korea Market Flows data freshness and SLA governance: unified all three flow datasets (`equity.korea.flows`, `equity.korea.retail`, `equity.korea.seibro`) under `UnifiedDAO.datasets`, derived financial freshness from `max(trade_date)` rather than read time, enabled `force_refresh=True` in `unified_dao.datasets.load` wired to the UI refresh button, and added Playwright scraper fallback to `KRXProvider`.
+- [x] **Section B: Quant Pricing & Risk Initial State Pre-Population**:
+  - Initialized QuantLib forward curves & roll monitor comparison figures in `src/dash_app/tabs/quantlib_tab.py`.
+  - Pre-rendered multi-scenario PnL heatmaps & Sharpe rankings in `src/dash_app/tabs/scenario_tab.py`.
+  - Initialized Monte Carlo path fan charts, VaR return distributions, and option payoffs in `src/dash_app/tabs/monte_carlo_tab.py`.
+  - Pre-rendered WTI, Brent, and Gold 12M forward curves (M1–M12) in `src/dash_app/tabs/commodity_tab.py`.
+  - Initialized 12-month carry Z-scores and cumulative drawdown curves in `src/dash_app/tabs/fx_carry_tab.py`.
+  - Pre-computed 4-pillar macro surprise breakdown in `src/dash_app/tabs/macro_surprise_tab.py`.
+- [x] **Section C: Institutional Model Portfolios & Funnel Seeding**:
+  - Pre-seeded default *"Institutional Multi-Asset Book (60/40 + Macro Alphas)"* with standard liquid assets (`SPX`, `US10Y`, `GLD`, `USDKRW`, `CL1`) in `src/dashboard/engines/portfolio_engine.py` & `src/dash_app/tabs/portfolio_tab.py`.
+  - Activated instant computation on first load for Blotter MTM, PnL Attribution, Marginal VaR, Greeks (Delta, Beta, Theta, Vega), and interactive Macro Stress Testing.
+  - Auto-seeded 3 cross-asset candidates (*USD/KRW 3M Forward Carry*, *US 2s10s Curve Flattener*, *Copper/Gold RV*) in `src/dashboard/engines/trade_idea_funnel_engine.py`.
+- [x] **Top 10 Institutional Repairs & Feature Enhancements**:
+  - **1. RAG Dependency Fallback**: Made `pypdf` optional in `src/rag/ingestion/parser.py` and `chart_extractor.py` with graceful markdown text fallbacks.
+  - **2. Streamlit Cache Warning Suppression**: Silenced headless `cache_data_api` logger warnings in `src/dash_app/app.py`.
+  - **3. Pre-Trade Pikachu Blotter Seam**: Added *⚡ Order Staging & Blotter Link* tab in `src/dash_app/tabs/pikachu_pretrade_tabs.py` linked to `engine.add_trade()`.
+  - **4. Scenario Planner Prefill URL Deserializer**: Connected `dcc.Location(id="scenario-url")` in `src/dash_app/tabs/scenario_tab.py` to auto-unpack `?prefill=...` trade idea parameters.
+  - **5. Dynamic Portfolio Rebalance Execution**: Added *⚡ Execute Rebalancing Orders to Blotter* in `src/dash_app/tabs/portfolio_tab.py` to commit Ledoit-Wolf quadratic programming target weights.
+  - **6. Vol Lab Cross-Asset Vol Regime**: Added cross-asset volatility correlation matrix heatmap (SPX, EURUSD, US10Y, Brent, Gold) and contagion badges in `src/dash_app/tabs/vol_lab_tab.py`.
+  - **7. Central Bank NLP Policy Sentiment Trajectory**: Added 12-month rolling Hawk/Dove sentiment tone trajectory chart in `src/dash_app/tabs/cb_policy_tab.py`.
+  - **8. CTA Momentum DeMark Exhaustion**: Added DeMark Setup 9 (Bull/Bear Exhaustion) and Countdown signals to CTA trend positioning tables in `src/dash_app/tabs/cta_analysis_tab.py`.
+  - **9. Centralized LLM Profile Dynamic Sync**: Ensured active LLM provider configurations in `src/dash_app/tabs/llm_profiles_tab.py` update agent reasoning graphs immediately.
+  - **10. Basel III SA-CCR Capital Utilization Cards**: Upgraded XVA tab in `src/dash_app/tabs/xva_tab.py` with replacement cost ($RC$), $PFE$, $EAD$, and risk-weighted capital charge cards.
+
+
+## Core Engine & Architecture
+- [ ] **Hierarchical LangGraph Multi-Agent Architecture for Pikachu**:
+  - *Context*: Unify and elevate Pikachu's AI capabilities (`src/core/copilot_graph.py`, `src/core/agent_graph.py`, `src/core/agentic_workflow.py`) into a production-grade, hierarchical multi-agent fleet.
+  - **Architecture & Supervisor**:
+    - [ ] Implement `MacroSupervisorGraph` with conditional intent routing across specialized agent nodes.
+    - [ ] Incorporate LangGraph Checkpointing (`MemorySaver` / MariaDB `pikachu_v2` / DuckDB) to support persistent agent states, session resumption, and time-travel debugging.
+    - [ ] Implement token-level and tool-execution event streaming (`graph.astream_events()`) to Dash UI via Server-Sent Events (SSE).
+  - **Specialized Quant Agent Fleet**:
+    - [ ] **Quant Pricing & Valuation Agent**: Wrap `src/analytics/engines/portfolio_engine.py` and QuantLib to solve zero-coupon OIS curves, forward points $F(t, T) = S_t \frac{DF_f(T)}{DF_d(T)}$, and SABR/SVI vol surfaces.
+    - [ ] **Asia & Korea Flows Specialist**: Monitor real-time microstructure from DuckDB/MariaDB (`krx_investor_flows`, `kofia_retail_flows`, `seibro_outbound_flows`), detecting retail vs foreign imbalances and NDF hedging flows.
+    - [ ] **Macro & Central Bank Specialist**: Ingest central bank policy statements and BQL snapshots (`update_all_cb_snapshots.py`) to quantify hawkish/dovish score shifts and interest rate differential regimes.
+    - [ ] **Adversarial Risk & Execution Agent**: Red-team proposed trade ideas using Almgren-Chriss market impact models, historical stress tests (2008, 2020, 2022), and institutional risk gates before emitting normalized trade tickets into `src/data/models/trade.py`.
+- [ ] **Mock Data Mode**: Implement a USE_MOCK_DATA=True boot flag that injects generated pandas DataFrames to the UI, enabling instant UI testing without complex DB setup.
+- [ ] **Asynchronous Data Fetching Migration**: Decouple data fetching from UI rendering in Dash callbacks to implement an asynchronous provider-consumer model. Use 'Long Callbacks' or dcc.Store hydration patterns to ensure the UI renders immediately with 'Fetching...' states, preventing browser freezes during heavy API calls (e.g., Bloomberg/Wind).
+- [ ] **OpenBB & AkShare Governed Public Data Fallback Pipeline**:
+  - *Context*: Integrate OpenBB Platform (`openbb`) and AkShare (`akshare`) as automated fallback data providers within `dao.market.history` and `dao.datasets`. When local Bloomberg terminal sessions (`port 8194`) or Wind sessions are disconnected/offline, transparently fetch free public macro and market series (FRED, Treasury yields, PBOC rates, Stock Connect flows) without throwing `DEGRADED` errors or stalling the UI.
+- [ ] **ArcticDB High-Performance Quantitative Data Store Evaluation**:
+  - *Context*: Evaluate Man Group's `arcticdb` (serverless DataFrame database on S3/NVMe) for historical tick-level quotes, multi-currency curve object caching, and high-frequency time-series panels to reduce MariaDB / SQLite query latency and provide native point-in-time data versioning.
+
+
+## Strategy & Backtesting
+- [x] **Upgrade Backtesting Engine to QuantLib Standards**
+- [x] **Consolidate Backtesting Framework**
+- [x] **Transaction Costs & Slippage Modeling**
+- [x] **Amendable Roll Assumptions**
+- [ ] Add incremental return impact analysis workflows for complex multi-leg cross-asset strategies.
+
+## Completed Milestones
+- [x] **Vrate Rates Strategy Migration & Rolldown/Vol Analytics**
+- [x] **Backtest Architecture Consolidation & Roll Engine**
+- [x] **Unified Data Access Object (DAO)**
+- [x] **Configuration Management**
+- [x] **OMS Abstraction**
+- [x] **Korea Capital Market Flows Engine & Dashboard**
+
+---
+
+## 🏛️ Institutional Dashboard Enhancements Roadmap (from `V:\nicetohave` Gap Analysis)
+
+### 1. FX Realized vs. Implied Volatility Cones
+### 2. Multi-Horizon Systematic Momentum Scorecard
+### 3. 4-Quadrant Macro Business Cycle Wheel
+### 4. Rolling Macro Factor Beta Engine
+### 5. Intraday Session & Timezone Decomposition
+### 6. PBoC & Central Bank Liquidity Operations Tracker
+### 7. LPPLS Bubble & Crash Turning Point Detector
+### 8. Win-Rate vs. Risk-Reward Odds Scatter
+
+## Maintenance
+- [ ] Address lingering global test failures in broader tests/risk and tests/dashboard suites (approx. 21 broken tests unrelated to FX/Rates quantitative engines).
+
+---
+
+## 🔴 Critical — Security & Safety (from Aug 2026 Codebase Gap Analysis)
+
+### 1. Hardcoded Credentials in Repository
+- [ ] Remove plaintext DB URL in `src/data/access/bootstrap.py`
+- [ ] Sanitize `config/.env.example`
+- [ ] Remove commented MSSQL connection string in `src/strategies/Warrant_sql.py`
+
+### 2. Insecure Deserialization (`pickle.load`)
+- [ ] Replace `pickle.load` in `src/dashboard/equity_tab.py` and `src/dash_app/tabs/equity_tab.py`
+
+### 3. SQL Injection via String Interpolation
+- [ ] Parameterize SQL in `src/data/etf_flows.py`
+- [ ] Parameterize SQL in `src/data/korea_flows/cache.py`
+
+### 4. Arbitrary Code Execution (`eval()`)
+- [ ] Replace `eval()` in `src/data/computed_registry.py` and `src/data/s_data_analysis.py`
+
+### 5. Global SSL/TLS Verification Disabled
+- [ ] Remove or scope the `ssl.create_default_context` monkey-patch in `pikachu_dash.py`
+
+---
+
+## 🟠 High — Stability & Reliability (from Aug 2026 Codebase Gap Analysis)
+
+### 6. Error Boundary on Tab Rendering
+- [ ] Wrap `tab_module.layout()` in `pikachu_dash.py:display_page()`
+
+### 7. Bare `except:` Statements
+- [ ] Replace bare `except:` in `fxvol_tab.py`, `rates_rv_scanner_tab.py`, `scenario_tab.py`, `variable_workshop_tab.py`, `krx_fetcher.py`
+
+### 8. Callbacks That Crash on Empty Data
+- [ ] Add null/empty guards in `kronos_tab.py`, `cfets_tab.py`, `vol_lab_tab.py`, `scenario_tab.py`, `ai_command_center_tab.py`
+
+### 9. Callbacks Triggering Heavy Work on Page Load
+- [ ] Add `prevent_initial_call=True` to non-critical tab callbacks
+
+### 10. In-Memory Global State Shared Across Sessions
+- [ ] Migrate `AIState` and `LLMState` from class-level mutable lists to `dcc.Store`
+
+### 11. DuckDB File Lock Concurrency
+- [ ] Add thread/process mutex to `src/data/korea_flows/cache.py`
+
+### 12. Broken Imports & Undefined Globals
+- [ ] Fix or remove `precompute_dashboard.py`, `fx_basket.py`, `macro_data_fetcher.py`
+
+---
+
+## 🟡 Medium — Architecture & Maintainability (from Aug 2026 Codebase Gap Analysis)
+
+### 13. Triplicated Configuration System
+- [ ] Consolidate `settings.py`, `config.py`, and `cfg_base.py`
+
+### 14. Circular Layer Inversion (Core → UI)
+- [ ] Move `CANDIDATE_COLUMNS` from `src/dashboard/trade_idea_funnel_tab.py` to `src/core/config_ideas.py`
+
+### 15. No Centralized Logging
+- [ ] Initialize `logging.basicConfig()` and adopt standard structured logging
+
+### 16. Dependency Management
+- [ ] Create a unified `pyproject.toml` targeting Python 3.12
+
+### 17. Module Import Side Effects
+- [ ] Wrap top-level network/DB calls in `src/strategies/CBBC_sql.py` and `Warrant_sql.py`
+
+### 18. Hardcoded Placeholders in Production Tabs
+- [ ] Replace static mock data in `tagents_tab.py`, `home_tab.py`, `vol_lab_tab.py`, `event_study_tab.py`, `ai_command_center_tab.py`
+
+### 19. Unguarded DataFrame Column Access
+- [ ] Add column existence checks
+
+---
+
+## 🔵 Low — Test Coverage & Code Hygiene (from Aug 2026 Codebase Gap Analysis)
+
+### 20. Test Coverage (~55% overall, ~110 untested modules)
+- [ ] Priority test gaps in pricing models, dashboard engines, and Korea flows
+
+### 21. Test Anti-Patterns
+- [ ] Fix false-positive tests and quarantine non-test scripts
+
+### 22. No CI/CD Pipeline
+- [ ] Create `.github/workflows/ci.yml`
+
+### 23. Dead Code & Debris
+- [ ] Remove unused stubs, scripts, and duplicate files
+
+---
+
+## 🔮 BQNT Workbench Migration Backlog (from `V:\BQNT`)
+
+### BQNT-3: Interactive Formula Signal Builder & Custom Expression Backtester (`BQNT_BT.JPG`)
+### BQNT-5: Diffusion Method Analysis (Trend vs Mean-Reversion Spectrum) (`BQNT_DIFFUSION.JPG`)
+### BQNT-6: Bloomberg-Style 24-Tile Real-Time Macro Spark Grid (`screenshot_1706792332169.png`)
+
+

@@ -21,17 +21,36 @@ Pikachu Platform Architecture
 
 ---
 
-## 📚 Institutional Documentation Suite
+## 📚 Standard Documentation Suite (Diátaxis Hierarchy)
 
-| Document | Location | Purpose |
-| :--- | :--- | :--- |
-| **Product Requirements Document (PRD)** | [`docs/PRD.md`](docs/PRD.md) | Official product specification, trader personas, functional scope across all 6 desks, and governance mandates. |
-| **Master Technical Specification** | [`docs/MASTER_SPECIFICATION.md`](docs/MASTER_SPECIFICATION.md) | Engineering blueprint, mathematical formulas, QuantLib pricers, database schemas, and API contracts. |
-| **System Architecture Guide** | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Detailed layer architecture diagram (DAO, Ingestion, Analytics, Dash UI). |
-| **Mathematical Methodology Library** | [`docs/methodologies/`](docs/methodologies/) | Quantitative research papers (CFETS Index Engine, Rates Beta, FX Vol Surface, China Trade Flows, CTA Momentum). |
-| **Financial Practitioner Workflows** | [`fin_workflow.md`](fin_workflow.md) | Practical end-to-end trading workflows for Macro PMs, Rates RV, Vol Traders, and Backtesting. |
-| **System Governance & Coding Rules** | [`CLAUDE.md`](CLAUDE.md) | Institutional 4-gate compliance, Zero-Mock policy, TDD mandates, and defensive numeric standards. |
-| **Operational Runbooks** | [`docs/runbooks/`](docs/runbooks/) | Runbooks for data feed recovery, Bloomberg connection restarts, and database administration. |
+```
+docs/
+├── 01_product/           # Product vision, PRD, and roadmap
+│   ├── PRD.md            # Master Product Requirements Document
+│   └── ROADMAP.md        # Consolidated product backlog & enhancements
+├── 02_architecture/      # Engineering blueprints, schemas & data ingestion
+│   ├── SYSTEM_ARCHITECTURE.md # System architecture, layers, and IPC
+│   ├── MASTER_SPECIFICATION.md# Engineering specifications & algorithms
+│   └── DATA_INGESTION.md # Data feed dictionary, frequencies, and fallback rules
+├── 03_methodologies/     # Mathematical research papers & quantitative models
+│   ├── CFETS_Engine.md   # PBOC fixing, Bloomberg CIX formula, cross-currency basis
+│   ├── FX_Vol_Surface.md # SABR, SVI, Vanna-Volga pricing
+│   ├── Rates_RV_Beta.md  # Key-Rate DV01, SOFR/IRS term structures
+│   ├── China_Trade_Flows.md # Stock Connect, AH premium, National Team
+│   └── CTA_Momentum.md   # Time-Series Momentum, trend-following strategies
+├── 04_workflows/         # Front-office trader & operational workflows
+│   ├── financial_workflows.md # Macro, Vol, Rates RV, and Backtesting walkthroughs
+│   └── operational_uat.md# System testing, UAT & database health guides
+├── 05_reference/         # Formal interface contracts & return schemas
+│   ├── API_CONTRACTS.md  # Unified DAO, LiteLLM gateway, and research schemas
+│   └── ValuationResult.md# Standardized pricer return interface
+├── 06_runbooks/          # Operational runbooks & troubleshooting
+│   ├── deployment.md     # WSGI setup, Waitress, port mappings, and credentials
+│   └── bloomberg-restart.md # Bloomberg terminal connection recovery
+└── 07_archive/           # Historical audit logs & walkthroughs (Point-in-Time)
+    ├── audits/           # Code reviews and defect remediation logs
+    └── walkthroughs/     # E2E browser audit reports (August & September 2026)
+```
 
 ---
 

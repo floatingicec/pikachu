@@ -14,12 +14,14 @@ This document serves as the "North Star" for the Pikachu quantitative analytics 
 ```mermaid
 graph TD
     %% Data Sources
-    subgraph "External Providers"
+    subgraph "External Providers & Institutional Feeds"
         BBG[Bloomberg / pdblp]
         Wind[WindPy]
         YF[Yahoo Finance]
         AK[AkShare]
         Crawl[Crawl4AI]
+        Capu[Capula / MSF Catalog: FRED, BLS, ECB, BoE, SEC EDGAR, BIS, IMF]
+        FlowsAPI[Flows API: TGA, STRIPS, Auctions, COT, FR2004, TIC]
     end
 
     %% Core Infrastructure
@@ -31,10 +33,12 @@ graph TD
     end
 
     %% Research & RAG Intelligence Layer
-    subgraph "Institutional RAG (src/rag/)"
-        PDFs[Sell-Side PDFs / Research]
+    subgraph "Institutional RAG & Data Catalog (src/rag/)"
+        PDFs[Sell-Side PDFs / Dealer Notes]
         Sidecars[Multi-Modal Sidecar Store]
-        Schemas[Schemas & Abstention Gates]
+        Schemas[Schemas: DataCatalogEntry, TradeIdea, HawkDove]
+        Catalog[25-Source Institutional Registry & Matcher]
+        Planner[4-Stage Multi-Source Query Planner]
         Normalizer[Trade Normalizer & DAO Pricer]
         MTM[Unified DAO MTM Valuation]
         HawkDove[2-Tier CB Hawk/Dove Classifier]
@@ -128,11 +132,12 @@ pikachu/
 │   ├── pricing/                # Options, IR curves, FX, Nixtla StatsForecast, Monte Carlo
 │   │   ├── curves/             # Yield curve construction
 │   │   └── models/             # Pricing model implementations
-│   ├── rag/                    # Institutional Sell-Side Research RAG & Intelligence Portal
-│   │   ├── storage/            # Multi-modal sidecar catalog and document registry
-│   │   ├── schemas/            # Pydantic schemas (TradeIdeaSchema, HawkDoveSpeechSchema)
-│   │   ├── normalizers/        # Quantitative trade normalizers and formula verifiers
-│   │   ├── valuation/          # Unified DAO Mark-to-Market portfolio valuation (Zero-Amadis)
+│   ├── rag/                    # Institutional Sell-Side Research RAG & Data Catalog
+│   │   ├── catalog/            # 25-source institutional catalog registry & query matchers
+│   │   ├── schemas/            # Schemas: DataCatalogEntry, TradeIdea, HawkDove
+│   │   ├── synthesis/          # Sidecar store, 10-day macro themes, topical digest
+│   │   ├── extractors/         # Quantitative report extractors and trade normalizers
+│   │   ├── pricing/            # Unified DAO Mark-to-Market portfolio valuation
 │   │   ├── scorers/            # 2-Tier Central Bank Hawk/Dove Cascade and Heuristics
 │   │   └── retrieval/          # Hybrid search (RRF k=60), recency decay, and query planner
 │   ├── risk/                   # Risk analytics (36 modules)
@@ -190,7 +195,12 @@ The project is structured around a strict separation of concerns, broken down in
 ### 2. Data Hub (`src/data/`)
 *   **Role**: Handles all data ingestion, caching, storage, and access.
 *   **External Providers**: Bloomberg (pdblp), WindPy, Yahoo Finance, AkShare (A-share/PBOC/SAFE/Customs data), Crawl4AI (dynamic web scraping), and OpenBB/AkShare public fallback.
-*   **Storage**: Primary operational database schemas (`pikachu_v2`, `macro_data`, `daily_data`, `riskv`) on `nas-cy:3307`, with DuckDB / Parquet offline fallback.
+*   **Storage**: Primary operational database schemas (`pikachu_v2`, `macro_data`, `daily_data`, `riskv`) on Synology MariaDB 10.11 (`192.168.8.113:3307`), with DuckDB / Parquet offline fallback.
+    *   *Storage Architecture & Performance Governance*:
+        *   **C-Connector Driver**: Uses `mariadb+mariadbconnector` natively, unlocking 2.5x–13x throughput acceleration over Tailscale/PyMySQL.
+        *   **Index Hygiene & Lean Footprint**: `daily_prices` relies on composite index `idx_symbol_date_field` (`symbol`, `trade_date`, `field`), deprecating redundant sub-indexes to minimize B-tree memory bloat.
+        *   **Page Compression**: Heavy time-series and JSON blob tables (`curve_objects`, `daily_prices`) leverage `ROW_FORMAT=COMPRESSED KEY_BLOCK_SIZE=8` to maximize InnoDB buffer pool efficiency.
+        *   **Flush Optimization**: Configured with `innodb_flush_log_at_trx_commit = 2` for high-throughput batch pipeline execution.
 *   **Sub-packages**:
     *   `access/` — **Unified Data Access Object (DAO)** layer:
         *   `facade.py` — Single governed entry point (`from src.data import dao`) with typed access policies, snapshot context, and transparent egress column preservation.
@@ -238,15 +248,18 @@ The project is structured around a strict separation of concerns, broken down in
     *   `bfix_engine.py` — BFIX fixing analytics.
     *   Sub-packages: `curves/` (yield curve construction), `models/` (model implementations).
 
-### 6. Institutional Research RAG & Macro Intelligence (`src/rag/`)
-*   **Role**: Sell-side multi-modal research ingestion, zero-latency sidecar extraction, hybrid search, Unified DAO trade blotter, and central bank rhetoric scoring.
+### 6. Institutional Research RAG, Data Catalog & Flows Intelligence (`src/rag/`)
+*   **Role**: Sell-side multi-modal research ingestion, zero-latency sidecars, 25-source institutional data catalog, 14-feed fixed income microstructure flows, hybrid search, Unified DAO trade blotter, and central bank rhetoric scoring.
 *   **Key Modules**:
-    *   `storage/sidecar_store.py` — High-speed in-memory sidecar catalog and document registry (`data/processed/<DocID>/`).
-    *   `schemas/trade_ideas.py` & `schemas/hawk_dove.py` — Pydantic quantitative schemas and strict abstention gates.
-    *   `normalizers/trade_normalizer.py` — Trade normalization and pricing formula verification (FX Outrights, Garman-Kohlhagen Options, IRS).
-    *   `valuation/mtm_engine.py` & `valuation/dao_pricer.py` — Unified DAO Mark-to-Market valuation and real-time PnL blotters (Zero-Amadis).
-    *   `scorers/hawk_dove_cascade.py` & `scorers/hawk_dove_heuristics.py` — 2-Tier Central Bank speech classifier (Heuristic Lexicon + Active LLM Arbiter).
-    *   `retrieval/hybrid_search.py` & `retrieval/query_planner.py` — BM25 + Vector RRF ranking ($k=60$) with 90-day half-life recency decay.
+    *   `catalog/institutional_catalog.py` & `schemas/data_catalog.py` — **Capula / MSF 25-Source Data Catalog Registry**: Strongly typed registry covering 6 domains: Macro & Central Banks (FRED, BLS, ECB, BoE, Bundesbank, ONS, Eurostat, BIS, OECD, IMF, World Bank, Japan e-Stat/BoJ, MAS, BOK, RBI), Rates & Curves (Unified DAO), Flows & Microstructure (Flows API), Corporate Filings (SEC EDGAR, Companies House, EDINET, OpenDART), Dealer Research (Agent Hub), and News/Events (Wires, Macro Calendar, Yahoo Finance).
+    *   `catalog/institutional_catalog.py` (`flows_api`) — **Fixed Income Microstructure Suite (14 Feeds)**: DTS TGA balance/fiscal flows, Fed Z.1 F.210/L.210 demand by holder category, MSPD Table 5 STRIPS, JPM auction tails & bidder splits, constant-maturity bill spreads, Treasury buybacks/WAM, central bank balance sheets (Fed/ECB/BoE/BoC/BoJ/RBA), CFTC COT/TFF futures positioning, CIP FX hedge carry, JPM/TRACE liquidity dispersion, money markets (SOFR/repo), Primary Dealer FR2004 inventory, and TIC foreign holdings.
+    *   `synthesis/sidecar_store.py` — High-speed in-memory sidecar catalog and document registry (`data/processed/<DocID>/`).
+    *   `schemas/trade_idea.py` & `schemas/hawk_dove.py` — Pydantic quantitative schemas and strict abstention gates (`ABSTAIN_LOW_CONFIDENCE`).
+    *   `extractors/trade_normalizer.py` — Trade normalization and pricing formula verification (FX Outrights, Garman-Kohlhagen Options, IRS).
+    *   `pricing/dao_pricer.py` — Unified DAO Mark-to-Market valuation and real-time PnL blotters (Zero-Amadis).
+    *   `scorers/hawk_dove_cascade.py` — 2-Tier Central Bank speech classifier (Heuristic Lexicon + Active LLM Arbiter).
+    *   `retrieval/hybrid_search.py` & `retrieval/query_planner.py` — BM25 + Vector RRF ranking ($k=60$) with 90-day half-life recency decay, strategist persona resolution, and multi-source quantitative routing via `match_sources_for_query`.
+    *   `src/dash_app/tabs/research_rag_tab.py` — Unified 6-subtab Research Portal with dedicated `🏛️ Institutional Data Catalog` explorer, real-time domain filtering, and grounded research consensus coupled with recommended flow feeds.
 
 ### 7. Risk Analytics (`src/risk/`)
 *   **Role**: Risk measurement, scenario analysis, and monitoring.

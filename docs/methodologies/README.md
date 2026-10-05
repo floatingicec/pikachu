@@ -17,5 +17,11 @@ This directory contains key institutional research and methodology documents tha
 *   [DB_QC_tail_hedging_presentation.md](file:///u:/PythonN/docs/methodologies/DB_QC_tail_hedging_presentation.md) - Presentation accompanying the tail hedging research.
 *   [DB_QC_fundamentals_finance.md](file:///u:/PythonN/docs/methodologies/DB_QC_fundamentals_finance.md) - Fundamentals and Financials methodologies.
 
+## Derivatives Pricing & Volatility
+*   [FX_Vol_Surface_and_Vanna_Volga_Pricing.md](file:///u:/PythonN/docs/methodologies/FX_Vol_Surface_and_Vanna_Volga_Pricing.md) - FX volatility surface modeling and Gatheral (2004) SVI no-arbitrage boundary conditions ($b \ge 0$, slope wing bounds, and no-butterfly arbitrage).
+*   **Rates Relative Value & Swap Pricing**: QuantLib duration-weighted butterfly spreads ($w_{\text{wing}} = D_{\text{body}} / (2 D_{\text{wing}})$) and ISDA semi-annual discounted annuity swap DV01 pricing ($A = \sum \frac{0.5}{(1 + y/2)^i}$).
+*   **Portfolio Euler Risk Allocation**: Euler marginal VaR decomposition enforcing positive semi-definiteness on covariance and non-negative Marginal Risk Contributions (MRC).
+
 ## Special Topics
 *   [BNP_Gold_Bubble_Detect.md](file:///u:/PythonN/docs/methodologies/BNP_Gold_Bubble_Detect.md) - BNP methodology on quantitative gold bubble detection.
+*   [CFETS_Engine_and_Monitor.md](file:///u:/PythonN/docs/methodologies/CFETS_Engine_and_Monitor.md) - CFETS RMB Index replication engine, basket weights, DAO access policy, and cache governance.

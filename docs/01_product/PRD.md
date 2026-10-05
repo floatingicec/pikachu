@@ -1,0 +1,130 @@
+# Product Requirements Document (PRD)
+## Pikachu — Institutional Quantitative Analytics, Macro Trading & Risk Platform
+
+**Document Version:** 2.2.0  
+**Status:** Living Institutional Document  
+**Audience:** Quantitative Portfolio Managers, Macro Traders, Quant Researchers, Risk Officers, System Architects  
+
+---
+
+## 1. Executive Summary & Vision
+
+### 1.1 Product Vision
+**Pikachu** is a cross-asset quantitative analytics, macro trading, pricing, and risk management platform. Designed to bridge discretionary macro thinking with institutional systematic rigor, Pikachu unifies real-time market data ingestion, central bank policy models, cross-currency basis analytics, non-linear derivatives pricing (QuantLib), and AI-driven macro research.
+
+### 1.2 Core Target Personas
+1. **Global Macro Portfolio Manager (PM)**:
+   - Formulates thematic macro trade ideas across FX, fixed income, and real assets.
+   - Monitors global monetary policy divergence, inflation cycles, and central bank stance (Fed, PBOC, MAS, BOT, ECB, BOJ).
+2. **Rates & FX Relative Value (RV) Trader**:
+   - Identifies forward carry opportunities, curve mispricings, swap spreads, and sovereign issuance calendars.
+   - Tracks geometric trade-weighted currency baskets (CFETS, SORA/SGD, THB NEER, TWD) with forward curve drift.
+3. **Derivatives & Volatility Trader**:
+   - Analyzes FX volatility surfaces (ATM, 25Δ/10Δ Risk Reversals and Butterflies) fitted via Vanna-Volga and SVI kernels.
+   - Prices exotic and structured FX/Rates payoffs (Double-No-Touch, barrier options, swaption vol cubes).
+4. **Chief Risk Officer & Compliance Auditor**:
+   - Enforces the **Strict Zero-Mock / Synthetic Data Policy**: ensures no production calculation runs on synthetic random walks (`np.random.normal`) or stale hardcoded dictionaries.
+   - Monitors portfolio-wide Monte Carlo Value-at-Risk (VaR/CVaR), Basel III SA-CCR capital charges, and funding valuation adjustments (FVA).
+
+---
+
+## 2. Functional Requirements by Desk Architecture
+
+The platform is structured into six functional trading desks and infrastructure pillars:
+
+### 2.1 Desk Alpha: Rates, FX & Currency Baskets
+- **PBOC Daily Fixings & CFETS RMB Parity**:
+  - Implements the PBOC official 3-component fixing mechanism: Previous Close + Overnight Basket Movement + Counter-Cyclical Factor (CCF).
+  - Codifies the updated Bloomberg CIX CFETS formula: 25 constituent currencies, scale multiplier `110.1252646566`, diluted USD/EUR weights, and expanded regional trade weights (MYR, RUB, HKD, MOP).
+- **Geometric Currency Basket Engine**:
+  - Custom weights and independent base date anchoring ($100.0$ benchmark) across `CFETS`, `SGD`, `THB`, and `TWD`.
+  - Time-synchronized forward curve derivation ($\text{Spot} = \text{Outright} - \text{Points}$) from `fx_forwards` to eliminate inter-date quote mismatch.
+  - Multi-tenor forward curves (`1W`, `1M`, `3M`, `6M`, `12M`) with annualized implied carry yields (% p.a.).
+- **Forward Basket Range & Trade Idea Explorer**:
+  - 180-day historical time-series trajectory of the 6-Month Forward Basket vs Spot Basket.
+  - Range statistical envelopes (Min, Max, Median, and $\pm 1.5\sigma$ bands).
+  - Quantitative Trade Idea synthesis: automated direction (`BUY / SELL`), entry level, median take-profit target, support/resistance stop-loss, risk-reward ratio, and constituent outright forward hedge matrix.
+- **Sovereign Bond Issuance & Pricing Calendar**:
+  - Global sovereign issuance registry: US Treasuries, German Bunds, Japanese JGBs, Korean KTBs, Singapore SGS, Hong Kong Institutional Government Bonds, and China Offshore Dim Sum (CNH) bonds.
+  - Full-lifecycle cash flow pricing, yield-to-maturity (YTM), Macaulay duration, and convexity calculator.
+
+### 2.2 Desk Beta: Equities, Flows & Volatility Lab
+- **Market Microstructure & China Flows**:
+  - Shanghai/Shenzhen Northbound & Southbound Stock Connect net flows, AH Premium tracker, and National Team intervention monitor.
+  - Korean KRX & SEIBRO institutional/retail flow tracking.
+- **Vol Lab & Surface Fitting**:
+  - Parametric volatility surface reconstruction using SVI (Stochastic Volatility Inspired) and SABR kernels.
+  - Dynamic volatility cone analysis and smile comparison.
+
+### 2.3 Desk Gamma: Macro Monitor & Regime Modeling
+- **Fed Funds Futures & Policy Expectations**:
+  - Real-time term structure of 12 Fed Funds contracts (`FF1 Comdty` through `FF12 Comdty`) with implied target rate probabilities.
+- **Macro Cycle Maps & Regime Probabilities**:
+  - Four-quadrant business cycle tracking (Recovery, Expansion, Slowdown, Contraction).
+  - Multi-country coverage (`US`, `CN`, `EZ`, `JP`, `UK`, `HK`, `GLOBAL`).
+- **Financial Conditions Index (FCI)**:
+  - 5-factor standardized rolling z-score model: Short Rates (2Y), Long Rates (10Y), High Yield Credit Spreads (`HYG` / `LF98OAS`), Equity valuations (`SPX`), and Trade-Weighted FX (`DXY`).
+- **Inflation & Wage Monitor**:
+  - Multi-country headline CPI, core inflation, PCE deflator, and wage growth indices.
+
+### 2.4 Desk Delta: Systematic Strategies & Backtesting
+- **Backtrader & Vectorized Backtesting Engines**:
+  - Portfolio backtesting with slippage, transaction costs, and margin constraints.
+  - Event study framework for macroeconomic releases (NFP, CPI, FOMC).
+- **Cross-Asset Momentum & Seasonality**:
+  - Universe-scale seasonality scan with parallel background execution.
+  - CTA momentum trend-following strategies (UBS/Moskowitz-style Time Series Momentum).
+
+### 2.5 Desk Epsilon: Risk, Portfolio & XVA
+- **Monte Carlo Risk Engine**:
+  - Parametric & historical simulation VaR, Conditional VaR (Expected Shortfall) at 95% and 99% confidence.
+- **Mark-to-Market Blotter & Scenario Shocks**:
+  - Live PnL attribution, stress-testing against historical crises (2008 GFC, 2011 European Debt Crisis, 2020 COVID shock).
+- **SA-CCR & FVA**:
+  - Standardized Approach for Counterparty Credit Risk and Funding Valuation Adjustments.
+
+### 2.6 Desk Zeta: AI Command Center, RAG & Data Infrastructure
+- **Agentic AI Research Committee**:
+  - Multi-agent orchestration (Macro Economist, Rates Strategist, Quant Reviewer, Risk Manager) using LiteLLM gateway with automated model failover.
+- **Institutional Research RAG (25 Sources across 6 Domains)**:
+  - Capula / MSF architecture querying Treasury auction results, Fed balance sheet (TGA, RRP), COT positioning, and central bank communications with sub-5ms routing.
+- **Generic Basket & Forward Editor (`/database`)**:
+  - Interactive CRUD interface to create, modify, normalize, and delete custom multi-asset currency baskets with live forward quote retrieval.
+
+---
+
+## 3. Non-Functional & Governance Requirements
+
+### 3.1 Strict Zero-Mock / Synthetic Data Policy
+- **Requirement**: No production analytics or dashboard tab may generate synthetic random numbers (`np.random.normal`, `random.random`) or rely on hardcoded static pricing dictionaries when market connections fail.
+- **Failure Mode**: When data is unavailable or unpopulated in the DAO, the component must return `DataStatus.UNAVAILABLE` with a user-facing `dbc.Alert` badge detailing data presence and remediation actions.
+
+### 3.2 DAO-First Architecture
+- **Requirement**: Direct SQL execution in UI callbacks or calculation engines is strictly prohibited. All queries must flow through `UnifiedDAO` (`src.data.unified_dao` or `src.data.dao`).
+- **Fallback Hierarchy**:
+  1. Live Operational Store (MariaDB / Bloomberg / Canonical Store).
+  2. Read-Only Analytical Parquet Store (`data/parquet/`).
+  3. Graceful degradation signaling `DataStatus.UNAVAILABLE`.
+
+### 3.3 Session State Isolation
+- **Requirement**: Client state (prompts, trade basket selections, date ranges) must remain isolated per analyst browser session using client-scoped storage (`dcc.Store(storage_type='session')`).
+- **Boundary**: Module-level global state mutators are forbidden.
+
+### 3.4 Concurrency & UI Latency
+- **Requirement**: Heavy computational jobs (180D rolling factor regressions, Monte Carlo simulations, multi-asset PCA) must execute asynchronously via `DiskcacheManager` background callbacks or trigger on-demand (`prevent_initial_call=True`).
+- **Latency SLO**: Core UI dashboard tabs must render initial layouts in $< 1.5$ seconds.
+
+---
+
+## 4. Documentation Index & Cross-References
+
+| Document | File Path | Scope & Purpose |
+| :--- | :--- | :--- |
+| **Product Requirements Document (PRD)** | `docs/PRD.md` | Master product specification, user personas, functional requirements across all desks. |
+| **Master Technical Specification** | `docs/MASTER_SPECIFICATION.md` | In-depth engineering blueprint, mathematical algorithms, pricing models, database schemas. |
+| **System Architecture Guide** | `docs/ARCHITECTURE.md` | Visual and structural map of the 6-desk platform and backend communication pipelines. |
+| **Methodology Library** | `docs/methodologies/` | Peer-reviewed mathematical research papers (CFETS, Rates Beta, FX Vol Surface, China Trade Flows). |
+| **Operating Standards & Rules** | `CLAUDE.md` | Audit compliance gates, zero-mock policy, TDD rules, and coding standards. |
+| **Operational Runbooks** | `docs/runbooks/` | Operational troubleshooting and maintenance runbooks (e.g. `bloomberg-restart.md`). |
+| **Financial Practitioner Workflows** | `fin_workflow.md` | Trader walkthroughs for Macro, Volatility, Rates Relative Value, and Backtesting. |
+| **System Integrity & UAT Guide** | `workflow.md` | Database health checks, data ingestion verification, and end-to-end integration workflows. |
