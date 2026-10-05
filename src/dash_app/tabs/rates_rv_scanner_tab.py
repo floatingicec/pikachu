@@ -70,6 +70,22 @@ def layout():
     ], fluid=True, className="mt-4")
 
 @callback(
+    Output("rrv-curve-key", "value"),
+    Input("rrv-currency", "value"),
+    prevent_initial_call=True
+)
+def sync_curve_key_with_currency(currency):
+    curve_key_map = {
+        "USD": "USD-IRS",
+        "EUR": "EUR-ESTR",
+        "HKD": "HKD-HIBOR",
+        "CNH": "CNH-SHIBOR",
+        "SGD": "SGD-SORA",
+        "KRW": "KRW-MSB"
+    }
+    return curve_key_map.get(currency, f"{currency}-IRS")
+
+@callback(
     Output("rrv-output-container", "children"),
     Input("rrv-scan-btn", "n_clicks"),
     State("rrv-currency", "value"),
@@ -110,16 +126,16 @@ def compute_rates_rv(n_clicks, currency, curve_key, lookback, forward_months):
             pass
 
     if snapshot.empty:
-        bench_rates = {
-            "USD": [("1M", 5.32, -0.2), ("3M", 5.28, 0.1), ("6M", 5.15, -0.5), ("1Y", 4.92, -1.2), ("2Y", 4.58, -2.1), ("3Y", 4.35, -1.8), ("5Y", 4.18, -1.5), ("7Y", 4.22, -0.8), ("10Y", 4.28, 0.4), ("20Y", 4.55, 1.1), ("30Y", 4.48, 0.9)],
-            "EUR": [("1M", 3.85, 0.1), ("3M", 3.75, -0.2), ("6M", 3.60, -0.4), ("1Y", 3.35, -0.8), ("2Y", 2.95, -1.5), ("3Y", 2.78, -1.2), ("5Y", 2.65, -0.9), ("10Y", 2.60, 0.2), ("30Y", 2.72, 0.5)],
-            "HKD": [("1M", 4.10, 0.2), ("3M", 4.25, 0.1), ("6M", 4.30, -0.3), ("1Y", 4.15, -0.7), ("2Y", 3.80, -1.1), ("3Y", 3.65, -0.9), ("5Y", 3.50, -0.5), ("10Y", 3.55, 0.3)]
-        }
-        curve_data = bench_rates.get(currency, bench_rates["USD"])
-        snapshot = pd.DataFrame([
-            {"Tenor": t, "Live": r, "1D Chg (bp)": chg, "Mean": round(r - 0.04, 4), "Std": 0.12, "Z-Score": round(chg / 0.12, 2)}
-            for t, r, chg in curve_data
-        ])
+        return (
+            dbc.Alert(
+                f"DataStatus.UNAVAILABLE: Yield curve data for {currency} ({curve_key}) is unpopulated in Unified DAO. "
+                "Please trigger rates ingestion pipeline.",
+                color="warning",
+                className="my-3"
+            ),
+            go.Figure().update_layout(template="plotly_dark", title=f"Dislocations ({currency}) - No Data"),
+            go.Figure().update_layout(template="plotly_dark", title=f"Forward Matrix ({currency}) - No Data")
+        )
 
     import datetime as dt
     # Format dataframe for display
@@ -228,9 +244,42 @@ def compute_rates_rv(n_clicks, currency, curve_key, lookback, forward_months):
 
     fly_section = html.Div()
     if not fly_df.empty:
+        # Build interactive fly summary cards
+        fly_cards = []
+        for _, row in fly_df.iterrows():
+            struct = row.get("Structure", "Fly")
+            spot_fly = row.get("Spot Fly (bps)", 0.0)
+            roll_3m = row.get("Roll 3M (bps)", 0.0)
+            z_score = row.get("Roll-Adj Z", 0.0)
+            rec = row.get("Recommendation", "Neutral")
+            color = "success" if "Receive" in rec else ("danger" if "Pay" in rec else "secondary")
+
+            fly_cards.append(
+                dbc.Col([
+                    dbc.Card(dbc.CardBody([
+                        html.H6(struct, className="text-info fw-bold mb-1"),
+                        html.Div([
+                            html.Small("Spot Curvature: ", className="text-muted"),
+                            html.Span(f"{spot_fly:+.1f} bps", className="fw-bold text-light ms-1"),
+                        ]),
+                        html.Div([
+                            html.Small("3M Fwd Roll: ", className="text-muted"),
+                            html.Span(f"{roll_3m:+.1f} bps", className="fw-bold text-warning ms-1"),
+                        ]),
+                        html.Div([
+                            html.Small("Roll-Adj Z-Score: ", className="text-muted"),
+                            html.Span(f"{z_score:+.2f}σ", className=f"fw-bold text-{color} ms-1"),
+                        ]),
+                        dbc.Badge(rec, color=color, className="mt-2 text-uppercase fw-semibold")
+                    ]), className="bg-dark border-secondary h-100")
+                ], md=3)
+            )
+
         fly_section = html.Div([
             html.Br(),
-            html.H5("🦋 Butterfly Curvature & Roll-Adjusted Z-Scores"),
+            html.H5("🦋 Butterfly Curvature & DV01-Weighted Structure Studio", className="text-light"),
+            html.P("Duration-neutral and regression-weighted butterfly structures with 3-month forward roll-down.", className="small text-muted mb-3"),
+            dbc.Row(fly_cards, className="g-2 mb-3"),
             dash_table.DataTable(
                 data=fly_df.to_dict('records'),
                 columns=[{"name": i, "id": i} for i in fly_df.columns],

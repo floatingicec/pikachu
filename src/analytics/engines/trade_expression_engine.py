@@ -17,6 +17,7 @@ class TradeExpressionEngine:
 
     def __init__(self, data_access=None):
         self._dao = data_access or dao
+        self._unified_dao = getattr(self._dao, 'unified_dao', unified_dao)
 
     def _history(self, asset: str, start_d: dt.datetime, end_d: dt.datetime):
         canonical_asset = self._unified_dao.reference.resolve_canonical(asset) if hasattr(self._dao, 'reference') else asset
@@ -52,9 +53,11 @@ class TradeExpressionEngine:
         except Exception:
             pass
         
-        # Covered Interest Parity (CIP) analytical forward rate fallback
+        # Covered Interest Parity (CIP) analytical forward rate fallback via canonical pricer
+        from src.pricing.fx_forward_pricer import FXForwardPricer
         rate_diff = 0.02
-        fwd_rate = spot * (1.0 + rate_diff * (horizon_days / 365.0))
+        horizon_years = horizon_days / 365.0
+        fwd_rate = FXForwardPricer.cip_theoretical_forward(spot, r_base=0.0, r_quote=rate_diff, tenor_years=horizon_years)
         return (fwd_rate, [f"FX forward calculated via Covered Interest Parity (CIP) for {pair} {tenor}."])
 
     def evaluate_expressions(self, view: str, asset: str, target_price: float, horizon_days: int) -> pd.DataFrame:
@@ -184,4 +187,141 @@ class TradeExpressionEngine:
             data[-1]['Data Source'] = 'Unified DAO'
             data[-1]['Data Warnings'] = warning_text
         return pd.DataFrame(data)
+
+    def compute_payoff_curves(
+        self,
+        view: str,
+        asset: str,
+        target_price: float,
+        horizon_days: int,
+        n_points: int = 40,
+    ) -> Dict[str, Any]:
+        """
+        Compute PnL payoff curves across a simulated terminal spot price range for:
+        1. Spot
+        2. Forward Outright
+        3. ATM Call/Put Option
+        4. Vertical Spread (Call/Put spread)
+        5. Risk Reversal (Collar)
+        """
+        end_d = dt.datetime.now()
+        start_d = end_d - dt.timedelta(days=90)
+        (series, warnings) = self._history(asset, start_d, end_d)
+        spot = float(series.iloc[-1])
+        vol = float(series.ffill().pct_change().dropna().std() * np.sqrt(252))
+        vol = max(vol, 0.08)
+
+        # Forward Rate
+        is_fx = 'curncy' in asset.lower() or (len(asset.split()[0]) == 6 and asset.split()[0].isalpha())
+        if is_fx:
+            pair = asset.split()[0]
+            tenor = '3M' if horizon_days <= 105 else ('6M' if horizon_days <= 200 else '1Y')
+            (fwd_rate, _) = self._fx_forward_rate(pair, tenor, end_d.date(), spot=spot, horizon_days=horizon_days)
+        else:
+            fwd_cost = (0.05 - 0.02) * (horizon_days / 365.0)
+            fwd_rate = spot * (1.0 + fwd_cost)
+
+        # Option pricing setup
+        from src.pricing.ql_opt import ql_opt
+        expiry_d = (end_d + dt.timedelta(days=horizon_days)).date()
+        opt_type = 'call' if view == 'bullish' else 'put'
+        opp_type = 'put' if view == 'bullish' else 'call'
+
+        # Strikes
+        strike_atm = spot
+        strike_otm = target_price if target_price > 0 else (spot * 1.05 if view == 'bullish' else spot * 0.95)
+        strike_wing = spot - (strike_otm - spot) if view == 'bullish' else spot + (spot - strike_otm)
+
+        # Option Premiums
+        res_atm = ql_opt.van_opt(spot=spot, strike=strike_atm, expiry=expiry_d, val_date=end_d.date(), option_type=opt_type, rf_rate=0.045, vol_structure=vol, div_yield=0.0, exercise='european')
+        p_atm = res_atm.get('price', spot * 0.025)
+
+        res_otm = ql_opt.van_opt(spot=spot, strike=strike_otm, expiry=expiry_d, val_date=end_d.date(), option_type=opt_type, rf_rate=0.045, vol_structure=vol, div_yield=0.0, exercise='european')
+        p_otm = res_otm.get('price', spot * 0.012)
+
+        res_opp = ql_opt.van_opt(spot=spot, strike=strike_wing, expiry=expiry_d, val_date=end_d.date(), option_type=opp_type, rf_rate=0.045, vol_structure=vol, div_yield=0.0, exercise='european')
+        p_opp = res_opp.get('price', spot * 0.012)
+
+        p_spread = max(p_atm - p_otm, 0.001 * spot)
+        p_rr = p_otm - p_opp
+
+        # Spot grid: ±15% of spot
+        s_min = spot * 0.85
+        s_max = spot * 1.15
+        spot_range = np.linspace(s_min, s_max, n_points).tolist()
+
+        payoffs: Dict[str, List[float]] = {
+            "Spot": [],
+            "Forward": [],
+            "ATM Option": [],
+            "Spread": [],
+            "Risk Reversal": [],
+        }
+
+        for s_t in spot_range:
+            # 1. Spot PnL (% of spot)
+            pnl_spot = ((s_t - spot) if view == 'bullish' else (spot - s_t)) / spot * 100.0
+            payoffs["Spot"].append(round(pnl_spot, 2))
+
+            # 2. Forward PnL (% of spot)
+            pnl_fwd = ((s_t - fwd_rate) if view == 'bullish' else (fwd_rate - s_t)) / spot * 100.0
+            payoffs["Forward"].append(round(pnl_fwd, 2))
+
+            # 3. ATM Option PnL (% of spot)
+            intrinsic_atm = max(s_t - strike_atm, 0.0) if view == 'bullish' else max(strike_atm - s_t, 0.0)
+            pnl_atm = (intrinsic_atm - p_atm) / spot * 100.0
+            payoffs["ATM Option"].append(round(pnl_atm, 2))
+
+            # 4. Vertical Spread PnL (% of spot)
+            intrinsic_spread = intrinsic_atm - (max(s_t - strike_otm, 0.0) if view == 'bullish' else max(strike_otm - s_t, 0.0))
+            pnl_spread = (intrinsic_spread - p_spread) / spot * 100.0
+            payoffs["Spread"].append(round(pnl_spread, 2))
+
+            # 5. Risk Reversal (Long OTM call/put, Short opposite OTM)
+            long_leg = max(s_t - strike_otm, 0.0) if view == 'bullish' else max(strike_otm - s_t, 0.0)
+            short_leg = max(strike_wing - s_t, 0.0) if view == 'bullish' else max(s_t - strike_wing, 0.0)
+            pnl_rr = (long_leg - short_leg - p_rr) / spot * 100.0
+            payoffs["Risk Reversal"].append(round(pnl_rr, 2))
+
+        metrics = {
+            "Spot": {
+                "breakeven": round(spot, 4),
+                "max_loss": "-100.0%",
+                "max_gain": "Unlimited",
+                "carry_drag_pa": "0.0%",
+            },
+            "Forward": {
+                "breakeven": round(fwd_rate, 4),
+                "max_loss": "-100.0%",
+                "max_gain": "Unlimited",
+                "carry_drag_pa": f"{round(((fwd_rate / spot) - 1.0) * (365.0 / horizon_days) * 100.0, 2):+}%",
+            },
+            "ATM Option": {
+                "breakeven": round(spot + p_atm if view == 'bullish' else spot - p_atm, 4),
+                "max_loss": f"-{round(p_atm / spot * 100.0, 2)}% (Premium Paid)",
+                "max_gain": "Unlimited (Convex)",
+                "carry_drag_pa": f"-{round(p_atm / spot * (365.0 / horizon_days) * 100.0, 2)}%",
+            },
+            "Spread": {
+                "breakeven": round(spot + p_spread if view == 'bullish' else spot - p_spread, 4),
+                "max_loss": f"-{round(p_spread / spot * 100.0, 2)}% (Net Debit)",
+                "max_gain": f"+{round((abs(strike_otm - strike_atm) - p_spread) / spot * 100.0, 2)}% (Capped)",
+                "carry_drag_pa": f"-{round(p_spread / spot * (365.0 / horizon_days) * 100.0, 2)}%",
+            },
+            "Risk Reversal": {
+                "breakeven": round(strike_otm + p_rr if view == 'bullish' else strike_otm - p_rr, 4),
+                "max_loss": "Unlimited (Short Wing Downside)",
+                "max_gain": "Unlimited (Long Wing Upside)",
+                "carry_drag_pa": f"{round(-p_rr / spot * (365.0 / horizon_days) * 100.0, 2):+}% (Near-Zero Cost)",
+            }
+        }
+
+        return {
+            "spot": spot,
+            "target": target_price,
+            "fwd_rate": fwd_rate,
+            "spot_range": spot_range,
+            "payoffs": payoffs,
+            "metrics": metrics,
+        }
 

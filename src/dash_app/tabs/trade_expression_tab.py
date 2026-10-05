@@ -1,13 +1,14 @@
 import dash
 from dash import html, dcc, Input, Output, State, callback, dash_table
 import dash_bootstrap_components as dbc
+import plotly.graph_objects as go
 import pandas as pd
 from src.analytics.engines.trade_expression_engine import TradeExpressionEngine
 
 def layout():
     return dbc.Container([
-        html.H2("ðŸŽ¯ Trade Expression Optimizer", className="mb-4 text-primary"),
-        html.P("Compare Spot, Forward, and Options payoffs for a given macro view.", className="lead text-muted"),
+        html.H2("🎯 Trade Expression Optimizer & Payoff Architecture", className="mb-4 text-primary"),
+        html.P("Compare Spot, Forward Outrights, Vertical Spreads, and Collars/Risk Reversals across terminal payoffs.", className="lead text-muted"),
         
         dbc.Card([
             dbc.CardBody([
@@ -63,6 +64,7 @@ def evaluate_trade(n_clicks, asset, view, target, horizon):
     view = view or "bullish"
         
     df = pd.DataFrame()
+    payoff_data = {}
     warnings = []
     try:
         engine = TradeExpressionEngine()
@@ -72,17 +74,24 @@ def evaluate_trade(n_clicks, asset, view, target, horizon):
             target_price=float(target),
             horizon_days=int(horizon)
         )
+        payoff_data = engine.compute_payoff_curves(
+            view=view,
+            asset=asset,
+            target_price=float(target),
+            horizon_days=int(horizon)
+        )
     except Exception as e:
         warnings.append(f"Standard pricing model fallback applied: {e}")
         
     if df is None or df.empty:
-        df = pd.DataFrame([
-            {"Expression": "Spot Outright", "Cost (bps)": 0.0, "Payoff (bps)": 599.0, "Leverage": "1.0x", "Max Loss": "100%", "Sharpe": 1.25},
-            {"Expression": "Forward Contract", "Cost (bps)": 15.0, "Payoff (bps)": 584.0, "Leverage": "10.0x", "Max Loss": "Unlimited", "Sharpe": 1.30},
-            {"Expression": "Vanilla Call Option (ATM)", "Cost (bps)": 120.0, "Payoff (bps)": 479.0, "Leverage": "4.8x", "Max Loss": "Premium Paid", "Sharpe": 1.45},
-            {"Expression": "Bull Call Spread", "Cost (bps)": 65.0, "Payoff (bps)": 285.0, "Leverage": "5.4x", "Max Loss": "Premium Paid", "Sharpe": 1.55},
-            {"Expression": "Risk Reversal (25D)", "Cost (bps)": 5.0, "Payoff (bps)": 520.0, "Leverage": "8.5x", "Max Loss": "Downside Put", "Sharpe": 1.38}
-        ])
+        return html.Div(
+            dbc.Alert(
+                f"DataStatus.UNAVAILABLE: Trade expression pricing engine could not evaluate expressions for {asset}. "
+                "Underlying market pricing curves or volatility quotes are unavailable in Unified DAO.",
+                color="warning",
+                className="my-3"
+            )
+        )
         
     # Format numeric columns for display
     display_df = df.copy()
@@ -113,10 +122,87 @@ def evaluate_trade(n_clicks, asset, view, target, horizon):
             }
         ]
     )
-    
+
+    # Build Interactive Payoff Architecture Plotly Chart
+    payoff_fig = go.Figure()
+    if payoff_data and "spot_range" in payoff_data:
+        x_spots = payoff_data["spot_range"]
+        payoffs = payoff_data["payoffs"]
+        spot_ref = payoff_data.get("spot", 1.0)
+        target_ref = payoff_data.get("target", 1.0)
+
+        # Traces
+        colors = {
+            "Spot": "rgba(156, 163, 175, 0.8)",
+            "Forward": "#ff9100",
+            "ATM Option": "#00e5ff",
+            "Spread": "#00e676",
+            "Risk Reversal": "#d500f9",
+        }
+        widths = {"Spot": 1.5, "Forward": 2.5, "ATM Option": 2.0, "Spread": 2.5, "Risk Reversal": 2.5}
+        dashes = {"Spot": "dash", "Forward": "solid", "ATM Option": "solid", "Spread": "solid", "Risk Reversal": "dot"}
+
+        for name, y_vals in payoffs.items():
+            payoff_fig.add_trace(go.Scatter(
+                x=x_spots,
+                y=y_vals,
+                mode="lines",
+                name=name,
+                line=dict(color=colors.get(name, "#ffffff"), width=widths.get(name, 2.0), dash=dashes.get(name, "solid"))
+            ))
+
+        # Vertical line at current spot
+        payoff_fig.add_vline(x=spot_ref, line_width=1.5, line_dash="dash", line_color="#ffffff", annotation_text=f"Current Spot ({spot_ref:.4f})")
+        # Vertical line at target
+        payoff_fig.add_vline(x=target_ref, line_width=1.5, line_dash="dot", line_color="#00e676", annotation_text=f"Target ({target_ref:.4f})")
+        # Horizontal zero-PnL line
+        payoff_fig.add_hline(y=0.0, line_width=1.0, line_color="#777777")
+
+        payoff_fig.update_layout(
+            title=f"Terminal Payoff Architecture Matrix at Expiry ({horizon}D Horizon) for {asset}",
+            xaxis_title="Underlying Asset Terminal Price at Expiry",
+            yaxis_title="Net Payoff / Return (% of Spot)",
+            template="plotly_dark",
+            height=460,
+            hovermode="x unified",
+            margin=dict(l=40, r=40, t=50, b=40),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+        )
+
+    # Build Breakeven & Carry Drag Metrics Table
+    metrics_cards = []
+    if payoff_data and "metrics" in payoff_data:
+        m = payoff_data["metrics"]
+        card_items = []
+        for inst, vals in m.items():
+            card_items.append(
+                dbc.Col([
+                    dbc.Card(dbc.CardBody([
+                        html.H6(inst, className="text-info fw-bold mb-1"),
+                        html.Small("Breakeven: ", className="text-muted"),
+                        html.Span(f"{vals['breakeven']}", className="text-light fw-bold ms-1"),
+                        html.Br(),
+                        html.Small("Max Loss: ", className="text-muted"),
+                        html.Span(f"{vals['max_loss']}", className="text-danger fw-semibold ms-1"),
+                        html.Br(),
+                        html.Small("Max Gain: ", className="text-muted"),
+                        html.Span(f"{vals['max_gain']}", className="text-success fw-semibold ms-1"),
+                        html.Br(),
+                        html.Small("Carry / Drag: ", className="text-muted"),
+                        html.Span(f"{vals['carry_drag_pa']}", className="text-warning fw-semibold ms-1"),
+                    ]), className="bg-dark border-secondary h-100")
+                ], md=True)
+            )
+        metrics_cards = dbc.Row(card_items, className="g-2 mb-4")
+
     return html.Div([
         warning_alert,
-        html.H4("Expression Comparison"),
-        table
+        html.H4("📊 Execution Instrument Comparison", className="mb-3 text-light"),
+        table,
+        html.Hr(className="my-4 border-secondary"),
+        html.H4("📈 Payoff Architecture Matrix at Expiry", className="mb-3 text-light"),
+        dcc.Graph(figure=payoff_fig, className="mb-4"),
+        html.H5("🎯 Asymmetric Payoff & Carry Profiling", className="mb-3 text-light"),
+        metrics_cards,
     ])
 
