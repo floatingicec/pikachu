@@ -15,6 +15,7 @@ def _safe_data(res):
 import pandas as pd
 import numpy as np
 import datetime as _dt
+from typing import Any
 from src.data import dao, unified_dao
 from src.data.access import AccessPolicy
 from src.risk.market_driver_engine import MarketDriverEngine
@@ -24,34 +25,38 @@ def _load_close_history(symbols, start, end, *, data_access=None, policy=AccessP
     if data_access is not None:
         frame = _safe_data(data_access.market.history(symbols=tuple(symbols), start=start, end=end, fields=('close_price',), policy=policy))
     else:
+        # Query Unified DAO directly for the freshest live data
         frame = None
-        from pathlib import Path
-        p = Path("data/parquet/daily_prices.parquet")
-        if p.exists():
-            try:
-                import duckdb
-                sym_list = "', '".join(symbols)
-                start_str = start.strftime("%Y-%m-%d") if hasattr(start, "strftime") else str(start)
-                end_str = end.strftime("%Y-%m-%d") if hasattr(end, "strftime") else str(end)
-                parquet_symbols = list(symbols)
-                if "LF98OAS Index" in symbols and "HYG US Equity" not in parquet_symbols:
-                    parquet_symbols.append("HYG US Equity")
-                sym_list_pq = "', '".join(parquet_symbols)
-                query = f"SELECT trade_date, symbol, close_price FROM read_parquet('{p.as_posix()}') WHERE symbol IN ('{sym_list_pq}') AND trade_date >= '{start_str}' AND trade_date <= '{end_str}'"
-                frame = duckdb.query(query).to_df()
-                if not frame.empty and "LF98OAS Index" in symbols and "LF98OAS Index" not in frame['symbol'].values and "HYG US Equity" in frame['symbol'].values:
-                    hyg_rows = frame[frame['symbol'] == 'HYG US Equity'].copy()
-                    hyg_rows['symbol'] = 'LF98OAS Index'
-                    # Proxy spread level from HYG
-                    hyg_rows['close_price'] = (100.0 - hyg_rows['close_price']).clip(0.1, 20.0)
-                    frame = pd.concat([frame, hyg_rows], ignore_index=True)
-            except Exception:
-                frame = None
+        try:
+            # Query Unified DAO directly (replaces stale local parquet)
+            res = unified_dao.market.history(symbols=tuple(symbols), start=start, end=end, fields=('close_price',), policy=AccessPolicy.INTERACTIVE)
+            frame = _safe_data(res)
+        except Exception:
+            frame = None
+
+        # Fallback to local parquet only if DAO is completely unreachable
         if frame is None or frame.empty:
-            try:
-                frame = _safe_data(unified_dao.market.history(symbols=tuple(symbols), start=start, end=end, fields=('close_price',), policy=AccessPolicy.INTERACTIVE))
-            except Exception:
-                frame = None
+            from pathlib import Path
+            p = Path("data/parquet/daily_prices.parquet")
+            if p.exists():
+                try:
+                    import duckdb
+                    sym_list = "', '".join(symbols)
+                    start_str = start.strftime("%Y-%m-%d") if hasattr(start, "strftime") else str(start)
+                    end_str = end.strftime("%Y-%m-%d") if hasattr(end, "strftime") else str(end)
+                    parquet_symbols = list(symbols)
+                    if "LF98OAS Index" in symbols and "HYG US Equity" not in parquet_symbols:
+                        parquet_symbols.append("HYG US Equity")
+                    sym_list_pq = "', '".join(parquet_symbols)
+                    query = f"SELECT trade_date, symbol, close_price FROM read_parquet('{p.as_posix()}') WHERE symbol IN ('{sym_list_pq}') AND trade_date >= '{start_str}' AND trade_date <= '{end_str}'"
+                    frame = duckdb.query(query).to_df()
+                    if not frame.empty and "LF98OAS Index" in symbols and "LF98OAS Index" not in frame['symbol'].values and "HYG US Equity" in frame['symbol'].values:
+                        hyg_rows = frame[frame['symbol'] == 'HYG US Equity'].copy()
+                        hyg_rows['symbol'] = 'LF98OAS Index'
+                        hyg_rows['close_price'] = (100.0 - hyg_rows['close_price']).clip(0.1, 20.0)
+                        frame = pd.concat([frame, hyg_rows], ignore_index=True)
+                except Exception:
+                    frame = None
 
     if frame is None or frame.empty:
         return pd.DataFrame()
@@ -80,6 +85,119 @@ class MacroMonitorEngine:
     def _country_context(country_code: str | None) -> dict[str, str]:
         code = (country_code or 'US').upper()
         return MacroMonitorEngine.CYCLE_COUNTRY_CONTEXT.get(code, MacroMonitorEngine.CYCLE_COUNTRY_CONTEXT['US'])
+
+    @classmethod
+    def compute_cross_asset_dislocations(cls, lookback_days: int = 180, *, data_access=None) -> list[dict[str, Any]]:
+        """
+        Scan cross-asset market factors (Rates 2s10s, HY credit spreads, equity valuations,
+        DXY trade-weighted FX, and Asian forward baskets) to detect top statistical dislocations.
+        """
+        end_date = _dt.date.today()
+        start_date = end_date - _dt.timedelta(days=lookback_days + 60)
+        symbols = ['USGG2YR Index', 'USGG10YR Index', 'HYG US Equity', 'SPX Index', 'DXY Curncy', 'VIX Index']
+
+        dislocations = []
+        try:
+            prices = _load_close_history(symbols, start_date, end_date, data_access=data_access)
+            if not prices.empty and len(prices) >= 30:
+                # 1. US 2s10s Yield Curve Slope
+                if 'USGG2YR Index' in prices.columns and 'USGG10YR Index' in prices.columns:
+                    curve_slope = (prices['USGG10YR Index'] - prices['USGG2YR Index']) * 100.0  # in bps
+                    curr_slope = float(curve_slope.iloc[-1])
+                    mean_s = float(curve_slope.rolling(120, min_periods=30).mean().iloc[-1])
+                    std_s = float(curve_slope.rolling(120, min_periods=30).std().iloc[-1])
+                    z_slope = (curr_slope - mean_s) / std_s if std_s > 0 else 0.0
+
+                    dislocations.append({
+                        "theme": "Rates Curve",
+                        "asset": "US 2s10s Spread",
+                        "current_val": f"{curr_slope:+.1f} bps",
+                        "z_score": round(z_slope, 2),
+                        "direction": "Steepening" if z_slope > 0 else "Flattening / Inversion",
+                        "status": "Extended Steepener" if z_slope >= 1.5 else ("Inversion Extreme" if z_slope <= -1.5 else "Normal Drift"),
+                        "catalyst": "Fed easing expectations vs long-end term premium supply absorption."
+                    })
+
+                # 2. High Yield Credit Risk Premium (HYG proxy)
+                if 'HYG US Equity' in prices.columns:
+                    hyg = prices['HYG US Equity']
+                    curr_hyg = float(hyg.iloc[-1])
+                    mean_h = float(hyg.rolling(120, min_periods=30).mean().iloc[-1])
+                    std_h = float(hyg.rolling(120, min_periods=30).std().iloc[-1])
+                    z_hyg = (curr_hyg - mean_h) / std_h if std_h > 0 else 0.0
+
+                    dislocations.append({
+                        "theme": "Credit Spread",
+                        "asset": "HY Corporate Credit (HYG)",
+                        "current_val": f"${curr_hyg:.2f}",
+                        "z_score": round(z_hyg, 2),
+                        "direction": "Spread Tightening" if z_hyg > 0 else "Spread Widening",
+                        "status": "Rich Valuations" if z_hyg >= 1.5 else ("Distress Widening" if z_hyg <= -1.5 else "Fair Value"),
+                        "catalyst": "Corporate refinancing window and liquid default rate expectations."
+                    })
+
+                # 3. Trade-Weighted US Dollar Index (DXY)
+                if 'DXY Curncy' in prices.columns:
+                    dxy = prices['DXY Curncy']
+                    curr_dxy = float(dxy.iloc[-1])
+                    mean_d = float(dxy.rolling(120, min_periods=30).mean().iloc[-1])
+                    std_d = float(dxy.rolling(120, min_periods=30).std().iloc[-1])
+                    z_dxy = (curr_dxy - mean_d) / std_d if std_d > 0 else 0.0
+
+                    dislocations.append({
+                        "theme": "Macro FX",
+                        "asset": "US Dollar Index (DXY)",
+                        "current_val": f"{curr_dxy:.2f}",
+                        "z_score": round(z_dxy, 2),
+                        "direction": "Dollar Strengthening" if z_dxy > 0 else "Dollar Softening",
+                        "status": "Overbought Dollar" if z_dxy >= 1.5 else ("Undervalued Dollar" if z_dxy <= -1.5 else "Rangebound"),
+                        "catalyst": "US-G10 growth differential and global safe-haven liquidity demand."
+                    })
+
+                # 4. Volatility Regime (VIX Index)
+                if 'VIX Index' in prices.columns:
+                    vix = prices['VIX Index']
+                    curr_vix = float(vix.iloc[-1])
+                    mean_v = float(vix.rolling(120, min_periods=30).mean().iloc[-1])
+                    std_v = float(vix.rolling(120, min_periods=30).std().iloc[-1])
+                    z_vix = (curr_vix - mean_v) / std_v if std_v > 0 else 0.0
+
+                    dislocations.append({
+                        "theme": "Equity Volatility",
+                        "asset": "CBOE VIX Index",
+                        "current_val": f"{curr_vix:.2f}",
+                        "z_score": round(z_vix, 2),
+                        "direction": "Vol Spike" if z_vix > 0 else "Vol Compression",
+                        "status": "Elevated Fear" if z_vix >= 1.5 else ("Complacency" if z_vix <= -1.5 else "Neutral"),
+                        "catalyst": "Systematic gamma hedging and event risk hedging ahead of FOMC."
+                    })
+
+            # 5. Asian FX Geometric Forward Basket (THB & SGD)
+            from src.analytics.engines.currency_basket_engine import CurrencyBasketEngine
+            for b_key in ['THB', 'SGD']:
+                try:
+                    ts = CurrencyBasketEngine.compute_forward_basket_timeseries(basket_key=b_key, tenor='6M', lookback_days=180)
+                    if ts and 'range_stats' in ts:
+                        r_stats = ts['range_stats']
+                        z_b = r_stats['z_score']
+                        dislocations.append({
+                            "theme": "Asian Basket",
+                            "asset": f"{b_key} 6M Forward Basket",
+                            "current_val": f"{r_stats['current']:.2f}",
+                            "z_score": round(z_b, 2),
+                            "direction": "Undervalued / Oversold" if z_b < 0 else "Overbought / Extended",
+                            "status": "Deep Value Reversal" if z_b <= -1.2 else ("Overextended" if z_b >= 1.2 else "Fair Value"),
+                            "catalyst": f"Trade-weighted basket divergence and {b_key} central bank policy stance."
+                        })
+                except Exception:
+                    pass
+
+        except Exception:
+            pass
+
+        # Sort descending by absolute Z-score
+        dislocations.sort(key=lambda item: abs(item["z_score"]), reverse=True)
+        return dislocations
 
     @staticmethod
     def _clip_score(value: float) -> float:
@@ -308,7 +426,13 @@ class MacroMonitorEngine:
                     if not clean_df.empty:
                         clean_df['Implied Rate'] = clean_df['implied_yield'].round(3)
                         clean_df['PX_LAST'] = clean_df['close']
-                        res = clean_df[['Contract', 'Implied Rate', 'PX_LAST']]
+                        # Add Month/Expiry column derived from as_of/today and contract index
+                        as_of_date = as_of or _dt.date.today()
+                        clean_df['Month'] = [
+                            (as_of_date.replace(day=1) + pd.DateOffset(months=idx)).strftime("%Y-%b")
+                            for idx in range(len(clean_df))
+                        ]
+                        res = clean_df[['Contract', 'Month', 'Implied Rate', 'PX_LAST']]
                         if data_access is None:
                             cls._cached_ff = res
                         return res

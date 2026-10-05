@@ -153,8 +153,64 @@ def fetch_calendar(cal_clicks=None):
             style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white', 'fontWeight': 'bold'},
             style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
         )
+
+        # -------------------------------------------------------------
+        # P4: Auction Supply Concession & DV01 Overhang Forecaster
+        # -------------------------------------------------------------
+        concession_cards = []
+        if not df.empty and {'issuer', 'issue_date', 'maturity_date', 'amount', 'currency'}.issubset(df.columns):
+            calc_df = df.copy()
+            calc_df['issue_dt'] = pd.to_datetime(calc_df['issue_date'], errors='coerce')
+            calc_df['mat_dt'] = pd.to_datetime(calc_df['maturity_date'], errors='coerce')
+            calc_df['tenor_yrs'] = (calc_df['mat_dt'] - calc_df['issue_dt']).dt.days / 365.25
+            calc_df['amount_num'] = pd.to_numeric(calc_df['amount'], errors='coerce').fillna(0.0)
+
+            # Approximate modified duration: D_mod ≈ Tenor / (1 + YTM/2), assuming ~3.5% YTM
+            calc_df['mod_dur'] = calc_df['tenor_yrs'] / 1.025
+            # DV01 in millions = Amount (in M) * ModDur * 0.0001
+            calc_df['dv01_m'] = calc_df['amount_num'] * calc_df['mod_dur'] * 0.0001
+
+            # Group upcoming supply by currency
+            ccy_supply = calc_df.groupby('currency').agg({
+                'amount_num': 'sum',
+                'dv01_m': 'sum',
+                'issuer': 'count'
+            }).reset_index()
+
+            for _, r in ccy_supply.iterrows():
+                ccy = r['currency']
+                amt = r['amount_num']
+                dv01 = r['dv01_m']
+                cnt = int(r['issuer'])
+                card_color = "danger" if dv01 >= 50.0 else ("warning" if dv01 >= 15.0 else "info")
+
+                concession_cards.append(
+                    dbc.Col([
+                        dbc.Card(dbc.CardBody([
+                            html.H6(f"{ccy} Sovereign Auctions", className="text-info fw-bold mb-1"),
+                            html.Div([
+                                html.Span(f"{amt:,.0f}M {ccy}", className="text-light fw-bold fs-5"),
+                                html.Small(f" ({cnt} issues)", className="text-muted ms-1"),
+                            ]),
+                            html.Div([
+                                html.Small("Estimated DV01 Overhang: ", className="text-muted"),
+                                html.Span(f"${dv01:.1f}M", className=f"text-{card_color} fw-bold ms-1"),
+                            ]),
+                            dbc.Badge("Heavy Supply Absorption" if dv01 >= 30.0 else "Normal Digestion", color=card_color, className="mt-2 text-uppercase")
+                        ]), className="bg-dark border-secondary h-100")
+                    ], md=3)
+                )
+
+        concession_section = html.Div([
+            html.H5("⏳ Upcoming Sovereign Auction Concession & DV01 Overhang Forecaster", className="text-warning fw-bold mb-2"),
+            html.P("Projected dealer balance sheet absorption and duration supply impact across upcoming USD, EUR, JPY, KRW, SGD, HKD, and CNH auctions.", className="text-muted small mb-3"),
+            dbc.Row(concession_cards, className="g-2 mb-4"),
+            html.Hr(className="border-secondary"),
+        ]) if concession_cards else html.Div()
+
         return html.Div([
-            html.H4('Upcoming Bond Issuance', className='text-light mt-2 mb-2'),
+            concession_section,
+            html.H4('Upcoming Bond Issuance Calendar', className='text-light mt-2 mb-2'),
             dbc.Alert(source_badge, color='info', className='py-2'),
             table
         ])

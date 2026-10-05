@@ -163,20 +163,22 @@ def _build_layout():
             dbc.Tab(label="🧠 Market Driver Attribution", tab_id="tab-attribution"),
         ], id="macro-monitor-tabs", active_tab="tab-macro-data"),
 
-        dbc.Row([
-            dbc.Col([
-                html.Label("Cycle Map Country / Region"),
-                dcc.Dropdown(
-                    id="cycle-map-country",
-                    options=MacroMonitorEngine.get_cycle_country_options(),
-                    value="US",
-                    clearable=False,
-                    className="text-dark",
-                ),
-            ], md=4),
-        ], className="mt-3"),
+        html.Div([
+            dbc.Row([
+                dbc.Col([
+                    html.Label("Cycle Map Country / Region"),
+                    dcc.Dropdown(
+                        id="cycle-map-country",
+                        options=MacroMonitorEngine.get_cycle_country_options(),
+                        value="US",
+                        clearable=False,
+                        className="text-dark",
+                    ),
+                ], md=4),
+            ], className="mt-3")
+        ], id="cycle-map-country-wrapper"),
 
-        dcc.Loading(html.Div(id="macro-monitor-tab-content", className="mt-4", children=_render_default_macro_data_view()))
+        dcc.Loading(html.Div(id="macro-monitor-tab-content", className="mt-4"))
     ])
 
 layout = _build_layout()
@@ -184,9 +186,18 @@ layout = _build_layout()
 
 
 @app.callback(
+    Output("cycle-map-country-wrapper", "style"),
+    Input("macro-monitor-tabs", "active_tab")
+)
+def toggle_cycle_country_selector(active_tab):
+    if active_tab == "tab-cycle-map":
+        return {"display": "block"}
+    return {"display": "none"}
+
+@app.callback(
     Output("macro-monitor-tab-content", "children"),
     [Input("macro-monitor-tabs", "active_tab"), Input("cycle-map-country", "value")],
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def render_macro_monitor_content(active_tab, cycle_country="US"):
     if active_tab == "tab-macro-data":
@@ -200,8 +211,15 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         ff_fig = go.Figure()
         ff_table = html.Div('No data')
         if not ff_df.empty:
+            if 'Month' in ff_df.columns:
+                x_vals = ff_df['Month']
+            elif 'Expiry' in ff_df.columns:
+                x_vals = ff_df['Expiry']
+            else:
+                x_vals = [f'Month {i}' for i in range(1, len(ff_df)+1)]
+
             ff_fig.add_trace(go.Scatter(
-                x=[f'Month {i}' for i in range(1, len(ff_df)+1)],
+                x=x_vals,
                 y=ff_df['Implied Rate'],
                 mode='lines+markers', name='Implied Rate',
                 line=dict(color='#4361ee', width=3), marker=dict(size=8)
@@ -214,9 +232,9 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             ff_table = dash_table.DataTable(
                 data=ff_df.to_dict('records'),
                 columns=[
-            {'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f'}} if ff_df[i].dtype in ['float64', 'float32'] else {'name': i, 'id': i}
-            for i in ff_df.columns
-        ],
+                    {'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f'}} if ff_df[i].dtype in ['float64', 'float32'] else {'name': i, 'id': i}
+                    for i in ff_df.columns
+                ],
                 style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
                 style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
             )
@@ -304,7 +322,36 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 )
             )
 
+        # Build Cross-Asset Dislocation Radar Cards
+        dislocations = MacroMonitorEngine.compute_cross_asset_dislocations()
+        dislocation_cards = []
+        for d in dislocations[:4]:
+            z = d["z_score"]
+            badge_color = "danger" if abs(z) >= 1.8 else ("warning" if abs(z) >= 1.2 else "info")
+            dislocation_cards.append(
+                dbc.Col([
+                    dbc.Card(dbc.CardBody([
+                        dbc.Badge(d["theme"], color="secondary", className="text-uppercase mb-1"),
+                        html.H6(d["asset"], className="text-light fw-bold mb-1"),
+                        html.Div([
+                            html.Span(d["current_val"], className="text-info fs-5 fw-bold"),
+                            html.Span(f" ({z:+.2f}σ)", className=f"text-{badge_color} fw-bold ms-2"),
+                        ]),
+                        dbc.Badge(d["status"], color=badge_color, className="my-1"),
+                        html.Small(d["catalyst"], className="text-muted d-block small"),
+                    ]), className="bg-dark border-secondary h-100")
+                ], md=3)
+            )
+
+        radar_section = html.Div([
+            html.H5("📡 Top Macro Dislocation & Relative Valuation Radar", className="text-warning fw-bold mb-2"),
+            html.P("Real-time statistical dislocations across Rates Curves, Credit Spreads, DXY, VIX, and Asian FX Baskets.", className="text-muted small mb-3"),
+            dbc.Row(dislocation_cards, className="g-2 mb-4"),
+            html.Hr(className="border-secondary"),
+        ]) if dislocation_cards else html.Div()
+
         return html.Div([
+            radar_section,
             html.Div(data_alerts),
             dbc.Row([
                 dbc.Col([
