@@ -60,10 +60,11 @@ def _load_close_history(symbols, start, end, *, data_access=None, policy=AccessP
 
     if frame is None or frame.empty:
         return pd.DataFrame()
-    if set(symbols).issubset(frame.columns):
+    avail_cols = [s for s in symbols if s in frame.columns]
+    if avail_cols:
         prices = frame.copy()
         prices.index = pd.to_datetime(prices.index)
-        return prices.loc[:, list(symbols)].apply(pd.to_numeric, errors='coerce')
+        return prices.loc[:, avail_cols].apply(pd.to_numeric, errors='coerce').sort_index()
     from src.data.access.frame_utils import pivoted_to_long
     long_df = pivoted_to_long(frame)
     if not long_df.empty and {'trade_date', 'symbol', 'close_price'}.issubset(long_df.columns):
@@ -89,115 +90,255 @@ class MacroMonitorEngine:
     @classmethod
     def compute_cross_asset_dislocations(cls, lookback_days: int = 180, *, data_access=None) -> list[dict[str, Any]]:
         """
-        Scan cross-asset market factors (Rates 2s10s, HY credit spreads, equity valuations,
-        DXY trade-weighted FX, and Asian forward baskets) to detect top statistical dislocations.
+        Scan cross-asset market factors (Rates 2s10s, 10Y Breakeven, Copper/Gold ratio,
+        Global PMI nowcast, HY credit spreads, DXY FX, VIX, and Asian forward baskets)
+        to detect top statistical dislocations across 8 key institutional pillars.
         """
         end_date = _dt.date.today()
         start_date = end_date - _dt.timedelta(days=lookback_days + 60)
-        symbols = ['USGG2YR Index', 'USGG10YR Index', 'HYG US Equity', 'SPX Index', 'DXY Curncy', 'VIX Index']
+        symbols = ['USGG2YR Index', 'USGG10YR Index', 'HYG US Equity', 'SPX Index', 'DXY Curncy', 'VIX Index', 'HG1 Comdty', 'XAU Curncy', 'USGGBE10 Index']
 
         dislocations = []
         try:
             prices = _load_close_history(symbols, start_date, end_date, data_access=data_access)
-            if not prices.empty and len(prices) >= 30:
+            if not prices.empty and len(prices) >= 10:
                 # 1. US 2s10s Yield Curve Slope
-                if 'USGG2YR Index' in prices.columns and 'USGG10YR Index' in prices.columns:
-                    curve_slope = (prices['USGG10YR Index'] - prices['USGG2YR Index']) * 100.0  # in bps
-                    curr_slope = float(curve_slope.iloc[-1])
-                    mean_s = float(curve_slope.rolling(120, min_periods=30).mean().iloc[-1])
-                    std_s = float(curve_slope.rolling(120, min_periods=30).std().iloc[-1])
-                    z_slope = (curr_slope - mean_s) / std_s if std_s > 0 else 0.0
+                col_2y = 'USGG2YR Index' if 'USGG2YR Index' in prices.columns else ('USGG2YR Curncy' if 'USGG2YR Curncy' in prices.columns else None)
+                col_10y = 'USGG10YR Index' if 'USGG10YR Index' in prices.columns else ('USGG10YR Curncy' if 'USGG10YR Curncy' in prices.columns else None)
+                if col_2y and col_10y:
+                    s2 = prices[col_2y].dropna()
+                    s10 = prices[col_10y].dropna()
+                    if not s2.empty and not s10.empty:
+                        comb = pd.DataFrame({'2y': s2, '10y': s10}).ffill().dropna()
+                        if not comb.empty:
+                            curve_slope = (comb['10y'] - comb['2y']) * 100.0  # in bps
+                            curr_slope = float(curve_slope.iloc[-1])
+                            roll_mean = curve_slope.rolling(120, min_periods=min(30, len(curve_slope))).mean().dropna()
+                            roll_std = curve_slope.rolling(120, min_periods=min(30, len(curve_slope))).std().dropna()
+                            mean_s = float(roll_mean.iloc[-1]) if not roll_mean.empty else float(curve_slope.mean())
+                            std_s = float(roll_std.iloc[-1]) if not roll_std.empty else float(curve_slope.std())
+                            z_slope = (curr_slope - mean_s) / std_s if std_s > 1e-4 else 0.0
 
+                            if not np.isnan(curr_slope) and not np.isnan(z_slope):
+                                dislocations.append({
+                                    "theme": "Rates Curve",
+                                    "asset": "US 2s10s Spread",
+                                    "current_val": f"{curr_slope:+.1f} bps",
+                                    "z_score": round(z_slope, 2),
+                                    "direction": "Steepening" if z_slope > 0 else "Flattening / Inversion",
+                                    "status": "Extended Steepener" if z_slope >= 1.5 else ("Inversion Extreme" if z_slope <= -1.5 else "Normal Drift"),
+                                    "catalyst": "Fed easing expectations vs long-end term premium supply absorption."
+                                })
+
+                # 2. US 10Y Breakeven Inflation Rate
+                col_be = 'USGGBE10 Index' if 'USGGBE10 Index' in prices.columns else ('USGGBE10' if 'USGGBE10' in prices.columns else None)
+                if col_be:
+                    be = prices[col_be].dropna()
+                    if not be.empty:
+                        curr_be = float(be.iloc[-1])
+                        roll_mean = be.rolling(120, min_periods=min(30, len(be))).mean().dropna()
+                        roll_std = be.rolling(120, min_periods=min(30, len(be))).std().dropna()
+                        mean_be = float(roll_mean.iloc[-1]) if not roll_mean.empty else float(be.mean())
+                        std_be = float(roll_std.iloc[-1]) if not roll_std.empty else float(be.std())
+                        z_be = (curr_be - mean_be) / std_be if std_be > 1e-4 else 0.0
+
+                        if not np.isnan(curr_be) and not np.isnan(z_be):
+                            dislocations.append({
+                                "theme": "Inflation",
+                                "asset": "US 10Y Breakeven",
+                                "current_val": f"{curr_be:.2f}%",
+                                "z_score": round(z_be, 2),
+                                "direction": "Inflation Re-acceleration" if z_be > 0 else "Disinflationary Drift",
+                                "status": "Inflation Unanchoring Risk" if z_be >= 1.5 else (
+                                    "Deflationary Drag" if z_be <= -1.5 else (
+                                        "Elevated Pricing Pressures" if z_be >= 0.8 else (
+                                            "Sub-Target Softening" if z_be <= -0.8 else "Well-Anchored"
+                                        )
+                                    )
+                                ),
+                                "catalyst": "Fed 2% inflation target credibility, energy commodity pass-through, and fiscal term premium."
+                            })
+
+                # 3. Copper / Gold Ratio (Growth Proxy)
+                col_hg = 'HG1 Comdty' if 'HG1 Comdty' in prices.columns else ('HG1' if 'HG1' in prices.columns else None)
+                col_xau = 'XAU Curncy' if 'XAU Curncy' in prices.columns else ('XAU' if 'XAU' in prices.columns else ('GOLD' if 'GOLD' in prices.columns else None))
+                z_cg = 0.0
+                if col_hg and col_xau:
+                    hg = prices[col_hg].dropna()
+                    xau = prices[col_xau].dropna()
+                    if not hg.empty and not xau.empty:
+                        cg_comb = pd.DataFrame({'hg': hg, 'xau': xau}).ffill().dropna()
+                        if not cg_comb.empty:
+                            cg_ratio = (cg_comb['hg'] / cg_comb['xau']) * 1000.0
+                            curr_cg = float(cg_ratio.iloc[-1])
+                            roll_mean = cg_ratio.rolling(120, min_periods=min(30, len(cg_ratio))).mean().dropna()
+                            roll_std = cg_ratio.rolling(120, min_periods=min(30, len(cg_ratio))).std().dropna()
+                            mean_cg = float(roll_mean.iloc[-1]) if not roll_mean.empty else float(cg_ratio.mean())
+                            std_cg = float(roll_std.iloc[-1]) if not roll_std.empty else float(cg_ratio.std())
+                            z_cg = (curr_cg - mean_cg) / std_cg if std_cg > 1e-4 else 0.0
+
+                            if not np.isnan(curr_cg) and not np.isnan(z_cg):
+                                dislocations.append({
+                                    "theme": "Growth Proxy",
+                                    "asset": "Copper / Gold Ratio",
+                                    "current_val": f"{curr_cg:.2f}",
+                                    "z_score": round(z_cg, 2),
+                                    "direction": "Reflation / Cyclical Expansion" if z_cg > 0 else "Growth Slowdown / Safe Haven Demand",
+                                    "status": "Reflation Momentum" if z_cg >= 1.5 else (
+                                        "Growth Contraction Alert" if z_cg <= -1.5 else (
+                                            "Cyclical Expansion" if z_cg >= 0.8 else (
+                                                "Defensive Rotation" if z_cg <= -0.8 else "Balanced Growth"
+                                            )
+                                        )
+                                    ),
+                                    "catalyst": "Global manufacturing PMIs and copper supply vs real-rate-driven gold positioning."
+                                })
+
+                # 4. High Yield Credit Risk Premium (HYG proxy)
+                col_hyg = 'HYG US Equity' if 'HYG US Equity' in prices.columns else ('HYG' if 'HYG' in prices.columns else None)
+                z_hyg = 0.0
+                if col_hyg:
+                    hyg = prices[col_hyg].dropna()
+                    if not hyg.empty:
+                        curr_hyg = float(hyg.iloc[-1])
+                        roll_mean = hyg.rolling(120, min_periods=min(30, len(hyg))).mean().dropna()
+                        roll_std = hyg.rolling(120, min_periods=min(30, len(hyg))).std().dropna()
+                        mean_h = float(roll_mean.iloc[-1]) if not roll_mean.empty else float(hyg.mean())
+                        std_h = float(roll_std.iloc[-1]) if not roll_std.empty else float(hyg.std())
+                        z_hyg = (curr_hyg - mean_h) / std_h if std_h > 1e-4 else 0.0
+
+                        if not np.isnan(curr_hyg) and not np.isnan(z_hyg):
+                            dislocations.append({
+                                "theme": "Credit Spread",
+                                "asset": "HY Corporate Credit (HYG)",
+                                "current_val": f"${curr_hyg:.2f}",
+                                "z_score": round(z_hyg, 2),
+                                "direction": "Spread Tightening" if z_hyg > 0 else "Spread Widening",
+                                "status": "Rich Valuations" if z_hyg >= 1.5 else ("Distress Widening" if z_hyg <= -1.5 else "Fair Value"),
+                                "catalyst": "Corporate refinancing window and liquid default rate expectations."
+                            })
+
+                # 5. Market-Implied Global Manufacturing PMI Nowcast
+                col_spx = 'SPX Index' if 'SPX Index' in prices.columns else ('SPX' if 'SPX' in prices.columns else ('.SPX' if '.SPX' in prices.columns else None))
+                z_spx = 0.0
+                if col_spx:
+                    spx = prices[col_spx].dropna()
+                    if len(spx) >= 20:
+                        lookback_ret = min(63, len(spx) - 1)
+                        spx_ret = spx.pct_change(lookback_ret).dropna()
+                        if not spx_ret.empty:
+                            curr_spx_ret = float(spx_ret.iloc[-1])
+                            roll_mean_spx = spx_ret.rolling(120, min_periods=min(10, len(spx_ret))).mean().dropna()
+                            roll_std_spx = spx_ret.rolling(120, min_periods=min(10, len(spx_ret))).std().dropna()
+                            mean_spx = float(roll_mean_spx.iloc[-1]) if not roll_mean_spx.empty else float(spx_ret.mean())
+                            std_spx = float(roll_std_spx.iloc[-1]) if not roll_std_spx.empty else float(spx_ret.std())
+                            z_spx = (curr_spx_ret - mean_spx) / std_spx if std_spx > 1e-4 else 0.0
+
+                z_credit = z_hyg if not np.isnan(z_hyg) else 0.0
+                z_growth = 0.5 * z_cg + 0.3 * z_spx + 0.2 * z_credit
+                curr_pmi = min(65.0, max(35.0, 50.0 + 3.2 * z_growth))
+
+                if not np.isnan(curr_pmi) and not np.isnan(z_growth):
                     dislocations.append({
-                        "theme": "Rates Curve",
-                        "asset": "US 2s10s Spread",
-                        "current_val": f"{curr_slope:+.1f} bps",
-                        "z_score": round(z_slope, 2),
-                        "direction": "Steepening" if z_slope > 0 else "Flattening / Inversion",
-                        "status": "Extended Steepener" if z_slope >= 1.5 else ("Inversion Extreme" if z_slope <= -1.5 else "Normal Drift"),
-                        "catalyst": "Fed easing expectations vs long-end term premium supply absorption."
+                        "theme": "Global PMI",
+                        "asset": "Global Manufacturing PMI",
+                        "current_val": f"{curr_pmi:.1f}",
+                        "z_score": round(z_growth, 2),
+                        "direction": "Expansionary Tailwind" if curr_pmi >= 50.0 else "Contractionary Headwind",
+                        "status": "Accelerating Expansion" if curr_pmi >= 53.0 else (
+                            "Industrial Recession Alert" if curr_pmi <= 47.0 else (
+                                "Moderate Expansion" if curr_pmi >= 50.0 else "Mild Contraction"
+                            )
+                        ),
+                        "catalyst": "Cyclical manufacturing new orders, global supply chain lead times, and industrial trade velocity."
                     })
 
-                # 2. High Yield Credit Risk Premium (HYG proxy)
-                if 'HYG US Equity' in prices.columns:
-                    hyg = prices['HYG US Equity']
-                    curr_hyg = float(hyg.iloc[-1])
-                    mean_h = float(hyg.rolling(120, min_periods=30).mean().iloc[-1])
-                    std_h = float(hyg.rolling(120, min_periods=30).std().iloc[-1])
-                    z_hyg = (curr_hyg - mean_h) / std_h if std_h > 0 else 0.0
+                # 6. Trade-Weighted US Dollar Index (DXY)
+                col_dxy = 'DXY Curncy' if 'DXY Curncy' in prices.columns else ('DXY Index' if 'DXY Index' in prices.columns else ('DXY' if 'DXY' in prices.columns else None))
+                if col_dxy:
+                    dxy = prices[col_dxy].dropna()
+                    if not dxy.empty:
+                        curr_dxy = float(dxy.iloc[-1])
+                        roll_mean = dxy.rolling(120, min_periods=min(30, len(dxy))).mean().dropna()
+                        roll_std = dxy.rolling(120, min_periods=min(30, len(dxy))).std().dropna()
+                        mean_d = float(roll_mean.iloc[-1]) if not roll_mean.empty else float(dxy.mean())
+                        std_d = float(roll_std.iloc[-1]) if not roll_std.empty else float(dxy.std())
+                        z_dxy = (curr_dxy - mean_d) / std_d if std_d > 1e-4 else 0.0
 
-                    dislocations.append({
-                        "theme": "Credit Spread",
-                        "asset": "HY Corporate Credit (HYG)",
-                        "current_val": f"${curr_hyg:.2f}",
-                        "z_score": round(z_hyg, 2),
-                        "direction": "Spread Tightening" if z_hyg > 0 else "Spread Widening",
-                        "status": "Rich Valuations" if z_hyg >= 1.5 else ("Distress Widening" if z_hyg <= -1.5 else "Fair Value"),
-                        "catalyst": "Corporate refinancing window and liquid default rate expectations."
-                    })
+                        if not np.isnan(curr_dxy) and not np.isnan(z_dxy):
+                            dislocations.append({
+                                "theme": "Macro FX",
+                                "asset": "US Dollar Index (DXY)",
+                                "current_val": f"{curr_dxy:.2f}",
+                                "z_score": round(z_dxy, 2),
+                                "direction": "Dollar Strengthening" if z_dxy > 0 else "Dollar Softening",
+                                "status": "Overbought Dollar" if z_dxy >= 1.5 else ("Undervalued Dollar" if z_dxy <= -1.5 else "Rangebound"),
+                                "catalyst": "US-G10 growth differential and global safe-haven liquidity demand."
+                            })
 
-                # 3. Trade-Weighted US Dollar Index (DXY)
-                if 'DXY Curncy' in prices.columns:
-                    dxy = prices['DXY Curncy']
-                    curr_dxy = float(dxy.iloc[-1])
-                    mean_d = float(dxy.rolling(120, min_periods=30).mean().iloc[-1])
-                    std_d = float(dxy.rolling(120, min_periods=30).std().iloc[-1])
-                    z_dxy = (curr_dxy - mean_d) / std_d if std_d > 0 else 0.0
+                # 7. Volatility Regime (VIX Index)
+                col_vix = 'VIX Index' if 'VIX Index' in prices.columns else ('.VIX' if '.VIX' in prices.columns else ('VIX' if 'VIX' in prices.columns else None))
+                if col_vix:
+                    vix = prices[col_vix].dropna()
+                    if not vix.empty:
+                        curr_vix = float(vix.iloc[-1])
+                        roll_mean = vix.rolling(120, min_periods=min(30, len(vix))).mean().dropna()
+                        roll_std = vix.rolling(120, min_periods=min(30, len(vix))).std().dropna()
+                        mean_v = float(roll_mean.iloc[-1]) if not roll_mean.empty else float(vix.mean())
+                        std_v = float(roll_std.iloc[-1]) if not roll_std.empty else float(vix.std())
+                        z_vix = (curr_vix - mean_v) / std_v if std_v > 1e-4 else 0.0
 
-                    dislocations.append({
-                        "theme": "Macro FX",
-                        "asset": "US Dollar Index (DXY)",
-                        "current_val": f"{curr_dxy:.2f}",
-                        "z_score": round(z_dxy, 2),
-                        "direction": "Dollar Strengthening" if z_dxy > 0 else "Dollar Softening",
-                        "status": "Overbought Dollar" if z_dxy >= 1.5 else ("Undervalued Dollar" if z_dxy <= -1.5 else "Rangebound"),
-                        "catalyst": "US-G10 growth differential and global safe-haven liquidity demand."
-                    })
+                        if not np.isnan(curr_vix) and not np.isnan(z_vix):
+                            dislocations.append({
+                                "theme": "Equity Volatility",
+                                "asset": "CBOE VIX Index",
+                                "current_val": f"{curr_vix:.2f}",
+                                "z_score": round(z_vix, 2),
+                                "direction": "Vol Spike" if z_vix > 0 else "Vol Compression",
+                                "status": "Elevated Fear" if z_vix >= 1.5 else ("Complacency" if z_vix <= -1.5 else "Neutral"),
+                                "catalyst": "Systematic gamma hedging and event risk hedging ahead of FOMC."
+                            })
 
-                # 4. Volatility Regime (VIX Index)
-                if 'VIX Index' in prices.columns:
-                    vix = prices['VIX Index']
-                    curr_vix = float(vix.iloc[-1])
-                    mean_v = float(vix.rolling(120, min_periods=30).mean().iloc[-1])
-                    std_v = float(vix.rolling(120, min_periods=30).std().iloc[-1])
-                    z_vix = (curr_vix - mean_v) / std_v if std_v > 0 else 0.0
-
-                    dislocations.append({
-                        "theme": "Equity Volatility",
-                        "asset": "CBOE VIX Index",
-                        "current_val": f"{curr_vix:.2f}",
-                        "z_score": round(z_vix, 2),
-                        "direction": "Vol Spike" if z_vix > 0 else "Vol Compression",
-                        "status": "Elevated Fear" if z_vix >= 1.5 else ("Complacency" if z_vix <= -1.5 else "Neutral"),
-                        "catalyst": "Systematic gamma hedging and event risk hedging ahead of FOMC."
-                    })
-
-            # 5. Asian FX Geometric Forward Basket (THB & SGD)
+            # 8. Asian FX Geometric Forward Basket (Top Dislocation between THB & SGD)
             from src.analytics.engines.currency_basket_engine import CurrencyBasketEngine
+            asian_candidates = []
             for b_key in ['THB', 'SGD']:
                 try:
                     ts = CurrencyBasketEngine.compute_forward_basket_timeseries(basket_key=b_key, tenor='6M', lookback_days=180)
                     if ts and 'range_stats' in ts:
                         r_stats = ts['range_stats']
-                        z_b = r_stats['z_score']
-                        dislocations.append({
-                            "theme": "Asian Basket",
-                            "asset": f"{b_key} 6M Forward Basket",
-                            "current_val": f"{r_stats['current']:.2f}",
-                            "z_score": round(z_b, 2),
-                            "direction": "Undervalued / Oversold" if z_b < 0 else "Overbought / Extended",
-                            "status": "Deep Value Reversal" if z_b <= -1.2 else ("Overextended" if z_b >= 1.2 else "Fair Value"),
-                            "catalyst": f"Trade-weighted basket divergence and {b_key} central bank policy stance."
-                        })
+                        z_b = float(r_stats.get('z_score', 0.0))
+                        curr_b = float(r_stats.get('current', 0.0))
+                        if not np.isnan(z_b) and not np.isnan(curr_b):
+                            asian_candidates.append({
+                                "theme": "Asian Basket",
+                                "asset": f"{b_key} 6M Forward Basket",
+                                "current_val": f"{curr_b:.2f}",
+                                "z_score": round(z_b, 2),
+                                "direction": "Undervalued / Oversold" if z_b < 0 else "Overbought / Extended",
+                                "status": "Deep Value Reversal" if z_b <= -1.2 else ("Overextended" if z_b >= 1.2 else "Fair Value"),
+                                "catalyst": f"Trade-weighted basket divergence and {b_key} central bank policy stance."
+                            })
                 except Exception:
                     pass
+            if asian_candidates:
+                top_basket = max(asian_candidates, key=lambda x: abs(x["z_score"]))
+                dislocations.append(top_basket)
 
         except Exception:
             pass
 
+        # Defensive cleanup: exclude any item with NaN z_score or containing 'nan'
+        clean_dislocations = []
+        for d in dislocations:
+            z = d.get("z_score")
+            val_str = str(d.get("current_val", "")).lower()
+            if z is not None and not np.isnan(z) and "nan" not in val_str and val_str != "":
+                clean_dislocations.append(d)
+
         # Sort descending by absolute Z-score
-        dislocations.sort(key=lambda item: abs(item["z_score"]), reverse=True)
-        return dislocations
+        clean_dislocations.sort(key=lambda item: abs(item["z_score"]), reverse=True)
+        return clean_dislocations
 
     @staticmethod
     def _clip_score(value: float) -> float:
