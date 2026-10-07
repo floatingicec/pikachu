@@ -98,11 +98,20 @@ def get_latest_as_of(source: str) -> Optional[datetime]:
         for t in tables:
             table_name = t[0]
             if table_name.startswith(f"{source}_"):
-                res = conn.execute(f"SELECT MAX(as_of_timestamp) FROM {table_name}").fetchone()
-                if res and res[0]:
-                    dt = pd.to_datetime(res[0]).to_pydatetime()
-                    if not latest or dt > latest:
-                        latest = dt
+                cols = {row[0] for row in conn.execute(f"DESCRIBE {table_name}").fetchall()}
+                if "as_of_timestamp" in cols:
+                    res = conn.execute(f"SELECT MAX(as_of_timestamp) FROM {table_name}").fetchone()
+                    if res and res[0]:
+                        dt = pd.to_datetime(res[0]).to_pydatetime()
+                        if not latest or dt > latest:
+                            latest = dt
+                elif any(c in cols for c in ("date", "trade_date", "report_date")):
+                    dcol = next(c for c in ("date", "trade_date", "report_date") if c in cols)
+                    res = conn.execute(f"SELECT MAX({dcol}) FROM {table_name}").fetchone()
+                    if res and res[0]:
+                        dt = pd.to_datetime(res[0]).to_pydatetime()
+                        if not latest or dt > latest:
+                            latest = dt
         return latest
     except Exception as e:
         logger.error(f"Failed to get latest as_of for {source}: {e}")
