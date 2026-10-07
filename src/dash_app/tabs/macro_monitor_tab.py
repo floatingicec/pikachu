@@ -323,24 +323,38 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             )
 
         # Build Cross-Asset Dislocation Radar Cards
-        dislocations = MacroMonitorEngine.compute_cross_asset_dislocations()
+        try:
+            dislocations = MacroMonitorEngine.compute_cross_asset_dislocations()
+        except Exception:
+            dislocations = []
         dislocation_cards = []
-        for d in dislocations[:4]:
-            z = d["z_score"]
-            badge_color = "danger" if abs(z) >= 1.8 else ("warning" if abs(z) >= 1.2 else "info")
+        for d in dislocations[:8]:
+            z = d.get("z_score", 0.0)
+            if z is None:
+                continue
+            try:
+                z_float = float(z)
+                if not np.isfinite(z_float):
+                    continue
+            except (ValueError, TypeError):
+                continue
+            curr_val = d.get("current_val", "")
+            if "nan" in str(curr_val).lower():
+                continue
+            badge_color = "danger" if abs(z_float) >= 1.5 else ("warning" if abs(z_float) >= 0.8 else "info")
             dislocation_cards.append(
                 dbc.Col([
                     dbc.Card(dbc.CardBody([
-                        dbc.Badge(d["theme"], color="secondary", className="text-uppercase mb-1"),
-                        html.H6(d["asset"], className="text-light fw-bold mb-1"),
+                        dbc.Badge(d.get("theme", "Macro"), color="secondary", className="text-uppercase mb-1"),
+                        html.H6(d.get("asset", "Asset"), className="text-light fw-bold mb-1"),
                         html.Div([
-                            html.Span(d["current_val"], className="text-info fs-5 fw-bold"),
-                            html.Span(f" ({z:+.2f}σ)", className=f"text-{badge_color} fw-bold ms-2"),
+                            html.Span(curr_val, className="text-info fs-5 fw-bold"),
+                            html.Span(f" ({z_float:+.2f}σ)", className=f"text-{badge_color} fw-bold ms-2"),
                         ]),
-                        dbc.Badge(d["status"], color=badge_color, className="my-1"),
-                        html.Small(d["catalyst"], className="text-muted d-block small"),
+                        dbc.Badge(d.get("status", "Neutral"), color=badge_color, className="my-1"),
+                        html.Small(d.get("catalyst", ""), className="text-muted d-block small"),
                     ]), className="bg-dark border-secondary h-100")
-                ], md=3)
+                ], xs=12, sm=6, md=3, className="mb-2")
             )
 
         radar_section = html.Div([
