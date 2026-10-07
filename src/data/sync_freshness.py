@@ -15,7 +15,28 @@ def get_synced_fomc_dates() -> List[str]:
     return FOMC_2024_2026
 
 def get_latest_market_date() -> date:
-    return date(2026, 9, 28)
+    """
+    Dynamically resolve the latest market trade date from the live Unified DAO store,
+    falling back to recent market date if DAO query is unavailable.
+    """
+    try:
+        from src.data import unified_dao
+        import datetime as _dt
+        res = unified_dao.market.history(
+            symbols=('SPX Index',),
+            start=_dt.date.today() - _dt.timedelta(days=14),
+            end=_dt.date.today(),
+            fields=('close_price',)
+        )
+        data = res.data if hasattr(res, 'data') else res
+        if data is not None and not data.empty:
+            if hasattr(data.index, 'max') and isinstance(data.index, pd.DatetimeIndex):
+                return data.index.max().date()
+            if 'trade_date' in data.columns:
+                return pd.to_datetime(data['trade_date']).max().date()
+    except Exception:
+        pass
+    return date.today()
 
 def ensure_fresh_catalog_dates() -> Dict[str, Any]:
     return {
