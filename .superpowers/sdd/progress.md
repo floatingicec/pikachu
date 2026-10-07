@@ -1,8 +1,8 @@
-# Clickable Tab Readiness Ingestion Progress Ledger
+# Progress Ledger: 2026-10-08 Macro Radar Expansion
 
-Started: 2026-08-02
+Plan: docs/superpowers/plans/2026-10-08-macro-radar-expansion.md
 
-## Task Status
-
-- [x] Task 1: Update Tab Readiness Matrix to Generate Clickable Status Buttons (Completed - built interactive dbc.Button status badges with deterministic IDs)
-- [x] Task 2: Wire Tab Readiness Buttons into trigger_pipeline Callback (Completed - mapped all 8 readiness button IDs directly to dataset contracts in trigger_pipeline)
+- [x] Task 1: Strengthen Unit Test Contract for 8 Indicators
+- [x] Task 2: Implement 10Y Breakeven, Copper/Gold, and Global PMI Nowcast in Engine
+- [x] Task 3: Update Macro Monitor UI Tab Layout
+- [x] Task 4: Live Browser Playwright Verification & Final Sign-Off
