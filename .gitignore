@@ -4,6 +4,7 @@
 *.pem
 *.key
 .opencode/
+config/browser_state/
 
 # Python
 __pycache__/
