@@ -64,8 +64,10 @@ docs/
 3. **Defensive Numerics:**
    * All pricing formulas, volume-weighted metrics (VWAP), and performance ratios include strict denominator guards (`volume > 0`) to prevent `ZeroDivisionError`.
    * Options pricers validate inputs (`spot > 0`, `strike > 0`, `vol > 0`, `expiry > today`) before invoking C++ QuantLib pricing kernels.
-4. **Asynchronous Execution & Concurrency:**
-   * Long-running compute tasks (multi-year backtesting, universe-scale scans) run via `DiskcacheManager` background callbacks (`background=True`) to avoid blocking the WSGI worker thread.
+4. **Asynchronous Execution & Process-Level Task Isolation:**
+   * Long-running compute tasks (universe-scale RV scans, multi-year backtests, Monte Carlo simulations) are decoupled from Dash web request threads via `TaskManager` running on isolated worker processes (`multiprocessing.Process`).
+   * **Instant Kill Switch**: Running tasks are assigned OS PIDs with a 1-click termination hook (`psutil.Process(pid).kill()`), immediately freeing CPU and RAM without GIL contention or server lockups.
+   * **Tab Navigation Resilience**: Results are cached by `job_id` on disk (`.dash_background_cache/jobs/`), allowing PMs to switch tabs freely without losing computation results.
    * Inactive tabs on complex pages defer execution with `prevent_initial_call=True` to eliminate thread contention.
 
 ---

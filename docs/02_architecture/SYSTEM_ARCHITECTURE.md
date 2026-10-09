@@ -30,6 +30,7 @@ graph TD
         LLM[Active ⭐ & Backup 🛡️ AI Model Profiles]
         OMS[OMS Abstraction]
         Copilot[LangGraph ReAct Copilot]
+        TaskManager[Background Task Manager & Process Workers]
     end
 
     %% Research & RAG Intelligence Layer
@@ -189,6 +190,7 @@ The project is structured around a strict separation of concerns, broken down in
     *   `alert_engine.py` — Alerting and notification infrastructure.
     *   `date_engine.py` — Trading calendar and date utilities.
     *   `economic_calendar.py` — Economic event calendar management.
+    *   `task_manager.py` — Centralized **Background Task Manager** (`TaskManager`): Process-based asynchronous worker pool, OS-level instant task kill switch (`psutil` PID termination), job registry, disk result caching, and UI auto-reconnection.
     *   `trade_ideas_db.py` — Trade idea storage and retrieval.
     *   `oauth2.py` / `api_gmail.py` — Authentication and email integration.
 
@@ -219,15 +221,16 @@ The project is structured around a strict separation of concerns, broken down in
     *   `macro_framework.py` / `macro_scoring.py` / `macro_runner.py` — Macro regime identification and scoring.
     *   `signal_engine.py` / `signal_registry.py` / `signal_base.py` — Signal generation infrastructure.
     *   `event_playbook.py` — Event-driven trade playbooks.
-    *   `turn_detector.py` — Market turning point detection.
-    *   `seasonality_scanner.py` — Seasonal pattern analysis.
+    *   `turn_detector.py` — Market turning point detection (funding turns: quarter-ends, month-ends, Golden Week, Chuseok).
+    *   `seasonality_scanner.py` — Seasonal pattern analysis across 13 cross-asset universes.
     *   `financial_data.py` — Fundamental data processing.
-    *   Domain strategies: `fwdscanner.py`, `krw_flow_basket.py`, `rates_fx_signals.py`, CBBC/Warrants (`CBBC.py`, `Warrant_sql.py`).
+    *   Domain strategies: `fwdscanner.py` (FX Forward Scanner, CIP basis dislocations, and forward-forward slice boundaries), `krw_flow_basket.py`, `rates_fx_signals.py`, CBBC/Warrants (`CBBC.py`, `Warrant_sql.py`).
 
-### 4. Analytics & Engines (`src/dashboard/engines/`)
+### 4. Analytics & Engines (`src/dashboard/engines/` and `src/analytics/engines/`)
 *   **Role**: The "brain" of the platform. Converts raw data into tradable signals and analytics for dashboard consumption.
 *   **Key Engines**:
     *   `macro_monitor_engine.py` — Processes macro data into regime probabilities (Expansion, Slowdown) and Financial Conditions Indices (FCI). [Read the BNP Macro Methodology](file:///u:/PythonN/docs/methodologies/BNP_MarFA%20Macro.md).
+    *   `roll_monitor_engine.py` — Evaluates quoted outright forward points vs. realized sequential rolling points, computing roll alpha, basis diffs, and multi-tenor performance.
     *   `rates_curve_engine.py` — Wraps QuantLib to construct zero curves, forward curves, and pricing structures.
     *   `relative_value_engine.py` — Computes Z-scores, cointegration, and pair-trading signals.
     *   `portfolio_engine.py` — Portfolio construction and analytics.
@@ -240,6 +243,8 @@ The project is structured around a strict separation of concerns, broken down in
 *   **Role**: Domain-specific pricing and valuation implementations.
 *   **Key Modules**:
     *   `ir_curves.py` — Interest rate curve bootstrapping (QuantLib).
+    *   `rates/butterfly_engine.py` — Spot & forward butterfly curvature engine (2s5s10s, 1s2s5s) with convexity/concavity flags.
+    *   `rates/singapore_rates_engine.py` — Piecewise forward slice pricing (`1m1m`, `3m3m`, `6m6m`, `1y1y`), S$NEER basket yields, and SORA/SOFR spreads.
     *   `mc_options_pricer.py` / `mc_fx_forward.py` / `mc_price_paths.py` — Monte Carlo pricing framework.
     *   `ql_opt.py` / `ql_rates.py` — QuantLib options and rates wrappers.
     *   `fx_carry_model.py` / `fx_carry_data.py` — FX carry trade analytics.
@@ -292,6 +297,7 @@ The platform currently has **two parallel UI frameworks**:
 *   **Role**: The primary Dash-based UI framework.
 *   **Mechanism**: `pikachu_dash.py` or `run_app_prod.py` initializes the Dash app and router. `src/dash_app/tabs/` contains 48 isolated, componentized tabs. `src/dash_app/components/` provides shared UI building blocks.
 *   **Key Tabs**: FX Vol, Macro Monitor, Rates, Cross-Asset, Curve Hub, Portfolio, QuantLib, Seasonality, Signal Radar, Trade Scanner, XVA, Research Portal RAG (`/research-rag`), Central Bank Policy (`/cb-policy`), and LLM Profiles (`/llm-profiles`).
+*   **Global Task Center & Decoupled Execution**: Long-running scans (Rates RV, Cross-Asset RV pairs, Monte Carlo, Backtest) run asynchronously via `TaskManager`. A persistent header widget (`src/dash_app/components/task_center.py`) exposes active task count, elapsed timers, a slide-out drawer, and an instant OS-level 1-click **[✕ Kill]** button. Tabs re-attach or load finished results automatically upon return without losing state.
 
 #### Streamlit UI (Legacy) — `src/dashboard/`
 *   **Role**: The original Streamlit-based UI, still fully operational.

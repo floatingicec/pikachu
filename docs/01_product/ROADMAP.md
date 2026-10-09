@@ -76,8 +76,11 @@
     - [ ] **Asia & Korea Flows Specialist**: Monitor real-time microstructure from DuckDB/MariaDB (`krx_investor_flows`, `kofia_retail_flows`, `seibro_outbound_flows`), detecting retail vs foreign imbalances and NDF hedging flows.
     - [ ] **Macro & Central Bank Specialist**: Ingest central bank policy statements and BQL snapshots (`update_all_cb_snapshots.py`) to quantify hawkish/dovish score shifts and interest rate differential regimes.
     - [ ] **Adversarial Risk & Execution Agent**: Red-team proposed trade ideas using Almgren-Chriss market impact models, historical stress tests (2008, 2020, 2022), and institutional risk gates before emitting normalized trade tickets into `src/data/models/trade.py`.
+- [ ] **Background Task Manager & Global Task Center (Process-Based Execution & Instant Kill Switch)**:
+  - *Context*: Decouple heavy quantitative calculations (Rates RV Scanner, Cross-Asset RV pairs, Monte Carlo, Backtest) from Dash web request threads. Enable PMs to switch tabs freely without losing computation results, and provide a global header drawer with live elapsed timers and an instant OS-level 1-click **[✕ Kill]** button.
+  - *Spec*: `docs/superpowers/specs/2026-10-09-background-task-manager-design.md`
+  - *Key Components*: `src/core/task_manager.py` (process-based worker lifecycle, PID registry, disk result caching), `src/dash_app/components/task_center.py` (global header widget & drawer), and in-tab auto-reconnection hooks.
 - [ ] **Mock Data Mode**: Implement a USE_MOCK_DATA=True boot flag that injects generated pandas DataFrames to the UI, enabling instant UI testing without complex DB setup.
-- [ ] **Asynchronous Data Fetching Migration**: Decouple data fetching from UI rendering in Dash callbacks to implement an asynchronous provider-consumer model. Use 'Long Callbacks' or dcc.Store hydration patterns to ensure the UI renders immediately with 'Fetching...' states, preventing browser freezes during heavy API calls (e.g., Bloomberg/Wind).
 - [ ] **OpenBB & AkShare Governed Public Data Fallback Pipeline**:
   - *Context*: Integrate OpenBB Platform (`openbb`) and AkShare (`akshare`) as automated fallback data providers within `dao.market.history` and `dao.datasets`. When local Bloomberg terminal sessions (`port 8194`) or Wind sessions are disconnected/offline, transparently fetch free public macro and market series (FRED, Treasury yields, PBOC rates, Stock Connect flows) without throwing `DEGRADED` errors or stalling the UI.
 - [ ] **ArcticDB High-Performance Quantitative Data Store Evaluation**:
