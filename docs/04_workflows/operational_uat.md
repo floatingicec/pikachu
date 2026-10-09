@@ -145,3 +145,22 @@
 1. Navigate to **Trade Expression** (`/trade-expression`) or **Trade Idea Funnel** (`/funnel`).
 2. Select a top trade idea, configure notional `$5,000,000`, and click **Submit to OMS**.
 3. Verify that `dao.trading.initiate_trade` validates the trade parameters and appends an execution record to the local trade log.
+
+---
+
+### UAT Workflow 7: QuantLib Pricer & FX Forward Roll Monitor Performance & Latency Verification
+
+> [!IMPORTANT]
+> **QA Scope**: Confirm that `/quantlib` initial page load executes in $<3.0\text{s}$ (down from $>120\text{s}$), deferred callbacks respect `prevent_initial_call=True`, and the Roll Monitor accurately backtests quoted vs. realized rolling forward points with canonical store fallbacks.
+
+#### 1. Verification Steps
+1. Navigate to **QuantLib Pricer** (`http://127.0.0.1:8050/quantlib`).
+2. Verify initial page load completes in $<3.0\text{s}$ with tabs: `IR Curves`, `FX Forward Scanner`, `Options Pricer`, `Cross-Pair Scanner`, `Roll Monitor`.
+3. Click the **Roll Monitor** tab.
+4. Select `Pair = USDCNH`, `Target Tenor = 3M`, `Roll Tenor = 1M`, `Lookback = 180`.
+5. Click **Compute Roll Analysis** (`#ql-roll-run-btn`):
+   - Confirm that the summary banner populates: `Spot: ... | CNH | Target: 3M | Roll: 1M | Obs: ...`.
+   - Confirm all 4 KPI metric cards display: `Latest Quoted Pts`, `Latest Realized Pts`, `Diff (bps)`, and `Roll Adv (pts)`.
+   - Confirm that `ql-roll-output-table` renders with 10+ columns (`Entry Date`, `Spot Date`, `Maturity Date`, `Days`, `Quoted Pts`, `Realized Pts`, `Diff (bps)`, `Roll Adv (pts)`).
+   - Confirm that the two figures (`ql-roll-diff-fig` and `ql-roll-multi-fig`) render with interactive bar charts.
+6. Verify offline resilience: Ensure that when Bloomberg port 8194 is unavailable, `ForwardScanner` uses `HistoryRequest` against the canonical MariaDB store directly without socket retries.

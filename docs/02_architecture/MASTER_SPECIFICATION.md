@@ -36,13 +36,17 @@ Pikachu is an institutional-grade quantitative platform designed for macro tradi
 
 ```
 u:\PythonN\
-├── fin_workflow.md             # Master Financial Practitioner Workflows (Macro, Vol, Rates, Backtest)
-├── workflow.md                 # Master System Integrity, UAT & Database Health Guide
-├── TODO.md                     # Project backlog & roadmap enhancements
-├── docs/                       # Specifications & Methodologies
-│   ├── ARCHITECTURE.md         # System-wide architecture diagram
-│   ├── MASTER_SPECIFICATION.md # Master technical blueprint (this file)
-│   └── methodologies/          # Mathematical research papers & specs
+├── fin_workflow.md             # Master Financial Practitioner Workflows (mirrors docs/04_workflows/financial_workflows.md)
+├── workflow.md                 # Master System Integrity, UAT & Database Health Guide (mirrors docs/04_workflows/operational_uat.md)
+├── TODO.md                     # Project backlog & roadmap enhancements (mirrors docs/01_product/ROADMAP.md)
+├── docs/                       # Diataxis Standardized Documentation Suite
+│   ├── 01_product/             # PRD.md, ROADMAP.md
+│   ├── 02_architecture/        # SYSTEM_ARCHITECTURE.md, MASTER_SPECIFICATION.md, DATA_INGESTION.md
+│   ├── 03_methodologies/       # Peer-reviewed quantitative methodologies
+│   ├── 04_workflows/           # Financial & operational UAT workflows
+│   ├── 05_reference/           # API contracts, schemas & pricer interfaces
+│   ├── 06_runbooks/            # Operational runbooks (deployment, bloomberg)
+│   └── 07_archive/             # Historical audit logs, walkthroughs, legacy plans
 ├── src/                        # Production Source Code
 │   ├── core/                   # Infrastructure: settings, LiteLLM gateway, LangGraph agents, OMS
 │   ├── data/                   # Data Access Object (DAO) & storage
@@ -200,12 +204,12 @@ The Korea Flows tab provides real-time and historical cross-asset flow analytics
 
 ### 3.8 Master Workflow Architecture (`fin_workflow.md` vs `workflow.md`)
 
-The platform's operational workflows are strictly segregated into two dedicated documents:
-1. **`fin_workflow.md`** *(Financial Professional Market Analysis Workflows)*:
-   - 23 end-to-end quantitative macro, pricing, delta-hedging, and backtesting workflows across 8 domains.
+The platform's operational workflows are strictly segregated into two dedicated documents (canonical files in `docs/04_workflows/` with root mirrors):
+1. **`docs/04_workflows/financial_workflows.md`** *(mirrored to `fin_workflow.md`)*:
+   - 24 end-to-end quantitative macro, pricing, delta-hedging, and backtesting workflows across 8 domains (including Workflow 8.9 Asian FX Swap Points & Forward Slices).
    - Includes a standardized, copy-pasteable boilerplate template at the top of the file for PM additions.
-2. **`workflow.md`** *(System Integrity, UAT & Quality Assurance Guide)*:
-   - 6 structured verification procedures covering database ingestion freshness, DAO alias governance, 24-tab Plotly UI rendering loops, curve caching, and OMS trade initiation.
+2. **`docs/04_workflows/operational_uat.md`** *(mirrored to `workflow.md`)*:
+   - 7 structured verification procedures covering database ingestion freshness, DAO alias governance, 24-tab Plotly UI rendering loops, curve caching, OMS trade initiation, and QuantLib roll monitor performance.
 
 ---
 

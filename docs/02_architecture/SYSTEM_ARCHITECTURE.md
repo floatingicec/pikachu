@@ -112,9 +112,17 @@ graph TD
 
 ```
 pikachu/
-├── fin_workflow.md             # Master Financial Practitioner Workflows (Macro, Vol, Rates, Backtest)
-├── workflow.md                 # Master System Integrity, UAT & Database Health Guide
-├── TODO.md                     # Project roadmap & backlog (OpenBB/AkShare fallback)
+├── fin_workflow.md             # Master Financial Practitioner Workflows (mirrors docs/04_workflows/financial_workflows.md)
+├── workflow.md                 # Master System Integrity, UAT & Database Health Guide (mirrors docs/04_workflows/operational_uat.md)
+├── TODO.md                     # Project roadmap & backlog (mirrors docs/01_product/ROADMAP.md)
+├── docs/                       # Diataxis Standardized Documentation Suite
+│   ├── 01_product/             # PRD.md, ROADMAP.md
+│   ├── 02_architecture/        # SYSTEM_ARCHITECTURE.md, MASTER_SPECIFICATION.md, DATA_INGESTION.md
+│   ├── 03_methodologies/       # Peer-reviewed quantitative methodologies
+│   ├── 04_workflows/           # Financial & operational UAT workflows
+│   ├── 05_reference/           # API contracts, schemas & pricer interfaces
+│   ├── 06_runbooks/            # Operational runbooks (deployment, bloomberg)
+│   └── 07_archive/             # Historical audit logs, walkthroughs, legacy plans
 ├── src/                        # All source packages
 │   ├── core/                   # Infrastructure: settings, LiteLLM gateway, LangGraph, OMS, alerts
 │   ├── data/                   # Data hub: ingestion, DAO, analytics
@@ -229,7 +237,7 @@ The project is structured around a strict separation of concerns, broken down in
 ### 4. Analytics & Engines (`src/dashboard/engines/` and `src/analytics/engines/`)
 *   **Role**: The "brain" of the platform. Converts raw data into tradable signals and analytics for dashboard consumption.
 *   **Key Engines**:
-    *   `macro_monitor_engine.py` — Processes macro data into regime probabilities (Expansion, Slowdown) and Financial Conditions Indices (FCI). [Read the BNP Macro Methodology](file:///u:/PythonN/docs/methodologies/BNP_MarFA%20Macro.md).
+    *   `macro_monitor_engine.py` — Processes macro data into regime probabilities (Expansion, Slowdown) and Financial Conditions Indices (FCI). [Read the BNP Macro Methodology](../03_methodologies/BNP_MarFA%20Macro.md).
     *   `roll_monitor_engine.py` — Evaluates quoted outright forward points vs. realized sequential rolling points, computing roll alpha, basis diffs, and multi-tenor performance.
     *   `rates_curve_engine.py` — Wraps QuantLib to construct zero curves, forward curves, and pricing structures.
     *   `relative_value_engine.py` — Computes Z-scores, cointegration, and pair-trading signals.
@@ -339,9 +347,9 @@ Test suites mirroring the `src/` package structure: `tests/backtest/`, `tests/co
 
 ## Core Methodologies
 
-The quantitative engines in this project are built on established institutional research frameworks. The original methodology documents and whitepapers are consolidated in the `docs/methodologies/` directory.
+The quantitative engines in this project are built on established institutional research frameworks. The original methodology documents and whitepapers are consolidated in the `docs/03_methodologies/` directory.
 
-*   [Methodologies Index](file:///u:/PythonN/docs/methodologies/README.md)
+*   [Methodologies Index](file:///u:/PythonN/docs/03_methodologies/README.md)
 *   **Key Models**:
     *   **Macro Regimes**: BNP Paribas MarFA Macro Regime Identification.
     *   **CTA Momentum**: UBS Q-Series CTA replication.

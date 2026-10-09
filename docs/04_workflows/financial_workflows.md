@@ -53,6 +53,7 @@
     - [Workflow 8.6: Equity Skew & Macro Tail-Risk Asymmetry — Long 3M SPX Put Spread Financed by Weekly Short Delta-Neutral Calls](#workflow-86-equity-skew--macro-tail-risk-asymmetry--long-3m-spx-put-spread-financed-by-weekly-short-delta-neutral-calls)
     - [Workflow 8.7: Systematic Seasonality Screening & Walk-Forward Trade Backtesting (Seasonality Scanner → Backtester Verification)](#workflow-87-systematic-seasonality-screening--walk-forward-trade-backtesting-seasonality-scanner--backtester-verification)
     - [Workflow 8.8: Asian Currency Basket & Intraday Valuation Monitor (CFETS, THB, SGD, TWD Basket Change within 180 Days)](#workflow-88-asian-currency-basket--intraday-valuation-monitor-cfets-thb-sgd-twd-basket-change-within-180-days)
+    - [Workflow 8.9: Asian FX Swap Points, Forward Slices & Calendar Roll Alpha Strategy](#workflow-89-asian-fx-swap-points-forward-slices--calendar-roll-alpha-strategy)
 
 ---
 
@@ -1225,3 +1226,86 @@ where $w_i = \frac{\omega_i}{\sum_{j} \omega_j}$ represents the normalized trade
 ##### 7. Degraded State Handling & Troubleshooting
 - **Missing TWD or THB Daily Quotes**: The engine automatically applies backward forward-filling (`ffill()`) up to 3 business days for local holidays (e.g. Songkran in Thailand or Taiwan National Day).
 - **Data Source Priority**: Spot rates are resolved via `UnifiedDAO` with primary fallback to Bloomberg `blp` -> Wind `w.wsd` -> Public exchange rates (`stooq/yahoo`).
+
+---
+
+#### Workflow 8.9: Asian FX Swap Points, Forward Slices & Calendar Roll Alpha Strategy
+
+##### 1. Business & Investment Objective
+Systematically identify, price, and capture **Covered Interest Parity (CIP) dislocations**, **forward-forward slice boundaries**, and **calendar roll alpha** across Asian currency pairs (**USD/CNH, USD/KRW, USD/SGD, USD/INR, USD/TWD, USD/IDR, USD/MYR, USD/PHP**). The objective is to extract non-directional carry and curvature alpha by exploiting the spread between **quoted outright forward points** and **realized sequential rolling points**, while filtering for calendar turn regulatory liquidity squeezes (quarter-ends, Golden Week, Chuseok, year-end).
+
+##### 2. Asset Classes & Instruments
+- **Deliverable FX Forwards & Swaps**: USD/CNH (`CNH1M Curncy`, `CNH3M Curncy`, `CNH6M Curncy`), USD/SGD (`SGD1M Curncy`, `SGD3M Curncy`), USD/HKD (`HKD1M Curncy`, `HKD3M Curncy`).
+- **Non-Deliverable Forwards (NDFs)**: USD/KRW (`KWN+1M Curncy`, `KWN1M Curncy`), USD/INR (`IRN+1M Curncy`), USD/TWD (`NTN1M Curncy`), USD/IDR (`IHN+1M Curncy`), USD/MYR (`MRN+1M Curncy`), USD/PHP (`PPN+1M Curncy`).
+- **Short-Dated Funding Tenors**: Tom-Next (`TN`), Overnight (`ON`), Spot-Next (`SN`), 1-Week (`1W`), 1-Month (`1M`).
+- **Benchmark OIS / Cash Yields**: USD SOFR OIS, CNH Shibor/Hibor, SGD SORA, KRW CD, HKD HIBOR.
+
+##### 3. Pre-Requisite Pikachu Tabs & Engines
+- **QuantLib Pricer & Roll Monitor**: `/quantlib` $\rightarrow$ **Roll Monitor Tab** (`src/dash_app/tabs/quantlib_tab.py`).
+- **Forward Curve Scanner & Turn Detector**: `src/strategies/fwdscanner.py` (`ForwardScanner`, `run_cross_pair_scan`).
+- **CIP Basis & FX Carry Monitor**: `/cross-asset` (Sub-tab 2) & `/fx-carry` (`src/risk/cip_basis_monitor.py`).
+- **Piecewise Forward Slicing & Butterfly Curvature Engine**: `src/pricing/rates/butterfly_engine.py` & `src/pricing/rates/singapore_rates_engine.py`.
+- **Institutional Portfolio Backtester**: `src/backtest/portfolio_backtester.py` (`PortfolioBacktester` with QuantLib discounting and `RollSpec` execution).
+
+##### 4. Step-by-Step PM Execution Procedure
+
+1. **Step 1: Screen CIP Basis & Dislocated Tenor Slices (`/cross-asset` & `/quantlib`)**:
+   - Navigate to `/cross-asset` $\rightarrow$ **CIP Basis Monitor** or execute `ForwardScanner.run_cross_pair_scan()`.
+   - Review the **1-Year Rolling Z-Score** across 18 discrete forward tenors (`SN`, `1W`, `2W`, `1M`, `2M`, `3M`, `6M`, `12M`).
+   - Flag boundary extremes:
+     - **$Z < -1.5\sigma$**: Flagged as **`CHEAP` / `BUY`** (Forward points trade at abnormal discount vs. interest rate parity $\rightarrow$ Receive local carry / Buy swap points).
+     - **$Z > +1.5\sigma$**: Flagged as **`RICH` / `SELL`** (Forward points trade at excessive premium $\rightarrow$ Pay local carry / Sell swap points).
+
+2. **Step 2: Inspect Forward-Forward Slices & Curvature (Flies)**:
+   - Slicing the forward point term structure into piecewise intervals:
+     $$\text{Forward Slices} = [1\text{m}1\text{m}, 3\text{m}3\text{m}, 6\text{m}6\text{m}, 1\text{y}1\text{y}]$$
+   - Identify curvature kinks using `ButterflyEngine`:
+     $$\text{Fly} = 2 \times \text{Body} - \text{Wing}_1 - \text{Wing}_2$$
+   - Act on structural recommendations:
+     - **`Receive Fly / Belly (Convex)`**: Middle slice (e.g. 3M) trades too cheap relative to 1M and 6M wings $\rightarrow$ Buy 3M points, sell 1M and 6M.
+     - **`Pay Fly / Belly (Concave)`**: Belly is over-extended $\rightarrow$ Sell 3M points, buy 1M and 6M.
+
+3. **Step 3: Evaluate Roll Alpha via Roll Monitor (`/quantlib` $\rightarrow$ Roll Monitor)**:
+   - Configure **Pair** (`USDCNH`), **Target Tenor** (`3M`), and **Roll Tenor** (`1M` or `TN`).
+   - Click **Compute Roll Analysis** (`#ql-roll-run-btn`).
+   - The engine simulates rolling the short tenor over the exact settlement window ($T+2$ spot date to maturity date) and benchmarks against quoted outright points.
+   - If **Roll Advantage (pts) $> 0$** and **Diff (bps) $< 0$**: The outright 3M points are paying more discount than the cumulative cost of rolling 1M forward.
+   - **Trade Construction**: Sell 3M outright forward points, while systematically buying sequential 1M rolls to capture the net roll advantage.
+
+4. **Step 4: Filter Funding Turns (`src/strategies/turn_detector.py`)**:
+   - Check the **Turn Banner** for upcoming calendar turns:
+     - Month-end / Quarter-end balance sheet turns (Basel III LCR spikes).
+     - Regional holiday funding squeezes (Golden Week for CNH, Chuseok for KRW).
+   - If the roll window crosses a turn date, adjust the roll target to harvest the turn jump premium rather than mistaking it for a curve flaw.
+
+5. **Step 5: Institutional Backtest & P&L Attribution (`PortfolioBacktester`)**:
+   - Load the trade into `PortfolioBacktester` with realistic roll rules (`RollSpec`).
+   - Run daily simulation with QuantLib curve bootstrapping and verify the 4-factor P&L decomposition:
+     $$\text{Total PnL} = \text{PnL}_{\text{spot}} + \text{PnL}_{\text{carry}} + \text{PnL}_{\text{shift}} + \mathbf{PnL}_{\text{roll}}$$
+
+##### 5. Quantitative Formulation
+- **Annualized Forward Points Premium**:
+  $$\text{Prem}_{\text{quoted}} = \left(\frac{\text{Quoted Pts}}{\text{Scale} \times \text{Spot}}\right) \times \left(\frac{360}{\text{Days}}\right) \times 100\%$$
+- **Realized Cumulative Roll Points**:
+  $$\text{Pts}_{\text{realized}} = \sum_{k=1}^{N_{\text{rolls}}} \text{Pts}_{\text{roll}, k}$$
+- **Roll Advantage & Annualized Basis Differential**:
+  $$\text{Roll Adv (pts)} = \text{Pts}_{\text{quoted}} - \text{Pts}_{\text{realized}}$$
+  $$\text{Diff (bps)} = \left(\text{Prem}_{\text{realized}} - \text{Prem}_{\text{quoted}}\right) \times 10,000$$
+- **Covered Interest Parity (CIP) Basis**:
+  $$\text{CIP Basis (bps)} = \left(\frac{F - S}{S} \times \frac{360}{\tau} - (r_{\text{quote}} - r_{\text{base}})\right) \times 10,000$$
+
+##### 6. Expected Visual Outputs & PM Decision Framework
+- **Plotly Visuals in `/quantlib`**:
+  - `ql-roll-diff-fig`: Bar chart of historical Quoted vs. Realized Roll Differential (bps) colored green (positive roll alpha) and red.
+  - `ql-roll-multi-fig`: Grouped bar chart comparing Quoted Premium (%) vs. Realized Rolling Premium across tenors (`1W`, `1M`, `3M`, `6M`).
+- **Metric Cards**:
+  - `Latest Quoted Pts`: Outright benchmark points (e.g. `-431.69`).
+  - `Latest Realized Pts`: Cumulative points accrued via sequential rolls.
+  - `Diff (bps)`: Net annualized roll spread in basis points.
+  - `Roll Adv (pts)`: Pip edge earned by executing the roll strategy over the outright.
+- **Roll Table (`ql-roll-output-table`)**:
+  - 10-column institutional trade table showing: `Entry Date`, `Spot Date`, `Maturity Date`, `Days`, `N Roll Obs`, `Quoted Pts`, `Quoted Prem (%)`, `Realized Pts`, `Realized Prem (%)`, `Diff (bps)`, `Roll Adv (pts)`.
+
+##### 7. High-Performance Asynchronous Hardening
+- **Deferred Initial Execution**: Heavy forward scans, cross-pair sweeps, and multi-tenor roll simulations use `prevent_initial_call=True` to guarantee initial `/quantlib` page load in **<2.0 seconds** (down from >120s).
+- **Direct Canonical Store Reads**: When Bloomberg terminals are offline (`is_terminal_available() == False`), `ForwardScanner` bypasses socket timeout retries and reads history directly from the MariaDB canonical store via `HistoryRequest`, executing in **<1.5 seconds**.

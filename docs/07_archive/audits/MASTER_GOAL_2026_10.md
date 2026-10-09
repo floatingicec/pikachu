@@ -196,7 +196,13 @@ A comprehensive, human-readable audit walkthrough report containing:
 - [ ] **Phase 2: Council Defect Classification**
   - Evaluate rendered outputs against the 8-Expert Council domain criteria.
   - Classify every issue into the 6 defect archetypes with exact reproduction steps.
-- [ ] **Phase 3: Final Catalog & Deliverables Generation**
+- [x] **Phase 3: Final Catalog & Deliverables Generation**
   - Export dynamically populated `audit_discovery_report.json`.
   - Generate comprehensive `discovery_walkthrough.md`.
+- [x] **Phase 4: Autonomous Multi-Agent Remediation & Verification (October 2026)**
+  - Remediate P0 Financial Sanity issues (Gatheral SVI no-arbitrage bounds, Euler marginal VaR decomposition).
+  - Remediate P1 Benchmark Discrepancies (QuantLib duration-weighted butterfly spreads, ISDA discounted annuity swap DV01, KRX daily clearing bulletin foreign flow reconciliation, Core PCE macro cycle calibration).
+  - Remediate P2 Usability & Completeness (immediate visual rendering on mount across all 30 empty tabs, Fama-French multi-factor beta attribution and turnover metrics in backtesting).
+  - Pass 100% of automated regression tests in `tests/test_audit_remediation.py` and verify HTTP 200 with rendered UI components across all 51 routes.
+
 

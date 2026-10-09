@@ -120,11 +120,15 @@ The platform is structured into six functional trading desks and infrastructure 
 
 | Document | File Path | Scope & Purpose |
 | :--- | :--- | :--- |
-| **Product Requirements Document (PRD)** | `docs/PRD.md` | Master product specification, user personas, functional requirements across all desks. |
-| **Master Technical Specification** | `docs/MASTER_SPECIFICATION.md` | In-depth engineering blueprint, mathematical algorithms, pricing models, database schemas. |
-| **System Architecture Guide** | `docs/ARCHITECTURE.md` | Visual and structural map of the 6-desk platform and backend communication pipelines. |
-| **Methodology Library** | `docs/methodologies/` | Peer-reviewed mathematical research papers (CFETS, Rates Beta, FX Vol Surface, China Trade Flows). |
+| **Product Requirements Document (PRD)** | `docs/01_product/PRD.md` | Master product specification, user personas, functional requirements across all desks. |
+| **Product Roadmap & Backlog** | `docs/01_product/ROADMAP.md` | Consolidated engineering milestones, backlog, and architecture enhancements (mirrored to `TODO.md`). |
+| **System Architecture Guide** | `docs/02_architecture/SYSTEM_ARCHITECTURE.md` | High-level architecture, subsystem maps, and presentation layer mechanics. |
+| **Master Technical Specification** | `docs/02_architecture/MASTER_SPECIFICATION.md` | In-depth engineering blueprint, mathematical algorithms, pricing models, database schemas. |
+| **Data Ingestion Directory** | `docs/02_architecture/DATA_INGESTION.md` | Data feed dictionary, frequencies, and fallback rules. |
+| **Methodology Library** | `docs/03_methodologies/` | Peer-reviewed mathematical research papers (CFETS, Rates Beta, FX Vol Surface, China Trade Flows). |
+| **Financial Practitioner Workflows** | `docs/04_workflows/financial_workflows.md` | Trader walkthroughs for Macro, Volatility, Rates Relative Value, and Backtesting (mirrored to `fin_workflow.md`). |
+| **System Integrity & UAT Guide** | `docs/04_workflows/operational_uat.md` | Database health checks, data ingestion verification, and end-to-end integration workflows (mirrored to `workflow.md`). |
+| **API Contracts & Reference** | `docs/05_reference/` | Formal interface contracts, Unified DAO specs, and pricer interfaces (`ValuationResult`). |
+| **Operational Runbooks** | `docs/06_runbooks/` | Operational troubleshooting and maintenance runbooks (e.g. `deployment.md`, `bloomberg-restart.md`). |
+| **Historical Archive & Audits** | `docs/07_archive/` | Historical audit logs, E2E walkthroughs, and legacy planning records. |
 | **Operating Standards & Rules** | `CLAUDE.md` | Audit compliance gates, zero-mock policy, TDD rules, and coding standards. |
-| **Operational Runbooks** | `docs/runbooks/` | Operational troubleshooting and maintenance runbooks (e.g. `bloomberg-restart.md`). |
-| **Financial Practitioner Workflows** | `fin_workflow.md` | Trader walkthroughs for Macro, Volatility, Rates Relative Value, and Backtesting. |
-| **System Integrity & UAT Guide** | `workflow.md` | Database health checks, data ingestion verification, and end-to-end integration workflows. |
