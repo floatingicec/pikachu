@@ -208,7 +208,12 @@ def render_rates_content(active_tab):
     elif active_tab == "tab-inflation":
         try:
             inf_curves = inflation_engine.fetch_live_curves()
-            inf_fig = go.Figure()
+        except Exception as e:
+            logger.warning(f"Error fetching live inflation curves: {e}")
+            inf_curves = {}
+
+        inf_fig = go.Figure()
+        if inf_curves:
             for name, pts in inf_curves.items():
                 if pts:
                     xs = [p[0] for p in pts]
@@ -223,11 +228,24 @@ def render_rates_content(active_tab):
                 paper_bgcolor='rgba(0,0,0,0)',
                 height=350
             )
-        except Exception:
-            inf_fig = go.Figure()
+        else:
+            inf_fig.update_layout(
+                title="Live US Inflation Curves - No Data",
+                template="plotly_dark",
+                height=350
+            )
+
+        inf_alert = None
+        if not inf_curves:
+            inf_alert = dbc.Alert(
+                "DataStatus.UNAVAILABLE: Zero-coupon inflation swap and breakeven curve data is unpopulated in Unified DAO.",
+                color="warning",
+                className="my-3"
+            )
 
         return html.Div([
             html.H5("Zero-Coupon Inflation Swap (ZCIS) Pricer"),
+            inf_alert if inf_alert else html.Div(),
             dbc.Row([
                 dbc.Col([
                     html.Label("Maturity (Years)"), dbc.Input(id="inf-mat", type="number", value=5, min=1, max=30),
@@ -350,7 +368,25 @@ def render_rates_content(active_tab):
 
     elif active_tab in ["tab-rolldown", "tab-7", 7]:
         # Live multi-curve extraction from DAO
-        live_curves = fetch_live_rates_curves(["USD", "EUR", "SGD", "KRW", "INR", "JPY", "GBP", "CNH", "HKD", "THB"])
+        try:
+            live_curves = fetch_live_rates_curves(["USD", "EUR", "SGD", "KRW", "INR", "JPY", "GBP", "CNH", "HKD", "THB"])
+        except Exception as e:
+            logger.warning(f"Failed to fetch live rates curves: {e}")
+            live_curves = {}
+
+        if not live_curves:
+            empty_heat = go.Figure()
+            empty_heat.update_layout(template="plotly_dark", title="Cross-Market Rolldown / Vol Heatmap - No Data")
+            return html.Div([
+                dbc.Alert(
+                    "DataStatus.UNAVAILABLE: Multi-curve market data is unpopulated or missing in Unified DAO. "
+                    "Please trigger rates ingestion pipeline.",
+                    color="warning",
+                    className="my-3"
+                ),
+                dcc.Graph(figure=empty_heat)
+            ])
+
         rank_df = rolldown_engine.rank_cross_market_opportunities(live_curves, forward_horizon="3M")
         
         table_rolldown = dash_table.DataTable(
@@ -485,7 +521,24 @@ def render_rates_content(active_tab):
 
     elif active_tab in ["tab-butterflies", "tab-9", 9]:
         # Live multi-curve extraction from DAO
-        live_curves = fetch_live_rates_curves(["USD", "EUR", "SGD", "KRW", "INR", "JPY", "GBP", "CNH", "HKD", "THB"])
+        try:
+            live_curves = fetch_live_rates_curves(["USD", "EUR", "SGD", "KRW", "INR", "JPY", "GBP", "CNH", "HKD", "THB"])
+        except Exception as e:
+            logger.warning(f"Failed to fetch live rates curves: {e}")
+            live_curves = {}
+
+        if not live_curves:
+            empty_fig = go.Figure()
+            empty_fig.update_layout(template="plotly_dark", title="Butterfly Curvature - No Data")
+            return html.Div([
+                dbc.Alert(
+                    "DataStatus.UNAVAILABLE: Multi-curve market data for butterfly curvature analysis is unpopulated in Unified DAO. "
+                    "Please trigger rates ingestion pipeline.",
+                    color="warning",
+                    className="my-3"
+                ),
+                dcc.Graph(figure=empty_fig)
+            ])
         
         fly_rows = []
         for ccy, curve in live_curves.items():
@@ -673,8 +726,10 @@ def update_cycle_history(ccy):
             fig3.update_layout(title=f"{ccy} 2s10s Slope History", height=300, template='plotly_dark', yaxis_title='Slope (%)', plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
             fig3.add_hline(y=0, line_dash='solid', line_color='grey')
             return dcc.Graph(figure=fig3)
+        else:
+            return dbc.Alert(f"DataStatus.UNAVAILABLE: Historical curve spread series for {ccy} is unpopulated in Unified DAO.", color="warning")
     except Exception as e:
-        return dbc.Alert(f"Could not load historical data: {e}", color="warning")
+        return dbc.Alert(f"DataStatus.UNAVAILABLE: Could not load historical data: {e}", color="warning")
     return html.Div()
 
 
@@ -1050,7 +1105,7 @@ def update_cb_probs_table(source):
     
     if probs.empty:
         return dbc.Alert(
-            f"No complete governed {source} futures path or meetings are available from the unified unified_dao.",
+            f"DataStatus.UNAVAILABLE: No complete governed {source} futures path or meetings are available from Unified DAO.",
             color="warning",
         )
         
@@ -1081,7 +1136,7 @@ def _build_cb_dots_chart():
     except Exception as e:
         logger.warning(f"Error building FOMC dots chart: {e}")
     return dbc.Alert(
-        "No complete governed FOMC dot-plot inputs are currently available from the unified unified_dao.",
+        "DataStatus.UNAVAILABLE: No complete governed FOMC dot-plot inputs are currently available from Unified DAO.",
         color="warning",
     )
 
@@ -1090,8 +1145,8 @@ def _build_cb_meetings_table():
     meetings = rate_decision_engine.get_cb_meeting_dates()
     if meetings.empty:
         return dbc.Alert(
-            "No upcoming Central Bank meeting dates found via unified unified_dao.",
-            color="info",
+            "DataStatus.UNAVAILABLE: No upcoming Central Bank meeting dates found via Unified DAO.",
+            color="warning",
         )
     if "event_date" in meetings.columns:
         meetings["event_date"] = pd.to_datetime(meetings["event_date"]).dt.strftime("%Y-%m-%d")

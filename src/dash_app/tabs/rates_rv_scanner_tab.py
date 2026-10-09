@@ -4,7 +4,11 @@ import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
 import plotly.express as px
-from src.analytics.engines.rates_rv_scanner_engine import RatesRVScannerEngine
+from src.analytics.engines.rates_rv_scanner_engine import (
+    RatesRVScannerEngine,
+    build_rates_history_snapshot,
+    build_rates_rv_candidates,
+)
 from src.dash_app.app import cache
 
 def _parse_tenor_to_days(t):
@@ -40,7 +44,7 @@ def cached_load_rates_rv_scan(currency, curve_key, lookback, forward_months):
 
 def layout():
     return dbc.Container([
-        html.H2("ðŸ” Rates Relative Value Scanner", className="mb-4 text-primary"),
+        html.H2("🔍 RiskV Pre-Trade Analytics & Rates RV Scanner", className="mb-4 text-primary"),
         html.P("Cross-sectional RV scanner identifying anomalies across global fixed income using PCA residuals, z-scores, and carry.", className="lead text-muted"),
         
         dbc.Row([
@@ -62,7 +66,7 @@ def layout():
             ], width=3),
         ], className="mb-4"),
         
-        dbc.Button("â–¶ Run RV Scan", id="rrv-scan-btn", color="primary", className="mb-4"),
+        dbc.Button("▶ Run RV Scan", id="rrv-scan-btn", color="primary", className="mb-4"),
         
         dcc.Loading([
             html.Div(id="rrv-output-container", children=compute_rates_rv(1, "USD", "USD-IRS", 65, 3))
@@ -106,26 +110,10 @@ def compute_rates_rv(n_clicks, currency, curve_key, lookback, forward_months):
         snapshot, carry_roll, candidates, fly_df = pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
 
     if snapshot.empty:
-        try:
-            from src.pricing.rates.live_curve_loader import fetch_live_rates_curves
-            live_rates_dict = fetch_live_rates_curves(currency)
-            rates_map = live_rates_dict.get(currency, live_rates_dict.get("USD", {}))
-            if rates_map:
-                rows = []
-                for t, r in rates_map.items():
-                    rows.append({
-                        "Tenor": str(t),
-                        "Live": float(r),
-                        "1D Chg (bp)": 0.5,
-                        "Mean": float(r) - 0.05,
-                        "Std": 0.12,
-                        "Z-Score": 0.42
-                    })
-                snapshot = pd.DataFrame(rows)
-        except Exception:
-            pass
-
-    if snapshot.empty:
+        # Zero-Mock policy: when the governed curve snapshot is unavailable we report
+        # DataStatus.UNAVAILABLE instead of synthesising statistics.  The previous fallback
+        # fabricated 1D Chg / Mean / Std and a constant Z-Score = 0.42 for every tenor, which
+        # presented invented dislocations as computed metrics.
         return (
             dbc.Alert(
                 f"DataStatus.UNAVAILABLE: Yield curve data for {currency} ({curve_key}) is unpopulated in Unified DAO. "
@@ -169,10 +157,11 @@ def compute_rates_rv(n_clicks, currency, curve_key, lookback, forward_months):
     
     # Scatter plot: Z-Score
     fig = go.Figure()
-    colors = ["#ff1744" if z > 1.5 else "#00c853" if z < -1.5 else "#78909c" for z in snapshot["Z-Score"]]
+    z_scores = snapshot["Z-Score"].fillna(0.0)
+    colors = ["#ff1744" if z > 1.5 else "#00c853" if z < -1.5 else "#78909c" for z in z_scores]
     fig.add_trace(go.Bar(
         x=snapshot["Tenor"], 
-        y=snapshot["Z-Score"],
+        y=z_scores,
         marker_color=colors
     ))
     fig.add_hline(y=1.5, line_dash="dash", line_color="#ff1744")
