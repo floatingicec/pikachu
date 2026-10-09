@@ -1,0 +1,212 @@
+"""
+Harvester Rules Engine.
+Configurable institutional research discovery and filtering engine based on YAML rules.
+Evaluates research publications against author watchlists, keyword matchers,
+institutional research categories, and lookback windows across dealer portals.
+"""
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import logging
+from pathlib import Path
+from typing import Dict, List, Optional, Union, Any
+import yaml
+from dateutil import parser as date_parser
+
+logger = logging.getLogger(__name__)
+
+# Canonical portal mapping
+PORTAL_ALIASES: Dict[str, str] = {
+    "jpmm": "jpmm",
+    "jpm": "jpmm",
+    "jpmorgan": "jpmm",
+    "jpm_markets": "jpmm",
+    "citi": "citi",
+    "citi_velocity": "citi",
+    "citivelocity": "citi",
+    "gs": "gs",
+    "gs_marquee": "gs",
+    "goldman": "gs",
+    "goldman_sachs": "gs",
+}
+
+
+@dataclass
+class PortalRuleConfig:
+    """Strongly-typed rule configuration for an individual institutional portal."""
+    enabled: bool = True
+    name: str = ""
+    login_url: str = ""
+    research_url: str = ""
+    categories: List[str] = field(default_factory=list)
+    author_watchlist: List[str] = field(default_factory=list)
+    keyword_watchlist: List[str] = field(default_factory=list)
+    max_lookback_days: int = 7
+    max_downloads_per_run: int = 20
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any], default_name: str = "") -> "PortalRuleConfig":
+        """Instantiate PortalRuleConfig from a dictionary, safely handling missing or extra keys."""
+        if not isinstance(data, dict):
+            return cls(enabled=False, name=default_name)
+
+        return cls(
+            enabled=bool(data.get("enabled", True)),
+            name=str(data.get("name", default_name)),
+            login_url=str(data.get("login_url", "")),
+            research_url=str(data.get("research_url", "")),
+            categories=list(data.get("categories") or []),
+            author_watchlist=list(data.get("author_watchlist") or []),
+            keyword_watchlist=list(data.get("keyword_watchlist") or []),
+            max_lookback_days=int(data.get("max_lookback_days", 7)),
+            max_downloads_per_run=int(data.get("max_downloads_per_run", 20)),
+        )
+
+
+class HarvesterRulesEngine:
+    """
+    Configurable rules engine for multi-dealer research ingestion.
+    Evaluates portal enable flags, author watchlists, category filters,
+    keyword matches, and publication age lookback limits.
+    """
+
+    def __init__(self, config_path: Optional[Union[str, Path]] = None):
+        """
+        Initializes the rules engine.
+        Defaults to config/harvester_rules.yaml if config_path is not specified.
+        """
+        self.config_path: Path = Path(config_path) if config_path else Path("config/harvester_rules.yaml")
+        self._portal_configs: Dict[str, PortalRuleConfig] = {}
+        self.browser_config: Dict[str, Any] = {}
+        self._raw_config: Dict[str, Any] = {}
+        self.load_config()
+
+    @staticmethod
+    def normalize_portal_name(portal: str) -> str:
+        """Normalizes portal names and aliases to canonical identifiers."""
+        p_clean = portal.strip().lower().replace("-", "_").replace(" ", "_")
+        return PORTAL_ALIASES.get(p_clean, p_clean)
+
+    def load_config(self) -> None:
+        """Loads and parses the YAML configuration file."""
+        if not self.config_path.exists():
+            logger.warning(f"Harvester rules config file not found at: {self.config_path}")
+            return
+
+        try:
+            with open(self.config_path, "r", encoding="utf-8") as f:
+                content = yaml.safe_load(f) or {}
+                self._raw_config = content
+        except Exception as e:
+            logger.error(f"Failed to read harvester rules config {self.config_path}: {e}")
+            return
+
+        # Parse browser settings
+        self.browser_config = dict(content.get("browser") or {})
+
+        # Parse portal configurations
+        for key, val in content.items():
+            if key == "browser" or not isinstance(val, dict):
+                continue
+            canonical = self.normalize_portal_name(key)
+            self._portal_configs[canonical] = PortalRuleConfig.from_dict(val, default_name=key)
+
+    def is_portal_enabled(self, portal: str) -> bool:
+        """Returns True if the specified portal is configured and enabled."""
+        canonical = self.normalize_portal_name(portal)
+        cfg = self._portal_configs.get(canonical)
+        return bool(cfg and cfg.enabled)
+
+    def get_portal_config(self, portal: str) -> Optional[PortalRuleConfig]:
+        """Returns the PortalRuleConfig for the specified portal or None if not found."""
+        canonical = self.normalize_portal_name(portal)
+        return self._portal_configs.get(canonical)
+
+    def list_enabled_portals(self) -> List[str]:
+        """Returns a list of all currently enabled canonical portal identifiers."""
+        return [p for p, cfg in self._portal_configs.items() if cfg.enabled]
+
+    def should_harvest(
+        self,
+        portal: str,
+        title: str,
+        authors: List[str],
+        category: str,
+        pub_date: Optional[str] = None
+    ) -> bool:
+        """
+        Determines whether a candidate research document should be harvested.
+        Returns True if:
+        1. The portal is configured and enabled.
+        2. pub_date is within max_lookback_days (if pub_date is provided).
+        3. At least one match condition is met:
+           - Any author matches author_watchlist
+           - Any keyword matches title
+           - Category matches categories
+        """
+        cfg = self.get_portal_config(portal)
+        if not cfg or not cfg.enabled:
+            return False
+
+        # 1. Date Lookback Check
+        if pub_date:
+            try:
+                dt = date_parser.parse(pub_date)
+                if dt.tzinfo is not None:
+                    now = datetime.now(timezone.utc)
+                else:
+                    now = datetime.now(timezone.utc).replace(tzinfo=None)
+                age_days = (now - dt).total_seconds() / 86400.0
+                if age_days > cfg.max_lookback_days:
+                    return False
+            except Exception as e:
+                logger.debug(f"Could not parse pub_date '{pub_date}', bypassing date check: {e}")
+
+        # 2. Author Watchlist Check
+        author_matched = False
+        if authors and cfg.author_watchlist:
+            for author in authors:
+                if not author:
+                    continue
+                a_norm = author.strip().lower()
+                for watched in cfg.author_watchlist:
+                    w_norm = watched.strip().lower()
+                    if not w_norm:
+                        continue
+                    if a_norm == w_norm or w_norm in a_norm or (len(a_norm) >= 3 and a_norm in w_norm):
+                        author_matched = True
+                        break
+                if author_matched:
+                    break
+
+        if author_matched:
+            return True
+
+        # 3. Keyword Watchlist Check (against title)
+        keyword_matched = False
+        if title and cfg.keyword_watchlist:
+            t_norm = title.lower()
+            for kw in cfg.keyword_watchlist:
+                k_norm = kw.strip().lower()
+                if k_norm and k_norm in t_norm:
+                    keyword_matched = True
+                    break
+
+        if keyword_matched:
+            return True
+
+        # 4. Category Check
+        category_matched = False
+        if category and cfg.categories:
+            c_norm = category.strip().lower()
+            for cat in cfg.categories:
+                watched_cat_norm = cat.strip().lower()
+                if watched_cat_norm and (
+                    c_norm == watched_cat_norm
+                    or watched_cat_norm in c_norm
+                    or c_norm in watched_cat_norm
+                ):
+                    category_matched = True
+                    break
+
+        return category_matched

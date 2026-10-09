@@ -1,0 +1,116 @@
+# Institutional Research Harvester Rules Configuration
+# Production configuration for multi-dealer research portals:
+# J.P. Morgan Markets (JPMM), Citi Velocity, and Goldman Sachs Marquee.
+# Filters publications by author watchlist, title keywords, categories, and lookback window.
+
+browser:
+  default_channel: "chrome"
+  timeout_seconds: 300
+  download_dir: "data/raw_research"
+
+# J.P. Morgan Markets
+jpmm:
+  enabled: true
+  name: "J.P. Morgan Markets"
+  login_url: "https://jpmm.com"
+  research_url: "https://markets.jpmorgan.com/research/open/published"
+  categories:
+    - "Economic Research"
+    - "Global Asset Allocation"
+    - "US Fixed Income Strategy"
+    - "Global FX Strategy"
+    - "Emerging Markets Research"
+    - "Cross-Asset Strategy"
+  author_watchlist:
+    - "Bruce Kasman"
+    - "Joseph Lupton"
+    - "Jay Barry"
+    - "Marko Kolanovic"
+    - "Michael Feroli"
+    - "Meera Chandan"
+    - "Arindam Sandilya"
+    - "Jahangir Aziz"
+  keyword_watchlist:
+    - "Global Data Watch"
+    - "US Weekly Prospects"
+    - "U.S. Fixed Income Markets Weekly"
+    - "Flow & Liquidity"
+    - "FOMC"
+    - "Federal Reserve"
+    - "Treasury Supply"
+    - "Yield Curve"
+    - "S&P 500"
+    - "Rates Strategy"
+    - "FX Compass"
+  max_lookback_days: 14
+  max_downloads_per_run: 20
+
+# Citi Velocity
+citi:
+  enabled: true
+  name: "Citi Velocity"
+  login_url: "https://www.citivelocity.com/login/"
+  research_url: "https://www.citivelocity.com/cv/research/"
+  categories:
+    - "Global Economics"
+    - "Emerging Markets Strategy"
+    - "Global Rates Strategy"
+    - "FX Strategy"
+    - "Macro Strategy"
+    - "Commodities Strategy"
+  author_watchlist:
+    - "Dirk Willer"
+    - "Kit Wei Zheng"
+    - "Nathan Sheets"
+    - "Jabaz Mathai"
+    - "Luis Costa"
+    - "Ebrahim Rahbari"
+    - "Andrew Hollenhorst"
+  keyword_watchlist:
+    - "Daily Macro"
+    - "FX Strategy"
+    - "Global Economic Outlook"
+    - "MAS Policy"
+    - "S$NEER"
+    - "Emerging Markets Daily"
+    - "G10 Rates Focus"
+    - "Fed Watch"
+    - "Inflation Tracker"
+    - "Asset Allocation Monthly"
+  max_lookback_days: 14
+  max_downloads_per_run: 20
+
+# Goldman Sachs Marquee
+gs:
+  enabled: true
+  name: "Goldman Sachs Marquee"
+  login_url: "https://marquee.gs.com/welcome/login/"
+  research_url: "https://marquee.gs.com/content/research/portal"
+  categories:
+    - "Global Economics"
+    - "US Interest Rates"
+    - "Macro Research"
+    - "Global FX"
+    - "Commodities"
+    - "Credit Strategy"
+  author_watchlist:
+    - "Jan Hatzius"
+    - "Praveen Korapaty"
+    - "Dominic Wilson"
+    - "Kamakshya Trivedi"
+    - "Alec Phillips"
+    - "Daan Struyven"
+    - "David Kostin"
+  keyword_watchlist:
+    - "Top of Mind"
+    - "Global Economics Analyst"
+    - "US Daily"
+    - "US Economic Analyst"
+    - "Rates Watch"
+    - "FX Views"
+    - "Macro Themes"
+    - "FOMC Preview"
+    - "Treasury Refunding"
+    - "Global Markets Daily"
+  max_lookback_days: 14
+  max_downloads_per_run: 20
