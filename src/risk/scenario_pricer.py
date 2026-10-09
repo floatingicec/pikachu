@@ -22,14 +22,27 @@ def price_trade(trade: TradeIdea, scenarios: list[ScenarioShock]) -> ScenarioRes
             else:
                 shock = 0.0
         
+        try:
+            shock = float(shock)
+            if not np.isfinite(shock):
+                shock = 0.0
+        except (ValueError, TypeError):
+            shock = 0.0
+
+        direction = float(trade.direction) if np.isfinite(trade.direction) else 0.0
+        notional = float(trade.notional) if np.isfinite(trade.notional) else 0.0
+        sensitivity = float(trade.sensitivity) if np.isfinite(trade.sensitivity) else 1.0
+
         if trade.asset_class in ["fx", "equity", "commodity"]:
-            pnl = trade.direction * trade.notional * (shock / 100.0) * trade.sensitivity
+            pnl = direction * notional * (shock / 100.0) * sensitivity
         elif trade.asset_class == "rates":
-            pnl = trade.direction * trade.sensitivity * shock * trade.notional / 10000.0
+            pnl = direction * sensitivity * shock * notional / 10000.0
         else:
             pnl = 0.0
         
-        pnl_by_scenario[scenario.name] = pnl
+        if not np.isfinite(pnl):
+            pnl = 0.0
+        pnl_by_scenario[scenario.name] = float(pnl)
     
     pnls = np.array(list(pnl_by_scenario.values()))
     probs = np.array([s.probability for s in scenarios])

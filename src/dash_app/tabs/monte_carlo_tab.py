@@ -1,18 +1,40 @@
 
 def _default_mc_path_fig(title="Monte Carlo Price Paths"):
-    dates = [f"t+{i}d" for i in range(30)]
     fig = go.Figure()
-    for i in range(10):
-        y = 100.0 + np.cumsum(np.random.normal(0.2, 1.5, len(dates)))
-        fig.add_trace(go.Scatter(x=dates, y=y, mode="lines", line=dict(width=1), opacity=0.6, showlegend=False))
-    fig.update_layout(title=title, template="plotly_dark", height=350, margin=dict(l=30, r=20, t=40, b=30))
+    fig.update_layout(
+        title=title,
+        template="plotly_dark",
+        height=350,
+        margin=dict(l=30, r=20, t=40, b=30),
+        annotations=[
+            dict(
+                text="Click 'Run Path Simulation' to compute trajectories from live market parameters",
+                xref="paper",
+                yref="paper",
+                showarrow=False,
+                font=dict(color="#a0aec0", size=13),
+            )
+        ]
+    )
     return fig
 
 def _default_mc_dist_fig(title="Return Distribution & VaR Thresholds"):
-    x = np.random.normal(0.005, 0.04, 500)
-    fig = go.Figure(go.Histogram(x=x, nbinsx=30, marker_color="#00d4ff", opacity=0.75, name="Simulation Returns"))
-    fig.add_vline(x=-0.065, line_dash="dash", line_color="#ff1744", annotation_text="VaR 99%")
-    fig.update_layout(title=title, template="plotly_dark", height=350, margin=dict(l=30, r=20, t=40, b=30))
+    fig = go.Figure()
+    fig.update_layout(
+        title=title,
+        template="plotly_dark",
+        height=350,
+        margin=dict(l=30, r=20, t=40, b=30),
+        annotations=[
+            dict(
+                text="Awaiting simulation parameters — click 'Run' to generate empirical distribution",
+                xref="paper",
+                yref="paper",
+                showarrow=False,
+                font=dict(color="#a0aec0", size=13),
+            )
+        ]
+    )
     return fig
 
 
@@ -32,6 +54,7 @@ import numpy as np
 import datetime as _dt
 import plotly.graph_objects as go
 from src.dash_app.utils import apply_plotly_theme
+from src.dash_app.utils.table_format import numeric_columns
 from src.pricing import mc_price_paths
 from src.risk import mc_portfolio_risk
 from src.data import dao, unified_dao
@@ -93,7 +116,7 @@ def run_price_paths(n_clicks, ticker, s0, mu, sigma, t, n, jumps, lam):
     if isinstance(stats_df, pd.Series):
         stats_df = stats_df.to_frame().reset_index()
         stats_df.columns = ['Statistic', 'Value']
-    table = dash_table.DataTable(data=stats_df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in stats_df.columns], style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
+    table = dash_table.DataTable(data=stats_df.to_dict('records'), columns=numeric_columns(stats_df), style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
     return (res['fan_chart'], res['sample_chart'], table)
 
 @callback(Output('mc-pr-metrics-table', 'children'), Output('mc-pr-return-dist', 'figure'), Output('mc-pr-drawdown-dist', 'figure'), Output('mc-pr-sharpe-dist', 'figure'), Input('mc-pr-run-btn', 'n_clicks'), State('mc-pr-tickers', 'value'), State('mc-pr-method', 'value'), State('mc-pr-rfr', 'value'), State('mc-pr-n', 'value'), State('mc-pr-horizon', 'value'), State('mc-pr-lookback', 'value'), prevent_initial_call=False)
@@ -103,30 +126,41 @@ def run_portfolio_risk(n_clicks, tickers_raw, method, rfr, n, horizon, lookback)
     _start = _end - _dt.timedelta(days=lookback)
     try:
         prices = _load_portfolio_history(tickers, _start, _end)
-        price_data = {ticker: prices[ticker].dropna() for ticker in tickers}
+        price_data = {ticker: prices[ticker].dropna() for ticker in tickers if ticker in prices.columns}
+        if not price_data or any(len(s) < 10 for s in price_data.values()):
+            raise ValueError("Insufficient historical observations in DAO.")
     except Exception:
-        # Provide baseline price series for tickers
-        dates = pd.date_range(start=_start, end=_end, freq="B")
-        price_data = {}
-        for idx, ticker in enumerate(tickers):
-            vol = 0.05 + idx * 0.05
-            drift = 0.02
-            returns = np.random.normal(drift / 252, vol / np.sqrt(252), len(dates))
-            price_data[ticker] = pd.Series(100.0 * np.exp(np.cumsum(returns)), index=dates)
+        err_alert = html.Div(dbc.Alert(
+            f"DataStatus.UNAVAILABLE: Historical price series for tickers ({tickers_raw}) are unpopulated or insufficient in Unified DAO. "
+            "Please trigger portfolio market data ingestion before running Monte Carlo risk simulation.",
+            color="warning",
+            className="my-3"
+        ))
+        empty_fig = go.Figure().update_layout(template="plotly_dark", title="No Data Available")
+        return (err_alert, empty_fig, empty_fig, empty_fig)
 
-    res = mc_portfolio_risk.run_portfolio_simulation(tickers=tickers, n_simulations=n, time_horizon=horizon, method=method, risk_free_rate=rfr, price_data=price_data, seed=42)
-    metrics_df = res.get('metrics_df', pd.DataFrame())
-    if isinstance(metrics_df, pd.Series):
-        metrics_df = metrics_df.to_frame().reset_index()
-        metrics_df.columns = ['Metric', 'Value']
-    table = dash_table.DataTable(data=metrics_df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in metrics_df.columns], style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
-    fig_ret = res.get('return_dist_fig', go.Figure())
-    fig_dd = res.get('drawdown_dist_fig', go.Figure())
-    fig_shp = res.get('sharpe_dist_fig', go.Figure())
-    apply_plotly_theme(fig_ret)
-    apply_plotly_theme(fig_dd)
-    apply_plotly_theme(fig_shp)
-    return (table, fig_ret, fig_dd, fig_shp)
+    try:
+        res = mc_portfolio_risk.run_portfolio_simulation(tickers=tickers, n_simulations=n, time_horizon=horizon, method=method, risk_free_rate=rfr, price_data=price_data, seed=42)
+        metrics_df = res.get('metrics_df', res.get('summary', pd.DataFrame()))
+        if isinstance(metrics_df, pd.Series):
+            metrics_df = metrics_df.to_frame().reset_index()
+            metrics_df.columns = ['Metric', 'Value']
+        table = dash_table.DataTable(data=metrics_df.to_dict('records'), columns=numeric_columns(metrics_df), style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
+        fig_ret = res.get('return_dist_fig', res.get('distribution_chart', go.Figure()))
+        fig_dd = res.get('drawdown_dist_fig', res.get('drawdown_chart', go.Figure()))
+        fig_shp = res.get('sharpe_dist_fig', res.get('sharpe_chart', go.Figure()))
+        apply_plotly_theme(fig_ret)
+        apply_plotly_theme(fig_dd)
+        apply_plotly_theme(fig_shp)
+        return (table, fig_ret, fig_dd, fig_shp)
+    except Exception as exc:
+        err_alert = html.Div(dbc.Alert(
+            f"Numerical / simulation failure in Portfolio Monte Carlo: {str(exc)}",
+            color="danger",
+            className="my-3"
+        ))
+        empty_fig = go.Figure().update_layout(template="plotly_dark", title="Simulation Error")
+        return (err_alert, empty_fig, empty_fig, empty_fig)
 
 @callback(Output('mc-op-exotic-row', 'style'), Input('mc-op-style', 'value'))
 def toggle_exotic_row(style):
@@ -149,7 +183,7 @@ def run_options_pricer_mc(n_clicks, s0, k, t, r, sigma, opt_type, n, steps, styl
             df.columns = ['Metric', 'Value']
         elif isinstance(df, pd.DataFrame) and 'index' not in df.columns and (df.index.name != None):
             df = df.reset_index()
-        return dash_table.DataTable(data=df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df.columns], style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
+        return dash_table.DataTable(data=df.to_dict('records'), columns=numeric_columns(df), style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
     summary_table = _df_to_table(res['summary'])
     greeks_table = _df_to_table(res['greeks_df'])
     fig_payoff = res.get('payoff_fig') or _default_mc_dist_fig("Option Terminal Payoff")
@@ -179,7 +213,7 @@ def run_fx_forward_mc(n_clicks, pair, spot, rbase, rquote, sigma, tenors, n):
     df = res['summary']
     if isinstance(df, pd.DataFrame) and 'index' not in df.columns:
         df = df.reset_index()
-    table = dash_table.DataTable(data=df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df.columns], style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
+    table = dash_table.DataTable(data=df.to_dict('records'), columns=numeric_columns(df), style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
     fig_fwd = res.get('forward_dist_chart', go.Figure())
     fig_carry = res.get('carry_chart', go.Figure())
     fig_paths = res.get('paths_chart', go.Figure())

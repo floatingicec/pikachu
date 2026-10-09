@@ -54,12 +54,22 @@ def simulate_portfolio_returns(
         mean = np.mean(returns, axis=1)
         cov = np.cov(returns)
 
+        # Robust positive semi-definite projection / ridge regularization
+        cov_sym = (cov + cov.T) / 2.0
         try:
-            L = np.linalg.cholesky(cov)
+            # Try Cholesky first with a tiny ridge if needed
+            L = np.linalg.cholesky(cov_sym)
         except np.linalg.LinAlgError:
-            eigval, eigvec = np.linalg.eigh(cov)
-            eigval = np.maximum(eigval, 0)
-            L = eigvec @ np.diag(np.sqrt(eigval))
+            # Spectral decomposition for nearest PSD projection
+            eigval, eigvec = np.linalg.eigh(cov_sym)
+            eigval = np.maximum(eigval, 1e-8)
+            cov_psd = eigvec @ np.diag(eigval) @ eigvec.T
+            try:
+                L = np.linalg.cholesky(cov_psd)
+            except np.linalg.LinAlgError:
+                # Ridge regularization fallback
+                cov_ridge = cov_psd + np.eye(cov_psd.shape[0]) * 1e-6
+                L = np.linalg.cholesky(cov_ridge)
             
         Z = rng.standard_normal((n_assets, n_simulations, time_horizon))
         paths = np.einsum('ij,jkl->ikl', L, Z) + mean[:, None, None]
@@ -87,20 +97,33 @@ def compute_var_cvar(
     dict
         VaR and CVaR at different confidence levels
     """
+    # Guard against NaN/inf inputs
+    valid_returns = np.asarray(returns, dtype=float)
+    valid_returns = np.nan_to_num(valid_returns, nan=0.0, posinf=0.0, neginf=0.0)
+
     # If 2D, compute cumulative returns
-    if returns.ndim > 1:
-        cumulative_returns = np.sum(returns, axis=1)
+    if valid_returns.ndim > 1:
+        cumulative_returns = np.sum(valid_returns, axis=1)
     else:
-        cumulative_returns = returns
+        cumulative_returns = valid_returns
+    
+    # Filter to finite values
+    cumulative_returns = cumulative_returns[np.isfinite(cumulative_returns)]
+    if len(cumulative_returns) == 0:
+        return {f'VaR_{int(cl*100)}': 0.0 for cl in confidence_levels} | {f'CVaR_{int(cl*100)}': 0.0 for cl in confidence_levels}
     
     result = {}
     
     for cl in confidence_levels:
         alpha = 1 - cl
-        var = -np.percentile(cumulative_returns, alpha * 100)
+        var = float(-np.percentile(cumulative_returns, alpha * 100))
         
-        # CVaR = E[return | return < -VaR]
-        cvar = -np.mean(cumulative_returns[cumulative_returns <= -var])
+        # CVaR = E[return | return <= -VaR]
+        tail_returns = cumulative_returns[cumulative_returns <= -var]
+        if len(tail_returns) > 0:
+            cvar = float(-np.mean(tail_returns))
+        else:
+            cvar = var
         
         result[f'VaR_{int(cl*100)}'] = var
         result[f'CVaR_{int(cl*100)}'] = cvar
