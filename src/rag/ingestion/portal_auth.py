@@ -43,6 +43,26 @@ PORTAL_DISPLAY_NAMES: Dict[str, str] = {
     "gs": "Goldman Sachs Marquee",
 }
 
+PORTAL_DOMAINS: Dict[str, Tuple[str, ...]] = {
+    "jpmm": ("jpmm.com", "jpmorgan.com", "jpmorganmarkets.com"),
+    "citi": ("citivelocity.com", "citi.com"),
+    "gs": ("gs.com", "marquee.gs.com"),
+}
+
+TRACKING_COOKIE_PREFIXES: Tuple[str, ...] = (
+    "_ga",
+    "_gid",
+    "AMCV_",
+    "s_",
+    "_cf",
+    "__cf",
+    "optimizely",
+    "_sc",
+    "_pin",
+)
+
+MAX_PORTAL_SESSION_HOURS: float = 24.0
+
 DEFAULT_BROWSER_STATE_DIR = Path("config/browser_state")
 
 
@@ -120,10 +140,58 @@ class PortalAuthManager:
 
         return available
 
+    @staticmethod
+    def _is_tracking_cookie(name: str) -> bool:
+        """Identifies analytical/marketing tracking cookies (GA, Adobe, Cloudflare, Optimizely, Snapchat, Pinterest)."""
+        if not name:
+            return False
+        lower_name = name.lower()
+        for pfx in TRACKING_COOKIE_PREFIXES:
+            if name.startswith(pfx) or lower_name.startswith(pfx.lower()):
+                return True
+        return False
+
+    def _is_portal_domain(self, domain: str, portal: str) -> bool:
+        """Validates if cookie domain belongs to the target institutional portal."""
+        if not domain:
+            return True
+        canon = self._normalize_portal(portal)
+        allowed = PORTAL_DOMAINS.get(canon)
+        if not allowed:
+            return True
+        d_clean = domain.lstrip(".").lower()
+        return any(d_clean == target or d_clean.endswith("." + target) or target in d_clean for target in allowed)
+
+    def is_authenticated_url(self, portal: str, current_url: str) -> bool:
+        """
+        Determines whether the given URL indicates a successfully authenticated session
+        for the specified portal.
+        """
+        if not current_url:
+            return False
+        canon = self._normalize_portal(portal)
+
+        if canon == "citi":
+            return "/login" not in current_url and "citivelocity.com" in current_url
+        elif canon == "gs":
+            return "/welcome/login" not in current_url and "/login" not in current_url and "marquee.gs.com" in current_url
+        elif canon == "jpmm":
+            is_jpmm_domain = any(d in current_url for d in ["jpmm.com", "jpmorgan.com", "jpmorganmarkets.com"])
+            landing_indicators = ["/research", "/portal", "/dashboard", "/home"]
+            has_indicator = any(ind in current_url for ind in landing_indicators)
+            return (
+                is_jpmm_domain
+                and has_indicator
+                and "URI=" not in current_url
+                and "/login" not in current_url
+            )
+        return False
+
     def check_session_status(self, portal: str) -> Dict[str, Any]:
         """
         Checks session persistence status: ACTIVE, EXPIRED, or NOT_CONFIGURED.
-        Calculates remaining cookie lifespan in hours and records last modified timestamp.
+        Filters out tracking cookies and irrelevant domains, calculates remaining cookie
+        lifespan in hours (capped at 24.0 hours), and records last modified timestamp.
         """
         state_file = self.get_storage_state_path(portal)
         if not state_file.exists():
@@ -157,13 +225,31 @@ class PortalAuthManager:
                 "last_modified": last_modified,
             }
 
-        now = time.time()
-        # Find explicit cookie expiries
-        expiries = [
-            c["expires"]
+        canon_portal = self._normalize_portal(portal)
+
+        # Filter out tracking/analytics cookies and cookies outside portal domain
+        valid_portal_cookies = [
+            c
             for c in cookies
             if isinstance(c, dict)
-            and isinstance(c.get("expires"), (int, float))
+            and self._is_portal_domain(c.get("domain", ""), canon_portal)
+            and not self._is_tracking_cookie(c.get("name", ""))
+        ]
+
+        if not valid_portal_cookies:
+            return {
+                "status": "EXPIRED",
+                "cookie_count": len(cookies),
+                "hours_remaining": 0.0,
+                "last_modified": last_modified,
+            }
+
+        now = time.time()
+        # Find explicit cookie expiries among valid non-tracking portal cookies
+        expiries = [
+            c["expires"]
+            for c in valid_portal_cookies
+            if isinstance(c.get("expires"), (int, float))
             and c["expires"] > 0
         ]
 
@@ -171,16 +257,17 @@ class PortalAuthManager:
             max_exp = max(expiries)
             if max_exp > now:
                 status = "ACTIVE"
-                hours_remaining = round((max_exp - now) / 3600.0, 2)
+                raw_hours = (max_exp - now) / 3600.0
+                hours_remaining = round(min(raw_hours, MAX_PORTAL_SESSION_HOURS), 2)
             else:
                 status = "EXPIRED"
                 hours_remaining = 0.0
         else:
             # Session cookies without explicit expiration: assume 24h lifespan from mtime
             elapsed_hours = (now - mtime) / 3600.0
-            if elapsed_hours < 24.0:
+            if elapsed_hours < MAX_PORTAL_SESSION_HOURS:
                 status = "ACTIVE"
-                hours_remaining = round(max(0.0, 24.0 - elapsed_hours), 2)
+                hours_remaining = round(max(0.0, MAX_PORTAL_SESSION_HOURS - elapsed_hours), 2)
             else:
                 status = "EXPIRED"
                 hours_remaining = 0.0
@@ -253,6 +340,13 @@ class PortalAuthManager:
                 poll_interval = 0.5
                 while time.time() - start_time < timeout_seconds:
                     if page.is_closed():
+                        try:
+                            cookies = context.cookies()
+                            if len(cookies) > 0:
+                                state_path.parent.mkdir(parents=True, exist_ok=True)
+                                context.storage_state(path=str(state_path))
+                        except Exception:
+                            pass
                         if state_path.exists() and self.check_session_status(canon_portal)["status"] == "ACTIVE":
                             success = True
                         break
@@ -264,18 +358,7 @@ class PortalAuthManager:
                         break
 
                     # Detect redirection away from institutional login page
-                    is_authenticated = False
-                    if canon_portal == "citi":
-                        if "/login" not in current_url and "citivelocity.com" in current_url:
-                            is_authenticated = True
-                    elif canon_portal == "gs":
-                        if "/welcome/login" not in current_url and "marquee.gs.com" in current_url:
-                            is_authenticated = True
-                    elif canon_portal == "jpmm":
-                        if current_url != login_url and "jpmm.com" in current_url and "/login" not in current_url:
-                            is_authenticated = True
-
-                    if is_authenticated:
+                    if self.is_authenticated_url(canon_portal, current_url):
                         # Brief stabilization to let security cookies/local storage settle
                         time.sleep(1.0)
                         state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -357,7 +440,11 @@ class PortalAuthManager:
             raise RuntimeError(f"Unable to launch browser for portal {portal}.")
 
         if is_authenticated and state_path.exists():
-            context = browser.new_context(storage_state=str(state_path))
+            try:
+                context = browser.new_context(storage_state=str(state_path))
+            except Exception:
+                context = browser.new_context()
+                is_authenticated = False
         else:
             context = browser.new_context()
             is_authenticated = False
