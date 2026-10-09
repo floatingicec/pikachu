@@ -14,7 +14,7 @@ from typing import Dict, List, Optional
 import json
 
 import dash
-from dash import html, dcc, Input, Output, State, callback, dash_table
+from dash import html, dcc, Input, Output, State, callback, dash_table, ALL
 import dash_bootstrap_components as dbc
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
@@ -27,6 +27,14 @@ from src.rag.synthesis.macro_themes import MacroThemesAggregator
 from src.rag.synthesis.topical_digest import TopicalDigestAggregator
 from src.rag.pricing.dao_pricer import DAOPricer
 from src.rag.schemas.trade_idea import TradeNormalisation
+from src.rag.catalog.institutional_catalog import (
+    INSTITUTIONAL_DATA_CATALOG,
+    get_catalog_entries,
+    get_categories_summary,
+    match_sources_for_query,
+)
+from src.rag.schemas.data_catalog import CatalogSourceCategory, AccessProtocol
+from src.dash_app.components.rag_harvester_view import render_harvester_fleet_view
 
 
 # Lazy singletons for the dashboard
@@ -75,7 +83,7 @@ def layout():
                 html.Div([
                     html.H2([
                         DashIconify(icon="carbon:ibm-watson-discovery", className="me-2 text-primary"),
-                        "Sell-Side Research RAG & Macro Intelligence Portal"
+                        "Research Portal RAG & Macro Intelligence"
                     ], className="fw-bold mb-1"),
                     html.P(
                         "Institutional multi-modal research ingestion, zero-latency sidecars, grounded dealer synthesis, and Unified DAO trade blotters.",
@@ -100,6 +108,8 @@ def layout():
             dbc.Tab(label="📊 Extracted Chart Gallery", tab_id="tab-chart-gallery", label_class_name="fw-semibold"),
             dbc.Tab(label="📈 Unified DAO Trade Blotter", tab_id="tab-trade-blotter", label_class_name="fw-semibold"),
             dbc.Tab(label="🌐 10-Day Macro Themes & Digests", tab_id="tab-macro-themes", label_class_name="fw-semibold"),
+            dbc.Tab(label="🏛️ Institutional Data Catalog", tab_id="tab-data-catalog", label_class_name="fw-semibold"),
+            dbc.Tab(label="📡 Research Harvester Fleet", tab_id="tab-harvester-fleet", label_class_name="fw-semibold"),
         ], id="rag-main-tabs", active_tab="tab-rag-search", className="mb-4"),
 
         # Content Output
@@ -143,7 +153,15 @@ def render_tab_content(active_tab, n_intervals=0):
         return _render_trade_blotter_view()
     elif active_tab == "tab-macro-themes":
         return _render_macro_themes_view()
+    elif active_tab == "tab-data-catalog":
+        return _render_data_catalog_view()
+    elif active_tab == "tab-harvester-fleet":
+        return _render_harvester_fleet_view()
     return html.Div("Select a tab above.")
+
+
+def _render_harvester_fleet_view():
+    return render_harvester_fleet_view()
 
 
 # =============================================================================
@@ -198,6 +216,22 @@ def _render_rag_search_view():
 
                 dbc.Row([
                     dbc.Col([
+                        dbc.Label("Strategist Persona Lens", className="small text-muted mb-1 fw-bold text-info"),
+                        dbc.Select(
+                            id="rag-filter-strategist",
+                            options=[
+                                {"label": "🌐 Consensus (All Dealers & Research Houses)", "value": "all"},
+                                {"label": "👤 Kit Wei Zheng (Citi — SGD & MAS Monetary Policy)", "value": "citi_kit"},
+                                {"label": "👤 Jay Barry (J.P. Morgan — US Rates & Treasury Curve)", "value": "jpm_barry"},
+                                {"label": "👤 Alan Detmeister (UBS — US Inflation & CPI/PCE)", "value": "ubs_detmeister"},
+                                {"label": "👤 Lu Ting (Nomura — China Macro & Property)", "value": "nomura_lu"},
+                                {"label": "👤 Helen Qiao (BofA — Greater China & PBoC)", "value": "bofa_qiao"},
+                            ],
+                            value="all",
+                            size="sm",
+                        )
+                    ], width=3),
+                    dbc.Col([
                         dbc.Label("Region Filter", className="small text-muted mb-1"),
                         dbc.Select(
                             id="rag-filter-region",
@@ -212,7 +246,7 @@ def _render_rag_search_view():
                             value="All",
                             size="sm",
                         )
-                    ], width=4),
+                    ], width=3),
                     dbc.Col([
                         dbc.Label("Macro Topic Scope", className="small text-muted mb-1"),
                         dbc.Select(
@@ -228,7 +262,7 @@ def _render_rag_search_view():
                             value="All",
                             size="sm",
                         )
-                    ], width=4),
+                    ], width=3),
                     dbc.Col([
                         dbc.Label("Reranking Recency Half-Life", className="small text-muted mb-1"),
                         dbc.Select(
@@ -241,7 +275,7 @@ def _render_rag_search_view():
                             value="90",
                             size="sm",
                         )
-                    ], width=4),
+                    ], width=3),
                 ]),
             ])
         ], className="shadow-sm mb-4 border-0"),
@@ -291,9 +325,10 @@ def _render_rag_search_view():
     State("rag-filter-region", "value"),
     State("rag-filter-topic", "value"),
     State("rag-filter-halflife", "value"),
+    State("rag-filter-strategist", "value"),
     prevent_initial_call=False
 )
-def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str):
+def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str, strategist_id="all"):
     if not n_clicks:
         return html.Div([
             html.P("Enter a research query above or click a Quick Prompt to run 4-stage grounded RAG search.", className="text-muted text-center py-4 fs-6")
@@ -310,13 +345,14 @@ def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str
         pass
 
     try:
-        response = planner.execute_rag(query, top_sources=4)
+        response = planner.execute_rag(query, top_sources=4, strategist_id=strategist_id)
     except Exception as e:
         return dbc.Alert(f"RAG execution error: {e}", color="danger")
 
     # Build Plan Metadata Badge
     plan_info = response.execution_plan
     plan_badges = [
+        dbc.Badge(f"Strategist: {plan_info.get('strategist') or 'Consensus'}", color="warning", className="me-2 text-dark fw-bold"),
         dbc.Badge(f"Region: {plan_info.get('region') or 'Global'}", color="info", className="me-2"),
         dbc.Badge(f"Topic: {plan_info.get('topic') or 'Macro'}", color="secondary", className="me-2"),
         dbc.Badge(f"Candidates Filtered: {plan_info.get('candidate_pool_size', 0)}", color="dark", className="me-2"),
@@ -349,6 +385,53 @@ def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str
         ], className="mb-3 border-secondary border-opacity-25 shadow-sm")
         citation_cards.append(card)
 
+    # Recommended Institutional Data Feeds from Catalog
+    catalog_section = []
+    suggested_sources = plan_info.get("suggested_data_sources", [])
+    if suggested_sources:
+        source_cols = []
+        for s in suggested_sources:
+            auth_badge = (
+                dbc.Badge("Free / Public", color="success", className="small me-1")
+                if s.get("is_free")
+                else dbc.Badge(f"API Key: {s.get('auth_env', 'Required')}", color="warning", className="text-dark small me-1")
+            )
+            series_preview = ", ".join(s.get("key_series_or_endpoints", [])[:3])
+            source_card = dbc.Card([
+                dbc.CardHeader([
+                    html.Span(s["name"], className="fw-bold text-info"),
+                    html.Div([
+                        dbc.Badge(s["category"], color="secondary", className="me-1 small"),
+                        dbc.Badge(s["protocol"], color="dark", className="me-1 small"),
+                        auth_badge,
+                    ], className="float-end"),
+                ], className="py-2 bg-transparent"),
+                dbc.CardBody([
+                    html.P(s["description"][:140] + ("..." if len(s["description"]) > 140 else ""), className="small text-secondary mb-2"),
+                    html.Div([
+                        html.Small("Key Series: ", className="fw-bold text-muted me-1"),
+                        html.Small(series_preview, className="text-light font-monospace"),
+                    ]) if series_preview else html.Div(),
+                ], className="py-2"),
+            ], className="mb-2 shadow-sm border-secondary border-opacity-25 bg-dark bg-opacity-25")
+            source_cols.append(dbc.Col(source_card, width=6, className="mb-2"))
+
+        catalog_section = [
+            dbc.Card([
+                dbc.CardHeader([
+                    DashIconify(icon="carbon:data-volume", className="me-2 text-warning fs-5"),
+                    html.Span("Recommended Quantitative & Flow Data Feeds (Capula / MSF Catalog)", className="fw-bold text-light"),
+                ], className="py-2 bg-transparent border-bottom border-warning border-opacity-25"),
+                dbc.CardBody([
+                    html.P(
+                        "Complementary quantitative time series, microstructure flow feeds, and official regulatory data aligned with your query intent:",
+                        className="text-muted small mb-3"
+                    ),
+                    dbc.Row(source_cols),
+                ], className="py-3"),
+            ], className="shadow-sm mb-4 border-warning border-opacity-25 bg-dark bg-opacity-10")
+        ]
+
     return html.Div([
         # Execution Summary
         dbc.Card([
@@ -358,6 +441,9 @@ def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str
                 dcc.Markdown(response.answer_text, className="mb-0", style={"fontSize": "1.05rem", "lineHeight": "1.6"}),
             ])
         ], className="shadow-sm mb-4 border-primary border-opacity-25 bg-light bg-opacity-10"),
+
+        # Recommended Institutional Data Feeds from Catalog
+        *catalog_section,
 
         # Citation Cards Accordion
         html.H5("Grounded Research Citations & Source Evidence", className="fw-bold mb-3"),
@@ -415,7 +501,10 @@ def _render_sidecar_docs_view():
         ]),
 
         dcc.Loading(
-            html.Div(id="sidecar-doc-detail-container"),
+            html.Div(
+                id="sidecar-doc-detail-container",
+                children=render_sidecar_detail(first_doc_id) if first_doc_id else html.Div("Select a document above.", className="text-muted")
+            ),
             type="circle",
             color="#0d6efd",
         )
@@ -731,3 +820,209 @@ def _render_macro_themes_view():
         html.H5("Stream C: Dynamic Topical Clusters (1-Week Horizon)", className="fw-bold mb-3"),
         dbc.Row(cluster_cards),
     ])
+
+
+@callback(
+    Output("rag-query-input", "value"),
+    Input({"type": "preset-query-btn", "index": ALL}, "n_clicks"),
+    prevent_initial_call=True
+)
+def handle_preset_query(n_clicks_list):
+    ctx = callback_context
+    if not ctx.triggered or not any(n_clicks_list):
+        return no_update
+    import json
+    prop_id = ctx.triggered[0]["prop_id"].split(".")[0]
+    try:
+        button_id = json.loads(prop_id)
+        idx = button_id.get("index", 0)
+        preset_queries = [
+            "What is Goldman Sachs view on US core CPI inflation and shelter moderation?",
+            "What are dealer trade recommendations for yield curve steepeners?",
+            "What are Morgan Stanley signals on FX volatility and EUR/USD positioning?",
+            "China excess reserves and PBoC RRR policy outlook",
+        ]
+        if 0 <= idx < len(preset_queries):
+            return preset_queries[idx]
+    except Exception:
+        pass
+    return no_update
+
+
+# =============================================================================
+# SUB-VIEW 6: INSTITUTIONAL DATA CATALOG & MULTI-SOURCE EXPLORER
+# =============================================================================
+
+def _render_data_catalog_view():
+    summary = get_categories_summary()
+    total_sources = len(INSTITUTIONAL_DATA_CATALOG)
+
+    category_options = [{"label": f"🌐 All Sources ({total_sources})", "value": "ALL"}]
+    for cat in CatalogSourceCategory:
+        count = summary.get(cat, 0)
+        category_options.append({"label": f"{cat.value} ({count})", "value": cat.value})
+
+    return html.Div([
+        # Metric Stats Banner
+        dbc.Row([
+            dbc.Col([
+                dbc.Card([
+                    dbc.CardBody([
+                        html.H6("Total Catalog Feeds", className="text-muted small mb-1"),
+                        html.H3(f"{total_sources}", className="fw-bold text-primary mb-0"),
+                        html.Small("Institutional Standard", className="text-secondary"),
+                    ])
+                ], className="shadow-sm border-0 bg-dark bg-opacity-25 text-center")
+            ], width=3),
+            dbc.Col([
+                dbc.Card([
+                    dbc.CardBody([
+                        html.H6("Coverage Domains", className="text-muted small mb-1"),
+                        html.H3(f"{len(summary)}", className="fw-bold text-success mb-0"),
+                        html.Small("Macro, Curves, Flows, Filings", className="text-secondary"),
+                    ])
+                ], className="shadow-sm border-0 bg-dark bg-opacity-25 text-center")
+            ], width=3),
+            dbc.Col([
+                dbc.Card([
+                    dbc.CardBody([
+                        html.H6("Flows & Microstructure", className="text-muted small mb-1"),
+                        html.H3("14 Feeds", className="fw-bold text-warning mb-0"),
+                        html.Small("TGA, STRIPS, Auctions, COT, TIC", className="text-secondary"),
+                    ])
+                ], className="shadow-sm border-0 bg-dark bg-opacity-25 text-center")
+            ], width=3),
+            dbc.Col([
+                dbc.Card([
+                    dbc.CardBody([
+                        html.H6("Zero-Latency Routing", className="text-muted small mb-1"),
+                        html.H3("< 5 ms", className="fw-bold text-info mb-0"),
+                        html.Small("In-Memory Direct Cache", className="text-secondary"),
+                    ])
+                ], className="shadow-sm border-0 bg-dark bg-opacity-25 text-center")
+            ], width=3),
+        ], className="mb-4"),
+
+        # Controls & Filter Bar
+        dbc.Card([
+            dbc.CardBody([
+                html.H5("Explore Institutional Macro & Financial Feeds (Capula / MSF Catalog)", className="fw-bold mb-3"),
+                dbc.Row([
+                    dbc.Col([
+                        dbc.Input(
+                            id="catalog-search-input",
+                            type="text",
+                            placeholder="Filter by source name, keyword, asset class, or series (e.g. TGA, auctions, TIPS, CPI, €STR, 10-K)...",
+                            value="",
+                            className="form-control-lg",
+                        ),
+                    ], width=12, className="mb-3"),
+                ]),
+                html.Div([
+                    dbc.RadioItems(
+                        id="catalog-category-filter",
+                        options=category_options,
+                        value="ALL",
+                        inline=True,
+                        className="btn-group flex-wrap",
+                        inputClassName="btn-check",
+                        labelClassName="btn btn-outline-primary btn-sm me-1 mb-2",
+                        labelCheckedClassName="active",
+                    ),
+                ], className="d-flex flex-wrap align-items-center"),
+            ])
+        ], className="shadow-sm mb-4 border-0"),
+
+        # Catalog Cards Container
+        dcc.Loading(
+            html.Div(id="catalog-cards-container"),
+            type="circle",
+            color="#0d6efd",
+        ),
+    ])
+
+
+@callback(
+    Output("catalog-cards-container", "children"),
+    Input("catalog-category-filter", "value"),
+    Input("catalog-search-input", "value"),
+)
+def update_catalog_cards(selected_category, search_query):
+    cat_filter = None
+    if selected_category and selected_category != "ALL":
+        for cat in CatalogSourceCategory:
+            if cat.value == selected_category:
+                cat_filter = cat
+                break
+
+    entries = get_catalog_entries(category=cat_filter, query=search_query)
+
+    if not entries:
+        return dbc.Alert(
+            f"No institutional sources matched your filter criteria: '{search_query or selected_category}'. Try clearing search keywords.",
+            color="info",
+            className="my-3"
+        )
+
+    cards = []
+    for e in entries:
+        auth_badge = (
+            dbc.Badge("Free / Public Tier", color="success", className="me-1")
+            if e.is_free
+            else dbc.Badge(f"API Key: {e.auth_env or 'Required'}", color="warning", className="text-dark me-1")
+        )
+
+        series_pills = [
+            html.Span(s, className="badge bg-secondary bg-opacity-25 text-light me-1 mb-1 font-monospace", style={"fontSize": "0.78rem"})
+            for s in e.key_series_or_endpoints[:5]
+        ]
+
+        query_chips = [
+            html.Li(q, className="small text-muted mb-1")
+            for q in e.sample_queries[:2]
+        ]
+
+        card = dbc.Col(
+            dbc.Card([
+                dbc.CardHeader([
+                    html.Div([
+                        html.H5(e.name, className="fw-bold text-light mb-1"),
+                        html.Small(e.reliability_tier, className="text-muted fst-italic"),
+                    ]),
+                    html.Div([
+                        dbc.Badge(e.category.value, color="primary", className="me-1"),
+                        dbc.Badge(e.protocol.value, color="info", className="me-1"),
+                        dbc.Badge(e.cadence.value, color="dark", className="border border-secondary me-1"),
+                        auth_badge,
+                    ], className="mt-2 d-flex flex-wrap gap-1"),
+                ], className="py-2 bg-transparent border-bottom border-secondary border-opacity-25"),
+                dbc.CardBody([
+                    html.P(e.description, className="small text-secondary mb-3", style={"lineHeight": "1.5"}),
+                    html.Div([
+                        html.H6("Key Series & Microstructure Endpoints:", className="small fw-bold text-info mb-1"),
+                        html.Div(series_pills, className="d-flex flex-wrap mb-2"),
+                    ]) if series_pills else html.Div(),
+                    html.Div([
+                        html.H6("Sample Institutional Inquiries:", className="small fw-bold text-warning mb-1"),
+                        html.Ul(query_chips, className="ps-3 mb-0"),
+                    ]) if query_chips else html.Div(),
+                ], className="py-2 flex-grow-1"),
+                dbc.CardFooter([
+                    html.Div([
+                        html.Small(f"ID: {e.id}", className="text-muted font-monospace me-2"),
+                        html.A(
+                            [DashIconify(icon="akar-icons:link-out", className="me-1"), "Docs / Spec"],
+                            href=e.documentation_url if e.documentation_url.startswith("http") else "#",
+                            target="_blank" if e.documentation_url.startswith("http") else None,
+                            className="small text-primary text-decoration-none float-end",
+                        ) if e.documentation_url else html.Span(),
+                    ])
+                ], className="py-1 bg-transparent border-top border-secondary border-opacity-25"),
+            ], className="h-100 shadow-sm border-secondary border-opacity-25 bg-dark bg-opacity-10"),
+            width=6,
+            className="mb-4"
+        )
+        cards.append(card)
+
+    return dbc.Row(cards)
+

@@ -6,7 +6,10 @@ and manages automated ingestion into the RAG pipeline with end-to-end trace prop
 
 import logging
 from pathlib import Path
-from typing import Dict, List, Optional, Union, Any
+from typing import Dict, List, Optional, Union, Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.rag.pipeline import RAGPipeline
 
 from src.rag.tracing.tracer import RAGTracer, RAGJobTrace
 from src.rag.audit.audit_logger import ExternalSourceAuditLogger
@@ -14,7 +17,6 @@ from src.rag.ingestion.manifest_store import ManifestStore
 from src.rag.ingestion.rules_engine import HarvesterRulesEngine
 from src.rag.ingestion.portal_auth import PortalAuthManager
 from src.rag.ingestion.harvesters import get_harvester, BasePortalHarvester
-from src.rag.pipeline import RAGPipeline
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +35,7 @@ class HarvestManager:
         manifest_store: Optional[ManifestStore] = None,
         audit_logger: Optional[ExternalSourceAuditLogger] = None,
         tracer: Optional[RAGTracer] = None,
-        pipeline: Optional[RAGPipeline] = None,
+        pipeline: Optional[Any] = None,
         harvester_factory: Optional[Any] = None,
     ):
         self.auth_manager = auth_manager or PortalAuthManager()
@@ -41,7 +43,11 @@ class HarvestManager:
         self.manifest_store = manifest_store or ManifestStore()
         self.audit_logger = audit_logger or ExternalSourceAuditLogger()
         self.tracer = tracer or RAGTracer()
-        self.pipeline = pipeline or RAGPipeline(tracer=self.tracer)
+        if pipeline is not None:
+            self.pipeline = pipeline
+        else:
+            from src.rag.pipeline import RAGPipeline
+            self.pipeline = RAGPipeline(tracer=self.tracer)
         self.harvester_factory = harvester_factory or get_harvester
 
     def run_harvest(
