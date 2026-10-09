@@ -521,7 +521,7 @@ def _create_roll_monitor_layout():
                     dbc.Col(
                         [
                             html.Label("Roll Tenor"),
-                            dbc.Select(id="ql-roll-roll", options=[{"label": t, "value": t} for t in ["TN", "ON", "SN", "1W"]], value="TN"),
+                            dbc.Select(id="ql-roll-roll", options=[{"label": t, "value": t} for t in ["TN", "ON", "SN", "1W", "1M"]], value="TN"),
                         ],
                         md=3,
                     ),
@@ -625,7 +625,7 @@ def run_curve_builder(n_clicks, ccy, interp_label, data_source, manual_rows):
     State("ql-fwd-turns", "value"),
     State("ql-fwd-spot-shock", "value"),
     State("ql-fwd-rate-shock", "value"),
-    prevent_initial_call=False,
+    prevent_initial_call=True,
 )
 def run_fwd_scan(n_clicks, pair, imply, turns, spot_shock, rate_shock):
     try:
@@ -670,6 +670,17 @@ def run_fwd_scan(n_clicks, pair, imply, turns, spot_shock, rate_shock):
 )
 def run_options_pricer(n_clicks, spot, strike, opt_type, exercise, expiry, vol, rf, div, vol_source, surface_data):
     try:
+        if not spot or float(spot) <= 0:
+            return dbc.Alert("Spot price must be strictly positive (> 0).", color="warning")
+        if not strike or float(strike) <= 0:
+            return dbc.Alert("Strike price must be strictly positive (> 0).", color="warning")
+        if vol is not None and float(vol) <= 0:
+            return dbc.Alert("Volatility must be strictly positive (> 0).", color="warning")
+        from datetime import date
+        if expiry:
+            exp_d = date.fromisoformat(str(expiry)[:10])
+            if exp_d <= date.today():
+                return dbc.Alert("Option expiry date must be strictly after valuation date (today).", color="warning")
         service_res = quantlib_service.price_vanilla_option(
             spot, strike, opt_type, exercise, expiry, vol, rf, div, vol_source, surface_data
         )
@@ -724,6 +735,12 @@ def fetch_vol_surface(n_clicks, pair, tenor, spot, expiry, rf, div, include_10d)
 )
 def solve_implied_vol(n_clicks, market_price, spot, strike, expiry, opt_type, rf):
     try:
+        if not market_price or float(market_price) <= 0:
+            return dbc.Alert("Market option price must be strictly positive (> 0) to solve IV.", color="warning")
+        if not spot or float(spot) <= 0:
+            return dbc.Alert("Spot price must be strictly positive (> 0).", color="warning")
+        if not strike or float(strike) <= 0:
+            return dbc.Alert("Strike price must be strictly positive (> 0).", color="warning")
         res = quantlib_service.solve_implied_vol(market_price, spot, strike, expiry, opt_type, rf)
         if not res.get("success"):
             return dbc.Alert(res.get("msg", "IV solve failed."), color=res.get("kind", "danger"))
@@ -738,7 +755,7 @@ def solve_implied_vol(n_clicks, market_price, spot, strike, expiry, opt_type, rf
     Output("ql-xpair-fig", "figure"),
     Input("ql-xpair-scan-btn", "n_clicks"),
     State("ql-xpair-pairs", "value"),
-    prevent_initial_call=False,
+    prevent_initial_call=True,
 )
 def run_cross_pair_callback(n_clicks, pairs_text):
     try:
@@ -785,11 +802,18 @@ def run_cross_pair_callback(n_clicks, pairs_text):
     State("ql-roll-target", "value"),
     State("ql-roll-roll", "value"),
     State("ql-roll-lookback", "value"),
-    prevent_initial_call=False,
+    prevent_initial_call=True,
 )
 def run_roll_monitor(n_clicks, pair, target, roll, lookback):
     try:
-        res = quantlib_service.run_roll_monitor_backend(pair, target, roll, lookback)
+        import importlib
+        import src.strategies.fwdscanner as _fwd_mod
+        importlib.reload(_fwd_mod)
+        import src.analytics.engines.roll_monitor_engine as _rme_mod
+        importlib.reload(_rme_mod)
+        import src.analytics.engines.quantlib_dash_engine as _qe_mod
+        importlib.reload(_qe_mod)
+        res = _qe_mod.run_roll_monitor_backend(pair, target, roll, lookback)
         if not res.get("success"):
             return dbc.Alert(res.get("msg", "Roll monitor failed."), color="warning"), no_update, no_update, no_update, no_update
         summary = dbc.Alert(
