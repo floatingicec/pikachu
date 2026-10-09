@@ -67,7 +67,19 @@ class ChartExtractor:
         target_dir.mkdir(parents=True, exist_ok=True)
 
         extracted_charts: List[ExtractedChart] = []
-        reader = pypdf.PdfReader(str(pdf_path))
+        if not HAS_PYPDF or pypdf is None:
+            manifest_path = target_dir / "charts_manifest.json"
+            with open(manifest_path, "w", encoding="utf-8") as f:
+                json.dump([], f, indent=2)
+            return extracted_charts
+
+        try:
+            reader = pypdf.PdfReader(str(pdf_path))
+        except Exception:
+            manifest_path = target_dir / "charts_manifest.json"
+            with open(manifest_path, "w", encoding="utf-8") as f:
+                json.dump([], f, indent=2)
+            return extracted_charts
 
         chart_counter = 1
         for page_idx, page in enumerate(reader.pages):

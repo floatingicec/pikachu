@@ -322,8 +322,12 @@ class RAGTracer:
         query += " ORDER BY start_time DESC LIMIT ?"
         params.append(limit)
 
-        with duckdb.connect(str(self.db_path), read_only=True) as con:
-            rows = con.execute(query, params).fetchall()
+        try:
+            with duckdb.connect(str(self.db_path), read_only=True) as con:
+                rows = con.execute(query, params).fetchall()
+        except duckdb.ConnectionException:
+            with duckdb.connect(str(self.db_path)) as con:
+                rows = con.execute(query, params).fetchall()
 
         results = []
         for r in rows:
@@ -351,8 +355,12 @@ class RAGTracer:
             WHERE trace_id = ?
             ORDER BY start_time ASC
         """
-        with duckdb.connect(str(self.db_path), read_only=True) as con:
-            rows = con.execute(query, [trace_id]).fetchall()
+        try:
+            with duckdb.connect(str(self.db_path), read_only=True) as con:
+                rows = con.execute(query, [trace_id]).fetchall()
+        except duckdb.ConnectionException:
+            with duckdb.connect(str(self.db_path)) as con:
+                rows = con.execute(query, [trace_id]).fetchall()
 
         results = []
         for r in rows:
