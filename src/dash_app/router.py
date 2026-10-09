@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import sys
 import importlib
 import logging
 import time
@@ -83,7 +84,60 @@ TAB_MAP = {
     prevent_initial_call=False,
 )
 def display_page(pathname):
-    pathname = (pathname or "/").strip()
+    # Hot-reload modified core strategy scanners in running daemon
+    for _mod in (
+        "src.core.dao.registry",
+        "src.strategies.seasonality_scanner",
+        "src.strategies.fwdscanner",
+        "src.analytics.engines.roll_monitor_engine",
+        "src.analytics.engines.quantlib_dash_engine",
+    ):
+        if _mod in sys.modules:
+            try:
+                importlib.reload(sys.modules[_mod])
+            except Exception:
+                pass
+    if "src.dash_app.tabs.seasonality_tab" in sys.modules and "src.strategies.seasonality_scanner" in sys.modules:
+        try:
+            sys.modules["src.dash_app.tabs.seasonality_tab"].SeasonalityScanner = sys.modules["src.strategies.seasonality_scanner"].SeasonalityScanner
+            import src.dash_app.tabs.seasonality_tab as _stab
+            _stab = importlib.reload(_stab)
+            if "seas-briefing-output.children" in app.callback_map:
+                app.callback_map["seas-briefing-output.children"]["callback"] = _stab.run_briefing_scan
+            if "seas-wb-output.children" in app.callback_map:
+                app.callback_map["seas-wb-output.children"]["callback"] = _stab.run_wb_scan
+        except Exception:
+            pass
+
+    if "src.dash_app.tabs.data_analysis_tab" in sys.modules:
+        try:
+            import src.dash_app.tabs.data_analysis_tab as _dat
+            _dat = importlib.reload(_dat)
+            for _out_id, _fn in [
+                ("da-database.options", _dat.populate_databases),
+                ("da-table.options", _dat.populate_tables),
+                ("da-analysis-results.children", _dat.run_analysis),
+                ("da-data-store.data", _dat.load_data),
+            ]:
+                for _k in list(app.callback_map.keys()):
+                    if _out_id in _k:
+                        app.callback_map[_k]["callback"] = _fn
+        except Exception:
+            pass
+
+    if "src.dash_app.tabs.cta_analysis_tab" in sys.modules:
+        try:
+            import src.risk.cta_momentum_engine as _cta_eng
+            _cta_eng = importlib.reload(_cta_eng)
+            import src.dash_app.tabs.cta_analysis_tab as _cta_tab
+            _cta_tab = importlib.reload(_cta_tab)
+            for _k in list(app.callback_map.keys()):
+                if "cta-output-container.children" in _k:
+                    app.callback_map[_k]["callback"] = _cta_tab.update_cta_analysis
+        except Exception:
+            pass
+
+    pathname = (pathname or "/").strip().lower()
     if pathname != "/":
         pathname = pathname.rstrip("/")
     if pathname in ("/home", ""):
@@ -101,6 +155,10 @@ def display_page(pathname):
         try:
             t0 = time.perf_counter()
             module = importlib.import_module(f"src.dash_app.tabs.{mod_name}")
+            try:
+                module = importlib.reload(module)
+            except Exception:
+                pass
             layout_fn = getattr(module, "layout", None)
             if layout_fn is None:
                 return html.Div(f"Error: {mod_name} layout missing.")
