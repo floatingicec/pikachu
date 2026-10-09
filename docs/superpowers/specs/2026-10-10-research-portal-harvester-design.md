@@ -333,21 +333,72 @@ class ExternalSourceAuditEvent:
 
 ---
 
-### 5. Automated Pipeline Triggering (`src/rag/ingestion/harvest_manager.py`)
+### 5. End-to-End RAG Job Tracing Subsystem (`src/rag/tracing/`)
 
-When `harvest_manager.run_all(auto_ingest=True)` runs:
-1. Iterates over active portals in `config/harvester_rules.yaml`.
-2. Verifies session validity using `PortalAuthManager`.
-3. Downloads all matching new research PDFs to `data/raw_research/{portal}/`.
-4. Updates `data/raw_research/.manifest.json`.
-5. For each downloaded PDF:
-   - Calls `RAGPipeline.ingest_pdf(pdf_path)`.
-   - Logs `PIPELINE_INGESTION` event with chunks count, extracted trades, and sidecar path.
-6. Returns consolidated harvest report summary.
+To provide complete observability into what each RAG job executes (from research download to Docling parsing, trade normalization, vector indexing, and synthesis), an end-to-end distributed-style tracing subsystem is introduced.
+
+#### Trace & Span Data Models (`src/rag/tracing/tracer.py`)
+```python
+@dataclass
+class TraceSpan:
+    span_id: str                      # UUID4
+    span_name: str                    # e.g. "source_acquisition", "docling_parse", "trade_normalization", "vector_indexing", "sidecar_generation"
+    status: str                       # "SUCCESS" | "FAILED" | "SKIPPED"
+    start_time: str                   # ISO 8601 UTC
+    end_time: str                     # ISO 8601 UTC
+    duration_ms: float                # Milliseconds elapsed
+    input_summary: Dict[str, Any]     # Summary of inputs (e.g. file size, page count)
+    output_summary: Dict[str, Any]    # Summary of results (e.g. chunks extracted, trades normalized)
+    error_message: Optional[str] = None
+    stack_trace: Optional[str] = None
+
+@dataclass
+class RAGJobTrace:
+    trace_id: str                     # UUID4
+    job_type: str                     # "HARVEST_RUN" | "PDF_INGESTION" | "BATCH_INGEST" | "HYBRID_QUERY"
+    source: str                       # "jpmm" | "citi" | "gs" | "local_upload"
+    doc_id: Optional[str]             # Unique document identifier if applicable
+    status: str                       # "RUNNING" | "SUCCESS" | "FAILED"
+    start_time: str                   # ISO 8601 UTC
+    end_time: Optional[str]           # ISO 8601 UTC
+    duration_ms: Optional[float]      # Total job duration in milliseconds
+    initiator: str                    # "DASH_UI" | "CLI" | "TASK_WORKER" | "COPILOT"
+    spans: List[TraceSpan]            # Ordered sequence of execution steps
+    artifacts_created: List[str]      # Paths to raw PDF, markdown, sidecars, database entries
+```
+
+#### Lifecycle Spans for a Standard Research Ingestion Job
+1. `span:source_acquisition`: Captures download URL/stream, byte size, duration, and SHA-256 hash.
+2. `span:document_parsing`: Captures Docling parser metrics — page count, markdown characters extracted, tables count, figure images extracted.
+3. `span:schema_extraction`: Captures `ReportExtractor` results — dealer identification, publication date, authors detected, central bank policy tone.
+4. `span:trade_normalization`: Captures `TradeNormalizer` execution — count of raw trade ideas, parsed trade assets, formula evaluations (FX outrights, Garman-Kohlhagen options, IRS swaps) via Unified DAO, and abstention reasons if rejected.
+5. `span:vector_embedding_indexing`: Captures `VectorIndex` operations — chunk count generated, embedding model latency, DuckDB rows inserted.
+6. `span:sidecar_generation`: Captures `SidecarStore` output — final JSON payload size and filesystem location (`data/processed/{doc_id}/sidecar.json`).
+
+#### Dual-Sink Persistence
+* **JSONL Stream**: `data/logs/rag_job_traces.jsonl` (Append-only newline-delimited JSON).
+* **DuckDB Table**: `rag_job_traces` and `rag_trace_spans` in `data/db/research_rag.duckdb`.
+* **Sidecar Metadata Link**: Every generated `sidecar.json` contains `"trace_id": "<uuid>"`, enabling instant bi-directional correlation between any research artifact and its execution trace.
 
 ---
 
-### 6. Dash UI Integration (`src/dash_app/tabs/research_rag_tab.py`)
+### 6. Automated Pipeline Triggering (`src/rag/ingestion/harvest_manager.py`)
+
+When `harvest_manager.run_all(auto_ingest=True)` runs:
+1. Opens an active `RAGJobTrace` (`job_type="HARVEST_RUN"`).
+2. Iterates over active portals in `config/harvester_rules.yaml`.
+3. Verifies session validity using `PortalAuthManager`.
+4. Downloads all matching new research PDFs to `data/raw_research/{portal}/`.
+5. Updates `data/raw_research/.manifest.json`.
+6. For each downloaded PDF:
+   - Starts child trace (`job_type="PDF_INGESTION"`).
+   - Calls `RAGPipeline.ingest_pdf(pdf_path, trace=child_trace)`.
+   - Records child spans for parsing, trade extraction, vector store indexing, and sidecars.
+7. Closes traces and flushes records to DuckDB and JSONL.
+
+---
+
+### 7. Dash UI Integration (`src/dash_app/tabs/research_rag_tab.py`)
 
 We add Subtab 7: `📡 Research Harvester Fleet` to the RAG tab:
 
@@ -364,8 +415,12 @@ We add Subtab 7: `📡 Research Harvester Fleet` to the RAG tab:
      * `[▶️ Run Harvester Fleet Now]`
    * Auto-Ingest Toggle: `[✓ Auto-Ingest into Vector Store & Sidecars]`
 2. **Recent Downloads & Ingestion Blotter**:
-   * Table displaying: Date, Dealer, Title, Authors, PDF Link, Indexed Chunks, Extracted Trades, Sidecar Status.
-3. **External Source Audit & Debug Console**:
+   * Table displaying: Date, Dealer, Title, Authors, PDF Link, Indexed Chunks, Extracted Trades, Sidecar Status, and `Trace ID` badge.
+3. **Execution Waterfall & Job Trace Explorer**:
+   * Visual timeline / waterfall cards showing each RAG job and its elapsed child spans:
+     `[Source: 1.2s] ➔ [Docling Parse: 4.8s] ➔ [Trades: 0.3s] ➔ [Vector Index: 1.1s] ➔ [Sidecar: 0.1s]`.
+   * Expandable modal to inspect granular span inputs, outputs, chunk counts, and error diagnostics.
+4. **External Source Audit & Debug Console**:
    * Interactive search & filter for external audit logs (by Source: All/JPMM/Citi/GS/FRED, by Status: All/Success/Error).
    * Real-time refresh button and expandable JSON inspection modal for reviewing raw request headers, cookies, download metrics, and error stack traces.
 
