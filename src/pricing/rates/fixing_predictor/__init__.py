@@ -1,0 +1,51 @@
+"""
+APAC Rates Real-Time Fixing Predictor Suite.
+Comprehensive intraday forecasting engine for:
+- Hong Kong HIBOR (Overnight & 1M)
+- Singapore SORA (Overnight)
+- Thailand THOR (Overnight Repo)
+"""
+
+from src.pricing.rates.fixing_predictor.types import (
+    BenchmarkId,
+    FixingMechanism,
+    DataSourceType,
+    MarketObservation,
+    TradePrint,
+    BenchmarkSpec,
+    BENCHMARK_SPECS,
+    PredictionResult,
+)
+from src.pricing.rates.fixing_predictor.dao import UnifiedFixingDAO
+from src.pricing.rates.fixing_predictor.dao_market_data import FixingMarketDataAdapter
+from src.pricing.rates.fixing_predictor.stage1_anchor import (
+    EconometricAnchorModel,
+    compute_cip_implied_rate,
+)
+from src.pricing.rates.fixing_predictor.stage2_residual import MicrostructureResidualPredictor
+from src.pricing.rates.fixing_predictor.stage3_bayesian import BayesianIntradayFilter
+from src.pricing.rates.fixing_predictor.predictor import RealTimeFixingPredictor
+from src.pricing.rates.fixing_predictor.backtester import (
+    FixingBacktester,
+    BacktestSummaryMetrics,
+)
+
+__all__ = [
+    "BenchmarkId",
+    "FixingMechanism",
+    "DataSourceType",
+    "MarketObservation",
+    "TradePrint",
+    "BenchmarkSpec",
+    "BENCHMARK_SPECS",
+    "PredictionResult",
+    "UnifiedFixingDAO",
+    "FixingMarketDataAdapter",
+    "EconometricAnchorModel",
+    "compute_cip_implied_rate",
+    "MicrostructureResidualPredictor",
+    "BayesianIntradayFilter",
+    "RealTimeFixingPredictor",
+    "FixingBacktester",
+    "BacktestSummaryMetrics",
+]
