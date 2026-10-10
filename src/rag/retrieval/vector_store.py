@@ -27,6 +27,7 @@ class IndexedChunk:
     region: str
     topic: str
     content: str
+    author: Optional[str] = "Research Team"
     embedding: Optional[List[float]] = None
     metadata_json: Optional[str] = None
 
@@ -36,11 +37,15 @@ class VectorIndex:
     Manages embedded chunk storage and similarity search.
     """
 
-    def __init__(self, db_path: Optional[Path] = None):
+    def __init__(self, db_path: Optional[Path] = None, read_only: bool = False):
         self.db_path = db_path or Path("data/db/research_rag.duckdb")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = duckdb.connect(str(self.db_path))
-        self._init_schema()
+        try:
+            self.conn = duckdb.connect(str(self.db_path), read_only=read_only)
+            if not read_only:
+                self._init_schema()
+        except duckdb.IOException:
+            self.conn = duckdb.connect(str(self.db_path), read_only=True)
 
     def _init_schema(self):
         """Initializes tables for documents and chunks."""
@@ -53,6 +58,7 @@ class VectorIndex:
                 region VARCHAR,
                 topic VARCHAR,
                 content TEXT,
+                author VARCHAR DEFAULT 'Research Team',
                 metadata_json TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id);
@@ -60,14 +66,19 @@ class VectorIndex:
             CREATE INDEX IF NOT EXISTS idx_chunks_topic ON chunks(topic);
             CREATE INDEX IF NOT EXISTS idx_chunks_region ON chunks(region);
         """)
+        # Safe migration if table already exists without author column
+        try:
+            self.conn.execute("ALTER TABLE chunks ADD COLUMN author VARCHAR DEFAULT 'Research Team';")
+        except Exception:
+            pass
 
     def insert_chunks(self, chunks: List[IndexedChunk]):
         """Batch inserts document chunks into the store."""
         for c in chunks:
             self.conn.execute("""
                 INSERT OR REPLACE INTO chunks (
-                    chunk_id, doc_id, source, publication_date, region, topic, content, metadata_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    chunk_id, doc_id, source, publication_date, region, topic, content, author, metadata_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 c.chunk_id,
                 c.doc_id,
@@ -76,10 +87,19 @@ class VectorIndex:
                 c.region,
                 c.topic,
                 c.content,
+                c.author or "Research Team",
                 c.metadata_json or "{}"
             ))
 
-    def search_keyword(self, query: str, top_k: int = 50, region: Optional[str] = None, topic: Optional[str] = None) -> List[Dict[str, Any]]:
+    def search_keyword(
+        self,
+        query: str,
+        top_k: int = 50,
+        region: Optional[str] = None,
+        topic: Optional[str] = None,
+        author: Optional[str] = None,
+        source: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         """
         Executes fast lexical search with relevance ranking, filtering out common stopwords.
         """
@@ -98,10 +118,16 @@ class VectorIndex:
         if topic and topic != "Macro":
             where_clauses.append("topic = ?")
             params.append(topic)
+        if author:
+            where_clauses.append("(LOWER(author) LIKE ? OR LOWER(content) LIKE ?)")
+            params.extend([f"%{author.lower()}%", f"%{author.lower()}%"])
+        if source:
+            where_clauses.append("LOWER(source) LIKE ?")
+            params.append(f"%{source.lower()}%")
 
         where_stmt = " AND ".join(where_clauses)
         sql = f"""
-            SELECT chunk_id, doc_id, source, publication_date, region, topic, content, metadata_json
+            SELECT chunk_id, doc_id, source, publication_date, region, topic, content, metadata_json, author
             FROM chunks
             WHERE {where_stmt}
             LIMIT {top_k}
@@ -129,6 +155,7 @@ class VectorIndex:
                 "topic": row[5],
                 "content": row[6],
                 "metadata": meta_dict,
+                "author": row[8] if len(row) > 8 else "Research Team",
             })
         return results
 

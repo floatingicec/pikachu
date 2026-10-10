@@ -55,12 +55,21 @@ class HybridSearchEngine:
         top_k: int = 50,
         region: Optional[str] = None,
         topic: Optional[str] = None,
+        author: Optional[str] = None,
+        source: Optional[str] = None,
     ) -> List[SearchResult]:
         """
         Executes dense and sparse searches, then fuses results via RRF.
         """
-        # 1. Sparse search
-        sparse_hits = self.vector_index.search_keyword(query, top_k=top_k * 2, region=region, topic=topic)
+        # 1. Sparse search with author/source filters
+        sparse_hits = self.vector_index.search_keyword(
+            query,
+            top_k=top_k * 2,
+            region=region,
+            topic=topic,
+            author=author,
+            source=source,
+        )
 
         # 2. Dense similarity approximation (lexical overlap + tf-idf scoring)
         query_words = set(query.lower().split())

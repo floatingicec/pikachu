@@ -10,6 +10,7 @@ Implements Two-Stage Retrieval -> Multimodal Zoom:
 
 import os
 import sys
+import logging
 import numpy as np
 import pandas as pd
 from typing import List, Dict, Any, Tuple, Optional
@@ -19,6 +20,8 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 import requests
 import json
+
+logger = logging.getLogger(__name__)
 
 # Ensure project root is in path
 sys.path.append('U:/PythonN')
@@ -76,7 +79,7 @@ class HybridRAGEngine:
                     })
             return True
         except Exception as e:
-            print(f"Failed to ingest PDF {filename}: {e}", file=sys.stderr)
+            logger.error("Failed to ingest PDF %s: %s", filename, e)
             return False
             
     def build_index(self):
@@ -123,7 +126,7 @@ class HybridRAGEngine:
             pil_img.save(save_path, "PNG")
             return save_path
         except Exception as e:
-            print(f"Failed to render page image: {e}", file=sys.stderr)
+            logger.error("Failed to render page image: %s", e)
             return None
 
     def query_multimodal_api(self, query: str, retrieved_page: Dict[str, Any], api_key: str) -> str:

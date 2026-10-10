@@ -23,6 +23,13 @@ from .hawk_dove import (
     PolicyNextMove,
 )
 
+from .data_catalog import (
+    CatalogSourceCategory,
+    AccessProtocol,
+    UpdateCadence,
+    DataCatalogEntry,
+)
+
 __all__ = [
     "StrictDealerExtraction",
     "StrictSectionSummary",
@@ -41,4 +48,8 @@ __all__ = [
     "PolicyBias",
     "PolicyPace",
     "PolicyNextMove",
+    "CatalogSourceCategory",
+    "AccessProtocol",
+    "UpdateCadence",
+    "DataCatalogEntry",
 ]

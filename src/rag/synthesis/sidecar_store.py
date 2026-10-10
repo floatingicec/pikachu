@@ -48,6 +48,14 @@ class SidecarStore:
             if doc_name_or_id in sidecar_file.name or doc_name_or_id in sidecar_file.parent.name:
                 with open(sidecar_file, "r", encoding="utf-8") as f:
                     return json.load(f)
+            try:
+                with open(sidecar_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    meta = data.get("metadata", {})
+                    if meta.get("doc_id") == doc_name_or_id or meta.get("doc_name") == doc_name_or_id:
+                        return data
+            except Exception:
+                continue
         return None
 
     def save_sidecar(self, doc_name: str, sidecar_data: Dict[str, Any]) -> str:

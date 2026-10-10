@@ -84,6 +84,14 @@ class MetadataBuilder:
     @staticmethod
     def extract_authors(text: str, filename: str) -> str:
         """Extracts primary authors formatted as 'Smith' or 'Smith, et al.'."""
+        # 1. Check known strategist profiles
+        from src.rag.schemas.strategists import STRATEGIST_REGISTRY
+        combined = f"{filename} {text[:2000]}".lower()
+        for prof in STRATEGIST_REGISTRY.values():
+            for alias in prof.aliases:
+                if alias.lower() in combined:
+                    return prof.name
+
         # Check filename for author pattern e.g. (Abecasis_Hill)
         match_fn = re.search(r'\(([^)]+)\)', filename)
         if match_fn:
