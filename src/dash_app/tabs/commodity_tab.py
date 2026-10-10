@@ -1,10 +1,21 @@
 
 def _default_commodity_curve_fig(commodity="WTI"):
-    months = ["M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10", "M11", "M12"]
-    prices = [75.50 - i * 0.35 + np.sin(i)*0.1 for i in range(len(months))]
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=months, y=prices, mode='lines+markers', name=f'{commodity} Curve', line=dict(width=3, color='#4361ee'), marker=dict(size=8, color='#00d4ff')))
-    fig.update_layout(title=f'{commodity} Futures Term Structure', xaxis_title='Contract Month', yaxis_title='Price ($/bbl)', template='plotly_dark')
+    fig.update_layout(
+        title=f"{commodity} Futures Term Structure",
+        xaxis_title="Contract Month",
+        yaxis_title="Price ($/bbl)",
+        template="plotly_dark",
+        annotations=[
+            dict(
+                text="Loading live futures term structure from Unified DAO...",
+                xref="paper",
+                yref="paper",
+                showarrow=False,
+                font=dict(color="#a0aec0", size=13),
+            )
+        ]
+    )
     return fig
 
 
@@ -78,7 +89,8 @@ def layout():
             dbc.Tab(label='📊 Fundamentals', tab_id='tab-fundamentals'),
             dbc.Tab(label='✨ Precious Metals', tab_id='tab-precious'),
             dbc.Tab(label='\U0001fae7 Gold Bubble', tab_id='tab-bubble'),
-            dbc.Tab(label='🧭 Dislocations', tab_id='tab-dislocations')
+            dbc.Tab(label='🧭 Dislocations', tab_id='tab-dislocations'),
+            dbc.Tab(label='📑 CFTC COT Positioning', tab_id='tab-cot')
         ], id='commodity-tabs', active_tab='tab-curves'),
         html.Div(id='commodity-tab-content', className='mt-4', children=render_commodity_content('tab-curves'))
     ])
@@ -87,12 +99,26 @@ def layout():
 @app.callback(Output('commodity-tab-content', 'children'), [Input('commodity-tabs', 'active_tab')])
 def render_commodity_content(active_tab):
     if active_tab == 'tab-curves':
-        months = ["M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10", "M11", "M12"]
-        prices = [75.50 - i * 0.35 + np.sin(i)*0.1 for i in range(len(months))]
-        init_f = _default_commodity_curve_fig('WTI')
-        init_m = html.Div([dbc.Card(dbc.CardBody([html.H6('Curve Structure', className='card-subtitle'), html.H4('Backwardation', className='card-title text-primary')]), className='mb-2'), dbc.Card(dbc.CardBody([html.H6('3M Ann. Roll Yield', className='card-subtitle'), html.H4('+4.25%', className='card-title text-success'), html.Small('Positive Carry')]))])
-        init_t = dash_table.DataTable(data=[{"Contract": m, "Price": round(p, 2)} for m, p in zip(months, prices)], columns=[{'name': i, 'id': i} for i in ['Contract', 'Price']], style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'}, style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'})
-        return html.Div([html.H4('📈 Futures Curve Structure'), dbc.Row([dbc.Col([html.Label('Select Commodity'), dcc.Dropdown(id='commodity-curves-select', options=[{'label': c, 'value': c} for c in ['WTI', 'Brent', 'Gold', 'Silver', 'Copper', 'Natural Gas', 'Corn', 'Soybeans']], value='WTI', className='text-light mb-4'), html.Div(init_m, id='commodity-curves-metrics'), html.Div(init_t, id='commodity-curves-table', className='mt-3')], md=4), dbc.Col([dcc.Graph(id='commodity-curves-chart', figure=init_f)], md=8)])])
+        init_m, init_t, init_f = update_curves('WTI')
+        return html.Div([
+            html.H4('📈 Futures Curve Structure'),
+            dbc.Row([
+                dbc.Col([
+                    html.Label('Select Commodity'),
+                    dcc.Dropdown(
+                        id='commodity-curves-select',
+                        options=[{'label': c, 'value': c} for c in ['WTI', 'Brent', 'Gold', 'Silver', 'Copper', 'Natural Gas', 'Corn', 'Soybeans']],
+                        value='WTI',
+                        className='text-light mb-4',
+                    ),
+                    html.Div(init_m, id='commodity-curves-metrics'),
+                    html.Div(init_t, id='commodity-curves-table', className='mt-3'),
+                ], md=4),
+                dbc.Col([
+                    dcc.Graph(id='commodity-curves-chart', figure=init_f),
+                ], md=8),
+            ]),
+        ])
     elif active_tab == 'tab-agriquant':
         return html.Div([html.H4('?? AgriQuant Weather & Agricultural Futures Intelligence'), html.P('Predict price moves 48-72 hours early across OJ, Coffee, Cocoa, Sugar, Corn, and Wheat using satellite weather metrics.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Agricultural Commodity'), dcc.Dropdown(id='agri-select', options=[{'label': 'Corn (C 1 Index)', 'value': 'Corn'}, {'label': 'Soybeans (S 1 Index)', 'value': 'Soybeans'}, {'label': 'Wheat (W 1 Index)', 'value': 'Wheat'}, {'label': 'Coffee (KC1 Curncy)', 'value': 'Coffee'}, {'label': 'Cocoa (CC1 Curncy)', 'value': 'Cocoa'}, {'label': 'Sugar (SB1 Curncy)', 'value': 'Sugar'}], value='Corn', className='text-light mb-3'), dbc.Button('Run Weather & Crop Forecast', id='agri-btn', color='primary', className='w-100 mb-3')], md=4), dbc.Col([dcc.Loading(html.Div(id='agri-output'))], md=8)])])
     elif active_tab == 'tab-spreads':
@@ -105,6 +131,13 @@ def render_commodity_content(active_tab):
         return html.Div([html.H4('\U0001fae7 Gold LPPLS Bubble Monitor'), html.P('BNP-inspired Phase 1 proxy: rolling acceleration, trend extension, and volatility-adjusted bubble confidence.', className='text-muted'), dbc.Row([dbc.Col([html.Label('History (days)'), dcc.Slider(id='commodity-bubble-history', min=252, max=1500, value=900, step=50, className='mb-3')], md=6), dbc.Col([html.Label('Bubble window'), dcc.Slider(id='commodity-bubble-window', min=63, max=252, value=126, step=10, className='mb-3')], md=6)]), html.Div(id='commodity-bubble-content')])
     elif active_tab == 'tab-dislocations':
         return html.Div([html.H4('🧭 Commodity Dislocation Monitor'), html.P('Latest relative-value z-scores across available gold, silver, copper, WTI, and Brent inputs.', className='text-muted'), html.Label('Z-score lookback'), dcc.Slider(id='commodity-dislocation-lookback', min=63, max=500, value=252, step=20, className='mb-4'), html.Div(id='commodity-dislocation-content')])
+    elif active_tab == 'tab-cot':
+        from src.dash_app.tabs.pikachu_pretrade_tabs import _create_positioning_layout
+        return html.Div([
+            html.H4('📑 Commodity CFTC Disaggregated COT Positioning & Sentiment'),
+            html.P('Commercial vs Managed Money Net Speculative Positioning across Energy, Metals, and Ags.', className='text-muted'),
+            _create_positioning_layout()
+        ])
 
 @app.callback(
     [Output('commodity-curves-metrics', 'children'), Output('commodity-curves-table', 'children'), Output('commodity-curves-chart', 'figure')],
@@ -121,12 +154,25 @@ def update_curves(commodity):
     except Exception:
         # Fallback to standard baseline futures term structure
         months = ["M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10", "M11", "M12"]
-        base_px = 75.50 if commodity == "WTI" else (80.20 if commodity == "Brent" else (2450.0 if commodity == "Gold" else 28.50))
-        prices = [base_px - i * 0.35 + np.sin(i)*0.1 for i in range(len(months))]
+        commodity_baselines = {
+            "WTI": 75.50,
+            "Brent": 80.20,
+            "Gold": 2450.0,
+            "Silver": 28.50,
+            "Copper": 4.25,
+            "Natural Gas": 2.65,
+            "Corn": 435.0,
+            "Soybeans": 1025.0
+        }
+        base_px = commodity_baselines.get(commodity, 100.0)
+        # Scaled decay per commodity unit magnitude
+        decay = 0.35 if base_px < 100 else (base_px * 0.003)
+        prices = [round(base_px - i * decay + np.sin(i) * (decay * 0.2), 2) for i in range(len(months))]
         curve_df = pd.DataFrame({"Contract": months, "Price": prices})
     pricer = FuturesCurvePricer()
     state = pricer.get_curve_state(curve_df)
-    roll_yield = pricer.calculate_roll_yield(curve_df, months_out=3)
+    # Annualized roll yield with exact ACT/365 settlement normalization (91 days for 3M horizon)
+    roll_yield = pricer.calculate_roll_yield(curve_df, months_out=3, days_between=91)
     metrics = html.Div([dbc.Card(dbc.CardBody([html.H6('Curve Structure', className='card-subtitle'), html.H4(state, className='card-title text-primary')]), className='mb-2'), dbc.Card(dbc.CardBody([html.H6('3M Ann. Roll Yield', className='card-subtitle'), html.H4(f'{roll_yield * 100:.2f}%', className='card-title ' + ('text-success' if roll_yield > 0 else 'text-danger')), html.Small('Positive Carry' if roll_yield > 0 else 'Negative Carry')]))])
     table = dash_table.DataTable(data=curve_df[['Contract', 'Price']].to_dict('records'), columns=[{'name': i, 'id': i} for i in ['Contract', 'Price']], style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'}, style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'})
     fig = go.Figure()
