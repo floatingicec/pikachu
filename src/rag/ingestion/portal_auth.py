@@ -309,15 +309,23 @@ class PortalAuthManager:
             channels_to_try.append(fallback_ch)
         channels_to_try.append(None)  # Bundled chromium fallback
 
+        # Launch args for interactive foreground window display
+        launch_args = [
+            "--start-maximized",
+            "--window-position=50,50",
+            "--disable-blink-features=AutomationControlled",
+            "--no-default-browser-check",
+        ]
+
         try:
             with sync_playwright() as p:
                 browser = None
                 for ch in channels_to_try:
                     try:
                         if ch:
-                            browser = p.chromium.launch(headless=False, channel=ch)
+                            browser = p.chromium.launch(headless=False, channel=ch, args=launch_args)
                         else:
-                            browser = p.chromium.launch(headless=False)
+                            browser = p.chromium.launch(headless=False, args=launch_args)
                         break
                     except Exception:
                         continue
@@ -326,16 +334,31 @@ class PortalAuthManager:
                     raise RuntimeError(f"Unable to launch browser channel {browser_choice} or fallbacks.")
 
                 # If existing state exists, reuse it to preserve established session context
+                context_kwargs = {"no_viewport": True}
                 if state_path.exists():
                     try:
-                        context = browser.new_context(storage_state=str(state_path))
+                        context = browser.new_context(storage_state=str(state_path), **context_kwargs)
                     except Exception:
-                        context = browser.new_context()
+                        context = browser.new_context(**context_kwargs)
                 else:
-                    context = browser.new_context()
+                    context = browser.new_context(**context_kwargs)
 
                 page = context.new_page()
-                page.goto(login_url)
+                try:
+                    page.bring_to_front()
+                except Exception:
+                    pass
+
+                # Navigate with domcontentloaded to pop UI immediately without blocking on tracking/CDNs
+                try:
+                    page.goto(login_url, wait_until="domcontentloaded", timeout=45000)
+                except Exception as nav_exc:
+                    logger.warning(f"Initial navigation notice for {canon_portal} ({login_url}): {nav_exc}")
+
+                try:
+                    page.bring_to_front()
+                except Exception:
+                    pass
 
                 poll_interval = 0.5
                 while time.time() - start_time < timeout_seconds:

@@ -777,7 +777,7 @@ def handle_harvester_actions(
         def _bg_login(target_portal: str, ch: str):
             try:
                 auth_mgr = PortalAuthManager()
-                auth_mgr.launch_interactive_login(target_portal, browser_choice=ch, timeout_seconds=120)
+                auth_mgr.launch_interactive_login(target_portal, browser_choice=ch, timeout_seconds=300)
             except Exception as exc:
                 logger.error(f"Interactive login error for {target_portal}: {exc}")
 
@@ -785,7 +785,7 @@ def handle_harvester_actions(
 
         alert_banner = dbc.Alert([
             html.Strong("🚀 Interactive Login Window Launched: "),
-            f"Opened {b_label} browser for {p_name}. Please complete login and MFA in the browser window. "
+            f"Opened {b_label} browser for {p_name} in the foreground. Please complete login and MFA in the browser window. "
             f"Session cookies will be automatically saved to config/browser_state/{portal_id}_auth.json upon completion.",
         ], color="info", dismissable=True)
 
