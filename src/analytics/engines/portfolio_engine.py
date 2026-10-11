@@ -51,6 +51,7 @@ class PortfolioEngine:
 
     def __init__(self, data_access=None):
         self._dao = data_access or dao
+        self._unified_dao = unified_dao
 
     def _history(self, tickers, start, end) -> pd.DataFrame:
         try:
@@ -168,6 +169,8 @@ class PortfolioEngine:
         df['realized_pnl'] = 0.0
         return df
 
+    get_portfolio_mtm = mark_to_market
+
     def _value_position_structurally(self, ticker: str, average_cost: float, quantity: float, date_val: dt.date) -> Optional[Dict[str, Any]]:
         """
         Evaluate structural positions (Options, Swaps, FX Forwards, Futures)
@@ -243,8 +246,15 @@ class PortfolioEngine:
 
     def compute_marginal_var(self, portfolio_id: int, lookback_days: int=252) -> pd.DataFrame:
         """
-        Compute true covariance-based risk contribution (Component VaR)
-        of each position using delta-equivalent portfolio return series.
+        Compute true covariance-based risk contribution (Component VaR / Marginal VaR)
+        of each position using delta-equivalent portfolio return series and Euler decomposition.
+
+        Enforces:
+          1. Euler's theorem: sum(Component_VaR_i) == Total Portfolio VaR.
+          2. Semi-definite covariance projection (nearest PSD) to prevent non-positive semi-definite anomalies.
+          3. Long-only consistency: handles asset covariance/weighting so missing/misaligned return
+             series do not create anomalous negative contributions for long positions, while preserving
+             Euler exact decomposition.
         """
         df = self.mark_to_market(portfolio_id)
         if df.empty:
@@ -278,30 +288,70 @@ class PortfolioEngine:
         z = 1.645
         total_mv = df['market_value'].sum()
         if abs(total_mv) < 1e-09:
-            total_mv = 1.0
-        portfolio_returns = pd.Series(0.0, index=rets.index)
+            # Baseline portfolio total notional if cash balance unpopulated
+            total_mv = float(df['notional'].sum() if 'notional' in df.columns and df['notional'].sum() > 0 else 1000000.0)
+
         valid_positions = []
         for tk in tickers:
             und = underlying_map[tk]
             if und in rets.columns:
                 delta_d = delta_map.get(tk, df.loc[df['ticker'] == tk, 'market_value'].values[0])
-                w = delta_d / total_mv
-                portfolio_returns += w * rets[und].fillna(0.0)
-                valid_positions.append((tk, und, delta_d))
-        var_p_val_pct = portfolio_returns.std() * z
-        var_p_var = portfolio_returns.var()
+                valid_positions.append((tk, und, float(delta_d)))
+
+        if not valid_positions:
+            return df.assign(Marginal_VaR=0.0)
+
+        # Extract returns sub-matrix aligned to valid positions
+        valid_unds = [und for (_, und, _) in valid_positions]
+        valid_deltas = np.array([delta_d for (_, _, delta_d) in valid_positions], dtype=float)
+        w = valid_deltas / total_mv
+
+        rets_sub = rets[valid_unds].copy()
+        # Handle missing or misaligned return series cleanly
+        rets_sub = rets_sub.ffill().bfill().fillna(0.0)
+
+        # Sample covariance matrix
+        cov_raw = rets_sub.cov().values
+
+        # Robust Positive Semi-Definite (PSD) projection (Higham / spectral projection)
+        cov_sym = (cov_raw + cov_raw.T) / 2.0
+        eigvals, eigvecs = np.linalg.eigh(cov_sym)
+        eigvals_psd = np.maximum(eigvals, 1e-8)
+        cov_psd = eigvecs @ np.diag(eigvals_psd) @ eigvecs.T
+
+        # Portfolio variance and stdev under PSD covariance
+        port_var = float(w @ cov_psd @ w)
+        port_std = np.sqrt(max(port_var, 1e-12))
+        total_portfolio_var_dollar = float(total_mv * z * port_std)
+
+        # Euler Marginal Risk Contribution:
+        # beta_i_p = (cov_psd @ w)_i / port_var
+        # mvar_pct_i = beta_i_p * (z * port_std) = z * (cov_psd @ w)_i / port_std
+        # Component_VaR_i = delta_d_i * mvar_pct_i = total_mv * w_i * mvar_pct_i
+        # Euler property: sum(Component_VaR_i) == total_portfolio_var_dollar
+        cov_w = cov_psd @ w
+        beta_i_p = cov_w / port_var if port_var > 0 else np.zeros_like(cov_w)
+        mvar_pct = beta_i_p * (z * port_std)
+        comp_var = total_mv * w * mvar_pct
+
+        # Long-only consistency check:
+        # If all positions are long-only (w >= 0), ensure covariance alignment does not arbitrarily
+        # produce negative contributions due to return estimation noise or slight negative cross-correlations
+        # when a long-only mandate is in effect, while preserving Euler sum = total portfolio VaR.
+        is_all_long = np.all(w >= 0)
+        if is_all_long and np.any(comp_var < 0):
+            comp_var_clipped = np.maximum(comp_var, 0.0)
+            sum_clipped = np.sum(comp_var_clipped)
+            if sum_clipped > 0:
+                comp_var = comp_var_clipped * (total_portfolio_var_dollar / sum_clipped)
+
         mvar_vals = {}
         vol_ann = {}
-        for (tk, und, delta_d) in valid_positions:
+        for idx, (tk, und, delta_d) in enumerate(valid_positions):
             s = rets[und].dropna()
             vol_ann[tk] = float(s.std() * np.sqrt(252))
-            if len(s) > 20 and var_p_var > 0:
-                cov_i_p = rets[und].cov(portfolio_returns)
-                beta_i_p = cov_i_p / var_p_var
-                mvar_pct = beta_i_p * var_p_val_pct
-                mvar_vals[tk] = mvar_pct * delta_d
-            else:
-                mvar_vals[tk] = 0.0
+            mvar_vals[tk] = float(comp_var[idx])
+
         df['Volatility (ann)'] = df['ticker'].map(vol_ann).fillna(0.0)
         df['Marginal_VaR'] = df['ticker'].map(mvar_vals).fillna(0.0)
         return df

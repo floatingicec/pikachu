@@ -20,6 +20,7 @@ from dash import html, dcc, Input, Output, State
 import dash_bootstrap_components as dbc
 
 from src.dash_app.app import app
+from src.dash_app.components import render_freshness_badge
 
 # ---------------------------------------------------------------------------
 # Dataset -> (database, table, friendly label, route) mapping
@@ -37,6 +38,7 @@ _TAB_DATASETS = [
 
 # Map Execute-button IDs -> dataset_id for the refresh job
 _EXEC_DATASET_MAP = {
+    "dp-pipeline-freshness-btn": "market.daily_prices",
     "dp-prices-btn":    "market.daily_prices",
     "dp-macro-btn":     "macro.indicators",
     "dp-vol-btn":       "pricing.swaption_vol_cube",
@@ -68,7 +70,7 @@ _READINESS_DATASET_MAP = {
     "readiness-btn-bond":        "bonds.issuance.calendar",
     "readiness-btn-commodity":   "commodity.futures_curves",
     "readiness-btn-fxcarry":     "analytics.fx_carry.history",
-    "readiness-btn-positioning": "analytics.fx_carry.history",
+    "readiness-btn-positioning": "cftc.cot.positioning",
 }
 
 
@@ -103,6 +105,11 @@ def layout():
                 ], className="bg-black border-secondary shadow-sm")
             ], md=4, className="d-flex align-items-center justify-content-end"),
         ], className="mb-4 pb-2 border-bottom border-secondary align-items-center"),
+
+        # Enterprise Freshness & Lineage Monitor
+        html.Div([
+            render_freshness_badge("market.daily_prices", None, "dp-pipeline-freshness-btn")
+        ], className="mb-3"),
 
         # Status Alert Banner. Refresh jobs can take several seconds while
         # providers and fallbacks are consulted, so show explicit progress.

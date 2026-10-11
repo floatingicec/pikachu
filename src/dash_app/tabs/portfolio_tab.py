@@ -28,18 +28,17 @@ def _benchmark_portfolios():
         {"portfolio_id": "PORT-FX-003", "name": "G10 FX Carry & Vol Asymmetry"}
     ])
 
-def _benchmark_positions(portfolio_id="PORT-GLOBAL-001"):
-    return pd.DataFrame([
-        {"ticker": "SPX Index", "asset_class": "Equities", "quantity": 250, "average_cost": 4980.0, "current_price": 5120.5, "price_source": "Unified DAO", "market_value": 1280125.0, "unrealized_pnl": 35125.0, "realized_pnl": 12400.0},
-        {"ticker": "USGG10YR Index", "asset_class": "Rates", "quantity": 12000, "average_cost": 108.5, "current_price": 110.25, "price_source": "Unified DAO", "market_value": 1323000.0, "unrealized_pnl": 21000.0, "realized_pnl": 8500.0},
-        {"ticker": "EURUSD", "asset_class": "FX", "quantity": 1000000, "average_cost": 1.0750, "current_price": 1.0850, "price_source": "Unified DAO", "market_value": 1085000.0, "unrealized_pnl": 10000.0, "realized_pnl": -4200.0},
-        {"ticker": "XAU Curncy", "asset_class": "Commodities", "quantity": 400, "average_cost": 2280.0, "current_price": 2340.2, "price_source": "Unified DAO", "market_value": 936080.0, "unrealized_pnl": 24080.0, "realized_pnl": 15600.0},
-        {"ticker": "CL1 Comdty", "asset_class": "Commodities", "quantity": 8000, "average_cost": 80.5, "current_price": 82.5, "price_source": "Unified DAO", "market_value": 660000.0, "unrealized_pnl": 16000.0, "realized_pnl": 5100.0},
-    ])
 
 def _render_blotter_table(mtm_df):
     if mtm_df is None or mtm_df.empty:
-        mtm_df = _benchmark_positions()
+        return html.Div(
+            dbc.Alert(
+                "DataStatus.UNAVAILABLE: No positions currently booked in this portfolio blotter. "
+                "Book trades via Order Blotter or trigger portfolio initialization.",
+                color="info",
+                className="my-3"
+            )
+        )
         
     display_cols = ["ticker", "asset_class", "quantity", "average_cost", "current_price", "price_source", "market_value", "unrealized_pnl", "realized_pnl"]
     display_df = mtm_df[[c for c in display_cols if c in mtm_df.columns]].copy()
@@ -79,9 +78,13 @@ def layout():
     init_ports = _benchmark_portfolios()
     port_opts = [{"label": row["name"], "value": row["portfolio_id"]} for _, row in init_ports.iterrows()]
     default_pid = port_opts[0]["value"] if port_opts else "PORT-GLOBAL-001"
+    try:
+        initial_blotter = engine.mark_to_market(default_pid) if default_pid else None
+    except Exception:
+        initial_blotter = None
 
     return html.Div([
-        html.H3("💼 Portfolio Management"),
+        html.H3("💼 Portfolio Manager"),
         html.Hr(),
         
         dbc.Row([
@@ -103,7 +106,7 @@ def layout():
             dbc.Tab(label="AI Analyst", tab_id="tab-ai"),
         ], id="portfolio-tabs", active_tab="tab-blotter"),
         
-        dcc.Loading(html.Div(id="portfolio-tab-content", className="mt-4", children=_render_blotter_table(_benchmark_positions())))
+        dcc.Loading(html.Div(id="portfolio-tab-content", className="mt-4", children=_render_blotter_table(initial_blotter)))
     ])
 
 @app.callback(
@@ -115,7 +118,7 @@ def layout():
 def populate_portfolios(_):
     portfolios_df = engine.get_portfolios()
     if portfolios_df is None or portfolios_df.empty:
-        portfolios_df = _benchmark_portfolios()
+        return [], None
     options = [{"label": row["name"], "value": row["portfolio_id"]} for _, row in portfolios_df.iterrows()]
     return options, options[0]["value"] if options else None
 
@@ -126,17 +129,20 @@ def populate_portfolios(_):
 )
 def render_portfolio_content(active_tab, portfolio_id, n_clicks):
     if not portfolio_id:
-        portfolio_id = "PORT-GLOBAL-001"
+        return html.Div(
+            dbc.Alert(
+                "DataStatus.UNAVAILABLE: No portfolio selected or available in Unified DAO.",
+                color="info",
+                className="my-3"
+            )
+        )
         
     if active_tab == "tab-blotter":
-        mtm_df = pd.DataFrame()
-        if n_clicks:
-            try:
-                mtm_df = engine.mark_to_market(portfolio_id)
-            except Exception:
-                mtm_df = pd.DataFrame()
-        if mtm_df is None or mtm_df.empty:
-            mtm_df = _benchmark_positions(portfolio_id)
+        try:
+            mtm_df = engine.mark_to_market(portfolio_id)
+        except Exception:
+            mtm_df = pd.DataFrame()
+            
             
         return _render_blotter_table(mtm_df)
         
@@ -315,8 +321,8 @@ def generate_rebalance(n_clicks, portfolio_id, target_vol):
     rebal_df = engine.generate_rebalance_trades(portfolio_id, target_vol / 100.0)
     if rebal_df is not None and not rebal_df.empty:
         r_df = rebal_df.copy()
-        r_df["target_weight"] = r_df["target_weight"].apply(lambda x: f"{x:.2%}")
-        r_df["current_weight"] = r_df["current_weight"].apply(lambda x: f"{x:.2%}")
+        r_df["target_weight"] = r_df["target_weight"].apply(lambda x: f"{x:.2f}%")
+        r_df["current_weight"] = r_df["current_weight"].apply(lambda x: f"{x:.2f}%")
         r_df["estimated_value"] = r_df["estimated_value"].apply(lambda x: f"${x:,.2f}")
         table = dash_table.DataTable(
             data=r_df.to_dict('records'), columns=[
