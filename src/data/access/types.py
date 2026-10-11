@@ -75,6 +75,8 @@ class DataResult(Generic[T]):
     source: str | None = None
     as_of: datetime | None = None
     retrieved_at: datetime | None = None
+    ingested_at: datetime | None = None
+    sla_status: str = "ON_TIME"
     coverage: float = 0.0
     freshness_seconds: float | None = None
     missing: tuple[str, ...] = ()

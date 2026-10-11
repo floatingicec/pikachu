@@ -205,12 +205,15 @@ class IngestionDispatcher:
                 message=f"No ingestion handler registered for dataset '{dataset_id}'",
             )
 
+        future = None
         try:
             future = self._executor.submit(self._call_handler, handler, force)
             raw_res = future.result(timeout=timeout)
             latency = time.perf_counter() - start_time
             return self._normalize_result(dataset_id, raw_res, latency)
         except (concurrent.futures.TimeoutError, TimeoutError):
+            if future is not None:
+                future.cancel()
             latency = time.perf_counter() - start_time
             logger.warning(
                 "Ingestion timed out for dataset '%s' after %.2fs",
@@ -254,6 +257,12 @@ def _handle_korea_flows(force: bool = False, **kwargs: Any) -> Dict[str, Any]:
     flows_res = sync_korea_flows(force=force)
     bop_res = sync_all_bop_data(force=force)
 
+    flows_status = flows_res.get("status", "SUCCESS")
+    bop_status = bop_res.get("status", "SUCCESS")
+    flows_ok = flows_status in ("SUCCESS", "OK", True, "NOOP") if isinstance(flows_status, (str, bool)) else bool(flows_status)
+    bop_ok = bop_status in ("SUCCESS", "OK", True, "NOOP") if isinstance(bop_status, (str, bool)) else bool(bop_status)
+    composite_status = "SUCCESS" if (flows_ok and bop_ok) else "FAILED"
+
     flows_count = len(flows_res.get("synced_dates", []))
     bop_count = sum(
         v for k, v in bop_res.items()
@@ -263,7 +272,7 @@ def _handle_korea_flows(force: bool = False, **kwargs: Any) -> Dict[str, Any]:
     as_of = bop_res.get("as_of") or flows_res.get("latest_date")
 
     return {
-        "status": "SUCCESS",
+        "status": composite_status,
         "rows": total_rows,
         "as_of": as_of,
         "details": {"flows": flows_res, "bop": bop_res},
