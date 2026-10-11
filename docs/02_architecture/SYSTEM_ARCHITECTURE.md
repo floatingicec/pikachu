@@ -1,9 +1,13 @@
 # System Architecture
 
-This document serves as the "North Star" for the Pikachu quantitative analytics and dashboard platform. It outlines how data flows from external providers into the local DuckDB data hub, gets processed by domain-specific engines, and is finally served to the user via the Dash UI.
+This document serves as the "North Star" for the Pikachu quantitative analytics and dashboard platform. It outlines how data flows from external providers into the dual storage engine and analytical data hub, gets processed by domain-specific engines, and is served across 51 dashboard routes and 48 functional tabs via Dash.
 
-## Institutional Standards (V2.0.0)
-- **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, and Financial Sanity).
+## Institutional Standards (V2.2.0)
+- **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, and Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council.
+- **Strict Zero-Mock Policy**: Strictly enforced across all 51 dashboard routes / 48 functional tabs and backend calculation engines. When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
+- **Dual Storage Dialect Neutrality**: Primary production uses MariaDB (`pikachu_v2`), with zero-config standalone fallback to SQLite (`data/db/market.db`). Staging queries dynamically bind `id_col = "rowid" if dialect == "sqlite" else "id"`.
+- **PyArrow Pushdown Filtering**: PyArrow dataset filters on `date32[day]` columns enforce Python `datetime.date` typing, bypassing DuckDB random seek latency over network shares.
+- **Sub-Millisecond Dynamic Routing**: Module hot-reloading in `src/dash_app/router.py` is guarded with `DASH_HOT_RELOAD` to ensure $<1\text{ms}$ route latency.
 - **TDD (Test-Driven Development)**: Mandatory; every fix must have a reproducing test.
 - **Path Portability**: Use 'PROJECT_ROOT' and 'pathlib'. No hardcoded absolute paths.
 - **Circuit Breakers**: Mandatory for all DAO calls to prevent UI cascades.
@@ -51,7 +55,8 @@ graph TD
         Repo[Data Repositories & Fetchers]
         DAO[DAO Layer - src/data/access/]
         Analytics[Analytics - src/data/analytics/]
-        DuckDB[(DuckDB / MariaDB)]
+        Storage[(Dual Storage: MariaDB / SQLite)]
+        Parquet[(Parquet Store: PyArrow Pushdown)]
     end
 
     %% Strategy & Signal Layer
@@ -70,10 +75,10 @@ graph TD
     end
 
     %% UI Layer
-    subgraph "Presentation Layer"
+    subgraph "Presentation Layer (51 Routes / 10 Groups)"
+        DashRouter[Dynamic Sub-ms Router - src/dash_app/router.py]
         DashTabs[Dash Tabs - src/dash_app/tabs/]
         DashApp[pikachu_dash.py]
-        StreamlitTabs[Streamlit Tabs - src/dashboard/*_tab.py]
         StreamlitApp[src/dashboard/pikachu.py]
     end
 
@@ -84,8 +89,9 @@ graph TD
     AK --> Repo
     Crawl --> Repo
 
-    Repo <--> DuckDB
-    DuckDB --> DAO
+    Repo <--> Storage
+    Storage --> DAO
+    Parquet --> DAO
     DAO --> Analytics
 
     %% Relationships — Processing
@@ -100,10 +106,8 @@ graph TD
     Pricing --> DashTabs
     Backtest --> DashTabs
     Risk --> DashTabs
+    DashRouter --> DashTabs
     DashTabs --> DashApp
-
-    Engines --> StreamlitTabs
-    StreamlitTabs --> StreamlitApp
 ```
 
 ---
@@ -236,7 +240,13 @@ The project is structured around a strict separation of concerns, broken down in
 
 ### 4. Analytics & Engines (`src/dashboard/engines/` and `src/analytics/engines/`)
 *   **Role**: The "brain" of the platform. Converts raw data into tradable signals and analytics for dashboard consumption.
-*   **Key Engines**:
+*   **Institutional QuantLib Core Engines (`src/analytics/engines/`)**:
+    *   `base_ql_engine.py` — Standard institutional base class (`BaseQuantLibEngine`) enforcing parameter completeness (`required_fields`), runtime data encapsulation, and Zero-Mock compliance.
+    *   `swap_pricing_engine.py` — Institutional QuantLib Vanilla Fixed-vs-Floating IRS engine (`ql.VanillaSwap`, `ql.DiscountingSwapEngine`) with multi-curve architecture (OIS CSA discounting vs. floating index forecasting), exact par swap rate resolution, and 8-pillar key-rate bucket DV01 sensitivities.
+    *   `swaption_pricing_engine.py` — Institutional QuantLib European Swaption engine (`ql.Swaption`, `ql.EuropeanExercise`, `ql.BachelierSwaptionEngine`) with normal volatility quoting, underlying swap annuity (PVR01), and analytical Vega.
+    *   `bond_pricing_engine.py` — QuantLib Fixed Rate Bond engine (`ql.FixedRateBond`, `ql.DiscountingBondEngine`) for clean/dirty pricing, accrued interest, Macaulay/modified duration, and convexity.
+    *   `option_pricing_engine.py` — QuantLib European Option engine (`ql.AnalyticEuropeanEngine`, `ql.BlackScholesMertonProcess`) with complete analytical Greeks (Delta, Gamma, Vega, Theta, Rho).
+*   **Analytics & Strategy Engines**:
     *   `macro_monitor_engine.py` — Processes macro data into regime probabilities (Expansion, Slowdown) and Financial Conditions Indices (FCI). [Read the BNP Macro Methodology](../03_methodologies/BNP_MarFA%20Macro.md).
     *   `roll_monitor_engine.py` — Evaluates quoted outright forward points vs. realized sequential rolling points, computing roll alpha, basis diffs, and multi-tenor performance.
     *   `rates_curve_engine.py` — Wraps QuantLib to construct zero curves, forward curves, and pricing structures.
@@ -248,16 +258,18 @@ The project is structured around a strict separation of concerns, broken down in
     *   `pdf_to_markdown_engine.py` — Document processing for research ingestion.
 
 ### 5. Pricing Models (`src/pricing/`)
-*   **Role**: Domain-specific pricing and valuation implementations.
+*   **Role**: Domain-specific pricing and valuation implementations. Rates and fixed income engines (with the explicit exception of `SingaporeRatesEngine`) are powered by native QuantLib C++ kernels.
 *   **Key Modules**:
+    *   `swap_pricer.py` — Rates derivatives pricer delegating directly to `SwapPricingEngine` for vanilla IRS par rate resolution, NPV, and portfolio DV01 laddering, alongside basis swap analysis.
+    *   `swaption_pricer.py` — Swaption volatility surface interpolator delegating directly to `SwaptionPricingEngine` for Bachelier normal option pricing.
+    *   `bond_rv.py` — Sovereign bond relative value engine utilizing `ql.CashFlows.zSpread` and `ql.ZeroCurve` for exact semi-annual compounding z-spreads, alongside CTD futures basket analysis.
     *   `ir_curves.py` — Interest rate curve bootstrapping (QuantLib).
     *   `rates/butterfly_engine.py` — Spot & forward butterfly curvature engine (2s5s10s, 1s2s5s) with convexity/concavity flags.
-    *   `rates/singapore_rates_engine.py` — Piecewise forward slice pricing (`1m1m`, `3m3m`, `6m6m`, `1y1y`), S$NEER basket yields, and SORA/SOFR spreads.
+    *   `rates/singapore_rates_engine.py` — Domain-specific Singapore rates pricer: piecewise forward slice pricing (`1m1m`, `3m3m`, `6m6m`, `1y1y`), S$NEER basket yields, and SORA/SOFR spreads.
     *   `mc_options_pricer.py` / `mc_fx_forward.py` / `mc_price_paths.py` — Monte Carlo pricing framework.
     *   `ql_opt.py` / `ql_rates.py` — QuantLib options and rates wrappers.
     *   `fx_carry_model.py` / `fx_carry_data.py` — FX carry trade analytics.
     *   `demark.py` — DeMark sequential indicator implementation.
-    *   `swap_pricer.py` / `swaption_pricer.py` — Rates derivatives pricing.
     *   `bfix_engine.py` — BFIX fixing analytics.
     *   Sub-packages: `curves/` (yield curve construction), `models/` (model implementations).
 
@@ -306,6 +318,15 @@ The platform currently has **two parallel UI frameworks**:
 *   **Mechanism**: `pikachu_dash.py` or `run_app_prod.py` initializes the Dash app and router. `src/dash_app/tabs/` contains 48 isolated, componentized tabs. `src/dash_app/components/` provides shared UI building blocks.
 *   **Key Tabs**: FX Vol, Macro Monitor, Rates, Cross-Asset, Curve Hub, Portfolio, QuantLib, Seasonality, Signal Radar, Trade Scanner, XVA, Research Portal RAG (`/research-rag`), Central Bank Policy (`/cb-policy`), and LLM Profiles (`/llm-profiles`).
 *   **Global Task Center & Decoupled Execution**: Long-running scans (Rates RV, Cross-Asset RV pairs, Monte Carlo, Backtest) run asynchronously via `TaskManager`. A persistent header widget (`src/dash_app/components/task_center.py`) exposes active task count, elapsed timers, a slide-out drawer, and an instant OS-level 1-click **[✕ Kill]** button. Tabs re-attach or load finished results automatically upon return without losing state.
+
+#### Persistent AI Copilot, Viewport Context & In-App SPA Navigation
+*   **Role**: Embedded conversational intelligence assistant grounding quantitative analysis directly in the active dashboard view with multi-session persistence across browser reloads.
+*   **Key Components**:
+    *   `src/dash_app/components/copilot_widget.py` — Slide-out Mantine drawer UI with active profile badges, session switching panel, `+ New Chat` trigger, and hydration callback restoring active turns from disk on page refresh via `dcc.Store(id="copilot-active-session-id", storage_type="local")`.
+    *   `src/core/copilot_session_manager.py` — Atomic server-side JSON session storage (`data/copilot_sessions/{id}.json`) with automated title derivation, timestamps, and master index (`index.json`).
+    *   `src/core/copilot_context.py` — Viewport context resolver mapping all 51 dashboard routes. Dynamically extracts `url.pathname` and `master-ticker.value` and injects structured system instructions (`### CURRENT USER VIEWPORT CONTEXT`) into `run_copilot` so the agent understands the active screen.
+    *   `assets/copilot_nav.js` — Client-side delegated click listener intercepting internal route links (`href.startsWith('/')`) in chat. Dispatches single-page route changes via `window.dash_clientside.set_props('url', { pathname: href })` without opening new tabs or triggering page refreshes.
+    *   `scripts/verify_copilot_persistence.py` — 15-step authentic Playwright browser verification suite confirming persistence, in-app SPA jumping, and context grounding.
 
 #### Streamlit UI (Legacy) — `src/dashboard/`
 *   **Role**: The original Streamlit-based UI, still fully operational.

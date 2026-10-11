@@ -1,8 +1,8 @@
 # System API Contracts & Service Interfaces
 ## Pikachu Quantitative Analytics Platform
 
-**Document Version:** 2.0.0  
-**Scope:** UnifiedDAO, Pricing Engines, AI Gateway, and Data Access Interfaces
+**Document Version:** 2.2.0  
+**Scope:** UnifiedDAO, Dual Storage Engine, Pricing Engines, AI Gateway, and Data Access Interfaces
 
 ---
 
@@ -98,3 +98,127 @@ class ResearchAgentRequest(BaseModel):
 1. **Primary Model**: Invokes configured tier-1 model (e.g. `anthropic/claude-3-5-sonnet`, `gemini-1.5-pro`).
 2. **Circuit Breaker**: On HTTP 429 (Rate Limit) or 503 (Unavailable), immediately switches to backup profile.
 3. **Structured Audit Log**: Every model invocation records tokens used, latency, and system prompts to `outputs/system_audit.log`.
+
+---
+
+## 4. Dual Storage Engine & Analytical Parquet Contract (`src.data.access.storage.mariadb`)
+
+### 4.1 Storage Abstraction Contract
+```python
+class MariaDBMarketStore:
+    """
+    Dual storage engine supporting MariaDB 10.11+ (production) and SQLite 3 (local fallback).
+    """
+    def __init__(self, engine: Engine): ...
+    
+    # Dialect-Neutral Primary Key Property
+    # MariaDB uses 'id', SQLite uses 'rowid'
+    @property
+    def id_col(self) -> str:
+        return "rowid" if self.engine.dialect.name == "sqlite" else "id"
+
+    def insert_daily_prices(self, df: pd.DataFrame) -> int:
+        """
+        Atomically stages and upserts daily price records.
+        Drops existing temporary table if present and omits schema qualifiers.
+        """
+```
+
+### 4.2 PyArrow Pushdown Filtering Contract
+```python
+def load_parquet_history(
+    parquet_path: Path,
+    symbols: list[str],
+    start_date: datetime.date,
+    end_date: datetime.date | None = None
+) -> pd.DataFrame:
+    """
+    Contract:
+        - trade_date in Parquet schema is date32[day].
+        - Pushdown predicates MUST be Python datetime.date objects.
+        - Passing str (e.g. '2020-01-01') or pd.Timestamp violates kernel types.
+    """
+
+---
+
+## 5. Copilot Multi-Session & Context Grounding Contracts
+
+### 5.1 Session Storage & Indexing Contract (`src.core.copilot_session_manager`)
+```python
+class CopilotSessionManager:
+    """
+    Manages persistent multi-session Copilot conversation histories.
+    Storage layout: data/copilot_sessions/{session_id}.json + index.json
+    All write operations are atomic via NamedTemporaryFile + os.replace.
+    """
+    def __init__(self, storage_dir: Optional[Path] = None): ...
+
+    def create_session(
+        self,
+        initial_title: Optional[str] = None,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Creates a new session record and prepends metadata to master index.json."""
+
+    def save_session(
+        self,
+        session_id: str,
+        messages: List[Dict[str, Any]],
+        title: Optional[str] = None,
+    ) -> None:
+        """Atomically persists messages and auto-derives session title from user prompt."""
+
+    def load_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Loads complete session history from disk or returns None if missing."""
+
+    def list_sessions(self, limit: int = 30) -> List[Dict[str, Any]]:
+        """Returns sorted list of session summaries (descending by updated_at)."""
+
+    def delete_session(self, session_id: str) -> bool:
+        """Removes session file and purges entry from master index."""
+
+    def clear_session(self, session_id: str) -> bool:
+        """Empties message history for an active session while keeping session ID."""
+```
+
+### 5.2 Viewport Context Resolver Contract (`src.core.copilot_context`)
+```python
+class CopilotContextResolver:
+    """
+    Maps 51 dashboard routes and active UI state into grounded system instructions.
+    """
+    @classmethod
+    def resolve_context(
+        cls,
+        pathname: Optional[str] = None,
+        master_ticker: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Returns:
+            {
+                "pathname": str,          # e.g. "/macro-monitor"
+                "title": str,             # e.g. "Economics & Macro Monitor Board"
+                "group": str,             # e.g. "macro-context"
+                "summary": str,           # Quantitative description of view models
+                "master_ticker": str,     # Active dashboard ticker (e.g. "USDKRW")
+                "is_known_route": bool,
+            }
+        """
+
+    @classmethod
+    def format_system_context_prompt(cls, context: Dict[str, Any]) -> str:
+        """Formats structured '### CURRENT USER VIEWPORT CONTEXT' block for LangGraph agent."""
+```
+
+### 5.3 In-App Single-Page Link Interceptor (`assets/copilot_nav.js`)
+```javascript
+/**
+ * Interceptor Contract:
+ * - Listens for delegated click events on `#copilot-chat-history a` and `#copilot-drawer a`.
+ * - Intercepts internal routes (`href.startsWith('/') && !href.startsWith('//')`).
+ * - Invokes event.preventDefault() and event.stopPropagation() to prevent browser reload or new-tab popups.
+ * - Dispatches route transition via window.dash_clientside.set_props('url', { pathname: href }).
+ * - Fallbacks: window.history.pushState + PopStateEvent, or window.location.pathname.
+ */
+```
+```

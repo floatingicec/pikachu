@@ -3,11 +3,17 @@
 
 ## Project Overview
 A quantitative analytics platform for macro trading, options pricing, and risk management. 
-**Audit Status:** Architecturally remediated and institutional-grade compliant (V2.1.0 — Platform-wide UAT & Zero-Mock Remediation Complete).
+**Audit Status:** Architecturally remediated and institutional-grade compliant (V2.2.0 — 51-Route Institutional Fleet Certified & Zero-Mock Policy Compliant).
 
 ## Methodology & Standards
-- **Institutional Audit Compliance**: Every component must pass 4 mandatory gates: Mathematical Precision, Economic Utility, Parametric Robustness, and Financial Sanity.
-- **Strict Zero-Mock / Synthetic Data Policy**: Strictly enforced across all 48 UI tabs and backend calculation engines. When DAO market data is unavailable or unpopulated, fallbacks must signal `DataStatus.UNAVAILABLE` with an actionable `dbc.Alert` warning; generating synthetic random walks (`np.random.normal`), hardcoded mock positions, or static benchmark price dictionaries is strictly prohibited.
+- **Institutional Audit Compliance**: Every component must pass 4 mandatory gates: Mathematical Precision, Economic Utility, Parametric Robustness, and Financial Sanity, evaluated against the 8-Expert Institutional Auditor Council standards.
+- **Strict Zero-Mock / Synthetic Data Policy**: Strictly enforced across all 51 routes / 48 functional tabs and backend calculation engines. When DAO market data is unavailable or unpopulated, fallbacks must signal `DataStatus.UNAVAILABLE` with an actionable alert warning; generating synthetic random walks (`np.random.normal`), hardcoded mock positions, or static benchmark price dictionaries is strictly prohibited.
+- **Dual Storage Engine Dialect Neutrality**: Primary production uses MariaDB (`pikachu_v2`), with zero-config standalone fallback to SQLite (`data/db/market.db`). All staging table operations must remain dialect-neutral: use `id_col = "rowid" if dialect == "sqlite" else "id"`, execute automated schema provisioning (`_ensure_sqlite_tables`), and avoid hardcoded database qualifiers (e.g. `pikachu_v2.`) in temporary staging queries.
+- **PyArrow Date Pushdown Filtering**: PyArrow dataset filters on `date32[day]` columns require Python `datetime.date` objects. Never pass date strings (`"2020-01-01"`) or pandas timestamps to `filters=[('trade_date', '>=', ...)]`, which triggers `ArrowNotImplementedError`.
+- **Router Hot-Reload Safety & Performance**: Hot-module reloading inside `src/dash_app/router.py` must be strictly guarded behind `if os.environ.get("DASH_HOT_RELOAD") == "1":`. Unconditional reloading degrades warm route switching to multi-second delays; guarded caching delivers sub-millisecond ($<1\text{ms}$) navigation.
+- **Controlled Concurrency & WSGI Protection**: The Waitress WSGI daemon on `http://127.0.0.1:8050/` is an externally managed, shared persistent service. Never run `pika restart`, `taskkill /IM python.exe`, or launch local webservers. Automated browser test harnesses must limit concurrency to $\le 2$ concurrent browser contexts, stagger interactive clicks by $\ge 500\text{ms}$, and enforce a 15s circuit-breaker.
+- **Harness & Subprocess Safety (Anti-Freeze Guard)**: In DSH, `pwsh` runs commands synchronously in a persistent PTY. Never launch GUI applications, browser instances (`chrome.exe`), or blocking server commands synchronously (e.g. `& "chrome.exe"` or blocking scripts). For GUI or background programs, always use `Start-Process -FilePath ... -ArgumentList ...` or query services directly via HTTP (`curl.exe` or Python `requests`). When querying the dashboard on `localhost:8050`, prefer direct HTTP GET/POST queries rather than attempting to launch full browser binaries.
+- **Audit Tooling Recency Filter**: Browser audit aggregation tools must filter server logs by recency (`--recent-hours 24.0`) to prevent historic tracebacks from inflating current test run defect counts.
 - **Session State Isolation**: Multi-analyst UI sessions must maintain isolated state. Never store client conversation history or tactical parameters in module-level global variables; all state must reside in client-scoped stores (e.g. `dcc.Store(storage_type='session')`).
 - **Asynchronous Execution & Process-Level Task Isolation**: Heavy background operations (multi-year backtesting, universe-scale seasonality scans, rates RV scans, multi-asset PCA regressions) must run asynchronously via `TaskManager` on isolated worker processes (`multiprocessing.Process`) with instant OS-level PID kill capability (`psutil.Process(pid).kill()`) and disk result caching (`.dash_background_cache/jobs/`), allowing PMs to navigate tabs freely without state loss or worker thread starvation. Inactive tabs must defer on initial load via `prevent_initial_call=True`.
 - **TDD (Test-Driven Development)**: Mandatory for all new development and remediation. Every bug fix must include a reproducing test case.
@@ -26,13 +32,14 @@ A quantitative analytics platform for macro trading, options pricing, and risk m
 - **Multi-Factor Scorecarding**: Institutional cross-asset scorecarding (Momentum, Carry, Economic Momentum) integrated via `UnifiedDAO`.
 - **Institutional Data Catalog & Multi-Source RAG**: Codified 25 institutional sources across 6 domains (Capula / MSF architecture) with 14 fixed income microstructure feeds (TGA, STRIPS, auctions, COT, FR2004, TIC), zero-latency query routing (<5ms), and dual-verification Playwright assertions.
 - **Dual-Tier AI Profile Resilience**: Real-time failover between `⭐ Active` primary and `🛡️ Backup` secondary AI engines with seamless mutual exclusion.
+- **Persistent AI Copilot & In-App Navigation**: The embedded Pikachu AI Copilot (`src/dash_app/components/copilot_widget.py`) maintains multi-session conversation histories persisted to disk (`data/copilot_sessions/`) via `CopilotSessionManager`. It hydrates automatically on browser reload via `dcc.Store(id="copilot-active-session-id", storage_type="local")`. Internal Markdown links (e.g. `[Rates RV](/rates-rv)`) are intercepted client-side by `assets/copilot_nav.js` to trigger single-page route transitions without full page reloads or opening new browser tabs. Active viewport context (`url.pathname` and `master-ticker.value`) is resolved via `CopilotContextResolver` and injected into the ReAct agent prompt to ground conversational reasoning in the user's active view.
 
 ## Directory Structure
 ```
 src/
   backtest/     # Consolidated backtesting engines
   core/         # Bloomberg API, Gmail API, config, LiteLLM gateway, LLM profiles
-  dash_app/     # Plotly Dash primary UI tabs & components (48 tabs)
+  dash_app/     # Plotly Dash UI tabs, routes & components (51 routes / 48 functional tabs)
   dashboard/    # Streamlit dashboard & calculation engines
   data/         # Data fetching, storage, market data pipelines, Unified DAO
   pricing/      # Options pricers, IR curves, FX carry, QuantLib engines
