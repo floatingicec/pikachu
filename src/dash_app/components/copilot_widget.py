@@ -572,8 +572,6 @@ def hydrate_or_switch_session(
             session = session_mgr.load_session(active_session_id)
             if session:
                 msgs = session.get("messages", [])
-                if current_chat_store is not None and current_chat_store == msgs:
-                    return dash.no_update, dash.no_update, dash.no_update, dash.no_update
                 rendered = (
                     [_render_chat_message(m, idx) for idx, m in enumerate(msgs)]
                     if msgs

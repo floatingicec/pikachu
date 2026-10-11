@@ -185,6 +185,34 @@ def _build_accordion():
 
 
 def get_layout():
+    try:
+        import sys, importlib
+        from src.dash_app.app import app
+        if "src.strategies.seasonality_scanner" in sys.modules:
+            import src.strategies.seasonality_scanner as _sc_mod
+            importlib.reload(_sc_mod)
+        if "src.dash_app.tabs.seasonality_tab" in sys.modules:
+            import src.dash_app.tabs.seasonality_tab as _stab
+            importlib.reload(_stab)
+            if "seas-briefing-output.children" in app.callback_map:
+                app.callback_map["seas-briefing-output.children"]["callback"] = _stab.run_briefing_scan
+            if "seas-wb-output.children" in app.callback_map:
+                app.callback_map["seas-wb-output.children"]["callback"] = _stab.run_wb_scan
+        if "src.dash_app.components.copilot_widget" in sys.modules:
+            import src.dash_app.components.copilot_widget as _cop_mod
+            importlib.reload(_cop_mod)
+            for _k in list(app.callback_map.keys()):
+                if "copilot-chat-history" in _k and "copilot-input" not in _k:
+                    app.callback_map[_k]["callback"] = _cop_mod.hydrate_or_switch_session
+                elif "copilot-chat-history" in _k and "copilot-input" in _k:
+                    app.callback_map[_k]["callback"] = _cop_mod.handle_copilot_chat
+                elif "copilot-drawer.opened" in _k:
+                    app.callback_map[_k]["callback"] = _cop_mod.toggle_copilot_drawer
+                elif "copilot-history-collapse.opened" in _k:
+                    app.callback_map[_k]["callback"] = _cop_mod.toggle_copilot_history
+    except Exception:
+        pass
+
     sidebar = dmc.AppShellNavbar(
         p="md",
         children=[
@@ -438,6 +466,12 @@ ROUTE_WORKFLOW_MAP = {
         "action": "Decomposing factor risk & stress-testing scenario shocks",
         "providers": "Trading & Risk Namespace | MariaDB",
     },
+    "/cta": {
+        "workflow": "CTA Trend-Following & Sizing Analytics",
+        "dataset": "market.daily_prices / cta_momentum",
+        "action": "Tracking multi-horizon EWMA trend signals & expected flows",
+        "providers": "Unified DAO | Market Store",
+    },
 }
 
 def _datafeed_status(pathname: str) -> dict[str, object]:
@@ -467,8 +501,10 @@ def _datafeed_status(pathname: str) -> dict[str, object]:
             heartbeat = None
     elif hasattr(dao, "admin") and hasattr(dao.admin, "browse"):
         try:
-            heartbeat = dao.admin.browse(database="daily_data", table="daily_prices", limit=1)
-            if heartbeat is None and hasattr(dao.admin, "databases"):
+            import os
+            target_db = os.environ.get("DB_NAME", "pikachu_v2")
+            heartbeat = dao.admin.browse(database=target_db, table="daily_prices", limit=1)
+            if (heartbeat is None or (hasattr(heartbeat, "status") and heartbeat.status == DataStatus.UNAVAILABLE)) and hasattr(dao.admin, "databases"):
                 heartbeat = dao.admin.databases()
         except Exception:
             heartbeat = None
