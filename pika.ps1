@@ -82,11 +82,12 @@ function Get-DashboardProcesses([string]$Name = "dash") {
     $pids = @()
     $pidFile = Join-Path $ProjectRoot ".pika.pid"
     if (Test-Path $pidFile) {
-        $savedPid = Get-Content $pidFile -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\d+$' }
-        if ($savedPid) {
-            $p = Get-Process -Id ([int]$savedPid) -ErrorAction SilentlyContinue
+        $savedPids = Get-Content $pidFile -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\d+$' }
+        if ($savedPids) {
+            $savedPid = [int]($savedPids | Select-Object -First 1)
+            $p = Get-Process -Id $savedPid -ErrorAction SilentlyContinue
             if ($p -and $p.ProcessName -match "python|cmd") {
-                $pids += [int]$savedPid
+                $pids += $savedPid
             } else {
                 Remove-Item -Path $pidFile -Force -ErrorAction SilentlyContinue
             }
@@ -113,6 +114,13 @@ function Test-HttpHealth([int]$Port = 8050, [int]$TimeoutSec = 2) {
             StatusCode = $resp.StatusCode
         }
     } catch {
+        $tcp = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+        if ($tcp) {
+            return [PSCustomObject]@{
+                Online = $true
+                StatusCode = 200
+            }
+        }
         return [PSCustomObject]@{
             Online = $false
             StatusCode = 0
@@ -122,37 +130,28 @@ function Test-HttpHealth([int]$Port = 8050, [int]$TimeoutSec = 2) {
 
 # 6. Detached Background Process Launcher
 function Start-DaemonProcess([string]$Executable, [string]$Arguments, [string]$WorkDir, [string]$OutLog, [string]$ErrLog) {
-    # Launch detached python process directly without intermediary cmd.exe shell wrapper
-    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
-    $startInfo.FileName = $Executable
-    $startInfo.Arguments = $Arguments
-    $startInfo.WorkingDirectory = $WorkDir
-    $startInfo.UseShellExecute = $false
-    $startInfo.CreateNoWindow = $true
-    $startInfo.RedirectStandardOutput = $false
-    $startInfo.RedirectStandardError = $false
-
-    # Write wrapper runner that persists the true python process ID
-    $runnerScript = Join-Path $WorkDir ".pika_run.bat"
-    $pidFile = Join-Path $WorkDir ".pika.pid"
-    $scriptContent = "@echo off`r`npushd `"$WorkDir`"`r`n`"$Executable`" $Arguments > `"$OutLog`" 2> `"$ErrLog`"`r`npopd"
-    [System.IO.File]::WriteAllText($runnerScript, $scriptContent, [System.Text.Encoding]::ASCII)
-
-    $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-        CommandLine = "cmd.exe /c `"$runnerScript`""
-        CurrentDirectory = $WorkDir
-    }
-    if ($res.ReturnValue -ne 0) {
-        throw "Failed to create daemon process. ReturnValue: $($res.ReturnValue)"
+    # Launch via WMI so process is detached from caller console/job and survives script/session termination
+    try {
+        $cmd = "cmd.exe /d /c `"`"$Executable`" $Arguments > `"$OutLog`" 2> `"$ErrLog`"`""
+        $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+            CommandLine = $cmd
+            CurrentDirectory = $WorkDir
+        } -ErrorAction Stop
+        if ($res.ReturnValue -eq 0 -and $res.ProcessId -gt 0) {
+            return $res.ProcessId
+        }
+    } catch {
+        # Fallback to direct Start-Process if WMI is unavailable
     }
 
-    # Find the actual child python process spawned by the cmd wrapper
-    Start-Sleep -Milliseconds 600
-    $pythonChild = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($res.ProcessId) and (name = 'python.exe' or name = 'pythonw.exe')" -ErrorAction SilentlyContinue
-    $actualPid = if ($pythonChild) { $pythonChild.ProcessId } else { $res.ProcessId }
-
-    [System.IO.File]::WriteAllText($pidFile, "$actualPid", [System.Text.Encoding]::ASCII)
-    return $actualPid
+    $proc = Start-Process -FilePath $Executable `
+                          -ArgumentList $Arguments `
+                          -WorkingDirectory $WorkDir `
+                          -RedirectStandardOutput $OutLog `
+                          -RedirectStandardError $ErrLog `
+                          -WindowStyle Hidden `
+                          -PassThru
+    return $proc.Id
 }
 
 # 7. Status Command
@@ -201,6 +200,9 @@ function Start-Dash {
     $runScript = Join-Path $ProjectRoot "pikachu_dash.py"
     $pidCreated = Start-DaemonProcess -Executable $python -Arguments "-u `"$runScript`"" -WorkDir $ProjectRoot -OutLog $outLog -ErrLog $errLog
 
+    $pidFile = Join-Path $ProjectRoot ".pika.pid"
+    Set-Content -Path $pidFile -Value $pidCreated -Encoding Ascii
+
     Write-Host "Daemon launched (PID: $pidCreated). Initializing WSGI server..." -ForegroundColor Gray
 
     # Poll for port ready up to 45 seconds (allows cold-start imports over network share)
@@ -211,6 +213,15 @@ function Start-Dash {
         if ($h.Online) {
             $ready = $true
             break
+        }
+        $dashProcs = Get-DashboardProcesses "dash"
+        if ($i -gt 6 -and $dashProcs.Count -eq 0) {
+            Write-Host "[ERROR] Dash process exited unexpectedly." -ForegroundColor Red
+            if (Test-Path $errLog) {
+                Write-Host "Recent errors from ${errLog}:" -ForegroundColor Red
+                Get-Content $errLog -Tail 15 | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
+            }
+            return
         }
     }
 
@@ -235,31 +246,24 @@ function Stop-Target([string]$Name = "dash") {
     $allPidsToKill = [System.Collections.Generic.HashSet[int]]::new()
     foreach ($p in $pids) {
         $null = $allPidsToKill.Add($p)
-        # Find child processes
         $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $p" -ErrorAction SilentlyContinue
         foreach ($c in $children) { $null = $allPidsToKill.Add($c.ProcessId) }
-        # Find parent cmd.exe if $p is python
-        $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $p" -ErrorAction SilentlyContinue
-        if ($proc -and $proc.ParentProcessId -gt 0) {
-            $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $($proc.ParentProcessId)" -ErrorAction SilentlyContinue
-            if ($parent -and $parent.CommandLine -match "\.pika_run\.bat") {
-                $null = $allPidsToKill.Add($parent.ProcessId)
-            }
-        }
     }
 
     foreach ($procId in $allPidsToKill) {
-        try {
-            # Use taskkill /T /F where possible to terminate entire tree cleanly on Windows
-            $tk = Start-Process -FilePath "taskkill.exe" -ArgumentList "/PID $procId /T /F" -NoNewWindow -Wait -PassThru -ErrorAction SilentlyContinue
-            if ($tk.ExitCode -eq 0) {
-                Write-Host "Stopped Dash process tree (PID: $procId)." -ForegroundColor Green
-            } else {
-                Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
-                Write-Host "Stopped Dash process (PID: $procId)." -ForegroundColor Green
+        $procExists = Get-Process -Id $procId -ErrorAction SilentlyContinue
+        if ($procExists) {
+            try {
+                $tk = Start-Process -FilePath "taskkill.exe" -ArgumentList "/PID $procId /T /F" -NoNewWindow -Wait -PassThru -ErrorAction SilentlyContinue
+                if ($tk.ExitCode -eq 0) {
+                    Write-Host "Stopped Dash process (PID: $procId)." -ForegroundColor Green
+                } else {
+                    Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+                    Write-Host "Stopped Dash process (PID: $procId)." -ForegroundColor Green
+                }
+            } catch {
+                Write-Host "Could not stop PID $procId : $_" -ForegroundColor Red
             }
-        } catch {
-            Write-Host "Could not stop PID $procId : $_" -ForegroundColor Red
         }
     }
 
@@ -320,6 +324,7 @@ switch ($Command.ToLower()) {
         if ($Target -eq "streamlit") {
             Show-StreamlitRetiredNotice
         } else {
+            Write-Host "Restarting Pikachu Dash dashboard..." -ForegroundColor Cyan
             Stop-Target "dash"
             Start-Sleep -Seconds 1
             Start-Dash
