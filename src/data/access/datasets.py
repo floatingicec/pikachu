@@ -552,40 +552,41 @@ class SQLDatasetRepository:
                 pass
             if df.empty:
                 try:
-                    from src.data.korea_flows.cache import get_duckdb_connection
-                    from src.data.korea_flows.bop import init_bop_tables
-                    init_bop_tables()
-                    conn = get_duckdb_connection()
-                    tables = [t[0] for t in conn.execute("SHOW TABLES").fetchall()]
-                    if request.dataset_id == "equity.korea.flows":
-                        target = "krx_investor_flows" if "krx_investor_flows" in tables else ("krx_flows" if "krx_flows" in tables else None)
-                    elif request.dataset_id == "equity.korea.retail":
-                        target = "kofia_retail_flows" if "kofia_retail_flows" in tables else None
-                    elif request.dataset_id == "equity.korea.seibro":
-                        target = "seibro_outbound_flows" if "seibro_outbound_flows" in tables else None
-                    elif request.dataset_id == "bop.korea.current_account":
-                        target = "bok_bop_current_account" if "bok_bop_current_account" in tables else None
-                    elif request.dataset_id == "bop.korea.nps_flows":
-                        target = "nps_overseas_investment" if "nps_overseas_investment" in tables else None
-                    elif request.dataset_id == "bop.korea.household_foreign_assets":
-                        target = "household_overseas_investment" if "household_overseas_investment" in tables else None
-                    elif request.dataset_id == "bop.korea.foreign_local_holdings":
-                        target = "krx_kospi_foreign_holdings" if "krx_kospi_foreign_holdings" in tables else None
-                    elif request.dataset_id == "trade.korea.customs_flash":
-                        target = "kcs_customs_trade_flash" if "kcs_customs_trade_flash" in tables else None
-                    else:
-                        target = None
+                    from src.data.korea_flows.cache import _get_conn, KOREA_FLOWS_DB
+                    if KOREA_FLOWS_DB.exists():
+                        conn = _get_conn(read_only=True)
+                        try:
+                            tables = [t[0] for t in conn.execute("SHOW TABLES").fetchall()]
+                            if request.dataset_id == "equity.korea.flows":
+                                target = "krx_investor_flows" if "krx_investor_flows" in tables else ("krx_flows" if "krx_flows" in tables else None)
+                            elif request.dataset_id == "equity.korea.retail":
+                                target = "kofia_retail_flows" if "kofia_retail_flows" in tables else None
+                            elif request.dataset_id == "equity.korea.seibro":
+                                target = "seibro_outbound_flows" if "seibro_outbound_flows" in tables else None
+                            elif request.dataset_id == "bop.korea.current_account":
+                                target = "bok_bop_current_account" if "bok_bop_current_account" in tables else None
+                            elif request.dataset_id == "bop.korea.nps_flows":
+                                target = "nps_overseas_investment" if "nps_overseas_investment" in tables else None
+                            elif request.dataset_id == "bop.korea.household_foreign_assets":
+                                target = "household_overseas_investment" if "household_overseas_investment" in tables else None
+                            elif request.dataset_id == "bop.korea.foreign_local_holdings":
+                                target = "krx_kospi_foreign_holdings" if "krx_kospi_foreign_holdings" in tables else None
+                            elif request.dataset_id == "trade.korea.customs_flash":
+                                target = "kcs_customs_trade_flash" if "kcs_customs_trade_flash" in tables else None
+                            else:
+                                target = None
 
-                    if target:
-                        df = conn.execute(f"SELECT * FROM {target}").fetchdf()
-                        date_col = next((c for c in ("date", "trade_date", "report_date") if c in df.columns), None)
-                        if date_col:
-                            df["trade_date"] = pd.to_datetime(df[date_col])
-                            if params["start_date"]:
-                                df = df[df["trade_date"] >= pd.to_datetime(params["start_date"])]
-                            if params["end_date"]:
-                                df = df[df["trade_date"] <= pd.to_datetime(params["end_date"])]
-                    conn.close()
+                            if target:
+                                df = conn.execute(f"SELECT * FROM {target}").fetchdf()
+                                date_col = next((c for c in ("date", "trade_date", "report_date") if c in df.columns), None)
+                                if date_col:
+                                    df["trade_date"] = pd.to_datetime(df[date_col])
+                                    if params["start_date"]:
+                                        df = df[df["trade_date"] >= pd.to_datetime(params["start_date"])]
+                                    if params["end_date"]:
+                                        df = df[df["trade_date"] <= pd.to_datetime(params["end_date"])]
+                        finally:
+                            conn.close()
                 except Exception:
                     pass
             return df
@@ -735,6 +736,7 @@ def _unavailable(
     dataset_id: str,
     retrieved_at: datetime,
     reason: str,
+    sla_status: str = "UNKNOWN",
 ) -> DataResult[pd.DataFrame]:
     return DataResult(
         data=None,
@@ -742,6 +744,7 @@ def _unavailable(
         source="canonical",
         retrieved_at=retrieved_at,
         dataset_id=dataset_id,
+        sla_status=sla_status,
         missing=(dataset_id,),
         warnings=(
             DataWarning(

@@ -13,10 +13,26 @@ logger = logging.getLogger(__name__)
 
 KOREA_FLOWS_DB = DB_DIR / 'korea_flows.duckdb'
 
+import threading
+
+_duckdb_lock = threading.RLock()
+_shared_conn: duckdb.DuckDBPyConnection | None = None
+
+def get_duckdb_connection(read_only: bool = False) -> duckdb.DuckDBPyConnection:
+    """Return a process-wide shared connection with uniform configuration."""
+    global _shared_conn
+    with _duckdb_lock:
+        if _shared_conn is None:
+            if read_only:
+                if KOREA_FLOWS_DB.exists():
+                    return duckdb.connect(str(KOREA_FLOWS_DB), read_only=True)
+                raise FileNotFoundError(f"Database {KOREA_FLOWS_DB} does not exist for read_only connection")
+            DB_DIR.mkdir(parents=True, exist_ok=True)
+            _shared_conn = duckdb.connect(str(KOREA_FLOWS_DB), read_only=False)
+        return _shared_conn.cursor()
+
 def _get_conn(read_only: bool = False) -> duckdb.DuckDBPyConnection:
-    DB_DIR.mkdir(parents=True, exist_ok=True)
-    conn = duckdb.connect(str(KOREA_FLOWS_DB), read_only=read_only)
-    return conn
+    return get_duckdb_connection(read_only=read_only)
 
 def upsert_data(source: str, category: str, df: pd.DataFrame) -> None:
     """

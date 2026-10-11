@@ -435,15 +435,6 @@ class _DatasetNamespace:
             elif policy is None:
                 policy = data_context.policy
 
-        if force_refresh and admin is not None:
-            try:
-                refresh_kwargs = {"dataset_id": req_dataset_id, "force": True}
-                if req_dataset_id == "equity.korea.flows":
-                    refresh_kwargs["symbols"] = ("equity.korea.flows",)
-                admin.refresh(**refresh_kwargs)
-            except Exception:
-                pass
-
         result = self._get_service().load(request, filters=filters)
         
         # Verify freshness: trigger refresh if data is stale or missing
@@ -460,16 +451,31 @@ class _DatasetNamespace:
                 if age > max_age_hours:
                     is_stale = True
 
+        dispatched = False
         sla_breach = getattr(result, "sla_status", None) == "SLA_BREACH"
         if (force_refresh or sla_breach) and policy != AccessPolicy.BACKTEST:
+            dispatched = True
             disp_res = ingestion_dispatcher.dispatch(req_dataset_id, force=force_refresh)
             if disp_res.success:
                 second_result = self._get_service().load(request, filters=filters)
-                if second_result.data is not None and not second_result.data.empty:
+                if (
+                    second_result.data is not None
+                    and not second_result.data.empty
+                    and second_result.status != DataStatus.UNAVAILABLE
+                ):
                     return second_result
+                if result.data is not None and not result.data.empty:
+                    from dataclasses import replace
+                    fallback_warning = DataWarning(
+                        code="LKG_DEGRADED_FALLBACK",
+                        message="Ingestion reported success but reload yielded empty/unavailable data; operating on Last Known Good cache.",
+                        severity="warning",
+                    )
+                    warnings = tuple(result.warnings) + (fallback_warning,)
+                    return replace(result, status=DataStatus.DEGRADED, warnings=warnings)
                 return second_result
             else:
-                if result.data is not None:
+                if result.data is not None and not result.data.empty:
                     from dataclasses import replace
                     fallback_warning = DataWarning(
                         code="LKG_DEGRADED_FALLBACK",
@@ -479,8 +485,8 @@ class _DatasetNamespace:
                     warnings = tuple(result.warnings) + (fallback_warning,)
                     return replace(result, status=DataStatus.DEGRADED, warnings=warnings)
 
-        # Auto-trigger backend ingestion on cache miss, empty results, or stale data
-        if is_stale or result.status == DataStatus.UNAVAILABLE or result.data is None or result.data.empty:
+        # Auto-trigger backend ingestion on cache miss, empty results, or stale data (if not already dispatched)
+        if not dispatched and (is_stale or result.status == DataStatus.UNAVAILABLE or result.data is None or result.data.empty):
             if admin is not None and policy != AccessPolicy.BACKTEST:
                 try:
                     # Attempt an on-demand governed refresh on backend providers
