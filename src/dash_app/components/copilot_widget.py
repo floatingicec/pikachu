@@ -572,7 +572,7 @@ def hydrate_or_switch_session(
             session = session_mgr.load_session(active_session_id)
             if session:
                 msgs = session.get("messages", [])
-                if current_chat_store and current_chat_store == msgs:
+                if current_chat_store is not None and current_chat_store == msgs:
                     return dash.no_update, dash.no_update, dash.no_update, dash.no_update
                 rendered = (
                     [_render_chat_message(m, idx) for idx, m in enumerate(msgs)]
@@ -644,7 +644,9 @@ def hydrate_or_switch_session(
         target_sid = triggered_id.get("session_id")
         if target_sid:
             target_sess = session_mgr.load_session(target_sid)
-            msgs = target_sess.get("messages", []) if target_sess else []
+            if not target_sess:
+                return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+            msgs = target_sess.get("messages", [])
             rendered = (
                 [_render_chat_message(m, idx) for idx, m in enumerate(msgs)]
                 if msgs
@@ -711,8 +713,9 @@ def handle_copilot_chat(
 
     # Determine user prompt
     prompt = ""
-    if "copilot-quick-chip" in triggered_id:
-        # Extract prompt from pattern-matched ID
+    if isinstance(ctx.triggered_id, dict) and ctx.triggered_id.get("type") == "copilot-quick-chip":
+        prompt = ctx.triggered_id.get("prompt", "")
+    elif "copilot-quick-chip" in triggered_id:
         try:
             prop_dict = json.loads(ctx.triggered[0]["prop_id"].split(".")[0])
             prompt = prop_dict.get("prompt", "")
