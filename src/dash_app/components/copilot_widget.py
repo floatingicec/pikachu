@@ -6,6 +6,7 @@ Renders a floating action button (FAB) in the bottom-right corner of the dashboa
 Clicking opens an interactive drawer powered by LangGraph ReAct agent, displaying active
 LLM profile metadata, rich Markdown chat, executed tool badges, interactive Plotly charts,
 and quick prompt suggestions. Connected directly to the Dash Action Bus (`dcc.Store`).
+Provides persistent multi-session conversation histories, reload hydration, and route context awareness.
 """
 
 from __future__ import annotations
@@ -19,7 +20,9 @@ from dash import ALL, Input, Output, State, callback, callback_context, dcc, htm
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 
+from src.core.copilot_context import CopilotContextResolver
 from src.core.copilot_graph import run_copilot
+from src.core.copilot_session_manager import CopilotSessionManager
 from src.core.copilot_ui_tools import UIAction
 from src.core.llm_profiles import get_active_profile, get_backup_profile
 
@@ -212,8 +215,79 @@ def _render_initial_welcome() -> List[html.Div]:
     ]
 
 
+def _render_session_list(
+    sessions: List[Dict[str, Any]],
+    active_session_id: Optional[str] = None,
+) -> List[html.Div]:
+    """Render the list of past session cards inside the collapsible sessions panel."""
+    if not sessions:
+        return [
+            html.Div(
+                dmc.Text("No past sessions found.", size="xs", c="#909296", ta="center", py="xs"),
+                key="empty-sessions",
+            )
+        ]
+
+    cards: List[html.Div] = []
+    for s in sessions:
+        sid = s.get("session_id", "")
+        title = s.get("title") or "New Chat"
+        msg_count = s.get("message_count", 0)
+        is_active = (sid == active_session_id)
+
+        card_style = {
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "space-between",
+            "padding": "8px 10px",
+            "marginBottom": "6px",
+            "borderRadius": "6px",
+            "cursor": "pointer",
+            "backgroundColor": "#25262b" if is_active else "#141517",
+            "border": "1px solid #20c997" if is_active else "1px solid #2C2E33",
+            "transition": "all 0.15s ease",
+        }
+
+        cards.append(
+            html.Div(
+                id={"type": "copilot-session-card", "session_id": sid},
+                key=f"sess-card-{sid}",
+                style=card_style,
+                children=[
+                    html.Div(
+                        style={"flex": "1", "minWidth": "0", "marginRight": "8px"},
+                        children=[
+                            dmc.Text(
+                                title,
+                                size="xs",
+                                fw=600 if is_active else 400,
+                                c="#20c997" if is_active else "#C1C2C5",
+                                truncate=True,
+                            ),
+                            dmc.Text(
+                                f"{msg_count} message{'s' if msg_count != 1 else ''}",
+                                size="10px",
+                                c="#909296",
+                            ),
+                        ],
+                    ),
+                    dmc.ActionIcon(
+                        id={"type": "copilot-session-del", "session_id": sid},
+                        variant="subtle",
+                        color="red",
+                        size="xs",
+                        children=[
+                            DashIconify(icon="akar-icons:trash-can", width=14),
+                        ],
+                    ),
+                ],
+            )
+        )
+    return cards
+
+
 def render_copilot_drawer() -> dmc.Drawer:
-    """Render the slide-out drawer containing the Copilot chat workspace."""
+    """Render the slide-out drawer containing the Copilot chat workspace and session management UI."""
     active_profile = get_active_profile()
     backup_profile = get_backup_profile()
 
@@ -238,7 +312,7 @@ def render_copilot_drawer() -> dmc.Drawer:
             )
         )
 
-    # Header with active profile metadata
+    # Header with active profile metadata and session controls
     header_content = dmc.Group(
         justify="space-between",
         align="center",
@@ -274,7 +348,31 @@ def render_copilot_drawer() -> dmc.Drawer:
                             ),
                         ],
                     ),
-                ] + backup_badges + [
+                ]
+                + backup_badges
+                + [
+                    dmc.Button(
+                        "+ New Chat",
+                        id="copilot-new-chat-btn",
+                        size="xs",
+                        variant="light",
+                        color="teal",
+                    ),
+                    dmc.Tooltip(
+                        label="Toggle Past Sessions",
+                        withArrow=True,
+                        children=[
+                            dmc.ActionIcon(
+                                id="copilot-history-toggle-btn",
+                                variant="subtle",
+                                color="cyan",
+                                size="sm",
+                                children=[
+                                    DashIconify(icon="akar-icons:history", width=16),
+                                ],
+                            ),
+                        ],
+                    ),
                     dmc.Tooltip(
                         label="Clear conversation",
                         withArrow=True,
@@ -310,6 +408,9 @@ def render_copilot_drawer() -> dmc.Drawer:
             )
         )
 
+    session_mgr = CopilotSessionManager()
+    initial_sessions = session_mgr.list_sessions()
+
     return dmc.Drawer(
         id="copilot-drawer",
         opened=False,
@@ -324,6 +425,24 @@ def render_copilot_drawer() -> dmc.Drawer:
             "body": {"height": "calc(100vh - 75px)", "display": "flex", "flexDirection": "column", "padding": "12px 16px"},
         },
         children=[
+            # Collapsible Past Sessions Panel
+            dmc.Collapse(
+                id="copilot-history-collapse",
+                opened=False,
+                children=html.Div(
+                    id="copilot-sessions-container",
+                    style={
+                        "maxHeight": "220px",
+                        "overflowY": "auto",
+                        "padding": "8px",
+                        "backgroundColor": "#1a1b1e",
+                        "borderRadius": "8px",
+                        "border": "1px solid #2C2E33",
+                        "marginBottom": "10px",
+                    },
+                    children=_render_session_list(initial_sessions),
+                ),
+            ),
             # Suggestion Chips Area
             html.Div(
                 id="copilot-chips-container",
@@ -383,7 +502,8 @@ def render_copilot_widget() -> html.Div:
     return html.Div(
         id="copilot-widget-container",
         children=[
-            dcc.Store(id="copilot-chat-store", data=[]),
+            dcc.Store(id="copilot-active-session-id", storage_type="local", data=None),
+            dcc.Store(id="copilot-chat-store", storage_type="local", data=[]),
             render_copilot_fab(),
             render_copilot_drawer(),
         ],
@@ -391,7 +511,7 @@ def render_copilot_widget() -> html.Div:
 
 
 # ---------------------------------------------------------------------------
-# Dash Callbacks for Copilot Interaction & Global Action Bus
+# Dash Callbacks for Copilot Interaction, Sessions & Global Action Bus
 # ---------------------------------------------------------------------------
 
 @callback(
@@ -408,16 +528,152 @@ def toggle_copilot_drawer(n_clicks: Optional[int], is_opened: bool) -> bool:
 
 
 @callback(
-    Output("copilot-chat-history", "children"),
-    Output("copilot-chat-store", "data"),
+    Output("copilot-history-collapse", "opened"),
+    Input("copilot-history-toggle-btn", "n_clicks"),
+    State("copilot-history-collapse", "opened"),
+    prevent_initial_call=True,
+)
+def toggle_copilot_history(n_clicks: Optional[int], is_opened: bool) -> bool:
+    """Toggle the past sessions collapse panel."""
+    if n_clicks:
+        return not is_opened
+    return is_opened
+
+
+@callback(
+    Output("copilot-chat-history", "children", allow_duplicate=True),
+    Output("copilot-chat-store", "data", allow_duplicate=True),
+    Output("copilot-active-session-id", "data", allow_duplicate=True),
+    Output("copilot-sessions-container", "children", allow_duplicate=True),
+    Input("copilot-active-session-id", "data"),
+    Input("copilot-new-chat-btn", "n_clicks"),
+    Input({"type": "copilot-session-card", "session_id": ALL}, "n_clicks"),
+    Input({"type": "copilot-session-del", "session_id": ALL}, "n_clicks"),
+    State("copilot-chat-store", "data"),
+    prevent_initial_call="initial_duplicate",
+)
+def hydrate_or_switch_session(
+    active_session_id: Optional[str],
+    new_chat_clicks: Optional[int],
+    card_clicks: List[Optional[int]],
+    del_clicks: List[Optional[int]],
+    current_chat_store: Optional[List[Dict[str, Any]]],
+):
+    """
+    Hydrate active session from disk on initial reload, switch between sessions,
+    create new sessions, and delete existing sessions.
+    """
+    ctx = callback_context
+    session_mgr = CopilotSessionManager()
+
+    # Case 1: Initial page load / reload (or store data update)
+    if not ctx.triggered or ctx.triggered[0]["prop_id"] == "copilot-active-session-id.data":
+        if active_session_id:
+            session = session_mgr.load_session(active_session_id)
+            if session:
+                msgs = session.get("messages", [])
+                if current_chat_store and current_chat_store == msgs:
+                    return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+                rendered = (
+                    [_render_chat_message(m, idx) for idx, m in enumerate(msgs)]
+                    if msgs
+                    else _render_initial_welcome()
+                )
+                sessions_ui = _render_session_list(
+                    session_mgr.list_sessions(), active_session_id=active_session_id
+                )
+                return rendered, msgs, active_session_id, sessions_ui
+
+        # If no active_session_id or not found on disk, default to latest existing session
+        all_sessions = session_mgr.list_sessions()
+        if all_sessions:
+            first_sid = all_sessions[0]["session_id"]
+            first_sess = session_mgr.load_session(first_sid)
+            msgs = first_sess.get("messages", []) if first_sess else []
+            rendered = (
+                [_render_chat_message(m, idx) for idx, m in enumerate(msgs)]
+                if msgs
+                else _render_initial_welcome()
+            )
+            sessions_ui = _render_session_list(all_sessions, active_session_id=first_sid)
+            return rendered, msgs, first_sid, sessions_ui
+        else:
+            new_id = session_mgr.create_session()
+            sessions_ui = _render_session_list(session_mgr.list_sessions(), active_session_id=new_id)
+            return _render_initial_welcome(), [], new_id, sessions_ui
+
+    triggered_id = ctx.triggered_id
+
+    # Case 2: New Chat button clicked
+    if triggered_id == "copilot-new-chat-btn":
+        new_id = session_mgr.create_session()
+        sessions_ui = _render_session_list(session_mgr.list_sessions(), active_session_id=new_id)
+        return _render_initial_welcome(), [], new_id, sessions_ui
+
+    # Case 3: Delete session card clicked
+    if isinstance(triggered_id, dict) and triggered_id.get("type") == "copilot-session-del":
+        del_sid = triggered_id.get("session_id")
+        if del_sid:
+            session_mgr.delete_session(del_sid)
+
+        # If active session was deleted, switch to latest available session
+        remaining = session_mgr.list_sessions()
+        if del_sid == active_session_id:
+            if remaining:
+                next_sid = remaining[0]["session_id"]
+                next_sess = session_mgr.load_session(next_sid)
+                msgs = next_sess.get("messages", []) if next_sess else []
+                rendered = (
+                    [_render_chat_message(m, idx) for idx, m in enumerate(msgs)]
+                    if msgs
+                    else _render_initial_welcome()
+                )
+                return rendered, msgs, next_sid, _render_session_list(remaining, active_session_id=next_sid)
+            else:
+                new_id = session_mgr.create_session()
+                return _render_initial_welcome(), [], new_id, _render_session_list(
+                    session_mgr.list_sessions(), active_session_id=new_id
+                )
+        else:
+            return dash.no_update, dash.no_update, dash.no_update, _render_session_list(
+                remaining, active_session_id=active_session_id
+            )
+
+    # Case 4: Switch session card clicked
+    if isinstance(triggered_id, dict) and triggered_id.get("type") == "copilot-session-card":
+        target_sid = triggered_id.get("session_id")
+        if target_sid:
+            target_sess = session_mgr.load_session(target_sid)
+            msgs = target_sess.get("messages", []) if target_sess else []
+            rendered = (
+                [_render_chat_message(m, idx) for idx, m in enumerate(msgs)]
+                if msgs
+                else _render_initial_welcome()
+            )
+            sessions_ui = _render_session_list(
+                session_mgr.list_sessions(), active_session_id=target_sid
+            )
+            return rendered, msgs, target_sid, sessions_ui
+
+    return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
+
+@callback(
+    Output("copilot-chat-history", "children", allow_duplicate=True),
+    Output("copilot-chat-store", "data", allow_duplicate=True),
     Output("copilot-input", "value"),
     Output("copilot-ui-action-bus", "data"),
+    Output("copilot-active-session-id", "data", allow_duplicate=True),
+    Output("copilot-sessions-container", "children", allow_duplicate=True),
     Input("copilot-send-btn", "n_clicks"),
     Input("copilot-input", "n_submit"),
     Input({"type": "copilot-quick-chip", "prompt": ALL}, "n_clicks"),
     Input("copilot-clear-btn", "n_clicks"),
     State("copilot-input", "value"),
     State("copilot-chat-store", "data"),
+    State("copilot-active-session-id", "data"),
+    State("url", "pathname"),
+    State("master-ticker", "value"),
     prevent_initial_call=True,
 )
 def handle_copilot_chat(
@@ -427,17 +683,29 @@ def handle_copilot_chat(
     clear_clicks: Optional[int],
     input_text: Optional[str],
     chat_history: Optional[List[Dict[str, Any]]],
+    active_session_id: Optional[str],
+    current_pathname: Optional[str],
+    current_ticker: Optional[str],
 ):
-    """Handle message submissions, prompt chips, clearing, agent invocation, and UI action emissions."""
+    """Handle message submissions, prompt chips, clearing, agent invocation, context resolution, and persistence."""
     ctx = callback_context
     if not ctx.triggered:
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
     triggered_id = ctx.triggered[0]["prop_id"]
+    session_mgr = CopilotSessionManager()
+
+    # Ensure valid active session exists
+    if not active_session_id or not session_mgr.load_session(active_session_id):
+        active_session_id = session_mgr.create_session(
+            context={"route": current_pathname, "ticker": current_ticker}
+        )
 
     # Handle Clear Conversation
     if "copilot-clear-btn" in triggered_id:
-        return _render_initial_welcome(), [], "", None
+        session_mgr.clear_session(active_session_id)
+        sessions_ui = _render_session_list(session_mgr.list_sessions(), active_session_id=active_session_id)
+        return _render_initial_welcome(), [], "", None, active_session_id, sessions_ui
 
     chat_history = list(chat_history or [])
 
@@ -454,7 +722,7 @@ def handle_copilot_chat(
         prompt = (input_text or "").strip()
 
     if not prompt:
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
     # Append user turn
     user_item = {"role": "user", "content": prompt, "timestamp": time.time()}
@@ -468,9 +736,15 @@ def handle_copilot_chat(
             "content": item.get("content", ""),
         })
 
-    # Execute Copilot agent
+    # Resolve viewport context for cognitive grounding
+    user_context = CopilotContextResolver.resolve_context(
+        pathname=current_pathname,
+        master_ticker=current_ticker,
+    )
+
+    # Execute Copilot agent with user_context
     try:
-        agent_result = run_copilot(messages=agent_input_messages)
+        agent_result = run_copilot(messages=agent_input_messages, user_context=user_context)
         final_text = agent_result.get("final_response", "Operation completed.")
         ui_actions = agent_result.get("ui_actions", [])
         tool_calls = agent_result.get("tool_calls", [])
@@ -496,13 +770,17 @@ def handle_copilot_chat(
     }
     chat_history.append(assistant_item)
 
+    # Persist turns to disk via session_mgr.save_session
+    session_mgr.save_session(session_id=active_session_id, messages=chat_history)
+
     # Render updated chat messages
     rendered_children = [
         _render_chat_message(msg, idx)
         for idx, msg in enumerate(chat_history)
     ]
+    sessions_ui = _render_session_list(session_mgr.list_sessions(), active_session_id=active_session_id)
 
-    return rendered_children, chat_history, "", ui_actions
+    return rendered_children, chat_history, "", ui_actions, active_session_id, sessions_ui
 
 
 # ---------------------------------------------------------------------------
