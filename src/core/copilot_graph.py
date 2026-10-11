@@ -161,7 +161,11 @@ def get_chat_model(config_or_profile: Optional[Dict[str, Any]] = None):
 # LangGraph ReAct Agent Construction
 # ---------------------------------------------------------------------------
 
-def build_copilot_graph(model=None, tools: Optional[Sequence[BaseTool]] = None):
+def build_copilot_graph(
+    model=None,
+    tools: Optional[Sequence[BaseTool]] = None,
+    system_prompt: Optional[str] = None,
+):
     """Build and compile a LangGraph StateGraph ReAct agent."""
     if tools is None:
         tools = build_copilot_tools()
@@ -178,13 +182,18 @@ def build_copilot_graph(model=None, tools: Optional[Sequence[BaseTool]] = None):
     else:
         model_with_tools = model
 
+    active_system_prompt = system_prompt or COPILOT_SYSTEM_PROMPT
+
     def agent_node(state: MessagesState):
         messages = state["messages"]
         # Ensure system prompt is present
         if not messages or not isinstance(messages[0], SystemMessage):
-            full_messages = [SystemMessage(content=COPILOT_SYSTEM_PROMPT)] + list(messages)
+            full_messages = [SystemMessage(content=active_system_prompt)] + list(messages)
         else:
-            full_messages = list(messages)
+            if system_prompt and messages[0].content != active_system_prompt:
+                full_messages = [SystemMessage(content=active_system_prompt)] + list(messages[1:])
+            else:
+                full_messages = list(messages)
         response = model_with_tools.invoke(full_messages)
         return {"messages": [response]}
 
@@ -234,6 +243,7 @@ def run_copilot(
     messages: Union[str, List[Dict[str, Any]], List[BaseMessage]],
     config: Optional[Dict[str, Any]] = None,
     model=None,
+    user_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Synchronously execute the Copilot LangGraph agent.
@@ -250,7 +260,7 @@ def run_copilot(
     profile = config if config is not None else get_active_profile()
     
     try:
-        return _run_copilot_internal(messages, profile, model)
+        return _run_copilot_internal(messages, profile, model, user_context=user_context)
     except Exception as exc:
         if config is None:
             from src.core.llm_profiles import get_backup_profile
@@ -261,7 +271,7 @@ def run_copilot(
                     profile.get("name"), exc, backup.get("name")
                 )
                 try:
-                    res = _run_copilot_internal(messages, backup, None)
+                    res = _run_copilot_internal(messages, backup, None, user_context=user_context)
                     res["final_response"] = f"*[Failover: {backup.get('name')}]*\n\n" + str(res.get("final_response", ""))
                     return res
                 except Exception as backup_exc:
@@ -274,12 +284,20 @@ def _run_copilot_internal(
     messages: Union[str, List[Dict[str, Any]], List[BaseMessage]],
     profile: Dict[str, Any],
     model=None,
+    user_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     if model is None:
         model = get_chat_model(profile)
 
     tools = build_copilot_tools()
-    graph = build_copilot_graph(model=model, tools=tools)
+
+    system_prompt = COPILOT_SYSTEM_PROMPT
+    if user_context:
+        from src.core.copilot_context import CopilotContextResolver
+        context_prompt = CopilotContextResolver.format_system_context_prompt(user_context)
+        system_prompt = f"{COPILOT_SYSTEM_PROMPT}\n\n{context_prompt}"
+
+    graph = build_copilot_graph(model=model, tools=tools, system_prompt=system_prompt)
 
     input_messages = _normalize_input_messages(messages)
     result_state = graph.invoke({"messages": input_messages})
@@ -330,6 +348,7 @@ def stream_copilot(
     messages: Union[str, List[Dict[str, Any]], List[BaseMessage]],
     config: Optional[Dict[str, Any]] = None,
     model=None,
+    user_context: Optional[Dict[str, Any]] = None,
 ) -> Generator[Dict[str, Any], None, None]:
     """Stream events and intermediate messages from the Copilot agent."""
     profile = config if config is not None else get_active_profile()
@@ -337,7 +356,14 @@ def stream_copilot(
         model = get_chat_model(profile)
 
     tools = build_copilot_tools()
-    graph = build_copilot_graph(model=model, tools=tools)
+
+    system_prompt = COPILOT_SYSTEM_PROMPT
+    if user_context:
+        from src.core.copilot_context import CopilotContextResolver
+        context_prompt = CopilotContextResolver.format_system_context_prompt(user_context)
+        system_prompt = f"{COPILOT_SYSTEM_PROMPT}\n\n{context_prompt}"
+
+    graph = build_copilot_graph(model=model, tools=tools, system_prompt=system_prompt)
 
     input_messages = _normalize_input_messages(messages)
     for event in graph.stream({"messages": input_messages}):
