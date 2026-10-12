@@ -210,6 +210,8 @@ def render_harvester_fleet_view() -> html.Div:
 
         # JSON Payload Inspection Modal
         render_audit_modal(),
+        # Watchlist & Rules Editor Modal
+        render_rules_modal(),
     ])
 
 
@@ -254,6 +256,8 @@ def render_portal_health_cards(browser_label: str = "Chrome") -> dbc.Row:
         max_dl = pcfg.max_downloads_per_run if pcfg else 20
         author_count = len(pcfg.author_watchlist) if pcfg else 0
         kw_count = len(pcfg.keyword_watchlist) if pcfg else 0
+        pacing_min = getattr(pcfg, "min_download_interval_sec", 20.0) if pcfg else 20.0
+        pacing_max = getattr(pcfg, "max_download_interval_sec", 120.0) if pcfg else 120.0
 
         last_sync_str = last_mod[:19].replace("T", " ") if last_mod else "Never"
 
@@ -302,7 +306,61 @@ def render_portal_health_cards(browser_label: str = "Chrome") -> dbc.Row:
                         ], className="small"),
                     ], className="mb-3 p-2 bg-dark bg-opacity-25 rounded border border-secondary border-opacity-25"),
 
+                    # Human-like Download Pacing Control
+                    html.Div([
+                        html.Div([
+                            html.Div([
+                                DashIconify(icon="carbon:timer", className="me-1 text-warning"),
+                                html.Span("Download Pacing:", className="fw-semibold small text-light"),
+                            ], className="d-flex align-items-center mb-1"),
+                            html.Div([
+                                dbc.Input(
+                                    id=f"card-pacing-min-{pid}",
+                                    type="number",
+                                    value=int(pacing_min),
+                                    min=0,
+                                    max=600,
+                                    step=1,
+                                    size="sm",
+                                    style={"width": "62px", "display": "inline-block"},
+                                    className="me-1 text-center font-monospace"
+                                ),
+                                html.Span("to", className="text-muted small me-1"),
+                                dbc.Input(
+                                    id=f"card-pacing-max-{pid}",
+                                    type="number",
+                                    value=int(pacing_max),
+                                    min=1,
+                                    max=600,
+                                    step=1,
+                                    size="sm",
+                                    style={"width": "62px", "display": "inline-block"},
+                                    className="me-1 text-center font-monospace"
+                                ),
+                                html.Span("sec", className="text-muted small me-2"),
+                                dbc.Button(
+                                    DashIconify(icon="carbon:save", width=14),
+                                    id=f"btn-save-card-pacing-{pid}",
+                                    color="secondary",
+                                    outline=True,
+                                    size="sm",
+                                    className="p-1 px-2",
+                                    title="Save pacing interval"
+                                ),
+                            ], className="d-flex align-items-center"),
+                            html.Div(id=f"card-pacing-feedback-{pid}", className="small text-success mt-1"),
+                        ], className="p-2 rounded bg-dark bg-opacity-25 border border-secondary border-opacity-25 mb-3"),
+                    ]),
+
                     # Action Buttons
+                    dbc.Button(
+                        [DashIconify(icon="carbon:settings-adjust", className="me-1"), "Configure Rules & Watchlist"],
+                        id=f"btn-config-{pid}",
+                        color="info",
+                        outline=True,
+                        size="sm",
+                        className="w-100 fw-semibold mb-2 shadow-sm",
+                    ),
                     dbc.Button(
                         [DashIconify(icon="carbon:login", className="me-1"), f"Login: {pcode} ({browser_label})"],
                         id=f"btn-login-{pid}",
@@ -675,6 +733,152 @@ def render_audit_modal() -> dbc.Modal:
     ], id="harvester-audit-modal", is_open=False, size="lg")
 
 
+def render_rules_modal() -> dbc.Modal:
+    """Renders the Watchlist & Rules Editor modal dialog for dealer research portals."""
+    return dbc.Modal([
+        dbc.ModalHeader([
+            dbc.ModalTitle([
+                DashIconify(icon="carbon:settings-adjust", className="me-2 text-info"),
+                html.Span(id="modal-rules-title", children="Configure Rules & Watchlist")
+            ]),
+        ], close_button=True, className="bg-dark text-light border-bottom border-secondary border-opacity-25"),
+        dbc.ModalBody([
+            dcc.Store(id="modal-rules-portal-id", data=""),
+            html.Div(id="modal-rules-feedback-banner", className="mb-3"),
+
+            dbc.Switch(
+                id="modal-rules-enabled",
+                label="Enable this Portal in Harvester Fleet",
+                value=True,
+                className="fw-semibold text-light mb-3"
+            ),
+
+            html.Div([
+                html.Label([
+                    DashIconify(icon="carbon:user-avatar", className="me-1 text-info"),
+                    "Monitored Strategists (Author Watchlist):"
+                ], className="fw-semibold text-light small mb-1"),
+                html.Small("Type an analyst/strategist name and hit Enter to add. Click × to remove.", className="text-muted d-block mb-1"),
+                dcc.Dropdown(
+                    id="modal-rules-authors",
+                    multi=True,
+                    creatable=True,
+                    options=[],
+                    value=[],
+                    placeholder="e.g. Bruce Kasman, Dirk Willer, Jan Hatzius...",
+                    className="dash-dropdown-dark mb-3",
+                    style={"color": "#000"}
+                ),
+            ]),
+
+            html.Div([
+                html.Label([
+                    DashIconify(icon="carbon:tag", className="me-1 text-warning"),
+                    "Keyword Watchlist (Title & Topic Matchers):"
+                ], className="fw-semibold text-light small mb-1"),
+                html.Small("Type a title keyword (e.g. FOMC, US Rates, FX Compass) and hit Enter to add.", className="text-muted d-block mb-1"),
+                dcc.Dropdown(
+                    id="modal-rules-keywords",
+                    multi=True,
+                    creatable=True,
+                    options=[],
+                    value=[],
+                    placeholder="e.g. FOMC, Global Data Watch, Top of Mind...",
+                    className="dash-dropdown-dark mb-3",
+                    style={"color": "#000"}
+                ),
+            ]),
+
+            html.Div([
+                html.Label([
+                    DashIconify(icon="carbon:category", className="me-1 text-success"),
+                    "Research Categories:"
+                ], className="fw-semibold text-light small mb-1"),
+                html.Small("Select or add categories published by this portal.", className="text-muted d-block mb-1"),
+                dcc.Dropdown(
+                    id="modal-rules-categories",
+                    multi=True,
+                    creatable=True,
+                    options=[],
+                    value=[],
+                    placeholder="e.g. Economic Research, FX Strategy...",
+                    className="dash-dropdown-dark mb-3",
+                    style={"color": "#000"}
+                ),
+            ]),
+
+            dbc.Row([
+                dbc.Col([
+                    html.Label("Lookback Window (Days):", className="fw-semibold text-light small mb-1"),
+                    dbc.Input(
+                        id="modal-rules-lookback",
+                        type="number",
+                        min=1,
+                        max=90,
+                        step=1,
+                        value=14,
+                        size="sm",
+                    ),
+                    html.Small("Ignore reports older than this.", className="text-muted"),
+                ], width=6),
+                dbc.Col([
+                    html.Label("Max Downloads per Run:", className="fw-semibold text-light small mb-1"),
+                    dbc.Input(
+                        id="modal-rules-max-downloads",
+                        type="number",
+                        min=1,
+                        max=100,
+                        step=1,
+                        value=20,
+                        size="sm",
+                    ),
+                    html.Small("Batch cap per cycle.", className="text-muted"),
+                ], width=6),
+            ], className="mb-3"),
+
+            dbc.Row([
+                dbc.Col([
+                    html.Label("Min Download Interval (sec):", className="fw-semibold text-light small mb-1"),
+                    dbc.Input(
+                        id="modal-rules-pacing-min",
+                        type="number",
+                        min=0,
+                        max=600,
+                        step=1,
+                        value=20,
+                        size="sm",
+                    ),
+                    html.Small("Minimum human delay.", className="text-muted"),
+                ], width=6),
+                dbc.Col([
+                    html.Label("Max Download Interval (sec):", className="fw-semibold text-light small mb-1"),
+                    dbc.Input(
+                        id="modal-rules-pacing-max",
+                        type="number",
+                        min=1,
+                        max=600,
+                        step=1,
+                        value=120,
+                        size="sm",
+                    ),
+                    html.Small("Maximum human delay.", className="text-muted"),
+                ], width=6),
+            ], className="mb-2"),
+        ], className="bg-dark text-light", style={"maxHeight": "75vh", "overflowY": "auto"}),
+        dbc.ModalFooter([
+            dbc.Button("Cancel", id="btn-cancel-rules-modal", color="secondary", outline=True, size="sm"),
+            dbc.Button(
+                [DashIconify(icon="carbon:save", className="me-1"), "Save & Apply Rules"],
+                id="btn-save-rules-modal",
+                color="success",
+                size="sm",
+                className="fw-semibold"
+            ),
+        ], className="bg-dark border-top border-secondary border-opacity-25"),
+    ], id="harvester-rules-modal", is_open=False, size="lg")
+
+
+
 # =============================================================================
 # DASH CALLBACKS
 # =============================================================================
@@ -697,8 +901,8 @@ def update_login_button_labels(browser_choice: str):
 
 
 @callback(
-    Output("harvester-execution-status-banner", "children"),
-    Output("harvester-health-cards-container", "children"),
+    Output("harvester-execution-status-banner", "children", allow_duplicate=True),
+    Output("harvester-health-cards-container", "children", allow_duplicate=True),
     Output("harvester-waterfall-container", "children"),
     Output("harvester-manifest-container", "children"),
     Output("harvester-audit-container", "children"),
@@ -940,3 +1144,240 @@ def toggle_audit_payload_modal(active_cell, n_close, table_data, is_open):
         return True, body
 
     return False, no_update
+
+
+# =============================================================================
+# WATCHLIST & PACING CALLBACKS
+# =============================================================================
+
+@callback(
+    Output("harvester-rules-modal", "is_open"),
+    Output("modal-rules-portal-id", "data"),
+    Output("modal-rules-title", "children"),
+    Output("modal-rules-enabled", "value"),
+    Output("modal-rules-authors", "options"),
+    Output("modal-rules-authors", "value"),
+    Output("modal-rules-keywords", "options"),
+    Output("modal-rules-keywords", "value"),
+    Output("modal-rules-categories", "options"),
+    Output("modal-rules-categories", "value"),
+    Output("modal-rules-lookback", "value"),
+    Output("modal-rules-max-downloads", "value"),
+    Output("modal-rules-pacing-min", "value"),
+    Output("modal-rules-pacing-max", "value"),
+    Output("modal-rules-feedback-banner", "children"),
+    Input("btn-config-jpmm", "n_clicks"),
+    Input("btn-config-citi", "n_clicks"),
+    Input("btn-config-gs", "n_clicks"),
+    Input("btn-cancel-rules-modal", "n_clicks"),
+    prevent_initial_call=True
+)
+def handle_rules_modal_open_cancel(n_jpmm, n_citi, n_gs, n_cancel):
+    """Opens and populates the Watchlist & Rules Editor modal dialog, or closes it on cancel."""
+    trigger_id = ctx.triggered_id
+    if not trigger_id or trigger_id == "btn-cancel-rules-modal":
+        return False, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update, html.Div()
+
+    portal_id = "jpmm" if "jpmm" in trigger_id else ("citi" if "citi" in trigger_id else "gs")
+    rules_engine = HarvesterRulesEngine()
+    cfg = rules_engine.get_portal_config(portal_id)
+
+    portal_name_map = {
+        "jpmm": "J.P. Morgan Markets (JPMM)",
+        "citi": "Citi Velocity (CITI)",
+        "gs": "Goldman Sachs Marquee (GS)",
+    }
+    portal_display_name = portal_name_map.get(portal_id, portal_id.upper())
+
+    authors = cfg.author_watchlist if cfg else []
+    keywords = cfg.keyword_watchlist if cfg else []
+    categories = cfg.categories if cfg else []
+    lookback = cfg.max_lookback_days if cfg else 14
+    max_dl = cfg.max_downloads_per_run if cfg else 20
+    pacing_min = int(getattr(cfg, "min_download_interval_sec", 20.0)) if cfg else 20
+    pacing_max = int(getattr(cfg, "max_download_interval_sec", 120.0)) if cfg else 120
+    is_enabled = cfg.enabled if cfg else True
+
+    author_opts = [{"label": a, "value": a} for a in authors]
+    kw_opts = [{"label": k, "value": k} for k in keywords]
+    cat_opts = [{"label": c, "value": c} for c in categories]
+
+    title = f"Configure Rules & Watchlist: {portal_display_name}"
+    return (
+        True,
+        portal_id,
+        title,
+        is_enabled,
+        author_opts,
+        authors,
+        kw_opts,
+        keywords,
+        cat_opts,
+        categories,
+        lookback,
+        max_dl,
+        pacing_min,
+        pacing_max,
+        html.Div(),
+    )
+
+
+@callback(
+    Output("harvester-rules-modal", "is_open", allow_duplicate=True),
+    Output("harvester-health-cards-container", "children", allow_duplicate=True),
+    Output("harvester-execution-status-banner", "children", allow_duplicate=True),
+    Input("btn-save-rules-modal", "n_clicks"),
+    State("modal-rules-portal-id", "data"),
+    State("modal-rules-enabled", "value"),
+    State("modal-rules-authors", "value"),
+    State("modal-rules-keywords", "value"),
+    State("modal-rules-categories", "value"),
+    State("modal-rules-lookback", "value"),
+    State("modal-rules-max-downloads", "value"),
+    State("modal-rules-pacing-min", "value"),
+    State("modal-rules-pacing-max", "value"),
+    State("harvester-browser-choice", "value"),
+    prevent_initial_call=True
+)
+def handle_save_rules_modal(
+    n_clicks,
+    portal_id,
+    enabled,
+    authors,
+    keywords,
+    categories,
+    lookback,
+    max_dl,
+    pacing_min,
+    pacing_max,
+    browser_choice,
+):
+    """Persists updated dealer rules, watchlists, and download pacing delays to config/harvester_rules.yaml."""
+    if not n_clicks or not portal_id:
+        return no_update, no_update, no_update
+
+    try:
+        rules_engine = HarvesterRulesEngine()
+        p_min = float(pacing_min) if pacing_min is not None else 20.0
+        p_max = float(pacing_max) if pacing_max is not None else 120.0
+        if p_min > p_max:
+            p_min, p_max = p_max, p_min
+
+        clean_authors = [str(a).strip() for a in (authors or []) if str(a).strip()]
+        clean_keywords = [str(k).strip() for k in (keywords or []) if str(k).strip()]
+        clean_categories = [str(c).strip() for c in (categories or []) if str(c).strip()]
+
+        rules_engine.save_portal_config(
+            portal=portal_id,
+            enabled=bool(enabled),
+            author_watchlist=clean_authors,
+            keyword_watchlist=clean_keywords,
+            categories=clean_categories,
+            max_lookback_days=int(lookback or 14),
+            max_downloads_per_run=int(max_dl or 20),
+            min_download_interval_sec=p_min,
+            max_download_interval_sec=p_max,
+        )
+
+        bname = "Chrome" if browser_choice == "chrome" else "Edge"
+        refreshed_cards = render_portal_health_cards(browser_label=bname)
+        banner = dbc.Alert(
+            [
+                DashIconify(icon="carbon:checkmark-filled", className="me-2 text-success fs-5"),
+                html.Span(
+                    f"Successfully saved rules & watchlist for {portal_id.upper()} to config/harvester_rules.yaml! "
+                    f"({len(clean_authors)} authors, {len(clean_keywords)} keywords, pacing {int(p_min)}-{int(p_max)}s)",
+                    className="fw-semibold text-light"
+                )
+            ],
+            color="success",
+            dismissable=True,
+            duration=6000,
+            className="mb-3 shadow-sm bg-dark border-success"
+        )
+        return False, refreshed_cards, banner
+
+    except Exception as exc:
+        logger.error(f"Failed to save harvester rules for {portal_id}: {exc}", exc_info=True)
+        banner = dbc.Alert(
+            f"❌ Failed to save harvester rules for {portal_id}: {exc}",
+            color="danger",
+            dismissable=True,
+            className="mb-3"
+        )
+        return False, no_update, banner
+
+
+@callback(
+    Output("card-pacing-feedback-jpmm", "children"),
+    Output("card-pacing-feedback-citi", "children"),
+    Output("card-pacing-feedback-gs", "children"),
+    Output("harvester-execution-status-banner", "children", allow_duplicate=True),
+    Input("btn-save-card-pacing-jpmm", "n_clicks"),
+    Input("btn-save-card-pacing-citi", "n_clicks"),
+    Input("btn-save-card-pacing-gs", "n_clicks"),
+    State("card-pacing-min-jpmm", "value"),
+    State("card-pacing-max-jpmm", "value"),
+    State("card-pacing-min-citi", "value"),
+    State("card-pacing-max-citi", "value"),
+    State("card-pacing-min-gs", "value"),
+    State("card-pacing-max-gs", "value"),
+    prevent_initial_call=True
+)
+def handle_save_card_pacing(
+    n_jpmm, n_citi, n_gs,
+    min_jpmm, max_jpmm,
+    min_citi, max_citi,
+    min_gs, max_gs
+):
+    """Saves card-level inline pacing inputs directly to config/harvester_rules.yaml."""
+    trigger_id = ctx.triggered_id
+    if not trigger_id:
+        return no_update, no_update, no_update, no_update
+
+    pid = "jpmm" if "jpmm" in trigger_id else ("citi" if "citi" in trigger_id else "gs")
+    if pid == "jpmm":
+        p_min_val, p_max_val = min_jpmm, max_jpmm
+    elif pid == "citi":
+        p_min_val, p_max_val = min_citi, max_citi
+    else:
+        p_min_val, p_max_val = min_gs, max_gs
+
+    try:
+        p_min = float(p_min_val) if p_min_val is not None else 20.0
+        p_max = float(p_max_val) if p_max_val is not None else 120.0
+        if p_min > p_max:
+            p_min, p_max = p_max, p_min
+
+        rules_engine = HarvesterRulesEngine()
+        rules_engine.save_portal_config(
+            portal=pid,
+            min_download_interval_sec=p_min,
+            max_download_interval_sec=p_max,
+        )
+
+        feedback_msg = html.Span(f"✓ Saved ({int(p_min)}-{int(p_max)}s)", className="text-success small fw-semibold")
+        banner = dbc.Alert(
+            f"✓ Updated {pid.upper()} download pacing interval to {int(p_min)}-{int(p_max)}s in harvester_rules.yaml.",
+            color="success",
+            dismissable=True,
+            duration=4000,
+            className="mb-3 py-2 small"
+        )
+
+        fb_jpmm = feedback_msg if pid == "jpmm" else no_update
+        fb_citi = feedback_msg if pid == "citi" else no_update
+        fb_gs = feedback_msg if pid == "gs" else no_update
+
+        return fb_jpmm, fb_citi, fb_gs, banner
+
+    except Exception as exc:
+        logger.error(f"Failed to save card pacing for {pid}: {exc}", exc_info=True)
+        err_msg = html.Span("⚠ Error", className="text-danger small")
+        return (
+            err_msg if pid == "jpmm" else no_update,
+            err_msg if pid == "citi" else no_update,
+            err_msg if pid == "gs" else no_update,
+            dbc.Alert(f"Failed to save pacing for {pid}: {exc}", color="danger", dismissable=True),
+        )
+
