@@ -6,6 +6,7 @@ from typing import Optional
 import pandas as pd
 
 from .cache import read_data, upsert_data
+from .sync import sync_korea_flows
 
 __version__ = "0.1.0"
 logger = logging.getLogger(__name__)

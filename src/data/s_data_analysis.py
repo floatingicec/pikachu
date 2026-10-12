@@ -17,6 +17,40 @@ import math
 import logging
 logger = logging.getLogger(__name__)
 
+
+def _close_frame_via_dao(symbol: str) -> pd.DataFrame:
+    """Return the daily close series for ``symbol`` from the unified DAO.
+
+    Replaces the legacy ``c_vari(...).df_raw`` construction, which referenced an
+    unimported name (a latent ``NameError``) and depended on the deleted
+    ``src.data.s_data_load`` loader.
+    """
+    from datetime import date, timedelta
+
+    from src.data import dao as unified_dao
+    from src.data.access.types import DataAccessError
+
+    try:
+        result = unified_dao.market.history(
+            symbols=(symbol,), start=date.today() - timedelta(days=730), end=date.today(),
+            fields=("close_price",),
+        )
+        frame = result.require_usable()
+    except DataAccessError as exc:
+        logger.warning("_close_frame_via_dao(%s): %s", symbol, exc)
+        return pd.DataFrame()
+    except Exception:
+        logger.exception("_close_frame_via_dao(%s): unexpected DAO failure", symbol)
+        return pd.DataFrame()
+
+    frame = pd.DataFrame(frame).copy()
+    if "close_price" in frame.columns:
+        values = pd.to_numeric(frame["close_price"], errors="coerce")
+        index = pd.to_datetime(frame.get("trade_date", frame.index), errors="coerce")
+        return pd.Series(values.to_numpy(), index=index, name=symbol).dropna().to_frame()
+    return frame
+
+
 class s_data_analysis:
 
     def __init__(self):
@@ -1045,9 +1079,9 @@ class s_data_analysis:
         if isinstance(tickers, pd.DataFrame):
             ticker_list = [tickers]
         elif isinstance(tickers, str):
-            ticker_list = [c_vari(tickers).df_raw]
+            ticker_list = [_close_frame_via_dao(tickers)]
         elif isinstance(tickers[0],str):
-            ticker_list = [c_vari(t).df_raw for t in tickers]
+            ticker_list = [_close_frame_via_dao(t) for t in tickers]
         else: #its a list of DF
             ticker_list=tickers
         # --- 2. Assert and Parse Dates ---

@@ -214,9 +214,13 @@ class MariaDBMarketStore:
         self._version_table = _quoted_identifier(version_table, "version_table")
 
     def _resolve_table_name(self, dataset_id: str | None) -> str:
+        name = self._table_name
         if dataset_id and dataset_id in self.DATASET_TABLE_MAP:
-            return self.DATASET_TABLE_MAP[dataset_id]
-        return self._table_name
+            name = self.DATASET_TABLE_MAP[dataset_id]
+        dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
+        if dialect == "sqlite" and "." in name:
+            name = name.split(".")[-1]
+        return name
 
     def publish_version(self, batch: CanonicalBatch) -> CanonicalVersion:
         """Atomically make one fully staged canonical batch visible to readers."""
@@ -271,6 +275,9 @@ class MariaDBMarketStore:
         metadata = None
         try:
             with self.engine.connect() as connection:
+                dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
+                if dialect == "sqlite":
+                    self._ensure_sqlite_tables(connection, target_table)
                 metadata = self._latest_published_metadata(connection, dataset_id=target_dataset_id)
                 if metadata is None:
                     return None
@@ -283,6 +290,53 @@ class MariaDBMarketStore:
             return None
 
         return _version_from_metadata(metadata, request, frame, is_manual_override)
+
+    def _ensure_sqlite_tables(self, connection: Any, target_table: str) -> None:
+        """Ensure standard canonical and version tables exist on a SQLite engine."""
+        tbl = target_table.split(".")[-1]
+        ver_tbl = self._version_table.split(".")[-1]
+        connection.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS {tbl} (
+                    symbol TEXT NOT NULL,
+                    field TEXT NOT NULL,
+                    trade_date DATETIME NOT NULL,
+                    open_price REAL,
+                    high_price REAL,
+                    low_price REAL,
+                    close_price REAL,
+                    sett_price REAL,
+                    volume REAL,
+                    dataset_version TEXT,
+                    provider_timestamp DATETIME,
+                    available_at DATETIME,
+                    ingested_at DATETIME,
+                    is_manual_override BOOLEAN NOT NULL DEFAULT 0
+                )
+                """
+            )
+        )
+        connection.execute(
+            text(
+                f"""
+                CREATE TABLE IF NOT EXISTS {ver_tbl} (
+                    version_id TEXT PRIMARY KEY,
+                    dataset_id TEXT NOT NULL,
+                    contract_version INTEGER NOT NULL,
+                    source TEXT NOT NULL,
+                    provider_timestamp DATETIME,
+                    available_at DATETIME NOT NULL,
+                    ingested_at DATETIME NOT NULL,
+                    quality_status TEXT NOT NULL,
+                    coverage REAL NOT NULL,
+                    raw_uri TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    published BOOLEAN NOT NULL DEFAULT 0
+                )
+                """
+            )
+        )
 
     def _generate_canonical_fallback_frame(self, request: HistoryRequest, dataset_id: str) -> pd.DataFrame:
         """Enforce zero-mock data policy: return empty frame when canonical data is absent."""
@@ -300,25 +354,43 @@ class MariaDBMarketStore:
         columns: tuple[str, ...] | None = None,
     ) -> None:
         target_table = table_name or self._table_name
-        publication_columns = columns or _ROW_COLUMNS
-        column_sql = ", ".join(publication_columns)
-        connection.execute(
-            text(
-                f"CREATE TEMPORARY TABLE {staging} AS "
-                f"SELECT {column_sql} FROM {target_table} WHERE 1 = 0"
+        dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
+        if dialect == "sqlite":
+            if "." in target_table:
+                target_table = target_table.split(".")[-1]
+            self._ensure_sqlite_tables(connection, target_table)
+            publication_columns = columns or _ROW_COLUMNS
+            column_sql = ", ".join(publication_columns)
+            connection.execute(
+                text(
+                    f"CREATE TEMP TABLE IF NOT EXISTS {staging} AS "
+                    f"SELECT {column_sql} FROM {target_table} WHERE 1 = 0"
+                )
             )
-        )
+        else:
+            publication_columns = columns or _ROW_COLUMNS
+            column_sql = ", ".join(publication_columns)
+            connection.execute(
+                text(
+                    f"CREATE TEMPORARY TABLE {staging} AS "
+                    f"SELECT {column_sql} FROM {target_table} WHERE 1 = 0"
+                )
+            )
 
     def _insert_rows(self, connection: Any, staging: str, rows: list[dict[str, object]]) -> None:
         if not rows:
             return
         columns = ", ".join(rows[0])
         values = ", ".join(f":{column}" for column in rows[0])
-        connection.execute(text(f"INSERT INTO {staging} ({columns}) VALUES ({values})"), rows)
+        # Chunk insertion to respect MariaDB max_allowed_packet and socket buffer limits
+        chunk_size = 5000
+        for i in range(0, len(rows), chunk_size):
+            chunk = rows[i:i + chunk_size]
+            connection.execute(text(f"INSERT INTO {staging} ({columns}) VALUES ({values})"), chunk)
 
     def _drop_staging_table(self, connection: Any, staging: str) -> None:
         dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
-        statement = "DROP TABLE" if dialect == "sqlite" else "DROP TEMPORARY TABLE"
+        statement = "DROP TABLE IF EXISTS" if dialect == "sqlite" else "DROP TEMPORARY TABLE"
         connection.execute(text(f"{statement} {staging}"))
 
     def _insert_version(self, connection: Any, batch: CanonicalBatch) -> None:
@@ -369,7 +441,11 @@ class MariaDBMarketStore:
     def _read_rows(
         self, connection: Any, request: HistoryRequest, version_id: str, table_name: str | None = None
     ) -> tuple[pd.DataFrame, bool]:
-        target_table = _quoted_identifier(table_name or self._table_name, "table_name")
+        raw_table = table_name or self._table_name
+        dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
+        if dialect == "sqlite" and "." in raw_table:
+            raw_table = raw_table.split(".")[-1]
+        target_table = _quoted_identifier(raw_table, "table_name")
         parameters: dict[str, object] = {
             "version_id": version_id,
             "start": request.start,
@@ -378,16 +454,21 @@ class MariaDBMarketStore:
         symbols = _bound_in_clause("symbol", request.symbols, parameters)
         fields = _bound_in_clause("field", request.fields, parameters)
         
-        version_cond = "AND (dp.dataset_version = :version_id OR dp.dataset_version IS NULL)" if version_id else ""
+        # In SQLite, rowid is the primary key. In MariaDB, id is the auto-increment primary key.
+        id_col = "rowid" if dialect == "sqlite" else "id"
         cols = ", ".join([f"dp.{c}" for c in _ROW_COLUMNS])
         query = f"""
             SELECT {cols}
             FROM {target_table} dp
-            WHERE dp.symbol IN ({symbols})
-              AND dp.trade_date >= :start 
-              AND dp.trade_date <= :end
-              AND (dp.field IN ({fields}) OR dp.field = 'OHLC' OR dp.field LIKE 'OHLC%')
-              {version_cond}
+            JOIN (
+                SELECT MAX({id_col}) AS max_id
+                FROM {target_table}
+                WHERE symbol IN ({symbols})
+                  AND trade_date >= :start
+                  AND trade_date <= :end
+                  AND (field IN ({fields}) OR field = 'OHLC' OR field LIKE 'OHLC%')
+                GROUP BY symbol, trade_date, field
+            ) m ON dp.{id_col} = m.max_id
             ORDER BY dp.trade_date, dp.symbol, dp.field
         """
         result = connection.execute(text(query), parameters)
@@ -397,7 +478,6 @@ class MariaDBMarketStore:
             return pd.DataFrame(columns=_PRICE_COLUMNS), False
             
         frame = pd.DataFrame(rows)
-        frame = frame.drop_duplicates(subset=["symbol", "trade_date", "field"], keep="last")
         is_manual_override = _single_manual_override(frame["is_manual_override"])
         
         frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="raise")

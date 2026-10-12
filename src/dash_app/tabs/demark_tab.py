@@ -73,8 +73,8 @@ def _render_demark_view(pair="USDJPY Curncy", df=None):
     metrics = dbc.Row([
         dbc.Col(dbc.Card(dbc.CardBody([html.Small("LATEST SETUP", className="text-muted"), html.H3(int(summary["current_td_setup"]))])), width=3),
         dbc.Col(dbc.Card(dbc.CardBody([html.Small("LATEST COUNTDOWN", className="text-muted"), html.H3(int(summary["current_td_sequential"]))])), width=3),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("BUY SIGNAL", className="text-muted"), html.H3("Active" if summary["buy_signal_active"] else "None", style={"color": "#00c853" if summary["buy_signal_active"] else "white"})])), width=3),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("SELL SIGNAL", className="text-muted"), html.H3("Active" if summary["sell_signal_active"] else "None", style={"color": "#ff1744" if summary["sell_signal_active"] else "white"})])), width=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("BUY SIGNAL", className="text-muted"), html.H3("Active" if summary["buy_signal_active"] else "Inactive", style={"color": "#00c853" if summary["buy_signal_active"] else "white"})])), width=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("SELL SIGNAL", className="text-muted"), html.H3("Active" if summary["sell_signal_active"] else "Inactive", style={"color": "#ff1744" if summary["sell_signal_active"] else "white"})])), width=3),
     ], className="mb-4")
 
     # Chart

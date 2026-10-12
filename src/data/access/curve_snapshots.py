@@ -14,6 +14,7 @@ from .types import DatasetPublishResult, RefreshJobResult
 
 class CurveSnapshotProvider(Protocol):
     def fetch_curve_snapshot(self, ticker: str) -> Mapping[str, float]: ...
+    def fetch_tenors_snapshot(self, tenor_map: Mapping[str, str]) -> Mapping[str, float]: ...
 
 
 class CurveSnapshotRefreshService:
@@ -75,11 +76,22 @@ class CurveSnapshotRefreshService:
                 failures.append(f"{curve_key}: curve is not registered")
                 continue
             ticker = entry.get("bbg_ticker")
-            if not isinstance(ticker, str) or not ticker.strip():
-                failures.append(f"{curve_key}: no Bloomberg ticker is registered")
+            tenor_tickers = entry.get("tenor_tickers")
+            has_ticker = isinstance(ticker, str) and bool(ticker.strip())
+            has_tenor_tickers = isinstance(tenor_tickers, Mapping) and bool(tenor_tickers)
+
+            if not has_ticker and not has_tenor_tickers:
+                failures.append(f"{curve_key}: no Bloomberg ticker or tenor_tickers registered")
                 continue
             try:
-                tenor_rates = self._provider.fetch_curve_snapshot(ticker)
+                if has_tenor_tickers:
+                    if hasattr(self._provider, "fetch_tenors_snapshot"):
+                        tenor_rates = self._provider.fetch_tenors_snapshot(tenor_tickers)
+                    else:
+                        raise NotImplementedError("provider does not support fetch_tenors_snapshot")
+                else:
+                    tenor_rates = self._provider.fetch_curve_snapshot(ticker)
+
                 publish_result = self._publisher(
                     CurveSnapshotPublishRequest(
                         curve_key=curve_key,
@@ -87,7 +99,7 @@ class CurveSnapshotRefreshService:
                         curve_type=str(entry.get("type", "")),
                         as_of_date=started_at.date(),
                         source="bloomberg",
-                        bbg_ticker=ticker.strip(),
+                        bbg_ticker=ticker.strip() if has_ticker else None,
                         curve_id=int(entry.get("curve_id")),
                         tenor_rates=tenor_rates,
                     )
@@ -132,8 +144,10 @@ class CurveSnapshotRefreshService:
             for key, entry in registry.items()
             if isinstance(entry, Mapping)
             and bool(entry.get("preload"))
-            and isinstance(entry.get("bbg_ticker"), str)
-            and bool(str(entry.get("bbg_ticker")).strip())
+            and (
+                (isinstance(entry.get("bbg_ticker"), str) and bool(str(entry.get("bbg_ticker")).strip()))
+                or (isinstance(entry.get("tenor_tickers"), Mapping) and bool(entry.get("tenor_tickers")))
+            )
         )
 
     @staticmethod

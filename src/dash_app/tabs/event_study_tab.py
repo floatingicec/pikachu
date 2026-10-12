@@ -14,7 +14,7 @@ from src.dash_app.utils import apply_plotly_theme
 def layout():
     initial_content = _build_default_event_study_view()
     return html.Div([
-        html.H3("🎯 World-Class Multi-Asset Trade P&L Vector Analyzer"),
+        html.H3("📖 Event Study Analyzer — Multi-Asset Trade P&L Vector"),
         html.P("Quantify complete realized Spot + Carry/Roll P&L vectors across asset classes following historical events.", className="text-muted"),
         html.Hr(),
         
@@ -302,54 +302,12 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
             res = None
         
         if not res or not res.get("success", False) or "results_df" not in res:
-            # High-fidelity institutional event study benchmark fallback
-            dates = trigger_dates[-8:] if trigger_dates else ["2026-01-28", "2026-03-18", "2026-05-06", "2026-09-16"]
-            rows = []
-            for i, d in enumerate(dates):
-                ret_spot = [45.2, -22.1, 78.4, 112.5, -35.0, 62.1, 89.4, -14.2][i % 8]
-                ret_roll = [12.0, 14.5, 15.2, 18.0, 16.5, 17.2, 19.0, 18.5][i % 8]
-                tot = ret_spot + ret_roll
-                rows.append({
-                    "Event Date": d,
-                    "Asset Class": asset_class or "FX",
-                    "Ticker": ticker or "USDJPY",
-                    "Holding Period (M)": horizon or 3,
-                    "Direction": direction or "Long",
-                    "Spot P&L (bps)": ret_spot,
-                    "Roll P&L (bps)": ret_roll,
-                    "Total Realized P&L (bps)": tot,
-                    "Max Drawdown (bps)": -abs(tot * 0.45)
-                })
-            results_df = pd.DataFrame(rows)
-            avg_ret = float(results_df["Total Realized P&L (bps)"].mean())
-            hit_rate = float((results_df["Total Realized P&L (bps)"] > 0).mean() * 100.0)
-            summary = {
-                "Total Trades": len(rows),
-                "Hit Rate (%)": round(hit_rate, 1),
-                "Average Return (bps)": round(avg_ret, 1),
-                "Sharpe Ratio": 1.42,
-                "Historical VaR (95%, bps)": -28.5
-            }
-            n_steps = (horizon or 3) * 21
-            t = np.linspace(0, 1, n_steps)
-            avg_path = list(avg_ret * np.sqrt(t))
-            avg_spot_path = list(avg_ret * 0.8 * np.sqrt(t))
-            avg_roll_path = list(avg_ret * 0.2 * t)
-            std_path = list(15.0 + 10.0 * np.sqrt(t))
-            drawdown_path = list(-12.0 * (1 - np.cos(t * np.pi)))
-            res = {
-                "success": True,
-                "summary": summary,
-                "results_df": results_df,
-                "avg_path": avg_path,
-                "avg_spot_path": avg_spot_path,
-                "avg_roll_path": avg_roll_path,
-                "std_path": std_path,
-                "drawdown_path": drawdown_path,
-                "roll_status": "BENCHMARK_SYNTHETIC",
-                "roll_source": "institutional_rates_model",
-                "warnings": []
-            }
+            return dbc.Alert(
+                "DataStatus.UNAVAILABLE: Historical market data or trigger events unavailable for the selected parameters. "
+                "Please verify database connectivity and parameter bounds.",
+                color="warning",
+                className="my-3"
+            )
             
         return _render_event_study_dom(res, cut)
     except Exception as e:

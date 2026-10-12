@@ -54,6 +54,7 @@
     - [Workflow 8.7: Systematic Seasonality Screening & Walk-Forward Trade Backtesting (Seasonality Scanner → Backtester Verification)](#workflow-87-systematic-seasonality-screening--walk-forward-trade-backtesting-seasonality-scanner--backtester-verification)
     - [Workflow 8.8: Asian Currency Basket & Intraday Valuation Monitor (CFETS, THB, SGD, TWD Basket Change within 180 Days)](#workflow-88-asian-currency-basket--intraday-valuation-monitor-cfets-thb-sgd-twd-basket-change-within-180-days)
     - [Workflow 8.9: Asian FX Swap Points, Forward Slices & Calendar Roll Alpha Strategy](#workflow-89-asian-fx-swap-points-forward-slices--calendar-roll-alpha-strategy)
+    - [Workflow 8.10: Singapore Rates, SORA Term Structure, Cross-Market RV & Trade Structuring Workbench](#workflow-810-singapore-rates-sora-term-structure-cross-market-rv--trade-structuring-workbench)
 
 ---
 
@@ -1309,3 +1310,99 @@ Systematically identify, price, and capture **Covered Interest Parity (CIP) disl
 ##### 7. High-Performance Asynchronous Hardening
 - **Deferred Initial Execution**: Heavy forward scans, cross-pair sweeps, and multi-tenor roll simulations use `prevent_initial_call=True` to guarantee initial `/quantlib` page load in **<2.0 seconds** (down from >120s).
 - **Direct Canonical Store Reads**: When Bloomberg terminals are offline (`is_terminal_available() == False`), `ForwardScanner` bypasses socket timeout retries and reads history directly from the MariaDB canonical store via `HistoryRequest`, executing in **<1.5 seconds**.
+
+---
+
+### Workflow 8.10: Singapore Rates, SORA Term Structure, Cross-Market RV & Trade Structuring Workbench
+
+> [!NOTE]
+> **PM Objective / Question**: How do rates and macro portfolio managers formulate, price, and structure Singapore interest rate trades (SORA OIS, USD/SGD Cross-Currency Basis, S$NEER basket differentials, and butterfly curvature) with quantified Risk/Reward (R:R) analytics using the interactive Bloomberg `CURV`/Tradeweb-style workbench?
+
+#### 1. Target Assets & Canonical Symbology
+| Asset Class | Instrument / Curve Name | Display Key | Canonical Storage Key | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| **Singapore OIS** | SGD SORA Overnight Index Swap | `SGD-OIS` | `SGD-OIS` | `curve_objects` |
+| **US OIS** | USD SOFR Overnight Index Swap | `USD-OIS` | `USD-OIS` | `curve_objects` |
+| **Europe OIS** | EUR €STR Overnight Index Swap | `EUR-OIS` | `EUR-OIS` | `curve_objects` |
+| **Asia EM Swaps** | Malaysia KLIBOR/OIS, Korea MSB/KTB, China Repo | `MYR-OFFSHORE`, `KRW-OFFSHORE`, `CNH-OFFSHORE` | `curve_objects` | `curve_objects` |
+| **FX Basis / Bills** | USD/SGD Cross-Currency Basis, MAS Bills | `USDSGD`, `MAS_BILLS` | `fx_forwards`, `mas_auctions` | `daily_prices` |
+
+#### 2. Input Parameters & Analytical Setup
+- **Curve Calibration**: QuantLib Log-linear ZeroCurve with Singapore actual settlement, `Actual/365 Fixed` day-count for SORA, `Actual/360` for USD SOFR and EUR €STR.
+- **Forward-Forward Slices**: Discrete compounding forward-forward evaluation:
+  $$f(T_1, T_2) = \frac{1}{\tau} \left(\frac{P(t, T_1)}{P(t, T_2)} - 1\right)$$
+  Evaluated across standard slices (`1m1m`, `3m3m`, `6m6m`, `1y1y`, `2y1y`, `3y2y`, `5y5y`).
+- **S$NEER Basket Weights**: MAS official trade-weighted currency matrix (13 partner economies, normalized to 100%).
+
+#### 3. PM Decision Framework & Trade Structuring Workbench
+
+```
+                        ┌────────────────────────────────────────────────────────┐
+                        │      🇸🇬 Singapore Rates & SORA Tab (/singapore-rates)   │
+                        └──────────────────────────┬─────────────────────────────┘
+                                                   │
+                ┌──────────────────────────────────┼──────────────────────────────────┐
+                ▼                                  ▼                                  ▼
+   [SGD Liquidity Stress Model]      [Piecewise Forward Slices vs Basket]   [Cross-Currency Basis (XCCY)]
+   - Front spread (ON - 1M)          - SORA Yield vs S$NEER Basket Yield    - Term structure (1M to 10Y)
+   - 1M FX Swap CIP dislocation      - Spread (Basket - SORA in bps)        - Currency mode toggle
+   - FX Swap roll wall schedule      - Top constituent driver attribution   - MAS drainage pipeline
+   - Composite Z & regime badge      - Interactive custom basket weights
+                │                                  │                                  │
+                └──────────────────────────────────┼──────────────────────────────────┘
+                                                   ▼
+            ┌────────────────────────────────────────────────────────────────────────┐
+            │   🛠️ Interactive Rates RV & Trade Structuring Workbench (Bloomberg CURV)│
+            ├────────────────────────────────────────────────────────────────────────┤
+            │  1. Multi-Curve Overlay & Arbitrary Spread (Curve B - Curve A in bps)  │
+            │  2. Interactive 2s5s10s / 1s3s5s Butterfly Curvature Calculator        │
+            │  3. Trade Stager: Legs, Sizing, Net DV01, Carry & Live Risk/Reward     │
+            └────────────────────────────────────────────────────────────────────────┘
+```
+
+##### 4. Step-by-Step PM Execution Procedure
+
+1. **Step 1: Check SGD Funding Conditions & Rollover Concentration (`/singapore-rates`)**:
+   - Inspect the **SGD Liquidity Stress Model** banner (`composite_z` score).
+   - Check the **FX Swap Rollover Concentration Schedule** (7D/14D/30D upcoming roll wall) and **MAS Bill Net Drainage Pipeline** (4W, 12W, 24W net issuance vs maturity).
+   - *Regime Context*: If composite $Z > +1.0\sigma$ (Tightening/Stress), front-end SORA yields trade rich to policy, and FX swap forward points trade at a discount.
+
+2. **Step 2: Inspect Macro Policy Wedges via Forward Slicing**:
+   - Review the **Piecewise Forward Sliced Yields vs. S$NEER Basket** table.
+   - Contrast `1y1y` and `2y1y` SORA forward yields against the trade-weighted basket.
+   - *Trade Rule*: If the forward spread $(\text{Basket} - \text{SORA})$ is $< 70\text{ bps}$ while MAS maintains a $+1.5\%\text{ p.a.}$ appreciation band slope, execute **Receive 1y1y SORA vs Pay 1y1y Basket** to harvest the policy wedge compression.
+
+3. **Step 3: Analyze Curve Curvature via Interactive Butterfly Calculator**:
+   - Navigate to the **Interactive Rates RV & Trade Structuring Workbench** at the bottom of the tab.
+   - Select curve (`SGD-OIS`), Left Wing ($T_1 = \text{2Y}$), Belly ($T_2 = \text{5Y}$), Right Wing ($T_3 = \text{10Y}$).
+   - Click **Calculate Fly**:
+     $$\text{Curvature} = 2 \times R_{\text{Belly}} - (R_{\text{Wing1}} + R_{\text{Wing2}})$$
+   - If curvature $> +10\text{ bps}$ (belly historically cheap / elevated in yield due to 5Y auction supply concession), stage a **Belly Receiver Fly** (Pay 2Y, Receive $2\times$ 5Y, Pay 10Y).
+
+4. **Step 4: Arbitrary Multi-Market Curve Overlay & Spread**:
+   - Select **Base Curve (A)** (e.g. `SGD-OIS`) and **Reference Curve (B)** (e.g. `USD-OIS` or `EUR-OIS`).
+   - Toggle **Chart Display Mode**:
+     - *Dual Curve Overlay*: Visualizes absolute curve slopes and term inversion.
+     - *Spread (B - A in bps)*: Computes exact tenor-by-tenor differential matrix with green/red directional indicators.
+
+5. **Step 5: Stage Trade & Calculate Live Risk/Reward**:
+   - In the **Institutional Trade Stager**:
+     - Configure **Leg 1**: Action (`RECEIVE`), Curve (`SGD-OIS`), Tenor (`5Y`), Rate (`2.327%`), DV01 (`$25,000/bp`).
+     - Configure **Leg 2**: Action (`PAY`), Curve (`USD-OIS`), Tenor (`5Y`), Rate (`3.780%`), DV01 (`$25,000/bp`).
+     - Enter PM risk parameters: **Target** (e.g. `28.9 bps`), **Stop-Loss** (e.g. `10.1 bps`), **Holding Horizon** (e.g. `3 Months`).
+   - Click **⚡ Evaluate R:R**:
+     - The engine evaluates net DV01, carry & roll over holding horizon, expected gain (\$), and max loss (\$).
+     - Returns the institutional **Risk/Reward Ratio (R:R)** badge (e.g. `2.86 : 1`).
+
+##### 5. Quantitative Formulation
+- **Piecewise Discrete Forward Rate**:
+  $$f(T_1, T_2) = \frac{1}{\tau(T_1, T_2)} \left(\frac{P(t, T_1)}{P(t, T_2)} - 1\right)$$
+- **Compounded in Arrears SORA**:
+  $$R_{\text{comp}}(t, t+D) = \left(\frac{1}{P(t, t+D)} - 1\right) \times \frac{365}{D}$$
+- **Duration-Weighted Butterfly Curvature**:
+  $$\text{Fly}_{\text{dur}} = R_{\text{belly}} - (w_1 R_{\text{wing1}} + w_3 R_{\text{wing2}}), \quad w_1 = \frac{T_3 - T_2}{T_3 - T_1}, \; w_3 = \frac{T_2 - T_1}{T_3 - T_1}$$
+- **Institutional Risk/Reward Ratio**:
+  $$\text{Effective Gain} = (\Delta_{\text{target}} + \text{Carry}_{\text{net}}) \times \text{DV01}$$
+  $$\text{Effective Loss} = (\Delta_{\text{stop}} - \text{Carry}_{\text{net}}) \times \text{DV01}$$
+  $$\mathbf{R:R} = \frac{\Delta_{\text{target}} + \text{Carry}_{\text{net}}}{\Delta_{\text{stop}} - \text{Carry}_{\text{net}}}$$
+

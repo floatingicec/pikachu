@@ -102,8 +102,8 @@ The platform is structured into six functional trading desks and infrastructure 
 ### 3.2 DAO-First Architecture
 - **Requirement**: Direct SQL execution in UI callbacks or calculation engines is strictly prohibited. All queries must flow through `UnifiedDAO` (`src.data.unified_dao` or `src.data.dao`).
 - **Fallback Hierarchy**:
-  1. Live Operational Store (MariaDB / Bloomberg / Canonical Store).
-  2. Read-Only Analytical Parquet Store (`data/parquet/`).
+  1. Live Operational Store (Dual Engine: MariaDB production / SQLite standalone fallback).
+  2. Read-Only Analytical Parquet Store (`data/parquet/`, PyArrow pushdown filtering).
   3. Graceful degradation signaling `DataStatus.UNAVAILABLE`.
 
 ### 3.3 Session State Isolation

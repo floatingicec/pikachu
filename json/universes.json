@@ -1,26 +1,5 @@
 {
-  "G10 FX": [
-    "CNH Curncy",
-    "JPY Curncy",
-    "EUR Curncy",
-    "GBP Curncy",
-    "AUD Curncy",
-    "NZD Curncy",
-    "SGD Curncy",
-    "THB Curncy",
-    "CHF Curncy"
-  ],
-  "Asia Equities": [
-    "HSI Index",
-    "SHCOMP Index",
-    "KOSPI Index",
-    "TWSE Index",
-    "NKY Index",
-    "AS51 Index",
-    "SENSEX Index"
-  ],
   "US Rates & Spreads": [
-    "USSW10 Curncy",
     "USGG2YR Index",
     "USGG10YR Index",
     "USGGBE10 Index",
@@ -32,54 +11,47 @@
     "CO1 Comdty",
     "HG1 Comdty",
     "CL1 Comdty",
-    "Brent/WTI Spread",
-    "Gold/Silver Ratio",
-    "Platinum/Palladium Ratio"
+    "XPT Curncy",
+    "XPD Curncy"
   ],
   "DM Rates": [
-    "US 2s10s",
-    "US 2s5s",
-    "US 5s30s",
-    "US 10s30s",
-    "US 30s50s",
-    "DE 2s10s",
-    "DE 5s30s",
-    "UK 2s10s",
-    "UK 5s30s",
-    "JP 2s10s",
-    "JP 5s30s",
-    "CA 2s10s"
+    "USGG2YR Index",
+    "USGG5YR Index",
+    "USGG10YR Index",
+    "USGG30YR Index"
   ],
   "CEEMEA Rates": [
-    "Italy 10s30s",
-    "Italy 5s30s",
-    "Bono-Bund",
-    "BTP-Schatz",
-    "BTP-Bund",
-    "BTP-Bono"
+    "EURCZK Curncy",
+    "EURHUF Curncy",
+    "EURPLN Curncy",
+    "EURRON Curncy",
+    "USDCZK Curncy",
+    "USDHUF Curncy",
+    "USDPLN Curncy",
+    "USDRON Curncy"
   ],
   "Asia Rates": [
-    "JPY 2s10s",
-    "JPY 2s5s",
-    "JPY 10s30s"
+    "HDSW2 Curncy",
+    "HDSW5 Curncy",
+    "HDSW10 Curncy",
+    "CCSWNI2 Curncy",
+    "CCSWNI5 Curncy",
+    "CCSWNI10 Curncy"
   ],
   "FX": [
-    "EURPLN",
-    "EURCZK",
-    "EURRON",
-    "EURHUF",
-    "EURAUD",
-    "AUDJPY",
-    "EURGBP"
+    "EURPLN Curncy",
+    "EURCZK Curncy",
+    "EURRON Curncy",
+    "EURHUF Curncy",
+    "EURAUD Curncy",
+    "AUDJPY Curncy",
+    "EURGBP Curncy"
   ],
   "Credit": [
-    "UK IG OAS",
-    "US HY OAS",
-    "EZ HY OAS",
-    "EZ IG OAS",
-    "Japan IG OAS",
-    "US IG OAS",
-    "EM Credit OAS"
+    "LF98OAS Index",
+    "HYG US Equity",
+    "LQD US Equity",
+    "SHYG US Equity"
   ],
   "China Macro": [
     "CNH Curncy",
@@ -87,14 +59,14 @@
     ".SCSBA Index",
     "CNRR007 Index",
     "HI1 Index",
-    "FCCNYFIX Index"
+    "USDCNH Curncy"
   ],
   "HK Rates": [
-    "EFBF3M Index",
     "HKDI3M Index",
     "HIHD03M Index",
     "HDDR1T Curncy",
     "HKD+3M FMD Curncy",
+    "HKD+6M FMD Curncy",
     "HKD+12M FMD Curncy"
   ],
   "Custom": [],
@@ -104,4 +76,30 @@
     "IHN+1M Curncy",
     "PPN+1M Curncy",
     "MRN+1M Curncy"
+  ],
+  "Global Macro & Rates": [
+    "USDJPY Curncy",
+    "USGG5YR Index",
+    "CO1 Comdty",
+    "AUDUSD Curncy",
+    "USGG2YR Index",
+    "CL1 Comdty",
+    "USDPLN Curncy",
+    "USDHUF Curncy",
+    "HYG US Equity",
+    "XPD Curncy",
+    "XPT Curncy",
+    "LQD US Equity",
+    "GBPUSD Curncy",
+    "XAG Curncy",
+    "USGGBE10 Index",
+    "USDRON Curncy",
+    "USSW5 Curncy",
+    "XAU Curncy",
+    "EURNOK Curncy",
+    "USDCZK Curncy",
+    "EURUSD Curncy",
+    "USSW2 Curncy",
+    "USGG10YR Index"
   ]
+}

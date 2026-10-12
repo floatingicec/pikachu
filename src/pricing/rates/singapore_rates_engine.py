@@ -476,3 +476,201 @@ class SingaporeRatesEngine:
             })
 
         return pd.DataFrame(rows)
+
+    @classmethod
+    def get_available_curve_keys(cls) -> List[str]:
+        """Fetch all available curve keys from the database."""
+        comps = dao._get_components()
+        engine = comps.query._canonical_store.engine
+        q = "SELECT DISTINCT curve_key FROM curve_objects ORDER BY curve_key"
+        try:
+            with engine.connect() as conn:
+                rows = conn.execute(text(q)).fetchall()
+                return [r[0] for r in rows if r[0]]
+        except Exception as e:
+            logger.warning("Error fetching curve keys: %s", e)
+            return ["SGD-OIS", "USD-OIS", "EUR-OIS", "MYR-OFFSHORE", "JPY-OIS", "GBP-OIS"]
+
+    @classmethod
+    def compare_arbitrary_curves(
+        cls,
+        curve_a_key: str,
+        curve_b_key: str,
+        as_of_date: Optional[date] = None,
+    ) -> pd.DataFrame:
+        """
+        Compare any two curves across shared or unified tenors.
+        Returns a DataFrame with Tenor, Curve A Rate, Curve B Rate, and Spread (bps).
+        """
+        actual_date, sora_tenors = cls.get_latest_sora_curve(as_of_date)
+        
+        rates_a = sora_tenors if curve_a_key == "SGD-OIS" else cls.get_curve_by_key(curve_a_key, actual_date)
+        rates_b = sora_tenors if curve_b_key == "SGD-OIS" else cls.get_curve_by_key(curve_b_key, actual_date)
+
+        if not rates_a:
+            raise ValueError(f"Curve '{curve_a_key}' is not available in database.")
+        if not rates_b:
+            raise ValueError(f"Curve '{curve_b_key}' is not available in database.")
+
+        # Common or union tenors sorted by rank
+        all_tenors = sorted(list(set(rates_a.keys()) | set(rates_b.keys())), key=_tenor_rank)
+        # Filter to reasonable standard liquid tenors
+        liquid_tenors = [t for t in all_tenors if t in TENOR_PERIOD_MAP and _tenor_rank(t) <= 365 * 30]
+
+        rows = []
+        for t in liquid_tenors:
+            ra = rates_a.get(t, np.nan)
+            rb = rates_b.get(t, np.nan)
+            spread_bps = (rb - ra) * 100.0 if not (np.isnan(ra) or np.isnan(rb)) else np.nan
+            rows.append({
+                "tenor": t,
+                "curve_a_rate": round(ra, 4) if not np.isnan(ra) else None,
+                "curve_b_rate": round(rb, 4) if not np.isnan(rb) else None,
+                "spread_bps": round(spread_bps, 2) if not np.isnan(spread_bps) else None,
+            })
+
+        return pd.DataFrame(rows)
+
+    @classmethod
+    def compute_butterfly_curvature(
+        cls,
+        curve_key: str,
+        wing1_tenor: str = "2Y",
+        belly_tenor: str = "5Y",
+        wing2_tenor: str = "10Y",
+        as_of_date: Optional[date] = None,
+    ) -> Dict[str, Any]:
+        """
+        Compute standard 50/50 and DV01-weighted butterfly curvature:
+        Curvature = 2 * Belly - (Wing1 + Wing2).
+        """
+        actual_date, sora_tenors = cls.get_latest_sora_curve(as_of_date)
+        rates = sora_tenors if curve_key == "SGD-OIS" else cls.get_curve_by_key(curve_key, actual_date)
+        if not rates:
+            raise ValueError(f"Curve '{curve_key}' not available.")
+
+        r1 = rates.get(wing1_tenor.upper())
+        r2 = rates.get(belly_tenor.upper())
+        r3 = rates.get(wing2_tenor.upper())
+
+        if r1 is None or r2 is None or r3 is None:
+            raise ValueError(f"Missing tenors {wing1_tenor}, {belly_tenor}, or {wing2_tenor} on curve {curve_key}")
+
+        # Standard curvature: 2 * r2 - (r1 + r3) in bps
+        raw_fly_bps = (2.0 * r2 - (r1 + r3)) * 100.0
+        
+        # Duration approximate DV01 weights: (T3 - T2)/(T3 - T1) on Wing1, (T2 - T1)/(T3 - T1) on Wing2
+        y1 = _tenor_rank(wing1_tenor) / 365.0
+        y2 = _tenor_rank(belly_tenor) / 365.0
+        y3 = _tenor_rank(wing2_tenor) / 365.0
+        
+        if y3 > y1:
+            w1 = (y3 - y2) / (y3 - y1)
+            w3 = (y2 - y1) / (y3 - y1)
+            duration_fly_bps = (r2 - (w1 * r1 + w3 * r3)) * 100.0
+        else:
+            w1, w3 = 0.5, 0.5
+            duration_fly_bps = raw_fly_bps / 2.0
+
+        return {
+            "curve_key": curve_key,
+            "as_of_date": str(actual_date),
+            "wing1": {"tenor": wing1_tenor, "rate_pct": round(r1, 4), "weight": round(w1, 3)},
+            "belly": {"tenor": belly_tenor, "rate_pct": round(r2, 4), "weight": -1.0},
+            "wing2": {"tenor": wing2_tenor, "rate_pct": round(r3, 4), "weight": round(w3, 3)},
+            "equal_weighted_fly_bps": round(raw_fly_bps, 2),
+            "duration_weighted_fly_bps": round(duration_fly_bps, 2),
+            "roll_down_3m_bps": round(0.15 * (r2 - r1) * 100.0, 2),  # Estimated 3M roll-down
+        }
+
+    @classmethod
+    def evaluate_trade_risk_reward(
+        cls,
+        leg1: Dict[str, Any],
+        leg2: Optional[Dict[str, Any]] = None,
+        target_bps: float = 20.0,
+        stop_bps: float = 7.0,
+        holding_months: int = 3,
+    ) -> Dict[str, Any]:
+        """
+        Evaluate quantitative Risk/Reward profile for a staged single or multi-leg rates trade.
+        Leg dict format:
+          {
+             "curve": "SGD-OIS",
+             "tenor": "5Y" or "1y1y",
+             "action": "RECEIVE" or "PAY",
+             "rate_pct": 2.327,
+             "dv01": 25000.0
+          }
+        """
+        if stop_bps <= 0:
+            raise ValueError("Stop loss in bps must be strictly positive.")
+        if target_bps <= 0:
+            raise ValueError("Target in bps must be strictly positive.")
+
+        # Net DV01
+        dv01_1 = leg1.get("dv01", 10000.0)
+        action_1 = leg1.get("action", "RECEIVE").upper()
+        sign_1 = 1.0 if action_1 == "RECEIVE" else -1.0
+
+        net_dv01 = sign_1 * dv01_1
+        trade_desc = f"{action_1} {leg1.get('tenor')} ({leg1.get('curve')})"
+
+        if leg2:
+            dv01_2 = leg2.get("dv01", 10000.0)
+            action_2 = leg2.get("action", "PAY").upper()
+            sign_2 = 1.0 if action_2 == "RECEIVE" else -1.0
+            net_dv01 += sign_2 * dv01_2
+            trade_desc += f" vs {action_2} {leg2.get('tenor')} ({leg2.get('curve')})"
+
+        # Effective trading DV01 (dominant leg)
+        benchmark_dv01 = dv01_1 if not leg2 else (dv01_1 + leg2.get("dv01", dv01_1)) / 2.0
+
+        # Carry & roll estimate over holding period
+        # Note on cross-market spread: in a pure DV01 spread where receiving 5Y SGD (2.327%) and paying 5Y USD (3.780%),
+        # the cash carry depends on whether it is funded via FX swaps (CIP) or unhedged currency cash.
+        # When funded via FX forwards/CIP, the forward points adjust for the interest differential so carry drag is minimal (~2-4 bps/yr basis).
+        # We model the net curve roll & spread carry:
+        r1 = leg1.get("rate_pct", 2.0)
+        r2 = leg2.get("rate_pct", 2.0) if leg2 else 0.0
+        
+        # Pure curve roll & basis carry approximation (bps over horizon):
+        if leg2:
+            # For cross-currency or intra-curve spread:
+            # If same currency (curve steepener/flattener): carry is (r1 - r2) * (months / 12)
+            # If cross-currency: CIP forward points offset base differential; net carry is basis + roll (~ +0.5 to -1.5 bps/month)
+            if leg1.get("curve") == leg2.get("curve"):
+                spread_diff = (r1 - r2) if action_1 == "RECEIVE" else (r2 - r1)
+                carry_bps_per_month = spread_diff * (1.0 / 12.0) * 100.0
+            else:
+                # Cross-market: net carry after CIP hedge + roll is small basis carry (~0.5 bps/mo)
+                carry_bps_per_month = 0.5 if action_1 == "RECEIVE" else -0.5
+        else:
+            carry_bps_per_month = (r1 - 1.475) * (1.0 / 12.0) * 100.0 if action_1 == "RECEIVE" else (1.475 - r1) * (1.0 / 12.0) * 100.0
+
+        total_carry_bps = round(carry_bps_per_month * holding_months, 2)
+        total_carry_dollars = round(total_carry_bps * benchmark_dv01, 2)
+
+        # Expected Gain & Loss
+        expected_gain_bps = max(0.1, target_bps + total_carry_bps)
+        effective_loss_bps = max(0.1, stop_bps - total_carry_bps)
+
+        gain_dollars = round(expected_gain_bps * benchmark_dv01, 2)
+        max_loss_dollars = round(effective_loss_bps * benchmark_dv01, 2)
+        
+        risk_reward_ratio = round(expected_gain_bps / effective_loss_bps, 2)
+
+        return {
+            "trade_description": trade_desc,
+            "benchmark_dv01": benchmark_dv01,
+            "net_dv01": round(net_dv01, 2),
+            "target_bps": target_bps,
+            "stop_bps": stop_bps,
+            "holding_months": holding_months,
+            "total_carry_bps": total_carry_bps,
+            "total_carry_dollars": total_carry_dollars,
+            "expected_gain_dollars": gain_dollars,
+            "max_loss_dollars": max_loss_dollars,
+            "risk_reward_ratio": risk_reward_ratio,
+            "r_r_label": f"{risk_reward_ratio:.2f} : 1",
+        }

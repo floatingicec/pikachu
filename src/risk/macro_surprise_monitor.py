@@ -35,7 +35,8 @@ logger = logging.getLogger(__name__)
 
 # ── Chinese indicator metadata ──────────────────────────────────────────────
 CN_INDICATORS = {
-    "CN_CPI_EX_FOOD_YOY": "CPI ex Food (YoY%)",
+    "CN_CORE_CPI_YOY": "Core CPI (ex Food & Energy YoY%)",
+    "CN_PPI_RM_YOY": "Industrial Input Prices (PPIRM YoY%)",
     "CN_M2_YOY_PCT": "M2 Money Supply (YoY%)",
     "CN_IP_YOY_PCT": "Industrial Production (YoY%)",
     "CN_RETAIL_YOY_PCT": "Retail Sales (YoY%)",

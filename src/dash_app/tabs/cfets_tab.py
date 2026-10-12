@@ -313,11 +313,23 @@ def manage_basket_weights(basket_key, n_reset, n_norm, n_add, current_data, new_
             return [{"Currency": ccy, "Weight (%)": round((w / total_w) * 100.0, 2)} for ccy, w in valid_rows]
         return current_data
 
-    # Load default weights for chosen basket
+    # Load default weights for chosen basket (checking custom_baskets first)
+    try:
+        from src.data.basket_manager import load_custom_baskets
+        custom_b = load_custom_baskets()
+        if basket_key in custom_b:
+            weights_dict = custom_b[basket_key].get('weights', {})
+            return [
+                {"Currency": ccy, "Weight (%)": round(float(w) * 100.0, 4)}
+                for ccy, w in weights_dict.items()
+            ]
+    except Exception:
+        pass
+
     b_info = BASKET_DEFINITIONS.get(basket_key, BASKET_DEFINITIONS['CFETS'])
     weights_dict = b_info['weights']
     return [
-        {"Currency": ccy, "Weight (%)": round(float(w) * 100.0, 2)}
+        {"Currency": ccy, "Weight (%)": round(float(w) * 100.0, 4)}
         for ccy, w in weights_dict.items()
     ]
 
@@ -540,6 +552,214 @@ def update_currency_baskets(
     return traj_fig, fwd_fig, ts_fig, summary_table_rows, metrics_row
 
 
+# -----------------------------------------------------------------------------
+# Forward Basket Range & Trade Idea Explorer Callback
+# -----------------------------------------------------------------------------
+
+@callback(
+    Output("fwd-range-stats-strip", "children"),
+    Output("fwd-basket-range-graph", "figure"),
+    Output("fwd-basket-trade-idea-card", "children"),
+    Input("fwd-range-basket-select", "value"),
+    Input("fwd-range-tenor-select", "value"),
+    Input("fwd-range-horizon-radio", "value"),
+)
+def update_forward_basket_range_and_trade_idea(basket_key, tenor, lookback_days):
+    basket_key = basket_key or "THB"
+    tenor = tenor or "6M"
+    lookback_days = int(lookback_days or 180)
+
+    # 1. Fetch forward basket time series & range stats
+    ts_data = CurrencyBasketEngine.compute_forward_basket_timeseries(
+        basket_key=basket_key,
+        tenor=tenor,
+        lookback_days=lookback_days,
+    )
+
+    if not ts_data or not ts_data.get('dates'):
+        empty_fig = go.Figure()
+        empty_fig.update_layout(
+            template="plotly_dark",
+            title="Forward Basket History Unavailable",
+            annotations=[dict(text="No forward quote history found in database", showarrow=False, xref="paper", yref="paper", x=0.5, y=0.5)]
+        )
+        return html.Div(), empty_fig, dbc.Alert("Forward basket history unavailable.", color="warning")
+
+    dates = ts_data['dates']
+    fwd_vals = ts_data['fwd_series']
+    spot_vals = ts_data['spot_series']
+    stats = ts_data['range_stats']
+
+    # 2. Build Range Statistics Strip (Min, 25%, Median, Current, 75%, Max, Z-Score)
+    stats_strip = dbc.Row([
+        dbc.Col([
+            dbc.Card(dbc.CardBody([
+                html.Small("Current Forward Level", className="text-muted text-uppercase fw-bold"),
+                html.H4(f"{stats['current']:.2f}", className="text-warning mb-0"),
+                html.Small(f"Percentile: {stats['percentile']:.0f}%", className="text-info fw-semibold"),
+            ]), className="bg-dark border-warning text-center"),
+        ], md=2),
+        dbc.Col([
+            dbc.Card(dbc.CardBody([
+                html.Small(f"{lookback_days}D Range Low", className="text-muted text-uppercase fw-bold"),
+                html.H4(f"{stats['min']:.2f}", className="text-danger mb-0"),
+                html.Small("Historical Floor", className="text-muted"),
+            ]), className="bg-dark border-secondary text-center"),
+        ], md=2),
+        dbc.Col([
+            dbc.Card(dbc.CardBody([
+                html.Small(f"{lookback_days}D Median Level", className="text-muted text-uppercase fw-bold"),
+                html.H4(f"{stats['median']:.2f}", className="text-primary mb-0"),
+                html.Small("Range Midpoint", className="text-muted"),
+            ]), className="bg-dark border-secondary text-center"),
+        ], md=2),
+        dbc.Col([
+            dbc.Card(dbc.CardBody([
+                html.Small(f"{lookback_days}D Range High", className="text-muted text-uppercase fw-bold"),
+                html.H4(f"{stats['max']:.2f}", className="text-success mb-0"),
+                html.Small("Historical Ceiling", className="text-muted"),
+            ]), className="bg-dark border-secondary text-center"),
+        ], md=2),
+        dbc.Col([
+            dbc.Card(dbc.CardBody([
+                html.Small("Statistical Z-Score", className="text-muted text-uppercase fw-bold"),
+                html.H4(f"{stats['z_score']:+.2f}σ", className="text-warning mb-0" if abs(stats['z_score']) >= 1.5 else "text-light mb-0"),
+                html.Small("Oversold / Extreme" if stats['z_score'] <= -1.2 else ("Overbought / Extended" if stats['z_score'] >= 1.2 else "Neutral Band"), className="text-muted"),
+            ]), className="bg-dark border-secondary text-center"),
+        ], md=2),
+        dbc.Col([
+            dbc.Card(dbc.CardBody([
+                html.Small("Spot vs Fwd Basis", className="text-muted text-uppercase fw-bold"),
+                html.H4(f"{(fwd_vals[-1] - spot_vals[-1]):+.2f}", className="text-info mb-0"),
+                html.Small("Carry Implied Spread", className="text-muted"),
+            ]), className="bg-dark border-secondary text-center"),
+        ], md=2),
+    ], className="g-2")
+
+    # 3. Build Range Chart with Envelope Bands and Spot Comparison
+    range_fig = go.Figure()
+
+    # Range envelope: Max & Min fill
+    range_fig.add_trace(go.Scatter(
+        x=dates,
+        y=[stats['max']] * len(dates),
+        mode='lines',
+        name=f'{lookback_days}D High ({stats["max"]:.2f})',
+        line=dict(color='rgba(0, 230, 118, 0.4)', dash='dash', width=1.5),
+    ))
+    range_fig.add_trace(go.Scatter(
+        x=dates,
+        y=[stats['min']] * len(dates),
+        mode='lines',
+        name=f'{lookback_days}D Low ({stats["min"]:.2f})',
+        line=dict(color='rgba(255, 23, 68, 0.4)', dash='dash', width=1.5),
+        fill='tonexty',
+        fillcolor='rgba(255, 255, 255, 0.03)',
+    ))
+    # Median reference line
+    range_fig.add_trace(go.Scatter(
+        x=dates,
+        y=[stats['median']] * len(dates),
+        mode='lines',
+        name=f'{lookback_days}D Median ({stats["median"]:.2f})',
+        line=dict(color='rgba(56, 189, 248, 0.6)', dash='dot', width=1.5),
+    ))
+    # Spot Basket comparison trace
+    range_fig.add_trace(go.Scatter(
+        x=dates,
+        y=spot_vals,
+        mode='lines',
+        name=f'{basket_key} Spot Basket',
+        line=dict(color='rgba(156, 163, 175, 0.8)', width=1.8),
+    ))
+    # 6M Forward Basket Main Trajectory Trace
+    range_fig.add_trace(go.Scatter(
+        x=dates,
+        y=fwd_vals,
+        mode='lines',
+        name=f'{basket_key} {tenor} Forward Basket',
+        line=dict(color='#ff9100' if basket_key == 'THB' else '#00e5ff', width=3.0),
+    ))
+
+    range_fig.update_layout(
+        title=f"{basket_key} {tenor} Forward Basket vs Spot Trajectory with {lookback_days}D Statistical Range Bands",
+        height=450,
+        template="plotly_dark",
+        xaxis_title="Date",
+        yaxis_title="Basket Level (Base = 100.0)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        margin=dict(l=40, r=40, t=60, b=40),
+        hovermode="x unified",
+    )
+
+    # 4. Generate Quantitative Trade Idea Card
+    idea = CurrencyBasketEngine.generate_forward_basket_trade_idea(
+        basket_key=basket_key,
+        tenor=tenor,
+        lookback_days=lookback_days,
+    )
+
+    direction_color = "success" if idea.get('direction') == "LONG" else ("danger" if idea.get('direction') == "SHORT" else "info")
+    badge_label = f"💡 ACTIONABLE {idea.get('direction')} TRADE IDEA"
+
+    hedge_table_rows = [
+        html.Tr([
+            html.Td(h['constituent'], className="fw-bold text-info"),
+            html.Td(f"{h['weight_pct']:.1f}%"),
+            html.Td(h['action'], className="text-light"),
+            html.Td(html.Code(h['outright_leg'], className="text-warning bg-transparent")),
+        ])
+        for h in idea.get('hedges', [])
+    ]
+
+    trade_card = dbc.Card([
+        dbc.CardHeader([
+            dbc.Badge(badge_label, color=direction_color, className="me-2 fs-6"),
+            html.Span(idea.get('action'), className="fw-bold text-light fs-6 align-middle"),
+        ], className="bg-transparent border-bottom border-secondary"),
+        dbc.CardBody([
+            dbc.Row([
+                dbc.Col([
+                    html.H6("Executive Trade Rationale", className="text-warning fw-bold mb-2"),
+                    html.P(idea.get('rationale'), className="text-light small mb-3"),
+                    dbc.Row([
+                        dbc.Col([
+                            html.Small("Entry Level", className="text-muted d-block"),
+                            html.Span(f"{idea.get('entry'):.2f}", className="fw-bold text-light fs-5"),
+                        ], width=3),
+                        dbc.Col([
+                            html.Small("Take-Profit Target", className="text-muted d-block"),
+                            html.Span(f"{idea.get('target'):.2f} (+{idea.get('potential_gain_pct'):.1f}%)", className="fw-bold text-success fs-5"),
+                        ], width=4),
+                        dbc.Col([
+                            html.Small("Stop-Loss (Invalidation)", className="text-muted d-block"),
+                            html.Span(f"{idea.get('stop'):.2f} (-{idea.get('potential_loss_pct'):.1f}%)", className="fw-bold text-danger fs-5"),
+                        ], width=3),
+                        dbc.Col([
+                            html.Small("Risk / Reward", className="text-muted d-block"),
+                            html.Span(idea.get('risk_reward'), className="fw-bold text-warning fs-5"),
+                        ], width=2),
+                    ], className="p-2 rounded bg-black mb-3 border border-secondary"),
+                ], md=7),
+                dbc.Col([
+                    html.H6("Constituent Forward Outright Hedge Composition", className="text-info fw-bold mb-2"),
+                    dbc.Table([
+                        html.Thead(html.Tr([
+                            html.Th("Constituent"),
+                            html.Th("Weight"),
+                            html.Th("Hedge Action"),
+                            html.Th("Contract Leg"),
+                        ])),
+                        html.Tbody(hedge_table_rows[:6]),
+                    ], size="sm", bordered=True, hover=True, responsive=True, className="table-dark small mb-0"),
+                ], md=5),
+            ]),
+        ]),
+    ], className="border-warning shadow")
+
+    return stats_strip, range_fig, trade_card
+
+
 def layout():
     default_base_date = (date.today() - timedelta(days=180)).isoformat()
     init_weights = [
@@ -548,7 +768,7 @@ def layout():
     ]
 
     return dbc.Container([
-        html.H2("🇨🇳 CFETS RMB Index & Regional Currency Basket Monitor", className="mb-2 text-primary"),
+        html.H2("🇨🇳 CFETS Model & Regional Currency Basket Monitor", className="mb-2 text-primary"),
         html.P(
             "Track geometric trade-weighted currency baskets (CFETS, SGD, THB, TWD), "
             "customize constituent weights, set independent base dates (100.0 anchor), "
@@ -758,7 +978,82 @@ def layout():
                                 {'if': {'filter_query': '{Implied Carry (% p.a.)} > 0', 'column_id': 'Implied Carry (% p.a.)'}, 'color': '#00e676'},
                                 {'if': {'filter_query': '{Implied Carry (% p.a.)} < 0', 'column_id': 'Implied Carry (% p.a.)'}, 'color': '#ff1744'},
                             ]
-                        )
+                        ),
+
+                        html.Hr(className="my-4 border-secondary"),
+
+                        # ---------------------------------------------------------
+                        # Section 1.3: 6-Month Forward Basket Range & Trade Idea Explorer
+                        # ---------------------------------------------------------
+                        html.Div([
+                            html.Div([
+                                html.Span("🎯 ", style={"fontSize": "1.5rem"}),
+                                html.H4("Forward Basket Range & Trade Idea Explorer (6M Tenor)", className="d-inline-block text-warning me-3"),
+                                dbc.Badge("Live Quantitative Trade Ideation", color="info", className="align-middle"),
+                            ], className="mb-2"),
+                            html.P(
+                                "Historical 180-day time series tracking of the forward basket trajectory against spot, "
+                                "statistical trading range bands (Min, Median, Max, ±1.5σ), and automated trade structure recommendation.",
+                                className="small text-muted mb-3"
+                            ),
+
+                            # Controls
+                            dbc.Row([
+                                dbc.Col([
+                                    dbc.Label("Select Target Basket for Trade Idea", className="small text-muted fw-bold"),
+                                    dcc.Dropdown(
+                                        id="fwd-range-basket-select",
+                                        options=[
+                                            {"label": "🇹🇭 Thai Baht (THB NEER Basket)", "value": "THB"},
+                                            {"label": "🇸🇬 Singapore Dollar (SGD S$NEER Basket)", "value": "SGD"},
+                                            {"label": "🇨🇳 CFETS RMB Index", "value": "CFETS"},
+                                            {"label": "🇹🇼 Taiwan Dollar (TWD NEER Basket)", "value": "TWD"},
+                                        ],
+                                        value="THB",
+                                        clearable=False,
+                                        className="text-dark",
+                                    ),
+                                ], md=4),
+                                dbc.Col([
+                                    dbc.Label("Forward Tenor", className="small text-muted fw-bold"),
+                                    dcc.Dropdown(
+                                        id="fwd-range-tenor-select",
+                                        options=[
+                                            {"label": "6-Month Forward (6M) ⭐", "value": "6M"},
+                                            {"label": "3-Month Forward (3M)", "value": "3M"},
+                                            {"label": "12-Month Forward (12M)", "value": "12M"},
+                                            {"label": "1-Month Forward (1M)", "value": "1M"},
+                                        ],
+                                        value="6M",
+                                        clearable=False,
+                                        className="text-dark",
+                                    ),
+                                ], md=3),
+                                dbc.Col([
+                                    dbc.Label("Lookback Window", className="small text-muted fw-bold"),
+                                    dbc.RadioItems(
+                                        id="fwd-range-horizon-radio",
+                                        options=[
+                                            {"label": "90 Days", "value": 90},
+                                            {"label": "180 Days (6M)", "value": 180},
+                                            {"label": "1 Year", "value": 365},
+                                        ],
+                                        value=180,
+                                        inline=True,
+                                        className="mt-2 text-light",
+                                    ),
+                                ], md=5),
+                            ], className="g-2 mb-3"),
+
+                            # Range Statistics Metric Strip
+                            html.Div(id="fwd-range-stats-strip", className="mb-3"),
+
+                            # Chart: 6M Forward Basket vs Spot Trajectory & Range Envelopes
+                            dcc.Graph(id="fwd-basket-range-graph", className="mb-4"),
+
+                            # Trade Idea Recommendation Card
+                            html.Div(id="fwd-basket-trade-idea-card"),
+                        ], className="p-3 rounded bg-dark border border-warning shadow-sm mt-4"),
                     ]
                 )
             ])
@@ -770,7 +1065,7 @@ def layout():
             dbc.CardBody([
                 dbc.Button("🔄 Recalculate Official CFETS", id="cfets-refresh-btn", color="outline-primary", className="mb-3"),
                 dcc.Loading([
-                    html.Div(id="cfets-output-container", children=compute_cfets_content())
+                    html.Div(id="cfets-output-container")
                 ])
             ])
         ], className="border-secondary")

@@ -200,7 +200,7 @@ def layout():
         except Exception:
             df = pd.DataFrame()
     if df.empty:
-        df = _benchmark_candidates()
+        df = pd.DataFrame(columns=TradeIdeaFunnelEngine.CANDIDATE_COLUMNS)
         
     audit_df = pd.DataFrame()
     if HAS_DB:
@@ -269,14 +269,15 @@ def update_funnel(n_clicks):
         except Exception:
             df = pd.DataFrame()
     if df.empty:
-        df = _benchmark_candidates()
+        df = pd.DataFrame(columns=TradeIdeaFunnelEngine.CANDIDATE_COLUMNS)
         
     packs = TradeIdeaFunnelEngine.top_action_packs(df, limit=3)
     if packs and HAS_DB:
         try:
             save_action_packs(packs)
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).error(f"Error saving action packs: {exc}")
     action_cards = _action_pack_cards(df)
     audit_table = _action_audit_table(load_action_audit(limit=25)) if HAS_DB else html.Div()
     df = TradeIdeaFunnelEngine.enrich_candidates_for_review(df)

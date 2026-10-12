@@ -340,7 +340,8 @@ class SnapshotStore:
                 result = connection.execute(
                     """
                     SELECT * FROM read_parquet(?)
-                    WHERE symbol = ANY(?) AND field = ANY(?)
+                    WHERE symbol = ANY(?) 
+                      AND (field = ANY(?) OR field = 'OHLC' OR field LIKE 'OHLC%')
                       AND trade_date >= ? AND trade_date <= ?
                     ORDER BY trade_date, symbol, field
                     """,

@@ -138,7 +138,7 @@ class SwapPricer:
         as_of_date: Optional[datetime.date] = None,
         par_rate: Optional[float] = None,
     ) -> Dict:
-        """Prices a vanilla fixed-vs-floating IRS."""
+        """Prices a vanilla fixed-vs-floating IRS using institutional QuantLib DiscountingSwapEngine."""
         if par_rate is not None:
             par_rate_raw = par_rate
         else:
@@ -146,19 +146,40 @@ class SwapPricer:
         par_rate_dec = par_rate_raw if par_rate_raw < 0.20 else par_rate_raw / 100.0
         fixed_rate_dec = fixed_rate if fixed_rate < 0.20 else fixed_rate / 100.0
 
-        dv01 = notional * maturity_years * 0.0001
-        npv = (par_rate_dec - fixed_rate_dec) * dv01 * 10000.0
+        try:
+            from src.analytics.engines.swap_pricing_engine import SwapPricingEngine
+            engine = SwapPricingEngine()
+            engine.add_data("notional", notional)
+            engine.add_data("fixed_rate", fixed_rate_dec)
+            engine.add_data("maturity_years", maturity_years)
+            engine.add_data("discount_rate", par_rate_dec)
+            engine.add_data("currency", currency)
+            engine.add_data("payer", True)
+            if as_of_date is not None:
+                engine.add_data("valuation_date", as_of_date)
+            result = engine.price()
+            result["par_rate"] = par_rate_dec
+            result["npv"] = (par_rate_dec - fixed_rate_dec) * result["dv01"] * 10000.0
+            return result
+        except Exception as e:
+            logger.warning(f"QuantLib swap pricing failed, using analytical fallback: {e}")
+            freq = 2
+            periods = int(maturity_years * freq)
+            r_period = par_rate_dec / freq if par_rate_dec > 0 else 0.02
+            annuity = sum(1.0 / freq / ((1.0 + r_period) ** (i + 1)) for i in range(periods)) if periods > 0 else float(maturity_years)
+            dv01 = notional * annuity * 0.0001
+            npv = (par_rate_dec - fixed_rate_dec) * dv01 * 10000.0
 
-        return {
-            "currency": currency,
-            "maturity": f"{maturity_years}Y",
-            "notional": notional,
-            "fixed_rate": fixed_rate_dec,
-            "par_rate": par_rate_dec,
-            "npv": npv,
-            "dv01": dv01,
-            "status": "Live"
-        }
+            return {
+                "currency": currency,
+                "maturity": f"{maturity_years}Y",
+                "notional": notional,
+                "fixed_rate": fixed_rate_dec,
+                "par_rate": par_rate_dec,
+                "npv": npv,
+                "dv01": dv01,
+                "status": "Live"
+            }
 
     def price_basis_swap(self, notional: float, maturity_years: int, index1: str, index2: str, currency: str = "USD") -> Dict:
         """Prices a basis swap (e.g., SOFR vs FF, 3M vs 6M)."""

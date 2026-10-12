@@ -15,7 +15,7 @@ import traceback
 import hashlib
 import datetime
 import pandas as pd
-from src.data import dao
+from src.data import unified_dao
 from src.data.access import RefreshRequest
 
 DATASETS = [
@@ -62,7 +62,7 @@ def main():
             print(f"Loaded {len(df)} rows from {args.file}.")
             # Write to canonical market store if columns match
             if {"symbol", "trade_date"}.issubset(df.columns):
-                store = dao._get_components().query._canonical_store
+                store = unified_dao._get_components().query._canonical_store
                 from src.data.access.storage.base import CanonicalBatch
                 from src.data.access.requests import HistoryRequest
                 from datetime import date
@@ -110,7 +110,7 @@ def main():
         print(f"=== Refreshing Dataset: {ds} ===")
         try:
             syms = tuple(args.symbols.split(",")) if args.symbols else default_dataset_symbols.get(ds, universe_symbols)
-            res = dao.admin.refresh(RefreshRequest(dataset_id=ds, symbols=syms, force=args.force or True))
+            res = unified_dao.admin.refresh(RefreshRequest(dataset_id=ds, symbols=syms, force=args.force or True))
             print(f"Status: {getattr(res, 'status', 'COMPLETED')}")
             if hasattr(res, 'message') and res.message:
                 print(f"  Message: {res.message}")
@@ -121,3 +121,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+

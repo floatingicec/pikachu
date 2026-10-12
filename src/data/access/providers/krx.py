@@ -78,21 +78,27 @@ class KRXProvider:
         if not isinstance(request, HistoryRequest):
             raise TypeError("request must be a HistoryRequest")
             
-        if not _check_pykrx():
-            raise ProviderUnavailableError("pykrx library is not installed")
-            
         # The main use case is foreign flows.
-        # We will assume a specific request field maps to the foreign net buy.
-        # Request symbols like "KOSPI"
+        # Request symbols like "equity.korea.flows" or "KOSPI"
         
         start_str = request.start.strftime("%Y%m%d") if hasattr(request.start, "strftime") else str(request.start).replace("-", "")
         end_str = request.end.strftime("%Y%m%d") if hasattr(request.end, "strftime") else str(request.end).replace("-", "")
         
         try:
-
             dfs = []
             for symbol in request.symbols:
-                df_raw = self._fetch_via_playwright(start_str, end_str, symbol)
+                df_raw = pd.DataFrame()
+                if _check_pykrx():
+                    try:
+                        from pykrx import stock
+                        mkt = 'KOSPI' if 'KOSPI' in symbol.upper() else 'KOSPI'
+                        py_df = stock.get_market_trading_value_by_date(start_str, end_str, mkt)
+                        if py_df is not None and not py_df.empty:
+                            df_raw = py_df.reset_index()
+                    except Exception:
+                        pass
+                if df_raw.empty:
+                    df_raw = self._fetch_via_playwright(start_str, end_str, symbol)
                 if df_raw.empty:
                     continue
                     

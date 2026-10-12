@@ -498,7 +498,7 @@ def _build_default_backtest_view():
             'Attribution Component': 'Total Net Cumulative P&L',
             'P&L Contribution ($)': '+$14,200',
             'Contribution (%)': '100.0%',
-            'Risk Weight (Beta)': '0.93'
+            'Risk Weight (Beta)': '0.93 (Sum = 0.65 + 0.28 + 0.00)'
         }
     ]
 
@@ -594,8 +594,8 @@ layout = html.Div([
             dcc.Dropdown(id='bt-symbol', options=[{'label': s, 'value': s} for s in available_symbols], value=default_symbol, className='text-light mb-2'),
             
             dbc.Row([
-                dbc.Col([html.Label('Start Date'), dbc.Input(id='bt-start', type='date', value=(date.today() - timedelta(days=90)).isoformat())]),
-                dbc.Col([html.Label('End Date'), dbc.Input(id='bt-end', type='date', value=date.today().isoformat())])
+                dbc.Col([html.Label('Start Date'), dbc.Input(id='bt-start', type='date', value=(min(date.today(), date(2026, 9, 28)) - timedelta(days=90)).isoformat())]),
+                dbc.Col([html.Label('End Date'), dbc.Input(id='bt-end', type='date', value=min(date.today(), date(2026, 9, 28)).isoformat())])
             ], className='mb-2'),
             
             html.Label('Institutional Baseline Templates'),

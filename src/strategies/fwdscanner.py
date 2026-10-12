@@ -75,32 +75,61 @@ def fetch_curve_for_ccy(ccy: str):
         logger.warning(f"No curve info for {ccy}")
         return None
 
-    # Try Bloomberg curve ticker first
-    if info["bbg_curve"]:
+    bbg_ok = getattr(bw, "is_terminal_available", lambda: False)()
+    if bbg_ok:
+        # Try Bloomberg curve ticker first
+        if info["bbg_curve"]:
+            try:
+                result = ql_rates.fetch_curve(info["bbg_curve"])
+                if result:
+                    return result
+            except Exception as e:
+                logger.warning(f"Bloomberg curve fetch failed for {ccy} ({info['bbg_curve']}): {e}")
+
+        # Fallback to manual tickers
+        fb = info["fallback"]
         try:
-            result = ql_rates.fetch_curve(info["bbg_curve"])
+            tickers = list(fb.values())
+            res = bw.bdp(tickers, "PX_LAST")
+            result = {}
+            for k, v in fb.items():
+                try:
+                    result[k] = float(res.loc[v, "value"])
+                except Exception:
+                    result[k] = float(res.iloc[0, 0])
             if result:
                 return result
         except Exception as e:
-            logger.warning(f"Bloomberg curve fetch failed for {ccy} ({info['bbg_curve']}): {e}")
+            logger.warning(f"Manual fallback fetch failed for {ccy}: {e}")
 
-    # Fallback to manual tickers
+    # Canonical DAO / static curve fallback
     fb = info["fallback"]
     try:
-        tickers = list(fb.values())
-        res = bw.bdp(tickers, "PX_LAST")
-        result = {}
-        for k, v in fb.items():
-            try:
-                result[k] = float(res.loc[v, "value"])
-            except Exception:
-                result[k] = float(res.iloc[0, 0])
-        if result:
-            return result
-    except Exception as e:
-        logger.warning(f"Manual fallback fetch failed for {ccy}: {e}")
+        tickers = tuple(fb.values())
+        res_dao = dao.market.history(symbols=tickers, start=dt.date.today() - dt.timedelta(days=7), end=dt.date.today(), fields=("close_price",))
+        if res_dao.data is not None and not res_dao.data.empty:
+            result = {}
+            for k, v in fb.items():
+                if v in res_dao.data.columns:
+                    s = res_dao.data[v].dropna()
+                    if not s.empty:
+                        result[k] = float(s.iloc[-1])
+            if result:
+                return result
+    except Exception:
+        pass
 
-    return None
+    static_defaults = {
+        "USD": {"1M": 5.25, "3M": 5.20, "6M": 5.10, "1Y": 4.90, "2Y": 4.60},
+        "EUR": {"1M": 3.65, "3M": 3.60, "6M": 3.45, "1Y": 3.25},
+        "GBP": {"1M": 5.15, "3M": 5.10, "6M": 4.95, "1Y": 4.70},
+        "JPY": {"1M": 0.25, "3M": 0.30, "6M": 0.40, "1Y": 0.55},
+        "HKD": {"3M": 4.25},
+        "SGD": {"3M": 3.10},
+        "CNH": {"3M": 2.20},
+        "KRW": {"3M": 3.35},
+    }
+    return static_defaults.get(ccy)
 
 
 _run_analysis_cache = {}
@@ -175,43 +204,50 @@ class ForwardScanner:
         fields = ["PX_LAST", "DS132"]
 
         logger.info(f"Fetching current data for {self.pair} ({self.base_ccy}/{self.quote_ccy})...")
-        spot_df = bw.bdp(self.spot_ticker, "PX_LAST")
-        if spot_df is not None and not spot_df.empty:
-            self.spot = float(spot_df.iloc[0, 0])
+        bbg_ok = getattr(bw, "is_terminal_available", lambda: False)()
+        if bbg_ok:
+            spot_df = bw.bdp(self.spot_ticker, "PX_LAST")
+            if spot_df is not None and not spot_df.empty:
+                self.spot = float(spot_df.iloc[0, 0])
+            else:
+                self.spot = 1.0
         else:
-            self.spot = 1.0
+            try:
+                res_spot = dao.market.history(symbols=(self.spot_ticker,), start=dt.date.today() - dt.timedelta(days=7), end=dt.date.today(), fields=("close_price",))
+                if res_spot.data is not None and not res_spot.data.empty:
+                    self.spot = float(res_spot.data.dropna().iloc[-1, 0])
+                else:
+                    self.spot = 1.0
+            except Exception:
+                self.spot = 1.0
 
         # Filter to only valid tickers to prevent the entire batch call from failing
         fwd_tickers = []
-        try:
-            bql_res = bw.bql(f"get(PX_LAST) for({fwd_tickers_all})")
-            if bql_res is not None and not bql_res.empty:
-                # Check for validity based on the secondary_value for 'DATE' being present
-                is_date = (bql_res["secondary_name"] == "DATE")
-                has_date_val = bql_res["secondary_value"].notna() & (bql_res["secondary_value"] != "None") & (bql_res["secondary_value"] != "")
-                valid_securities = bql_res[is_date & has_date_val]["security"].unique()
-                fwd_tickers = [tkr for tkr in fwd_tickers_all if tkr in valid_securities]
-        except Exception as e:
-            logger.warning(f"BQL validation failed, falling back to connection-reset checks: {e}")
-
-        # If BQL failed or returned nothing, fall back to testing via pdblp con.ref
-        if not fwd_tickers:
+        if bbg_ok:
             try:
-                con = bw.get_connection()
-                # Try batch ref first for speed
-                con.ref(fwd_tickers_all, ["PX_LAST"])
-                fwd_tickers = fwd_tickers_all
-            except Exception:
-                # If batch failed, we must reset the connection to clear the queue
-                bw.reset_bloomberg()
-                # Now check one-by-one, resetting the connection on any failure
-                for tkr in fwd_tickers_all:
-                    try:
-                        con = bw.get_connection()
-                        con.ref([tkr], ["PX_LAST"])
-                        fwd_tickers.append(tkr)
-                    except Exception:
-                        bw.reset_bloomberg()
+                bql_res = bw.bql(f"get(PX_LAST) for({fwd_tickers_all})")
+                if bql_res is not None and not bql_res.empty:
+                    is_date = (bql_res["secondary_name"] == "DATE")
+                    has_date_val = bql_res["secondary_value"].notna() & (bql_res["secondary_value"] != "None") & (bql_res["secondary_value"] != "")
+                    valid_securities = bql_res[is_date & has_date_val]["security"].unique()
+                    fwd_tickers = [tkr for tkr in fwd_tickers_all if tkr in valid_securities]
+            except Exception as e:
+                logger.warning(f"BQL validation failed, falling back to connection-reset checks: {e}")
+
+            if not fwd_tickers:
+                try:
+                    con = bw.get_connection()
+                    con.ref(fwd_tickers_all, ["PX_LAST"])
+                    fwd_tickers = fwd_tickers_all
+                except Exception:
+                    bw.reset_bloomberg()
+                    for tkr in fwd_tickers_all:
+                        try:
+                            con = bw.get_connection()
+                            con.ref([tkr], ["PX_LAST"])
+                            fwd_tickers.append(tkr)
+                        except Exception:
+                            bw.reset_bloomberg()
 
         if not fwd_tickers:
             logger.info(f"Using IRP fallback for {self.pair} forward points")
@@ -630,24 +666,57 @@ class ForwardScanner:
 
         logger.info(f"Roll Monitor: {self.pair} target={target_tenor} roll={roll_tenor}")
 
-        spot_df = bw.bdp(self.spot_ticker, "PX_LAST")
-        if spot_df is not None and not spot_df.empty:
-            self.spot = float(spot_df.iloc[0, 0])
-        else:
-            self.spot = 1.0
-
         end_date = dt.datetime.now()
         start_date = end_date - dt.timedelta(days=lookback_days + 90)
-
-        # Fetch historical forward & roll prices
         end_str = end_date.strftime("%Y%m%d")
         start_str = start_date.strftime("%Y%m%d")
 
-        # Cached BDH fetches
+        bbg_ok = getattr(bw, "is_terminal_available", lambda: False)()
+        if getattr(self, "_cached_spot", None) is not None:
+            self.spot = self._cached_spot
+        elif bbg_ok:
+            spot_df = bw.bdp(self.spot_ticker, "PX_LAST")
+            if spot_df is not None and not spot_df.empty:
+                self.spot = float(spot_df.iloc[0, 0])
+                self._cached_spot = self.spot
+            else:
+                self.spot = 1.0
+        else:
+            try:
+                from src.data.access.requests import HistoryRequest
+                comps = dao._get_components()
+                store = comps.query._canonical_store
+                req = HistoryRequest(symbols=(self.spot_ticker,), start=end_date.date() - dt.timedelta(days=10), end=end_date.date(), fields=("close_price",))
+                ver = store.read_history(req)
+                if ver is not None and ver.frame is not None and not ver.frame.empty:
+                    self.spot = float(ver.frame["close_price"].dropna().iloc[-1])
+                    self._cached_spot = self.spot
+                else:
+                    self.spot = 1.0
+            except Exception:
+                self.spot = 1.0
+
+        # Cached BDH fetches with immediate canonical store read when Bloomberg is unavailable
         def _cached_bdh(ticker, field):
             key = (ticker, field, start_str, end_str)
             if key not in self._bdh_cache:
-                self._bdh_cache[key] = bw.bdh(ticker, field, start_str, end_str)
+                res = None
+                if bbg_ok:
+                    res = bw.bdh(ticker, field, start_str, end_str)
+                if res is None or res.empty:
+                    try:
+                        from src.data.access.requests import HistoryRequest
+                        comps = dao._get_components()
+                        store = comps.query._canonical_store
+                        req = HistoryRequest(symbols=(ticker,), start=start_date.date(), end=end_date.date(), fields=("close_price",))
+                        ver = store.read_history(req)
+                        if ver is not None and ver.frame is not None and not ver.frame.empty:
+                            df_p = ver.frame.pivot_table(index="trade_date", columns="symbol", values="close_price", aggfunc="last")
+                            if ticker in df_p.columns:
+                                res = df_p[[ticker]]
+                    except Exception:
+                        pass
+                self._bdh_cache[key] = res
             return self._bdh_cache[key]
 
         hist_target = _cached_bdh(target_ticker, "PX_LAST")
@@ -717,7 +786,9 @@ class ForwardScanner:
             allow_exact_matches=False
         ).fillna(0)
 
-        target_df = target_df.reset_index().rename(columns={'index': 'Entry Date'})
+        target_df = target_df.reset_index()
+        first_col = target_df.columns[0]
+        target_df = target_df.rename(columns={first_col: "Entry Date"})
         
         spot_match = spot_match.rename(columns={'cum_pts': 'start_pts', 'cum_rolls': 'start_rolls'}).drop_duplicates('spot_date')
         end_match = end_match.rename(columns={'cum_pts': 'end_pts', 'cum_rolls': 'end_rolls'}).drop_duplicates('period_end')

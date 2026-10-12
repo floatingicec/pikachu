@@ -17,7 +17,9 @@ from src.data import dao, unified_dao
 logger = logging.getLogger(__name__)
 
 
-REGISTRY_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "curve_registry.json"
+from src.core.config import PROJECT_ROOT
+
+REGISTRY_PATH = PROJECT_ROOT / "config" / "curve_registry.json"
 
 
 # ── Config ─────────────────────────────────────────────────────────────

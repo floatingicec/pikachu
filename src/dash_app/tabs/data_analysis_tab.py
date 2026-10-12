@@ -8,6 +8,7 @@ import plotly.graph_objects as go
 from dash import html, dcc, dash_table, Input, Output, State, callback, ctx
 import dash_bootstrap_components as dbc
 from src.data import dao, unified_dao
+from src.data.access import DataStatus
 from src.analytics.engines.data_analysis_engine import DataAnalysisEngine
 
 engine = DataAnalysisEngine()
@@ -24,7 +25,7 @@ def _unavailable_option(label):
 
 SAMPLE_MODES = [
     {'label': 'Database (via DataHub)', 'value': 'db'},
-    {'label': 'Sample Market Data (Built-in)', 'value': 'sample'},
+    {'label': 'USD/JPY Market Data (DAO)', 'value': 'sample'},
     {'label': 'Upload CSV', 'value': 'csv'}
 ]
 
@@ -61,8 +62,7 @@ def _create_data_table(result_df: pd.DataFrame, max_rows: int = 50) -> dash_tabl
         style_table={'overflowX': 'auto'}
     )
 
-_sample_init_df = engine.generate_sample_data()
-DA_STORE = dcc.Store(id='da-data-store', data=_sample_init_df.reset_index().to_dict('records'))
+DA_STORE = dcc.Store(id='da-data-store', data=None)
 
 def layout():
     return html.Div([
@@ -113,10 +113,7 @@ def layout():
             ])
         ], className='mb-3'),
         html.Div(id='da-status'),
-        dcc.Loading(html.Div(id='da-data-preview', children=[
-            html.H5(f'Data Preview ({len(_sample_init_df)} rows)'),
-            _create_data_table(_sample_init_df, max_rows=50)
-        ], className='mb-4')),
+        dcc.Loading(html.Div(id='da-data-preview', children=[], className='mb-4')),
         html.Hr(),
         html.H4('Analysis Tools'),
         dcc.Dropdown(
@@ -137,12 +134,15 @@ def layout():
 )
 def populate_databases(source):
     if source == 'sample':
-        return ([], None, dbc.Alert('Sample market data selected. Click "Load Data" to load realistic market series.', color='info', className='py-2 my-1'))
+        return ([], None, dbc.Alert('USD/JPY market data via Unified DAO selected. Click "Load Data" to fetch institutional price series.', color='info', className='py-2 my-1'))
     if source != 'db':
         return ([], None, html.Div())
     try:
-        dbs = _safe_data(unified_dao.admin.databases())
+        active_dao = globals().get('dao', None) or unified_dao
+        dbs = _safe_data(active_dao.admin.databases())
     except Exception:
+        return ([_unavailable_option('Database catalog unavailable')], None, dbc.Alert('Database catalog unavailable from the unified unified_dao. Database-backed analysis is blocked; review Data Hub warnings.', color='danger'))
+    if hasattr(dbs, 'empty') and dbs.empty or not dbs:
         return ([_unavailable_option('Database catalog unavailable')], None, dbc.Alert('Database catalog unavailable from the unified unified_dao. Database-backed analysis is blocked; review Data Hub warnings.', color='danger'))
     opts = [{'label': db, 'value': db} for db in dbs]
     if not opts:
@@ -159,8 +159,11 @@ def populate_tables(db_name):
     if not db_name or db_name == '__unavailable__':
         return ([], None, html.Div())
     try:
-        tables = _safe_data(unified_dao.admin.tables(db_name))
+        active_dao = globals().get('dao', None) or unified_dao
+        tables = _safe_data(active_dao.admin.tables(db_name))
     except Exception:
+        return ([_unavailable_option('Table catalog unavailable')], None, dbc.Alert(f'Table catalog unavailable for {db_name} from the unified unified_dao. Database-backed analysis is blocked.', color='danger'))
+    if hasattr(tables, 'empty') and tables.empty or not tables:
         return ([_unavailable_option('Table catalog unavailable')], None, dbc.Alert(f'Table catalog unavailable for {db_name} from the unified unified_dao. Database-backed analysis is blocked.', color='danger'))
     opts = [{'label': t, 'value': t} for t in tables]
     if not opts:
@@ -194,7 +197,7 @@ def render_load_ui(source):
     upload_style = {'display': 'none'}
     if source == 'sample':
         return (
-            dbc.Alert('Built-in sample market data (USD/JPY synthetic series with volatility & intervention regimes).', color='info', className='py-2 mb-2'),
+            dbc.Alert('Institutional market data loader (USD/JPY series via Unified DAO).', color='info', className='py-2 mb-2'),
             upload_style
         )
     return (html.Div(), upload_style)
@@ -225,14 +228,41 @@ def _parse_csv_contents(contents, filename):
     State('da-csv-upload', 'filename'),
     prevent_initial_call=False
 )
-def load_data(n_clicks, source, db_name, table_name, limit, csv_contents=None, csv_filename=None):
+def load_data(n_clicks, source, db_name, table_name, limit, csv_contents=None, csv_filename=None, ticker='USDJPY'):
     if source == 'sample':
+        target_ticker = ticker or 'USDJPY'
         try:
-            df = engine.generate_sample_data()
-            msg = dbc.Alert(f'Loaded {len(df)} rows of realistic sample market data.', color='success')
+            from datetime import date
+            res = unified_dao.market.history(
+                symbols=(target_ticker,),
+                start=date(2023, 1, 1),
+                end=date.today(),
+            )
+            df = _safe_data(res)
+            if df is None or df.empty:
+                return (
+                    None,
+                    dbc.Alert(
+                        f"DataStatus.UNAVAILABLE: Market data for {target_ticker} is unavailable in Unified DAO. "
+                        f"Synthetic fallback is prohibited under institutional compliance rules.",
+                        color="warning"
+                    )
+                )
+            if isinstance(df.columns, pd.Index) and target_ticker in df.columns:
+                df = df.rename(columns={target_ticker: 'close_price'})
+            elif 'close' in df.columns and 'close_price' not in df.columns:
+                df = df.rename(columns={'close': 'close_price'})
+            msg = dbc.Alert(f'Loaded {len(df)} rows of {target_ticker} market data from Unified DAO.', color='success')
             return (df.reset_index().to_dict('records'), msg)
         except Exception as e:
-            return (None, dbc.Alert(f'Error generating sample data: {e}', color='danger'))
+            return (
+                None,
+                dbc.Alert(
+                    f"DataStatus.UNAVAILABLE: Market data for {target_ticker} is unavailable in Unified DAO. "
+                    f"Synthetic fallback is prohibited under institutional compliance rules.",
+                    color="warning"
+                )
+            )
 
     elif source == 'csv':
         if not csv_contents:
@@ -446,7 +476,7 @@ def render_analysis_controls(analysis_type):
     State('da-stress-shocks', 'value'),
     State('da-jpy-vol-z', 'value'),
     State('da-jpy-px-pct', 'value'),
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def run_analysis(*args, **kwargs):
     # Map arguments dynamically to handle both Dash callback execution and programmatic positional calls
@@ -463,14 +493,6 @@ def run_analysis(*args, **kwargs):
     jpy_vol_z = 2.0
     jpy_px_pct = -1.5
 
-    # Locate store_data from positional args
-    for arg in args:
-        if isinstance(arg, (pd.DataFrame, list)) and not isinstance(arg, (str, int, float, bool)):
-            if isinstance(arg, list) and len(arg) > 0 and isinstance(arg[0], (int, float)):
-                continue  # This is probably periods
-            store_data = arg
-            break
-
     # If full callback args passed (18 arguments from Dash)
     if len(args) >= 18:
         (
@@ -484,6 +506,13 @@ def run_analysis(*args, **kwargs):
             store_data, var_periods, var_confidence, event_dates, event_period, event_mode,
             mom_lb, mom_zlb, mom_avg, stress_shocks, jpy_vol_z, jpy_px_pct
         ) = args[:17]
+    else:
+        for arg in args:
+            if isinstance(arg, (pd.DataFrame, list)) and not isinstance(arg, (str, int, float, bool)):
+                if isinstance(arg, list) and len(arg) > 0 and isinstance(arg[0], (int, float)):
+                    continue
+                store_data = arg
+                break
 
     if store_data is None:
         return dbc.Alert('Load data first before running analysis.', color='warning')
@@ -495,9 +524,16 @@ def run_analysis(*args, **kwargs):
     elif isinstance(store_data, pd.DataFrame):
         if store_data.empty:
             return dbc.Alert('Load data first before running analysis.', color='warning')
-        df = store_data
+        df = store_data.copy()
     else:
         return dbc.Alert('Load data first before running analysis.', color='warning')
+
+    # Ensure Date/Datetime is parsed and set as index for time series and plots
+    for date_col in ['datetime', 'Date', 'date', 'trade_date', 'timestamp', 'Timestamp']:
+        if date_col in df.columns:
+            df[date_col] = pd.to_datetime(df[date_col], errors='coerce')
+            df = df.dropna(subset=[date_col]).set_index(date_col).sort_index()
+            break
 
     trigger = None
     try:
@@ -505,25 +541,21 @@ def run_analysis(*args, **kwargs):
     except Exception:
         trigger = None
 
-    def _is_clicked(x):
-        return isinstance(x, (int, float, bool)) and bool(x)
-
-    if not trigger and len(args) >= 1:
-        if len(args) > 1 and _is_clicked(args[1]):
-            trigger = 'da-event-btn'
-        elif len(args) > 2 and _is_clicked(args[2]):
-            trigger = 'da-mom-btn'
-        elif len(args) > 3 and _is_clicked(args[3]):
-            trigger = 'da-stress-btn'
-        elif len(args) > 4 and _is_clicked(args[4]):
-            trigger = 'da-jpy-btn'
-        elif len(args) > 5 and _is_clicked(args[5]):
-            trigger = 'da-bubble-btn'
-        elif len(args) > 0 and _is_clicked(args[0]):
-            trigger = 'da-var-btn'
-
     if not trigger:
-        trigger = 'da-var-btn'
+        if len(args) >= 6:
+            for btn_id, c in [
+                ('da-var-btn', args[0]),
+                ('da-event-btn', args[1]),
+                ('da-mom-btn', args[2]),
+                ('da-stress-btn', args[3]),
+                ('da-jpy-btn', args[4]),
+                ('da-bubble-btn', args[5]),
+            ]:
+                if isinstance(c, (int, float)) and c:
+                    trigger = btn_id
+                    break
+        if not trigger:
+            trigger = 'da-var-btn'
 
     try:
         # 1. VAR Risk Scoring

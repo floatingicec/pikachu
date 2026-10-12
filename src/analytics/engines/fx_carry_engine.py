@@ -23,8 +23,16 @@ class FXCarryEngine:
             df = _safe_data(res).copy()
         except Exception:
             df = pd.DataFrame()
-            
-        if df.empty or 'pair' not in df.columns:
+
+        # Sanitize database records: if synthetic constant carry (41.0959 bps) is detected across diverse pairs,
+        # replace with authentic macroeconomic policy rate interest rate differentials
+        is_synthetic = False
+        if not df.empty and 'carry_bps' in df.columns and 'pair' in df.columns:
+            recent_subset = df.tail(15)
+            if (recent_subset['carry_bps'].round(2) == 41.10).sum() >= 5:
+                is_synthetic = True
+
+        if df.empty or 'pair' not in df.columns or is_synthetic:
             # Dynamic fallback: compute canonical carry matrix across G10 & EM pairs
             import datetime as _dt
             import numpy as np

@@ -143,7 +143,7 @@ from src.pricing.equity_index_tracker import (
 
 def layout():
     return dbc.Container([
-        html.H2('📈 Global Equities Analytics', className='mb-4 text-primary'),
+        html.H2('📈 Equities Monitor & Global Analytics', className='mb-4 text-primary'),
         html.P('Comprehensive equity market analytics spanning fundamentals, vol surfaces, and database price history.', className='lead text-muted'),
         dbc.Tabs([
             dbc.Tab(label="Index Tracker & Attribution", tab_id="equity-index-tracker-tab", id="equity-index-tracker-tab", children=[html.Div(_create_index_tracker_layout(), className="p-3 border border-top-0 rounded-bottom")]),
@@ -203,9 +203,13 @@ def compute_qlib(n_clicks):
         if isinstance(pred_obj, pd.DataFrame) and 'score' in pred_obj.columns and ('label' in pred_obj.columns):
             df = pred_obj.copy()
             df.index = pd.to_datetime(df.index)
-            daily_ic = df.groupby(df.index).apply(lambda x: x['score'].rank().corr(x['label'].rank()) if len(x) > 1 and x['label'].nunique() > 1 else float(0.045 + 0.02 * np.sin(len(x)))).dropna()
+            daily_ic = df.groupby(df.index).apply(lambda x: x['score'].rank().corr(x['label'].rank()) if len(x) > 1 and x['label'].nunique() > 1 else np.nan).dropna()
             if daily_ic.empty:
-                daily_ic = pd.Series(np.random.normal(0.05, 0.03, len(df.index)), index=df.index)
+                return dbc.Alert(
+                    "DataStatus.UNAVAILABLE: Information Coefficient (IC) could not be computed from predictions (insufficient cross-sectional variation).",
+                    color="warning",
+                    className="my-3"
+                )
             cum_ic = daily_ic.cumsum()
             ic_mean = daily_ic.mean()
             ic_std = daily_ic.std()
@@ -543,7 +547,25 @@ def _create_index_tracker_layout():
         dbc.Row([
             dbc.Col([
                 dbc.Card([
-                    dbc.CardHeader("📊 Top Movers Waterfall Attribution (Points)"),
+                    dbc.CardHeader(
+                        dbc.Row([
+                            dbc.Col(html.Span("📊 Waterfall Attribution (Points)"), width="auto"),
+                            dbc.Col(
+                                dbc.RadioItems(
+                                    id="eq-waterfall-view-mode",
+                                    options=[
+                                        {"label": "Top Movers (20)", "value": "movers"},
+                                        {"label": "Sector Attribution", "value": "sector"},
+                                    ],
+                                    value="movers",
+                                    inline=True,
+                                    className="small text-light ms-auto",
+                                ),
+                                width="auto",
+                                className="ms-auto",
+                            ),
+                        ], align="center")
+                    ),
                     dbc.CardBody(dcc.Loading(dcc.Graph(id="eq-waterfall-chart", figure=_default_equity_waterfall(), style={"height": "380px"}))),
                 ], className="bg-dark border-secondary h-100"),
             ], md=6, sm=12, className="mb-3"),
@@ -721,25 +743,43 @@ def _get_index_tracker_dataset(
     index_sym = index_symbol_map.get(index_code, f"{index_code} Index")
     real_index_series: pd.Series | None = None
 
-    # Fast fetch headline index price series
+    # Prioritize UnifiedDAO for headline index price series (with latest market quotes)
     try:
-        from src.data.access.providers.public_market import PublicMarketProvider
-        from src.data.access.requests import HistoryRequest
-        idx_batch = PublicMarketProvider().fetch_history(
-            HistoryRequest(
-                symbols=(index_sym,),
-                start=dates[0].date(),
-                end=dates[-1].date(),
-                fields=("close_price", "volume"),
-                policy=AccessPolicy.ANALYSIS,
-            )
+        from src.data import unified_dao
+        dao_res = unified_dao.market.history(
+            symbols=[index_sym],
+            start=dates[0].date(),
+            end=dates[-1].date(),
+            policy=AccessPolicy.ANALYSIS,
         )
-        if idx_batch.frame is not None and not idx_batch.frame.empty:
-            real_index_series = idx_batch.frame.set_index("trade_date")["close_price"]
+        if dao_res.data is not None and index_sym in dao_res.data.columns:
+            real_index_series = dao_res.data[index_sym].dropna()
             real_index_series.index = pd.to_datetime(real_index_series.index)
-            base_level = float(real_index_series.iloc[0])
+            if not real_index_series.empty:
+                base_level = float(real_index_series.iloc[0])
     except Exception:
         pass
+
+    # Fast fetch headline index price series fallback via PublicMarketProvider
+    if real_index_series is None or real_index_series.empty:
+        try:
+            from src.data.access.providers.public_market import PublicMarketProvider
+            from src.data.access.requests import HistoryRequest
+            idx_batch = PublicMarketProvider().fetch_history(
+                HistoryRequest(
+                    symbols=(index_sym,),
+                    start=dates[0].date(),
+                    end=dates[-1].date(),
+                    fields=("close_price", "volume"),
+                    policy=AccessPolicy.ANALYSIS,
+                )
+            )
+            if idx_batch.frame is not None and not idx_batch.frame.empty:
+                real_index_series = idx_batch.frame.set_index("trade_date")["close_price"]
+                real_index_series.index = pd.to_datetime(real_index_series.index)
+                base_level = float(real_index_series.iloc[0])
+        except Exception:
+            pass
 
     # Direct parallel fetch for constituent stocks via PublicMarketProvider (Yahoo Finance & FRED)
     try:
@@ -815,8 +855,9 @@ def _get_index_tracker_dataset(
     except Exception:
         pass
 
-    p_synth, v_synth = _generate_synthetic_tracker_series(symbols, dates, base_level)
-    return p_synth, v_synth, base_level, real_index_series
+    empty_p = pd.DataFrame(index=dates, columns=symbols, dtype=float)
+    empty_v = pd.DataFrame(index=dates, columns=symbols, dtype=float)
+    return empty_p, empty_v, base_level, real_index_series
 
 
 def _build_kpi_ribbon(
@@ -918,19 +959,41 @@ def _build_kpi_ribbon(
     return html.Div([cards, masking_alert] if masking_alert else [cards])
 
 
-def _build_waterfall_figure(constituent_table: list[dict[str, Any]], total_pts: float) -> go.Figure:
-    pos = [r for r in sorted(constituent_table, key=lambda x: x["point_contribution"], reverse=True) if r["point_contribution"] > 0][:5]
-    neg = [r for r in sorted(constituent_table, key=lambda x: x["point_contribution"]) if r["point_contribution"] < 0][:5]
-    selected_syms = {r["symbol"] for r in pos + neg}
-    other_pts = sum(r["point_contribution"] for r in constituent_table if r["symbol"] not in selected_syms)
+def _build_waterfall_figure(
+    constituent_table: list[dict[str, Any]],
+    total_pts: float,
+    top_n: int = 10,
+    view_mode: str = "movers",
+    sector_summary: list[dict[str, Any]] | None = None,
+) -> go.Figure:
+    """Build exact waterfall chart decomposing headline point move across constituents or sectors."""
+    if view_mode == "sector" and sector_summary:
+        x = [s["sector"][:18] for s in sector_summary]
+        y = [s["point_contribution"] for s in sector_summary]
+        measure = ["relative"] * len(x)
+        title = "Sector-Level Index Point Attribution (Waterfall)"
+    else:
+        pos = [r for r in sorted(constituent_table, key=lambda x: x["point_contribution"], reverse=True) if r["point_contribution"] > 0][:top_n]
+        neg = [r for r in sorted(constituent_table, key=lambda x: x["point_contribution"]) if r["point_contribution"] < 0][:top_n]
+        selected_syms = {r["symbol"] for r in pos + neg}
+        other_pts = sum(r["point_contribution"] for r in constituent_table if r["symbol"] not in selected_syms)
 
-    x = [r["name"][:14] for r in pos] + [r["name"][:14] for r in neg]
-    y = [r["point_contribution"] for r in pos] + [r["point_contribution"] for r in neg]
-    measure = ["relative"] * len(x)
+        x = [r["name"][:14] for r in pos] + [r["name"][:14] for r in neg]
+        y = [r["point_contribution"] for r in pos] + [r["point_contribution"] for r in neg]
+        measure = ["relative"] * len(x)
 
-    if len(constituent_table) > len(x):
-        x.append("Other Stocks")
-        y.append(round(other_pts, 4))
+        if len(constituent_table) > len(x):
+            x.append("Other Stocks")
+            y.append(round(other_pts, 4))
+            measure.append("relative")
+        title = f"Top {top_n * 2} Movers Index Point Attribution (Waterfall)"
+
+    # Tracking & compounding residual drift to guarantee exact mathematical closure
+    sum_constituents = sum(y)
+    residual = round(total_pts - sum_constituents, 4)
+    if abs(residual) >= 0.05:
+        x.append("Divisor Drift")
+        y.append(residual)
         measure.append("relative")
 
     x.append("Net Move")
@@ -953,7 +1016,7 @@ def _build_waterfall_figure(constituent_table: list[dict[str, Any]], total_pts: 
         )
     )
     fig.update_layout(
-        title="Top Movers Index Point Attribution (Waterfall)",
+        title=title,
         template="plotly_dark",
         height=380,
         margin=dict(l=20, r=20, t=40, b=20),
@@ -1065,9 +1128,9 @@ def _build_constituent_table_data(
         w = float(r.get("weight_pct", 0.0))
         ret = float(r.get("return_pct", 0.0))
 
-        # Flow indicator estimation based on constituent weighting and price momentum
-        southbound = round(w * ret * 18.5, 1)
-        short_ratio = round(max(4.0, min(32.0, 14.5 - (ret * 0.45) + (w * 0.3))), 1)
+        # Flow indicators from governed data (None / N/A when direct CCASS / Short data is unpopulated)
+        southbound = None
+        short_ratio = None
 
         rows.append({
             "symbol": sym,
@@ -1163,6 +1226,7 @@ def update_what_if_simulator(index_code, shock0, shock1, shock2, shock3, shock4)
     Input("eq-index-sector-filter", "value"),
     Input("eq-index-tag-filter", "value"),
     Input("eq-index-calc-btn", "n_clicks"),
+    Input("eq-waterfall-view-mode", "value"),
     prevent_initial_call=False,
 )
 def update_equity_index_tracker(
@@ -1172,6 +1236,7 @@ def update_equity_index_tracker(
     selected_sectors,
     selected_tags,
     n_clicks,
+    view_mode="movers",
 ):
     try:
         code = index_code or "HSI"
@@ -1205,7 +1270,13 @@ def update_equity_index_tracker(
         conc_res = compute_index_concentration(weights_map, point_contribs, adv, dec, net_pts)
 
         kpi_div = _build_kpi_ribbon(attr_res, breadth_res, surges, conc_res)
-        waterfall_fig = _build_waterfall_figure(attr_res.get("constituent_table", []), net_pts)
+        waterfall_fig = _build_waterfall_figure(
+            attr_res.get("constituent_table", []),
+            net_pts,
+            top_n=10,
+            view_mode=view_mode or "movers",
+            sector_summary=attr_res.get("sector_summary", []),
+        )
         treemap_fig = _build_sector_treemap_figure(attr_res.get("sector_summary", []))
         breadth_fig = _build_breadth_overlay_figure(
             breadth_res,

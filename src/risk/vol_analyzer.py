@@ -320,33 +320,51 @@ class VolAnalyzer:
 
     def _uncached_fetch_implied_vol(self, pairs: List[str], tenors: List[int],
                           lookback: int = 370) -> Dict[int, pd.DataFrame]:
-        """Fetch implied vol for each tenor with per-pair isolation and spot-based VRP fallback."""
+        """Fetch implied vol for each tenor with batched query, per-pair isolation and spot-based VRP fallback."""
         start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
         end_date = _dt.datetime.now()
 
         result = {t: pd.DataFrame() for t in tenors}
         missing_pairs = {t: [] for t in tenors}
 
+        # Build all candidate tickers across requested pairs and tenors
+        all_candidates = []
+        pair_candidates = {t: {} for t in tenors}
+        for t in tenors:
+            for p in pairs:
+                p_clean = _normalise_pair(p)
+                cands = [_pair_to_vol_ticker(p_clean, t)]
+                if p_clean.startswith("USD") and len(p_clean) == 6:
+                    cands.append(f"{p_clean[3:]}V{_tenor_to_bbg_label(t)} Curncy")
+                pair_candidates[t][p] = cands
+                all_candidates.extend(cands)
+
+        all_candidates = list(dict.fromkeys(all_candidates))
+        batch_frame = pd.DataFrame()
+        if all_candidates:
+            try:
+                res = self._dao.market.history(
+                    symbols=all_candidates,
+                    start=start_date,
+                    end=end_date,
+                    policy=AccessPolicy.ANALYSIS,
+                )
+                if res.data is not None and not res.data.empty:
+                    batch_frame = res.data
+            except Exception:
+                batch_frame = pd.DataFrame()
+
         for t in tenors:
             t_dict = {}
             for p in pairs:
-                p_clean = _normalise_pair(p)
-                candidates = [_pair_to_vol_ticker(p_clean, t)]
-                if p_clean.startswith("USD") and len(p_clean) == 6:
-                    candidates.append(f"{p_clean[3:]}V{_tenor_to_bbg_label(t)} Curncy")
-
                 found = False
-                for c in candidates:
-                    try:
-                        res = self._dao.market.history(symbols=[c], start=start_date, end=end_date)
-                        if res.data is not None and not res.data.empty and c in res.data.columns:
-                            s = res.data[c].dropna()
-                            if len(s) > 5 and (s.max() - s.min() > 0.001 or s.iloc[0] != 100.0):
-                                t_dict[p] = s
-                                found = True
-                                break
-                    except Exception:
-                        continue
+                for c in pair_candidates[t][p]:
+                    if not batch_frame.empty and c in batch_frame.columns:
+                        s = batch_frame[c].dropna()
+                        if len(s) > 5 and (s.max() - s.min() > 0.001 or s.iloc[0] != 100.0):
+                            t_dict[p] = s
+                            found = True
+                            break
 
                 if not found:
                     missing_pairs[t].append(p)
@@ -386,33 +404,51 @@ class VolAnalyzer:
 
     def _uncached_fetch_realized_vol(self, pairs: List[str], tenors: List[int],
                            lookback: int = 370) -> Dict[int, pd.DataFrame]:
-        """Fetch realized/historical vol for each tenor with per-pair isolation and rolling spot fallback."""
+        """Fetch realized/historical vol for each tenor with batched query, per-pair isolation and rolling spot fallback."""
         start_date = _dt.datetime.now() - _dt.timedelta(days=lookback)
         end_date = _dt.datetime.now()
 
         result = {t: pd.DataFrame() for t in tenors}
         missing_pairs = {t: [] for t in tenors}
 
+        # Build all candidate tickers across requested pairs and tenors
+        all_candidates = []
+        pair_candidates = {t: {} for t in tenors}
+        for t in tenors:
+            for p in pairs:
+                p_clean = _normalise_pair(p)
+                cands = [_pair_to_hist_ticker(p_clean, t)]
+                if p_clean.startswith("USD") and len(p_clean) == 6:
+                    cands.append(f"{p_clean[3:]}H{_tenor_to_bbg_label(t)} Curncy")
+                pair_candidates[t][p] = cands
+                all_candidates.extend(cands)
+
+        all_candidates = list(dict.fromkeys(all_candidates))
+        batch_frame = pd.DataFrame()
+        if all_candidates:
+            try:
+                res = self._dao.market.history(
+                    symbols=all_candidates,
+                    start=start_date,
+                    end=end_date,
+                    policy=AccessPolicy.ANALYSIS,
+                )
+                if res.data is not None and not res.data.empty:
+                    batch_frame = res.data
+            except Exception:
+                batch_frame = pd.DataFrame()
+
         for t in tenors:
             t_dict = {}
             for p in pairs:
-                p_clean = _normalise_pair(p)
-                candidates = [_pair_to_hist_ticker(p_clean, t)]
-                if p_clean.startswith("USD") and len(p_clean) == 6:
-                    candidates.append(f"{p_clean[3:]}H{_tenor_to_bbg_label(t)} Curncy")
-
                 found = False
-                for c in candidates:
-                    try:
-                        res = self._dao.market.history(symbols=[c], start=start_date, end=end_date)
-                        if res.data is not None and not res.data.empty and c in res.data.columns:
-                            s = res.data[c].dropna()
-                            if len(s) > 5 and (s.max() - s.min() > 0.001 or s.iloc[0] != 100.0):
-                                t_dict[p] = s
-                                found = True
-                                break
-                    except Exception:
-                        continue
+                for c in pair_candidates[t][p]:
+                    if not batch_frame.empty and c in batch_frame.columns:
+                        s = batch_frame[c].dropna()
+                        if len(s) > 5 and (s.max() - s.min() > 0.001 or s.iloc[0] != 100.0):
+                            t_dict[p] = s
+                            found = True
+                            break
 
                 if not found:
                     missing_pairs[t].append(p)
@@ -1049,18 +1085,19 @@ class VolAnalyzer:
             for t in tenors:
                 label = f"{t}M"
                 short_label = f"{t}m"
-                if t in iv_dict and p_norm in iv_dict[t].columns:
-                    s = iv_dict[t][p_norm].dropna()
-                    if not s.empty and len(s) >= 20:
-                        curr = float(s.iloc[-1])
-                        pct = float((s < curr).mean() * 100.0)
-                        row[f"{label} Current"] = round(curr, 2)
-                        row[f"{label} %ile"] = round(pct, 1)
-                        row[short_label] = round(pct, 1)
-                    else:
-                        row[f"{label} Current"] = np.nan
-                        row[f"{label} %ile"] = np.nan
-                        row[short_label] = 50.0
+                matched_series = None
+                if t in iv_dict:
+                    if pair in iv_dict[t].columns:
+                        matched_series = iv_dict[t][pair].dropna()
+                    elif p_norm in iv_dict[t].columns:
+                        matched_series = iv_dict[t][p_norm].dropna()
+
+                if matched_series is not None and not matched_series.empty and len(matched_series) >= 20:
+                    curr = float(matched_series.iloc[-1])
+                    pct = float((matched_series < curr).mean() * 100.0)
+                    row[f"{label} Current"] = round(curr, 2)
+                    row[f"{label} %ile"] = round(pct, 1)
+                    row[short_label] = round(pct, 1)
                 else:
                     row[f"{label} Current"] = np.nan
                     row[f"{label} %ile"] = np.nan

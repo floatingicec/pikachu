@@ -63,8 +63,17 @@ class ButterflyEngine:
         y_w2 = spot_curve.get(struct["w2"], 4.5)
         if weighting_scheme == "Duration-Weighted":
             w1_m, b_m, w2_m = struct["w1_m"], struct["b_m"], struct["w2_m"]
-            w2_weight = (b_m - w1_m) / max(1.0, float(w2_m - w1_m))
-            w1_weight = 1.0 - w2_weight
+            t_w1, t_body, t_w2 = w1_m / 12.0, b_m / 12.0, w2_m / 12.0
+            d_w1 = t_w1 / max(0.001, (1.0 + (y_w1 / 100.0)))
+            d_body = t_body / max(0.001, (1.0 + (y_body / 100.0)))
+            d_w2 = t_w2 / max(0.001, (1.0 + (y_w2 / 100.0)))
+            denom = d_w2 - d_w1
+            if abs(denom) < 1e-6 or d_w2 <= d_w1:
+                w2_weight = 0.5
+                w1_weight = 0.5
+            else:
+                w2_weight = (d_body - d_w1) / denom
+                w1_weight = 1.0 - w2_weight
             fly_bps = (y_body - (w1_weight * y_w1 + w2_weight * y_w2)) * 100.0 - repo_financing_bps
         else:
             fly_bps = (2.0 * y_body - y_w1 - y_w2) * 100.0
@@ -115,16 +124,17 @@ class ButterflyEngine:
             if hist_fly_series and s_name in hist_fly_series and len(hist_fly_series[s_name]) > 20:
                 h_series = hist_fly_series[s_name]
                 mean_h = float(h_series.mean())
-                std_h = float(h_series.std()) if h_series.std() > 0.01 else 5.0
-                z_score = float((spot_fly - mean_h) / std_h)
+                std_val = float(h_series.std())
+                std_h = std_val if std_val > 0.01 else 5.0
+                z_score = float((spot_fly - mean_h) / max(std_h, 1e-4))
                 pct = float((h_series <= spot_fly).mean() * 100.0)
             else:
                 mean_h = -15.0 if s_name == "2s5s10s" else -5.0
                 std_h = 8.5
-                z_score = float((spot_fly - mean_h) / std_h)
+                z_score = float((spot_fly - mean_h) / max(std_h, 1e-4))
                 pct = float(np.clip(50.0 + z_score * 20.0, 2.0, 98.0))
 
-            roll_adj_z = float((spot_fly - slope_adj - mean_h) / std_h)
+            roll_adj_z = float((spot_fly - slope_adj - mean_h) / max(std_h, 1e-4))
 
             if roll_adj_z >= 1.5:
                 rec = "Pay Belly / Sell Fly (Rich vs Roll-Down)"

@@ -44,8 +44,13 @@ class ValuationResult(Generic[T]):
   logger.warning(f"Valuation failure: {status.value} | Trace: {trace_id} | Details: {message}")
   ```
 
-## 5. Migration Roadmap
-1. **Rates Engine**: Remove `curve_overrides.json`; wrap `ql_rates` logic.
+## 5. Migration Roadmap & QuantLib Engine Architecture
+1. **QuantLib Native Rates Migration (Completed)**:
+   - Migrated all rates and fixed income valuation engines (excluding `SingaporeRatesEngine` which is specialized) to native QuantLib C++ pricing kernels.
+   - Core engines subclass `BaseQuantLibEngine` (`src/analytics/engines/base_ql_engine.py`) with strict `_validate_ready()` gates to enforce zero-mock data integrity.
+   - `SwapPricingEngine` implements multi-curve Vanilla IRS discounting (`ql.VanillaSwap`, `ql.DiscountingSwapEngine`) with OIS discounting vs floating forecasting curve decoupling and 8-pillar key-rate bucket DV01.
+   - `SwaptionPricingEngine` implements European swaptions via `ql.Swaption` and `ql.BachelierSwaptionEngine`.
+   - `BondRVEngine` implements exact Z-spreads via `ql.CashFlows.zSpread` and `ql.ZeroCurve`.
 2. **FX Engine**: Wrap Monte Carlo entry points to catch exceptions and map to `DataStatus.ERROR`/`UNAVAILABLE`.
 3. **Futures**: Integrate `UnifiedDAO` freshness check; map to `DataStatus.STALE` if outdated.
 4. **Validation**: All PRs must include a `pytest` suite demonstrating successful `ValuationResult` handling for each failure mode.

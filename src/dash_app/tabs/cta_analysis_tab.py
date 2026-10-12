@@ -1,10 +1,9 @@
 import dash
-from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+from dash import html, dcc, dash_table, Input, Output, State, callback, no_update, ctx
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
 import plotly.express as px
-from src.dash_app.app import background_callback_manager
 
 def _benchmark_cta_df():
     data = [
@@ -18,10 +17,10 @@ def _benchmark_cta_df():
     return pd.DataFrame(data)
 
 def layout():
+    initial_content = render_cta_analysis(0, 0.15, force_refresh=False)
     return dbc.Container([
-        html.H2("📐 CTA Positioning & Trend Analytics", className="mb-4 text-primary"),
+        html.H2("📐 CTA Analysis & Trend Positioning", className="mb-4 text-primary"),
         html.P("Proxy of systemic trend-following (CTA) positioning, sizing, and expected 2-week flows. Replicated using a multi-horizon EWMA signal engine [1M/3M/6M/12M] from SQL daily prices.", className="lead text-muted"),
-        dcc.Store(id="cta-load-trigger", data=True),
         
         dbc.Row([
             dbc.Col([
@@ -34,7 +33,7 @@ def layout():
         ], className="mb-4"),
         
         dcc.Loading([
-            html.Div(id="cta-output-container")
+            html.Div(id="cta-output-container", children=initial_content)
         ])
     ], fluid=True, className="mt-4")
 
@@ -42,22 +41,29 @@ def layout():
 @callback(
     Output("cta-output-container", "children"),
     Input("cta-refresh-btn", "n_clicks"),
-    Input("cta-load-trigger", "data"),
-    State("cta-target-vol", "value"),
-    background=True,
-    manager=background_callback_manager,
-    running=[(Output("cta-refresh-btn", "disabled"), True, False)]
+    Input("cta-target-vol", "value"),
+    prevent_initial_call=True
 )
-def render_cta_analysis(n_clicks, load_trigger, target_vol):
+def update_cta_analysis(n_clicks, target_vol):
+    force_refresh = bool(ctx.triggered_id == "cta-refresh-btn")
+    return render_cta_analysis(n_clicks, target_vol, force_refresh=force_refresh)
+
+
+def render_cta_analysis(n_clicks, target_vol, force_refresh: bool = False):
     target_vol = target_vol or 0.15
     try:
         from src.risk.cta_momentum_engine import get_cta_positioning, CTA_UNIVERSE
-        df = get_cta_positioning(target_vol=target_vol)
+        df = get_cta_positioning(target_vol=target_vol, force_refresh=force_refresh)
     except Exception:
         df = pd.DataFrame()
         
     if df is None or df.empty:
-        df = _benchmark_cta_df()
+        return dbc.Alert(
+            "DataStatus.UNAVAILABLE: CTA positioning model inputs (daily prices or ADV volume) unavailable in Unified DAO. "
+            "Please trigger market data ingestion.",
+            color="warning",
+            className="my-3"
+        )
         
     longs = df[df["Signal(t)"] > 0.1]
     shorts = df[df["Signal(t)"] < -0.1]
@@ -178,6 +184,8 @@ def render_cta_analysis(n_clicks, load_trigger, target_vol):
 
     tabs_children = []
     for ac in CTA_UNIVERSE.keys():
+        if "Asset Class" not in df.columns:
+            continue
         df_ac = df[df["Asset Class"] == ac]
         if df_ac.empty:
             tabs_children.append(dbc.Tab(label=ac, children=[html.P(f"No pricing data for {ac}", className="p-3")]))

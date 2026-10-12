@@ -10,6 +10,9 @@ import plotly.graph_objects as go
 
 
 from src.dash_app.app import app, background_callback_manager, cache
+from src.analytics.engines.macro_monitor_engine import MacroMonitorEngine
+from src.data import dao, unified_dao
+from src.dash_app.utils import apply_plotly_theme
 
 @cache.memoize(timeout=300)
 def cached_fetch_fed_funds_futures():
@@ -18,9 +21,8 @@ def cached_fetch_fed_funds_futures():
 @cache.memoize(timeout=300)
 def cached_get_inflation_data():
     try:
-        return MacroMonitorEngine.get_inflation_wage_data()
-    except AttributeError:
-        # fallback if engine lacks this method in older versions
+        return MacroMonitorEngine.fetch_inflation_metrics()
+    except Exception:
         return pd.DataFrame()
 
 @cache.memoize(timeout=300)
@@ -39,9 +41,9 @@ def cached_get_fci_data(lookback_days):
 def cached_compute_market_drivers(target_asset, window_size):
     return MacroMonitorEngine.compute_market_drivers(target_asset, window_size)
 
-from src.analytics.engines.macro_monitor_engine import MacroMonitorEngine
-from src.data import dao, unified_dao
-from src.dash_app.utils import apply_plotly_theme
+@cache.memoize(timeout=300)
+def cached_compute_cross_asset_dislocations():
+    return MacroMonitorEngine.compute_cross_asset_dislocations()
 
 # Business cycle static data
 cycle_data = {
@@ -53,7 +55,53 @@ cycle_data = {
 }
 cycle_df = pd.DataFrame(cycle_data)
 
+def _build_radar_section(dislocations):
+    if not dislocations:
+        return html.Div()
+    dislocation_cards = []
+    for d in dislocations[:8]:
+        z = d.get("z_score", 0.0)
+        if z is None:
+            continue
+        try:
+            z_float = float(z)
+            if not np.isfinite(z_float):
+                continue
+        except (ValueError, TypeError):
+            continue
+        curr_val = d.get("current_val", "")
+        if "nan" in str(curr_val).lower():
+            continue
+        badge_color = "danger" if abs(z_float) >= 1.5 else ("warning" if abs(z_float) >= 0.8 else "info")
+        dislocation_cards.append(
+            dbc.Col([
+                dbc.Card(dbc.CardBody([
+                    dbc.Badge(d.get("theme", "Macro"), color="secondary", className="text-uppercase mb-1"),
+                    html.H6(d.get("asset", "Asset"), className="text-light fw-bold mb-1"),
+                    html.Div([
+                        html.Span(curr_val, className="text-info fs-5 fw-bold"),
+                        html.Span(f" ({z_float:+.2f}σ)", className=f"text-{badge_color} fw-bold ms-2"),
+                    ]),
+                    dbc.Badge(d.get("status", "Neutral"), color=badge_color, className="my-1"),
+                    html.Small(d.get("catalyst", ""), className="text-muted d-block small"),
+                ]), className="bg-dark border-secondary h-100")
+            ], xs=12, sm=6, md=3, className="mb-2")
+        )
+    return html.Div([
+        html.H5("📡 Top Macro Dislocation & Relative Valuation Radar", className="text-warning fw-bold mb-2"),
+        html.P("Real-time statistical dislocations across Rates Curves, Credit Spreads, DXY, VIX, and Asian FX Baskets.", className="text-muted small mb-3"),
+        dbc.Row(dislocation_cards, className="g-2 mb-4"),
+        html.Hr(className="border-secondary"),
+    ]) if dislocation_cards else html.Div()
+
+
 def _render_default_macro_data_view():
+    try:
+        dislocations = cached_compute_cross_asset_dislocations()
+    except Exception:
+        dislocations = []
+    radar_section = _build_radar_section(dislocations)
+
     ff_df = pd.DataFrame([
         {'Contract': 'FFV26', 'Expiry': '2026-10', 'Price': 95.17, 'Implied Rate': 4.83},
         {'Contract': 'FFZ26', 'Expiry': '2026-12', 'Price': 95.35, 'Implied Rate': 4.65},
@@ -128,6 +176,7 @@ def _render_default_macro_data_view():
     ]
 
     return html.Div([
+        radar_section,
         html.Div(data_alerts),
         dbc.Row([
             dbc.Col([
@@ -138,9 +187,9 @@ def _render_default_macro_data_view():
             dbc.Col([html.H5("📈 Inflation & Wage Monitor"), html.Div(inf_table)], md=6)
         ]),
         html.Hr(),
-        dbc.Row([
-            dbc.Col([html.H5("🔄 Business Cycle Positioning"), html.Div(cycle_table)], md=12)
-        ])
+        html.H5("🔄 Business Cycle Positioning"),
+        cycle_table,
+        html.P(f"Current Market-Proxy Phase: {current_phase}", className="mt-2 fw-bold text-warning"),
     ])
 
 
@@ -149,9 +198,9 @@ class _MacroMonitorLayout(html.Div):
         return self
 
 def _build_layout():
-    """Build the Macro Monitor layout on demand (defers engine calls to page visit)."""
+    """Build the Macro Monitor layout with pre-populated data view for instant zero-latency loading."""
     return _MacroMonitorLayout([
-        html.H3("🌐 Macro Monitor"),
+        html.H3("🌐 Economics & Macro Monitor Board"),
         html.P("Tracks Fed policy expectations, inflation metrics, and business cycle."),
         html.Hr(),
 
@@ -178,7 +227,7 @@ def _build_layout():
             ], className="mt-3")
         ], id="cycle-map-country-wrapper"),
 
-        dcc.Loading(html.Div(id="macro-monitor-tab-content", className="mt-4"))
+        dcc.Loading(html.Div(_render_default_macro_data_view(), id="macro-monitor-tab-content", className="mt-4"))
     ])
 
 layout = _build_layout()
@@ -197,13 +246,13 @@ def toggle_cycle_country_selector(active_tab):
 @app.callback(
     Output("macro-monitor-tab-content", "children"),
     [Input("macro-monitor-tabs", "active_tab"), Input("cycle-map-country", "value")],
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def render_macro_monitor_content(active_tab, cycle_country="US"):
     if active_tab == "tab-macro-data":
         # Fed Funds Data
         try:
-            ff_df = MacroMonitorEngine.fetch_fed_funds_futures()
+            ff_df = cached_fetch_fed_funds_futures()
         except Exception:
             ff_df = pd.DataFrame()
         if ff_df is None:
@@ -241,7 +290,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
 
         # Inflation Data
         try:
-            inf_df = MacroMonitorEngine.fetch_inflation_metrics()
+            inf_df = cached_get_inflation_data()
         except Exception:
             inf_df = pd.DataFrame()
         if inf_df is None:
@@ -271,7 +320,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             
         # Business Cycle Tracker
         try:
-            regime_df = MacroMonitorEngine.get_regime_probabilities(30)
+            regime_df = cached_get_regime_probabilities(30)
         except Exception:
             regime_df = None
         current_phase = (
@@ -303,19 +352,19 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             
         data_alerts = []
         if ff_df.empty:
-            data_alerts.append(dbc.Alert("?? Warning: Fed Funds Futures curve data unavailable.", color="warning", className="mb-2"))
+            data_alerts.append(dbc.Alert("⚠️ Warning: Fed Funds Futures curve data unavailable.", color="warning", className="mb-2"))
         else:
-            data_alerts.append(dbc.Alert("? Fed Funds Futures curve retrieved through the Unified unified_dao.", color="success", className="mb-2"))
+            data_alerts.append(dbc.Alert("✓ Fed Funds Futures curve retrieved through the Unified unified_dao.", color="success", className="mb-2"))
 
         if inf_df.empty:
-            data_alerts.append(dbc.Alert("?? Warning: Inflation metrics unavailable.", color="warning", className="mb-2"))
+            data_alerts.append(dbc.Alert("⚠️ Warning: Inflation metrics unavailable.", color="warning", className="mb-2"))
         else:
-            data_alerts.append(dbc.Alert("? Inflation metrics loaded through the Unified unified_dao.", color="success", className="mb-2"))
+            data_alerts.append(dbc.Alert("✓ Inflation metrics loaded through the Unified unified_dao.", color="success", className="mb-2"))
 
         if current_phase is None:
             data_alerts.append(
                 dbc.Alert(
-                    "?? Warning: Regime model data unavailable; "
+                    "⚠️ Warning: Regime model data unavailable; "
                     "no current cycle phase is reported.",
                     color="warning",
                     className="mb-2",
@@ -324,45 +373,10 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
 
         # Build Cross-Asset Dislocation Radar Cards
         try:
-            dislocations = MacroMonitorEngine.compute_cross_asset_dislocations()
+            dislocations = cached_compute_cross_asset_dislocations()
         except Exception:
             dislocations = []
-        dislocation_cards = []
-        for d in dislocations[:8]:
-            z = d.get("z_score", 0.0)
-            if z is None:
-                continue
-            try:
-                z_float = float(z)
-                if not np.isfinite(z_float):
-                    continue
-            except (ValueError, TypeError):
-                continue
-            curr_val = d.get("current_val", "")
-            if "nan" in str(curr_val).lower():
-                continue
-            badge_color = "danger" if abs(z_float) >= 1.5 else ("warning" if abs(z_float) >= 0.8 else "info")
-            dislocation_cards.append(
-                dbc.Col([
-                    dbc.Card(dbc.CardBody([
-                        dbc.Badge(d.get("theme", "Macro"), color="secondary", className="text-uppercase mb-1"),
-                        html.H6(d.get("asset", "Asset"), className="text-light fw-bold mb-1"),
-                        html.Div([
-                            html.Span(curr_val, className="text-info fs-5 fw-bold"),
-                            html.Span(f" ({z_float:+.2f}σ)", className=f"text-{badge_color} fw-bold ms-2"),
-                        ]),
-                        dbc.Badge(d.get("status", "Neutral"), color=badge_color, className="my-1"),
-                        html.Small(d.get("catalyst", ""), className="text-muted d-block small"),
-                    ]), className="bg-dark border-secondary h-100")
-                ], xs=12, sm=6, md=3, className="mb-2")
-            )
-
-        radar_section = html.Div([
-            html.H5("📡 Top Macro Dislocation & Relative Valuation Radar", className="text-warning fw-bold mb-2"),
-            html.P("Real-time statistical dislocations across Rates Curves, Credit Spreads, DXY, VIX, and Asian FX Baskets.", className="text-muted small mb-3"),
-            dbc.Row(dislocation_cards, className="g-2 mb-4"),
-            html.Hr(className="border-secondary"),
-        ]) if dislocation_cards else html.Div()
+        radar_section = _build_radar_section(dislocations)
 
         return html.Div([
             radar_section,

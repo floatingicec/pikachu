@@ -91,6 +91,7 @@ def test_llm_tool_get_fx_rate_runs_without_trade_date_keyerror(monkeypatch):
 
     from src.core import llm_tools
     monkeypatch.setattr(llm_tools, "dao", _MockDAO())
+    monkeypatch.setattr(llm_tools, "unified_dao", _MockDAO())
 
     result = _tool_get_fx_rate({"pair": "CNH Curncy", "days": 5})
     assert "CNH Curncy" in result

@@ -1,22 +1,22 @@
 {
-    "name": "OpenAI GPT-4o (Production)",
-    "provider": "openai",
-    "model": "gpt-4o",
-    "base_url": "https://api.openai.com/v1",
-    "api_key": "",
-    "temperature": 0.2,
-    "max_tokens": 4096,
+    "name": "gcli",
+    "provider": "custom",
+    "model": "gemini-3.8-flash-medium",
+    "base_url": "https://model2.rosematcha.cc/antigravity/v1",
+    "api_key": "password1",
+    "temperature": 1.4,
+    "max_tokens": 2048,
     "agent_mode": true,
     "streaming": true,
     "fallbacks": [
-        "gpt-4o-mini",
-        "claude-3-5-sonnet-20241022"
+        "gemini-3.8-flash-low"
     ],
-    "description": "High-accuracy multi-modal engine for complex macro synthesis, math modeling, and PM briefs.",
+    "description": "Configurable endpoint for self-hosted enterprise model clusters, vLLM servers, or LM Studio instances.",
     "tags": [
-        "Production",
-        "Tool-Calling",
-        "High-Reasoning"
+        "Custom",
+        "Self-Hosted",
+        "vLLM",
+        "LM-Studio"
     ],
     "is_default": true,
     "is_backup": false

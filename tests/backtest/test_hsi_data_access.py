@@ -47,7 +47,7 @@ def test_hsi_database_loader_uses_typed_dataset(monkeypatch):
     class _DAO:
         datasets = _Datasets()
 
-    monkeypatch.setattr(hsi_morning_momentum, "dao", _DAO(), raising=False)
+    monkeypatch.setattr(hsi_morning_momentum, "unified_dao", _DAO(), raising=False)
 
     loaded = hsi_morning_momentum.load_hsi_data_from_database()
 

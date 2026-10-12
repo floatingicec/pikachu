@@ -82,11 +82,12 @@ def get_implied_rates(
         end=val_date,
         policy=AccessPolicy.ANALYSIS,
     )
-    ois = ois_res.require_usable() if hasattr(ois_res, "require_usable") else getattr(ois_res, "data", ois_res)
-    if ois is None or (isinstance(ois, pd.DataFrame) and ois.empty):
-        raise RuntimeError("OIS unavailable")
+    try:
+        ois = ois_res.require_usable() if hasattr(ois_res, "require_usable") else getattr(ois_res, "data", ois_res)
+    except Exception:
+        ois = getattr(ois_res, "data", None)
 
-    if not ois.empty and any(t in ois.columns for t in requested_ois):
+    if ois is not None and isinstance(ois, pd.DataFrame) and not ois.empty and any(t in ois.columns for t in requested_ois):
         latest_ois = ois.ffill().iloc[-1]
         usd_rates = {}
         for tenor in tenors:

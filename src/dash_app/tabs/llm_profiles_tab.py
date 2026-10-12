@@ -434,7 +434,7 @@ def layout():
 
     return html.Div([
         html.Div([
-            html.H3("⚙️ LLM Model Profiles Manager", className="text-light font-weight-bold"),
+            html.H3("⚙️ LLM Profile Manager & Model Gateways", className="text-light font-weight-bold"),
             html.P("Configure, test, and manage multi-provider LLM models, API gateways, local Ollama nodes, and fallback chains.", className="text-muted"),
         ], className="mb-4"),
         kpi_cards,

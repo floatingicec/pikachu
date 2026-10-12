@@ -8,14 +8,18 @@
 
 ## 1. System Overview & Technology Stack
 
-## Institutional Standards (V2.0.0)
-- **Compliance**: All components must pass the 4 Mandatory Audit Gates.
+## Institutional Standards (V2.2.0)
+- **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council across 51 routes.
+- **Strict Zero-Mock Policy**: Strictly enforced across all 51 dashboard routes / 48 functional tabs and backend calculation engines. When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
+- **Dual Storage Dialect Neutrality**: Primary production uses MariaDB (`pikachu_v2`), with zero-config standalone fallback to SQLite (`data/db/market.db`). Staging queries bind `id_col = "rowid" if dialect == "sqlite" else "id"`.
+- **PyArrow Pushdown Filtering**: PyArrow dataset filters on `date32[day]` columns require Python `datetime.date` objects, bypassing DuckDB random seek latency over SMB/network shares.
+- **Router Hot-Reload Safety**: Guard `importlib.reload()` behind `if os.environ.get("DASH_HOT_RELOAD") == "1":` to maintain $<1\text{ms}$ routing.
 - **TDD (Test-Driven Development)**: Mandatory; every fix must have a reproducing test.
 - **Path Portability**: Use 'PROJECT_ROOT' and 'pathlib'. No hardcoded absolute paths.
 - **Circuit Breakers**: Mandatory for all DAO calls to prevent UI cascades.
 - **Ticker Registry**: All assets resolved via 'src/core/dao/registry.py'.
 
-Pikachu is an institutional-grade quantitative platform designed for macro trading, FX/Rates options pricing, risk management, and portfolio backtesting.
+Pikachu is an institutional-grade quantitative platform designed for macro trading, FX/Rates options pricing, risk management, and portfolio backtesting across 51 dashboard routes and 48 functional tabs.
 
 ### Technology Stack
 - **Core Language**: Python 3.12+
@@ -24,11 +28,12 @@ Pikachu is an institutional-grade quantitative platform designed for macro tradi
 - **AI & Time-Series Foundation Models**: Amazon Chronos-Bolt, Nixtla StatsForecast, Kronos Foundation Model
 - **Multi-Model LLM Gateway & Orchestration**: LiteLLM (100+ LLM Backends with Failover), LangGraph (7-Stage Agentic Research Graph)
 - **Document Intelligence**: IBM Docling (`TableFormer` for multi-column broker reports), Microsoft MarkItDown
-- **Data Access & Storage**: MariaDB / DuckDB / SQLite (Canonical Data Access Object — DAO)
-- **User Interface**: Plotly Dash + Dash Bootstrap Components, Streamlit
-- **Data Processing**: Pandas, NumPy, SciPy
+- **Data Access & Storage**: Dual Storage Engine (MariaDB 10.11+ / SQLite 3) + PyArrow Analytical Parquet + DuckDB
+- **User Interface**: Plotly Dash + Dash Mantine Components (DMC) + Dash Bootstrap Components, Streamlit
+- **Data Processing**: Pandas, NumPy, SciPy, PyArrow
 - **Settings & Config**: `pydantic-settings`, PyYAML
-- **Test Framework**: Pytest
+- **Test Framework**: Pytest + Playwright Browser Automation
+
 
 ---
 
@@ -101,13 +106,24 @@ The DAO provides a single, governed facade (`from src.data import dao`) enforcin
 - **Data Source Ground Truth**: 100% database-driven, extracting short rates from `curve_objects` (1M OIS/IRS fixings) and `daily_prices` (`FEDL01 Index`, `CNRR007 Index`), combined with Bloomberg CPI and GDP metrics from `macro_data`.
 - **Schema Uniformity**: All analytical dataset SQL queries in `src/data/access/datasets.py` operate against standard unqualified table names in the active database connection (`pikachu_v2`), eliminating hardcoded `riskv.*` or `CFETS.*` schema assumptions.
 
-#### Database Storage Infrastructure & Performance Standards (`pikachu_v2`)
-- **Primary Operational Database**: MariaDB 10.11 on Synology NAS (`Hanazono`: `192.168.8.113:3307`).
-- **Driver Architecture**: Native C-connector driver (`mariadb+mariadbconnector://`), eliminating pure Python PyMySQL bottlenecks.
+#### Database Storage Infrastructure & Dual Engine Dialects (`MariaDBMarketStore`)
+- **Dual Engine Deployment**:
+  - **Production Primary**: MariaDB 10.11+ on Synology NAS (`Hanazono`: `192.168.8.113:3307`, database `pikachu_v2`), connected via native C-connector driver (`mariadb+mariadbconnector://`).
+  - **Zero-Config Standalone Fallback**: SQLite 3 (`data/db/market.db` via `sqlite:///{path}`) for local standalone operation without external network dependencies.
+- **Dialect Neutrality & Primary Key Handling**:
+  - MariaDB utilizes auto-increment integer IDs (`id BIGINT AUTO_INCREMENT PRIMARY KEY`).
+  - SQLite tables omit synthetic auto-increment keys and leverage SQLite's native 64-bit `rowid`. Staging joins resolve dynamically:
+    ```python
+    id_col = "rowid" if dialect == "sqlite" else "id"
+    ```
+  - Staging tables drop cleanly (`DROP TABLE IF EXISTS staging_dp`) and omit database qualifiers (`pikachu_v2.`) for seamless cross-engine execution.
+  - Automatic schema provisioning: `_ensure_sqlite_tables()` auto-creates all missing tables and composite indexes in SQLite.
 - **Index & Storage Hygiene**:
-  - `daily_prices` utilizes composite index `idx_symbol_date_field` (`symbol`, `trade_date`, `field`) for covering leftmost time-series lookups. Redundant sub-indexes are pruned to keep B-tree indexes within RAM working set limits.
-  - Large tabular and JSON blob tables (`curve_objects`, `daily_prices`) employ InnoDB page compression (`ROW_FORMAT=COMPRESSED KEY_BLOCK_SIZE=8`) to reduce storage footprints by 40–55%.
-  - High-throughput batch writes leverage `innodb_flush_log_at_trx_commit = 2` and connection-scoped temporary staging tables to ensure atomic version publication.
+  - `daily_prices` utilizes composite index `idx_symbol_date_field` (`symbol`, `trade_date`, `field`) for covering leftmost time-series lookups.
+  - Large tabular and JSON blob tables (`curve_objects`, `daily_prices`) employ InnoDB page compression (`ROW_FORMAT=COMPRESSED KEY_BLOCK_SIZE=8`) on MariaDB.
+- **Analytical Parquet Storage & PyArrow Pushdown Filtering**:
+  - Sequential partition scanning via PyArrow (`dataset.to_table(filter=...)`) provides high-throughput queries over network/SMB storage, replacing random-seek DuckDB reads.
+  - Pushdown filter predicates on `date32[day]` columns enforce strict Python `datetime.date` typing (preventing `ArrowNotImplementedError`).
 
 ### 3.3 Canonical Symbology & Ticker Normalization Specification (`src/data/access/reference.py`)
 
@@ -163,7 +179,12 @@ Canonical Bloomberg outright ticker mapping verified with complete historical co
 
 *Note*: Canonical outright tickers (`KWN+1M`, `IRN+1M`, etc.) represent the outright forward exchange rate ($S + F$), strictly differentiated from forward points tickers (`KWN1M`, `IRN1M`) which only represent the swap difference.
 
-### 3.5 Korea Market Flows & Microstructure Pipeline (`src/dash_app/tabs/korea_flows_tab.py`)
+### 3.5 Sub-Millisecond Routing & Pre-rendered Layout Caching (`src/dash_app/router.py`)
+- **Router Hot-Reload Safety**: Module reloading in `src/dash_app/router.py` is conditionally executed only when `os.environ.get("DASH_HOT_RELOAD") == "1"`. Guarded routing eliminates multi-second import bottlenecks, serving warm page transitions in $<1\text{ms}$.
+- **Zero-Cold-Load Pre-rendering**: Heavy analytical dashboards (`/macro-monitor`, `/fxvol`, `/rates-rv`, `/cfets`, `/kronos`, `/vol-lab`, `/portfolio`, `/ai-command`) mount instantly with pre-rendered initial state layouts and `prevent_initial_call=True`, avoiding synchronous computation freezes on first navigation.
+- **Waitress WSGI Protection Standards**: Test harnesses enforce a concurrency limit of $\le 2$ contexts, $500\text{ms}$ delay between complex clicks, and a $15\text{s}$ circuit-breaker to safeguard the persistent WSGI daemon.
+
+### 3.6 Korea Market Flows & Microstructure Pipeline (`src/dash_app/tabs/korea_flows_tab.py`)
 
 The Korea Flows tab provides real-time and historical cross-asset flow analytics:
 1. **Live Market Snapshot Bar**:
@@ -183,7 +204,7 @@ The Korea Flows tab provides real-time and historical cross-asset flow analytics
    - Rate benchmarks and IRS swap series stored in MariaDB `daily_prices` under packaged `field = 'OHLC'` or `field = 'close_price'` are normalized by `QueryCoordinator._canonical_slice` and `_public_history` to prevent validation drops.
 4. **Offline Fallback & Bloomberg Pre-Check**:
    - `_is_bloomberg_listening(port=8194)` conducts an instant non-blocking socket test, bypassing vendor subprocess delays when local Bloomberg terminal sessions are offline.
-### 3.6 Next-Gen Time-Series Forecasting Layer (`src/dashboard/engines/` & `src/pricing/`)
+### 3.7 Next-Gen Time-Series Forecasting Layer (`src/dashboard/engines/` & `src/pricing/`)
 
 1. **Amazon Chronos-Bolt Engine (`src/dashboard/engines/chronos_bolt_engine.py`)**:
    - Zero-shot pretrained transformer foundation model from AWS AI Labs.
@@ -194,7 +215,7 @@ The Korea Flows tab provides real-time and historical cross-asset flow analytics
    - High-performance statistical time-series forecasting wrapping C/Numba implementations of **AutoARIMA**, **AutoETS**, **AutoTheta**, and **SeasonalNaive**.
    - Generates $80\%$ and $95\%$ prediction intervals with zero-GPU requirements.
 
-### 3.7 Document Intelligence & Table Recognition Layer (`src/dashboard/engines/pdf_to_markdown_engine.py`)
+### 3.8 Document Intelligence & Table Recognition Layer (`src/dashboard/engines/pdf_to_markdown_engine.py`)
 
 1. **IBM Docling Engine (`DoclingEngine`)**:
    - Industry-standard layout analysis and `TableFormer` model for complex, multi-column sell-side broker research reports (e.g. J.P. Morgan Markets, Goldman Sachs).
@@ -202,14 +223,14 @@ The Korea Flows tab provides real-time and historical cross-asset flow analytics
 2. **Dynamic Multi-Engine Fallback Pipeline (`DocumentConverter`)**:
    - Automatic routing: `Docling` (SOTA Financial Layout) $\rightarrow$ `PaddleOCR` (Scanned CJK Documents) $\rightarrow$ `MarkItDown` (Universal Fallback).
 
-### 3.8 Master Workflow Architecture (`fin_workflow.md` vs `workflow.md`)
+### 3.9 Master Workflow Architecture (`fin_workflow.md` vs `workflow.md`)
 
 The platform's operational workflows are strictly segregated into two dedicated documents (canonical files in `docs/04_workflows/` with root mirrors):
 1. **`docs/04_workflows/financial_workflows.md`** *(mirrored to `fin_workflow.md`)*:
    - 24 end-to-end quantitative macro, pricing, delta-hedging, and backtesting workflows across 8 domains (including Workflow 8.9 Asian FX Swap Points & Forward Slices).
    - Includes a standardized, copy-pasteable boilerplate template at the top of the file for PM additions.
 2. **`docs/04_workflows/operational_uat.md`** *(mirrored to `workflow.md`)*:
-   - 7 structured verification procedures covering database ingestion freshness, DAO alias governance, 24-tab Plotly UI rendering loops, curve caching, OMS trade initiation, and QuantLib roll monitor performance.
+   - 7 structured verification procedures covering database ingestion freshness, DAO alias governance, 51-route / 48-tab automated Playwright browser audit loops, curve caching, OMS trade initiation, and QuantLib roll monitor performance.
 
 ---
 

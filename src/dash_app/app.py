@@ -7,7 +7,11 @@ if root_dir not in sys.path:
 import warnings
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 import logging
-logging.basicConfig(level=logging.ERROR)
+# NOTE: logging.basicConfig is NOT called here.  The centralized loguru config
+# in src.core.logging_setup (imported early by pikachu_dash.py) installs an
+# InterceptHandler with level=0 and force=True.  A competing basicConfig call
+# here would either be overridden (harmless) or, if it ran first, lock in a
+# less-capable ERROR-only config.  Removed to avoid ambiguity.
 
 print("Starting app...")
 import dash
@@ -62,8 +66,35 @@ for _, _mod_name, _ in pkgutil.iter_modules(src.dash_app.tabs.__path__):
         except Exception as _e:
             logging.warning(f"Could not pre-import tab {_mod_name}: {_e}")
 
+# Explicitly import global components (restart modal, etc.) to ensure global callbacks register
+import src.dash_app.components.restart_modal
+
 from src.dash_app.layout import get_layout
 app.layout = get_layout()
+
+
+# ---------------------------------------------------------------------------
+# Phase 0.1 — callback error logging (see src/dash_app/callback_guard.py).
+# The live audit found 32 callbacks returning HTTP 500 with no attributable
+# traceback; every failing callback now logs its id plus the full stack through
+# the centralized loguru pipeline.
+# ---------------------------------------------------------------------------
+from src.dash_app.callback_guard import install_callback_error_logging
+
+install_callback_error_logging(app)
+
+
+# ---------------------------------------------------------------------------
+# Phase 0.3 — health endpoint (see src/dash_app/health.py).
+# ---------------------------------------------------------------------------
+@server.route("/healthz")
+def _healthz():
+    from flask import jsonify, request
+
+    from src.dash_app.health import build_health_payload
+
+    probe = (request.args.get("probe") or "").strip().lower() in {"1", "true", "yes"}
+    return jsonify(build_health_payload(probe=probe))
 
 
 if __name__ == '__main__':

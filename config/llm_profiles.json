@@ -42,8 +42,8 @@
       "vLLM",
       "LM-Studio"
     ],
-    "is_default": false,
-    "is_backup": true
+    "is_default": true,
+    "is_backup": false
   },
   {
     "name": "OpenAI GPT-4o (Production)",
@@ -65,7 +65,7 @@
       "Tool-Calling",
       "High-Reasoning"
     ],
-    "is_default": true,
+    "is_default": false,
     "is_backup": false
   },
   {

@@ -16,17 +16,7 @@ def _get_fallback_scorecard():
 def layout():
     try:
         df_agg_fx = _get_fallback_scorecard()
-        try:
-            from src.strategies.rates_fx_signals import rates_fx_model
-            import concurrent.futures
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(rates_fx_model.get_fx_signals)
-                res = future.result(timeout=1.5)
-                if res and len(res) == 2 and not res[0].empty:
-                    df_agg_fx = res[0].reset_index().rename(columns={'index': 'Asset'})
-        except Exception:
-            pass
-
+        # Fast non-blocking load without hanging thread pools on Bloomberg ports
         return html.Div([
             html.H3("Cross-Asset Scorecard (IRS + FX)", className="text-light mb-4"),
             dbc.Badge("⚡ LIVE GOVERNED SCORECARD", color="success", className="mb-3 p-2"),

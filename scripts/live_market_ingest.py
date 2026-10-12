@@ -89,7 +89,11 @@ for yf_sym, bbg_sym in TICKER_MAP.items():
         df['field'] = 'OHLC'
         df['dataset_version'] = 'v_live_2026_08_21'
         df['is_manual_override'] = 0
-        df['volume'] = df['volume'].fillna(0.0)
+        df['volume'] = df['volume'].fillna(0).astype(int)
+        df['open_price'] = df['open_price'].astype(float)
+        df['high_price'] = df['high_price'].astype(float)
+        df['low_price'] = df['low_price'].astype(float)
+        df['close_price'] = df['close_price'].astype(float)
         all_rows.extend(df.to_dict('records'))
         successful_symbols += 1
         print(f'Fetched {yf_sym:<12} -> {bbg_sym:<18} ({len(df):>3} rows, latest: {df["trade_date"].max()})')

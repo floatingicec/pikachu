@@ -147,9 +147,10 @@ class AIProfitabilityModel:
 
         # P/S Multiples
         current_annual_revenue = p.sigma_0 * p.G0 # ~$144B = $0.144T
-        current_fair_ps = (net_M + p.C) / max(current_annual_revenue, 1e-4)
+        # Valuation P/S Ratios (bounded defensively to avoid negative valuations from extreme value destruction)
+        current_fair_ps = max(0.0, (net_M + p.C) / max(current_annual_revenue, 1e-4))
         market_current_ps = (p.M0 + p.C) / max(current_annual_revenue, 1e-4) # ~51x
-        terminal_ps = psi + (1.0 / max(p.s, 1e-4)) # Psi + 1/s
+        terminal_ps = max(0.0, psi + (1.0 / max(p.s, 1e-4))) # Psi + 1/s, bounded >= 0
 
         # Valuation vs Market Pricing Ratio
         m_to_m0_ratio = net_M / max(p.M0, 1e-4)
