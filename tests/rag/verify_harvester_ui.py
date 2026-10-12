@@ -153,7 +153,52 @@ def verify_harvester_ui():
         assert "Stored Cookies" in body_text, "Stored Cookies metric missing!"
         assert "Rules Engine" in body_text, "Rules Engine badge missing!"
         assert "Watchlist:" in body_text, "Watchlist summary missing!"
-        print("  -> Portal health cards, metrics, and badges fully verified.", flush=True)
+
+        # Check direct inline download pacing controls on cards
+        print("  -> Checking direct card-level inline download pacing controls...", flush=True)
+        assert page.locator("#card-pacing-min-jpmm").count() > 0, "JPMM pacing min input missing!"
+        assert page.locator("#card-pacing-max-jpmm").count() > 0, "JPMM pacing max input missing!"
+        assert page.locator("#btn-save-card-pacing-jpmm").count() > 0, "JPMM save card pacing button missing!"
+        assert page.locator("#btn-config-jpmm").count() > 0, "JPMM configure rules button missing!"
+
+        min_val = page.locator("#card-pacing-min-jpmm").input_value()
+        max_val = page.locator("#card-pacing-max-jpmm").input_value()
+        print(f"  -> JPMM initial pacing: {min_val}s to {max_val}s", flush=True)
+        assert float(min_val) >= 0, f"Expected min pacing >= 0, got {min_val}"
+        assert float(max_val) >= float(min_val), f"Expected max pacing >= min, got {max_val}"
+
+        # Test inline card pacing save
+        print("  -> Testing card inline pacing save button...", flush=True)
+        page.locator("#btn-save-card-pacing-jpmm").click()
+        page.wait_for_selector("#card-pacing-feedback-jpmm", timeout=5000)
+        time.sleep(1.0)
+        feedback_text = page.locator("#card-pacing-feedback-jpmm").inner_text()
+        assert "Saved" in feedback_text, f"Expected 'Saved' in feedback, got: '{feedback_text}'"
+        print(f"  -> Pacing inline feedback verified: '{feedback_text}'", flush=True)
+
+        # Test Configure Rules & Watchlist Modal Dialog
+        print("  -> Testing Configure Rules & Watchlist Modal Dialog...", flush=True)
+        page.locator("#btn-config-jpmm").click()
+        page.wait_for_selector("#harvester-rules-modal", state="visible", timeout=8000)
+        modal_title = page.locator("#modal-rules-title").inner_text()
+        assert "J.P. Morgan Markets" in modal_title or "JPMM" in modal_title, f"Unexpected modal title: {modal_title}"
+        print(f"  -> Rules modal opened with title: '{modal_title}'", flush=True)
+
+        # Verify tag-based dropdown pills and inputs
+        assert page.locator("#modal-rules-authors").count() > 0, "Author watchlist dropdown missing in modal!"
+        assert page.locator("#modal-rules-keywords").count() > 0, "Keyword watchlist dropdown missing in modal!"
+        assert page.locator("#modal-rules-categories").count() > 0, "Categories dropdown missing in modal!"
+        assert page.locator("#modal-rules-lookback").count() > 0, "Lookback input missing in modal!"
+        assert page.locator("#modal-rules-pacing-min").count() > 0, "Pacing min input missing in modal!"
+        assert page.locator("#modal-rules-pacing-max").count() > 0, "Pacing max input missing in modal!"
+
+        # Close modal via cancel
+        print("  -> Closing modal via Cancel button...", flush=True)
+        page.locator("#btn-cancel-rules-modal").click()
+        time.sleep(1.0)
+        assert not page.locator("#harvester-rules-modal").is_visible(), "Rules modal did not close on cancel!"
+        print("  -> Rules modal closed cleanly.", flush=True)
+        print("  -> Portal health cards, metrics, pacing controls, and modal fully verified.", flush=True)
 
         # 6. Verify Action Controls & Browser Reactivity
         print("[5] Verifying Action Controls and Browser Selector Reactivity...", flush=True)

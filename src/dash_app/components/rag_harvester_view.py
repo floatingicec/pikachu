@@ -758,17 +758,32 @@ def render_rules_modal() -> dbc.Modal:
                     DashIconify(icon="carbon:user-avatar", className="me-1 text-info"),
                     "Monitored Strategists (Author Watchlist):"
                 ], className="fw-semibold text-light small mb-1"),
-                html.Small("Type an analyst/strategist name and hit Enter to add. Click × to remove.", className="text-muted d-block mb-1"),
+                html.Small("Select strategists from the dropdown or click × on pills to remove.", className="text-muted d-block mb-1"),
                 dcc.Dropdown(
                     id="modal-rules-authors",
                     multi=True,
-                    creatable=True,
+                    searchable=True,
+                    clearable=True,
                     options=[],
                     value=[],
-                    placeholder="e.g. Bruce Kasman, Dirk Willer, Jan Hatzius...",
-                    className="dash-dropdown-dark mb-3",
+                    placeholder="Select or remove monitored strategists...",
+                    className="dash-dropdown-dark mb-2",
                     style={"color": "#000"}
                 ),
+                dbc.InputGroup([
+                    dbc.Input(
+                        id="modal-rules-add-author-input",
+                        placeholder="Add new strategist name (e.g. Marko Kolanovic)...",
+                        size="sm",
+                    ),
+                    dbc.Button(
+                        [DashIconify(icon="carbon:add", className="me-1"), "Add Author"],
+                        id="btn-add-author",
+                        color="secondary",
+                        outline=True,
+                        size="sm",
+                    ),
+                ], size="sm", className="mb-3"),
             ]),
 
             html.Div([
@@ -776,17 +791,32 @@ def render_rules_modal() -> dbc.Modal:
                     DashIconify(icon="carbon:tag", className="me-1 text-warning"),
                     "Keyword Watchlist (Title & Topic Matchers):"
                 ], className="fw-semibold text-light small mb-1"),
-                html.Small("Type a title keyword (e.g. FOMC, US Rates, FX Compass) and hit Enter to add.", className="text-muted d-block mb-1"),
+                html.Small("Select title keywords from the dropdown or click × on pills to remove.", className="text-muted d-block mb-1"),
                 dcc.Dropdown(
                     id="modal-rules-keywords",
                     multi=True,
-                    creatable=True,
+                    searchable=True,
+                    clearable=True,
                     options=[],
                     value=[],
-                    placeholder="e.g. FOMC, Global Data Watch, Top of Mind...",
-                    className="dash-dropdown-dark mb-3",
+                    placeholder="Select or remove keywords...",
+                    className="dash-dropdown-dark mb-2",
                     style={"color": "#000"}
                 ),
+                dbc.InputGroup([
+                    dbc.Input(
+                        id="modal-rules-add-keyword-input",
+                        placeholder="Add new title keyword (e.g. S&P 500, Yield Curve)...",
+                        size="sm",
+                    ),
+                    dbc.Button(
+                        [DashIconify(icon="carbon:add", className="me-1"), "Add Keyword"],
+                        id="btn-add-keyword",
+                        color="secondary",
+                        outline=True,
+                        size="sm",
+                    ),
+                ], size="sm", className="mb-3"),
             ]),
 
             html.Div([
@@ -794,17 +824,32 @@ def render_rules_modal() -> dbc.Modal:
                     DashIconify(icon="carbon:category", className="me-1 text-success"),
                     "Research Categories:"
                 ], className="fw-semibold text-light small mb-1"),
-                html.Small("Select or add categories published by this portal.", className="text-muted d-block mb-1"),
+                html.Small("Select research categories published by this portal.", className="text-muted d-block mb-1"),
                 dcc.Dropdown(
                     id="modal-rules-categories",
                     multi=True,
-                    creatable=True,
+                    searchable=True,
+                    clearable=True,
                     options=[],
                     value=[],
-                    placeholder="e.g. Economic Research, FX Strategy...",
-                    className="dash-dropdown-dark mb-3",
+                    placeholder="Select or remove research categories...",
+                    className="dash-dropdown-dark mb-2",
                     style={"color": "#000"}
                 ),
+                dbc.InputGroup([
+                    dbc.Input(
+                        id="modal-rules-add-category-input",
+                        placeholder="Add new research category...",
+                        size="sm",
+                    ),
+                    dbc.Button(
+                        [DashIconify(icon="carbon:add", className="me-1"), "Add Category"],
+                        id="btn-add-category",
+                        color="secondary",
+                        outline=True,
+                        size="sm",
+                    ),
+                ], size="sm", className="mb-3"),
             ]),
 
             dbc.Row([
@@ -1155,12 +1200,12 @@ def toggle_audit_payload_modal(active_cell, n_close, table_data, is_open):
     Output("modal-rules-portal-id", "data"),
     Output("modal-rules-title", "children"),
     Output("modal-rules-enabled", "value"),
-    Output("modal-rules-authors", "options"),
-    Output("modal-rules-authors", "value"),
-    Output("modal-rules-keywords", "options"),
-    Output("modal-rules-keywords", "value"),
-    Output("modal-rules-categories", "options"),
-    Output("modal-rules-categories", "value"),
+    Output("modal-rules-authors", "options", allow_duplicate=True),
+    Output("modal-rules-authors", "value", allow_duplicate=True),
+    Output("modal-rules-keywords", "options", allow_duplicate=True),
+    Output("modal-rules-keywords", "value", allow_duplicate=True),
+    Output("modal-rules-categories", "options", allow_duplicate=True),
+    Output("modal-rules-categories", "value", allow_duplicate=True),
     Output("modal-rules-lookback", "value"),
     Output("modal-rules-max-downloads", "value"),
     Output("modal-rules-pacing-min", "value"),
@@ -1380,4 +1425,74 @@ def handle_save_card_pacing(
             err_msg if pid == "gs" else no_update,
             dbc.Alert(f"Failed to save pacing for {pid}: {exc}", color="danger", dismissable=True),
         )
+
+
+@callback(
+    Output("modal-rules-authors", "options", allow_duplicate=True),
+    Output("modal-rules-authors", "value", allow_duplicate=True),
+    Output("modal-rules-add-author-input", "value"),
+    Input("btn-add-author", "n_clicks"),
+    State("modal-rules-add-author-input", "value"),
+    State("modal-rules-authors", "options"),
+    State("modal-rules-authors", "value"),
+    prevent_initial_call=True
+)
+def add_author_to_modal(n_clicks, new_name, existing_opts, existing_vals):
+    if not n_clicks or not new_name or not new_name.strip():
+        return no_update, no_update, no_update
+    name = new_name.strip()
+    opts = list(existing_opts or [])
+    vals = list(existing_vals or [])
+    if name not in vals:
+        vals.append(name)
+    if not any(isinstance(o, dict) and o.get("value") == name for o in opts):
+        opts.append({"label": name, "value": name})
+    return opts, vals, ""
+
+
+@callback(
+    Output("modal-rules-keywords", "options", allow_duplicate=True),
+    Output("modal-rules-keywords", "value", allow_duplicate=True),
+    Output("modal-rules-add-keyword-input", "value"),
+    Input("btn-add-keyword", "n_clicks"),
+    State("modal-rules-add-keyword-input", "value"),
+    State("modal-rules-keywords", "options"),
+    State("modal-rules-keywords", "value"),
+    prevent_initial_call=True
+)
+def add_keyword_to_modal(n_clicks, new_kw, existing_opts, existing_vals):
+    if not n_clicks or not new_kw or not new_kw.strip():
+        return no_update, no_update, no_update
+    kw = new_kw.strip()
+    opts = list(existing_opts or [])
+    vals = list(existing_vals or [])
+    if kw not in vals:
+        vals.append(kw)
+    if not any(isinstance(o, dict) and o.get("value") == kw for o in opts):
+        opts.append({"label": kw, "value": kw})
+    return opts, vals, ""
+
+
+@callback(
+    Output("modal-rules-categories", "options", allow_duplicate=True),
+    Output("modal-rules-categories", "value", allow_duplicate=True),
+    Output("modal-rules-add-category-input", "value"),
+    Input("btn-add-category", "n_clicks"),
+    State("modal-rules-add-category-input", "value"),
+    State("modal-rules-categories", "options"),
+    State("modal-rules-categories", "value"),
+    prevent_initial_call=True
+)
+def add_category_to_modal(n_clicks, new_cat, existing_opts, existing_vals):
+    if not n_clicks or not new_cat or not new_cat.strip():
+        return no_update, no_update, no_update
+    cat = new_cat.strip()
+    opts = list(existing_opts or [])
+    vals = list(existing_vals or [])
+    if cat not in vals:
+        vals.append(cat)
+    if not any(isinstance(o, dict) and o.get("value") == cat for o in opts):
+        opts.append({"label": cat, "value": cat})
+    return opts, vals, ""
+
 
