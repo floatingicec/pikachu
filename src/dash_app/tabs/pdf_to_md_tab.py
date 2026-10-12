@@ -127,7 +127,7 @@ def layout():
     )
 
     return dbc.Container([
-        html.H2("📄 Document → Markdown Parser", className="mb-1 text-primary"),
+        html.H2("📄 PDF Parser & Document Markdown Converter", className="mb-1 text-primary"),
         html.P(
             "Extract text, tables, and images from PDFs, Office docs, HTML, "
             "images, and more into structured Markdown for LLM ingestion.",

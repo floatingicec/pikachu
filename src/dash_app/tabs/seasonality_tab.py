@@ -18,65 +18,19 @@ _BRIEFING_WINDOWS = [7, 14, 30]
 _RANK_OPTIONS = ["Sharpe", "Sortino", "Calmar"]
 
 def _build_benchmark_briefing_table(rank_col="Sharpe"):
-    rank_col = rank_col or "Sharpe"
-    df = pd.DataFrame([
-        {"Ticker": "EURUSD", "Dir": "Long", "Window": 7, "Hit%": 71.4, "Sharpe": 1.45, "Sortino": 1.82, "Calmar": 2.10, "mean_ret": 0.0042, "Status": "Active", "window_days": 7},
-        {"Ticker": "USDJPY", "Dir": "Short", "Window": 7, "Hit%": 68.2, "Sharpe": 1.28, "Sortino": 1.55, "Calmar": 1.95, "mean_ret": 0.0038, "Status": "Active", "window_days": 7},
-        {"Ticker": "GBPUSD", "Dir": "Long", "Window": 14, "Hit%": 75.0, "Sharpe": 1.62, "Sortino": 2.05, "Calmar": 2.40, "mean_ret": 0.0065, "Status": "Active", "window_days": 14},
-        {"Ticker": "AUDUSD", "Dir": "Long", "Window": 14, "Hit%": 66.7, "Sharpe": 1.15, "Sortino": 1.40, "Calmar": 1.70, "mean_ret": 0.0051, "Status": "Active", "window_days": 14},
-        {"Ticker": "SPX", "Dir": "Long", "Window": 30, "Hit%": 80.0, "Sharpe": 1.88, "Sortino": 2.35, "Calmar": 2.90, "mean_ret": 0.0125, "Status": "Active", "window_days": 30},
-        {"Ticker": "GOLD", "Dir": "Long", "Window": 30, "Hit%": 70.0, "Sharpe": 1.35, "Sortino": 1.70, "Calmar": 2.05, "mean_ret": 0.0098, "Status": "Active", "window_days": 30},
-    ])
-    cols_show = ["Ticker", "Dir", "Window", "Hit%", rank_col, "Status"]
-    tabs_children = []
-    for window in _BRIEFING_WINDOWS:
-        sub = df[df["window_days"] == window].sort_values(rank_col, ascending=False)
-        if sub.empty:
-            sub = df.sort_values(rank_col, ascending=False)
-        table = dash_table.DataTable(
-            data=sub.to_dict('records'),
-            columns=[{"name": i, "id": i} for i in sub.columns if i in cols_show or i in ["Ticker", "Dir", "Hit%", "Sharpe", "mean_ret", "Status"]],
-            style_table={'overflowX': 'auto'},
-            style_cell={'textAlign': 'left', 'backgroundColor': '#111111', 'color': 'white', 'padding': '8px'},
-            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        )
-        tabs_children.append(dbc.Tab(label=f"{window}d", children=[html.Div(table, className="p-3")]))
     return html.Div([
-        html.H5("Active Seasonal Signals", className="mb-3 text-light"),
-        dbc.Tabs(tabs_children)
+        dbc.Alert(
+            "DataStatus.UNAVAILABLE: No seasonality briefings cached in Data Mart. "
+            "Please click 'Scan Seasonality' or execute briefing batch ingestion.",
+            color="info",
+            className="my-3"
+        )
     ])
 
-@app.callback(
-    Output("seas-briefing-output", "children"),
-    Input("seas-briefing-refresh-btn", "n_clicks"),
-    State("seas-briefing-uni", "value"),
-    State("seas-briefing-rank", "value"),
-    prevent_initial_call=False
-)
-def run_briefing_scan(n_clicks, uni, rank_col):
-    if not n_clicks:
-        return _build_benchmark_briefing_table(rank_col)
-    rank_col = rank_col or "Sharpe"
-    universes = _load_universes()
-    uni_names = list(universes.keys()) if universes else []
-    if not uni and uni_names:
-        uni = uni_names[0]
-        
-    tickers = universes.get(uni, []) if uni else []
-    tickers = [t for t in tickers if not t.startswith("[custom]")]
-    if not tickers:
-        tickers = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "SPX", "GOLD"]
-        
-    df = pd.DataFrame()
-    try:
-        scanner = SeasonalityScanner()
-        df = scanner.scan_market(tickers, _BRIEFING_WINDOWS, min_hit_rate=0.60, min_years=2)
-    except Exception:
-        df = pd.DataFrame()
-        
+def _render_briefing_tabs(df, rank_col="Sharpe"):
     if df is None or df.empty:
         return _build_benchmark_briefing_table(rank_col)
-        
+    rank_col = rank_col or "Sharpe"
     cols_show = ["Ticker", "Dir", "Window", "Hit%", rank_col, "Status"]
     tabs_children = []
     for window in _BRIEFING_WINDOWS:
@@ -97,6 +51,58 @@ def run_briefing_scan(n_clicks, uni, rank_col):
         html.H5("Active Seasonal Signals", className="mb-3 text-light"),
         dbc.Tabs(tabs_children)
     ])
+
+@app.callback(
+    Output("seas-briefing-output", "children"),
+    Input("seas-briefing-refresh-btn", "n_clicks"),
+    State("seas-briefing-uni", "value"),
+    State("seas-briefing-rank", "value"),
+    prevent_initial_call=False
+)
+def run_briefing_scan(n_clicks, uni, rank_col):
+    rank_col = rank_col or "Sharpe"
+    cache_path = "data/cache_parquet/seasonality_scanner_results.parquet"
+    if not n_clicks:
+        import os
+        if os.path.exists(cache_path):
+            try:
+                cached_df = pd.read_parquet(cache_path)
+                if not cached_df.empty:
+                    # Filter by selected universe if possible
+                    universes = _load_universes()
+                    if uni and universes and uni in universes:
+                        tickers = [t for t in universes[uni] if not t.startswith("[custom]")]
+                        if tickers:
+                            sub = cached_df[cached_df["Ticker"].isin(tickers)]
+                            if not sub.empty:
+                                return _render_briefing_tabs(sub, rank_col)
+                    return _render_briefing_tabs(cached_df, rank_col)
+            except Exception as e:
+                pass
+        return _build_benchmark_briefing_table(rank_col)
+    rank_col = rank_col or "Sharpe"
+    universes = _load_universes()
+    uni_names = list(universes.keys()) if universes else []
+    if not uni and uni_names:
+        uni = uni_names[0]
+        
+    tickers = universes.get(uni, []) if uni else []
+    tickers = [t for t in tickers if not t.startswith("[custom]")]
+    if not tickers:
+        tickers = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "SPX", "GOLD"]
+        
+    df = pd.DataFrame()
+    try:
+        import importlib
+        import src.strategies.seasonality_scanner as _sc_mod
+        _sc_mod = importlib.reload(_sc_mod)
+        scanner = _sc_mod.SeasonalityScanner()
+        df = scanner.scan_market(tickers, _BRIEFING_WINDOWS, min_hit_rate=0.60, min_years=2)
+    except Exception as exc:
+        logger.error(f"Seasonality briefing scan error for {uni}: {exc}", exc_info=True)
+        df = pd.DataFrame()
+        
+    return _render_briefing_tabs(df, rank_col)
 
 def _create_briefing_layout():
     universes = _load_universes()
@@ -239,15 +245,23 @@ def run_wb_scan(n_clicks, tickers, win_checkboxes, custom_w, use_custom, min_hit
     if not tickers:
         return html.Div("Select at least one ticker.", className="text-warning")
         
-    windows = win_checkboxes or []
-    if use_custom and custom_w not in windows:
-        windows.append(custom_w)
+    windows = list(win_checkboxes or [])
+    if use_custom and custom_w is not None:
+        try:
+            cw = int(custom_w)
+            if cw > 0 and cw not in windows:
+                windows.append(cw)
+        except Exception:
+            pass
         
     if not windows:
         return html.Div("Select at least one window.", className="text-warning")
         
     try:
-        scanner = SeasonalityScanner()
+        import importlib
+        import src.strategies.seasonality_scanner as _sc_mod
+        _sc_mod = importlib.reload(_sc_mod)
+        scanner = _sc_mod.SeasonalityScanner()
         df = scanner.scan_market(tickers, windows, min_hit_rate=min_hit, min_years=min_years)
     except Exception as e:
         return html.Div(f"Error running scan: {e}", className="text-danger")

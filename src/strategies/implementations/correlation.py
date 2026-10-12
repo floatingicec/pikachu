@@ -6,7 +6,7 @@ class CorrelationSignal(BaseStrategy):
     name = "correlation"
     required_days = 120
 
-    def __init__(self, asset_a, asset_b, window=60, entry_threshold=0.3):
+    def __init__(self, asset_a: str = "SPY", asset_b: str = "QQQ", window: int = 60, entry_threshold: float = 0.3):
         self.asset_a = asset_a
         self.asset_b = asset_b
         self.window = window

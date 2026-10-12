@@ -1,11 +1,13 @@
 # ⚡ Pikachu Platform — System Integrity, UAT & Testing Guide
 
-> **Document Version**: 2.5  
-> **Last Updated**: 2026-08-15  
-> **Scope**: Master specification covering **User Acceptance Testing (UAT), UI Reliability, DAO Governance & Database Integrity Workflows** for the Pikachu quantitative platform.
+> **Document Version**: 2.6  
+> **Last Updated**: 2026-10-10  
+> **Scope**: Master specification covering **User Acceptance Testing (UAT), UI Reliability, DAO Governance & Database Integrity Workflows** for the Pikachu quantitative platform across 51 dashboard routes.
 
-## Institutional Standards (V2.0.0)
-- **Compliance**: All components must pass the 4 Mandatory Audit Gates.
+## Institutional Standards (V2.2.0)
+- **Compliance**: All components must pass the 4 Mandatory Audit Gates evaluated against the 8-Expert Institutional Auditor Council standards.
+- **Strict Zero-Mock Policy**: Strictly enforced across all 51 dashboard routes and 48 functional tabs.
+- **Dual Storage Engine**: Production MariaDB with automated SQLite standalone fallback.
 - **TDD (Test-Driven Development)**: Mandatory; every fix must have a reproducing test.
 - **Path Portability**: Use 'PROJECT_ROOT' and 'pathlib'. No hardcoded absolute paths.
 - **Circuit Breakers**: Mandatory for all DAO calls to prevent UI cascades.
@@ -31,10 +33,12 @@
   - [🛠️ PART 2: User Acceptance Testing (UAT), UI Reliability \& Database Integrity Workflows](#️-part-2-user-acceptance-testing-uat-ui-reliability--database-integrity-workflows)
     - [UAT Workflow 1: Database Ingestion Freshness \& Storage Schema Verification](#uat-workflow-1-database-ingestion-freshness--storage-schema-verification)
     - [UAT Workflow 2: DAO Query Governance \& Canonical Ticker Aliasing](#uat-workflow-2-dao-query-governance--canonical-ticker-aliasing)
-    - [UAT Workflow 3: Full 24-Tab Interactive UI \& Plotly Rendering Verification Loop](#uat-workflow-3-full-24-tab-interactive-ui--plotly-rendering-verification-loop)
+    - [UAT Workflow 3: Full 51-Route / 48-Tab Automated Playwright Browser Audit Loop](#uat-workflow-3-full-51-route--48-tab-automated-playwright-browser-audit-loop)
     - [UAT Workflow 4: Curve Caching \& Warm-Start Bootstrapping Validation](#uat-workflow-4-curve-caching--warm-start-bootstrapping-validation)
     - [UAT Workflow 5: Offline Graceful Degradation \& Staleness Warning Checks](#uat-workflow-5-offline-graceful-degradation--staleness-warning-checks)
     - [UAT Workflow 6: OMS Trade Initiation \& Risk Boundary Validation](#uat-workflow-6-oms-trade-initiation--risk-boundary-validation)
+    - [UAT Workflow 7: QuantLib Pricer \& FX Forward Roll Monitor Performance \& Latency Verification](#uat-workflow-7-quantlib-pricer--fx-forward-roll-monitor-performance--latency-verification)
+    - [UAT Workflow 8: AI Copilot Multi-Session Persistence, Viewport Grounding \& In-App Navigation Verification](#uat-workflow-8-ai-copilot-multi-session-persistence-viewport-grounding--in-app-navigation-verification)
 
 ---
 
@@ -87,24 +91,64 @@
 
 ---
 
-### UAT Workflow 3: Full 24-Tab Interactive UI & Plotly Rendering Verification Loop
+### UAT Workflow 3: Full 51-Route / 48-Tab Automated Playwright Browser Audit Loop
 
 > [!IMPORTANT]
-> **QA Scope**: Systematic interactive test across all 24 Plotly Dash tabs with valid domain financial inputs, ensuring 0 callback errors, 0 broken charts, and 0 console errors.
+> **QA Scope**: Systematic, authentic automated browser audit across all 51 dashboard routes and 48 functional tabs strictly via Playwright mouse/keyboard controls against the live Dash server (`http://127.0.0.1:8050/`). Evaluated against the 8-Expert Institutional Auditor Council standards. Zero mock data, zero pure-backend script shortcuts, and zero server restarts.
 
-#### 1. Test Matrix & Input Guide
-| Tab Route | Tab Name | Test Inputs | Primary Button | Verification Criteria |
-| :--- | :--- | :--- | :--- | :--- |
-| `/fxvol` | FX Volatility | Pair: `EURUSD`, Tenor: `1M` | Default Load | Interactive Smile Plot rendered with 3 smiles |
-| `/rates` | Rates Analytics | Index: `SOFR`, Tenor: `10Y`, Rate: `4.25%` | `Price Swap` | DV01 and Par Swap Rate computed |
-| `/backtest`| Portfolio Backtest | Add USDCNH trade + SOFR swap | `Run Portfolio Backtest` | Cumulative PnL line chart and monthly heatmap |
-| `/quantlib`| QuantLib Pricer | FX DNT: Spot `7.1550`, L `7.05`, U `7.26` | `Price Option` | Option PV ($) and Greeks table populated |
-| `/scenario`| Scenario Planner | Scenario: `2020 COVID Shock` | `Run 2D Stress Test` | Stress impact bar chart and risk table rendered |
-| `/korea-flows`| Korea Flows | Default Snapshot | Default Load | Live snapshot ribbon + Section 6 volume z-scores |
-| `/event-study`| Event Study | Asset: `SPX`, Dates: `2022-11-08` | `Run Vector Backtest` | Trajectory fan chart rendered with median line |
+#### 1. The 4-Step Interactive Browser Audit Protocol
+For every single route, the test harness executes the following automated audit sequence:
+1. **Authentic User Workflow Execution**:
+   - Navigate to route via sidebar or direct URL.
+   - For dropdowns: open `.mantine-Select-root`, select option via keyboard (`ArrowDown` + `Enter`) or pointer click.
+   - For text/number inputs: focus, select all, and type realistic domain inputs with typing delay (`delay=30ms`).
+   - For action buttons: dispatch physical click on primary triggers ("Run Analysis", "Price Swap", "Calculate Parity", "Run RV Scan", "Execute Backtest").
+   - Wait for loaders (`.mantine-Loader-root`, `.dash-spinner`) to resolve (timeout: 15s).
+2. **Live DOM, Network & Server Health Capture**:
+   - Detect unhandled Dash fatal error modals (`.dash-fe-error`, `._dash-error`).
+   - Capture browser console errors (`[error]` and `[pageerror]`).
+   - Read server log (`outputs/system_audit.log`) filtered by recency (`--recent-hours 24.0`) to catch uncaught callback exceptions (`KeyError`, `TypeError`, `ValueError`).
+   - Verify that missing external market data feeds trigger graceful `DataStatus.UNAVAILABLE` alerts rather than fatal UI crashes.
+3. **Financial Sanity, Freshness & Plotly Trace Inspection**:
+   - Inspect Plotly graphs (`.js-plotly-plot`): assert dimensions $>200\times 200$.
+   - Assert `gd.data.length > 0`, traces contain non-empty x/y arrays, and zero flatlined or NaN arrays.
+   - Inspect data tables (`.dash-table-container`, `table`, `.mantine-Table-root`): assert rows $> 0$ and cells contain formatted financial metrics (bps, %, $).
+4. **Institutional Council Standards**:
+   - Verify pricing against domain standards: positive SABR volatility smiles, monotonic zero discount curves ($0 < D(t_2) \le D(t_1) \le 1.0$), DV01 scaling ($10k/bp), commodity contango/backwardation, and factor risk neutrality.
 
-#### 2. Pass / Fail Criteria
-- ✅ **PASS**: HTTP 200 on all Dash callback dispatches, Plotly graphs render complete interactive traces without `NaN`, zero browser console errors.
+#### 2. Functional Groups & Representative Routes Matrix
+| Group | Description | Key Tab Routes | Interactive Verification Sequence |
+| :--- | :--- | :--- | :--- |
+| **G1 & G3** | Rates & Fixed Income | `/rates`, `/rates-rv`, `/curve-hub`, `/singapore-rates` | Bootstraps OIS zero curves, computes 2s5s10s fly spreads, verifies SORA auction calendars |
+| **G4** | FX Vol & Basis | `/fxvol`, `/vol-lab`, `/cfets`, `/bfix`, `/fx-carry` | Calibrates Hagan SABR smiles, runs PBOC fixing predictor, checks CIP basis curves |
+| **G2** | Equities & Microstructure | `/equity`, `/korea-flows` | Inspects foreign institutional flows, SEIBRO depository holdings, volume z-scores |
+| **G5 & G6** | Macro & Cross-Asset RV | `/macro-monitor`, `/macro-surprise`, `/cb-policy`, `/cross-asset` | Pre-rendered macro board, Taylor rule policy models, rolling cross-asset correlations |
+| **G7** | Quant Signals | `/demark`, `/signal-radar`, `/rates-fx-signals` | Computes Setup 9 / Countdown 13 exhaustion signals, multi-asset radar scans |
+| **G8** | Multi-Strategy Backtesting | `/backtest`, `/cta`, `/event-study`, `/seasonality` | Executes portfolio backtest engine, CTA momentum speed sweeps, seasonal heatmap |
+| **G9** | Options & Trade Funnel | `/quantlib`, `/trade-expression`, `/funnel`, `/trade-scanner` | Prices exotic barrier options, runs roll monitor backtest, filters trade ideas |
+| **G10** | AI Lab & Infrastructure | `/kronos`, `/research-rag`, `/ai-command`, `/database`, `/` | Chronos-Bolt forecast cones, 25-source Capula/MSF research catalog, dual-storage hub |
+
+#### 3. WSGI Concurrency Protection & Zero-Restart Guarantee
+- **Persistent Server Protection**: The Waitress WSGI server on port 8050 is a persistent daemon. Never run `pika restart`, `pika stop`, or `taskkill`.
+- **Concurrency Limit**: Restrict browser automation to $\le 2$ concurrent browser contexts.
+- **Action Throttling**: Stagger complex callback clicks by $\ge 500\text{ms}$ to prevent worker thread starvation.
+- **Circuit-Breaker**: Any callback taking $>15\text{s}$ triggers `[UI_CALLBACK_TIMEOUT]`, queues a 3s cooldown, and proceeds without killing the server.
+
+#### 4. Automated Verification Commands
+```powershell
+# 1. Run full 51-route Playwright browser fleet audit
+.\.venv312\Scripts\python.exe scripts/audit_browser/run_route_audit.py --all --recent-hours 24.0
+
+# 2. Aggregate findings into audit discovery report
+.\.venv312\Scripts\python.exe scripts/audit_browser/aggregate_audit.py --recent-hours 24.0
+
+# 3. Verify route cold-load latency benchmarks (all routes < 30s)
+.\.venv312\Scripts\pytest.exe tests/dash_app/test_route_cold_load.py -v
+```
+
+#### 5. Pass / Fail Criteria
+- ✅ **PASS**: 51/51 routes pass with 100% Council Approval, 0 Dash frontend error modals (`.dash-fe-error`), 0 console errors, 0 recent uncaught callback tracebacks, all Plotly traces populated without NaN.
+- ❌ **FAIL**: Uncaught JavaScript errors, blank/flatlined charts, or callback exceptions in server log.
 
 ---
 
@@ -164,3 +208,37 @@
    - Confirm that `ql-roll-output-table` renders with 10+ columns (`Entry Date`, `Spot Date`, `Maturity Date`, `Days`, `Quoted Pts`, `Realized Pts`, `Diff (bps)`, `Roll Adv (pts)`).
    - Confirm that the two figures (`ql-roll-diff-fig` and `ql-roll-multi-fig`) render with interactive bar charts.
 6. Verify offline resilience: Ensure that when Bloomberg port 8194 is unavailable, `ForwardScanner` uses `HistoryRequest` against the canonical MariaDB store directly without socket retries.
+
+
+---
+
+### UAT Workflow 8: AI Copilot Multi-Session Persistence, Viewport Grounding & In-App Navigation Verification
+
+> [!IMPORTANT]
+> **QA Scope**: Confirm that Copilot conversation histories survive browser reloads (F5), single-page in-app navigation works seamlessly without tab popups, and the agent accurately resolves and grounds reasoning in the active viewport.
+
+#### 1. Automated Verification Script
+Run the automated 15-step Playwright browser verification suite:
+```powershell
+python scripts/verify_copilot_persistence.py
+```
+
+#### 2. Manual Verification Sequence
+1. Navigate to **Economics & Macro Monitor Board** (`http://127.0.0.1:8050/macro-monitor`).
+2. Click the Floating Action Button in the bottom-right corner (`#copilot-fab-btn`) to open the Copilot drawer.
+3. Verify that the header displays:
+   - Active LLM Profile badge (e.g. `⭐ LOCAL / QWEN2.5-14B-INSTRUCT-1M`).
+   - `+ New Chat` button (`#copilot-new-chat-btn`).
+   - `🕒 Sessions` history toggle (`#copilot-history-toggle-btn`).
+4. Type in `#copilot-input`: `"Explain the current macro view and take me to Rates RV"` and press Enter.
+5. Confirm assistant response:
+   - Response acknowledges the active screen context (Economics & Macro Monitor Board, business cycle, or inflation).
+   - Response contains Markdown in-app navigation link `[Rates RV](/rates-rv)`.
+6. Click the `[Rates RV](/rates-rv)` link inside the chat bubble:
+   - Verify the dashboard transitions to `/rates-rv` **inside the same browser tab** without opening a new tab or reloading the page.
+7. Perform a full browser refresh (`F5` or `Ctrl+R`):
+   - Re-open the Copilot drawer via `#copilot-fab-btn`.
+   - **Confirm Persistence**: Verify that the previous conversation is restored and rendered in `#copilot-chat-history` rather than reverting to the empty welcome screen.
+8. Click `+ New Chat`:
+   - Confirm that the chat transcript resets to the welcome screen with a fresh session.
+   - Click `🕒 Sessions`: verify that the previous conversation appears as a past session card with auto-derived title and message count.

@@ -22,13 +22,13 @@ _DATASET_QUERIES = {
                    fwd_zscore, basis_zscore,
                    ROW_NUMBER() OVER (
                        PARTITION BY pair ORDER BY analysis_date DESC
-                   ) AS row_number
+                   ) AS rn
             FROM fx_carry_analysis
         )
         SELECT pair, analysis_date, carry_bps, carry_zscore,
                fwd_zscore, basis_zscore
         FROM ranked
-        WHERE row_number = 1
+        WHERE rn = 1
         ORDER BY carry_zscore DESC
     """,
     "analytics.fx_carry.history": """
@@ -123,7 +123,7 @@ _DATASET_QUERIES = {
                    composite_score, overall_sentiment,
                    ROW_NUMBER() OVER (
                        PARTITION BY country_code ORDER BY report_date DESC
-                   ) AS row_number
+                   ) AS rn
             FROM macro_scores
         )
         SELECT country_code, report_date, bop_score, inflation_score,
@@ -131,7 +131,7 @@ _DATASET_QUERIES = {
                tot_score, capital_flows_score, political_score,
                composite_score, overall_sentiment
         FROM ranked
-        WHERE row_number = 1
+        WHERE rn = 1
         ORDER BY country_code
     """,
     "fx_forwards.records": """
@@ -180,13 +180,13 @@ _DATASET_QUERIES = {
                    forward_rate,
                    ROW_NUMBER() OVER (
                        PARTITION BY pair, tenor ORDER BY val_date DESC
-                   ) AS row_number
+                   ) AS rn
             FROM fx_forwards
         )
         SELECT pair, tenor, val_date AS quote_date, spot_rate,
                forward_points, forward_rate
         FROM ranked
-        WHERE row_number = 1
+        WHERE rn = 1
         ORDER BY pair, tenor
     """,
     "risk.limits.by_portfolio": """
@@ -256,12 +256,12 @@ _DATASET_QUERIES = {
             SELECT ccy, curve_date, tenor, discount_factor,
                    ROW_NUMBER() OVER (
                        PARTITION BY ccy, tenor ORDER BY curve_date DESC
-                   ) AS row_number
+                   ) AS rn
             FROM ir_curves
         )
         SELECT ccy, curve_date, tenor, discount_factor
         FROM ranked
-        WHERE row_number = 1 AND tenor = :tenor
+        WHERE rn = 1 AND tenor = :tenor
         ORDER BY discount_factor DESC
     """,
     "macro.central_bank_policy.latest": """
@@ -337,14 +337,14 @@ _DATASET_QUERIES = {
                    policy_rate, source,
                    ROW_NUMBER() OVER (
                        PARTITION BY country_code ORDER BY report_date DESC
-                   ) AS row_number
+                   ) AS rn
             FROM macro_taylor_inputs
             WHERE (:region IS NULL OR region = :region)
         )
         SELECT country_code, report_date, inflation, output_gap,
                policy_rate, source
         FROM ranked
-        WHERE row_number = 1
+        WHERE rn = 1
         ORDER BY country_code
     """,
     "macro.taylor.inputs.history": """
@@ -377,6 +377,47 @@ _DATASET_QUERIES = {
           AND (:start_date IS NULL OR trade_date >= :start_date)
           AND (:end_date IS NULL OR trade_date <= :end_date)
         ORDER BY trade_date
+    """,
+    "equity.korea.retail": """
+        SELECT trade_date, close_price AS retail_value
+        FROM daily_prices
+        WHERE symbol = 'equity.korea.retail'
+          AND (:start_date IS NULL OR trade_date >= :start_date)
+          AND (:end_date IS NULL OR trade_date <= :end_date)
+        ORDER BY trade_date
+    """,
+    "equity.korea.seibro": """
+        SELECT trade_date, close_price AS outbound_net_flow
+        FROM daily_prices
+        WHERE symbol = 'equity.korea.seibro'
+          AND (:start_date IS NULL OR trade_date >= :start_date)
+          AND (:end_date IS NULL OR trade_date <= :end_date)
+        ORDER BY trade_date
+    """,
+    "bop.korea.current_account": """
+        SELECT report_date, period, fiscal_year, ca_balance_usd_mn, semiconductor_usd_mn
+        FROM bok_bop_current_account
+        ORDER BY report_date
+    """,
+    "bop.korea.nps_flows": """
+        SELECT report_date, period, fiscal_year, equity_usd_mn, debt_usd_mn, total_usd_mn
+        FROM nps_overseas_investment
+        ORDER BY report_date
+    """,
+    "bop.korea.household_foreign_assets": """
+        SELECT report_date, period, fiscal_year, equity_usd_mn, debt_usd_mn, total_usd_mn
+        FROM household_overseas_investment
+        ORDER BY report_date
+    """,
+    "bop.korea.foreign_local_holdings": """
+        SELECT report_date, period, market_cap_tn_krw, foreign_net_buy_tn_krw, foreign_holdings_tn_krw, holding_ratio_pct
+        FROM krx_kospi_foreign_holdings
+        ORDER BY report_date
+    """,
+    "trade.korea.customs_flash": """
+        SELECT report_date, period, period_type, total_export_usd_mn, semiconductor_usd_mn, total_import_usd_mn, trade_balance_usd_mn
+        FROM kcs_customs_trade_flash
+        ORDER BY report_date
     """,
 }
 
@@ -496,7 +537,12 @@ class SQLDatasetRepository:
             params["start_date"] = request.filters.get("start_date")
             params["end_date"] = request.filters.get("end_date")
             params["limit"] = _bounded_limit(request.filters.get("limit", 5_000))
-        elif request.dataset_id == "equity.korea.flows":
+        elif request.dataset_id in (
+            "equity.korea.flows", "equity.korea.retail", "equity.korea.seibro",
+            "bop.korea.current_account", "bop.korea.nps_flows",
+            "bop.korea.household_foreign_assets", "bop.korea.foreign_local_holdings",
+            "trade.korea.customs_flash"
+        ):
             params["start_date"] = request.filters.get("start_date")
             params["end_date"] = request.filters.get("end_date")
             df = pd.DataFrame()
@@ -506,16 +552,41 @@ class SQLDatasetRepository:
                 pass
             if df.empty:
                 try:
-                    import duckdb
-                    from pathlib import Path
-                    db_path = Path("data/db/korea_flows.duckdb")
-                    if db_path.exists():
-                        conn = duckdb.connect(str(db_path), read_only=True)
-                        tables = [t[0] for t in conn.execute("SHOW TABLES").fetchall()]
-                        target = "krx_flows" if "krx_flows" in tables else (tables[0] if tables else None)
-                        if target:
-                            df = conn.execute(f"SELECT * FROM {target}").fetchdf()
-                        conn.close()
+                    from src.data.korea_flows.cache import _get_conn, KOREA_FLOWS_DB
+                    if KOREA_FLOWS_DB.exists():
+                        conn = _get_conn(read_only=True)
+                        try:
+                            tables = [t[0] for t in conn.execute("SHOW TABLES").fetchall()]
+                            if request.dataset_id == "equity.korea.flows":
+                                target = "krx_investor_flows" if "krx_investor_flows" in tables else ("krx_flows" if "krx_flows" in tables else None)
+                            elif request.dataset_id == "equity.korea.retail":
+                                target = "kofia_retail_flows" if "kofia_retail_flows" in tables else None
+                            elif request.dataset_id == "equity.korea.seibro":
+                                target = "seibro_outbound_flows" if "seibro_outbound_flows" in tables else None
+                            elif request.dataset_id == "bop.korea.current_account":
+                                target = "bok_bop_current_account" if "bok_bop_current_account" in tables else None
+                            elif request.dataset_id == "bop.korea.nps_flows":
+                                target = "nps_overseas_investment" if "nps_overseas_investment" in tables else None
+                            elif request.dataset_id == "bop.korea.household_foreign_assets":
+                                target = "household_overseas_investment" if "household_overseas_investment" in tables else None
+                            elif request.dataset_id == "bop.korea.foreign_local_holdings":
+                                target = "krx_kospi_foreign_holdings" if "krx_kospi_foreign_holdings" in tables else None
+                            elif request.dataset_id == "trade.korea.customs_flash":
+                                target = "kcs_customs_trade_flash" if "kcs_customs_trade_flash" in tables else None
+                            else:
+                                target = None
+
+                            if target:
+                                df = conn.execute(f"SELECT * FROM {target}").fetchdf()
+                                date_col = next((c for c in ("date", "trade_date", "report_date") if c in df.columns), None)
+                                if date_col:
+                                    df["trade_date"] = pd.to_datetime(df[date_col])
+                                    if params["start_date"]:
+                                        df = df[df["trade_date"] >= pd.to_datetime(params["start_date"])]
+                                    if params["end_date"]:
+                                        df = df[df["trade_date"] <= pd.to_datetime(params["end_date"])]
+                        finally:
+                            conn.close()
                 except Exception:
                     pass
             return df
@@ -625,13 +696,39 @@ def _read_result(
         return _unavailable(dataset_id, retrieved_at, type(exc).__name__)
     if frame is None or frame.empty:
         return _unavailable(dataset_id, retrieved_at, "empty_result")
+    # Compute financial as_of and freshness_seconds if time-series data contains date/trade_date
+    as_of = retrieved_at
+    freshness_seconds = None
+    date_col = next((col for col in ("trade_date", "date", "as_of_date", "val_date") if col in frame.columns), None)
+    if date_col:
+        try:
+            import pandas as _pd
+            max_dt = _pd.to_datetime(frame[date_col], errors="coerce").dropna().max()
+            if _pd.notna(max_dt):
+                as_of = max_dt.to_pydatetime()
+                if as_of.tzinfo is None:
+                    as_of = as_of.replace(tzinfo=timezone.utc)
+                freshness_seconds = max(0.0, (retrieved_at - as_of).total_seconds())
+        except Exception:
+            pass
+
+    from .freshness import evaluate_freshness
+
+    eval_res = evaluate_freshness(dataset_id, as_of)
+    sla_status = eval_res.sla_status
+    ingested_at = retrieved_at
+
     return DataResult(
         data=frame,
         status=DataStatus.VALID,
         source="canonical",
-        as_of=retrieved_at,
+        as_of=as_of,
         retrieved_at=retrieved_at,
+        ingested_at=ingested_at,
+        sla_status=sla_status,
+        freshness_seconds=freshness_seconds,
         coverage=1.0,
+        dataset_id=dataset_id,
     )
 
 
@@ -639,12 +736,15 @@ def _unavailable(
     dataset_id: str,
     retrieved_at: datetime,
     reason: str,
+    sla_status: str = "UNKNOWN",
 ) -> DataResult[pd.DataFrame]:
     return DataResult(
         data=None,
         status=DataStatus.UNAVAILABLE,
         source="canonical",
         retrieved_at=retrieved_at,
+        dataset_id=dataset_id,
+        sla_status=sla_status,
         missing=(dataset_id,),
         warnings=(
             DataWarning(

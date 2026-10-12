@@ -5,9 +5,12 @@ VisionQuant Utilities - Shared helpers for Pattern Intelligence
 import os
 import sys
 import json
+import logging
 import numpy as np
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timedelta
+
+logger = logging.getLogger(__name__)
 
 
 def get_data_dir():
@@ -90,7 +93,7 @@ def normalize_ohlcv(df):
 
 def fetch_ohlcv(symbol, start=None, end=None, period="5y"):
     """
-    Fetch OHLCV data via yfinance, with fallback to Bloomberg/c_vari for BBG tickers.
+    Fetch OHLCV data via yfinance, with a unified-DAO fallback for Bloomberg tickers.
 
     Args:
         symbol: Ticker string (e.g. 'AAPL', '600519.SS', or Bloomberg 'EURUSD Curncy')
@@ -106,7 +109,9 @@ def fetch_ohlcv(symbol, start=None, end=None, period="5y"):
     
     if is_bbg:
         try:
-            from src.pricing.c_vari import c_vari
+            from src.data import dao as unified_dao
+            from src.data.access.types import DataAccessError, DataStatus
+
             days = 250 * 5  # roughly 5 years
             if start:
                 try:
@@ -114,10 +119,18 @@ def fetch_ohlcv(symbol, start=None, end=None, period="5y"):
                     days = delta.days
                 except Exception:
                     pass
-            cv = c_vari(v=symbol, days1=days)
-            df = cv.df_raw
-            if df is not None and not df.empty:
-                df = normalize_ohlcv(df)
+            end_d = datetime.now().date()
+            start_d = end_d - timedelta(days=max(int(days), 30))
+            result = unified_dao.market.history(
+                symbols=(symbol,), start=start_d, end=end_d, fields=("close_price",)
+            )
+            frame = getattr(result, "data", None)
+            if getattr(result, "status", None) is DataStatus.UNAVAILABLE or frame is None or len(frame) == 0:
+                reasons = "; ".join(w.message for w in (getattr(result, "warnings", ()) or ()))
+                logger.warning("DAO history unavailable for %s (status=%s) %s",
+                               symbol, getattr(result, "status", None), reasons)
+            else:
+                df = normalize_ohlcv(pd.DataFrame(frame))
                 keep = [c for c in ["Open", "High", "Low", "Close", "Volume"] if c in df.columns]
                 # If open/high/low not present, construct them or fill with close
                 if "Close" in df.columns and "Open" not in df.columns:
@@ -127,9 +140,12 @@ def fetch_ohlcv(symbol, start=None, end=None, period="5y"):
                     keep = ["Open", "High", "Low", "Close"]
                 df = df[keep].copy()
                 df.dropna(inplace=True)
-                return df
+                if not df.empty:
+                    return df
+        except DataAccessError as e:
+            logger.warning("DAO history rejected for %s: %s", symbol, e)
         except Exception as e:
-            print(f"Bloomberg fallback failed for {symbol}: {e}", file=sys.stderr)
+            logger.exception("Bloomberg DAO fallback failed for %s: %s", symbol, e)
 
     # Standard yfinance fetch
     import yfinance as yf
@@ -151,7 +167,7 @@ def fetch_ohlcv(symbol, start=None, end=None, period="5y"):
         df.dropna(inplace=True)
         return df
     except Exception as e:
-        print(f"yfinance fetch failed for {symbol}: {e}", file=sys.stderr)
+        logger.error("yfinance fetch failed for %s: %s", symbol, e)
         return None
 
 

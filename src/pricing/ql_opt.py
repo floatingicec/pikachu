@@ -182,22 +182,8 @@ class ql_opt:
         v_rr10 = get_val(get_fx_vol_ticker(pair, tenor, 'RR', '10')) if include_10d else None
         v_bf10 = get_val(get_fx_vol_ticker(pair, tenor, 'BF', '10')) if include_10d else None
         
-        # Pair defaults for 5-point volatility smile if Bloomberg/DB is offline
-        pair_defaults = {
-            'USDCNH': {'atm': 0.02446, 'rr25': -0.0050, 'bf25': 0.0050, 'rr10': -0.0090, 'bf10': 0.0120},
-            'EURUSD': {'atm': 0.05050, 'rr25': 0.0020, 'bf25': 0.0030, 'rr10': 0.0035, 'bf10': 0.0060},
-            'USDJPY': {'atm': 0.08800, 'rr25': -0.0120, 'bf25': 0.0040, 'rr10': -0.0210, 'bf10': 0.0080},
-            'AUDUSD': {'atm': 0.07200, 'rr25': 0.0040, 'bf25': 0.0035, 'rr10': 0.0075, 'bf10': 0.0070},
-            'USDKRW': {'atm': 0.09719, 'rr25': -0.00142, 'bf25': 0.0020, 'rr10': -0.0030, 'bf10': 0.0040},
-            'XAUUSD': {'atm': 0.12500, 'rr25': 0.0150, 'bf25': 0.0080, 'rr10': 0.0280, 'bf10': 0.0150},
-        }
-        defs = pair_defaults.get(pair.upper(), {'atm': 0.0800, 'rr25': 0.0, 'bf25': 0.0040, 'rr10': 0.0, 'bf10': 0.0080})
-
-        if v_atm == 0: v_atm = defs['atm']
-        if v_rr25 == 0: v_rr25 = defs['rr25']
-        if v_bf25 == 0: v_bf25 = defs['bf25']
-        if include_10d and (v_rr10 is None or v_rr10 == 0): v_rr10 = defs['rr10']
-        if include_10d and (v_bf10 is None or v_bf10 == 0): v_bf10 = defs['bf10']
+        if v_atm == 0 or v_atm is None:
+            raise ValueError(f"DataStatus.UNAVAILABLE: ATM implied volatility for {pair} {tenor} is unpopulated.")
             
         return ql_opt.create_vol_curve(spot, expiry, val_date, rf_rate, div_yield, v_atm, v_rr25, v_bf25, v_rr10, v_bf10)
 

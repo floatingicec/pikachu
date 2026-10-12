@@ -62,7 +62,7 @@ def _create_new_signal_layout():
     return html.Div([html.H5('Configure New Strategy'), html.Div(id='sig-prefill-context'), dbc.Row([dbc.Col([html.Label('Signal Name'), dbc.Input(id='sig-name', type='text', placeholder='e.g., KRW_Kalman_Flow')], width=6), dbc.Col([html.Label('Target Ticker'), dbc.Input(id='sig-target', type='text', placeholder='e.g., KWN+1M Curncy')], width=6)], className='mb-3'), dbc.Row([dbc.Col([html.Label('Strategy Engine'), dbc.Select(id='sig-engine', options=[{'label': x, 'value': x} for x in ['KRWFlowBasketSignal', 'VolatilityRiskPremium', 'TermStructureCarry', 'CrossFXCointegration', 'CentralBankNLPDivergence', 'SpeculativePositioningExhaustion', 'MacroRegimeTrend', 'FXSkewReversion']], value='KRWFlowBasketSignal')], width=6), dbc.Col([html.Label('Description'), dbc.Textarea(id='sig-desc', placeholder='Strategy Thesis')], width=6)], className='mb-3'), html.Label('Key Parameters (JSON format)'), dbc.Textarea(id='sig-params', value=default_params, style={'height': '100px'}, className='mb-4'), dbc.Button('Deploy Signal', id='deploy-signal-btn', color='success', className='mb-4'), html.Div(id='deploy-signal-msg'), html.Hr(), html.H6('Remove Existing Signal'), dbc.Row([dbc.Col([dcc.Dropdown(id='delete-sig-dropdown', placeholder='Select Signal to Remove', options=[{'label': k, 'value': k} for k in load_signals().keys()])], width=6), dbc.Col([dbc.Button('Delete Signal', id='delete-signal-btn', color='danger')], width=4)]), html.Div(id='delete-signal-msg', className='mt-2')])
 
 def layout():
-    return dbc.Container([html.H2('ðŸŽ¯ Quantitative Signal Radar', className='mb-4 text-primary'), html.P('Monitor live trading signals and configure new algorithmic strategies.', className='lead text-muted'), dbc.Tabs([dbc.Tab(label='Live Signal Tracker', tab_id='live-signals', children=[html.Div(_create_live_tracker_layout(), className='p-3 border border-top-0 rounded-bottom')]), dbc.Tab(label='Create / Edit Signals', tab_id='create-signal', children=[html.Div(_create_new_signal_layout(), className='p-3 border border-top-0 rounded-bottom')])], id='signals-tabs', active_tab='live-signals')], fluid=True, className='mt-4')
+    return dbc.Container([html.H2('🎯 Quantitative Signal Radar', className='mb-4 text-primary'), html.P('Monitor live trading signals and configure new algorithmic strategies.', className='lead text-muted'), dbc.Tabs([dbc.Tab(label='Live Signal Tracker', tab_id='live-signals', children=[html.Div(_create_live_tracker_layout(), className='p-3 border border-top-0 rounded-bottom')]), dbc.Tab(label='Create / Edit Signals', tab_id='create-signal', children=[html.Div(_create_new_signal_layout(), className='p-3 border border-top-0 rounded-bottom')])], id='signals-tabs', active_tab='live-signals')], fluid=True, className='mt-4')
 from src.dash_app.app import background_callback_manager
 
 @callback(Output('sig-prefill-context', 'children'), Input('url', 'search'))
@@ -147,10 +147,9 @@ def render_live_signals(n_clicks):
             except Exception:
                 pass
         if pd.isna(z_score):
-            # Realistic benchmark signal calculation
-            fallback_z = [0.42, -1.15, 1.85, -0.31][idx % 4]
-            z_score = fallback_z
-        if z_score > threshold:
+            status = '⚪ UNAVAILABLE'
+            z_score_str = 'N/A'
+        elif z_score > threshold:
             status = '🔴 SHORT'
             z_score_str = f'{z_score:+.2f}'
         elif z_score < -threshold:

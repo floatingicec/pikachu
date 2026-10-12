@@ -358,7 +358,265 @@ def layout() -> html.Div:
                 ],
             ),
 
-            # 9. Weight Customizer Modal
+            # 9. Top-Tier Interactive Institutional Rates RV & Trade Structuring Workbench
+            dbc.Card(
+                className="mb-4 shadow-sm border-0",
+                style={"backgroundColor": "#ffffff"},
+                children=[
+                    dbc.CardHeader(
+                        className="py-3 px-3 bg-dark text-white d-flex justify-content-between align-items-center",
+                        children=[
+                            html.Div([
+                                html.Span("🛠️ Interactive Rates RV & Trade Structuring Workbench", className="fw-bold fs-5 me-2"),
+                                dbc.Badge("Bloomberg CURV / Tradeweb Standard", color="warning", className="text-dark fw-bold"),
+                            ]),
+                            html.Span("Pick & overlay any multi-market curves, examine arbitrary spreads & flies, and evaluate live Risk/Reward", className="small text-light"),
+                        ],
+                    ),
+                    dbc.CardBody(
+                        className="p-3",
+                        children=[
+                            # Sub-Section A: Multi-Curve Picker & Arbitrary Spread Selector
+                            dbc.Card(
+                                className="mb-3 border bg-light",
+                                children=dbc.CardBody(
+                                    className="p-3",
+                                    children=[
+                                        dbc.Row(
+                                            className="g-2 align-items-center",
+                                            children=[
+                                                dbc.Col(
+                                                    children=[
+                                                        dbc.Label("Base Curve (A)", className="small fw-bold text-muted mb-1"),
+                                                        dcc.Dropdown(
+                                                            id="wb-curve-a-select",
+                                                            options=[{"label": k, "value": k} for k in SingaporeRatesEngine.get_available_curve_keys()],
+                                                            value="SGD-OIS",
+                                                            clearable=False,
+                                                            className="small",
+                                                        ),
+                                                    ],
+                                                    width=3,
+                                                ),
+                                                dbc.Col(
+                                                    children=[
+                                                        dbc.Label("Reference Curve (B)", className="small fw-bold text-muted mb-1"),
+                                                        dcc.Dropdown(
+                                                            id="wb-curve-b-select",
+                                                            options=[{"label": k, "value": k} for k in SingaporeRatesEngine.get_available_curve_keys()],
+                                                            value="USD-OIS",
+                                                            clearable=False,
+                                                            className="small",
+                                                        ),
+                                                    ],
+                                                    width=3,
+                                                ),
+                                                dbc.Col(
+                                                    children=[
+                                                        dbc.Label("Chart Display Mode", className="small fw-bold text-muted mb-1"),
+                                                        dbc.RadioItems(
+                                                            id="wb-chart-mode-toggle",
+                                                            options=[
+                                                                {"label": "📊 Dual Curve Overlay", "value": "overlay"},
+                                                                {"label": "↔️ Spread (B - A in bps)", "value": "spread"},
+                                                            ],
+                                                            value="spread",
+                                                            inline=True,
+                                                            className="small mt-1",
+                                                        ),
+                                                    ],
+                                                    width=4,
+                                                ),
+                                                dbc.Col(
+                                                    children=[
+                                                        dbc.Button("🔄 Update Spread", id="wb-update-spread-btn", color="primary", size="sm", className="mt-3 w-100 fw-bold"),
+                                                    ],
+                                                    width=2,
+                                                ),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+                            ),
+
+                            # Row of Dynamic Spread Graph & Tenor Rates Table
+                            dbc.Row(
+                                className="g-3 mb-3",
+                                children=[
+                                    dbc.Col(
+                                        width=8,
+                                        children=dbc.Card(
+                                            className="shadow-sm h-100",
+                                            children=[
+                                                dbc.CardHeader("📈 Curve Overlay & Spread Term Structure", className="py-2 fw-semibold"),
+                                                dbc.CardBody(dcc.Graph(id="wb-spread-graph", style={"height": "320px"})),
+                                            ],
+                                        ),
+                                    ),
+                                    dbc.Col(
+                                        width=4,
+                                        children=dbc.Card(
+                                            className="shadow-sm h-100",
+                                            children=[
+                                                dbc.CardHeader("📋 Tenor Spread & Differential Matrix", className="py-2 fw-semibold"),
+                                                dbc.CardBody(
+                                                    className="p-0",
+                                                    children=dash_table.DataTable(
+                                                        id="wb-spread-table",
+                                                        columns=[
+                                                            {"name": "Tenor", "id": "tenor"},
+                                                            {"name": "Curve A (%)", "id": "curve_a_rate", "type": "numeric", "format": {"specifier": ".3f"}},
+                                                            {"name": "Curve B (%)", "id": "curve_b_rate", "type": "numeric", "format": {"specifier": ".3f"}},
+                                                            {"name": "Spread (bps)", "id": "spread_bps", "type": "numeric", "format": {"specifier": "+.1f"}},
+                                                        ],
+                                                        style_header={"backgroundColor": "#212529", "color": "#fff", "fontSize": "12px", "textAlign": "center"},
+                                                        style_cell={"padding": "5px", "fontSize": "12px", "textAlign": "center"},
+                                                        style_data_conditional=[
+                                                            {"if": {"column_id": "spread_bps", "filter_query": "{spread_bps} > 0"}, "color": "#198754", "fontWeight": "bold"},
+                                                            {"if": {"column_id": "spread_bps", "filter_query": "{spread_bps} <= 0"}, "color": "#dc3545", "fontWeight": "bold"},
+                                                        ],
+                                                        style_as_list_view=True,
+                                                    ),
+                                                ),
+                                            ],
+                                        ),
+                                    ),
+                                ],
+                            ),
+
+                            # Sub-Section B: Butterfly & Curvature Analyzer
+                            dbc.Card(
+                                className="mb-3 shadow-sm",
+                                children=[
+                                    dbc.CardHeader("🦋 Interactive Curve Butterfly / Curvature Analyzer (Fly Receiver/Payer)", className="py-2 fw-semibold bg-light"),
+                                    dbc.CardBody(
+                                        className="p-3",
+                                        children=[
+                                            dbc.Row(
+                                                className="g-2 align-items-center mb-2",
+                                                children=[
+                                                    dbc.Col([
+                                                        dbc.Label("Curve", className="small text-muted mb-0"),
+                                                        dcc.Dropdown(
+                                                            id="wb-fly-curve-select",
+                                                            options=[{"label": k, "value": k} for k in ["SGD-OIS", "USD-OIS", "EUR-OIS", "MYR-OFFSHORE"]],
+                                                            value="SGD-OIS",
+                                                            clearable=False,
+                                                            className="small",
+                                                        ),
+                                                    ], width=2),
+                                                    dbc.Col([
+                                                        dbc.Label("Left Wing (T1)", className="small text-muted mb-0"),
+                                                        dcc.Dropdown(id="wb-fly-t1", options=[{"label": t, "value": t} for t in ["1Y", "2Y", "3Y"]], value="2Y", clearable=False, className="small"),
+                                                    ], width=2),
+                                                    dbc.Col([
+                                                        dbc.Label("Belly (T2)", className="small text-muted mb-0"),
+                                                        dcc.Dropdown(id="wb-fly-t2", options=[{"label": t, "value": t} for t in ["3Y", "5Y", "7Y"]], value="5Y", clearable=False, className="small"),
+                                                    ], width=2),
+                                                    dbc.Col([
+                                                        dbc.Label("Right Wing (T3)", className="small text-muted mb-0"),
+                                                        dcc.Dropdown(id="wb-fly-t3", options=[{"label": t, "value": t} for t in ["7Y", "10Y", "15Y", "20Y"]], value="10Y", clearable=False, className="small"),
+                                                    ], width=2),
+                                                    dbc.Col([
+                                                        dbc.Button("Calculate Fly", id="wb-fly-calc-btn", color="secondary", size="sm", className="mt-3 w-100"),
+                                                    ], width=2),
+                                                ],
+                                            ),
+                                            html.Div(id="wb-fly-results-container", className="mt-2"),
+                                        ],
+                                    ),
+                                ],
+                            ),
+
+                            # Sub-Section C: Trade Stager & Risk/Reward Calculator
+                            dbc.Card(
+                                className="shadow-sm border-primary",
+                                children=[
+                                    dbc.CardHeader("⚖️ Institutional Trade Stager & Live Risk/Reward (R:R) Calculator", className="py-2 fw-bold bg-primary text-white"),
+                                    dbc.CardBody(
+                                        className="p-3",
+                                        children=[
+                                            dbc.Row(
+                                                className="g-3",
+                                                children=[
+                                                    # Leg 1 Configuration
+                                                    dbc.Col(
+                                                        width=4,
+                                                        children=dbc.Card(
+                                                            className="p-2 bg-light border-0",
+                                                            children=[
+                                                                html.H6("Leg 1 (Primary Expression)", className="fw-bold mb-2 text-primary"),
+                                                                dbc.Row(className="g-1 mb-1", children=[
+                                                                    dbc.Col(dbc.Select(id="wb-leg1-action", options=[{"label": "Receive Fixed", "value": "RECEIVE"}, {"label": "Pay Fixed", "value": "PAY"}], value="RECEIVE", size="sm"), width=6),
+                                                                    dbc.Col(dbc.Select(id="wb-leg1-curve", options=[{"label": "SGD-OIS", "value": "SGD-OIS"}, {"label": "USD-OIS", "value": "USD-OIS"}, {"label": "EUR-OIS", "value": "EUR-OIS"}], value="SGD-OIS", size="sm"), width=6),
+                                                                ]),
+                                                                dbc.Row(className="g-1 mb-1", children=[
+                                                                    dbc.Col(dbc.Input(id="wb-leg1-tenor", placeholder="Tenor (e.g. 5Y, 1y1y)", value="5Y", size="sm"), width=6),
+                                                                    dbc.Col(dbc.Input(id="wb-leg1-rate", type="number", placeholder="Rate %", value=2.327, step=0.001, size="sm"), width=6),
+                                                                ]),
+                                                                dbc.Input(id="wb-leg1-dv01", type="number", placeholder="DV01 ($/bp)", value=25000, step=1000, size="sm", className="mt-1"),
+                                                            ],
+                                                        ),
+                                                    ),
+
+                                                    # Leg 2 Configuration
+                                                    dbc.Col(
+                                                        width=4,
+                                                        children=dbc.Card(
+                                                            className="p-2 bg-light border-0",
+                                                            children=[
+                                                                html.H6("Leg 2 (Hedge / Relative Leg - Optional)", className="fw-bold mb-2 text-secondary"),
+                                                                dbc.Row(className="g-1 mb-1", children=[
+                                                                    dbc.Col(dbc.Select(id="wb-leg2-action", options=[{"label": "Pay Fixed", "value": "PAY"}, {"label": "Receive Fixed", "value": "RECEIVE"}, {"label": "None (Outright)", "value": "NONE"}], value="PAY", size="sm"), width=6),
+                                                                    dbc.Col(dbc.Select(id="wb-leg2-curve", options=[{"label": "USD-OIS", "value": "USD-OIS"}, {"label": "SGD-OIS", "value": "SGD-OIS"}, {"label": "EUR-OIS", "value": "EUR-OIS"}], value="USD-OIS", size="sm"), width=6),
+                                                                ]),
+                                                                dbc.Row(className="g-1 mb-1", children=[
+                                                                    dbc.Col(dbc.Input(id="wb-leg2-tenor", placeholder="Tenor (e.g. 5Y, 2Y)", value="5Y", size="sm"), width=6),
+                                                                    dbc.Col(dbc.Input(id="wb-leg2-rate", type="number", placeholder="Rate %", value=3.780, step=0.001, size="sm"), width=6),
+                                                                ]),
+                                                                dbc.Input(id="wb-leg2-dv01", type="number", placeholder="DV01 ($/bp)", value=25000, step=1000, size="sm", className="mt-1"),
+                                                            ],
+                                                        ),
+                                                    ),
+
+                                                    # Parameters: Target & Stop
+                                                    dbc.Col(
+                                                        width=4,
+                                                        children=dbc.Card(
+                                                            className="p-2 bg-light border-0",
+                                                            children=[
+                                                                html.H6("Risk / Reward PM Parameters", className="fw-bold mb-2 text-dark"),
+                                                                dbc.Row(className="g-1 mb-1", children=[
+                                                                    dbc.Col(dbc.Label("Target (bps):", className="small text-muted"), width=6),
+                                                                    dbc.Col(dbc.Input(id="wb-target-bps", type="number", value=28.9, step=0.5, size="sm"), width=6),
+                                                                ]),
+                                                                dbc.Row(className="g-1 mb-1", children=[
+                                                                    dbc.Col(dbc.Label("Stop-Loss (bps):", className="small text-muted"), width=6),
+                                                                    dbc.Col(dbc.Input(id="wb-stop-bps", type="number", value=10.1, step=0.5, size="sm"), width=6),
+                                                                ]),
+                                                                dbc.Row(className="g-1 mb-1", children=[
+                                                                    dbc.Col(dbc.Label("Holding (Months):", className="small text-muted"), width=6),
+                                                                    dbc.Col(dbc.Input(id="wb-holding-months", type="number", value=3, step=1, size="sm"), width=6),
+                                                                ]),
+                                                                dbc.Button("⚡ Evaluate R:R", id="wb-evaluate-rr-btn", color="success", size="sm", className="w-100 fw-bold mt-1"),
+                                                            ],
+                                                        ),
+                                                    ),
+                                                ],
+                                            ),
+
+                                            # Live Risk/Reward Evaluation Output Container
+                                            html.Div(id="wb-trade-rr-container", className="mt-3"),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+
+            # 10. Weight Customizer Modal
             dbc.Modal(
                 id="sg-rates-weights-modal",
                 size="lg",
@@ -643,3 +901,211 @@ def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
         fig4.update_layout(margin=dict(l=40, r=20, t=20, b=30), yaxis_title="Net Drainage (SGD M)", template="plotly_white")
 
         return kpi_cards, liquidity_banner, df.to_dict("records"), fig1, fig2, fig_comp, df_comp.to_dict("records"), fig3, fig4
+
+@app.callback(
+    Output("wb-spread-graph", "figure"),
+    Output("wb-spread-table", "data"),
+    Input("wb-update-spread-btn", "n_clicks"),
+    Input("wb-curve-a-select", "value"),
+    Input("wb-curve-b-select", "value"),
+    Input("wb-chart-mode-toggle", "value"),
+    prevent_initial_call=False,
+)
+def update_workbench_spread(n_clicks, curve_a, curve_b, chart_mode):
+    curve_a = curve_a or "SGD-OIS"
+    curve_b = curve_b or "USD-OIS"
+    chart_mode = chart_mode or "spread"
+
+    fig = go.Figure()
+    try:
+        df = SingaporeRatesEngine.compare_arbitrary_curves(curve_a, curve_b)
+    except Exception as e:
+        logger.error("Error comparing curves in workbench: %s", e)
+        fig.add_annotation(text=f"Data unavailable for selected pair: {e}", showarrow=False)
+        fig.update_layout(template="plotly_white")
+        return fig, []
+
+    if df.empty:
+        fig.add_annotation(text="No shared tenor data found.", showarrow=False)
+        return fig, []
+
+    tenors = df["tenor"].tolist()
+
+    if chart_mode == "overlay":
+        fig.add_trace(go.Scatter(x=tenors, y=df["curve_a_rate"], mode="lines+markers", name=f"{curve_a} (%)", line=dict(color="#0d6efd", width=2.5)))
+        fig.add_trace(go.Scatter(x=tenors, y=df["curve_b_rate"], mode="lines+markers", name=f"{curve_b} (%)", line=dict(color="#fd7e14", width=2.5)))
+        fig.update_layout(yaxis_title="Yield (%)", template="plotly_white", margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0))
+    else:
+        # Spread mode (B - A in bps)
+        fig.add_trace(go.Bar(
+            x=tenors,
+            y=df["spread_bps"],
+            name=f"Spread: {curve_b} - {curve_a} (bps)",
+            marker_color=["#198754" if (v or 0) >= 0 else "#dc3545" for v in df["spread_bps"]],
+            text=[f"{v:+.1f} bps" if v is not None else "" for v in df["spread_bps"]],
+            textposition="auto",
+        ))
+        fig.update_layout(yaxis_title="Spread (bps)", template="plotly_white", margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0))
+
+    return fig, df.to_dict("records")
+
+@app.callback(
+    Output("wb-fly-results-container", "children"),
+    Input("wb-fly-calc-btn", "n_clicks"),
+    State("wb-fly-curve-select", "value"),
+    State("wb-fly-t1", "value"),
+    State("wb-fly-t2", "value"),
+    State("wb-fly-t3", "value"),
+    prevent_initial_call=False,
+)
+def update_workbench_fly(n_clicks, curve_key, t1, t2, t3):
+    curve_key = curve_key or "SGD-OIS"
+    t1 = t1 or "2Y"
+    t2 = t2 or "5Y"
+    t3 = t3 or "10Y"
+
+    try:
+        fly = SingaporeRatesEngine.compute_butterfly_curvature(curve_key, t1, t2, t3)
+    except Exception as e:
+        return dbc.Alert(f"Cannot compute butterfly: {e}", color="warning", className="mb-0 py-2 small")
+
+    return dbc.Row(
+        className="g-2 text-center",
+        children=[
+            dbc.Col(
+                dbc.Card(
+                    className="p-2 border-0 bg-white shadow-sm",
+                    children=[
+                        html.Small("Fly Curvature [2×B - (W1+W3)]", className="text-muted d-block"),
+                        html.H5(f"{fly['equal_weighted_fly_bps']:+.2f} bps", className="mb-0 fw-bold text-primary"),
+                    ],
+                ),
+                width=3,
+            ),
+            dbc.Col(
+                dbc.Card(
+                    className="p-2 border-0 bg-white shadow-sm",
+                    children=[
+                        html.Small("Duration-Weighted Fly", className="text-muted d-block"),
+                        html.H5(f"{fly['duration_weighted_fly_bps']:+.2f} bps", className="mb-0 fw-bold text-dark"),
+                    ],
+                ),
+                width=3,
+            ),
+            dbc.Col(
+                dbc.Card(
+                    className="p-2 border-0 bg-white shadow-sm",
+                    children=[
+                        html.Small("Est. 3M Roll-Down", className="text-muted d-block"),
+                        html.H5(f"{fly['roll_down_3m_bps']:+.2f} bps", className="mb-0 fw-bold text-success"),
+                    ],
+                ),
+                width=3,
+            ),
+            dbc.Col(
+                dbc.Card(
+                    className="p-2 border-0 bg-white shadow-sm",
+                    children=[
+                        html.Small(f"Belly ({t2}) vs Wings ({t1}/{t3})", className="text-muted d-block"),
+                        html.Span(f"{fly['belly']['rate_pct']:.3f}% vs ({fly['wing1']['rate_pct']:.3f}% / {fly['wing2']['rate_pct']:.3f}%)", className="small fw-semibold"),
+                    ],
+                ),
+                width=3,
+            ),
+        ],
+    )
+
+@app.callback(
+    Output("wb-trade-rr-container", "children"),
+    Input("wb-evaluate-rr-btn", "n_clicks"),
+    State("wb-leg1-action", "value"),
+    State("wb-leg1-curve", "value"),
+    State("wb-leg1-tenor", "value"),
+    State("wb-leg1-rate", "value"),
+    State("wb-leg1-dv01", "value"),
+    State("wb-leg2-action", "value"),
+    State("wb-leg2-curve", "value"),
+    State("wb-leg2-tenor", "value"),
+    State("wb-leg2-rate", "value"),
+    State("wb-leg2-dv01", "value"),
+    State("wb-target-bps", "value"),
+    State("wb-stop-bps", "value"),
+    State("wb-holding-months", "value"),
+    prevent_initial_call=False,
+)
+def evaluate_workbench_trade(
+    n_clicks,
+    l1_action, l1_curve, l1_tenor, l1_rate, l1_dv01,
+    l2_action, l2_curve, l2_tenor, l2_rate, l2_dv01,
+    target_bps, stop_bps, holding_months,
+):
+    try:
+        leg1 = {
+            "action": l1_action or "RECEIVE",
+            "curve": l1_curve or "SGD-OIS",
+            "tenor": l1_tenor or "5Y",
+            "rate_pct": float(l1_rate or 2.327),
+            "dv01": float(l1_dv01 or 25000),
+        }
+        leg2 = None
+        if l2_action and l2_action != "NONE":
+            leg2 = {
+                "action": l2_action,
+                "curve": l2_curve or "USD-OIS",
+                "tenor": l2_tenor or "5Y",
+                "rate_pct": float(l2_rate or 3.780),
+                "dv01": float(l2_dv01 or 25000),
+            }
+
+        res = SingaporeRatesEngine.evaluate_trade_risk_reward(
+            leg1=leg1,
+            leg2=leg2,
+            target_bps=float(target_bps or 28.9),
+            stop_bps=float(stop_bps or 10.1),
+            holding_months=int(holding_months or 3),
+        )
+    except Exception as e:
+        return dbc.Alert(f"Trade evaluation error: {e}", color="danger", className="py-2 small mb-0")
+
+    rr_badge_color = "success" if res["risk_reward_ratio"] >= 2.5 else ("warning" if res["risk_reward_ratio"] >= 1.5 else "danger")
+
+    return dbc.Card(
+        className="p-3 bg-white border shadow-sm",
+        children=[
+            dbc.Row(
+                className="align-items-center mb-2",
+                children=[
+                    dbc.Col([
+                        html.Span("Staged Expression: ", className="text-muted small"),
+                        html.Strong(res["trade_description"], className="text-dark fs-6"),
+                    ], width=7),
+                    dbc.Col([
+                        html.Span("Risk/Reward Ratio: ", className="text-muted small me-2"),
+                        dbc.Badge(res["r_r_label"], color=rr_badge_color, className="fs-6 px-3 py-1 fw-bold"),
+                    ], width=5, className="text-end"),
+                ],
+            ),
+            html.Hr(className="my-2"),
+            dbc.Row(
+                className="g-2 text-center",
+                children=[
+                    dbc.Col([
+                        html.Small("Net DV01", className="text-muted d-block"),
+                        html.H6(f"${res['net_dv01']:,.0f}/bp", className="fw-bold mb-0 text-dark"),
+                    ], width=2),
+                    dbc.Col([
+                        html.Small("Holding Carry & Roll", className="text-muted d-block"),
+                        html.H6(f"{res['total_carry_bps']:+.1f} bps (${res['total_carry_dollars']:+,.0f})", className="fw-bold mb-0 text-info"),
+                    ], width=3),
+                    dbc.Col([
+                        html.Small(f"Expected Gain (+{res['target_bps']} bps)", className="text-muted d-block"),
+                        html.H6(f"+${res['expected_gain_dollars']:,.0f}", className="fw-bold mb-0 text-success"),
+                    ], width=3),
+                    dbc.Col([
+                        html.Small(f"Max Loss (-{res['stop_bps']} bps)", className="text-muted d-block"),
+                        html.H6(f"-${res['max_loss_dollars']:,.0f}", className="fw-bold mb-0 text-danger"),
+                    ], width=4),
+                ],
+            ),
+        ],
+    )

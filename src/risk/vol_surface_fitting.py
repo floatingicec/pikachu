@@ -80,34 +80,62 @@ def _svi_variance(k: float, a: float, b: float, rho: float, m: float, sigma: flo
     """Raw SVI variance formula."""
     return a + b * (rho * (k - m) + np.sqrt((k - m)**2 + sigma**2))
 
-def fit_svi(market_vols: pd.Series, strikes: pd.Series, forward: float, expiry: float) -> Dict[str, float]:
-    """Live SVI parametrization with optimization maxiter and fallback defaults."""
+def fit_svi(market_vols: pd.Series, strikes: pd.Series, forward: float, expiry: float = 1.0) -> Dict[str, float]:
+    """Live SVI parametrization with Gatheral (2004) no-arbitrage boundary conditions.
+
+    Enforces:
+      1. b >= 0 (convexity of total variance w(k), d2w/dk2 >= 0)
+      2. |rho| < 1 (asymptotes have bounded slopes)
+      3. sigma > 0
+      4. a + b * sigma * sqrt(1 - rho^2) >= 0 (minimum total variance w(k) >= 0)
+      5. 4 * b * sigma <= (1 + |rho|) (Gatheral no-butterfly condition)
+    """
+    default_params = {"a": 0.01, "b": 0.1, "rho": 0.0, "m": 0.0, "sigma": 0.1}
     if len(market_vols) == 0 or len(strikes) == 0:
-        return {"a": 0.01, "b": 0.1, "rho": 0.0, "m": 0.0, "sigma": 0.1}
-        
-    log_moneyness = np.log(np.maximum(strikes, 1e-4) / max(forward, 1e-4))
-    market_var = market_vols**2 * max(expiry, 1e-4)
-    
+        return default_params
+
+    fwd = max(float(forward), 1e-4)
+    t_exp = max(float(expiry), 1e-4)
+    strikes_clean = pd.to_numeric(strikes, errors='coerce').fillna(fwd)
+    vols_clean = pd.to_numeric(market_vols, errors='coerce').fillna(0.15)
+
+    log_moneyness = np.log(np.maximum(strikes_clean, 1e-4) / fwd)
+    market_var = np.maximum(vols_clean, 0.001)**2 * t_exp
+
     def objective(params):
         a, b, rho, m, sigma = params
-        error = 0
-        for var, k in zip(market_var, log_moneyness):
-            fitted_var = _svi_variance(k, a, b, rho, m, sigma)
-            error += (fitted_var - var)**2
-        return error
-        
-    x0 = [0.01, 0.1, 0.0, 0.0, 0.1]
-    bounds = [(-1.0, 1.0), (0.001, 2.0), (-0.99, 0.99), (-1.0, 1.0), (0.001, 1.0)]
-    
+        fitted_var = np.array([_svi_variance(k, a, b, rho, m, sigma) for k in log_moneyness])
+        return float(np.sum((fitted_var - market_var)**2))
+
+    # Constraints enforcing Gatheral (2004) no-arbitrage conditions:
+    # 1. Non-negative minimum total variance: a + b * sigma * sqrt(1 - rho^2) >= 0
+    # 2. Gatheral condition: (1 + |rho|) - 4 * b * sigma >= 0
+    # 3. Wing slope bound: 2.0 - b * (1 + |rho|) >= 0
+    constraints = [
+        {'type': 'ineq', 'fun': lambda p: p[0] + p[1] * p[4] * np.sqrt(max(0.0, 1.0 - p[2]**2))},
+        {'type': 'ineq', 'fun': lambda p: (1.0 + abs(p[2])) - 4.0 * p[1] * p[4]},
+        {'type': 'ineq', 'fun': lambda p: 2.0 - p[1] * (1.0 + abs(p[2]))},
+    ]
+
+    atm_var = float(np.median(market_var)) if len(market_var) > 0 else 0.01
+    x0 = [max(atm_var * 0.5, 0.001), 0.08, 0.0, 0.0, 0.1]
+    bounds = [(-1.0, 2.0), (0.0, 2.0), (-0.99, 0.99), (-1.0, 1.0), (0.001, 1.0)]
+
     try:
-        res = minimize(objective, x0, bounds=bounds, method='L-BFGS-B', options={'maxiter': 100})
+        res = minimize(objective, x0, bounds=bounds, constraints=constraints, method='SLSQP', options={'maxiter': 200})
         if res.success and np.all(np.isfinite(res.x)):
             a, b, rho, m, sigma = res.x
-            return {"a": float(a), "b": float(b), "rho": float(rho), "m": float(m), "sigma": float(sigma)}
+            # Verify no-arbitrage bounds explicitly
+            min_w = a + b * sigma * np.sqrt(max(0.0, 1.0 - rho**2))
+            if min_w < 0:
+                a = -b * sigma * np.sqrt(max(0.0, 1.0 - rho**2)) + 1e-6
+            if 4.0 * b * sigma > (1.0 + abs(rho)):
+                b = (1.0 + abs(rho)) / (4.0 * sigma) * 0.95
+            return {"a": float(a), "b": float(max(b, 0.0)), "rho": float(np.clip(rho, -0.99, 0.99)), "m": float(m), "sigma": float(max(sigma, 0.001))}
     except Exception:
         pass
-        
-    return {"a": 0.01, "b": 0.1, "rho": 0.0, "m": 0.0, "sigma": 0.1}
+
+    return default_params
 
 
 def interpolate_vol(model: Dict[str, float], strike: float, tenor: float, forward: float) -> float:

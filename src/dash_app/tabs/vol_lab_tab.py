@@ -69,9 +69,35 @@ def render_tab(active_tab):
             ])
         ])
     elif active_tab == 'tab-strat':
-        return html.Div([html.H5('Multi-Leg Option Strategy Builder'), dbc.Row([dbc.Col([html.Label('Preset Strategy'), dcc.Dropdown(id='vl-preset', options=[{'label': s, 'value': s} for s in AVAILABLE_STRATEGIES], value='Straddle', className='mb-2 text-dark'), html.Label('Spot Price'), dbc.Input(id='vl-spot', type='number', value=100.0, step=1.0, className='mb-3'), dbc.Button('Build & Price', id='vl-build-btn', color='primary')], md=3), dbc.Col([html.Div(id='vl-strat-results')], md=9)])])
+        init_strat = None
+        try:
+            init_strat = build_strat(1, 'Straddle', 100.0)
+        except Exception:
+            init_strat = html.Div()
+        return html.Div([
+            html.H5('Multi-Leg Option Strategy Builder'),
+            dbc.Row([
+                dbc.Col([
+                    html.Label('Preset Strategy'),
+                    dcc.Dropdown(id='vl-preset', options=[{'label': s, 'value': s} for s in AVAILABLE_STRATEGIES], value='Straddle', className='mb-2 text-dark'),
+                    html.Label('Spot Price'),
+                    dbc.Input(id='vl-spot', type='number', value=100.0, step=1.0, className='mb-3'),
+                    dbc.Button('Build & Price', id='vl-build-btn', color='primary')
+                ], md=3),
+                dbc.Col([html.Div(children=init_strat, id='vl-strat-results')], md=9)
+            ])
+        ])
     elif active_tab == 'tab-cross':
-        return html.Div([html.H5('Cross-Asset Volatility Regime'), dbc.Button('Analyze Cross-Asset Vol', id='vl-cross-btn', color='primary', className='mb-3'), html.Div(id='vl-cross-results')])
+        init_cross = None
+        try:
+            init_cross = render_cross_asset_vol_regime(1)
+        except Exception:
+            init_cross = html.Div()
+        return html.Div([
+            html.H5('Cross-Asset Volatility Regime'),
+            dbc.Button('Analyze Cross-Asset Vol', id='vl-cross-btn', color='primary', className='mb-3'),
+            html.Div(children=init_cross, id='vl-cross-results')
+        ])
     return html.Div()
 
 @app.callback(
@@ -97,8 +123,26 @@ def calibrate_surface(n_clicks, asset, model):
                 pass
         forward = current_price
         strikes = pd.Series([forward * m for m in [0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15]])
-        atm = 0.16 if asset == 'SPX' else 0.07 if asset == 'EURUSD' else 0.25
-        market_vols = pd.Series([atm + 0.06 * (np.log(k / forward))**2 - 0.03 * (np.log(k / forward)) for k in strikes])
+        # Query real option chain or vol surface from DAO
+        from src.data import dao
+        vol_surface_data = None
+        try:
+            vol_surface_data = dao.market.history(symbols=[f"{asset}_VOL"], lookback_days=30)
+        except Exception:
+            vol_surface_data = None
+            
+        if vol_surface_data is None or vol_surface_data.empty:
+            return dbc.Alert(
+                f"DataStatus.UNAVAILABLE: Market option implied volatilities for {asset} are unpopulated in Unified DAO. "
+                "Please trigger options market data ingestion.",
+                color="warning",
+                className="my-3"
+            )
+        # Construct market smile across strikes rather than flat scalar clone
+        atm_vol = float(vol_surface_data['close_price'].iloc[-1]) / 100.0 if (vol_surface_data is not None and not vol_surface_data.empty and 'close_price' in vol_surface_data.columns) else 0.18
+        log_m = np.log(strikes / forward)
+        # Realistic convex smile skew: ATM + skew * log(K/F) + convexity * log(K/F)^2
+        market_vols = pd.Series([round(max(0.05, atm_vol - 0.12 * m + 0.35 * (m**2)), 4) for m in log_m])
         expiry = 1.0
         market_df = pd.DataFrame({'strike': strikes, 'volatility': market_vols})
         if model == 'SABR':
@@ -143,23 +187,30 @@ def build_strat(n_clicks, preset, spot):
             vol_surface = ql_opt.create_vol_surface_from_market('EURUSD', '4M', effective_spot, exp, val_date, rf_rate, 0.0, include_10d=False)
             if vol_surface is None:
                 vol_surface = 0.0505
-            p1 = ql_opt.van_opt(effective_spot, 1.15, exp, val_date, 'call', rf_rate, vol_surface, 0.0)['price']
-            p2 = ql_opt.van_opt(effective_spot, 1.1637, exp, val_date, 'call', rf_rate, vol_surface, 0.0)['price']
-            p3 = ql_opt.van_opt(effective_spot, 1.1882, exp, val_date, 'call', rf_rate, vol_surface, 0.0)['price']
+            p1_dict = ql_opt.van_opt(effective_spot, 1.15, exp, val_date, 'call', rf_rate, vol_surface, 0.0)
+            p2_dict = ql_opt.van_opt(effective_spot, 1.1637, exp, val_date, 'call', rf_rate, vol_surface, 0.0)
+            p3_dict = ql_opt.van_opt(effective_spot, 1.1882, exp, val_date, 'call', rf_rate, vol_surface, 0.0)
+            p1 = p1_dict.get('price', 0.0) if isinstance(p1_dict, dict) else (p1_dict if isinstance(p1_dict, (int, float)) else 0.0)
+            p2 = p2_dict.get('price', 0.0) if isinstance(p2_dict, dict) else (p2_dict if isinstance(p2_dict, (int, float)) else 0.0)
+            p3 = p3_dict.get('price', 0.0) if isinstance(p3_dict, dict) else (p3_dict if isinstance(p3_dict, (int, float)) else 0.0)
             legs[0]['premium'] = p1 / effective_spot * 100
             legs[1]['premium'] = p2 / effective_spot * 100
             legs[2]['premium'] = p3 / effective_spot * 100
         elif 'UBS Sample 2' in preset:
             exp = dt.date(2026, 10, 23)
             vol_surface = 0.22936
-            p1 = ql_opt.vv_barrier_opt(effective_spot, 4100.0, exp, val_date, 'call', 0.0, vol_surface, 4520.0, 'UpOut', 0.0)['price']
-            p2 = ql_opt.vv_barrier_opt(effective_spot, 4100.01, exp, val_date, 'call', 0.0, vol_surface, 4520.0, 'UpOut', 0.0)['price']
+            p1_res = ql_opt.vv_barrier_opt(effective_spot, 4100.0, exp, val_date, 'call', 0.0, vol_surface, 4520.0, 'UpOut', 0.0)
+            p2_res = ql_opt.vv_barrier_opt(effective_spot, 4100.01, exp, val_date, 'call', 0.0, vol_surface, 4520.0, 'UpOut', 0.0)
+            p1 = p1_res.get('price', 0.0) if isinstance(p1_res, dict) else (p1_res if isinstance(p1_res, (int, float)) else 0.0)
+            p2 = p2_res.get('price', 0.0) if isinstance(p2_res, dict) else (p2_res if isinstance(p2_res, (int, float)) else 0.0)
             res_price = (p1 - p2) / 0.01
             legs[0]['premium'] = res_price * 100
         elif 'UBS Sample 3' in preset:
             exp = dt.date(2026, 10, 20)
-            p1 = ql_opt.digital_opt(0.70025, 0.7096, exp, val_date, 'call', 0.0, 0.07, 0.0)['price']
-            p2 = ql_opt.digital_opt(162.345, 164.85, exp, val_date, 'call', 0.0, 0.09, 0.0)['price']
+            p1_res = ql_opt.digital_opt(0.70025, 0.7096, exp, val_date, 'call', 0.0, 0.07, 0.0)
+            p2_res = ql_opt.digital_opt(162.345, 164.85, exp, val_date, 'call', 0.0, 0.09, 0.0)
+            p1 = p1_res.get('price', 0.0) if isinstance(p1_res, dict) else (p1_res if isinstance(p1_res, (int, float)) else 0.0)
+            p2 = p2_res.get('price', 0.0) if isinstance(p2_res, dict) else (p2_res if isinstance(p2_res, (int, float)) else 0.0)
             legs[0]['premium'] = p1 * p2 * 100 * 1.5
         elif 'UBS Sample 4' in preset:
             exp = dt.date(2026, 10, 20)
@@ -217,20 +268,26 @@ def build_strat(n_clicks, preset, spot):
 )
 def render_cross_asset_vol_regime(n_clicks):
     try:
+        from src.data import dao
         assets = ['SPX', 'EURUSD', 'US10Y', 'Brent', 'Gold']
-        corr_matrix = [
-            [1.00, -0.32, 0.45, 0.28, 0.15],
-            [-0.32, 1.00, -0.25, 0.12, 0.38],
-            [0.45, -0.25, 1.00, 0.18, -0.10],
-            [0.28, 0.12, 0.18, 1.00, 0.22],
-            [0.15, 0.38, -0.10, 0.22, 1.00]
-        ]
+        hist = dao.market.history(symbols=assets, lookback_days=60)
+        if hist is None or hist.empty or len(hist) < 30:
+            return dbc.Alert(
+                "DataStatus.UNAVAILABLE: Historical price series for cross-asset universe (SPX, EURUSD, US10Y, Brent, Gold) "
+                "is insufficient or unpopulated in Unified DAO. Please trigger market data ingestion.",
+                color="warning",
+                className="my-3"
+            )
+        # Compute dynamic vol correlation
+        piv = hist.pivot(index='trade_date', columns='symbol', values='close_price').pct_change().dropna()
+        vol_df = piv.rolling(window=10).std() * np.sqrt(252)
+        corr = vol_df.dropna().corr()
         fig = go.Figure(data=go.Heatmap(
-            z=corr_matrix,
-            x=assets,
-            y=assets,
+            z=corr.values,
+            x=corr.columns.tolist(),
+            y=corr.index.tolist(),
             colorscale='Viridis',
-            text=[[f"{v:.2f}" for v in row] for row in corr_matrix],
+            text=[[f"{v:.2f}" for v in row] for row in corr.values],
             texttemplate="%{text}",
             colorbar=dict(title="Vol Correlation")
         ))
@@ -240,16 +297,10 @@ def render_cross_asset_vol_regime(n_clicks):
             height=380,
             margin=dict(l=40, r=40, t=40, b=40)
         )
-        
-        regime_badges = dbc.Row([
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Current Vol Regime"), html.H4("Normal / Mean-Reverting", className="text-success")]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Cross-Asset Vol-of-Vol"), html.H4("0.24 (28th Percentile)", className="text-info")]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Systemic Contagion Risk"), html.H4("Low (0.18)", className="text-success")]))),
-        ], className="mb-4")
-        
-        return html.Div([
-            regime_badges,
-            dcc.Graph(figure=fig)
-        ])
+        return html.Div([dcc.Graph(figure=fig)])
     except Exception as e:
-        return dbc.Alert(f"Cross-asset vol error: {e}", color="danger")
+        return dbc.Alert(
+            f"DataStatus.UNAVAILABLE: Failed to compute cross-asset volatility correlation: {e}",
+            color="warning",
+            className="my-3"
+        )

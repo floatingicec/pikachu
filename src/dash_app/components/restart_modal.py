@@ -21,33 +21,27 @@ def trigger_detached_restart(delay_seconds: float = 0.5) -> None:
     def _run():
         time.sleep(delay_seconds)
         try:
-            if os.path.exists(r"U:\PythonN\pika.ps1"):
+            if os.path.exists(r"U:\PythonN\scripts\restart_runner.py"):
                 root_dir = r"U:\PythonN"
             else:
                 root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
-            script = os.path.join(root_dir, "pika.ps1")
-            log_path = os.path.join(root_dir, "restart.log")
-            cmd = [
-                "powershell.exe",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-NoProfile",
-                "-Command",
-                f"& '{script}' restart dash *>> '{log_path}'",
-            ]
-            # CREATE_NO_WINDOW (0x08000000) provides powershell with a valid hidden console host.
-            # CREATE_NEW_PROCESS_GROUP (0x00000200) ensures the process survives parent Dash termination.
-            SPAWN_FLAGS = 0x08000000 | 0x00000200 if os.name == "nt" else 0
+            runner_py = os.path.join(root_dir, "scripts", "restart_runner.py")
+            py_candidate = r"C:\Users\carso\anaconda3\envs\antig\python.exe"
+            py_exe = py_candidate if os.path.exists(py_candidate) else sys.executable
+
+            cmd = [py_exe, runner_py]
+            # DETACHED_PROCESS (0x00000008) | CREATE_NEW_PROCESS_GROUP (0x00000200)
+            spawn_flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0
             subprocess.Popen(
                 cmd,
                 cwd=root_dir,
-                creationflags=SPAWN_FLAGS,
+                creationflags=spawn_flags,
                 close_fds=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            logger.info("Detached restart command launched successfully: %s", cmd)
+            logger.info("Detached restart runner launched successfully: %s", cmd)
         except Exception as e:
             logger.error("Failed to execute detached restart: %s", e)
 
@@ -64,7 +58,6 @@ def render_restart_button() -> dmc.Button:
         color="red",
         size="xs",
         radius="sm",
-        attributes={"title": "Restart Dashboard Process"},
         style={"paddingLeft": "8px", "paddingRight": "10px", "height": "28px", "cursor": "pointer"},
         **{"data-scope": "global-header-control", "data-action": "restart-server"}
     )
@@ -133,8 +126,8 @@ def render_restart_modal() -> html.Div:
                     ),
                 ],
             ),
-            dcc.Interval(id="restart-countdown-interval", interval=1000, disabled=True, n_intervals=0),
-            dcc.Store(id="restart-state-store", data={"status": "idle"}),
+            dcc.Interval(id="restart-countdown-interval", interval=1000, disabled=True, n_intervals=0, max_intervals=1),
+            dcc.Store(id="restart-state-store", data={"status": "idle"}, storage_type="memory"),
             html.Div(id="restart-dummy-output", style={"display": "none"}),
         ]
     )
@@ -218,17 +211,27 @@ clientside_callback(
             return window.dash_clientside.no_update;
         }
 
-        // Wait at least 4 intervals (4s) before attempting to reconnect
-        if (n_intervals >= 4) {
-            fetch('/_dash-layout?_=' + Date.now(), { method: 'GET', cache: 'no-cache' })
-                .then(function(response) {
-                    if (response.ok) {
-                        window.location.reload();
-                    }
-                })
-                .catch(function(err) {
-                    console.log('Waiting for Dash server restart...', err);
-                });
+        // Poll after restart delay
+        if (n_intervals >= 1) {
+            var checkCount = 0;
+            var pollTimer = setInterval(function() {
+                checkCount++;
+                fetch('/_dash-layout?_=' + Date.now(), { method: 'GET', cache: 'no-cache' })
+                    .then(function(response) {
+                        if (response.ok) {
+                            clearInterval(pollTimer);
+                            // Set a session flag to avoid repeat reload loops
+                            sessionStorage.setItem('pika_just_reloaded', Date.now());
+                            window.location.reload();
+                        }
+                    })
+                    .catch(function(err) {
+                        console.log('Waiting for Dash server restart...', err);
+                    });
+                if (checkCount > 60) {
+                    clearInterval(pollTimer);
+                }
+            }, 2000);
         }
         return window.dash_clientside.no_update;
     }

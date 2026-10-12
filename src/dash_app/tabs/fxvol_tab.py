@@ -213,6 +213,11 @@ def render_tab_content(active_tab, pairs, lookback):
     if active_tab == 'tab-vol-mon':
         init_pair = pairs[0] if pairs else 'EURUSD'
         fig_bench = _build_default_vol_surface(init_pair)
+        init_results = html.Div()
+        try:
+            init_results = compute_vol_mon(1, 1, pairs, lookback or 365, init_pair, False, [])
+        except Exception:
+            pass
 
         return html.Div([
             html.H5('Volatility Monitor'),
@@ -223,27 +228,77 @@ def render_tab_content(active_tab, pairs, lookback):
                 dbc.Col([html.Label('Pair for Chart'), dcc.Dropdown(id='fxv-mon-pair', options=[{'label': p, 'value': p} for p in pairs], value=init_pair, className='text-light mb-3')], width=3)
             ]),
             dbc.Button('🔄 Compute Full Historical Monitor', id='fxv-mon-btn', color='primary', className='mb-3'),
-            dcc.Loading(html.Div(id='fxv-mon-results'))
+            dcc.Loading(html.Div(children=init_results, id='fxv-mon-results'))
         ])
     elif active_tab == 'tab-rv-mon':
-        return html.Div([html.H5('Relative Value (RV) Monitors'), html.P('Cross-sectional RV tools: Forward Vol Grid, Term Structure, Skew, Smile, and Payoffs.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Select Pair'), dcc.Dropdown(id='fxv-rv-pair', options=[{'label': p, 'value': p} for p in pairs], value=pairs[0], className='text-light mb-3')], width=4), dbc.Col([html.Label('Percentile Lookback (Years)'), dcc.Slider(id='fxv-rv-lb', min=1, max=10, step=1, value=5, marks={i: str(i) for i in range(1, 11)})], width=4), dbc.Col([html.Label('Smile Tenor'), dcc.Dropdown(id='fxv-rv-smile-t', options=[{'label': t, 'value': t} for t in ['1M', '3M', '6M', '1Y']], value='1Y', className='text-light mb-3')], width=2), dbc.Col([html.Label('Skew Tenor'), dcc.Dropdown(id='fxv-rv-skew-t', options=[{'label': t, 'value': t} for t in ['1M', '3M', '6M', '1Y']], value='1Y', className='text-light mb-3')], width=2)]), dbc.Button('🔄 Build RV Monitors', id='fxv-rv-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='fxv-rv-results'))])
+        init_rv = html.Div()
+        try:
+            init_rv = compute_rv_monitors(1, pairs[0], 5, '1Y', '1Y')
+        except Exception:
+            pass
+        return html.Div([html.H5('Relative Value (RV) Monitors'), html.P('Cross-sectional RV tools: Forward Vol Grid, Term Structure, Skew, Smile, and Payoffs.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Select Pair'), dcc.Dropdown(id='fxv-rv-pair', options=[{'label': p, 'value': p} for p in pairs], value=pairs[0], className='text-light mb-3')], width=4), dbc.Col([html.Label('Percentile Lookback (Years)'), dcc.Slider(id='fxv-rv-lb', min=1, max=10, step=1, value=5, marks={i: str(i) for i in range(1, 11)})], width=4), dbc.Col([html.Label('Smile Tenor'), dcc.Dropdown(id='fxv-rv-smile-t', options=[{'label': t, 'value': t} for t in ['1M', '3M', '6M', '1Y']], value='1Y', className='text-light mb-3')], width=2), dbc.Col([html.Label('Skew Tenor'), dcc.Dropdown(id='fxv-rv-skew-t', options=[{'label': t, 'value': t} for t in ['1M', '3M', '6M', '1Y']], value='1Y', className='text-light mb-3')], width=2)]), dbc.Button('🔄 Build RV Monitors', id='fxv-rv-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(children=init_rv, id='fxv-rv-results'))])
     elif active_tab == 'tab-vol-carry':
-        return html.Div([html.H5('Vol-Carry Monitor'), html.P('Analyze static carry vs implied volatility costs.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Tenor (months)'), dcc.Dropdown(id='fxv-vc-tenor', options=[{'label': f'{x}M', 'value': x} for x in [1, 2, 3, 6, 9]], value=3, className='text-light mb-3')], width=4)]), dbc.Button('🔄 Compute Vol-Carry', id='fxv-vc-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='fxv-vc-results'))])
+        init_vc = html.Div()
+        try:
+            init_vc = compute_vol_carry(1, 3, pairs, lookback or 1)
+        except Exception:
+            pass
+        return html.Div([html.H5('Vol-Carry Monitor'), html.P('Analyze static carry vs implied volatility costs.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Tenor (months)'), dcc.Dropdown(id='fxv-vc-tenor', options=[{'label': f'{x}M', 'value': x} for x in [1, 2, 3, 6, 9]], value=3, className='text-light mb-3')], width=4)]), dbc.Button('🔄 Compute Vol-Carry', id='fxv-vc-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(children=init_vc, id='fxv-vc-results'))])
     elif active_tab == 'tab-vol-cone':
-        return html.Div([html.H5('Volatility Cone'), html.P('Term structure of volatility vs historical percentiles.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Select Pair'), dcc.Dropdown(id='fxv-cone-pair', options=[{'label': p, 'value': p} for p in pairs], value=pairs[0], className='text-light mb-3')], width=4)]), dbc.Button('🔄 Generate Cone', id='fxv-cone-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='fxv-cone-results'))])
+        init_cone = html.Div()
+        try:
+            init_cone = compute_vol_cone(1, pairs[0], lookback or 5)
+        except Exception:
+            pass
+        return html.Div([html.H5('Volatility Cone'), html.P('Term structure of volatility vs historical percentiles.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Select Pair'), dcc.Dropdown(id='fxv-cone-pair', options=[{'label': p, 'value': p} for p in pairs], value=pairs[0], className='text-light mb-3')], width=4)]), dbc.Button('🔄 Generate Cone', id='fxv-cone-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(children=init_cone, id='fxv-cone-results'))])
     elif active_tab == 'tab-options-scanners':
-        return html.Div([html.H5('Options Scanners'), html.P('Generate pricing matrices for Vanilla, Digital, ERKO, RKO, and DNT options.', className='text-muted'), dbc.Button('Run Options Scanner', id='fxv-options-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='fxv-options-results'))])
+        init_opt = html.Div()
+        try:
+            init_opt = compute_options_scanners(1, pairs)
+        except Exception:
+            pass
+        return html.Div([html.H5('Options Scanners'), html.P('Generate pricing matrices for Vanilla, Digital, ERKO, RKO, and DNT options.', className='text-muted'), dbc.Button('Run Options Scanner', id='fxv-options-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(children=init_opt, id='fxv-options-results'))])
     elif active_tab == 'tab-visual-structuring':
         return _visual_structuring_layout()
     elif active_tab == 'tab-macro-carry':
-        return html.Div([html.H5('Macro Carry Model'), html.P('OLS Regression using swap rates, CPI, RGDP, and M1 differentials.', className='text-muted'), dbc.Row([dbc.Col([dbc.Switch(id='fxv-macro-lags', label='Include Lagged Features (1-3M)', value=True)], width=4)], className='mb-3'), dbc.Button('?? Run Regression Model', id='fxv-macro-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='fxv-macro-results'))])
+        init_macro = html.Div()
+        try:
+            init_macro = compute_macro_carry(1, pairs, True)
+        except Exception:
+            pass
+        return html.Div([html.H5('Macro Carry Model'), html.P('OLS Regression using swap rates, CPI, RGDP, and M1 differentials.', className='text-muted'), dbc.Row([dbc.Col([dbc.Switch(id='fxv-macro-lags', label='Include Lagged Features (1-3M)', value=True)], width=4)], className='mb-3'), dbc.Button('📊 Run Regression Model', id='fxv-macro-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(children=init_macro, id='fxv-macro-results'))])
     elif active_tab == 'tab-microstructure':
-        return html.Div([html.H5('Microstructure (Liquidity & Order Book)'), dbc.Row([dbc.Col([html.Label('Select Pair'), dcc.Dropdown(id='fxv-micro-pair', options=[{'label': p, 'value': p} for p in pairs], value=pairs[0], className='text-light mb-3')], width=4), dbc.Col([html.Label('Lookback Days'), dbc.Input(id='fxv-micro-lb', type='number', value=30, min=5, max=90)], width=4)]), dbc.Button('?? Analyze Microstructure', id='fxv-micro-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='fxv-micro-results'))])
+        init_micro = html.Div()
+        try:
+            init_micro = compute_microstructure(1, pairs[0], 30)
+        except Exception:
+            pass
+        return html.Div([html.H5('Microstructure (Liquidity & Order Book)'), dbc.Row([dbc.Col([html.Label('Select Pair'), dcc.Dropdown(id='fxv-micro-pair', options=[{'label': p, 'value': p} for p in pairs], value=pairs[0], className='text-light mb-3')], width=4), dbc.Col([html.Label('Lookback Days'), dbc.Input(id='fxv-micro-lb', type='number', value=30, min=5, max=90)], width=4)]), dbc.Button('📊 Analyze Microstructure', id='fxv-micro-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(children=init_micro, id='fxv-micro-results'))])
     elif active_tab == 'tab-crowded-trades':
-        return html.Div([html.H5('Crowded Trades Monitor'), html.P('Assess extreme positioning based on historical z-scores and momentum.', className='text-muted'), dbc.Button('?? Scan Positioning', id='fxv-crowded-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='fxv-crowded-results'))])
+        init_crowd = html.Div()
+        try:
+            init_crowd = compute_crowded_trades(1)
+        except Exception:
+            pass
+        return html.Div([html.H5('Crowded Trades Monitor'), html.P('Assess extreme positioning based on historical z-scores and momentum.', className='text-muted'), dbc.Button('📊 Scan Positioning', id='fxv-crowded-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(children=init_crowd, id='fxv-crowded-results'))])
     elif active_tab == 'tab-correlation':
-        return html.Div([html.H5('Correlation Matrix'), dbc.Row([dbc.Col([html.Label('Metric'), dcc.Dropdown(id='fxv-corr-mode', options=[{'label': 'Spot Returns', 'value': 'spot'}, {'label': 'Implied Vol Changes', 'value': 'vol'}], value='spot', className='text-light mb-3')], width=4)]), dbc.Button('?? Compute Correlation', id='fxv-corr-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='fxv-corr-results'))])
+        init_corr = html.Div()
+        try:
+            init_corr = compute_correlation(1, 'spot', pairs, lookback or 1)
+        except Exception:
+            pass
+        return html.Div([html.H5('Correlation Matrix'), dbc.Row([dbc.Col([html.Label('Metric'), dcc.Dropdown(id='fxv-corr-mode', options=[{'label': 'Spot Returns', 'value': 'spot'}, {'label': 'Implied Vol Changes', 'value': 'vol'}], value='spot', className='text-light mb-3')], width=4)]), dbc.Button('📊 Compute Correlation', id='fxv-corr-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(children=init_corr, id='fxv-corr-results'))])
     return html.Div()
+
+@app.callback(
+    Output('fxv-bench-term-structure', 'figure'),
+    Input('fxv-mon-pair', 'value'),
+    prevent_initial_call=True
+)
+def update_fxv_bench_term_structure(pair):
+    if not pair:
+        return dash.no_update
+    return _build_default_vol_surface(pair)
 
 @app.callback(
     Output('fxv-mon-results', 'children'),
@@ -306,11 +361,32 @@ def compute_vol_mon(n_clicks, tenor, pairs, lookback, chart_pair, ev_show, ev_ty
             fig_scatter.add_trace(go.Scatter(x=[min_val, max_val], y=[min_val, max_val], mode='lines', line=dict(color='rgba(255,255,255,0.3)', dash='dash'), name='HV = IV'))
             fig_scatter.update_layout(template='plotly_dark', title=f'Cross-Section Scatter ({tenor}M Tenor)', xaxis_title='Implied Volatility (%)', yaxis_title='Realized Volatility (%)', height=450, showlegend=False)
         try:
-            regime_df = get_analyzer().compute_implied_vol_percentiles(pairs, lookback_years=10)
-            fig_regime = go.Figure(data=go.Heatmap(x=regime_df.columns, y=regime_df.index, z=regime_df.values, colorscale='RdYlGn_r', zmin=0, zmax=100, text=regime_df.values.round(4), texttemplate='%{text}%'))
-            fig_regime.update_layout(template='plotly_dark', title='Implied Volatility Regime Heatmap (10Y Percentiles)', height=400)
-            regime_div = dcc.Graph(figure=fig_regime, className='mt-4')
-        except:
+            # Use lookback period from controls (or 3 years default) rather than unbounded 10 years to preserve responsiveness
+            percentile_years = min(5, max(1, int(lookback / 365) if lookback and lookback > 10 else 3))
+            regime_df = get_analyzer().compute_implied_vol_percentiles(pairs, lookback_years=percentile_years)
+            if not regime_df.empty:
+                # Select only the tenor percentiles for the heatmap
+                percentile_cols = [c for c in ['1m', '2m', '3m', '6m', '9m', '12m'] if c in regime_df.columns]
+                heat_data = regime_df.set_index('Pair')[percentile_cols]
+                fig_regime = go.Figure(data=go.Heatmap(
+                    x=[c.upper() for c in heat_data.columns],
+                    y=heat_data.index.tolist(),
+                    z=heat_data.values,
+                    colorscale='RdYlGn_r',
+                    zmin=0,
+                    zmax=100,
+                    text=heat_data.values.round(1),
+                    texttemplate='%{text}%'
+                ))
+                fig_regime.update_layout(
+                    template='plotly_dark',
+                    title=f'Implied Volatility Regime Heatmap ({percentile_years}Y Percentiles)',
+                    height=300
+                )
+                regime_div = dcc.Graph(figure=fig_regime, className='mt-4')
+            else:
+                regime_div = html.Div()
+        except Exception:
             regime_div = html.Div()
         return html.Div([dbc.Row([dbc.Col([table], width=7), dbc.Col([dcc.Graph(figure=fig_z)], width=5)]), html.Hr(), dcc.Graph(figure=fig_trend, className='mt-4'), dcc.Graph(figure=fig_scatter, className='mt-4'), regime_div])
     except Exception as e:
@@ -402,11 +478,13 @@ def compute_options_scanners(n_clicks, pairs):
         # interactive callback so an unavailable provider cannot leave the
         # browser callback pending indefinitely; the underlying quant engine
         # remains unchanged and the user receives an explicit data warning.
+        logger.info(f"Starting options scan for pairs: {pairs}")
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fx-options-scan")
         future = executor.submit(scanner.calculate_scanner_metrics, pairs)
         try:
-            matrices = future.result(timeout=3.0)
+            matrices = future.result(timeout=10.0)
         except FutureTimeoutError:
+            logger.error(f"Options scan timed out for pairs: {pairs} after 10s")
             future.cancel()
             return dbc.Alert(
                 "Options scanning is blocked because governed market data did not respond within the interactive timeout.",
@@ -554,6 +632,12 @@ def compute_visual_structuring(n_clicks, underlying, strategy, spot, forward, lo
         tenor_days = 92 if tenor_days is None else tenor_days
         vol_pct = 24.0 if vol_pct is None else vol_pct
         payout = 1.0 if payout is None else payout
+
+        # Strike and spot parity validation
+        if float(spot) <= 0 or float(lower) <= 0 or float(upper) <= 0:
+            return dbc.Alert('Validation Error: Spot and strike prices must be strictly positive (> 0).', color='danger')
+        if float(vol_pct) <= 0:
+            return dbc.Alert('Validation Error: Implied volatility must be strictly positive (> 0).', color='danger')
         pack = FxVolEngine.build_visual_structuring_pack(underlying=str(underlying), strategy=strategy or 'Call Spread', spot=float(spot), forward=float(forward), lower_strike=float(lower), upper_strike=float(upper), premium=float(premium), tenor_days=int(tenor_days), implied_vol=float(vol_pct) / 100.0, payout=float(payout), premium_source=premium_source or 'Manual', r_dom=r_dom, r_for=r_for)
         screener = FxVolEngine.build_visual_trade_screener(underlying=str(underlying), spot=float(spot), forward=float(forward), lower_strike=float(lower), upper_strike=float(upper), tenor_days=int(tenor_days), implied_vol=float(vol_pct) / 100.0, r_dom=r_dom, r_for=r_for)
         return _build_visual_structuring_output(pack, screener=screener)
@@ -636,8 +720,10 @@ def compute_microstructure(n_clicks, pair, lookback_days):
         cur_t = df_weekdays.index[-1]
         df_24h = df_weekdays[df_weekdays.index >= cur_t - pd.Timedelta('24 hours')]
         df_1w = df_weekdays[df_weekdays.index >= cur_t - pd.Timedelta('7 days')]
-        vwap_24 = (df_24h['close_price'] * df_24h['volume']).sum() / df_24h['volume'].sum() if not df_24h.empty else 0
-        vwap_1w = (df_1w['close_price'] * df_1w['volume']).sum() / df_1w['volume'].sum() if not df_1w.empty else 0
+        vol_sum_24 = df_24h['volume'].sum() if not df_24h.empty else 0
+        vwap_24 = (df_24h['close_price'] * df_24h['volume']).sum() / vol_sum_24 if vol_sum_24 > 0 else 0
+        vol_sum_1w = df_1w['volume'].sum() if not df_1w.empty else 0
+        vwap_1w = (df_1w['close_price'] * df_1w['volume']).sum() / vol_sum_1w if vol_sum_1w > 0 else 0
         current_spot = df_min['close_price'].iloc[-1]
         fig_px = go.Figure()
         fig_px.add_trace(go.Scatter(x=df_1w.index, y=df_1w['close_price'], mode='lines', name='Price', line=dict(color='#a3afbf')))

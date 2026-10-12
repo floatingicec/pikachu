@@ -50,6 +50,16 @@ def create_database_engine(
             max_overflow=max_overflow,
             pool_recycle=pool_recycle,
         )
+    if database_url.startswith("mariadb+mariadbconnector://"):
+        try:
+            import mariadb  # noqa: F401
+        except ImportError:
+            database_url = "mysql+pymysql://" + database_url[len("mariadb+mariadbconnector://"):]
+    elif database_url.startswith("mariadb://"):
+        try:
+            import mariadb  # noqa: F401
+        except ImportError:
+            database_url = "mysql+pymysql://" + database_url[len("mariadb://"):]
     try:
         return factory(database_url, **kwargs)
     except Exception as exc:

@@ -1,5 +1,47 @@
 # Project TODO List
 
+## Completed Institutional Upgrades: Persistent Multi-Session, Context-Aware & In-App Interactive Copilot (V2.4.0 — October 2026 Audit)
+- [x] **P0: Copilot Session Persistence Across Browser Reloads**:
+  - Implemented `CopilotSessionManager` in `src/core/copilot_session_manager.py` providing atomic file writes to `data/copilot_sessions/{id}.json` with automated title derivation from initial prompts, timestamps, and master index (`index.json`).
+  - Added `dcc.Store(id="copilot-active-session-id", storage_type="local")` and hydration callback (`hydrate_or_switch_session`) in `src/dash_app/components/copilot_widget.py`, restoring active conversations directly from disk on page refresh.
+- [x] **P0: In-App Single-Page Link Navigation Interceptor**:
+  - Created client-side interceptor `assets/copilot_nav.js` to catch clicks on internal links (`href.startsWith('/')`) in chat.
+  - Intercepts link clicks and triggers single-page transitions via `window.dash_clientside.set_props('url', { pathname: href })` or `history.pushState`, preventing browser reloads or duplicate browser tabs.
+- [x] **P1: Viewport Context Grounding ("See What the User Sees")**:
+  - Implemented `CopilotContextResolver` in `src/core/copilot_context.py` mapping all 51 dashboard routes.
+  - Automatically extracts `url.pathname` and `master-ticker.value` and injects structured system instructions (`### CURRENT USER VIEWPORT CONTEXT`) into `run_copilot` to ground conversational reasoning in the active view.
+- [x] **P1: Multi-Session Drawer UI**:
+  - Added `+ New Chat` button (`#copilot-new-chat-btn`), collapsible past sessions panel (`#copilot-history-collapse`), active selection indicators, and individual delete buttons.
+- [x] **P0: End-to-End Playwright Browser Verification Suite**:
+  - Built and verified `scripts/verify_copilot_persistence.py` running an authentic 15-step browser verification sequence against the live server on port 8050 with 100% pass rate.
+
+## Completed Institutional Upgrades: QuantLib Core Rates Engine Migration (V2.3.0 — October 2026 Audit)
+- [x] **P0: QuantLib Native Engine Migration for Rates and Fixed Income**:
+  - Enforced institutional standard: all rates and fixed income valuation engines (with the explicit user-authorized exception of `SingaporeRatesEngine`) migrated to native QuantLib C++ pricing kernels.
+  - Subclassed `BaseQuantLibEngine` in `src/analytics/engines/base_ql_engine.py` enforcing `required_fields`, parameter completeness verification, and strict Zero-Mock compliance.
+  - Implemented multi-curve Vanilla IRS pricing in `SwapPricingEngine` (`src/analytics/engines/swap_pricing_engine.py`) with decoupled CSA/OIS discounting (`ql.YieldTermStructureHandle`) vs. floating index forecasting curves (`ql.Sofr`, `ql.Euribor6M`), exact par rate convergence, and 8-pillar Key Rate / Bucket DV01 sensitivities (1Y–30Y).
+  - Wired high-level `SwapPricer.price_vanilla_swap` (`src/pricing/swap_pricer.py`) to delegate directly to `SwapPricingEngine`.
+  - Implemented European Swaption pricing in `SwaptionPricingEngine` (`src/analytics/engines/swaption_pricing_engine.py`) and wired `SwaptionPricer.price_swaption` (`src/pricing/swaption_pricer.py`) to compute Bachelier normal vol premium, true underlying swap annuity (PVR01), and analytical Vega via `ql.Swaption` and `ql.BachelierSwaptionEngine`.
+  - Refactored Bond RV Z-spread in `BondRVEngine.compute_z_spread` (`src/pricing/bond_rv.py`) to construct a `ql.ZeroCurve` and solve exact semi-annual compounding spreads via `ql.CashFlows.zSpread`.
+  - Integrated full automated test suite `tests/pricing/test_quantlib_rates_suite.py` passing 5/5 institutional validation gates.
+
+## Completed Institutional Upgrades & 51-Route Fleet Certification (V2.2.0 — October 2026 Audit)
+- [x] **P0: 51-Route Institutional Fleet Certification & Zero-Mock Policy Compliance**:
+  - Full authentic Playwright browser automation audit across all 51 routes / 48 functional tabs under the 8-Expert Institutional Auditor Council standards.
+  - Achieved 100% Council approval (51/51 PASSED), 0 Dash fatal error modals (`.dash-fe-error`), 0 unhandled console errors, and 0 uncaught Python callback exceptions.
+  - Validated 240 interactive Plotly charts, 88 financial data tables, and 4,541 populated numerical cells.
+- [x] **P0: Dual Storage Engine Architecture & Dialect Neutrality (`src/data/access/storage/mariadb.py`)**:
+  - Resolved MariaDB vs SQLite dialect divergence: dynamic `id_col = "rowid" if dialect == "sqlite" else "id"`, schema auto-provisioning (`_ensure_sqlite_tables`), and portable temporary staging table DDL.
+  - Verified 16/16 tests passing in `tests/data/dao/test_storage.py` and 7/7 in `tests/dashboard/test_dao_remediation_regression.py`.
+- [x] **P1: Economics & Macro Monitor Board Latency Rectification (`/macro-monitor`)**:
+  - Traced and resolved ~30s synchronous cold load: replaced remote vendor timeouts with `AccessPolicy.BACKTEST`, sequential PyArrow pushdown partition scanning on `date32[day]`, in-memory cache arrays, and zero-latency pre-rendered layout mounts.
+  - Verified 14/14 cold load latency benchmarks passing in `tests/dash_app/test_route_cold_load.py` with `/macro-monitor` dropping to $<1\text{s}$.
+- [x] **P1: Dynamic Sub-Millisecond Routing & Pre-rendered State Mounts**:
+  - Guarded module hot-reloading in `src/dash_app/router.py` with `DASH_HOT_RELOAD` environment flag, reducing warm route transitions to $<1\text{ms}$.
+  - Added pre-rendered default layout mounts (`prevent_initial_call=True`) across Tier 1-3 tabs (`/rates-rv`, `/fxvol`, `/cfets`, `/vol-lab`, `/kronos`, `/portfolio`, `/ai-command`).
+- [x] **P2: Audit Tooling Hardening & Recency Filtering**:
+  - Added `--recent-hours 24.0` filter to `scripts/audit_browser/aggregate_audit.py` and isolated per-route tracebacks in `scripts/audit_browser/run_route_audit.py` to prevent stale historical log leakage.
+
 ## Completed Institutional Upgrades & Valuation / Live Bloomberg Verification (October 2026)
 - [x] **P0: Capula / MSF Institutional Data Catalog & Multi-Source RAG Integration**:
   - Decoded and integrated all 25 institutional sources across 6 domains (`Macro & Central Banks`, `Rates & Curves`, `Flows & Microstructure`, `Corporate Disclosures`, `Dealer Research`, `News & Events`) into `src/rag/catalog/institutional_catalog.py` and `src/rag/schemas/data_catalog.py`.

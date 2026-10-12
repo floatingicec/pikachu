@@ -16,13 +16,11 @@ from src.analytics.curves.curve_cache_manager import (
 
 layout = html.Div(
     [
-        html.P(
+        html.H2(
             "Curve Cache Monitor",
-            className="pika-section",
+            className="pika-section mb-2 text-info fw-bold",
             style={
-                "fontSize": "1.5rem",
-                "fontWeight": "bold",
-                "color": "cyan",
+                "fontSize": "1.75rem",
                 "marginTop": "20px",
             },
         ),
@@ -388,7 +386,7 @@ def trigger_fetch(n_clicks):
 
 
 @app.callback(
-    Output("monitor-fetch-status", "children"),
+    Output("monitor-fetch-status", "children", allow_duplicate=True),
     Input("monitor-fetch-trigger", "data"),
     prevent_initial_call='initial_duplicate',
 )

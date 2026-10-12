@@ -44,6 +44,9 @@ FEATURE_NAMES = [
     "lagged_spread",
     "realized_vol_5d",
     "realized_vol_20d",
+    "net_liquidity_drain",
+    "mas_bill_issuance_pressure",
+    "reserve_maintenance_cycle_day",
 ]
 
 
@@ -83,18 +86,30 @@ class MicrostructureResidualPredictor(BaseEstimator, RegressorMixin):
             lagged_spread,
             obs.realized_vol_5d,
             obs.realized_vol_20d,
+            obs.net_liquidity_drain,
+            obs.mas_bill_issuance_pressure,
+            float(obs.reserve_maintenance_cycle_day),
         ], dtype=np.float64)
         return feat.reshape(1, -1)
 
     def fit(self, X: pd.DataFrame, y: pd.Series) -> MicrostructureResidualPredictor:
         """
         Fit LightGBM model with economic monotonic constraints where appropriate:
-        - liquidity_metric: -1 (higher liquidity tightens/lowers interbank spread)
+        - liquidity_metric: -1 (higher aggregate liquidity buffer eases spread)
+        - net_liquidity_drain: +1 (MAS net drainage / withdrawal increases SORA rate spike)
+        - mas_bill_issuance_pressure: +1 (higher bill issuance settlement drains liquidity)
         - is_quarter_end: +1 (window dressing increases fixing spike)
         """
         # Monotonic constraints vector matching FEATURE_NAMES
         # (0: unconstrained, 1: positive monotonic, -1: negative monotonic)
-        monotone_constraints = [-1 if f == "liquidity_metric" else (1 if f == "is_quarter_end" else 0) for f in FEATURE_NAMES]
+        def _get_constraint(feat_name: str) -> int:
+            if feat_name == "liquidity_metric":
+                return -1
+            if feat_name in ("is_quarter_end", "net_liquidity_drain", "mas_bill_issuance_pressure"):
+                return 1
+            return 0
+
+        monotone_constraints = [_get_constraint(f) for f in FEATURE_NAMES]
         
         # Ensure input contains required columns
         missing_cols = [c for c in FEATURE_NAMES if c not in X.columns]
@@ -158,6 +173,15 @@ class MicrostructureResidualPredictor(BaseEstimator, RegressorMixin):
         # Liquidity buffer effect (e.g. HKMA Aggregate Balance < 45bn)
         if obs.liquidity_metric < 45.0 and self.benchmark_id in (BenchmarkId.HIBOR_ON, BenchmarkId.HIBOR_1M):
             residual += 0.05 * ((45.0 - obs.liquidity_metric) / 10.0)
+
+        # MAS Liquidity Operations Effect for SORA:
+        # Net drainage (SGD bn) pushes interbank rates up; net injection eases rates
+        if self.benchmark_id == BenchmarkId.SORA_ON:
+            residual += obs.net_liquidity_drain * 0.04  # ~4 bps per SGD 1bn net drain
+            residual += obs.mas_bill_issuance_pressure * 0.02
+            # Fortnightly reserve cycle end (day 9-10) reserve averaging pressure
+            if obs.reserve_maintenance_cycle_day >= 9:
+                residual += 0.03
 
         # Delta forward points pass-through (1 pip approx 0.1-0.2 bps in annualized yield)
         residual += obs.delta_forward_points_intraday * 0.005

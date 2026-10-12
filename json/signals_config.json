@@ -53,5 +53,23 @@
             "exit_z_score": 0.5
         },
         "description": "Terms of Trade fundamental signal. Goes long EM currencies experiencing positive ToT shocks (Z-score > 1.5) and closes on mean reversion."
+    },
+    "DEMARK_TD9_SPX": {
+        "strategy_type": "VolatilityRiskPremium",
+        "target_ticker": "SPX Index",
+        "params": {
+            "rolling_window": 60,
+            "z_threshold": 2.0
+        },
+        "description": ""
+    },
+    "TEST_SIGNAL": {
+        "strategy_type": "VolatilityRiskPremium",
+        "target_ticker": "SPX",
+        "params": {
+            "rolling_window": 60,
+            "z_threshold": 2.0
+        },
+        "description": ""
     }
 }

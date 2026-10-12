@@ -25,7 +25,8 @@ class BondRVEngine:
 
     def compute_z_spread(self, bond_price: float, cashflows: List[float], times: List[float], zero_rates: List[float], isin: str = None) -> float:
         """
-        Iterative calculation for Z-spread in basis points using semi-annual compounding.
+        Iterative calculation for Z-spread in basis points using QuantLib CashFlows engine
+        with institutional semi-annual compounding convention.
         """
         if bond_price is None or bond_price <= 0:
             raise ValueError("bond_price must be positive")
@@ -34,20 +35,51 @@ class BondRVEngine:
         if len(cashflows) != len(times) or len(times) != len(zero_rates):
             raise ValueError("cashflows, times, and zero_rates must have identical length")
 
-        from scipy.optimize import brentq
-        def obj(z):
-            pv = sum(cf / (1.0 + (r + z) / 2.0) ** (2.0 * t) for cf, t, r in zip(cashflows, times, zero_rates))
-            return pv - bond_price
-
         try:
-            z_sol = brentq(obj, -0.50, 0.50)
-            return float(z_sol * 10000.0)
+            import QuantLib as ql
+            val_date = ql.Date.todaysDate()
+            ql.Settings.instance().evaluation_date = val_date
+            day_counter = ql.Actual365Fixed()
+
+            ql_dates = [val_date]
+            ql_zeros = [float(zero_rates[0])]
+            for t, r in zip(times, zero_rates):
+                days = max(1, int(round(t * 365.25)))
+                ql_dates.append(val_date + days)
+                ql_zeros.append(float(r))
+
+            # Deduplicate dates if needed
+            unique_dates = []
+            unique_zeros = []
+            for d, z in zip(ql_dates, ql_zeros):
+                if not unique_dates or d > unique_dates[-1]:
+                    unique_dates.append(d)
+                    unique_zeros.append(z)
+
+            crv = ql.ZeroCurve(unique_dates, unique_zeros, day_counter, ql.NullCalendar(), ql.Linear(), ql.Compounded, ql.Semiannual)
+            leg = ql.Leg()
+            for cf, t in zip(cashflows, times):
+                days = max(1, int(round(t * 365.25)))
+                payment_date = val_date + days
+                leg.append(ql.SimpleCashFlow(float(cf), payment_date))
+
+            z_spread_dec = ql.CashFlows.zSpread(leg, crv, float(bond_price), day_counter, ql.Compounded, ql.Semiannual, False, val_date, val_date)
+            return float(z_spread_dec * 10000.0)
         except Exception:
+            from scipy.optimize import brentq
+            def obj(z):
+                pv = sum(cf / (1.0 + (r + z) / 2.0) ** (2.0 * t) for cf, t, r in zip(cashflows, times, zero_rates))
+                return pv - bond_price
+
             try:
-                z_sol = brentq(obj, -0.99, 2.0)
+                z_sol = brentq(obj, -0.50, 0.50)
                 return float(z_sol * 10000.0)
             except Exception:
-                return 0.0
+                try:
+                    z_sol = brentq(obj, -0.99, 2.0)
+                    return float(z_sol * 10000.0)
+                except Exception:
+                    return 0.0
 
     def analyze_ctd(self, futures_price: float, bonds: List[Dict], days_to_delivery: Optional[float] = 45.0) -> pd.DataFrame:
         """

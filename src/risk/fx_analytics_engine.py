@@ -317,10 +317,9 @@ class FXAnalyticsEngine(VolAnalyzer):
             return db_frame
 
         df = df_raw.reset_index()
-        if "index" in df.columns:
-            df = df.rename(columns={"index": "date"})
-        elif "trade_date" in df.columns:
-            df = df.rename(columns={"trade_date": "date"})
+        date_col = next((c for c in ["date", "datetime", "trade_date", "index", "Date"] if c in df.columns), df.columns[0])
+        if date_col != "date":
+            df = df.rename(columns={date_col: "date"})
 
         # Vectorized shaping from Wide (Tickers as columns) to Long to Pivot (Tenors as rows, Metrics as columns)
         melted = df.melt(id_vars="date", var_name="ticker", value_name="value")

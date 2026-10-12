@@ -22,18 +22,20 @@ class FuturesCurvePricer:
         """
         Fetches a real futures curve from unified DAO if available, else returns structured curve.
         """
-        base_tickers = {
-            'WTI': 'CL',
-            'Brent': 'CO',
-            'Gold': 'GC',
-            'Silver': 'SI',
-            'Copper': 'HG',
-            'Natural Gas': 'NG',
-            'Corn': 'C ',
-            'Soybeans': 'S '
-        }
-        prefix = base_tickers.get(commodity, 'GC')
-        tickers = [f"{prefix}{i} Comdty" for i in range(1, 13)]
+        # Resolve base ticker prefix via registry or canonical reference mapping
+        prefix = commodity
+        if hasattr(self._dao, "registry") and hasattr(self._dao.registry, "resolve_ticker"):
+            prefix = self._dao.registry.resolve_ticker(commodity)
+        if prefix == commodity or 'Comdty' not in prefix:
+            from src.data.access.reference import resolve_canonical_symbol
+            prefix = resolve_canonical_symbol(commodity)
+        # Handle cases where registry might return full ticker vs prefix.
+        # Logic: If registry maps 'WTI' -> 'CL1 Comdty', strip suffix for strip generation.
+        base = prefix.split(' ')[0].rstrip('1234567890')
+        if not base:
+            base = commodity.split(' ')[0].rstrip('1234567890')
+        
+        tickers = [f"{base}{i} Comdty" for i in range(1, 13)]
         
         today = datetime.date.today()
         start_d = (date or today) - datetime.timedelta(days=7)
@@ -57,11 +59,21 @@ class FuturesCurvePricer:
         ]
         if not all(np.isfinite(price) and price > 0 for price in prices):
             raise RuntimeError("Canonical futures strip contains invalid prices")
-        return pd.DataFrame({
+        latest_date = df_hist.index[-1] if not df_hist.empty else (date or today)
+        if hasattr(latest_date, 'date'):
+            asof_str = latest_date.date().isoformat()
+        elif hasattr(latest_date, 'strftime'):
+            asof_str = latest_date.strftime('%Y-%m-%d')
+        else:
+            asof_str = str(latest_date)
+
+        res_df = pd.DataFrame({
             'Contract': tickers,
             'Price': prices,
             'Month_Offset': list(range(len(tickers))),
         })
+        res_df.attrs['asof_date'] = asof_str
+        return res_df
 
     def calculate_roll_yield(
         self,

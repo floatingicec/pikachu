@@ -9,6 +9,7 @@ from __future__ import annotations
 import pandas as pd
 import datetime as dt
 import numpy as np
+import os
 
 from src.data import dao
 import talib as ta
@@ -20,6 +21,7 @@ from src.data.s_data_prep import s_data_prep as sdp
 from src.data.s_data_plot import s_data_plot as sdplot
 
 from src.core.cfg_base import (bbg_dict,wind_dict,default_csv_path,feat_dict,ta_dict,ta_input_dict)
+from src.data.access.types import DataStatus, DataUnavailableError, DataWarning
 import statsmodels.api as sm
 import scipy.stats as stats
 import copy
@@ -28,6 +30,30 @@ from typing import Optional, Union, Tuple, List, Dict, Any
 import warnings
 import logging
 logger = logging.getLogger(__name__)
+
+
+class _LegacyLoaderRemoved:
+    """Fails loudly in place of the deleted legacy loader module.
+
+    ``c_vari`` used to read prices through ``sdl`` (``src.data.s_data_load``), which was deleted in
+    commit 8c02f73 ("refactor(data): remove legacy data access paths") and must not be recreated
+    (see ``tests/data/dao/test_market_consumer_migration.py``).  The migration missed this module,
+    so every ``sdl.*`` call raised ``NameError`` inside a blanket ``except`` and callers silently
+    received an empty frame.  Any remaining caller now gets a typed availability error instead.
+    """
+
+    _MESSAGE = (
+        "c_vari legacy loader 'sdl' (src.data.s_data_load) was removed in commit 8c02f73. "
+        "Migrate this caller to the unified DAO: dao.market.history(...) / dao.datasets.load(...)."
+    )
+
+    def __getattr__(self, _item: str):
+        raise DataUnavailableError(
+            (DataWarning(code="LEGACY_LOADER_REMOVED", message=self._MESSAGE, severity="critical"),)
+        )
+
+
+sdl = _LegacyLoaderRemoved()
 
 class c_vari:
     """
@@ -42,11 +68,12 @@ class c_vari:
     # Use __slots__ to reduce memory footprint by ~40% per instance
     __slots__ = ('index', 'code', 'factor', 'market', 'source', 'members', 'days',
                  'period', 'time_end', 'time_start', 'feat_des', 'des', 'df_raw', 'df_feat',
-                 '_feat_cache', '_last_feat_key')
+                 '_feat_cache', '_last_feat_key', 'status')
     
     def __init__(self, v: Optional[Any] = None, index1: str = "X", code1: Optional[str] = None, factor1: str = "close_price", market1: str = "HK_share", source1: Optional[str] = None, period: str = 'D', p: Optional[str] = None, fld: Optional[str] = None, days1: int = 0):
         self.index=index1
         self.code=code1
+        self.status: Optional[DataStatus] = None
         self.factor=[factor1]
         self.market=market1
         self.source=source1
@@ -100,7 +127,7 @@ class c_vari:
       
     def load(self, code: str, sql: bool = True, update: bool = False, useDT: Optional[c_vari] = None, fld: Optional[str] = None) -> 'c_vari': #dt is another c vari .. extract dt of it... flds here if load wont be using bdp.
         if hasattr(code,'split'):
-            code_list = re.split('\s+|\.',code)  #whitespace or .
+            code_list = re.split(r'\s+|\.',code)  #whitespace or .
             cp=0
     
             try:
@@ -162,14 +189,15 @@ class c_vari:
                     self.des="| CSV:"+code_list[-1]
                   
             except Exception as e:
-                logger.error(f"c_vari.load : cp{cp} load error")
-                logger.error(e)
+                self.status = DataStatus.UNAVAILABLE
+                logger.error("c_vari.load : cp%s load error (%s: %s)", cp, type(e).__name__, e)
             try:
                 assert not self.df_raw.empty   
                 self.code=code
                 self.feat('pct_chg')
             except Exception as e:
-                logger.error("c_vari.load : empty df")
+                self.status = DataStatus.UNAVAILABLE
+                logger.error("c_vari.load : empty df (%s: %s)", type(e).__name__, e)
             if update:
                 if self.period=='D':
                     update_daily(code_=code,dfin_=self.df_raw,mode_='i')
@@ -180,7 +208,8 @@ class c_vari:
         return self
     
     def load_csv(self, fn: str, csv_path: str = default_csv_path) -> 'c_vari':
-        self.df_raw = sdl.load_csv(fn)
+        path = fn if os.path.isabs(fn) else os.path.join(csv_path, fn)
+        self.df_raw = pd.read_csv(path, index_col=0, parse_dates=True)
         self.source = "CSV"
         self.code=fn
         self.des="| CSV: "+fn

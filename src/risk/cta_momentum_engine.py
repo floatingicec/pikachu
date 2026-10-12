@@ -168,11 +168,21 @@ def calculate_cta_signals(df: pd.DataFrame, target_vol: float = 0.15) -> pd.Data
     })
     return res
 
-def get_cta_positioning(target_vol: float = 0.15) -> pd.DataFrame:
+_CTA_CACHE: Dict[float, pd.DataFrame] = {}
+_CTA_CACHE_TIME: float = 0.0
+
+def get_cta_positioning(target_vol: float = 0.15, force_refresh: bool = False) -> pd.DataFrame:
     """Fetch data for all CTA symbols, calculate positioning/flows, and compile latest state.
     
     Returns a DataFrame with the latest metrics per symbol.
     """
+    global _CTA_CACHE, _CTA_CACHE_TIME
+    import time
+    now = time.time()
+    cache_key = round(float(target_vol or 0.15), 4)
+    if not force_refresh and cache_key in _CTA_CACHE and (now - _CTA_CACHE_TIME) < 600.0:
+        return _CTA_CACHE[cache_key].copy()
+
     all_symbols = []
     for sym_list in CTA_UNIVERSE.values():
         all_symbols.extend(sym_list)
@@ -223,4 +233,8 @@ def get_cta_positioning(target_vol: float = 0.15) -> pd.DataFrame:
             "Expected Flow % ADV": flow_pct_adv
         })
         
-    return pd.DataFrame(latest_rows)
+    res_df = pd.DataFrame(latest_rows)
+    if not res_df.empty:
+        _CTA_CACHE[cache_key] = res_df
+        _CTA_CACHE_TIME = now
+    return res_df

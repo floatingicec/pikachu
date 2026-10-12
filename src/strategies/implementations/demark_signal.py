@@ -19,7 +19,7 @@ def load_ohlc_series(asset: str, days: int = 300) -> Optional[pd.DataFrame]:
         fields=("high_price", "low_price", "close_price"),
     )
     
-    if result.status != DataStatus.AVAILABLE:
+    if result.status not in (DataStatus.VALID, getattr(DataStatus, "AVAILABLE", None)):
         logger.warning(f"Data unavailable for asset {asset} (ticker: {ticker})")
         return None
         

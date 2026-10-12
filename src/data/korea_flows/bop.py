@@ -123,10 +123,28 @@ SEED_KOSPI_FOREIGN_HOLDINGS = [
 ]
 
 
+SEED_CUSTOMS_FLASH = [
+    # 2026 High-Frequency Exporter Flash Releases (Unit: Mio USD)
+    {"report_date": "2026-07-10", "period": "7/10/2026", "period_type": "10D", "total_export_usd_mn": 17745.0, "semiconductor_usd_mn": 4210.0, "total_import_usd_mn": 19702.0, "trade_balance_usd_mn": -1957.0},
+    {"report_date": "2026-07-20", "period": "7/20/2026", "period_type": "20D", "total_export_usd_mn": 37820.0, "semiconductor_usd_mn": 8450.0, "total_import_usd_mn": 38910.0, "trade_balance_usd_mn": -1090.0},
+    {"report_date": "2026-07-31", "period": "7/31/2026", "period_type": "M", "total_export_usd_mn": 57490.0, "semiconductor_usd_mn": 11210.0, "total_import_usd_mn": 53880.0, "trade_balance_usd_mn": 3610.0},
+    {"report_date": "2026-08-10", "period": "8/10/2026", "period_type": "10D", "total_export_usd_mn": 15420.0, "semiconductor_usd_mn": 3480.0, "total_import_usd_mn": 18450.0, "trade_balance_usd_mn": -3030.0},
+    {"report_date": "2026-08-20", "period": "8/20/2026", "period_type": "20D", "total_export_usd_mn": 35680.0, "semiconductor_usd_mn": 7920.0, "total_import_usd_mn": 37120.0, "trade_balance_usd_mn": -1440.0},
+    {"report_date": "2026-08-31", "period": "8/31/2026", "period_type": "M", "total_export_usd_mn": 57900.0, "semiconductor_usd_mn": 11880.0, "total_import_usd_mn": 54080.0, "trade_balance_usd_mn": 3820.0},
+    {"report_date": "2026-09-10", "period": "9/10/2026", "period_type": "10D", "total_export_usd_mn": 18580.0, "semiconductor_usd_mn": 4320.0, "total_import_usd_mn": 18420.0, "trade_balance_usd_mn": 160.0},
+    {"report_date": "2026-09-20", "period": "9/20/2026", "period_type": "20D", "total_export_usd_mn": 35910.0, "semiconductor_usd_mn": 8210.0, "total_import_usd_mn": 34880.0, "trade_balance_usd_mn": 1030.0},
+    {"report_date": "2026-09-30", "period": "9/30/2026", "period_type": "M", "total_export_usd_mn": 58770.0, "semiconductor_usd_mn": 13600.0, "total_import_usd_mn": 52110.0, "trade_balance_usd_mn": 6660.0},
+    {"report_date": "2026-10-10", "period": "10/10/2026", "period_type": "10D", "total_export_usd_mn": 15310.0, "semiconductor_usd_mn": 3710.0, "total_import_usd_mn": 17450.0, "trade_balance_usd_mn": -2140.0},
+]
+
+
+from src.data.korea_flows.cache import get_duckdb_connection
+
+
 def init_bop_tables() -> None:
     """Initialize DuckDB tables and populate baseline seed data if missing."""
     KOREA_FLOWS_DB.parent.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(str(KOREA_FLOWS_DB))
+    con = get_duckdb_connection()
     try:
         # 1. Current Account
         con.execute("""
@@ -171,6 +189,18 @@ def init_bop_tables() -> None:
                 holding_ratio_pct DOUBLE
             )
         """)
+        # 5. Korea Customs High-Frequency Exporter Flash (10D / 20D / M)
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS kcs_customs_trade_flash (
+                report_date DATE PRIMARY KEY,
+                period VARCHAR,
+                period_type VARCHAR,
+                total_export_usd_mn DOUBLE,
+                semiconductor_usd_mn DOUBLE,
+                total_import_usd_mn DOUBLE,
+                trade_balance_usd_mn DOUBLE
+            )
+        """)
 
         # Seed Current Account if empty
         count = con.execute("SELECT count(*) FROM bok_bop_current_account").fetchone()[0]
@@ -202,6 +232,13 @@ def init_bop_tables() -> None:
             con.register("df_khold", df_khold)
             con.execute("INSERT INTO krx_kospi_foreign_holdings SELECT * FROM df_khold")
 
+        # Seed Customs Trade Flash if empty
+        count = con.execute("SELECT count(*) FROM kcs_customs_trade_flash").fetchone()[0]
+        if count == 0:
+            df_customs = pd.DataFrame(SEED_CUSTOMS_FLASH)
+            con.register("df_customs", df_customs)
+            con.execute("INSERT INTO kcs_customs_trade_flash SELECT * FROM df_customs")
+
     finally:
         con.close()
 
@@ -209,7 +246,7 @@ def init_bop_tables() -> None:
 def load_bop_current_account(force: bool = False) -> pd.DataFrame:
     """Load BOK Current Account monthly observations."""
     init_bop_tables()
-    con = duckdb.connect(str(KOREA_FLOWS_DB), read_only=True)
+    con = get_duckdb_connection()
     try:
         df = con.execute("SELECT * FROM bok_bop_current_account ORDER BY report_date").fetchdf()
         return df
@@ -220,7 +257,7 @@ def load_bop_current_account(force: bool = False) -> pd.DataFrame:
 def load_nps_overseas_investment(force: bool = False) -> pd.DataFrame:
     """Load NPS overseas equity and debt flow observations."""
     init_bop_tables()
-    con = duckdb.connect(str(KOREA_FLOWS_DB), read_only=True)
+    con = get_duckdb_connection()
     try:
         df = con.execute("SELECT * FROM nps_overseas_investment ORDER BY report_date").fetchdf()
         return df
@@ -231,7 +268,7 @@ def load_nps_overseas_investment(force: bool = False) -> pd.DataFrame:
 def load_household_overseas_investment(force: bool = False) -> pd.DataFrame:
     """Load Household overseas investment monthly observations."""
     init_bop_tables()
-    con = duckdb.connect(str(KOREA_FLOWS_DB), read_only=True)
+    con = get_duckdb_connection()
     try:
         df = con.execute("SELECT * FROM household_overseas_investment ORDER BY report_date").fetchdf()
         return df
@@ -242,9 +279,20 @@ def load_household_overseas_investment(force: bool = False) -> pd.DataFrame:
 def load_kospi_foreign_holdings(force: bool = False) -> pd.DataFrame:
     """Load Foreign KOSPI holdings and holding ratios."""
     init_bop_tables()
-    con = duckdb.connect(str(KOREA_FLOWS_DB), read_only=True)
+    con = get_duckdb_connection()
     try:
         df = con.execute("SELECT * FROM krx_kospi_foreign_holdings ORDER BY report_date").fetchdf()
+        return df
+    finally:
+        con.close()
+
+
+def load_customs_trade_flash(force: bool = False) -> pd.DataFrame:
+    """Load Korea Customs 10D / 20D / Monthly high-frequency trade & exporter flash."""
+    init_bop_tables()
+    con = get_duckdb_connection()
+    try:
+        df = con.execute("SELECT * FROM kcs_customs_trade_flash ORDER BY report_date").fetchdf()
         return df
     finally:
         con.close()
@@ -257,11 +305,13 @@ def sync_all_bop_data(force: bool = False) -> Dict[str, Any]:
     nps = load_nps_overseas_investment(force=force)
     hh = load_household_overseas_investment(force=force)
     khold = load_kospi_foreign_holdings(force=force)
+    customs = load_customs_trade_flash(force=force)
     return {
         "status": "SUCCESS",
         "current_account_rows": len(ca),
         "nps_rows": len(nps),
         "household_rows": len(hh),
         "kospi_holdings_rows": len(khold),
+        "customs_flash_rows": len(customs),
         "as_of": date.today().strftime("%Y-%m-%d"),
     }

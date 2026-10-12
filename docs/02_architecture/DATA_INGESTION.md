@@ -1,8 +1,8 @@
 # Data Ingestion & Market Feed Dictionary
 ## Pikachu Quantitative Analytics Platform
 
-**Document Version:** 2.0.0  
-**Scope:** Canonical Data Ingestion, Feeds, Schedules, Fallback Priorities, and Schema Contracts
+**Document Version:** 2.2.0  
+**Scope:** Canonical Data Ingestion, Feeds, Schedules, Fallback Priorities, Dual Storage Dialects, and Schema Contracts
 
 ---
 
@@ -22,9 +22,9 @@ Pikachu enforces a strict **DAO-First & Transparency-of-Failure** regime.
             ┌──────────────────┴──────────────────┐
             ▼                                     ▼
  1. Live Operational Store               2. Analytical Parquet Store
-    MariaDB / Canonical DB                  data/parquet/*.parquet
-    (High-frequency, daily close,           (Offline read-only snapshots)
-     forward points, live trades)                         │
+    Dual Storage Engine:                    data/parquet/*.parquet
+    • MariaDB (Production Cluster)          (PyArrow Pushdown Filtering)
+    • SQLite (Local Standalone Fallback)                  │
             │                                     │
             └──────────────────┬──────────────────┘
                                │
@@ -34,6 +34,22 @@ Pikachu enforces a strict **DAO-First & Transparency-of-Failure** regime.
     Bloomberg API (blpapi / xbbg)          DataStatus.UNAVAILABLE
     Wind / KRX SEIBRO / BOT / PBOC         (Surfaces actionable UI alert)
 ```
+
+### 1.1 Dual Storage Engine Architecture (`MariaDBMarketStore`)
+The storage abstraction layer in [`src/data/access/storage/mariadb.py`](file:///u:/PythonN/src/data/access/storage/mariadb.py) operates interchangeably across two database engines without client code changes:
+1. **Production Engine (MariaDB 10.11+)**: Deployed on Synology NAS (`Hanazono: 192.168.8.113:3307`, schema `pikachu_v2`), using native MariaDB C-connector driver (`mariadb+mariadbconnector://`). Employs composite indexes (`idx_symbol_date_field`), page compression, and staging tables.
+2. **Zero-Config Standalone Engine (SQLite 3)**: Automatically activated in local/offline environments (`data/db/market.db` via `sqlite:///{path}`).
+
+#### Engine Dialect Compatibility Standards:
+- **Dialect Detection**: Handled dynamically via `engine.dialect.name`.
+- **Primary Key Binding**: In MariaDB, rows use auto-increment integer `id`. In SQLite, standard tables omit synthetic IDs and use SQLite's 64-bit internal `rowid`. Staging joins bind dynamically:
+  ```python
+  id_col = "rowid" if dialect == "sqlite" else "id"
+  ```
+- **Staging Table Portability**:
+  - Temporary staging tables are dropped safely with `DROP TABLE IF EXISTS staging_dp` prior to creation.
+  - Queries omit schema qualifiers (e.g. `staging_dp` instead of `pikachu_v2.staging_dp`), enabling identical SQL execution on both engines.
+- **Automated Schema Provisioning**: When running on SQLite, `_ensure_sqlite_tables()` auto-creates missing target tables (`daily_prices`, `fx_forwards`, `ir_curves`) and corresponding composite indexes on engine initialization.
 
 ---
 
@@ -79,6 +95,20 @@ Pikachu enforces a strict **DAO-First & Transparency-of-Failure** regime.
 ### 2.5 `macro_data` & `macro_scores`
 - **Description**: Macroeconomic indicators (CPI, M2, Retail Sales, Industrial Production, FAI) and institutional multi-factor scores (Current Account, Growth, FCI, Governance, Terms of Trade).
 
+### 2.6 Analytical Parquet Storage & PyArrow Pushdown Filtering
+- **File Location**: `data/parquet/daily_prices.parquet` (and related partitioned datasets).
+- **High-Performance Pushdown**: Replaces random DuckDB disk seeks over SMB/network volumes with sequential PyArrow partition scanning.
+- **Strict Date Type Contract**:
+  - The `trade_date` column in Parquet is stored as `date32[day]`.
+  - Pushdown filter predicates passed to `dataset.to_table(filter=...)` MUST use Python `datetime.date` objects.
+  ```python
+  import datetime
+  start_dt = datetime.date(2020, 1, 1)  # MUST be datetime.date, NOT str or pd.Timestamp
+  filters = [('symbol', 'in', requested_symbols), ('trade_date', '>=', start_dt)]
+  table = dataset.to_table(columns=['trade_date', 'symbol', 'close'], filter=filters)
+  ```
+  Passing string dates (`"2020-01-01"`) triggers `pyarrow.lib.ArrowNotImplementedError: Function 'greater_equal' has no kernel matching input types`.
+
 ---
 
 ## 3. Ingestion Execution & Tools
@@ -93,6 +123,16 @@ python run_ingestion.py --mode live
 python scripts/live_market_ingest.py
 python scripts/ingest_korea_flows_fleet.py
 python scripts/update_all_cb_snapshots.py
+```
+
+### Storage & Dialect Verification Suite
+Execute automated regression test suites to verify dual-engine compatibility:
+```bash
+# Verify MariaDB and SQLite dual-engine storage dialect neutrality
+pytest tests/data/dao/test_storage.py -v
+
+# Verify DAO remediation and fallback regression resilience
+pytest tests/dashboard/test_dao_remediation_regression.py -v
 ```
 
 ### Dashboard Ingestion Hub

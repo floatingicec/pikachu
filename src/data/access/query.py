@@ -246,6 +246,29 @@ class QueryCoordinator:
                     f"No refresh contract is registered for {request.dataset_id}."
                 ),
             )
+        if request.dataset_id == "equity.korea.flows":
+            try:
+                from src.data.korea_flows.sync import sync_korea_flows
+                sync_res = sync_korea_flows(force=request.force)
+                return RefreshJobResult(
+                    job_id=job_id,
+                    dataset_id=request.dataset_id,
+                    status="SUCCESS",
+                    started_at=started_at,
+                    completed_at=self._now(),
+                    records_updated=len(sync_res.get("synced_dates", [])),
+                    message=f"Korea flows synchronized successfully through {sync_res.get('latest_date')}.",
+                )
+            except Exception as exc:
+                return RefreshJobResult(
+                    job_id=job_id,
+                    dataset_id=request.dataset_id,
+                    status="FAILED",
+                    started_at=started_at,
+                    completed_at=self._now(),
+                    message=f"Failed to synchronize Korea flows: {exc}",
+                )
+
         symbols = request.symbols
         if not symbols:
             return RefreshJobResult(

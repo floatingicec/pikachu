@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 import json
 import logging
 import datetime as dt
@@ -6,7 +7,7 @@ import pandas as pd
 from sqlalchemy import create_engine, text
 import math
 
-sys.path.insert(0, 'U:/PythonN')
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import src.core.api_bloomberg as bw
 
 logging.basicConfig(level=logging.INFO, format='%(message)s')
@@ -17,11 +18,15 @@ def chunked_list(lst, chunk_size):
         yield lst[i:i + chunk_size]
 
 def fetch_and_update_v2():
-    engine = create_engine('mysql+pymysql://Dbuser:Dbpw!23456@nas-cy:3307/pikachu_v2')
+    from src.data import dao
+    comps = dao._get_components()
+    engine = comps.query._canonical_store.engine
     
     # 1. Load the new universes
     try:
-        with open(r"U:\PythonN\json\universes.json", "r") as f:
+        from pathlib import Path
+        uni_path = Path(__file__).resolve().parent.parent / "json" / "universes.json"
+        with open(uni_path, "r") as f:
             universes = json.load(f)
     except Exception as e:
         print(f"Error loading universes.json: {e}")

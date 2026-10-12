@@ -28,6 +28,38 @@ from .pnl_vector import (
 )
 
 
+def align_business_date(date_val: Union[datetime, Any], convention: str = "following") -> tuple:
+    """
+    Align a requested date to the nearest business day.
+    
+    If date_val falls on a weekend (Saturday or Sunday), rolls forward (following)
+    or backward (preceding) to a valid business day.
+    
+    Returns:
+        tuple: (aligned_date, was_rolled: bool)
+    """
+    import datetime as dt
+    if isinstance(date_val, datetime):
+        d = date_val.date()
+    elif isinstance(date_val, dt.date):
+        d = date_val
+    else:
+        return date_val, False
+
+    weekday = d.weekday()  # Monday=0, Sunday=6
+    if weekday < 5:
+        return d, False
+
+    if convention == "following":
+        days_to_add = 7 - weekday
+        aligned = d + dt.timedelta(days=days_to_add)
+    else:
+        days_to_sub = weekday - 4
+        aligned = d - dt.timedelta(days=days_to_sub)
+
+    return aligned, True
+
+
 @dataclass
 class BacktestResult:
     """

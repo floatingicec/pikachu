@@ -113,7 +113,7 @@ def _create_bnp_signals_layout():
 
 def layout():
     return dbc.Container([
-        html.H2("🌐 Cross-Asset Analytics", className="mb-4 text-primary"),
+        html.H2("🌐 Cross-Asset Correlation & Analytics", className="mb-4 text-primary"),
         html.P("Risk Regimes, CIP Basis Monitor, FX Correlation & Funding Stress Proxies", className="lead text-muted"),
         
         dbc.Tabs(
@@ -242,7 +242,7 @@ def compute_regime(n_clicks):
 @callback(
     Output("cip-output-container", "children"),
     Input("compute-cip-btn", "n_clicks"),
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def compute_cip(n_clicks):
     try:
@@ -309,7 +309,7 @@ def compute_cip(n_clicks):
 @callback(
     Output("funding-stress-output-container", "children"),
     Input("load-funding-stress-btn", "n_clicks"),
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def compute_funding_stress(n_clicks):
     try:
@@ -394,7 +394,7 @@ def compute_funding_stress(n_clicks):
     Input("run-marfa-btn", "n_clicks"),
     State("marfa-lookback", "value"),
     State("marfa-components", "value"),
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def compute_marfa(n_clicks, lookback, components):
     try:
@@ -444,7 +444,7 @@ def compute_marfa(n_clicks, lookback, components):
 @callback(
     Output("bnp-output-container", "children"),
     Input("compute-bnp-btn", "n_clicks"),
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def compute_bnp(n_clicks):
     try:
@@ -494,7 +494,7 @@ def compute_bnp(n_clicks):
     Output("rv-output-container", "children"),
     Input("compute-rv-btn", "n_clicks"),
     [State("rv-asset1", "value"), State("rv-asset2", "value"), State("rv-lookback", "value")],
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def compute_rv_pair(n_clicks, asset1, asset2, lookback):
     try:

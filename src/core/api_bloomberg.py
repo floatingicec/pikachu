@@ -261,24 +261,28 @@ def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
         try:
             ovr_kwargs = _format_overrides_for_xbbg(overrides)
             res = blp.bdp(tickers=tickers, flds=field, **ovr_kwargs)
-            if res is not None and not res.empty:
-                # If xbbg returns long format (ticker, field, value)
-                if isinstance(res, pd.DataFrame) and {"ticker", "field", "value"}.issubset(res.columns):
-                    r = res.pivot(index="ticker", columns="field", values="value")
-                    r = r.reindex(index=tickers, columns=field)
-                    r.index.name = "ticker"
-                    r.columns.name = "field"
-                    if len(r.columns) > 1:
-                        r = r[field_]
-                    if len(field_) == 1 and "value" not in r.columns:
-                        r["value"] = r.iloc[:, 0]
-                    return r
-                # If xbbg already pivoted to DataFrame (index=tickers, columns=fields)
-                elif isinstance(res, pd.DataFrame):
-                    r = res.reindex(index=tickers)
-                    if len(field_) == 1 and "value" not in r.columns and len(r.columns) > 0:
-                        r["value"] = r.iloc[:, 0]
-                    return r
+            if res is not None:
+                # In modern xbbg versions, results are returned wrapped in narwhals.stable.v1.DataFrame
+                if hasattr(res, "to_pandas"):
+                    res = res.to_pandas()
+                if not getattr(res, "empty", True):
+                    # If xbbg returns long format (ticker, field, value)
+                    if isinstance(res, pd.DataFrame) and {"ticker", "field", "value"}.issubset(res.columns):
+                        r = res.pivot(index="ticker", columns="field", values="value")
+                        r = r.reindex(index=tickers, columns=field)
+                        r.index.name = "ticker"
+                        r.columns.name = "field"
+                        if len(r.columns) > 1:
+                            r = r[field_]
+                        if len(field_) == 1 and "value" not in r.columns:
+                            r["value"] = r.iloc[:, 0]
+                        return r
+                    # If xbbg already pivoted to DataFrame (index=tickers, columns=fields)
+                    elif isinstance(res, pd.DataFrame):
+                        r = res.reindex(index=tickers)
+                        if len(field_) == 1 and "value" not in r.columns and len(r.columns) > 0:
+                            r["value"] = r.iloc[:, 0]
+                        return r
         except Exception as e:
             logger.debug(f"xbbg bdp attempt failed, falling back to pdblp/con: {e}")
             if raise_errors and not HAS_BLP:
@@ -347,16 +351,20 @@ def bdh(tickers_,field,date1=None,date2=None,dates=None,overrides=None,elements=
                 end_date=e_dt,
                 **ovr_kwargs,
             )
-            if res is not None and not res.empty:
-                if isinstance(res, pd.DataFrame) and {"ticker", "field", "value"}.issubset(res.columns):
-                    date_col = "date" if "date" in res.columns else res.columns[0]
-                    res[date_col] = pd.to_datetime(res[date_col])
-                    pivoted = res.pivot(index=date_col, columns=["ticker", "field"], values="value")
-                    shaped = _shape_legacy_bdh_response(pivoted, tickers_, field, dates=dates)
-                    return shaped
-                elif isinstance(res, pd.DataFrame):
-                    shaped = _shape_legacy_bdh_response(res, tickers_, field, dates=dates)
-                    return shaped
+            if res is not None:
+                # In modern xbbg versions, results are returned wrapped in narwhals.stable.v1.DataFrame
+                if hasattr(res, "to_pandas"):
+                    res = res.to_pandas()
+                if not getattr(res, "empty", True):
+                    if isinstance(res, pd.DataFrame) and {"ticker", "field", "value"}.issubset(res.columns):
+                        date_col = "date" if "date" in res.columns else res.columns[0]
+                        res[date_col] = pd.to_datetime(res[date_col])
+                        pivoted = res.pivot(index=date_col, columns=["ticker", "field"], values="value")
+                        shaped = _shape_legacy_bdh_response(pivoted, tickers_, field, dates=dates)
+                        return shaped
+                    elif isinstance(res, pd.DataFrame):
+                        shaped = _shape_legacy_bdh_response(res, tickers_, field, dates=dates)
+                        return shaped
         except Exception as e:
             logger.debug(f"xbbg bdh attempt failed, falling back to legacy client: {e}")
             if raise_errors and not HAS_BLP:

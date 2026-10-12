@@ -97,17 +97,15 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
             calendar=ql.HongKong(),
             day_counter=ql.Actual365Fixed(),
             settlement_days=2,
-            frequency=ql.Semiannual,
+            frequency=ql.Quarterly,
             convention=ql.ModifiedFollowing,
             eom=True,
             deposit_tickers={
-                "ON": "HKDRONDF", "TN": "HKDRTNTF", "1W": "HKD1WDF",
-                "1M": "HKD1MDF", "3M": "HKD3MDF", "6M": "HKD6MDF", "12M": "HKD12MDF"
+                "1M": "HIHD01M Index", "3M": "HIHD03M Index", "6M": "HIHD06M Index", "12M": "HIHD12M Index"
             },
             swap_tickers={
-                "1Y": "HKD1YS", "2Y": "HKD2YS", "3Y": "HKD3YS",
-                "5Y": "HKD5YS", "7Y": "HKD7YS", "10Y": "HKD10YS",
-                "15Y": "HKD15YS", "20Y": "HKD20YS", "30Y": "HKD30YS"
+                "1Y": "HDSW1 Curncy", "2Y": "HDSW2 Curncy", "3Y": "HDSW3 Curncy",
+                "4Y": "HDSW4 Curncy", "5Y": "HDSW5 Curncy", "7Y": "HDSW7 Curncy", "10Y": "HDSW10 Curncy"
             },
         ),
         Currency.USD: CurrencyConfig(
@@ -115,17 +113,16 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
             calendar=ql.UnitedStates(ql.UnitedStates.NYSE),
             day_counter=ql.Actual360(),
             settlement_days=2,
-            frequency=ql.Semiannual,
+            frequency=ql.Annual,
             convention=ql.ModifiedFollowing,
             eom=True,
             deposit_tickers={
-                "ON": "USD0001W", "1M": "USD0001M", "2M": "USD0002M",
-                "3M": "USD0003M", "6M": "USD0006M", "12M": "USD0012M"
+                "ON": "SOFRRATE Index", "3M": "US0003M Index"
             },
             swap_tickers={
-                "1Y": "USDSRI1Y", "2Y": "USDSRI2Y", "3Y": "USDSRI3Y",
-                "5Y": "USDSRI5Y", "7Y": "USDSRI7Y", "10Y": "USDSRI10Y",
-                "15Y": "USDSRI15Y", "20Y": "USDSRI20Y", "30Y": "USDSRI30Y"
+                "1Y": "USOSFR1 Curncy", "2Y": "USOSFR2 Curncy", "3Y": "USOSFR3 Curncy",
+                "5Y": "USOSFR5 Curncy", "7Y": "USOSFR7 Curncy", "10Y": "USOSFR10 Curncy",
+                "30Y": "USOSFR30 Curncy"
             },
         ),
         Currency.CNH: CurrencyConfig(
@@ -133,16 +130,13 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
             calendar=ql.China(ql.China.IB),
             day_counter=ql.Actual365Fixed(),
             settlement_days=2,
-            frequency=ql.Annual,
+            frequency=ql.Quarterly,
             convention=ql.ModifiedFollowing,
             eom=True,
-            deposit_tickers={
-                "ON": "CNHRDON", "1W": "CNH1WDF", "1M": "CNH1MDF",
-                "3M": "CNH3MDF", "6M": "CNH6MDF", "12M": "CNH12MDF"
-            },
+            deposit_tickers={},
             swap_tickers={
-                "1Y": "CNH1YS", "2Y": "CNH2YS", "3Y": "CNH3YS",
-                "5Y": "CNH5YS", "7Y": "CNH7YS", "10Y": "CNH10YS"
+                "1Y": "CCSWNI1 Curncy", "2Y": "CCSWNI2 Curncy", "3Y": "CCSWNI3 Curncy",
+                "5Y": "CCSWNI5 Curncy", "7Y": "CCSWNI7 Curncy", "10Y": "CCSWNI10 Curncy"
             },
         ),
         Currency.EUR: CurrencyConfig(
@@ -154,13 +148,12 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
             convention=ql.ModifiedFollowing,
             eom=True,
             deposit_tickers={
-                "1W": "EUR001W", "1M": "EUR001M", "3M": "EUR003M",
-                "6M": "EUR006M", "12M": "EUR012M"
+                "ON": "ESTRON Index", "3M": "EUR003M Index", "6M": "EUR006M Index"
             },
             swap_tickers={
-                "1Y": "EURIBOR1Y", "2Y": "EURIBOR2Y", "3Y": "EURIBOR3Y",
-                "5Y": "EURIBOR5Y", "7Y": "EURIBOR7Y", "10Y": "EURIBOR10Y",
-                "15Y": "EURIBOR15Y", "20Y": "EURIBOR20Y", "30Y": "EURIBOR30Y"
+                "1Y": "EUSA1 Curncy", "2Y": "EUSA2 Curncy", "3Y": "EUSA3 Curncy",
+                "5Y": "EUSA5 Curncy", "7Y": "EUSA7 Curncy", "10Y": "EUSA10 Curncy",
+                "30Y": "EUSA30 Curncy"
             },
         ),
         Currency.SGD: CurrencyConfig(
@@ -168,34 +161,67 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
             calendar=ql.Singapore(),
             day_counter=ql.Actual365Fixed(),
             settlement_days=2,
-            frequency=ql.Semiannual,
+            frequency=ql.Annual,
             convention=ql.ModifiedFollowing,
             eom=True,
             deposit_tickers={
-                "1M": "SGD1M", "3M": "SGD3M", "6M": "SGD6M", "12M": "SGD12M"
+                "ON": "SIBCSORA Index"
             },
             swap_tickers={
-                "1Y": "SGD1YS", "2Y": "SGD2YS", "3Y": "SGD3YS",
-                "5Y": "SGD5YS", "7Y": "SGD7YS", "10Y": "SGD10YS",
-                "15Y": "SGD15YS", "20Y": "SGD20YS"
+                "1Y": "SDSOA1 Curncy", "2Y": "SDSOA2 Curncy", "3Y": "SDSOA3 Curncy",
+                "5Y": "SDSOA5 Curncy", "7Y": "SDSOA7 Curncy", "10Y": "SDSOA10 Curncy",
+                "20Y": "SDSOA20 Curncy", "30Y": "SDSOA30 Curncy"
             },
         ),
         Currency.KRW: CurrencyConfig(
             currency=Currency.KRW,
             calendar=ql.SouthKorea(ql.SouthKorea.Settlement),
             day_counter=ql.Actual365Fixed(),
+            settlement_days=1,
+            frequency=ql.Quarterly,
+            convention=ql.ModifiedFollowing,
+            eom=True,
+            deposit_tickers={
+                "3M": "KWCDC Index"
+            },
+            swap_tickers={
+                "6M": "KWSWOF Curncy", "9M": "KWSWOI Curncy", "1Y": "KWSWO1 Curncy",
+                "2Y": "KWSWO2 Curncy", "3Y": "KWSWO3 Curncy", "5Y": "KWSWO5 Curncy",
+                "10Y": "KWSWO10 Curncy"
+            },
+        ),
+        Currency.JPY: CurrencyConfig(
+            currency=Currency.JPY,
+            calendar=ql.Japan(),
+            day_counter=ql.Actual365Fixed(),
             settlement_days=2,
             frequency=ql.Annual,
             convention=ql.ModifiedFollowing,
             eom=True,
             deposit_tickers={
-                "ON": "KWCDON", "1W": "KWCD1W", "1M": "KWCD1M",
-                "3M": "KWCD3M", "6M": "KWCD6M", "12M": "KWCD12M"
+                "ON": "MUTSCALM Index"
             },
             swap_tickers={
-                "1Y": "KWCD1YS", "2Y": "KWCD2YS", "3Y": "KWCD3YS",
-                "5Y": "KWCD5YS", "7Y": "KWCD7YS", "10Y": "KWCD10YS",
-                "15Y": "KWCD15YS", "20Y": "KWCD20YS"
+                "1Y": "JYSO1 Curncy", "2Y": "JYSO2 Curncy", "3Y": "JYSO3 Curncy",
+                "5Y": "JYSO5 Curncy", "7Y": "JYSO7 Curncy", "10Y": "JYSO10 Curncy",
+                "20Y": "JYSO20 Curncy", "30Y": "JYSO30 Curncy"
+            },
+        ),
+        Currency.GBP: CurrencyConfig(
+            currency=Currency.GBP,
+            calendar=ql.UnitedKingdom(),
+            day_counter=ql.Actual365Fixed(),
+            settlement_days=0,
+            frequency=ql.Annual,
+            convention=ql.ModifiedFollowing,
+            eom=True,
+            deposit_tickers={
+                "ON": "SONIO/N Index"
+            },
+            swap_tickers={
+                "1Y": "BPSWS1 Curncy", "2Y": "BPSWS2 Curncy", "3Y": "BPSWS3 Curncy",
+                "5Y": "BPSWS5 Curncy", "7Y": "BPSWS7 Curncy", "10Y": "BPSWS10 Curncy",
+                "30Y": "BPSWS30 Curncy"
             },
         ),
     }
@@ -713,7 +739,8 @@ class IRCurve:
                 val_date_ql, helpers, self.config.day_counter
             )
         elif interpolate == "cubic":
-            self._curve = ql.PiecewiseCubicDiscount(
+            cubic_cls = getattr(ql, "PiecewiseNaturalLogCubicDiscount", getattr(ql, "PiecewiseCubicZero", ql.PiecewiseLogCubicDiscount))
+            self._curve = cubic_cls(
                 val_date_ql, helpers, self.config.day_counter
             )
         else:

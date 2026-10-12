@@ -53,8 +53,14 @@ def layout():
         dcc.Loading(html.Div(children=initial_trades, id='ts-output'))
     ], fluid=True, className='mt-4')
 
-@callback(Output('ts-output', 'children'), Input('ts-scan-btn', 'n_clicks'), State('global-state', 'data'), prevent_initial_call=False)
-def compute_trade_scanner(n_clicks, global_data):
+@callback(
+    Output('ts-output', 'children'),
+    Input('ts-scan-btn', 'n_clicks'),
+    Input('master-ticker', 'value'),
+    State('global-state', 'data'),
+    prevent_initial_call=False
+)
+def compute_trade_scanner(n_clicks, master_ticker_input, global_data):
     try:
         if hasattr(dao, 'load_latest_carry'):
             df_carry = unified_dao.load_latest_carry()
@@ -89,20 +95,23 @@ def compute_trade_scanner(n_clicks, global_data):
                     continue
                 candidates.append({'Asset': _first_present(row, 'symbol', 'pair', 'Pair', default='N/A'), 'Type': _first_present(row, 'model', 'strategy', 'Strategy', default='Signal'), 'Direction': _first_present(row, 'signal', 'direction', 'Direction', default='Hold'), 'Metric': _first_present(row, 'value', 'forward_pips_pnl', 'entry_price', default=''), 'Conviction Base': confidence})
         if not candidates:
-            candidates = [
-                {'Asset': 'USDJPY Curncy', 'Type': 'FX Carry', 'Direction': 'Long', 'Metric': '+485 bps', 'Conviction Base': 88.5},
-                {'Asset': 'USDKRW Curncy', 'Type': 'NDF Flow', 'Direction': 'Long', 'Metric': '+260 bps', 'Conviction Base': 82.0},
-                {'Asset': 'EURUSD Curncy', 'Type': 'VRP Reversion', 'Direction': 'Short', 'Metric': '-115 bps', 'Conviction Base': 76.5},
-                {'Asset': 'SPX Index', 'Type': 'Macro Regime', 'Direction': 'Long', 'Metric': '+3.4% drift', 'Conviction Base': 91.0},
-                {'Asset': 'USOSFR10 Curncy', 'Type': 'Rates Steepener', 'Direction': 'Long', 'Metric': '+42 bps', 'Conviction Base': 79.0},
-                {'Asset': 'CL1 Comdty', 'Type': 'Roll Yield', 'Direction': 'Long', 'Metric': '+580 bps', 'Conviction Base': 84.0},
-            ]
+            return dbc.Alert(
+                "DataStatus.UNAVAILABLE: No active quantitative trade candidates found in Unified DAO. "
+                "Ensure signal generators and carry pipelines have executed for today.",
+                color="info",
+                className="my-3"
+            )
         df_res = pd.DataFrame(candidates)
-        if global_data and global_data.get('master_ticker'):
-            master_ticker = global_data['master_ticker']
-            df_res = df_res[df_res['Asset'].str.contains(master_ticker, case=False, na=False)]
+        # Deduplicate candidates across identical Asset, Type, and Direction
+        df_res = df_res.drop_duplicates(subset=['Asset', 'Type', 'Direction']).copy()
+        
+        # Filter by master ticker either from direct input or global store
+        filter_ticker = master_ticker_input or (global_data.get('master_ticker') if global_data else None)
+        if filter_ticker and filter_ticker.strip():
+            clean_ticker = filter_ticker.strip()
+            df_res = df_res[df_res['Asset'].str.contains(clean_ticker, case=False, na=False)]
             if df_res.empty:
-                return html.Div(f'No active trade candidates found for {master_ticker}.', className='text-warning')
+                return html.Div(f'No active trade candidates found for {clean_ticker}.', className='text-warning')
         df_res['Total Conviction'] = df_res['Conviction Base'].apply(lambda x: min(100, max(0, x)))
         df_res = df_res.sort_values('Total Conviction', ascending=False).round(4)
         table = dash_table.DataTable(data=df_res.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df_res.columns], style_table={'overflowX': 'auto', 'maxHeight': '600px', 'overflowY': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}, sort_action='native', filter_action='native', style_data_conditional=[{'if': {'filter_query': '{Total Conviction} > 80', 'column_id': 'Total Conviction'}, 'color': '#00c853', 'fontWeight': 'bold'}, {'if': {'filter_query': '{Total Conviction} < 30', 'column_id': 'Total Conviction'}, 'color': '#ff1744', 'fontWeight': 'bold'}, {'if': {'filter_query': '{Direction} = "Long"', 'column_id': 'Direction'}, 'color': '#00c853'}, {'if': {'filter_query': '{Direction} = "Short"', 'column_id': 'Direction'}, 'color': '#ff1744'}, {'if': {'filter_query': '{Direction} = "Sell"', 'column_id': 'Direction'}, 'color': '#ff1744'}, {'if': {'filter_query': '{Direction} = "Buy"', 'column_id': 'Direction'}, 'color': '#00c853'}])

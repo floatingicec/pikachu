@@ -126,33 +126,61 @@ BBG_TICKERS = {
 
 def load_price_series(asset: str, days: int = 300) -> Optional[pd.DataFrame]:
     """
-    Load OHLC price series for a given asset using c_vari.
-    Returns DataFrame with datetime index and close_price column.
+    Load the daily close series for ``asset`` through the unified DAO.
+
+    Returns a DataFrame indexed by date with a single ``close`` column, or ``None``
+    when the governed dataset is unavailable.  Failures are logged together with the
+    DAO status and are never masked by a silent ``except`` clause.
     """
+    from datetime import date, timedelta
+
+    from src.data import dao as unified_dao
+    from src.data.access.types import DataAccessError, DataStatus
+
+    ticker = BBG_TICKERS.get(asset, asset)
+    end = date.today()
+    start = end - timedelta(days=max(int(days), 30))
     try:
-        from src.pricing.c_vari import c_vari
-        ticker = BBG_TICKERS.get(asset, asset)
-        cv = c_vari(v=ticker, days1=days)
-        df = cv.df_raw
-        if df is None or df.empty:
+        result = unified_dao.market.history(
+            symbols=(ticker,), start=start, end=end, fields=("close_price",)
+        )
+    except DataAccessError as exc:
+        logger.warning("load_price_series(%s): DAO reports unusable data: %s", ticker, exc)
+        return None
+    except Exception:
+        logger.exception("load_price_series(%s): unexpected DAO failure", ticker)
+        return None
+
+    frame = getattr(result, "data", None)
+    status = getattr(result, "status", None)
+    if status is DataStatus.UNAVAILABLE or frame is None or len(frame) == 0:
+        reasons = "; ".join(w.message for w in (getattr(result, "warnings", ()) or ()))
+        logger.warning("load_price_series(%s): status=%s %s", ticker, status, reasons)
+        return None
+
+    df = pd.DataFrame(frame).copy()
+    for column in ("close_price", "close", "PX_LAST"):
+        if column in df.columns:
+            values = df[column]
+            break
+    else:
+        numeric = [c for c in df.columns if c not in ("trade_date", "symbol", "datetime", "date")]
+        if not numeric:
+            logger.warning("load_price_series(%s): no price column in %s", ticker, list(df.columns))
             return None
-        if isinstance(df, pd.DataFrame):
-            if 'close' in df.columns:
-                df = df[['close']].copy()
-            elif 'close_price' in df.columns:
-                df = df[['close_price']].copy()
-                df.columns = ['close']
-            elif 'PX_LAST' in df.columns:
-                df = df[['PX_LAST']].copy()
-                df.columns = ['close']
-            else:
-                num_col = [c for c in df.columns if c not in ['datetime', 'index']][0]
-                df = df[[num_col]].copy()
-                df.columns = ['close']
-            return df
+        values = df[numeric[0]]
+
+    if "trade_date" in df.columns:
+        index = pd.to_datetime(df["trade_date"], errors="coerce")
+    else:
+        index = pd.to_datetime(df.index, errors="coerce")
+    series = pd.to_numeric(pd.Series(values.to_numpy(), index=index), errors="coerce").dropna()
+    if series.empty:
+        logger.warning("load_price_series(%s): price column contains no usable observations", ticker)
         return None
-    except Exception as e:
-        return None
+    out = series.sort_index().rename("close").to_frame()
+    out.index.name = "date"
+    return out
 
 class BaseStrategy:
     """Base class for all signal strategies."""

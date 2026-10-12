@@ -175,11 +175,22 @@ def compute_cip_basis(
             if outright and outright > 0:
                 spot_est = outright - fwd_pts if fwd_pts is not None else outright
                 if spot_est and spot_est > 0:
+                    from src.pricing.fx_forward_pricer import FXForwardPricer
                     days = CIP_TENOR_DAYS.get(tenor, 91)
-                    fwd_factor = outright / spot_est
-                    r_usd_tenor = usd_rate * days / 360
-                    fwd_implied_foreign = ((fwd_factor * (1 + r_usd_tenor) - 1) * 360 / days)
-                    cip_basis = (fwd_implied_foreign - usd_rate) * 10000
+                    tenor_years = days / 360.0
+                    fwd_implied_foreign = FXForwardPricer.implied_quote_yield(
+                        spot=spot_est,
+                        outright=outright,
+                        r_base=usd_rate,
+                        tenor_years=tenor_years
+                    )
+                    cip_basis = FXForwardPricer.cross_currency_basis_bps(
+                        market_outright=outright,
+                        spot=spot_est,
+                        r_base=usd_rate,
+                        r_quote=usd_rate,
+                        tenor_years=tenor_years
+                    )
 
                     snapshots.append(CIPSnapshot(
                         pair=pair, tenor=tenor, quote_date=qd,

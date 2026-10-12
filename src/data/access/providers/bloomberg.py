@@ -9,7 +9,7 @@ import socket
 from pathlib import Path
 import subprocess
 import threading
-from typing import Callable, Protocol
+from typing import Callable, Mapping, Protocol
 import uuid
 
 import pandas as pd
@@ -205,15 +205,9 @@ class _LazyLegacyBloombergClient:
             if field not in {"symbol", "trade_date", "date", "ticker"}
         ])) or ["PX_LAST"]
 
-        # 0. Check legacy connection if configured
-        try:
-            from src.core import api_bloomberg
-            if hasattr(api_bloomberg, "get_connection") and api_bloomberg.get_connection() is None:
-                raise ProviderUnavailableError("bloomberg session unavailable: get_connection returned None")
-        except ProviderUnavailableError:
-            raise
-        except Exception:
-            pass
+        # 0. Pre-flight health probe: check if Bloomberg port is listening
+        if not _is_bloomberg_listening():
+            raise ProviderUnavailableError("Bloomberg Desktop API is not listening on 127.0.0.1:8194")
 
         # 1. Direct xbbg in antig Python environment
         try:
@@ -231,7 +225,14 @@ if not df.empty:
                 bridge_env = os.environ.copy()
                 bridge_env.pop("PYTHONPATH", None)
                 bridge_env.pop("PYTHONHOME", None)
-                proc = subprocess.run([antig_py, "-c", script], capture_output=True, text=True, timeout=25, env=bridge_env)
+                proc = subprocess.run(
+                    [antig_py, "-c", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=25,
+                    env=bridge_env,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+                )
                 if proc.returncode == 0 and proc.stdout.strip():
                     raw_rows = json.loads(proc.stdout.strip())
                     observations = {}
@@ -452,6 +453,8 @@ finally:
         return pd.DataFrame(raw_rows)
 
     def health(self) -> object:
+        if not _is_bloomberg_listening():
+            return {"available": False, "reason": "Bloomberg port 8194 is not listening"}
         antig_py = r"C:\Users\carso\anaconda3\envs\antig\python.exe"
         if os.path.isfile(antig_py):
             return {"available": True, "runtime": antig_py, "source": "xbbg/antig"}
@@ -546,6 +549,71 @@ class BloombergProvider:
         if not rates:
             raise ProviderResponseError(
                 f"bloomberg returned no tenor rates for {ticker.strip()}"
+            )
+        return rates
+
+    def fetch_tenors_snapshot(
+        self,
+        tenor_map: Mapping[str, str],
+        *,
+        field: str = "PX_LAST",
+    ) -> dict[str, float]:
+        """Fetch and normalize individual tenor tickers (e.g. USGG10YR Index) for benchmark curves."""
+        if not tenor_map or not isinstance(tenor_map, Mapping):
+            raise ValueError("tenor_map must be a non-empty mapping of tenor -> ticker")
+
+        tickers = list(tenor_map.values())
+        rates: dict[str, float] = {}
+
+        # 1. Direct xbbg in environment
+        try:
+            from xbbg import blp
+            raw = blp.bdp(tickers=tickers, flds=[field])
+            df = raw.to_pandas() if hasattr(raw, "to_pandas") else pd.DataFrame(raw)
+            if not df.empty:
+                ticker_to_val: dict[str, float] = {}
+                for r in df.to_dict("records"):
+                    t = str(r.get("ticker", "")).strip()
+                    val = r.get("value")
+                    if val is not None and not pd.isna(val):
+                        try:
+                            ticker_to_val[t] = round(float(val), 6)
+                        except (ValueError, TypeError):
+                            pass
+                for tenor, ticker in tenor_map.items():
+                    if ticker in ticker_to_val:
+                        rates[tenor] = ticker_to_val[ticker]
+                if rates:
+                    return rates
+        except Exception:
+            pass
+
+        # 2. Fallback via batch history
+        try:
+            today = date.today()
+            batch_df = self.fetch_history_batch(
+                ProviderHistoryRequest(
+                    symbols=tuple(tickers),
+                    fields=(field,),
+                    start=today - timedelta(days=5),
+                    end=today,
+                )
+            ).frame
+            if not batch_df.empty:
+                for tenor, ticker in tenor_map.items():
+                    sub = batch_df[batch_df["symbol"] == ticker]
+                    if not sub.empty:
+                        last_val = sub.iloc[-1].get("close_price") or sub.iloc[-1].get("value")
+                        if last_val is not None and not pd.isna(last_val):
+                            rates[tenor] = round(float(last_val), 6)
+                if rates:
+                    return rates
+        except Exception:
+            pass
+
+        if not rates:
+            raise ProviderResponseError(
+                f"bloomberg returned no tenor rates for constituent tickers {tickers[:3]}"
             )
         return rates
 

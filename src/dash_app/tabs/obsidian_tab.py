@@ -14,14 +14,47 @@ def _safe_data(res):
         return res.data
     return pd.DataFrame()
 
+def _get_vault_manifest(vault_path='data/obsidian_vault'):
+    records = []
+    if not os.path.exists(vault_path):
+        return pd.DataFrame(columns=["Artifact Name", "Target Vault", "Category", "Size (KB)", "Sync Status", "Last Modified"])
+    
+    try:
+        entries = sorted(os.scandir(vault_path), key=lambda e: e.stat().st_mtime, reverse=True)
+        for entry in entries:
+            if entry.is_file() and entry.name.endswith('.md'):
+                st = entry.stat()
+                mtime_str = datetime.datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M:%S')
+                name = entry.name
+                category = "Market Data Run Card" if "AI_Run_Card" in name else (
+                    "Position Blotter" if "Active_Trade_Logs" in name else (
+                        "NLP Sentiment Analysis" if "NLP_Sentiment" in name else "Research Note"
+                    )
+                )
+                records.append({
+                    "Artifact Name": name,
+                    "Target Vault": vault_path,
+                    "Category": category,
+                    "Size (KB)": round(st.st_size / 1024.0, 1),
+                    "Sync Status": "SYNCHRONIZED",
+                    "Last Modified": mtime_str
+                })
+    except Exception as e:
+        records.append({
+            "Artifact Name": f"Error scanning vault: {e}",
+            "Target Vault": vault_path,
+            "Category": "Error",
+            "Size (KB)": 0.0,
+            "Sync Status": "ERROR",
+            "Last Modified": "-"
+        })
+    return pd.DataFrame(records)
+
 def layout():
+    df_manifest = _get_vault_manifest()
     manifest_table = dash_table.DataTable(
-        data=[
-            {"Artifact Name": "AI_Run_Card_SPX_Macro.md", "Target Vault": "data/obsidian_vault", "Category": "Market Data Run Card", "Size (KB)": 14.2, "Sync Status": "SYNCHRONIZED", "Last Modified": "2024-06-20 16:45:00"},
-            {"Artifact Name": "Active_Trade_Logs_G10FX.md", "Target Vault": "data/obsidian_vault", "Category": "Position Blotter", "Size (KB)": 8.7, "Sync Status": "SYNCHRONIZED", "Last Modified": "2024-06-20 16:45:00"},
-            {"Artifact Name": "NLP_Sentiment_FOMC_Preview.md", "Target Vault": "data/obsidian_vault", "Category": "NLP Sentiment Analysis", "Size (KB)": 22.5, "Sync Status": "SYNCHRONIZED", "Last Modified": "2024-06-20 16:45:00"},
-            {"Artifact Name": "Rates_RV_Curve_Spreads.md", "Target Vault": "data/obsidian_vault", "Category": "Quant Strategy Report", "Size (KB)": 31.0, "Sync Status": "SYNCHRONIZED", "Last Modified": "2024-06-20 16:45:00"},
-        ],
+        id='obs-manifest-table',
+        data=df_manifest.to_dict('records'),
         columns=[
             {"name": "Artifact Document", "id": "Artifact Name"},
             {"name": "Target Vault Path", "id": "Target Vault"},
@@ -30,6 +63,7 @@ def layout():
             {"name": "Vault Sync Status", "id": "Sync Status"},
             {"name": "Timestamp", "id": "Last Modified"},
         ],
+        page_size=10,
         style_table={"overflowX": "auto"},
         style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
         style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left', 'padding': '8px'},
@@ -39,12 +73,18 @@ def layout():
     )
 
     return dbc.Container([
-        html.H2('📓 Obsidian Vault Exporter', className='mb-4 text-primary'),
-        html.P('Export generated research, AI run cards, and trade ideas into your local Obsidian Markdown vault.', className='lead text-muted'),
+        html.H2('📓 Obsidian Vault & Research Sync', className='mb-4 text-primary'),
+        html.P('Export and browse quantitative research, AI run cards, and trade blotters in your local Obsidian Markdown vault.', className='lead text-muted'),
         dbc.Card([dbc.CardBody([dbc.Form([
-            dbc.Row([dbc.Col([dbc.Label('Vault Path (Local)'), dbc.Input(id='obs-path', type='text', value='data/obsidian_vault', placeholder='e.g. data/obsidian_vault')], width=8)], className='mb-3'),
+            dbc.Row([
+                dbc.Col([dbc.Label('Vault Path (Local)'), dbc.Input(id='obs-path', type='text', value='data/obsidian_vault', placeholder='e.g. data/obsidian_vault')], width=6),
+                dbc.Col([dbc.Label('Filter Notes / Keyword'), dbc.Input(id='obs-filter', type='text', placeholder='Filter by document title or tag...')], width=6)
+            ], className='mb-3'),
             dbc.Row([dbc.Col([dbc.Checklist(options=[{'label': ' AI Run Cards (Market Data)', 'value': 1}, {'label': ' Active Trade Logs', 'value': 2}, {'label': ' NLP Sentiment Summaries (Signals)', 'value': 3}], value=[1, 2], id='obs-checklist', inline=True)])], className='mb-4'),
-            dbc.Button('Run Export to Obsidian', id='obs-export-btn', color='success')
+            dbc.ButtonGroup([
+                dbc.Button('Run Export to Obsidian', id='obs-export-btn', color='success', className='me-2'),
+                dbc.Button('Refresh Vault Manifest', id='obs-refresh-btn', color='secondary', outline=True)
+            ])
         ])])]),
         dcc.Loading(html.Div(id='obs-output', className='mt-4')),
         html.Hr(className="my-4 border-secondary"),
@@ -98,4 +138,23 @@ def export_obsidian(n_clicks, path, checks):
         return dbc.Alert([html.H4('Export Complete', className='alert-heading'), html.P(f"Successfully generated {len(files_created)} Markdown file(s) ({', '.join(files_created)}) and saved them to {path}.")], color='success')
     except Exception as e:
         return dbc.Alert(f'Export completed with notice: {e}', color='info')
+
+
+@callback(
+    Output('obs-manifest-table', 'data'),
+    Input('obs-refresh-btn', 'n_clicks'),
+    Input('obs-filter', 'value'),
+    State('obs-path', 'value'),
+    prevent_initial_call=True
+)
+def refresh_vault_manifest(n_clicks, filter_kw, path):
+    vault_path = (path or '').strip()
+    if not vault_path or vault_path.isdigit():
+        vault_path = 'data/obsidian_vault'
+    df = _get_vault_manifest(vault_path)
+    if not df.empty and filter_kw:
+        kw = str(filter_kw).strip().lower()
+        df = df[df['Artifact Name'].str.lower().str.contains(kw) | df['Category'].str.lower().str.contains(kw)]
+    return df.to_dict('records')
+
 

@@ -13,6 +13,7 @@ from src.data import dao, unified_dao
 class CommodityFundamentals:
     def __init__(self, *, data_access=dao):
         self._dao = data_access
+        self._unified_dao = getattr(data_access, "datasets", None) and data_access or unified_dao
 
     def get_inventory_data(
         self,

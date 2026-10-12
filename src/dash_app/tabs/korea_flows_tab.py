@@ -25,6 +25,7 @@ import plotly.graph_objects as go
 from dash import Input, Output, State, callback, dash_table, dcc, html
 from plotly.subplots import make_subplots
 
+from src.dash_app.components import render_freshness_badge
 from src.data import dao, unified_dao
 from src.data.access.types import DataResult
 from src.data.korea_flows.bop import (
@@ -114,7 +115,19 @@ def _load_krx_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
 
 
 def _load_retail_frame(start_str: str, end_str: str) -> tuple[pd.DataFrame, str]:
-    """Fetch retail data from cache or governed store; avoid synchronous web scraping during UI callbacks."""
+    """Fetch retail data from Unified DAO, then local cache; avoid synchronous web scraping during UI callbacks."""
+    active_dao = globals().get("dao", unified_dao)
+    try:
+        res = active_dao.datasets.load(
+            "equity.korea.retail",
+            filters={"start_date": start_str, "end_date": end_str, "limit": 100},
+        )
+        frame = getattr(res, "data", None)
+        if isinstance(frame, pd.DataFrame) and not frame.empty:
+            return frame, "KOFIA Governed Store (신용공여 잔고 추이)"
+    except Exception as exc:
+        logger.info("DAO retail load failed: %s", exc)
+
     try:
         from src.data.korea_flows.cache import read_data
 
@@ -144,7 +157,19 @@ def _load_retail_frame(start_str: str, end_str: str) -> tuple[pd.DataFrame, str]
 
 
 def _load_seibro_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
-    """Load signed SEIBRO outbound flow from cache, then scrape and cache it."""
+    """Load signed SEIBRO outbound flow from Unified DAO, then cache/scrape."""
+    active_dao = globals().get("dao", unified_dao)
+    try:
+        res = active_dao.datasets.load(
+            "equity.korea.seibro",
+            filters={"start_date": start_str, "end_date": end_str, "limit": 100},
+        )
+        frame = getattr(res, "data", None)
+        if isinstance(frame, pd.DataFrame) and not frame.empty:
+            return frame
+    except Exception as exc:
+        logger.info("DAO SEIBRO load failed: %s", exc)
+
     try:
         from src.data.korea_flows.cache import read_data
 
@@ -183,11 +208,10 @@ def layout():
                     "Macro FX Supply-Demand Dissection: Exporter USD Dominance, NPS Counter-Flows, Household SEIBRO Outbound, and KOSPI Forward Hedge Tail Risk",
                     className="lead text-muted mb-3",
                 ),
-            ], md=9),
-            dbc.Col([
-                dbc.Button("Refresh Korea Flows", id="kr-refresh-btn", color="primary", size="md", className="w-100 mt-2 shadow-sm")
-            ], md=3, className="text-end"),
+            ], md=12),
         ], className="align-items-center mb-2"),
+
+        dcc.Loading(type="circle", children=[html.Div(id="korea-flows-freshness-container", className="mb-2", children=[render_freshness_badge("equity.korea.flows", None, "kr-refresh-btn")])]),
 
         # Top KPI Scorecards Banner
         dcc.Loading(type="circle", children=[html.Div(id="bop-kpi-banner-container", className="mb-3")]),
@@ -248,18 +272,29 @@ from src.dash_app.app import app
 
 @app.callback(
     Output("bop-kpi-banner-container", "children"),
+    Output("korea-flows-freshness-container", "children"),
     Input("kr-refresh-btn", "n_clicks"),
     prevent_initial_call=False,
 )
 def update_bop_kpi_banner(n_clicks):
     triggered = getattr(dash.ctx, 'triggered_id', None) or getattr(dash.callback_context, 'triggered_id', None)
     force = bool(n_clicks and n_clicks > 0 and triggered == 'kr-refresh-btn')
+    active_dao = globals().get("dao", unified_dao)
+
     if force:
         try:
             sync_korea_flows(force=True)
             sync_all_bop_data(force=True)
         except Exception as e:
             logger.warning("Force refresh failed in KPI banner: %s", e)
+
+    try:
+        res = active_dao.datasets.load("equity.korea.flows", force_refresh=force)
+    except Exception as e:
+        logger.warning("Failed loading canonical korea flows dataset in KPI banner: %s", e)
+        res = None
+
+    freshness_badge = render_freshness_badge("equity.korea.flows", res, "kr-refresh-btn")
 
     pressure = calculate_net_bop_flow_pressure()
 
@@ -289,7 +324,7 @@ def update_bop_kpi_banner(n_clicks):
         ])), xs=12, sm=6, lg=3),
     ]
 
-    return dbc.Row(cards, className="g-2")
+    return dbc.Row(cards, className="g-2"), freshness_badge
 
 
 @app.callback(
@@ -404,6 +439,9 @@ def update_current_account(n_clicks):
     merged_rows = []
     tot_25 = df_25["ca_balance_usd_mn"].sum()
     tot_26 = df_26["ca_balance_usd_mn"].sum()
+    n_months_26 = len(df_26)
+    ann_run_rate = (tot_26 / n_months_26 * 12) if n_months_26 > 0 else 0.0
+    yoy_total = f"{((tot_26 / tot_25) - 1.0) * 100:+.1f}%" if tot_25 > 0 else "--"
 
     for i in range(12):
         month_label = f"M{i+1}"
@@ -425,9 +463,9 @@ def update_current_account(n_clicks):
         "Month": "TOTAL",
         "Date FY25": "Full Year",
         "FY2025 (Mio USD)": f"{tot_25:,.1f}",
-        "Date FY26": "Actual to Date",
+        "Date FY26": f"Actual ({n_months_26}M)",
         "FY2026 (Mio USD)": f"{tot_26:,.1f}",
-        "YoY Growth": "+189.4%",
+        "YoY Growth": yoy_total,
     })
 
     table = dash_table.DataTable(
@@ -437,15 +475,52 @@ def update_current_account(n_clicks):
         style_cell={'backgroundColor': '#14171f', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
     )
 
+    # Query High-Frequency Korea Customs Exporter Flash via Unified DAO
+    active_dao = globals().get("dao", unified_dao)
+    customs_df = pd.DataFrame()
+    try:
+        c_res = active_dao.datasets.load("trade.korea.customs_flash")
+        customs_df = getattr(c_res, "data", pd.DataFrame())
+    except Exception as exc:
+        logger.info("Customs flash load failed: %s", exc)
+
+    customs_card = None
+    if isinstance(customs_df, pd.DataFrame) and not customs_df.empty:
+        c_rows = []
+        for _, cr in customs_df.tail(6).iloc[::-1].iterrows():
+            c_rows.append({
+                "Release": f"{cr.get('period', '')} ({cr.get('period_type', '')})",
+                "Total Export (Mio USD)": f"{cr.get('total_export_usd_mn', 0):,.1f}",
+                "Semiconductors (Mio USD)": f"{cr.get('semiconductor_usd_mn', 0):,.1f}",
+                "Trade Balance (Mio USD)": f"{cr.get('trade_balance_usd_mn', 0):+,.1f}",
+            })
+        c_table = dash_table.DataTable(
+            data=c_rows,
+            columns=[{"name": k, "id": k} for k in ["Release", "Total Export (Mio USD)", "Semiconductors (Mio USD)", "Trade Balance (Mio USD)"]],
+            style_header={'backgroundColor': '#1e222d', 'color': '#c1c2c5', 'fontWeight': 'bold'},
+            style_cell={'backgroundColor': '#14171f', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
+            style_data_conditional=[
+                {'if': {'filter_query': '{Trade Balance (Mio USD)} contains "+"'}, 'color': '#20c997', 'fontWeight': 'bold'},
+                {'if': {'filter_query': '{Trade Balance (Mio USD)} contains "-"'}, 'color': '#ff6b6b', 'fontWeight': 'bold'},
+            ]
+        )
+        customs_card = html.Div([
+            html.Hr(className="border-secondary my-3"),
+            html.H6("Korea Customs Service (KCS) High-Frequency Exporter Flash (10D / 20D / Full Month)", className="text-muted fw-bold mb-2"),
+            dbc.Alert("⚡ Intra-month corporate trade receivables: 10-day & 20-day releases track gross exporter USD supply before monthly BOK Current Account settlement.", color="secondary", className="py-2 mb-2 small"),
+            c_table,
+        ])
+
     return html.Div([
         dbc.Row([
             dbc.Col(dcc.Graph(figure=fig), lg=6),
             dbc.Col([
                 html.H6("Current Account Monthly Matrix (Unit: Mio USD)", className="text-muted fw-bold mb-2"),
                 table,
-                html.Small("Annualized Run-Rate: USD 399,579.9M (Annualized from 7M FY2026 actuals).", className="text-success mt-1 d-block fw-bold")
+                html.Small(f"Annualized Run-Rate: USD {ann_run_rate:,.1f}M (Annualized from {n_months_26}M FY2026 actuals).", className="text-success mt-1 d-block fw-bold")
             ], lg=6),
-        ], className="g-3 align-items-center")
+        ], className="g-3 align-items-center"),
+        customs_card if customs_card is not None else html.Div(),
     ])
 
 

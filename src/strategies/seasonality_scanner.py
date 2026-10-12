@@ -21,6 +21,95 @@ logger = logging.getLogger(__name__)
 # Module-level cache: (ticker, today, lookback_years) -> DataFrame
 _historical_data_cache: dict = {}
 
+# Composite spread / ratio formulas: ticker -> (underlying_symbols, computation_fn, is_spread)
+_COMPOSITE_ASSETS: dict = {
+    "Brent/WTI Spread": (
+        ("CO1 Comdty", "CL1 Comdty"),
+        lambda df: df["CO1 Comdty"] - df["CL1 Comdty"],
+        True,
+    ),
+    "Gold/Silver Ratio": (
+        ("XAU Curncy", "XAG Curncy"),
+        lambda df: df["XAU Curncy"] / df["XAG Curncy"],
+        False,
+    ),
+    "Platinum/Palladium Ratio": (
+        ("XPT Curncy", "XPD Curncy"),
+        lambda df: df["XPT Curncy"] / df["XPD Curncy"],
+        False,
+    ),
+    "US 2s10s": (
+        ("USGG10YR Index", "USGG2YR Index"),
+        lambda df: df["USGG10YR Index"] - df["USGG2YR Index"],
+        True,
+    ),
+    "US 2s5s": (
+        ("USGG5YR Index", "USGG2YR Index"),
+        lambda df: df["USGG5YR Index"] - df["USGG2YR Index"],
+        True,
+    ),
+    "US 5s30s": (
+        ("USGG30YR Index", "USGG5YR Index"),
+        lambda df: df["USGG30YR Index"] - df["USGG5YR Index"],
+        True,
+    ),
+    "US 10s30s": (
+        ("USGG30YR Index", "USGG10YR Index"),
+        lambda df: df["USGG30YR Index"] - df["USGG10YR Index"],
+        True,
+    ),
+    "US 2s5s10s Butterfly": (
+        ("USGG2YR Index", "USGG5YR Index", "USGG10YR Index"),
+        lambda df: 2 * df["USGG5YR Index"] - df["USGG2YR Index"] - df["USGG10YR Index"],
+        True,
+    ),
+    "US 5s10s30s Butterfly": (
+        ("USGG5YR Index", "USGG10YR Index", "USGG30YR Index"),
+        lambda df: 2 * df["USGG10YR Index"] - df["USGG5YR Index"] - df["USGG30YR Index"],
+        True,
+    ),
+    "USD 2s10s": (
+        ("USSW10 Curncy", "USSW2 Curncy"),
+        lambda df: df["USSW10 Curncy"] - df["USSW2 Curncy"],
+        True,
+    ),
+    "USD 2s5s": (
+        ("USSW5 Curncy", "USSW2 Curncy"),
+        lambda df: df["USSW5 Curncy"] - df["USSW2 Curncy"],
+        True,
+    ),
+    "USD 5s30s": (
+        ("USSW30 Curncy", "USSW5 Curncy"),
+        lambda df: df["USSW30 Curncy"] - df["USSW5 Curncy"],
+        True,
+    ),
+    "HKD 2s10s": (
+        ("HDSW10 Curncy", "HDSW2 Curncy"),
+        lambda df: df["HDSW10 Curncy"] - df["HDSW2 Curncy"],
+        True,
+    ),
+    "KRW 2s10s": (
+        ("KWSW10 Curncy", "KWSW2 Curncy"),
+        lambda df: df["KWSW10 Curncy"] - df["KWSW2 Curncy"],
+        True,
+    ),
+    "JPY 2s10s": (
+        ("JYSOA10 Curncy", "JYSOA2 Curncy"),
+        lambda df: df["JYSOA10 Curncy"] - df["JYSOA2 Curncy"],
+        True,
+    ),
+    "HY-IG Ratio": (
+        ("HYG US Equity", "LQD US Equity"),
+        lambda df: df["HYG US Equity"] / df["LQD US Equity"],
+        False,
+    ),
+    "GBP 5s10s": (
+        ("BPSWS10 Curncy", "BPSWS5 Curncy"),
+        lambda df: df["BPSWS10 Curncy"] - df["BPSWS5 Curncy"],
+        True,
+    ),
+}
+
 def _compute_window_metrics(fwd_rets: pd.Series) -> dict:
     """Compute Sharpe, Sortino, Calmar, hit_rate from a series of forward returns.
 
@@ -74,6 +163,41 @@ class SeasonalityScanner:
         self.db_name = db_name
         self.lookback_years = lookback_years
 
+    def _safe_fetch_history(self, symbols: tuple[str, ...], cutoff: date) -> pd.DataFrame:
+        """Fetch history via Unified DAO with preference for instant Canonical Store read for historical analysis."""
+        # 1. Primary path: query canonical store directly to avoid remote socket timeouts on historical data
+        try:
+            from src.data.access.requests import HistoryRequest
+            comps = unified_dao._get_components()
+            store = comps.query._canonical_store
+            req = HistoryRequest(symbols=symbols, start=cutoff, end=date.today(), fields=("close_price",))
+            ver = store.read_history(req)
+            if ver is not None and ver.frame is not None and not ver.frame.empty:
+                pivoted = ver.frame.pivot_table(
+                    index="trade_date", columns="symbol", values="close_price", aggfunc="last"
+                ).dropna(how="all")
+                if not pivoted.empty and len(pivoted) >= 20:
+                    return pivoted
+        except Exception:
+            pass
+
+        # 2. Secondary path: Unified DAO market history facade
+        try:
+            from src.data.access.types import AccessPolicy
+            res = unified_dao.market.history(
+                symbols=symbols,
+                start=cutoff,
+                end=date.today(),
+                fields=("close_price",),
+                policy=AccessPolicy.ANALYSIS,
+            )
+            if res.data is not None and not res.data.dropna(how="all").empty:
+                return res.data.dropna(how="all")
+        except Exception:
+            pass
+
+        return pd.DataFrame()
+
     def get_historical_data(self, ticker: str) -> pd.DataFrame:
         """Fetch OHLC close prices for ticker from daily_prices."""
         cache_key = (ticker, date.today(), self.lookback_years)
@@ -81,26 +205,52 @@ class SeasonalityScanner:
             return _historical_data_cache[cache_key]
 
         cutoff = date.today() - timedelta(days=365 * self.lookback_years)
-        df = unified_dao.market.history(
-            symbols=(ticker,),
-            start=cutoff,
-            end=date.today(),
-            fields=("close_price",),
-        ).require_usable()
-        df = df.copy()
-        if "trade_date" in df.columns:
-            df = df.rename(columns={"trade_date": "datetime"}).set_index("datetime")
-        df.index = pd.to_datetime(df.index)
-        df.index.name = "datetime"
-        if "close_price" not in df.columns:
-            if ticker in df.columns:
-                df["close_price"] = df[ticker]
-            elif len(df.columns) > 0:
-                df["close_price"] = df.iloc[:, 0]
-        df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
-        df = df[["close_price"]].dropna()
-        _historical_data_cache[cache_key] = df
-        return df
+        try:
+            # 1. Handle composite spreads and synthetic ratios
+            if ticker in _COMPOSITE_ASSETS:
+                syms, calc_fn, _ = _COMPOSITE_ASSETS[ticker]
+                df_raw = self._safe_fetch_history(syms, cutoff)
+                if df_raw.empty:
+                    return pd.DataFrame()
+                series = calc_fn(df_raw).dropna()
+                df = pd.DataFrame({"close_price": series})
+                df.index = pd.to_datetime(df.index)
+                df.index.name = "datetime"
+                _historical_data_cache[cache_key] = df
+                return df
+
+            # 2. Canonical resolution via TickerRegistry
+            from src.core.dao.registry import TickerRegistry
+            resolved = TickerRegistry().resolve_ticker(ticker)
+
+            df_raw = self._safe_fetch_history((resolved,), cutoff)
+            if df_raw.empty:
+                # Fallback: check if appending ' Curncy' helps for FX pairs
+                if len(ticker.split()) == 1 and not ticker.endswith("Curncy"):
+                    df_raw = self._safe_fetch_history((f"{ticker} Curncy",), cutoff)
+
+            if df_raw.empty:
+                return pd.DataFrame()
+
+            df = df_raw.copy()
+            if "trade_date" in df.columns:
+                df = df.rename(columns={"trade_date": "datetime"}).set_index("datetime")
+            df.index = pd.to_datetime(df.index)
+            df.index.name = "datetime"
+            if "close_price" not in df.columns:
+                resolved_col = (
+                    resolved if resolved in df.columns
+                    else (f"{ticker} Curncy" if f"{ticker} Curncy" in df.columns
+                    else (ticker if ticker in df.columns else df.columns[0]))
+                )
+                df["close_price"] = df[resolved_col]
+            df["close_price"] = pd.to_numeric(df["close_price"], errors="coerce")
+            df = df[["close_price"]].dropna()
+            _historical_data_cache[cache_key] = df
+            return df
+        except Exception as exc:
+            logger.warning("Could not fetch historical data for %s: %s", ticker, exc)
+            return pd.DataFrame()
 
     def scan_ticker(
         self,
@@ -110,24 +260,39 @@ class SeasonalityScanner:
         min_years: int = 3,
     ) -> pd.DataFrame:
         """Scan a single ticker for seasonal windows. Returns up to 2 rows."""
-        df = self.get_historical_data(ticker)
-        min_rows = 252 * min_years
-        if df.empty or len(df) < min_rows:
-            return pd.DataFrame()
+        try:
+            df = self.get_historical_data(ticker)
+            min_rows = 252 * min_years
+            if df.empty or len(df) < min_rows:
+                return pd.DataFrame()
 
-        df = df.copy()
-        df["fwd_ret"] = df["close_price"].shift(-window_days) / df["close_price"] - 1
-        df["doy"] = df.index.dayofyear
-
-        results = []
-        for direction in ("Long", "Short"):
-            groups = df.groupby("doy")["fwd_ret"]
-            rows_found = self._extract_top_windows(
-                groups, ticker, window_days, min_hit_rate, min_years, direction
+            df = df.copy()
+            is_spread = (
+                (ticker in _COMPOSITE_ASSETS and _COMPOSITE_ASSETS[ticker][2])
+                or ("2s" in ticker or "Spread" in ticker or "Slope" in ticker)
+                or (df["close_price"].min() <= 0)
             )
-            if rows_found:
-                results.extend(rows_found)
-                break  # prefer Long; only try Short if Long empty
+
+            if is_spread:
+                df["fwd_ret"] = df["close_price"].shift(-window_days) - df["close_price"]
+            else:
+                df["fwd_ret"] = df["close_price"].shift(-window_days) / df["close_price"] - 1
+            df["doy"] = df.index.dayofyear
+
+            results = []
+            for direction in ("Long", "Short"):
+                groups = df.groupby("doy")["fwd_ret"]
+                rows_found = self._extract_top_windows(
+                    groups, ticker, window_days, min_hit_rate, min_years, direction
+                )
+                if rows_found:
+                    results.extend(rows_found)
+                    break  # prefer Long; only try Short if Long empty
+
+            return pd.DataFrame(results)
+        except Exception as exc:
+            logger.warning("Scan ticker failed for %s: %s", ticker, exc)
+            return pd.DataFrame()
 
         return pd.DataFrame(results)
 
@@ -191,9 +356,12 @@ class SeasonalityScanner:
         all_results = []
         for ticker in tickers:
             for window_days in windows:
-                res = self.scan_ticker(ticker, window_days, min_hit_rate, min_years)
-                if not res.empty:
-                    all_results.append(res)
+                try:
+                    res = self.scan_ticker(ticker, window_days, min_hit_rate, min_years)
+                    if not res.empty:
+                        all_results.append(res)
+                except Exception as exc:
+                    logger.debug("Scan market error on %s (%sd): %s", ticker, window_days, exc)
         if not all_results:
             return pd.DataFrame()
         final = pd.concat(all_results, ignore_index=True)
@@ -216,15 +384,23 @@ class SeasonalityScanner:
         df["year"] = df.index.year
         df["doy"] = df.index.dayofyear
         chart = pd.DataFrame(index=range(1, 366))
+        is_spread = (
+            (ticker in _COMPOSITE_ASSETS and _COMPOSITE_ASSETS[ticker][2])
+            or ("2s" in ticker or "Spread" in ticker or "Slope" in ticker)
+            or (df["close_price"].min() <= 0)
+        )
 
         for year, year_df in df.groupby("year"):
             year_df = year_df.drop_duplicates(subset=["doy"])
             if year_df.empty:
                 continue
             base = year_df["close_price"].iloc[0]
-            if base == 0:
-                continue
-            cum_ret = (year_df["close_price"] / base - 1) * 100
+            if is_spread:
+                cum_ret = year_df["close_price"] - base
+            else:
+                if base == 0:
+                    continue
+                cum_ret = (year_df["close_price"] / base - 1) * 100
             chart[str(year)] = cum_ret.set_axis(year_df["doy"])
 
         chart = chart.ffill()

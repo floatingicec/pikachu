@@ -2,6 +2,9 @@ import os
 import math
 import datetime as dt
 import csv
+import logging
+
+logger = logging.getLogger(__name__)
 
 import QuantLib as ql
 import pandas as pd
@@ -32,10 +35,14 @@ class PortfolioBacktester:
         data_context=None,
         default_slippage_bps: float = 0.0,
         default_bid_ask_bps: float = 0.0,
+        unified_access=unified_dao,
     ):
         self.start_date = start_date
         self.end_date = end_date
         self._dao = data_access
+        self._unified_dao = unified_access if unified_access is not None else data_access
+        if hasattr(data_access, "market"):
+            self._unified_dao = data_access
         self.data_context = data_context
         self.default_slippage_bps = default_slippage_bps
         self.default_bid_ask_bps = default_bid_ask_bps
@@ -52,6 +59,12 @@ class PortfolioBacktester:
         t_type = trade_type.lower()
         if 'entry_date' not in specs:
             specs['entry_date'] = self.start_date
+        else:
+            from src.backtest.engine import align_business_date
+            aligned_date, rolled = align_business_date(specs['entry_date'])
+            if rolled:
+                specs['entry_date'] = aligned_date
+                specs['calendar_rolled'] = True
         if 'expiry' not in specs and 'expiry_date' in specs:
             specs['expiry'] = specs['expiry_date']
         elif 'expiry' not in specs:
@@ -67,6 +80,14 @@ class PortfolioBacktester:
                 specs['p3m_ticker'] = f"{st[:6]}3M Curncy"
             if 'contract_rate' not in specs:
                 specs['contract_rate'] = specs.get('entry_price', 7.155)
+        elif t_type in ('fx_forward_spread', 'fx_swap'):
+            specs['trade_type'] = 'FX_Forward_Spread'
+            st = specs.get('spot_ticker') or 'USDSGD Curncy'
+            specs['spot_ticker'] = st
+            specs.setdefault('near_points_ticker', 'USDSGD3M Curncy')
+            specs.setdefault('far_points_ticker', 'USDSGD6M Curncy')
+            specs.setdefault('notional_usd', specs.get('notional', 50_000_000.0))
+            specs.setdefault('pip_scale', 10000.0)
         elif t_type in ('swap', 'irs'):
             specs['trade_type'] = 'Swap'
             if 's2_ticker' not in specs:
@@ -100,6 +121,15 @@ class PortfolioBacktester:
                 specs['entry_price'] = 5800.0
             if 'multiplier' not in specs:
                 specs['multiplier'] = 50.0
+            # Sizing by target notional if supplied
+            if 'target_notional' in specs and 'num_contracts' not in specs:
+                entry_px = float(specs['entry_price'])
+                mult = float(specs['multiplier'])
+                contracts = round(float(specs['target_notional']) / (entry_px * mult)) if (entry_px * mult) > 0 else 1
+                direction = specs.get('direction', 'long').lower()
+                specs['num_contracts'] = -contracts if ('short' in direction or 'sell' in direction) else contracts
+            elif 'num_contracts' not in specs:
+                specs['num_contracts'] = 1
 
         self.trades.append(specs)
 
@@ -146,8 +176,10 @@ class PortfolioBacktester:
                         used_sym = sym
                         break
             except Exception as exc:
-                if sym == ticker and ticker not in fallback_map:
-                    raise exc
+                if sym == ticker and ticker not in fallback_map and len(alias_candidates) == 1:
+                    logger.warning("Data unavailable for %s: %s", ticker, exc)
+                    self.data_cache[ticker] = {}
+                    return
                 continue
 
         if frame is None or getattr(frame, "empty", True):
@@ -200,10 +232,17 @@ class PortfolioBacktester:
         for t in self.trades:
             self._attribute_pnl(t)
 
+
+    def get_trade_details(self) -> list:
+        """Expose the list of trades with their configured execution parameters."""
+        return self.trades
+
     def _value_trade(self, t: dict, d: dt.date) -> dict:
         t_type = t['trade_type'].lower()
         if t_type == 'fx':
             return self._value_fx(t, d)
+        elif t_type in ('fx_forward_spread', 'fx_swap'):
+            return self._value_fx_forward_spread(t, d)
         elif t_type == 'swap':
             return self._value_swap(t, d)
         elif t_type == 'future':
@@ -259,7 +298,8 @@ class PortfolioBacktester:
         else:
             pts = p1m + (p3m - p1m) * (days_to_expiry - 30) / (90 - 30)
             
-        forward_rate = spot + (pts / pip_scale)
+        from src.pricing.fx_forward_pricer import FXForwardPricer
+        forward_rate = FXForwardPricer.points_to_outright(spot, pts, symbol)
 
         # Trigger Auto-Roll if threshold met
         rolled_today = False
@@ -348,6 +388,59 @@ class PortfolioBacktester:
             'roll_execution_pnl': roll_execution_pnl,
             'rolled_today': rolled_today,
             'roll_count': len(t.get('_roll_history', []))
+        }
+
+    # -------------------------------------------------------------------------
+    # FX Forward-Forward Spread Valuation
+    # -------------------------------------------------------------------------
+    def _value_fx_forward_spread(self, t: dict, d: dt.date) -> dict:
+        spot = self.get_historical_price(t['spot_ticker'], d)
+        near_pts = self.get_historical_price(t['near_points_ticker'], d)
+        far_pts = self.get_historical_price(t['far_points_ticker'], d)
+
+        if spot is None or near_pts is None or far_pts is None:
+            return None
+
+        pip_scale = t.get('pip_scale', 10000.0)
+        notional_usd = t.get('notional_usd', 50_000_000.0)
+        direction = 1.0 if t.get('direction', 'long').lower() in ('long', 'buy') else -1.0
+
+        # Baseline entry spread
+        entry_near = t.get('entry_near_points')
+        entry_far = t.get('entry_far_points')
+        if entry_near is None:
+            entry_near = self.get_historical_price(t['near_points_ticker'], t['entry_date']) or near_pts
+            t['entry_near_points'] = entry_near
+        if entry_far is None:
+            entry_far = self.get_historical_price(t['far_points_ticker'], t['entry_date']) or far_pts
+            t['entry_far_points'] = entry_far
+
+        entry_spread_pts = entry_far - entry_near
+        curr_spread_pts = far_pts - near_pts
+        pts_change = (curr_spread_pts - entry_spread_pts) * direction
+
+        # Curve roll/slide P&L in terms of points change converted to local ccy
+        pnl_curve_roll = notional_usd * (pts_change / pip_scale)
+
+        # Spot delta residual (Forward-Forward is spot-hedged at initiation)
+        pnl_spot_residual = 0.0
+
+        # T/N financing drag
+        tn_rate_diff_bps = t.get('tn_financing_bps', 0.0)
+        days_held = (d - t['entry_date']).days
+        pnl_financing = -notional_usd * (tn_rate_diff_bps / 10000.0) * (days_held / 360.0)
+
+        npv = pnl_curve_roll + pnl_spot_residual + pnl_financing
+
+        return {
+            'spot': spot,
+            'near_points': near_pts,
+            'far_points': far_pts,
+            'spread_points': curr_spread_pts,
+            'pnl_curve_roll': pnl_curve_roll,
+            'pnl_spot_residual': pnl_spot_residual,
+            'pnl_financing': pnl_financing,
+            'npv': npv,
         }
 
     # -------------------------------------------------------------------------

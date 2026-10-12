@@ -1,6 +1,7 @@
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
+from loguru import logger
 from typing import List, Dict, Any
 
 try:
@@ -24,8 +25,15 @@ AVAILABLE_STRATEGIES = [
     "UBS Sample 5: 3M USDKRW Call EKO"
 ]
 
-def build_strategy(legs: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Combine N option legs."""
+def build_strategy(legs: List[Dict[str, Any]], validate: bool = True) -> Dict[str, Any]:
+    """Combine N option legs with validation."""
+    if validate:
+        for leg in legs:
+            strike = leg.get("strike", 100)
+            if not isinstance(strike, (int, float)) or strike <= 0:
+                logger.error(f"Invalid strike detected: {strike}")
+                raise ValueError("Strike must be positive")
+                
     strategy = {"legs": legs, "name": "Custom Strategy"}
     return strategy
 
@@ -245,7 +253,6 @@ def preset_strategy(name: str, spot: float = None, ticker: str = None) -> List[D
     elif name == "UBS Sample 5: 3M USDKRW Call EKO":
         legs = [{"type": "call_eko", "direction": "buy", "strike": 1495.73, "barrier": 1548.94, "quantity": 1}]
     elif name == "Worst-Of Basket Digital":
-        # Simplified as a standard digital for visual payoff purposes on single asset
         legs = [{"type": "digital_call", "direction": "buy", "strike": spot, "payout": 100.0, "quantity": 1}]
 
     # Complex (Flies, Collars, Calendar)
@@ -274,7 +281,6 @@ def preset_strategy(name: str, spot: float = None, ticker: str = None) -> List[D
             {"type": "call", "direction": "sell", "strike": spot * FAR_OTM, "quantity": 1}
         ]
     elif name in ["Call Calendar Spread", "Put Calendar Spread"]:
-        # Terminal payoff only plots one expiry, but we approximate short-term leg decay
         opt_type = "call" if "Call" in name else "put"
         legs = [
             {"type": opt_type, "direction": "sell", "strike": spot, "quantity": 1, "expiry_offset": "short"},
@@ -282,13 +288,3 @@ def preset_strategy(name: str, spot: float = None, ticker: str = None) -> List[D
         ]
     
     return legs
-
-
-
-
-
-
-
-
-
-

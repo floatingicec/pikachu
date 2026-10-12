@@ -54,7 +54,12 @@ def render_curve_snapshot(curve_key="USD-SOFR", date_str="2024-06-28"):
         snap = None
 
     if not snap or not snap.get('tenor_rates'):
-        snap = _benchmark_snapshot(curve_key, date_str)
+        return dbc.Alert(
+            f"DataStatus.UNAVAILABLE: No yield curve snapshot available in DAO for {curve_key} on {date_str}. "
+            "Please run curve ingestion pipeline.",
+            color="warning",
+            className="my-3"
+        )
 
     meta_row = dbc.Row([
         dbc.Col(dbc.Card(dbc.CardBody([html.H6("Source", className="card-subtitle"), html.H4(snap.get('source', '-'))]))),

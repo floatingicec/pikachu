@@ -227,6 +227,12 @@ def update_status_indicators(n_intervals):
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 8050))
+    pid_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".pika.pid")
+    try:
+        with open(pid_file, "w", encoding="utf-8") as pf:
+            pf.write(str(os.getpid()))
+    except Exception:
+        pass
     print(f'Serving Dash app on http://0.0.0.0:{port}...', flush=True)
     try:
         from waitress import serve

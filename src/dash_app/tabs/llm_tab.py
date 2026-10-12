@@ -80,6 +80,7 @@ def layout():
         ], id='llm-tabs', active_tab='tab-chat'),
 
         html.Div([
+            dcc.Store(id='llm-chat-session-store', storage_type='session', data=[]),
             dbc.Card(
                 dbc.CardBody([
                     dbc.Row([
@@ -306,6 +307,7 @@ def switch_llm_tab(active_tab):
         Output('llm-chat-display', 'children'),
         Output('llm-chat-input', 'value'),
         Output('llm-chat-status', 'children'),
+        Output('llm-chat-session-store', 'data'),
     ],
     [
         Input('llm-send-btn', 'n_clicks'),
@@ -321,22 +323,24 @@ def switch_llm_tab(active_tab):
         State('llm-api-key', 'value'),
         State('llm-base-url', 'value'),
         State('llm-profile-selector', 'value'),
+        State('llm-chat-session-store', 'data'),
     ],
     prevent_initial_call=False
 )
-def handle_llm_chat(send_clicks, clear_clicks, n_submit, provider, model, temp, chat_input, max_tokens, api_key_override, base_url_override, profile_name):
+def handle_llm_chat(send_clicks, clear_clicks, n_submit, provider, model, temp, chat_input, max_tokens, api_key_override, base_url_override, profile_name, session_history):
     ctx = callback_context
     triggered_id = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else None
 
+    chat_history = list(session_history or [])
     input_val_out = dash.no_update
     status_out = '⚡ Ready for macro & market analysis queries.'
 
     if triggered_id == 'llm-clear-chat-btn':
-        llm_state.chat_history = []
+        chat_history = []
         status_out = '🗑️ Chat history cleared.'
     elif triggered_id in ('llm-send-btn', 'llm-chat-input') and chat_input:
         input_val_out = ''
-        llm_state.chat_history.append({'role': 'user', 'content': chat_input})
+        chat_history.append({'role': 'user', 'content': chat_input})
         try:
             # Build config based on form, falling back to active profile
             active_p = (get_profile(profile_name) if profile_name else None) or get_active_profile()
@@ -363,20 +367,20 @@ def handle_llm_chat(send_clicks, clear_clicks, n_submit, provider, model, temp, 
                 config.base_url = custom_url
 
             if not config.api_key and prov not in ('ollama', 'custom'):
-                llm_state.chat_history.append({
+                chat_history.append({
                     'role': 'assistant',
                     'content': f'⚠️ No API key found for {prov.upper()} in profile or environment. Paste your API key or configure it in LLM Profile Manager.'
                 })
             else:
-                messages = build_messages(llm_state.chat_history[:-1] + [{'role': 'user', 'content': chat_input}], config)
+                messages = build_messages(chat_history[:-1] + [{'role': 'user', 'content': chat_input}], config)
                 text, tool_calls = run_agent(messages, config)
                 tool_note = f"\n\n*(Executed {len(tool_calls)} tool calls: {', '.join(tc.name for tc in tool_calls)})*" if tool_calls else ""
-                llm_state.chat_history.append({'role': 'assistant', 'content': text + tool_note})
+                chat_history.append({'role': 'assistant', 'content': text + tool_note})
         except Exception as e:
-            llm_state.chat_history.append({'role': 'assistant', 'content': f'❌ LLM error: {e}'})
+            chat_history.append({'role': 'assistant', 'content': f'❌ LLM error: {e}'})
 
     chat_display = []
-    for msg in llm_state.chat_history:
+    for msg in chat_history:
         if msg['role'] == 'user':
             chat_display.append(
                 dbc.Alert(
@@ -396,4 +400,4 @@ def handle_llm_chat(send_clicks, clear_clicks, n_submit, provider, model, temp, 
                 )
             )
 
-    return chat_display, input_val_out, status_out
+    return chat_display, input_val_out, status_out, chat_history

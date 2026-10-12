@@ -14,11 +14,15 @@ def test_butterfly_duration_weighting_and_roll():
     
     # Duration-Weighted:
     # 2Y (24m), 5Y (60m), 10Y (120m)
-    # w2 = (60-24)/(120-24) = 36/96 = 0.375
-    # w1 = 1 - 0.375 = 0.625
-    # fly = (4.2 - (0.625 * 4.0 + 0.375 * 4.5)) * 100 = (4.2 - 4.1875) * 100 = 1.25 bps
+    # Using modified duration D = T / (1 + y):
+    # d_w1 = 2.0 / 1.04 = 1.92308
+    # d_body = 5.0 / 1.042 = 4.79846
+    # d_w2 = 10.0 / 1.045 = 9.56938
+    # w2 = (d_body - d_w1) / (d_w2 - d_w1) = (4.79846 - 1.92308) / (9.56938 - 1.92308) = 0.37604
+    # w1 = 1 - w2 = 0.62396
+    # fly = (4.2 - (0.62396 * 4.0 + 0.37604 * 4.5)) * 100 = 1.1975 bps
     dw_fly = engine.compute_spot_fly(curve, "2s5s10s", weighting_scheme="Duration-Weighted")
-    assert pytest.approx(dw_fly, 0.01) == 1.25
+    assert pytest.approx(dw_fly, 0.01) == 1.20
     
     # Check comprehensive metrics output
     metrics = engine.analyze_butterflies_for_curve("USD", curve)

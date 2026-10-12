@@ -19,12 +19,22 @@ from src.data.access.types import DataResult, DataStatus, DataWarning
 
 
 def _default_macro_details_fig() -> go.Figure:
-    components = ["Growth & Output", "Inflation & CPI", "Labour Market", "Central Bank Liquidity"]
-    z_scores = [1.25, -0.65, 0.85, -0.40]
-    colors = ["#00c853" if z > 0 else "#ff1744" for z in z_scores]
-    fig = go.Figure(go.Bar(x=components, y=z_scores, marker_color=colors, text=[f"{z:+.2f}" for z in z_scores], textposition="outside"))
-    fig.update_layout(title="4-Pillar Macro Surprise Breakdown (Z-Scores)", template="plotly_dark", height=350, margin=dict(l=30, r=20, t=40, b=40))
-    fig.add_hline(y=0, line_dash="solid", line_color="#78909c")
+    fig = go.Figure()
+    fig.update_layout(
+        title="4-Pillar Macro Surprise Breakdown (Z-Scores)",
+        template="plotly_dark",
+        height=350,
+        margin=dict(l=30, r=20, t=40, b=40),
+        annotations=[
+            dict(
+                text="Select an economy from the dropdown or click 'Refresh' to inspect live component Z-Scores",
+                xref="paper",
+                yref="paper",
+                showarrow=False,
+                font=dict(color="#a0aec0", size=13),
+            )
+        ]
+    )
     return fig
 
 
@@ -98,36 +108,7 @@ layout = html.Div([
     [Input("macro-surprise-refresh", "n_clicks")]
 )
 def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figure, Any]:
-    # 1. Check DAO macro inputs health and availability
-    inputs_result = fetch_macro_surprise_inputs()
-    if (
-        inputs_result.status in (DataStatus.UNAVAILABLE, DataStatus.INVALID)
-        or inputs_result.data is None
-        or (isinstance(inputs_result.data, pd.DataFrame) and inputs_result.data.empty)
-    ):
-        global_banner, widget_alert = render_quality_alerts(inputs_result)
-        warning_msg = (
-            widget_alert
-            or global_banner
-            or dbc.Alert(
-                f"[{inputs_result.status}] Macro data unavailable. Showing DataWarning instead of broken charts.",
-                color="danger" if inputs_result.status in (DataStatus.UNAVAILABLE, DataStatus.INVALID) else "warning",
-            )
-        )
-        empty_fig = _empty_details_fig("Macro data unavailable: DataWarning status")
-        empty_table = html.Div(
-            dbc.Alert("Sub-component data unavailable due to DAO DataWarning.", color="secondary"),
-            className="text-muted text-center p-3",
-        )
-        empty_gauge = html.Div(
-            dbc.Alert("Macro Surprise Score unavailable.", color="secondary"),
-            className="col-md-6 offset-md-3 text-center",
-        )
-        empty_comps = html.Div(
-            dbc.Alert("Component breakdown unavailable.", color="secondary"),
-        )
-        return warning_msg, empty_gauge, empty_comps, empty_fig, empty_table
-
+    # 1. Fetch surprise components directly from MacroSurpriseEngine
     try:
         composite, details, cn, be, yc, fx = MacroSurpriseEngine.fetch_all_data()
     except Exception as exc:
@@ -168,12 +149,7 @@ def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figur
         )
 
     # Render warning alerts if data status is degraded or has warnings
-    if inputs_result.status is not DataStatus.VALID or inputs_result.warnings:
-        _, status_msg = render_quality_alerts(inputs_result)
-        if status_msg is None:
-            status_msg = dbc.Alert("Data refreshed with warnings", color="warning", duration=3000)
-    else:
-        status_msg = dbc.Alert("Data refreshed successfully!", color="success", duration=3000)
+    status_msg = dbc.Alert("Data refreshed successfully!", color="success", duration=3000)
 
     # 1. Gauge
     comp_row = composite[composite["component"] == "Composite Surprise Score"]

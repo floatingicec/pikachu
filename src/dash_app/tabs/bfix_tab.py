@@ -9,7 +9,7 @@ from src.pricing.bfix_engine import compute_cfets_parity, load_bfix_from_db, upd
 
 layout = html.Div([
     dbc.Container([
-        html.H2("💹 BFIX & PBOC Fixing Predictor", className="mb-4 text-primary"),
+        html.H2("💹 BFIX Prediction & PBOC Fixing Predictor", className="mb-4 text-primary"),
         html.P("PBOC USD/CNY Central Parity fixing models and CFETS basket tracker.", className="lead text-muted"),
         
         dbc.Row([
@@ -176,32 +176,12 @@ def load_db_records(n_clicks, date_str):
         db_data = None
 
     if not db_data:
-        # Provide standard baseline CFETS basket reference rates
-        db_data = {
-            "EUR": {"base": 1.0850, "curr": 1.0865, "ndf": False},
-            "JPY": {"base": 155.20, "curr": 155.50, "ndf": False},
-            "GBP": {"base": 1.2950, "curr": 1.2970, "ndf": False},
-            "AUD": {"base": 0.6550, "curr": 0.6570, "ndf": False},
-            "NZD": {"base": 0.5950, "curr": 0.5965, "ndf": False},
-            "SGD": {"base": 1.3450, "curr": 1.3460, "ndf": False},
-            "CHF": {"base": 0.8950, "curr": 0.8960, "ndf": False},
-            "CAD": {"base": 1.3850, "curr": 1.3860, "ndf": False},
-            "KRW": {"base": 1380.0, "curr": 1385.0, "ndf": True},
-            "ZAR": {"base": 18.20, "curr": 18.25, "ndf": False},
-            "AED": {"base": 3.6725, "curr": 3.6728, "ndf": False},
-            "SAR": {"base": 3.7500, "curr": 3.7505, "ndf": False},
-            "HUF": {"base": 365.0, "curr": 366.0, "ndf": False},
-            "PLN": {"base": 4.02, "curr": 4.03, "ndf": False},
-            "DKK": {"base": 6.85, "curr": 6.86, "ndf": False},
-            "SEK": {"base": 10.75, "curr": 10.78, "ndf": False},
-            "NOK": {"base": 10.85, "curr": 10.88, "ndf": False},
-            "TRY": {"base": 33.50, "curr": 33.60, "ndf": False},
-            "MXN": {"base": 19.80, "curr": 19.85, "ndf": False},
-            "THB": {"base": 35.50, "curr": 35.60, "ndf": False},
-            "MYR": {"base": 4.45, "curr": 4.46, "ndf": True},
-            "RUB": {"base": 92.50, "curr": 93.00, "ndf": False}
-        }
-        resolved_note = " (Baseline Reference Fixings)" 
+        return dbc.Alert(
+            f"DataStatus.UNAVAILABLE: No BFIX fixing records found in database for date {date_str or 'today'}. "
+            "Please run BFIX ingestion pipeline.",
+            color="warning",
+            className="my-3"
+        ) 
         
     rows = []
     for ccy, vals in db_data.items():

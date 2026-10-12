@@ -10,10 +10,14 @@ class RollMonitorEngine:
     
     def __init__(self):
         try:
-            from src.pricing.fwdscanner import ForwardScanner
+            from src.strategies.fwdscanner import ForwardScanner
             self.ScannerClass = ForwardScanner
         except ImportError:
-            self.ScannerClass = None
+            try:
+                from src.pricing.fwdscanner import ForwardScanner
+                self.ScannerClass = ForwardScanner
+            except ImportError:
+                self.ScannerClass = None
             
     def get_single_roll_analysis(self, pair: str, target_tenor: str, roll_tenor: str, lookback_days: int) -> Dict[str, Any]:
         if not self.ScannerClass:

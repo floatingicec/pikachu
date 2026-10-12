@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from threading import RLock
 from typing import TYPE_CHECKING, Callable, Mapping, Protocol, Sequence
-from .types import AccessPolicy, DataStatus
+from .types import AccessPolicy, DataStatus, DataWarning
 
 
 if TYPE_CHECKING:
@@ -416,7 +416,25 @@ class _DatasetNamespace:
         *,
         filters: Mapping[str, object] | None = None,
         max_age_hours: float = 24.0,
+        force_refresh: bool = False,
     ) -> DataResult[pd.DataFrame]:
+        from .context import get_current_context
+        from .dispatcher import ingestion_dispatcher
+        from .requests import DatasetRequest
+
+        req_dataset_id = request if isinstance(request, str) else request.dataset_id
+        admin = getattr(self._dao, "admin", None)
+
+        data_context = get_current_context()
+        policy = None
+        if isinstance(request, DatasetRequest):
+            policy = request.policy
+        if data_context is not None:
+            if data_context.policy is AccessPolicy.BACKTEST:
+                policy = AccessPolicy.BACKTEST
+            elif policy is None:
+                policy = data_context.policy
+
         result = self._get_service().load(request, filters=filters)
         
         # Verify freshness: trigger refresh if data is stale or missing
@@ -432,12 +450,44 @@ class _DatasetNamespace:
                 age = (datetime.now() - as_of_naive).total_seconds() / 3600
                 if age > max_age_hours:
                     is_stale = True
-        
-        # Auto-trigger backend ingestion on cache miss, empty results, or stale data
-        if is_stale or result.status == DataStatus.UNAVAILABLE or result.data is None or result.data.empty:
-            req_dataset_id = request if isinstance(request, str) else request.dataset_id
-            admin = getattr(self._dao, "admin", None)
-            if admin is not None:
+
+        dispatched = False
+        sla_breach = getattr(result, "sla_status", None) == "SLA_BREACH"
+        if (force_refresh or sla_breach) and policy != AccessPolicy.BACKTEST:
+            dispatched = True
+            disp_res = ingestion_dispatcher.dispatch(req_dataset_id, force=force_refresh)
+            if disp_res.success:
+                second_result = self._get_service().load(request, filters=filters)
+                if (
+                    second_result.data is not None
+                    and not second_result.data.empty
+                    and second_result.status != DataStatus.UNAVAILABLE
+                ):
+                    return second_result
+                if result.data is not None and not result.data.empty:
+                    from dataclasses import replace
+                    fallback_warning = DataWarning(
+                        code="LKG_DEGRADED_FALLBACK",
+                        message="Ingestion reported success but reload yielded empty/unavailable data; operating on Last Known Good cache.",
+                        severity="warning",
+                    )
+                    warnings = tuple(result.warnings) + (fallback_warning,)
+                    return replace(result, status=DataStatus.DEGRADED, warnings=warnings)
+                return second_result
+            else:
+                if result.data is not None and not result.data.empty:
+                    from dataclasses import replace
+                    fallback_warning = DataWarning(
+                        code="LKG_DEGRADED_FALLBACK",
+                        message=f"Live feed unavailable ({disp_res.message}); operating on Last Known Good cache.",
+                        severity="warning",
+                    )
+                    warnings = tuple(result.warnings) + (fallback_warning,)
+                    return replace(result, status=DataStatus.DEGRADED, warnings=warnings)
+
+        # Auto-trigger backend ingestion on cache miss, empty results, or stale data (if not already dispatched)
+        if not dispatched and (is_stale or result.status == DataStatus.UNAVAILABLE or result.data is None or result.data.empty):
+            if admin is not None and policy != AccessPolicy.BACKTEST:
                 try:
                     # Attempt an on-demand governed refresh on backend providers
                     refresh_job = admin.refresh(dataset_id=req_dataset_id, force=True)

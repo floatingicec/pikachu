@@ -31,18 +31,21 @@ from src.risk.cb_policy_monitor import CBPolicyMonitor
 from src.rag.scorers.hawk_dove_cascade import HawkDoveCascadeScorer
 
 
-@cache.memoize(timeout=300)
-def cached_fetch_all():
+def get_fresh_monitor():
     monitor = CBPolicyMonitor()
     monitor.refresh()
     return monitor
+
+@cache.memoize(timeout=300)
+def cached_fetch_all():
+    return get_fresh_monitor()
 
 
 def layout():
     return dbc.Container([
         html.H2([
             DashIconify(icon="akar-icons:bank", className="me-2 text-primary"),
-            "Central Bank Policy Tracker & Hawk/Dove Intelligence"
+            "CB Policy Tracker & Central Bank Intelligence"
         ], className="mb-2 fw-bold"),
         html.P("Live monetary policy expectations, rate paths, divergence mapping, and 2-tier Hawk/Dove speech scoring cascade.", className="lead text-muted mb-4"),
 
@@ -132,7 +135,7 @@ def _build_policy_view(monitor=None):
         except Exception:
             snap = None
     if not snap:
-        snap = _benchmark_fed_snapshot()
+        return dbc.Alert("Data Unavailable: Central Bank Policy Snapshots are currently unpopulated or stale.", color="warning")
 
     kpi_cards = dbc.Row([
         dbc.Col(dbc.Card(dbc.CardBody([
@@ -309,7 +312,7 @@ def fetch_cb_policy(n_clicks):
         return dash.no_update
     monitor = None
     try:
-        monitor = cached_fetch_all()
+        monitor = get_fresh_monitor()
     except Exception:
         monitor = None
     return _build_policy_view(monitor)
@@ -318,7 +321,7 @@ def fetch_cb_policy(n_clicks):
 def _render_market_rates_view():
     return html.Div([
         dbc.Button("Refresh Policy Data", id="cb-refresh-btn", color="primary", className="mb-4"),
-        dcc.Loading(html.Div(id="cb-policy-output", children=_build_policy_view(None)))
+        dcc.Loading(html.Div(id="cb-policy-output", children=_build_policy_view(cached_fetch_all())))
     ])
 
 
@@ -392,7 +395,15 @@ def _render_hawk_dove_classifier_view():
 
             dbc.Col([
                 dcc.Loading(
-                    html.Div(id="hd-evaluation-output-container"),
+                    html.Div(
+                        id="hd-evaluation-output-container",
+                        children=evaluate_speech_stance(
+                            1,
+                            "Michelle W. Bowman|Fed",
+                            "2026-09-20",
+                            "Inflation persistence remains our primary challenge. We see clear upside risks to inflation and believe it is premature to discuss rate cuts. Restrictive monetary policy and further tightening is required."
+                        )
+                    ),
                     type="circle",
                     color="#0d6efd",
                 )
@@ -460,12 +471,49 @@ def evaluate_speech_stance(n_clicks, speaker_val, speech_date, speech_text):
     score_val = extract.score if extract.score is not None else 0
     score_color = "danger" if score_val > 0 else ("success" if score_val < 0 else "info")
 
+    gauge_fig = go.Figure(go.Indicator(
+        mode="gauge+number",
+        value=score_val,
+        title={'text': f"Hawk/Dove Score: {score_val:+d} / 10 ({extract.bias.upper()})"},
+        gauge={
+            'axis': {'range': [-10, 10], 'tickvals': [-10, -5, 0, 5, 10], 'ticktext': ['-10 (Dovish)', '-5', '0 (Neutral)', '+5', '+10 (Hawkish)']},
+            'bar': {'color': '#ff1744' if score_val > 0 else '#00e676'},
+            'steps': [
+                {'range': [-10, -2], 'color': 'rgba(0, 230, 118, 0.2)'},
+                {'range': [-2, 2], 'color': 'rgba(255, 183, 77, 0.2)'},
+                {'range': [2, 10], 'color': 'rgba(255, 23, 68, 0.2)'},
+            ]
+        }
+    ))
+    gauge_fig.update_layout(template="plotly_dark", height=220, margin=dict(l=30, r=30, t=40, b=20), plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
+
+    summary_df = pd.DataFrame([{
+        "Official": extract.speaker_name,
+        "Institution": extract.institution,
+        "Bias": extract.bias.upper(),
+        "Stance": extract.stance.title(),
+        "Next Move": extract.next_move.upper(),
+        "Confidence": f"{extract.confidence * 100:.0f}%",
+        "Score": f"{score_val:+d} / 10"
+    }])
+    summary_table = dash_table.DataTable(
+        data=summary_df.to_dict('records'),
+        columns=[{"name": i, "id": i} for i in summary_df.columns],
+        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
+        style_data_conditional=[
+            {'if': {'column_id': 'Score'}, 'color': '#ff1744' if score_val > 0 else '#00e676', 'fontWeight': 'bold'}
+        ]
+    )
+
     return dbc.Card([
         dbc.CardHeader([
             html.Span(f"{extract.speaker_name} ({extract.institution})", className="fw-bold fs-5 text-primary"),
             dbc.Badge(f"Score: {score_val:+d} / 10", color=score_color, className="float-end fs-6 p-2"),
         ], className="bg-transparent py-3"),
         dbc.CardBody([
+            dcc.Graph(figure=gauge_fig, className="mb-3"),
+            html.Div(summary_table, className="mb-3"),
             dbc.Row([
                 dbc.Col([
                     html.Small("Policy Bias", className="text-muted d-block"),

@@ -58,7 +58,7 @@ MODEL_OPTIONS = {
 
 def layout():
     return dbc.Container([
-        html.H2('🤖 AI Time-Series & Foundation Model Forecasts', className='mb-2 text-primary'),
+        html.H2('🤖 Kronos AI Forecast & Foundation Models', className='mb-2 text-primary'),
         html.P(
             'Multi-engine probabilistic forecasting powered by Amazon Chronos-Bolt, Nixtla StatsForecast, and Kronos Foundation Models.',
             className='lead text-muted mb-4'
@@ -89,8 +89,15 @@ def layout():
             ]),
             dbc.Button('🚀 Generate AI Forecast', id='generate-kronos-btn', color='primary', className='mt-4 w-100')
         ]), className='mb-4 shadow-sm'),
-        dcc.Loading([html.Div(id='kronos-output-container')])
+        dcc.Loading([html.Div(id='kronos-output-container', children=_build_default_forecast_view())])
     ], fluid=True, className='mt-3')
+
+
+def _build_default_forecast_view():
+    try:
+        return run_ai_forecast(0, 'EURUSD Curncy', 'chronos-bolt', 'bolt-tiny', 250, 15, 1.0, 3)
+    except Exception:
+        return html.Div()
 
 
 @callback(
@@ -114,7 +121,7 @@ def update_model_options(engine_type):
     State('kronos-predict', 'value'),
     State('kronos-temp', 'value'),
     State('kronos-samples', 'value'),
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict_days, temperature, samples):
     if not ticker:
@@ -136,19 +143,14 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
             df = pd.DataFrame()
 
         if df is None or df.empty or 'close_price' not in df.columns:
-            # High-fidelity institutional benchmark historical time-series fallback
-            dates = pd.date_range(end=pd.Timestamp.today(), periods=lookback + 60, freq='B')
-            base = 1.0850 if 'EUR' in ticker.upper() or 'CURNCY' in ticker.upper() else (5200.0 if 'SPX' in ticker.upper() else 100.0)
-            np.random.seed(42)
-            returns = np.random.normal(0.0002, 0.005, len(dates))
-            closes = base * np.exp(np.cumsum(returns))
-            df = pd.DataFrame({
-                'datetime': dates,
-                'open': closes * (1 - 0.001),
-                'high': closes * (1 + 0.003),
-                'low': closes * (1 - 0.003),
-                'close': closes
-            })
+            empty_fig = go.Figure().update_layout(template='plotly_dark', title=f"No Data Available for {ticker}")
+            alert = dbc.Alert(
+                f"DataStatus.UNAVAILABLE: Historical market data for '{ticker}' is unpopulated or missing in Unified DAO. "
+                "Please trigger data ingestion before running Kronos AI forecasting.",
+                color="warning",
+                className="my-3"
+            )
+            return html.Div([alert, dcc.Graph(figure=empty_fig)])
         else:
             df = df.sort_values('trade_date', ascending=False).head(lookback + 60)
             df = df.rename(columns={

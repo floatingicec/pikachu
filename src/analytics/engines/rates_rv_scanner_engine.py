@@ -153,3 +153,7 @@ class RatesRVScannerEngine:
         ])
         
         return snapshot, carry_roll, candidates, fly_df
+
+
+build_rates_history_snapshot = RatesRVScannerEngine.build_rates_history_snapshot
+build_rates_rv_candidates = RatesRVScannerEngine.build_rates_rv_candidates
