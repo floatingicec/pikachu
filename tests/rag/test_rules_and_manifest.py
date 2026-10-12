@@ -24,8 +24,8 @@ def test_rules_engine_matching(tmp_path):
     assert engine.is_portal_enabled("jpmm")
     assert not engine.is_portal_enabled("citi")
 
-    recent_date = (datetime.utcnow() - timedelta(days=2)).strftime("%Y-%m-%d")
-    old_date = (datetime.utcnow() - timedelta(days=15)).strftime("%Y-%m-%d")
+    recent_date = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
+    old_date = (datetime.now(timezone.utc) - timedelta(days=15)).strftime("%Y-%m-%d")
 
     # Match by author
     assert engine.should_harvest("jpmm", title="Markets Today", authors=["Bruce Kasman"], category="Other", pub_date=recent_date)
@@ -177,3 +177,47 @@ def test_compute_sha256_missing_file(tmp_path):
     missing_file = tmp_path / "non_existent.pdf"
     with pytest.raises(FileNotFoundError):
         ManifestStore.compute_sha256(missing_file)
+
+
+def test_pacing_config_defaults_and_save(tmp_path):
+    """Verifies PortalRuleConfig loads min/max download interval and save_portal_config updates YAML."""
+    test_yaml = tmp_path / "rules.yaml"
+    test_yaml.write_text("""
+jpmm:
+  enabled: true
+  name: "J.P. Morgan Markets"
+  login_url: "https://jpmm.com"
+  research_url: "https://markets.jpmorgan.com/research/CFP?page=home"
+  min_download_interval_sec: 25.0
+  max_download_interval_sec: 90.0
+  categories: ["Economic Research"]
+  author_watchlist: ["Bruce Kasman"]
+  keyword_watchlist: ["FOMC"]
+  max_lookback_days: 14
+  max_downloads_per_run: 20
+""", encoding="utf-8")
+
+    engine = HarvesterRulesEngine(config_path=test_yaml)
+    cfg = engine.get_portal_config("jpmm")
+    assert cfg is not None
+    assert cfg.min_download_interval_sec == 25.0
+    assert cfg.max_download_interval_sec == 90.0
+
+    # Test updating and saving config
+    updated = engine.save_portal_config(
+        "jpmm",
+        author_watchlist=["Bruce Kasman", "Mislav Matejka"],
+        keyword_watchlist=["FOMC", "Equity Strategy"],
+        min_download_interval_sec=30.0,
+        max_download_interval_sec=100.0,
+    )
+    assert updated.min_download_interval_sec == 30.0
+    assert "Mislav Matejka" in updated.author_watchlist
+    assert "Equity Strategy" in updated.keyword_watchlist
+
+    # Verify reloaded from disk
+    engine2 = HarvesterRulesEngine(config_path=test_yaml)
+    cfg2 = engine2.get_portal_config("jpmm")
+    assert cfg2.min_download_interval_sec == 30.0
+    assert "Mislav Matejka" in cfg2.author_watchlist
+

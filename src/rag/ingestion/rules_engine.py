@@ -38,6 +38,8 @@ class PortalRuleConfig:
     name: str = ""
     login_url: str = ""
     research_url: str = ""
+    min_download_interval_sec: float = 20.0
+    max_download_interval_sec: float = 120.0
     categories: List[str] = field(default_factory=list)
     author_watchlist: List[str] = field(default_factory=list)
     keyword_watchlist: List[str] = field(default_factory=list)
@@ -55,6 +57,8 @@ class PortalRuleConfig:
             name=str(data.get("name", default_name)),
             login_url=str(data.get("login_url", "")),
             research_url=str(data.get("research_url", "")),
+            min_download_interval_sec=float(data.get("min_download_interval_sec", 20.0)),
+            max_download_interval_sec=float(data.get("max_download_interval_sec", 120.0)),
             categories=list(data.get("categories") or []),
             author_watchlist=list(data.get("author_watchlist") or []),
             keyword_watchlist=list(data.get("keyword_watchlist") or []),
@@ -121,6 +125,54 @@ class HarvesterRulesEngine:
         """Returns the PortalRuleConfig for the specified portal or None if not found."""
         canonical = self.normalize_portal_name(portal)
         return self._portal_configs.get(canonical)
+
+    def save_portal_config(self, portal: str, **kwargs: Any) -> PortalRuleConfig:
+        """
+        Atomically updates the configuration for a specific portal in the YAML file
+        and hot-reloads the configuration in memory.
+        """
+        canonical = self.normalize_portal_name(portal)
+
+        # Determine the key to use in _raw_config
+        target_key = canonical
+        for existing_key in self._raw_config.keys():
+            if self.normalize_portal_name(existing_key) == canonical:
+                target_key = existing_key
+                break
+
+        if target_key not in self._raw_config:
+            self._raw_config[target_key] = {}
+
+        portal_dict = self._raw_config[target_key]
+
+        # Update fields with appropriate typing
+        for field_name, value in kwargs.items():
+            if field_name in ["author_watchlist", "keyword_watchlist", "categories"]:
+                portal_dict[field_name] = [str(x).strip() for x in value if str(x).strip()] if value else []
+            elif field_name in ["min_download_interval_sec", "max_download_interval_sec"]:
+                portal_dict[field_name] = float(value)
+            elif field_name in ["max_lookback_days", "max_downloads_per_run"]:
+                portal_dict[field_name] = int(value)
+            elif field_name == "enabled":
+                portal_dict[field_name] = bool(value)
+            elif field_name in ["name", "login_url", "research_url"]:
+                portal_dict[field_name] = str(value)
+            else:
+                portal_dict[field_name] = value
+
+        # Atomic file write
+        self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_file = self.config_path.with_suffix(".tmp")
+        with open(tmp_file, "w", encoding="utf-8") as f:
+            yaml.dump(self._raw_config, f, default_flow_style=False, sort_keys=False)
+        tmp_file.replace(self.config_path)
+
+        # Hot-reload in memory
+        self.load_config()
+        cfg = self.get_portal_config(canonical)
+        if cfg is None:
+            raise ValueError(f"Failed to reload config for portal {canonical}")
+        return cfg
 
     def list_enabled_portals(self) -> List[str]:
         """Returns a list of all currently enabled canonical portal identifiers."""

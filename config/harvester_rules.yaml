@@ -13,7 +13,9 @@ jpmm:
   enabled: true
   name: "J.P. Morgan Markets"
   login_url: "https://jpmm.com"
-  research_url: "https://markets.jpmorgan.com/research/open/published"
+  research_url: "https://markets.jpmorgan.com/research/CFP?page=home"
+  min_download_interval_sec: 20
+  max_download_interval_sec: 120
   categories:
     - "Economic Research"
     - "Global Asset Allocation"
@@ -21,6 +23,9 @@ jpmm:
     - "Global FX Strategy"
     - "Emerging Markets Research"
     - "Cross-Asset Strategy"
+    - "Equity Strategy"
+    - "Global Research"
+    - "Industry and Policy Thematics"
   author_watchlist:
     - "Bruce Kasman"
     - "Joseph Lupton"
@@ -30,6 +35,10 @@ jpmm:
     - "Meera Chandan"
     - "Arindam Sandilya"
     - "Jahangir Aziz"
+    - "Mislav Matejka"
+    - "Harlan Sur"
+    - "Sanjay Mookim"
+    - "Abiel Reinhart"
   keyword_watchlist:
     - "Global Data Watch"
     - "US Weekly Prospects"
@@ -42,6 +51,10 @@ jpmm:
     - "S&P 500"
     - "Rates Strategy"
     - "FX Compass"
+    - "Equity Strategy"
+    - "Sector Preview"
+    - "Q3 Preview"
+    - "Earnings"
   max_lookback_days: 14
   max_downloads_per_run: 20
 
@@ -51,6 +64,8 @@ citi:
   name: "Citi Velocity"
   login_url: "https://www.citivelocity.com/login/"
   research_url: "https://www.citivelocity.com/cv/research/"
+  min_download_interval_sec: 20
+  max_download_interval_sec: 120
   categories:
     - "Global Economics"
     - "Emerging Markets Strategy"
@@ -86,6 +101,8 @@ gs:
   name: "Goldman Sachs Marquee"
   login_url: "https://marquee.gs.com/welcome/login/"
   research_url: "https://marquee.gs.com/content/research/portal"
+  min_download_interval_sec: 20
+  max_download_interval_sec: 120
   categories:
     - "Global Economics"
     - "US Interest Rates"
