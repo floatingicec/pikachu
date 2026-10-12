@@ -1,5 +1,23 @@
 # Project TODO List
 
+## Completed Institutional Upgrades: Authenticated Research Harvester Fleet, Watchlist Editor & Human-Like Pacing (V2.5.0 — October 2026 Audit)
+- [x] **P0: Authenticated Multi-Dealer Research Harvester Fleet (JPMM, Citi Velocity, GS Marquee)**:
+  - Implemented polymorphic crawler fleet (`BasePortalHarvester`, `JPMMHarvester`, `CitiVelocityHarvester`, `GSMarqueeHarvester`) in `src/rag/ingestion/harvesters/` with browser channel priority (Chrome primary, Edge fallback) and secure session bootstrap via `PortalAuthManager`.
+  - Added session state isolation in `config/browser_state/*.json` (git-ignored) with automatic expiry checks and cookie lifetime hygiene filtering out tracking cookies.
+- [x] **P0: Configurable Dealer Rules Engine & Deduplication Manifest Store**:
+  - Implemented `HarvesterRulesEngine` in `src/rag/ingestion/rules_engine.py` reading declarative institutional filtering policies from `config/harvester_rules.yaml` (authors, keywords, categories, asset classes).
+  - Implemented high-performance DuckDB-backed `ManifestStore` in `src/rag/ingestion/manifest_store.py` (`data/research_manifest/manifest.duckdb`) providing duplicate prevention via external report ID and content SHA-256 hash.
+- [x] **P0: Human-Like Randomized Download Pacing**:
+  - Implemented human-like randomized sleep delay (`random.uniform(min_sec, max_sec)`) between batch downloads in `HarvestManager` (`src/rag/ingestion/harvest_manager.py`), defaulting to 20s–120s with full YAML/UI customizability.
+  - Telemetry logs explicit `PACING_WAIT` audit events capturing sleep duration, document index, and portal metadata.
+- [x] **P1: Card Inline Pacing Controls & Interactive Watchlist Modal Editor in Dash UI**:
+  - Added Subtab 7 (`📡 Research Harvester Fleet`) in `src/dash_app/tabs/research_rag_tab.py` with portal health indicators, 1-click interactive login bootstrap buttons (Chrome & Edge), live waterfall execution tracer with elapsed timing per child span, recent downloads manifest blotter, and external source audit console with JSON inspect modal.
+  - Upgraded dealer portal cards with inline min/max pacing numeric inputs (`#card-pacing-min-{pid}`, `#card-pacing-max-{pid}`) and instant save buttons (`#btn-save-card-pacing-{pid}`).
+  - Added comprehensive interactive Watchlist Modal Editor (`#harvester-rules-modal`) with removable pill badges (`dcc.Dropdown(multi=True)`) and inline input adders (`+ Add Author / Keyword / Category`) for real-time config updates via `HarvesterRulesEngine.save_portal_config()`.
+- [x] **P0: Full Automated & E2E Playwright Verification Suite**:
+  - 71/71 automated unit & integration tests passing in `tests/rag/` with 0 failures or warnings.
+  - Playwright browser E2E test `tests/rag/verify_harvester_ui.py` verified Subtab 7 mounting, card inline pacing inputs, inline save callbacks, modal opening/closing, pill badging, execution waterfall with 6 child spans, manifest blotter, audit console JSON modal, and 0 `.dash-fe-error`. Screenshot saved to `harvester_fleet_ui.png`.
+
 ## Completed Institutional Upgrades: Persistent Multi-Session, Context-Aware & In-App Interactive Copilot (V2.4.0 — October 2026 Audit)
 - [x] **P0: Copilot Session Persistence Across Browser Reloads**:
   - Implemented `CopilotSessionManager` in `src/core/copilot_session_manager.py` providing atomic file writes to `data/copilot_sessions/{id}.json` with automated title derivation from initial prompts, timestamps, and master index (`index.json`).

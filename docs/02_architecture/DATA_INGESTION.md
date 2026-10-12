@@ -1,8 +1,8 @@
 # Data Ingestion & Market Feed Dictionary
 ## Pikachu Quantitative Analytics Platform
 
-**Document Version:** 2.2.0  
-**Scope:** Canonical Data Ingestion, Feeds, Schedules, Fallback Priorities, Dual Storage Dialects, and Schema Contracts
+**Document Version:** 2.3.0  
+**Scope:** Canonical Data Ingestion, Feeds, Schedules, Fallback Priorities, Dual Storage Dialects, Schema Contracts, and Sell-Side Research Harvester Fleet
 
 ---
 
@@ -95,7 +95,15 @@ The storage abstraction layer in [`src/data/access/storage/mariadb.py`](file:///
 ### 2.5 `macro_data` & `macro_scores`
 - **Description**: Macroeconomic indicators (CPI, M2, Retail Sales, Industrial Production, FAI) and institutional multi-factor scores (Current Account, Growth, FCI, Governance, Terms of Trade).
 
-### 2.6 Analytical Parquet Storage & PyArrow Pushdown Filtering
+### 2.6 `equity.korea.*` Capital Market & Microstructure Flow Series
+- **Datasets**:
+  - `equity.korea.flows`: KRX Foreign, Retail, and Institutional Net Cash Equity & Futures contracts.
+  - `equity.korea.retail`: KOFIA domestic retail customer deposits, margin debt balances, and pledge loans.
+  - `equity.korea.seibro`: SEIBRO overseas securities settlement (retail and institutional outbound transactions).
+- **Calendar Decoupling**: SEIBRO outbound flows follow offshore settlement schedules and business day calendars (`freq='B'`), decoupled from domestic KOSPI / KRX exchange trading holidays (e.g., Hangul Day).
+- **Ingestion Pipeline**: Direct WebSquare XML servlet service invocation (`callServletService.jsp` / `frsecSetlCusdList`) with automated 10-row pagination and dual-persistence to canonical MariaDB `daily_prices` (`symbol = 'equity.korea.seibro'`) and local DuckDB cache (`seibro_outbound_flows`).
+
+### 2.7 Analytical Parquet Storage & PyArrow Pushdown Filtering
 - **File Location**: `data/parquet/daily_prices.parquet` (and related partitioned datasets).
 - **High-Performance Pushdown**: Replaces random DuckDB disk seeks over SMB/network volumes with sequential PyArrow partition scanning.
 - **Strict Date Type Contract**:
@@ -139,3 +147,107 @@ pytest tests/dashboard/test_dao_remediation_regression.py -v
 Navigate to **`/data-ingestion`** on the Dash platform (`http://localhost:8050/data-ingestion`):
 - Features real-time status probing across all 48 tab target tables.
 - One-click triggers for market data refresh, curve recalibration, and readiness status badges.
+
+---
+
+## 4. Institutional Sell-Side Research Harvester Fleet & Ingestion Pipeline
+
+### 4.1 Overview & Architecture
+The Sell-Side Research Harvester Fleet provides an automated, authenticated ingestion pipeline for top-tier institutional macroeconomic and quantitative strategy research from major sell-side portals:
+- **J.P. Morgan Markets (JPMM)** (`https://jpmm.com`)
+- **Citi Velocity** (`https://www.citivelocity.com/login/`)
+- **Goldman Sachs Marquee** (`https://marquee.gs.com/welcome/login/`)
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│               Authenticated Research Harvester Fleet                   │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │
+    ┌───────────────────────────────┼───────────────────────────────┐
+    ▼                               ▼                               ▼
+JPMMHarvester             CitiVelocityHarvester            GSMarqueeHarvester
+(J.P. Morgan)                (Citi Velocity)               (Goldman Sachs)
+    │                               │                               │
+    └───────────────────────────────┼───────────────────────────────┘
+                                    │
+                                    ▼
+                     HarvesterRulesEngine & Pacing
+                     (Watchlist, Keywords, Categories)
+                     (Human-Like Jitter Delay: 20s–120s)
+                                    │
+                                    ▼
+                          ManifestStore (DuckDB)
+                          (Deduplication: SHA-256 & ID)
+                                    │
+                                    ▼
+                         RAGPipeline (Auto-Ingest)
+                         (Docling, Trade Ideas, Vector Index)
+                                    │
+                                    ▼
+                          RAGTracer & AuditLogger
+                          (Span Waterfall & Audit Events)
+```
+
+### 4.2 Interactive Authentication & Session Management (`PortalAuthManager`)
+- **Location**: [`src/rag/ingestion/portal_auth.py`](file:///u:/PythonN/src/rag/ingestion/portal_auth.py)
+- **Security & Zero-Credential Policy**: Plaintext passwords and API secrets are never stored. Authentication relies on interactive browser sessions launched via Playwright (`headless=False`).
+- **Browser Priority**:
+  1. Google Chrome (primary: `channel="chrome"`).
+  2. Microsoft Edge (fallback: `channel="msedge"`).
+- **Session Storage**: Cookies, localStorage, and authentication tokens are serialized to `config/browser_state/{portal}_auth.json`. This directory is git-ignored (`.gitignore`) to isolate analyst credentials.
+- **Session Health Probing**:
+  - `check_session_status(portal_id)` inspects session files for existence, parsing integrity, and cookie expiration timestamps.
+  - Tracking/analytics cookies (`_ga`, `AMCV_`, `_cf`, `s_vi`, etc.) are filtered out so that long-lived marketing cookies do not skew actual portal authentication lifespan.
+  - Calculates `hours_remaining` and returns structured `SessionStatus(is_authenticated, hours_remaining, user_display, last_authenticated)`.
+
+### 4.3 Harvester Rules Engine (`HarvesterRulesEngine`)
+- **Configuration File**: [`config/harvester_rules.yaml`](file:///u:/PythonN/config/harvester_rules.yaml)
+- **Engine**: [`src/rag/ingestion/rules_engine.py`](file:///u:/PythonN/src/rag/ingestion/rules_engine.py)
+- **Schema & Parameters**:
+  - `enabled`: Boolean toggle for portal crawling.
+  - `download_pacing`: `pacing_min_seconds` (default 20.0s) and `pacing_max_seconds` (default 120.0s).
+  - `watchlists`:
+    - `authors`: Preferred strategists (e.g., *"Bruce Kasman"*, *"Dirk Willer"*, *"Jan Hatzius"*).
+    - `tickers`: Tracked cross-asset symbols (e.g., `SPX`, `US10Y`, `EURUSD`, `USDCNH`).
+    - `keywords`: Macro & tactical themes (e.g., *"neutral rate"*, *"term premium"*, *"soft landing"*).
+    - `categories`: High-conviction publication series (e.g., *"Global Data Watch"*, *"Emerging Markets Strategy"*).
+- **Matching Logic**:
+  - `should_download(metadata)` checks if candidate reports match enabled rules (author, ticker, keyword, or category).
+  - `save_portal_config(portal_id, updates)` updates in-memory dictionaries and atomically writes updated configuration back to disk with immediate hot-reloading.
+
+### 4.4 Human-Like Randomized Download Pacing
+- **Implementation**: [`src/rag/ingestion/harvest_manager.py`](file:///u:/PythonN/src/rag/ingestion/harvest_manager.py)
+- **Rationale**: Prevents sell-side bot detection, rate limiting, and aggressive socket throttling by simulating authentic institutional analyst reading and browsing intervals.
+- **Behavior**:
+  - Prior to initiating each download in a batch after the first document (`if idx > 0 and max_sec > 0:`), the harvester calculates a randomized float delay:
+    $$\Delta t \sim \mathcal{U}(\text{min\_sec}, \text{max\_sec})$$
+  - Emits a structured `PACING_WAIT` event to `ExternalSourceAuditLogger` recording exact sleep duration, report title, and target dealer portal.
+  - Interactive pacing controls are editable directly on each portal card in the Dash UI (`#card-pacing-min-{pid}`, `#card-pacing-max-{pid}`) and inside the Watchlist Modal Editor.
+
+### 4.5 Deduplication Manifest Store (`ManifestStore`)
+- **Location**: [`src/rag/ingestion/manifest_store.py`](file:///u:/PythonN/src/rag/ingestion/manifest_store.py)
+- **Storage Target**: `data/research_manifest/manifest.duckdb`
+- **Deduplication Gates**:
+  1. `is_downloaded(report_id, file_hash)`: Verifies if the dealer document ID or SHA-256 file hash already exists in the manifest table.
+  2. `record_download(record)`: Atomically registers newly acquired PDFs with file path, dealer source, publication date, title, authors, file size, SHA-256 hash, and ingestion timestamp.
+
+### 4.6 Telemetry: Tracing & Audit Logging
+- **`RAGTracer` ([`src/rag/tracing/tracer.py`](file:///u:/PythonN/src/rag/tracing/tracer.py))**: Hierarchical span profiler persisting job metadata, overall status, and child span breakdowns (`download`, `parser`, `trade_extractor`, `vector_indexing`, `sidecar_generation`) to `data/rag_traces/{job_id}.json`.
+- **`ExternalSourceAuditLogger` ([`src/rag/audit/audit_logger.py`](file:///u:/PythonN/src/rag/audit/audit_logger.py))**: Append-only DuckDB audit log (`data/audit/external_sources.duckdb`) tracking all dealer interactions (`LOGIN`, `SESSION_CHECK`, `QUERY`, `DOWNLOAD`, `PACING_WAIT`, `PARSE`, `INDEX`, `ERROR`) with full JSON context.
+
+### 4.7 Execution CLI
+Run interactive login bootstrap or batch harvesting from the terminal:
+```bash
+# 1. Interactive browser login bootstrap (launches Chrome / Edge)
+python -m src.rag.ingestion.auth --portal jpmm
+python -m src.rag.ingestion.auth --portal citi_velocity
+python -m src.rag.ingestion.auth --portal gs_marquee
+
+# 2. Check session status across all portals
+python -m src.rag.ingestion.auth --check
+
+# 3. Execute harvester batch with auto-ingestion into RAG pipeline
+python -m src.rag.ingestion.harvest --portal jpmm --limit 10 --auto-ingest
+python -m src.rag.ingestion.harvest --all --auto-ingest
+```
+

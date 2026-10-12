@@ -200,6 +200,7 @@ The Korea Flows tab provides real-time and historical cross-asset flow analytics
      - `equity.korea.seibro`: SEIBRO overseas securities settlement (retail/institutional outbound).
    - **True Financial Freshness**: Instead of checking read-time timestamps, `SQLDatasetRepository` derives `as_of = max(trade_date)` and computes `freshness_seconds = (now - as_of)`. If `freshness_seconds > freshness_target_seconds` (26h / SLA), the DAO marks the dataset as stale and dispatches on-demand ingestion.
    - **Interactive Force Refresh**: The UI button `kr-refresh-btn` dispatches `unified_dao.datasets.load(..., force_refresh=True)`, triggering `admin.refresh()` on backend providers (`KRXProvider` with Playwright fallback).
+   - **Offshore Calendar Decoupling & Direct Ingestion**: SEIBRO outbound settlement schedules operate on international trade and clearing dates, independent of domestic Korean market holidays (e.g., Hangul Day). Ingestion queries the SEIBRO WebSquare servlet service directly (`callServletService.jsp`) with XML action payloads and multi-page pagination, persisting genuine gross buy, sell, and signed net flows (`buy - sell`) directly into the canonical `daily_prices` store under `symbol = 'equity.korea.seibro'`.
 3. **Storage Slicing & Rate Field Compatibility**:
    - Rate benchmarks and IRS swap series stored in MariaDB `daily_prices` under packaged `field = 'OHLC'` or `field = 'close_price'` are normalized by `QueryCoordinator._canonical_slice` and `_public_history` to prevent validation drops.
 4. **Offline Fallback & Bloomberg Pre-Check**:
@@ -518,14 +519,59 @@ Integrated into [`src/dash_app/tabs/research_rag_tab.py`](file:///u:/PythonN/src
 
 ### 7.10 Dual-Verification Testing & Quality Governance Mandate
 All RAG and Data Catalog features must pass the **Dual-Verification Mandate**:
-1. **Backend Test Evidence**: 100% automated pytest coverage in [`tests/rag/`](file:///u:/PythonN/tests/rag/) (27 passing unit tests) asserting schema validity, multi-source routing, and zero-mock policy compliance.
-2. **Live Browser UI Proof (Playwright)**: End-to-end automated browser execution in [`tests/rag/verify_catalog_ui.py`](file:///u:/PythonN/tests/rag/verify_catalog_ui.py) validating:
+1. **Backend Test Evidence**: 100% automated pytest coverage in [`tests/rag/`](file:///u:/PythonN/tests/rag/) (71 passing unit and integration tests) asserting schema validity, multi-source routing, harvester rules, and zero-mock policy compliance.
+2. **Live Browser UI Proof (Playwright)**: End-to-end automated browser execution in [`tests/rag/verify_harvester_ui.py`](file:///u:/PythonN/tests/rag/verify_harvester_ui.py) validating:
    - 0 Dash frontend error modals (`.dash-fe-error`).
    - 0 console exception errors.
-   - Verified DOM rendering of all 25 source cards.
-   - Live category filtering and search input reactivity.
+   - Verified DOM rendering of all 7 main tabs including Subtab 7 (`📡 Research Harvester Fleet`).
+   - Live portal health indicators and 1-click login bootstrap triggers.
+   - Card inline pacing controls, modal opening/closing, and interactive watchlist mutations.
+   - Execution waterfall charts with 6 child spans and external source audit console with JSON payload inspect modal.
    - Dual-tier AI profile badges (`⭐ Active`, `🛡️ Backup`) and Unified DAO status preserved.
-   - Artifact screenshots captured and persisted to brain directory.
+   - Artifact screenshots captured and persisted to brain directory (`harvester_fleet_ui.png`).
+
+### 7.11 Authenticated Research Harvester Fleet (`src/rag/ingestion/harvesters/`)
+The platform integrates an authenticated sell-side research crawling fleet providing direct ingestion of macro and strategy publications:
+- **`BasePortalHarvester` ([`src/rag/ingestion/harvesters/base.py`](file:///u:/PythonN/src/rag/ingestion/harvesters/base.py))**: Abstract base class defining the standard harvesting lifecycle: `authenticate()`, `discover_reports()`, `filter_reports()`, and `download_report()`.
+- **`JPMMHarvester` ([`src/rag/ingestion/harvesters/jpmm.py`](file:///u:/PythonN/src/rag/ingestion/harvesters/jpmm.py))**: Crawls J.P. Morgan Markets (`https://jpmm.com`), navigating the Markets Research portal, extracting report metadata, and downloading research PDFs.
+- **`CitiVelocityHarvester` ([`src/rag/ingestion/harvesters/citi_velocity.py`](file:///u:/PythonN/src/rag/ingestion/harvesters/citi_velocity.py))**: Automates Citi Velocity research discovery across macro, FX, and rates publications.
+- **`GSMarqueeHarvester` ([`src/rag/ingestion/harvesters/gs_marquee.py`](file:///u:/PythonN/src/rag/ingestion/harvesters/gs_marquee.py))**: Crawls Goldman Sachs Marquee research portal with session re-use and document extraction.
+- **Factory Registration (`get_harvester`)**: Polymorphic instantiator loading the appropriate dealer scraper with injected `PortalAuthManager`, `HarvesterRulesEngine`, `ManifestStore`, `ExternalSourceAuditLogger`, and `RAGTracer`.
+
+### 7.12 Dealer Rules Engine, Watchlist Editor & Human-Like Download Pacing
+- **Declarative YAML Rules ([`config/harvester_rules.yaml`](file:///u:/PythonN/config/harvester_rules.yaml))**:
+  - Configures per-dealer crawling behaviors, enabling/disabling individual desks.
+  - Watchlist matching against authors, tickers, keywords, and publication categories.
+- **Interactive Rules Editor & Persistence API (`HarvesterRulesEngine.save_portal_config`)**:
+  - Dynamically mutates configuration in memory and serializes back to YAML on disk without platform restart.
+  - Supports both card-level inline pacing inputs and rich modal editing.
+- **Human-Like Randomized Download Pacing**:
+  - Enforces randomized delays $\Delta t \sim \mathcal{U}(\text{min\_sec}, \text{max\_sec})$ (default 20s–120s) between consecutive report downloads in a batch.
+  - Prevents dealer security throttling, anti-scraping blocks, and credential invalidation.
+  - Emits real-time `PACING_WAIT` audit telemetry for full observability.
+
+### 7.13 End-to-End Tracing Waterfall & External Source Audit Telemetry Console
+- **`RAGTracer` Execution Spans ([`src/rag/tracing/tracer.py`](file:///u:/PythonN/src/rag/tracing/tracer.py))**:
+  - Hierarchical trace spans capturing timing breakdown across ingestion stages:
+    $$\text{Total Duration} = \tau_{\text{acquisition}} + \tau_{\text{docling\_parse}} + \tau_{\text{trade\_extract}} + \tau_{\text{vector\_index}} + \tau_{\text{sidecar\_gen}}$$
+  - Saved as structured JSON in `data/rag_traces/` and visualized as horizontal execution waterfalls in Dash.
+- **`ExternalSourceAuditLogger` Audit Trail ([`src/rag/audit/audit_logger.py`](file:///u:/PythonN/src/rag/audit/audit_logger.py))**:
+  - Persists all network and dealer interactions to `data/audit/external_sources.duckdb`.
+  - Records timestamp, dealer portal, action type (`LOGIN`, `DOWNLOAD`, `PACING_WAIT`, `PARSE`, `INDEX`), status (`SUCCESS`, `FAILURE`, `ABSTAIN`), and payload metadata.
+
+### 7.14 Dash Subtab 7: Research Harvester Fleet Control Center
+Exposed in [`src/dash_app/tabs/research_rag_tab.py`](file:///u:/PythonN/src/dash_app/tabs/research_rag_tab.py) and [`src/dash_app/components/rag_harvester_view.py`](file:///u:/PythonN/src/dash_app/components/rag_harvester_view.py):
+- **Subtab 7 Header & Metrics**: Global status badges, total harvested documents, active session counts, and storage volume.
+- **Portal Health Cards**: Responsive cards for JPMM, Citi Velocity, and GS Marquee displaying authentication state (Active 🟢, Expired 🔴, Unconfigured ⚪), hours remaining, and 1-click login bootstrap buttons (Chrome & Edge).
+- **Inline Pacing Controls**: Card-level min/max pacing number inputs (`#card-pacing-min-{pid}`, `#card-pacing-max-{pid}`) with immediate `Save Pacing` action buttons (`#btn-save-card-pacing-{pid}`).
+- **Interactive Watchlist Modal Editor**:
+  - Triggered by `✏️ Edit Watchlist & Rules` button on each card.
+  - Multi-select pill badges (`dcc.Dropdown(multi=True)`) displaying active authors, tickers, keywords, and categories with individual `×` removal.
+  - Inline input groups (`+ Add Author / Keyword / Category`) for dynamic addition of custom strings.
+  - Min/max download pacing seconds configuration with instant persistence via `HarvesterRulesEngine.save_portal_config()`.
+- **Execution Waterfall & Job Trace Explorer**: Visual horizontal waterfall graphs showing elapsed latency per pipeline stage for recent RAG ingestion jobs.
+- **Recent Downloads & Manifest Blotter**: Interactive table showing ingested reports, dealer source, publication date, report title, file size, and deduplication SHA-256 hash.
+- **External Source Audit & Debug Console**: Filterable live event table with 1-click `Inspect JSON` payload modal.
 
 ---
 

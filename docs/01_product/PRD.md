@@ -88,6 +88,11 @@ The platform is structured into six functional trading desks and infrastructure 
   - Multi-agent orchestration (Macro Economist, Rates Strategist, Quant Reviewer, Risk Manager) using LiteLLM gateway with automated model failover.
 - **Institutional Research RAG (25 Sources across 6 Domains)**:
   - Capula / MSF architecture querying Treasury auction results, Fed balance sheet (TGA, RRP), COT positioning, and central bank communications with sub-5ms routing.
+- **Authenticated Research Harvester Fleet & Ingestion Subsystem**:
+  - Multi-dealer scraping fleet (JPMM, Citi Velocity, GS Marquee) driven by `PortalAuthManager` (Chrome primary, Edge fallback) and persistent session isolation.
+  - Interactive rules engine (`config/harvester_rules.yaml`) with real-time watchlist management (authors, tickers, keywords, categories) via Dash UI modal editor.
+  - Anti-scraping randomized human-like download pacing (20s–120s) with dedicated `PACING_WAIT` audit telemetry.
+  - High-performance deduplication manifest store (`data/research_manifest/manifest.duckdb`) and execution waterfall span tracer (`RAGTracer`).
 - **Generic Basket & Forward Editor (`/database`)**:
   - Interactive CRUD interface to create, modify, normalize, and delete custom multi-asset currency baskets with live forward quote retrieval.
 
