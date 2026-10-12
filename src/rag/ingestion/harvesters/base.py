@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
+import random
 import re
 import time
 import traceback
@@ -216,9 +217,29 @@ class BasePortalHarvester(ABC):
             filtered = self.filter_and_deduplicate(discovered, max_reports=max_reports)
             logger.info(f"[{self.portal_id}] {len(filtered)} reports approved for download.")
 
+            # Query pacing configuration
+            pcfg = self.rules_engine.get_portal_config(self.portal_id)
+            min_sec = float(getattr(pcfg, "min_download_interval_sec", 20.0)) if pcfg else 20.0
+            max_sec = float(getattr(pcfg, "max_download_interval_sec", 120.0)) if pcfg else 120.0
+
             # Download and register
             successful_paths: List[Path] = []
-            for r in filtered:
+            for idx, r in enumerate(filtered):
+                # Apply human-like randomized pacing delay between consecutive downloads
+                if idx > 0 and max_sec > 0:
+                    pacing_sec = random.uniform(min_sec, max(min_sec, max_sec))
+                    logger.info(f"[{self.portal_id}] Human-like pacing: waiting {pacing_sec:.1f}s before downloading next report...")
+                    self.audit_logger.log_event(
+                        source_id=self.portal_id,
+                        source_name=self.portal_name,
+                        action_type="PACING_WAIT",
+                        status="SUCCESS",
+                        latency_ms=pacing_sec * 1000.0,
+                        endpoint_or_url=r.download_url_or_selector,
+                        request_details={"report_id": r.report_id, "pacing_sec": pacing_sec},
+                    )
+                    time.sleep(pacing_sec)
+
                 t0 = time.time()
                 try:
                     saved_path = self.download_report(active_page, r)

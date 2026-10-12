@@ -18,7 +18,7 @@ from src.rag.ingestion.harvesters import (
     get_harvester,
 )
 from src.rag.ingestion.portal_auth import PortalAuthManager
-from src.rag.ingestion.rules_engine import HarvesterRulesEngine
+from src.rag.ingestion.rules_engine import HarvesterRulesEngine, PortalRuleConfig
 from src.rag.ingestion.manifest_store import ManifestStore
 from src.rag.audit.audit_logger import ExternalSourceAuditLogger
 
@@ -502,3 +502,57 @@ def test_download_failure_resilience(tmp_path):
     assert downloaded == []
     # Audit log recorded the failure
     assert mock_audit.log_event.called
+
+
+def test_harvester_human_pacing_between_downloads(tmp_path, monkeypatch):
+    """Verifies that BasePortalHarvester applies human-like sleep and logs PACING_WAIT for multi-download batches."""
+    out_dir = tmp_path / "pacing_test"
+    rules_mock = MagicMock(spec=HarvesterRulesEngine)
+    portal_cfg = PortalRuleConfig(
+        enabled=True,
+        min_download_interval_sec=20.0,
+        max_download_interval_sec=60.0
+    )
+    rules_mock.get_portal_config.return_value = portal_cfg
+    rules_mock.should_harvest.return_value = True
+
+    audit_mock = MagicMock(spec=ExternalSourceAuditLogger)
+    manifest_mock = MagicMock(spec=ManifestStore)
+    manifest_mock.is_duplicate.return_value = False
+
+    harvester = JPMMHarvester(
+        rules_engine=rules_mock,
+        audit_logger=audit_mock,
+        manifest_store=manifest_mock,
+        output_dir=out_dir,
+    )
+
+    r1 = DiscoveredReport(portal="jpmm", report_id="101", title="Report One", download_url_or_selector="https://jpmm.com/101")
+    r2 = DiscoveredReport(portal="jpmm", report_id="102", title="Report Two", download_url_or_selector="https://jpmm.com/102")
+
+    sleep_calls = []
+    monkeypatch.setattr("time.sleep", lambda s: sleep_calls.append(s))
+
+    # Mock download_report to return a fake path
+    def fake_dl(page, r):
+        p = out_dir / f"{r.report_id}.pdf"
+        p.write_bytes(b"%PDF-1.4 test")
+        return p
+    monkeypatch.setattr(harvester, "download_report", fake_dl)
+    monkeypatch.setattr(harvester, "discover_reports", lambda page, limit: [r1, r2])
+
+    page_mock = MagicMock()
+    page_mock.url = "https://markets.jpmorgan.com/research/CFP?page=home"
+    monkeypatch.setattr(harvester, "navigate_to_research", lambda p: True)
+
+    downloaded = harvester.harvest_new_reports(page=page_mock, max_reports=2)
+    assert len(downloaded) == 2
+    # Verify sleep was called for the 2nd report with delay in [20, 60]
+    assert len(sleep_calls) == 1
+    assert 20.0 <= sleep_calls[0] <= 60.0
+
+    # Verify audit event logged for PACING_WAIT
+    pacing_events = [call for call in audit_mock.log_event.call_args_list if call.kwargs.get("action_type") == "PACING_WAIT"]
+    assert len(pacing_events) == 1
+    assert pacing_events[0].kwargs.get("status") == "SUCCESS"
+
