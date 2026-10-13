@@ -41,8 +41,8 @@ providers = ['openai', 'anthropic', 'deepseek', 'gemini', 'groq', 'ollama', 'lit
 
 
 def layout():
-    active_profile = get_active_profile()
-    backup_profile = get_backup_profile()
+    active_profile = get_active_profile() or {}
+    backup_profile = get_backup_profile() or {}
     profiles = sort_profiles_by_catalog_order(load_profiles())
     profile_options = [
         {

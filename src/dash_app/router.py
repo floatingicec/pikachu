@@ -13,6 +13,9 @@ TAB_MAP = {
     "/curve-monitor": "curve_monitor_tab",
     "/variable-workshop": "variable_workshop_tab",
     "/data-ingestion": "data_ingestion_tab",
+    "/curve-cache-monitor": "curve_monitor_tab",
+    "/database-viewer": "database_tab",
+    "/data-ingestion-pipeline": "data_ingestion_tab",
     "/equity": "equity_tab",
     "/korea-flows": "korea_flows_tab",
     "/rates": "rates_tab",
@@ -79,6 +82,31 @@ TAB_MAP = {
     "/market-pulse": "macro_scoring_tab",
 }
 
+
+def _render_error_boundary(mod_name: str, error: Exception) -> html.Div:
+    """Render a resilient error boundary fallback when a tab fails to load."""
+    err_msg = f"Tab '{mod_name}' encountered an error during initialization: {error}"
+    try:
+        import dash_mantine_components as dmc
+        alert = dmc.Alert(
+            children=err_msg,
+            title="Service Offline",
+            color="yellow",
+            withCloseButton=False,
+        )
+    except Exception:
+        import dash_bootstrap_components as dbc
+        alert = dbc.Alert(
+            [
+                html.H5("Service Offline", className="alert-heading"),
+                html.P(err_msg),
+            ],
+            color="warning",
+            className="m-3",
+        )
+    return html.Div([html.Div(alert, className="p-3")], className="container-fluid")
+
+
 @callback(
     Output("page-content", "children"),
     Input("url", "pathname"),
@@ -138,6 +166,20 @@ def display_page(pathname):
             except Exception:
                 pass
 
+        if "src.dash_app.tabs.korea_flows_tab" in sys.modules:
+            try:
+                import src.data.korea_flows.sync as _kfsync
+                importlib.reload(_kfsync)
+                import src.dash_app.tabs.korea_flows_tab as _kftab
+                _kftab = importlib.reload(_kftab)
+                for _k in list(app.callback_map.keys()):
+                    if "bop-kpi-banner-container.children" in _k:
+                        app.callback_map[_k]["callback"] = _kftab.update_bop_kpi_banner
+                    elif "household-flows-container.children" in _k:
+                        app.callback_map[_k]["callback"] = _kftab.update_household_flows
+            except Exception as e:
+                logging.warning(f"Failed to reload korea_flows: {e}")
+
     pathname = (pathname or "/").strip().lower()
     if pathname != "/":
         pathname = pathname.rstrip("/")
@@ -149,7 +191,8 @@ def display_page(pathname):
             from src.dash_app.tabs.home_tab import layout
             return layout() if callable(layout) else layout
         except Exception as e:
-            return html.Div(f"Error loading home tab: {e}")
+            logging.error(f"Error loading home tab: {e}")
+            return _render_error_boundary("home_tab", e)
     
     mod_name = TAB_MAP.get(pathname)
     if mod_name:
@@ -171,8 +214,6 @@ def display_page(pathname):
             return result
         except Exception as e:
             logging.error(f"Error loading {mod_name}: {e}")
-            return html.Div(f"Error: {e}")
+            return _render_error_boundary(mod_name, e)
 
     return html.Div(f"404 - Page {pathname} not found")
-
-

@@ -830,6 +830,7 @@ def _render_presets_tab():
         State("hypo-status", "value"),
         State("hypo-asset", "value"),
     ],
+    prevent_initial_call=True,
 )
 def update_ai_cmd(active_tab, draft_clicks, flow_clicks, briefing_clicks, hypo_clicks, preset_name=None, prompt=None, tool_names=None, h_title=None, h_thesis=None, h_status=None, h_asset=None):
     ctx = callback_context
