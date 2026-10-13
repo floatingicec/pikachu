@@ -16,6 +16,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+from src.data.access.types import DataStatus
+
 logger = logging.getLogger(__name__)
 
 
@@ -29,6 +31,11 @@ class IngestionResult:
     as_of: Optional[date] = None
     latency_seconds: float = 0.0
     message: str = ""
+    status: DataStatus = DataStatus.VALID
+
+    def __post_init__(self) -> None:
+        if not self.success and self.status == DataStatus.VALID:
+            self.status = DataStatus.UNAVAILABLE
 
 
 class IngestionDispatcher:
@@ -318,3 +325,21 @@ def _wire_default_handlers(dispatcher: Optional[IngestionDispatcher] = None) -> 
 # Singleton instance
 ingestion_dispatcher = IngestionDispatcher(timeout_seconds=8.0)
 _wire_default_handlers(ingestion_dispatcher)
+
+
+def get_dispatcher() -> IngestionDispatcher:
+    """Return the global IngestionDispatcher singleton."""
+    return ingestion_dispatcher
+
+
+def dispatch_ingestion(
+    dataset_id: str,
+    timeout: float = 5.0,
+    force: bool = False,
+) -> IngestionResult:
+    """Dispatch dataset ingestion with circuit-breaker protection and bounded timeout."""
+    return get_dispatcher().dispatch(
+        dataset_id=dataset_id,
+        force=force,
+        timeout_seconds=timeout,
+    )

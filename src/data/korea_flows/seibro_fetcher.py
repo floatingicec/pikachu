@@ -15,15 +15,16 @@ logger = logging.getLogger(__name__)
 FSC_OVERSEAS_SETT_URL = "https://apis.data.go.kr/1160100/GetDrForeSecuSettInfoService_V2/getForeSecuSettInfo_V2"
 FSC_DUTY_HOLD_URL = "https://apis.data.go.kr/1160100/GetStocIssuInfoService_V3/getDutyHoldInfo"
 KSD_STK_INFO_URL = "http://apis.data.go.kr/B552481/StkInfoSvc/getStkFornHolderRatio"
+SEIBRO_SERVLET_URL = "https://seibro.or.kr/websquare/engine/proworks/callServletService.jsp"
 
-_DATE_FIELDS = ("frcrScrtDpsgStlDt", "settlement_date", "date", "basDt")
+_DATE_FIELDS = ("frcrScrtDpsgStlDt", "settlement_date", "date", "basDt", "SETL_DT")
 _BUY_FIELDS = (
     "frcrScrtBuyAmt", "frcrScrtBuyAmtWon", "buyAmt", "buy_amount",
-    "purchase_amount", "매수금액",
+    "purchase_amount", "매수금액", "AA_SUM_1",
 )
 _SELL_FIELDS = (
     "frcrScrtSellAmt", "frcrScrtSellAmtWon", "sellAmt", "sell_amount",
-    "sale_amount", "매도금액",
+    "sale_amount", "매도금액", "AA_SUM_2",
 )
 SEIBRO_PUBLIC_URL = "https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/index.xml"
 
@@ -276,14 +277,87 @@ def _get_api_key() -> str:
     return key
 
 
+def _fetch_seibro_servlet(start_date: str, end_date: str) -> pd.DataFrame:
+    """Directly query SEIBRO WebSquare servlet for overseas settlement data."""
+    import xml.etree.ElementTree as ET
+    import urllib3
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+    s_dt = start_date.replace("-", "").replace("/", "")[:8]
+    e_dt = end_date.replace("-", "").replace("/", "")[:8]
+
+    headers = {
+        'sec-ch-ua-platform': '"Windows"',
+        'referer': 'https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/ann/BIP_CNST02001V.xml&menuNo=669',
+        'accept-language': 'ko-KR',
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'accept': 'application/xml',
+        'content-type': 'application/xml; charset="UTF-8"'
+    }
+
+    all_records = []
+    # Up to 10 pages (100 records)
+    for page_no in range(1, 11):
+        pg_start = (page_no - 1) * 10 + 1
+        pg_end = page_no * 10
+        post_data = (
+            f'<reqParam action="frsecSetlCusdList" task="ksd.safe.bip.cnst.Ann.process.AnnSearchPTask">'
+            f'<PG_START value="{pg_start}"/><PG_END value="{pg_end}"/>'
+            f'<ic_start value="{s_dt}"/><ic_end value="{e_dt}"/><bDate1 value="{e_dt}"/>'
+            f'<S_TYPE value="2"/><GIGAN value="1"/><MENU_NO value="669"/>'
+            f'<CMM_BTN_ABBR_NM value="total_search,openall,print,hwp,word,pdf,seach,xls,"/>'
+            f'<W2XPATH value="/IPORTAL/user/ann/BIP_CNST02001V.xml"/></reqParam>'
+        )
+
+        try:
+            resp = requests.post(
+                SEIBRO_SERVLET_URL,
+                data=post_data.encode('utf-8'),
+                headers=headers,
+                verify=False,
+                timeout=(3.0, 5.0),
+            )
+            if resp.status_code != 200 or not resp.text:
+                break
+            root = ET.fromstring(resp.text)
+            records = []
+            for data in root.findall("data"):
+                res = data.find("result")
+                if res is not None:
+                    rec = {elem.tag: elem.attrib.get("value") for elem in res}
+                    records.append(rec)
+            if not records:
+                break
+            all_records.extend(records)
+            if len(records) < 10:
+                break
+        except Exception as ex:
+            logger.warning("SEIBRO servlet request error on page %d: %s", page_no, ex)
+            break
+
+    if not all_records:
+        return pd.DataFrame()
+
+    df = pd.DataFrame(all_records)
+    # Filter for equity (주식: \uc8fc\uc2dd)
+    if "SECN_TPCD_NM" in df.columns:
+        equity_mask = df["SECN_TPCD_NM"].astype(str).str.contains("\uc8fc\uc2dd", na=False)
+        if equity_mask.any():
+            df = df[equity_mask].copy()
+
+    return df
+
+
 def fetch_overseas_settlements(start_date: str, end_date: str) -> pd.DataFrame:
     """
     Scrape Korean investors' overseas securities settlement info from SEIBRO.
 
-    The public portal is the source of record for this dashboard path. The
-    data.go.kr API remains documented above for other integrations, but this
-    fetcher intentionally does not require its service key.
+    The public portal / servlet is the source of record for this dashboard path.
     """
+    servlet_df = _fetch_seibro_servlet(start_date, end_date)
+    if not servlet_df.empty:
+        return servlet_df
+
     scraped = _scrape_seibro_portal(start_date, end_date)
     if not scraped.empty:
         return scraped
