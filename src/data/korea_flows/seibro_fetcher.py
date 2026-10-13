@@ -1,13 +1,17 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
-import os
 import logging
+import os
 import re
 from datetime import date, timedelta
-import requests
+from typing import Any, List, Optional, Tuple, Union
+
 import pandas as pd
-from typing import Optional
+import requests
+
+from src.data.access.dispatcher import IngestionResult
+from src.data.access.types import DataStatus
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +20,9 @@ FSC_OVERSEAS_SETT_URL = "https://apis.data.go.kr/1160100/GetDrForeSecuSettInfoSe
 FSC_DUTY_HOLD_URL = "https://apis.data.go.kr/1160100/GetStocIssuInfoService_V3/getDutyHoldInfo"
 KSD_STK_INFO_URL = "http://apis.data.go.kr/B552481/StkInfoSvc/getStkFornHolderRatio"
 SEIBRO_SERVLET_URL = "https://seibro.or.kr/websquare/engine/proworks/callServletService.jsp"
+SEIBRO_PUBLIC_URL = "https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/index.xml"
+
+DEFAULT_TIMEOUT: Tuple[float, float] = (5.0, 10.0)
 
 _DATE_FIELDS = ("frcrScrtDpsgStlDt", "settlement_date", "date", "basDt", "SETL_DT")
 _BUY_FIELDS = (
@@ -26,7 +33,6 @@ _SELL_FIELDS = (
     "frcrScrtSellAmt", "frcrScrtSellAmtWon", "sellAmt", "sell_amount",
     "sale_amount", "매도금액", "AA_SUM_2",
 )
-SEIBRO_PUBLIC_URL = "https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/index.xml"
 
 
 def _portal_date(value: str) -> str:
@@ -192,7 +198,12 @@ def _scrape_seibro_portal(start_date: str, end_date: str) -> pd.DataFrame:
         return pd.DataFrame()
 
 
-def _fetch_overseas_settlements_legacy(start_date: str, end_date: str, api_key: str) -> pd.DataFrame:
+def _fetch_overseas_settlements_legacy(
+    start_date: str,
+    end_date: str,
+    api_key: str,
+    timeout: Union[Tuple[float, float], float] = DEFAULT_TIMEOUT,
+) -> pd.DataFrame:
     """Use the former FSC gateway only when an existing deployment configured it."""
     session = requests.Session()
     try:
@@ -206,7 +217,7 @@ def _fetch_overseas_settlements_legacy(start_date: str, end_date: str, api_key: 
                 "searchEndDe": end_date,
                 "resultType": "json",
             },
-            timeout=10,
+            timeout=timeout,
         )
         response.raise_for_status()
         data = response.json()
@@ -214,6 +225,9 @@ def _fetch_overseas_settlements_legacy(start_date: str, end_date: str, api_key: 
         if isinstance(items, dict):
             items = [items]
         return pd.DataFrame(items) if items else pd.DataFrame()
+    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
+        logger.warning("Legacy SEIBRO gateway network timeout/error: %s", exc)
+        return pd.DataFrame()
     except Exception as exc:
         logger.warning("Legacy SEIBRO gateway fallback failed: %s", exc)
         return pd.DataFrame()
@@ -229,7 +243,6 @@ def _parse_amounts(values: pd.Series) -> pd.Series:
     negative = text.str.match(r"^\(.*\)$", na=False)
     text = text.str.replace(r"[(),\s]", "", regex=True)
     text = text.str.replace("−", "-", regex=False).str.replace("–", "-", regex=False)
-    text = text.str.replace("−", "-", regex=False).str.replace("–", "-", regex=False)
     parsed = pd.to_numeric(text, errors="coerce")
     return parsed.where(~negative, -parsed.abs())
 
@@ -237,11 +250,9 @@ def _parse_amounts(values: pd.Series) -> pd.Series:
 def normalize_overseas_settlements(frame: pd.DataFrame) -> pd.DataFrame:
     """Return one signed daily SEIBRO outbound series.
 
-    SEIBRO reports gross purchases and sales.  A purchase sends money from
+    SEIBRO reports gross purchases and sales. A purchase sends money from
     Korea to overseas (positive outbound flow); a sale returns money to Korea
-    (negative outbound flow), so the net is ``buy - sell``.  In particular,
-    never use ``abs`` here: it hides repatriation days and makes every bar
-    appear positive.
+    (negative outbound flow), so the net is buy - sell.
     """
     if frame is None or frame.empty:
         return pd.DataFrame(columns=["date", "buy_amount", "sell_amount", "outbound_net_flow"])
@@ -277,15 +288,72 @@ def _get_api_key() -> str:
     return key
 
 
-def _fetch_seibro_servlet(start_date: str, end_date: str) -> pd.DataFrame:
-    """Directly query SEIBRO WebSquare servlet for overseas settlement data."""
+def _build_servlet_payload(s_dt: str, e_dt: str, page_no: int) -> str:
+    """Build XML payload for SEIBRO WebSquare servlet page request."""
+    pg_start = (page_no - 1) * 10 + 1
+    pg_end = page_no * 10
+    return (
+        f'<reqParam action="frsecSetlCusdList" task="ksd.safe.bip.cnst.Ann.process.AnnSearchPTask">'
+        f'<PG_START value="{pg_start}"/><PG_END value="{pg_end}"/>'
+        f'<ic_start value="{s_dt}"/><ic_end value="{e_dt}"/><bDate1 value="{e_dt}"/>'
+        f'<S_TYPE value="2"/><GIGAN value="1"/><MENU_NO value="669"/>'
+        f'<CMM_BTN_ABBR_NM value="total_search,openall,print,hwp,word,pdf,seach,xls,"/>'
+        f'<W2XPATH value="/IPORTAL/user/ann/BIP_CNST02001V.xml"/></reqParam>'
+    )
+
+
+def _parse_servlet_xml(xml_text: str) -> List[dict]:
+    """Parse XML string returned by SEIBRO servlet into list of dict records."""
     import xml.etree.ElementTree as ET
+    root = ET.fromstring(xml_text)
+    records = []
+    for data in root.findall("data"):
+        res = data.find("result")
+        if res is not None:
+            rec = {elem.tag: elem.attrib.get("value") for elem in res}
+            records.append(rec)
+    return records
+
+
+def _fetch_servlet_page(
+    s_dt: str,
+    e_dt: str,
+    page_no: int,
+    headers: dict,
+    timeout: Union[Tuple[float, float], float],
+) -> Tuple[List[dict], bool]:
+    """Fetch and parse one page from the SEIBRO servlet."""
+    post_data = _build_servlet_payload(s_dt, e_dt, page_no)
+    try:
+        resp = requests.post(
+            SEIBRO_SERVLET_URL,
+            data=post_data.encode('utf-8'),
+            headers=headers,
+            verify=False,
+            timeout=timeout,
+        )
+        if resp.status_code != 200 or not resp.text:
+            return [], False
+        return _parse_servlet_xml(resp.text), False
+    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError, requests.exceptions.RequestException) as ex:
+        logger.warning("SEIBRO servlet network error on page %d: %s", page_no, ex)
+        return [], True
+    except Exception as ex:
+        logger.warning("SEIBRO servlet request error on page %d: %s", page_no, ex)
+        return [], False
+
+
+def _fetch_seibro_servlet(
+    start_date: str,
+    end_date: str,
+    timeout: Union[Tuple[float, float], float] = DEFAULT_TIMEOUT,
+) -> Tuple[pd.DataFrame, bool]:
+    """Directly query SEIBRO WebSquare servlet for overseas settlement data."""
     import urllib3
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
     s_dt = start_date.replace("-", "").replace("/", "")[:8]
     e_dt = end_date.replace("-", "").replace("/", "")[:8]
-
     headers = {
         'sec-ch-ua-platform': '"Windows"',
         'referer': 'https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/ann/BIP_CNST02001V.xml&menuNo=669',
@@ -295,98 +363,82 @@ def _fetch_seibro_servlet(start_date: str, end_date: str) -> pd.DataFrame:
         'content-type': 'application/xml; charset="UTF-8"'
     }
 
-    all_records = []
-    # Up to 10 pages (100 records)
+    all_records: List[dict] = []
+    has_network_error = False
     for page_no in range(1, 11):
-        pg_start = (page_no - 1) * 10 + 1
-        pg_end = page_no * 10
-        post_data = (
-            f'<reqParam action="frsecSetlCusdList" task="ksd.safe.bip.cnst.Ann.process.AnnSearchPTask">'
-            f'<PG_START value="{pg_start}"/><PG_END value="{pg_end}"/>'
-            f'<ic_start value="{s_dt}"/><ic_end value="{e_dt}"/><bDate1 value="{e_dt}"/>'
-            f'<S_TYPE value="2"/><GIGAN value="1"/><MENU_NO value="669"/>'
-            f'<CMM_BTN_ABBR_NM value="total_search,openall,print,hwp,word,pdf,seach,xls,"/>'
-            f'<W2XPATH value="/IPORTAL/user/ann/BIP_CNST02001V.xml"/></reqParam>'
-        )
-
-        try:
-            resp = requests.post(
-                SEIBRO_SERVLET_URL,
-                data=post_data.encode('utf-8'),
-                headers=headers,
-                verify=False,
-                timeout=(3.0, 5.0),
-            )
-            if resp.status_code != 200 or not resp.text:
-                break
-            root = ET.fromstring(resp.text)
-            records = []
-            for data in root.findall("data"):
-                res = data.find("result")
-                if res is not None:
-                    rec = {elem.tag: elem.attrib.get("value") for elem in res}
-                    records.append(rec)
-            if not records:
-                break
-            all_records.extend(records)
-            if len(records) < 10:
-                break
-        except Exception as ex:
-            logger.warning("SEIBRO servlet request error on page %d: %s", page_no, ex)
+        records, net_err = _fetch_servlet_page(s_dt, e_dt, page_no, headers, timeout)
+        if net_err:
+            has_network_error = True
+            break
+        if not records:
+            break
+        all_records.extend(records)
+        if len(records) < 10:
             break
 
     if not all_records:
-        return pd.DataFrame()
+        return pd.DataFrame(), has_network_error
 
     df = pd.DataFrame(all_records)
-    # Filter for equity (주식: \uc8fc\uc2dd)
     if "SECN_TPCD_NM" in df.columns:
         equity_mask = df["SECN_TPCD_NM"].astype(str).str.contains("\uc8fc\uc2dd", na=False)
         if equity_mask.any():
             df = df[equity_mask].copy()
 
-    return df
+    return df, has_network_error
 
 
-def fetch_overseas_settlements(start_date: str, end_date: str) -> pd.DataFrame:
-    """
-    Scrape Korean investors' overseas securities settlement info from SEIBRO.
-
-    The public portal / servlet is the source of record for this dashboard path.
-    """
-    servlet_df = _fetch_seibro_servlet(start_date, end_date)
+def fetch_overseas_settlements(
+    start_date: str,
+    end_date: str,
+    timeout: Union[Tuple[float, float], float] = DEFAULT_TIMEOUT,
+) -> pd.DataFrame:
+    """Scrape Korean investors' overseas securities settlement info from SEIBRO."""
+    servlet_df, network_error = _fetch_seibro_servlet(start_date, end_date, timeout=timeout)
     if not servlet_df.empty:
         return servlet_df
+    if network_error:
+        logger.warning("SEIBRO network error encountered; skipping browser scrape to prevent freeze")
+        return pd.DataFrame()
 
     scraped = _scrape_seibro_portal(start_date, end_date)
     if not scraped.empty:
         return scraped
 
-    # Preserve compatibility with deployments that already had a working
-    # service key, without making that credential necessary for this fetcher.
     api_key = os.getenv("SEIBRO_API_KEY", "")
     if api_key:
-        return _fetch_overseas_settlements_legacy(start_date, end_date, api_key)
+        return _fetch_overseas_settlements_legacy(start_date, end_date, api_key, timeout=timeout)
     return pd.DataFrame()
 
 
 def fetch_outbound_flows(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    timeout: Union[Tuple[float, float], float] = DEFAULT_TIMEOUT,
 ) -> pd.DataFrame:
     """Fetch and normalize daily Korea-to-overseas SEIBRO cash flow."""
-    end = pd.Timestamp(end_date or date.today()).date()
-    start = pd.Timestamp(start_date or (end - timedelta(days=60))).date()
-    return normalize_overseas_settlements(
-        fetch_overseas_settlements(start.strftime("%Y%m%d"), end.strftime("%Y%m%d"))
-    )
+    try:
+        end = pd.Timestamp(end_date or date.today()).date()
+        start = pd.Timestamp(start_date or (end - timedelta(days=60))).date()
+        raw_df = fetch_overseas_settlements(
+            start.strftime("%Y%m%d"),
+            end.strftime("%Y%m%d"),
+            timeout=timeout,
+        )
+        return normalize_overseas_settlements(raw_df)
+    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
+        logger.warning("SEIBRO outbound flows fetch timed out/connection error: %s", exc)
+        return pd.DataFrame()
+    except Exception as exc:
+        logger.warning("SEIBRO outbound flows fetch failed: %s", exc)
+        return pd.DataFrame()
 
 
-def fetch_lockup_schedule(base_date: str) -> pd.DataFrame:
-    """
-    Fetch mandatory lock-up release schedule.
-    Verified endpoint: FSC_DUTY_HOLD_URL
-    """
+def fetch_lockup_schedule(
+    base_date: str,
+    timeout: Union[Tuple[float, float], float] = DEFAULT_TIMEOUT,
+) -> pd.DataFrame:
+    """Fetch mandatory lock-up release schedule. Verified endpoint: FSC_DUTY_HOLD_URL."""
     api_key = _get_api_key()
     if not api_key:
         return pd.DataFrame()
@@ -396,30 +448,30 @@ def fetch_lockup_schedule(base_date: str) -> pd.DataFrame:
         "pageNo": "1",
         "numOfRows": "1000",
         "basDt": base_date,
-        "resultType": "json"
+        "resultType": "json",
     }
-
     session = requests.Session()
     try:
-        response = session.get(FSC_DUTY_HOLD_URL, params=params, timeout=10)
+        response = session.get(FSC_DUTY_HOLD_URL, params=params, timeout=timeout)
         response.raise_for_status()
         data = response.json()
-        
         items = data.get("response", {}).get("body", {}).get("items", {}).get("item", [])
         if isinstance(items, dict):
             items = [items]
-            
         return pd.DataFrame(items) if items else pd.DataFrame()
+    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
+        logger.warning("FSC lockup schedule network timeout/error: %s", exc)
+        return pd.DataFrame()
     except Exception as e:
-        logger.error(f"Error fetching lockup schedule: {e}")
+        logger.error("Error fetching lockup schedule: %s", e)
         return pd.DataFrame()
 
 
-def fetch_foreign_ownership(stock_name: str = "삼성전자") -> pd.DataFrame:
-    """
-    Fetch foreign ownership ratio for a given stock.
-    Verified endpoint: KSD_STK_INFO_URL
-    """
+def fetch_foreign_ownership(
+    stock_name: str = "삼성전자",
+    timeout: Union[Tuple[float, float], float] = DEFAULT_TIMEOUT,
+) -> pd.DataFrame:
+    """Fetch foreign ownership ratio for a given stock. Verified endpoint: KSD_STK_INFO_URL."""
     api_key = _get_api_key()
     if not api_key:
         return pd.DataFrame()
@@ -429,20 +481,64 @@ def fetch_foreign_ownership(stock_name: str = "삼성전자") -> pd.DataFrame:
         "secnNm": stock_name,
         "pageNo": "1",
         "numOfRows": "10",
-        "resultType": "json"
+        "resultType": "json",
     }
-
     session = requests.Session()
     try:
-        response = session.get(KSD_STK_INFO_URL, params=params, timeout=10)
+        response = session.get(KSD_STK_INFO_URL, params=params, timeout=timeout)
         response.raise_for_status()
         data = response.json()
-        
         items = data.get("response", {}).get("body", {}).get("items", {}).get("item", [])
         if isinstance(items, dict):
             items = [items]
-            
         return pd.DataFrame(items) if items else pd.DataFrame()
-    except Exception as e:
-        logger.error(f"Error fetching foreign ownership: {e}")
+    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
+        logger.warning("KSD foreign ownership network timeout/error: %s", exc)
         return pd.DataFrame()
+    except Exception as e:
+        logger.error("Error fetching foreign ownership: %s", e)
+        return pd.DataFrame()
+
+
+def ingest_seibro_flows(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    force: bool = False,
+    timeout: Union[Tuple[float, float], float] = DEFAULT_TIMEOUT,
+) -> IngestionResult:
+    """Ingest SEIBRO flows returning a structured IngestionResult."""
+    import time
+    start_t = time.perf_counter()
+    try:
+        df = fetch_outbound_flows(start_date=start_date, end_date=end_date, timeout=timeout)
+        latency = time.perf_counter() - start_t
+        if df.empty:
+            return IngestionResult(
+                dataset_id="equity.korea.seibro",
+                success=False,
+                records_updated=0,
+                latency_seconds=latency,
+                message="No records fetched from SEIBRO or connection timed out",
+                status=DataStatus.UNAVAILABLE,
+            )
+        latest_date = df["date"].max() if "date" in df.columns else None
+        as_of = latest_date.date() if hasattr(latest_date, "date") else None
+        return IngestionResult(
+            dataset_id="equity.korea.seibro",
+            success=True,
+            records_updated=len(df),
+            as_of=as_of,
+            latency_seconds=latency,
+            message=f"Ingested {len(df)} SEIBRO flow records",
+            status=DataStatus.VALID,
+        )
+    except Exception as exc:
+        latency = time.perf_counter() - start_t
+        return IngestionResult(
+            dataset_id="equity.korea.seibro",
+            success=False,
+            records_updated=0,
+            latency_seconds=latency,
+            message=f"SEIBRO ingestion failed: {exc}",
+            status=DataStatus.UNAVAILABLE,
+        )
