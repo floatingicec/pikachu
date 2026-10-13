@@ -248,73 +248,94 @@ def _format_overrides_for_xbbg(overrides):
     return {}
 
 
-def bdp(tickers_,field_,overrides=None, *, raise_errors=False):
+def _shape_bdp_xbbg_response(res, tickers, field, field_):
+    if hasattr(res, "to_pandas"):
+        res = res.to_pandas()
+    if getattr(res, "empty", True) or not isinstance(res, pd.DataFrame):
+        return None
+    if {"ticker", "field", "value"}.issubset(res.columns):
+        r = res.pivot(index="ticker", columns="field", values="value")
+        r = r.reindex(index=tickers, columns=field)
+        r.index.name = "ticker"
+        r.columns.name = "field"
+    else:
+        r = res.reindex(index=tickers)
+    if len(r.columns) > 1:
+        r = r[field_]
+    if len(field_) == 1 and "value" not in r.columns and len(r.columns) > 0:
+        r["value"] = r.iloc[:, 0]
+    return r
+
+
+def _bdp_via_xbbg(tickers, field, field_, overrides):
+    if not (HAS_XBBG and blp is not None):
+        return None
+    try:
+        ovr_kwargs = _format_overrides_for_xbbg(overrides)
+        res = blp.bdp(tickers=tickers, flds=field, **ovr_kwargs)
+        if res is not None:
+            return _shape_bdp_xbbg_response(res, tickers, field, field_)
+    except Exception as e:
+        logger.debug(f"xbbg bdp attempt failed, falling back to pdblp/con: {e}")
+    return None
+
+
+def _bdp_via_pdblp(tickers, field, field_, overrides):
+    con = get_connection(timeout=30000)
+    if con is None:
+        raise BloombergUnavailable("Bloomberg connection is unavailable.")
+    with _bbg_io_lock:
+        quotes = con.ref(tickers, field, ovrds=overrides)
+    quotes = quotes.set_index("ticker")
+    r = quotes.pivot(columns="field", values="value")[field]
+    r = r.reindex(tickers)
+    if len(r.columns) > 1:
+        r = r[field_]
+    if len(field_) == 1 and "value" not in r.columns and len(r.columns) > 0:
+        r["value"] = r.iloc[:, 0]
+    return r
+
+
+def _handle_bdp_error(e: Exception, raise_errors: bool):
+    msg = str(e).lower()
+    is_benign = (
+        "unknow" in msg
+        or "unknown" in msg
+        or "not found" in msg
+        or "security" in msg
+        or isinstance(e, (ConnectionError, BloombergUnavailable, BloombergError, ValueError))
+    )
+    if is_benign:
+        logger.warning(f"bw: bdp warning: {e}")
+    else:
+        logger.error(f"bw: bdp error: {e}")
+    if not isinstance(e, ValueError):
+        global _bloomberg_failed
+        _bloomberg_failed = True
+    close_connection()
+    if raise_errors:
+        if isinstance(e, BloombergError):
+            raise
+        raise BloombergQueryError(str(e)) from e
+    return None
+
+
+def bdp(tickers_, field_, overrides=None, *, raise_errors=False):
     if overrides is None:
         overrides = []
     field_ = _as_list(field_)
     tickers_ = _as_list(tickers_)
     field = list(dict.fromkeys(field_))
     tickers = list(dict.fromkeys(tickers_))
-    
-    # Try xbbg first if available
-    if HAS_XBBG and blp is not None:
-        try:
-            ovr_kwargs = _format_overrides_for_xbbg(overrides)
-            res = blp.bdp(tickers=tickers, flds=field, **ovr_kwargs)
-            if res is not None:
-                # In modern xbbg versions, results are returned wrapped in narwhals.stable.v1.DataFrame
-                if hasattr(res, "to_pandas"):
-                    res = res.to_pandas()
-                if not getattr(res, "empty", True):
-                    # If xbbg returns long format (ticker, field, value)
-                    if isinstance(res, pd.DataFrame) and {"ticker", "field", "value"}.issubset(res.columns):
-                        r = res.pivot(index="ticker", columns="field", values="value")
-                        r = r.reindex(index=tickers, columns=field)
-                        r.index.name = "ticker"
-                        r.columns.name = "field"
-                        if len(r.columns) > 1:
-                            r = r[field_]
-                        if len(field_) == 1 and "value" not in r.columns:
-                            r["value"] = r.iloc[:, 0]
-                        return r
-                    # If xbbg already pivoted to DataFrame (index=tickers, columns=fields)
-                    elif isinstance(res, pd.DataFrame):
-                        r = res.reindex(index=tickers)
-                        if len(field_) == 1 and "value" not in r.columns and len(r.columns) > 0:
-                            r["value"] = r.iloc[:, 0]
-                        return r
-        except Exception as e:
-            logger.debug(f"xbbg bdp attempt failed, falling back to pdblp/con: {e}")
-            if raise_errors and not HAS_BLP:
-                raise BloombergQueryError(str(e)) from e
+
+    xbbg_res = _bdp_via_xbbg(tickers, field, field_, overrides)
+    if xbbg_res is not None:
+        return xbbg_res
 
     try:
-        con = get_connection(timeout=30000)
-        if con is None:
-            raise BloombergUnavailable("Bloomberg connection is unavailable.")
-        with _bbg_io_lock:
-            quotes = con.ref(tickers,field,ovrds=overrides)
-        quotes = quotes.set_index('ticker')
-        r = quotes.pivot(columns='field',values='value')[field]
-        r = r.reindex(tickers)
-        if len(r.columns) > 1:
-            r = r[field_]   # rearrange col names
-        if len(field_) == 1 and "value" not in r.columns and len(r.columns) > 0:
-            r["value"] = r.iloc[:, 0]
-        return r
+        return _bdp_via_pdblp(tickers, field, field_, overrides)
     except Exception as e:
-        logger.error("bw: bdp error")
-        logger.error(e)
-        # Only mark connection as failed if it's not a query-specific ValueError (like Unknown security or empty)
-        if not isinstance(e, ValueError):
-            global _bloomberg_failed
-            _bloomberg_failed = True
-        close_connection()  # Always close connection to prevent dirty state leakage
-        if raise_errors:
-            if isinstance(e, BloombergError):
-                raise
-            raise BloombergQueryError(str(e)) from e
-        return pd.DataFrame()
+        return _handle_bdp_error(e, raise_errors)
     
     
 #bdh 

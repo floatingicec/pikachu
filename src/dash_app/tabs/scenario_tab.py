@@ -18,6 +18,7 @@ def _default_sharpe_bar():
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update, ALL
 import dash_bootstrap_components as dbc
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import copy
@@ -471,84 +472,120 @@ def render_active_trades(trades):
     State("trades-store", "data"),
     prevent_initial_call=False
 )
+def project_covariance_psd(cov: np.ndarray, min_eig: float = 1e-6) -> np.ndarray:
+    """Project covariance matrix onto nearest symmetric positive semi-definite matrix."""
+    cov_arr = np.asarray(cov, dtype=float)
+    if cov_arr.ndim != 2 or cov_arr.shape[0] != cov_arr.shape[1]:
+        raise ValueError("Covariance matrix must be square 2D array")
+    cov_sym = (cov_arr + cov_arr.T) / 2.0
+    eigvals, eigvecs = np.linalg.eigh(cov_sym)
+    eigvals_psd = np.maximum(eigvals, min_eig)
+    return eigvecs @ np.diag(eigvals_psd) @ eigvecs.T
+
+
+def _normalize_scenarios(scenarios_data: list[dict]) -> tuple[list[ScenarioShock], list[str]]:
+    scenarios = [ScenarioShock(**s) for s in scenarios_data]
+    total_prob = sum(s.probability for s in scenarios)
+    normalized = []
+    prob_val = (1.0 / len(scenarios)) if (total_prob <= 1e-9 and scenarios) else None
+    for s in scenarios:
+        s_copy = copy.copy(s)
+        s_copy.probability = (s_copy.probability / total_prob) if prob_val is None else prob_val
+        normalized.append(s_copy)
+    all_factors = sorted(set().union(*(s.shocks.keys() for s in scenarios)))
+    return normalized, all_factors
+
+
+def _build_scenario_metrics(df_results: pd.DataFrame, missing_factors: list[str]):
+    best_trade = df_results.iloc[0]
+    metrics_row = dbc.Row([
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.H6("Best Trade"),
+            html.H4(best_trade["Trade"]),
+            html.Small(f"Sharpe: {best_trade['Scenario Sharpe']:.2f}")
+        ]), color="dark", outline=True), width=4),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.H6("E[P&L]"),
+            html.H4(f"${best_trade['E[P&L]']:,.0f}")
+        ]), color="dark", outline=True), width=4),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.H6("P&L Std"),
+            html.H4(f"${best_trade['P&L Std']:,.0f}")
+        ]), color="dark", outline=True), width=4),
+    ], className="mb-3")
+    if not missing_factors:
+        return metrics_row
+    warn_alert = dbc.Alert(
+        f"⚠️ Degraded Mode: Missing risk factor shocks for {', '.join(missing_factors)}. " +
+        "Rankings computed across available assets / fallback sensitivities.",
+        color="warning",
+        className="mb-3",
+    )
+    return html.Div([warn_alert, metrics_row])
+
+
+def _build_scenario_table(df_results: pd.DataFrame) -> dash_table.DataTable:
+    display_df = df_results[["Trade", "E[P&L]", "P&L Std", "Scenario Sharpe", "Best Scenario"]].copy()
+    display_df["E[P&L]"] = display_df["E[P&L]"].apply(lambda x: f"${x:,.0f}" if pd.notna(x) else "$0")
+    display_df["P&L Std"] = display_df["P&L Std"].apply(lambda x: f"${x:,.0f}" if pd.notna(x) else "$0")
+    display_df["Scenario Sharpe"] = display_df["Scenario Sharpe"].apply(lambda x: f"{x:.2f}" if pd.notna(x) else "0.00")
+    return dash_table.DataTable(
+        data=display_df.to_dict("records"),
+        columns=[{"name": str(i), "id": str(i)} for i in display_df.columns],
+        style_table={"overflowX": "auto"},
+        style_cell={"textAlign": "left"},
+        style_header={"backgroundColor": "rgb(30, 30, 30)", "color": "white"},
+        style_data={"backgroundColor": "rgb(50, 50, 50)", "color": "white"},
+    )
+
+
+def _build_scenario_charts(df_results: pd.DataFrame, scenarios: list[ScenarioShock]):
+    heatmap_data = [list(res.pnl_by_scenario.values()) for res in df_results["_result"]]
+    if len(heatmap_data) > 1:
+        pnl_matrix = np.array(heatmap_data, dtype=float)
+        cov = np.cov(pnl_matrix)
+        _ = project_covariance_psd(cov)
+    fig_heat = go.Figure(data=go.Heatmap(
+        z=heatmap_data,
+        x=[s.name for s in scenarios],
+        y=df_results["Trade"],
+        colorscale="RdYlGn",
+        text=[[f"${v:,.0f}" for v in row] for row in heatmap_data],
+        texttemplate="%{text}",
+        textfont={"size": 10}
+    ))
+    apply_plotly_theme(fig_heat)
+    fig_heat.update_layout(height=400, xaxis_title="Scenario", yaxis_title="Trade", title="P&L Heatmap (Trades x Scenarios)")
+    fig_bar = go.Figure(data=go.Bar(
+        x=df_results["Trade"],
+        y=df_results["Scenario Sharpe"],
+        marker_color=["green" if x > 0 else "red" for x in df_results["Scenario Sharpe"]]
+    ))
+    apply_plotly_theme(fig_bar)
+    fig_bar.update_layout(height=400, xaxis_title="Trade", yaxis_title="Scenario Sharpe", title="Scenario Sharpe Ranking")
+    return fig_heat, fig_bar
+
+
 def run_scenario_optimizer(n_clicks, scenarios_data, trades_data):
     if not scenarios_data or not trades_data:
         warning_msg = dbc.Alert("Please add at least one scenario and one trade to run optimization.", color="warning", className="mb-3")
         empty_fig = go.Figure().update_layout(template="plotly_dark", height=400)
         return warning_msg, html.Div(), empty_fig, empty_fig
-        
-    try:
-        # Reconstruct objects
-        scenarios = [ScenarioShock(**s) for s in scenarios_data]
-        trades = [TradeIdea(**t) for t in trades_data]
-        
-        total_prob = sum(s.probability for s in scenarios)
-        normalized_scenarios = []
-        if total_prob > 1e-9:
-            for s in scenarios:
-                s_copy = copy.copy(s)
-                s_copy.probability /= total_prob
-                normalized_scenarios.append(s_copy)
-        else:
-            equal_prob = 1.0 / len(scenarios) if scenarios else 0.0
-            for s in scenarios:
-                s_copy = copy.copy(s)
-                s_copy.probability = equal_prob
-                normalized_scenarios.append(s_copy)
 
+    try:
+        normalized_scenarios, all_factors = _normalize_scenarios(scenarios_data)
+        trades = [TradeIdea(**t) for t in trades_data]
         df_results = rank_trades(trades, normalized_scenarios)
-        
         if df_results.empty:
             alert = dbc.Alert("Error ranking trades: no valid results generated.", color="danger", className="mb-3")
             empty_fig = go.Figure().update_layout(template="plotly_dark", height=400)
             return alert, html.Div(), empty_fig, empty_fig
-            
-        best_trade = df_results.iloc[0]
-        metrics = dbc.Row([
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Best Trade"), html.H4(best_trade["Trade"]), html.Small(f"Sharpe: {best_trade['Scenario Sharpe']:.2f}")]), color="dark", outline=True), width=4),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("E[P&L]"), html.H4(f"${best_trade['E[P&L]']:,.0f}")]), color="dark", outline=True), width=4),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("P&L Std"), html.H4(f"${best_trade['P&L Std']:,.0f}")]), color="dark", outline=True), width=4),
-        ], className="mb-3")
-        
-        display_df = df_results[["Trade", "E[P&L]", "P&L Std", "Scenario Sharpe", "Best Scenario"]].copy()
-        display_df["E[P&L]"] = display_df["E[P&L]"].apply(lambda x: f"${x:,.0f}" if pd.notna(x) else "$0")
-        display_df["P&L Std"] = display_df["P&L Std"].apply(lambda x: f"${x:,.0f}" if pd.notna(x) else "$0")
-        display_df["Scenario Sharpe"] = display_df["Scenario Sharpe"].apply(lambda x: f"{x:.2f}" if pd.notna(x) else "0.00")
-        
-        table = dash_table.DataTable(
-            data=display_df.to_dict('records'),
-            columns=[{"name": str(i), "id": str(i)} for i in display_df.columns],
-            style_table={'overflowX': 'auto'},
-            style_cell={'textAlign': 'left'},
-            style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-            style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
-        )
-        
-        heatmap_data = [
-            list(res.pnl_by_scenario.values())
-            for res in df_results["_result"]
-        ]
 
-        fig_heat = go.Figure(data=go.Heatmap(
-            z=heatmap_data,
-            x=[s.name for s in scenarios],
-            y=df_results["Trade"],
-            colorscale="RdYlGn",
-            text=[[f"${v:,.0f}" for v in row] for row in heatmap_data],
-            texttemplate="%{text}",
-            textfont={"size": 10}
-        ))
-        apply_plotly_theme(fig_heat)
-        fig_heat.update_layout(height=400, xaxis_title="Scenario", yaxis_title="Trade", title="P&L Heatmap (Trades x Scenarios)")
-        
-        fig_bar = go.Figure(data=go.Bar(
-            x=df_results["Trade"],
-            y=df_results["Scenario Sharpe"],
-            marker_color=["green" if x > 0 else "red" for x in df_results["Scenario Sharpe"]]
-        ))
-        apply_plotly_theme(fig_bar)
-        fig_bar.update_layout(height=400, xaxis_title="Trade", yaxis_title="Scenario Sharpe", title="Scenario Sharpe Ranking")
-        
+        factor_set = set(all_factors)
+        missing_factors = sorted({t.instrument for t in trades if t.instrument and t.instrument not in factor_set})
+        metrics = _build_scenario_metrics(df_results, missing_factors)
+        table = _build_scenario_table(df_results)
+        fig_heat, fig_bar = _build_scenario_charts(df_results, normalized_scenarios)
         return metrics, table, fig_heat, fig_bar
     except Exception as exc:
         err_alert = dbc.Alert(f"Numerical / execution error in scenario optimizer: {str(exc)}", color="danger", className="mb-3")
