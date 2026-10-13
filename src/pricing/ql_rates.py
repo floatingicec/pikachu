@@ -84,6 +84,9 @@ class ql_rates:
         Creates a Piecewise curve from a dictionary of tenor:rate.
         benchmark: 'SOFR', 'EONIA', 'FED_FUNDS'
         """
+        if not swaps_dict:
+            raise ValueError("swaps_dict must contain at least one valid tenor:rate pair")
+
         ql_val_date = ql_rates._to_ql_date(val_date)
         ql.Settings.instance().evaluation_date = ql_val_date
         
@@ -91,7 +94,6 @@ class ql_rates:
             day_counter = ql.Actual360()
             
         yts_handle = ql.RelinkableYieldTermStructureHandle()
-        
         if benchmark.upper() == 'SOFR':
             index = ql.OvernightIndex("SOFR", 0, ql.USDCurrency(), ql.UnitedStates(ql.UnitedStates.Settlement), day_counter, yts_handle)
         elif benchmark.upper() == 'EONIA':
@@ -103,24 +105,21 @@ class ql_rates:
 
         helpers = []
         for tenor_str, rate in swaps_dict.items():
-            if isinstance(tenor_str, str):
-                tenor = ql.Period(tenor_str)
-            else:
-                tenor = tenor_str # Assume ql.Period
-                
-            # rate is usually in decimal or percent? Legacy scripts used both. 
-            # Standardizing on strictly using percent for the dict and converting to decimal here.
+            tenor = ql.Period(tenor_str) if isinstance(tenor_str, str) else tenor_str
             r = rate / 100.0
-            
-            # OISRateHelper(settlementDays, tenor, rateQuote, index)
-            helper = ql.OISRateHelper(2, tenor, ql.QuoteHandle(ql.SimpleQuote(r)), index)
-            helpers.append(helper)
+            helpers.append(ql.OISRateHelper(2, tenor, ql.QuoteHandle(ql.SimpleQuote(r)), index))
 
-        # Build curve
-        curve = ql.PiecewiseFlatForward(ql_val_date, helpers, day_counter)
+        # Deduplicate and sort helpers strictly by pillar date to avoid QuantLib SEH crashes
+        unique_helpers = {}
+        for h in helpers:
+            unique_helpers[h.pillarDate()] = h
+        sorted_helpers = [unique_helpers[d] for d in sorted(unique_helpers.keys())]
+        if not sorted_helpers:
+            raise ValueError("No valid rate helpers generated from swaps_dict")
+
+        curve = ql.PiecewiseFlatForward(ql_val_date, sorted_helpers, day_counter)
         curve.enableExtrapolation()
         yts_handle.linkTo(curve)
-        
         return curve, yts_handle
 
     @staticmethod
@@ -221,6 +220,13 @@ class ql_rates:
     def get_market_swap_rates(curve_ticker: str = "YCSW0490 Index") -> Optional[Dict[str, float]]:
         """Legacy wrapper for fetch_curve."""
         return ql_rates.fetch_curve(curve_ticker)
+
+
+# Module-level aliases for direct functional access
+create_ois_curve = ql_rates.create_ois_curve
+fetch_curve = ql_rates.fetch_curve
+get_market_swap_rates = ql_rates.get_market_swap_rates
+price_floating_bond = ql_rates.price_floating_bond
 
 
 if __name__ == "__main__":

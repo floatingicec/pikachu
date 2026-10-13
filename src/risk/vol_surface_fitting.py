@@ -6,7 +6,7 @@ from scipy.optimize import minimize
 
 def _sabr_implied_vol(f: float, k: float, t: float, alpha: float, beta: float, rho: float, nu: float) -> float:
     """Hagan's SABR approximation for implied volatility."""
-    if k <= 0 or f <= 0:
+    if t <= 0 or k <= 0 or f <= 0:
         return 0.0
     
     eps = 1e-07
@@ -140,6 +140,8 @@ def fit_svi(market_vols: pd.Series, strikes: pd.Series, forward: float, expiry: 
 
 def interpolate_vol(model: Dict[str, float], strike: float, tenor: float, forward: float) -> float:
     """Live volatility interpolation based on fitted model."""
+    if tenor <= 0 or strike <= 0 or forward <= 0:
+        return 0.0
     if "alpha" in model:
         return _sabr_implied_vol(forward, strike, tenor, model["alpha"], model["beta"], model["rho"], model["nu"])
     elif "a" in model:

@@ -189,21 +189,19 @@ class ql_opt:
 
     @staticmethod
     def van_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0, exercise='european'):
-        import numpy as np
-        if np.isnan(spot) or np.isnan(rf_rate):
+        """Price a Vanilla Option and calculate Greeks."""
+        if spot is None or spot <= 0 or strike is None or strike <= 0 or rf_rate is None:
             return {}
-        """
-        Price a Vanilla Option and calculate Greeks.
-        vol_structure can be a float (constant vol) or a QuantLib Vol Term Structure.
-        """
-        day_counter = ql.Actual365Fixed()
-        ql_exp_date = ql_opt._to_ql_date(expiry)
-        ql_type = ql.Option.Call if 'call' in option_type.lower() else ql.Option.Put
-        
         import numpy as np
-        if np.isnan(spot) or np.isnan(rf_rate) or np.isnan(div_yield):
-                return {}
-            
+        if np.isnan(spot) or np.isnan(strike) or np.isnan(rf_rate) or np.isnan(div_yield):
+            return {}
+        ql_exp_date = ql_opt._to_ql_date(expiry)
+        ql_val_date = ql_opt._to_ql_date(val_date)
+        if ql_exp_date <= ql_val_date:
+            return {}
+
+        day_counter = ql.Actual365Fixed()
+        ql_type = ql.Option.Call if 'call' in option_type.lower() else ql.Option.Put
         payoff = ql.PlainVanillaPayoff(ql_type, strike)
         process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter)
         
@@ -212,9 +210,9 @@ class ql_opt:
             option = ql.VanillaOption(payoff, exercise_obj)
             engine = ql.AnalyticEuropeanEngine(process)
         else: # American
-            exercise_obj = ql.AmericanExercise(ql_opt._to_ql_date(val_date), ql_exp_date)
+            exercise_obj = ql.AmericanExercise(ql_val_date, ql_exp_date)
             option = ql.VanillaOption(payoff, exercise_obj)
-            engine = ql.BaroneAdesiWhaleyEngine(process) # Fast approximation
+            engine = ql.BaroneAdesiWhaleyEngine(process)
             
         option.setPricingEngine(engine)
         
@@ -232,32 +230,29 @@ class ql_opt:
             })
         except Exception:
             pass
-            
         return results
 
     @staticmethod
     def digital_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, div_yield=0.0, cash_payoff=1.0):
-        import numpy as np
-        if np.isnan(spot) or np.isnan(rf_rate):
+        """Price a Digital (Binary) Option (Cash-or-Nothing)."""
+        if spot is None or spot <= 0 or strike is None or strike <= 0 or rf_rate is None:
             return {}
         import numpy as np
-        if np.isnan(spot) or np.isnan(rf_rate):
+        if np.isnan(spot) or np.isnan(strike) or np.isnan(rf_rate) or np.isnan(div_yield):
             return {}
-        """
-        Price a Digital (Binary) Option (Cash-or-Nothing).
-        """
-        day_counter = ql.Actual365Fixed()
         ql_exp_date = ql_opt._to_ql_date(expiry)
+        ql_val_date = ql_opt._to_ql_date(val_date)
+        if ql_exp_date <= ql_val_date:
+            return {}
+
+        day_counter = ql.Actual365Fixed()
         ql_type = ql.Option.Call if option_type.lower() in ['c', 'call'] else ql.Option.Put
-        
         payoff = ql.CashOrNothingPayoff(ql_type, strike, cash_payoff)
         exercise = ql.EuropeanExercise(ql_exp_date)
         process = ql_opt._create_process(spot, rf_rate, vol_structure, div_yield, val_date, day_counter)
         
         option = ql.VanillaOption(payoff, exercise)
-        engine = ql.AnalyticEuropeanEngine(process)
-        option.setPricingEngine(engine)
-        
+        option.setPricingEngine(ql.AnalyticEuropeanEngine(process))
         try:
             return {'price': option.NPV()}
         except Exception:
@@ -265,18 +260,18 @@ class ql_opt:
 
     @staticmethod
     def barrier_opt(spot, strike, expiry, val_date, option_type, rf_rate, vol_structure, barrier, barrier_type, div_yield=0.0, rebate=0.0):
-        import numpy as np
-        if np.isnan(spot) or np.isnan(rf_rate):
+        """Price a Barrier Option."""
+        if spot is None or spot <= 0 or strike is None or strike <= 0 or rf_rate is None:
             return {}
         import numpy as np
-        if np.isnan(spot) or np.isnan(rf_rate):
+        if np.isnan(spot) or np.isnan(strike) or np.isnan(rf_rate) or np.isnan(div_yield):
             return {}
-        """
-        Price a Barrier Option.
-        barrier_type: 'DownIn', 'DownOut', 'UpIn', 'UpOut'
-        """
-        day_counter = ql.Actual365Fixed()
         ql_exp_date = ql_opt._to_ql_date(expiry)
+        ql_val_date = ql_opt._to_ql_date(val_date)
+        if ql_exp_date <= ql_val_date:
+            return {}
+
+        day_counter = ql.Actual365Fixed()
         ql_type = ql.Option.Call if option_type.lower() in ['c', 'call'] else ql.Option.Put
         
         barrier_map = {

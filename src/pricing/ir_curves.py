@@ -678,58 +678,11 @@ class IRCurve:
         
         ql.Settings.instance().evaluationDate = self._to_ql_date(self.market_data.valuation_date)
         
-        # Build helpers based on available instruments
-        helpers = []
+        helpers = self._build_rate_helpers()
+        if not helpers:
+            raise ValueError("No valid market rate instruments provided to build curve")
         
-        # Deposit rate helpers
-        for tenor, rate in self.market_data.deposits:
-            period = _tenor_to_period(tenor)
-            helpers.append(ql.DepositRateHelper(
-                ql.QuoteHandle(ql.SimpleQuote(rate)),
-                period,
-                self.config.settlement_days,
-                self.config.calendar,
-                self.config.convention,
-                self.config.eom,
-                self.config.day_counter,
-            ))
-        
-        # FRA helpers (if any)
-        for start_tenor, end_tenor, rate in self.market_data.fras:
-            start_period = _tenor_to_period(start_tenor)
-            end_period = _tenor_to_period(end_tenor)
-            helpers.append(ql.FRARateHelper(
-                ql.QuoteHandle(ql.SimpleQuote(rate)),
-                int(start_period.length()),
-                int(end_period.length()),
-                self.config.settlement_days,
-                self.config.calendar,
-                self.config.convention,
-                self.config.eom,
-                self.config.day_counter,
-            ))
-        
-        # Swap rate helpers
-        # NOTE: QuantLib 1.41 Python bindings support the 7-param overload:
-        #   SwapRateHelper(QuoteHandle, Period, Calendar, Frequency,
-        #                  BusinessDayConvention, DayCounter, IborIndex)
-        # The eom flag is omitted because this overload does not accept it.
-        for tenor, rate in self.market_data.swaps:
-            period = _tenor_to_period(tenor)
-            swap_helper = ql.SwapRateHelper(
-                ql.QuoteHandle(ql.SimpleQuote(rate)),
-                period,
-                self.config.calendar,
-                self.config.frequency,
-                self.config.convention,
-                self.config.day_counter,
-                self._get_ibor_index(),
-            )
-            helpers.append(swap_helper)
-        
-        # Build curve based on interpolation method
         val_date_ql = ql.Settings.instance().evaluationDate
-        
         if interpolate == "log_linear":
             self._curve = ql.PiecewiseLogLinearDiscount(
                 val_date_ql, helpers, self.config.day_counter
@@ -748,8 +701,31 @@ class IRCurve:
         
         self._curve.enableExtrapolation()
         self._handle = ql.YieldTermStructureHandle(self._curve)
-        
         return self._handle
+
+    def _build_rate_helpers(self):
+        """Construct, deduplicate and sort rate helpers strictly by pillar date."""
+        helpers = []
+        for tenor, rate in self.market_data.deposits:
+            period = _tenor_to_period(tenor)
+            helpers.append(ql.DepositRateHelper(
+                ql.QuoteHandle(ql.SimpleQuote(rate)), period, self.config.settlement_days,
+                self.config.calendar, self.config.convention, self.config.eom, self.config.day_counter,
+            ))
+        for start_tenor, end_tenor, rate in self.market_data.fras:
+            start_period, end_period = _tenor_to_period(start_tenor), _tenor_to_period(end_tenor)
+            helpers.append(ql.FRARateHelper(
+                ql.QuoteHandle(ql.SimpleQuote(rate)), int(start_period.length()), int(end_period.length()),
+                self.config.settlement_days, self.config.calendar, self.config.convention, self.config.eom, self.config.day_counter,
+            ))
+        for tenor, rate in self.market_data.swaps:
+            period = _tenor_to_period(tenor)
+            helpers.append(ql.SwapRateHelper(
+                ql.QuoteHandle(ql.SimpleQuote(rate)), period, self.config.calendar,
+                self.config.frequency, self.config.convention, self.config.day_counter, self._get_ibor_index(),
+            ))
+        unique = {h.pillarDate(): h for h in helpers}
+        return [unique[d] for d in sorted(unique.keys())]
     
     def _get_ibor_index(self):
         """Get the appropriate Ibor index for the currency.
