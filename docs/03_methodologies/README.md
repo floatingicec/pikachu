@@ -24,4 +24,4 @@ This directory contains key institutional research and methodology documents tha
 
 ## Special Topics
 *   [BNP_Gold_Bubble_Detect.md](BNP_Gold_Bubble_Detect.md) - BNP methodology on quantitative gold bubble detection.
-*   [CFETS_Engine_and_Monitor.md](CFETS_Engine_and_Monitor.md) - CFETS RMB Index replication engine, basket weights, DAO access policy, and cache governance.
+*   [CFETS_Engine_and_Monitor.md](CFETS_Engine_and_Monitor.md) - Multi-currency basket engine (CFETS, SGD, THB, TWD, Custom), anchor FX cross triangulation, exponential weighting index, CIP forward curves, and synthetic outright hedges.

@@ -21,10 +21,8 @@ TMG
 3202/40/11
 :no
 detubirtsiD
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 7T2se3r0Ot6kwoPa
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Table of Contents
 | 1. Executive Summary             | 2                       |     |
 | -------------------------------- | ----------------------- | --- |
@@ -44,13 +42,11 @@ Table of Contents
 | Deutsche Bank                    | DB QIS Research         |     |
 | Research                         | gianpaolo.tomasi@db.com | 1   |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 1. Executive Summary
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 2   |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 1. Executive Summary
 The banking crisis: much ado about nothing?
 Overall,Marchwasa‘riskoff’monthinthemarketsduetothebankingcrisis,
@@ -84,13 +80,11 @@ Source: DB CIB Research, Bloomberg Finance LP, Deutsche Bank
 | Research |     |     |     |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 3   |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 2. The House View
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 4   |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 2. The House View
 Macro Outlook & Monthly Summary
 Marchwascharacterizedbysubstantialvolatility,whichpickedupduetobankingwoesoverthecourseofthemonth.Asaresult,someofthe
@@ -109,13 +103,11 @@ Source: Early Morning Reid: March 2023 Performance Review
 Deutsche Bank NB: for further information on the Global economic outlook, please refer to the Economics Section of DB's DB QIS Research
 Research research portal. Source: Deutsche Bank, Bloomberg Finance LP. gianpaolo.tomasi@db.com 5
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 3. Monthly Snippet
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 6   |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 3. Monthly Snippet
 Updating our call on Equity Quality vs Value
 ▪ In today’s Monthly Snippet we highlight and update our tactical 6 month call on equity factors from October 2022, where we
@@ -163,13 +155,11 @@ Source: DB CIB Research, Bloomberg Finance LP, FactSet
 | Research |     |     |     |     | gianpaolo.tomasi@db.com | 7   |
 | -------- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 4. Factor Focus
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 8   |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 4. Factor Focus: Short stocks or short the index?
 Overview
 Inlong-short equityinvestinganevergreendebate1concernsthebestimplementation oftheshort legofthetraditional factors.
@@ -199,7 +189,6 @@ whichdonothaveasystematicbetaexposure,wereimplementedcash-neutral.
 | ------------- | --- | --- | --------------------- | --- | ----------------------- | --- |
 | Research      |     |     |                       |     | gianpaolo.tomasi@db.com | 9   |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 4. Factor Focus: Short stocks or short the Index
 Results: Full sample
 The full sample results consistently indicate that the ‘short stocks’ (SS) implementation outperforms the ‘short index’ (SI)
@@ -214,7 +203,6 @@ SStendstooutperformSIalsowhenconsideringsmallersubsamples,pointing totherobustne
 | ------------- | --- | --- | --------------------- | --- | ----------------------- | --- |
 | Research      |     |     |                       |     | gianpaolo.tomasi@db.com | 10  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 4. Factor Focus: Short stocks or short the Index
 Results: Regime-dependent performance
 Wethensplitthefullsampleinto3regimes(riskon, mediumriskappetiteand riskoff)based onDeutscheBankGlobal
@@ -235,7 +223,6 @@ thushurtingtheshortlegintheSIimplementation.
 | ------------- | --------------------- | --- | --- | --- | ----------------------- | --- |
 | Research      |                       |     |     |     | gianpaolo.tomasi@db.com | 11  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 4. Factor Focus: Short stocks or short the Index
 Results: Correlations
 The left plot of this slide displays the full sample correlation between the 15 couples of SS factors (blue) and SI factors (orange);
@@ -248,7 +235,6 @@ benefits than the SI implementation due to the reduced factor correlation, which
 Deutsche Bank Source: Deutsche Bank DB QIS Research
 Research gianpaolo.tomasi@db.com 12
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 4. Factor Focus: Short stocks or short the Index
 Conclusions
 Our results point to a consistent outperformance of the short stocks (SS) implementation over the short index (SI)
@@ -275,13 +261,11 @@ This is difficult to remove as in our approach only one instrument (MSCI futures
 | Deutsche Bank    |                    |     | Source: Deutsche Bank | DB QIS Research         |     |
 | Research         |                    |     |                       | gianpaolo.tomasi@db.com | 13  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 5. Multi-Factor Portfolios
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 14  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 5. Multi-Factor Portfolios
 Convexity Portfolio
 ▪ Theyearbeganonapositivenote,withoptimisticsentimentdrivingequities
@@ -313,7 +297,6 @@ Source: DB CIB Research, Bloomberg Finance LP
 | Research |     |     |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 15  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 5. Multi-Factor Portfolios
 Market-Neutral Portfolio
 | ▪ In March, |     | our market-neutral |     | portfolio | gained | 0.8% | (up 1.5% | YTD) |     |     |
@@ -342,7 +325,6 @@ Source: DB CIB Research, Bloomberg Finance LP
 | Research |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 16  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 5. Multi-Factor Portfolios
 Market-Neutral Portfolio: Sensitivity Analysis
 Growth Rates
@@ -352,13 +334,11 @@ Source: DB CIB Research, Bloomberg Finance LP Source: DB CIB Research, Bloomberg
 Deutsche Bank Growth = MSCI World Index (MXWO Index); Rates = 10Y Global bond Index (JHDCG10R Index); DM FX = DB USD DB QIS Research
 Research Trade weighted index spot (TWI USSP Index); Energy = BCOM Energy sub index (BCOMEN Index) gianpaolo.tomasi@db.com 17
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 6. Thematic Baskets
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 18  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 6. Thematic Baskets
 Methodology
 | ▪   | Considerations: |     | (a) | lack | of  | long-term | representative |     |     | data, |     |     |
@@ -397,7 +377,6 @@ Source: DB CIB Research
 | Research |     |     |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 19  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 6. Thematic Baskets
 Performance
 | ▪ The | inflationbasketcontinued |     |     |     | itspositive |     | trend, |     | gaining | 0.5% |     |     |
@@ -434,7 +413,6 @@ Source: DB CIB Research, Bloomberg Finance LP
 | Research |     |     |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 20  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 6. Thematic Baskets
 Compositions
 Stagflation basket (DBQSSTFB Index) 1-month basket returns vs. inflation factor
@@ -445,7 +423,6 @@ Source: DB CIB Research, Bloomberg Finance LP
 | Research | gianpaolo.tomasi@db.com | 21  |
 | -------- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 6. Thematic Baskets
 Compositions
 Reflation basket 1-month basket returns vs. inflation factor
@@ -456,13 +433,11 @@ Source: DB CIB Research, Bloomberg Finance LP
 | Research | gianpaolo.tomasi@db.com | 22  |
 | -------- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 7. Cash Equity Strategies
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 23  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 7. Cash Equity Strategies
 Overview
 DBCash-EquityStrategies
@@ -486,7 +461,6 @@ startof2022, canbefoundonBloombergunderDBQSEARUIndex.
 Deutsche Bank DB QIS Research
 Research gianpaolo.tomasi@db.com 24
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 7. Cash Equity Strategies
 Factor Strategies
 ▪ Macro dominated Equity Cash Factor strategy performance in March, with a significant repricing of recession resulting in a
@@ -504,13 +478,11 @@ Deutsche Bank DB QIS Research
 Source: DB CIB Research, Bloomberg Finance LP, FactSet
 Research gianpaolo.tomasi@db.com 25
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 8. NLASR, Reversion and Earnings
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 26  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 8.1 The NLASR Strategy
 Performance
 ▪ NLASR posted a strong positive performance in March (+1.9%) Monthly performance (DBGNLASU Index)
@@ -541,7 +513,6 @@ Source: DB CIB Research, Bloomberg Finance LP, FactSet
 | Research |     |     |     |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 27  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 8.2 Reversion
 Performance
 ▪ Reversion substantially underperformed in Mach (-3.0%), Monthly performance (DBNLWREU Index)
@@ -570,7 +541,6 @@ Source: DB CIB Research, Bloomberg Finance LP, FactSet
 | Research |     |     |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 28  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 | 8.3 EMOV - |     |     |     |     | Trading Earnings  |     |     |     |     |     |     |     |     |
 | ---------- | --- | --- | --- | --- | ----------------- | --- | --- | --- | --- | --- | --- | --- | --- |
 Performance
@@ -603,13 +573,11 @@ Source: DB CIB Research, Bloomberg Finance LP, FactSet
 | Research |     |     |     |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 29  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 9. Cross-Asset Strategies
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 30  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 9. Cross-Asset Strategies
 Overview
 DBCross-AssetStrategies
@@ -621,7 +589,6 @@ RidingCarry".Strategy can befoundonBloomberg byqueryingDBCARIUSIndex.
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 31  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 9. Cross-Asset Strategies
 Performance
 ▪ Trend/CAT: the strategy performed well earlier in March but got hit after banking woes came to light mid-month. Investors aggressively
@@ -712,7 +679,6 @@ Deutsche Bank DB QIS Research
 Source: DB CIB Research, Bloomberg Finance LP
 Research gianpaolo.tomasi@db.com 32
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 9. Cross-Asset Strategies
 Correlations & Positioning
 |     |       |                        | CAT positioning |     |     |     |     | CAC positioning |     |     |     |     |     |
@@ -766,13 +732,11 @@ Source: DB CIB Research, Bloomberg Finance LP
 | Research |     |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com |     |     | 33  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- | --- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 10. Rates Strategies
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 34  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 10. Rates Strategies
 Overview
 DBRatesStrategies
@@ -797,7 +761,6 @@ modelestimation.
 | Deutsche Bank                        |     |           |        |                |            |        |                |                     |           |        |        | DB QIS Research         |     |
 | Research                             |     |           |        |                |            |        |                |                     |           |        |        | gianpaolo.tomasi@db.com | 35  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 10. Rates Strategies
 Rates Factors
 ▪ The rates market rallied after the Federal Reserve signalled it was close to the end of its cycle of interest rate
@@ -810,7 +773,6 @@ Deutsche Bank DB QIS Research
 Source: DB CIB Research, Deutsche Bank, Bloomberg Finance LP, Refinitiv
 Research gianpaolo.tomasi@db.com 36
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 10. Rates Strategies
 Post-Publication Performance
 Rates Trend (DBVSCV15) Rates Breakout Momentum (DBVS03US)
@@ -822,13 +784,11 @@ NB: All charts show after-cost results Source: DB CIB Research, Deutsche Bank, B
 | Research | gianpaolo.tomasi@db.com | 37  |
 | -------- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 11. Credit Strategies
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 38  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 11. Credit Strategies
 Overview
 DBCreditStrategies
@@ -854,7 +814,6 @@ afairvalueestimation.
 | Deutsche Bank               |     |           |                                |             |             |      |           | DB QIS Research         |     |
 | Research                    |     |           |                                |             |             |      |           | gianpaolo.tomasi@db.com | 39  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 11. Credit Strategies
 Credit Factors
 ▪ The credit market experienced a sell-off in March due to an increased risk off environment. As a result, the credit curve
@@ -867,7 +826,6 @@ Deutsche Bank DB QIS Research
 Source: DB CIB Research, Deutsche Bank, Bloomberg Finance LP, Refinitiv
 Research gianpaolo.tomasi@db.com 40
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 11. Credit Strategies
 Post-Publication Performance
 Multifactor Credit Portfolio Credit Value
@@ -878,13 +836,11 @@ NB: after-cost results: Source: DB CIB Research, Deutsche Bank, Bloomberg Financ
 Research Low Duration & Multifactor Credit. gianpaolo.tomasi@db.com 41
 All others before-cost.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 12. Intraday Strategies
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 42  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 12. Intraday Strategies
 Overview
 DBIntradayStrategies
@@ -917,7 +873,6 @@ Focus.
 | ------------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 | Research      |     |     |     |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 43  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 12. Intraday Strategies
 CTB Adaptive: Performance*
 CTB portfolio lost 0.35% in March (up +0.50% YTD):
@@ -942,7 +897,6 @@ Monthly performance and portfolio allocation
 Deutsche Bank Source: Deutsche Bank, Refinitiv Tick History Database DB QIS Research
 Research gianpaolo.tomasi@db.com 44
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 12. Intraday Strategies
 Gap Factor Static with Adaptive Leverage Mechanism
 ▪ March saw a continued deterioration in global risk sentiment, which did not slip by our GSI indicator (DBCAGSII Index) that kept edging
@@ -962,13 +916,11 @@ Post-publication performance* (DBQSGAP Index) CTA benchmark vs DBQSGAP Index
 Deutsche Bank Source: Deutsche Bank, Refinitiv Tick History Database, Bloomberg Finance LP DB QIS Research
 Research gianpaolo.tomasi@db.com 45
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 13. Asset Allocation
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 46  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 13. Asset Allocation
 Overview
 DBAssetAllocationStrategies
@@ -988,7 +940,6 @@ monthly basis.
 Deutsche Bank Source:Deutsche Bank. DB QIS Research
 Research gianpaolo.tomasi@db.com 47
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 13. Asset Allocation
 SAA Based Active Risk Parity
 ▪ In March 2023, DWS group has revised its forecasts for these Asset expected returns (DWS forecasts)
@@ -1031,7 +982,6 @@ Ref.: Anand and Natividade et al., 2017, “Quantcraft: Protect, Diversify or Tr
 Deutsche Bank Source:Deutsche Bank. DB QIS Research
 Research gianpaolo.tomasi@db.com 48
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 13. Asset Allocation
 SAA Based Active Risk Parity
 ▪ Our SAA portfolio has a higher Sharpe ratio with lower Max Drawdowns since 2019.
@@ -1052,7 +1002,6 @@ SAA Benchmark SAA Benchmark
 Deutsche Bank Source:Deutsche Bank. DB QIS Research
 Research gianpaolo.tomasi@db.com 49
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 13. Asset Allocation
 TAA Based Active Risk Parity
 ▪ In the case of TAA, we have generated the TAA vs. RP
@@ -1086,7 +1035,6 @@ distribution.
 Deutsche Bank Source:Deutsche Bank. DB QIS Research
 Research gianpaolo.tomasi@db.com 50
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 13. Asset Allocation
 TAA Returns Forecast
 |      |     | TAA forecast |     |     |     |     |     | Equities |     |     |     |
@@ -1148,7 +1096,6 @@ March 2023 (prediction) March 2023 (actual) Equities –DM (Pred) Equities –EM
 | Deutsche Bank |       |                     |                  |         | Source:Deutsche Bank. |     |                       | DB QIS Research         |     |     |     |
 | Research      |       |                     |                  |         |                       |     |                       | gianpaolo.tomasi@db.com |     |     | 51  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 13. Asset Allocation
 Risk Contribution Analysis
 | ▪   |     |     |     |     |     | Portfolio weights |     |     |     |
@@ -1209,13 +1156,11 @@ Hedge Funds
 | Deutsche Bank |     |                              |     | Source:Deutsche Bank. |     |                              | DB QIS Research         |     |     |
 | Research      |     |                              |     |                       |     |                              | gianpaolo.tomasi@db.com |     | 52  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 14. Private Equity Replication
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 53  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 14. Private Equity Replication
 Introduction
 Private Assets are comprised of
@@ -1249,7 +1194,6 @@ investors.
 Deutsche Bank 1See Døskelandand Strömberg(2018). Source:Deutsche Bank. DB QIS Research
 Research gianpaolo.tomasi@db.com 54
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 14. Private Equity Replication
 Step 1: Build transaction flow database
 Methodology
@@ -1297,7 +1241,6 @@ Deutsche Bank 1The data on public targets that have been taken private comes fro
 Research database. Our sample period ranges from November 1997 to August 2020 and includes 734 transactions. gianpaolo.tomasi@db.com 55
 2Our approach is similar tothose of Axelson, Jenkinson, Strömberg, and Weisbach(2013) and Stafford (2015).
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 14. Private Equity Replication
 Step 2: Map from transactions to factor loadings
 Target company
@@ -1352,7 +1295,6 @@ For each of the 26 composite factors:
 | ------------- | --- | --- | --------------------- | --- | --- | --- | ----------------------- | --- | --- |
 | Research      |     |     |                       |     |     |     | gianpaolo.tomasi@db.com |     | 56  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 14. Private Equity Replication
 Step 3: Aggregate alpha scores using N-LASR
 Dynamic stock selection process
@@ -1365,7 +1307,6 @@ feature, based on its ex-ante predictive power.
 Deutsche Bank Source:Deutsche Bank. DB QIS Research
 Research gianpaolo.tomasi@db.com 57
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 14. Private Equity Replication
 Step 4: Building a long-only portfolio
 1
@@ -1395,7 +1336,6 @@ extracted from the PE transaction volume.
 Deutsche Bank 3Excess beta = Portfolio beta -1 Source:Deutsche Bank. DB QIS Research
 Research gianpaolo.tomasi@db.com 58
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 14. Private Equity Replication
 Results and Other Considerations
 Benchmark Comparison
@@ -1451,13 +1391,11 @@ Deutsche Bank Source:Bloomberg, Deutsche Bank. DB QIS Research
 | Research |     |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com |     |     | 59  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- | --- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Appendix
 | Deutsche Bank | DB QIS Research         |     |
 | ------------- | ----------------------- | --- |
 | Research      | gianpaolo.tomasi@db.com | 60  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Appendix: Equities
 | The | Equity | Momentum |     | Strategy |     |     |     |     |     |     |     |
 | --- | ------ | -------- | --- | -------- | --- | --- | --- | --- | --- | --- | --- |
@@ -1491,7 +1429,6 @@ Source: Deutsche Bank
 | Research |     |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 61  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Appendix: Equities
 | The | Equity | Quality |     | Strategy |     |     |     |     |     |     |     |     |     |
 | --- | ------ | ------- | --- | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1530,7 +1467,6 @@ Source: Deutsche Bank
 | Research |     |     |     |     |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 62  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Appendix: Equities and Cross-Asset
 | The NLASR | Strategy |     |     |     |     |     |     |     |
 | --------- | -------- | --- | --- | --- | --- | --- | --- | --- |
@@ -1566,7 +1502,6 @@ Source: Deutsche Bank
 | Research |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 63  |
 | -------- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Appendix: FX
 | The FX Carry | Strategy |     |     |     |     |     |
 | ------------ | -------- | --- | --- | --- | --- | --- |
@@ -1601,7 +1536,6 @@ Source: Deutsche Bank
 | Research |     |     |     |     | gianpaolo.tomasi@db.com | 64  |
 | -------- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Appendix: Cross-Asset Section
 Box plots key Sector names
 CDIS Consumer Discretionary
@@ -1619,7 +1553,6 @@ Deutsche Bank DB QIS Research
 Source: Deutsche Bank
 Research gianpaolo.tomasi@db.com 65
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Appendix: The Gap Factor
 Decomposition of close-to-close (CC) returnsinto intraday pocket (IP) and overnight (ON) return components 𝑟𝐶𝐶 𝑟𝐼𝑃 +𝑟𝑂𝑁, where:
 | ▪   |     |     |     |     |     |     |     | =   |     |
@@ -1668,7 +1601,6 @@ Source: Deutsche Bank
 | Research |     |     |     |     |     |     |     | gianpaolo.tomasi@db.com | 66  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Appendix: DB Macro Factors
 In the table below we define the core DB Macro Factors that we employ in our current analysis. There is scope to further include
 intermittent risk factors (such as Brexit and COVID) in future analysis
@@ -1709,7 +1641,6 @@ Source: Deutsche Bank
 | Research |     |     |     |     | gianpaolo.tomasi@db.com | 67  |
 | -------- | --- | --- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Appendix: Machine Learning Models
 In the table below we outline the machine learning models used in this research
 | Method | Type | Description |     |     |
@@ -1736,7 +1667,6 @@ Source: Deutsche Bank
 | Research |     |     | gianpaolo.tomasi@db.com | 68  |
 | -------- | --- | --- | ----------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Appendix: Post-Publication Performance
 ▪ Each strategy has a paper trading plot associated with it.
 Cone Analysis Example
@@ -1761,7 +1691,6 @@ Deutsche Bank DB QIS Research
 Source: Deutsche Bank
 Research gianpaolo.tomasi@db.com 69
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Appendix 1
 Important Disclosures
 *Other information available upon request
@@ -1779,7 +1708,6 @@ Deutsche Bank DB QIS Research
 Research gianpaolo.tomasi@db.com 70
 11/04/2023 17:11:01 2010 DB Blue template
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Additional Information
 TheinformationandopinionsinthisreportwerepreparedbyDeutscheBankAGoroneofitsaffiliates(collectively"DeutscheBank").Thoughtheinformationhereinisbelievedtobereliableandhasbeen
 obtainedfrompublicsourcesbelievedtobereliable,Deutsche Bankmakes norepresentationas toitsaccuracy orcompleteness.Hyperlinkstothird-partywebsitesinthis reportare providedforreader
@@ -1831,7 +1759,6 @@ currencyofanunderlyingsecurity,effectivelyassumecurrencyrisk.
 Deutsche Bank DB QIS Research
 Research gianpaolo.tomasi@db.com 71
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 Unlessgoverninglawprovidesotherwise,alltransactionsshouldbeexecutedthroughtheDeutscheBankentityintheinvestor'shomejurisdiction.Asidefromwithinthisreport,importantconflictdisclosures
 canalsobefoundathttps://research.db.com/Research/oneachcompany’sresearchpage.Investorsarestronglyencouragedtoreviewthisinformationbeforeinvesting.
 DeutscheBank(whichincludesDeutscheBankAG,itsbranchesandaffiliatedcompanies)isnotactingasafinancialadviser,consultantorfiduciarytoyouoranyofyouragents(collectively,“You”or“Your”)
@@ -1877,7 +1804,6 @@ Korea:DistributedbyDeutscheSecuritiesKoreaCo.
 Deutsche Bank DB QIS Research
 Research gianpaolo.tomasi@db.com 72
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:32+00:00. DO NOT REDISTRIBUTE
 SouthAfrica:DeutscheBankAGJohannesburgisincorporatedintheFederalRepublicofGermany(BranchRegisterNumberinSouthAfrica:1998/003298/10).
 Singapore:ThisreportisissuedbyDeutscheBankAG,SingaporeBranch(OneRafflesQuay#18-00SouthTowerSingapore048583,+6564238001),whichmaybecontactedinrespectofanymattersarising
 from,orinconnectionwith,thisreport. WherethisreportisissuedorpromulgatedbyDeutscheBankinSingaporetoapersonwhoisnotanaccreditedinvestor,expertinvestororinstitutionalinvestor (as

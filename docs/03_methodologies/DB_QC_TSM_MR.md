@@ -43,10 +43,8 @@ TMG
 3202/90/50
 :no
 detubirtsiD
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 7T2se3r0Ot6kwoPa
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Table Of Contents
@@ -58,7 +56,6 @@ Table Of Contents
 References.......................................................................................................23
 Page 2 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 1. Introduction
@@ -111,7 +108,6 @@ a benchmark for future research.
 1 minute as higher frequency space.
 Deutsche Bank AG Page 3
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 The rest of the paper is structured as follows:
@@ -165,7 +161,6 @@ n Upper bound on maximum number of entries of three times a day (six
 trades altogether).
 Page 4 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 n Holding overnight permitted, but maximum holding horizon constrained to
@@ -234,7 +229,6 @@ reversal to the bare fundamentals. We state that in order to label a pattern as 
 the probability of significance accordingly. See Benjamini and Hochberg (1995) for details.
 Deutsche Bank AG Page 5
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 we require a minimum of three price observations (i.e., a price triplet, see Figure 3). Figure 3: Visual schematic of a triplet
@@ -291,7 +285,6 @@ controlling for FDR. This suggests that it is early morning momentum rather than
 reversal that historically dominated the S&P500 price action.
 Page 6 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Extending the same analysis to all possible vantage points offers additional
@@ -345,7 +338,6 @@ cases we are describing the same observation, namely that the underlying drivers
 change or vary substantially through time.
 Deutsche Bank AG Page 7
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 low frequency domain. This can naturally benefit the information ratio of intraday
@@ -389,7 +381,6 @@ layers, rank patterns on a feed-forward basis and switch to top k < N
 patterns or alpha streams accordingly.
 Page 8 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Since the research problem is nontrivial, we propose the idea of a modular
@@ -430,7 +421,6 @@ speaking, the focus is on generating views, forecasts or signals that ideally ca
 different types of market behaviour.
 Deutsche Bank AG Page 9
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Figure 8: Module 1: Directional forecasting
@@ -449,7 +439,6 @@ whose forecasts are consistently more successful relative to their peers, and wh
 forecasts also turned into profitable trades.
 Page 10 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Figure 10: Module 3: Portfolio construction and risk management
@@ -484,7 +473,6 @@ day.
 4 Rolling methodology was selected after discussion with our trading desk.
 Deutsche Bank AG Page 11
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Figure 11: Asset universe snapshot
@@ -543,7 +531,6 @@ considered to generate forecasts of future price moves. Also, we address the
 question of concept drift: how do these patterns depend on sample selection both
 Page 12 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 in terms of (a) pattern type a well as (b) statistical significance. To address this we
@@ -608,7 +595,6 @@ highlighting does not change: (a) intraday momentum and reversal patterns exist 
 significance and sometimes also sign are to an extent sample dependent.
 Deutsche Bank AG Page 13
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Figure 12: North America Figure 13: Europe Figure 14: Asia
@@ -631,7 +617,6 @@ Figure 15: Energy (US) Figure 16: Energy (Europe)
 Source : Deutsche Bank, Refinitiv Tick History Database Source : Deutsche Bank, Refinitiv Tick History Database
 Page 14 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Figure 17: G10 EUR Figure 18: G10 USD
@@ -673,7 +658,6 @@ conditional distribution. Figure 19 shows an
 combination using 4 rolling windows, average and rank, with a step size of example for entry threshold value of
 Deutsche Bank AG Page 15
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 1 week, then re-estimate. This layer results in one stream per vantage point. e=0.35, in which case the algorithm
@@ -710,7 +694,6 @@ Figure 20 demonstrates the first layer on EUR/USD exchange rate when lag-target
 is optimized in a feed forward fashion on a weekly basis.
 Page 16 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Figure 20: Top: adaptive selection of optimal lag-target combination for the Figure 20 shows an example of running our
@@ -748,7 +731,6 @@ types of patterns, but they also highlight the risk of overfitting as captured b
 markers in the top left corners of both charts.
 Deutsche Bank AG Page 17
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Figure 21: Momentum Figure 22: Reversal
@@ -797,7 +779,6 @@ in a strategy style that more often than not exhibits a negative skew profile ca
 for example Carver (2015).
 Page 18 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 more stringent filtering - lower entry threshold values mean more aggressive
@@ -841,7 +822,6 @@ select the top ranked strategy every 12 weeks. Finally, the model only remains
 active as long as the top ranked combination retains a positive long-term
 Deutsche Bank AG Page 19
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 momentum (MK test), and reverts to cash otherwise.
@@ -875,7 +855,6 @@ patterns (i.e., empty heatmaps), but the
 6 USD/FX). The reason for performing static selection is that dynamic approach is
 Page 20 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 not straightforward: (a) periods of deactivation in some markets can be long, which static selection included some of the
@@ -918,7 +897,6 @@ skewness estimates for individual years in our test sample. While Sharpe ratios
 vary, the skewness profile remains consistently positive.
 Deutsche Bank AG Page 21
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Figure 27: Yearly performance in test sample (Sharpe ratio and skewness)
@@ -974,7 +952,6 @@ pattern's directional accuracy on weekly basis manages to outperform a simple
 median benchmark.
 Page 22 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Practical implementation requires introduction of a number of additional
@@ -1018,7 +995,6 @@ Hurst, B., Ooi, Y. H., and Pedersen, L. H., 2013. Demystifying Managed Futures.
 Journal of Investment Management, 11, pp. 42-58.
 Deutsche Bank AG Page 23
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Kim, A. Y., Tse, Y., and Wald, J. K., 2016. Time Series Momentum and Volatility
@@ -1038,7 +1014,6 @@ Zhang, G., and Anand, V., 2020. Understand Your Risk, Deutsche Bank Quantcraft.
 Žličar, B., 2022. The Gap Factor with Currency Focus. Deutsche Bank.
 Page 24 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Appendix 1
@@ -1057,7 +1032,6 @@ undersigned lead analyst(s) has not and will not receive any compensation for pr
 in this report. Blaz Zlicar.
 Deutsche Bank AG Page 25
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Additional Information
@@ -1125,7 +1099,6 @@ Funding in a currency that differs from the currency in which coupons are denomi
 Derivative transactions involve numerous risks including market, counterparty default and illiquidity risk. The appropriateness
 Page 26 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 of these products for use by investors depends on the investors' own circumstances, including their tax position, their
@@ -1189,7 +1162,6 @@ office at 14th Floor, The Capital, C-70, G Block, Bandra Kurla Complex, Mumbai (
 registered by the Securities and Exchange Board of India (SEBI) as a Stock broker bearing registration no.: INZ000252437;
 Deutsche Bank AG Page 27
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 Merchant Banker bearing SEBI Registration no.: INM000010833 and Research Analyst bearing SEBI Registration no.:
@@ -1253,7 +1225,6 @@ research refers to any particular financial product recipients of the research s
 prospectus or other applicable disclosure document before making any decision about whether to acquire the product. In
 Page 28 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 5 September 2023
 Quantcraft
 preparing this report, the primary analyst or an individual who assisted in the preparation of this report has likely been in contact
@@ -1292,7 +1263,6 @@ expectations in connection with corporate responsibility, sustainability, and/or
 Copyright © 2023 Deutsche Bank AG
 Deutsche Bank AG Page 29
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 David Folkerts-Landau
 Group Chief Economist and Global Head of Research
 |     | Pam Finelli |     | Steve Pollard |     | Jim Reid |     | Tim Rokossa |

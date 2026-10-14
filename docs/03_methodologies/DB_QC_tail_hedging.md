@@ -43,10 +43,8 @@ TMG
 3202/10/52
 :no
 detubirtsiD
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 7T2se3r0Ot6kwoPa
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 Table Of Contents
@@ -66,7 +64,6 @@ Appendix B: Alternative carry calculation.......................................
 5. Bibliography.................................................................21
 Page 2 Deutsche Bank Securities Inc.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 1. Framework Design
@@ -117,7 +114,6 @@ greatly simplified because we fix the holding period. However, our framework can
 accept a dynamic shortfall, which can be determined algorithmically or specified by the end investor.
 Deutsche Bank Securities Inc. Page 3
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 1.1 Defining the utility function
@@ -168,7 +164,6 @@ any insurance, the provider (underwriter) seeks a risk premium in return for tak
 7 According to Daviaud and Mukhopadhyay (2022), if the implied volatility (IV) suddenly increases, the
 Page 4 Deutsche Bank Securities Inc.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 decompose the delta-hedged P&L. In this new approach, carry is composed of a
@@ -235,7 +230,6 @@ for that block.
 be thought of as a corrective term to disentangle the transfers between Gamma and Vega P&L.
 Deutsche Bank Securities Inc. Page 5
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 1.2.2 Realised volatility modelling
@@ -295,7 +289,6 @@ historical volatility.
 13 We apply a 21-day half-life decay to capture the most recent trend.
 Page 6 Deutsche Bank Securities Inc.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 realistic, since markets do not usually decline over a single day but rather over a
@@ -349,7 +342,6 @@ maturity option when that put option is likely to expire out-of-the-money. We ex
 our analysis.
 Deutsche Bank Securities Inc. Page 7
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 surface. However, we argue that these heuristics are strongly market dependent
@@ -387,7 +379,6 @@ found in Sepp (2012).
 by Bennett (2014).
 Page 8 Deutsche Bank Securities Inc.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 variable to establish a relation between each factor and spot move 17.
@@ -432,7 +423,6 @@ subject to more noise and estimation error due to the smaller number of data poi
 18 The lookback widow is 125 days.
 Deutsche Bank Securities Inc. Page 9
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 Figure 7: Shift in vol after a 20% shock (4m 40P) Figure 8: Pct. increase in vol after a 20% shock
@@ -473,7 +463,6 @@ transition20.
 20 The delta references were chosen based on intuition.
 Page 10 Deutsche Bank Securities Inc.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 Figure 9: Conditional delta hedging mechanism
@@ -531,7 +520,6 @@ the monthly strategy returns.
 months.
 Deutsche Bank Securities Inc. Page 11
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 2. Backtested Results
@@ -575,7 +563,6 @@ For the S&P 500 index, the longest period of consecutive declines typically last
 weeks.
 Page 12 Deutsche Bank Securities Inc.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 n Regime Lambda: We set Lambda to be regime dependent, such that its
@@ -629,7 +616,6 @@ Bank's Global Sentiment Indicator (GSI). It aims to adapt quickly to turbulent p
 indicates a high-risk regime, available on Bloomberg as DBCAGSII Index.
 Deutsche Bank Securities Inc. Page 13
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 Next, we incorporate the convexity component and optimise the utility function
@@ -681,7 +667,6 @@ options, and close the positions after 9 months for 1y options.
 | Page 14 |     |     |     |     | Deutsche Bank Securities Inc. |     |
 | ------- | --- | --- | --- | --- | ----------------------------- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 Figure 16: Average strategy returns across various buckets of the SPX return
@@ -749,7 +734,6 @@ Delta Strike (D)
 Source : Deutsche Bank Quantitative Strategy
 Deutsche Bank Securities Inc. Page 15
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 Figure 18 illustrates the average optimal delta strike and tenor over time, with the
@@ -773,7 +757,6 @@ shown good performance in various market conditions.
 to a decrease in skew and a disruption in the relationship between the spot price and volatility.
 Page 16 Deutsche Bank Securities Inc.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 Figure 19: Cumulative portfolio returns
@@ -810,7 +793,6 @@ adaptive utility functions can achieve good performance in a variety of market
 conditions.
 Deutsche Bank Securities Inc. Page 17
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 3. Conclusion
@@ -838,7 +820,6 @@ in all-weather portfolio hedging and can be applied in various market drawdown
 scenarios.
 Page 18 Deutsche Bank Securities Inc.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 4. Appendices
@@ -873,7 +854,6 @@ In practice, we often assume a flat implied volatility surface such that σ = σ
 ATM
 Deutsche Bank Securities Inc. Page 19
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 Appendix B: Alternative carry calculation
@@ -919,7 +899,6 @@ covariance between the discounted dollar Gamma and the instantaneous realised
 variance.
 Page 20 Deutsche Bank Securities Inc.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 5. Bibliography
@@ -956,7 +935,6 @@ Hedging Model for Option Pricing with Transaction Costs," Mathematical Finance,
 7 (3), 307–324.
 Deutsche Bank Securities Inc. Page 21
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 Appendix 1
@@ -975,7 +953,6 @@ undersigned lead analyst(s) has not and will not receive any compensation for pr
 in this report. Ganchi Zhang.
 Page 22 Deutsche Bank Securities Inc.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 Additional Information
@@ -1043,7 +1020,6 @@ Funding in a currency that differs from the currency in which coupons are denomi
 Derivative transactions involve numerous risks including market, counterparty default and illiquidity risk. The appropriateness
 Deutsche Bank Securities Inc. Page 23
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 of these products for use by investors depends on the investors' own circumstances, including their tax position, their
@@ -1107,7 +1083,6 @@ office at 14th Floor, The Capital, C-70, G Block, Bandra Kurla Complex Mumbai (I
 registered by the Securities and Exchange Board of India (SEBI) as a Stock broker bearing registration no.: INZ000252437;
 Page 24 Deutsche Bank Securities Inc.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 Merchant Banker bearing SEBI Registration no.: INM000010833 and Research Analyst bearing SEBI Registration no.:
@@ -1171,7 +1146,6 @@ with the company that is the subject of this research for confirmation/clarifica
 company-sourced material in the report, and/or site-visit attendance. Without prior approval from Research Management,
 Deutsche Bank Securities Inc. Page 25
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 25 January 2023
 Quantcraft
 analysts may not accept from current or potential Banking clients the costs of travel, accommodations, or other expenses
@@ -1207,7 +1181,6 @@ expectations in connection with corporate responsibility, sustainability, and/or
 Copyright © 2023 Deutsche Bank AG
 Page 26 Deutsche Bank Securities Inc.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:33+00:00. DO NOT REDISTRIBUTE
 David Folkerts-Landau
 Group Chief Economist and Global Head of Research
 Pam Finelli Steve Pollard Anthony Klarman Jim Reid Tim Rokossa

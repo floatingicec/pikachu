@@ -44,10 +44,8 @@ TMG
 3202/50/81
 :no
 detubirtsiD
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 7T2se3r0Ot6kwoPa
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Financial Fundamentals
@@ -94,7 +92,6 @@ build, including across regimes and through recent market events. Finally, secti
 5 concludes.
 Page 2 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 1. Explaining Exclusion
@@ -127,7 +124,6 @@ now infamous AT1 (Additional Tier 1) bonds.
 2 U.S. government debt is weighted at 0%, while residential mortgages are weighted from 35% to 200%.
 Deutsche Bank AG Page 3
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 A cold summer ensues, however, and the ice-cream vendor finds themself unable
@@ -174,7 +170,6 @@ that does not generally make it the first recommendation for a long-term ‘qual
 investment and is likely to hide an undigestible degree of cyclicality.
 Page 4 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 1.2 Accounting Differences
@@ -218,7 +213,6 @@ information about the management of the firm.
 an inappropriate comparison as goodwill is never re-valued upwards.
 Deutsche Bank AG Page 5
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 1.3 Capital Structure
@@ -265,7 +259,6 @@ risk, a fundamental financials factor strategy therefore needs to pay more atten
 to business models to avoid ranking firms on inappropriate metrics.
 Page 6 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 1.5 How others have dealt with these issues
@@ -314,7 +307,6 @@ as independent observation.
 6 For interpretability, we group Real Estate into one group
 Deutsche Bank AG Page 7
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Figure 2: Bank and Non-Bank Count by GICS Industry
@@ -332,7 +324,6 @@ Banks Insurance Real Estate Capital Markets Financial Services Consumer Finance
 Source : Deustche Bank Research, Factset
 Page 8 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 2. Value Alphas
@@ -378,7 +369,6 @@ year to year. Furthermore, because both net income and regulatory capital change
 Good (Bad) Banks and Good (Bad) Investments: At the right price..., published May 7th 2023.
 Deutsche Bank AG Page 9
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 are cyclical and volatile, we also propose adjusting by smoothing the resulting FCFE
@@ -431,7 +421,6 @@ While Banks will do buybacks to fund acquisitions, regulation means that M&A in
 banking tends to be muted and consolidatory, often done at a heavy discount in a
 Page 10 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 rescue situation. In a review of M&A in the sector, Mckinsey (2022) states that “For
@@ -486,7 +475,6 @@ to an equal-weighted index of the stocks that pass our universe and liquidity fi
 a negative number as lower than zero (or higher if inverse ranking).
 Deutsche Bank AG Page 11
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Value alphas in banks. Comparing our alphas to more traditional versions we
@@ -544,7 +532,6 @@ Source : Deustche Bank Research, Factset Source : Deustche Bank Research, Factse
 | Page 12 |     |     |     |     | Deutsche Bank AG |
 | ------- | --- | --- | --- | --- | ---------------- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 3. Quality Alphas
@@ -593,7 +580,6 @@ media/rapporter/ekonomiska-kommentarer/engelska/2019/bad-loans-and-their-effects
 and-financial-stability.pdf
 Deutsche Bank AG Page 13
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Secondly, provisions impact net income (and CET1 through retained earnings),
@@ -645,7 +631,6 @@ means a higher coverage ratio. In this scenario, the less defaults you have the 
 set aside compared to the defaults you have.
 Page 14 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 3.2 Quality in Non-Banks
@@ -694,7 +679,6 @@ making it hard to distinguish between a cash generative firm that is investing (
 15 We use an absolute value of net income to deal with negative values
 Deutsche Bank AG Page 15
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 could choose not to) and a firm that is less cash generative but not growing as much
@@ -717,7 +701,6 @@ Source : Deustche Bank Research, Factset Source : Deustche Bank Research, Factse
 | Page 16 |     |     |     |     | Deutsche Bank AG |
 | ------- | --- | --- | --- | --- | ---------------- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 4. Results
@@ -766,7 +749,6 @@ top quintile and bottom quintile as defined by the composite score. When we
 addition to the denominator facilitates a value for the highest-ranking stock.
 Deutsche Bank AG Page 17
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 combine banks and non-banks, we count the top/bottom quintile of banks and top/
@@ -818,7 +800,6 @@ moving up and down with Value strategies through covid lockdowns and re-
 openings. Dividend yield also struggles significantly, but the addition of buybacks
 Page 18 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 and share issuance in NCR yield and implied growth reduces the drawdown, albeit
@@ -866,7 +847,6 @@ To ensure we capture multiple facets of Value, our Value strategy combines our t
 augmented earnings yield metrics, PE (5ym) and FCFE (5ym), with our two
 Deutsche Bank AG Page 19
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 augmented capital return yield metrics, NCR yield and Implied growth18. Unlike in
@@ -911,7 +891,6 @@ Carlo simulation. The Sharpe Ratio of our Value strategy was in the 98th percent
 for our Quality strategy.
 Page 20 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Figure 15: Balance Sheet Ratios Figure 16:Provisions and Charge-off Ratios
@@ -968,7 +947,6 @@ RoA (5ym) 0.64 8.32 0.08 0.26 0.02 NCR to Net Income 3.53 7.27 0.49 0.25 0.14
 NCR to Assets 4.29 7.11 0.60 0.20 0.21
 Deutsche Bank AG Page 21
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 The improvement from using RoA rather than RoE is evident, as is the improved
@@ -1016,7 +994,6 @@ combine the traditional strategies with the above financial strategies in the ra
 75/25, equivalent to the average count of financials in the universe. In doing so, we
 Page 22 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 hope to see if the new signal source provides diversification benefits, while
@@ -1065,7 +1042,6 @@ rising from 9.2% without financials to 9.8% with financials.
 summaries of all strategies, please see the corresponding section in the appendix.
 Deutsche Bank AG Page 23
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Figure 22: Financials Quality and RF2 Quality Figure 23:Financials Quality and Owner Quality
@@ -1119,7 +1095,6 @@ Financials Quality Multifactor
 Source : Source :Deustche Bank Research, Factset
 Page 24 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 CAGR Volatility Sharpe Ratio Max Drawdown Calmar Ratio CAGR Volatility Sharpe Ratio Max Drawdown Calmar Ratio
@@ -1189,7 +1164,6 @@ We estimate SSR as the scenario-specific estimated stress return divided by
 regime-specific volatility.
 Deutsche Bank AG Page 25
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Initially we consider the performance of each strategy in a univariate analysis.
@@ -1232,7 +1206,6 @@ financial Value, not performing as well in low growth and high or low inflation,
 not suffering as much in response to high growth and falling inflation.
 Page 26 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Figure 29: SSR in Growth & Rates Regimes Figure 30: SSR in Growth & Inflation Regimes
@@ -1296,7 +1269,6 @@ duration risk instead proving to be fool’s gold. This has supercharged the pre
 out in early February.
 Deutsche Bank AG Page 27
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 referenced debate about mark-to-market losses, AFS and HTM and questioned the
@@ -1348,7 +1320,6 @@ a4e4-0267cb7def59 or Matt Levine for Bloomberg https://www.bloomberg.com/opinion
 articles/2023-05-04/nobody-trusts-the-banks-now
 Page 28 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Figure 34: Quality by Subsector in Mar-Apr 2023 Figure 35: Value by Subsector in Mar-Apr 2023
@@ -1395,7 +1366,6 @@ globally, Value was short 7 of them and long 1, including all 4 of the names tha
 more than 50% (see appendix).
 Deutsche Bank AG Page 29
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 5. Conclusion
@@ -1422,7 +1392,6 @@ dispersion and consolidation in the sector now almost inevitable, it is time for
 quantitative investor to consider ignoring them no longer.
 Page 30 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Appendix
@@ -1462,7 +1431,6 @@ benefits, improving the Sharpe ratio to 0.60, while replacing PE (5ym) with the
 option-implied valuation metric improves the Sharpe ratio to 0.62, as shown below:
 Deutsche Bank AG Page 31
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Figure 37:Banks Option-Implied Valuation Figure 38:Value Augmented with OIV
@@ -1512,7 +1480,6 @@ Non-Banks
 Source :Deustche Bank Research, Factset
 Page 32 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 |           | CAGR  | Volatility | Sharpe Ratio |     | Max Drawdown | Calmar Ratio |
@@ -1566,7 +1533,6 @@ Aggregate Quality score is calculated by ranking each firm against its region se
 on each alpha and combining the ranks using the average of the inverse normal cdf
 Deutsche Bank AG Page 33
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 function. No orthogonalization is done, and the top and bottom quintiles are equal
@@ -1580,7 +1546,6 @@ definitions of earnings and book to reconstruct traditional Quality and Value
 strategies. For more details, see Leng et al (2019) and Leng et al (2020).
 Page 34 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Bibliography
@@ -1624,7 +1589,6 @@ in US banking: Creating value in uncertain times, McKinsey & Company, Nov 2022,
 available at https://www.mckinsey.com/industries/financial-services/our-insights/
 Deutsche Bank AG Page 35
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 strategic-m-and-a-in-us-banking-creating-value-in-uncertain-times.
@@ -1654,7 +1618,6 @@ Erklaerung deutscher Aktienrenditen: Eine empirische Analyse, Schmalenbachs
 Zeitschrift fuerr betriebswirtschaftliche Forschung, 59, 355-389.
 Page 36 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Appendix 1
@@ -1672,7 +1635,6 @@ undersigned lead analyst(s) has not and will not receive any compensation for pr
 in this report. Clayton Gillespie.
 Deutsche Bank AG Page 37
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Additional Information
@@ -1740,7 +1702,6 @@ Funding in a currency that differs from the currency in which coupons are denomi
 Derivative transactions involve numerous risks including market, counterparty default and illiquidity risk. The appropriateness
 Page 38 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 of these products for use by investors depends on the investors' own circumstances, including their tax position, their
@@ -1804,7 +1765,6 @@ office at 14th Floor, The Capital, C-70, G Block, Bandra Kurla Complex, Mumbai (
 registered by the Securities and Exchange Board of India (SEBI) as a Stock broker bearing registration no.: INZ000252437;
 Deutsche Bank AG Page 39
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 Merchant Banker bearing SEBI Registration no.: INM000010833 and Research Analyst bearing SEBI Registration no.:
@@ -1868,7 +1828,6 @@ research refers to any particular financial product recipients of the research s
 prospectus or other applicable disclosure document before making any decision about whether to acquire the product. In
 Page 40 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 18 May 2023
 Quantcraft
 preparing this report, the primary analyst or an individual who assisted in the preparation of this report has likely been in contact
@@ -1908,7 +1867,6 @@ corporate responsibility, sustainability, and/or impact performance.
 Copyright © 2023 Deutsche Bank AG
 Deutsche Bank AG Page 41
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:27+00:00. DO NOT REDISTRIBUTE
 David Folkerts-Landau
 Group Chief Economist and Global Head of Research
 |     | Pam Finelli |     | Steve Pollard |     | Jim Reid |     | Tim Rokossa |

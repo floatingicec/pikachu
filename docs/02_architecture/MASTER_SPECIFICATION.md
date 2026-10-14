@@ -24,7 +24,7 @@ Pikachu is an institutional-grade quantitative platform designed for macro tradi
 ### Technology Stack
 - **Core Language**: Python 3.12+
 - **Quantitative Engine**: QuantLib (SWIG Python bindings)
-- **Currency Basket & Pricing Engines**: Geometric Currency Basket Engine, PBOC Fixing Predictor (2026 Bloomberg CIX CFETS Formula)
+- **Currency Basket & Pricing Engines**: Multi-Currency Geometric Basket Engine (`src/analytics/engines/currency_basket_engine.py`), PBOC Fixing Predictor (`src/pricing/bfix_engine.py`), Anchor FX Cross Triangulation & Forward CIP Curves (`CFETS`, `SGD`, `THB`, `TWD`, Custom)
 - **AI & Time-Series Foundation Models**: Amazon Chronos-Bolt, Nixtla StatsForecast, Kronos Foundation Model
 - **Multi-Model LLM Gateway & Orchestration**: LiteLLM (100+ LLM Backends with Failover), LangGraph (7-Stage Agentic Research Graph)
 - **Document Intelligence**: IBM Docling (`TableFormer` for multi-column broker reports), Microsoft MarkItDown
@@ -452,8 +452,8 @@ The platform integrates an institutional-grade multi-modal research intelligence
 - **Reciprocal Rank Fusion (RRF $k=60$)**: Merges dense semantic vector embeddings with sparse BM25 keyword matching for optimal financial nomenclature retrieval.
 - **Exponential Half-Life Recency Decay**: $\text{Score} = \text{RRF} \times \exp\left( - \frac{\ln(2) \cdot \Delta t}{90\text{ days}} \right)$, prioritizing recent dealer research while preserving foundational thematic papers.
 
-### 7.6 Capula / MSF Institutional Data Catalog Registry (`src/rag/catalog/` & `src/rag/schemas/data_catalog.py`)
-Codifies **25 institutional data sources** across **6 core financial & macroeconomic domains** derived from Capula / MSF institutional research and data catalog architecture:
+### 7.6 MSF Institutional Data Catalog Registry (`src/rag/catalog/` & `src/rag/schemas/data_catalog.py`)
+Codifies **25 institutional data sources** across **6 core financial & macroeconomic domains** derived from MSF institutional research and data catalog architecture:
 
 | ID | Data Source | Domain Category | Access Protocol | Cadence | Key Series / Endpoints | Reliability Tier |
 |---|---|---|---|---|---|---|

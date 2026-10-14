@@ -1,6 +1,6 @@
 """
 Data Catalog Schemas & Types for Institutional Data Ingestion & RAG Routing.
-Derived from Capula / MSF institutional catalog specifications.
+Derived from MSF Institutional catalog specifications.
 """
 
 from dataclasses import dataclass, field

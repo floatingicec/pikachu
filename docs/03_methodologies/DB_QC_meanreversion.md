@@ -50,10 +50,8 @@ TMG
 3202/90/82
 :no
 detubirtsiD
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 7T2se3r0Ot6kwoPa
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 Introduction
@@ -93,7 +91,6 @@ approximately market-neutral. For examples of directional reversion and short-te
 Natividade et al. (2019) and Zlicar (2020).
 Page 2 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 2. Setting the scene
@@ -120,7 +117,6 @@ use of an EWMA which is simpler to implement, less sensitive to outliers and
 provides better out-of-sample results.
 Deutsche Bank AG Page 3
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 Parameters
@@ -153,7 +149,6 @@ conservative; most market players would be able to trade VWAP on day T+1, thus r
 between signal generation and execution.
 Page 4 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 We assume 2 basis points (bps) of commissions and no market impact (as we trade
@@ -182,7 +177,6 @@ than the SR of the unlevered portfolios, as the CAGR%, which is based on the geo
 lower than 2 times the unlevered CAGR%.
 Deutsche Bank AG Page 5
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 3. Trading frequency and
@@ -216,7 +210,6 @@ this example the close of day (T-2) as the latest data point). Note that with th
 compute the signal we always use the most recently available close price.
 Page 6 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 that each of the sub-portfolio manager trades every n days, their individual turnover If for instance we manage 100mil USD of
@@ -272,7 +265,6 @@ improvement of 6bps in the best 10% of days; whenever the original reversion
 suffers, the new methods underperform even more, with an an average additional
 Deutsche Bank AG Page 7
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 underperformance of 3 bps. That can be easily explained in light of the fact that the
@@ -288,7 +280,6 @@ of the existing approach (x-axis)
 Source : Deutsche Bank, Factset
 Page 8 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 4. Incorporating earnings
@@ -328,7 +319,6 @@ stocks' returns are replaced by beta times the market return during the EAW; res
 approach were essentially identical to the ones presented in the report.
 Deutsche Bank AG Page 9
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 Figure 7 shows the impact of this simple tweak. The plot on the left shows the net
@@ -348,7 +338,6 @@ Source : Deutsche Bank, Factset
 11
 Page 10 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 5. What about trading
@@ -375,7 +364,6 @@ power.
 history, did not produce any meaningful improvement to the signal.
 Deutsche Bank AG Page 11
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 We first rank the daily USD trading volume cross-sectionally14. Then, for each This is they key idea of the algorithm. If the
@@ -409,7 +397,6 @@ is high, as it is of course trading activity that causes prices to move. Our mod
 this correlation is abnormally high (i.e., above average)
 Page 12 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 Results
@@ -433,7 +420,6 @@ Source :Deutsche Bank, Factset
 improvement described in the report until that point.
 Deutsche Bank AG Page 13
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 6. Out-of-sample results
@@ -470,7 +456,6 @@ in time.
 22 With the only exception of Europe and daily PC, with SR decreasing from 0.83 to 0.80)
 Page 14 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 7. Reversion and news flow
@@ -510,7 +495,6 @@ given universe. That said, we tested both faster and slower half-lives for news 
 were quite robust with respect to this parameter, with shorter half-lives giving rise to slightly better
 Deutsche Bank AG Page 15
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 given to the news signal (x-axis) for the North-America-Europe (left) and APAC
@@ -529,7 +513,6 @@ results in gross space but similar in net space, due to the increased turnover.
 26 Zero-mean, and unit L1 norm as usual.
 Page 16 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 8. Summary of signal-level
@@ -550,7 +533,6 @@ starting point. All the various models were applied sequentially, one after the 
 Source : Deutsche Bank, Factset
 Deutsche Bank AG Page 17
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 9. Under the hood of the
@@ -584,7 +566,6 @@ derive its performance from being systematically long or short any specific fact
 27 A filtered version of MSCI World, as mentioned earlier.
 Page 18 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 and/or sector or is it, on average, neutral?
@@ -620,7 +601,6 @@ Reversion and we wanted to avoid tautologies such as 'Deutsche Bank reversion wa
 Axioma Reversion was up'.
 Deutsche Bank AG Page 19
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 contrarian nature, tends to exhibit a positive exposure following a period of
@@ -632,7 +612,6 @@ Figure 17: Exposure to the Value factor through time
 Source : Deutsche Bank, Factset, Axioma
 Page 20 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 10. Turnover control
@@ -675,7 +654,6 @@ the same volume but with a higher portfolio size.
 32 Which is this context means an investor with a non-zero risk aversion.
 Deutsche Bank AG Page 21
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 There are two main approaches to turnover control33. In addition to existing
@@ -697,7 +675,6 @@ indicates the unknown weight of stock i, Ω is the covariance matrix of stocks'
 the gross estimate comes from the signal and the cost is related to turnover.
 Page 22 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 returns and target is the vector of target weights (i.e., what we would like to trade
@@ -751,7 +728,6 @@ information would have been lost.
 optimization should be reduced to account for the fact that some of the turnover budget is spent to close
 Deutsche Bank AG Page 23
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 daily turnover of the original portfolio (black line) and of two versions both turnover-
@@ -773,7 +749,6 @@ Source : Deutsche Bank, Factset
 existing positions that have not been selected for the final portfolio.
 Page 24 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 Results
@@ -821,7 +796,6 @@ departures from the original signal based on stock-specific volatilities and cov
 to improve the results.
 Deutsche Bank AG Page 25
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 Figure 19: Left: Net SR of the benchmark and of the turnover-controlled versions (x-axis) for various levels of transaction
@@ -840,7 +814,6 @@ Source :Deutsche Bank, Factset
 transaction costs.
 Page 26 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 11. Capacity
@@ -870,7 +843,6 @@ is a coefficient such that the impact to trade 1% Average Daily Volume (ADV) of 
 stock is 3bps (i.e. a=0.03). Eq.8 is conservative, as Goyal et al. estimate the market
 Deutsche Bank AG Page 27
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 impact to be 2.3bps at 1% ADV at the close auction whereas we used 3bps41. Note
@@ -922,7 +894,6 @@ on a 200million portfolio (->14million USD profits), many market players would p
 option, despite the lower return.
 Page 28 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 and, for a given size, allows the portfolio manager to select the most appropriate
@@ -935,7 +906,6 @@ controlled versions as a function of the invested capital
 Source : Deutsche Bank, Factset
 Deutsche Bank AG Page 29
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 Market impact-dependent turnover control
@@ -976,7 +946,6 @@ of the portfolio as that can still be expressed as convex problem as market impa
 on the unknown trade size with exponent 3/2.
 Page 30 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 and the market impact dependent version defined by Eq.9, as a function of the
@@ -995,7 +964,6 @@ dividing again by the total number of stocks in the final portfolio to get a rea
 average stock-level market impact for each rebalance.
 Deutsche Bank AG Page 31
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 12. Conclusions
@@ -1016,7 +984,6 @@ with robust results, we also introduced a turnover control approach that can
 enhance capacity without affecting the performance.
 Page 32 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 References
@@ -1062,7 +1029,6 @@ n Zlicar, B. (2020) "The Intraday Lab: Catching the Beat" Deutsche Bank
 Quantcraft, 31st edition, 2 December 2020.
 Deutsche Bank AG Page 33
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 Appendix 1
@@ -1081,7 +1047,6 @@ undersigned lead analyst(s) has not and will not receive any compensation for pr
 in this report. Gianpaolo Tomasi.
 Page 34 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 Additional Information
@@ -1149,7 +1114,6 @@ Funding in a currency that differs from the currency in which coupons are denomi
 Derivative transactions involve numerous risks including market, counterparty default and illiquidity risk. The appropriateness
 Deutsche Bank AG Page 35
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 of these products for use by investors depends on the investors' own circumstances, including their tax position, their
@@ -1213,7 +1177,6 @@ office at 14th Floor, The Capital, C-70, G Block, Bandra Kurla Complex, Mumbai (
 registered by the Securities and Exchange Board of India (SEBI) as a Stock broker bearing registration no.: INZ000252437;
 Page 36 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 Merchant Banker bearing SEBI Registration no.: INM000010833 and Research Analyst bearing SEBI Registration no.:
@@ -1277,7 +1240,6 @@ research refers to any particular financial product recipients of the research s
 prospectus or other applicable disclosure document before making any decision about whether to acquire the product. In
 Deutsche Bank AG Page 37
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 28 September 2023
 Quantcraft
 preparing this report, the primary analyst or an individual who assisted in the preparation of this report has likely been in contact
@@ -1316,7 +1278,6 @@ expectations in connection with corporate responsibility, sustainability, and/or
 Copyright © 2023 Deutsche Bank AG
 Page 38 Deutsche Bank AG
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 David Folkerts-Landau
 Group Chief Economist and Global Head of Research
 |     | Pam Finelli |     | Steve Pollard |     | Jim Reid |     | Tim Rokossa |

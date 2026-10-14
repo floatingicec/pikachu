@@ -87,7 +87,7 @@ The platform is structured into six functional trading desks and infrastructure 
 - **Agentic AI Research Committee**:
   - Multi-agent orchestration (Macro Economist, Rates Strategist, Quant Reviewer, Risk Manager) using LiteLLM gateway with automated model failover.
 - **Institutional Research RAG (25 Sources across 6 Domains)**:
-  - Capula / MSF architecture querying Treasury auction results, Fed balance sheet (TGA, RRP), COT positioning, and central bank communications with sub-5ms routing.
+  - MSF institutional architecture querying Treasury auction results, Fed balance sheet (TGA, RRP), COT positioning, and central bank communications with sub-5ms routing.
 - **Authenticated Research Harvester Fleet & Ingestion Subsystem**:
   - Multi-dealer scraping fleet (JPMM, Citi Velocity, GS Marquee) driven by `PortalAuthManager` (Chrome primary, Edge fallback) and persistent session isolation.
   - Interactive rules engine (`config/harvester_rules.yaml`) with real-time watchlist management (authors, tickers, keywords, categories) via Dash UI modal editor.

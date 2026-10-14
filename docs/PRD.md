@@ -87,7 +87,7 @@ The platform is structured into six functional trading desks and infrastructure 
 - **Agentic AI Research Committee**:
   - Multi-agent orchestration (Macro Economist, Rates Strategist, Quant Reviewer, Risk Manager) using LiteLLM gateway with automated model failover.
 - **Institutional Research RAG (25 Sources across 6 Domains)**:
-  - Capula / MSF architecture querying Treasury auction results, Fed balance sheet (TGA, RRP), COT positioning, and central bank communications with sub-5ms routing.
+  - MSF Institutional architecture querying Treasury auction results, Fed balance sheet (TGA, RRP), COT positioning, and central bank communications with sub-5ms routing.
 - **Generic Basket & Forward Editor (`/database`)**:
   - Interactive CRUD interface to create, modify, normalize, and delete custom multi-asset currency baskets with live forward quote retrieval.
 

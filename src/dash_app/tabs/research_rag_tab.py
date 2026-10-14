@@ -420,7 +420,7 @@ def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str
             dbc.Card([
                 dbc.CardHeader([
                     DashIconify(icon="carbon:data-volume", className="me-2 text-warning fs-5"),
-                    html.Span("Recommended Quantitative & Flow Data Feeds (Capula / MSF Catalog)", className="fw-bold text-light"),
+                    html.Span("Recommended Quantitative & Flow Data Feeds (Institutional MSF Catalog)", className="fw-bold text-light"),
                 ], className="py-2 bg-transparent border-bottom border-warning border-opacity-25"),
                 dbc.CardBody([
                     html.P(
@@ -906,7 +906,7 @@ def _render_data_catalog_view():
         # Controls & Filter Bar
         dbc.Card([
             dbc.CardBody([
-                html.H5("Explore Institutional Macro & Financial Feeds (Capula / MSF Catalog)", className="fw-bold mb-3"),
+                html.H5("Explore Institutional Macro & Financial Feeds (Institutional MSF Catalog)", className="fw-bold mb-3"),
                 dbc.Row([
                     dbc.Col([
                         dbc.Input(

@@ -25,10 +25,8 @@ TMG
 3202/90/60
 :no
 detubirtsiD
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 7T2se3r0Ot6kwoPa
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 Table of Contents
 | 1. Introduction                                   | 2                  |     |
 | ------------------------------------------------- | ------------------ | --- |
@@ -39,7 +37,6 @@ Table of Contents
 | Deutsche Bank                                     | DB QIS Research    |     |
 | Research                                          | blaz.zlicar@db.com | 1   |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 1. Introduction
 Intraday CTA: alpha decay, complexity and a need for continuous R&D
 | Systematic |     | CTA strategies |     | rely | predominantly |     |     | on past | price |     |     |
@@ -73,7 +70,6 @@ Source: Deutsche Bank
 | Research |     |     |     |     |     |     |     |     |     | blaz.zlicar@db.com | 2   |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ------------------ | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 2. Throwing Down the Gauntlet
 | High     | complexity, autocorrelations and concept drift |            |         |                   |          |        |          |              |     |     |     |
 | -------- | ---------------------------------------------- | ---------- | ------- | ----------------- | -------- | ------ | -------- | ------------ | --- | --- | --- |
@@ -102,7 +98,6 @@ Deutsche Bank Source: Deutsche Bank, Refinitiv Tick History Database DB QIS Rese
 | Research |     |     |     |     |     |     |     |     |     | blaz.zlicar@db.com | 3   |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ------------------ | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 3. Adaptive Pattern Tracking
 Forecasting, ranking & portfolio construction
 | Proposed | approach: | amodular | framework |     |     |     |     |     |
@@ -130,7 +125,6 @@ Forecasting, ranking & portfolio construction
 | Deutsche Bank |     |     |     | Source: Deutsche Bank |                      | DB QIS Research    |                |          |
 | Research      |     |     |     |                       |                      | blaz.zlicar@db.com |                | 4        |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 3. Adaptive Pattern Tracking
 Data, execution assumptions and other practical aspects
 ▪ Time-weighted average prices: (A) building blocks 1-min TWAPs from 5 sec snaps separately for bid and ask side; (B) use
@@ -149,7 +143,6 @@ Dealingwithasynchrony: canarise(A)acrosstimezones(EQand CMmodelledinlocalexchang
 | Deutsche Bank     |                                      |     | Source: Deutsche Bank |     | DB QIS Research    |     |
 | Research          |                                      |     |                       |     | blaz.zlicar@db.com | 5   |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 4. Experiments: Module 1
 Directional forecasting
 | Blockbootstrap | analysis |     |     |     |     |
@@ -168,7 +161,6 @@ Deutsche Bank Source: Deutsche Bank, Refinitiv Tick History Database DB QIS Rese
 | Research |     |     |     | blaz.zlicar@db.com | 6   |
 | -------- | --- | --- | --- | ------------------ | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 4. Experiments: Module 1
 Directional forecasting
 Commodities/Energy
@@ -202,7 +194,6 @@ Deutsche Bank Source: Deutsche Bank, Refinitiv Tick History Database DB QIS Rese
 | Research |     |     |     |     |     |     |     | blaz.zlicar@db.com | 7   |
 | -------- | --- | --- | --- | --- | --- | --- | --- | ------------------ | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 4. Experiments: Module 2
 | Layer 1 -       |     | adaptive ranking |                |                                      |     |             |        |       |       |     |     |
 | --------------- | --- | ---------------- | -------------- | ------------------------------------ | --- | ----------- | ------ | ----- | ----- | --- | --- |
@@ -229,7 +220,6 @@ Deutsche Bank Source: Deutsche Bank, Refinitiv Tick History Database DB QIS Rese
 | Research |     |     |     |     |     |     |     |     |     | blaz.zlicar@db.com | 8   |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ------------------ | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 4. Experiments: Module 2
 Layer 1 - adaptive ranking
 All17G10&allsignalfilteringparameters combined (speedparameter fixedats=1, i.e.equally-spacedwindows)
@@ -239,7 +229,6 @@ adding predictivevalue)
 Deutsche Bank Source: Deutsche Bank, Refinitiv Tick History Database DB QIS Research
 Research blaz.zlicar@db.com 9
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 4. Experiments: Module 2
 | Layer 2 - |         | parameter sensitivity |          |            |     |         |     |     |
 | --------- | ------- | --------------------- | -------- | ---------- | --- | ------- | --- | --- |
@@ -267,7 +256,6 @@ Deutsche Bank Source: Deutsche Bank, Refinitiv Tick History Database DB QIS Rese
 | Research |     |     |     |     |     |     | blaz.zlicar@db.com | 10  |
 | -------- | --- | --- | --- | --- | --- | --- | ------------------ | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 4. Experiments: Module 2
 | Layer 3 - descriptive features |     |     |     |     |     |
 | ------------------------------ | --- | --- | --- | --- | --- |
@@ -281,7 +269,6 @@ Deutsche Bank Source: Deutsche Bank, Refinitiv Tick History Database DB QIS Rese
 | Research |     |     |     | blaz.zlicar@db.com | 11  |
 | -------- | --- | --- | --- | ------------------ | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 4. Experiments: Module 3
 Portfolio construction and risk management
 |     | Double-layeredportfolio |     |                  |     | construction |          |        |            |     |           |        |     |     |
@@ -316,7 +303,6 @@ Deutsche Bank Source: Deutsche Bank, Refinitiv Tick History Database DB QIS Rese
 | Research |     |     |     |     |     |     |     |     |     |     |     | blaz.zlicar@db.com | 12  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ------------------ | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 5 Summary
 Main takeaways
 Intraday CTA space represents a unique challenge: it has notoriously low signal-to-noise ratio and its main advantage is
@@ -344,7 +330,6 @@ Source: Deutsche Bank
 | Research |     |     | blaz.zlicar@db.com | 13  |
 | -------- | --- | --- | ------------------ | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 Appendix 1
 Important Disclosures
 *Other Information Available upon Request
@@ -362,7 +347,6 @@ Zlicar
 Deutsche Bank DB QIS Research
 Research blaz.zlicar@db.com 14
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 Additional Information
 TheinformationandopinionsinthisreportwerepreparedbyDeutscheBankAGoroneofitsaffiliates(collectively'DeutscheBank').Thoughtheinformationhereinisbelievedtobereliableandhasbeenobtainedfrom
 publicsourcesbelievedtobereliable,DeutscheBankmakesnorepresentationastoitsaccuracyorcompleteness.Hyperlinkstothird-partywebsitesinthisreportareprovidedforreaderconvenienceonly.Deutsche
@@ -413,7 +397,6 @@ ADRs,whosevaluesareaffectedbythecurrencyofanunderlyingsecurity,effectivelyassume
 Deutsche Bank DB QIS Research
 Research blaz.zlicar@db.com 15
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 Unlessgoverninglawprovidesotherwise,alltransactionsshouldbeexecutedthroughtheDeutscheBankentityintheinvestor'shomejurisdiction.Asidefromwithinthisreport,importantconflictdisclosurescanalso
 befoundathttps://research.db.com/Research/oneachcompany’sresearchpage.Investorsarestronglyencouragedtoreviewthisinformationbeforeinvesting.
 DeutscheBank(whichincludesDeutscheBankAG,itsbranchesandaffiliatedcompanies)isnotactingasafinancialadviser,consultantorfiduciarytoyouoranyofyouragents(collectively,“You”or“Your”)with
@@ -459,7 +442,6 @@ SouthAfrica:DeutscheBankAGJohannesburgisincorporatedintheFederalRepublicofGerman
 Deutsche Bank DB QIS Research
 Research blaz.zlicar@db.com 16
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:24+00:00. DO NOT REDISTRIBUTE
 Singapore:ThisreportisissuedbyDeutscheBankAG,SingaporeBranch(OneRafflesQuay#18-00SouthTowerSingapore048583,6564238001),whichmaybecontactedinrespectofanymattersarisingfrom,orin
 connectionwith,thisreport.WherethisreportisissuedorpromulgatedbyDeutscheBankinSingaporetoapersonwhoisnotanaccreditedinvestor,expertinvestororinstitutionalinvestor(asdefinedintheapplicable
 Singaporelawsandregulations),theyacceptlegalresponsibilitytosuchpersonforitscontents.

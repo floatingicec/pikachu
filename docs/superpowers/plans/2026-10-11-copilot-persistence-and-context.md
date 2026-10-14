@@ -419,7 +419,7 @@ ROUTE_KNOWLEDGE: Dict[str, Dict[str, str]] = {
     "/research-rag": {
         "title": "Institutional Research RAG & Data Catalog",
         "group": "AI Quant Lab (Group 10)",
-        "summary": "Capula/MSF research library across 25 institutional sources, Flows API microstructure (TGA, STRIPS, auctions, COT), and sell-side notes.",
+        "summary": "MSF institutional research library across 25 institutional sources, Flows API microstructure (TGA, STRIPS, auctions, COT), and sell-side notes.",
     },
     "/kronos": {
         "title": "Kronos Foundation AI Forecasting",

@@ -222,3 +222,109 @@ class CopilotContextResolver:
  */
 ```
 ```
+
+---
+
+## 5. Currency Basket & Forward Pricing Engine Contract (`src.analytics.engines.currency_basket_engine`)
+
+The `CurrencyBasketEngine` class encapsulates all calculations for trade-weighted currency baskets (CFETS, SGD NEER, THB NEER, TWD NEER, and custom baskets), anchor cross-rate triangulation, forward curve valuation, and synthetic interbank outright trade structuring.
+
+### 5.1 Service Interface
+```python
+class CurrencyBasketEngine:
+    """
+    Institutional engine for multi-currency basket indexing, forward curves,
+    and synthetic outright hedge structuring.
+    """
+    
+    @classmethod
+    def fetch_basket_data(
+        cls,
+        basket_id: str,
+        start_date: str | datetime.date | None = None,
+        end_date: str | datetime.date | None = None,
+        custom_weights: dict[str, float] | None = None,
+    ) -> dict[str, Any]:
+        """
+        Loads underlying spot history via UnifiedDAO (policy=ANALYSIS), computes
+        anchor-relative cross rates X_{A/j}(t) = S_{A/USD}(t) / S_{j/USD}(t),
+        and normalizes trade weights.
+        """
+
+    @classmethod
+    def compute_basket_timeseries(
+        cls,
+        basket_id: str,
+        start_date: str | datetime.date | None = None,
+        end_date: str | datetime.date | None = None,
+        base_date: str | datetime.date | None = None,
+        custom_weights: dict[str, float] | None = None,
+    ) -> pd.DataFrame:
+        """
+        Calculates the exponential geometric basket index timeseries:
+        Basket_A(t) = 100.0 * exp( sum_j w_j * ln( X_{A/j}(t) / X_{A/j}(t_0) ) )
+        
+        Returns DataFrame with:
+            - 'index': Basket index level (anchored to 100.0 at base_date)
+            - 'daily_return': Daily percentage return
+            - 'cumulative_return': Cumulative percentage return from base_date
+        """
+
+    @classmethod
+    def fetch_basket_forward_curve(
+        cls,
+        basket_id: str,
+        as_of_date: str | datetime.date | None = None,
+        tenors: list[str] | None = None,  # Default: ['1M', '3M', '6M', '12M']
+        custom_weights: dict[str, float] | None = None,
+    ) -> pd.DataFrame:
+        """
+        Calculates forward basket term structure, forward points, and annualized carry:
+        Ratio_j(T) = (F_{A/USD}(T) / S_{A/USD}(0)) / (F_{j/USD}(T) / S_{j/USD}(0))
+        Basket_A(T) = Basket_A(0) * exp( sum_j w_j * ln( Ratio_j(T) ) )
+        
+        Returns DataFrame with columns:
+            ['tenor', 'tenor_years', 'forward_level', 'forward_points', 'implied_carry_pa']
+        """
+
+    @classmethod
+    def generate_forward_basket_trade_idea(
+        cls,
+        basket_id: str,
+        tenor: str = "3M",
+        direction: str = "SELL",
+        as_of_date: str | datetime.date | None = None,
+        custom_weights: dict[str, float] | None = None,
+    ) -> dict[str, Any]:
+        """
+        Generates structured trade idea decomposing synthetic anchor crosses into
+        executable interbank outright legs.
+        
+        Returns schema:
+            - 'basket_id': str
+            - 'anchor_currency': str (e.g. 'THB', 'SGD', 'CNY', 'TWD')
+            - 'direction': 'BUY' | 'SELL'
+            - 'tenor': str
+            - 'implied_carry_pa': float
+            - 'forward_points': float
+            - 'hedges': list of dicts:
+                - 'constituent': str
+                - 'cross_pair': str (e.g. 'THB/SGD', 'THB/USD')
+                - 'formula': str (e.g. 'THBUSD * USDSGD' or 'THBUSD Outright Leg')
+                - 'weight': float
+                - 'action': str ('BUY' or 'SELL')
+                - 'outright_legs': str ('USD/THB & USD/SGD 3M Outrights' or 'USD/THB 3M Outright')
+                - 'outright_details': list of dicts:
+                    - 'pair': str (e.g. 'USD/THB')
+                    - 'action': str
+                    - 'tenor': str
+        """
+```
+
+### 5.2 Mathematical Formulation Reference
+- **Triangulation for USD-Quoted Pairs**:
+  $$X_{A/j} = A\text{USD} \times \text{USD}j = \frac{\text{USD}j}{\text{USD}A}$$
+- **Triangulation for Base-Quoted Pairs** (`EUR`, `GBP`, `AUD`, `NZD`):
+  $$X_{A/j} = \frac{A\text{USD}}{j\text{USD}} = \frac{1}{\text{USD}A \times j\text{USD}}$$
+- **USD Constituent Handling**:
+  Single liquid outright leg: $\text{USD}/A$ outright. Redundant $\text{USD}/\text{USD}$ legs are strictly omitted.

@@ -61,7 +61,7 @@
   - Added `--recent-hours 24.0` filter to `scripts/audit_browser/aggregate_audit.py` and isolated per-route tracebacks in `scripts/audit_browser/run_route_audit.py` to prevent stale historical log leakage.
 
 ## Completed Institutional Upgrades & Valuation / Live Bloomberg Verification (October 2026)
-- [x] **P0: Capula / MSF Institutional Data Catalog & Multi-Source RAG Integration**:
+- [x] **P0: MSF Institutional Data Catalog & Multi-Source RAG Integration**:
   - Decoded and integrated all 25 institutional sources across 6 domains (`Macro & Central Banks`, `Rates & Curves`, `Flows & Microstructure`, `Corporate Disclosures`, `Dealer Research`, `News & Events`) into `src/rag/catalog/institutional_catalog.py` and `src/rag/schemas/data_catalog.py`.
   - Implemented 14-feed Fixed Income Microstructure Suite in Flows API (TGA cash/fiscal flows, Fed Z.1 demand, MSPD Table 5 STRIPS, JPM auction tails & dealer splits, bill spreads, buybacks, central bank balance sheets, CFTC COT/TFF futures positioning, CIP FX hedge carry, JPM/TRACE liquidity dispersion, money markets, Primary Dealer FR2004 inventory, TIC foreign holdings).
   - Integrated zero-latency (<5ms) multi-source intent routing into `QueryPlanner.plan_query` matching quantitative and flow feeds alongside research notes.

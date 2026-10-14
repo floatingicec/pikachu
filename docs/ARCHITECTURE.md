@@ -20,7 +20,7 @@ graph TD
         YF[Yahoo Finance]
         AK[AkShare]
         Crawl[Crawl4AI]
-        Capu[Capula / MSF Catalog: FRED, BLS, ECB, BoE, SEC EDGAR, BIS, IMF]
+        MSFCatalog[MSF Institutional Catalog: FRED, BLS, ECB, BoE, SEC EDGAR, BIS, IMF]
         FlowsAPI[Flows API: TGA, STRIPS, Auctions, COT, FR2004, TIC]
     end
 
@@ -251,7 +251,7 @@ The project is structured around a strict separation of concerns, broken down in
 ### 6. Institutional Research RAG, Data Catalog & Flows Intelligence (`src/rag/`)
 *   **Role**: Sell-side multi-modal research ingestion, zero-latency sidecars, 25-source institutional data catalog, 14-feed fixed income microstructure flows, hybrid search, Unified DAO trade blotter, and central bank rhetoric scoring.
 *   **Key Modules**:
-    *   `catalog/institutional_catalog.py` & `schemas/data_catalog.py` — **Capula / MSF 25-Source Data Catalog Registry**: Strongly typed registry covering 6 domains: Macro & Central Banks (FRED, BLS, ECB, BoE, Bundesbank, ONS, Eurostat, BIS, OECD, IMF, World Bank, Japan e-Stat/BoJ, MAS, BOK, RBI), Rates & Curves (Unified DAO), Flows & Microstructure (Flows API), Corporate Filings (SEC EDGAR, Companies House, EDINET, OpenDART), Dealer Research (Agent Hub), and News/Events (Wires, Macro Calendar, Yahoo Finance).
+    *   `catalog/institutional_catalog.py` & `schemas/data_catalog.py` — **MSF Institutional 25-Source Data Catalog Registry**: Strongly typed registry covering 6 domains: Macro & Central Banks (FRED, BLS, ECB, BoE, Bundesbank, ONS, Eurostat, BIS, OECD, IMF, World Bank, Japan e-Stat/BoJ, MAS, BOK, RBI), Rates & Curves (Unified DAO), Flows & Microstructure (Flows API), Corporate Filings (SEC EDGAR, Companies House, EDINET, OpenDART), Dealer Research (Agent Hub), and News/Events (Wires, Macro Calendar, Yahoo Finance).
     *   `catalog/institutional_catalog.py` (`flows_api`) — **Fixed Income Microstructure Suite (14 Feeds)**: DTS TGA balance/fiscal flows, Fed Z.1 F.210/L.210 demand by holder category, MSPD Table 5 STRIPS, JPM auction tails & bidder splits, constant-maturity bill spreads, Treasury buybacks/WAM, central bank balance sheets (Fed/ECB/BoE/BoC/BoJ/RBA), CFTC COT/TFF futures positioning, CIP FX hedge carry, JPM/TRACE liquidity dispersion, money markets (SOFR/repo), Primary Dealer FR2004 inventory, and TIC foreign holdings.
     *   `synthesis/sidecar_store.py` — High-speed in-memory sidecar catalog and document registry (`data/processed/<DocID>/`).
     *   `schemas/trade_idea.py` & `schemas/hawk_dove.py` — Pydantic quantitative schemas and strict abstention gates (`ABSTAIN_LOW_CONFIDENCE`).

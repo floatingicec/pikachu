@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Integrate the comprehensive institutional data catalog (derived from Capula / MSF `Data_catalog1-7.png` and `agenthub1-7.png`) into Pikachu's RAG system, establishing a structured 25-source catalog registry, multi-source query planning routing, and an interactive Dash explorer tab.
+**Goal:** Integrate the comprehensive institutional data catalog (derived from MSF Institutional `Data_catalog1-7.png` and `agenthub1-7.png`) into Pikachu's RAG system, establishing a structured 25-source catalog registry, multi-source query planning routing, and an interactive Dash explorer tab.
 
 **Architecture:** Create a strongly-typed data catalog schema and institutional registry module (`src/rag/schemas/data_catalog.py` & `src/rag/catalog/institutional_catalog.py`) capturing all 25 institutional sources across 6 core domains. Integrate these sources into `QueryPlanner` to recommend quantitative/flow sources alongside research citations, and expose an interactive 6th tab `🏛️ Institutional Data Catalog` in `research_rag_tab.py`.
 

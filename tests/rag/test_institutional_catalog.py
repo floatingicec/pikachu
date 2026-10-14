@@ -1,6 +1,6 @@
 """
 Tests for Institutional RAG Data Catalog Registry & Multi-Source Routing.
-Verifies coverage of 25 institutional sources derived from Capula / MSF Data Catalog architecture.
+Verifies coverage of 25 institutional sources derived from MSF Institutional Data Catalog architecture.
 """
 
 import pytest

@@ -1149,84 +1149,88 @@ For each historical year $y \in \{y_1, \dots, y_K\}$:
 
 ---
 
-#### Workflow 8.8: Asian Currency Basket & Intraday Valuation Monitor (CFETS, THB, SGD, TWD Basket Change within 180 Days)
+#### Workflow 8.8: Asian Currency Basket & Forward Cross RV Monitor (CFETS, SGD, THB, TWD & Custom Baskets)
 
 > [!NOTE]
-> **PM Objective / Question**: *"How do we monitor relative basket valuation, currency strength divergence, and intraday/daily cumulative percentage changes across China (CFETS RMB Index) and key regional trade partners (THB, SGD, TWD) over a rolling 180-day window to identify regional monetary policy decoupling and tactical FX relative-value trade expressions?"*
+> **PM Objective / Question**: *"How do we monitor relative basket valuation, anchor-relative cross rates, and forward term structures across China (CFETS RMB Index) and key regional trade partners (THB, SGD, TWD NEER, Custom Baskets) to identify regional monetary policy decoupling and structure liquid forward relative-value hedge expressions?"*
 
 ##### 1. Strategy Thesis & Macro Rationale
 - **Macro Rationale**:
-  - The **CFETS RMB Index** measures the trade-weighted effective exchange rate of the Renminbi against a basket of 24 currencies. China's export competitiveness and regional supply chain integration closely link the RMB to East Asian trade-partner currencies—specifically the **Thai Baht (USD/THB)**, **Singapore Dollar (USD/SGD)**, and **Taiwan Dollar (USD/TWD)**.
-  - When China eases monetary policy (PBOC cuts RRR or MLF rates) or manages the USD/CNY fixing to prevent depreciation, regional trade competitors experience asymmetric currency pressure.
-  - **S$NEER Tracking**: Singapore's Monetary Authority of Singapore (MAS) conducts policy via the nominal effective exchange rate band (S$NEER), with USD/SGD heavily influenced by CFETS and Asian regional trade weights.
-  - **Export Substitution & High-Tech Supply Chain (TWD)**: Taiwan's semiconductor export cycle creates cyclical co-movement between TWD and RMB/USD. Divergence in TWD performance vs CFETS often flags semiconductor cycle turns or geopolitical risk premia.
-  - **Tourism & Terms-of-Trade Sensitivity (THB)**: Thailand's currency exhibits high beta to Chinese outbound tourism and Asian energy import costs.
-- **Relative Value Trade Construction**:
-  - **CFETS vs Regional Peer Divergence**: A widening valuation spread where CFETS appreciates while peer currencies (THB, TWD) weaken signals relative overvaluation of the RMB against regional trading partners, favoring Long USD/CNH vs Short USD/THB or USD/TWD relative-value expressions.
+  - The Currency Basket Hub (`/cfets`) monitors effective exchange rates across major Asian currency anchors:
+    1. **CFETS RMB Index** (Anchor: `CNY` / `USDCNH`, 24 trade partners)
+    2. **SGD NEER** (Anchor: `SGD` / `USDSGD`, MAS exchange-rate policy band proxy)
+    3. **THB NEER** (Anchor: `THB` / `USDTHB`, Bank of Thailand trade-weighted proxy)
+    4. **TWD NEER** (Anchor: `TWD` / `USDTWD`, CBC export competitiveness proxy)
+    5. **Custom Baskets** (User-defined anchors and constituent weightings)
+  - When regional central banks diverge in monetary policy or FX intervention (e.g. PBOC counter-cyclical fixing, MAS band slope adjustments, or BoT capital management), anchor-relative cross rates ($X_{A/j}$) exhibit distinct valuation misalignments.
+- **Anchor-Relative Cross Triangulation Requirement**:
+  - A persistent point of confusion on FX desks is evaluating constituents solely through USD quotes (e.g., viewing `USDSGD` when analyzing a `THB` basket).
+  - To properly evaluate an anchor basket (e.g. `THB`), each constituent must be modeled as an explicit synthetic cross rate:
+    $$\text{THB/SGD} = \text{THBUSD} \times \text{USDSGD} = \frac{\text{USDSGD}}{\text{USDTHB}}$$
+    $$\text{THB/EUR} = \frac{\text{THBUSD}}{\text{EURUSD}} = \frac{1}{\text{USDTHB} \times \text{EURUSD}}$$
+  - The basket level is then the trade-weighted geometric index of these anchor-relative crosses, not raw USD quote moves.
 
 ##### 2. Target Assets & Canonical Symbology
-| Asset Class | Currency / Index | Display Ticker | Canonical Storage Symbol | Basket Weight / Role | DAO Table |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Currency Index | CFETS RMB Index | `CFETS` | `CFETS Index` / Synthetic | Composite Benchmark (100.0 Base) | `analytics.cfets` / `daily_prices` |
-| G10 / APAC FX | Singapore Dollar | `USDSGD` | `USDSGD Curncy` | CFETS Weight: 3.21% (MAS S$NEER anchor) | `market.daily_prices` |
-| Asian EM FX | Thai Baht | `USDTHB` | `USDTHB Curncy` | CFETS Weight: 2.15% (SE Asian trade beta) | `market.daily_prices` |
-| Asian EM FX | Taiwan Dollar | `USDTWD` | `USDTWD Curncy` | CFETS Weight: 2.37% (Tech / Supply chain proxy) | `market.daily_prices` |
-| Onshore / Offshore | US Dollar / Offshore Yuan | `USDCNH` | `USDCNH Curncy` | Anchor Currency for CFETS Parity | `market.daily_prices` |
+| Benchmark Basket | Anchor Currency | Canonical Anchor Symbol | Primary Constituents & Weights | Interbank Triangulation Example |
+| :--- | :--- | :--- | :--- | :--- |
+| **CFETS RMB** | `CNY` (or `CNH`) | `USDCNH Curncy` | USD (19.8%), EUR (17.5%), JPY (9.2%), SGD (3.2%), TWD (2.4%), THB (2.1%) | `CNY/EUR = CNYUSD / EURUSD` |
+| **SGD NEER** | `SGD` | `USDSGD Curncy` | USD (22.0%), CNH (18.0%), MYR (15.0%), EUR (12.0%), JPY (10.0%), THB (6.0%) | `SGD/THB = SGDUSD * USDTHB` |
+| **THB NEER** | `THB` | `USDTHB Curncy` | CNH (22.0%), USD (20.0%), JPY (14.0%), EUR (11.0%), SGD (8.0%), MYR (7.0%) | `THB/SGD = THBUSD * USDSGD` |
+| **TWD NEER** | `TWD` | `USDTWD Curncy` | CNH (28.0%), USD (24.0%), JPY (12.0%), EUR (9.0%), SGD (6.0%), KRW (5.0%) | `TWD/CNH = TWDUSD * USDCNH` |
 
-##### 3. Input Parameters & Analytical Setup
-- **Evaluation Window**: Rolling 180 Days ($T - 180\text{d}$ to $T$).
-- **Sampling Frequency**: Business Daily Close + Intraday Live Tick Updates via Bloomberg BCon / DAO.
-- **Normalization Baseline**: 
-  - Standardized Base $100.0$ at $T - 180$ days ($P_{\text{norm}, t} = 100 \times \frac{P_t}{P_0}$).
-  - Rolling Cumulative % Change: $\Delta\%_t = \left(\frac{P_t}{P_0} - 1\right) \times 100\%$.
-- **Inversion Convention**: To display consistent currency strength against the USD, foreign quotation pairs (USD/THB, USD/SGD, USD/TWD) are inverted to represent Foreign Currency Value per USD ($1 / S_t$) or displayed as local currency appreciation vs USD.
+##### 3. Quantitative Formulation
+
+###### A. Cross-Rate Triangulation
+For anchor $A$ and constituent $j$:
+$$X_{A/j}(t) = \frac{S_{A/\text{USD}}(t)}{S_{j/\text{USD}}(t)}$$
+- For USD-quoted pairs (`USDSGD`, `USDTHB`, `USDCNH`, `USDJPY`):
+  $$X_{A/j} = A\text{USD} \times \text{USD}j$$
+- For base-quoted pairs (`EURUSD`, `GBPUSD`, `AUDUSD`, `NZDUSD`):
+  $$X_{A/j} = \frac{A\text{USD}}{j\text{USD}}$$
+- For constituent USD:
+  $$X_{A/\text{USD}} = A\text{USD} = \frac{1}{\text{USD}A}$$
+
+###### B. Exponential Currency Basket Index
+$$\text{Basket}_A(t) = 100.0 \times \exp\left( \sum_{j=1}^{N} w_j \ln\left( \frac{X_{A/j}(t)}{X_{A/j}(t_0)} \right) \right)$$
+where $t_0$ is the independent base date configured for the basket, and $\sum w_j = 1$.
+
+###### C. Forward Term Structure & Implied Carry
+For forward tenors $T \in \{1\text{M}, 3\text{M}, 6\text{M}, 12\text{M}\}$:
+$$\text{Ratio}_j(T) = \left( \frac{F_{A/\text{USD}}(T)}{S_{A/\text{USD}}(0)} \right) \div \left( \frac{F_{j/\text{USD}}(T)}{S_{j/\text{USD}}(0)} \right)$$
+$$\text{Basket}_A(T) = \text{Basket}_A(0) \times \exp\left( \sum_{j=1}^{N} w_j \ln\left( \text{Ratio}_j(T) \right) \right)$$
+- **Forward Points (pips)**: $(\text{Basket}_A(T) - 100.0) \times 100.0$
+- **Implied Carry p.a.**: $\frac{\ln(\text{Basket}_A(T) / 100.0)}{T_{\text{years}}} \times 100.0\%$
+
+###### D. Synthetic Outright Hedge Decomposition
+Because synthetic crosses $A/j$ lack direct interbank forward book liquidity, each constituent position is mapped into liquid interbank outright legs:
+- **Peer $j \neq \text{USD}$**:
+  - Synthetic Cross: `f"{anchor}/{j}"` (e.g. `THB/SGD`)
+  - Outright Legs: `USD/{anchor} & USD/{j} {tenor} Outrights`
+  - Hedge Formula: `f"{anchor}USD * USD{j}"` (or `f"{anchor}USD / {j}USD"`)
+- **Peer $j = \text{USD}$**:
+  - Direct Outright: `USD/{anchor} {tenor} Outright` (No redundant `USD/USD` legs)
 
 ##### 4. Step-by-Step Dashboard Navigation & Actions
-1. **Navigate to CFETS Model & Asian Basket Hub** (`/cfets`):
-   - Review the **CFETS RMB Index History** interactive chart (anchored at base 99.54 / 100.0).
-   - Check the **Currency Weight Breakdown** pie chart verifying CFETS constituents (USD 19.8%, EUR 17.5%, JPY 9.2%, SGD 3.2%, TWD 2.4%, THB 2.1%).
-2. **Configure Lookback Window & Regional Basket**:
-   - Set Lookback Duration slider to **180 Days**.
-   - Check the multi-asset comparison overlay to include:
-     - `CFETS RMB Index`
-     - `SGD (USD/SGD inverted)`
-     - `THB (USD/THB inverted)`
-     - `TWD (USD/TWD inverted)`
-3. **Execute Valuation & Spread Analysis**:
-   - Click **🔄 Calculate Index & Basket Divergence**.
-   - Inspect the **180-Day Intraday & Daily Normalized Basket Trajectory Chart**:
-     - Trace 1 (Red): CFETS RMB Index (%)
-     - Trace 2 (Cyan): Singapore Dollar (%)
-     - Trace 3 (Orange): Thai Baht (%)
-     - Trace 4 (Green): Taiwan Dollar (%)
-4. **Transition to Trade Scanner / Carry Monitor** (`/trade-scanner` or `/fx-carry`):
-   - Assess 3M implied carry and volatility for the divergent currency pair.
-   - For example, if THB has underperformed the CFETS basket by $>3.5\%$ over 180 days while carry differentials remain stable, screen for an Asian mean-reversion long THB vs short CNH position.
+1. **Navigate to CFETS & Asian Basket Hub** (`/cfets`):
+   - Select the target basket from the dropdown: **CFETS**, **SGD NEER**, **THB NEER**, **TWD NEER**, or **Custom Basket**.
+   - Configure the base date and lookback horizon (e.g. 180 Days).
+2. **Inspect Constituent FX Cross Performance Chart**:
+   - Verify each constituent line shows the cumulative % return of the anchor-relative cross ($X_{A/j}$).
+   - Hover over data points to review the explicit triangulation formula (e.g. `THB/SGD | Formula: THBUSD * USDSGD`).
+3. **Analyze Forward Curve & Term Structure**:
+   - Inspect the **Basket Forward Curve** plot showing Forward Points (pips) and Annualized Carry (%) across 1M, 3M, 6M, and 12M tenors.
+4. **Generate Forward Basket Trade Ideas**:
+   - Click **Generate Forward Basket Trade Idea** for a selected tenor (e.g. 3M).
+   - Review the **Hedge Implementation Table** detailing:
+     - **Cross Pair**: Anchor synthetic pair with triangulation formula subtext (e.g. `THB/SGD` via `THBUSD * USDSGD`).
+     - **Weight**: Normalized trade weight.
+     - **Hedge Action**: Buy/Sell synthetic cross.
+     - **Interbank Outright Legs**: Liquid executable legs (`USD/THB & USD/SGD 3M Outrights`).
 
-##### 5. Quantitative Formulation
-$$\Delta \%_{\text{CFETS}}(t) = \left( \frac{\text{CFETS}_t}{\text{CFETS}_{t-180}} - 1 \right) \times 100$$
-$$\Delta \%_{\text{CCY}_i}(t) = \left( \frac{S_{i, t-180}}{S_{i, t}} - 1 \right) \times 100 \quad \text{(Local currency appreciation vs USD)}$$
-$$\text{Basket Spread Dislocation}(t) = \Delta \%_{\text{CFETS}}(t) - \sum_{i \in \{\text{THB, SGD, TWD}\}} w_i \cdot \Delta \%_{\text{CCY}_i}(t)$$
-where $w_i = \frac{\omega_i}{\sum_{j} \omega_j}$ represents the normalized trade-weighted sub-basket weight within the CFETS currency hierarchy.
-
-##### 6. Expected Visual Outputs & PM Decision Framework
-- **Plotly Visuals**:
-  - **180-Day Normalized Performance Chart**: Overlaid comparative line plot of CFETS, THB, SGD, and TWD indexed to 100.0 at $T - 180$.
-  - **Rolling 30-Day Correlation Matrix**: Displays pairwise correlation between CFETS daily returns and USD/SGD, USD/THB, and USD/TWD.
-  - **Intraday Fixing vs Spot Gap**: Bar chart showing PBOC fixing deviation vs BFIX benchmark and regional intraday response.
-- **Metric Cards**:
-  - `CFETS 180D Return (%)`
-  - `SGD 180D Return (%)`
-  - `THB 180D Return (%)`
-  - `TWD 180D Return (%)`
-  - `Regional Basket Beta to RMB`
-- **PM Action / Takeaway**:
-  - **Macro Decoupling Signal**: If CFETS holds firm while SGD and TWD sell off sharply, it indicates unilateral PBOC fixing support. Expect eventual catch-down depreciation in CNH or tactical long SGD/THB vs CNH on fix exhaustion.
-  - **Hedge Formulation**: Use SGD as the lowest-volatility proxy hedge for broader Asian EM FX exposure given MAS band stability, while deploying THB for higher-beta cyclical recovery upside.
-
-##### 7. Degraded State Handling & Troubleshooting
-- **Missing TWD or THB Daily Quotes**: The engine automatically applies backward forward-filling (`ffill()`) up to 3 business days for local holidays (e.g. Songkran in Thailand or Taiwan National Day).
-- **Data Source Priority**: Spot rates are resolved via `UnifiedDAO` with primary fallback to Bloomberg `blp` -> Wind `w.wsd` -> Public exchange rates (`stooq/yahoo`).
+##### 5. Degraded State Handling & Troubleshooting
+- **Missing TWD or THB Daily Quotes**: The engine automatically applies backward forward-filling (`ffill()`) up to 3 business days for local holidays.
+- **Data Source Priority**: Spot rates and forward points are resolved via `UnifiedDAO` with primary fallback to Bloomberg `blp` -> Wind `w.wsd` -> Public exchange rates (`stooq/yahoo`).
+- **Zero-Mock Enforcement**: If market data is incomplete, weights are dynamically re-normalized over available liquid constituents rather than generating mock pricing.
 
 ---
 

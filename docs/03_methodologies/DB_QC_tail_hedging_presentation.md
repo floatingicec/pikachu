@@ -18,10 +18,8 @@ TMG
 3202/10/13
 :no
 detubirtsiD
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 7T2se3r0Ot6kwoPa
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 Table of Contents
 | 1. Framework Design     |                                     |                 | 2   |
 | ----------------------- | ----------------------------------- | --------------- | --- |
@@ -32,13 +30,11 @@ Table of Contents
 | Deutsche Bank           | January 2023                        | DB QIS Research |     |
 | Research                | Ganchi Zhang |  ganchi.zhang@db.com |                 | 1   |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 1. Introduction
 | Deutsche Bank | January 2023                        | DB QIS Research |     |
 | ------------- | ----------------------------------- | --------------- | --- |
 | Research      | Ganchi Zhang |  ganchi.zhang@db.com |                 | 2   |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 1. Framework Design
 Problem statement
 Traditional put buying programme is challenging for several reasons:
@@ -60,7 +56,6 @@ becoming in-the-money (ITM).
 Deutsche Bank January 2023 DB QIS Research
 Research Ganchi Zhang | ganchi.zhang@db.com 3
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 1. Framework Design
 Optimization Mechanism
 We define the Utility Function that we intend to maximise:
@@ -95,7 +90,6 @@ Deutsche Bank 1. Gamma-Theta P&L can be derived into Vega representation. Januar
 Research 2. Assume a 3-month holding period, i.e, t=3M. Ganchi Zhang |  ganchi.zhang@db.com 4
 3. We examine the Gamma covariance of an option contract with the same maturity and delta strike from three months ago, over thepast three-month period.
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 1. Framework Design
 Conditional Delta Hedging
 Delta hedging practices typically focus on cost
@@ -166,13 +160,11 @@ Source: DB CIB Research
 | Research |     |     | Ganchi Zhang |  ganchi.zhang@db.com |     |     | 5   |
 | -------- | --- | --- | ----------------------------------- | --- | --- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 2. Modelling Carry
 | Deutsche Bank | January 2023                        | DB QIS Research |     |
 | ------------- | ----------------------------------- | --------------- | --- |
 | Research      | Ganchi Zhang |  ganchi.zhang@db.com |                 | 6   |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 2. Modelling Carry
 Computing Ex-ante Carry
 |     |     |     |     | Standard |     |     |     |     |     | Alternative (Daviaudet al. ’22)4 |     |     |     |     |     |
@@ -224,7 +216,6 @@ Calculation = 𝑣 −𝑣 𝜎 𝑟 −𝜎 𝑎 𝑡𝑚 = 𝑡𝛤 ∗ 𝑡 0
 Deutsche Bank 4. Daviaud, O. and Mukhopadhyay, A., Linking the performance of vanilla options to the volatility  January 2023 DB QIS Research
 Research premium (2022) Ganchi Zhang |  ganchi.zhang@db.com 7
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 2. Modelling Carry
 Ex-post P&L Analysis
 Formulation Comparison
@@ -268,13 +259,11 @@ Deutsche Bank January 2023 DB QIS Research
 Source: DB CIB Research
 Research Ganchi Zhang | ganchi.zhang@db.com 8
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 3. Modelling Convexity
 | Deutsche Bank | January 2023                        | DB QIS Research |     |
 | ------------- | ----------------------------------- | --------------- | --- |
 | Research      | Ganchi Zhang |  ganchi.zhang@db.com |                 | 9   |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 3. Modelling Convexity
 Spot Vol Dynamics
 Methodologies
@@ -318,7 +307,6 @@ Source: DB CIB Research
 | Research |     |     |     |     |     |     | Ganchi Zhang |  ganchi.zhang@db.com |     |     |     | 10  |
 | -------- | --- | --- | --- | --- | --- | --- | ----------------------------------- | --- | --- | --- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 3. Modelling Convexity
 Spot Vol Dynamics
 Step 1: We use an AR(1) model and include SPX price
@@ -377,13 +365,11 @@ Source: DB CIB Research
 | Research |     |     |     |     |     |     |     |     |     | Ganchi Zhang |  ganchi.zhang@db.com |     |     |     | 11  |
 | -------- | --- | --- | --- | --- | --- | --- | --- | --- | --- | ----------------------------------- | --- | --- | --- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 4. Results
 | Deutsche Bank | January 2023                        | DB QIS Research |     |
 | ------------- | ----------------------------------- | --------------- | --- |
 | Research      | Ganchi Zhang |  ganchi.zhang@db.com |                 | 12  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 4. Results
 Performance Metrics
 Ex-post valuation metrics
@@ -443,7 +429,6 @@ Source: DB CIB Research
 | Research |     | Ganchi Zhang |  ganchi.zhang@db.com |     |     |     | 13  |
 | -------- | --- | ----------------------------------- | --- | --- | --- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 4. Results
 Strategy Performance
 We incorporate the convexity component and optimise the
@@ -493,7 +478,6 @@ Source: DB CIB Research
 | Research |     |     | Ganchi Zhang |  ganchi.zhang@db.com |     |     |     | 14  |
 | -------- | --- | --- | ----------------------------------- | --- | --- | --- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 4. Results
 Strategy Performance
 80%
@@ -575,7 +559,6 @@ Source: DB CIB Research
 | Research |     |     | Ganchi Zhang |  ganchi.zhang@db.com |     |     |     |     | 15  |
 | -------- | --- | --- | ----------------------------------- | --- | --- | --- | --- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 4. Results
 Optimal Delta Strike and Tenor
 This illustrates the average optimal delta strike and tenor over time, with the colorbar indicating the range of delta
@@ -588,7 +571,6 @@ Source: DB CIB Research
 | Research | Ganchi Zhang |  ganchi.zhang@db.com |     | 16  |
 | -------- | ----------------------------------- | --- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 4. Results
 Strategy P&L
 This illustrates the historical cumulative returns for various strategies.
@@ -627,7 +609,6 @@ Source: DB CIB Research
 | Research |     |     |     |     |     |     | Ganchi Zhang |  ganchi.zhang@db.com |     | 17  |
 | -------- | --- | --- | --- | --- | --- | --- | ----------------------------------- | --- | --- |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 4. Results
 Visualising Utility
 By setting the pricing grid with delta strikes ranging from 10 delta to 40 delta and option tenors from 3 months to 18 months,
@@ -641,13 +622,11 @@ Deutsche Bank January 2023 DB QIS Research
 Source: DB CIB Research
 Research Ganchi Zhang | ganchi.zhang@db.com 18
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 5. Conclusion
 | Deutsche Bank | January 2023                        | DB QIS Research |     |
 | ------------- | ----------------------------------- | --------------- | --- |
 | Research      | Ganchi Zhang |  ganchi.zhang@db.com |                 | 19  |
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 5. Conclusion
 This report presents a unified framework for tail risk hedging using vanilla put options, covering its
 measurement, optimisation, and portfolio construction.
@@ -663,7 +642,6 @@ hedging and can be applied in various market drawdown scenarios.
 Deutsche Bank January 2023 DB QIS Research
 Research Ganchi Zhang | ganchi.zhang@db.com 20
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 Appendix 1
 Important Disclosures
 *Other information available upon request
@@ -683,7 +661,6 @@ Deutsche Bank January 2023 DB QIS Research
 Research Ganchi Zhang | ganchi.zhang@db.com 21
 31/01/2023 17:33:29 2010 DB Blue template
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 Additional Information
 TheinformationandopinionsinthisreportwerepreparedbyDeutscheBankAGoroneofitsaffiliates(collectively'DeutscheBank').Thoughtheinformationhereinisbelievedtobereliableandhasbeenobtainedfrom
 publicsourcesbelievedtobereliable,DeutscheBankmakesnorepresentationastoitsaccuracyorcompleteness.Hyperlinkstothird-partywebsitesinthisreportareprovidedforreaderconvenienceonly.Deutsche
@@ -734,7 +711,6 @@ ADRs,whosevaluesareaffectedbythecurrencyofanunderlyingsecurity,effectivelyassume
 Deutsche Bank January 2023 DB QIS Research
 Research Ganchi Zhang | ganchi.zhang@db.com 22
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 Unlessgoverninglawprovidesotherwise,alltransactionsshouldbeexecutedthroughtheDeutscheBankentityintheinvestor'shomejurisdiction.Asidefromwithinthisreport,importantconflictdisclosurescanalso
 befoundathttps://research.db.com/Research/oneachcompany’sresearchpage.Investorsarestronglyencouragedtoreviewthisinformationbeforeinvesting.
 DeutscheBank(whichincludesDeutscheBankAG,itsbranchesandaffiliatedcompanies)isnotactingasafinancialadviser,consultantorfiduciarytoyouoranyofyouragents(collectively,“You”or“Your”)with
@@ -778,7 +754,6 @@ SouthAfrica:DeutscheBankAGJohannesburgisincorporatedintheFederalRepublicofGerman
 Deutsche Bank January 2023 DB QIS Research
 Research Ganchi Zhang | ganchi.zhang@db.com 23
 
-Provided for the exclusive use of cyiu@capulaglobal.com on 2026-06-21T05:34+00:00. DO NOT REDISTRIBUTE
 Singapore:ThisreportisissuedbyDeutscheBankAG,SingaporeBranch(OneRafflesQuay#18-00SouthTowerSingapore048583,6564238001),whichmaybecontactedinrespectofanymattersarisingfrom,orin
 connectionwith,thisreport.WherethisreportisissuedorpromulgatedbyDeutscheBankinSingaporetoapersonwhoisnotanaccreditedinvestor,expertinvestororinstitutionalinvestor(asdefinedintheapplicable
 Singaporelawsandregulations),theyacceptlegalresponsibilitytosuchpersonforitscontents.

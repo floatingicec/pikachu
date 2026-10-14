@@ -426,8 +426,8 @@ The platform integrates an institutional-grade multi-modal research intelligence
 - **Reciprocal Rank Fusion (RRF $k=60$)**: Merges dense semantic vector embeddings with sparse BM25 keyword matching for optimal financial nomenclature retrieval.
 - **Exponential Half-Life Recency Decay**: $\text{Score} = \text{RRF} \times \exp\left( - \frac{\ln(2) \cdot \Delta t}{90\text{ days}} \right)$, prioritizing recent dealer research while preserving foundational thematic papers.
 
-### 7.6 Capula / MSF Institutional Data Catalog Registry (`src/rag/catalog/` & `src/rag/schemas/data_catalog.py`)
-Codifies **25 institutional data sources** across **6 core financial & macroeconomic domains** derived from Capula / MSF institutional research and data catalog architecture:
+### 7.6 MSF Institutional Data Catalog Registry (`src/rag/catalog/` & `src/rag/schemas/data_catalog.py`)
+Codifies **25 institutional data sources** across **6 core financial & macroeconomic domains** derived from MSF institutional research and data catalog architecture:
 
 | ID | Data Source | Domain Category | Access Protocol | Cadence | Key Series / Endpoints | Reliability Tier |
 |---|---|---|---|---|---|---|

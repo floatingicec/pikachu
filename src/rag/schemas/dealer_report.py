@@ -1,6 +1,6 @@
 """
 Strict Dealer Extraction Schema.
-Faithfully models Capula's Slide 14 Pydantic structure with robust validators and whitelists.
+Faithfully models Institutional Slide 14 Pydantic structure with robust validators and whitelists.
 """
 
 from typing import List, Literal, Optional

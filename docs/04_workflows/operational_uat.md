@@ -126,7 +126,7 @@ For every single route, the test harness executes the following automated audit 
 | **G7** | Quant Signals | `/demark`, `/signal-radar`, `/rates-fx-signals` | Computes Setup 9 / Countdown 13 exhaustion signals, multi-asset radar scans |
 | **G8** | Multi-Strategy Backtesting | `/backtest`, `/cta`, `/event-study`, `/seasonality` | Executes portfolio backtest engine, CTA momentum speed sweeps, seasonal heatmap |
 | **G9** | Options & Trade Funnel | `/quantlib`, `/trade-expression`, `/funnel`, `/trade-scanner` | Prices exotic barrier options, runs roll monitor backtest, filters trade ideas |
-| **G10** | AI Lab & Infrastructure | `/kronos`, `/research-rag`, `/ai-command`, `/database`, `/` | Chronos-Bolt forecast cones, 25-source Capula/MSF research catalog, dual-storage hub |
+| **G10** | AI Lab & Infrastructure | `/kronos`, `/research-rag`, `/ai-command`, `/database`, `/` | Chronos-Bolt forecast cones, 25-source MSF research catalog, dual-storage hub |
 
 #### 3. WSGI Concurrency Protection & Zero-Restart Guarantee
 - **Persistent Server Protection**: The Waitress WSGI server on port 8050 is a persistent daemon. Never run `pika restart`, `pika stop`, or `taskkill`.

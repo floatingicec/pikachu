@@ -36,7 +36,7 @@ Pikachu Platform Architecture (51 Routes / 10 Functional Groups)
 │   └── Trade Idea Funnel: Multi-factor scoring, z-score filters, candidate sizing (/funnel, /trade-scanner)
 └── 🤖 Group 10: AI Quant Lab, RAG & Data Infrastructure (Desk Zeta)
     ├── Kronos AI Forecast: Amazon Chronos-Bolt, Nixtla StatsForecast, and deep pattern models (/kronos)
-    ├── Research RAG: 25 institutional sources across 6 domains (Capula / MSF architecture) (/research-rag)
+    ├── Research RAG: 25 institutional sources across 6 domains (MSF Institutional Architecture) (/research-rag)
     ├── AI Command Center: Control plane for research runs & hypothesis staging (/ai-command)
     └── Dual-Storage Data Hub: Unified DAO, MariaDB cluster, SQLite fallback, and database explorer (/database)
 ```

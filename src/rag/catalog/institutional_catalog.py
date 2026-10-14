@@ -1,6 +1,6 @@
 """
 Institutional Data Catalog Registry & Multi-Source Routing.
-Codifies 25 institutional sources derived from Capula / MSF Data Catalog architecture.
+Codifies 25 institutional sources derived from MSF Institutional Data Catalog architecture.
 """
 
 from typing import Dict, List, Optional
@@ -470,7 +470,7 @@ INSTITUTIONAL_DATA_CATALOG: Dict[str, DataCatalogEntry] = {
         cadence=UpdateCadence.DAILY,
         auth_env="FLOWS_API_KEY",
         is_free=False,
-        reliability_tier="Tier-1 Curated Microstructure (Capula/MSF Catalog)",
+        reliability_tier="Tier-1 Curated Microstructure (MSF Catalog)",
         description=(
             "Comprehensive institutional fixed income market microstructure suite from Ecotech: "
             "1. Bank balance sheets (Fed H.8, BoE MFI, ECB MFI)\n"
