@@ -1,6 +1,25 @@
+INDIA_RATES_TICKERS = {
+    'RBI Repo Rate': 'INRREPO Index',
+    'RBI SDF Rate': 'INRSDF Index',
+    'RBI MSF Rate': 'INRMSF Index',
+    'RBI CRR': 'INRCASHR Index',
+    'India WACR': 'INWACR Index',
+    'India TREPS': 'INTREPS Index',
+    'FBIL MIBOR O/N': 'IN00O/N Index',
+    'FBIL MIBOR 1M': 'IN001M Index',
+    'FBIL MIBOR 3M': 'IN003M Index',
+    'RBI Net LAF Liquidity': 'INRLAFNT Index',
+    'INR OIS 1Y': 'IRSWNI1 Curncy',
+    'INR OIS 2Y': 'IRSWNI2 Curncy',
+    'INR OIS 5Y': 'IRSWNI5 Curncy',
+    'India G-Sec 10Y': 'GIND10YR Index',
+}
+
+
 class TickerRegistry:
     def __init__(self):
         self._mapping = {
+            **INDIA_RATES_TICKERS,
             'CSI 300': 'SHSZ300 Index',
             'SPX': 'SPX Index',
             'USDJPY': 'USDJPY Curncy',
