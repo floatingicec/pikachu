@@ -293,11 +293,13 @@ class InterbankLiquidityEngine:
         # Compute corridor metrics if rates present
         inr_engine = INRLiquidityEngine()
         corridor_metrics = inr_engine.compute_corridor_metrics(
-            wacr=wacr_latest if wacr_latest is not None else 6.50,
             repo_rate=repo_rate,
             sdf_floor=sdf_floor,
             msf_ceiling=msf_ceiling,
-            net_laf_lakh_crore=net_liq_latest,
+            wacr_rate=wacr_latest if wacr_latest is not None else 6.50,
+            treps_rate=treps_latest,
+            mibor_rate=mibor_latest,
+            crr_rate=crr_rate,
         )
 
         inr_5y = curve_tenors.get("5Y")

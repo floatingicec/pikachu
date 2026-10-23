@@ -65,3 +65,57 @@ def test_india_liquidity_summary_zero_mock_when_dao_empty(monkeypatch):
     assert summary["inr_history"] == []
     assert summary["wacr_current"] is None
     assert summary["repo_rate"] is None
+
+def test_india_rates_tab_renders_unavailable_alert(monkeypatch):
+    from src.dash_app.tabs.india_rates_tab import layout, render_india_liquidity_dashboard
+    monkeypatch.setattr(
+        InterbankLiquidityEngine,
+        "_fetch_india_dao_data",
+        classmethod(lambda cls, as_of_date=None, lookback_days=90: {"curve_tenors": {}, "history": []}),
+    )
+    view = render_india_liquidity_dashboard(lookback_days=90)
+    rendered_str = str(view)
+    assert "DataStatus.UNAVAILABLE" in rendered_str
+
+def test_india_rates_tab_renders_populated_data(monkeypatch):
+    from src.dash_app.tabs.india_rates_tab import layout, render_india_liquidity_dashboard
+    sample_dao = {
+        "as_of_date": "2026-10-23",
+        "curve_tenors": {"1M": 6.45, "3M": 6.50, "6M": 6.52, "1Y": 6.48, "2Y": 6.32, "5Y": 6.40, "10Y": 6.65},
+        "imm_spreads": {"Spot (1s2s)": -16.0, "IMM1": -14.5, "IMM2": -11.0},
+        "history": [
+            {
+                "date": "2026-10-22",
+                "repo_rate": 6.50,
+                "sdf_floor": 6.25,
+                "msf_ceiling": 6.75,
+                "crr_rate": 4.50,
+                "wacr": 6.58,
+                "treps": 6.41,
+                "mibor": 6.63,
+                "net_liquidity_lakh_cr": -0.65,
+            },
+            {
+                "date": "2026-10-23",
+                "repo_rate": 6.50,
+                "sdf_floor": 6.25,
+                "msf_ceiling": 6.75,
+                "crr_rate": 4.50,
+                "wacr": 6.62,
+                "treps": 6.44,
+                "mibor": 6.66,
+                "net_liquidity_lakh_cr": -0.82,
+            },
+        ],
+    }
+    monkeypatch.setattr(
+        InterbankLiquidityEngine,
+        "_fetch_india_dao_data",
+        classmethod(lambda cls, as_of_date=None, lookback_days=90: sample_dao),
+    )
+    root = layout()
+    assert root is not None
+    view = render_india_liquidity_dashboard(lookback_days=90)
+    rendered_str = str(view)
+    assert "6.620%" in rendered_str or "6.62%" in rendered_str
+    assert "UPPER_CORRIDOR_TIGHT" in rendered_str or "DEFICIT" in rendered_str
