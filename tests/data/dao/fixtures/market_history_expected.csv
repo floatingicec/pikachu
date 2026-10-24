@@ -1,5 +1,0 @@
-datetime,symbol,open_price,high_price,low_price,close_price,volume
-2026-07-20,SPX Index,6300,6320,6290,6310,100
-2026-07-21,SPX Index,6310,6340,6305,6335,110
-2026-07-20,VIX Index,16.1,16.8,15.9,16.4,200
-2026-07-21,VIX Index,16.4,17.0,16.2,16.8,210
