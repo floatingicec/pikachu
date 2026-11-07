@@ -379,15 +379,15 @@ HOLIDAYS_BY_REGION: dict[str, list[dt.date]] = {
         # 2026
         dt.date(2026, 1, 1), dt.date(2026, 2, 17), dt.date(2026, 2, 18),
         dt.date(2026, 2, 19), dt.date(2026, 4, 3), dt.date(2026, 4, 6),
-        dt.date(2026, 5, 1), dt.date(2026, 5, 25), dt.date(2026, 6, 19),
-        dt.date(2026, 7, 1), dt.date(2026, 9, 25), dt.date(2026, 10, 1),
-        dt.date(2026, 10, 19), dt.date(2026, 12, 25),
+        dt.date(2026, 4, 7), dt.date(2026, 5, 1), dt.date(2026, 5, 25),
+        dt.date(2026, 6, 19), dt.date(2026, 7, 1), dt.date(2026, 9, 25),
+        dt.date(2026, 10, 1), dt.date(2026, 10, 19), dt.date(2026, 12, 25),
         # 2027
         dt.date(2027, 1, 1), dt.date(2027, 2, 6), dt.date(2027, 2, 8),
-        dt.date(2027, 2, 9), dt.date(2027, 4, 5), dt.date(2027, 4, 6),
-        dt.date(2027, 5, 3), dt.date(2027, 5, 4), dt.date(2027, 5, 31),
-        dt.date(2027, 7, 1), dt.date(2027, 9, 15), dt.date(2027, 9, 16),
-        dt.date(2027, 10, 1), dt.date(2027, 10, 8), dt.date(2027, 12, 24),
+        dt.date(2027, 2, 9), dt.date(2027, 3, 26), dt.date(2027, 3, 29),
+        dt.date(2027, 4, 5), dt.date(2027, 5, 1), dt.date(2027, 5, 13),
+        dt.date(2027, 6, 9), dt.date(2027, 7, 1), dt.date(2027, 9, 16),
+        dt.date(2027, 10, 1), dt.date(2027, 10, 8), dt.date(2027, 12, 25),
         dt.date(2027, 12, 27),
         # 2028
         dt.date(2028, 1, 3), dt.date(2028, 1, 4), dt.date(2028, 2, 15),
@@ -414,7 +414,7 @@ HOLIDAYS_BY_REGION: dict[str, list[dt.date]] = {
         dt.date(2024, 1, 1), dt.date(2024, 2, 10), dt.date(2024, 2, 11),
         dt.date(2024, 2, 12), dt.date(2024, 3, 29), dt.date(2024, 4, 10),
         dt.date(2024, 5, 1), dt.date(2024, 5, 22), dt.date(2024, 6, 17),
-        dt.date(2024, 8, 9), dt.date(2024, 9, 16), dt.date(2024, 11, 1),
+        dt.date(2024, 8, 9), dt.date(2024, 10, 31), dt.date(2024, 12, 25),
         # 2025
         dt.date(2025, 1, 1), dt.date(2025, 1, 29), dt.date(2025, 1, 30),
         dt.date(2025, 3, 31), dt.date(2025, 4, 18), dt.date(2025, 5, 1),
@@ -423,13 +423,14 @@ HOLIDAYS_BY_REGION: dict[str, list[dt.date]] = {
         # 2026
         dt.date(2026, 1, 1), dt.date(2026, 2, 17), dt.date(2026, 2, 18),
         dt.date(2026, 3, 20), dt.date(2026, 4, 3), dt.date(2026, 5, 1),
-        dt.date(2026, 5, 31), dt.date(2026, 6, 1), dt.date(2026, 8, 10),
-        dt.date(2026, 11, 9), dt.date(2026, 12, 25),
+        dt.date(2026, 5, 27), dt.date(2026, 5, 31), dt.date(2026, 6, 1),
+        dt.date(2026, 8, 10), dt.date(2026, 11, 9), dt.date(2026, 12, 25),
         # 2027
         dt.date(2027, 1, 1), dt.date(2027, 2, 6), dt.date(2027, 2, 7),
-        dt.date(2027, 2, 8), dt.date(2027, 3, 26), dt.date(2027, 5, 3),
-        dt.date(2027, 5, 20), dt.date(2027, 6, 18), dt.date(2027, 8, 9),
-        dt.date(2027, 10, 28), dt.date(2027, 12, 27),
+        dt.date(2027, 2, 8), dt.date(2027, 3, 10), dt.date(2027, 3, 26),
+        dt.date(2027, 5, 1), dt.date(2027, 5, 3), dt.date(2027, 5, 17),
+        dt.date(2027, 5, 20), dt.date(2027, 8, 9), dt.date(2027, 10, 28),
+        dt.date(2027, 12, 25), dt.date(2027, 12, 27),
         # 2028
         dt.date(2028, 1, 3), dt.date(2028, 1, 4), dt.date(2028, 1, 5),
         dt.date(2028, 1, 6), dt.date(2028, 1, 7), dt.date(2028, 1, 10),
@@ -945,8 +946,11 @@ def _resolve_turn_signature(
         return "Month-End"
 
     if turn_type == "Holiday":
-        if any(c in clean for c in ("CNH", "CNY")) and turn_start.month in (9, 10) and accrual_days >= 5:
+        oct_1 = dt.date(turn_start.year, 10, 1)
+        if any(c in clean for c in ("CNH", "CNY")) and (turn_start <= oct_1 < turn_end or turn_start.month == 10) and accrual_days >= 5:
             return "CN-Golden-Week"
+        if any(c in clean for c in ("CNH", "CNY")) and turn_start.month == 9 and accrual_days >= 4:
+            return "CN-Mid-Autumn"
         if any(c in clean for c in ("CNH", "CNY", "KRW", "TWD", "HKD", "SGD")) and turn_start.month in (1, 2) and accrual_days >= 5:
             return "Lunar-New-Year"
         if "KRW" in clean and turn_start.month in (9, 10) and accrual_days >= 4:
