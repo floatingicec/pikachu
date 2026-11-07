@@ -1,0 +1,1100 @@
+import datetime as _dt
+
+import dash
+from dash import Input, Output, State, callback, dash_table, dcc, html, no_update
+import dash_bootstrap_components as dbc
+import pandas as pd
+import plotly.graph_objects as go
+
+from src.dash_app.utils import _load_universes, apply_plotly_theme
+from src.analytics.engines import quantlib_dash_engine as quantlib_service
+
+DEFAULT_MANUAL_ROWS = [
+    {"tenor": "ON", "rate_pct": 5.30, "instrument": "Deposit"},
+    {"tenor": "1M", "rate_pct": 5.25, "instrument": "Deposit"},
+    {"tenor": "3M", "rate_pct": 5.20, "instrument": "Deposit"},
+    {"tenor": "6M", "rate_pct": 5.10, "instrument": "Deposit"},
+    {"tenor": "1Y", "rate_pct": 4.90, "instrument": "Swap"},
+    {"tenor": "2Y", "rate_pct": 4.70, "instrument": "Swap"},
+    {"tenor": "3Y", "rate_pct": 4.60, "instrument": "Swap"},
+    {"tenor": "5Y", "rate_pct": 4.50, "instrument": "Swap"},
+    {"tenor": "10Y", "rate_pct": 4.40, "instrument": "Swap"},
+]
+
+FX_FALLBACK = [
+    "USDCNH",
+    "EURUSD",
+    "GBPUSD",
+    "USDJPY",
+    "USDSGD",
+    "USDKRW",
+    "USDHKD",
+    "AUDUSD",
+    "NZDUSD",
+    "USDEUR",
+]
+
+
+def get_available_fx_universes():
+    try:
+        univs = _load_universes()
+        fx = univs.get("G10 FX", []) + univs.get("EM FX", [])
+        return fx if fx else FX_FALLBACK
+    except Exception:
+        return FX_FALLBACK
+
+
+def _empty_figure(title=""):
+    fig = go.Figure()
+    # Provide a subtle baseline trace so graph DOM always has valid trace data
+    fig.add_trace(go.Scatter(
+        x=[1, 2, 3, 5, 10],
+        y=[0.0, 0.0, 0.0, 0.0, 0.0],
+        mode="lines",
+        line=dict(color="rgba(100, 150, 255, 0.3)", dash="dot"),
+        name="Baseline Reference",
+        hoverinfo="skip"
+    ))
+    fig.update_layout(
+        template="plotly_dark",
+        title=title or "QuantLib Model Output",
+        height=320,
+        xaxis_title="Tenor / Horizon (Years)",
+        yaxis_title="Spread / Yield (bps)"
+    )
+    return fig
+
+
+def _data_table(df, table_id=None):
+    df = quantlib_service.normalise_df(df)
+    if df.empty:
+        return dbc.Alert("No rows returned.", color="warning")
+    data = df.to_dict("records")
+    columns = []
+    for col in df.columns:
+        col_def = {"name": str(col), "id": str(col)}
+        if pd.api.types.is_numeric_dtype(df[col]):
+            col_def.update({"type": "numeric", "format": {"specifier": ".4f"}})
+        columns.append(col_def)
+    return dash_table.DataTable(
+        id=table_id,
+        data=data,
+        columns=columns,
+        page_size=20,
+        sort_action="native",
+        filter_action="native",
+        style_table={"overflowX": "auto"},
+        style_cell={
+            "backgroundColor": "rgb(38, 38, 38)",
+            "color": "white",
+            "textAlign": "left",
+            "minWidth": "90px",
+            "maxWidth": "220px",
+            "whiteSpace": "normal",
+        },
+        style_header={"backgroundColor": "rgb(25, 25, 25)", "fontWeight": "bold"},
+    )
+
+
+def _metric_card(label, value, delta=None):
+    body = [html.Div(label, className="text-muted small"), html.H5(value, className="mb-0")]
+    if delta:
+        body.append(html.Div(delta, className="small text-info mt-1"))
+    return dbc.Card(dbc.CardBody(body), className="h-100")
+
+
+def _create_ir_curve_layout():
+    return html.Div(
+        [
+            html.P(
+                "Bootstrap deposit and swap rates into a QuantLib yield curve.",
+                className="text-muted",
+            ),
+            dbc.Row(
+                [
+                    dbc.Col(
+                        [
+                            html.Label("Currency"),
+                            dbc.Select(
+                                id="ql-curve-ccy",
+                                options=[{"label": c, "value": c} for c in ["USD", "HKD", "CNH", "EUR", "SGD"]],
+                                value="USD",
+                            ),
+                        ],
+                        md=3,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Interpolation"),
+                            dbc.Select(
+                                id="ql-curve-interp",
+                                options=[
+                                    {"label": "Log-Linear (recommended)", "value": "Log-Linear (recommended)"},
+                                    {"label": "Linear", "value": "Linear"},
+                                    {"label": "Cubic", "value": "Cubic"},
+                                ],
+                                value="Log-Linear (recommended)",
+                            ),
+                        ],
+                        md=3,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Data Source"),
+                            dbc.RadioItems(
+                                id="ql-curve-data-source",
+                                options=[
+                                    {"label": "Sample Data", "value": "Sample Data"},
+                                    {"label": "Bloomberg Live", "value": "Bloomberg Live"},
+                                    {"label": "Manual Input", "value": "Manual Input"},
+                                ],
+                                value="Manual Input",
+                            ),
+                        ],
+                        md=3,
+                    ),
+                    dbc.Col(
+                        dbc.Button("Build Curve", id="ql-curve-build-btn", color="primary", className="mt-4"),
+                        md=3,
+                    ),
+                ],
+                className="g-3 mb-3",
+            ),
+            dash_table.DataTable(
+                id="ql-curve-manual-table",
+                data=DEFAULT_MANUAL_ROWS,
+                columns=[
+                    {"name": "Tenor", "id": "tenor", "presentation": "input"},
+                    {"name": "Rate (%)", "id": "rate_pct", "type": "numeric"},
+                    {"name": "Instrument", "id": "instrument", "presentation": "dropdown"},
+                ],
+                editable=True,
+                row_deletable=True,
+                page_size=12,
+                dropdown={
+                    "instrument": {
+                        "options": [
+                            {"label": "Deposit", "value": "Deposit"},
+                            {"label": "Swap", "value": "Swap"},
+                        ]
+                    }
+                },
+                style_table={"overflowX": "auto"},
+                style_cell={"backgroundColor": "rgb(38, 38, 38)", "color": "white"},
+                style_header={"backgroundColor": "rgb(25, 25, 25)", "fontWeight": "bold"},
+            ),
+            dcc.Loading(
+                [
+                    html.Div(id="ql-curve-status", className="mt-3"),
+                    html.Div(id="ql-curve-table", className="mt-3"),
+                    html.Div(id="ql-curve-fwd-table", className="mt-3"),
+                    dbc.Row(
+                        [
+                            dbc.Col(dcc.Graph(id="ql-curve-fig-primary"), lg=6),
+                            dbc.Col(dcc.Graph(id="ql-curve-fig-secondary"), lg=6),
+                        ],
+                        className="mt-3",
+                    ),
+                ]
+            ),
+        ]
+    )
+
+
+def _create_fx_scanner_layout():
+    return html.Div(
+        [
+            html.P(
+                "Fetch FX forward points, compute implied yields vs benchmark curves, and identify asymmetric opportunities.",
+                className="text-muted",
+            ),
+            dbc.Row(
+                [
+                    dbc.Col(
+                        [
+                            html.Label("FX Pair"),
+                            dbc.Select(
+                                id="ql-fwd-pair",
+                                options=[{"label": p, "value": p} for p in get_available_fx_universes()],
+                                value="USDCNH",
+                            ),
+                        ],
+                        md=2,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Imply"),
+                            dbc.RadioItems(
+                                id="ql-fwd-imply",
+                                options=[{"label": "Quote", "value": "quote"}, {"label": "Base", "value": "base"}],
+                                value="quote",
+                                inline=True,
+                            ),
+                        ],
+                        md=2,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Show turn types"),
+                            dcc.Dropdown(
+                                id="ql-fwd-turns",
+                                options=[
+                                    {"label": t, "value": t}
+                                    for t in ["Month-End", "Quarter-End", "Year-End", "IMM", "Holiday"]
+                                ],
+                                value=["Month-End", "Quarter-End", "Year-End", "IMM", "Holiday"],
+                                multi=True,
+                            ),
+                        ],
+                        md=3,
+                    ),
+                    dbc.Col(
+                        [html.Label("Spot Shock (%)"), dcc.Slider(id="ql-fwd-spot-shock", min=-10, max=10, step=0.5, value=0)],
+                        md=2,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Base Rate Shock (bps)"),
+                            dcc.Slider(id="ql-fwd-rate-shock", min=-200, max=200, step=10, value=0),
+                        ],
+                        md=3,
+                    ),
+                ],
+                className="g-3 mb-3",
+            ),
+            dbc.Button("Run Forward Scan", id="ql-fwd-scan-btn", color="primary", className="mb-4"),
+            dcc.Loading(
+                [
+                    html.Div(id="ql-fwd-metrics", className="mb-3"),
+                    html.Div(id="ql-fwd-table-container", className="mb-3"),
+                    dbc.Row(
+                        [
+                            dbc.Col(dcc.Graph(id="ql-fwd-fig-comp", figure=_empty_figure("Composite Forward Signal")), lg=6),
+                            dbc.Col(dcc.Graph(id="ql-fwd-fig-yld", figure=_empty_figure("Forward Implied Yield Curve")), lg=6),
+                        ]
+                    ),
+                ]
+            ),
+        ]
+    )
+
+
+def _create_options_pricer_layout():
+    today = _dt.date.today()
+    return html.Div(
+        [
+            dcc.Store(id="ql-store-vol-surface", data={"available": False}),
+            dbc.Tabs(
+                [
+                    dbc.Tab(
+                        label="Vanilla",
+                        tab_id="quantlib-vanilla-option-tab",
+                        id="quantlib-vanilla-option-tab",
+                        children=[
+                            html.Div(
+                                [
+                                    dbc.Row(
+                                        [
+                                            dbc.Col([html.Label("Spot"), dbc.Input(id="ql-opt-spot", type="number", value=7.25, step=0.0001)], md=2),
+                                            dbc.Col([html.Label("Strike"), dbc.Input(id="ql-opt-strike", type="number", value=7.30, step=0.0001)], md=2),
+                                            dbc.Col(
+                                                [
+                                                    html.Label("Type"),
+                                                    dbc.Select(
+                                                        id="ql-opt-type",
+                                                        options=[{"label": "Call", "value": "call"}, {"label": "Put", "value": "put"}],
+                                                        value="call",
+                                                    ),
+                                                ],
+                                                md=2,
+                                            ),
+                                            dbc.Col(
+                                                [
+                                                    html.Label("Exercise"),
+                                                    dbc.Select(
+                                                        id="ql-opt-exercise",
+                                                        options=[
+                                                            {"label": "European", "value": "european"},
+                                                            {"label": "American", "value": "american"},
+                                                        ],
+                                                        value="european",
+                                                    ),
+                                                ],
+                                                md=2,
+                                            ),
+                                            dbc.Col(
+                                                [
+                                                    html.Label("Vol Input"),
+                                                    dbc.Select(
+                                                        id="ql-opt-vol-source",
+                                                        options=[
+                                                            {"label": "Flat Vol", "value": "flat"},
+                                                            {"label": "Stored Surface", "value": "surface"},
+                                                        ],
+                                                        value="flat",
+                                                    ),
+                                                ],
+                                                md=2,
+                                            ),
+                                        ],
+                                        className="g-3 mb-3",
+                                    ),
+                                    dbc.Row(
+                                        [
+                                            dbc.Col(
+                                                [
+                                                    html.Label("Expiry Date"),
+                                                    dcc.DatePickerSingle(
+                                                        id="ql-opt-expiry",
+                                                        date=today + _dt.timedelta(days=90),
+                                                        display_format="YYYY-MM-DD",
+                                                    ),
+                                                ],
+                                                md=2,
+                                            ),
+                                            dbc.Col([html.Label("Volatility (%)"), dbc.Input(id="ql-opt-vol", type="number", value=8.5, step=0.1)], md=2),
+                                            dbc.Col([html.Label("Risk-Free Rate (%)"), dbc.Input(id="ql-opt-rf", type="number", value=5.25, step=0.1)], md=2),
+                                            dbc.Col([html.Label("Div/Foreign Rate (%)"), dbc.Input(id="ql-opt-div", type="number", value=2.5, step=0.1)], md=2),
+                                        ],
+                                        className="g-3 mb-3",
+                                    ),
+                                    dbc.Button("Price Option", id="ql-opt-price-btn", color="primary", className="mb-4"),
+                                    dcc.Loading(html.Div(id="ql-opt-results", className="mb-3")),
+                                ],
+                                className="p-3 border border-top-0 rounded-bottom",
+                            )
+                        ],
+                    ),
+                    dbc.Tab(
+                        label="Vol Surface (BBG)",
+                        tab_id="quantlib-vol-surface-tab",
+                        id="quantlib-vol-surface-tab",
+                        children=[
+                            html.Div(
+                                [
+                                    html.P("Fetch live FX vol surface: ATM plus risk-reversal and butterfly quotes.", className="text-muted"),
+                                    dbc.Row(
+                                        [
+                                            dbc.Col(
+                                                [
+                                                    html.Label("Pair"),
+                                                    dbc.Select(
+                                                        id="ql-vol-pair",
+                                                        options=[{"label": p, "value": p} for p in ["USDCNH", "USDJPY", "EURUSD", "GBPUSD", "USDSGD"]],
+                                                        value="USDCNH",
+                                                    ),
+                                                ],
+                                                md=2,
+                                            ),
+                                            dbc.Col(
+                                                [
+                                                    html.Label("Tenor"),
+                                                    dbc.Select(
+                                                        id="ql-vol-tenor",
+                                                        options=[{"label": t, "value": t} for t in ["1M", "3M", "6M", "1Y"]],
+                                                        value="3M",
+                                                    ),
+                                                ],
+                                                md=2,
+                                            ),
+                                            dbc.Col([html.Label("Spot"), dbc.Input(id="ql-vol-spot", type="number", value=7.25, step=0.0001)], md=2),
+                                            dbc.Col(
+                                                [
+                                                    html.Label("Expiry"),
+                                                    dcc.DatePickerSingle(id="ql-vol-expiry", date=today + _dt.timedelta(days=90), display_format="YYYY-MM-DD"),
+                                                ],
+                                                md=2,
+                                            ),
+                                            dbc.Col([html.Label("RF Rate (%)"), dbc.Input(id="ql-vol-rf", type="number", value=5.25, step=0.1)], md=2),
+                                            dbc.Col([html.Label("Foreign Rate (%)"), dbc.Input(id="ql-vol-div", type="number", value=2.5, step=0.1)], md=2),
+                                        ],
+                                        className="g-3 mb-3",
+                                    ),
+                                    dbc.Checklist(
+                                        id="ql-vol-include-10d",
+                                        options=[{"label": "Include 10-delta wings", "value": "include_10d"}],
+                                        value=["include_10d"],
+                                        switch=True,
+                                        className="mb-3",
+                                    ),
+                                    dbc.Button("Fetch Vol Surface", id="ql-vol-surface-btn", color="primary", className="mb-3"),
+                                    dcc.Loading(html.Div(id="ql-vol-surface-status")),
+                                ],
+                                className="p-3 border border-top-0 rounded-bottom",
+                            )
+                        ],
+                    ),
+                    dbc.Tab(
+                        label="Implied Volatility",
+                        tab_id="quantlib-implied-vol-tab",
+                        id="quantlib-implied-vol-tab",
+                        children=[
+                            html.Div(
+                                [
+                                    dbc.Row(
+                                        [
+                                            dbc.Col([html.Label("Market Price"), dbc.Input(id="ql-iv-price", type="number", value=0.1, step=0.0001)], md=2),
+                                            dbc.Col([html.Label("Spot"), dbc.Input(id="ql-iv-spot", type="number", value=7.25, step=0.0001)], md=2),
+                                            dbc.Col([html.Label("Strike"), dbc.Input(id="ql-iv-strike", type="number", value=7.30, step=0.0001)], md=2),
+                                            dbc.Col(
+                                                [
+                                                    html.Label("Expiry"),
+                                                    dcc.DatePickerSingle(id="ql-iv-expiry", date=today + _dt.timedelta(days=90), display_format="YYYY-MM-DD"),
+                                                ],
+                                                md=2,
+                                            ),
+                                            dbc.Col(
+                                                [
+                                                    html.Label("Option Type"),
+                                                    dbc.Select(
+                                                        id="ql-iv-type",
+                                                        options=[{"label": "Call", "value": "call"}, {"label": "Put", "value": "put"}],
+                                                        value="call",
+                                                    ),
+                                                ],
+                                                md=2,
+                                            ),
+                                            dbc.Col([html.Label("RF Rate (%)"), dbc.Input(id="ql-iv-rf", type="number", value=5.25, step=0.1)], md=2),
+                                        ],
+                                        className="g-3 mb-3",
+                                    ),
+                                    dbc.Button("Solve IV", id="ql-iv-solve-btn", color="primary", className="mb-3"),
+                                    dcc.Loading(html.Div(id="ql-iv-results")),
+                                ],
+                                className="p-3 border border-top-0 rounded-bottom",
+                            )
+                        ],
+                    ),
+                ],
+                id="quantlib-options-tabs",
+                active_tab="quantlib-vanilla-option-tab",
+            ),
+        ]
+    )
+
+
+def _create_cross_pair_layout():
+    return html.Div(
+        [
+            html.P("Run the forward scanner across multiple FX pairs and surface the best opportunities.", className="text-muted"),
+            dbc.Row(
+                [
+                    dbc.Col(
+                        dbc.Textarea(
+                            id="ql-xpair-pairs",
+                            value="USDCNH, USDHKD, USDJPY, USDSGD, USDKRW",
+                            rows=2,
+                        ),
+                        md=9,
+                    ),
+                    dbc.Col(dbc.Button("Run Cross-Pair Scan", id="ql-xpair-scan-btn", color="primary"), md=3),
+                ],
+                className="g-3 mb-3",
+            ),
+            dcc.Loading(
+                [
+                    html.Div(id="ql-xpair-metrics", className="mb-3"),
+                    html.Div(id="ql-xpair-table", className="mb-3"),
+                    dcc.Graph(id="ql-xpair-fig", figure=_empty_figure("Best Carry Spread by Cross-Pair")),
+                ]
+            ),
+        ]
+    )
+
+
+def _create_roll_monitor_layout():
+    return html.Div(
+        [
+            html.P("Compare quoted forwards against realized rolling short-dated tenors over the same settlement window.", className="text-muted"),
+            dbc.Row(
+                [
+                    dbc.Col(
+                        [
+                            html.Label("Pair"),
+                            dbc.Select(id="ql-roll-pair", options=[{"label": p, "value": p} for p in FX_FALLBACK], value="USDCNH"),
+                        ],
+                        md=3,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Target Tenor"),
+                            dbc.Select(id="ql-roll-target", options=[{"label": t, "value": t} for t in ["1W", "2W", "1M", "3M", "6M", "12M"]], value="1W"),
+                        ],
+                        md=3,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Roll Tenor"),
+                            dbc.Select(id="ql-roll-roll", options=[{"label": t, "value": t} for t in ["TN", "ON", "SN", "1W", "1M"]], value="TN"),
+                        ],
+                        md=3,
+                    ),
+                    dbc.Col([html.Label("Lookback"), dcc.Slider(id="ql-roll-lookback", min=90, max=365, step=15, value=180)], md=3),
+                ],
+                className="g-3 mb-3",
+            ),
+            dbc.Button("Compute Roll Analysis", id="ql-roll-run-btn", color="primary", className="mb-3"),
+            dcc.Loading(
+                [
+                    html.Div(id="ql-roll-summary", className="mb-3"),
+                    html.Div(id="ql-roll-metrics", className="mb-3"),
+                    html.Div(id="ql-roll-table", className="mb-3"),
+                    dbc.Row(
+                        [
+                            dbc.Col(dcc.Graph(id="ql-roll-diff-fig", figure=_empty_figure("Quoted vs Realized Roll Differential (bps)")), lg=6),
+                            dbc.Col(dcc.Graph(id="ql-roll-multi-fig", figure=_empty_figure("Multi-Tenor Roll Comparison")), lg=6),
+                        ]
+                    ),
+                ]
+            ),
+        ]
+    )
+
+
+def _create_turn_analyzer_layout():
+    today = _dt.date.today()
+    return html.Div(
+        [
+            html.P(
+                "LSEG Workspace FWDS / Adfin Turn-Impact & Broken-Date Forward Calculator with historical similar-turn prediction and manual override management.",
+                className="text-muted",
+            ),
+            dbc.Row(
+                [
+                    dbc.Col(
+                        [
+                            html.Label("FX Pair"),
+                            dbc.Select(
+                                id="ql-turn-pair",
+                                options=[{"label": p, "value": p} for p in get_available_fx_universes()],
+                                value="USDJPY",
+                            ),
+                        ],
+                        md=2,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Lookahead (Days)"),
+                            dbc.Input(id="ql-turn-lookahead", type="number", value=120, min=15, max=365, step=15),
+                        ],
+                        md=2,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Schedule Mode"),
+                            dbc.Select(
+                                id="ql-turn-schedule-mode",
+                                options=[
+                                    {"label": "Calendar Days (Daily)", "value": "calendar"},
+                                    {"label": "Joint Value Dates (LSEG FWDS)", "value": "value_dates"},
+                                ],
+                                value="calendar",
+                            ),
+                        ],
+                        md=3,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("Broken Settlement Date"),
+                            dcc.DatePickerSingle(
+                                id="ql-turn-broken-date",
+                                date=today + _dt.timedelta(days=45),
+                                display_format="YYYY-MM-DD",
+                            ),
+                        ],
+                        md=3,
+                    ),
+                    dbc.Col(
+                        dbc.Button("Analyze Turns & Ladder", id="ql-turn-run-btn", color="primary", className="mt-4 w-100"),
+                        md=2,
+                    ),
+                ],
+                className="g-3 mb-3",
+            ),
+            dbc.Card(
+                dbc.CardBody(
+                    [
+                        html.H6("Manual Turn Override Editor (Persists to config/turn_overrides.json)", className="text-info mb-2"),
+                        dbc.Row(
+                            [
+                                dbc.Col(
+                                    [
+                                        html.Label("Override Scope"),
+                                        dbc.Select(
+                                            id="ql-turn-override-mode",
+                                            options=[
+                                                {"label": "Specific Turn Start Date (YYYY-MM-DD)", "value": "date"},
+                                                {"label": "Recurring Turn Signature (e.g. Year-End)", "value": "signature"},
+                                            ],
+                                            value="signature",
+                                        ),
+                                    ],
+                                    md=3,
+                                ),
+                                dbc.Col(
+                                    [
+                                        html.Label("Date or Signature Key"),
+                                        dbc.Input(id="ql-turn-override-key", type="text", placeholder="e.g. Year-End or 2026-12-30", value="Year-End"),
+                                    ],
+                                    md=3,
+                                ),
+                                dbc.Col(
+                                    [
+                                        html.Label("Jump Rate (bps)"),
+                                        dbc.Input(id="ql-turn-override-bps", type="number", value=-150.0, step=5.0),
+                                    ],
+                                    md=2,
+                                ),
+                                dbc.Col(
+                                    [
+                                        html.Label("Note"),
+                                        dbc.Input(id="ql-turn-override-note", type="text", placeholder="Desk view / repo squeeze"),
+                                    ],
+                                    md=2,
+                                ),
+                                dbc.Col(
+                                    html.Div(
+                                        [
+                                            dbc.Button("Save Override", id="ql-turn-save-btn", color="success", size="sm", className="me-2 mt-4"),
+                                            dbc.Button("Clear", id="ql-turn-clear-btn", color="outline-danger", size="sm", className="mt-4"),
+                                        ]
+                                    ),
+                                    md=2,
+                                ),
+                            ],
+                            className="g-2",
+                        ),
+                    ]
+                ),
+                className="mb-3",
+            ),
+            dcc.Loading(
+                [
+                    html.Div(id="ql-turn-status", className="mb-3"),
+                    html.Div(id="ql-turn-broken-metrics", className="mb-3"),
+                    dbc.Row(
+                        [
+                            dbc.Col(dcc.Graph(id="ql-turn-fig-ladder", figure=_empty_figure("Day-by-Day FX Points Ladder (Smooth vs Turn-Adjusted)")), lg=7),
+                            dbc.Col(dcc.Graph(id="ql-turn-fig-turns", figure=_empty_figure("Upcoming Turn Jump Rates (bps) & Analog Range")), lg=5),
+                        ],
+                        className="mb-3",
+                    ),
+                    html.H5("Upcoming Market-Specific Turns (Predicted & Overridden)", className="mt-2"),
+                    html.Div(id="ql-turn-upcoming-table", className="mb-3"),
+                    html.H5("Historical Similar-Turn Analogs (TN/ON Realized Jumps)", className="mt-2"),
+                    html.Div(id="ql-turn-analogs-table", className="mb-3"),
+                ]
+            ),
+        ]
+    )
+
+
+def layout():
+    return dbc.Container(
+        [
+            html.H2("QuantLib Pricer", className="mb-2 text-primary"),
+            html.P("Interest rate curves, FX forward analytics, and options pricing powered by real QuantLib backends.", className="text-muted"),
+            dbc.Tabs(
+                [
+                    dbc.Tab(label="IR Curves", tab_id="quantlib-ir-curves-tab", id="quantlib-ir-curves-tab", children=[html.Div(_create_ir_curve_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                    dbc.Tab(label="FX Forward Scanner", tab_id="quantlib-fx-forward-tab", id="quantlib-fx-forward-tab", children=[html.Div(_create_fx_scanner_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                    dbc.Tab(label="Turn & Broken-Date (FWDS)", tab_id="quantlib-turn-analyzer-tab", id="quantlib-turn-analyzer-tab", children=[html.Div(_create_turn_analyzer_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                    dbc.Tab(label="Options Pricer", tab_id="quantlib-options-tab", id="quantlib-options-tab", children=[html.Div(_create_options_pricer_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                    dbc.Tab(label="Cross-Pair Scanner", tab_id="quantlib-cross-pair-tab", id="quantlib-cross-pair-tab", children=[html.Div(_create_cross_pair_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                    dbc.Tab(label="Roll Monitor", tab_id="quantlib-roll-monitor-tab", id="quantlib-roll-monitor-tab", children=[html.Div(_create_roll_monitor_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+                ],
+                id="quantlib-tabs",
+                active_tab="quantlib-options-tab",
+            ),
+        ],
+        fluid=True,
+        className="mt-4",
+    )
+
+
+@callback(
+    Output("ql-opt-spot", "value"),
+    Input("ql-fwd-pair", "value"),
+)
+def update_options_pricer_spot(pair):
+    spot = quantlib_service.get_latest_spot(pair)
+    return spot if spot is not None else dash.no_update
+
+
+@callback(
+    Output("ql-curve-status", "children"),
+    Output("ql-curve-table", "children"),
+    Output("ql-curve-fwd-table", "children"),
+    Output("ql-curve-fig-primary", "figure"),
+    Output("ql-curve-fig-secondary", "figure"),
+    Input("ql-curve-build-btn", "n_clicks"),
+    State("ql-curve-ccy", "value"),
+    State("ql-curve-interp", "value"),
+    State("ql-curve-data-source", "value"),
+    State("ql-curve-manual-table", "data"),
+    prevent_initial_call=False,
+)
+def run_curve_builder(n_clicks, ccy, interp_label, data_source, manual_rows):
+    try:
+        res = quantlib_service.build_curve(ccy, interp_label, data_source, manual_rows)
+        if not res.get("success"):
+            return dbc.Alert(f"Curve build error: {res.get('msg')}", color="danger"), no_update, no_update, no_update, no_update
+        fig_primary = res.get("fig_primary") or _empty_figure()
+        fig_secondary = res.get("fig_secondary") or _empty_figure(res.get("secondary_note", ""))
+        apply_plotly_theme(fig_primary)
+        apply_plotly_theme(fig_secondary)
+        forward_df = res.get("forward_df")
+        forward_table = html.Div()
+        if forward_df is not None and not forward_df.empty:
+            forward_table = html.Div([html.H5("Forward Rate Matrix"), _data_table(forward_df, "ql-curve-fwd-output-table")])
+        return (
+            dbc.Alert(res.get("status"), color=res.get("status_kind", "info")),
+            _data_table(res.get("curve_df"), "ql-curve-output-table"),
+            forward_table,
+            fig_primary,
+            fig_secondary,
+        )
+    except Exception as exc:
+        return dbc.Alert(f"Curve build error: {exc}", color="danger"), no_update, no_update, no_update, no_update
+
+
+@callback(
+    Output("ql-fwd-metrics", "children"),
+    Output("ql-fwd-table-container", "children"),
+    Output("ql-fwd-fig-comp", "figure"),
+    Output("ql-fwd-fig-yld", "figure"),
+    Input("ql-fwd-scan-btn", "n_clicks"),
+    State("ql-fwd-pair", "value"),
+    State("ql-fwd-imply", "value"),
+    State("ql-fwd-turns", "value"),
+    State("ql-fwd-spot-shock", "value"),
+    State("ql-fwd-rate-shock", "value"),
+    prevent_initial_call=True,
+)
+def run_fwd_scan(n_clicks, pair, imply, turns, spot_shock, rate_shock):
+    try:
+        res = quantlib_service.run_forward_scan(pair, imply, turns, spot_shock, rate_shock)
+        if not res.get("success"):
+            return dbc.Alert(res.get("msg", "Forward scan failed."), color="warning"), no_update, no_update, no_update
+        metrics = dbc.Row(
+            [
+                dbc.Col(_metric_card("Spot", f"{res['spot']:.4f}"), md=3),
+                dbc.Col(_metric_card("Base", res["base_info"]), md=3),
+                dbc.Col(_metric_card("Quote", res["quote_info"]), md=3),
+                dbc.Col(_metric_card("Best Carry", f"{res['best_carry'][0]} ({res['best_carry'][1]:.2f}%)"), md=3),
+            ],
+            className="g-3",
+        )
+        if res.get("turn_banner"):
+            metrics = html.Div([metrics, dbc.Alert(res["turn_banner"], color="info", className="mt-3")])
+        fig_comp = res.get("fig_comp") or _empty_figure("Composite signal")
+        fig_yld = res.get("fig_yld") or _empty_figure("Implied yield")
+        apply_plotly_theme(fig_comp)
+        apply_plotly_theme(fig_yld)
+        table = html.Div([_data_table(res.get("table_df"), "ql-fwd-output-table"), html.Small(res.get("sn_caption", ""), className="text-muted")])
+        return metrics, table, fig_comp, fig_yld
+    except Exception as exc:
+        return dbc.Alert(f"Scanner error: {exc}", color="danger"), no_update, no_update, no_update
+
+
+@callback(
+    Output("ql-opt-results", "children"),
+    Input("ql-opt-price-btn", "n_clicks"),
+    State("ql-opt-spot", "value"),
+    State("ql-opt-strike", "value"),
+    State("ql-opt-type", "value"),
+    State("ql-opt-exercise", "value"),
+    State("ql-opt-expiry", "date"),
+    State("ql-opt-vol", "value"),
+    State("ql-opt-rf", "value"),
+    State("ql-opt-div", "value"),
+    State("ql-opt-vol-source", "value"),
+    State("ql-store-vol-surface", "data"),
+    prevent_initial_call=False,
+)
+def run_options_pricer(n_clicks, spot, strike, opt_type, exercise, expiry, vol, rf, div, vol_source, surface_data):
+    try:
+        if not spot or float(spot) <= 0:
+            return dbc.Alert("Spot price must be strictly positive (> 0).", color="warning")
+        if not strike or float(strike) <= 0:
+            return dbc.Alert("Strike price must be strictly positive (> 0).", color="warning")
+        if vol is not None and float(vol) <= 0:
+            return dbc.Alert("Volatility must be strictly positive (> 0).", color="warning")
+        from datetime import date
+        if expiry:
+            exp_d = date.fromisoformat(str(expiry)[:10])
+            if exp_d <= date.today():
+                return dbc.Alert("Option expiry date must be strictly after valuation date (today).", color="warning")
+        service_res = quantlib_service.price_vanilla_option(
+            spot, strike, opt_type, exercise, expiry, vol, rf, div, vol_source, surface_data
+        )
+        if not service_res.get("success"):
+            return dbc.Alert(service_res.get("msg", "Pricing failed."), color=service_res.get("kind", "danger"))
+        result = service_res.get("result") or {}
+        return dbc.Row(
+            [
+                dbc.Col(_metric_card("Price", f"{result.get('price', 0):.4f}"), md=2),
+                dbc.Col(_metric_card("Delta", f"{result.get('delta', 0):.4f}"), md=2),
+                dbc.Col(_metric_card("Gamma", f"{result.get('gamma', 0):.6f}"), md=2),
+                dbc.Col(_metric_card("Theta (daily)", f"{result.get('theta', 0):.4f}"), md=2),
+                dbc.Col(_metric_card("Vega", f"{result.get('vega', 0):.4f}"), md=2),
+            ],
+            className="g-3",
+        )
+    except Exception as exc:
+        return dbc.Alert(f"Pricing error: {exc}", color="danger")
+
+
+@callback(
+    Output("ql-vol-surface-status", "children"),
+    Output("ql-store-vol-surface", "data"),
+    Input("ql-vol-surface-btn", "n_clicks"),
+    State("ql-vol-pair", "value"),
+    State("ql-vol-tenor", "value"),
+    State("ql-vol-spot", "value"),
+    State("ql-vol-expiry", "date"),
+    State("ql-vol-rf", "value"),
+    State("ql-vol-div", "value"),
+    State("ql-vol-include-10d", "value"),
+    prevent_initial_call=False,
+)
+def fetch_vol_surface(n_clicks, pair, tenor, spot, expiry, rf, div, include_10d):
+    try:
+        data = quantlib_service.fetch_vol_surface(pair, tenor, spot, expiry, rf, div, include_10d)
+        return dbc.Alert(f"Vol surface built for {pair} {tenor}. It is available to the vanilla pricer.", color="success"), data
+    except Exception as exc:
+        return dbc.Alert(f"Vol surface error: {exc}", color="danger"), {"available": False}
+
+
+@callback(
+    Output("ql-iv-results", "children"),
+    Input("ql-iv-solve-btn", "n_clicks"),
+    State("ql-iv-price", "value"),
+    State("ql-iv-spot", "value"),
+    State("ql-iv-strike", "value"),
+    State("ql-iv-expiry", "date"),
+    State("ql-iv-type", "value"),
+    State("ql-iv-rf", "value"),
+    prevent_initial_call=False,
+)
+def solve_implied_vol(n_clicks, market_price, spot, strike, expiry, opt_type, rf):
+    try:
+        if not market_price or float(market_price) <= 0:
+            return dbc.Alert("Market option price must be strictly positive (> 0) to solve IV.", color="warning")
+        if not spot or float(spot) <= 0:
+            return dbc.Alert("Spot price must be strictly positive (> 0).", color="warning")
+        if not strike or float(strike) <= 0:
+            return dbc.Alert("Strike price must be strictly positive (> 0).", color="warning")
+        res = quantlib_service.solve_implied_vol(market_price, spot, strike, expiry, opt_type, rf)
+        if not res.get("success"):
+            return dbc.Alert(res.get("msg", "IV solve failed."), color=res.get("kind", "danger"))
+        return dbc.Alert(f"Implied Volatility: {res['iv'] * 100:.3f}%", color="success")
+    except Exception as exc:
+        return dbc.Alert(f"IV solve error: {exc}", color="danger")
+
+
+@callback(
+    Output("ql-xpair-metrics", "children"),
+    Output("ql-xpair-table", "children"),
+    Output("ql-xpair-fig", "figure"),
+    Input("ql-xpair-scan-btn", "n_clicks"),
+    State("ql-xpair-pairs", "value"),
+    prevent_initial_call=True,
+)
+def run_cross_pair_callback(n_clicks, pairs_text):
+    try:
+        res = quantlib_service.run_cross_pair_scan_backend(pairs_text)
+        if not res.get("success"):
+            return dbc.Alert(res.get("msg"), color="warning"), no_update, no_update
+        df = res["df"]
+        best_carry_value = ""
+        if res.get("best_carry_value") is not None:
+            best_carry_value = f"{res['best_carry_value']:.2f}%"
+        metrics = dbc.Row(
+            [
+                dbc.Col(_metric_card("Pairs Scanned", str(res["pairs_scanned"])), md=3),
+                dbc.Col(_metric_card("Pairs with BUY Signals", str(res["buy_count"])), md=3),
+                dbc.Col(_metric_card("Best Carry Pair", res.get("best_carry_pair", ""), best_carry_value), md=3),
+            ],
+            className="g-3",
+        )
+        fig = _empty_figure("Best Carry Spread by Pair")
+        if {"Pair", "Best Carry (%)"} <= set(df.columns):
+            valid = df.dropna(subset=["Best Carry (%)"])
+            fig = go.Figure(
+                go.Bar(
+                    x=valid["Pair"],
+                    y=valid["Best Carry (%)"],
+                    marker_color=["#00c853" if float(v) > 0 else "#ff1744" for v in valid["Best Carry (%)"]],
+                )
+            )
+            fig.update_layout(title="Best Carry Spread by Pair", yaxis_title="Carry Spread (%)", height=350)
+            apply_plotly_theme(fig)
+        return metrics, _data_table(df, "ql-xpair-output-table"), fig
+    except Exception as exc:
+        return dbc.Alert(f"Cross-pair scan error: {exc}", color="danger"), no_update, no_update
+
+
+@callback(
+    Output("ql-roll-summary", "children"),
+    Output("ql-roll-metrics", "children"),
+    Output("ql-roll-table", "children"),
+    Output("ql-roll-diff-fig", "figure"),
+    Output("ql-roll-multi-fig", "figure"),
+    Input("ql-roll-run-btn", "n_clicks"),
+    State("ql-roll-pair", "value"),
+    State("ql-roll-target", "value"),
+    State("ql-roll-roll", "value"),
+    State("ql-roll-lookback", "value"),
+    prevent_initial_call=True,
+)
+def run_roll_monitor(n_clicks, pair, target, roll, lookback):
+    try:
+        import importlib
+        import src.strategies.fwdscanner as _fwd_mod
+        importlib.reload(_fwd_mod)
+        import src.analytics.engines.roll_monitor_engine as _rme_mod
+        importlib.reload(_rme_mod)
+        import src.analytics.engines.quantlib_dash_engine as _qe_mod
+        importlib.reload(_qe_mod)
+        res = _qe_mod.run_roll_monitor_backend(pair, target, roll, lookback)
+        if not res.get("success"):
+            return dbc.Alert(res.get("msg", "Roll monitor failed."), color="warning"), no_update, no_update, no_update, no_update
+        summary = dbc.Alert(
+            f"Spot: {res['spot']:.4f} | {res['quote_ccy']} | Target: {target} | Roll: {roll} | "
+            f"Obs: {len(res['df_complete'])} | Period: spot -> spot+{res['period_days']}d",
+            color="info",
+        )
+        last = res.get("last_metrics") or {}
+        metrics = dbc.Row(
+            [
+                dbc.Col(_metric_card("Latest Quoted Pts", f"{last.get('quoted_pts', 0):.2f}"), md=3),
+                dbc.Col(_metric_card("Latest Realized Pts", f"{last.get('realized_pts', 0):.2f}"), md=3),
+                dbc.Col(_metric_card("Diff (bps)", f"{last.get('diff_bps', 0):.1f}"), md=3),
+                dbc.Col(_metric_card("Roll Adv (pts)", f"{last.get('roll_adv', 0):.2f}"), md=3),
+            ],
+            className="g-3",
+        )
+        df_complete = res.get("df_complete")
+        fig_diff = _empty_figure(f"{pair} {target} Diff (bps)")
+        if "Diff (bps)" in df_complete.columns and not df_complete.empty:
+            fig_diff = go.Figure(go.Bar(y=df_complete["Diff (bps)"], marker_color=["#00c853" if v > 0 else "#ff1744" for v in df_complete["Diff (bps)"]]))
+            fig_diff.add_hline(y=0, line_dash="dot", line_color="grey")
+            fig_diff.update_layout(title=f"{pair} {target} Diff (bps)", yaxis_title="Diff (bps)", height=320)
+            apply_plotly_theme(fig_diff)
+
+        fig_multi = _empty_figure("Multi-tenor roll comparison")
+        multi = res.get("multi") or {}
+        if multi.get("success"):
+            df_multi = multi.get("df_multi")
+            if {"Quoted Prem (%)", "Realized Prem (%)"} <= set(df_multi.columns):
+                x_col = "Tenor" if "Tenor" in df_multi.columns else df_multi.columns[0]
+                fig_multi = go.Figure()
+                fig_multi.add_bar(x=df_multi[x_col], y=df_multi["Quoted Prem (%)"], name="Quoted Premium")
+                fig_multi.add_bar(x=df_multi[x_col], y=df_multi["Realized Prem (%)"], name=f"Realized via {roll}")
+                fig_multi.update_layout(title=f"{pair} Quoted vs Realized Premium by Tenor", barmode="group", height=320)
+                apply_plotly_theme(fig_multi)
+
+        return summary, metrics, _data_table(res.get("df_latest"), "ql-roll-output-table"), fig_diff, fig_multi
+    except Exception as exc:
+        return dbc.Alert(f"Roll monitor error: {exc}", color="danger"), no_update, no_update, no_update, no_update
+
+
+@callback(
+    Output("ql-turn-status", "children"),
+    Output("ql-turn-broken-metrics", "children"),
+    Output("ql-turn-fig-ladder", "figure"),
+    Output("ql-turn-fig-turns", "figure"),
+    Output("ql-turn-upcoming-table", "children"),
+    Output("ql-turn-analogs-table", "children"),
+    Input("ql-turn-run-btn", "n_clicks"),
+    Input("ql-turn-save-btn", "n_clicks"),
+    Input("ql-turn-clear-btn", "n_clicks"),
+    State("ql-turn-pair", "value"),
+    State("ql-turn-lookahead", "value"),
+    State("ql-turn-schedule-mode", "value"),
+    State("ql-turn-broken-date", "date"),
+    State("ql-turn-override-mode", "value"),
+    State("ql-turn-override-key", "value"),
+    State("ql-turn-override-bps", "value"),
+    State("ql-turn-override-note", "value"),
+    prevent_initial_call=True,
+)
+def run_or_update_turn_analyzer(
+    run_clicks,
+    save_clicks,
+    clear_clicks,
+    pair,
+    lookahead,
+    schedule_mode,
+    broken_date,
+    override_mode,
+    override_key,
+    override_bps,
+    override_note,
+):
+    try:
+        ctx = dash.callback_context
+        trig_id = ctx.triggered[0]["prop_id"].split(".")[0] if ctx.triggered else "ql-turn-run-btn"
+        status_banner = None
+
+        if trig_id == "ql-turn-save-btn":
+            op_res = quantlib_service.save_turn_override_backend(
+                pair=pair,
+                key=override_key,
+                jump_rate_bps=override_bps,
+                mode=override_mode,
+                note=override_note,
+            )
+            status_banner = dbc.Alert(op_res.get("msg"), color="success" if op_res.get("success") else "warning")
+        elif trig_id == "ql-turn-clear-btn":
+            op_res = quantlib_service.clear_turn_override_backend(
+                pair=pair,
+                key=override_key,
+                mode=override_mode,
+            )
+            status_banner = dbc.Alert(op_res.get("msg"), color="info" if op_res.get("success") else "warning")
+
+        res = quantlib_service.run_turn_analyzer_backend(
+            pair=pair,
+            lookahead_days=lookahead,
+            schedule_mode=schedule_mode,
+            broken_date=broken_date,
+        )
+        if not res.get("success"):
+            return dbc.Alert(res.get("msg", "Turn analysis failed."), color="danger"), no_update, no_update, no_update, no_update, no_update
+
+        if status_banner is None:
+            status_banner = dbc.Alert(
+                f"LSEG FWDS Turn & Broken-Date Analysis for {res['pair']} | Spot: {res['spot']:.4f} | Spot Value Date: {res['val_date']}",
+                color="info",
+            )
+
+        brk = res.get("broken_res") or {}
+        broken_metrics = dbc.Row(
+            [
+                dbc.Col(_metric_card("Broken Date", str(brk.get("broken_date", "")), f"Pillars: {brk.get('near_pillar_date')} -> {brk.get('far_pillar_date')}"), md=3),
+                dbc.Col(_metric_card("Turn-Adjusted Points", f"{brk.get('forward_points', 0):.4f} pips", f"Outright: {brk.get('outright_forward', 0):.5f}"), md=3),
+                dbc.Col(_metric_card("Smooth Points (ex-turn)", f"{brk.get('naive_linear_points', 0):.4f} pips", f"Smooth Slope: {brk.get('smooth_daily_slope', 0):.4f} pts/d"), md=3),
+                dbc.Col(_metric_card("Turn Impact Adjustment", f"{brk.get('turn_adjustment_points', 0):+.4f} pips", f"Turns Spanned: {brk.get('turns_spanned', 0)}"), md=3),
+            ],
+            className="g-3",
+        )
+
+        fig_ladder = res.get("fig_ladder") or _empty_figure("Day-by-Day FX Points Ladder")
+        fig_turns = res.get("fig_turns") or _empty_figure("Upcoming Turn Jump Rates")
+        apply_plotly_theme(fig_ladder)
+        apply_plotly_theme(fig_turns)
+
+        df_turns = res.get("df_turns")
+        df_analogs = res.get("df_analogs")
+        turns_table = _data_table(df_turns, "ql-turn-upcoming-datatable")
+        analogs_table = (
+            _data_table(df_analogs, "ql-turn-analogs-datatable")
+            if df_analogs is not None and not df_analogs.empty
+            else dbc.Alert("No historical TN/ON series found in local store for this pair — using calibrated market-specific priors.", color="secondary")
+        )
+
+        return status_banner, broken_metrics, fig_ladder, fig_turns, turns_table, analogs_table
+    except Exception as exc:
+        return dbc.Alert(f"Turn analyzer error: {exc}", color="danger"), no_update, no_update, no_update, no_update, no_update
