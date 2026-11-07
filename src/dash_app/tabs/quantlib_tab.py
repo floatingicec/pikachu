@@ -1034,8 +1034,11 @@ def run_or_update_turn_analyzer(
     override_note,
 ):
     try:
-        ctx = dash.callback_context
-        trig_id = ctx.triggered[0]["prop_id"].split(".")[0] if ctx.triggered else "ql-turn-run-btn"
+        try:
+            ctx = dash.callback_context
+            trig_id = ctx.triggered[0]["prop_id"].split(".")[0] if ctx and ctx.triggered else "ql-turn-run-btn"
+        except Exception:
+            trig_id = "ql-turn-run-btn"
         status_banner = None
 
         if trig_id == "ql-turn-save-btn":

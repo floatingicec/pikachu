@@ -782,6 +782,7 @@ class FXForwardPricer:
             "current_slope_daily": float(current_slope),
             "total_turn_jump": float(total_turn_jump),
             "meetings_applied": applied_meetings,
+            "meetings_straddling": straddling_meetings,
             "turns_applied": applied_turns,
             "turns_straddling": straddling_turns,
         }
