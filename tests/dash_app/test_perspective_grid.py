@@ -3,6 +3,7 @@ import datetime as dt
 import io
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import dash_bootstrap_components as dbc
 import numpy as np
@@ -19,6 +20,7 @@ from src.dash_app.components.perspective_grid import (
     infer_perspective_config,
 )
 from src.dash_app.tabs import quantlib_tab
+from src.dash_app.tabs.backtest_tab import build_trade_ledger_table
 
 
 def test_dataframe_to_arrow_b64_roundtrip():
@@ -291,3 +293,51 @@ def test_quantlib_turn_analyzer_returns_perspective_grids():
     assert isinstance(ladder_table, PerspectiveGridContainer)
     assert len(turns_table.data) >= 1
     assert len(ladder_table.data) == 91
+
+
+def test_backtest_trade_ledger_uses_perspective_grid():
+    trades_df = pd.DataFrame(
+        {
+            "Entry Date": ["2026-01-15", "2026-02-10"],
+            "Exit Date": ["2026-01-30", "2026-02-25"],
+            "Direction": ["LONG", "SHORT"],
+            "Position Sizing ($)": [100000.0, 100000.0],
+            "Trade PnL ($)": [1850.25, -620.50],
+            "Cumulative PnL ($)": [1850.25, 1229.75],
+            "Return (%)": [0.0185, -0.0062],
+        }
+    )
+    dummy_res = SimpleNamespace(trades=trades_df)
+    comp = build_trade_ledger_table(dummy_res, symbol="USDJPY")
+    assert isinstance(comp, PerspectiveGridContainer)
+    assert len(comp.data) == 2
+
+    # Numeric PnL and Return values must remain true numbers (not formatted strings)
+    assert isinstance(comp.data[0]["Position Sizing ($)"], (int, float))
+    assert isinstance(comp.data[0]["Trade PnL ($)"], (int, float))
+    assert isinstance(comp.data[0]["Cumulative PnL ($)"], (int, float))
+    assert isinstance(comp.data[0]["Return (%)"], (int, float))
+    assert comp.data[0]["Trade PnL ($)"] == pytest.approx(1850.25)
+    assert comp.data[1]["Trade PnL ($)"] == pytest.approx(-620.50)
+    assert comp.data[0]["Cumulative PnL ($)"] == pytest.approx(1850.25)
+    assert comp.data[1]["Cumulative PnL ($)"] == pytest.approx(1229.75)
+    assert comp.data[0]["Return (%)"] == pytest.approx(1.85)
+    assert comp.data[1]["Return (%)"] == pytest.approx(-0.62)
+
+    assert getattr(comp, "data-table-id") == "backtest-trade-ledger-table"
+    cfg = json.loads(getattr(comp, "data-psp-config"))
+    assert cfg["group_by"] == ["Direction"]
+    assert cfg["plugin_config"]["columns"]["Trade PnL ($)"]["number_fg_mode"] == "bar"
+    assert cfg["plugin_config"]["columns"]["Return (%)"]["number_fg_mode"] == "bar"
+
+
+def test_backtest_trade_ledger_empty_returns_alert():
+    empty_res = SimpleNamespace(trades=pd.DataFrame())
+    alert_empty = build_trade_ledger_table(empty_res, symbol="USDJPY")
+    assert isinstance(alert_empty, dbc.Alert)
+    assert alert_empty.color == "secondary"
+
+    none_res = SimpleNamespace(trades=None)
+    alert_none = build_trade_ledger_table(none_res, symbol="USDJPY")
+    assert isinstance(alert_none, dbc.Alert)
+    assert alert_none.color == "secondary"
