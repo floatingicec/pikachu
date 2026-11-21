@@ -2,6 +2,7 @@ import base64
 import datetime as dt
 import io
 import json
+from pathlib import Path
 
 import dash_bootstrap_components as dbc
 import numpy as np
@@ -198,3 +199,40 @@ def test_create_perspective_grid_nullable_extension_dtypes_and_deterministic_id(
     serialized_json = json.dumps(grid1, cls=plotly.utils.PlotlyJSONEncoder, allow_nan=False)
     parsed = json.loads(serialized_json)
     assert parsed["props"]["data-table-id"] == table_id
+
+
+def test_perspective_assets_exist_and_contain_arrow_loader():
+    root = Path(__file__).resolve().parents[2]
+    js_path = root / "assets" / "perspective_bridge.js"
+    css_path = root / "assets" / "perspective_theme.css"
+    assert js_path.exists()
+    assert css_path.exists()
+
+    js_code = js_path.read_text(encoding="utf-8")
+    assert "data-arrow-b64" in js_code
+    assert "perspective-viewer" in js_code
+    assert "MutationObserver" in js_code
+    # Offline / air-gapped resilience & memory-safe updates
+    assert "psp-offline-badge" in js_code
+    assert "Offline: Fallback Grid" in js_code
+    assert ".psp-fallback-slot" in js_code
+    assert ".delete()" in js_code
+    assert "data-psp-config" in js_code
+
+
+def test_perspective_theme_css_contains_dark_terminal_selectors():
+    root = Path(__file__).resolve().parents[2]
+    css_path = root / "assets" / "perspective_theme.css"
+    assert css_path.exists()
+
+    css_code = css_path.read_text(encoding="utf-8")
+    for selector in (
+        ".psp-grid-container",
+        ".psp-toolbar",
+        ".psp-mode-btn",
+        ".psp-viewer-slot perspective-viewer",
+        ".psp-offline-badge",
+    ):
+        assert selector in css_code
+    assert "#12161f" in css_code
+    assert "#263042" in css_code

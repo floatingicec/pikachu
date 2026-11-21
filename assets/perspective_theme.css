@@ -1,0 +1,45 @@
+/* Institutional Dark Terminal Styling for J.P. Morgan / FINOS Perspective Containers */
+.psp-grid-container {
+    border: 1px solid #263042;
+    border-radius: 6px;
+    background: #12161f;
+    overflow: hidden;
+}
+
+.psp-toolbar {
+    background: linear-gradient(90deg, rgba(18, 24, 36, 0.98), rgba(24, 32, 48, 0.98));
+    border-bottom: 1px solid #263042;
+}
+
+.psp-mode-btn {
+    font-size: 11px !important;
+    line-height: 1.4 !important;
+}
+
+.psp-mode-btn.disabled,
+.psp-mode-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
+.psp-offline-badge {
+    font-family: "JetBrains Mono", Consolas, monospace;
+    font-size: 10px;
+    letter-spacing: 0.02em;
+    border: 1px solid #39465e;
+    background-color: #1c2433 !important;
+    color: #9fb0c8;
+}
+
+.psp-viewer-slot perspective-viewer {
+    width: 100%;
+    height: 100%;
+    --plugin--background: #12161f;
+    font-family: "JetBrains Mono", Consolas, monospace;
+    font-size: 12px;
+}
+
+.psp-fallback-slot {
+    background: #12161f;
+}
