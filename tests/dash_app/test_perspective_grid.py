@@ -4,6 +4,7 @@ import io
 import json
 
 import dash_bootstrap_components as dbc
+import numpy as np
 import pandas as pd
 import plotly.utils
 import pyarrow as pa
@@ -119,3 +120,81 @@ def test_create_perspective_grid_handles_empty_and_styler_inputs():
     assert isinstance(styler_grid, PerspectiveGridContainer)
     assert len(styler_grid.data) == 2
     assert styler_grid.data[0]["Pair"] == "USDJPY"
+
+
+def test_infer_perspective_config_filters_non_finite_floats_and_emits_strict_json():
+    df = pd.DataFrame(
+        {
+            "Pair": ["USDJPY", "EURUSD", "GBPUSD"],
+            "Carry Spread": [np.inf, -np.inf, np.nan],
+            "Z-Score (1Y)": [1.5, np.inf, -2.5],
+        }
+    )
+    cfg = infer_perspective_config(df)
+    assert cfg["plugin_config"]["columns"]["Carry Spread"]["fg_gradient"] == 10.0
+    assert cfg["plugin_config"]["columns"]["Z-Score (1Y)"]["bg_gradient"] == 2.5
+    strict_cfg_json = json.dumps(cfg, allow_nan=False)
+    assert "Infinity" not in strict_cfg_json and "NaN" not in strict_cfg_json
+
+    grid = create_perspective_grid(df, table_id="nonfinite-grid")
+    assert isinstance(grid, PerspectiveGridContainer)
+    parsed_cfg = json.loads(getattr(grid, "data-psp-config"))
+    assert parsed_cfg["plugin_config"]["columns"]["Carry Spread"]["fg_gradient"] == 10.0
+    assert grid.data[0]["Carry Spread"] is None
+    assert grid.data[1]["Carry Spread"] is None
+    assert grid.data[2]["Carry Spread"] is None
+
+
+def test_arrow_preserves_datetime_timestamps_and_date_strings():
+    df = pd.DataFrame(
+        {
+            "Trade Time": pd.Series(
+                [dt.datetime(2026, 11, 23, 14, 30, 45), None],
+                dtype=object,
+            ),
+            "Settle Date": pd.Series(
+                [dt.date(2026, 11, 25), dt.date(2026, 11, 26)],
+                dtype=object,
+            ),
+        }
+    )
+    b64_str = dataframe_to_arrow_b64(df)
+    table = pa.ipc.open_stream(io.BytesIO(base64.b64decode(b64_str))).read_all()
+    df_out = table.to_pandas()
+    assert df_out["Trade Time"].iloc[0] == "2026-11-23T14:30:45"
+    assert df_out["Trade Time"].iloc[1] == ""
+    assert df_out["Settle Date"].iloc[0] == "2026-11-25"
+
+
+def test_create_perspective_grid_nullable_extension_dtypes_and_deterministic_id():
+    df = pd.DataFrame(
+        {
+            "Count": pd.Series([10, pd.NA], dtype="Int64"),
+            "Carry (bps)": pd.Series([1.25, pd.NA, np.inf], dtype="Float64")[:2],
+            "Float Inf": pd.Series([np.inf, pd.NA], dtype="Float64"),
+            "Ticker": pd.Series(["USDJPY", pd.NA], dtype="string"),
+            "Active": pd.Series([True, pd.NA], dtype="boolean"),
+            42: [1.0, 2.0],
+        }
+    )
+    grid1 = create_perspective_grid(df)
+    grid2 = create_perspective_grid(df)
+    assert isinstance(grid1, PerspectiveGridContainer)
+    table_id = getattr(grid1, "data-table-id")
+    assert table_id == getattr(grid2, "data-table-id")
+    assert table_id.startswith("psp-grid-") and len(table_id) == len("psp-grid-") + 8
+    assert [c["id"] for c in grid1.columns][-1] == "42"
+
+    assert grid1.data[0]["Float Inf"] is None
+    assert grid1.data[1]["Count"] is None
+    assert grid1.data[1]["Carry (bps)"] is None
+    assert grid1.data[1]["Float Inf"] is None
+    assert grid1.data[1]["Ticker"] is None
+    assert grid1.data[1]["Active"] is None
+
+    strict_records = json.dumps(grid1.data, allow_nan=False)
+    assert "NaN" not in strict_records and "Infinity" not in strict_records
+
+    serialized_json = json.dumps(grid1, cls=plotly.utils.PlotlyJSONEncoder, allow_nan=False)
+    parsed = json.loads(serialized_json)
+    assert parsed["props"]["data-table-id"] == table_id

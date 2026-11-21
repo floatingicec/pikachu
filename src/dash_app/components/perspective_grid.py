@@ -10,12 +10,15 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import hashlib
 import json
+import math
 import re
 from typing import Any
 
 from dash import dash_table, html
 import dash_bootstrap_components as dbc
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 
@@ -43,7 +46,16 @@ def _normalise_input_df(value: Any) -> pd.DataFrame:
         df = pd.DataFrame(value)
     if df.index.name or not isinstance(df.index, pd.RangeIndex):
         df = df.reset_index()
+    df.columns = [str(c) for c in df.columns]
     return df
+
+
+def _format_temporal_object(val: Any) -> str:
+    if isinstance(val, dt.datetime):
+        return val.isoformat()
+    if isinstance(val, dt.date):
+        return val.isoformat()[:10]
+    return str(val)
 
 
 def _sanitize_for_arrow(df: pd.DataFrame) -> pd.DataFrame:
@@ -54,24 +66,58 @@ def _sanitize_for_arrow(df: pd.DataFrame) -> pd.DataFrame:
         if pd.api.types.is_object_dtype(s):
             non_null = s.dropna()
             if not non_null.empty and all(isinstance(v, (dt.date, dt.datetime)) for v in non_null):
-                clean[col] = non_null.map(lambda v: v.isoformat()[:10] if hasattr(v, "isoformat") else str(v))
-                clean[col] = clean[col].reindex(s.index, fill_value="")
+                clean[col] = non_null.map(_format_temporal_object).reindex(s.index, fill_value="")
             else:
                 clean[col] = s.where(s.notna(), "").astype(str)
     return clean
 
 
-def dataframe_to_arrow_b64(df: pd.DataFrame) -> str:
-    """Serialize a pandas DataFrame into a base64-encoded Apache Arrow IPC stream."""
-    if df is None or df.empty:
+def _sanitize_scalar_for_json(val: Any) -> Any:
+    if val is None or val is pd.NA or val is pd.NaT:
+        return None
+    if isinstance(val, (bool, np.bool_)):
+        return bool(val)
+    if isinstance(val, (int, np.integer)):
+        return int(val)
+    if isinstance(val, (float, np.floating)):
+        fval = float(val)
+        return fval if math.isfinite(fval) else None
+    if isinstance(val, dt.datetime):
+        return val.isoformat()
+    if isinstance(val, dt.date):
+        return val.isoformat()[:10]
+    try:
+        if pd.isna(val):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return val
+
+
+def _clean_records_for_json(df: pd.DataFrame) -> list[dict[str, Any]]:
+    """Convert DataFrame rows into JSON-safe dicts with pd.NA/NaN/non-finite values mapped to None."""
+    return [
+        {str(key): _sanitize_scalar_for_json(val) for key, val in row.items()}
+        for row in df.to_dict("records")
+    ]
+
+
+def _arrow_b64_from_sanitized(clean_df: pd.DataFrame) -> str:
+    if clean_df.empty:
         return ""
-    clean_df = _sanitize_for_arrow(df)
     table = pa.Table.from_pandas(clean_df, preserve_index=False)
     sink = pa.BufferOutputStream()
     with pa.ipc.new_stream(sink, table.schema) as writer:
         writer.write_table(table)
     buf = sink.getvalue()
     return base64.b64encode(buf.to_pybytes()).decode("ascii")
+
+
+def dataframe_to_arrow_b64(df: pd.DataFrame) -> str:
+    """Serialize a pandas DataFrame into a base64-encoded Apache Arrow IPC stream."""
+    if df is None or df.empty:
+        return ""
+    return _arrow_b64_from_sanitized(_sanitize_for_arrow(df))
 
 
 def infer_perspective_config(
@@ -94,7 +140,8 @@ def infer_perspective_config(
         s = df[col]
         if pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s):
             valid = pd.to_numeric(s, errors="coerce").dropna()
-            max_abs = float(valid.abs().max()) if not valid.empty else 10.0
+            finite_vals = valid[np.isfinite(valid.to_numpy(dtype=float))]
+            max_abs = float(finite_vals.abs().max()) if not finite_vals.empty else 10.0
             max_abs = max(max_abs, 1e-4)
 
             is_int = pd.api.types.is_integer_dtype(s)
@@ -204,7 +251,8 @@ def create_perspective_grid(
     if norm_df.empty:
         return dbc.Alert("No rows returned.", color="warning")
 
-    arrow_b64 = dataframe_to_arrow_b64(norm_df)
+    clean_df = _sanitize_for_arrow(norm_df)
+    arrow_b64 = _arrow_b64_from_sanitized(clean_df)
     psp_config = infer_perspective_config(
         norm_df,
         group_by=group_by,
@@ -214,8 +262,7 @@ def create_perspective_grid(
         expressions=expressions,
     )
 
-    clean_df = _sanitize_for_arrow(norm_df)
-    records = clean_df.to_dict("records")
+    records = _clean_records_for_json(clean_df)
     dt_columns = []
     for col in norm_df.columns:
         col_str = str(col)
@@ -225,7 +272,8 @@ def create_perspective_grid(
             col_def.update({"type": "numeric", "format": {"specifier": f".{decimals}f"}})
         dt_columns.append(col_def)
 
-    base_id = table_id or f"psp-grid-{abs(hash(tuple(norm_df.columns))) % 100000}"
+    cols_digest = hashlib.md5("|".join(norm_df.columns).encode("utf-8")).hexdigest()[:8]
+    base_id = table_id or f"psp-grid-{cols_digest}"
 
     fallback_dt = dash_table.DataTable(
         id=base_id,
@@ -293,7 +341,7 @@ def create_perspective_grid(
         **{
             "data-table-id": base_id,
             "data-arrow-b64": arrow_b64,
-            "data-psp-config": json.dumps(psp_config),
+            "data-psp-config": json.dumps(psp_config, allow_nan=False),
             "data-psp-height": str(int(height)),
         },
     )
