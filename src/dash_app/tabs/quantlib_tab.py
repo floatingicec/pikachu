@@ -1115,6 +1115,8 @@ def run_or_update_turn_analyzer(
         fig_turns = res.get("fig_turns") or _empty_figure("Upcoming Turn Jump Rates")
         apply_plotly_theme(fig_ladder)
         apply_plotly_theme(fig_turns)
+        fig_ladder.update_layout(margin=dict(t=90, b=55, l=55, r=55))
+        fig_turns.update_layout(margin=dict(t=90, b=95, l=55, r=25))
 
         df_turns = res.get("df_turns")
         df_analogs = res.get("df_analogs")

@@ -9,11 +9,14 @@
 .psp-toolbar {
     background: linear-gradient(90deg, rgba(18, 24, 36, 0.98), rgba(24, 32, 48, 0.98));
     border-bottom: 1px solid #263042;
+    flex-wrap: wrap;
+    gap: 4px;
 }
 
 .psp-mode-btn {
     font-size: 11px !important;
     line-height: 1.4 !important;
+    white-space: nowrap;
 }
 
 .psp-mode-btn.disabled,

@@ -237,7 +237,12 @@
                     }
                     if (bailIfStaleOrDetached(container, mountSeq)) return;
 
-                    await viewer.restore(baseConfig);
+                    const initialConfig = {
+                        ...baseConfig,
+                        group_by: [],
+                        split_by: [],
+                    };
+                    await viewer.restore(initialConfig);
                     if (bailIfStaleOrDetached(container, mountSeq)) return;
 
                     container._pspRenderedB64 = b64;

@@ -676,13 +676,14 @@ class FXPointsEngine:
                 )
 
         fig_ladder.update_layout(
-            title=f"{pair} Day-by-Day FX Points Ladder ({schedule_mode} mode)",
+            title=dict(text=f"{pair} Day-by-Day FX Points Ladder ({schedule_mode} mode)", y=0.97, x=0.01, xanchor="left"),
             xaxis_title="Settlement Date",
-            height=420,
+            height=430,
+            margin=dict(t=85, b=55, l=55, r=55),
             template="plotly_white",
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
-            legend=dict(orientation="h", yanchor="bottom", y=1.05, xanchor="right", x=1),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0, font=dict(size=10)),
         )
         fig_ladder.update_yaxes(title_text="Forward Points (pips)", secondary_y=False)
         fig_ladder.update_yaxes(title_text="Daily Carry (pts/day)", secondary_y=True, showgrid=False)
@@ -883,13 +884,14 @@ class FXPointsEngine:
                 )
             )
         fig_turns.update_layout(
-            title=f"{pair} Upcoming Turn Jump Rates (bps) & Historical Analog Range",
+            title=dict(text=f"{pair} Upcoming Turn Jump Rates (bps) & Band", y=0.97, x=0.01, xanchor="left"),
             yaxis_title="Annualized Jump Rate (bps)",
-            height=380,
+            height=430,
+            margin=dict(t=85, b=95, l=55, r=25),
             template="plotly_white",
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0, font=dict(size=10)),
         )
 
         return {
