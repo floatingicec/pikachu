@@ -18,6 +18,7 @@ from src.dash_app.components.perspective_grid import (
     dataframe_to_arrow_b64,
     infer_perspective_config,
 )
+from src.dash_app.tabs import quantlib_tab
 
 
 def test_dataframe_to_arrow_b64_roundtrip():
@@ -244,3 +245,49 @@ def test_perspective_theme_css_contains_dark_terminal_selectors():
         assert selector in css_code
     assert "#12161f" in css_code
     assert "#263042" in css_code
+
+
+def test_quantlib_layout_contains_turn_ladder_table_and_preserves_manual_table():
+    from dash import dash_table
+
+    root = quantlib_tab.layout()
+    serialized = json.dumps(root, cls=plotly.utils.PlotlyJSONEncoder)
+    assert "ql-turn-ladder-table" in serialized
+
+    def _find_component(node, target_id):
+        if getattr(node, "id", None) == target_id:
+            return node
+        children = getattr(node, "children", None)
+        if isinstance(children, (list, tuple)):
+            for child in children:
+                found = _find_component(child, target_id)
+                if found is not None:
+                    return found
+        elif children is not None and not isinstance(children, (str, bytes, int, float)):
+            return _find_component(children, target_id)
+        return None
+
+    manual_table = _find_component(root, "ql-curve-manual-table")
+    assert isinstance(manual_table, dash_table.DataTable)
+
+
+def test_quantlib_turn_analyzer_returns_perspective_grids():
+    res = quantlib_tab.run_or_update_turn_analyzer(
+        run_clicks=1,
+        save_clicks=None,
+        clear_clicks=None,
+        pair="USDJPY",
+        lookahead=90,
+        schedule_mode="calendar",
+        broken_date="2027-01-05",
+        override_mode="signature",
+        override_key="Year-End",
+        override_bps=-180.0,
+        override_note="Perspective test",
+    )
+    assert len(res) == 7
+    status_banner, broken_metrics, fig_ladder, fig_turns, turns_table, analogs_table, ladder_table = res
+    assert isinstance(turns_table, PerspectiveGridContainer)
+    assert isinstance(ladder_table, PerspectiveGridContainer)
+    assert len(turns_table.data) >= 1
+    assert len(ladder_table.data) == 91

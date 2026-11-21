@@ -3,9 +3,9 @@ import datetime as _dt
 import dash
 from dash import Input, Output, State, callback, dash_table, dcc, html, no_update
 import dash_bootstrap_components as dbc
-import pandas as pd
 import plotly.graph_objects as go
 
+from src.dash_app.components.perspective_grid import create_perspective_grid
 from src.dash_app.utils import _load_universes, apply_plotly_theme
 from src.analytics.engines import quantlib_dash_engine as quantlib_service
 
@@ -65,35 +65,11 @@ def _empty_figure(title=""):
     return fig
 
 
-def _data_table(df, table_id=None):
+def _data_table(df, table_id=None, **psp_kwargs):
     df = quantlib_service.normalise_df(df)
     if df.empty:
         return dbc.Alert("No rows returned.", color="warning")
-    data = df.to_dict("records")
-    columns = []
-    for col in df.columns:
-        col_def = {"name": str(col), "id": str(col)}
-        if pd.api.types.is_numeric_dtype(df[col]):
-            col_def.update({"type": "numeric", "format": {"specifier": ".4f"}})
-        columns.append(col_def)
-    return dash_table.DataTable(
-        id=table_id,
-        data=data,
-        columns=columns,
-        page_size=20,
-        sort_action="native",
-        filter_action="native",
-        style_table={"overflowX": "auto"},
-        style_cell={
-            "backgroundColor": "rgb(38, 38, 38)",
-            "color": "white",
-            "textAlign": "left",
-            "minWidth": "90px",
-            "maxWidth": "220px",
-            "whiteSpace": "normal",
-        },
-        style_header={"backgroundColor": "rgb(25, 25, 25)", "fontWeight": "bold"},
-    )
+    return create_perspective_grid(df, table_id=table_id, **psp_kwargs)
 
 
 def _metric_card(label, value, delta=None):
@@ -681,6 +657,8 @@ def _create_turn_analyzer_layout():
                     ),
                     html.H5("Upcoming Market-Specific Turns (Predicted & Overridden)", className="mt-2"),
                     html.Div(id="ql-turn-upcoming-table", className="mb-3"),
+                    html.H5("Day-by-Day FX Points Ladder (Perspective OLAP)", className="mt-2"),
+                    html.Div(id="ql-turn-ladder-table", className="mb-3"),
                     html.H5("Historical Similar-Turn Analogs (TN/ON Realized Jumps)", className="mt-2"),
                     html.Div(id="ql-turn-analogs-table", className="mb-3"),
                 ]
@@ -746,10 +724,25 @@ def run_curve_builder(n_clicks, ccy, interp_label, data_source, manual_rows):
         forward_df = res.get("forward_df")
         forward_table = html.Div()
         if forward_df is not None and not forward_df.empty:
-            forward_table = html.Div([html.H5("Forward Rate Matrix"), _data_table(forward_df, "ql-curve-fwd-output-table")])
+            forward_table = html.Div(
+                [
+                    html.H5("Forward Rate Matrix"),
+                    _data_table(
+                        forward_df,
+                        "ql-curve-fwd-output-table",
+                        title=f"{ccy} Forward Rate Matrix",
+                        height=360,
+                    ),
+                ]
+            )
         return (
             dbc.Alert(res.get("status"), color=res.get("status_kind", "info")),
-            _data_table(res.get("curve_df"), "ql-curve-output-table"),
+            _data_table(
+                res.get("curve_df"),
+                "ql-curve-output-table",
+                title=f"{ccy} Bootstrapped Yield Curve Nodes",
+                height=380,
+            ),
             forward_table,
             fig_primary,
             fig_secondary,
@@ -791,7 +784,19 @@ def run_fwd_scan(n_clicks, pair, imply, turns, spot_shock, rate_shock):
         fig_yld = res.get("fig_yld") or _empty_figure("Implied yield")
         apply_plotly_theme(fig_comp)
         apply_plotly_theme(fig_yld)
-        table = html.Div([_data_table(res.get("table_df"), "ql-fwd-output-table"), html.Small(res.get("sn_caption", ""), className="text-muted")])
+        imply_label = (imply or "quote").upper()
+        table = html.Div(
+            [
+                _data_table(
+                    res.get("table_df"),
+                    "ql-fwd-output-table",
+                    title=f"{pair} FX Forward Scanner ({imply_label} implied)",
+                    sort=[["Days", "asc"]],
+                    height=440,
+                ),
+                html.Small(res.get("sn_caption", ""), className="text-muted"),
+            ]
+        )
         return metrics, table, fig_comp, fig_yld
     except Exception as exc:
         return dbc.Alert(f"Scanner error: {exc}", color="danger"), no_update, no_update, no_update
@@ -930,7 +935,17 @@ def run_cross_pair_callback(n_clicks, pairs_text):
             )
             fig.update_layout(title="Best Carry Spread by Pair", yaxis_title="Carry Spread (%)", height=350)
             apply_plotly_theme(fig)
-        return metrics, _data_table(df, "ql-xpair-output-table"), fig
+        return (
+            metrics,
+            _data_table(
+                df,
+                "ql-xpair-output-table",
+                title="Cross-Pair FX Forward Carry & Signal Scanner",
+                sort=[["Best Carry (%)", "desc"]],
+                height=380,
+            ),
+            fig,
+        )
     except Exception as exc:
         return dbc.Alert(f"Cross-pair scan error: {exc}", color="danger"), no_update, no_update
 
@@ -995,7 +1010,18 @@ def run_roll_monitor(n_clicks, pair, target, roll, lookback):
                 fig_multi.update_layout(title=f"{pair} Quoted vs Realized Premium by Tenor", barmode="group", height=320)
                 apply_plotly_theme(fig_multi)
 
-        return summary, metrics, _data_table(res.get("df_latest"), "ql-roll-output-table"), fig_diff, fig_multi
+        return (
+            summary,
+            metrics,
+            _data_table(
+                res.get("df_latest"),
+                "ql-roll-output-table",
+                title=f"{pair} {target} vs {roll} Roll Monitor",
+                height=400,
+            ),
+            fig_diff,
+            fig_multi,
+        )
     except Exception as exc:
         return dbc.Alert(f"Roll monitor error: {exc}", color="danger"), no_update, no_update, no_update, no_update
 
@@ -1007,6 +1033,7 @@ def run_roll_monitor(n_clicks, pair, target, roll, lookback):
     Output("ql-turn-fig-turns", "figure"),
     Output("ql-turn-upcoming-table", "children"),
     Output("ql-turn-analogs-table", "children"),
+    Output("ql-turn-ladder-table", "children"),
     Input("ql-turn-run-btn", "n_clicks"),
     Input("ql-turn-save-btn", "n_clicks"),
     Input("ql-turn-clear-btn", "n_clicks"),
@@ -1065,7 +1092,7 @@ def run_or_update_turn_analyzer(
             broken_date=broken_date,
         )
         if not res.get("success"):
-            return dbc.Alert(res.get("msg", "Turn analysis failed."), color="danger"), no_update, no_update, no_update, no_update, no_update
+            return dbc.Alert(res.get("msg", "Turn analysis failed."), color="danger"), no_update, no_update, no_update, no_update, no_update, no_update
 
         if status_banner is None:
             status_banner = dbc.Alert(
@@ -1091,13 +1118,36 @@ def run_or_update_turn_analyzer(
 
         df_turns = res.get("df_turns")
         df_analogs = res.get("df_analogs")
-        turns_table = _data_table(df_turns, "ql-turn-upcoming-datatable")
+        df_ladder = res.get("df_ladder")
+        turns_table = _data_table(
+            df_turns,
+            "ql-turn-upcoming-datatable",
+            title=f"{res['pair']} Upcoming Market-Specific Turns",
+            group_by=["Signature"],
+            height=340,
+        )
         analogs_table = (
-            _data_table(df_analogs, "ql-turn-analogs-datatable")
+            _data_table(
+                df_analogs,
+                "ql-turn-analogs-datatable",
+                title=f"{res['pair']} Historical Similar-Turn Analogs (TN/ON)",
+                group_by=["Signature"],
+                height=340,
+            )
             if df_analogs is not None and not df_analogs.empty
-            else dbc.Alert("No historical TN/ON series found in local store for this pair — using calibrated market-specific priors.", color="secondary")
+            else dbc.Alert(
+                "No historical TN/ON series found in local store for this pair — using calibrated market-specific priors.",
+                color="secondary",
+            )
+        )
+        ladder_table = _data_table(
+            df_ladder,
+            "ql-turn-ladder-datatable",
+            title=f"{res['pair']} Day-by-Day FX Points Ladder ({schedule_mode} mode)",
+            group_by=["turn_type"],
+            height=420,
         )
 
-        return status_banner, broken_metrics, fig_ladder, fig_turns, turns_table, analogs_table
+        return status_banner, broken_metrics, fig_ladder, fig_turns, turns_table, analogs_table, ladder_table
     except Exception as exc:
-        return dbc.Alert(f"Turn analyzer error: {exc}", color="danger"), no_update, no_update, no_update, no_update, no_update
+        return dbc.Alert(f"Turn analyzer error: {exc}", color="danger"), no_update, no_update, no_update, no_update, no_update, no_update
