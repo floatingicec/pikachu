@@ -167,7 +167,7 @@
         if (!b64) return;
         const cfgRaw = container.getAttribute("data-psp-config") || "{}";
         if (container._pspRenderedB64 === b64 && container._pspRenderedCfg === cfgRaw) {
-            if (container._pspInFlightB64 !== null || container._pspInFlightCfg !== null) {
+            if (Boolean(container._pspInFlightB64 || container._pspInFlightCfg)) {
                 container._pspMountSeq = (container._pspMountSeq || 0) + 1;
                 container._pspInFlightB64 = null;
                 container._pspInFlightCfg = null;
@@ -291,11 +291,14 @@
             heatmap: {
                 ...baseConfig,
                 plugin: "Heatmap",
+                group_by: defaultGroupBy,
+                plugin_config: {},
             },
             treemap: {
                 ...baseConfig,
                 plugin: "Treemap",
                 group_by: defaultGroupBy,
+                plugin_config: {},
             },
         };
         return presets[action] || null;
@@ -307,7 +310,7 @@
 
         container.addEventListener("click", async (e) => {
             const btn = e.target && e.target.closest ? e.target.closest(".psp-mode-btn") : null;
-            if (!btn || !container.contains(btn)) return;
+            if (!btn || btn.closest(".psp-grid-container") !== container) return;
             e.preventDefault();
             if (btn.disabled) return;
             const action = btn.getAttribute("data-psp-action");
@@ -315,7 +318,8 @@
 
             try {
                 if (action === "csv") {
-                    if (viewer && typeof viewer.getView === "function") {
+                    const viewerSlot = container.querySelector(".psp-viewer-slot");
+                    if (viewerSlot && viewerSlot.style.display !== "none" && viewer && typeof viewer.getView === "function") {
                         const view = await viewer.getView();
                         const csv = await view.to_csv();
                         downloadCsv(csv, container.getAttribute("data-table-id"));

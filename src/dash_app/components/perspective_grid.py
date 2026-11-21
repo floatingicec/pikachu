@@ -148,7 +148,7 @@ def infer_perspective_config(
             decimals = (
                 0
                 if is_int
-                else (2 if "bps" in col_str.lower() or "%" in col_str or "z-score" in col_str.lower() else 4)
+                else (2 if "bps" in col_str.lower() or "%" in col_str or "z-score" in col_str.lower() or "$" in col_str else 4)
             )
 
             c_entry: dict[str, Any] = {

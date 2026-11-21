@@ -331,6 +331,39 @@ def test_backtest_trade_ledger_uses_perspective_grid():
     assert cfg["plugin_config"]["columns"]["Return (%)"]["number_fg_mode"] == "bar"
 
 
+def test_backtest_trade_ledger_production_side_schema_formats_dollars_to_two_decimals():
+    """Verify exact build_round_trip_trades() schema with 'Side' groups by Side and uses 2-decimal dollar formatting."""
+    trades_df = pd.DataFrame(
+        {
+            "Trade #": [1, 2],
+            "Symbol": ["USD/KRW", "USD/KRW"],
+            "Side": ["LONG", "SHORT"],
+            "Entry Date": ["2026-01-15", "2026-02-10"],
+            "Exit Date": ["2026-01-30", "2026-02-25"],
+            "Position Sizing ($)": [100000.0, 125000.5],
+            "Trade PnL ($)": [1850.25, -620.50],
+            "Return (%)": [0.0185, -0.00496],
+            "Duration": ["15d", "15d"],
+            "Cumulative PnL ($)": [1850.25, 1229.75],
+            "Status": ["Closed", "Closed"],
+        }
+    )
+    comp = build_trade_ledger_table(SimpleNamespace(trades=trades_df), symbol="USD/KRW")
+    assert isinstance(comp, PerspectiveGridContainer)
+
+    cfg = json.loads(getattr(comp, "data-psp-config"))
+    assert cfg["group_by"] == ["Side"]
+
+    dollar_cols = ("Position Sizing ($)", "Trade PnL ($)", "Cumulative PnL ($)")
+    for col in dollar_cols:
+        assert cfg["plugin_config"]["columns"][col]["fixed"] == 2
+
+    fallback_cols = {c["id"]: c for c in comp.columns}
+    for col in dollar_cols:
+        assert fallback_cols[col]["type"] == "numeric"
+        assert fallback_cols[col]["format"] == {"specifier": ".2f"}
+
+
 def test_backtest_trade_ledger_empty_returns_alert():
     empty_res = SimpleNamespace(trades=pd.DataFrame())
     alert_empty = build_trade_ledger_table(empty_res, symbol="USDJPY")
