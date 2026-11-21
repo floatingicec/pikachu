@@ -270,11 +270,20 @@
         return container._pspMountQueue;
     }
 
+    function getNumericColumns(baseConfig) {
+        const cols = Array.isArray(baseConfig.columns) ? baseConfig.columns : [];
+        const colCfg = (baseConfig.plugin_config && baseConfig.plugin_config.columns) || {};
+        const aggs = baseConfig.aggregates || {};
+        const numeric = cols.filter((c) => Boolean(colCfg[c]) || aggs[c] === "avg" || aggs[c] === "sum");
+        return numeric.length > 0 ? numeric : cols;
+    }
+
     function buildToolbarConfig(action, baseConfig) {
         const firstTextCol = getFirstTextColumn(baseConfig);
         const defaultGroupBy = (baseConfig.group_by && baseConfig.group_by.length > 0)
             ? baseConfig.group_by
             : (firstTextCol ? [firstTextCol] : []);
+        const numericCols = getNumericColumns(baseConfig);
 
         const presets = {
             grid: {
@@ -287,6 +296,30 @@
                 ...baseConfig,
                 plugin: "Datagrid",
                 group_by: defaultGroupBy,
+            },
+            bar: {
+                ...baseConfig,
+                plugin: "Y Bar",
+                group_by: defaultGroupBy,
+                split_by: [],
+                columns: numericCols.slice(0, 4),
+                plugin_config: {},
+            },
+            line: {
+                ...baseConfig,
+                plugin: "Y Line",
+                group_by: defaultGroupBy,
+                split_by: [],
+                columns: numericCols.slice(0, 4),
+                plugin_config: {},
+            },
+            scatter: {
+                ...baseConfig,
+                plugin: "X/Y Scatter",
+                group_by: defaultGroupBy,
+                split_by: [],
+                columns: numericCols.slice(0, 2),
+                plugin_config: {},
             },
             heatmap: {
                 ...baseConfig,
