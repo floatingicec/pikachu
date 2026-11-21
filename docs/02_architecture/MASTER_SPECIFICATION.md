@@ -616,6 +616,15 @@ The platform implements an institutional **Two-Tier AI Model Management and Resi
 
 ---
 
+### 8.3 J.P. Morgan (FINOS) Perspective WebAssembly Analytics Grid (`src/dash_app/components/perspective_grid.py`, `assets/perspective_bridge.js`)
+Replaces static HTML tables in high-density analytical tabs with an interactive WebAssembly OLAP pivot, heatmap, and datagrid engine requiring **zero new Python `pip` packages**:
+- **Binary Arrow IPC Transport**: Uses existing `pyarrow` (`dataframe_to_arrow_b64`) to encode normalized `pandas.DataFrame` / `Styler` payloads into base64 Apache Arrow IPC streams (`pa.ipc.new_stream`), eliminating redundant JSON record bloat while preserving ISO timestamps, nullable pandas extension dtypes (`Int64`/`Float64`/`pd.NA`), and strict JSON configs (`allow_nan=False`).
+- **Automatic Financial Signal Styling (`infer_perspective_config`)**: Automatically applies background color gradients (`number_bg_mode: "gradient"`) to Z-score / composite signal columns and positive/negative in-cell bar gauges (`number_fg_mode: "bar"`) to carry, spread, basis, bps, jump, slope, PnL, and return columns, with 2-decimal precision for `bps`, `%`, `z-score`, and `$` currency columns.
+- **Serialized WASM Lifecycle & Air-Gapped Resilience (`assets/perspective_bridge.js`)**: Lazily imports `@finos/perspective@3.1.3` (`Pro Dark`), serializes per-container `viewer.load()` mounts via `_pspMountQueue` + monotonic `_pspMountSeq`, provides a delegated 1-click Trader Toolbar (**Grid**, **Pivot / Group**, **Heatmap**, **Treemap**, **CSV**), tears down `viewer.delete()` prior to freeing WASM `Table` memory, and degrades cleanly to a styled `dash_table.DataTable` with an offline badge and client-side CSV export.
+- **Active Integrations**: `/quantlib` (`IR Curves`, `FX Forward Scanner`, `Turn & Broken-Date (FWDS)` upcoming turns, historical analogs, and Day-by-Day FX Points Ladder, `Cross-Pair Scanner`, `Roll Monitor`) and `/backtest` (numeric Round-Trip Trade Blotter grouped by `Side`/`Direction`).
+
+---
+
 ## 9. Step-by-Step System Rebuild Instructions
 
 To rebuild the platform from scratch:
