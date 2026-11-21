@@ -52,8 +52,14 @@
         return bytes;
     }
 
-    function isMountStale(container, mountSeq) {
-        return container._pspMountSeq !== mountSeq || !container.isConnected;
+    function bailIfStaleOrDetached(container, mountSeq) {
+        if (!container.isConnected) {
+            container._pspInFlightB64 = null;
+            container._pspInFlightCfg = null;
+            cleanupDetachedNode(container);
+            return true;
+        }
+        return container._pspMountSeq !== mountSeq;
     }
 
     function readBaseConfig(container) {
@@ -85,7 +91,7 @@
         document.body.appendChild(a);
         a.click();
         a.remove();
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     function escapeCsvCell(text) {
@@ -169,7 +175,7 @@
         container._pspInFlightCfg = cfgRaw;
 
         const worker = await getPerspectiveWorker();
-        if (isMountStale(container, mountSeq)) return;
+        if (bailIfStaleOrDetached(container, mountSeq)) return;
         if (!worker) {
             container._pspRenderedB64 = b64;
             container._pspRenderedCfg = cfgRaw;
@@ -202,38 +208,33 @@
                 viewerSlot.innerHTML = "";
                 viewerSlot.appendChild(viewer);
             }
+            container._pspViewer = viewer;
 
-            const prevTable = container._pspTable || null;
             const arrowBytes = base64ToUint8Array(b64);
             table = await worker.table(arrowBytes.buffer);
-            if (isMountStale(container, mountSeq)) {
+            if (bailIfStaleOrDetached(container, mountSeq)) {
                 await deleteTableSafely(table);
                 return;
             }
 
             await viewer.load(table);
-            if (isMountStale(container, mountSeq)) {
-                await deleteTableSafely(table);
-                return;
-            }
-
-            await viewer.restore(baseConfig);
-            if (isMountStale(container, mountSeq)) {
-                await deleteTableSafely(table);
-                return;
-            }
-
+            const prevTable = container._pspTable;
             container._pspTable = table;
             container._pspViewer = viewer;
+            const loadedTable = table;
+            table = null;
+            if (prevTable && prevTable !== loadedTable) {
+                await deleteTableSafely(prevTable);
+            }
+            if (bailIfStaleOrDetached(container, mountSeq)) return;
+
+            await viewer.restore(baseConfig);
+            if (bailIfStaleOrDetached(container, mountSeq)) return;
+
             container._pspRenderedB64 = b64;
             container._pspRenderedCfg = cfgRaw;
             container._pspInFlightB64 = null;
             container._pspInFlightCfg = null;
-            table = null;
-
-            if (prevTable && prevTable !== container._pspTable) {
-                await deleteTableSafely(prevTable);
-            }
 
             clearOfflineState(container);
             viewerSlot.style.display = "block";
@@ -244,7 +245,9 @@
             if (table) {
                 await deleteTableSafely(table);
             }
-            if (isMountStale(container, mountSeq)) return;
+            if (bailIfStaleOrDetached(container, mountSeq)) return;
+            container._pspRenderedB64 = b64;
+            container._pspRenderedCfg = cfgRaw;
             container._pspInFlightB64 = null;
             container._pspInFlightCfg = null;
             console.warn("[PerspectiveBridge] Failed to mount viewer; keeping fallback DataTable.", err);
@@ -329,15 +332,16 @@
             node.querySelectorAll(".psp-grid-container").forEach((el) => targets.push(el));
         }
         targets.forEach((el) => {
-            if (!el.isConnected && (el._pspTable || el._pspViewer)) {
+            if (el.isConnected) return;
+            el._pspInFlightB64 = null;
+            el._pspInFlightCfg = null;
+            if (el._pspTable || el._pspViewer) {
                 const staleViewer = el._pspViewer;
                 const staleTable = el._pspTable;
                 el._pspTable = null;
                 el._pspViewer = null;
                 el._pspRenderedB64 = null;
                 el._pspRenderedCfg = null;
-                el._pspInFlightB64 = null;
-                el._pspInFlightCfg = null;
 
                 let viewerCleanup = Promise.resolve();
                 if (staleViewer && typeof staleViewer.delete === "function") {
