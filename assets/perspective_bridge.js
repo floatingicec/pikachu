@@ -208,11 +208,6 @@
                         return;
                     }
 
-                    const heightAttr = container.getAttribute("data-psp-height");
-                    if (heightAttr && /^\d+$/.test(heightAttr)) {
-                        viewerSlot.style.height = `${heightAttr}px`;
-                    }
-
                     let viewer = viewerSlot.querySelector("perspective-viewer");
                     if (!viewer) {
                         viewer = document.createElement("perspective-viewer");
@@ -233,6 +228,8 @@
                     const prevTable = container._pspTable;
                     container._pspTable = table;
                     container._pspViewer = viewer;
+                    container._pspRenderedB64 = null;
+                    container._pspRenderedCfg = null;
                     const loadedTable = table;
                     table = null;
                     if (prevTable && prevTable !== loadedTable) {
@@ -248,6 +245,10 @@
                     container._pspInFlightB64 = null;
                     container._pspInFlightCfg = null;
 
+                    const heightAttr = container.getAttribute("data-psp-height");
+                    if (heightAttr && /^\d+$/.test(heightAttr)) {
+                        viewerSlot.style.height = `${heightAttr}px`;
+                    }
                     clearOfflineState(container);
                     viewerSlot.style.display = "block";
                     if (fallbackSlot) fallbackSlot.style.display = "none";
@@ -304,35 +305,35 @@
         if (container.getAttribute("data-psp-toolbar-bound") === "1") return;
         container.setAttribute("data-psp-toolbar-bound", "1");
 
-        container.querySelectorAll(".psp-mode-btn").forEach((btn) => {
-            btn.addEventListener("click", async (e) => {
-                e.preventDefault();
-                if (btn.disabled) return;
-                const action = btn.getAttribute("data-psp-action");
-                const viewer = container._pspViewer;
+        container.addEventListener("click", async (e) => {
+            const btn = e.target && e.target.closest ? e.target.closest(".psp-mode-btn") : null;
+            if (!btn || !container.contains(btn)) return;
+            e.preventDefault();
+            if (btn.disabled) return;
+            const action = btn.getAttribute("data-psp-action");
+            const viewer = container._pspViewer;
 
-                try {
-                    if (action === "csv") {
-                        if (viewer && typeof viewer.getView === "function") {
-                            const view = await viewer.getView();
-                            const csv = await view.to_csv();
-                            downloadCsv(csv, container.getAttribute("data-table-id"));
-                        } else {
-                            exportCsvFromFallback(container);
-                        }
-                        return;
+            try {
+                if (action === "csv") {
+                    if (viewer && typeof viewer.getView === "function") {
+                        const view = await viewer.getView();
+                        const csv = await view.to_csv();
+                        downloadCsv(csv, container.getAttribute("data-table-id"));
+                    } else {
+                        exportCsvFromFallback(container);
                     }
-
-                    if (!viewer) return;
-                    const baseConfig = readBaseConfig(container);
-                    const nextConfig = buildToolbarConfig(action, baseConfig);
-                    if (nextConfig) {
-                        await viewer.restore(nextConfig);
-                    }
-                } catch (err) {
-                    console.warn("[PerspectiveBridge] Toolbar action failed:", err);
+                    return;
                 }
-            });
+
+                if (!viewer) return;
+                const baseConfig = readBaseConfig(container);
+                const nextConfig = buildToolbarConfig(action, baseConfig);
+                if (nextConfig) {
+                    await viewer.restore(nextConfig);
+                }
+            } catch (err) {
+                console.warn("[PerspectiveBridge] Toolbar action failed:", err);
+            }
         });
     }
 
