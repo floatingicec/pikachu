@@ -52,8 +52,8 @@
         return bytes;
     }
 
-    function computePayloadHash(b64) {
-        return `${b64.length}:${b64.slice(0, 32)}:${b64.slice(-32)}`;
+    function isMountStale(container, mountSeq) {
+        return container._pspMountSeq !== mountSeq || !container.isConnected;
     }
 
     function readBaseConfig(container) {
@@ -159,24 +159,36 @@
     async function mountContainer(container) {
         const b64 = container.getAttribute("data-arrow-b64");
         if (!b64) return;
-        const hashKey = computePayloadHash(b64);
-        if (container.getAttribute("data-psp-rendered-hash") === hashKey) return;
+        const cfgRaw = container.getAttribute("data-psp-config") || "{}";
+        if (container._pspRenderedB64 === b64 && container._pspRenderedCfg === cfgRaw) return;
+        if (container._pspInFlightB64 === b64 && container._pspInFlightCfg === cfgRaw) return;
 
-        container.setAttribute("data-psp-rendered-hash", hashKey);
+        const mountSeq = (container._pspMountSeq || 0) + 1;
+        container._pspMountSeq = mountSeq;
+        container._pspInFlightB64 = b64;
+        container._pspInFlightCfg = cfgRaw;
+
         const worker = await getPerspectiveWorker();
+        if (isMountStale(container, mountSeq)) return;
         if (!worker) {
+            container._pspRenderedB64 = b64;
+            container._pspRenderedCfg = cfgRaw;
+            container._pspInFlightB64 = null;
+            container._pspInFlightCfg = null;
             applyOfflineState(container);
             return;
         }
 
+        let table = null;
         try {
-            const latestB64 = container.getAttribute("data-arrow-b64") || b64;
-            container.setAttribute("data-psp-rendered-hash", computePayloadHash(latestB64));
-
             const baseConfig = readBaseConfig(container);
             const viewerSlot = container.querySelector(".psp-viewer-slot");
             const fallbackSlot = container.querySelector(".psp-fallback-slot");
-            if (!viewerSlot) return;
+            if (!viewerSlot) {
+                container._pspInFlightB64 = null;
+                container._pspInFlightCfg = null;
+                return;
+            }
 
             const heightAttr = container.getAttribute("data-psp-height");
             if (heightAttr && /^\d+$/.test(heightAttr)) {
@@ -192,19 +204,34 @@
             }
 
             const prevTable = container._pspTable || null;
-            const arrowBytes = base64ToUint8Array(latestB64);
-            const table = await worker.table(arrowBytes.buffer);
-            try {
-                await viewer.load(table);
-                await viewer.restore(baseConfig);
-            } catch (loadErr) {
+            const arrowBytes = base64ToUint8Array(b64);
+            table = await worker.table(arrowBytes.buffer);
+            if (isMountStale(container, mountSeq)) {
                 await deleteTableSafely(table);
-                throw loadErr;
+                return;
+            }
+
+            await viewer.load(table);
+            if (isMountStale(container, mountSeq)) {
+                await deleteTableSafely(table);
+                return;
+            }
+
+            await viewer.restore(baseConfig);
+            if (isMountStale(container, mountSeq)) {
+                await deleteTableSafely(table);
+                return;
             }
 
             container._pspTable = table;
             container._pspViewer = viewer;
-            if (prevTable && prevTable !== table) {
+            container._pspRenderedB64 = b64;
+            container._pspRenderedCfg = cfgRaw;
+            container._pspInFlightB64 = null;
+            container._pspInFlightCfg = null;
+            table = null;
+
+            if (prevTable && prevTable !== container._pspTable) {
                 await deleteTableSafely(prevTable);
             }
 
@@ -214,6 +241,12 @@
 
             bindToolbar(container);
         } catch (err) {
+            if (table) {
+                await deleteTableSafely(table);
+            }
+            if (isMountStale(container, mountSeq)) return;
+            container._pspInFlightB64 = null;
+            container._pspInFlightCfg = null;
             console.warn("[PerspectiveBridge] Failed to mount viewer; keeping fallback DataTable.", err);
             applyOfflineState(container);
         }
@@ -296,11 +329,29 @@
             node.querySelectorAll(".psp-grid-container").forEach((el) => targets.push(el));
         }
         targets.forEach((el) => {
-            if (!el.isConnected && el._pspTable) {
+            if (!el.isConnected && (el._pspTable || el._pspViewer)) {
+                const staleViewer = el._pspViewer;
                 const staleTable = el._pspTable;
                 el._pspTable = null;
                 el._pspViewer = null;
-                deleteTableSafely(staleTable);
+                el._pspRenderedB64 = null;
+                el._pspRenderedCfg = null;
+                el._pspInFlightB64 = null;
+                el._pspInFlightCfg = null;
+
+                let viewerCleanup = Promise.resolve();
+                if (staleViewer && typeof staleViewer.delete === "function") {
+                    try {
+                        viewerCleanup = Promise.resolve(staleViewer.delete()).catch((err) => {
+                            console.warn("[PerspectiveBridge] Failed to delete detached viewer:", err);
+                        });
+                    } catch (err) {
+                        console.warn("[PerspectiveBridge] Failed to delete detached viewer:", err);
+                    }
+                }
+                viewerCleanup.finally(() => {
+                    deleteTableSafely(staleTable);
+                });
             }
         });
     }
@@ -329,6 +380,6 @@
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["data-arrow-b64"],
+        attributeFilter: ["data-arrow-b64", "data-psp-config"],
     });
 })();

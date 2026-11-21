@@ -212,12 +212,17 @@ def test_perspective_assets_exist_and_contain_arrow_loader():
     assert "data-arrow-b64" in js_code
     assert "perspective-viewer" in js_code
     assert "MutationObserver" in js_code
-    # Offline / air-gapped resilience & memory-safe updates
+    # Offline / air-gapped resilience, race-condition guard & memory-safe updates
     assert "psp-offline-badge" in js_code
     assert "Offline: Fallback Grid" in js_code
     assert ".psp-fallback-slot" in js_code
     assert ".delete()" in js_code
     assert "data-psp-config" in js_code
+    assert "_pspMountSeq" in js_code
+    assert "_pspRenderedB64" in js_code
+    assert "_pspRenderedCfg" in js_code
+    assert "staleViewer.delete" in js_code
+    assert "computePayloadHash" not in js_code
 
 
 def test_perspective_theme_css_contains_dark_terminal_selectors():
