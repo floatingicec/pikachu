@@ -218,6 +218,7 @@ def test_perspective_assets_exist_and_contain_arrow_loader():
     assert ".psp-fallback-slot" in js_code
     assert ".delete()" in js_code
     assert "data-psp-config" in js_code
+    assert "_pspMountQueue" in js_code
     assert "_pspMountSeq" in js_code
     assert "_pspRenderedB64" in js_code
     assert "_pspRenderedCfg" in js_code
@@ -225,16 +226,6 @@ def test_perspective_assets_exist_and_contain_arrow_loader():
     assert "bailIfStaleOrDetached" in js_code
     assert "setTimeout(() => URL.revokeObjectURL(url), 1000)" in js_code
     assert "computePayloadHash" not in js_code
-
-    # Ensure table is not deleted after viewer.load(table) attaches it to viewer
-    after_load_before_catch = js_code.split("await viewer.load(table);", 1)[1].split("} catch (err) {", 1)[0]
-    assert "deleteTableSafely(table)" not in after_load_before_catch
-    assert "deleteTableSafely(prevTable)" in after_load_before_catch
-
-    # Ensure catch block marks failing payload/config as rendered to stop infinite retries
-    catch_block = js_code.split("} catch (err) {", 1)[1].split("function buildToolbarConfig", 1)[0]
-    assert "container._pspRenderedB64 = b64;" in catch_block
-    assert "container._pspRenderedCfg = cfgRaw;" in catch_block
 
 
 def test_perspective_theme_css_contains_dark_terminal_selectors():

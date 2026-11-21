@@ -166,7 +166,14 @@
         const b64 = container.getAttribute("data-arrow-b64");
         if (!b64) return;
         const cfgRaw = container.getAttribute("data-psp-config") || "{}";
-        if (container._pspRenderedB64 === b64 && container._pspRenderedCfg === cfgRaw) return;
+        if (container._pspRenderedB64 === b64 && container._pspRenderedCfg === cfgRaw) {
+            if (container._pspInFlightB64 !== null || container._pspInFlightCfg !== null) {
+                container._pspMountSeq = (container._pspMountSeq || 0) + 1;
+                container._pspInFlightB64 = null;
+                container._pspInFlightCfg = null;
+            }
+            return;
+        }
         if (container._pspInFlightB64 === b64 && container._pspInFlightCfg === cfgRaw) return;
 
         const mountSeq = (container._pspMountSeq || 0) + 1;
@@ -174,85 +181,92 @@
         container._pspInFlightB64 = b64;
         container._pspInFlightCfg = cfgRaw;
 
-        const worker = await getPerspectiveWorker();
-        if (bailIfStaleOrDetached(container, mountSeq)) return;
-        if (!worker) {
-            container._pspRenderedB64 = b64;
-            container._pspRenderedCfg = cfgRaw;
-            container._pspInFlightB64 = null;
-            container._pspInFlightCfg = null;
-            applyOfflineState(container);
-            return;
-        }
+        container._pspMountQueue = (container._pspMountQueue || Promise.resolve())
+            .catch(() => {})
+            .then(async () => {
+                if (container._pspMountSeq !== mountSeq || !container.isConnected) return;
 
-        let table = null;
-        try {
-            const baseConfig = readBaseConfig(container);
-            const viewerSlot = container.querySelector(".psp-viewer-slot");
-            const fallbackSlot = container.querySelector(".psp-fallback-slot");
-            if (!viewerSlot) {
-                container._pspInFlightB64 = null;
-                container._pspInFlightCfg = null;
-                return;
-            }
+                const worker = await getPerspectiveWorker();
+                if (bailIfStaleOrDetached(container, mountSeq)) return;
+                if (!worker) {
+                    container._pspRenderedB64 = b64;
+                    container._pspRenderedCfg = cfgRaw;
+                    container._pspInFlightB64 = null;
+                    container._pspInFlightCfg = null;
+                    applyOfflineState(container);
+                    return;
+                }
 
-            const heightAttr = container.getAttribute("data-psp-height");
-            if (heightAttr && /^\d+$/.test(heightAttr)) {
-                viewerSlot.style.height = `${heightAttr}px`;
-            }
+                let table = null;
+                try {
+                    const baseConfig = readBaseConfig(container);
+                    const viewerSlot = container.querySelector(".psp-viewer-slot");
+                    const fallbackSlot = container.querySelector(".psp-fallback-slot");
+                    if (!viewerSlot) {
+                        container._pspInFlightB64 = null;
+                        container._pspInFlightCfg = null;
+                        return;
+                    }
 
-            let viewer = viewerSlot.querySelector("perspective-viewer");
-            if (!viewer) {
-                viewer = document.createElement("perspective-viewer");
-                viewer.setAttribute("theme", "Pro Dark");
-                viewerSlot.innerHTML = "";
-                viewerSlot.appendChild(viewer);
-            }
-            container._pspViewer = viewer;
+                    const heightAttr = container.getAttribute("data-psp-height");
+                    if (heightAttr && /^\d+$/.test(heightAttr)) {
+                        viewerSlot.style.height = `${heightAttr}px`;
+                    }
 
-            const arrowBytes = base64ToUint8Array(b64);
-            table = await worker.table(arrowBytes.buffer);
-            if (bailIfStaleOrDetached(container, mountSeq)) {
-                await deleteTableSafely(table);
-                return;
-            }
+                    let viewer = viewerSlot.querySelector("perspective-viewer");
+                    if (!viewer) {
+                        viewer = document.createElement("perspective-viewer");
+                        viewer.setAttribute("theme", "Pro Dark");
+                        viewerSlot.innerHTML = "";
+                        viewerSlot.appendChild(viewer);
+                    }
+                    container._pspViewer = viewer;
 
-            await viewer.load(table);
-            const prevTable = container._pspTable;
-            container._pspTable = table;
-            container._pspViewer = viewer;
-            const loadedTable = table;
-            table = null;
-            if (prevTable && prevTable !== loadedTable) {
-                await deleteTableSafely(prevTable);
-            }
-            if (bailIfStaleOrDetached(container, mountSeq)) return;
+                    const arrowBytes = base64ToUint8Array(b64);
+                    table = await worker.table(arrowBytes.buffer);
+                    if (bailIfStaleOrDetached(container, mountSeq)) {
+                        await deleteTableSafely(table);
+                        return;
+                    }
 
-            await viewer.restore(baseConfig);
-            if (bailIfStaleOrDetached(container, mountSeq)) return;
+                    await viewer.load(table);
+                    const prevTable = container._pspTable;
+                    container._pspTable = table;
+                    container._pspViewer = viewer;
+                    const loadedTable = table;
+                    table = null;
+                    if (prevTable && prevTable !== loadedTable) {
+                        await deleteTableSafely(prevTable);
+                    }
+                    if (bailIfStaleOrDetached(container, mountSeq)) return;
 
-            container._pspRenderedB64 = b64;
-            container._pspRenderedCfg = cfgRaw;
-            container._pspInFlightB64 = null;
-            container._pspInFlightCfg = null;
+                    await viewer.restore(baseConfig);
+                    if (bailIfStaleOrDetached(container, mountSeq)) return;
 
-            clearOfflineState(container);
-            viewerSlot.style.display = "block";
-            if (fallbackSlot) fallbackSlot.style.display = "none";
+                    container._pspRenderedB64 = b64;
+                    container._pspRenderedCfg = cfgRaw;
+                    container._pspInFlightB64 = null;
+                    container._pspInFlightCfg = null;
 
-            bindToolbar(container);
-        } catch (err) {
-            if (table) {
-                await deleteTableSafely(table);
-            }
-            if (bailIfStaleOrDetached(container, mountSeq)) return;
-            container._pspRenderedB64 = b64;
-            container._pspRenderedCfg = cfgRaw;
-            container._pspInFlightB64 = null;
-            container._pspInFlightCfg = null;
-            console.warn("[PerspectiveBridge] Failed to mount viewer; keeping fallback DataTable.", err);
-            applyOfflineState(container);
-        }
+                    clearOfflineState(container);
+                    viewerSlot.style.display = "block";
+                    if (fallbackSlot) fallbackSlot.style.display = "none";
+
+                    bindToolbar(container);
+                } catch (err) {
+                    if (table) {
+                        await deleteTableSafely(table);
+                    }
+                    if (bailIfStaleOrDetached(container, mountSeq)) return;
+                    container._pspRenderedB64 = b64;
+                    container._pspRenderedCfg = cfgRaw;
+                    container._pspInFlightB64 = null;
+                    container._pspInFlightCfg = null;
+                    console.warn("[PerspectiveBridge] Failed to mount viewer; keeping fallback DataTable.", err);
+                    applyOfflineState(container);
+                }
+            });
+        return container._pspMountQueue;
     }
 
     function buildToolbarConfig(action, baseConfig) {
