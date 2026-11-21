@@ -38,7 +38,7 @@ class BondRVEngine:
         try:
             import QuantLib as ql
             val_date = ql.Date.todaysDate()
-            ql.Settings.instance().evaluation_date = val_date
+            ql.Settings.instance().evaluationDate = val_date
             day_counter = ql.Actual365Fixed()
 
             ql_dates = [val_date]

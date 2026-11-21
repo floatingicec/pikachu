@@ -1,10 +1,13 @@
 # System Architecture
 
-This document serves as the "North Star" for the Pikachu quantitative analytics and dashboard platform. It outlines how data flows from external providers into the dual storage engine and analytical data hub, gets processed by domain-specific engines, and is served across 51 dashboard routes and 48 functional tabs via Dash.
+This document serves as the "North Star" for the Pikachu quantitative analytics and dashboard platform. It outlines how data flows from external providers into the dual storage engine and analytical data hub, gets processed by domain-specific engines, and is served across 52 dashboard routes and 49 functional tabs via Dash.
 
-## Institutional Standards (V2.2.0)
+## Institutional Standards (V2.7.2)
 - **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, and Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council.
-- **Strict Zero-Mock Policy**: Strictly enforced across all 51 dashboard routes / 48 functional tabs and backend calculation engines. When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
+- **Audit Remediation & Security Hardening (V2.7.2)**: Standardized QuantLib `evaluationDate` across all pricing/backtest engines; eliminated `BondPricingEngine` negative-time errors, `SwapPricingEngine` missing IBOR weekend fixings, `/rates-rv` curve-key mismatches, `/signal-radar` static mock fallbacks, `/data-analysis` hardcoded `1,000,000` OTC FX volumes, `/page-editor` character-splitting, `/modelling` Gordon growth $r \to g$ singularities (250 bps floor + clamping banners), `/equity` hardcoded HK sliders on KOSPI 200, and `/korea-flows` KOSPI scaling/DuckDB lock contention. Hardened security across all 5 ROADMAP §1–5 categories: zero hardcoded credentials, JSON/Parquet cache serialization (no `pickle.load`), parameterized SQL + regex identifier validation, safe AST/operator expression evaluation (no `eval()`), and scoped opt-in `certifi` TLS fallback with `ssl.CERT_REQUIRED` in `pikachu_dash.py`.
+- **Tier 0 Quantitative Engine Hardening (V2.7.1)**: Garman-Kohlhagen FX market-strangle & premium-adjusted delta conventions (`src/pricing/ql_opt.py`), calendar/butterfly & Dupire vol-surface arbitrage auditing (`src/risk/vol_surface_fitting.py`), 3-state Gaussian HMM regime clustering & transitions (`src/risk/cross_asset_vol.py`, `src/risk/regime_transition_detector.py`), live funding-stress + HMM risk overlays (`src/strategies/risk_overlays.py`), and Engle-Granger/Johansen VECM + OU half-life pair scanning (`src/strategies/cross_fx_vecm.py`).
+- **Strict Zero-Mock Policy**: Strictly enforced across all 52 dashboard routes / 49 functional tabs and backend calculation engines (including `/portfolio`, `/skfolio`, `/tagents`, `/backtest`, and `src/gateway/`). When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
+- **Read-Only External Interoperability & Execution Safety**: External AI agents and research notebooks connect via the strictly read-only MCP Server / REST OpenAPI 3.1 Gateway (`src/gateway/`, `run_gateway.py`, `read_only=True`, `can_execute_trade=False`). Optional brokerage routing via `OMSInterface` (`src/core/oms.py`, `oms_adapters.py`, `oms_risk_guard.py`) defaults to `PAPER` mode and enforces `PreTradeRiskGuard` kill-switches plus dual authorization (`allow_live=True` AND `PIKACHU_OMS_LIVE_ENABLED=1`) before any live port access.
 - **Dual Storage Dialect Neutrality**: Primary production uses MariaDB (`pikachu_v2`), with zero-config standalone fallback to SQLite (`data/db/market.db`). Staging queries dynamically bind `id_col = "rowid" if dialect == "sqlite" else "id"`.
 - **PyArrow Pushdown Filtering**: PyArrow dataset filters on `date32[day]` columns enforce Python `datetime.date` typing, bypassing DuckDB random seek latency over network shares.
 - **Sub-Millisecond Dynamic Routing**: Module hot-reloading in `src/dash_app/router.py` is guarded with `DASH_HOT_RELOAD` to ensure $<1\text{ms}$ route latency.
@@ -32,9 +35,15 @@ graph TD
     subgraph "Core Infrastructure (src/core/)"
         Settings[AppSettings / Config]
         LLM[Active ⭐ & Backup 🛡️ AI Model Profiles]
-        OMS[OMS Abstraction]
-        Copilot[LangGraph ReAct Copilot]
+        OMS[OMS Execution Bridge: SQL / Paper / IBKR / FIX + PreTradeRiskGuard]
+        Copilot[LangGraph ReAct Copilot & 5-Node TradingAgents Debate]
         TaskManager[Background Task Manager & Process Workers]
+    end
+
+    %% Read-Only External Gateway Layer
+    subgraph "Read-Only External Gateway (src/gateway/)"
+        RESTGateway[OpenBB-Pattern REST & OpenAPI 3.1 Server :8060]
+        MCPGateway[JSON-RPC 2.0 / Official MCP Stdio Server]
     end
 
     %% Research & RAG Intelligence Layer
@@ -98,6 +107,12 @@ graph TD
     DAO --> Engines
     DAO --> Pricing
     DAO --> Risk
+    DAO --> RESTGateway
+    DAO --> MCPGateway
+    Pricing --> RESTGateway
+    Pricing --> MCPGateway
+    Sidecars --> RESTGateway
+    Sidecars --> MCPGateway
     Signals --> Engines
     MacroFW --> Engines
 
@@ -127,12 +142,15 @@ pikachu/
 │   ├── 05_reference/           # API contracts, schemas & pricer interfaces
 │   ├── 06_runbooks/            # Operational runbooks (deployment, bloomberg)
 │   └── 07_archive/             # Historical audit logs, walkthroughs, legacy plans
+├── run_gateway.py              # CLI entrypoint for Read-Only REST/OpenAPI 3.1 Gateway & MCP Server
 ├── src/                        # All source packages
-│   ├── core/                   # Infrastructure: settings, LiteLLM gateway, LangGraph, OMS, alerts
-│   ├── data/                   # Data hub: ingestion, DAO, analytics
+│   ├── analytics/              # Domain engines (portfolio_optimizers, currency_basket, rates_rv_scanner, fxvol, demark)
+│   ├── core/                   # Infrastructure: settings, LiteLLM gateway, LangGraph TradingAgents, OMS & PreTradeRiskGuard, alerts
+│   ├── data/                   # Data hub: ingestion, DAO, analytics, pip-scaled basket_manager
 │   │   ├── access/             # Unified DAO layer (facade, query, contracts, trading)
 │   │   ├── analytics/          # Data-layer analytics (momentum, risk metrics, events)
 │   │   └── korea_flows/        # Korea capital market flows engine
+│   ├── gateway/                # Read-only OpenBB-pattern REST/OpenAPI 3.1 API & JSON-RPC 2.0 MCP Server (22 tools, 3 resources)
 │   ├── dashboard/              # Streamlit UI + calculation engines
 │   │   ├── engines/            # Calculation engines (Chronos-Bolt, Docling, Kronos, Macro)
 │   │   ├── widgets/            # Reusable UI components
@@ -266,6 +284,7 @@ The project is structured around a strict separation of concerns, broken down in
     *   `ir_curves.py` — Interest rate curve bootstrapping (QuantLib).
     *   `rates/butterfly_engine.py` — Spot & forward butterfly curvature engine (2s5s10s, 1s2s5s) with convexity/concavity flags.
     *   `rates/singapore_rates_engine.py` — Domain-specific Singapore rates pricer: piecewise forward slice pricing (`1m1m`, `3m3m`, `6m6m`, `1y1y`), S$NEER basket yields, and SORA/SOFR spreads.
+    *   `rates/interbank_liquidity_engine.py` — Unified Singapore & India interbank liquidity engine: SORA vs. MAS Standing Facility corridor, RBI LAF policy corridor (MSF, Repo, SDF), WACR/TREPS/MIBOR spreads, system liquidity surplus/deficit, and NDOIS IMM mispricing.
     *   `mc_options_pricer.py` / `mc_fx_forward.py` / `mc_price_paths.py` — Monte Carlo pricing framework.
     *   `ql_opt.py` / `ql_rates.py` — QuantLib options and rates wrappers.
     *   `fx_carry_model.py` / `fx_carry_data.py` — FX carry trade analytics.

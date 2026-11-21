@@ -76,76 +76,173 @@ def apply_signal_prefill(search):
         return (no_update, no_update, no_update, no_update, no_update, no_update)
     return (values.get('name') or no_update, values.get('target') or no_update, values.get('engine') or no_update, values.get('description') or no_update, values.get('params') or no_update, 'create-signal')
 
+import time
+import urllib.parse
+import plotly.graph_objects as go
+from src.data.access import AccessPolicy
+
+_PRICE_CACHE: dict = {"key": None, "ts": 0.0, "df": pd.DataFrame()}
+
+_TARGET_SYMBOL_MAP = {
+    'USDKRW': 'USDKRW Curncy',
+    'KWN+1M CURNCY': 'USDKRW Curncy',
+    'VIX': 'VIX Index',
+    'VIX INDEX': 'VIX Index',
+    'SPX': 'SPX Index',
+    'SPX INDEX': 'SPX Index',
+    'US10Y': 'USGG10YR Index',
+    'USGG10YR INDEX': 'USGG10YR Index',
+    'EURUSD': 'EURUSD Curncy',
+    'EURUSD CURNCY': 'EURUSD Curncy',
+    'EM_FX_BASKET': 'USDKRW Curncy',
+    'EM_LOCAL_BOND_BASKET': 'USGG10YR Index',
+}
+
+
+def _resolve_symbol(target: str) -> str:
+    clean = str(target or '').strip()
+    up = clean.upper()
+    if up in _TARGET_SYMBOL_MAP:
+        return _TARGET_SYMBOL_MAP[up]
+    if any(up.endswith(s) for s in (' CURNCY', ' INDEX', ' COMDTY', ' EQUITY')):
+        return clean
+    return f'{clean} Curncy'
+
+
+def _rolling_z(series: pd.Series, window: int = 60) -> float:
+    s = pd.to_numeric(series, errors='coerce').dropna()
+    w = max(15, int(window or 60))
+    if len(s) < max(10, w // 3):
+        return float('nan')
+    tail = s.tail(w)
+    std_v = float(tail.std())
+    if not np.isfinite(std_v) or std_v <= 1e-12:
+        return float('nan')
+    return float((tail.iloc[-1] - float(tail.mean())) / std_v)
+
+
+def _compute_strategy_z_score(strat_type: str, target: str, lookback: int, px_df: pd.DataFrame) -> float:
+    sym = _resolve_symbol(target)
+    st = str(strat_type or '').strip()
+
+    if st == 'KRWFlowBasketSignal':
+        base = px_df.get('USDKRW Curncy', px_df.get(sym))
+        peers = [px_df[c] for c in ('USDCNH Curncy', 'USDJPY Curncy', 'USDTWD Curncy', 'USDSGD Curncy') if c in px_df.columns]
+        if base is not None and peers:
+            peer_idx = pd.concat(peers, axis=1).ffill().pct_change(fill_method=None).mean(axis=1).cumsum()
+            base_ret = base.ffill().pct_change(fill_method=None).cumsum()
+            aligned = pd.concat([base_ret, peer_idx], axis=1).dropna()
+            if len(aligned) >= 20:
+                beta = float(aligned.iloc[:, 0].cov(aligned.iloc[:, 1]) / max(float(aligned.iloc[:, 1].var()), 1e-12))
+                resid = aligned.iloc[:, 0] - beta * aligned.iloc[:, 1]
+                return _rolling_z(resid, lookback)
+
+    if st == 'VolatilityRiskPremium':
+        spx = px_df.get('SPX Index', px_df.get(sym))
+        vix = px_df.get('VIX Index')
+        if spx is not None and vix is not None:
+            rv20 = spx.ffill().pct_change(fill_method=None).rolling(20).std() * np.sqrt(252.0) * 100.0
+            vrp = (vix - rv20).dropna()
+            z = _rolling_z(vrp, lookback)
+            if np.isfinite(z):
+                return z
+        if spx is not None:
+            rv20 = spx.ffill().pct_change(fill_method=None).rolling(20).std() * np.sqrt(252.0) * 100.0
+            return _rolling_z(rv20, lookback)
+
+    if st in ('TermStructureCarry', 'macro_beta_overlay'):
+        y10 = px_df.get('USGG10YR Index', px_df.get(sym))
+        y2 = px_df.get('USGG2YR Index')
+        if y10 is not None and y2 is not None:
+            slope = (y10 - y2).dropna()
+            z = _rolling_z(slope, lookback)
+            if np.isfinite(z):
+                return z
+
+    if st == 'CrossFXCointegration':
+        leg1 = px_df.get(sym, px_df.get('EURUSD Curncy'))
+        leg2 = px_df.get('GBPUSD Curncy')
+        if leg1 is not None and leg2 is not None:
+            pair = pd.concat([leg1, leg2], axis=1).dropna()
+            if len(pair) >= 25:
+                hr = float(pair.iloc[:, 0].cov(pair.iloc[:, 1]) / max(float(pair.iloc[:, 1].var()), 1e-12))
+                spread = pair.iloc[:, 0] - hr * pair.iloc[:, 1]
+                return _rolling_z(spread, lookback)
+
+    if st in ('cross_sectional_carry', 'fundamental_momentum') or str(target).upper() == 'EM_FX_BASKET':
+        em_cols = [px_df[c] for c in ('USDKRW Curncy', 'USDMXN Curncy', 'USDZAR Curncy', 'USDSGD Curncy') if c in px_df.columns]
+        if em_cols:
+            basket_ret = pd.concat(em_cols, axis=1).ffill().pct_change(20, fill_method=None).mean(axis=1).dropna()
+            return _rolling_z(basket_ret, lookback)
+
+    if sym in px_df.columns:
+        return _rolling_z(px_df[sym], lookback)
+    return float('nan')
+
+
 @callback(Output('signals-tracker-output', 'children'), Input('refresh-signals-btn', 'n_clicks'), prevent_initial_call=True)
 def render_live_signals(n_clicks):
-    if not n_clicks:
-        fallback_signals = [
-            {'Signal Name': 'KRW_Kalman_Flow', 'Strategy Type': 'KRWFlowBasketSignal', 'Target Asset': 'USDKRW', 'Current Z-Score': '+0.42', 'Live Status': '⚪ NEUTRAL', 'Parameters': "{'rolling_window': 60, 'z_threshold': 2.0}"},
-            {'Signal Name': 'VIX_Vol_Risk_Premium', 'Strategy Type': 'VolatilityRiskPremium', 'Target Asset': 'VIX', 'Current Z-Score': '-1.15', 'Live Status': '⚪ NEUTRAL', 'Parameters': "{'rolling_window': 30, 'z_threshold': 1.8}"},
-            {'Signal Name': 'UST_Term_Structure_Carry', 'Strategy Type': 'TermStructureCarry', 'Target Asset': 'US10Y', 'Current Z-Score': '+2.35', 'Live Status': '🔴 SHORT', 'Parameters': "{'rolling_window': 90, 'z_threshold': 2.2}"},
-            {'Signal Name': 'EURUSD_Cross_Cointeg', 'Strategy Type': 'CrossFXCointegration', 'Target Asset': 'EURUSD', 'Current Z-Score': '-1.62', 'Live Status': '🟢 LONG', 'Parameters': "{'rolling_window': 45, 'z_threshold': 1.5}"}
-        ]
-        df_display = pd.DataFrame(fallback_signals)
-        table = dash_table.DataTable(
-            data=df_display.to_dict('records'),
-            columns=[{'name': i, 'id': i} for i in df_display.columns],
-            style_table={'overflowX': 'auto'},
-            style_cell={'textAlign': 'left'},
-            style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-            style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
-            style_data_conditional=[
-                {'if': {'filter_query': '{Live Status} contains "LONG"'}, 'color': '#00c853', 'fontWeight': 'bold'},
-                {'if': {'filter_query': '{Live Status} contains "SHORT"'}, 'color': '#ff5252', 'fontWeight': 'bold'}
-            ]
-        )
-        return html.Div([table, html.P('*Note: Z-Score is calculated as a 60-day moving average deviation of the target asset.*', className='text-muted mt-2')])
-
     signals = load_signals()
     if not signals:
         signals = {
-            'KRW_Kalman_Flow': {'strategy_type': 'KRWFlowBasketSignal', 'target_ticker': 'USDKRW', 'params': {'rolling_window': 60, 'z_threshold': 2.0}},
-            'VIX_Vol_Risk_Premium': {'strategy_type': 'VolatilityRiskPremium', 'target_ticker': 'VIX', 'params': {'rolling_window': 30, 'z_threshold': 1.8}},
-            'UST_Term_Structure_Carry': {'strategy_type': 'TermStructureCarry', 'target_ticker': 'US10Y', 'params': {'rolling_window': 90, 'z_threshold': 2.2}},
-            'EURUSD_Cross_Cointeg': {'strategy_type': 'CrossFXCointegration', 'target_ticker': 'EURUSD', 'params': {'rolling_window': 45, 'z_threshold': 1.5}}
+            'KRW_Kalman_Flow': {'strategy_type': 'KRWFlowBasketSignal', 'target_ticker': 'USDKRW Curncy', 'params': {'rolling_window': 60, 'z_threshold': 2.0}},
+            'VIX_Vol_Risk_Premium': {'strategy_type': 'VolatilityRiskPremium', 'target_ticker': 'VIX Index', 'params': {'rolling_window': 30, 'z_threshold': 1.8}},
+            'UST_Term_Structure_Carry': {'strategy_type': 'TermStructureCarry', 'target_ticker': 'USGG10YR Index', 'params': {'rolling_window': 90, 'z_threshold': 2.2}},
+            'EURUSD_Cross_Cointeg': {'strategy_type': 'CrossFXCointegration', 'target_ticker': 'EURUSD Curncy', 'params': {'rolling_window': 45, 'z_threshold': 1.5}},
         }
+
+    end_date = pd.Timestamp.today().date()
+    start_date = (pd.Timestamp.today() - pd.Timedelta(days=180)).date()
+    base_universe = {
+        'USDKRW Curncy', 'USDCNH Curncy', 'USDJPY Curncy', 'USDTWD Curncy', 'USDSGD Curncy',
+        'USDMXN Curncy', 'USDZAR Curncy', 'EURUSD Curncy', 'GBPUSD Curncy',
+        'SPX Index', 'VIX Index', 'USGG10YR Index', 'USGG2YR Index',
+    }
+    for cfg in signals.values():
+        t = cfg.get('target_ticker')
+        if t and t != 'N/A':
+            base_universe.add(_resolve_symbol(t))
+
+    syms_tuple = tuple(sorted(base_universe))
+    cache_key = (start_date, end_date, syms_tuple)
+    now_ts = time.monotonic()
+    if _PRICE_CACHE["key"] == cache_key and (now_ts - _PRICE_CACHE["ts"]) < 60.0 and not _PRICE_CACHE["df"].empty:
+        px_df = _PRICE_CACHE["df"]
+    else:
+        px_df = pd.DataFrame()
+        try:
+            res = unified_dao.market.history(
+                symbols=syms_tuple,
+                start=start_date,
+                end=end_date,
+                fields=('close_price',),
+                policy=AccessPolicy.BACKTEST,
+            )
+            raw = getattr(res, 'data', None)
+            if isinstance(raw, pd.DataFrame) and not raw.empty:
+                if {'trade_date', 'symbol', 'close_price'}.issubset(raw.columns):
+                    px_df = raw.assign(trade_date=pd.to_datetime(raw['trade_date'])).pivot(
+                        index='trade_date', columns='symbol', values='close_price'
+                    ).sort_index()
+                else:
+                    px_df = raw.copy()
+                _PRICE_CACHE.update({"key": cache_key, "ts": now_ts, "df": px_df})
+        except Exception:
+            px_df = pd.DataFrame()
+
     display_data = []
-    end_date = pd.Timestamp.today()
-    for idx, (name, config) in enumerate(signals.items()):
+    chart_names = []
+    chart_z = []
+    chart_colors = []
+
+    for name, config in signals.items():
         strat_type = config.get('strategy_type', 'Unknown')
         target = config.get('target_ticker', 'N/A')
         params = config.get('params', {})
-        lookback = params.get('rolling_window', 60)
-        threshold = params.get('z_threshold', 2.0)
-        start_date = end_date - pd.Timedelta(days=lookback * 2)
-        z_score = np.nan
-        if target != 'N/A':
-            try:
-                if strat_type == 'KRWFlowBasketSignal':
-                    from src.strategies.krw_flow_basket import KRWFlowBasketSignal
-                    engine = KRWFlowBasketSignal(rolling_window=lookback)
-                    tickers = [target] + engine.basket_tickers
-                    df = _safe_data(unified_dao.market.history(symbols=tuple(tickers), start=start_date.date(), end=end_date.date()))
-                    if not df.empty:
-                        df_clean = engine.preprocess_data(df)
-                        res = engine.calculate_residuals_ridge(df_clean)
-                        if len(res) > lookback // 2:
-                            mean_val = res.tail(lookback).mean()
-                            std_val = res.tail(lookback).std()
-                            current_val = res.iloc[-1]
-                            if std_val > 0:
-                                z_score = (current_val - mean_val) / std_val
-                else:
-                    df = _safe_data(unified_dao.market.history(symbols=(target,), start=start_date.date(), end=end_date.date()))
-                    if not df.empty and target in df.columns:
-                        series = df[target].dropna()
-                        if len(series) > lookback // 2:
-                            mean_val = series.tail(lookback).mean()
-                            std_val = series.tail(lookback).std()
-                            current_val = series.iloc[-1]
-                            if std_val > 0:
-                                z_score = (current_val - mean_val) / std_val
-            except Exception:
-                pass
+        lookback = int(params.get('rolling_window', params.get('vol_lookback_days', params.get('beta_lookback_days', 60))) or 60)
+        threshold = float(params.get('z_threshold', params.get('entry_z_score', 1.5)) or 1.5)
+
+        z_score = _compute_strategy_z_score(strat_type, target, lookback, px_df) if not px_df.empty else float('nan')
         if pd.isna(z_score):
             status = '⚪ UNAVAILABLE'
             z_score_str = 'N/A'
@@ -158,10 +255,65 @@ def render_live_signals(n_clicks):
         else:
             status = '⚪ NEUTRAL'
             z_score_str = f'{z_score:+.2f}'
-        display_data.append({'Signal Name': name, 'Strategy Type': strat_type, 'Target Asset': target, 'Current Z-Score': z_score_str, 'Live Status': status, 'Parameters': str(config.get('params', {}))})
+
+        if np.isfinite(z_score):
+            chart_names.append(name)
+            chart_z.append(round(float(z_score), 2))
+            chart_colors.append('#ff5252' if z_score > threshold else ('#00c853' if z_score < -threshold else '#38bdf8'))
+
+        action_val = '-'
+        if 'LONG' in status:
+            action_link = f"/trade-expression?asset={urllib.parse.quote_plus(str(target))}&direction=bullish&horizon=90"
+            action_val = f"[Stage ⚡]({action_link})"
+        elif 'SHORT' in status:
+            action_link = f"/trade-expression?asset={urllib.parse.quote_plus(str(target))}&direction=bearish&horizon=90"
+            action_val = f"[Stage ⚡]({action_link})"
+
+        display_data.append({
+            'Action': action_val,
+            'Signal Name': name,
+            'Strategy Type': strat_type,
+            'Target Asset': target,
+            'Current Z-Score': z_score_str,
+            'Live Status': status,
+            'Parameters': json.dumps(params),
+        })
+
     df_display = pd.DataFrame(display_data)
-    table = dash_table.DataTable(data=df_display.to_dict('records'), columns=[{'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f'}} if df_display[i].dtype in ['float64', 'float32'] else {'name': i, 'id': i} for i in df_display.columns], style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}, style_data_conditional=[{'if': {'filter_query': '{Live Status} contains "LONG"'}, 'color': 'green', 'fontWeight': 'bold'}, {'if': {'filter_query': '{Live Status} contains "SHORT"'}, 'color': 'red', 'fontWeight': 'bold'}])
-    return html.Div([table, html.P('*Note: Z-Score is calculated as a 60-day moving average deviation of the target asset.*', className='text-muted mt-2')])
+    cols = [
+        {'name': i, 'id': i, 'presentation': 'markdown'} if i == 'Action' else {'name': i, 'id': i}
+        for i in df_display.columns
+    ]
+    table = dash_table.DataTable(
+        id='signals-blotter-table',
+        data=df_display.to_dict('records'),
+        columns=cols,
+        style_table={'overflowX': 'auto'},
+        style_cell={'textAlign': 'left', 'padding': '8px'},
+        style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white', 'fontWeight': 'bold'},
+        style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
+        style_data_conditional=[
+            {'if': {'filter_query': '{Live Status} contains "LONG"'}, 'color': '#00c853', 'fontWeight': 'bold'},
+            {'if': {'filter_query': '{Live Status} contains "SHORT"'}, 'color': '#ff5252', 'fontWeight': 'bold'},
+        ],
+    )
+    fig = go.Figure(go.Bar(x=chart_names, y=chart_z, marker_color=chart_colors))
+    fig.add_hline(y=1.5, line_dash='dash', line_color='#ff5252')
+    fig.add_hline(y=-1.5, line_dash='dash', line_color='#00c853')
+    fig.update_layout(
+        title='Live Multi-Strategy Signal Conviction Z-Scores (DAO Grounded)',
+        xaxis_title='Strategy Signal',
+        yaxis_title='Z-Score (σ)',
+        template='plotly_dark',
+        height=320,
+    )
+    note = html.P(
+        '*Methodology: Strategy-specific Z-scores computed from UnifiedDAO historical series '
+        '(Kalman/Ridge basket residual, VIX-RV20 volatility risk premium, 2s10s curve carry slope, '
+        'Engle-Granger cointegration spread, and cross-sectional EM FX carry/momentum).*',
+        className='text-muted small mt-2',
+    )
+    return html.Div([dcc.Graph(id='signals-radar-chart', figure=fig, className='mb-3'), table, note])
 
 
 @callback(Output('deploy-signal-msg', 'children'), Output('delete-sig-dropdown', 'options', allow_duplicate=True), Input('deploy-signal-btn', 'n_clicks'), State('sig-name', 'value'), State('sig-target', 'value'), State('sig-engine', 'value'), State('sig-desc', 'value'), State('sig-params', 'value'), prevent_initial_call='initial_duplicate')

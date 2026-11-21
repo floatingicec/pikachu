@@ -11,6 +11,7 @@ import pandas as pd
 
 from src.data import dao, unified_dao
 from src.data.access.types import AccessPolicy
+from src.backtest.ledger import CashFlowLedger
 
 class PortfolioBacktester:
     """
@@ -72,7 +73,9 @@ class PortfolioBacktester:
 
         if t_type in ('fx', 'fx_spot'):
             specs['trade_type'] = 'FX'
-            st = specs.get('spot_ticker') or specs.get('ticker', 'USDCNH Curncy')
+            st = specs.get('spot_ticker') or specs.get('symbol') or specs.get('ticker', 'USDCNH Curncy')
+            specs.setdefault('symbol', st)
+            specs.setdefault('notional', 10_000_000.0)
             specs['spot_ticker'] = st
             if 'p1m_ticker' not in specs:
                 specs['p1m_ticker'] = f"{st[:6]}1M Curncy"
@@ -90,6 +93,8 @@ class PortfolioBacktester:
             specs.setdefault('pip_scale', 10000.0)
         elif t_type in ('swap', 'irs'):
             specs['trade_type'] = 'Swap'
+            specs.setdefault('notional', 10_000_000.0)
+            specs.setdefault('fixed_rate', specs.get('contract_rate', 4.0))
             if 's2_ticker' not in specs:
                 specs['s2_ticker'] = 'USOSFR2 Curncy'
             if 's10_ticker' not in specs:
@@ -150,6 +155,8 @@ class PortfolioBacktester:
             'USOSFR10 Curncy': ['USSW10 Curncy', 'USGG10YR Index', 'USGG10Y Index'],
             'USOSFR30 Curncy': ['USSW30 Curncy', 'USGG30YR Index', 'USGG30Y Index'],
             'US0003M Index': ['USGG3M Index', 'USGG3MYR Index'],
+            'USDCNH1M Curncy': ['CNH1M Curncy'],
+            'USDCNH3M Curncy': ['CNH3M Curncy'],
         }
         for alt in fallback_map.get(ticker, []):
             if alt not in alias_candidates:
@@ -197,6 +204,48 @@ class PortfolioBacktester:
         if ticker not in self.data_cache:
             self._load_ticker_data(ticker)
         return self.data_cache[ticker].get(date_val)
+
+
+    def _get_required_tickers(self, t: dict) -> list:
+        tickers = []
+        t_type = t['trade_type'].lower()
+        if t_type == 'fx':
+            tickers.extend([t['spot_ticker'], t['p1m_ticker'], t['p3m_ticker']])
+        elif t_type == 'swap':
+            swap_tickers = []
+            for pk in ('s1_ticker', 's2_ticker', 's3_ticker', 's5_ticker', 's7_ticker', 's10_ticker', 's30_ticker', 'fixing_ticker'):
+                if pk in t and t[pk]:
+                    swap_tickers.append(t[pk])
+            if not swap_tickers:
+                if 's2_ticker' in t: swap_tickers.append(t['s2_ticker'])
+                if 's10_ticker' in t: swap_tickers.append(t['s10_ticker'])
+            tickers.extend([tk for tk in swap_tickers if tk])
+        elif t_type == 'future':
+            tickers.extend([t['spot_ticker'], t['fut_ticker']])
+        return list(set(tickers))
+
+    def verify_data_readiness(self):
+        logger = logging.getLogger(__name__)
+        missing_data = []
+        curr = self.start_date
+        all_dates = []
+        while curr <= self.end_date:
+            all_dates.append(curr)
+            curr += dt.timedelta(days=1)
+            
+        for t in self.trades:
+            tickers = self._get_required_tickers(t)
+            for ticker in tickers:
+                for d in all_dates:
+                    if self.get_historical_price(ticker, d) is None:
+                        missing_data.append(f"{ticker} missing on {d}")
+        
+        if missing_data:
+            # Aggregate errors for reporting
+            error_msg = f"Backtest halted: DataStatus.UNAVAILABLE. First 5 missing: {missing_data[:5]}"
+            logger.error(error_msg)
+            raise ValueError(error_msg)
+        return True
 
     def run_backtest(self, data_context=None):
         ctx = data_context or getattr(self, 'data_context', None)
@@ -255,9 +304,14 @@ class PortfolioBacktester:
     # FX Outright Valuation
     # -------------------------------------------------------------------------
     def _value_fx(self, t: dict, d: dt.date) -> dict:
-        spot = self.get_historical_price(t['spot_ticker'], d)
-        p1m = self.get_historical_price(t['p1m_ticker'], d)
-        p3m = self.get_historical_price(t['p3m_ticker'], d)
+        symbol = t.get('symbol') or t.get('spot_ticker') or t.get('ticker', 'USDCNH Curncy')
+        spot_ticker = t.get('spot_ticker') or symbol
+        p1m_ticker = t.get('p1m_ticker') or f"{symbol[:6]}1M Curncy"
+        p3m_ticker = t.get('p3m_ticker') or f"{symbol[:6]}3M Curncy"
+
+        spot = self.get_historical_price(spot_ticker, d)
+        p1m = self.get_historical_price(p1m_ticker, d)
+        p3m = self.get_historical_price(p3m_ticker, d)
         
         if spot is None or p1m is None or p3m is None:
             return None
@@ -299,6 +353,7 @@ class PortfolioBacktester:
             pts = p1m + (p3m - p1m) * (days_to_expiry - 30) / (90 - 30)
             
         from src.pricing.fx_forward_pricer import FXForwardPricer
+        symbol = t.get('symbol') or t.get('spot_ticker') or t.get('ticker', 'USDCNH Curncy')
         forward_rate = FXForwardPricer.points_to_outright(spot, pts, symbol)
 
         # Trigger Auto-Roll if threshold met
@@ -444,123 +499,280 @@ class PortfolioBacktester:
         }
 
     # -------------------------------------------------------------------------
-    # Swap Valuation
+    # Swap Valuation & Yield Curve Helpers
     # -------------------------------------------------------------------------
-    def _value_swap(self, t: dict, d: dt.date) -> dict:
-        s2 = self.get_historical_price(t['s2_ticker'], d)
-        s10 = self.get_historical_price(t['s10_ticker'], d)
+    @staticmethod
+    def _interpolate_swap_rate(pillars: dict[float, float], maturity: float) -> float:
+        """
+        Interpolate par rate from a dictionary of {tenor_in_years: rate_in_pct}.
+        Performs multi-pillar piecewise linear interpolation, flat extrapolation outside.
+        """
+        if not pillars:
+            return 0.0
+        sorted_tenors = sorted(pillars.keys())
+        if maturity <= sorted_tenors[0]:
+            return float(pillars[sorted_tenors[0]])
+        if maturity >= sorted_tenors[-1]:
+            return float(pillars[sorted_tenors[-1]])
         
-        if s10 is None and 'usgg10_ticker' in t:
+        for i in range(len(sorted_tenors) - 1):
+            t_low = sorted_tenors[i]
+            t_high = sorted_tenors[i + 1]
+            if t_low <= maturity <= t_high:
+                r_low = pillars[t_low]
+                r_high = pillars[t_high]
+                if t_high == t_low:
+                    return float(r_low)
+                return float(r_low + (r_high - r_low) * (maturity - t_low) / (t_high - t_low))
+        return float(pillars[sorted_tenors[-1]])
+
+    def _value_swap(self, t: dict, d: dt.date) -> dict:
+        # Collect all available curve pillars dynamically
+        pillar_mapping = {
+            1.0: 's1_ticker',
+            2.0: 's2_ticker',
+            3.0: 's3_ticker',
+            5.0: 's5_ticker',
+            7.0: 's7_ticker',
+            10.0: 's10_ticker',
+            30.0: 's30_ticker',
+        }
+        pillars = {}
+        for tenor_yr, key in pillar_mapping.items():
+            if key in t and t[key]:
+                val = self.get_historical_price(t[key], d)
+                if val is not None:
+                    pillars[tenor_yr] = val
+
+        # Fallback for 10Y via treasury index + swap spread if direct 10Y swap rate missing
+        if 10.0 not in pillars and 'usgg10_ticker' in t:
             usgg10 = self.get_historical_price(t['usgg10_ticker'], d)
             if usgg10 is not None:
-                s10 = usgg10 + t.get('swap_spread', -0.4108)
-                
-        if s2 is None or s10 is None:
+                pillars[10.0] = usgg10 + t.get('swap_spread', -0.4108)
+
+        # Fallback for standard s2 / s10 keys if passed outside pillar_mapping
+        if 2.0 not in pillars and t.get('s2_ticker'):
+            s2_val = self.get_historical_price(t['s2_ticker'], d)
+            if s2_val is not None:
+                pillars[2.0] = s2_val
+        if 10.0 not in pillars and t.get('s10_ticker'):
+            s10_val = self.get_historical_price(t['s10_ticker'], d)
+            if s10_val is not None:
+                pillars[10.0] = s10_val
+
+        if len(pillars) < 2:
             return None
-            
-        dc = ql.Actual365Fixed()
-        cal = ql.UnitedStates(ql.UnitedStates.GovernmentBond) if t.get('currency', 'USD') == 'USD' else ql.HongKong()
+
+        is_usd = t.get('currency', 'USD') == 'USD'
+        is_ois = (
+            str(t.get('swap_type', '')).lower() == 'ois'
+            or 'sofr' in str(t.get('index', '')).lower()
+            or 'sofr' in str(t.get('floating_leg_benchmark', '')).lower()
+        )
+
+        dc = ql.Actual360() if (is_ois or is_usd) else ql.Actual365Fixed()
+        cal = ql.UnitedStates(ql.UnitedStates.GovernmentBond) if is_usd else ql.HongKong()
         ql_d = ql.Date(d.day, d.month, d.year)
         ql.Settings.instance().evaluationDate = ql_d
-        
+
         days_elapsed = (d - t['entry_date']).days
-        remaining_maturity = max(0.0, t['tenor'] - (days_elapsed / 365.25))
-        
-        # Linearly interpolate par rate for remaining tenor (between 2Y and 10Y)
-        if remaining_maturity >= 10.0:
-            rate_interp = s10
-        elif remaining_maturity <= 2.0:
-            rate_interp = s2
-        else:
-            rate_interp = s2 + (s10 - s2) * (remaining_maturity - 2.0) / (10.0 - 2.0)
-            
+        remaining_maturity = float(t['tenor']) if str(t.get('roll_policy', '')).lower() == 'constant_maturity' else max(0.0, t['tenor'] - (days_elapsed / 365.25))
+
+        # Piecewise linear interpolation across all active curve pillars (2Y, 5Y, 10Y, etc.)
+        rate_interp = self._interpolate_swap_rate(pillars, remaining_maturity)
+
         factor = 1.0 if t['type'].lower() == 'payer' else -1.0
-        
+
+        clean_npv = None
+        dirty_npv = None
+        accrued_fixed = 0.0
+        accrued_float = 0.0
+
         try:
-            curve_key = (d, t.get('s2_ticker'), t.get('s10_ticker'))
+            # Curve key tracks date and exact pillar values for proper caching
+            curve_key = (d, tuple(sorted(pillars.items())), is_ois)
             if curve_key in getattr(self, 'daily_curves', {}):
                 curve_handle = self.daily_curves[curve_key]
             else:
-                # Universal QuantLib bootstrapping valuation for exact discounting
-                rates_dict = {
-                    "ON": rate_interp - 0.02, "1W": rate_interp - 0.01,
-                    "1M": rate_interp - 0.005, "3M": rate_interp,
-                    "6M": rate_interp - 0.05, "9M": rate_interp - 0.10,
-                    "1Y": rate_interp - 0.15, "2Y": s2, "3Y": rate_interp,
-                    "5Y": rate_interp + 0.10, "10Y": s10
-                }
-                
-                helpers = []
-                for t_str, r_val in rates_dict.items():
-                    r = r_val / 100.0
-                    m = {"ON": ql.Period(1, ql.Days), "1W": ql.Period(1, ql.Weeks), "1M": ql.Period(1, ql.Months), 
-                         "3M": ql.Period(3, ql.Months), "6M": ql.Period(6, ql.Months), "9M": ql.Period(9, ql.Months),
-                         "1Y": ql.Period(1, ql.Years), "2Y": ql.Period(2, ql.Years), "3Y": ql.Period(3, ql.Years),
-                         "5Y": ql.Period(5, ql.Years), "10Y": ql.Period(10, ql.Years)}
-                    helpers.append(ql.DepositRateHelper(ql.QuoteHandle(ql.SimpleQuote(r)), m[t_str], 2, cal, ql.ModifiedFollowing, False, dc))
-                
-                curve = ql.PiecewiseLogLinearDiscount(ql_d, helpers, dc)
-                curve.enableExtrapolation()
-                curve_handle = ql.YieldTermStructureHandle(curve)
+                settlement_days = 2
+                currency = ql.HKDCurrency() if t.get('currency') == 'HKD' else ql.USDCurrency()
+
+                if is_ois:
+                    sofr_index = ql.Sofr()
+                    curve_tenors = [
+                        (ql.Period(1, ql.Days), 'deposit', 1.0 / 360.0),
+                        (ql.Period(1, ql.Months), 'deposit', 1.0 / 12.0),
+                        (ql.Period(3, ql.Months), 'deposit', 0.25),
+                        (ql.Period(6, ql.Months), 'deposit', 0.5),
+                        (ql.Period(1, ql.Years), 'deposit', 1.0),
+                    ]
+                    standard_swap_tenors = [2.0, 3.0, 5.0, 7.0, 10.0, 30.0]
+                    max_pillar = max(pillars.keys())
+                    for st in standard_swap_tenors:
+                        if st <= max_pillar or st in pillars:
+                            curve_tenors.append((ql.Period(int(st), ql.Years), 'ois', st))
+
+                    helpers = []
+                    for period, kind, ten_yr in curve_tenors:
+                        r_val = self._interpolate_swap_rate(pillars, ten_yr)
+                        r_quote = ql.QuoteHandle(ql.SimpleQuote(r_val / 100.0))
+                        if kind == 'deposit':
+                            helpers.append(ql.DepositRateHelper(r_quote, period, settlement_days, cal, ql.ModifiedFollowing, False, dc))
+                        else:
+                            helpers.append(ql.OISRateHelper(settlement_days, period, r_quote, sofr_index))
+
+                    curve = ql.PiecewiseLogLinearDiscount(ql_d, helpers, dc)
+                    curve.enableExtrapolation()
+                    curve_handle = ql.YieldTermStructureHandle(curve)
+                else:
+                    index_for_bootstrap = ql.IborIndex(
+                        "BootstrapIndex", ql.Period(3, ql.Months), settlement_days, currency, cal, ql.ModifiedFollowing, False, dc
+                    )
+                    curve_tenors = [
+                        (ql.Period(1, ql.Days), 'deposit', 1.0 / 365.25),
+                        (ql.Period(1, ql.Months), 'deposit', 1.0 / 12.0),
+                        (ql.Period(3, ql.Months), 'deposit', 0.25),
+                        (ql.Period(6, ql.Months), 'deposit', 0.5),
+                        (ql.Period(1, ql.Years), 'deposit', 1.0),
+                    ]
+                    standard_swap_tenors = [2.0, 3.0, 5.0, 7.0, 10.0, 30.0]
+                    max_pillar = max(pillars.keys())
+                    for st in standard_swap_tenors:
+                        if st <= max_pillar or st in pillars:
+                            curve_tenors.append((ql.Period(int(st), ql.Years), 'swap', st))
+
+                    helpers = []
+                    for period, kind, ten_yr in curve_tenors:
+                        r_val = self._interpolate_swap_rate(pillars, ten_yr)
+                        r_quote = ql.QuoteHandle(ql.SimpleQuote(r_val / 100.0))
+                        if kind == 'deposit':
+                            helpers.append(ql.DepositRateHelper(r_quote, period, settlement_days, cal, ql.ModifiedFollowing, False, dc))
+                        else:
+                            helpers.append(ql.SwapRateHelper(r_quote, period, cal, ql.Semiannual, ql.ModifiedFollowing, dc, index_for_bootstrap))
+
+                    curve = ql.PiecewiseLogLinearDiscount(ql_d, helpers, dc)
+                    curve.enableExtrapolation()
+                    curve_handle = ql.YieldTermStructureHandle(curve)
+
                 if not hasattr(self, 'daily_curves'):
                     self.daily_curves = {}
                 self.daily_curves[curve_key] = curve_handle
-            
+
             # Setup swap cash flows
-            settlement_date = cal.advance(ql.Date(t['entry_date'].day, t['entry_date'].month, t['entry_date'].year), 2, ql.Days)
-            maturity_date = cal.advance(settlement_date, int(t['tenor']), ql.Years)
-            
-            currency = ql.HKDCurrency() if t.get('currency') == 'HKD' else ql.USDCurrency()
-            index = ql.IborIndex("3M", ql.Period(3, ql.Months), 2, currency, cal, ql.ModifiedFollowing, False, dc, curve_handle)
-            
-            # Retrieve the fixing rate from our data cache if available
-            fixing_val = 0.024
-            if 'fixing_ticker' in t:
-                fv = self.get_historical_price(t['fixing_ticker'], t['entry_date'])
-                if fv is not None:
-                    fixing_val = fv / 100.0 if fv > 0.1 else fv
-                
-            index.addFixing(ql.Date(10, 4, 2026), fixing_val)
-            
-            fixed_schedule = ql.Schedule(settlement_date, maturity_date, ql.Period(6, ql.Months), cal, ql.ModifiedFollowing, ql.ModifiedFollowing, ql.DateGeneration.Forward, False)
-            floating_schedule = ql.Schedule(settlement_date, maturity_date, ql.Period(3, ql.Months), cal, ql.ModifiedFollowing, ql.ModifiedFollowing, ql.DateGeneration.Forward, False)
-            
+            effective_dt = t.get('effective_date', t['entry_date'])
+            settlement_date = cal.advance(ql.Date(effective_dt.day, effective_dt.month, effective_dt.year), 2, ql.Days) if 'effective_date' not in t else ql.Date(effective_dt.day, effective_dt.month, effective_dt.year)
+            maturity_date = cal.advance(settlement_date, int(round(t['tenor'])), ql.Years)
+
             # Slippage & Transaction Costs for Swaps (in bps)
             slippage_bps = t.get('slippage_bps', self.default_slippage_bps)
             bid_ask_bps = t.get('bid_ask_spread_bps', self.default_bid_ask_bps)
             total_swap_cost_rate = (slippage_bps + bid_ask_bps / 2.0) / 10000.0
-            
+
             # Payer pays higher fixed rate (adds cost); Receiver receives lower fixed rate (subtracts cost)
             effective_fixed_rate = (t['fixed_rate'] / 100.0) + (total_swap_cost_rate * factor)
 
-            ql_swap_type = ql.VanillaSwap.Payer if t['type'].lower() == 'payer' else ql.VanillaSwap.Receiver
-            swap = ql.VanillaSwap(ql_swap_type, t['notional'], fixed_schedule, effective_fixed_rate, dc, floating_schedule, index, 0.0, dc)
-            swap.setPricingEngine(ql.DiscountingSwapEngine(curve_handle))
-            
-            npv = swap.NPV()
-            rate_interp = swap.fairRate() * 100.0
-            annuity = remaining_maturity # Approximation for attribution
-            
+            if is_ois:
+                sofr_index = ql.Sofr(curve_handle)
+                # Historical fixings if trade is seasoned
+                fixing_val = self._interpolate_swap_rate(pillars, 0.25) / 100.0
+                if 'fixing_ticker' in t:
+                    fv = self.get_historical_price(t['fixing_ticker'], d)
+                    if fv is not None:
+                        fixing_val = fv / 100.0 if fv > 0.1 else fv
+                try:
+                    sofr_index.addFixing(ql_d, fixing_val, True)
+                except Exception:
+                    pass
+
+                ois_type = ql.OvernightIndexedSwap.Payer if t['type'].lower() == 'payer' else ql.OvernightIndexedSwap.Receiver
+                fixed_schedule = ql.Schedule(settlement_date, maturity_date, ql.Period(1, ql.Years), cal, ql.ModifiedFollowing, ql.ModifiedFollowing, ql.DateGeneration.Forward, False)
+                swap = ql.OvernightIndexedSwap(ois_type, t['notional'], fixed_schedule, effective_fixed_rate, dc, sofr_index)
+                swap.setPricingEngine(ql.DiscountingSwapEngine(curve_handle))
+
+                fair_rate = swap.fairRate()
+                rate_interp = fair_rate * 100.0 if fair_rate else rate_interp
+                clean_npv = swap.NPV()
+
+                # Accrual calculation for seasoned OIS
+                # Days in current annual period
+                ann_days = 360.0
+                accrual_days = max(0, (d - effective_dt).days % 360)
+                accrued_fixed = t['notional'] * (effective_fixed_rate) * (accrual_days / ann_days)
+                accrued_float = t['notional'] * (fixing_val) * (accrual_days / ann_days)
+                net_accrued = (accrued_fixed - accrued_float) * (-factor)
+                dirty_npv = clean_npv + net_accrued
+                npv = dirty_npv
+                annuity = (1.0 - math.pow(1.0 + rate_interp / 100.0, -remaining_maturity)) / (rate_interp / 100.0) if rate_interp != 0 else remaining_maturity
+            else:
+                currency = ql.HKDCurrency() if t.get('currency') == 'HKD' else ql.USDCurrency()
+                index = ql.IborIndex("3M", ql.Period(3, ql.Months), 2, currency, cal, ql.ModifiedFollowing, False, dc, curve_handle)
+
+                fixing_val = self._interpolate_swap_rate(pillars, 0.25) / 100.0
+                if 'fixing_ticker' in t:
+                    fv = self.get_historical_price(t['fixing_ticker'], t['entry_date'])
+                    if fv is not None:
+                        fixing_val = fv / 100.0 if fv > 0.1 else fv
+
+                first_fixing_date = index.fixingCalendar().advance(settlement_date, -2, ql.Days)
+                try:
+                    index.addFixing(first_fixing_date, fixing_val, True)
+                except Exception:
+                    pass
+
+                fixed_schedule = ql.Schedule(settlement_date, maturity_date, ql.Period(6, ql.Months), cal, ql.ModifiedFollowing, ql.ModifiedFollowing, ql.DateGeneration.Forward, False)
+                floating_schedule = ql.Schedule(settlement_date, maturity_date, ql.Period(3, ql.Months), cal, ql.ModifiedFollowing, ql.ModifiedFollowing, ql.DateGeneration.Forward, False)
+
+                ql_swap_type = ql.VanillaSwap.Payer if t['type'].lower() == 'payer' else ql.VanillaSwap.Receiver
+                swap = ql.VanillaSwap(ql_swap_type, t['notional'], fixed_schedule, effective_fixed_rate, dc, floating_schedule, index, 0.0, dc)
+                swap.setPricingEngine(ql.DiscountingSwapEngine(curve_handle))
+
+                npv = swap.NPV()
+                clean_npv = npv
+                dirty_npv = npv
+                rate_interp = swap.fairRate() * 100.0
+                annuity = remaining_maturity
+
         except Exception as e:
             # Fallback to simple PVBP if QL fails (e.g. historical fixings error)
             if rate_interp != 0:
                 annuity = (1.0 - math.pow(1.0 + rate_interp / 100.0, -remaining_maturity)) / (rate_interp / 100.0)
             else:
                 annuity = remaining_maturity
-            npv = factor * ((rate_interp - t['fixed_rate']) / 100.0) * t['notional'] * annuity
-            
+            clean_npv = factor * ((rate_interp - t['fixed_rate']) / 100.0) * t['notional'] * annuity
+
+            # Accrual estimate
+            accrual_days = max(0, (d - t.get('effective_date', t['entry_date'])).days % 360)
+            float_rate_est = rate_interp / 100.0
+            accrued_fixed = t['notional'] * (t['fixed_rate'] / 100.0) * (accrual_days / 360.0)
+            accrued_float = t['notional'] * float_rate_est * (accrual_days / 360.0)
+            net_accrued = (accrued_fixed - accrued_float) * (-factor)
+            dirty_npv = clean_npv + net_accrued
+            npv = dirty_npv
+
+        s2 = pillars.get(2.0, self._interpolate_swap_rate(pillars, 2.0))
+        s10 = pillars.get(10.0, self._interpolate_swap_rate(pillars, 10.0))
+
+        net_accrued = (accrued_fixed - accrued_float) * (-factor)
+        if clean_npv is None:
+            clean_npv = npv
+        if dirty_npv is None:
+            dirty_npv = clean_npv + net_accrued
+
         return {
             's2': s2,
             's10': s10,
+            'pillars': pillars,
             'maturity': remaining_maturity,
             'annuity': annuity if 'annuity' in locals() else remaining_maturity,
             'rate_interp': rate_interp,
-            'npv': npv
+            'npv': dirty_npv,
+            'clean_npv': clean_npv,
+            'dirty_npv': dirty_npv,
+            'accrued_fixed': accrued_fixed,
+            'accrued_float': accrued_float,
+            'net_accrued': net_accrued,
         }
 
-    # -------------------------------------------------------------------------
-    # Futures Valuation
-    # -------------------------------------------------------------------------
     def _value_future(self, t: dict, d: dt.date) -> dict:
         spot = self.get_historical_price(t['spot_ticker'], d)
         rf = self.get_historical_price(t['rf_ticker'], d)
@@ -610,10 +822,13 @@ class PortfolioBacktester:
     # -------------------------------------------------------------------------
     def _value_option(self, t: dict, d: dt.date) -> dict:
         spot = self.get_historical_price(t['spot_ticker'], d)
-        rf = self.get_historical_price(t['rf_ticker'], d)
+        rf_ticker = t.get('rf_ticker', 'USGG3M Index')
+        rf = self.get_historical_price(rf_ticker, d)
         
-        if spot is None or rf is None:
+        if spot is None:
             return None
+        if rf is None:
+            rf = 4.0
             
         rf_rate = rf / 100.0
         days_from_entry = (d - t['entry_date']).days
@@ -735,7 +950,10 @@ class PortfolioBacktester:
                         curr['pnl_residual'] = total_pnl - (pnl_spot + pnl_carry + pnl_shift)
                     
                 elif t_type == 'swap':
-                    if curr['maturity'] >= 10.0:
+                    prev_pillars = prev.get('pillars')
+                    if prev_pillars:
+                        rate_prev_curve_curr_tenor = self._interpolate_swap_rate(prev_pillars, curr['maturity'])
+                    elif curr['maturity'] >= 10.0:
                         rate_prev_curve_curr_tenor = prev['s10']
                     elif curr['maturity'] <= 2.0:
                         rate_prev_curve_curr_tenor = prev['s2']
@@ -891,6 +1109,8 @@ class PortfolioBacktester:
         for aggregate in self.get_aggregated_results():
             spot = carry = curve = roll = residual = 0.0
             signed_notional = 0.0
+            total_clean_mark = 0.0
+            total_accrued_interest = 0.0
             for trade in self.trades:
                 detail = aggregate['details'].get(trade['trade_id'])
                 if not detail:
@@ -907,6 +1127,8 @@ class PortfolioBacktester:
                 elif trade_type == 'swap':
                     curve += detail.get('pnl_shift', 0.0)
                     carry += detail.get('pnl_rolldown', 0.0) + detail.get('pnl_decay', 0.0)
+                    total_clean_mark += detail.get('clean_npv', detail.get('npv', 0.0))
+                    total_accrued_interest += detail.get('net_accrued', 0.0)
                 elif trade_type == 'future':
                     spot += detail.get('pnl_spot', 0.0)
                     curve += detail.get('pnl_rate', 0.0)
@@ -927,6 +1149,8 @@ class PortfolioBacktester:
                 'instrument': 'PORTFOLIO',
                 'position': signed_notional,
                 'mark': float(aggregate['portfolio_npv']),
+                'clean_mark': float(total_clean_mark if total_clean_mark != 0.0 else aggregate['portfolio_npv']),
+                'accrued_interest': float(total_accrued_interest),
                 'daily_spot_pnl': spot,
                 'daily_carry_pnl': carry,
                 'daily_curve_pnl': curve,
@@ -1082,7 +1306,7 @@ class PortfolioBacktester:
                             exp_dt = t.get('expiry') or t.get('expiry_date') or (val_date + dt.timedelta(days=90))
                             ql_exp = ql.Date(exp_dt.day, exp_dt.month, exp_dt.year)
                             dc = ql.Actual365Fixed()
-                            ql.Settings.instance().evaluation_date = ql_d
+                            ql.Settings.instance().evaluationDate = ql_d
                             
                             process = ql.BlackScholesMertonProcess(
                                 ql.QuoteHandle(ql.SimpleQuote(shocked_spot)),

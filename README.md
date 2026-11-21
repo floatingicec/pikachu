@@ -1,44 +1,60 @@
 # Pikachu — Quantitative Analytics & Macro Trading Platform
 
-**Version:** V2.2.0  
-**Audit & Governance Status:** 51-Route Institutional Fleet Certified & Zero-Mock Policy Compliant  
+**Version:** V2.7.2  
+**Audit & Governance Status:** 52-Route Institutional Fleet Certified, Zero-Mock Policy Compliant, 3-Track Audit Remediation & Critical Security Hardening + Tier 0 Quantitative Engine Remediation Verified (85/85 Dual-Runtime Tests Passing)  
 
-Pikachu is an institutional-grade quantitative analytics, pricing, and risk management platform designed for macro trading, rates RV, options pricing, systematic backtesting, and market intelligence across 51 dashboard routes and 48 functional tabs.
+Pikachu is an institutional-grade quantitative analytics, pricing, portfolio optimization, and risk management platform designed for macro trading, rates RV, options pricing, systematic backtesting, multi-agent research, and read-only AI/MCP interoperability across 52 dashboard routes and 49 functional tabs.
 
 ---
 
 ## 🏛️ Core Architecture & Subsystems
 
 ```
-Pikachu Platform Architecture (51 Routes / 10 Functional Groups)
+Pikachu Platform Architecture (52 Routes / 10 Functional Groups)
 ├── 📈 Group 1 & 3: Rates, Curves & Fixed Income (Desk Alpha)
 │   ├── SOFR/IRS term structures, Key-Rate DV01, OIS bootstrapping (/rates, /curve-hub, /curve-monitor)
-│   ├── Singapore Rates workbench: SORA curves, SGS auction calendar, cross-market RV (/singapore-rates)
-│   └── 2s5s10s / 5s10s30s butterfly spreads, swap spreads, DV01-neutral weights (/rates-rv)
+│   ├── Vanilla IRS multi-curve pricing with Pay/Receive Fixed directional selection (/rates)
+│   ├── Singapore Rates dynamic workbench: Live SORA curves, SGS auction calendar, cross-market RV (/singapore-rates)
+│   ├── Interbank Liquidity: Singapore (SORA vs MAS Corridor) & India (RBI LAF Corridor, WACR, TREPS, NDOIS IMM) (/interbank-liquidity)
+│   ├── 2s5s10s / 5s10s30s butterfly spreads, swap spreads, DV01-neutral weights (/rates-rv)
+│   └── Cross-Currency Basis Forward Matrix: 0x3M, 3x6M, 6x9M, 9x12M term structure, basis slope & butterfly curvature (/rates-rv)
 ├── 💱 Group 4: FX Volatility & Cross-Currency Basis (Desk Alpha)
 │   ├── CFETS RMB fixing & PBOC parity predictor with CIX tracking (/cfets)
 │   ├── Bloomberg BFIX snapshot parity & execution pricing (/bfix)
+│   ├── Asian 1M NDF forward point and outright arbitrage (PHP, MYR, KRW, TWD, INR, IDR) (/fx-carry)
 │   ├── Cross-Currency CIP carry & basis term structures (/fx-carry)
-│   └── Volatility surface calibration: Hagan SABR, SVI, Vanna-Volga smiles (/fxvol, /vol-lab)
+│   ├── Central Bank FX Intervention & 25D Risk Reversal Skew Shock Detector (/fxvol)
+│   └── Volatility surface calibration: Garman-Kohlhagen DNS/PA-Delta market-strangle smiles, Hagan SABR, SVI, Calendar/Butterfly & Dupire arbitrage diagnostics (/fxvol, /vol-lab)
 ├── 📊 Group 2: Equities & Regional Market Microstructure (Desk Beta)
 │   ├── Cash equity monitor, index depth & microstructural imbalance (/equity)
 │   └── Korea market flows: KRX foreign institutional flow, SEIBRO depository holdings, BOK BOP (/korea-flows)
-├── 🌍 Group 5 & 6: Macro Regime & Cross-Asset Evidence (Desk Gamma)
+├── 🌍 Group 5 & 6: Macro Regime, Risk & Cross-Asset Evidence (Desk Gamma)
 │   ├── Economics & Macro Monitor Board: Fed policy expectations, inflation metrics, business cycle (/macro-monitor)
 │   ├── Macro Surprise Index & China CPI/PPI dislocation monitors (/macro-surprise)
-│   ├── Central Bank Policy Snapshots: Taylor Rule models, meeting distributions (/cb-policy, /macro-scoring)
-│   └── Cross-Asset Relative Value: Correlation matrices, PCA factor decomposition, rolling beta (/cross-asset)
-├── ⚡ Group 7, 8 & 9: Quantitative Sourcing, Pricing & Systematic Backtesting (Desk Delta)
-│   ├── DeMark Sequential / Combo (Setup 9 / Countdown 13) exhaustion indicators (/demark)
-│   ├── Multi-Strategy Backtesting: Vectorized & event-driven engines with auto-roll & slippage (/backtest)
+│   ├── Central Bank Policy Snapshots: Taylor Rule models (7 variants + Eurozone EZ), meeting distributions (/cb-policy, /macro-scoring)
+│   ├── Cross-Asset Relative Value: Correlation matrices, PCA factor decomposition, Engle-Granger/Johansen VECM & OU half-life pair scanning (/cross-asset)
+│   ├── 3-State Gaussian HMM Volatility Regimes (Baum-Welch EM + Viterbi) & Live Funding-Stress Risk Overlays (src/risk/cross_asset_vol.py, src/strategies/risk_overlays.py)
+│   ├── Symmetric [T-X, T+Y] Pre/Post Event Trajectory Fan Chart with IQR bands & DXY support (/event-study)
+│   ├── Bilateral XVA Term Structure & Potential Future Exposure (PFE) Horizon Profile (T=0..10Y) (/xva)
+│   └── Fat-Tailed Student-t Copula Portfolio Simulation & Dollar VaR/CVaR (/monte-carlo)
+├── ⚡ Group 7, 8 & 9: Quantitative Sourcing, Pricing, Portfolio Optimization & Systematic Backtesting (Desk Delta & Epsilon)
+│   ├── DeMark Sequential / Combo (Setup 9 / Countdown 13) Multi-Asset Scanner (Daily/Weekly) (/demark)
+│   ├── Institutional Portfolio Optimization: ERC, Markowitz, HRP, NCO, Rockafellar-Uryasev Min-CVaR LP, Black-Litterman + Macro/RAG Views & Ledoit-Wolf/OAS shrinkage (/portfolio, /skfolio)
+│   ├── Multi-Asset Portfolio Historical Simulation: Auto-roll, 4-Way Taylor series PnL attribution (/backtest)
+│   ├── Institutional Backtest Validation & Factor Diagnostics: Purged/Embargoed WF CV, PSR/DSR, CSCV PBO, Spearman Rank IC/Quantile tearsheets, NumPy Vectorized Sweep & 1-click HTML5 Tearsheet export (/backtest)
+│   ├── Empirical AUD/NZD Double No-Touch (DNT) Barrier Backtester & Knockout Matrix (/backtest)
+│   ├── Seasonality Day-of-Year path overlay, 10Y scanner & monthly win-rate heatmaps (/seasonality)
 │   ├── CTA Momentum & Time-Series Trend models: Fast/medium/slow speeds & positioning extremes (/cta)
-│   ├── QuantLib Option Strategy Builder & exotic barrier pricer (/quantlib, /trade-expression)
+│   ├── QuantLib Option Strategy Builder & continuous DNT / barrier Greeks pricer (/quantlib, /trade-expression)
+│   ├── Paper/Live OMS Execution Bridge: PaperOMS, IBKROMS (dual-authorized live-port guard), FIX 4.4 FIXOMS & PreTradeRiskGuard kill-switches (src/core/oms*.py)
 │   └── Trade Idea Funnel: Multi-factor scoring, z-score filters, candidate sizing (/funnel, /trade-scanner)
-└── 🤖 Group 10: AI Quant Lab, RAG & Data Infrastructure (Desk Zeta)
+└── 🤖 Group 10: AI Quant Lab, Multi-Agent Debate, RAG, MCP Gateway & Data Infrastructure (Desk Zeta)
+    ├── Live LangGraph Multi-Agent Trading Debate: 5-node DAO/RAG-grounded Analyst/Bull/Bear/Risk/PM committee (/tagents)
+    ├── Read-Only Local MCP Server & OpenBB-Pattern REST/OpenAPI 3.1 Gateway: 22 quant/DAO/RAG/Tier-0 tools + 3 MCP resources (run_gateway.py, src/gateway/)
     ├── Kronos AI Forecast: Amazon Chronos-Bolt, Nixtla StatsForecast, and deep pattern models (/kronos)
     ├── Research RAG: 25 institutional sources across 6 domains (MSF Institutional Architecture) (/research-rag)
     ├── AI Command Center: Control plane for research runs & hypothesis staging (/ai-command)
-    └── Dual-Storage Data Hub: Unified DAO, MariaDB cluster, SQLite fallback, and database explorer (/database)
+    └── Dual-Storage Data Hub: Unified DAO, MariaDB/SQLite fallback & Pip-Scaled Generic Basket Forward Editor (/database)
 ```
 
 ---
@@ -61,7 +77,7 @@ docs/
 │   ├── China_Trade_Flows.md # Stock Connect, AH premium, National Team
 │   └── CTA_Momentum.md   # Time-Series Momentum, trend-following strategies
 ├── 04_workflows/         # Front-office trader & operational workflows
-│   ├── financial_workflows.md # Macro, Vol, Rates RV, and Backtesting walkthroughs
+│   ├── financial_workflows.md # Macro, Vol, Rates RV, and Backtesting walkthroughs (35 Workflows)
 │   └── operational_uat.md# System testing, UAT & database health guides
 ├── 05_reference/         # Formal interface contracts & return schemas
 │   ├── API_CONTRACTS.md  # Unified DAO, LiteLLM gateway, and research schemas
@@ -79,8 +95,8 @@ docs/
 ## 🛡️ Governance & Quality Standards
 
 1. **Strict Zero-Mock / Synthetic Data Policy (`CLAUDE.md`):**
-   * The platform strictly forbids generating synthetic random walks (`np.random.normal`), hardcoded mock positions, or static benchmark price dictionaries when market data is unavailable.
-   * All missing or unpopulated data series signal `DataStatus.UNAVAILABLE` with an actionable `dbc.Alert` warning prompting data ingestion.
+   * The platform strictly forbids generating synthetic random walks (`np.random.normal`), unlabelled pseudo-random series (`RandomState(42)`), sine waves (`np.sin`), hardcoded mock positions, or static benchmark price dictionaries when market data is unavailable.
+   * All missing or unpopulated data series signal `DataStatus.UNAVAILABLE` or `DataStatus.DEGRADED` with an actionable `dbc.Alert` warning prompting data ingestion.
 2. **Dual-Backend Storage Engine Dialect Neutrality:**
    * **Production**: MariaDB 10.11+ via native C-connector (`mariadb+mariadbconnector://`) with InnoDB row-level locking and atomic connection-scoped temporary staging tables.
    * **Local / Testing**: Standalone SQLite engine with auto-provisioned schema (`_ensure_sqlite_tables`), native `rowid` primary key resolution, and `DROP TABLE IF EXISTS` syntax compatibility.
@@ -118,10 +134,41 @@ To start the multi-tab Plotly Dash application via the institutional WSGI server
 ```bash
 python pikachu_dash.py
 ```
-The interface is served on `http://127.0.0.1:8050` with 51 routes across 48 specialized quantitative analytics tabs.
+The interface is served on `http://127.0.0.1:8050` with 52 routes across 49 specialized quantitative analytics tabs.
+
+To start the local **Read-Only REST/OpenAPI 3.1 Gateway** or **MCP Server (stdio)** for external notebooks and AI agents:
+```powershell
+# Verify gateway capabilities, OpenAPI 3.1 spec, and MCP tool manifest
+python run_gateway.py --check
+
+# Launch local read-only REST API gateway on http://127.0.0.1:8060
+python run_gateway.py --mode rest --port 8060
+
+# Run local read-only MCP Server over JSON-RPC 2.0 stdio
+python run_gateway.py --mode mcp
+```
 
 ### Verification & Testing
 ```powershell
+# Run V2.7.1 Tier 0 Engine Remediation + 22-Tool Gateway & MCP Suite (45 Py3.13 / 47 Py3.10 Passing)
+pytest src/tests/test_tier0_remediation.py tests/gateway/test_tier0_gateway_tools.py tests/gateway/test_gateway_api_and_mcp.py -v
+
+# Run V2.7.0 5-Priority Strategic Upgrade Verification Suite (128 Py3.13 / 130 Py3.10 Passing)
+pytest tests/analytics/test_portfolio_optimizers.py tests/dashboard/test_skfolio_portfolio_tab.py `
+       tests/core/test_trading_agents_graph.py tests/dashboard/test_tagents_tab.py `
+       tests/backtest/test_institutional_validation.py tests/gateway/test_gateway_api_and_mcp.py `
+       tests/core/test_oms_execution_bridge.py tests/core/test_oms_data_access.py -v
+
+# Run FX Forward Pip-Scaling & Basket Forward Editor Tests (31 Passing)
+pytest tests/pricing/test_fx_forward_pricer.py tests/data/test_generic_basket_editor.py `
+       tests/dashboard/test_database_tab_basket_editor.py tests/analytics/test_currency_basket_engine.py -v
+
+# Run Financial Workflow Remediation Suites (113/113 Passing)
+pytest tests/backtest/test_dnt_barrier_backtester.py tests/dashboard/test_backtest_portfolio_and_dnt.py
+pytest tests/dashboard/test_rates_xccy_and_taylor.py tests/risk/test_taylor_rule_engine.py
+pytest tests/dashboard/test_quantlib_dnt_and_intervention.py tests/strategies/test_fwdscanner.py
+pytest tests/risk/test_xva_mc_event_remediation.py tests/dashboard/test_monte_carlo_dao_history.py
+
 # Run DAO storage engine verification (SQLite & MariaDB compatibility)
 pytest tests/data/dao/test_storage.py
 

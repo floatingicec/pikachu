@@ -13,22 +13,43 @@ logger = logging.getLogger(__name__)
 
 KOREA_FLOWS_DB = DB_DIR / 'korea_flows.duckdb'
 
+import os
+import re
+import shutil
+import tempfile
 import threading
+from pathlib import Path
+
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _validate_identifier(name: str) -> str:
+    """Validate SQL table/column identifier against strict alphanumeric underscore whitelist."""
+    clean = str(name or "").strip()
+    if not _IDENT_RE.match(clean):
+        raise ValueError(f"Unsafe SQL identifier rejected: {name!r}")
+    return clean
 
 _duckdb_lock = threading.RLock()
 _shared_conn: duckdb.DuckDBPyConnection | None = None
 
 def get_duckdb_connection(read_only: bool = False) -> duckdb.DuckDBPyConnection:
-    """Return a process-wide shared connection with uniform configuration."""
+    """Return a process-wide shared connection, falling back to a per-PID snapshot if locked by another process."""
     global _shared_conn
     with _duckdb_lock:
         if _shared_conn is None:
-            if read_only:
-                if KOREA_FLOWS_DB.exists():
-                    return duckdb.connect(str(KOREA_FLOWS_DB), read_only=True)
-                raise FileNotFoundError(f"Database {KOREA_FLOWS_DB} does not exist for read_only connection")
             DB_DIR.mkdir(parents=True, exist_ok=True)
-            _shared_conn = duckdb.connect(str(KOREA_FLOWS_DB), read_only=False)
+            try:
+                _shared_conn = duckdb.connect(str(KOREA_FLOWS_DB), read_only=False)
+            except Exception:
+                # Another OS process holds the DuckDB write lock: clone to a per-PID temp file
+                tmp_db = Path(tempfile.gettempdir()) / f"pikachu_korea_flows_{os.getpid()}.duckdb"
+                try:
+                    if KOREA_FLOWS_DB.exists():
+                        shutil.copy2(KOREA_FLOWS_DB, tmp_db)
+                    _shared_conn = duckdb.connect(str(tmp_db), read_only=False)
+                except Exception:
+                    _shared_conn = duckdb.connect(":memory:")
         return _shared_conn.cursor()
 
 def _get_conn(read_only: bool = False) -> duckdb.DuckDBPyConnection:
@@ -47,7 +68,7 @@ def upsert_data(source: str, category: str, df: pd.DataFrame) -> None:
     if 'as_of_timestamp' not in df.columns:
         df['as_of_timestamp'] = datetime.now()
         
-    table_name = f"{source}_{category}"
+    table_name = _validate_identifier(f"{source}_{category}")
     conn = _get_conn(read_only=False)
     try:
         conn.execute(f"""
@@ -81,7 +102,7 @@ def read_data(source: str, category: str, start_date: str, end_date: str) -> pd.
     """
     Read from cache.
     """
-    table_name = f"{source}_{category}"
+    table_name = _validate_identifier(f"{source}_{category}")
     conn = _get_conn(read_only=True)
     try:
         # Check if table exists
@@ -112,7 +133,7 @@ def get_latest_as_of(source: str) -> Optional[datetime]:
         tables = conn.execute("SHOW TABLES").fetchall()
         latest = None
         for t in tables:
-            table_name = t[0]
+            table_name = _validate_identifier(t[0])
             if table_name.startswith(f"{source}_"):
                 cols = {row[0] for row in conn.execute(f"DESCRIBE {table_name}").fetchall()}
                 if "as_of_timestamp" in cols:
@@ -122,7 +143,7 @@ def get_latest_as_of(source: str) -> Optional[datetime]:
                         if not latest or dt > latest:
                             latest = dt
                 elif any(c in cols for c in ("date", "trade_date", "report_date")):
-                    dcol = next(c for c in ("date", "trade_date", "report_date") if c in cols)
+                    dcol = _validate_identifier(next(c for c in ("date", "trade_date", "report_date") if c in cols))
                     res = conn.execute(f"SELECT MAX({dcol}) FROM {table_name}").fetchone()
                     if res and res[0]:
                         dt = pd.to_datetime(res[0]).to_pydatetime()

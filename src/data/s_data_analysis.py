@@ -63,27 +63,56 @@ class s_data_analysis:
         return '%0.01f'%(100*temp) + '%'
 
     @staticmethod
-    def df_eval(df_in,sim_str):
+    def df_eval(df_in, sim_str):
         """
-        Input: df_in : dataframe   sim_str : string
-        Output result : dataframe, index=dates, data = boolean
+        Input: df_in : dataframe   sim_str : string (e.g. '>5 and <10', '<=-2.5 or >3')
+        Output result : Series, index=dates, data = boolean (evaluated without unsafe Dynamic Code Exec)
         """
-        if type(sim_str) == str:
-            #tokenize
-            p = re.compile(r"\s*[!<>=]+\s*\-?\d+\.?\d*\s*")
-            token = p.findall(sim_str)   # >5 , <-4.8 , ==5
-            boo = p.split(sim_str)   #''  ' and' 'or' ''
-            reconstruct = ""
-            assert len(boo) == len(token)+1
-            for i in range(len(token)):
-                reconstruct = reconstruct + 'y' + token[i] +' '+  boo[i+1]+' ' #add 2 space to avoid and-y
-            boo = p.split(sim_str)
-            try:
-                result=df_in[df_in.columns[0]].apply(lambda y: eval(reconstruct))
-            except Exception as e:
-                logger.error(e)
-                return None
-        return result
+        if not isinstance(sim_str, str) or df_in is None or df_in.empty:
+            return None
+        col_s = pd.to_numeric(df_in[df_in.columns[0]], errors="coerce")
+        clause_re = re.compile(r"^\s*(==|!=|<=|>=|<|>)\s*(-?\d+(?:\.\d+)?)\s*$")
+        parts = re.split(r"\b(and|or)\b", sim_str.strip())
+
+        def _apply_cmp(op_str: str, val: float) -> pd.Series:
+            if op_str == ">":
+                return col_s > val
+            if op_str == ">=":
+                return col_s >= val
+            if op_str == "<":
+                return col_s < val
+            if op_str == "<=":
+                return col_s <= val
+            if op_str == "==":
+                return col_s == val
+            if op_str == "!=":
+                return col_s != val
+            raise ValueError(f"Unsupported operator: {op_str}")
+
+        try:
+            mask = None
+            pending_logic = None
+            for part in parts:
+                tok = part.strip()
+                if not tok:
+                    continue
+                if tok in ("and", "or"):
+                    pending_logic = tok
+                    continue
+                m = clause_re.match(tok)
+                if not m:
+                    raise ValueError(f"Invalid filter clause: {tok!r}")
+                cur = _apply_cmp(m.group(1), float(m.group(2)))
+                if mask is None:
+                    mask = cur
+                elif pending_logic == "or":
+                    mask = mask | cur
+                else:
+                    mask = mask & cur
+            return mask if mask is not None else pd.Series(False, index=df_in.index)
+        except Exception as e:
+            logger.error(e)
+            return None
     
 
     

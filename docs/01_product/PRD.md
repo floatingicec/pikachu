@@ -1,7 +1,7 @@
 # Product Requirements Document (PRD)
 ## Pikachu — Institutional Quantitative Analytics, Macro Trading & Risk Platform
 
-**Document Version:** 2.2.0  
+**Document Version:** 2.7.2  
 **Status:** Living Institutional Document  
 **Audience:** Quantitative Portfolio Managers, Macro Traders, Quant Researchers, Risk Officers, System Architects  
 
@@ -47,13 +47,20 @@ The platform is structured into six functional trading desks and infrastructure 
 - **Sovereign Bond Issuance & Pricing Calendar**:
   - Global sovereign issuance registry: US Treasuries, German Bunds, Japanese JGBs, Korean KTBs, Singapore SGS, Hong Kong Institutional Government Bonds, and China Offshore Dim Sum (CNH) bonds.
   - Full-lifecycle cash flow pricing, yield-to-maturity (YTM), Macaulay duration, and convexity calculator.
+- **Singapore & India Interbank Liquidity Monitor (`/interbank-liquidity`)**:
+  - **Singapore (SGD)**: SORA overnight benchmark vs. MAS Standing Facility Corridor (Reference Rate $\pm 50$ bps), Compounded SORA in-arrears (1M, 3M, 6M), SORA OIS term structure (1M-10Y), and 6-factor composite SGD liquidity stress gauge.
+  - **India (INR)**: RBI Liquidity Adjustment Facility (LAF) Corridor (MSF Ceiling 6.75%, Repo 6.50%, SDF Floor 6.25%) vs. market fixings: Weighted Average Call Rate (WACR), Triparty Repo (TREPS), and FBIL Overnight MIBOR.
+  - **System Liquidity Position**: Net daily/outstanding liquidity injected/absorbed by RBI in ₹ Lakh Crore.
+  - **INR NDOIS Forward Spread Mispricing Engine**: Models fair-value 1s2s forward spreads across Spot, IMM1, IMM2, IMM3, and IMM4 contracts vs. 5Y yields ($\text{Model 1s2s} = 15.6 \times \text{INR\_5Y} - 129.27$) to detect rich/cheap relative value dislocations.
+  - **Cross-Market Transmission**: Standardized comparative table benchmarking Singapore, India, and US monetary policy frameworks, corridor widths, and term-structure slope.
 
 ### 2.2 Desk Beta: Equities, Flows & Volatility Lab
 - **Market Microstructure & China Flows**:
   - Shanghai/Shenzhen Northbound & Southbound Stock Connect net flows, AH Premium tracker, and National Team intervention monitor.
   - Korean KRX & SEIBRO institutional/retail flow tracking.
-- **Vol Lab & Surface Fitting**:
-  - Parametric volatility surface reconstruction using SVI (Stochastic Volatility Inspired) and SABR kernels.
+- **Vol Lab, Garman-Kohlhagen FX Conventions & Arbitrage Diagnostics**:
+  - Garman-Kohlhagen FX delta conventions (`spot`, `forward`, `pa_spot`, `pa_forward` with unimodal premium-adjusted call bracketing), exact Delta-Neutral Straddle (DNS) ATM strikes, and Brent-calibrated market-strangle wing smiles (`ql_opt.calibrate_gk_smile`, `convention='gk_straddle'`).
+  - Parametric volatility surface reconstruction using SVI and SABR kernels with cross-tenor calendar ($\Delta w < 0$), Black-76 convexity / Gatheral $g(k)$ butterfly arbitrage auditing (`check_surface_arbitrage`), and Dupire local-vol diagnostics (`compute_local_vol_with_diagnostics`).
   - Dynamic volatility cone analysis and smile comparison.
 
 ### 2.3 Desk Gamma: Macro Monitor & Regime Modeling
@@ -67,25 +74,45 @@ The platform is structured into six functional trading desks and infrastructure 
 - **Inflation & Wage Monitor**:
   - Multi-country headline CPI, core inflation, PCE deflator, and wage growth indices.
 
-### 2.4 Desk Delta: Systematic Strategies & Backtesting
-- **Backtrader & Vectorized Backtesting Engines**:
-  - Portfolio backtesting with slippage, transaction costs, and margin constraints.
+### 2.4 Desk Delta: Systematic Strategies, Backtesting & Overfitting Governance
+- **Backtrader, QuantLib Multi-Asset & Vectorized Backtesting Engines**:
+  - Portfolio backtesting with slippage, transaction costs, auto-rolls, 4-way Taylor PnL attribution, and empirical DNT barrier backtesting.
   - Event study framework for macroeconomic releases (NFP, CPI, FOMC).
+- **Institutional Backtest Validation, Factor Diagnostics & HTML Tearsheets (`src/backtest/validation.py`)**:
+  - **Purged & Embargoed Walk-Forward CV** (`PurgedWalkForwardCV`, `PurgedWalkForwardAnalysis`) enforcing strict zero-leakage train/test separation.
+  - **Overfitting Guards**: Exact Bailey & Lopez de Prado (2014) **Probabilistic Sharpe Ratio (PSR)** and **Deflated Sharpe Ratio (DSR)** adjusted for skewness, excess kurtosis, and trial multiplicity (`n_trials`), plus Bailey et al. (2017) **CSCV Probability of Backtest Overfitting (PBO)**.
+  - **Alphalens-Grade Factor Diagnostics (`compute_factor_tearsheet`)**: Daily Spearman Rank IC, Pearson IC, ICIR, $t$-stat, multi-horizon IC decay, quantile mean returns & monotonicity, $Q_{\text{top}} - Q_{\text{bottom}}$ spread/Sharpe, and rank autocorrelation/turnover.
+  - **Vectorized Sweep & 1-Click HTML Tearsheets**: Fast NumPy `VectorizedSweepEngine` / `VectorizedGridSearch` feeding directly into DSR/PBO, plus standalone offline HTML5 tearsheet export (`export_html_tearsheet`, `dcc.Download` in `/backtest`).
 - **Cross-Asset Momentum & Seasonality**:
   - Universe-scale seasonality scan with parallel background execution.
   - CTA momentum trend-following strategies (UBS/Moskowitz-style Time Series Momentum).
 
-### 2.5 Desk Epsilon: Risk, Portfolio & XVA
+### 2.5 Desk Epsilon: Portfolio Optimization, Risk, XVA & Execution Bridge
+- **Institutional Portfolio Optimization Suite (`/portfolio`, `/skfolio`, `src/analytics/engines/portfolio_optimizers.py`)**:
+  - Six production optimizers unified behind `optimize_portfolio` and `PortfolioEngine.generate_rebalance_trades`: **ERC (Maillard Risk Parity)**, **Markowitz (Max Sharpe)**, **Hierarchical Risk Parity (HRP)**, **Nested Clustered Optimization (NCO)**, **Exact Rockafellar-Uryasev Min-CVaR LP** (HiGHS solver, with optional `skfolio` backend acceleration), and **Black-Litterman** (equilibrium prior + Idzorek confidence-calibrated posterior).
+  - **Shrinkage & Macro/RAG View Integration**: Ledoit-Wolf, OAS, and EWMA covariance regularization with spectral PSD floor (`1e-8`), plus zero-mock Macro/RAG view extraction from `SidecarStore` directly into Black-Litterman views and Euler risk-contribution charts.
 - **Monte Carlo Risk Engine**:
-  - Parametric & historical simulation VaR, Conditional VaR (Expected Shortfall) at 95% and 99% confidence.
+  - Parametric, historical, and fat-tailed Student-t copula VaR / Conditional VaR (Expected Shortfall) at 95% and 99% confidence.
 - **Mark-to-Market Blotter & Scenario Shocks**:
-  - Live PnL attribution, stress-testing against historical crises (2008 GFC, 2011 European Debt Crisis, 2020 COVID shock).
-- **SA-CCR & FVA**:
-  - Standardized Approach for Counterparty Credit Risk and Funding Valuation Adjustments.
+  - Live PnL attribution, stress-testing against historical crises (1987, 2008 GFC, 2011 European Debt Crisis, 2020 COVID shock), with strict Zero-Mock `DataStatus.UNAVAILABLE` alerts when portfolio holdings are unpopulated.
+- **SA-CCR & Bilateral XVA**:
+  - Standardized Approach for Counterparty Credit Risk, bilateral CVA/DVA/FVA, and $EE(t) / PFE_{95}(t) / PFE_{99}(t)$ profiles.
+- **Paper/Live OMS Execution Bridge & Pre-Trade Risk Kill-Switches (`src/core/oms*.py`)**:
+  - `PreTradeRiskGuard` enforcing single-order max notional, portfolio gross/net notional caps, portfolio & incremental VaR limits, fat-finger price collars, order rate limits, daily cumulative loss circuit breakers, and emergency kill-switch (`engage_kill_switch` / `reset_kill_switch` with immutable audit trail).
+  - Pluggable execution adapters behind `OMSInterface`: `SQLOMS` (default blotter), `PaperOMS` (slippage simulation & position ledger), `IBKROMS` (Interactive Brokers contract mapping with dual-authorized live-port guard locking `7496`/`4001`), and `FIXOMS` (FIX 4.4 `35=D`/`35=F`/`35=8` engine with exact SOH, `BodyLength`, and `CheckSum` framing).
 
-### 2.6 Desk Zeta: AI Command Center, RAG & Data Infrastructure
-- **Agentic AI Research Committee**:
-  - Multi-agent orchestration (Macro Economist, Rates Strategist, Quant Reviewer, Risk Manager) using LiteLLM gateway with automated model failover.
+### 2.6 Desk Zeta: AI Command Center, Multi-Agent Debate, RAG, MCP Gateway & Data Infrastructure
+- **Live LangGraph Multi-Agent Trading Debate (`/tagents`, `src/core/trading_agents_graph.py`)**:
+  - 5-node compiled `StateGraph` (`market_evidence` → `analyst_team` → `researcher_debate` → `risk_overseer` → `pm_decision`) grounded in live `UnifiedDAO` market indicators (RSI-14, EMA-20/50, MACD, momentum, vol, drawdown, VaR/CVaR) and `SidecarStore` research excerpts.
+  - Strict Zero-Mock abstention (`ABSTAIN_DATA_UNAVAILABLE`) on missing DAO data, active→backup `llm_profiles` failover, transparent deterministic `"Quantitative Evidence Fallback (LLM Offline)"`, session-scoped `dcc.Store`, and hard `research_only=True` / `can_execute_trade=False` guardrails.
+- **3-State Gaussian HMM Regimes, Live Risk Overlays & FX Cointegration (`V2.7.1`)**:
+  - Rabiner-scaled Baum-Welch EM + log-space Viterbi 3-state Gaussian HMM (`fit_gaussian_hmm`, `detect_vol_regime(..., method='hmm')`, `compute_hmm_transition_metrics`) ordering regimes `Low < Normal < Crisis` with empirical transition matrices.
+  - Live `evaluate_risk_overlay` (`src/strategies/risk_overlays.py`) combining inverse-vol sizing, live `funding_stress_composite` haircuts, and HMM vol-regime multipliers (`1.0x / 0.85x / 0.40x`) under strict Zero-Mock `DataStatus.UNAVAILABLE` signaling.
+  - True FX cointegration / VECM scanner (`CrossFXCointegration`, `estimate_ou_half_life`, `scan_cointegrated_pairs`) computing Engle-Granger ADF, Johansen trace, rank-1 VECM error-correction `vecm_alpha`, and OU half-life gating.
+- **Read-Only Local MCP Server & OpenBB-Pattern REST/OpenAPI 3.1 Gateway (`src/gateway/`, `run_gateway.py`)**:
+  - Exposes 22 strictly read-only, Pydantic-validated handlers across UnifiedDAO, QuantLib/FX Pricers (including GK smile & vol-surface arbitrage), FX/Rates/HMM/Risk-Overlay/VECM Scanners, and Research RAG over HTTP REST (`/api/v1/...`, `/openapi.json`, `/docs`, `/mcp` via auto-selected FastAPI/Starlette/Flask) and JSON-RPC 2.0 MCP stdio (+ official `mcp.server.Server` binding + 3 MCP resources) for external notebooks and AI coding agents.
+- **Agentic AI Research Committee (`/ai-command`)**:
+  - Multi-agent orchestration bridged to `trading_agents_debate` using LiteLLM gateway with automated model failover.
 - **Institutional Research RAG (25 Sources across 6 Domains)**:
   - MSF institutional architecture querying Treasury auction results, Fed balance sheet (TGA, RRP), COT positioning, and central bank communications with sub-5ms routing.
 - **Authenticated Research Harvester Fleet & Ingestion Subsystem**:
@@ -94,7 +121,7 @@ The platform is structured into six functional trading desks and infrastructure 
   - Anti-scraping randomized human-like download pacing (20s–120s) with dedicated `PACING_WAIT` audit telemetry.
   - High-performance deduplication manifest store (`data/research_manifest/manifest.duckdb`) and execution waterfall span tracer (`RAGTracer`).
 - **Generic Basket & Forward Editor (`/database`)**:
-  - Interactive CRUD interface to create, modify, normalize, and delete custom multi-asset currency baskets with live forward quote retrieval.
+  - Interactive CRUD interface to create, modify, normalize, and delete custom multi-asset currency baskets with spot-synchronized live swap points (`daily_prices`), scale-invariant re-anchored fallback forwards, and per-currency Bloomberg `FWD_SCALE` **Pip Value** display (`0.0001`, `0.001`, `0.01`, `1.0`).
 
 ---
 

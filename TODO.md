@@ -1,5 +1,90 @@
 # Project TODO List
 
+## Completed Institutional Upgrades: 3-Track Audit Remediation & Critical Security Hardening (V2.7.2 — November 2026)
+- [x] **Track 1.1 — QuantLib Pricing & Bond Issuance Precision**: Fixed `evaluationDate` across 9 QuantLib modules, eliminated `BondPricingEngine` negative-time error (`settlement_days=0` & anchored `FlatForward`), populated weekend `Euribor6M`/IBOR fixings in `SwapPricingEngine`, added `annuity`/`engine` to `SwaptionPricer`, and added FX-adjusted USD DV01 overhang in `bond_issuance_tab.py` (`tests/pricing/test_bond_and_swap_quantlib_fixes.py`).
+- [x] **Track 1.2 — Cluster C (`/rates-rv`, `/riskv`, `/quantlib`, `/rates`)**: Added canonical curve-key aliases in `RatesRVScannerEngine`, wired XCCY basis components in `rates_rv_scanner_tab.py`, added `/trade-idea-funnel` route alias, added `irs-pay-rec` payer/receiver selector in `rates_tab.py`, added `15Y/20Y/30Y` tenors in `ir_curves.py`, and mounted the DNT & Barrier Pricer sub-tab in `quantlib_tab.py` (`tests/dashboard/test_cluster_c_rates_and_quantlib_fixes.py`).
+- [x] **Track 1.3 — Cluster F (`/signal-radar`, `/data-analysis`)**: Replaced static `fallback_signals` with batched `UnifiedDAO` blotter + conviction chart (`signals-radar-chart`) in `signal_radar_tab.py`; removed hardcoded `1,000,000` mock volume & `np.random.randn` from `DataAnalysisEngine` (`tests/dashboard/test_cluster_f_signal_radar_and_data_analysis_fixes.py`).
+- [x] **Track 1.4 — Cluster E (`/page-editor`, `/modelling`, `/equity`, `/korea-flows`)**: Fixed string character-splitting & Sidebar Group resolution in `page_editor_tab.py`; enforced 250 bps Gordon growth spread floor + clamping warning banner in `AIProfitabilityModel`/`modelling_tab.py`; bound `/equity` What-If slider labels & baseline to active benchmark; anchored `/korea-flows` KOSPI hedge targets via DAO with per-PID DuckDB lock fallback (`tests/dashboard/test_cluster_e_equity_korea_modelling_page_editor_fixes.py`).
+- [x] **Track 2.1 — Restored Pre-Existing Test Suites**: Fixed `tests/dashboard/test_router_51_routes.py`, `tests/dashboard/test_backtest_portfolio_and_dnt.py`, and `tests/dash_app/test_backtest_tab.py` (14/14 passing).
+- [x] **Track 3.1 — Critical Security Hardening (`ROADMAP.md` §1–5)**: Sanitized `config/.env.example` & `src/strategies/Warrant_sql.py`, removed `pickle.load` in `src/dash_app/tabs/equity_tab.py`, parameterized SQL in `src/data/etf_flows.py` + identifier whitelist in `src/data/korea_flows/cache.py`, replaced `eval()` with safe AST/operator parsers in `src/data/computed_registry.py` & `src/data/s_data_analysis.py`, and scoped `certifi` TLS fallback in `pikachu_dash.py` (`tests/core/test_security_hardening_audit.py`).
+- [x] **Dual-Environment Verification**: **85/85 passed** in both Python 3.13.9 and `antig` Python 3.10.20.
+
+## Completed Institutional Upgrades: Tier 0 Quantitative Engine Remediation & DSH Cordis Plugin Suite (V2.7.1 — November 2026)
+- [x] **P1 (#8) — Garman-Kohlhagen FX Option Conventions (`src/pricing/ql_opt.py`)**:
+  - Extended `ql_opt.solve_strike_for_delta` with `delta_type` (`'spot'`, `'forward'`, `'pa_spot'`, `'pa_forward'`) and added `ql_opt.calibrate_gk_smile` / `create_vol_curve(..., convention='gk_straddle')` for exact DNS ATM strikes and Brent-calibrated market-strangle wing vols (`strangle_price_error < 1e-6`).
+- [x] **P2 (#5) — Vol Surface Calendar & Butterfly Arbitrage Diagnostics (`src/risk/vol_surface_fitting.py`)**:
+  - Added `check_surface_arbitrage` (cross-tenor total-variance calendar checks + Black-76 call convexity & Gatheral $g(k)$ butterfly checks) and `compute_local_vol_with_diagnostics`.
+- [x] **P3 (#14) — Live Vol-Regime & Funding-Stress Risk Overlay (`src/strategies/risk_overlays.py`)**:
+  - Replaced stubbed `check_funding_stress()` with live `funding_stress_composite.get_latest_stress()` and added `evaluate_risk_overlay` with HMM regime scaling and Zero-Mock `data_status="UNAVAILABLE"` reporting.
+- [x] **P4 (#28) — Real 3-State Gaussian HMM & Regime Transition Matrix (`src/risk/cross_asset_vol.py`, `src/risk/regime_transition_detector.py`)**:
+  - Implemented `fit_gaussian_hmm` (Rabiner-scaled Baum-Welch EM + Viterbi decoding), upgraded `detect_vol_regime(..., method='hmm')`, and wired `compute_hmm_transition_metrics` into `TransitionSnapshot` and `get_transition_history`.
+- [x] **P5 (#11) — True Cointegration / VECM Engine & OU Half-Life (`src/strategies/cross_fx_vecm.py`)**:
+  - Added `estimate_ou_half_life`, `CrossFXCointegration.analyze_pair` (Engle-Granger ADF, Johansen trace, rank-1 VECM `vecm_alpha`), optional `require_cointegration=True` gating, and `scan_cointegrated_pairs`.
+- [x] **Tier 0 Gateway & MCP Tool Exposure (`src/gateway/`)**:
+  - Wired all 5 Tier 0 V2.7.1 engines (`calibrate_gk_fx_smile`, `check_vol_surface_arbitrage`, `detect_hmm_vol_regime`, `evaluate_risk_overlay`, `analyze_fx_cointegration`) into `src/gateway/` (expanding the read-only OpenAPI 3.1 REST & MCP Server to **22 tools / 26 routes / 3 resources**; `tests/gateway/test_tier0_gateway_tools.py` + Gateway + Tier 0: 45/45 Py3.13 & 47/47 Py3.10 passed).
+- [x] **Verification**: `pytest src/tests/test_tier0_remediation.py` + regression suites — **38/38 passed**; DSH Cordis plugins (`pikachu-guardrails`, `pikachu-ops`, `pikachu-quant-preview`) — **14/14 Node tests passed**.
+
+## Completed Institutional Upgrades: 5-Priority Strategic Quant Upgrade Roadmap & FX Forward Pip-Scaling Fix (V2.7.0 — November 2026)
+- [x] **Priority 1 — Institutional Portfolio Optimization (`/portfolio` & `/skfolio`)**:
+  - Created `src/analytics/engines/portfolio_optimizers.py` implementing Ledoit-Wolf / OAS / EWMA covariance shrinkage with spectral PSD floor (`1e-8`), Maillard strictly convex **ERC**, Lopez de Prado **HRP** and **NCO**, exact Rockafellar-Uryasev **Min-CVaR LP** (HiGHS via `scipy.optimize.linprog`, plus optional `skfolio` backend acceleration), **Black-Litterman** equilibrium prior + Idzorek confidence-calibrated posterior, and zero-mock `SidecarStore` Macro/RAG view extraction (`extract_macro_rag_views`).
+  - Wired all 6 optimizers into `PortfolioEngine.generate_rebalance_trades` (`src/analytics/engines/portfolio_engine.py`) and upgraded `src/dash_app/tabs/portfolio_tab.py` (`/skfolio` auto-selects `tab-opt`, covariance selector, BL views textarea, `Load Macro/RAG Views` toggle, Euler risk-contribution chart, and Zero-Mock `DataStatus.UNAVAILABLE` alerts replacing hardcoded `_benchmark_positions`).
+- [x] **Priority 2 — Live LangGraph Multi-Agent Trading Debate (`/tagents`)**:
+  - Created `src/core/trading_agents_graph.py` implementing a compiled 5-node LangGraph `StateGraph` (`market_evidence -> analyst_team -> researcher_debate -> risk_overseer -> pm_decision`) grounded in live `UnifiedDAO` market history and `SidecarStore` research, with strict `ABSTAIN_DATA_UNAVAILABLE` on missing DAO data, active→backup `llm_profiles` failover, transparent `"Quantitative Evidence Fallback (LLM Offline)"`, and hard `research_only=True` / `can_execute_trade=False` guardrails.
+  - Bridged `run_multi_agent_debate` into `src/core/agentic_workflow.py` and purged all static NVDA / RSI 68.5 / P/E 72x / +120% YoY mocks from `src/dash_app/tabs/tagents_tab.py`.
+- [x] **Priority 3 — Institutional Backtest Validation, Factor Diagnostics & 1-Click HTML Tearsheets (`/backtest`)**:
+  - Created `src/backtest/validation.py` implementing `PurgedWalkForwardCV`, exact Bailey & Lopez de Prado (2014) **PSR/DSR**, Bailey et al. (2017) **CSCV PBO**, Alphalens-grade **Factor Diagnostics** (`compute_factor_tearsheet`), NumPy `VectorizedSweepEngine`, and standalone offline HTML5 `export_html_tearsheet`.
+  - Wired into `src/backtest/metrics.py`, `src/backtest/optimization.py` (`PurgedWalkForwardAnalysis`, `VectorizedGridSearch`), and `src/dash_app/tabs/backtest_tab.py` (Overfitting Guard card + 1-click `dcc.Download` HTML export).
+- [x] **Priority 4 — Local Read-Only MCP Server & OpenBB-Pattern REST/OpenAPI 3.1 Gateway**:
+  - Created `src/gateway/` (`schemas.py`, `service.py`, `api_server.py`, `mcp_server.py`) and `run_gateway.py` exposing 17 read-only, zero-mock handlers across UnifiedDAO, QuantLib/FX Pricers, FX/Rates Scanners, and Research RAG over auto-selected `FastAPI -> Starlette -> Flask` REST + OpenAPI 3.1.0 and JSON-RPC 2.0 MCP stdio (+ official `mcp` SDK & 3 MCP resources).
+- [x] **Priority 5 — Paper/Live OMS Execution Bridge & Pre-Trade Risk Kill-Switches**:
+  - Created `src/core/oms_risk_guard.py` (`PreTradeRiskGuard` with notional, gross/net exposure, VaR, fat-finger collar, rate limit, daily loss breaker, and emergency kill-switch) and `src/core/oms_adapters.py` (`PaperOMS`, `IBKROMS` with dual-authorized live-port lock, FIX 4.4 `FIXOMS`), wired into `get_oms(backend=...)` in `src/core/oms.py`.
+- [x] **FX Forward Pip-Scaling & Spot-Synchronized Basket Resolver (`/database`)**:
+  - Expanded `FXForwardPricer.pip_scale` / `pip_value` (`src/pricing/fx_forward_pricer.py`) across Bloomberg `FWD_SCALE` conventions (`1.0`/`100.0`/`1000.0`/`10000.0`), wired live swap points & scale-invariant re-anchoring in `src/data/basket_manager.py`, and exposed the `Pip Value` column in `src/dash_app/tabs/database_tab.py` (31/31 tests passing).
+- [x] **Dual-Environment Automated Verification (V2.7.0)**:
+  - Python 3.13.9: **128/128 passed**; `antig` Python 3.10.20: **130/130 passed**; live MCP stdio handshake & all 4 upgraded Dash routes verified `200 OK`.
+
+## Completed Institutional Upgrades: Financial Workflow Remediation, Multi-Asset Backtesting, XCCY Basis & Exotic Barriers (V2.6.0 — October 2026 Audit)
+- [x] **P1: Multi-Asset Portfolio Historical Simulation with Auto-Roll & 4-Way Taylor Attribution (Workflows 5.1 & 5.2)**:
+  - Wired `PortfolioBacktester` into `/backtest` (`src/dash_app/tabs/backtest_tab.py`, `#pb-run-btn`) supporting multi-asset trades across FX Outrights (`USDCNH Curncy` auto-roll), Interest Rate Swaps (`USOSFR10 Curncy` constant-maturity), and Options (`SPX Index` 5800 Call).
+  - Fixed runtime `NameError` in `portfolio_backtester.py:345` on FX leg interpolation.
+  - Implemented 4-way Taylor series PnL attribution stacked bar chart decomposing returns into `Spot`, `Carry`, `Curve Shift`, `Roll`, and `Residual`.
+  - Added Portfolio Performance Summary KPI cards (Total PnL $, Ann Return %, Sharpe, Max DD %) and Monthly PnL Heatmap.
+- [x] **P1: Empirical AUD/NZD Double No-Touch (DNT) Barrier Historical Backtester (Workflow 5.3)**:
+  - Created `src/backtest/dnt_barrier_backtester.py` implementing `DNTBarrierBacktester` with rolling first-passage breach simulation ($\tau_{\text{lower}}, \tau_{\text{upper}}, \tau_{\text{KO}}$ on High/Low or Close bars across $\pm 1.0\%$ to $\pm 2.5\%$ corridors).
+  - Integrated QuantLib `ql.AnalyticDoubleBarrierEngine` fair value pricing and systematic selling edge calculation (`survival_rate_pct - ql_implied_fair_pct`).
+  - Wired interactive DNT Workbench into `/backtest` (`#dnt-backtest-btn`) with empirical survival vs knockout matrix table, knockout day histogram, and tunnel corridor trajectory chart.
+- [x] **P1: Global Cross-Currency Basis Term Structure & Arbitrage Matrix ($0\times 3\text{M}\dots 9\times 12\text{M}$) (Workflow 4.5)**:
+  - Implemented `compute_xccy_forward_basis_matrix` in `src/analytics/engines/rates_rv_scanner_engine.py` across `USDKRW`, `USDJPY`, `EURUSD`, `USDTWD`, `USDINR`.
+  - Computes 4 consecutive 3-month forward quarters ($0\times 3\text{M}, 3\times 6\text{M}, 6\times 9\text{M}, 9\times 12\text{M}$) using local day counts, IRS vs FX implied yields, basis slope ($9\times 12\text{M} - 0\times 3\text{M}$), and butterfly curvature.
+  - Wired live interactive UI into `/rates-rv` (`#rrv-xccy-btn`) with IRS vs FX Implied forward curve chart and 4-bar basis spectrum bar chart.
+- [x] **P1: QuantLib Double No-Touch (DNT) Greeks Pricer & Asian NDF Extension (Workflows 4.1, 4.3 & 8.9)**:
+  - Implemented `price_dnt_option` in `src/pricing/ql_opt.py` using QuantLib `ql.DoubleBarrierOption` and `ql.AnalyticDoubleBarrierEngine` digital spread with finite-difference Greeks (`delta`, `gamma`, `vega`, `theta`).
+  - Added DNT, Up & Out Call, and Down & Out Put with lower/upper barrier inputs in `/quantlib` (`Options Pricer` subtab) and `/fxvol`.
+  - Extended Asian NDF coverage with `USDPHP` and `USDMYR` in `ForwardScanner` (`src/strategies/fwdscanner.py`).
+  - Refactored `CIPBasisMonitor` to query currency-specific swap/policy rates per currency instead of USD SOFR.
+- [x] **P1: Central Bank FX Intervention & 25D Risk Reversal Skew Shock Detector (Workflow 1.2)**:
+  - Implemented `detect_fx_intervention` in `src/analytics/engines/fxvol_engine.py` scoring multi-metric market shocks ($Z_{\text{Vol}} > 2.5$, 1-day drop $\le -1.5\%$, 5-day momentum $Z_{\text{Mom}} \le -2.0$).
+  - Wired Intervention Candidate Table and ATM Vol vs 25D RR Skew Inversion Chart into `/fxvol` (`#fxv-intervention-btn`).
+- [x] **P1: Bilateral XVA Term Structure & Potential Future Exposure (PFE) Horizon Profile (Workflow 6.3)**:
+  - Implemented `compute_xva_profile` in `src/risk/xva_engine.py` calculating Expected Exposure $EE(t)$, $PFE_{95}(t)$, $PFE_{99}(t)$ across $T=0\dots 10\text{Y}$.
+  - Added 3rd sub-tab `CVA & PFE Profile` in `/xva` with counterparty CDS spread and recovery inputs, CVA/DVA/FVA KPIs, and interactive exposure diffusion curve.
+- [x] **P1: Fat-Tailed Student-t Copula Simulation & Dollar VaR/CVaR (Workflow 6.2)**:
+  - Extended `src/risk/mc_portfolio_risk.py` with `method='student_t'` ($\nu=5$ degrees of freedom) and portfolio weighting.
+  - Added `Student-t Copula (Fat-Tailed)` option, `10 Days` horizon mark, and dollar ($) VaR/CVaR KPIs in `/monte-carlo`.
+- [x] **P1: Multi-Asset DeMark Sequential/Combo & Zero-Mock Enforcement (Workflows 1.1, 3.1, 3.2, 3.3, 8.10)**:
+  - Extended `DeMarkEngine` to multi-asset universe (`XAUUSD`, `SPX`, `USGG10YR`, `CL1`) with Daily/Weekly resampling and unified exhaustion summary table in `/demark`.
+  - Purged silent synthetic fallbacks (`RandomState(42)`, `np.sin`) in favor of strict `DataStatus.UNAVAILABLE` / `DataStatus.DEGRADED` alerts.
+  - Extended `TaylorRuleEngine` to all 7 policy variants (`classic`, `modified`, `balanced`, `inertial`, `forward_looking`, `open_economy`, `asymmetric`) + Eurozone `EZ`.
+  - Added Pay/Receive Fixed selector in `/rates` Vanilla IRS pricer.
+  - Replaced hardcoded SORA KPI strings with dynamic curve-calculated values and wired preset selector in `/singapore-rates`.
+  - Fixed `EventStudyEngine._unified_dao` reference and wired symmetric $[T-X, T+Y]$ pre/post fan trajectory charts in `/event-study`.
+- [x] **P0: Automated Verification Suite (113/113 Passed)**:
+  - Full automated pytest suite passing across all 4 workstreams with 0 failures or warnings:
+    - Workstream A (Backtesting & DNT): 24/24 tests passed
+    - Workstream B (Rates, XCCY Basis & Taylor): 30/30 tests passed
+    - Workstream C (QuantLib, FX Intervention & NDF): 39/39 tests passed
+    - Workstream D (Risk, XVA, Monte Carlo & Macro): 20/20 tests passed
+
 ## Completed Institutional Upgrades: Authenticated Research Harvester Fleet, Watchlist Editor & Human-Like Pacing (V2.5.0 — October 2026 Audit)
 - [x] **P0: Authenticated Multi-Dealer Research Harvester Fleet (JPMM, Citi Velocity, GS Marquee)**:
   - Implemented polymorphic crawler fleet (`BasePortalHarvester`, `JPMMHarvester`, `CitiVelocityHarvester`, `GSMarqueeHarvester`) in `src/rag/ingestion/harvesters/` with browser channel priority (Chrome primary, Edge fallback) and secure session bootstrap via `PortalAuthManager`.
@@ -273,5 +358,3 @@
 ### BQNT-3: Interactive Formula Signal Builder & Custom Expression Backtester (`BQNT_BT.JPG`)
 ### BQNT-5: Diffusion Method Analysis (Trend vs Mean-Reversion Spectrum) (`BQNT_DIFFUSION.JPG`)
 ### BQNT-6: Bloomberg-Style 24-Tile Real-Time Macro Spark Grid (`screenshot_1706792332169.png`)
-
-

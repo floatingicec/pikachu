@@ -34,22 +34,23 @@ class ETFFlowsMonitor:
             etfs = ["EEM", "EFA", "VWO", "VEA"]
 
         formatted_etfs = [self._format_ticker(t) for t in etfs]
-        
-        # Build SQL safe list
-        ticker_list_str = "','".join(formatted_etfs)
-        
+
+        # Build parameterized SQL bind list
+        bind_params = {f"sym_{i}": sym for i, sym in enumerate(formatted_etfs)}
+        placeholders = ", ".join(f":sym_{i}" for i in range(len(formatted_etfs)))
+
         # Query the last year of data to calculate YTD metrics
         query = text(f"""
             SELECT symbol, trade_date AS datetime, close_price, volume 
             FROM daily_prices 
-            WHERE symbol IN ('{ticker_list_str}')
+            WHERE symbol IN ({placeholders})
             AND trade_date >= DATE_SUB(NOW(), INTERVAL 1 YEAR)
             ORDER BY trade_date ASC
         """)
-        
+
         try:
             with self.engine.connect() as conn:
-                df = pd.read_sql(query, conn)
+                df = pd.read_sql(query, conn, params=bind_params)
         except Exception as e:
             logger.error(f"Database fetch failed for ETF Flows: {e}")
             return pd.DataFrame()
@@ -102,18 +103,18 @@ class ETFFlowsMonitor:
     def get_flow_history(self, ticker: str = "SPY") -> pd.DataFrame:
         """Fetches real historical flow trajectory for a specific ETF."""
         full_ticker = self._format_ticker(ticker)
-        
-        query = text(f"""
+
+        query = text("""
             SELECT trade_date AS datetime, close_price, volume 
             FROM daily_prices 
-            WHERE symbol = '{full_ticker}'
+            WHERE symbol = :symbol
             ORDER BY trade_date ASC
             LIMIT 252
         """)
-        
+
         try:
             with self.engine.connect() as conn:
-                df = pd.read_sql(query, conn)
+                df = pd.read_sql(query, conn, params={"symbol": full_ticker})
         except Exception as e:
             logger.error(f"Database fetch failed: {e}")
             return pd.DataFrame()

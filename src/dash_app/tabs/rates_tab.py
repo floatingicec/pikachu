@@ -84,7 +84,7 @@ def layout():
         ], id="rates-tabs", active_tab="tab-irs"),
 
         dcc.Loading(
-            html.Div(id="rates-tab-content", className="mt-4", children=render_rates_content("tab-irs")),
+            html.Div(id="rates-tab-content", className="mt-4", children=None),
             type="default"
         )
     ])
@@ -92,7 +92,8 @@ def layout():
 
 @app.callback(
     Output("rates-tab-content", "children"),
-    Input("rates-tabs", "active_tab")
+    Input("rates-tabs", "active_tab"),
+    prevent_initial_call=False
 )
 def render_rates_content(active_tab):
     if active_tab is None:
@@ -156,20 +157,18 @@ def render_rates_content(active_tab):
                 ], md=4),
                 dbc.Col([
                     html.Label("Fixed Rate (%)"), dbc.Input(id="irs-rate", type="number", value=3.0, min=-2.0, max=10.0, step=0.1),
-                    html.Label("Currency", className="mt-2"), dcc.Dropdown(id="irs-currency", options=[{"label": x, "value": x} for x in ["USD", "EUR", "GBP", "SGD", "KRW", "INR", "JPY", "CNH", "HKD", "THB"]], value="USD", className="text-light")
-                ], md=4),
-                dbc.Col([
-                    html.Label("Pay / Receive"),
-                    dcc.Dropdown(
-                        id="irs-pay-receive",
+                    html.Label("Currency", className="mt-2"), dcc.Dropdown(id="irs-currency", options=[{"label": x, "value": x} for x in ["USD", "EUR", "GBP", "SGD", "KRW", "INR", "JPY", "CNH", "HKD", "THB"]], value="USD", className="text-light"),
+                    html.Label("Direction", className="mt-2"), dcc.Dropdown(
+                        id="irs-pay-rec",
                         options=[
                             {"label": "Pay Fixed (Payer)", "value": "payer"},
                             {"label": "Receive Fixed (Receiver)", "value": "receiver"},
                         ],
                         value="payer",
+                        clearable=False,
                         className="text-light",
                     ),
-                ], md=4),
+                ], md=4)
             ]),
             dbc.Button("Price Vanilla Swap", id="irs-price-btn", color="primary", className="mt-4"),
             html.Div(id="irs-results", className="mt-3", children=[price_vanilla_swap(1, 10, 5, 3.0, "USD", "payer")]),
@@ -226,11 +225,15 @@ def render_rates_content(active_tab):
 
         inf_fig = go.Figure()
         if inf_curves:
-            for name, pts in inf_curves.items():
-                if pts:
-                    xs = [p[0] for p in pts]
-                    ys = [p[1] * 100 for p in pts]
-                    inf_fig.add_trace(go.Scatter(x=xs, y=ys, mode='lines+markers', name=name))
+            tenors = sorted(inf_curves.keys())
+            curve_meta = [
+                ("Nominal", "#38bdf8", "solid"),
+                ("Breakeven", "#f59e0b", "solid"),
+                ("Real", "#10b981", "dash")
+            ]
+            for curve_name, col, dash_style in curve_meta:
+                ys = [inf_curves[t].get(curve_name, float("nan")) if isinstance(inf_curves[t], dict) else float("nan") for t in tenors]
+                inf_fig.add_trace(go.Scatter(x=tenors, y=ys, mode='lines+markers', name=f"US {curve_name}", line=dict(color=col, dash=dash_style)))
             inf_fig.update_layout(
                 title="Live US Zero-Coupon Inflation, Nominal, and Real Curves",
                 xaxis_title="Tenor (Years)",
@@ -610,17 +613,18 @@ def render_rates_content(active_tab):
         State("irs-maturity", "value"),
         State("irs-rate", "value"),
         State("irs-currency", "value"),
-        State("irs-pay-receive", "value"),
-    ],
+        State("irs-pay-rec", "value"),
+    ]
 )
 def price_vanilla_swap(n_clicks, notional, maturity, rate, currency, pay_rec="payer"):
     # Auto-price on initial render or on click
     try:
         notional = 10.0 if notional is None else float(notional)
-        maturity = 5 if maturity is None else int(maturity)
+        maturity = 5 if maturity is None or int(maturity) <= 0 else int(maturity)
         rate = 3.0 if rate is None else float(rate)
         currency = currency or "USD"
-        is_payer = (pay_rec != "receiver")
+        is_payer = False if str(pay_rec or "payer").lower() in ("receiver", "rec", "false") else True
+        dir_label = "Pay Fixed (Payer)" if is_payer else "Receive Fixed (Receiver)"
 
         res = swap_pricer.price_vanilla_swap(
             notional * 1_000_000,
@@ -629,12 +633,13 @@ def price_vanilla_swap(n_clicks, notional, maturity, rate, currency, pay_rec="pa
             currency,
             payer=is_payer,
         )
-        dir_label = "Pay Fixed (Payer)" if is_payer else "Receive Fixed (Receiver)"
+        curr_map = {"USD": "$", "EUR": "€", "JPY": "¥", "GBP": "£", "SGD": "S$"}
+        sym = curr_map.get(currency, f"{currency} ")
         return dbc.Alert([
             html.Strong("Direction: "), f"{dir_label}", html.Br(),
             html.Strong("Par Rate: "), f"{res['par_rate']*100:.3f}%", html.Br(),
-            html.Strong("NPV: "), f"${res['npv']:,.2f}", html.Br(),
-            html.Strong("DV01: "), f"${res['dv01']:,.2f}"
+            html.Strong("NPV: "), f"{sym}{res['npv']:,.2f}", html.Br(),
+            html.Strong("DV01: "), f"{sym}{res['dv01']:,.2f}"
         ], color="success")
     except Exception as e:
         return dbc.Alert(
@@ -683,8 +688,10 @@ def price_zcis(n_clicks, maturity, notional, fixed):
         fixed = 2.35 if fixed is None else float(fixed)
         
         res = inflation_engine.price_zc_inflation_swap(notional * 1_000_000, fixed / 100.0, maturity)
+        be = res['breakeven_rate']
+        be_pct = be if be > 1.0 else be * 100.0
         return dbc.Alert([
-            html.Strong("Breakeven: "), f"{res['breakeven_rate']*100:.3f}%", html.Br(),
+            html.Strong("Breakeven: "), f"{be_pct:.3f}%", html.Br(),
             html.Strong("NPV: "), f"${res['npv']:,.2f}"
         ], color="success")
     except Exception as e:
@@ -757,36 +764,12 @@ def update_cycle_history(ccy):
 
 # =============================================================================
 # Taylor Rule Tab — Layout + Callbacks
-# Policy Gap Sign Convention:
-#   gap_bps = (Prescribed - Actual) * 100
-#   Positive gap_bps (> 0): Prescribed > Actual -> Loose / Accommodative stance
-#   Negative gap_bps (< 0): Prescribed < Actual -> Tight / Restrictive stance
 # =============================================================================
 
 @cache.memoize(timeout=300)
 def cached_taylor_all(variant, region):
     """Cached cross-country Taylor Rule computation."""
-    return taylor_engine.scan_all_countries(variant=variant, region=region or "ALL")
-
-
-def _format_taylor_summary_rows(summary_df: pd.DataFrame) -> list[dict]:
-    table_data = []
-    if summary_df is not None and not summary_df.empty:
-        for _, row in summary_df.iterrows():
-            gap_bps_val = row.get("gap_bps", row.get("gap", 0.0) * 100.0)
-            table_data.append({
-                "Economy": row.get("name", row.get("country", "")),
-                "Code": row.get("country", ""),
-                "Central Bank": row.get("cb_name", row.get("central_bank", "")),
-                "Current Policy Rate": f"{row.get('actual_rate', 0.0):.2f}%",
-                "Taylor Prescribed": f"{row.get('taylor_rate', row.get('prescribed_rate', 0.0)):.2f}%",
-                "Gap (bps)": f"{float(gap_bps_val):+.0f}",
-                "Stance": str(row.get("stance", "")),
-                "Inflation": f"{row.get('inflation', 0.0):.2f}%",
-                "Target": f"{row.get('inflation_target', 0.0):.2f}%",
-                "Output Gap": f"{row.get('output_gap', 0.0):+.2f}%",
-            })
-    return table_data
+    return taylor_engine.compute_all_countries(variant=variant, region=region or None)
 
 
 def _render_taylor_tab():
@@ -795,8 +778,23 @@ def _render_taylor_tab():
         {"label": f"{cfg['name']} ({code})", "value": code}
         for code, cfg in sorted(TAYLOR_COUNTRY_CONFIG.items(), key=lambda x: x[1]["name"])
     ]
-    all_summary = cached_taylor_all(variant="classic", region="ALL")
-    table_data = _format_taylor_summary_rows(all_summary)
+    all_summary = cached_taylor_all(variant="classic", region=None)
+
+    table_data = []
+    if not all_summary.empty:
+        for _, row in all_summary.iterrows():
+            table_data.append({
+                "Economy": row.get("name", row.get("country", "")),
+                "Code": row.get("country", ""),
+                "Central Bank": row.get("cb_name", row.get("central_bank", "")),
+                "Current Policy Rate": f"{row.get('actual_rate', 0.0):.2f}%",
+                "Taylor Prescribed": f"{row.get('taylor_rate', row.get('prescribed_rate', 0.0)):.2f}%",
+                "Gap (bps)": f"{row.get('gap', 0.0) * 100 if abs(row.get('gap', 0.0)) < 15 else row.get('gap', 0.0):+.0f}",
+                "Stance": str(row.get("stance", "")).capitalize(),
+                "Inflation": f"{row.get('inflation', 0.0):.2f}%",
+                "Target": f"{row.get('inflation_target', 0.0):.2f}%",
+                "Output Gap": f"{row.get('output_gap', 0.0):+.2f}%",
+            })
 
     summary_table = dash_table.DataTable(
         id="taylor-summary-table",
@@ -813,21 +811,21 @@ def _render_taylor_tab():
         style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
         style_data_conditional=[
             {
-                'if': {'filter_query': '{Stance} contains "Tight" or {Stance} contains "Restrictive"'},
-                'backgroundColor': 'rgba(41, 121, 255, 0.2)',
-                'color': '#448aff',
-                'fontWeight': 'bold'
-            },
-            {
-                'if': {'filter_query': '{Stance} contains "Loose" or {Stance} contains "Accommodative"'},
+                'if': {'filter_query': '{Stance} contains "Restrictive"'},
                 'backgroundColor': 'rgba(255, 23, 68, 0.2)',
                 'color': '#ff5252',
                 'fontWeight': 'bold'
             },
             {
+                'if': {'filter_query': '{Stance} contains "Accommodative"'},
+                'backgroundColor': 'rgba(0, 200, 83, 0.2)',
+                'color': '#00e676',
+                'fontWeight': 'bold'
+            },
+            {
                 'if': {'filter_query': '{Stance} contains "Neutral"'},
-                'backgroundColor': 'rgba(0, 200, 83, 0.15)',
-                'color': '#00e676'
+                'backgroundColor': 'rgba(255, 255, 255, 0.05)',
+                'color': '#b0bec5'
             }
         ],
         sort_action="native",
@@ -837,8 +835,7 @@ def _render_taylor_tab():
 
     return html.Div([
         dbc.Alert(
-            "📐 Multi-Economy Taylor Rule Policy Rate Prescriptions. "
-            "Sign Convention: Gap (bps) = Prescribed − Actual (>0 means Loose/Accommodative; <0 means Tight/Restrictive).",
+            "📐 Multi-Economy Taylor Rule Policy Rate Prescriptions. Evaluates monetary stance (Accommodative vs. Restrictive) across G10 and Asian central banks against neutral equilibrium real rates (r*) and potential output gaps.",
             color="info"
         ),
         html.H5("Global Central Bank Policy Stance Scanner"),
@@ -849,12 +846,10 @@ def _render_taylor_tab():
                     id="taylor-variant-select",
                     options=[
                         {"label": "Classic Taylor (1993) [0.5π, 0.5y]", "value": "classic"},
-                        {"label": "Modified Taylor (Dovish Output Weight) [0.5π, 1.0y]", "value": "modified"},
-                        {"label": "Balanced Approach [1.0π, 1.0y]", "value": "balanced"},
                         {"label": "Inertial / Smoothed (Taylor-Clarida) [0.8 lag]", "value": "inertial"},
                         {"label": "Forward-Looking (1Y Ahead Inflation)", "value": "forward_looking"},
                         {"label": "Open-Economy (FX Augmented)", "value": "open_economy"},
-                        {"label": "Asymmetric / Loss Aversion (High π / Downside y)", "value": "asymmetric"},
+                        {"label": "Asymmetric / Loss Aversion (Downside Output Gap)", "value": "asymmetric"},
                     ],
                     value="classic",
                     className="text-light"
@@ -906,12 +901,27 @@ def _render_taylor_tab():
     ]
 )
 def update_taylor_output(n_clicks, variant, region, country):
-    region_arg = "ALL" if region in ("ALL", None) else region
+    region_arg = None if region in ("ALL", None) else region
     variant = variant or "classic"
     country = country or "US"
 
-    summary_df = taylor_engine.scan_all_countries(variant=variant, region=region_arg)
-    table_data = _format_taylor_summary_rows(summary_df)
+    summary_df = taylor_engine.compute_all_countries(variant=variant, region=region_arg)
+
+    table_data = []
+    if not summary_df.empty:
+        for _, row in summary_df.iterrows():
+            table_data.append({
+                "Economy": row.get("name", row.get("country", "")),
+                "Code": row.get("country", ""),
+                "Central Bank": row.get("cb_name", row.get("central_bank", "")),
+                "Current Policy Rate": f"{row.get('actual_rate', 0.0):.2f}%",
+                "Taylor Prescribed": f"{row.get('taylor_rate', row.get('prescribed_rate', 0.0)):.2f}%",
+                "Gap (bps)": f"{row.get('gap', 0.0) * 100 if abs(row.get('gap', 0.0)) < 15 else row.get('gap', 0.0):+.0f}",
+                "Stance": str(row.get("stance", "")).capitalize(),
+                "Inflation": f"{row.get('inflation', 0.0):.2f}%",
+                "Target": f"{row.get('inflation_target', 0.0):.2f}%",
+                "Output Gap": f"{row.get('output_gap', 0.0):+.2f}%",
+            })
 
     summary_table = dash_table.DataTable(
         id="taylor-summary-table",
@@ -928,21 +938,21 @@ def update_taylor_output(n_clicks, variant, region, country):
         style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
         style_data_conditional=[
             {
-                'if': {'filter_query': '{Stance} contains "Tight" or {Stance} contains "Restrictive"'},
-                'backgroundColor': 'rgba(41, 121, 255, 0.2)',
-                'color': '#448aff',
-                'fontWeight': 'bold'
-            },
-            {
-                'if': {'filter_query': '{Stance} contains "Loose" or {Stance} contains "Accommodative"'},
+                'if': {'filter_query': '{Stance} contains "Restrictive"'},
                 'backgroundColor': 'rgba(255, 23, 68, 0.2)',
                 'color': '#ff5252',
                 'fontWeight': 'bold'
             },
             {
+                'if': {'filter_query': '{Stance} contains "Accommodative"'},
+                'backgroundColor': 'rgba(0, 200, 83, 0.2)',
+                'color': '#00e676',
+                'fontWeight': 'bold'
+            },
+            {
                 'if': {'filter_query': '{Stance} contains "Neutral"'},
-                'backgroundColor': 'rgba(0, 200, 83, 0.15)',
-                'color': '#00e676'
+                'backgroundColor': 'rgba(255, 255, 255, 0.05)',
+                'color': '#b0bec5'
             }
         ],
         sort_action="native",
@@ -953,12 +963,9 @@ def update_taylor_output(n_clicks, variant, region, country):
     deep_dive = _build_taylor_deep_dive(country, variant)
 
     gap_fig = go.Figure()
-    if not summary_df.empty and ("gap_bps" in summary_df.columns or "gap" in summary_df.columns):
-        plot_df = summary_df.copy()
-        if "gap_bps" not in plot_df.columns:
-            plot_df["gap_bps"] = plot_df["gap"] * 100.0
-        sorted_df = plot_df.sort_values("gap_bps", ascending=True)
-        colors = ["#ff5252" if g > 0 else "#2979ff" for g in sorted_df["gap_bps"]]
+    if not summary_df.empty and "gap_bps" in summary_df.columns:
+        sorted_df = summary_df.sort_values("gap_bps", ascending=True)
+        colors = ["#ff5252" if g > 0 else "#00e676" for g in sorted_df["gap_bps"]]
         gap_fig.add_trace(go.Bar(
             x=sorted_df["country"],
             y=sorted_df["gap_bps"],
@@ -969,7 +976,7 @@ def update_taylor_output(n_clicks, variant, region, country):
         gap_fig.update_layout(
             title=f"Policy Rate Gap vs. Taylor Prescription (bps) — {variant.replace('_', ' ').title()} Rule",
             xaxis_title="Economy",
-            yaxis_title="Gap = Prescribed - Actual (bps) [+Loose / -Tight]",
+            yaxis_title="Gap = Actual - Prescribed (bps)",
             template="plotly_dark",
             height=300,
             plot_bgcolor="rgba(0,0,0,0)",
@@ -1008,10 +1015,9 @@ def _build_taylor_deep_dive(country_code: str, variant: str):
     actual_rate = pres.get("actual_rate", 0.0)
     taylor_rate = pres.get("taylor_rate", 0.0)
     gap = pres.get("gap", 0.0)
-    gap_bps = pres.get("gap_bps", gap * 100.0)
-    stance = str(pres.get("stance", "Near Neutral"))
-    stance_lower = stance.lower()
-    stance_color = "primary" if "tight" in stance_lower or "restrictive" in stance_lower else "danger" if "loose" in stance_lower or "accommodative" in stance_lower else "success"
+    gap_bps = gap * 100 if abs(gap) < 15 else gap
+    stance = str(pres.get("stance", "neutral")).lower()
+    stance_color = "danger" if "tight" in stance or "restrictive" in stance else "success" if "loose" in stance or "accommodative" in stance else "secondary"
 
     r_star = pres.get("neutral_rate", 0.0)
     inflation = pres.get("inflation", 0.0)
@@ -1031,7 +1037,7 @@ def _build_taylor_deep_dive(country_code: str, variant: str):
             dbc.CardBody([
                 html.H6("Taylor Prescribed", className="text-muted"),
                 html.H4(f"{taylor_rate:.2f}%", className=f"text-{stance_color}"),
-                html.Small(f"Gap (Prescribed - Actual): {gap_bps:+.0f} bps", className="fw-bold")
+                html.Small(f"Gap: {gap_bps:+.0f} bps", className="fw-bold")
             ])
         ], color="dark", inverse=True), md=2),
         dbc.Col(dbc.Card([
@@ -1061,12 +1067,12 @@ def _build_taylor_deep_dive(country_code: str, variant: str):
     if not var_comp.empty:
         for _, r in var_comp.iterrows():
             r_gap = r.get('gap', 0.0)
-            r_gap_bps = r.get('gap_bps', r_gap * 100.0)
+            r_gap_bps = r_gap * 100 if abs(r_gap) < 15 else r_gap
             var_rows.append({
                 "Variant": r.get("label", r.get("variant", "")),
                 "Prescribed Rate": f"{r.get('taylor_rate', 0.0):.2f}%",
-                "Gap (bps)": f"{float(r_gap_bps):+.0f}",
-                "Stance": str(r.get("stance", "")),
+                "Gap (bps)": f"{r_gap_bps:+.0f}",
+                "Stance": str(r.get("stance", "")).capitalize(),
             })
     var_table = dash_table.DataTable(
         data=var_rows,
@@ -1106,7 +1112,7 @@ def _build_taylor_deep_dive(country_code: str, variant: str):
         sensitivity_div = html.Div()
 
     return html.Div([
-        html.H5(f"Country Deep Dive: {country_name} ({country_code}) — {stance} Monetary Stance"),
+        html.H5(f"Country Deep Dive: {country_name} ({country_code}) — {stance.capitalize()} Monetary Stance"),
         component_cards,
         dbc.Row([
             dbc.Col([
@@ -1181,3 +1187,4 @@ def _build_cb_meetings_table():
         style_cell={'backgroundColor': '#111111', 'color': 'white', 'padding': '6px'}
     )
     return meetings_table
+

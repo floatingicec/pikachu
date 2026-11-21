@@ -105,27 +105,34 @@ class AIProfitabilityModel:
         # ROIC = (1 - tau) * (m * s - delta)
         roic = (1.0 - p.tau) * (p.m * p.s - p.delta)
 
-        # Tobin's Q = (ROIC - g) / (r - g) + 1
-        denom_rg = max(p.r - p.g, 1e-6)
-        tobin_q = ((roic - p.g) / denom_rg) + 1.0 if denom_rg > 0 else 1.0
+        # Enforce institutional 250 bps minimum effective Gordon growth spread floor (r - g >= 0.025)
+        # reflecting long-run competitive ROIC fade toward WACC and preventing r -> g singularity blow-ups.
+        MIN_GORDON_SPREAD = 0.025
+        raw_spread = p.r - p.g
+        gordon_spread_clamped = raw_spread < MIN_GORDON_SPREAD
+        denom_rg = max(raw_spread, MIN_GORDON_SPREAD)
+        g_eff = min(p.g, p.r - MIN_GORDON_SPREAD)
 
-        # Psi = (ROIC - r) / [s * (r - g)] = (Tobin Q - 1) / s
+        # Tobin's Q = (ROIC - g_eff) / denom_rg + 1
+        tobin_q = ((roic - g_eff) / denom_rg) + 1.0 if denom_rg > 0 else 1.0
+
+        # Psi = (ROIC - r) / [s * denom_rg] = (Tobin Q - 1) / s
         psi = (roic - p.r) / (p.s * denom_rg) if (p.s > 0 and denom_rg > 0) else 0.0
 
         # 2. Timing Discount Factors
-        # A_T = ((1 + g) / (1 + r))^T
+        # A_T = ((1 + g_eff) / (1 + r))^T
         # B_T = 1 - (1 / (1 + r)^T)
-        disc_growth_ratio = (1.0 + p.g) / (1.0 + p.r)
+        disc_growth_ratio = (1.0 + g_eff) / (1.0 + p.r)
         A_T = disc_growth_ratio ** p.T
         B_T = 1.0 - (1.0 / ((1.0 + p.r) ** p.T))
 
         # 3. Present Value Components ($ Trillion)
-        # V_explosion = Psi * sigma_star * G0 * (1 + g) * A_T
-        terminal_revenue_t1 = p.sigma_star * p.G0 * (1.0 + p.g)
+        # V_explosion = Psi * sigma_star * G0 * (1 + g_eff) * A_T
+        terminal_revenue_t1 = p.sigma_star * p.G0 * (1.0 + g_eff)
         val_explosion = psi * terminal_revenue_t1 * A_T
 
-        # V_waiting = (1 - tau) * m * sigma_0 * G0 * ((1 + g) / (r - g)) * (1 - A_T)
-        val_waiting = (1.0 - p.tau) * p.m * p.sigma_0 * p.G0 * ((1.0 + p.g) / denom_rg) * (1.0 - A_T)
+        # V_waiting = (1 - tau) * m * sigma_0 * G0 * ((1 + g_eff) / denom_rg) * (1 - A_T)
+        val_waiting = (1.0 - p.tau) * p.m * p.sigma_0 * p.G0 * ((1.0 + g_eff) / denom_rg) * (1.0 - A_T)
 
         # V_cost = C * [1 + (1 - tau) * (delta / r)] * B_T
         capital_cost_multiplier = 1.0 + ((1.0 - p.tau) * (p.delta / max(p.r, 1e-6)))
@@ -181,6 +188,8 @@ class AIProfitabilityModel:
             "Capital_Cost_Multiplier": capital_cost_multiplier,
             "Terminal_Annual_Revenue": terminal_revenue_t1,
             "Current_Annual_Revenue": current_annual_revenue,
+            "gordon_spread_clamped": gordon_spread_clamped,
+            "effective_g": g_eff,
         }
 
     def generate_cash_flow_schedule(self, years: int = 10, params: Optional[ModelParameters] = None) -> pd.DataFrame:

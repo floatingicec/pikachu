@@ -114,14 +114,35 @@ def get_curve_history(curve_key: str, start_date: date, end_date: date) -> pd.Da
     Return DataFrame of (as_of_date, tenor_rates) for a curve over a date range.
     Wrapped in st.cache_data by the caller.
     """
-    frame = unified_dao.datasets.load(
+    res = unified_dao.datasets.load(
         "curves.history",
         filters={
             "curve_key": curve_key,
             "start_date": start_date,
             "end_date": end_date,
         },
-    ).require_usable()
+    )
+    frame = getattr(res, "data", None)
+    if frame is None or frame.empty:
+        try:
+            from sqlalchemy import text
+            comp = unified_dao._get_components()
+            eng = comp.query._canonical_store.engine
+            with eng.connect() as conn:
+                rows = conn.execute(
+                    text(
+                        "SELECT as_of_date, tenor_rates FROM curve_objects "
+                        "WHERE curve_key = :curve_key AND as_of_date BETWEEN :start_date AND :end_date "
+                        "ORDER BY as_of_date"
+                    ),
+                    {"curve_key": curve_key, "start_date": start_date, "end_date": end_date},
+                ).fetchall()
+            if rows:
+                frame = pd.DataFrame(rows, columns=["as_of_date", "tenor_rates"])
+        except Exception:
+            pass
+    if frame is None or frame.empty:
+        frame = res.require_usable()
     frame = frame.copy()
     frame["tenor_rates"] = frame["tenor_rates"].map(
         lambda value: json.loads(value) if isinstance(value, str) else value

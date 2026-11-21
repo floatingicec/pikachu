@@ -1,5 +1,50 @@
 # Project TODO List
 
+## Completed Institutional Upgrades: Tier 0 Quantitative Engine Remediation & DSH Cordis Plugin Suite (V2.7.1 — November 2026)
+- [x] **P1 (#8) — Garman-Kohlhagen FX Option Conventions (`src/pricing/ql_opt.py`)**:
+  - Extended `ql_opt.solve_strike_for_delta` with `delta_type` (`'spot'`, `'forward'`, `'pa_spot'`, `'pa_forward'`) including upper-branch bracketing for unimodal premium-adjusted calls.
+  - Added `ql_opt.calibrate_gk_smile` and `convention='gk_straddle'` in `ql_opt.create_vol_curve` for exact Delta-Neutral Straddle (DNS) ATM strikes and market-strangle wing calibration (`strangle_price_error < 1e-6`), retaining `'malz'` backward compatibility.
+- [x] **P2 (#5) — Vol Surface Calendar & Butterfly Arbitrage Diagnostics (`src/risk/vol_surface_fitting.py`)**:
+  - Added `check_surface_arbitrage` auditing cross-tenor calendar arbitrage ($\Delta w(k, T) < 0$ at fixed log-moneyness) and per-slice butterfly arbitrage (undiscounted Black-76 call convexity $C''(K) < 0$ and Gatheral density factor $g(k) < 0$).
+  - Added `compute_local_vol_with_diagnostics` exposing Dupire negative-denominator / negative-calendar-variance fallback counts and coordinates alongside the arbitrage audit report.
+- [x] **P3 (#14) — Live Vol-Regime & Funding-Stress Risk Overlay (`src/strategies/risk_overlays.py`)**:
+  - Replaced stubbed `check_funding_stress()` with live `src.risk.funding_stress_composite.get_latest_stress()` evaluation.
+  - Added `evaluate_risk_overlay` combining inverse-vol sizing, funding-stress haircuts, and HMM volatility regime multipliers (`Low: 1.0x`, `Normal: 0.85x`, `Crisis: 0.40x`) with Zero-Mock `data_status="UNAVAILABLE"` reporting.
+- [x] **P4 (#28) — Real 3-State Gaussian HMM & Regime Transition Matrix (`src/risk/cross_asset_vol.py`, `src/risk/regime_transition_detector.py`)**:
+  - Implemented Rabiner-scaled Baum-Welch EM + log-space Viterbi decoding (`fit_gaussian_hmm`) producing mean-ordered regimes (`Low < Normal < Crisis`), empirical transition matrix $A$, and posterior state probabilities.
+  - Upgraded `detect_vol_regime(..., method='hmm')` and wired `compute_hmm_transition_metrics` (`hmm_state`, `hmm_transition_prob`) into `TransitionSnapshot` and `get_transition_history`.
+- [x] **P5 (#11) — True Cointegration / VECM Engine & OU Half-Life (`src/strategies/cross_fx_vecm.py`)**:
+  - Added `estimate_ou_half_life`, `CrossFXCointegration.analyze_pair` (Engle-Granger ADF, Johansen trace test, rank-1 VECM error-correction `vecm_alpha`, hedge ratio, current z-score), optional `require_cointegration=True` gating on `generate_signal`, and universe-wide `scan_cointegrated_pairs`.
+- [x] **Tier 0 Gateway & MCP Tool Exposure (`src/gateway/`)**:
+  - Wired all 5 Tier 0 V2.7.1 engines into the read-only OpenAPI 3.1 REST & JSON-RPC 2.0 MCP Gateway (`calibrate_gk_fx_smile`, `check_vol_surface_arbitrage`, `detect_hmm_vol_regime`, `evaluate_risk_overlay`, `analyze_fx_cointegration`), expanding the read-only gateway to **22 tools / 26 OpenAPI routes / 3 MCP resources** (`tests/gateway/test_tier0_gateway_tools.py`: 7/7 passed; combined Gateway + Tier 0 suite: 45/45 Py3.13 & 47/47 Py3.10 passed).
+- [x] **TDD & Regression Verification (`src/tests/test_tier0_remediation.py`)**:
+  - **38/38 passed** (7 new Tier 0 TDD tests + 31 existing options, FX skew, rates RV, and backtest slippage regression tests).
+- [x] **DSH Cordis Ops, Guardrails & Quant Preview Plugins (`~/.dsh/plugins/pikachu-*`)**:
+  - Built and tested `@local/pikachu-guardrails` (6/6 tests: WSGI, SMB, Zero-Mock, PyArrow guards), `@local/pikachu-ops` (5/5 tests: `:8050` health, 24h `system_audit.log` tail, targeted `pytest` runner), and `@local/pikachu-quant-preview` (3/3 tests: BetterSidebar Plotly JSON & quant CSV viewers).
+
+## Completed Institutional Upgrades: 5-Priority Strategic Quant Upgrade Roadmap & FX Forward Pip-Scaling Fix (V2.7.0 — November 2026)
+- [x] **Priority 1 — Institutional Portfolio Optimization (`/portfolio` & `/skfolio`)**:
+  - Created `src/analytics/engines/portfolio_optimizers.py` implementing Ledoit-Wolf / OAS / EWMA covariance shrinkage with spectral PSD floor (`1e-8`), Maillard strictly convex **ERC**, Lopez de Prado **HRP** (hierarchical clustering + quasi-diagonalization + recursive bisection) and **NCO** (silhouette-selected nested clustered optimization), exact Rockafellar-Uryasev **Min-CVaR LP** (`scipy.optimize.linprog` HiGHS, plus optional `skfolio` backend acceleration), **Black-Litterman** equilibrium prior + Idzorek confidence-calibrated posterior, and strictly zero-mock `SidecarStore` Macro/RAG view extraction (`extract_macro_rag_views`).
+  - Wired all 6 optimizers into `PortfolioEngine.generate_rebalance_trades` (`src/analytics/engines/portfolio_engine.py`) and upgraded `src/dash_app/tabs/portfolio_tab.py` (`/skfolio`, `/risk-parity`, `/cvar-tail` auto-select `tab-opt`, covariance selector, BL views textarea, `Load Macro/RAG Views` toggle, Euler risk-contribution chart, and removal of hardcoded `_benchmark_positions` in favor of explicit `DataStatus.UNAVAILABLE` alerts).
+- [x] **Priority 2 — Live LangGraph Multi-Agent Trading Debate (`/tagents`)**:
+  - Created `src/core/trading_agents_graph.py` implementing a compiled 5-node LangGraph `StateGraph` (`market_evidence -> analyst_team -> researcher_debate -> risk_overseer -> pm_decision`) grounded in live `UnifiedDAO` market history (RSI-14, EMA-20/50, MACD hist, 5D/20D/60D momentum, realized vol, max drawdown, 95%/99% historical VaR/CVaR) and `SidecarStore` research excerpts.
+  - Enforced strict Zero-Mock abstention (`data_status="UNAVAILABLE"`, `action="ABSTAIN_DATA_UNAVAILABLE"`), active→backup `llm_profiles` failover, transparent `"Quantitative Evidence Fallback (LLM Offline)"`, and hard `research_only=True` / `can_execute_trade=False` guardrails.
+  - Bridged `run_multi_agent_debate` into `src/core/agentic_workflow.py` (`_TOOL_CATALOG["trading_agents_debate"]`) and purged all static NVDA / RSI 68.5 / P/E 72x / +120% YoY mocks from `src/dash_app/tabs/tagents_tab.py` with `prevent_initial_call=True` and session-scoped `dcc.Store`.
+- [x] **Priority 3 — Institutional Backtest Validation, Factor Diagnostics & 1-Click HTML Tearsheets (`/backtest`)**:
+  - Created `src/backtest/validation.py` implementing `PurgedWalkForwardCV` (zero-leakage purged + embargoed `kfold` and causal `walk_forward`), Bailey & Lopez de Prado (2014) **PSR** & **Deflated Sharpe Ratio (DSR)**, Bailey et al. (2017) **CSCV Probability of Backtest Overfitting (PBO)**, Alphalens-grade **Factor Diagnostics** (`compute_factor_tearsheet`: Spearman Rank IC, Pearson IC, ICIR, multi-horizon IC decay, quantile returns/monotonicity, $Q_{\text{top}}-Q_{\text{bottom}}$ spread & Sharpe, turnover), NumPy `VectorizedSweepEngine`, and standalone offline HTML5 `export_html_tearsheet`.
+  - Wired `probabilistic_sharpe` & `deflated_sharpe` into `PerformanceMetrics` (`src/backtest/metrics.py`), added `PurgedWalkForwardAnalysis` & `VectorizedGridSearch` into `src/backtest/optimization.py`, and surfaced the Institutional Overfitting Guard card + 1-click `dcc.Download` HTML tearsheet export in `src/dash_app/tabs/backtest_tab.py`.
+- [x] **Priority 4 — Local Read-Only MCP Server & OpenBB-Pattern REST/OpenAPI 3.1 Gateway**:
+  - Created `src/gateway/` (`schemas.py`, `service.py`, `api_server.py`, `mcp_server.py`) and `run_gateway.py` CLI exposing 17 strictly read-only, zero-mock, Pydantic v2 validated handlers across UnifiedDAO, QuantLib/FX Pricers, FX/Rates Scanners, and Research RAG.
+  - Auto-selects `FastAPI -> Starlette ASGI -> Flask WSGI` with native OpenAPI 3.1.0 (`/openapi.json`, `/docs`, `/health`, `/api/v1/...`, `/mcp`) and standards-compliant JSON-RPC 2.0 MCP stdio server (+ official `mcp.server.Server` binding & 3 MCP resources).
+- [x] **Priority 5 — Paper/Live OMS Execution Bridge & Pre-Trade Risk Kill-Switches**:
+  - Created `src/core/oms_risk_guard.py` (`PreTradeRiskGuard`: single-order notional, gross/net exposure, portfolio & incremental VaR, fat-finger price collar, rate limits, daily loss circuit breaker, emergency kill-switch with tamper-resistant audit trail) and `src/core/oms_adapters.py` (`PaperOMS`, `IBKROMS` with dual-authorized live-port guard locking `7496`/`4001`, and FIX 4.4 `FIXOMS` with exact SOH/`BodyLength`/`CheckSum` framing & `35=D`/`35=F`/`35=8` lifecycle).
+  - Extended `get_oms(backend="sql"|"paper"|"ibkr"|"fix")` in `src/core/oms.py` preserving full backward compatibility with `SQLOMS` and `tests/core/test_oms_data_access.py`.
+- [x] **FX Forward Pip-Scaling & Spot-Synchronized Basket Resolver (`/database`)**:
+  - Expanded `FXForwardPricer.pip_scale` / `pip_value` (`src/pricing/fx_forward_pricer.py`) to full Bloomberg `FWD_SCALE` conventions (`1.0` for `KRW/IDR/TWD/PHP/CLP/COP/VND/ARS`; `100.0` for `JPY/THB/INR/HUF`; `1000.0` for `CZK`; `10000.0` for standard 4-decimal pairs).
+  - Updated `src/data/basket_manager.py` to prioritize live `daily_prices` swap points with currency-specific pip scaling, re-anchor fallback `fx_forwards` via scale-invariant forward factors, and display the `Pip Value` column in `src/dash_app/tabs/database_tab.py` (31/31 tests passing).
+- [x] **Dual-Environment Automated Verification (V2.7.0)**:
+  - Python 3.13.9: **128/128 passed** across all 5 priority + regression test suites; `antig` Python 3.10.20: **130/130 passed** (including Starlette ASGI & official `mcp` SDK); all 4 upgraded Dash routes verified `200 OK` in-process and live MCP stdio handshake verified.
+
 ## Completed Institutional Upgrades: Authenticated Research Harvester Fleet, Watchlist Editor & Human-Like Pacing (V2.5.0 — October 2026 Audit)
 - [x] **P0: Authenticated Multi-Dealer Research Harvester Fleet (JPMM, Citi Velocity, GS Marquee)**:
   - Implemented polymorphic crawler fleet (`BasePortalHarvester`, `JPMMHarvester`, `CitiVelocityHarvester`, `GSMarqueeHarvester`) in `src/rag/ingestion/harvesters/` with browser channel priority (Chrome primary, Edge fallback) and secure session bootstrap via `PortalAuthManager`.
@@ -184,22 +229,22 @@
 ## 🔴 Critical — Security & Safety (from Aug 2026 Codebase Gap Analysis)
 
 ### 1. Hardcoded Credentials in Repository
-- [ ] Remove plaintext DB URL in `src/data/access/bootstrap.py`
-- [ ] Sanitize `config/.env.example`
-- [ ] Remove commented MSSQL connection string in `src/strategies/Warrant_sql.py`
+- [x] Remove plaintext DB URL in `src/data/access/bootstrap.py`
+- [x] Sanitize `config/.env.example`
+- [x] Remove commented MSSQL connection string in `src/strategies/Warrant_sql.py`
 
 ### 2. Insecure Deserialization (`pickle.load`)
-- [ ] Replace `pickle.load` in `src/dashboard/equity_tab.py` and `src/dash_app/tabs/equity_tab.py`
+- [x] Replace `pickle.load` in `src/dash_app/tabs/equity_tab.py` (replaced with Parquet/JSON serialization; `src/dashboard/equity_tab.py` retired)
 
 ### 3. SQL Injection via String Interpolation
-- [ ] Parameterize SQL in `src/data/etf_flows.py`
-- [ ] Parameterize SQL in `src/data/korea_flows/cache.py`
+- [x] Parameterize SQL in `src/data/etf_flows.py`
+- [x] Parameterize SQL and validate table/column identifiers in `src/data/korea_flows/cache.py`
 
 ### 4. Arbitrary Code Execution (`eval()`)
-- [ ] Replace `eval()` in `src/data/computed_registry.py` and `src/data/s_data_analysis.py`
+- [x] Replace `eval()` in `src/data/computed_registry.py` and `src/data/s_data_analysis.py`
 
 ### 5. Global SSL/TLS Verification Disabled
-- [ ] Remove or scope the `ssl.create_default_context` monkey-patch in `pikachu_dash.py`
+- [x] Remove or scope the `ssl.create_default_context` monkey-patch in `pikachu_dash.py`
 
 ---
 

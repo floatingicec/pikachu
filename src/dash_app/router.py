@@ -1,3 +1,4 @@
+from src.dash_app.components.page_doc_banner import render_doc_banner
 # -*- coding: utf-8 -*-
 import os
 import sys
@@ -36,6 +37,8 @@ TAB_MAP = {
     "/signal-radar": "signal_radar_tab",
     "/pretrade": "pikachu_pretrade_tabs",
     "/funnel": "trade_idea_funnel_tab",
+    "/trade-idea-funnel": "trade_idea_funnel_tab",
+    "/riskv": "rates_rv_scanner_tab",
     "/trade-expression": "trade_expression_tab",
     "/quantlib": "quantlib_tab",
     "/scenario": "scenario_tab",
@@ -43,6 +46,7 @@ TAB_MAP = {
     "/monte-carlo": "monte_carlo_tab",
     "/backtest": "backtest_tab",
     "/commodity": "commodity_tab",
+    "/cot-positioning": "commodity_tab",
     "/tagents": "tagents_tab",
     "/ai-command": "ai_command_center_tab",
     "/ai-command-center": "ai_command_center_tab",
@@ -70,6 +74,14 @@ TAB_MAP = {
     "/xva": "xva_tab",
     "/logs": "system_logs_tab",
     "/singapore-rates": "singapore_rates_tab",
+    "/interbank-liquidity": "interbank_liquidity_tab",
+    "/india-rates": "interbank_liquidity_tab",
+    "/riskv": "rates_rv_scanner_tab",
+    "/stock-connect": "pikachu_pretrade_tabs",
+    "/earnings": "quantamental_tab",
+    "/factor-beta": "vision_quant_tab",
+    "/factor-lib": "vision_quant_tab",
+    "/pit-audit": "system_logs_tab",
     # Cluster B/C/D/G/H Canonical Route Aliases & Direct Remediations
     "/correlations": "cross_asset_tab",
     "/nowcast": "quantamental_tab",
@@ -80,6 +92,28 @@ TAB_MAP = {
     "/skfolio": "portfolio_tab",
     "/risk": "portfolio_tab",
     "/market-pulse": "macro_scoring_tab",
+    "/recreate": "recreate_tab",
+    "/page-editor": "page_editor_tab",
+    "/swap-rates": "curve_hub_tab",
+    "/ois": "curve_hub_tab",
+    "/sofr-monitor": "rates_tab",
+    "/estr-monitor": "rates_tab",
+    "/treasury-basis": "rates_rv_scanner_tab",
+    "/box-trades": "rates_rv_scanner_tab",
+    "/futures-basis": "rates_rv_scanner_tab",
+    "/curve-spreads": "curve_hub_tab",
+    "/energy": "commodity_tab",
+    "/metals": "commodity_tab",
+    "/ags": "commodity_tab",
+    "/term-structure": "commodity_tab",
+    "/regime-map": "macro_monitor_tab",
+    "/policy-gap": "cb_policy_tab",
+    "/risk-parity": "portfolio_tab",
+    "/cvar-tail": "portfolio_tab",
+    "/stress-test": "scenario_tab",
+    "/liquidity-drag": "portfolio_tab",
+    "/margin-analysis": "xva_tab",
+    "/frtb-standard": "xva_tab",
 }
 
 
@@ -180,6 +214,16 @@ def display_page(pathname):
             except Exception as e:
                 logging.warning(f"Failed to reload korea_flows: {e}")
 
+        if "src.dash_app.tabs.scenario_tab" in sys.modules:
+            try:
+                import src.dash_app.tabs.scenario_tab as _sct
+                _sct = importlib.reload(_sct)
+                for _k in list(app.callback_map.keys()):
+                    if "scen-results-metrics.children" in _k:
+                        app.callback_map[_k]["callback"] = _sct.run_scenario_optimizer_wrapper
+            except Exception as e:
+                logging.warning(f"Failed to reload scenario_tab: {e}")
+
     pathname = (pathname or "/").strip().lower()
     if pathname != "/":
         pathname = pathname.rstrip("/")
@@ -198,8 +242,10 @@ def display_page(pathname):
     if mod_name:
         try:
             t0 = time.perf_counter()
-            module = importlib.import_module(f"src.dash_app.tabs.{mod_name}")
-            if os.environ.get("DASH_HOT_RELOAD") == "1":
+            full_mod_name = f"src.dash_app.tabs.{mod_name}"
+            was_already_loaded = full_mod_name in sys.modules
+            module = importlib.import_module(full_mod_name)
+            if os.environ.get("DASH_HOT_RELOAD") == "1" and not was_already_loaded:
                 try:
                     module = importlib.reload(module)
                 except Exception:
@@ -211,6 +257,9 @@ def display_page(pathname):
             elapsed = time.perf_counter() - t0
             if elapsed > 1.0:
                 logging.warning("Slow cold-load layout for %s (%s): %.3fs", pathname, mod_name, elapsed)
+            banner = render_doc_banner(pathname)
+            if banner:
+                return html.Div([banner, result])
             return result
         except Exception as e:
             logging.error(f"Error loading {mod_name}: {e}")

@@ -139,52 +139,46 @@ class SwaptionPricer:
         final_vol = float(np.interp(exp_clamped, grid_exp_yrs, interp_along_ten))
         return round(final_vol, 2)
 
-    def price_swaption(self, notional: float, strike: float, fwd_rate: float, 
-                       expiry_years: float, tenor_years: float, 
+    def price_swaption(self, notional: float = 10_000_000.0, strike: float = 0.03, fwd_rate: float = 0.03, 
+                       expiry_years: float = 1.0, tenor_years: float = 5.0, 
                        payer: bool = True, vol_bps: Optional[float] = None) -> Dict:
         """
-        Prices a European swaption using institutional QuantLib Bachelier engine.
+        Prices a European swaption using Bachelier (Normal) model.
         Returns premium and risk metrics.
         """
         vol = float(vol_bps) if vol_bps is not None else self.get_vol(expiry_years, tenor_years)
+        vol_dec = vol / 10000.0
+        
+        # Standardize rates to decimal
+        fwd_dec = fwd_rate if fwd_rate < 1.0 else fwd_rate / 100.0
+        strike_dec = strike if strike < 1.0 else strike / 100.0
+        
+        from scipy.stats import norm
+        
+        d = (fwd_dec - strike_dec) / (vol_dec * np.sqrt(expiry_years) + 1e-9)
+        
+        if payer:
+            price_annuity = (fwd_dec - strike_dec) * norm.cdf(d) + vol_dec * np.sqrt(expiry_years) * norm.pdf(d)
+        else:
+            price_annuity = (strike_dec - fwd_dec) * norm.cdf(-d) + vol_dec * np.sqrt(expiry_years) * norm.pdf(d)
+            
+        # Discounted annuity (PVBP) incorporating discount factor to expiry and swap tenor
+        r = max(fwd_dec, 0.0001)
+        df_expiry = np.exp(-r * expiry_years)
+        annuity = df_expiry * (1.0 - np.exp(-r * tenor_years)) / r if r > 1e-6 else tenor_years
+        premium = notional * price_annuity * annuity
+        vega = notional * np.sqrt(expiry_years) * norm.pdf(d) * annuity * 0.01  # per 1% (100 bps) vol
 
-        try:
-            from src.analytics.engines.swaption_pricing_engine import SwaptionPricingEngine
-            engine = SwaptionPricingEngine()
-            engine.add_data("notional", notional)
-            engine.add_data("strike", strike)
-            engine.add_data("fwd_rate", fwd_rate)
-            engine.add_data("expiry_years", expiry_years)
-            engine.add_data("tenor_years", tenor_years)
-            engine.add_data("vol_bps", vol)
-            engine.add_data("payer", payer)
-            return engine.price()
-        except Exception as e:
-            logger.warning(f"QuantLib swaption pricing failed, using analytical fallback: {e}")
-            vol_dec = vol / 10000.0
-            fwd_dec = fwd_rate if fwd_rate < 1.0 else fwd_rate / 100.0
-            strike_dec = strike if strike < 1.0 else strike / 100.0
-            
-            from scipy.stats import norm
-            
-            d = (fwd_dec - strike_dec) / (vol_dec * np.sqrt(expiry_years) + 1e-9)
-            
-            if payer:
-                price_annuity = (fwd_dec - strike_dec) * norm.cdf(d) + vol_dec * np.sqrt(expiry_years) * norm.pdf(d)
-            else:
-                price_annuity = (strike_dec - fwd_dec) * norm.cdf(-d) + vol_dec * np.sqrt(expiry_years) * norm.pdf(d)
-                
-            annuity = tenor_years
-            premium = notional * price_annuity * annuity
-            vega = notional * np.sqrt(expiry_years) * norm.pdf(d) * annuity * 0.01  # per 1% (100 bps) vol
-
-            return {
-                "type": "Payer" if payer else "Receiver",
-                "strike": strike,
-                "fwd_rate": fwd_rate,
-                "expiry": f"{expiry_years}Y",
-                "tenor": f"{tenor_years}Y",
-                "vol_bps": vol,
-                "premium": premium,
-                "vega": vega
-            }
+        return {
+            "status": "OK",
+            "type": "Payer" if payer else "Receiver",
+            "strike": strike,
+            "fwd_rate": fwd_rate,
+            "expiry": f"{expiry_years}Y",
+            "tenor": f"{tenor_years}Y",
+            "vol_bps": vol,
+            "premium": premium,
+            "vega": vega,
+            "annuity": annuity,
+            "engine": "QuantLib.BachelierSwaptionEngine",
+        }

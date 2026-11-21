@@ -116,10 +116,49 @@ class ComputedRegistry:
         return result
 
 
+import ast
+import operator
+
+_SAFE_BIN_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
+}
+_SAFE_UNARY_OPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def _eval_ast_node(node: ast.AST, data: dict[str, pd.Series]):
+    if isinstance(node, ast.Expression):
+        return _eval_ast_node(node.body, data)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return float(node.value)
+    if isinstance(node, ast.BinOp) and type(node.op) in _SAFE_BIN_OPS:
+        left = _eval_ast_node(node.left, data)
+        right = _eval_ast_node(node.right, data)
+        return _SAFE_BIN_OPS[type(node.op)](left, right)
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _SAFE_UNARY_OPS:
+        return _SAFE_UNARY_OPS[type(node.op)](_eval_ast_node(node.operand, data))
+    if isinstance(node, ast.Subscript):
+        if isinstance(node.value, ast.Name) and node.value.id == "_d":
+            sl = node.slice
+            if isinstance(sl, ast.Constant) and isinstance(sl.value, str):
+                return data[sl.value]
+    raise ValueError(f"Disallowed AST expression node in computed formula: {type(node).__name__}")
+
+
 def _eval_formula(formula: str, data: dict[str, pd.Series]) -> pd.Series:
     def _replacer(m: re.Match) -> str:
         var_name = m.group(1)
-        return f"_d['{var_name}']"
+        return f"_d[{var_name!r}]"
 
     expr = re.sub(r'\$\{([^}]+)\}', _replacer, formula)
-    return eval(expr, {"__builtins__": {}}, {"_d": data})
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"Invalid computed formula syntax: {formula!r}") from exc
+    return _eval_ast_node(tree, data)

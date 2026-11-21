@@ -846,8 +846,22 @@ def update_modelling_view(
         delta = float(delta if delta is not None else 0.25)
         C = float(C if C is not None else 2.0)
         M0 = float(M0 if M0 is not None else 5.5)
-        r = float(r_pct if r_pct is not None else 8.5) / 100.0
-        g = float(g_pct if g_pct is not None else 4.0) / 100.0
+        raw_r_pct = float(r_pct if r_pct is not None else 8.5)
+        raw_g_pct = float(g_pct if g_pct is not None else 4.0)
+        param_warnings: list[str] = []
+        clamped_r_pct = min(max(raw_r_pct, 5.0), 15.0)
+        if clamped_r_pct != raw_r_pct:
+            param_warnings.append(
+                f"Discount rate r={raw_r_pct:.2f}% was outside [5.0%, 15.0%] and clamped to {clamped_r_pct:.2f}%."
+            )
+        clamped_g_pct = min(max(raw_g_pct, 1.0), 7.0)
+        if clamped_g_pct != raw_g_pct:
+            param_warnings.append(
+                f"Perpetual growth g={raw_g_pct:.2f}% was outside [1.0%, 7.0%] and clamped to {clamped_g_pct:.2f}%."
+            )
+
+        r = clamped_r_pct / 100.0
+        g = clamped_g_pct / 100.0
         tau = float(tau_pct if tau_pct is not None else 21.0) / 100.0
         G0 = float(G0 if G0 is not None else 120.0)
 
@@ -860,6 +874,11 @@ def update_modelling_view(
 
         model = AIProfitabilityModel(params)
         res = model.compute_valuation()
+        if res.get("gordon_spread_clamped"):
+            eff_g_pct = float(res.get("effective_g", g)) * 100.0
+            param_warnings.append(
+                f"Gordon growth floor active (r - g >= 2.50%): effective g capped at {eff_g_pct:.2f}% for r={clamped_r_pct:.2f}%."
+            )
 
         lbl_sigma = f"{sigma_star * 100:.2f}% GDP"
         lbl_t = f"{T:.2f}Y"
@@ -869,7 +888,11 @@ def update_modelling_view(
         lbl_c_val = f"${C:.2f}T"
         lbl_m0_val = f"${M0:.2f}T"
         lbl_r_val = f"{r * 100:.2f}%"
-        lbl_g_val = f"{g * 100:.2f}%"
+        lbl_g_val = (
+            f"{g * 100:.2f}% (eff. {float(res.get('effective_g', g)) * 100:.2f}%)"
+            if res.get("gordon_spread_clamped")
+            else f"{g * 100:.2f}%"
+        )
         lbl_tau_val = f"{tau * 100:.1f}%"
         lbl_g0_val = f"${G0:.0f}T"
 
@@ -1299,10 +1322,24 @@ def update_modelling_view(
                 ]
             )
 
+        kpi_section = (
+            html.Div([
+                dbc.Alert(
+                    " ".join(param_warnings),
+                    id="model-param-warning",
+                    color="warning",
+                    className="py-2 mb-2 small",
+                ),
+                kpi_cards,
+            ])
+            if param_warnings
+            else kpi_cards
+        )
+
         return (
             lbl_sigma, lbl_t, lbl_s_val, lbl_m_val, lbl_delta_val,
             lbl_c_val, lbl_m0_val, lbl_r_val, lbl_g_val, lbl_tau_val, lbl_g0_val,
-            kpi_cards, viz_content
+            kpi_section, viz_content
         )
 
     except Exception as ex:

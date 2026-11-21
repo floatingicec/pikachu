@@ -8,9 +8,14 @@
 
 ## 1. System Overview & Technology Stack
 
-## Institutional Standards (V2.2.0)
-- **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council across 51 routes.
-- **Strict Zero-Mock Policy**: Strictly enforced across all 51 dashboard routes / 48 functional tabs and backend calculation engines. When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
+## Institutional Standards (V2.7.2)
+- **Compliance**: All components must pass the 4 Mandatory Audit Gates (Mathematical Precision, Economic Utility, Parametric Robustness, Financial Sanity) evaluated by the 8-Expert Institutional Auditor Council across 52 routes / 49 functional tabs.
+- **Strict Zero-Mock Policy**: Strictly enforced across all 52 dashboard routes / 49 functional tabs, backend calculation engines, live LangGraph multi-agent debate (`/tagents`), portfolio optimization (`/portfolio`, `/skfolio`), live risk overlays (`src/strategies/risk_overlays.py`), Signal Radar (`/signal-radar`), Data Analysis (`/data-analysis`), and the read-only MCP/REST Gateway (`src/gateway/`). When DAO market data is unavailable or unpopulated, components must signal `DataStatus.UNAVAILABLE` with an actionable warning banner.
+- **3-Track Audit Remediation & Critical Security Hardening (V2.7.2)**:
+  - **QuantLib SWIG & Curve Precision**: Standardized `ql.Settings.instance().evaluationDate` across all 9 pricing/backtest engines; anchored `BondPricingEngine` `FlatForward` curves to `min(settle_date, bond.settlementDate())` with `settlement_days=0`; populated `Euribor6M` / IBOR weekend fixings in `SwapPricingEngine`; added canonical curve-key aliases (`EUR-ESTR→EUR-OIS`, `HKD-HIBOR→HKD-OIS`, `CNH-SHIBOR→CNH-OFFSHORE`, `SGD-SORA→SGD-OIS`, `KRW-MSB→KRW-3m-Offsh`) in `RatesRVScannerEngine`, payer/receiver IRS direction in `/rates`, and long-end tenors + DNT & Barrier Pricer sub-tab in `/quantlib`.
+  - **UI & Parametric Robustness**: Zero-mock OTC FX volatility-shock Z-scores in `DataAnalysisEngine`, fast batched `UnifiedDAO` blotter + conviction chart in `/signal-radar`, safe multiline serialization + Sidebar Group resolution in `/page-editor`, 250 bps Gordon growth spread floor ($r - g \ge 2.5\%$) with explicit UI clamping alerts in `AIProfitabilityModel` / `/modelling`, dynamic benchmark-aware What-If sliders in `/equity`, and realistic DAO-backed KOSPI forward hedge targets + per-PID DuckDB lock fallback in `/korea-flows`.
+  - **Security Hardening (ROADMAP §1–5)**: Removed hardcoded credentials (`config/.env.example`, `src/strategies/Warrant_sql.py`, verified `bootstrap.py`), eliminated `pickle.load`/`pickle.dump` in `src/dash_app/tabs/equity_tab.py` in favor of JSON/Parquet, parameterized SQL queries (`src/data/etf_flows.py`) and enforced regex identifier validation (`src/data/korea_flows/cache.py`), replaced `eval()` with safe AST / operator evaluators (`src/data/computed_registry.py`, `src/data/s_data_analysis.py`), and scoped the Windows `certifi` TLS fallback in `pikachu_dash.py` behind opt-in `PIKACHU_SSL_CERTIFI_FALLBACK` with `ssl.CERT_REQUIRED` and `check_hostname=True`.
+- **Tier 0 Quantitative Engine Hardening (V2.7.1)**: Garman-Kohlhagen FX market-strangle & premium-adjusted delta conventions (`src/pricing/ql_opt.py`), calendar/butterfly & Dupire vol-surface arbitrage auditing (`src/risk/vol_surface_fitting.py`), 3-state Gaussian HMM regime clustering & transition probabilities (`src/risk/cross_asset_vol.py`, `src/risk/regime_transition_detector.py`), live funding-stress + HMM risk overlays (`src/strategies/risk_overlays.py`), and Engle-Granger/Johansen VECM + OU half-life pair scanning (`src/strategies/cross_fx_vecm.py`).
 - **Dual Storage Dialect Neutrality**: Primary production uses MariaDB (`pikachu_v2`), with zero-config standalone fallback to SQLite (`data/db/market.db`). Staging queries bind `id_col = "rowid" if dialect == "sqlite" else "id"`.
 - **PyArrow Pushdown Filtering**: PyArrow dataset filters on `date32[day]` columns require Python `datetime.date` objects, bypassing DuckDB random seek latency over SMB/network shares.
 - **Router Hot-Reload Safety**: Guard `importlib.reload()` behind `if os.environ.get("DASH_HOT_RELOAD") == "1":` to maintain $<1\text{ms}$ routing.
@@ -19,7 +24,7 @@
 - **Circuit Breakers**: Mandatory for all DAO calls to prevent UI cascades.
 - **Ticker Registry**: All assets resolved via 'src/core/dao/registry.py'.
 
-Pikachu is an institutional-grade quantitative platform designed for macro trading, FX/Rates options pricing, risk management, and portfolio backtesting across 51 dashboard routes and 48 functional tabs.
+Pikachu is an institutional-grade quantitative platform designed for macro trading, FX/Rates options pricing, risk management, and portfolio backtesting across 52 dashboard routes and 49 functional tabs.
 
 ### Technology Stack
 - **Core Language**: Python 3.12+
@@ -320,11 +325,17 @@ $$\text{Carry} = y(T) \cdot \Delta t$$
 $$\text{Rolldown} = -D_{\text{mod}}(T - \Delta t) \cdot \left[ y(T - \Delta t) - y(T) \right]$$
 $$\text{Efficiency Ratio} = \frac{\text{Carry} + \text{Rolldown}}{\sigma_{\text{historical}} \sqrt{\Delta t}}$$
 
-### 4.14 Canonical FX Forward & NDF Pricing Engine (`src/pricing/fx_forward_pricer.py`)
-Provides analytical valuation, pip convention scaling, and Covered Interest Parity (CIP) pricing for outrights and calendar spreads:
-- **Market Points & Outright Conversion**:
-  $$F_{\text{outright}} = S_{\text{spot}} + \frac{\text{Points}}{\text{Pip Scale}}$$
-  *(Pip scale = 100 for JPY pairs, 1.0 for KRW/IDR/TWD, 10,000 for standard G10).*
+### 4.14 Canonical FX Forward & NDF Pricing Engine (`src/pricing/fx_forward_pricer.py` & `src/data/basket_manager.py`)
+Provides analytical valuation, per-currency Bloomberg `FWD_SCALE` pip scaling, and Covered Interest Parity (CIP) pricing for outrights, baskets, and calendar spreads:
+- **Per-Currency Pip Scale & Pip Value (`FXForwardPricer.pip_scale`, `pip_value`)**:
+  $$F_{\text{outright}} = S_{\text{spot}} + \frac{\text{Points}}{\text{Pip Scale}}, \quad \text{Pip Value} = \frac{1}{\text{Pip Scale}}$$
+  - `Pip Scale = 1.0` ($\text{pip} = 1.0$): `KRW`, `IDR`, `TWD`, `PHP`, `CLP`, `COP`, `VND`, `ARS`
+  - `Pip Scale = 100.0` ($\text{pip} = 0.01$): `JPY`, `THB`, `INR`, `HUF`
+  - `Pip Scale = 1000.0` ($\text{pip} = 0.001$): `CZK`
+  - `Pip Scale = 10000.0` ($\text{pip} = 0.0001$): Standard 4-decimal G10 & EM pairs (`EUR`, `GBP`, `AUD`, `NZD`, `CAD`, `CHF`, `CNH`, `SGD`, `HKD`, `MYR`, `MXN`, `ZAR`, `TRY`, `PLN`, `NOK`, `SEK`, etc.)
+- **Spot-Synchronized Basket Forward Resolver (`src/data/basket_manager.py`)**:
+  - Priority 1 applies live `daily_prices` Bloomberg swap points directly to live spot via `FXForwardPricer.points_to_outright`.
+  - Priority 2 re-anchors fallback `fx_forwards` quotes to live spot via the scale-invariant forward factor $F(T) = S_{\text{live}} \times \frac{F_{\text{ref}}(T)}{S_{\text{ref}}}$ and expresses `fwd_pts_6m` in true market pips alongside the `/database` UI `Pip Value` column.
 - **Covered Interest Parity (CIP) Theoretical Forward**:
   $$F_{\text{theoretical}} = S \times \frac{1 + r_{\text{quote}} \cdot \tau}{1 + r_{\text{base}} \cdot \tau}$$
 - **Quote Implied Yield & Cross-Currency Basis (bps)**:
@@ -332,6 +343,16 @@ Provides analytical valuation, pip convention scaling, and Covered Interest Pari
   $$\text{CIP Basis (bps)} = (r_{\text{quote, implied}} - r_{\text{quote, benchmark}}) \times 10{,}000$$
 - **Calendar Spread Forward-Forward & Roll Yield**:
   $$F(t_1, t_2) = \frac{F(t_2)}{F(t_1)}, \quad \text{Roll Yield} = \frac{F(t_2) - F(t_1)}{F(t_1) \cdot (t_2 - t_1)}$$
+
+### 4.15 Institutional Portfolio Optimization Suite (`src/analytics/engines/portfolio_optimizers.py`)
+Extends `/portfolio` and `/skfolio` (`PortfolioEngine.generate_rebalance_trades`) with six regularized portfolio construction algorithms unified behind `optimize_portfolio() -> OptimizationOutput`:
+1. **Covariance Shrinkage & PSD Regularization (`estimate_covariance`)**: Supports Ledoit-Wolf (`sklearn.covariance.LedoitWolf`), Oracle Approximating Shrinkage (`OAS`), EWMA, and sample covariance with spectral eigenvalue floor ($\lambda_{\min} \ge 10^{-8}$) for ill-conditioned ($T < N$) panels.
+2. **Equal Risk Contribution (`solve_erc_weights`)**: Strictly convex Maillard et al. (2010) log-barrier optimization with SLSQP fallback.
+3. **Hierarchical Risk Parity (`solve_hrp_weights`)**: Lopez de Prado (2016) correlation distance $d_{ij} = \sqrt{\frac{1}{2}(1 - \rho_{ij})}$, single-linkage clustering, quasi-diagonalization, and inverse-variance recursive bisection.
+4. **Nested Clustered Optimization (`solve_nco_weights`)**: Lopez de Prado (2019) silhouette-selected clustering with intra-cluster minimum-variance weights followed by inter-cluster covariance reduction.
+5. **Exact Minimum-CVaR LP (`solve_cvar_weights`)**: Rockafellar-Uryasev (2000) convex linear program solved via HiGHS (`scipy.optimize.linprog`), with automatic acceleration via `skfolio.optimization.MeanRisk(risk_measure=RiskMeasure.CVAR)` when installed:
+   $$\min_{w, \zeta, u \ge 0} \; \zeta + \frac{1}{(1 - \alpha) T} \sum_{t=1}^{T} u_t \quad \text{s.t. } u_t \ge -r_t^\top w - \zeta, \; \sum_i w_i = 1, \; l \le w \le u_{\max}$$
+6. **Black-Litterman + Macro/RAG Views (`black_litterman_posterior`, `extract_macro_rag_views`)**: Computes implied equilibrium returns $\Pi = \delta \Sigma w_{\text{mkt}}$ and Idzorek confidence-calibrated view uncertainty $\Omega = \text{diag}(\tau P \Sigma P^\top \frac{1 - c_k}{c_k})$ to derive posterior $(\mu_{\text{BL}}, \Sigma_{\text{BL}})$. Integrates directly with `SidecarStore` normalized dealer trade ideas (strictly zero-mock; emits `DataStatus.UNAVAILABLE` warning when no matching sidecars exist).
 
 ---
 
@@ -366,9 +387,17 @@ Augments standard cumulative return statistics with institutional multi-factor r
    - **Annualized Turnover %**: $\frac{\sum_t |\Delta \text{Position}_t \times S_t|}{2 \times \text{Initial Capital}} \times \frac{252}{N}$.
    - **Max Drawdown Duration (Days)**: Peak-to-recovery duration monitoring tail liquidity and capital lockup risk.
 
+### 5.5 Institutional Backtest Validation, Factor Diagnostics & HTML Tearsheet (`src/backtest/validation.py`)
+Provides anti-overfitting validation, cross-sectional factor evaluation, fast parameter sweeps, and portable tearsheet generation integrated into `metrics.py`, `optimization.py`, and `/backtest`:
+1. **Purged & Embargoed Cross-Validation (`PurgedWalkForwardCV`, `PurgedWalkForwardAnalysis`)**: Enforces zero overlap between training observations and $[t_{\text{test\_start}} - g_{\text{purge}}, \; t_{\text{test\_end}} + n_{\text{embargo}}]$ across both K-fold and strictly causal walk-forward modes.
+2. **Probabilistic & Deflated Sharpe Ratio (`probabilistic_sharpe_ratio`, `deflated_sharpe_ratio`)**: Exact Bailey & Lopez de Prado (2014) formulation adjusting Sharpe standard error for sample skewness ($\gamma_3$) and kurtosis ($\gamma_4$) and penalizing trial selection bias via expected maximum Sharpe across $N$ trials using the Euler-Mascheroni approximation.
+3. **Combinatorial Symmetric Cross-Validation PBO (`probability_of_backtest_overfitting`)**: Exact Bailey et al. (2017) CSCV partitioning the $T \times N$ strategy returns matrix into $S$ even blocks, measuring out-of-sample relative rank $\bar{\omega}_c$, logit $\lambda_c = \ln(\bar{\omega}_c / (1 - \bar{\omega}_c))$, $\text{PBO} = P(\lambda_c \le 0)$, and OOS degradation slope.
+4. **Alphalens-Grade Factor Diagnostics (`compute_factor_tearsheet`)**: Computes daily Spearman Rank IC, Pearson IC, ICIR, $t$-stat, multi-horizon IC decay, quantile mean returns & monotonicity, $Q_{\text{top}} - Q_{\text{bottom}}$ spread & Sharpe, and rank autocorrelation/turnover.
+5. **Vectorized Sweep & Standalone HTML5 Tearsheet (`VectorizedSweepEngine`, `export_html_tearsheet`)**: Fast NumPy MA-crossover and momentum sweeps with strict 1-bar causal execution lag feeding directly into DSR/PBO, plus self-contained offline HTML5 tearsheets (KPI grid, DSR/PBO gate badges, inline SVG equity curve, Year $\times$ Month + YTD return heatmap, top-5 drawdowns) wired to 1-click `dcc.Download` in `/backtest`.
+
 ---
 
-## 6. AI Copilot & Conversational Quant Ecosystem (`src/core/`)
+## 6. AI Copilot, Live Multi-Agent Trading Debate & Read-Only MCP Gateway (`src/core/`, `src/gateway/`)
 
 The platform integrates an omnipresent **LangGraph ReAct AI Copilot** connected directly to the Dash Action Bus and backend quantitative calculation engines.
 
@@ -401,6 +430,27 @@ The Copilot emits structured `UIAction` payloads (`navigate`, `filter`, `chart`,
 - **Navigation**: Dynamically switches active routes across all 48+ platform tab groups.
 - **Parameter Mutation**: Updates target tickers, strategies, frequencies, and date ranges without page reloads.
 - **In-Chat Rendering**: Renders interactive Plotly JSON figures and Mantine alert notifications.
+
+### 6.3 Live LangGraph Multi-Agent Trading Debate (`src/core/trading_agents_graph.py` & `/tagents`)
+Replaces static mock UI components with a real compiled 5-node LangGraph `StateGraph`:
+1. **`market_evidence`**: Pulls canonical OHLC history via `UnifiedDAO` and computes RSI-14, EMA-20/50, MACD hist, 5D/20D/60D momentum, annualized realized vol, max drawdown, 95%/99% historical 1D VaR/CVaR, and 20D Z-score alongside matching `SidecarStore` research excerpts. Signals `data_status="UNAVAILABLE"` and `ABSTAIN_DATA_UNAVAILABLE` if DAO data is absent.
+2. **`analyst_team`**: Synthesizes Technical, Macro/Fundamental, and Research RAG/Sentiment analyst views using active→backup `llm_profiles` failover, or transparent deterministic scoring labeled `"Quantitative Evidence Fallback (LLM Offline)"`.
+3. **`researcher_debate`**: Executes configurable 1–3 rounds of Bullish vs Bearish structured debate citing observed metrics and dates.
+4. **`risk_overseer`**: Enforces volatility-targeted sizing caps, VaR/drawdown checks, and data freshness gates.
+5. **`pm_decision`**: Produces weighted scorecard verdict (`LONG`, `SHORT`, `HOLD`, `ABSTAIN_DATA_UNAVAILABLE`) with full `audit_log` and immutable `research_only=True`, `can_execute_trade=False` guardrails. Bridged into `src/core/agentic_workflow.py` (`run_multi_agent_debate`).
+
+### 6.4 Read-Only Local MCP Server & OpenBB-Pattern REST/OpenAPI 3.1 Gateway (`src/gateway/`, `run_gateway.py`)
+- **Unified Service Layer (`PikachuGatewayService`)**: Exposes 22 read-only, zero-mock, Pydantic v2 validated handlers (`GatewayResponse` with `read_only: Literal[True]`) across UnifiedDAO (`get_market_history`, `resolve_ticker`, `list_datasets`, `get_freshness_status`), QuantLib/FX Pricing (`price_fx_option`, `price_dnt_option`, `price_fx_forward`, `price_irs_swap`, `price_swaption`, `calibrate_gk_fx_smile`, `check_vol_surface_arbitrage`), Scanners & Diagnostics (`get_basket_forwards`, `scan_xccy_basis`, `scan_fx_intervention`, `scan_demark`, `detect_hmm_vol_regime`, `evaluate_risk_overlay`, `analyze_fx_cointegration`), and Research RAG (`search_research`, `list_research_docs`, `score_cb_hawk_dove`, `list_data_catalog`).
+- **Multi-Backend REST API (`api_server.py`)**: Auto-selects `FastAPI -> Starlette ASGI -> Flask WSGI`, serving `/health`, `/openapi.json` (OpenAPI 3.1.0, 26 paths), `/docs`, `/api/v1/...`, and `/mcp` JSON-RPC over HTTP with 422 Pydantic validation and 405 rejection of mutating verbs.
+- **Standards-Compliant MCP Server (`mcp_server.py`)**: JSON-RPC 2.0 stdio transport (`initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read`) exposing all 22 tools + 3 resources (`pikachu://catalog/sources`, `pikachu://dao/freshness`, `pikachu://dao/datasets`), plus `build_official_mcp_server()` binding when the `mcp` SDK is installed.
+
+### 6.5 Paper/Live OMS Execution Bridge & Pre-Trade Risk Kill-Switches (`src/core/oms_risk_guard.py`, `oms_adapters.py`, `oms.py`)
+- **Pre-Trade Risk Guard (`PreTradeRiskGuard`)**: Evaluates every `OrderIntent` prior to routing against single-order max notional, portfolio gross/net exposure caps, portfolio & incremental VaR limits, fat-finger price collar vs reference price, sliding-window per-minute/daily order rate limits, daily cumulative loss circuit breaker, and an emergency kill-switch (`engage_kill_switch` / `reset_kill_switch` with required authorizer and immutable audit trail).
+- **Execution Adapters (`ExecutionOMSInterface(OMSInterface)`)**:
+  - `SQLOMS` (default): UnifiedDAO trade blotter persistence.
+  - `PaperOMS`: Deterministic simulated fills with configurable slippage bps, full lifecycle (`SUBMITTED`, `PARTIALLY_FILLED`, `FILLED`, `CANCELLED`, `REJECTED`), and thread-safe position/realized PnL ledger.
+  - `IBKROMS`: Interactive Brokers contract mapper (FX/Equity/Future) with optional `ib_async`/`ib_insync` runtime import, injectable client transport, paper default port `7497`, and dual-authorized live-port guard blocking `7496`/`4001` or `ExecutionMode.LIVE` unless `allow_live=True` AND `PIKACHU_OMS_LIVE_ENABLED=1`.
+  - `FIXOMS`: FIX 4.4 execution engine with exact SOH (`\x01`), `BodyLength` (tag `9`), mod-256 `CheckSum` (tag `10`), `35=D` NewOrderSingle, `35=F` OrderCancelRequest, `35=8` ExecutionReport parser & state reconciliation, sequence tracking, and pre-wire risk enforcement.
 
 ---
 

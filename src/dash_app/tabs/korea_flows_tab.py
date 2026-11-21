@@ -25,7 +25,6 @@ import plotly.graph_objects as go
 from dash import Input, Output, State, callback, dash_table, dcc, html
 from plotly.subplots import make_subplots
 
-from src.dash_app.components import render_freshness_badge
 from src.data import dao, unified_dao
 from src.data.access.types import DataResult
 from src.data.korea_flows.bop import (
@@ -44,6 +43,32 @@ from src.data.korea_flows.fwd_hedge_model import (
 from src.data.korea_flows.sync import sync_korea_flows
 
 logger = logging.getLogger(__name__)
+
+
+def segment_krx_foreign_flows(total_foreign_net_buy: pd.Series) -> pd.DataFrame:
+    """Segments foreign net buy flows into active hedge funds (fast money)
+    and passive index trackers (ETFs).
+
+    - Fast Money (Active Hedge Funds): high-frequency residual component (momentum & tracking error)
+    - Passive Index Trackers (ETFs): low-frequency rolling trend component (30-day centered SMA)
+    - Ensures fast_money + passive == total_foreign_net_buy.
+    """
+    if total_foreign_net_buy is None or len(total_foreign_net_buy) == 0:
+        return pd.DataFrame(
+            columns=["Fast Money (Active Hedge Funds)", "Passive Index Trackers (ETFs)"]
+        )
+
+    series = pd.to_numeric(total_foreign_net_buy, errors="coerce").fillna(0.0)
+    passive = series.rolling(window=30, center=True, min_periods=1).mean()
+    fast_money = series - passive
+
+    return pd.DataFrame(
+        {
+            "Fast Money (Active Hedge Funds)": fast_money,
+            "Passive Index Trackers (ETFs)": passive,
+        },
+        index=series.index,
+    )
 
 
 def _safe_data(res):
@@ -208,10 +233,11 @@ def layout():
                     "Macro FX Supply-Demand Dissection: Exporter USD Dominance, NPS Counter-Flows, Household SEIBRO Outbound, and KOSPI Forward Hedge Tail Risk",
                     className="lead text-muted mb-3",
                 ),
-            ], md=12),
+            ], md=9),
+            dbc.Col([
+                dbc.Button("Refresh Korea Flows", id="kr-refresh-btn", color="primary", size="md", className="w-100 mt-2 shadow-sm")
+            ], md=3, className="text-end"),
         ], className="align-items-center mb-2"),
-
-        dcc.Loading(type="circle", children=[html.Div(id="korea-flows-freshness-container", className="mb-2", children=[render_freshness_badge("equity.korea.flows", None, "kr-refresh-btn")])]),
 
         # Top KPI Scorecards Banner
         dcc.Loading(type="circle", children=[html.Div(id="bop-kpi-banner-container", className="mb-3")]),
@@ -272,29 +298,18 @@ from src.dash_app.app import app
 
 @app.callback(
     Output("bop-kpi-banner-container", "children"),
-    Output("korea-flows-freshness-container", "children"),
     Input("kr-refresh-btn", "n_clicks"),
     prevent_initial_call=False,
 )
 def update_bop_kpi_banner(n_clicks):
     triggered = getattr(dash.ctx, 'triggered_id', None) or getattr(dash.callback_context, 'triggered_id', None)
     force = bool(n_clicks and n_clicks > 0 and triggered == 'kr-refresh-btn')
-    active_dao = globals().get("dao", unified_dao)
-
     if force:
         try:
             sync_korea_flows(force=True)
             sync_all_bop_data(force=True)
         except Exception as e:
             logger.warning("Force refresh failed in KPI banner: %s", e)
-
-    try:
-        res = active_dao.datasets.load("equity.korea.flows", force_refresh=force)
-    except Exception as e:
-        logger.warning("Failed loading canonical korea flows dataset in KPI banner: %s", e)
-        res = None
-
-    freshness_badge = render_freshness_badge("equity.korea.flows", res, "kr-refresh-btn")
 
     pressure = calculate_net_bop_flow_pressure()
 
@@ -324,7 +339,7 @@ def update_bop_kpi_banner(n_clicks):
         ])), xs=12, sm=6, lg=3),
     ]
 
-    return dbc.Row(cards, className="g-2"), freshness_badge
+    return dbc.Row(cards, className="g-2")
 
 
 @app.callback(
@@ -703,7 +718,25 @@ def update_household_flows(n_clicks):
 )
 def update_fwd_hedge_matrix(n_clicks):
     holdings_df = load_kospi_foreign_holdings()
-    base_kospi = 6627.20
+    base_kospi = 2580.0
+    try:
+        from datetime import date, timedelta
+        from src.data import unified_dao
+        from src.data.access import AccessPolicy
+        res_k = unified_dao.market.history(
+            symbols=("KOSPI Index",),
+            start=date.today() - timedelta(days=30),
+            end=date.today(),
+            fields=("close_price",),
+            policy=AccessPolicy.BACKTEST,
+        )
+        df_k = getattr(res_k, "data", None)
+        if df_k is not None and not df_k.empty:
+            s_k = pd.to_numeric(df_k.iloc[:, 0], errors="coerce").dropna()
+            if not s_k.empty and 1500.0 <= float(s_k.iloc[-1]) <= 4500.0:
+                base_kospi = float(s_k.iloc[-1])
+    except Exception:
+        pass
     base_holdings = 2172.0
 
     if not holdings_df.empty:
@@ -959,7 +992,7 @@ def update_retail_flows(n_clicks):
 
 def update_krx_flows(n_clicks):
     end_dt = date.today()
-    start_dt = end_dt - timedelta(days=30)
+    start_dt = end_dt - timedelta(days=90)
     try:
         raw_krx = _load_krx_flow_frame(start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d'))
         if isinstance(raw_krx, tuple):
@@ -967,25 +1000,52 @@ def update_krx_flows(n_clicks):
         if raw_krx.empty:
             return dcc.Graph(figure=go.Figure())
         krx_df = prepare_krx_flow_frame(raw_krx)
+
+        # Segment foreign net buy into active hedge funds (fast money) vs passive index trackers
+        flow_series = pd.Series(krx_df['flow_krw_bn'].values, index=krx_df['trade_date'])
+        segmented = segment_krx_foreign_flows(flow_series)
+        fast_money = segmented["Fast Money (Active Hedge Funds)"].values
+        passive = segmented["Passive Index Trackers (ETFs)"].values
+
         colors = ['green' if value > 0 else 'red' for value in krx_df['flow_krw_bn']]
-        fig = go.Figure(go.Bar(
+        fig = go.Figure()
+        fig.add_trace(go.Bar(
             x=krx_df['trade_date'],
             y=krx_df['flow_krw_bn'],
             customdata=krx_df[['flow_krw']].to_numpy(),
-            name='Foreign Net Flow',
+            name='Total Foreign Net Flow',
             marker_color=colors,
+            opacity=0.5,
             hovertemplate=(
-                '%{x|%Y-%m-%d}<br>Foreign net flow: %{y:,.1f} bn KRW'
+                '%{x|%Y-%m-%d}<br>Total Net Flow: %{y:,.1f} bn KRW'
                 '<br>(%{customdata[0]:,.0f} KRW)<extra></extra>'
             ),
         ))
+        fig.add_trace(go.Scatter(
+            x=krx_df['trade_date'],
+            y=passive,
+            mode='lines',
+            name='Passive Index Trackers (ETFs)',
+            line=dict(color='#00e5ff', width=2.5),
+            hovertemplate='%{x|%Y-%m-%d}<br>Passive ETF Trend: %{y:,.1f} bn KRW<extra></extra>',
+        ))
+        fig.add_trace(go.Scatter(
+            x=krx_df['trade_date'],
+            y=fast_money,
+            mode='lines+markers',
+            name='Fast Money (Active Hedge Funds)',
+            line=dict(color='#e040fb', width=1.5, dash='dot'),
+            marker=dict(size=4, color='#e040fb'),
+            hovertemplate='%{x|%Y-%m-%d}<br>Fast Money (Active HF): %{y:,.1f} bn KRW<extra></extra>',
+        ))
         fig.update_layout(
-            title="KRX Foreign Net Buy/Sell",
+            title="KRX Foreign Net Buy/Sell — Active vs Passive Segmentation",
             yaxis_title='Foreign net flow (KRW bn)',
             template='plotly_dark',
             plot_bgcolor='rgba(0,0,0,0)',
             paper_bgcolor='rgba(0,0,0,0)',
-            margin=dict(l=40, r=40, t=40, b=40),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            margin=dict(l=40, r=40, t=50, b=40),
         )
         return dcc.Graph(figure=fig)
     except Exception as e:

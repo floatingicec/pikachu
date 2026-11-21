@@ -88,7 +88,7 @@ class ql_rates:
             raise ValueError("swaps_dict must contain at least one valid tenor:rate pair")
 
         ql_val_date = ql_rates._to_ql_date(val_date)
-        ql.Settings.instance().evaluation_date = ql_val_date
+        ql.Settings.instance().evaluationDate = ql_val_date
         
         if day_counter is None:
             day_counter = ql.Actual360()
@@ -129,7 +129,7 @@ class ql_rates:
         fixings: Dict or Series of {date: rate} for historical resets.
         """
         ql_val_date = ql_rates._to_ql_date(valuation_date)
-        ql.Settings.instance().evaluation_date = ql_val_date
+        ql.Settings.instance().evaluationDate = ql_val_date
         
         calendar = ql.UnitedStates(ql.UnitedStates.GovernmentBond)
         ql_freq = ql.Period(frequency)

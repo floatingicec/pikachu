@@ -48,41 +48,53 @@ class BondPricingEngine(BaseQuantLibEngine):
         frequency = freq_map.get(freq_str, ql.Semiannual)
         
         # 2. Setup QuantLib Environment
-        ql.Settings.instance().evaluation_date = settle_date
+        if coupon_rate > 0.50:
+            coupon_rate /= 100.0
+        if ytm > 0.50:
+            ytm /= 100.0
+        if mat_date <= settle_date:
+            return {'success': False, 'msg': f'Maturity date ({mat_date}) must be after settlement date ({settle_date}).'}
+        if issue_date >= mat_date:
+            issue_date = settle_date - ql.Period(1, ql.Years)
+
+        ql.Settings.instance().evaluationDate = settle_date
         calendar = ql.UnitedStates(ql.UnitedStates.GovernmentBond)
         day_count = ql.ActualActual(ql.ActualActual.ISMA)
         business_convention = ql.Unadjusted
         date_generation = ql.DateGeneration.Backward
         month_end = False
-        
+
         # 3. Construct Bond Schedule
         schedule = ql.Schedule(issue_date, mat_date, ql.Period(frequency), calendar,
                                business_convention, business_convention,
                                date_generation, month_end)
-                               
+
         # 4. Construct Bond
         coupons = [coupon_rate]
-        settlement_days = 2
+        settlement_days = 0
         bond = ql.FixedRateBond(settlement_days, face_value, schedule, coupons, day_count)
-        
-        # 5. Pricing Engine
-        # We price it flat using the YTM to find the clean/dirty prices
-        flat_forward = ql.FlatForward(settle_date, ytm, day_count, ql.Compounded, frequency)
+
+        # 5. Pricing Engine — anchor curve on min(settle_date, bond.settlementDate()) to prevent negative time
+        bond_settle = bond.settlementDate()
+        curve_ref_date = settle_date if settle_date <= bond_settle else bond_settle
+        flat_forward = ql.FlatForward(curve_ref_date, ytm, day_count, ql.Compounded, frequency)
         engine = ql.DiscountingBondEngine(ql.YieldTermStructureHandle(flat_forward))
         bond.setPricingEngine(engine)
-        
+
         # 6. Extract Results
         try:
             clean_price = bond.cleanPrice()
             dirty_price = bond.dirtyPrice()
             accrued = bond.accruedAmount()
-            
+
             # Risk metrics
             compounding = ql.Compounded
             yld_rate = ql.InterestRate(ytm, day_count, compounding, frequency)
             duration = ql.BondFunctions.duration(bond, yld_rate, ql.Duration.Macaulay)
+            mod_duration = ql.BondFunctions.duration(bond, yld_rate, ql.Duration.Modified)
             convexity = ql.BondFunctions.convexity(bond, yld_rate)
-            
+            dv01 = dirty_price * mod_duration * 0.0001
+
             # Cashflows for charting
             cfs = []
             for cf in bond.cashflows():
@@ -92,14 +104,14 @@ class BondPricingEngine(BaseQuantLibEngine):
                         'Amount': cf.amount()
                     })
             df_cf = pd.DataFrame(cfs)
-            
+
             fig = None
             if not df_cf.empty:
                 fig = go.Figure(go.Bar(x=df_cf['Date'], y=df_cf['Amount'], marker_color="#f7971e"))
-                fig.update_layout(title="Future Cashflow Schedule", 
+                fig.update_layout(title="Future Cashflow Schedule",
                                   xaxis_title="Date", yaxis_title="Amount",
                                   template="plotly_dark", height=300)
-            
+
             return {
                 'success': True,
                 'clean_price': clean_price,
@@ -107,7 +119,9 @@ class BondPricingEngine(BaseQuantLibEngine):
                 'accrued_interest': accrued,
                 'risk_metrics': {
                     'macaulay_duration': duration,
-                    'convexity': convexity
+                    'modified_duration': mod_duration,
+                    'convexity': convexity,
+                    'dv01': dv01,
                 },
                 'cashflows': df_cf,
                 'fig_cashflows': fig
