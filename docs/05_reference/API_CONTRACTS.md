@@ -357,6 +357,15 @@ def create_perspective_grid(
         - data-psp-config: Strict JSON (<perspective-viewer> restore config with auto color bars/gradients)
         - Fallback dash_table.DataTable rendered on table_id when offline or headless
     """
+
+def PerspectiveDataTable(**kwargs: Any) -> PerspectiveGridContainer | dash_table.DataTable:
+    """
+    Drop-in replacement for read-only dash_table.DataTable(...) calls across the fleet:
+        - Auto-passes through to dash_table.DataTable if editable=True, row_selectable,
+          row_deletable, dropdown, pattern-matching dict id, or empty data=[].
+        - Otherwise coerces plain numeric strings to float/int and returns create_perspective_grid(...)
+          with Bar/Line/Scatter/Heatmap/Treemap D3FC charting presets and preserved conditional styles.
+    """
 ```
 
 ---

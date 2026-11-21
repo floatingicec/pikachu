@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table, callback_context, no_update
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State, ALL
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
@@ -156,7 +157,7 @@ def build_pnl_vector_view(res):
     return html.Div([
         dbc.Alert(f'P&L vector status: {status}. Roll source: {source}.', color='info'),
         dcc.Graph(figure=fig),
-        dash_table.DataTable(
+        PerspectiveDataTable(
             data=display.to_dict('records'),
             columns=[{'name': column, 'id': column} for column in display.columns],
             style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
@@ -551,7 +552,7 @@ def _build_factor_attribution_card(factor_attr: dict):
         {'Factor': 'Factor Model R-Squared (R²)', 'Beta': f"{r2_val:.1%}", 'T-Stat / P-Val': 'Cross-Sectional', 'Threshold': 'R² < 0.20 (Macro Alpha)', 'Status': 'Pure Uncorrelated' if r2_val < 0.20 else 'Factor Exposed'},
     ]
     
-    factor_table = dash_table.DataTable(
+    factor_table = PerspectiveDataTable(
         data=table_data,
         columns=[
             {'name': 'Factor Dimension', 'id': 'Factor'},
@@ -701,7 +702,7 @@ def _build_default_backtest_view():
         }
     ]
 
-    attribution_table = dash_table.DataTable(
+    attribution_table = PerspectiveDataTable(
         id='bt-baseline-attribution-table',
         data=attribution_data,
         columns=[
@@ -1316,7 +1317,7 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
         )
         
         score_df = pd.DataFrame(scorecard_rows)
-        score_table = dash_table.DataTable(
+        score_table = PerspectiveDataTable(
             data=score_df.to_dict('records'),
             columns=[{'name': c, 'id': c} for c in score_df.columns],
             style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},

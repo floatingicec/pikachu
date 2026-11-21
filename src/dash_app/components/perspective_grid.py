@@ -243,6 +243,7 @@ def create_perspective_grid(
     plugin: str = "Datagrid",
     expressions: dict[str, str] | None = None,
     page_size: int = 20,
+    extra_conditional_styles: list[dict[str, Any]] | None = None,
 ) -> PerspectiveGridContainer | dbc.Alert:
     """
     Create a hybrid J.P. Morgan Perspective WASM Viewer + Dash fallback DataTable.
@@ -300,7 +301,7 @@ def create_perspective_grid(
             "fontWeight": "bold",
             "borderBottom": "1px solid #30363d",
         },
-        style_data_conditional=build_fallback_conditional_styles(norm_df),
+        style_data_conditional=build_fallback_conditional_styles(norm_df) + list(extra_conditional_styles or []),
     )
 
     toolbar = html.Div(
@@ -315,6 +316,9 @@ def create_perspective_grid(
             ),
             html.Button("Grid", className="psp-mode-btn btn btn-outline-info btn-sm py-0 px-2 me-1", **{"data-psp-action": "grid"}),
             html.Button("Pivot / Group", className="psp-mode-btn btn btn-outline-secondary btn-sm py-0 px-2 me-1", **{"data-psp-action": "pivot"}),
+            html.Button("Bar", className="psp-mode-btn btn btn-outline-secondary btn-sm py-0 px-2 me-1", **{"data-psp-action": "bar"}),
+            html.Button("Line", className="psp-mode-btn btn btn-outline-secondary btn-sm py-0 px-2 me-1", **{"data-psp-action": "line"}),
+            html.Button("Scatter", className="psp-mode-btn btn btn-outline-secondary btn-sm py-0 px-2 me-1", **{"data-psp-action": "scatter"}),
             html.Button("Heatmap", className="psp-mode-btn btn btn-outline-secondary btn-sm py-0 px-2 me-1", **{"data-psp-action": "heatmap"}),
             html.Button("Treemap", className="psp-mode-btn btn btn-outline-secondary btn-sm py-0 px-2 me-1", **{"data-psp-action": "treemap"}),
             html.Button("CSV", className="psp-mode-btn btn btn-outline-success btn-sm py-0 px-2", **{"data-psp-action": "csv"}),
@@ -344,4 +348,95 @@ def create_perspective_grid(
             "data-psp-config": json.dumps(psp_config, allow_nan=False),
             "data-psp-height": str(int(height)),
         },
+    )
+
+
+_PLAIN_NUMBER_RE = re.compile(r"^\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*$")
+
+
+def _coerce_plain_numeric_strings(df: pd.DataFrame) -> pd.DataFrame:
+    """Convert object columns whose non-empty values are all plain numbers into float/int for OLAP & D3FC charting."""
+    out = df.copy()
+    for col in out.columns:
+        s = out[col]
+        if not pd.api.types.is_object_dtype(s):
+            continue
+        non_empty = [v for v in s if v is not None and not (isinstance(v, float) and np.isnan(v)) and str(v).strip() != ""]
+        if not non_empty:
+            continue
+        if all(isinstance(v, (int, float, np.number)) or (isinstance(v, str) and _PLAIN_NUMBER_RE.match(v)) for v in non_empty):
+            converted = pd.to_numeric(s, errors="coerce")
+            if converted.notna().any():
+                out[col] = converted
+    return out
+
+
+def PerspectiveDataTable(**kwargs: Any) -> Any:
+    """
+    Drop-in J.P. Morgan Perspective replacement for read-only `dash_table.DataTable(...)` calls.
+
+    Safety rules:
+    - If `editable=True`, `row_selectable`, `row_deletable`, `dropdown`, or empty `data`
+      (e.g., a layout placeholder updated via `Output(id, 'data')`) is provided, delegates
+      directly to `dash_table.DataTable(**kwargs)` with zero behavioral change.
+    - Otherwise builds a `PerspectiveGridContainer` with Arrow IPC streaming, automatic
+      financial color bars/gradients, Pivot/Bar/Line/Scatter/Heatmap/Treemap D3FC presets,
+      and full `.data`/`.columns` backward compatibility.
+    """
+    is_interactive = bool(
+        kwargs.get("editable")
+        or kwargs.get("row_selectable")
+        or kwargs.get("row_deletable")
+        or kwargs.get("dropdown")
+    )
+    raw_data = kwargs.get("data")
+    if is_interactive or not raw_data:
+        return dash_table.DataTable(**kwargs)
+
+    try:
+        df = pd.DataFrame(raw_data)
+    except Exception:
+        return dash_table.DataTable(**kwargs)
+
+    if df.empty:
+        return dash_table.DataTable(**kwargs)
+
+    raw_cols = kwargs.get("columns")
+    if isinstance(raw_cols, list) and raw_cols:
+        ordered_ids = [
+            str(c["id"])
+            for c in raw_cols
+            if isinstance(c, dict) and "id" in c and str(c["id"]) in df.columns
+        ]
+        if ordered_ids:
+            df = df[ordered_ids]
+
+    df = _coerce_plain_numeric_strings(df)
+
+    table_id = kwargs.get("id")
+    if isinstance(table_id, dict):
+        # Pattern-matching dict IDs remain safest on native DataTable
+        return dash_table.DataTable(**kwargs)
+
+    page_size = int(kwargs.get("page_size") or 20)
+    height = int(kwargs.get("psp_height") or min(max(260, 120 + len(df) * 28), 460))
+    title = kwargs.get("psp_title") or (
+        str(table_id).replace("-", " ").replace("_", " ").title() if table_id else "Interactive Perspective Grid"
+    )
+    extra_styles = kwargs.get("style_data_conditional")
+    if not isinstance(extra_styles, list):
+        extra_styles = None
+
+    return create_perspective_grid(
+        df,
+        table_id=str(table_id) if table_id is not None else None,
+        title=title,
+        height=height,
+        group_by=kwargs.get("psp_group_by"),
+        split_by=kwargs.get("psp_split_by"),
+        sort=kwargs.get("psp_sort"),
+        plugin=kwargs.get("psp_plugin", "Datagrid"),
+        expressions=kwargs.get("psp_expressions"),
+        page_size=page_size,
+        extra_conditional_styles=extra_styles,
     )
