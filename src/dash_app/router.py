@@ -154,6 +154,8 @@ def display_page(pathname):
             "src.strategies.fwdscanner",
             "src.analytics.engines.roll_monitor_engine",
             "src.analytics.engines.quantlib_dash_engine",
+            "src.data.basket_manager",
+            "src.pricing.fx_forward_pricer",
         ):
             if _mod in sys.modules:
                 try:
@@ -213,6 +215,18 @@ def display_page(pathname):
                         app.callback_map[_k]["callback"] = _kftab.update_household_flows
             except Exception as e:
                 logging.warning(f"Failed to reload korea_flows: {e}")
+
+        if "src.dash_app.tabs.fx_carry_tab" in sys.modules:
+            try:
+                import src.analytics.engines.fx_carry_engine as _fxc_eng
+                importlib.reload(_fxc_eng)
+                import src.dash_app.tabs.fx_carry_tab as _fxc_tab
+                _fxc_tab = importlib.reload(_fxc_tab)
+                for _k in list(app.callback_map.keys()):
+                    if "fx-carry-status-msg" in _k or "fx-carry-table-container" in _k:
+                        app.callback_map[_k]["callback"] = _fxc_tab.update_fx_carry
+            except Exception as e:
+                logging.warning(f"Failed to reload fx_carry_tab: {e}")
 
         if "src.dash_app.tabs.scenario_tab" in sys.modules:
             try:

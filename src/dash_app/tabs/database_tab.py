@@ -145,6 +145,7 @@ def layout():
                     {"name": "3M Forward", "id": "3M", "editable": False},
                     {"name": "6M Forward", "id": "6M", "editable": False},
                     {"name": "12M Forward", "id": "12M", "editable": False},
+                    {"name": "Pip Value", "id": "pip_value", "editable": False},
                     {"name": "6M Pts (pips)", "id": "fwd_pts_6m", "editable": False},
                 ],
                 data=[],
@@ -514,6 +515,7 @@ def manage_generic_basket(
                 "3M": p_info.get("3M"),
                 "6M": p_info.get("6M"),
                 "12M": p_info.get("12M"),
+                "pip_value": p_info.get("pip_value"),
                 "fwd_pts_6m": p_info.get("fwd_pts_6m"),
             })
         return options, selected_basket, rows, msg
@@ -543,6 +545,7 @@ def manage_generic_basket(
                 "3M": p_info.get("3M"),
                 "6M": p_info.get("6M"),
                 "12M": p_info.get("12M"),
+                "pip_value": p_info.get("pip_value"),
                 "fwd_pts_6m": p_info.get("fwd_pts_6m"),
             })
             msg = dbc.Alert(f"Updated weight for {ccy_clean} to {weight_val}%.", color="info", dismissable=True)
@@ -556,6 +559,7 @@ def manage_generic_basket(
                 "3M": p_info.get("3M"),
                 "6M": p_info.get("6M"),
                 "12M": p_info.get("12M"),
+                "pip_value": p_info.get("pip_value"),
                 "fwd_pts_6m": p_info.get("fwd_pts_6m"),
             })
             msg = dbc.Alert(f"➕ Added {ccy_clean} with weight {weight_val}%.", color="success", dismissable=True)
@@ -573,6 +577,7 @@ def manage_generic_basket(
                 r["3M"] = p_info.get("3M")
                 r["6M"] = p_info.get("6M")
                 r["12M"] = p_info.get("12M")
+                r["pip_value"] = p_info.get("pip_value")
                 r["fwd_pts_6m"] = p_info.get("fwd_pts_6m")
         msg = dbc.Alert("🔄 Live forward prices refreshed from Unified DAO.", color="info", dismissable=True)
 
