@@ -56,6 +56,7 @@ _VALID_HEDGE_MODES = frozenset({"both", "unhedged", "delta_hedged"})
 _VALID_FLY_WEIGHT_MODES = frozenset({"duration_neutral", "equal_50_50"})
 _VALID_ENTRY_MODES = frozenset({"unconditional", "signal"})
 _VALID_SAMPLING_MODES = frozenset({"non_overlapping", "overlapping"})
+_VALID_FLOATING_ROLL_DAYS = frozenset({1, 5, 10, 21})
 
 
 def normalize_fx_pair(pair: str) -> str:
@@ -140,8 +141,11 @@ class MatrixConfig:
         _validate_enum("fly_weight_mode", self.fly_weight_mode, _VALID_FLY_WEIGHT_MODES)
         _validate_enum("entry_mode", self.entry_mode, _VALID_ENTRY_MODES)
         _validate_enum("sampling_mode", self.sampling_mode, _VALID_SAMPLING_MODES)
-        if self.floating_roll_days < 1:
-            raise ValueError("floating_roll_days must be >= 1")
+        if isinstance(self.floating_roll_days, bool) or self.floating_roll_days not in _VALID_FLOATING_ROLL_DAYS:
+            raise ValueError(
+                f"Invalid floating_roll_days={self.floating_roll_days!r}; "
+                f"expected one of {sorted(_VALID_FLOATING_ROLL_DAYS)}"
+            )
         if self.target_vol <= 0.0:
             raise ValueError("target_vol must be > 0")
 

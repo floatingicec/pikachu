@@ -249,3 +249,161 @@ def test_strategy_window_row_sanitizes_non_finite_floats():
     assert payload["sharpe"] is None
     assert payload["payoff_ratio"] is None
     assert payload["ann_return_pct"] == 5.25
+
+
+def test_matrix_config_floating_roll_days_validation():
+    for valid_days in (1, 5, 10, 21):
+        cfg = MatrixConfig(
+            start_date=dt.date(2024, 1, 1),
+            end_date=dt.date(2024, 12, 31),
+            strike_mode="floating",
+            floating_roll_days=valid_days,
+        )
+        assert cfg.floating_roll_days == valid_days
+
+    for invalid_days in (0, -1, 2, 3, 7, 14, 15, 30, True, False):
+        with pytest.raises(ValueError, match="floating_roll_days"):
+            MatrixConfig(
+                start_date=dt.date(2024, 1, 1),
+                end_date=dt.date(2024, 12, 31),
+                floating_roll_days=invalid_days,
+            )
+
+
+def _make_stub_dao(idx: pd.DatetimeIndex, data_map: dict[str, pd.Series]):
+    class _StubMarket:
+        def history(self, *, symbols, start, end, fields=("close_price",), policy=None, **kwargs):
+            if len(fields) > 1:
+                cols = {(s, f): data_map[s] for s in symbols for f in fields}
+                df = pd.DataFrame(cols, index=idx)
+                df.columns = pd.MultiIndex.from_tuples(df.columns)
+            else:
+                df = pd.DataFrame({s: data_map[s] for s in symbols}, index=idx)
+            return type("R", (), {"data": df, "status": "VALID"})()
+
+    class _StubRef:
+        def instruments(self, symbols=()):
+            avail = sorted(data_map.keys())
+            if symbols:
+                avail = [s for s in avail if s in set(symbols)]
+            return type("R", (), {"data": pd.DataFrame({"symbol": avail})})()
+
+    return type(
+        "_StubDAO",
+        (),
+        {
+            "market": _StubMarket(),
+            "reference": _StubRef(),
+            "datasets": type(
+                "D",
+                (),
+                {"load": staticmethod(lambda *a, **k: type("R", (), {"data": pd.DataFrame()})())},
+            )(),
+        },
+    )()
+
+
+def test_usd_ois_splicing_and_zero_lookahead_leading_gap():
+    idx = pd.bdate_range("2020-12-01", periods=30)
+    usgg3m = pd.Series(np.nan, index=idx, dtype=float)
+    usgg3m.iloc[5:15] = 1.50
+    usgg3m.iloc[15:] = 1.60
+    usgg3m.iloc[20] = 1.70
+    usgg3m.iloc[21] = np.nan
+
+    usosfr1 = pd.Series(np.nan, index=idx, dtype=float)
+    usosfr1.iloc[15:] = 4.50
+    usosfr1.iloc[20] = np.nan
+    usosfr1.iloc[21] = np.nan
+
+    data_map = {
+        "EURUSD Curncy": pd.Series(1.10, index=idx),
+        "EUR1M Curncy": pd.Series(15.0, index=idx),
+        "USOSFR1 Curncy": usosfr1,
+        "USGG3M Index": usgg3m,
+    }
+    cfg = MatrixConfig(
+        start_date=dt.date(2020, 12, 1),
+        end_date=dt.date(2021, 1, 15),
+        fx_pairs=["EURUSD"],
+        rates_curves=[],
+    )
+    bundle = load_matrix_market_bundle(cfg, dao_client=_make_stub_dao(idx, data_map))
+    fx = bundle.fx["EURUSD"]
+
+    assert fx.data_status == "VALID"
+    # Leading gap before either OIS/T-bill series starts must be 0.0 (no backward lookahead)
+    assert np.allclose(fx.rd.iloc[:5].to_numpy(), 0.0)
+    # Pre-SOFR window must use USGG3M (1.50%), not future USOSFR1 (4.50%)
+    assert np.allclose(fx.rd.iloc[5:15].to_numpy(), 0.015)
+    # Post-SOFR start prefers USOSFR1 (4.50%)
+    assert np.isclose(fx.rd.iloc[15], 0.045)
+    # Single-day USOSFR1 gap filled by USGG3M (1.70%)
+    assert np.isclose(fx.rd.iloc[20], 0.017)
+    # Mutual holiday gap forward-filled causally from day 20 (1.70%)
+    assert np.isclose(fx.rd.iloc[21], 0.017)
+    # USOSFR1 resumes on day 22
+    assert np.isclose(fx.rd.iloc[22], 0.045)
+    # Forward parity rd - rf == carry_diff holds across all dates
+    assert np.allclose((fx.rd - fx.rf).to_numpy(), fx.carry_diff.to_numpy(), atol=1e-12)
+
+
+def test_resolve_fx_vol_aliases_close_df_depth_freshness_and_tiebreak():
+    idx = pd.bdate_range("2025-01-02", periods=30)
+    # 1W:ATM — full alias empty in close_df, short alias populated
+    full_1w = pd.Series(np.nan, index=idx, dtype=float)
+    short_1w = pd.Series(8.5, index=idx, dtype=float)
+    # 1M:ATM — full alias sparse (10 rows), short alias deeper (25 rows)
+    full_1m = pd.Series([np.nan] * 20 + [9.0] * 10, index=idx, dtype=float)
+    short_1m = pd.Series([np.nan] * 5 + [9.5] * 25, index=idx, dtype=float)
+    # 3M:ATM — same count (15 rows), short alias has fresher latest date
+    full_3m = pd.Series([10.0] * 15 + [np.nan] * 15, index=idx, dtype=float)
+    short_3m = pd.Series([np.nan] * 10 + [10.5] * 15 + [np.nan] * 5, index=idx, dtype=float)
+    # 1M:25R — exact tie on count (20 rows) and latest date -> full-pair preference wins
+    full_25r = pd.Series([np.nan] * 10 + [-0.6] * 20, index=idx, dtype=float)
+    short_25r = pd.Series([np.nan] * 10 + [-0.5] * 20, index=idx, dtype=float)
+    # 1M:25B — both empty in close_df -> neither resolved
+    full_25b = pd.Series(np.nan, index=idx, dtype=float)
+    short_25b = pd.Series(np.nan, index=idx, dtype=float)
+
+    close_df = pd.DataFrame(
+        {
+            "EURUSDV1W Curncy": full_1w,
+            "EURV1W Curncy": short_1w,
+            "EURUSDV1M Curncy": full_1m,
+            "EURV1M Curncy": short_1m,
+            "EURUSDV3M Curncy": full_3m,
+            "EURV3M Curncy": short_3m,
+            "EURUSD25R1M Curncy": full_25r,
+            "EUR25R1M Curncy": short_25r,
+            "EURUSD25B1M Curncy": full_25b,
+            "EUR25B1M Curncy": short_25b,
+        },
+        index=idx,
+    )
+    available = set(close_df.columns)
+
+    resolved = resolve_fx_vol_aliases("EURUSD", available, close_df=close_df)
+    assert resolved["1W:ATM"] == "EURV1W Curncy"
+    assert resolved["1M:ATM"] == "EURV1M Curncy"
+    assert resolved["3M:ATM"] == "EURV3M Curncy"
+    assert resolved["1M:25R"] == "EURUSD25R1M Curncy"
+    assert "1M:25B" not in resolved
+
+    # End-to-end bundle check: _build_fx_dataset uses close_df-backed alias resolution
+    data_map = {"EURUSD Curncy": pd.Series(1.08, index=idx), **{c: close_df[c] for c in close_df.columns}}
+    cfg = MatrixConfig(
+        start_date=dt.date(2025, 1, 2),
+        end_date=dt.date(2025, 3, 1),
+        fx_pairs=["EURUSD"],
+        rates_curves=[],
+    )
+    bundle = load_matrix_market_bundle(cfg, dao_client=_make_stub_dao(idx, data_map))
+    fx = bundle.fx["EURUSD"]
+    assert fx.resolved_tickers["vol:1W:ATM"] == "EURV1W Curncy"
+    assert fx.resolved_tickers["vol:1M:ATM"] == "EURV1M Curncy"
+    assert fx.resolved_tickers["vol:3M:ATM"] == "EURV3M Curncy"
+    assert fx.resolved_tickers["vol:1M:25R"] == "EURUSD25R1M Curncy"
+    assert "vol:1M:25B" not in fx.resolved_tickers
+    assert np.isclose(fx.vols["1W"]["ATM"].iloc[0], 8.5)
+    assert np.isclose(fx.vols["1M"]["ATM"].iloc[-1], 9.5)

@@ -157,20 +157,61 @@ def _fx_vol_candidates_for_pair(pair: str) -> list[str]:
     return candidates
 
 
-def resolve_fx_vol_aliases(pair: str, available_symbols: set[str]) -> dict[str, str]:
-    """Map 'TENOR:QUOTE' keys to the first canonical Bloomberg ticker present in DB."""
+def _fx_vol_node_candidates(prefixes: tuple[str, ...], tenor: str, quote_type: str) -> list[str]:
+    """Return ordered Bloomberg vol ticker aliases for one (tenor, quote_type) node."""
+    token = "V" if quote_type == "ATM" else quote_type
+    cands: list[str] = []
+    for prefix in prefixes:
+        cands.append(f"{prefix}{token}{tenor} Curncy")
+        cands.append(f"{prefix}{token}{tenor}")
+    return cands
+
+
+def _select_best_vol_alias(
+    candidates: Sequence[str],
+    available_symbols: set[str],
+    close_df: pd.DataFrame | None,
+) -> str | None:
+    """Pick the deepest, freshest candidate in close_df (or first available if close_df is None)."""
+    present = [(idx, c) for idx, c in enumerate(candidates) if c in available_symbols]
+    if not present:
+        return None
+    if close_df is None:
+        return present[0][1]
+
+    best_key: tuple[int, Any, int] | None = None
+    best_sym: str | None = None
+    for pref_idx, sym in present:
+        if sym not in close_df.columns:
+            continue
+        ser = pd.to_numeric(close_df[sym], errors="coerce").dropna()
+        if ser.empty:
+            continue
+        key = (int(ser.shape[0]), ser.index.max(), -pref_idx)
+        if best_key is None or key > best_key:
+            best_key = key
+            best_sym = sym
+    return best_sym
+
+
+def resolve_fx_vol_aliases(
+    pair: str,
+    available_symbols: set[str],
+    close_df: pd.DataFrame | None = None,
+) -> dict[str, str]:
+    """Map 'TENOR:QUOTE' keys to the best canonical Bloomberg ticker present in DB.
+
+    When ``close_df`` is provided, ranks aliases by non-null row count, then latest
+    non-null observation date, then full-pair prefix preference.
+    """
     resolved: dict[str, str] = {}
     prefixes = _fx_vol_prefixes(pair)
     for tenor in _VOL_TENORS:
         for quote_type in _VOL_QUOTE_TYPES:
-            token = "V" if quote_type == "ATM" else quote_type
-            for prefix in prefixes:
-                for cand in (f"{prefix}{token}{tenor} Curncy", f"{prefix}{token}{tenor}"):
-                    if cand in available_symbols:
-                        resolved[f"{tenor}:{quote_type}"] = cand
-                        break
-                if f"{tenor}:{quote_type}" in resolved:
-                    break
+            cands = _fx_vol_node_candidates(prefixes, tenor, quote_type)
+            chosen = _select_best_vol_alias(cands, available_symbols, close_df)
+            if chosen is not None:
+                resolved[f"{tenor}:{quote_type}"] = chosen
     return resolved
 
 
@@ -379,6 +420,18 @@ def _pivot_fx_forwards_fallback(
     return out
 
 
+def _align_causal_rate(rate_series: pd.Series, target_index: pd.DatetimeIndex) -> pd.Series:
+    """Align a rate series onto target_index using causal forward-fill only (leading gaps -> 0.0)."""
+    if rate_series.empty:
+        return pd.Series(0.0, index=target_index, dtype=float)
+    clean = pd.to_numeric(rate_series, errors="coerce").dropna()
+    if clean.empty:
+        return pd.Series(0.0, index=target_index, dtype=float)
+    clean = clean[~clean.index.duplicated(keep="last")].sort_index()
+    union_idx = clean.index.union(target_index)
+    return clean.reindex(union_idx).sort_index().ffill().reindex(target_index).fillna(0.0)
+
+
 def _compute_implied_rates(
     pair: str,
     spot: pd.Series,
@@ -388,7 +441,7 @@ def _compute_implied_rates(
 ) -> tuple[pd.Series, pd.Series, pd.Series, str | None]:
     """Compute decimal (carry_diff = rd - rf, rd, rf) satisfying F = S * exp((rd - rf) * T)."""
     idx = spot.index
-    r_usd = usd_ois_dec.reindex(idx).ffill().bfill().fillna(0.0) if not usd_ois_dec.empty else pd.Series(0.0, index=idx)
+    r_usd = _align_causal_rate(usd_ois_dec, idx)
     chosen_tenor = next((t for t in ("1M", "3M", "1W") if t in fwd_points and not fwd_points[t].dropna().empty), None)
     if chosen_tenor is None:
         return pd.Series(0.0, index=idx), r_usd.copy(), r_usd.copy(), f"{pair}: no forward points found; carry set to 0.0"
@@ -493,7 +546,7 @@ def _build_fx_dataset(
         resolved["fwd:source"] = "fx_forwards.history_all"
 
     carry_diff, rd, rf, carry_warn = _compute_implied_rates(pair, spot, fwd_points, pip_scale, usd_ois_dec)
-    vol_map = resolve_fx_vol_aliases(pair, available)
+    vol_map = resolve_fx_vol_aliases(pair, available, close_df=close_df)
     resolved.update({f"vol:{k}": v for k, v in vol_map.items()})
     vols, clamped_2w, used_2w = _assemble_fx_vols(vol_map, close_df, spot.index)
     provenance = _classify_smile_provenance(vols, used_2w)
@@ -558,12 +611,19 @@ def _build_rates_dataset(
 
 
 def _extract_usd_ois_decimal(available: set[str], close_df: pd.DataFrame) -> pd.Series:
+    """Splice USD OIS anchor candidates via combine_first (USOSFR1 preferred, USGG3M fills gaps)."""
+    spliced: pd.Series | None = None
     for sym in _USD_OIS_CANDIDATES:
         if sym in available and sym in close_df.columns:
             ser = pd.to_numeric(close_df[sym], errors="coerce").dropna()
-            if not ser.empty:
-                return ser / 100.0
-    return pd.Series(dtype=float)
+            if ser.empty:
+                continue
+            ser = ser[~ser.index.duplicated(keep="last")].sort_index()
+            dec = ser / 100.0
+            spliced = dec if spliced is None else spliced.combine_first(dec)
+    if spliced is None:
+        return pd.Series(dtype=float)
+    return spliced.sort_index()
 
 
 def _select_existing_spot_symbols(pairs: Sequence[str], available: set[str]) -> list[str]:
