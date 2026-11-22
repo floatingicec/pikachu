@@ -98,3 +98,30 @@ def test_engine_returns_sn_caption(mock_scanner):
     assert "sn_caption" in res
     assert "SN" in res["sn_caption"]
     assert "annualized" in res["sn_caption"]
+
+
+def test_engine_aware_of_per_pair_pip_scale_and_value():
+    """Verify FXPointsEngine and ForwardScanner are aware of currency-specific pip scale and values."""
+    from src.analytics.engines.fx_points_engine import FXPointsEngine
+    from src.strategies.fwdscanner import ForwardScanner
+
+    # Standard 4-decimal G10 (pip = 0.0001, scale = 10000)
+    assert FXPointsEngine.pip_scale("EURUSD") == 10000.0
+    assert FXPointsEngine.pip_value("EURUSD") == 0.0001
+    assert ForwardScanner("EURUSD").pip_scale == 10000.0
+    assert ForwardScanner("EURUSD").pip_value == 0.0001
+
+    # 2-decimal currencies (JPY, THB, INR, HUF: pip = 0.01, scale = 100)
+    assert FXPointsEngine.pip_scale("USDJPY") == 100.0
+    assert FXPointsEngine.pip_value("USDJPY") == 0.01
+    assert ForwardScanner("USDJPY").pip_scale == 100.0
+    assert ForwardScanner("USDTHB").pip_scale == 100.0
+    assert ForwardScanner("USDINR").pip_scale == 100.0
+
+    # High-nominal / full-unit NDFs (KRW, IDR, TWD, PHP: pip = 1.0, scale = 1.0)
+    assert FXPointsEngine.pip_scale("USDKRW") == 1.0
+    assert FXPointsEngine.pip_value("USDKRW") == 1.0
+    assert ForwardScanner("USDKRW").pip_scale == 1.0
+    assert ForwardScanner("USDIDR").pip_scale == 1.0
+    assert ForwardScanner("USDTWD").pip_scale == 1.0
+    assert ForwardScanner("USDPHP").pip_scale == 1.0

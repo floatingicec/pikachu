@@ -23,6 +23,24 @@ FWD_TICKER_PREFIX = {
     "USDHKD": "HKD", "USDCAD": "CAD", "USDCHF": "CHF", "USDEUR": "EUR",
     "EURGBP": "EUR", "EURJPY": "EUR", "EURCHF": "EUR", "EURCNH": "EUR",
     "GBPJPY": "GBP", "GBPCHF": "GBP",
+    "USDINR": "IRN+", "USDTWD": "NTN+", "USDIDR": "IHN+",
+    "USDMYR": "MRN+", "USDPHP": "PPN+", "USDTHB": "THB",
+}
+
+NDF_TICKERS = {
+    "USDCNH": {"prefix": "CNH", "1M": "CNH1M Curncy", "3M": "CNH3M Curncy", "6M": "CNH6M Curncy", "12M": "CNH12M Curncy"},
+    "USDCNY": {"prefix": "CCN+", "1M": "CCN+1M Curncy", "3M": "CCN+3M Curncy", "6M": "CCN+6M Curncy", "12M": "CCN+12M Curncy"},
+    "USDKRW": {"prefix": "KWN+", "1M": "KWN+1M Curncy", "3M": "KWN+3M Curncy", "6M": "KWN+6M Curncy", "12M": "KWN+12M Curncy"},
+    "USDTWD": {"prefix": "NTN+", "1M": "NTN+1M Curncy", "3M": "NTN+3M Curncy", "6M": "NTN+6M Curncy", "12M": "NTN+12M Curncy"},
+    "USDINR": {"prefix": "IRN+", "1M": "IRN+1M Curncy", "3M": "IRN+3M Curncy", "6M": "IRN+6M Curncy", "12M": "IRN+12M Curncy"},
+    "USDIDR": {"prefix": "IHN+", "1M": "IHN+1M Curncy", "3M": "IHN+3M Curncy", "6M": "IHN+6M Curncy", "12M": "IHN+12M Curncy"},
+    "USDMYR": {"prefix": "MRN+", "1M": "MRN+1M Curncy", "3M": "MRN+3M Curncy", "6M": "MRN+6M Curncy", "12M": "MRN+12M Curncy"},
+    "USDPHP": {"prefix": "PPN+", "1M": "PPN+1M Curncy", "3M": "PPN+3M Curncy", "6M": "PPN+6M Curncy", "12M": "PPN+12M Curncy"},
+    "USDSGD": {"prefix": "SGD", "1M": "SGD1M Curncy", "3M": "SGD3M Curncy", "6M": "SGD6M Curncy", "12M": "SGD12M Curncy"},
+    "USDTHB": {"prefix": "THB", "1M": "THB1M Curncy", "3M": "THB3M Curncy", "6M": "THB6M Curncy", "12M": "THB12M Curncy"},
+}
+
+_UNUSED_BRACE_HOLDER = {
 }
 
 # Reference rate curve info per currency
@@ -35,6 +53,12 @@ CURVE_INFO = {
     "SGD": {"bbg_curve": None, "fallback": {"3M": "SORACURN Index"}, "name": "SORA"},
     "CNH": {"bbg_curve": None, "fallback": {"3M": "CNH3MDF Index"}, "name": "CNH Fwd Rate"},
     "KRW": {"bbg_curve": None, "fallback": {"3M": "KRW3M Index"}, "name": "KRW CD"},
+    "INR": {"bbg_curve": None, "fallback": {"3M": "MIBOR3M Index"}, "name": "INR MIBOR"},
+    "TWD": {"bbg_curve": None, "fallback": {"3M": "TAIBOR3M Index"}, "name": "TAIBOR"},
+    "IDR": {"bbg_curve": None, "fallback": {"3M": "JIBOR3M Index"}, "name": "JIBOR"},
+    "MYR": {"bbg_curve": None, "fallback": {"3M": "KLIB3M Index"}, "name": "KLIBOR"},
+    "PHP": {"bbg_curve": None, "fallback": {"3M": "PHIREF3M Index"}, "name": "PHIREF"},
+    "THB": {"bbg_curve": None, "fallback": {"3M": "THFX3M Index"}, "name": "THORA"},
 }
 
 LOCAL_RATE_NAMES = {k: v["name"] for k, v in CURVE_INFO.items()}
@@ -128,6 +152,12 @@ def fetch_curve_for_ccy(ccy: str):
         "SGD": {"3M": 3.10},
         "CNH": {"3M": 2.20},
         "KRW": {"3M": 3.35},
+        "INR": {"3M": 6.50},
+        "TWD": {"3M": 1.75},
+        "IDR": {"3M": 6.25},
+        "MYR": {"3M": 3.25},
+        "PHP": {"3M": 6.00},
+        "THB": {"3M": 2.50},
     }
     return static_defaults.get(ccy)
 
@@ -169,9 +199,20 @@ class ForwardScanner:
         self._settle_cache = {}  # persists across compute_roll_monitor calls
         self._bdh_cache = {}     # cached BDH: {(ticker, field, start, end): DataFrame}
 
-    def _scale(self):
-        """Return the divisor for forward points: 100 for JPY pairs, 10000 otherwise."""
-        return 100.0 if self._jpy_pair else 10000.0
+    def _scale(self) -> float:
+        """Return the standard market convention divisor (10 ** FWD_SCALE) for forward points."""
+        from src.pricing.fx_forward_pricer import FXForwardPricer
+        return FXForwardPricer.pip_scale(self.pair)
+
+    @property
+    def pip_scale(self) -> float:
+        """Market forward point divisor (e.g. 1.0 for KRW/TWD/IDR, 100 for JPY/THB/INR, 10000 for G10)."""
+        return self._scale()
+
+    @property
+    def pip_value(self) -> float:
+        """Price value of one market point / pip."""
+        return 1.0 / self._scale()
 
     def _implied_yield_col(self) -> str:
         """Return the DataFrame column name for the implied yield."""
@@ -251,16 +292,33 @@ class ForwardScanner:
 
         if not fwd_tickers:
             logger.info(f"Using IRP fallback for {self.pair} forward points")
-            days_map = {"ON": 1, "TN": 2, "SN": 3, "1W": 7, "2W": 14, "3W": 21, "1M": 30, "2M": 60, "3M": 90, "6M": 180, "9M": 270, "1Y": 360}
+            days_map = {
+                "ON": 1, "TN": 2, "SN": 3,
+                "1W": 7, "2W": 14, "3W": 21,
+                "1M": 30, "2M": 60, "3M": 90,
+                "4M": 120, "5M": 150, "6M": 180,
+                "7M": 210, "8M": 240, "9M": 270,
+                "10M": 300, "11M": 330, "12M": 360, "1Y": 360,
+                "18M": 540, "2Y": 720
+            }
+            ccy_benchmark_rates = {
+                "USD": 0.0485, "EUR": 0.0325, "JPY": 0.0025, "GBP": 0.0475,
+                "CNH": 0.0210, "CNY": 0.0210, "SGD": 0.0175, "AUD": 0.0435,
+                "NZD": 0.0475, "CAD": 0.0375, "CHF": 0.0100, "KRW": 0.0325,
+                "MXN": 0.1025, "ZAR": 0.0800
+            }
+            r_base = ccy_benchmark_rates.get(self.base_ccy, 0.0485)
+            r_quote = ccy_benchmark_rates.get(self.quote_ccy, 0.0300)
+            rate_diff = r_quote - r_base
             rows = []
             for t in self.terms:
                 tkr = f"{self.fwd_prefix}{t} Curncy"
                 d = days_map.get(t, 30)
-                pts = (self.spot * 0.02 * (d / 360.0)) * self._scale()
+                pts = (self.spot * rate_diff * (d / 360.0)) * self._scale()
                 rows.append({"ticker": tkr, "PX_LAST": pts, "DS132": d})
             curr_fwd = pd.DataFrame(rows).set_index("ticker")
-            base_dict = {"1M": 5.25, "3M": 5.20, "6M": 5.10, "1Y": 4.90}
-            quote_dict = {"3M": 2.20}
+            base_dict = {"1M": round(r_base * 100, 2), "3M": round(r_base * 100, 2), "6M": round(r_base * 100, 2), "1Y": round(r_base * 100, 2)}
+            quote_dict = {"3M": round(r_quote * 100, 2)}
             return curr_fwd, pd.DataFrame(), pd.DataFrame(), base_dict, quote_dict, None
 
         curr_fwd = bw.bdp(fwd_tickers, fields)
