@@ -375,3 +375,147 @@ def test_reprice_fixed_strike_mtm_vectorized_path_with_10d_wings():
     assert out["price"][-1] == pytest.approx(0.02, abs=1e-12)
     assert out["delta"][-1] == pytest.approx(1.0, abs=1e-12)
 
+
+@pytest.mark.parametrize("is_call", [True, False])
+@pytest.mark.parametrize(
+    "bad_kwargs",
+    [
+        {"spot": np.nan},
+        {"vol": np.nan},
+        {"strike": np.nan},
+        {"tau": np.nan},
+        {"rd": np.nan},
+        {"rf": np.nan},
+        {"spot": np.inf},
+        {"vol": -np.inf},
+        {"rd": -np.inf},
+    ],
+)
+def test_gk_price_and_greeks_propagates_nan_for_non_finite_inputs(
+    is_call: bool, bad_kwargs: dict[str, float]
+):
+    params = {
+        "spot": 1.10,
+        "strike": 1.05,
+        "tau": 30.0 / 365.0,
+        "rd": 0.04,
+        "rf": 0.02,
+        "vol": 0.10,
+        "is_call": is_call,
+    }
+    params.update(bad_kwargs)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        res = gk_price_and_greeks(**params)
+    assert all(np.isnan(float(v)) for v in res.values())
+
+
+def test_gk_price_and_greeks_mixed_finite_degenerate_and_nan_vectorized():
+    spots = np.array([1.10, np.nan, 1.10, 1.10, 1.10])
+    strikes = np.array([1.05, 1.05, 1.05, 1.05, 1.05])
+    taus = np.array([30.0 / 365.0, 30.0 / 365.0, 30.0 / 365.0, 0.0, 30.0 / 365.0])
+    vols = np.array([0.10, 0.10, np.nan, 0.10, 0.0])
+    is_call = np.array([True, False, True, True, False])
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        res = gk_price_and_greeks(
+            spot=spots,
+            strike=strikes,
+            tau=taus,
+            rd=0.04,
+            rf=0.02,
+            vol=vols,
+            is_call=is_call,
+        )
+
+    ref_active = gk_price_and_greeks(1.10, 1.05, 30.0 / 365.0, 0.04, 0.02, 0.10, True)
+    ref_expiry = gk_price_and_greeks(1.10, 1.05, 0.0, 0.04, 0.02, 0.10, True)
+    ref_zero_vol = gk_price_and_greeks(1.10, 1.05, 30.0 / 365.0, 0.04, 0.02, 0.0, False)
+
+    for key, arr in res.items():
+        assert arr.shape == (5,)
+        assert arr[0] == pytest.approx(float(ref_active[key]), abs=1e-12)
+        assert np.isnan(arr[1])  # spot=np.nan put must NOT return strike PV
+        assert np.isnan(arr[2])  # vol=np.nan call must NOT return intrinsic
+        assert arr[3] == pytest.approx(float(ref_expiry[key]), abs=1e-12)
+        assert arr[4] == pytest.approx(float(ref_zero_vol[key]), abs=1e-12)
+
+
+@pytest.mark.parametrize("tau", [15.0 / 365.0, 0.0])
+@pytest.mark.parametrize("bad_atm", [np.nan, np.inf, -np.inf])
+def test_reprice_fixed_strike_mtm_propagates_nan_for_non_finite_atm_vol(
+    tau: float, bad_atm: float
+):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        out = reprice_fixed_strike_mtm(
+            spot=1.12,
+            fixed_strike=1.10,
+            tau=tau,
+            rd=0.04,
+            rf=0.02,
+            atm_vol=bad_atm,
+            rr25=-0.012,
+            bf25=0.004,
+            is_call=False,
+        )
+    assert all(np.isnan(float(v)) for v in out.values())
+
+
+def test_reprice_fixed_strike_mtm_mixed_finite_and_nan_vectorized():
+    spots = np.array([1.12, np.nan, 1.12, 1.12])
+    taus = np.array([15.0 / 365.0, 15.0 / 365.0, 15.0 / 365.0, 0.0])
+    atm_vols = np.array([0.09, 0.09, np.nan, 0.09])
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        out = reprice_fixed_strike_mtm(
+            spot=spots,
+            fixed_strike=1.10,
+            tau=taus,
+            rd=0.04,
+            rf=0.02,
+            atm_vol=atm_vols,
+            rr25=-0.012,
+            bf25=0.004,
+            is_call=True,
+        )
+
+    ref_valid = reprice_fixed_strike_mtm(
+        1.12, 1.10, 15.0 / 365.0, 0.04, 0.02, 0.09, -0.012, 0.004, True
+    )
+    for key, arr in out.items():
+        assert arr.shape == (4,)
+        assert arr[0] == pytest.approx(float(ref_valid[key]), abs=1e-12)
+        assert np.isnan(arr[1])  # spot=np.nan
+        assert np.isnan(arr[2])  # atm_vol=np.nan
+        assert np.isfinite(arr[3])  # valid expiry element preserved
+    assert out["price"][3] == pytest.approx(0.02, abs=1e-12)
+    assert out["delta"][3] == pytest.approx(1.0, abs=1e-12)
+
+
+def test_solve_strike_from_delta_mixed_finite_and_nan_vectorized():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        strikes = solve_strike_from_delta(
+            spot=np.array([1.085, np.nan, 1.085, 1.085, 1.085]),
+            tau=np.array([30.0 / 365.0, 30.0 / 365.0, np.nan, 30.0 / 365.0, 0.0]),
+            rd=0.045,
+            rf=0.025,
+            atm_vol=np.array([0.085, 0.085, 0.085, np.nan, 0.085]),
+            rr25=-0.010,
+            bf25=0.004,
+            target_abs_delta=0.25,
+            is_call=True,
+        )
+    ref = float(
+        solve_strike_from_delta(1.085, 30.0 / 365.0, 0.045, 0.025, 0.085, -0.010, 0.004, 0.25, True)
+    )
+    assert strikes[0] == pytest.approx(ref, abs=1e-12)
+    assert np.isnan(strikes[1])
+    assert np.isnan(strikes[2])
+    assert np.isnan(strikes[3])
+    assert strikes[4] == pytest.approx(1.085, abs=1e-12)
+
+

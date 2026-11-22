@@ -50,6 +50,14 @@ def _eval_5pt_basis(delta_call: np.ndarray) -> tuple[np.ndarray, ...]:
     return tuple(out)
 
 
+def _all_finite(*arrays: np.ndarray) -> np.ndarray:
+    """Return elementwise mask where every input array is finite."""
+    mask = np.isfinite(arrays[0])
+    for arr in arrays[1:]:
+        mask = mask & np.isfinite(arr)
+    return mask
+
+
 def _intrinsic_and_binary_delta(
     spot: np.ndarray,
     strike: np.ndarray,
@@ -59,13 +67,19 @@ def _intrinsic_and_binary_delta(
     is_call: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Compute exact intrinsic payoff and binary delta at expiry or zero vol."""
+    finite = _all_finite(spot, strike, tau, rd, rf)
     sign = np.where(is_call, 1.0, -1.0)
-    valid_px = (spot > 0.0) & (strike > 0.0)
-    s_safe = np.where(spot > 0.0, spot, 0.0)
-    k_safe = np.where(strike > 0.0, strike, 0.0)
-    safe_t = np.where(tau > EXPIRY_TAU_EPS, tau, 0.0)
-    df_f = np.exp(-rf * safe_t)
-    df_d = np.exp(-rd * safe_t)
+    s_f = np.where(finite, spot, 0.0)
+    k_f = np.where(finite, strike, 0.0)
+    t_f = np.where(finite, tau, 0.0)
+    rd_f = np.where(finite, rd, 0.0)
+    rf_f = np.where(finite, rf, 0.0)
+    valid_px = (s_f > 0.0) & (k_f > 0.0)
+    s_safe = np.where(s_f > 0.0, s_f, 0.0)
+    k_safe = np.where(k_f > 0.0, k_f, 0.0)
+    safe_t = np.where(t_f > EXPIRY_TAU_EPS, t_f, 0.0)
+    df_f = np.exp(-rf_f * safe_t)
+    df_d = np.exp(-rd_f * safe_t)
     s_pv = s_safe * df_f
     k_pv = k_safe * df_d
 
@@ -73,7 +87,7 @@ def _intrinsic_and_binary_delta(
     call_delta = np.where(s_pv > k_pv, df_f, np.where(s_pv < k_pv, 0.0, 0.5 * df_f))
     put_delta = np.where(s_pv < k_pv, -df_f, np.where(s_pv > k_pv, 0.0, -0.5 * df_f))
     delta = np.where(valid_px, np.where(is_call, call_delta, put_delta), 0.0)
-    return price, delta
+    return np.where(finite, price, np.nan), np.where(finite, delta, np.nan)
 
 
 def _gk_active_terms(
@@ -125,25 +139,26 @@ def gk_price_and_greeks(
         np.asarray(vol, dtype=float),
         np.asarray(is_call, dtype=bool),
     )
-    active = (t > EXPIRY_TAU_EPS) & (v > _MIN_ACTIVE_VOL) & (s > 0.0) & (k > 0.0)
+    finite = _all_finite(s, k, t, r_d, r_f, v)
+    active = finite & (t > EXPIRY_TAU_EPS) & (v > _MIN_ACTIVE_VOL) & (s > 0.0) & (k > 0.0)
     sign = np.where(call_flag, 1.0, -1.0)
     price_a, delta_a, gamma_a, vega_a, theta_a = _gk_active_terms(
         np.where(active, s, 1.0),
         np.where(active, k, 1.0),
         np.where(active, t, 1.0),
-        r_d,
-        r_f,
+        np.where(active, r_d, 0.0),
+        np.where(active, r_f, 0.0),
         np.where(active, v, 0.1),
         sign,
     )
     price_deg, delta_deg = _intrinsic_and_binary_delta(s, k, t, r_d, r_f, call_flag)
     zeros = np.zeros_like(price_a)
     return {
-        "price": np.asarray(np.where(active, price_a, price_deg), dtype=float),
-        "delta": np.asarray(np.where(active, delta_a, delta_deg), dtype=float),
-        "gamma": np.asarray(np.where(active, gamma_a, zeros), dtype=float),
-        "vega": np.asarray(np.where(active, vega_a, zeros), dtype=float),
-        "theta": np.asarray(np.where(active, theta_a, zeros), dtype=float),
+        "price": np.asarray(np.where(finite, np.where(active, price_a, price_deg), np.nan), dtype=float),
+        "delta": np.asarray(np.where(finite, np.where(active, delta_a, delta_deg), np.nan), dtype=float),
+        "gamma": np.asarray(np.where(finite, np.where(active, gamma_a, zeros), np.nan), dtype=float),
+        "vega": np.asarray(np.where(finite, np.where(active, vega_a, zeros), np.nan), dtype=float),
+        "theta": np.asarray(np.where(finite, np.where(active, theta_a, zeros), np.nan), dtype=float),
     }
 
 
@@ -172,28 +187,30 @@ def malz_smile_vol(
         np.asarray(rr10_in, dtype=float),
         np.asarray(bf10_in, dtype=float),
     )
+    valid = _all_finite(dc_a, atm_a)
+    atm_s = np.where(valid, atm_a, MIN_VOL)
     rr25_c = np.where(np.isfinite(rr25_a), rr25_a, 0.0)
     bf25_c = np.where(np.isfinite(bf25_a), bf25_a, 0.0)
-    dc = np.clip(dc_a, 0.0, 1.0)
+    dc = np.clip(np.where(valid, dc_a, 0.5), 0.0, 1.0)
     x = dc - 0.5
-    vol = atm_a - 2.0 * rr25_c * x + 16.0 * bf25_c * (x * x)
+    vol = atm_s - 2.0 * rr25_c * x + 16.0 * bf25_c * (x * x)
 
     has_10d = np.isfinite(rr10_a) & np.isfinite(bf10_a)
     if np.any(has_10d):
         rr10_c = np.where(has_10d, rr10_a, 0.0)
         bf10_c = np.where(has_10d, bf10_a, 0.0)
         y_knots = (
-            atm_a + bf10_c + 0.5 * rr10_c,
-            atm_a + bf25_c + 0.5 * rr25_c,
-            atm_a,
-            atm_a + bf25_c - 0.5 * rr25_c,
-            atm_a + bf10_c - 0.5 * rr10_c,
+            atm_s + bf10_c + 0.5 * rr10_c,
+            atm_s + bf25_c + 0.5 * rr25_c,
+            atm_s,
+            atm_s + bf25_c - 0.5 * rr25_c,
+            atm_s + bf10_c - 0.5 * rr10_c,
         )
         basis = _eval_5pt_basis(dc)
         vol_5pt = sum(y * b for y, b in zip(y_knots, basis))
         vol = np.where(has_10d, vol_5pt, vol)
 
-    return np.asarray(np.maximum(vol, MIN_VOL), dtype=float)
+    return np.asarray(np.where(valid, np.maximum(vol, MIN_VOL), np.nan), dtype=float)
 
 
 def solve_strike_from_delta(
@@ -227,19 +244,21 @@ def solve_strike_from_delta(
             np.asarray(bf10_in, dtype=float),
         )
     )
-    smile_dc = np.where(call_flag, tgt_d, 1.0 - tgt_d)
-    vol = malz_smile_vol(smile_dc, atm_a, rr25_a, bf25_a, rr10=rr10_a, bf10=bf10_a)
+    finite = _all_finite(s, t, r_d, r_f, atm_a, tgt_d)
+    tgt_s = np.where(finite, tgt_d, 0.5)
+    smile_dc = np.where(call_flag, tgt_s, 1.0 - tgt_s)
+    vol = malz_smile_vol(smile_dc, np.where(finite, atm_a, MIN_VOL), rr25_a, bf25_a, rr10_a, bf10_a)
 
-    active = (t > EXPIRY_TAU_EPS) & (s > 0.0)
+    active = finite & (t > EXPIRY_TAU_EPS) & (s > 0.0)
     t_a = np.where(active, t, 1.0)
-    is_atm = np.isclose(tgt_d, 0.50, atol=1e-12)
-    scaled_delta = np.clip(np.exp(r_f * t_a) * tgt_d, 1e-12, 1.0 - 1e-12)
-    z = norm.ppf(scaled_delta)
+    rd_a, rf_a = np.where(active, r_d, 0.0), np.where(active, r_f, 0.0)
+    is_atm = np.isclose(tgt_s, 0.50, atol=1e-12)
+    z = norm.ppf(np.clip(np.exp(rf_a * t_a) * tgt_s, 1e-12, 1.0 - 1e-12))
     d1 = np.where(is_atm, 0.0, np.where(call_flag, z, -z))
 
-    exponent = (r_d - r_f + 0.5 * vol * vol) * t_a - vol * np.sqrt(t_a) * d1
-    strike_a = s * np.exp(exponent)
-    return np.asarray(np.where(active, strike_a, s), dtype=float)
+    exponent = (rd_a - rf_a + 0.5 * vol * vol) * t_a - vol * np.sqrt(t_a) * d1
+    strike_a = np.where(active, s, 1.0) * np.exp(exponent)
+    return np.asarray(np.where(finite, np.where(active, strike_a, s), np.nan), dtype=float)
 
 
 def reprice_fixed_strike_mtm(
@@ -273,18 +292,18 @@ def reprice_fixed_strike_mtm(
             np.asarray(bf10_in, dtype=float),
         )
     )
-    active = (t > EXPIRY_TAU_EPS) & (s > 0.0) & (k > 0.0)
-    s_a = np.where(active, s, 1.0)
-    k_a = np.where(active, k, 1.0)
-    t_a = np.where(active, t, 1.0)
-    log_sk = np.log(s_a / k_a)
-    sqrt_t = np.sqrt(t_a)
+    finite = _all_finite(s, k, t, r_d, r_f, atm_a)
+    active = finite & (t > EXPIRY_TAU_EPS) & (s > 0.0) & (k > 0.0)
+    s_a, k_a, t_a = np.where(active, s, 1.0), np.where(active, k, 1.0), np.where(active, t, 1.0)
+    rd_a, rf_a = np.where(active, r_d, 0.0), np.where(active, r_f, 0.0)
+    atm_s = np.where(finite, atm_a, MIN_VOL)
+    log_sk, sqrt_t = np.log(s_a / k_a), np.sqrt(t_a)
 
-    vol = np.maximum(atm_a, MIN_VOL)
+    vol = np.maximum(atm_s, MIN_VOL)
     for _ in range(2):
         v_a = np.maximum(vol, MIN_VOL)
-        d1 = (log_sk + (r_d - r_f + 0.5 * v_a * v_a) * t_a) / (v_a * sqrt_t)
+        d1 = (log_sk + (rd_a - rf_a + 0.5 * v_a * v_a) * t_a) / (v_a * sqrt_t)
         delta_c = np.where(active, norm.cdf(d1), 0.5)
-        vol = malz_smile_vol(delta_c, atm_a, rr25_a, bf25_a, rr10=rr10_a, bf10=bf10_a)
+        vol = malz_smile_vol(delta_c, atm_s, rr25_a, bf25_a, rr10=rr10_a, bf10=bf10_a)
 
-    return gk_price_and_greeks(s, k, t, r_d, r_f, vol, call_flag)
+    return gk_price_and_greeks(s, k, t, r_d, r_f, np.where(finite, vol, np.nan), call_flag)
