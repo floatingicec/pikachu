@@ -206,6 +206,15 @@ class StrategyDetail:
     regime_stats: dict[str, dict[str, Any]] = field(default_factory=dict)
     trade_ledger: pd.DataFrame = field(default_factory=pd.DataFrame)
 
+    @property
+    def trades_df(self) -> pd.DataFrame:
+        """Alias for trade_ledger for compatibility with tests and callers."""
+        return self.trade_ledger
+
+    @trades_df.setter
+    def trades_df(self, value: pd.DataFrame) -> None:
+        self.trade_ledger = value
+
 
 @dataclass
 class MatrixRunResult:
