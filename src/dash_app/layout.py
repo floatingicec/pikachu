@@ -408,6 +408,7 @@ def get_layout():
                             value="foldable",
                             mb="xs",
                             size="xs",
+                            comboboxProps={"zIndex": 9999},
                         ),
                         dmc.Select(
                             id="theme-selector",
@@ -423,6 +424,7 @@ def get_layout():
                             value="stitch1",
                             mb="xs",
                             size="xs",
+                            comboboxProps={"zIndex": 9999},
                         ),
                         html.Div(id="sidebar-status-card"),
                     ]

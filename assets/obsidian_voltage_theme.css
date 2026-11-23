@@ -1,0 +1,1177 @@
+/* ==========================================================================
+   Obsidian Voltage Quantitative Interface (Stitch Design System)
+   Theme Engine supporting "stitch1", "bloomberg", "cyborg", "slate", "dawn"
+   ========================================================================== */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+
+/* --- Theme 1: stitch1 (Default Obsidian Voltage) --- */
+:root, [data-theme="stitch1"], .theme-stitch1 {
+  /* Surfaces & Canvas */
+  --bg-primary: #0a0a0c;
+  --bg-secondary: #141419;
+  --bg-tertiary: #1b1c23;
+  --bg-card: #141419;
+  --bg-card-hover: #1f1f26;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-accent: rgba(255, 212, 59, 0.4);
+
+  /* Typography */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-data: 'JetBrains Mono', monospace;
+
+  --text-primary: #ffffff;
+  --text-secondary: #d8dee6;
+  --text-muted: #a3afbf;
+
+  /* Institutional Accent Palette */
+  --accent-gold: #ffd43b;
+  --accent-green: #00c896;
+  --accent-red: #ff4b4b;
+  --accent-amber: #ffbe0b;
+  --accent-cyan: #22d3ee;
+}
+
+/* --- Theme 2: Bloomberg Terminal Gold --- */
+[data-theme="bloomberg"], .theme-bloomberg {
+  --bg-primary: #000000;
+  --bg-secondary: #0d0d0d;
+  --bg-tertiary: #1a1a1a;
+  --bg-card: #141414;
+  --bg-card-hover: #222222;
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --border-accent: rgba(255, 215, 0, 0.5);
+  --text-primary: #ffffff;
+  --text-secondary: #c0c0c0;
+  --text-muted: #808080;
+  --accent-gold: #ffd700;
+  --accent-green: #00ff7f;
+  --accent-red: #ff4444;
+  --accent-amber: #ffd700;
+  --accent-cyan: #ffd700;
+}
+
+/* --- Theme 3: Cyborg Command Center --- */
+[data-theme="cyborg"], .theme-cyborg {
+  --bg-primary: #060606;
+  --bg-secondary: #0f1117;
+  --bg-tertiary: #171923;
+  --bg-card: #0f1117;
+  --bg-card-hover: #1f2330;
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --border-accent: rgba(32, 201, 151, 0.4);
+  --text-primary: #ffffff;
+  --text-secondary: #d1d5db;
+  --text-muted: #9ca3af;
+  --accent-gold: #20c997;
+  --accent-green: #20c997;
+  --accent-red: #e03131;
+  --accent-amber: #fcc419;
+  --accent-cyan: #15aabf;
+}
+
+/* --- Theme 4: Slate Midnight --- */
+[data-theme="slate"], .theme-slate {
+  --bg-primary: #0f172a;
+  --bg-secondary: #1e293b;
+  --bg-tertiary: #334155;
+  --bg-card: #1e293b;
+  --bg-card-hover: #293548;
+  --border-subtle: rgba(255, 255, 255, 0.10);
+  --border-accent: rgba(56, 189, 248, 0.4);
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --accent-gold: #38bdf8;
+  --accent-green: #34d399;
+  --accent-red: #f87171;
+  --accent-amber: #fbbf24;
+  --accent-cyan: #38bdf8;
+}
+
+/* --- Theme 5: Dawn Clean Light --- */
+[data-theme="dawn"], .theme-dawn {
+  --bg-primary: #f5f0eb;
+  --bg-secondary: #ffffff;
+  --bg-tertiary: #e8e3dc;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f0ebe1;
+  --border-subtle: rgba(0, 0, 0, 0.12);
+  --border-accent: rgba(67, 97, 238, 0.4);
+  --text-primary: #1a1a2e;
+  --text-secondary: #4a4a6a;
+  --text-muted: #888899;
+  --accent-gold: #4361ee;
+  --accent-green: #2ec4b6;
+  --accent-red: #e63946;
+  --accent-amber: #f4a261;
+  --accent-cyan: #00b4d8;
+}
+
+/* --- Theme 6: stitch2 (Cobalt Bento Quantitative) --- */
+[data-theme="stitch2"], .theme-stitch2 {
+  --bg-primary: #060e20;
+  --bg-secondary: #0b1326;
+  --bg-tertiary: #131b2e;
+  --bg-card: #131b2e;
+  --bg-card-hover: #1c263e;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-accent: rgba(37, 99, 235, 0.5);
+
+  --font-ui: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
+  --font-data: 'JetBrains Mono', monospace;
+
+  --text-primary: #dae2fd;
+  --text-secondary: #c3c6d7;
+  --text-muted: #8d90a0;
+
+  --accent-gold: #2563eb;
+  --accent-green: #00a6e0;
+  --accent-red: #ff4b4b;
+  --accent-amber: #f59e0b;
+  --accent-cyan: #7bd0ff;
+}
+
+body, html {
+  background-color: var(--bg-primary) !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-ui) !important;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Tabular figures for all quantitative metrics */
+.tabular-nums, table, .dash-spreadsheet, td, th, [data-dash-is-loading="false"] .data-cell {
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+}
+
+/* App Shell Header */
+header, .mantine-AppShell-header {
+  background-color: var(--bg-primary) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+}
+
+/* App Shell Sidebar */
+nav, aside, .mantine-AppShell-navbar {
+  background-color: var(--bg-primary) !important;
+  border-right: 1px solid var(--border-subtle) !important;
+}
+
+/* Bootstrap Card Uniformity (across all 55+ tabs) */
+.card {
+  background-color: var(--bg-card) !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: 8px !important;
+  color: var(--text-primary) !important;
+  box-shadow: none !important;
+  margin-bottom: 12px;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.card-header {
+  background-color: rgba(255, 255, 255, 0.02) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text-secondary) !important;
+  padding: 8px 12px !important;
+}
+
+.card-body {
+  padding: 12px 14px !important;
+}
+
+/* Unified Sub-Tabs (Underline Style from Stitch) */
+.nav-tabs {
+  border-bottom: 1px solid var(--border-subtle) !important;
+  margin-bottom: 16px;
+  gap: 4px;
+}
+
+.nav-tabs .nav-link {
+  color: var(--text-muted) !important;
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 2px solid transparent !important;
+  padding: 8px 14px !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  transition: all 0.15s ease-in-out;
+}
+
+.nav-tabs .nav-link:hover {
+  color: var(--text-primary) !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+  border-radius: 4px 4px 0 0;
+}
+
+.nav-tabs .nav-link.active {
+  color: var(--text-primary) !important;
+  border-bottom: 2px solid var(--accent-gold) !important;
+  font-weight: 600 !important;
+  background: transparent !important;
+}
+
+/* Tables & Blotters */
+.table {
+  color: var(--text-secondary) !important;
+  border-color: var(--border-subtle) !important;
+}
+
+.table > :not(caption) > * > * {
+  background-color: transparent !important;
+  border-bottom-color: var(--border-subtle) !important;
+  padding: 6px 10px !important;
+  font-size: 12px;
+}
+
+.table thead th {
+  color: var(--text-muted) !important;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border-subtle) !important;
+}
+
+.table tbody tr:hover td, .table-row-hover:hover {
+  background-color: var(--bg-card-hover) !important;
+}
+
+/* Custom Stitch Metric KPI Cards */
+.stitch-kpi-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.stitch-kpi-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.stitch-kpi-value {
+  font-family: var(--font-data);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 4px 0;
+  letter-spacing: -0.02em;
+}
+
+/* Badges & Pills */
+.stitch-badge-overweight {
+  background: rgba(0, 200, 150, 0.15) !important;
+  color: var(--accent-green) !important;
+  border: 1px solid rgba(0, 200, 150, 0.3) !important;
+  font-weight: 600;
+}
+
+.stitch-badge-underweight {
+  background: rgba(255, 75, 75, 0.15) !important;
+  color: var(--accent-red) !important;
+  border: 1px solid rgba(255, 75, 75, 0.3) !important;
+  font-weight: 600;
+}
+
+.stitch-badge-neutral {
+  background: rgba(163, 175, 191, 0.15) !important;
+  color: var(--text-muted) !important;
+  border: 1px solid rgba(163, 175, 191, 0.25) !important;
+  font-weight: 500;
+}
+
+/* Buttons */
+.btn-primary, .stitch-btn-primary {
+  background-color: var(--accent-gold) !important;
+  border-color: var(--accent-gold) !important;
+  color: #0a0a0c !important;
+  font-weight: 600 !important;
+}
+
+.btn-primary:hover, .stitch-btn-primary:hover {
+  background-color: #ffe082 !important;
+  border-color: #ffe082 !important;
+  color: #0a0a0c !important;
+}
+
+/* Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-primary);
+}
+::-webkit-scrollbar-thumb {
+  background: #2a292f;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #39393e;
+}
+
+/* ==========================================================================
+   Stitch Institutional UI High-Fidelity Components
+   ========================================================================== */
+
+/* Pulsing Heartbeat Dot */
+@keyframes pulse-dot {
+  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(0, 200, 150, 0.7); }
+  70% { transform: scale(1); box-shadow: 0 0 0 5px rgba(0, 200, 150, 0); }
+  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(0, 200, 150, 0); }
+}
+
+.pulse-live {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-green, #00c896);
+  animation: pulse-dot 2s infinite;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+/* Flat Terminal Sidebar */
+.stitch-nav-group-title {
+  font-family: var(--font-data);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #999079;
+  padding: 10px 10px 3px 12px;
+}
+
+.stitch-nav-link {
+  display: flex;
+  align-items: center;
+  height: 25px;
+  padding: 0 8px 0 12px;
+  font-size: 12px;
+  color: #c3c6d7 !important;
+  text-decoration: none !important;
+  border-left: 2px solid transparent;
+  border-radius: 0 4px 4px 0;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stitch-nav-link:hover {
+  background-color: rgba(255, 255, 255, 0.04);
+  color: #ffffff !important;
+}
+
+.stitch-nav-link.active {
+  background-color: #2a292f !important;
+  color: #ffd43b !important;
+  font-weight: 600;
+  border-left: 2px solid #ffd43b;
+}
+
+/* Top Header */
+.stitch-brand-title {
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.01em;
+  text-transform: uppercase;
+}
+
+.stitch-prod-badge {
+  font-family: var(--font-data);
+  font-size: 10px;
+  font-weight: 600;
+  color: #ecc228;
+  background: #2a292f;
+  border: 1px solid rgba(236, 194, 40, 0.4);
+  border-radius: 4px;
+  padding: 1px 6px;
+  letter-spacing: 0.06em;
+}
+
+.stitch-header-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 4px;
+  background: #1b1b20;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: var(--font-data);
+  font-size: 11px;
+  color: #a3afbf;
+}
+
+.stitch-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #2a292f;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 12px;
+  position: relative;
+}
+
+.stitch-online-dot {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #00c896;
+  border: 2px solid #0e0e13;
+}
+
+/* Breadcrumb & Hero Action Buttons */
+.stitch-breadcrumb {
+  font-family: var(--font-data);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #999079;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.stitch-btn-gold {
+  background: #ffd43b !important;
+  color: #0e0e13 !important;
+  font-weight: 600 !important;
+  font-size: 12px !important;
+  border: none !important;
+  border-radius: 4px !important;
+  padding: 6px 12px !important;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.15s ease;
+}
+
+.stitch-btn-gold:hover {
+  background: #ffe082 !important;
+}
+
+.stitch-btn-secondary {
+  background: #2a292f !important;
+  color: #e4e1e8 !important;
+  font-weight: 600 !important;
+  font-size: 10px !important;
+  letter-spacing: 0.06em !important;
+  text-transform: uppercase !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 4px !important;
+  padding: 6px 10px !important;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.stitch-btn-secondary:hover {
+  background: #35343a !important;
+  color: #ffffff !important;
+}
+
+/* Metric KPI Cards */
+.stitch-metric-card {
+  background: #1b1b20;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: background 0.15s;
+}
+
+.stitch-metric-card:hover {
+  background: #1f1f24;
+}
+
+.stitch-metric-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #999079;
+}
+
+.stitch-metric-val {
+  font-family: var(--font-data);
+  font-size: 24px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.02em;
+}
+
+/* Cross-Asset Tactical Snapshot Panel */
+.stitch-table-container {
+  background: #1b1b20;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 16px;
+}
+
+.stitch-table-toolbar {
+  background: #1f1f24;
+  padding: 8px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stitch-filter-tab {
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  border-radius: 3px;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  color: #a3afbf;
+  transition: all 0.15s ease;
+}
+
+.stitch-filter-tab:hover {
+  color: #ffffff;
+}
+
+.stitch-filter-tab.active {
+  background: #2a292f;
+  color: #ffd43b;
+}
+
+.stitch-category-row {
+  background: #141419;
+  color: #999079;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 6px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.stitch-data-row {
+  height: 28px;
+  transition: background 0.15s ease;
+}
+
+.stitch-data-row:hover {
+  background: #1f1f24 !important;
+}
+
+/* Quick Launch Interactive Modules */
+.stitch-module-card {
+  background: #1b1b20;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: all 0.15s ease;
+}
+
+.stitch-module-card:hover {
+  background: #1f1f24;
+}
+
+.stitch-module-chip {
+  font-family: var(--font-data);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: #2a292f;
+  color: #999079;
+}
+
+/* Floating Copilot Button */
+.stitch-copilot-pill {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 1000;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  background: #2a292f;
+  border: 1px solid rgba(255, 212, 59, 0.4);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+  transition: all 0.2s ease;
+}
+
+.stitch-copilot-pill:hover {
+  background: #35343a;
+  border-color: #ffd43b;
+}
+
+/* ==========================================================================
+   Stitch Institutional Page Header & Desk Ribbon System
+   ========================================================================== */
+
+.stitch-page-header-wrapper {
+  margin-bottom: 14px;
+}
+
+.stitch-master-ribbon {
+  background-color: var(--bg-surface-container-low, #1b1b20);
+  border-radius: 8px 8px 0 0;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: none;
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.stitch-subtitle-strip {
+  background-color: var(--bg-surface-container-lowest, #131318);
+  border-radius: 0 0 8px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+  padding: 6px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.stitch-hdr-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 4px;
+  background-color: #1f1f24;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #d0c6ad;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-decoration: none;
+}
+
+.stitch-hdr-btn:hover {
+  background-color: #2a292f;
+  color: #fff4db;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.stitch-hdr-btn-accent {
+  background-color: rgba(255, 212, 59, 0.08);
+  border: 1px solid rgba(255, 212, 59, 0.3);
+  color: #ffd43b;
+}
+
+.stitch-hdr-btn-accent:hover {
+  background-color: rgba(255, 212, 59, 0.16);
+  border-color: #ffd43b;
+  color: #fff4db;
+}
+
+.stitch-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #43e5b1;
+  display: inline-block;
+  box-shadow: 0 0 8px #43e5b1;
+  animation: stitch-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes stitch-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+/* Institutional Bootstrap Alert Overrides (Obsidian Tone) */
+.alert {
+  border-radius: 6px !important;
+  font-family: 'JetBrains Mono', 'Inter', monospace !important;
+  font-size: 12px !important;
+  padding: 8px 14px !important;
+  margin-bottom: 12px !important;
+  border-width: 1px !important;
+  border-style: solid !important;
+}
+
+.alert-info {
+  background-color: rgba(67, 229, 177, 0.08) !important;
+  border-color: rgba(67, 229, 177, 0.25) !important;
+  color: #60fcc6 !important;
+}
+
+.alert-warning {
+  background-color: rgba(255, 212, 59, 0.08) !important;
+  border-color: rgba(255, 212, 59, 0.25) !important;
+  color: #ffd43b !important;
+}
+
+.alert-danger {
+  background-color: rgba(255, 75, 75, 0.1) !important;
+  border-color: rgba(255, 75, 75, 0.3) !important;
+  color: #ff8585 !important;
+}
+
+.alert-success {
+  background-color: rgba(67, 229, 177, 0.1) !important;
+  border-color: rgba(67, 229, 177, 0.3) !important;
+  color: #43e5b1 !important;
+}
+
+.alert-secondary {
+  background-color: rgba(148, 163, 184, 0.08) !important;
+  border-color: rgba(148, 163, 184, 0.2) !important;
+  color: #94a3b8 !important;
+}
+
+/* ==========================================================================
+   Hover Auto-Folding Sidebar & Mouse-Over Expand Menu System
+   ========================================================================== */
+
+#app-sidebar,
+.stitch-collapsible-sidebar {
+  width: 64px !important;
+  min-width: 64px !important;
+  transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.22s ease !important;
+  overflow-x: hidden !important;
+  z-index: 2500 !important;
+  background-color: #0e0e13 !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: none !important;
+}
+
+#app-sidebar:hover,
+.stitch-collapsible-sidebar:hover {
+  width: 260px !important;
+  box-shadow: 12px 0 36px rgba(0, 0, 0, 0.85) !important;
+  transition-delay: 0.04s;
+}
+
+/* Ensure the main area reserves 64px gutter */
+.mantine-AppShell-main {
+  transition: padding-left 0.22s ease !important;
+}
+
+/* Icon box: always 40px wide and centered in the 64px rail */
+.stitch-rail-icon-box {
+  width: 40px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 4px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+/* Link items */
+.stitch-rail-link {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: #999079;
+  text-decoration: none;
+  transition: all 0.15s ease;
+  overflow: hidden;
+  white-space: nowrap;
+  margin-bottom: 2px;
+}
+
+.stitch-rail-link:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  color: #fff4db;
+  text-decoration: none;
+}
+
+.stitch-rail-link.active {
+  background-color: rgba(255, 212, 59, 0.08);
+  color: #ffd43b;
+  border-left: 2px solid #ffd43b;
+}
+
+/* Group Headers */
+.stitch-rail-group-header {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #999079;
+  transition: all 0.15s ease;
+  overflow: hidden;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.stitch-rail-group-header:hover,
+.stitch-rail-group:hover .stitch-rail-group-header {
+  background-color: rgba(255, 255, 255, 0.04);
+  color: #fff4db;
+}
+
+.stitch-rail-group-header.active {
+  color: #ecc228;
+}
+
+.stitch-rail-group-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1;
+  min-width: 0;
+  margin-left: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+
+.stitch-rail-group-title {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: inherit;
+}
+
+.stitch-rail-badge {
+  font-size: 9px;
+  color: #999079;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  padding: 1px 4px;
+  margin-right: 4px;
+}
+
+.stitch-rail-chevron {
+  font-size: 10px;
+  color: #999079;
+  display: inline-block;
+  transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), color 0.15s ease;
+}
+
+/* Rail Text (Labels) */
+.stitch-rail-text {
+  font-family: 'Inter', sans-serif;
+  font-size: 12.5px;
+  margin-left: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+  white-space: nowrap;
+}
+
+/* When sidebar is hovered (expanded), show text & group info */
+#app-sidebar:hover .stitch-rail-text,
+#app-sidebar:hover .stitch-rail-group-info,
+.stitch-collapsible-sidebar:hover .stitch-rail-text,
+.stitch-collapsible-sidebar:hover .stitch-rail-group-info {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Group Sublinks container (mouse over to expand, otherwise folded) */
+.stitch-group-items {
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: max-height 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease, padding 0.2s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 14px;
+}
+
+/* When folded (64px): hide all sub-items even for active-group */
+#app-sidebar:not(:hover) .stitch-group-items,
+.stitch-collapsible-sidebar:not(:hover) .stitch-group-items {
+  max-height: 0 !important;
+  opacity: 0 !important;
+  overflow: hidden !important;
+  padding: 0 !important;
+}
+
+/* When sidebar is hovered (260px): active-group is open, and any hovered group expands! */
+#app-sidebar:hover .stitch-rail-group.active-group .stitch-group-items,
+#app-sidebar:hover .stitch-rail-group:hover .stitch-group-items,
+.stitch-collapsible-sidebar:hover .stitch-rail-group.active-group .stitch-group-items,
+.stitch-collapsible-sidebar:hover .stitch-rail-group:hover .stitch-group-items {
+  max-height: 480px !important;
+  opacity: 1 !important;
+  padding-top: 2px;
+  padding-bottom: 4px;
+}
+
+#app-sidebar:hover .stitch-rail-group:hover .stitch-rail-chevron,
+.stitch-collapsible-sidebar:hover .stitch-rail-group:hover .stitch-rail-chevron,
+#app-sidebar:hover .stitch-rail-group.active-group .stitch-rail-chevron,
+.stitch-collapsible-sidebar:hover .stitch-rail-group.active-group .stitch-rail-chevron {
+  transform: rotate(90deg);
+  color: #ffd43b;
+}
+
+/* Sublink styling */
+.stitch-sublink-icon-box {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.stitch-sublink-text {
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  white-space: nowrap;
+  margin-left: 4px;
+}
+
+.stitch-subnav-link {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 4px;
+  color: #999079;
+  text-decoration: none;
+  transition: all 0.15s ease;
+  overflow: hidden;
+}
+
+.stitch-subnav-link:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  color: #fff4db;
+  text-decoration: none;
+}
+
+.stitch-subnav-link.active {
+  background-color: rgba(255, 212, 59, 0.08);
+  color: #ffd43b;
+  font-weight: 600;
+  border-left: 2px solid #ffd43b;
+}
+
+/* Rail Divider */
+.stitch-rail-divider {
+  height: 1px;
+  background-color: rgba(255, 255, 255, 0.08);
+  margin: 6px 12px;
+}
+
+/* Bottom Controls (Theme Selector + Desk Status) */
+.stitch-sidebar-bottom-controls {
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition: opacity 0.2s ease, max-height 0.25s ease;
+  padding: 0 10px;
+}
+
+#app-sidebar:hover .stitch-sidebar-bottom-controls,
+.stitch-collapsible-sidebar:hover .stitch-sidebar-bottom-controls {
+  max-height: 350px;
+  opacity: 1;
+  pointer-events: auto;
+  padding-bottom: 12px;
+}
+
+/* Ensure Mantine Combobox / Select / Popover dropdowns always render above sidebar (z-index 2500) and headers */
+.mantine-Select-dropdown,
+.mantine-Combobox-dropdown,
+.mantine-Popover-dropdown {
+  z-index: 9999 !important;
+}
+
+/* Keep sidebar expanded and controls interactive while select dropdown menu is open */
+body:has(.mantine-Select-dropdown:not([style*="display: none"])) #app-sidebar,
+body:has(.mantine-Select-dropdown:not([style*="display: none"])) .stitch-collapsible-sidebar {
+  width: 260px !important;
+  box-shadow: 12px 0 36px rgba(0, 0, 0, 0.85) !important;
+}
+
+body:has(.mantine-Select-dropdown:not([style*="display: none"])) .stitch-sidebar-bottom-controls {
+  max-height: 500px !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  padding-bottom: 12px !important;
+}
+
+body:has(.mantine-Select-dropdown:not([style*="display: none"])) .stitch-rail-text,
+body:has(.mantine-Select-dropdown:not([style*="display: none"])) .stitch-rail-group-info {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+body:has(.mantine-Select-dropdown:not([style*="display: none"])) .stitch-folded-bottom-indicator {
+  display: none !important;
+}
+
+/* Folded mini indicator at bottom */
+.stitch-folded-bottom-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  color: #43e5b1;
+  opacity: 1;
+  transition: opacity 0.15s ease;
+}
+
+#app-sidebar:hover .stitch-folded-bottom-indicator,
+.stitch-collapsible-sidebar:hover .stitch-folded-bottom-indicator {
+  display: none;
+  opacity: 0;
+}
+
+
+
+/* High Contrast Monitor Grids & Perspective Blotters (Fleet-wide) */
+.psp-grid-container {
+  background: #12161f !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+}
+
+.psp-grid-container table th,
+.psp-grid-container .dash-header,
+.dash-table-container th,
+.dash-table-container .column-header--name {
+  color: #00d4ff !important;
+  font-weight: 700 !important;
+  font-family: var(--font-data) !important;
+}
+
+.psp-grid-container table td,
+.psp-grid-container .dash-cell,
+.dash-table-container td,
+.dash-table-container .dash-cell div {
+  color: #e6edf3 !important;
+  font-family: var(--font-data) !important;
+}
+
+
+/* ==========================================================================
+   Multi-Mode Navigation: Accordion (Like Yesterday) & Full Expanded Modes
+   ========================================================================== */
+
+/* In Accordion or Expanded Mode: Sidebar is permanently 260px wide (no hover animation needed) */
+body[data-nav-mode="accordion"] #app-sidebar,
+body[data-nav-mode="accordion"] .stitch-collapsible-sidebar,
+body[data-nav-mode="expanded"] #app-sidebar,
+body[data-nav-mode="expanded"] .stitch-collapsible-sidebar {
+  width: 260px !important;
+  min-width: 260px !important;
+  max-width: 260px !important;
+  box-shadow: none !important;
+}
+
+body[data-nav-mode="accordion"] .mantine-AppShell-navbar,
+body[data-nav-mode="expanded"] .mantine-AppShell-navbar {
+  width: 260px !important;
+  min-width: 260px !important;
+}
+
+/* Offset the main dashboard area so 260px sidebar does not overlap any content */
+body[data-nav-mode="accordion"] .mantine-AppShell-main,
+body[data-nav-mode="expanded"] .mantine-AppShell-main {
+  padding-left: 260px !important;
+}
+
+/* Make bottom controls permanently visible in Accordion and Expanded modes */
+body[data-nav-mode="accordion"] .stitch-sidebar-bottom-controls,
+body[data-nav-mode="expanded"] .stitch-sidebar-bottom-controls {
+  opacity: 1 !important;
+  max-height: 350px !important;
+  pointer-events: auto !important;
+  padding: 0 10px 12px 10px !important;
+}
+
+/* Hide the folded mini clock icon in fixed modes */
+body[data-nav-mode="accordion"] .stitch-folded-bottom-indicator,
+body[data-nav-mode="expanded"] .stitch-folded-bottom-indicator {
+  display: none !important;
+}
+
+/* Mantine Accordion & NavLink custom Stitch Dark styles */
+.stitch-accordion-nav-container .mantine-Accordion-item {
+  border: none !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
+}
+
+.stitch-accordion-nav-container .mantine-Accordion-control {
+  padding: 7px 10px !important;
+  border-radius: 4px !important;
+  transition: background-color 0.15s ease !important;
+}
+
+.stitch-accordion-nav-container .mantine-Accordion-control:hover {
+  background-color: rgba(255, 255, 255, 0.04) !important;
+}
+
+.stitch-accordion-nav-container .mantine-Accordion-chevron {
+  color: #999079 !important;
+}
+
+.stitch-accordion-nav-container .mantine-NavLink-root,
+.stitch-expanded-nav-container .mantine-NavLink-root {
+  border-radius: 4px !important;
+  transition: background-color 0.12s ease, color 0.12s ease !important;
+}
+
+.stitch-accordion-nav-container .mantine-NavLink-root:hover,
+.stitch-expanded-nav-container .mantine-NavLink-root:hover {
+  background-color: rgba(255, 255, 255, 0.04) !important;
+}
+
+.stitch-accordion-nav-container .mantine-NavLink-root[data-active="true"],
+.stitch-expanded-nav-container .mantine-NavLink-root[data-active="true"] {
+  background-color: rgba(255, 212, 59, 0.12) !important;
+  color: #ffd43b !important;
+  font-weight: 600 !important;
+}

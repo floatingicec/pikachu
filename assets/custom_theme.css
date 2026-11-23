@@ -644,3 +644,11 @@ td.text-muted, span.text-muted, p.text-muted {
 .DayPickerNavigation_svg__horizontal {
     fill: #f8fafc !important;
 }
+
+/* Ensure Mantine Combobox / Select / Popover dropdowns always render with high z-index across all themes */
+.mantine-Select-dropdown,
+.mantine-Combobox-dropdown,
+.mantine-Popover-dropdown {
+    z-index: 9999 !important;
+}
+
