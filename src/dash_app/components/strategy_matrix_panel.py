@@ -36,11 +36,23 @@ from src.backtest.matrix.types import (
     DEFAULT_WINDOWS,
 )
 from src.backtest.validation import export_html_tearsheet
+from src.dash_app.app import background_callback_manager
 
 logger = logging.getLogger(__name__)
 
-# Module-level memory cache for sub-millisecond drilldown queries
+# Module-level memory cache for sub-millisecond drilldown queries (max 5 runs)
+_MAX_CACHE_SIZE = 5
 _MEMORY_RESULT_CACHE: dict[str, MatrixRunResult] = {}
+
+
+def _set_memory_cache(key: str, val: MatrixRunResult) -> None:
+    """Store result in memory cache, bounding size to at most 5 entries."""
+    if key in _MEMORY_RESULT_CACHE:
+        _MEMORY_RESULT_CACHE.pop(key, None)
+    _MEMORY_RESULT_CACHE[key] = val
+    while len(_MEMORY_RESULT_CACHE) > _MAX_CACHE_SIZE:
+        oldest_key = next(iter(_MEMORY_RESULT_CACHE))
+        _MEMORY_RESULT_CACHE.pop(oldest_key, None)
 
 
 def _make_opts(items: Sequence[str]) -> list[dict[str, str]]:
@@ -96,7 +108,13 @@ def _build_filter_bar() -> dbc.Card:
     c_reg = dbc.RadioItems(id="smx-regime-filter", options=[{"label": "All Regimes", "value": "All"}, {"label": "Low Vol", "value": "Low"}, {"label": "Normal Vol", "value": "Normal"}, {"label": "Crisis Vol", "value": "Crisis"}], value="All", inline=True, className="small text-light")
     c_fa = dcc.Dropdown(id="smx-filter-asset", options=_make_opts(["All", "FX Spot", "FX Options", "Rates"]), value="All", clearable=False, className="text-dark small")
     c_fw = dcc.Dropdown(id="smx-filter-window", options=_make_opts(["All", "1W", "2W", "1M", "3M"]), value="All", clearable=False, className="text-dark small")
-    c_fh = dcc.Dropdown(id="smx-filter-hedge", options=_make_opts(["All", "unhedged", "delta_hedged", "both", "none"]), value="All", clearable=False, className="text-dark small")
+    hedge_opts = [
+        {"label": "All Hedges", "value": "All"},
+        {"label": "Unhedged", "value": "Unhedged"},
+        {"label": "Delta-Hedged", "value": "Delta-Hedged"},
+        {"label": "DV01-Neutral", "value": "DV01-Neutral"},
+    ]
+    c_fh = dcc.Dropdown(id="smx-filter-hedge", options=hedge_opts, value="All", clearable=False, className="text-dark small")
     cols = [_col("View Mode", c_vm, 3), _col("Regime Filter", c_reg, 3), _col("Asset Filter", c_fa, 2), _col("Window Filter", c_fw, 2), _col("Hedge Filter", c_fh, 2)]
     return dbc.Card(dbc.CardBody(dbc.Row(cols, className="g-2 align-items-center"), className="p-2"), className="mb-3 bg-dark border-secondary shadow-sm")
 
@@ -172,7 +190,7 @@ def _load_starter_snapshot() -> tuple[list[dict[str, Any]], go.Figure, str]:
         except Exception as e:
             logger.warning("Cold-start snapshot generation deferred: %s", e)
             return [], go.Figure(), cache_key
-    _MEMORY_RESULT_CACHE[cache_key] = snap
+    _set_memory_cache(cache_key, snap)
     raw_rows = [r.to_dict() for r in snap.rows]
     formatted = _format_table_rows(raw_rows)
     pivot_df = build_horizon_pivot(snap.summary_df, metric="sharpe")
@@ -253,7 +271,8 @@ def _build_regime_bar_figure(detail: StrategyDetail) -> go.Figure:
 
 def _build_horizon_comparison_figure(all_rows: list[dict[str, Any]], sel: dict[str, Any]) -> go.Figure:
     """Build 1W/2W/1M/3M horizon comparison bar chart for selected strategy."""
-    matched = [r for r in all_rows if r.get("instrument") == sel.get("instrument") and r.get("strategy") == sel.get("strategy") and r.get("direction") == sel.get("direction") and r.get("hedge_mode") == sel.get("hedge_mode")]
+    keys = ("instrument", "strategy", "direction", "moneyness", "strike_mode", "hedge_mode")
+    matched = [r for r in all_rows if all(r.get(k) == sel.get(k) for k in keys)]
     w_order = ["1W", "2W", "1M", "3M"]
     matched_by_w = {r.get("window"): r.get("sharpe", 0.0) or 0.0 for r in matched}
     y_vals = [matched_by_w.get(w, 0.0) for w in w_order]
@@ -269,7 +288,7 @@ def _get_detail_from_cache(cache_key: str, row_id: str) -> StrategyDetail | None
     if res is None:
         res = load_matrix_snapshot(cache_key)
         if res is not None:
-            _MEMORY_RESULT_CACHE[cache_key] = res
+            _set_memory_cache(cache_key, res)
     if res is not None and row_id in res.details:
         return res.details[row_id]
     return None
@@ -278,6 +297,8 @@ def _get_detail_from_cache(cache_key: str, row_id: str) -> StrategyDetail | None
 def _filter_matrix_rows(rows: list[dict[str, Any]], regime: str, asset: str, window: str, hedge: str, cache_key: str) -> list[dict[str, Any]]:
     """Filter rows by asset class, window, hedge mode, and HMM regime."""
     res = _MEMORY_RESULT_CACHE.get(cache_key) or load_matrix_snapshot(cache_key)
+    if res is not None and cache_key not in _MEMORY_RESULT_CACHE:
+        _set_memory_cache(cache_key, res)
     if regime != "All" and res is not None:
         df_sliced = filter_result_by_regime(res, regime)
         candidate_rows = df_sliced.to_dict(orient="records") if not df_sliced.empty else rows
@@ -289,8 +310,11 @@ def _filter_matrix_rows(rows: list[dict[str, Any]], regime: str, asset: str, win
             continue
         if window != "All" and r.get("window") != window:
             continue
-        if hedge != "All" and r.get("hedge_mode") != hedge:
-            continue
+        if hedge != "All":
+            r_h = str(r.get("hedge_mode") or "").strip().lower().replace("-", "_")
+            h_val = str(hedge).strip().lower().replace("-", "_")
+            if r_h != h_val:
+                continue
         filtered.append(r)
     return _format_table_rows(filtered)
 
@@ -349,6 +373,13 @@ def smx_toggle_view_mode(view_mode: str) -> tuple[dict[str, str], dict[str, str]
         State("smx-signal-name", "value"), State("smx-sampling-mode", "value"),
         State("smx-data-store", "data"),
     ],
+    background=True,
+    manager=background_callback_manager,
+    running=[
+        (Output("smx-run-btn", "disabled"), True, False),
+        (Output("smx-cancel-btn", "disabled"), False, True),
+    ],
+    cancel=[Input("smx-cancel-btn", "n_clicks")],
     prevent_initial_call=True,
 )
 def smx_run_matrix_callback(n_clicks, start, end, assets, pairs, rates, windows, strike, roll, money, hedge, fly_w, entry, sig, samp, current_store):
@@ -359,7 +390,7 @@ def smx_run_matrix_callback(n_clicks, start, end, assets, pairs, rates, windows,
     cache_key = f"run_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}"
     try:
         res = run_strategy_matrix(config, use_cache=True, cache_key=cache_key)
-        _MEMORY_RESULT_CACHE[cache_key] = res
+        _set_memory_cache(cache_key, res)
         raw_rows = [r.to_dict() for r in res.rows]
         banner = dbc.Alert(f"✅ Matrix execution complete: {len(raw_rows)} rows evaluated across {len(config.windows)} horizons (Status: {res.data_status}).", color="success", dismissable=True)
         return {"cache_key": cache_key, "rows": raw_rows}, banner
@@ -411,7 +442,8 @@ def smx_drilldown_callback(selected_rows, table_data, store_data):
     header = f"🔍 Drilldown: {row.get('asset_class')} | {row.get('instrument')} | {row.get('strategy')} | {row.get('window')} | {row.get('direction')} | Sharpe: {row.get('sharpe')}"
     eq_fig = _build_equity_dd_figure(detail, row)
     reg_fig = _build_regime_bar_figure(detail)
-    horiz_fig = _build_horizon_comparison_figure(table_data, row)
+    all_dataset_rows = store_data.get("rows", []) if (store_data and store_data.get("rows")) else table_data
+    horiz_fig = _build_horizon_comparison_figure(all_dataset_rows, row)
     cols, data = [], []
     if isinstance(detail.trade_ledger, pd.DataFrame) and not detail.trade_ledger.empty:
         cols = [{"name": c, "id": c} for c in detail.trade_ledger.columns]
