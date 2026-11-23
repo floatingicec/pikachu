@@ -169,8 +169,8 @@ def _get_market_state(
     r_d = float(rd.iloc[t]) if rd is not None and not rd.empty else 0.0
     r_f = float(rf.iloc[t]) if rf is not None and not rf.empty else 0.0
     atm = float(v_dict["ATM"].iloc[t]) / 100.0
-    rr25 = float(v_dict["25R"].iloc[t]) / 100.0 if "25R" in v_dict else 0.0
-    bf25 = float(v_dict["25B"].iloc[t]) / 100.0 if "25B" in v_dict else 0.0
+    rr25 = float(v_dict["25R"].iloc[t]) / 100.0 if "25R" in v_dict and not pd.isna(v_dict["25R"].iloc[t]) else 0.0
+    bf25 = float(v_dict["25B"].iloc[t]) / 100.0 if "25B" in v_dict and not pd.isna(v_dict["25B"].iloc[t]) else 0.0
     rr10 = float(v_dict["10R"].iloc[t]) / 100.0 if "10R" in v_dict and not pd.isna(v_dict["10R"].iloc[t]) else None
     bf10 = float(v_dict["10B"].iloc[t]) / 100.0 if "10B" in v_dict and not pd.isna(v_dict["10B"].iloc[t]) else None
     return s, r_d, r_f, atm, rr25, bf25, rr10, bf10
@@ -214,7 +214,7 @@ def _format_locked_strikes(strikes: list[tuple[bool, float]]) -> str:
 def _init_cohort_state(
     t_start: int, tau_0: float, struct: OptionStructure, dir_mult: float,
     spot: pd.Series, rd: pd.Series, rf: pd.Series, v_dict: dict[str, pd.Series], opt_tc_pts: float,
-) -> tuple[list[float], list[float], float, float, float, float, tuple]:
+) -> tuple[list[float], list[float], float, float, float, float, float, tuple]:
     """Initialize strikes, weights, entry MTM value, net delta, and opening transaction cost."""
     s0, rd0, rf0, atm0, rr25_0, bf25_0, rr10_0, bf10_0 = _get_market_state(t_start, spot, rd, rf, v_dict)
     vt0 = (atm0, rr25_0, bf25_0, rr10_0, bf10_0)
@@ -233,7 +233,7 @@ def _reprice_structure_bar(
     t_curr: int, tau_curr: float, s0: float, struct: OptionStructure,
     strikes: list[float], w_eff: list[float], spot: pd.Series, rd: pd.Series,
     rf: pd.Series, v_dict: dict[str, pd.Series], opt_tc_pts: float, is_close_day: bool,
-) -> tuple[float, float, float, float, float]:
+) -> tuple[float, float, float, float, float, float]:
     """Reprice all legs for one day, returning (v_curr, d_curr, close_tc, st, rdt, rft)."""
     st, rdt, rft, atmt, rr25_t, bf25_t, rr10_t, bf10_t = _get_market_state(t_curr, spot, rd, rf, v_dict)
     vtt = (atmt, rr25_t, bf25_t, rr10_t, bf10_t)
@@ -299,7 +299,7 @@ def _simulate_cohort_slice(
         "entry_spot": s0, "expiry_spot": float(spot.iloc[t_end]),
         "locked_strikes": _format_locked_strikes(strike_tuples),
         "entry_vol": atm0 * 100.0, "entry_regime": str(regimes.iloc[t_start]),
-        "gross_pnl": gross_pnl, "carry_theta_pnl": v_init if dir_mult < 0 else -v_init,
+        "gross_pnl": gross_pnl, "carry_theta_pnl": abs(v_init) * (-1.0 if dir_mult > 0 else 1.0),
         "hedge_pnl": tot_hedge_pnl, "tc_cost": gross_pnl + tot_hedge_pnl - net_pnl,
         "net_pnl": net_pnl,
     }
@@ -310,7 +310,7 @@ def simulate_option_cohort(
     struct: OptionStructure, direction: str, hedge_mode: str, strike_mode: str,
     horizon: int, tau_0: float, roll_days: int | None, spot: pd.Series,
     rd: pd.Series, rf: pd.Series, v_dict: dict[str, pd.Series], config: MatrixConfig,
-    regimes: pd.Series, gate_signal: pd.Series | None,
+    regimes: pd.Series, gate_signal: pd.Series | None, pair: str = "EURUSD",
 ) -> tuple[pd.Series, pd.DataFrame]:
     """Simulate daily returns and trade ledger across the full series."""
     n_bars = len(spot)
@@ -319,7 +319,8 @@ def simulate_option_cohort(
     dir_mult = 1.0 if direction == "Long" else -1.0
     is_hedged = (hedge_mode == "Delta-Hedged")
     opt_tc = float(config.option_tc_vol_pts)
-    spot_tc = _resolve_tc_pct(config.fx_pairs[0] if config.fx_pairs else "EURUSD", False, config)
+    target_pair = pair or (config.fx_pairs[0] if config.fx_pairs else "EURUSD")
+    spot_tc = _resolve_tc_pct(target_pair, False, config)
 
     is_floating = (roll_days is not None and roll_days < horizon)
     slice_len = roll_days if is_floating else horizon
@@ -428,7 +429,7 @@ def _evaluate_option_item(
     h_bars, tau_0 = HORIZON_SPECS[window]
     daily_pnl, trades_df = simulate_option_cohort(
         struct, strat_dir, hedge_label, strike_label, h_bars, tau_0, roll_days,
-        spot, rd, rf, v_dict, config, regimes, gate_signal
+        spot, rd, rf, v_dict, config, regimes, gate_signal, pair=pair_ds.pair
     )
     row_id = (
         f"FX_Opt_{pair_ds.pair}_{struct.name}_{strat_dir}_{strike_label}_{hedge_label}_"
@@ -484,6 +485,17 @@ def _emit_unavailable_window(
             for hm in hedge_modes:
                 r, d = _build_unavailable_artifacts(
                     pair_ds.pair, struct.name, strat_dir, struct.moneyness, strike_label, hm, window, config, prov
+                )
+                rows.append(r)
+                details[r.row_id] = d
+
+    if config.include_dnt:
+        for corridor in config.dnt_corridors:
+            strat_name = f"DNT ±{corridor * 100:.1f}%"
+            m_lbl = f"±{corridor * 100:.1f}%"
+            for strat_dir in ("Long", "Short"):
+                r, d = _build_unavailable_artifacts(
+                    pair_ds.pair, strat_name, strat_dir, m_lbl, "Barrier", "Unhedged", window, config, prov
                 )
                 rows.append(r)
                 details[r.row_id] = d

@@ -11,8 +11,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.backtest.matrix.types import FXPairDataset, MatrixConfig
+from src.backtest.matrix.types import FXPairDataset, HORIZON_SPECS, MatrixConfig
 from src.backtest.matrix.fx_option_runner import (
+    _get_market_state,
     run_fx_option_matrix,
     simulate_option_cohort,
 )
@@ -280,3 +281,134 @@ def test_all_functions_in_runner_under_50_lines():
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             length = node.end_lineno - node.lineno + 1
             assert length <= 50, f"Function {node.name} has {length} lines (> 50)"
+
+
+def test_em_spot_tc_applied_when_g10_first_in_multi_pair_config():
+    # Spot moves around to induce delta-hedge rebalancing trades
+    spots = [1350.0 + (i % 5) * 5.0 for i in range(25)]
+    ds_krw = _make_pair_ds(spots, vol_val=10.0)
+    ds_krw.pair = "USDKRW"
+
+    # Multi-pair config with G10 pair first
+    cfg = MatrixConfig(
+        start_date=ds_krw.spot.index[0].date(),
+        end_date=ds_krw.spot.index[-1].date(),
+        fx_pairs=["EURUSD", "USDKRW"],
+        windows=["1M"],
+        strike_mode="fixed",
+        hedge_mode="delta_hedged",
+        spot_tc_bps=2.0,       # G10: 2 bps (0.02%)
+        em_spot_tc_bps=5.0,    # EM: 5 bps (0.05%)
+        option_tc_vol_pts=0.0,
+        include_dnt=False,
+    )
+    rows_krw, details_krw = run_fx_option_matrix(ds_krw, cfg)
+    r_krw = next(r for r in rows_krw if r.strategy == "ATM Straddle" and r.direction == "Short")
+    ledger_krw = details_krw[r_krw.row_id].trades_df
+
+    # Directly compare simulate_option_cohort with pair="USDKRW" vs pair="EURUSD"
+    struct = _build_test_structure()
+    h_bars, tau_0 = HORIZON_SPECS["1M"]
+    v_dict = ds_krw.vols["1M"]
+    regimes = pd.Series("Normal", index=ds_krw.spot.index)
+    _, trades_krw = simulate_option_cohort(
+        struct, "Short", "Delta-Hedged", "Fixed", h_bars, tau_0, None,
+        ds_krw.spot, ds_krw.rd, ds_krw.rf, v_dict, cfg, regimes, None, pair="USDKRW"
+    )
+    _, trades_g10_fallback = simulate_option_cohort(
+        struct, "Short", "Delta-Hedged", "Fixed", h_bars, tau_0, None,
+        ds_krw.spot, ds_krw.rd, ds_krw.rf, v_dict, cfg, regimes, None, pair="EURUSD"
+    )
+    # The runner must pass pair_ds.pair ("USDKRW"), matching trades_krw exactly:
+    assert math.isclose(ledger_krw["hedge_pnl"].iloc[0], trades_krw["hedge_pnl"].iloc[0], rel_tol=1e-9)
+
+    # 5 bps EM spot TC incurs more rebalancing transaction cost than 2 bps G10 spot TC:
+    tc_diff = trades_g10_fallback["hedge_pnl"].iloc[0] - trades_krw["hedge_pnl"].iloc[0]
+    assert tc_diff > 0.0
+    assert trades_krw["net_pnl"].iloc[0] < trades_g10_fallback["net_pnl"].iloc[0]
+
+
+def _build_test_structure():
+    from src.backtest.matrix.fx_option_runner import OptionLeg, OptionStructure
+    return OptionStructure("ATM Straddle", "ATM", (OptionLeg(True, 0.50, None, 1.0), OptionLeg(False, 0.50, None, 1.0)))
+
+
+def test_unavailable_window_emits_dnt_rows_when_include_dnt_is_true():
+    ds_invalid = FXPairDataset(
+        pair="EURUSD",
+        spot=pd.Series([1.10] * 5, index=pd.bdate_range("2025-01-02", periods=5)),
+        vols={},
+        data_status="UNAVAILABLE",
+        data_provenance="DAO Unavailable",
+    )
+    corridors = (0.01, 0.015, 0.02, 0.025)
+    cfg = MatrixConfig(
+        windows=["1M"],
+        include_dnt=True,
+        dnt_corridors=corridors,
+    )
+    rows, details = run_fx_option_matrix(ds_invalid, cfg)
+
+    # Vanilla rows are present
+    assert any(r.strategy == "ATM Straddle" and r.data_status == "UNAVAILABLE" for r in rows)
+
+    # DNT rows must also be present for both Long and Short
+    for corridor in corridors:
+        pct_lbl = f"{corridor * 100:.1f}%"
+        for strat_dir in ("Long", "Short"):
+            dnt_row = next(
+                (r for r in rows if r.strategy == f"DNT ±{pct_lbl}" and r.direction == strat_dir),
+                None,
+            )
+            assert dnt_row is not None, f"Missing DNT ±{pct_lbl} {strat_dir} UNAVAILABLE row"
+            assert dnt_row.data_status == "UNAVAILABLE"
+            assert dnt_row.strike_mode == "Barrier"
+            assert dnt_row.hedge_mode == "Unhedged"
+            assert dnt_row.moneyness == f"±{pct_lbl}"
+            assert dnt_row.row_id in details
+
+
+def test_get_market_state_nan_smile_falls_back_to_zero():
+    idx = pd.bdate_range("2025-01-02", periods=2)
+    spot = pd.Series([1.10, 1.10], index=idx)
+    rd = pd.Series([0.03, 0.03], index=idx)
+    rf = pd.Series([0.03, 0.03], index=idx)
+    v_dict = {
+        "ATM": pd.Series([10.0, 10.0], index=idx),
+        "25R": pd.Series([np.nan, -0.5], index=idx),
+        "25B": pd.Series([np.nan, 0.3], index=idx),
+        "10R": pd.Series([np.nan, -0.8], index=idx),
+        "10B": pd.Series([np.nan, 0.5], index=idx),
+    }
+    s, r_d, r_f, atm, rr25, bf25, rr10, bf10 = _get_market_state(0, spot, rd, rf, v_dict)
+    assert rr25 == 0.0
+    assert bf25 == 0.0
+    assert rr10 is None
+    assert bf10 is None
+
+
+def test_trade_ledger_carry_theta_sign_long_and_short():
+    ds = _make_pair_ds([1.1000] * 25, vol_val=10.0)
+    cfg = MatrixConfig(
+        start_date=ds.spot.index[0].date(),
+        end_date=ds.spot.index[-1].date(),
+        fx_pairs=["EURUSD"],
+        windows=["1M"],
+        strike_mode="fixed",
+        moneyness_mode="delta",
+        hedge_mode="unhedged",
+        option_tc_vol_pts=0.0,
+        include_dnt=False,
+    )
+    rows, details = run_fx_option_matrix(ds, cfg)
+
+    short_straddle = next(r for r in rows if r.strategy == "ATM Straddle" and r.direction == "Short")
+    ledger_short = details[short_straddle.row_id].trades_df
+    # Short option seller collects premium -> carry_theta_pnl must be strictly positive
+    assert ledger_short["carry_theta_pnl"].iloc[0] > 0.0
+
+    long_straddle = next(r for r in rows if r.strategy == "ATM Straddle" and r.direction == "Long")
+    ledger_long = details[long_straddle.row_id].trades_df
+    # Long option buyer pays premium -> carry_theta_pnl must be strictly negative
+    assert ledger_long["carry_theta_pnl"].iloc[0] < 0.0
+
