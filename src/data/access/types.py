@@ -28,6 +28,7 @@ class AccessPolicy(StrEnum):
     ANALYSIS = "ANALYSIS"
     BACKTEST = "BACKTEST"
     ADMIN_EDIT = "ADMIN_EDIT"
+    INGEST = "INGEST"
 
 
 @dataclass(frozen=True)
