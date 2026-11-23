@@ -36,7 +36,7 @@ from src.backtest.matrix.types import (
     DEFAULT_WINDOWS,
 )
 from src.backtest.validation import export_html_tearsheet
-from src.dash_app.app import background_callback_manager
+from src.dash_app.background_manager import background_callback_manager
 
 logger = logging.getLogger(__name__)
 

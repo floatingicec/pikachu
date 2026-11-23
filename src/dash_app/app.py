@@ -18,17 +18,7 @@ import dash
 from dash import Input, Output, html, DiskcacheManager
 import dash_bootstrap_components as dbc
 import dash_mantine_components as dmc
-import diskcache
-import sqlite3
-import tempfile
-
-# Setup background callback manager (fall back to local temp dir if SMB SQLite lock fails)
-try:
-    background_cache = diskcache.Cache(str(Path(root_dir) / ".dash_background_cache"))
-except (sqlite3.OperationalError, OSError) as _cache_err:
-    logging.warning(f"Primary .dash_background_cache unavailable ({_cache_err}); falling back to local temp dir.")
-    background_cache = diskcache.Cache(str(Path(tempfile.gettempdir()) / "pikachu_dash_background_cache"))
-background_callback_manager = DiskcacheManager(background_cache)
+from src.dash_app.background_manager import background_cache, background_callback_manager
 
 app = dash.Dash(
     __name__,

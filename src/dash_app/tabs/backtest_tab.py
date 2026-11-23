@@ -18,8 +18,6 @@ from src.backtest.validation import (
     export_html_tearsheet,
     probability_of_backtest_overfitting,
 )
-from src.dash_app.components.strategy_matrix_panel import render_strategy_matrix_panel
-
 logger = logging.getLogger(__name__)
 
 def _safe_data(res):
@@ -1052,25 +1050,27 @@ _single_portfolio_backtest_layout = html.Div([
     ], className='mb-4 bg-dark border-secondary'),
 ])
 
-layout = html.Div([
-    dbc.Tabs(
-        id="bt-main-tabs",
-        active_tab="bt-tab-single",
-        children=[
-            dbc.Tab(
-                _single_portfolio_backtest_layout,
-                label="Single & Portfolio Backtest",
-                tab_id="bt-tab-single",
-            ),
-            dbc.Tab(
-                render_strategy_matrix_panel(),
-                label="Cross-Asset Matrix (1W–3M)",
-                tab_id="bt-tab-matrix",
-                id="bt-tab-matrix",
-            ),
-        ],
-    ),
-])
+def layout():
+    from src.dash_app.components.strategy_matrix_panel import render_strategy_matrix_panel
+    return html.Div([
+        dbc.Tabs(
+            id="bt-main-tabs",
+            active_tab="bt-tab-single",
+            children=[
+                dbc.Tab(
+                    _single_portfolio_backtest_layout,
+                    label="Single & Portfolio Backtest",
+                    tab_id="bt-tab-single",
+                ),
+                dbc.Tab(
+                    render_strategy_matrix_panel(),
+                    label="Cross-Asset Matrix (1W–3M)",
+                    tab_id="bt-tab-matrix",
+                    id="bt-tab-matrix",
+                ),
+            ],
+        ),
+    ])
 
 @app.callback(
     Output('bt-prefill-context', 'children'),
