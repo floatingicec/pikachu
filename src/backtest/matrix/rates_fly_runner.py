@@ -22,7 +22,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from src.backtest.matrix import types as _types
 from src.backtest.matrix.metrics_adapter import build_strategy_window_row
 from src.backtest.matrix.signal_regime import (
     compute_causal_hmm_regimes,
@@ -56,27 +55,6 @@ SLOPE_STRUCTURES: tuple[tuple[str, str, str], ...] = (
     ("5s30s", "5Y", "30Y"),
     ("2s5s", "2Y", "5Y"),
 )
-
-
-def _patch_rates_curve_dataset() -> None:
-    """Ensure RatesCurveDataset supports curve_name alias for brief/test compatibility."""
-    orig_init = _types.RatesCurveDataset.__init__
-
-    def _compat_init(self: Any, *args: Any, **kwargs: Any) -> None:
-        if "curve_name" in kwargs and "curve_id" not in kwargs:
-            kwargs["curve_id"] = kwargs.pop("curve_name")
-        orig_init(self, *args, **kwargs)
-
-    _types.RatesCurveDataset.__init__ = _compat_init
-    if not hasattr(_types.RatesCurveDataset, "curve_name"):
-        setattr(
-            _types.RatesCurveDataset,
-            "curve_name",
-            property(lambda self: self.curve_id, lambda self, v: setattr(self, "curve_id", v)),
-        )
-
-
-_patch_rates_curve_dataset()
 
 
 def _resolve_curve_name(curve_ds: RatesCurveDataset) -> str:
@@ -220,6 +198,7 @@ def _make_trade_record(
     return {
         "entry_date": entry_d,
         "exit_date": exit_d,
+        "expiry_date": exit_d,
         "direction": direction,
         "entry_regime": "Normal",
         "gross_pnl": gross,
@@ -294,7 +273,7 @@ def _calc_slope_cohort_trade(
     rd_2, c_2 = _calc_pillar_rolldown_carry(y2_0, t_2, dt_yrs, mats, yields, f0)
 
     carry_roll = -(rd_2 - w1 * rd_1) - (c_2 - w1 * c_1)
-    ym_steep = (y2_1 - y2_0) * 100.0 - w1 * (y1_1 - y1_0) * 100.0
+    ym_steep = ((y2_1 - y2_0) - (y1_1 - y1_0)) * 100.0
     mult = 1.0 if direction == "Steepener" else -1.0
     gross = mult * (ym_steep + carry_roll)
     rec = _make_trade_record(
@@ -349,10 +328,9 @@ def _accumulate_daily_pnl_slope(
     cr_day = carry_roll / h_bars
     mult = 1.0 if direction == "Steepener" else -1.0
     for s in range(t0 + 1, t1 + 1):
-        ym_day = mult * (
-            (float(t2_ser.iloc[s]) - float(t2_ser.iloc[s - 1])) * 100.0
-            - w1 * (float(t1_ser.iloc[s]) - float(t1_ser.iloc[s - 1])) * 100.0
-        )
+        dy2 = float(t2_ser.iloc[s]) - float(t2_ser.iloc[s - 1])
+        dy1 = float(t1_ser.iloc[s]) - float(t1_ser.iloc[s - 1])
+        ym_day = mult * (dy2 - dy1) * 100.0
         tc_day = rates_tc_bps if s == t0 + 1 else 0.0
         daily_pnl.iloc[s] += weight * (ym_day + cr_day - tc_day)
 
@@ -523,6 +501,15 @@ def _emit_unavailable_rows(
     return out
 
 
+def _resolve_reference_pillar(pillar_map: dict[str, pd.Series]) -> pd.Series:
+    """Select reference tenor for vol and regimes, preferring 5Y, then 10Y, then first available."""
+    if "5Y" in pillar_map:
+        return pillar_map["5Y"]
+    if "10Y" in pillar_map:
+        return pillar_map["10Y"]
+    return next(iter(pillar_map.values()))
+
+
 def run_rates_fly_matrix(
     curve_ds: RatesCurveDataset,
     config: MatrixConfig,
@@ -548,7 +535,7 @@ def run_rates_fly_matrix(
                 details[r.row_id] = dt
             continue
 
-        ref_ser = next(iter(pillar_map.values()))
+        ref_ser = _resolve_reference_pillar(pillar_map)
         funding = _extract_funding_series(curve_ds, ref_ser.index)
         body_vol = ref_ser.diff().fillna(0.0).rolling(20, min_periods=5).std().fillna(10.0)
         regimes = compute_causal_hmm_regimes(body_vol, min_history=20)

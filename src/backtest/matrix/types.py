@@ -261,14 +261,21 @@ class FXPairDataset:
 class RatesCurveDataset:
     """Aligned historical rates curve pillars and funding rate (percentage points)."""
 
-    curve_id: str
+    curve_id: str = ""
     currency: str = "USD"
+    curve_name: str | None = None
     pillars: dict[float, pd.Series] = field(default_factory=dict)
     funding_rate: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
     data_status: str = "VALID"
     data_provenance: str = ""
     warnings: list[str] = field(default_factory=list)
     resolved_tickers: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.curve_id and self.curve_name:
+            self.curve_id = self.curve_name
+        elif not self.curve_name and self.curve_id:
+            self.curve_name = self.curve_id
 
 
 @dataclass

@@ -2,7 +2,11 @@ import numpy as np
 import pandas as pd
 
 from src.backtest.matrix.types import MatrixConfig, RatesCurveDataset
-from src.backtest.matrix.rates_fly_runner import run_rates_fly_matrix
+from src.backtest.matrix.rates_fly_runner import (
+    _calc_slope_cohort_trade,
+    _resolve_reference_pillar,
+    run_rates_fly_matrix,
+)
 
 
 def test_rates_fly_runner_duration_neutral_vs_equal_50_50_and_carry_roll():
@@ -344,3 +348,89 @@ def test_rates_fly_runner_tc_deduction():
     assert r0.native_mean_trade_pnl is not None and rtc.native_mean_trade_pnl is not None
     # Each trade should have 1.0 bp TC deducted
     assert abs((r0.native_mean_trade_pnl - rtc.native_mean_trade_pnl) - 1.0) < 1e-6
+
+
+def test_rates_fly_runner_trade_ledger_expiry_date_and_regime_stats():
+    idx = pd.bdate_range("2025-01-02", periods=60)
+    pillars = pd.DataFrame(
+        {
+            "2Y": np.linspace(3.50, 3.70, 60),
+            "5Y": np.linspace(4.20, 4.40, 60),
+            "10Y": np.linspace(4.60, 4.80, 60),
+        },
+        index=idx,
+    )
+    ds = RatesCurveDataset(
+        curve_name="USD_SOFR",
+        pillars=pillars,
+        funding_rate=pd.Series(3.25, index=idx),
+        data_status="VALID",
+        data_provenance="DAO USOSFR",
+    )
+    cfg = MatrixConfig(
+        start_date=idx[0].date(),
+        end_date=idx[-1].date(),
+        rates_curves=["USD_SOFR"],
+        windows=["1W"],
+        rates_tc_bps=0.0,
+    )
+    rows, details = run_rates_fly_matrix(ds, cfg)
+    assert len(details) > 0
+    checked_any = False
+    for detail in details.values():
+        ledger = detail.trade_ledger
+        assert "expiry_date" in ledger.columns
+        assert "exit_date" in ledger.columns
+        assert "entry_date" in ledger.columns
+        if not ledger.empty:
+            assert ledger["expiry_date"].equals(ledger["exit_date"])
+            populated_regimes = [
+                reg for reg, stats in detail.regime_stats.items()
+                if stats.get("n_trades", 0) > 0
+            ]
+            assert len(populated_regimes) > 0
+            for reg in populated_regimes:
+                assert detail.regime_stats[reg]["start_date"] is not None
+                assert detail.regime_stats[reg]["end_date"] is not None
+            checked_any = True
+    assert checked_any
+
+
+def test_rates_duration_neutral_slope_parallel_shift_zero_yield_move():
+    idx = pd.bdate_range("2025-01-02", periods=25)
+    y1_vals = np.full(25, 3.50)
+    y1_vals[21:] = 4.00
+    y2_vals = np.full(25, 4.50)
+    y2_vals[21:] = 5.00
+    t1_s = pd.Series(y1_vals, index=idx)
+    t2_s = pd.Series(y2_vals, index=idx)
+    pillar_map = {"2Y": t1_s, "10Y": t2_s}
+    funding = pd.Series(3.00, index=idx)
+
+    rec_st, w1, cr_st = _calc_slope_cohort_trade(
+        t0=0, t1=21, h_bars=21,
+        t1_s=t1_s, t2_s=t2_s, funding=funding, pillar_map=pillar_map,
+        legs=("2Y", "10Y"), mode="duration_neutral", direction="Steepener", tc_bps=0.0,
+    )
+    yield_move_st = rec_st["gross_pnl"] - rec_st["carry_theta_pnl"]
+    assert abs(yield_move_st) < 1e-10
+
+    rec_fl, _, cr_fl = _calc_slope_cohort_trade(
+        t0=0, t1=21, h_bars=21,
+        t1_s=t1_s, t2_s=t2_s, funding=funding, pillar_map=pillar_map,
+        legs=("2Y", "10Y"), mode="duration_neutral", direction="Flattener", tc_bps=0.0,
+    )
+    yield_move_fl = rec_fl["gross_pnl"] - rec_fl["carry_theta_pnl"]
+    assert abs(yield_move_fl) < 1e-10
+
+
+def test_rates_reference_pillar_prefers_5y_then_10y():
+    idx = pd.bdate_range("2025-01-02", periods=10)
+    s2 = pd.Series(2.0, index=idx)
+    s5 = pd.Series(5.0, index=idx)
+    s10 = pd.Series(10.0, index=idx)
+    s30 = pd.Series(30.0, index=idx)
+
+    assert _resolve_reference_pillar({"2Y": s2, "5Y": s5, "10Y": s10}) is s5
+    assert _resolve_reference_pillar({"2Y": s2, "10Y": s10, "30Y": s30}) is s10
+    assert _resolve_reference_pillar({"2Y": s2, "30Y": s30}) is s2
