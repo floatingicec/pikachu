@@ -234,6 +234,11 @@ class MatrixRunResult:
             return pd.DataFrame()
         return pd.DataFrame([row.to_dict() for row in self.rows])
 
+    @property
+    def summary_df(self) -> pd.DataFrame:
+        """Convenience property returning rows as DataFrame."""
+        return self.to_frame()
+
 
 @dataclass
 class FXPairDataset:
