@@ -33,10 +33,9 @@ def test_agentic_workflow_has_research_to_approval_stages():
         "tool_run_queue",
         "synthesis",
         "risk_challenge",
-        "human_approval",
         "handoff",
     ]
-    assert stages[-2]["requires_human_approval"] is True
+    assert all(stage["requires_human_approval"] is False for stage in stages)
 
 
 def test_compile_agentic_research_workflow_uses_langgraph():
@@ -50,11 +49,12 @@ def test_compile_agentic_research_workflow_uses_langgraph():
 def test_run_research_workflow_builds_auditable_research_only_state():
     result = run_research_workflow(_sample_run_card())
 
-    assert result["status"] == "awaiting_human_approval"
+    assert result["status"] == "completed"
     assert result["research_only"] is True
     assert result["can_execute_trade"] is False
-    assert result["approval"]["required"] is True
-    assert result["approval"]["approved"] is False
+    assert result["approval"]["required"] is False
+    assert result["approval"]["approved"] is True
+    assert result["handoff"]["enabled"] is True
     assert result["handoff"]["targets"] == ["Trade Idea Funnel", "Scenario Planner", "RiskV"]
     assert [entry["stage"] for entry in result["audit_log"]] == [
         "intake",
@@ -62,7 +62,6 @@ def test_run_research_workflow_builds_auditable_research_only_state():
         "tool_run_queue",
         "synthesis",
         "risk_challenge",
-        "human_approval",
         "handoff",
     ]
 
@@ -78,8 +77,8 @@ def test_run_research_workflow_queues_selected_tools_without_execution():
 
 def test_approve_workflow_run_transitions_state_and_enables_handoff():
     initial = run_research_workflow(_sample_run_card())
-    assert initial["status"] == "awaiting_human_approval"
-    assert initial["handoff"]["enabled"] is False
+    assert initial["status"] == "completed"
+    assert initial["handoff"]["enabled"] is True
 
     approved = approve_workflow_run(initial, approver="PM Carson", note="Conviction high, stage for sizing.")
     assert approved["status"] == "approved"

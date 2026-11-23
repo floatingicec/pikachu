@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import dash
 from dash import html, dcc, dash_table
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 from datetime import datetime
@@ -8,11 +9,7 @@ from datetime import datetime
 from src.dash_app.app import app
 
 layout = html.Div([
-    html.H3("🤖 T-Agents (Quant Mind)"),
-    html.P("Multi-Agent LLM Financial Trading Framework (Integration with TauricResearch/TradingAgents).", className="text-muted"),
-    dbc.Alert("This tab simulates the LangGraph-based AI agent workflow: Analyst -> Researcher -> Trader -> Risk -> Portfolio Manager.", color="info"),
-    html.Hr(),
-    
+    dbc.Alert("Multi-Agent LLM Financial Trading Framework (Integration with TauricResearch/TradingAgents): Analyst -> Researcher -> Trader -> Risk -> Portfolio Manager.", color="info"),
     dbc.Row([
         dbc.Col([html.Label("Ticker"), dbc.Input(id="ta-ticker", value="NVDA", type="text")], width=3),
         dbc.Col([html.Label("Analysis Date"), dbc.Input(id="ta-date", value=datetime.today().strftime('%Y-%m-%d'), type="date")], width=3),
@@ -34,7 +31,7 @@ def run_tagents(n_clicks, ticker, date, provider):
     date = date or datetime.today().strftime('%Y-%m-%d')
     provider = provider or "DeepSeek"
     
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=[
             {"Agent Role": "Technical Analyst", "Specialization": "Momentum & Volatility", "Factor Signal": "Bullish (RSI 68.5, EMA50)", "Score": "+0.80", "Confidence": "85%", "Weight": "25%"},
             {"Agent Role": "Fundamental Analyst", "Specialization": "Earnings & Moat", "Factor Signal": "Strong Bullish (+120% YoY)", "Score": "+0.95", "Confidence": "90%", "Weight": "35%"},

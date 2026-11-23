@@ -9,6 +9,7 @@ import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
 from dash import dcc, dash_table, html
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 
 from src.dash_app.app import app
@@ -169,18 +170,59 @@ def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figur
             coherence_label = "LOW CONVICTION — PILLARS DIVERGING"
             coherence_color = "#ff1744"
 
+        # Hard vs Soft Data Surprise Breakdown (3.0x Hard vs 1.0x Soft Weighting)
+        breakdown = MacroSurpriseEngine.compute_hard_soft_surprise_breakdown(details)
+        hard_z = breakdown.get("hard_data_z_score", 0.0)
+        soft_z = breakdown.get("soft_data_z_score", 0.0)
+        hard_label, hard_color = MacroSurpriseEngine.classify_composite(hard_z)
+        soft_label, soft_color = MacroSurpriseEngine.classify_composite(soft_z)
+
+        hard_soft_cards = dbc.Row([
+            dbc.Col([
+                dbc.Card(dbc.CardBody([
+                    html.Div([
+                        dbc.Badge("3.0x WEIGHT", color="info", className="float-end fw-bold"),
+                        html.H6("🏛️ Tier-1 Hard Data Momentum", className="text-light fw-bold mb-1"),
+                    ]),
+                    html.Div([
+                        html.Span(f"{hard_z:+.2f}σ", style={"fontSize": "26px", "fontWeight": "bold", "color": hard_color}),
+                        dbc.Badge(hard_label, color="secondary", className="ms-2 mb-1", style={"backgroundColor": f"{hard_color}22", "color": hard_color}),
+                    ], className="d-flex align-items-center mt-2"),
+                    html.Small(f"{breakdown.get('hard_data_count', 0)} Indicators: CPI, PPI, NFP, Retail Sales, IP, GDP, FAI", className="text-muted d-block mt-1"),
+                ]), className="bg-dark border-secondary h-100")
+            ], xs=12, md=6, className="mb-2"),
+            dbc.Col([
+                dbc.Card(dbc.CardBody([
+                    html.Div([
+                        dbc.Badge("1.0x WEIGHT", color="secondary", className="float-end fw-bold"),
+                        html.H6("💬 Soft Data & Market Sentiment", className="text-light fw-bold mb-1"),
+                    ]),
+                    html.Div([
+                        html.Span(f"{soft_z:+.2f}σ", style={"fontSize": "26px", "fontWeight": "bold", "color": soft_color}),
+                        dbc.Badge(soft_label, color="secondary", className="ms-2 mb-1", style={"backgroundColor": f"{soft_color}22", "color": soft_color}),
+                    ], className="d-flex align-items-center mt-2"),
+                    html.Small(f"{breakdown.get('soft_data_count', 0)} Indicators: PMIs, Breakevens, FX Sentiment, Yield Curve", className="text-muted d-block mt-1"),
+                ]), className="bg-dark border-secondary h-100")
+            ], xs=12, md=6, className="mb-2"),
+        ], className="g-2 mt-3")
+
         gauge_div = html.Div([
-            html.Div(
-                [
-                    html.Div("COMPOSITE SURPRISE SCORE", style={"fontSize": "14px", "color": "#a0aec0", "letterSpacing": "1px"}),
-                    html.Div(f"{z:+.2f}", style={"fontSize": "56px", "fontWeight": "800", "color": color, "lineHeight": "1.2"}),
-                    html.Div(label, style={"fontSize": "18px", "fontWeight": "600", "color": color, "marginTop": "4px"}),
-                    html.Div(f"🎯 {coherence_label} ({coherence*100:.0f}% pillars agree on direction)", style={"fontSize": "13px", "color": coherence_color, "fontWeight": "600", "marginTop": "8px"}),
-                    html.Div(f"{date.today().strftime('%d %b %Y')} · Time-decay weighted (60-day half-life) composite of 4 macro pillars", style={"fontSize": "12px", "color": "#a0aec0", "marginTop": "8px"}),
-                ],
-                style={"textAlign": "center", "padding": "24px", "borderRadius": "12px", "backgroundColor": f"{color}20", "border": f"2px solid {color}"}
-            )
-        ], className="col-md-6 offset-md-3")
+            dbc.Row([
+                dbc.Col([
+                    html.Div(
+                        [
+                            html.Div("COMPOSITE SURPRISE SCORE (3x TIER-1 HARD DATA WEIGHTED)", style={"fontSize": "13px", "color": "#a0aec0", "letterSpacing": "1px", "fontWeight": "bold"}),
+                            html.Div(f"{z:+.2f}σ", style={"fontSize": "52px", "fontWeight": "800", "color": color, "lineHeight": "1.2"}),
+                            html.Div(label, style={"fontSize": "18px", "fontWeight": "600", "color": color, "marginTop": "4px"}),
+                            html.Div(f"🎯 {coherence_label} ({coherence*100:.0f}% pillars agree on direction)", style={"fontSize": "13px", "color": coherence_color, "fontWeight": "600", "marginTop": "6px"}),
+                            html.Div(f"{date.today().strftime('%d %b %Y')} · 3.0x multiplier on Tier-1 Hard Data vs 1.0x Soft Data · Time-decay weighted", style={"fontSize": "11px", "color": "#a0aec0", "marginTop": "6px"}),
+                        ],
+                        style={"textAlign": "center", "padding": "20px", "borderRadius": "12px", "backgroundColor": f"{color}20", "border": f"2px solid {color}"}
+                    )
+                ], md=8, className="offset-md-2 mb-2")
+            ]),
+            hard_soft_cards
+        ])
 
     # 2. Component Table
     comps = composite[composite["component"] != "Composite Surprise Score"].copy()
@@ -236,7 +278,7 @@ def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figur
             if col in display_details.columns:
                 display_details[col] = display_details[col].round(2)
 
-        details_table = dash_table.DataTable(
+        details_table = PerspectiveDataTable(
             data=display_details.to_dict('records'),
             columns=[
                 {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_details[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -245,7 +287,11 @@ def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figur
             page_size=15,
             style_table={'overflowX': 'auto'},
             style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
+            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
+            style_data_conditional=[
+                {'if': {'filter_query': '{tier} = "Hard Data"', 'column_id': 'tier'}, 'color': '#00e5ff', 'fontWeight': 'bold'},
+                {'if': {'filter_query': '{tier} = "Soft Data"', 'column_id': 'tier'}, 'color': '#ffa726'},
+            ]
         )
     else:
         fig = _empty_details_fig("No detailed signals available")

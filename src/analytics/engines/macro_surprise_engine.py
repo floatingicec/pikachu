@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-
 import pandas as pd
 
 from src.risk.macro_surprise_monitor import (
@@ -8,7 +7,11 @@ from src.risk.macro_surprise_monitor import (
     fetch_breakeven_momentum,
     fetch_yield_curve_momentum,
     fetch_fx_sentiment_momentum,
+    fetch_us_macro_momentum,
     compute_composite_score,
+    get_detailed_signals,
+    classify_macro_indicator_tier,
+    compute_hard_soft_surprise_breakdown,
 )
 
 class MacroSurpriseEngine:
@@ -20,6 +23,9 @@ class MacroSurpriseEngine:
         (1.5, float("inf"), "Strong Positive", "#00c853"),
     ]
 
+    classify_macro_indicator_tier = staticmethod(classify_macro_indicator_tier)
+    compute_hard_soft_surprise_breakdown = staticmethod(compute_hard_soft_surprise_breakdown)
+
     @classmethod
     def classify_composite(cls, z: float) -> tuple:
         """Return (label, color) for a composite z-score."""
@@ -30,16 +36,12 @@ class MacroSurpriseEngine:
 
     @classmethod
     def fetch_all_data(cls) -> tuple:
-        """Fetch all macro momentum data."""
+        """Fetch all macro momentum data with 3.0x Hard Data weighting."""
         cn = fetch_chinese_macro_momentum()
         be = fetch_breakeven_momentum()
         yc = fetch_yield_curve_momentum()
         fx = fetch_fx_sentiment_momentum()
-        composite = compute_composite_score(cn_df=cn, be_df=be, yc_df=yc, fx_df=fx)
-
-        # Combine all detailed signals
-        details = pd.concat(
-            [d for d in [cn, be, yc, fx] if not d.empty],
-            ignore_index=True,
-        )
+        us = fetch_us_macro_momentum()
+        composite = compute_composite_score(cn_df=cn, be_df=be, yc_df=yc, fx_df=fx, us_df=us)
+        details = get_detailed_signals()
         return composite, details, cn, be, yc, fx

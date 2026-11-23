@@ -155,7 +155,7 @@ def compute_index_level_series(
         weights = pd.Series({col: w / total_w for col, w in w_series.items()})
 
     # Daily percentage returns per constituent
-    pct_changes = df.pct_change().fillna(0.0)
+    pct_changes = df.pct_change(fill_method=None).fillna(0.0)
 
     # Capitalization-weighted daily market return
     daily_weighted_ret = (pct_changes * weights).sum(axis=1)
@@ -303,7 +303,7 @@ def compute_market_breadth(price_df: pd.DataFrame) -> dict[str, Any]:
     unc = int(len(rets) - adv - dec)
 
     ma_pcts, ma_start_pcts = _compute_ma_breadth_coverage(df)
-    daily_diff = df.pct_change()
+    daily_diff = df.pct_change(fill_method=None)
     daily_net = (daily_diff > 1e-7).sum(axis=1) - (daily_diff < -1e-7).sum(axis=1)
     daily_net.iloc[0] = 0
 

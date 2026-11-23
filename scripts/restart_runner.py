@@ -10,7 +10,7 @@ import psutil
 
 time.sleep(1.0)
 
-project_root = r"U:\PythonN" if os.path.exists(r"U:\PythonN") else os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 log_path = os.path.join(project_root, "restart.log")
 
 with open(log_path, "a", encoding="utf-8") as log:
@@ -21,19 +21,22 @@ with open(log_path, "a", encoding="utf-8") as log:
     killed_count = 0
     current_pid = os.getpid()
 
-    for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
-        try:
-            pid = proc.info['pid']
-            if pid == current_pid:
-                continue
+    try:
+        for proc in psutil.process_iter():
+            try:
+                pid = proc.pid
+                if pid == current_pid:
+                    continue
 
-            cmdline = " ".join(proc.info['cmdline'] or [])
-            if "pikachu_dash" in cmdline:
-                proc.kill()
-                killed_count += 1
-                log.write(f"Killed pikachu_dash PID: {pid}\n")
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
+                cmdline = " ".join(proc.cmdline() or [])
+                if "pikachu_dash" in cmdline:
+                    proc.kill()
+                    killed_count += 1
+                    log.write(f"Killed pikachu_dash PID: {pid}\n")
+            except Exception:
+                pass
+    except Exception as exc:
+        log.write(f"process_iter note: {exc}\n")
 
     # Target any process holding port 8050
     try:

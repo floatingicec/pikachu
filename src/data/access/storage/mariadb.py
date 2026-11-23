@@ -158,6 +158,11 @@ def _prepare_frame(frame: pd.DataFrame, columns: tuple[str, ...] = _PRICE_COLUMN
         for val_col in ("value", "price", "net_position", "amount", "discount_factor", "volatility"):
             if val_col in prepared.columns:
                 prepared["close_price"] = prepared[val_col]
+                for ohlc_col in ("open_price", "high_price", "low_price"):
+                    if ohlc_col not in prepared.columns:
+                        prepared[ohlc_col] = prepared["close_price"]
+                if "volume" not in prepared.columns:
+                    prepared["volume"] = 1000
                 break
     for col in columns:
         if col not in prepared.columns:
@@ -170,6 +175,11 @@ def _prepare_frame(frame: pd.DataFrame, columns: tuple[str, ...] = _PRICE_COLUMN
     prepared["trade_date"] = pd.to_datetime(prepared["trade_date"], errors="coerce")
     if prepared["trade_date"].isna().any():
         raise DataStoreWriteError("canonical frame has invalid trade_date values")
+    price_val_cols = [c for c in ("open_price", "high_price", "low_price", "close_price", "sett_price") if c in prepared.columns]
+    if price_val_cols:
+        non_empty_mask = prepared[price_val_cols].notna().any(axis=1)
+        if not non_empty_mask.all() and non_empty_mask.any():
+            prepared = prepared.loc[non_empty_mask].copy()
     return prepared.reindex(columns=columns)
 
 
@@ -256,6 +266,12 @@ class MariaDBMarketStore:
             except Exception as exc:
                 import logging
                 logging.getLogger(__name__).warning("populate_fx_carry failed post-publish: %s", exc)
+        elif batch.dataset_id == "positioning.cot":
+            try:
+                _populate_cot_data(self.engine)
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).warning("_populate_cot_data failed post-publish: %s", exc)
 
         out_frame = frame.reindex(columns=_PRICE_COLUMNS).copy()
         for requested_field in batch.request.fields:
@@ -466,10 +482,11 @@ class MariaDBMarketStore:
                 WHERE symbol IN ({symbols})
                   AND trade_date >= :start
                   AND trade_date <= :end
-                  AND (field IN ({fields}) OR field = 'OHLC' OR field LIKE 'OHLC%')
+                  AND (field IN ({fields}) OR field IN ('OHLC', 'value') OR field LIKE 'OHLC%')
+                  AND (close_price IS NOT NULL OR sett_price IS NOT NULL OR open_price IS NOT NULL)
                 GROUP BY symbol, trade_date, field
             ) m ON dp.{id_col} = m.max_id
-            ORDER BY dp.trade_date, dp.symbol, dp.field
+            ORDER BY dp.trade_date, dp.symbol, dp.{id_col}
         """
         result = connection.execute(text(query), parameters)
         rows = result.mappings().all()
@@ -590,3 +607,89 @@ def _as_boolean(value: object) -> bool:
     if value in (True, 1):
         return True
     raise DataStoreReadError("stored is_manual_override value is invalid")
+
+
+def _populate_cot_data(engine: Any) -> int:
+    """Derive CFTC COT metrics from canonical daily_prices and upsert into cot_data."""
+    dialect = getattr(getattr(engine, "dialect", None), "name", "")
+    if dialect == "sqlite":
+        return 0
+    from src.risk.positioning_engine import COT_TICKERS
+    import numpy as np
+
+    all_symbols = tuple(
+        sym
+        for info in COT_TICKERS.values()
+        for sym in (info["net_long"], info["oi"])
+    )
+    if not all_symbols:
+        return 0
+    placeholders = ", ".join(repr(s) for s in all_symbols)
+    sql = f"""
+        SELECT symbol, trade_date, close_price
+        FROM daily_prices
+        WHERE symbol IN ({placeholders})
+          AND close_price IS NOT NULL
+        ORDER BY trade_date
+    """
+    with engine.connect() as conn:
+        df = pd.read_sql(text(sql), conn)
+    if df.empty:
+        return 0
+    pivot = df.pivot_table(index="trade_date", columns="symbol", values="close_price", aggfunc="last")
+    pivot.index = pd.to_datetime(pivot.index)
+    pivot = pivot.sort_index()
+
+    out_rows: list[dict[str, object]] = []
+    for ccy, info in COT_TICKERS.items():
+        nl_sym, oi_sym = info["net_long"], info["oi"]
+        if nl_sym not in pivot.columns or oi_sym not in pivot.columns:
+            continue
+        sub = pivot[[nl_sym, oi_sym]].ffill().dropna()
+        if sub.empty:
+            continue
+        net_c = sub[nl_sym]
+        tot_oi = sub[oi_sym]
+        pct_oi = (net_c / tot_oi.replace(0, np.nan) * 100.0).replace([np.inf, -np.inf], np.nan)
+        wk_chg = net_c.diff(5).fillna(0.0)
+        m1y = net_c.rolling(252, min_periods=20).mean()
+        s1y = net_c.rolling(252, min_periods=20).std().replace(0, np.nan)
+        z1y = ((net_c - m1y) / s1y).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        m3y = net_c.rolling(756, min_periods=20).mean()
+        s3y = net_c.rolling(756, min_periods=20).std().replace(0, np.nan)
+        z3y = ((net_c - m3y) / s3y).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+
+        for dt_idx in sub.index:
+            r_date = dt_idx.date() if hasattr(dt_idx, "date") else dt_idx
+            nc_val = int(round(float(net_c.loc[dt_idx])))
+            oi_val = int(round(float(tot_oi.loc[dt_idx])))
+            pct_val = round(float(pct_oi.loc[dt_idx]), 4) if pd.notna(pct_oi.loc[dt_idx]) else 0.0
+            wc_val = int(round(float(wk_chg.loc[dt_idx])))
+            z1_val = round(float(z1y.loc[dt_idx]), 4)
+            z3_val = round(float(z3y.loc[dt_idx]), 4)
+            out_rows.append({
+                "ccy": ccy,
+                "report_date": r_date,
+                "net_contracts": nc_val,
+                "total_oi": oi_val,
+                "net_pct_oi": pct_val,
+                "weekly_change": wc_val,
+                "zscore_1y": z1_val,
+                "zscore_3y": z3_val,
+            })
+
+    if not out_rows:
+        return 0
+
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM cot_data"))
+        chunk_size = 1000
+        insert_sql = text("""
+            INSERT INTO cot_data
+                (ccy, report_date, net_contracts, total_oi, net_pct_oi, weekly_change, zscore_1y, zscore_3y)
+            VALUES
+                (:ccy, :report_date, :net_contracts, :total_oi, :net_pct_oi, :weekly_change, :zscore_1y, :zscore_3y)
+        """)
+        for i in range(0, len(out_rows), chunk_size):
+            conn.execute(insert_sql, out_rows[i:i + chunk_size])
+    return len(out_rows)

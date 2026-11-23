@@ -1,3 +1,4 @@
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 
 def _default_mc_path_fig(title="Monte Carlo Price Paths"):
     fig = go.Figure()
@@ -18,22 +19,65 @@ def _default_mc_path_fig(title="Monte Carlo Price Paths"):
     )
     return fig
 
+import plotly.graph_objects as go
+import numpy as np
+
 def _default_mc_dist_fig(title="Return Distribution & VaR Thresholds"):
     fig = go.Figure()
+    
+    # Baseline return distribution representation (Gaussian / fat-tailed bell curve)
+    x_pct = np.linspace(-12.0, 12.0, 150)
+    sigma = 2.5
+    density = (1.0 / (sigma * np.sqrt(2 * np.pi))) * np.exp(-0.5 * (x_pct / sigma) ** 2)
+    fig.add_trace(go.Scatter(
+        x=x_pct,
+        y=density,
+        mode='lines',
+        line=dict(color='rgba(0, 210, 255, 0.75)', width=2),
+        fill='tozeroy',
+        fillcolor='rgba(0, 210, 255, 0.15)',
+        name='Return Density'
+    ))
+
     fig.update_layout(
         title=title,
         template="plotly_dark",
         height=350,
         margin=dict(l=30, r=20, t=40, b=30),
-        annotations=[
-            dict(
-                text="Awaiting simulation parameters — click 'Run' to generate empirical distribution",
-                xref="paper",
-                yref="paper",
-                showarrow=False,
-                font=dict(color="#a0aec0", size=13),
-            )
-        ]
+        xaxis_title="Return (%)",
+        yaxis_title="Density"
+    )
+
+    # Explicit vertical indicator lines on the return distribution for 95% VaR and 99% CVaR (Expected Shortfall)
+    var_95_pct = 1.645 * sigma   # ~4.11%
+    cvar_99_pct = 2.665 * sigma  # ~6.66% (Expected Shortfall)
+
+    fig.add_vline(
+        x=-var_95_pct,
+        line_dash="dash",
+        line_color="#ff9f1c",
+        line_width=2,
+        annotation_text="95% VaR",
+        annotation_position="top left",
+        annotation_font=dict(color="#ff9f1c", size=11)
+    )
+    fig.add_vline(
+        x=-cvar_99_pct,
+        line_dash="dot",
+        line_color="#ff1744",
+        line_width=2,
+        annotation_text="99% CVaR (Expected Shortfall)",
+        annotation_position="top left",
+        annotation_font=dict(color="#ff1744", size=11)
+    )
+    fig.add_annotation(
+        text="Awaiting simulation parameters — click 'Run' to generate empirical distribution",
+        xref="paper",
+        yref="paper",
+        x=0.5,
+        y=0.9,
+        showarrow=False,
+        font=dict(color="#a0aec0", size=12)
     )
     return fig
 
@@ -106,7 +150,7 @@ def _create_fx_forward_layout():
 def layout():
     return dbc.Container([html.H2('🎲 Monte Carlo Simulation Hub', className='mb-4 text-primary'), dbc.Tabs([dbc.Tab(label='Price Paths', tab_id='mc-price-paths-tab', children=[html.Div(_create_price_paths_layout(), className='p-3 border border-top-0 rounded-bottom')]), dbc.Tab(label='Portfolio Risk', tab_id='mc-portfolio-risk-tab', children=[html.Div(_create_portfolio_risk_layout(), className='p-3 border border-top-0 rounded-bottom')]), dbc.Tab(label='Options Pricer', tab_id='mc-options-pricer-tab', children=[html.Div(_create_options_pricer_layout(), className='p-3 border border-top-0 rounded-bottom')]), dbc.Tab(label='FX Forward MC', tab_id='mc-fx-forward-tab', children=[html.Div(_create_fx_forward_layout(), className='p-3 border border-top-0 rounded-bottom')])], active_tab='mc-price-paths-tab')], fluid=True, className='mt-4')
 
-@callback(Output('mc-paths-fan-chart', 'figure'), Output('mc-paths-sample-chart', 'figure'), Output('mc-paths-stats-table', 'children'), Input('mc-paths-run-btn', 'n_clicks'), State('mc-paths-ticker', 'value'), State('mc-paths-s0', 'value'), State('mc-paths-mu', 'value'), State('mc-paths-sigma', 'value'), State('mc-paths-t', 'value'), State('mc-paths-n', 'value'), State('mc-paths-jumps', 'value'), State('mc-paths-lam', 'value'), prevent_initial_call=False)
+@callback(Output('mc-paths-fan-chart', 'figure'), Output('mc-paths-sample-chart', 'figure'), Output('mc-paths-stats-table', 'children'), Input('mc-paths-run-btn', 'n_clicks'), State('mc-paths-ticker', 'value'), State('mc-paths-s0', 'value'), State('mc-paths-mu', 'value'), State('mc-paths-sigma', 'value'), State('mc-paths-t', 'value'), State('mc-paths-n', 'value'), State('mc-paths-jumps', 'value'), State('mc-paths-lam', 'value'), prevent_initial_call=True)
 def run_price_paths(n_clicks, ticker, s0, mu, sigma, t, n, jumps, lam):
     include_jumps = 'yes' in jumps
     res = mc_price_paths.run_simulation(ticker=ticker, S0=s0, mu=mu, sigma=sigma, T=t, n_paths=int(n), include_jumps=include_jumps, lam=lam if include_jumps else 1.0)
@@ -116,10 +160,10 @@ def run_price_paths(n_clicks, ticker, s0, mu, sigma, t, n, jumps, lam):
     if isinstance(stats_df, pd.Series):
         stats_df = stats_df.to_frame().reset_index()
         stats_df.columns = ['Statistic', 'Value']
-    table = dash_table.DataTable(data=stats_df.to_dict('records'), columns=numeric_columns(stats_df), style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
+    table = PerspectiveDataTable(data=stats_df.to_dict('records'), columns=numeric_columns(stats_df), style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
     return (res['fan_chart'], res['sample_chart'], table)
 
-@callback(Output('mc-pr-metrics-table', 'children'), Output('mc-pr-return-dist', 'figure'), Output('mc-pr-drawdown-dist', 'figure'), Output('mc-pr-sharpe-dist', 'figure'), Input('mc-pr-run-btn', 'n_clicks'), State('mc-pr-tickers', 'value'), State('mc-pr-method', 'value'), State('mc-pr-rfr', 'value'), State('mc-pr-n', 'value'), State('mc-pr-horizon', 'value'), State('mc-pr-lookback', 'value'), prevent_initial_call=False)
+@callback(Output('mc-pr-metrics-table', 'children'), Output('mc-pr-return-dist', 'figure'), Output('mc-pr-drawdown-dist', 'figure'), Output('mc-pr-sharpe-dist', 'figure'), Input('mc-pr-run-btn', 'n_clicks'), State('mc-pr-tickers', 'value'), State('mc-pr-method', 'value'), State('mc-pr-rfr', 'value'), State('mc-pr-n', 'value'), State('mc-pr-horizon', 'value'), State('mc-pr-lookback', 'value'), prevent_initial_call=True)
 def run_portfolio_risk(n_clicks, tickers_raw, method, rfr, n, horizon, lookback):
     tickers = [t.strip() for t in tickers_raw.split(',') if t.strip()]
     _end = _dt.datetime.now()
@@ -145,7 +189,7 @@ def run_portfolio_risk(n_clicks, tickers_raw, method, rfr, n, horizon, lookback)
         if isinstance(metrics_df, pd.Series):
             metrics_df = metrics_df.to_frame().reset_index()
             metrics_df.columns = ['Metric', 'Value']
-        table = dash_table.DataTable(data=metrics_df.to_dict('records'), columns=numeric_columns(metrics_df), style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
+        table = PerspectiveDataTable(data=metrics_df.to_dict('records'), columns=numeric_columns(metrics_df), style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
         fig_ret = res.get('return_dist_fig', res.get('distribution_chart', go.Figure()))
         fig_dd = res.get('drawdown_dist_fig', res.get('drawdown_chart', go.Figure()))
         fig_shp = res.get('sharpe_dist_fig', res.get('sharpe_chart', go.Figure()))
@@ -168,7 +212,7 @@ def toggle_exotic_row(style):
         return {'display': 'flex'}
     return {'display': 'none'}
 
-@callback(Output('mc-op-metrics', 'children'), Output('mc-op-summary-table', 'children'), Output('mc-op-greeks-table', 'children'), Output('mc-op-payoff-fig', 'figure'), Output('mc-op-paths-fig', 'figure'), Output('mc-op-greeks-fig', 'figure'), Input('mc-op-run-btn', 'n_clicks'), State('mc-op-s0', 'value'), State('mc-op-k', 'value'), State('mc-op-t', 'value'), State('mc-op-r', 'value'), State('mc-op-sigma', 'value'), State('mc-op-type', 'value'), State('mc-op-n', 'value'), State('mc-op-steps', 'value'), State('mc-op-style', 'value'), State('mc-op-btype', 'value'), State('mc-op-barrier', 'value'), State('mc-op-rebate', 'value'), prevent_initial_call=False)
+@callback(Output('mc-op-metrics', 'children'), Output('mc-op-summary-table', 'children'), Output('mc-op-greeks-table', 'children'), Output('mc-op-payoff-fig', 'figure'), Output('mc-op-paths-fig', 'figure'), Output('mc-op-greeks-fig', 'figure'), Input('mc-op-run-btn', 'n_clicks'), State('mc-op-s0', 'value'), State('mc-op-k', 'value'), State('mc-op-t', 'value'), State('mc-op-r', 'value'), State('mc-op-sigma', 'value'), State('mc-op-type', 'value'), State('mc-op-n', 'value'), State('mc-op-steps', 'value'), State('mc-op-style', 'value'), State('mc-op-btype', 'value'), State('mc-op-barrier', 'value'), State('mc-op-rebate', 'value'), prevent_initial_call=True)
 def run_options_pricer_mc(n_clicks, s0, k, t, r, sigma, opt_type, n, steps, style, btype, barrier, rebate):
     if style == 'European':
         res = mc_options_pricer.run_options_simulation(S0=s0, K=k, T=t, r=r, sigma=sigma, option_type=opt_type, n_paths=n, n_steps=steps, seed=42)
@@ -183,7 +227,7 @@ def run_options_pricer_mc(n_clicks, s0, k, t, r, sigma, opt_type, n, steps, styl
             df.columns = ['Metric', 'Value']
         elif isinstance(df, pd.DataFrame) and 'index' not in df.columns and (df.index.name != None):
             df = df.reset_index()
-        return dash_table.DataTable(data=df.to_dict('records'), columns=numeric_columns(df), style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
+        return PerspectiveDataTable(data=df.to_dict('records'), columns=numeric_columns(df), style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
     summary_table = _df_to_table(res['summary'])
     greeks_table = _df_to_table(res['greeks_df'])
     fig_payoff = res.get('payoff_fig') or _default_mc_dist_fig("Option Terminal Payoff")
@@ -205,7 +249,7 @@ def update_fx_spot_default(pair):
     FX_PAIRS = {'USDCNH': 7.25, 'USDJPY': 155.0, 'USDSGD': 1.35, 'USDKRW': 1350.0, 'EURUSD': 1.08}
     return FX_PAIRS.get(pair, 1.0)
 
-@callback(Output('mc-fx-summary-table', 'children'), Output('mc-fx-fwd-dist', 'figure'), Output('mc-fx-carry', 'figure'), Output('mc-fx-paths', 'figure'), Output('mc-fx-vol-sens', 'figure'), Input('mc-fx-run-btn', 'n_clicks'), State('mc-fx-pair', 'value'), State('mc-fx-spot', 'value'), State('mc-fx-rbase', 'value'), State('mc-fx-rquote', 'value'), State('mc-fx-sigma', 'value'), State('mc-fx-tenors', 'value'), State('mc-fx-n', 'value'), prevent_initial_call=False)
+@callback(Output('mc-fx-summary-table', 'children'), Output('mc-fx-fwd-dist', 'figure'), Output('mc-fx-carry', 'figure'), Output('mc-fx-paths', 'figure'), Output('mc-fx-vol-sens', 'figure'), Input('mc-fx-run-btn', 'n_clicks'), State('mc-fx-pair', 'value'), State('mc-fx-spot', 'value'), State('mc-fx-rbase', 'value'), State('mc-fx-rquote', 'value'), State('mc-fx-sigma', 'value'), State('mc-fx-tenors', 'value'), State('mc-fx-n', 'value'), prevent_initial_call=True)
 def run_fx_forward_mc(n_clicks, pair, spot, rbase, rquote, sigma, tenors, n):
     base_ccy = pair[:3]
     quote_ccy = pair[3:]
@@ -213,7 +257,7 @@ def run_fx_forward_mc(n_clicks, pair, spot, rbase, rquote, sigma, tenors, n):
     df = res['summary']
     if isinstance(df, pd.DataFrame) and 'index' not in df.columns:
         df = df.reset_index()
-    table = dash_table.DataTable(data=df.to_dict('records'), columns=numeric_columns(df), style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
+    table = PerspectiveDataTable(data=df.to_dict('records'), columns=numeric_columns(df), style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'})
     fig_fwd = res.get('forward_dist_chart', go.Figure())
     fig_carry = res.get('carry_chart', go.Figure())
     fig_paths = res.get('paths_chart', go.Figure())

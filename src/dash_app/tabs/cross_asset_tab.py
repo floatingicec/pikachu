@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
@@ -113,9 +114,6 @@ def _create_bnp_signals_layout():
 
 def layout():
     return dbc.Container([
-        html.H2("🌐 Cross-Asset Correlation & Analytics", className="mb-4 text-primary"),
-        html.P("Risk Regimes, CIP Basis Monitor, FX Correlation & Funding Stress Proxies", className="lead text-muted"),
-        
         dbc.Tabs(
             [
                 dbc.Tab(
@@ -261,7 +259,7 @@ def compute_cip(n_clicks):
     display_cols = ['Pair', 'Tenor', 'Date', 'CIP Basis (bps)', 'USD Rate', 'Spot']
     display_df = df[display_cols].copy()
 
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=display_df.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -418,7 +416,7 @@ def compute_marfa(n_clicks, lookback, components):
     display["residual_zscore"] = display["residual_zscore"].round(2)
     display["abs_zscore"] = display["abs_zscore"].round(2)
     
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=display.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -456,7 +454,7 @@ def compute_bnp(n_clicks):
     backtests = data.get("backtests", {})
     if signals.empty:
         return dbc.Alert("BNP signal inputs are unavailable or insufficient.", color="warning")
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=signals.round(4).to_dict("records"),
         columns=[{"name": column.replace("_", " ").title(), "id": column} for column in signals.columns],
         style_table={"overflowX": "auto"},
@@ -546,7 +544,7 @@ def compute_rv_pair(n_clicks, asset1, asset2, lookback):
     display["score"] = display["score"].map(lambda x: f"{x:.2f}" if pd.notna(x) else "")
     display["confidence"] = display["confidence"].map(lambda x: f"{x:.0%}" if pd.notna(x) else "")
     
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=display.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}

@@ -106,13 +106,21 @@ class CurrencyBasketEngine:
         for ccy, sym in ccy_to_sym.items():
             if sym in df.columns:
                 series = pd.to_numeric(df[sym], errors='coerce')
+                series = series.where(series > 0, np.nan)
+                valid = series.dropna()
+                if len(valid) >= 5:
+                    med = float(valid.median())
+                    if med > 0:
+                        # Mask corrupt scale-jump ticks (>40% log deviation from series median)
+                        log_dev = np.abs(np.log(series / med))
+                        series = series.where(log_dev <= 0.40, np.nan)
                 if ccy in BASE_CCY:
                     usd_rates[ccy] = series  # Already USD per CCY (e.g. 1.08 EUR/USD)
                 else:
-                    usd_rates[ccy] = 1.0 / series.replace(0, np.nan)  # Convert USD/CCY -> USD per CCY
+                    usd_rates[ccy] = 1.0 / series  # Convert USD/CCY -> USD per CCY
 
         usd_rates['USD'] = 1.0
-        return usd_rates.ffill().dropna(how='all')
+        return usd_rates.ffill().bfill().dropna(how='all')
 
     @classmethod
     def compute_basket_series(
@@ -121,10 +129,11 @@ class CurrencyBasketEngine:
         basket_key: str,
         custom_weights: Optional[Dict[str, float]] = None,
         base_date: Optional[str] = None,
+        base_level: float = 100.0,
     ) -> pd.Series:
         """
         Compute geometric effective currency basket:
-        Basket_A(t) = 100 * exp( sum( w_j * ln( (X_A/j(t)) / (X_A/j(t0)) ) ) )
+        Basket_A(t) = base_level * exp( sum( w_j * ln( (X_A/j(t)) / (X_A/j(t0)) ) ) )
         where X_A/j is the cross rate of foreign ccy j per 1 unit of A.
         X_A/j = (USD per A) / (USD per j).
         """
@@ -172,9 +181,10 @@ class CurrencyBasketEngine:
         else:
             t0_rates = cross_rates.iloc[0]
 
-        # Geometric weighted index normalized to 100.0 on base_date
+        # Geometric weighted index normalized to base_level on base_date
+        target_base = float(base_level) if base_level and float(base_level) > 0 else 100.0
         log_ratios = np.log(cross_rates.div(t0_rates))
-        basket_index = 100.0 * np.exp((log_ratios * w_norm).sum(axis=1))
+        basket_index = target_base * np.exp((log_ratios * w_norm).sum(axis=1))
         basket_index.name = basket_key
         return basket_index
 
@@ -524,16 +534,34 @@ class CurrencyBasketEngine:
             bias_text = f"Forward basket is range-bound at the {pct:.0f}th percentile (Z: {z:+.2f}σ), oscillating around the 180D median of {med:.2f}."
 
         # Constituent forward hedges
+        anchor = BASKET_DEFINITIONS.get(basket_key, {}).get('anchor_ccy', basket_key)
         hedges = []
         for ccy, w in ts_data['weights'].items():
-            pair = f"{basket_key}/{ccy}"
             weight_pct = round(w * 100.0, 1)
-            fwd_action = f"Long {basket_key} vs Short {ccy}" if direction == "LONG" else f"Short {basket_key} vs Long {ccy}"
+            if ccy == 'USD':
+                cross_pair = f"{anchor}/USD"
+                formula = f"{anchor}USD outright"
+                anchor_leg = f"{anchor}USD" if anchor in BASE_CCY else f"USD/{anchor}"
+                outright_leg = f"{anchor_leg} {tenor} Outright"
+                fwd_action = f"Long {anchor} vs Short USD" if direction == "LONG" else f"Short {anchor} vs Long USD"
+            else:
+                cross_pair = f"{anchor}/{ccy}"
+                anchor_leg = f"{anchor}USD" if anchor in BASE_CCY else f"USD/{anchor}"
+                ccy_leg = f"{ccy}USD" if ccy in BASE_CCY else f"USD/{ccy}"
+                outright_leg = f"{anchor_leg} & {ccy_leg} {tenor} Outrights"
+                if ccy in BASE_CCY:
+                    formula = f"{anchor}USD / {ccy}USD"
+                else:
+                    formula = f"{anchor}USD * USD{ccy}"
+                fwd_action = f"Long {anchor} vs Short {ccy}" if direction == "LONG" else f"Short {anchor} vs Long {ccy}"
+
             hedges.append({
                 'constituent': ccy,
+                'cross_pair': cross_pair,
+                'formula': formula,
                 'weight_pct': weight_pct,
                 'action': fwd_action,
-                'outright_leg': f"USD/{basket_key} & USD/{ccy} {tenor} Outrights",
+                'outright_leg': outright_leg,
             })
 
         return {

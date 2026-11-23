@@ -1765,7 +1765,7 @@ def render_portfolio_backtest_output(trades=None):
     Output('pb-output-container', 'children'),
     Input('pb-run-btn', 'n_clicks'),
     State('pb-trades-store', 'data'),
-    prevent_initial_call=False,
+    prevent_initial_call=True,
 )
 def update_portfolio_backtest(n_clicks, trades):
     return render_portfolio_backtest_output(trades)
@@ -1820,7 +1820,7 @@ def render_dnt_backtest_output(pair='AUDNZD Curncy', tenor_days=30, monitor_mode
     State('dnt-pair-select', 'value'),
     State('dnt-tenor-days', 'value'),
     State('dnt-monitor-mode', 'value'),
-    prevent_initial_call=False,
+    prevent_initial_call=True,
 )
 def update_dnt_barrier_backtest(n_clicks, pair, tenor_days, monitor_mode):
     return render_dnt_backtest_output(pair=pair, tenor_days=tenor_days, monitor_mode=monitor_mode)

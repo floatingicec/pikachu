@@ -407,3 +407,113 @@ def calc_bilateral_xva_trade(
         'hazard_rate_cpty': round(lambda_cpty, 6),
         'hazard_rate_own': round(lambda_own, 6)
     }
+
+
+def compute_xva_profile(
+    cpty_cds_spread_bps: float = 120.0,
+    cpty_recovery: float = 0.40,
+    own_cds_spread_bps: float = 60.0,
+    own_recovery: float = 0.40,
+    funding_spread_bps: float = 80.0,
+    notional: float = 10_000_000.0,
+    maturity_years: float = 10.0,
+    vol: float = 0.10,
+) -> dict:
+    """
+    Compute Bilateral CVA/DVA, FVA, and PFE Horizon Profile (T = 0 ... 10Y) for Workflow 6.3.
+    """
+    horizon = max(float(maturity_years or 10.0), 0.25)
+    n_val = abs(float(notional or 10_000_000.0))
+    sigma = max(float(vol or 0.10), 1e-4)
+    cpty_rec = float(cpty_recovery if cpty_recovery is not None else 0.40)
+    own_rec = float(own_recovery if own_recovery is not None else 0.40)
+    if cpty_rec > 1.0:
+        cpty_rec = cpty_rec / 100.0
+    if own_rec > 1.0:
+        own_rec = own_rec / 100.0
+    cpty_rec = min(max(cpty_rec, 0.0), 0.99)
+    own_rec = min(max(own_rec, 0.0), 0.99)
+
+    base_tenors = [0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0]
+    tenors = [t for t in base_tenors if t <= horizon + 1e-9]
+    if not tenors or abs(tenors[-1] - horizon) > 1e-6:
+        tenors.append(round(horizon, 4))
+
+    z_95 = 1.6448536269514722
+    z_99 = 2.3263478740408408
+    inv_sqrt_2pi = 1.0 / math.sqrt(2.0 * math.pi)
+
+    ee_list: list[float] = []
+    pfe_95_list: list[float] = []
+    pfe_99_list: list[float] = []
+    profile_rows: list[dict] = []
+
+    for t in tenors:
+        amort = max(1.0 - 0.65 * (t / horizon), 0.15)
+        std_t = n_val * sigma * math.sqrt(t) * amort
+        ee_t = std_t * inv_sqrt_2pi
+        pfe95_t = std_t * z_95
+        pfe99_t = std_t * z_99
+        ee_list.append(round(ee_t, 2))
+        pfe_95_list.append(round(pfe95_t, 2))
+        pfe_99_list.append(round(pfe99_t, 2))
+        profile_rows.append({
+            "tenor_years": t,
+            "ee_usd": round(ee_t, 2),
+            "pfe_95_usd": round(pfe95_t, 2),
+            "pfe_99_usd": round(pfe99_t, 2),
+        })
+
+    epe_usd = float(np.mean(ee_list)) if ee_list else 0.0
+    peak_pfe_95 = float(max(pfe_95_list)) if pfe_95_list else 0.0
+    peak_pfe_99 = float(max(pfe_99_list)) if pfe_99_list else 0.0
+
+    synth_trade = FXTrade(
+        pair="IRS_PORTFOLIO",
+        notional_usd=n_val,
+        maturity_days=int(round(horizon * 365)),
+        mtm=epe_usd,
+        collateral=0.0,
+        counterparty_name="Counterparty",
+        counterparty_rating="BBB",
+        carry_spread_bps=0.0,
+    )
+    bilateral = calc_bilateral_xva_trade(
+        trade=synth_trade,
+        cpty_cds_spread_bps=float(cpty_cds_spread_bps or 120.0),
+        own_cds_spread_bps=float(own_cds_spread_bps or 60.0),
+        cpty_recovery=cpty_rec,
+        own_recovery=own_rec,
+    )
+
+    lambda_cpty = bilateral["hazard_rate_cpty"]
+    lambda_own = bilateral["hazard_rate_own"]
+    cva_usd = float(bilateral["cva_usd"])
+    dva_usd = max(
+        0.0,
+        (1.0 - own_rec) * epe_usd * (1.0 - math.exp(-lambda_own * horizon)),
+    )
+    net_cva_usd = cva_usd - dva_usd
+
+    funding_spread = max(float(funding_spread_bps or 80.0), 0.0) / 10_000.0
+    fva_usd = funding_spread * epe_usd * horizon
+
+    return {
+        "tenors": tenors,
+        "ee": ee_list,
+        "pfe_95": pfe_95_list,
+        "pfe_99": pfe_99_list,
+        "epe_usd": round(epe_usd, 2),
+        "peak_pfe": round(peak_pfe_95, 2),
+        "peak_pfe_95": round(peak_pfe_95, 2),
+        "peak_pfe_99": round(peak_pfe_99, 2),
+        "cva_usd": round(cva_usd, 2),
+        "unilateral_cva": round(cva_usd, 2),
+        "dva_usd": round(dva_usd, 2),
+        "bilateral_cva": round(net_cva_usd, 2),
+        "net_cva_usd": round(net_cva_usd, 2),
+        "fva_usd": round(fva_usd, 2),
+        "hazard_rate_cpty": lambda_cpty,
+        "hazard_rate_own": lambda_own,
+        "profile": profile_rows,
+    }

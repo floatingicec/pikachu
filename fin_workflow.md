@@ -1,7 +1,7 @@
 # 📈 Pikachu Platform — Financial Professional Market Analysis Workflows
 
-> **Document Version**: 2.5  
-> **Last Updated**: 2026-08-15  
+> **Document Version**: 2.7  
+> **Last Updated**: 2026-10-24  
 > **Scope**: Dedicated financial practitioner workflow guide for **Quantitative Portfolio Managers, Macro Strategists, and Derivatives Structurers**. Contains institutional use cases across Macro Political Cycles, FX Volatility Smiles, Taylor Rules, Cross-Asset Microstructure, Exotic Barrier Pricing, Systematic Strangle Delta-Hedging, Portfolio Backtesting, and Stress Testing.
 >
 > 💡 **For System Testing & UAT Database Workflows**: See [`workflow.md`](file:///u:/PythonN/workflow.md).
@@ -55,6 +55,8 @@
     - [Workflow 8.8: Asian Currency Basket & Intraday Valuation Monitor (CFETS, THB, SGD, TWD Basket Change within 180 Days)](#workflow-88-asian-currency-basket--intraday-valuation-monitor-cfets-thb-sgd-twd-basket-change-within-180-days)
     - [Workflow 8.9: Asian FX Swap Points, Forward Slices & Calendar Roll Alpha Strategy](#workflow-89-asian-fx-swap-points-forward-slices--calendar-roll-alpha-strategy)
     - [Workflow 8.10: Singapore Rates, SORA Term Structure, Cross-Market RV & Trade Structuring Workbench](#workflow-810-singapore-rates-sora-term-structure-cross-market-rv--trade-structuring-workbench)
+    - [Workflow 8.11: Singapore & India Interbank Liquidity, Central Bank Corridors & NDOIS Mispricing](#workflow-811-singapore--india-interbank-liquidity-central-bank-corridors--ndois-mispricing)
+    - [Workflow 8.11: Singapore & India Interbank Liquidity, Central Bank Corridors & NDOIS Mispricing](#workflow-811-singapore--india-interbank-liquidity-central-bank-corridors--ndois-mispricing)
 
 ---
 
@@ -131,13 +133,15 @@
 
 ##### 3. Step-by-Step Dashboard Navigation & Actions
 1. Navigate to **Event Study Analyzer** (`/event-study`).
-2. Set **Asset Class** to `Equities`, then select **Ticker** $\rightarrow$ `SPX`.
+2. Set **Asset Class** to `Equities`, `Rates`, or `FX`, then select **Ticker** (e.g. `SPX`, `NDX`, `US10Y`, `USDJPY`, or `DXY`).
 3. Set **Trigger Event Type** $\rightarrow$ `Custom Event Dates`.
-4. In the **Custom Dates** box, enter: `2022-11-08, 2018-11-06, 2014-11-04, 2010-11-02, 2006-11-07`.
-5. Set **Holding Horizon (Months)** to `3` ($90$ days) and **Direction** to `Long`.
-6. Click **🚀 Run Vector Backtest** (`id='ev-run-btn'`).
-7. Repeat for Rates (`US10Y`) and FX (`USDJPY`, `DXY`) to evaluate cross-asset correlation.
-8. (Cross-Tab Verification): Navigate to **Seasonality Scanner** (`/seasonality`), select `SPX Index`, toggle **Multi-Year Overlay**, and filter years to Midterm years ($2022, 2018, 2014, 2010$) to inspect seasonality paths from September to December.
+4. In the **Custom Dates** box, enter historical election anchors: `2022-11-08, 2018-11-06, 2014-11-04, 2010-11-02, 2006-11-07`.
+5. Set **Pre-Event Lookback Window** (`id='ev-pre-days'`) to `90` calendar days (`63` trading days) and **Holding Horizon** to `90` days (`Long` or `Short`).
+6. Click **🚀 Run Event Study Analysis** (`id='ev-run-btn'`).
+7. Review the **Symmetric Trajectory Fan Chart**:
+   - Spans $[-63, +63]$ trading days normalized to $T_0 = 0.0\%$.
+   - Renders individual historical cycle paths, the bold **Median Trajectory**, and the shaded **Interquartile Range ($Q_{25}\text{–}Q_{75}$)** dispersion band.
+8. Repeat for US Dollar Index (`DXY`) and 10Y Yields (`US10Y`) to evaluate cross-asset correlation and policy pricing lead-lag.
 
 ##### 4. Quantitative Formulation & Engine Contract
 - **Cumulative Trajectory Normalized to $T_0$**:
@@ -183,10 +187,18 @@
 ##### 3. Step-by-Step Dashboard Navigation & Actions
 1. Navigate to **FX Volatility** (`/fxvol`).
 2. Select **Pair** $\rightarrow$ `USDJPY`, **Tenor** $\rightarrow$ `1M`.
-3. Inspect the **Volatility Smile & Surface** card: verify whether 25-Delta Risk Reversal has inverted (puts becoming more expensive than calls due to intervention fear).
-4. Navigate to **Cross-Asset Correlation** (`/cross-asset`), set Asset 1 $\rightarrow$ `USDJPY`, Asset 2 $\rightarrow$ `US10Y`, and review rolling 20-day correlation breakdown (intervention breaks the yield-differential anchor).
-5. Navigate to **Event Study Analyzer** (`/event-study`), select `USDJPY`, and enter known intervention dates (`2024-04-29, 2024-05-01, 2024-07-11`).
-6. Inspect the post-intervention carry decay and mean-reversion timeline ($T+5$ to $T+20$ days).
+3. Scroll down to the dedicated **Central Bank FX Intervention & Smile Shock Detector (Workflow 1.2)** section.
+4. Click **⚡ Detect Central Bank FX Intervention & Smile Shock** (`id='fxv-intervention-btn'`).
+5. Review the **Intervention Candidate Table** (`id='fxv-intervention-table'`):
+   - Filters dates with composite signal score $\text{Score}_t \ge 2$ based on:
+     - Volume Z-Score $Z_{\text{Vol}} > +2.5$
+     - 1-Day Price Drop $\Delta S_t / S_{t-1} \le -1.50\%$
+     - 5-Day Momentum Z-Score $Z_{\text{Mom}} \le -2.0$
+   - Displays candidate date, spot return %, volume Z-score, momentum Z-score, and composite intervention score.
+6. Inspect the **ATM Vol vs 25D Risk Reversal Skew Inversion Chart** (`id='fxv-intervention-chart'`):
+   - Overlays Spot Price with 1M ATM Volatility and 25D Risk Reversal skew shifts ($-\text{RR}_{25D}$).
+   - Highlights dates where risk reversal inversions coincided with spot drops.
+7. (Cross-Tab Verification): Open **Event Study Analyzer** (`/event-study`), select `USDJPY`, and enter detected candidate dates to track post-intervention carry decay and mean-reversion trajectories.
 
 ##### 4. Quantitative Formulation & Engine Contract
 - **Intervention Signal Scoring**:
@@ -216,11 +228,18 @@
 | Rates OIS | 1M / 1Y OIS Swap Fixings | `OIS_SWAPS` | `curve_objects` | `ir_curves`, `ir_swaps` |
 
 ##### 2. Input Parameters & Analytical Setup
-- **Dataset Contract**: `macro.taylor.inputs.latest_all` across 19 global economies.
-- **Taylor Rule Parameters**:
-  - Balanced Model: $\alpha = 0.5, \beta = 0.5, \pi^* = 2.0\%$
-  - Hawk Model: $\alpha = 1.0, \ beta = 0.2, \pi^* = 2.0\%$
-  - Inertial Model: $\rho = 0.8$ (Smoothing factor: $i_t = \rho i_{t-1} + (1-\rho) i_t^*$)
+- **Dataset Contract**: `macro.taylor.inputs.latest_all` across 19 global economies plus Eurozone (`EZ`).
+- **Taylor Rule Specifications (7 Supported Variants)**:
+  1. **Classic (1993)**: $\alpha = 0.5, \beta = 0.5, \pi^* = 2.0\%, r^* = 2.0\%$
+  2. **Modified**: $\alpha = 0.5, \beta = 1.0$ (stronger output gap sensitivity)
+  3. **Balanced**: $\alpha = 0.5, \beta = 0.5$ (symmetric target weights)
+  4. **Inertial**: Smoothing parameter $\rho = 0.8$ ($i_t = \rho i_{t-1} + (1-\rho) i_t^*$)
+  5. **Forward-Looking**: $\alpha = 0.75, \beta = 0.5$ (heavy inflation foresight weight)
+  6. **Open Economy**: $\alpha = 0.5, \beta = 0.5$ with Real Effective Exchange Rate (REER) external adjustment
+  7. **Asymmetric**: Non-linear inflation response ($1.5\times$ inflation penalty when $\pi > \pi^*$)
+- **Standardized Policy Gap Convention**:
+  $$\text{gap\_bps} = (i_{\text{prescribed}} - i_{\text{actual}}) \times 100$$
+  *(Positive gap = Central bank is behind the curve / under-tightening; Negative gap = Policy is overly restrictive).*
 
 ##### 3. Step-by-Step Dashboard Navigation & Actions
 1. Navigate to **Central Bank Policy** (`/cb-policy`).
@@ -347,14 +366,49 @@ where $r^*$ is the Laubach-Williams / Holston-Laubach-Williams neutral real rate
 #### Workflow 3.1: Multi-Asset DeMark Sequential / Combo Trend Exhaustion
 
 > [!NOTE]
-> **PM Objective / Question**: *"Which G10 FX pairs, sovereign bond futures, and equity indices have completed TD Setup 9 or TD Countdown 13 exhaustion signals, signaling imminent trend exhaustion?"*
+> **PM Objective / Question**: *"Which G10 FX pairs, sovereign bond yields, and cross-asset benchmarks have completed TD Setup 9 or TD Countdown 13 exhaustion signals, signaling imminent trend exhaustion and mean-reversion opportunities on daily or weekly charts?"*
 
-##### 1. Step-by-Step Dashboard Navigation & Actions
-1. Navigate to **DeMark Exhaustion Scanner** (`/demark`).
-2. Select Universe $\rightarrow$ `G10 FX & Global Equities`.
-3. Set Timeframe $\rightarrow$ `Daily` (or `Weekly`).
-4. Click **Run DeMark Scan**: Filter the results table for instruments with `Setup Status = Completed 9` or `Countdown Status = 13`.
-5. Review the candlestick chart showing TD Setup bars (1–9) and Countdown markers (1–13) with TD Stop Loss and TD Risk levels.
+##### 1. Target Assets & Canonical Symbology
+| Asset Class | Instrument Name | Display Ticker | Canonical Storage Symbol | DAO Dataset / Table |
+| :--- | :--- | :--- | :--- | :--- |
+| FX G10 | Major G10 Pairs (USD/JPY, EUR/USD, etc.) | `USDJPY`, `EURUSD` | `USDJPY Curncy`, `EURUSD Curncy` | `daily_prices` |
+| Commodities | Gold Spot | `XAUUSD` | `XAUUSD Curncy` | `daily_prices` |
+| Equities | S&P 500 Index | `SPX` | `SPX Index` | `daily_prices` |
+| Rates | US 10-Year Benchmark Yield | `US10Y` | `USGG10YR Index` | `daily_prices` |
+| Commodities | WTI Crude Oil Front Month | `CL1` | `CL1 Comdty` | `daily_prices` |
+
+##### 2. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **DeMark Exhaustion Indicators** (`/demark`).
+2. Select **Timeframe** (`id='demark-timeframe'`) $\rightarrow$ `Daily` or `Weekly` (automatic weekly resampling via DAO).
+3. Review the **Multi-Asset DeMark Exhaustion Summary Table**:
+   - Monitored assets include: `USDJPY`, `EURUSD`, `GBPUSD`, `AUDUSD`, `USDCAD`, `USDCHF`, `NZDUSD`, `EURGBP`, `EURJPY`, plus Macro Benchmarks `XAUUSD` (Gold), `SPX Index` (S&P 500), `USGG10YR Index` (10Y Yield), and `CL1 Comdty` (WTI Crude Oil).
+   - Displays Setup Status (`Setup 9 Completed` / `In Progress`), Countdown Status (`Countdown 13 Completed` / count), `TD Stop Loss`, and `TD Risk` levels.
+   - **Zero-Mock Enforcement**: Initial load queries live market history directly from `UnifiedDAO`; if data is offline, signals `DataStatus.UNAVAILABLE` with an actionable alert rather than synthesizing pseudo-random walk data.
+4. Click on an alert asset (e.g. `USDJPY` reaching Bearish Countdown 13 at 161.80):
+   - Inspect the interactive candlestick chart with numbered DeMark annotations (1–9 Setup, 1–13 Countdown).
+   - Note the **TD Stop Loss Level** (calculated off the highest high of the Countdown phase).
+5. Cross-examine with **CFTC COT Positioning** (`/cftc`): Verify if the DeMark 13 coincides with extreme speculative long positioning (Workflow 2.1).
+6. If confirmed, stage a mean-reversion trade in **Trade Scanner** (`/trade-scanner`).
+
+--- | :--- | :--- | :--- | :--- |
+| FX G10 | Major G10 Pairs (USD/JPY, EUR/USD, etc.) | `USDJPY`, `EURUSD` | `USDJPY Curncy`, `EURUSD Curncy` | `daily_prices` |
+| Commodities | Gold Spot | `XAUUSD` | `XAUUSD Curncy` | `daily_prices` |
+| Equities | S&P 500 Index | `SPX` | `SPX Index` | `daily_prices` |
+| Rates | US 10-Year Benchmark Yield | `US10Y` | `USGG10YR Index` | `daily_prices` |
+| Commodities | WTI Crude Oil Front Month | `CL1` | `CL1 Comdty` | `daily_prices` |
+
+##### 2. Step-by-Step Dashboard Navigation & Actions
+1. Navigate to **DeMark Exhaustion Indicators** (`/demark`).
+2. Select **Timeframe** (`id='demark-timeframe'`) $\rightarrow$ `Daily` or `Weekly` (automatic weekly resampling via DAO).
+3. Review the **Multi-Asset DeMark Exhaustion Summary Table**:
+   - Monitored assets include: `USDJPY`, `EURUSD`, `GBPUSD`, `AUDUSD`, `USDCAD`, `USDCHF`, `NZDUSD`, `EURGBP`, `EURJPY`, plus Macro Benchmarks `XAUUSD` (Gold), `SPX Index` (S&P 500), `USGG10YR Index` (10Y Yield), and `CL1 Comdty` (WTI Crude Oil).
+   - Displays Setup Status (`Setup 9 Completed` / `In Progress`), Countdown Status (`Countdown 13 Completed` / count), `TD Stop Loss`, and `TD Risk` levels.
+   - **Zero-Mock Enforcement**: Initial load queries live market history directly from `UnifiedDAO`; if data is offline, signals `DataStatus.UNAVAILABLE` with an actionable alert rather than synthesizing pseudo-random walk data.
+4. Click on an alert asset (e.g. `USDJPY` reaching Bearish Countdown 13 at 161.80):
+   - Inspect the interactive candlestick chart with numbered DeMark annotations (1–9 Setup, 1–13 Countdown).
+   - Note the **TD Stop Loss Level** (calculated off the highest high of the Countdown phase).
+5. Cross-examine with **CFTC COT Positioning** (`/cftc`): Verify if the DeMark 13 coincides with extreme speculative long positioning (Workflow 2.1).
+6. If confirmed, stage a mean-reversion trade in **Trade Scanner** (`/trade-scanner`).
 
 ---
 
@@ -405,18 +459,25 @@ where $r^*$ is the Laubach-Williams / Holston-Laubach-Williams neutral real rate
 | Discount Curves | USD SOFR & CNH Curves | `SOFR / CNH` | `curve_objects` | `ir_curves` |
 
 ##### 2. Step-by-Step Dashboard Navigation & Actions
-1. Navigate to **QuantLib Pricer** (`/quantlib`).
-2. Select **Asset Class** $\rightarrow$ `FX`, **Option Type** $\rightarrow$ `Double No-Touch (DNT)`.
+1. Navigate to **QuantLib Pricer** (`/quantlib`) $\rightarrow$ **Options Pricer** sub-tab.
+2. Under **Option Type** (`id='ql-opt-type'`), select from:
+   - `Double No-Touch (DNT)` (`value='dnt'`)
+   - `Up & Out Call` (`value='uo_call'`)
+   - `Down & Out Put` (`value='do_put'`)
+   - Standard `Call` or `Put`
 3. Configure Parameters:
-   - Underlying: `USDCNH` (Spot Reference: `7.1550`)
-   - Lower Barrier ($L$): `7.0500`
-   - Upper Barrier ($U$): `7.2600`
-   - Tenor: `3M` ($90$ days)
-   - Notional: `$10,000,000`
-   - Domestic / Foreign Curve: `USD_SOFR` / `CNH_OIS`
-4. Click **⚡ Price Exotic Option** (`id='ql-price-btn'`).
-5. Review the pricing breakdown: Fair Premium (%), Notional USD Value, Delta ($\Delta$), Gamma ($\Gamma$), Vega ($\mathcal{V}$), Theta ($\Theta$).
-6. Navigate to **Trade Expression** (`/trade-expression`) to compare the DNT payoff against an equivalent vanilla short strangle or iron condor.
+   - Underlying: Select Currency or Pair (supported curves include `USD`, `EUR`, `GBP`, `JPY`, `KRW`, `CNH`)
+   - Spot: Reference spot price (e.g. `7.1550` for USD/CNH)
+   - Lower Barrier ($L$) (`id='ql-opt-lower-barrier'`): e.g. `7.0500`
+   - Upper Barrier ($U$) (`id='ql-opt-upper-barrier'`): e.g. `7.2600`
+   - Tenor: `3M` ($0.25$ years)
+   - Notional ($) (`id='ql-opt-notional'`): `$10,000,000`
+4. Click **⚡ Price Option** (`id='ql-opt-run-btn'`).
+5. Review the quantitative pricing output:
+   - Fair Premium (%) & Notional USD Value ($)
+   - Analytical Greeks via finite-difference bumps: Delta ($\Delta$), Gamma ($\Gamma$), Vega ($\mathcal{V}$), Theta ($\Theta$)
+   - Interactive Spot Sweep Payoff & NPV profile between $L$ and $U$
+6. (Continuous Monitoring in FX Vol): In **FX Volatility** (`/fxvol`), exotic DNT structures are evaluated via continuous QuantLib barrier engines (`price_dnt_option`) rather than terminal-only approximations.
 
 ##### 3. Quantitative Formulation
 $$\text{DNT Price} = \frac{\text{DoubleKnockOutCall}(K_1) - \text{DoubleKnockOutCall}(K_2)}{\epsilon}$$
@@ -433,12 +494,18 @@ where $K_1 = 0.5 \times L, K_2 = K_1 + 0.0001$, solved via QuantLib's `AnalyticD
 1. Navigate to **Curve Hub** (`/curve-hub`).
 2. Select **Currency** $\rightarrow$ `USD`, **Curve Family** $\rightarrow$ `SOFR_OIS`.
 3. Inspect the bootstrapped Zero-Coupon Curve, Forward Rate Curve, and Discount Factor Curve.
-4. Navigate to **Rates Analytics** (`/rates`), select **Pricer Mode** $\rightarrow$ `Interest Rate Swap (IRS)`.
-5. Enter: Notional `$50,000,000`, Fixed Rate `4.25%`, Tenor `10Y`, Pay/Receive `Receiver`.
-6. Click **Price Swap**: Inspect PV ($), Net DV01 ($/\text{bp}$), and Par Swap Rate.
+4. Navigate to **Rates Analytics** (`/rates`), select **Vanilla IRS** sub-tab (`tab-irs`).
+5. Configure swap parameters:
+   - Currency: `USD`, `EUR`, `GBP`, `JPY`
+   - Fixed Rate: e.g. `4.25%`, Tenor: `10Y`, Notional: `$50,000,000`
+   - Direction (`id='irs-pay-receive'`): Select `Pay Fixed (Payer)` or `Receive Fixed (Receiver)`
+6. Click **Price Swap**:
+   - Inspect PV ($), Net DV01 ($/\text{bp}$), and Par Swap Rate.
+   - Payer/Receiver direction is passed directly into `SwapPricer.price_vanilla_swap(payer=...)`.
    - **Discounted Annuity DV01**: Calculated via ISDA semi-annual discounted annuity formula:
      $$\text{DV01} = \text{Notional} \times 10^{-4} \times \sum_{i=1}^{2M} \frac{0.5}{\left(1 + \frac{y}{2}\right)^i}$$
      ensuring exact precision matching Bloomberg SWPM and QuantLib benchmarks.
+
 
 ---
 
@@ -489,23 +556,21 @@ where $K_1 = 0.5 \times L, K_2 = K_1 + 0.0001$, solved via QuantLib's `AnalyticD
   - **Execution Slippage**: $0.5\text{ bps}$ per spot hedge rebalance trade.
 
 ##### 3. Step-by-Step Dashboard Navigation & Actions
-1. Navigate to **Vol Lab** (`/vol-lab`).
-2. Select **Structure Type** $\rightarrow$ `Strangle`, **Delta Strike** $\rightarrow$ `35D`, **Pair** $\rightarrow$ `USDJPY`.
-3. Set **Backtest Lookback** $\rightarrow$ `1 Week Ago`, **Initial Tenor** $\rightarrow$ `1W`.
-4. In the **Delta-Hedging Engine Configuration**:
-   - Leg 1: Select `Rebalance: Daily Tokyo Fix (BFIX 3pm)`
-   - Leg 2: Select `Rebalance: 4-Hour Rolling Intraday`
-   - Set **Transaction Cost**: `0.5 bps`.
-5. Click **⚡ Run Delta-Hedging Simulation** (`id='vl-run-hedge-btn'`).
-6. Review the **Cumulative PnL Trajectory Chart**:
-   - Blue Trace: Daily Tokyo Fix Rebalancing PnL
-   - Green Trace: 4-Hour Intraday Rebalancing PnL
-   - Gray Dashed Trace: Unhedged Short Strangle PnL
-7. Inspect the **PnL Component Attribution Table**:
-   - Theta Decay Collected ($+$)
-   - Realized Gamma Loss ($-$)
-   - Cumulative Slippage / Transaction Costs ($-$)
-   - Final Net PnL ($)
+1. Navigate to **Seasonality Scanner** (`/seasonality`).
+2. In the **Universe Preset** dropdown, select `G10_FX` or `COMMODITIES`.
+3. Set **Lookback Horizon (Years)** (`#seas-wb-years`) $\rightarrow$ slider extends up to `10 Years` (marks: 1Y, 3Y, 5Y, 10Y).
+4. Set **Holding Period Window** $\rightarrow$ `10 Days` to `30 Days`.
+5. Set **Minimum Historical Win Rate** $\rightarrow$ `75%`.
+6. Click **⚡ Run Full-Universe Seasonality Scan** (`id='seas-wb-run-btn'`).
+7. Inspect the **Top Seasonal Opportunities Blotter**:
+   - Switch between **Active Signals** and **Upcoming Signals** sub-tabs.
+   - Both `Long` and `Short` seasonal windows are scanned and evaluated without early loop termination.
+   - Review Win Rate (%), Sharpe ratio, Average Return (%), and Max Drawdown (%).
+8. Inspect the **Single-Asset Seasonality Deep-Dive** (`#seas-single-ticker`, `#seas-single-btn`):
+   - Enter ticker (e.g. `AUDNZD Curncy`, `SPX Index`, `CL1 Comdty`).
+   - Renders the **Day-of-Year (DOY) Normalized Path Overlay Chart** across historical years.
+   - Renders the **Year $\times$ Month Return Heatmap** and **Monthly Win-Rate Table** (identifying structurally positive months vs negative months).
+9. Navigate to **Strategy Backtester** (`/backtest`), select **📅 Seasonality Calendar Walk-Forward (Workflow 8.7)** in strategy options, and run systematic walk-forward execution.
 
 ##### 4. Quantitative Formulation
 $$\text{Total Realized PnL} = \underbrace{\Pi_{\text{premium}}}_{\text{Initial Premium Collected}} - \underbrace{\Pi_T(S_T)}_{\text{Option Payoff at Expiry}} + \underbrace{\sum_{k=0}^{M-1} \Delta_{t_k} (S_{t_{k+1}} - S_{t_k})}_{\text{Realized Spot Hedge PnL}} - \underbrace{\sum_{k=0}^{M-1} c \cdot |\Delta_{t_{k+1}} - \Delta_{t_k}| \cdot S_{t_k}}_{\text{Cumulative Transaction Costs}}$$
@@ -617,14 +682,21 @@ where $\Delta_{t_k} = -\left( \frac{\partial C(S_{t_k})}{\partial S} + \frac{\pa
    - Set **Currency** $\rightarrow$ `KRW` (or `JPY`, `EUR`), select **Primary Curve** $\rightarrow$ `KRW_CD91_IRS` and **Collateral / Discount Curve** $\rightarrow$ `USD_SOFR`.
    - Inspect the bootstrapped IRS zero rates and forward curve profiles.
 2. Navigate to **Rates RV Scanner** (`/rates-rv`):
-   - Switch tab to **Cross-Currency Basis & FX Implied Curve** (`/rates-rv#xccy-basis`).
-   - Select Base Pair: `USD/KRW` (or `USD/JPY`, `EUR/USD`), Segment Tenor: `3M`, Max Tenor: `1Y`.
-   - Review the **Cross-Currency Implied Basis Term Structure Table**:
-     - Row 1: Spot 3M ($0\times 3\text{M}$)
-     - Row 2: 3M Forward 3M ($3\times 6\text{M}$)
-     - Row 3: 6M Forward 3M ($6\times 9\text{M}$)
-     - Row 4: 9M Forward 3M ($9\times 12\text{M}$)
-     - Columns: `Forward IRS (%)`, `FX Implied Rate (%)`, `USD Fwd Rate (%)`, `Implied Basis (bps)`, `60D Historical Z-Score`.
+   - Locate the dedicated **Cross-Currency Basis & FX Implied Curve ($0\times 3\text{M}\dots 9\times 12\text{M}$)** section.
+   - Select **Currency Pair** (`id='rrv-xccy-pair'`): `USDKRW` (default), `USDJPY`, `EURUSD`, `USDTWD`, or `USDINR`.
+   - Click **🚀 Compute XCCY Basis Matrix** (`id='rrv-xccy-btn'`).
+   - Review the **Cross-Currency Forward Basis Matrix Table** (`id='rrv-xccy-table'`):
+     - Segment 1: Spot 3M ($0\times 3\text{M}$, Days 0–91)
+     - Segment 2: 3M Forward 3M ($3\times 6\text{M}$, Days 91–182)
+     - Segment 3: 6M Forward 3M ($6\times 9\text{M}$, Days 182–273)
+     - Segment 4: 9M Forward 3M ($9\times 12\text{M}$, Days 273–365)
+     - Displays `Forward IRS (%)`, `FX Implied Rate (%)`, `USD Fwd Rate (%)`, `Implied Basis (bps)`, and `60D Historical Z-Score`.
+   - Inspect Visual Charts:
+     - **Forward Curve Overlay Chart** (`id='rrv-xccy-curve-chart'`): Overlays Forward IRS vs FX Implied Curve across the 4 quarters.
+     - **4-Bar Basis Spectrum Chart** (`id='rrv-xccy-spectrum-chart'`): Displays basis magnitude per forward quarter with color coding.
+   - Review Summary Metrics:
+     - **Forward Basis Slope**: $\Delta\text{Slope}_{\text{Fwd}} = \text{Basis}_{9\times 12\text{M}} - \text{Basis}_{0\times 3\text{M}}$ (bps)
+     - **Quarterly Butterfly Curvature**: $2 \times \text{Basis}_{3\times 6\text{M}} - (\text{Basis}_{0\times 3\text{M}} + \text{Basis}_{6\times 9\text{M}})$ (bps)
 3. Analyze USD Liquidity & Inflow Pressures in **Korea Market Flows** (`/korea-flows`) / Cross-Asset Views:
    - Cross-examine foreign flow z-scores and forward points momentum to verify if basis dislocation is flow-driven or policy-driven.
 4. Execute Valuation & Risk Hedge in **Rates Analytics** (`/rates`):
@@ -671,18 +743,23 @@ where $\Delta_{t_k} = -\left( \frac{\partial C(S_{t_k})}{\partial S} + \frac{\pa
 | Equity Option | `SPX 3M 5800 Call` | Long Vanilla Call | `$5,000,000` | `hold_to_expiry` | `0 days` |
 
 ##### 2. Step-by-Step Dashboard Navigation & Actions
-1. Navigate to **Portfolio Backtester** (`/backtest`).
-2. Add Trade 1: Type `FX Outright`, Symbol `USDCNH Curncy`, Entry Date `2024-01-02`, Expiry `2024-02-02`, Notional `$10,000,000`, Roll Policy `auto_roll`, Roll Days `3`, Slippage `1.0 bps`. Click **Add Trade**.
-3. Add Trade 2: Type `IRS Swap`, Fixed Rate `4.10%`, Tenor `10Y`, Notional `$25,000,000`. Click **Add Trade**.
-4. Add Trade 3: Type `Option`, Underlying `SPX`, Strike `5800`, Tenor `90D`. Click **Add Trade**.
-5. Set Global Backtest Window: Start `2024-01-02` to `2026-08-01`.
-6. Click **🚀 Run Portfolio Backtest** (`id='pb-run-btn'`).
-7. Review the **Portfolio Performance Summary**:
+1. Navigate to **Multi-Strategy Backtesting** (`/backtest`).
+2. Scroll to the **Multi-Asset Portfolio Backtester (Auto-Roll & 4-Way Attribution)** section.
+3. Review or customize the multi-asset trade table (`#pb-trades-store`):
+   - Trade 1: FX Outright `USDCNH Curncy`, Notional `$10,000,000`, Roll Policy `auto_roll` (auto-rolls 3 days before maturity).
+   - Trade 2: IRS Swap `USOSFR10 Curncy`, Notional `$25,000,000`, Fixed Rate `4.10%`, `constant_maturity` rolling.
+   - Trade 3: Equity Option `SPX Index` 5800 Call, Notional `$5,000,000`, `hold_to_expiry`.
+4. Click **🚀 Run Portfolio Backtest** (`id='pb-run-btn'`).
+5. Review the **Portfolio Performance Summary KPIs**:
    - Total PnL ($)
    - Annualized Return (%)
    - Sharpe Ratio / Sortino Ratio
    - Maximum Drawdown (%)
-   - Monthly PnL Heatmap
+6. Review the **4-Way Taylor Series PnL Attribution Stacked Bar Chart**:
+   - Decomposes daily and cumulative returns into `Spot`, `Carry`, `Curve Shift`, `Roll`, and `Residual`.
+7. Inspect the **Monthly PnL Heatmap**:
+   - Year $\times$ Month matrix showing month-by-month dollar PnL and return percentages.
+
 
 ---
 
@@ -732,23 +809,24 @@ $$\Delta \text{PnL}_t = \text{PnL}_{\text{Spot}} + \text{PnL}_{\text{Carry}} + \
 - **Pricing Reference**: QuantLib `AnalyticDoubleBarrierEngine` with Vanna-Volga calibrated surfaces.
 
 ##### 3. Step-by-Step Dashboard Navigation & Actions
-1. Navigate to **Options Backtest / QuantLib** (`/backtest` or `/quantlib`).
-2. Select **Backtest Engine** $\rightarrow$ `Exotic DNT Barrier Matrix`.
-3. Set **Underlying Asset** $\rightarrow$ `AUDNZD Curncy`, **Tenor** $\rightarrow$ `1M` ($30$ days).
-4. In the **Barrier Range Grid Configuration**:
-   - Check ranges: `[-1.0%, +1.0%]`, `[-1.5%, +1.5%]`, `[-2.0%, +2.0%]`, `[-2.5%, +2.5%]`, `[-1.5%, +2.0%]`, `[-2.0%, +1.5%]`.
-   - Set **Monitoring Mode**: `Intraday High/Low (Daily Bars)`.
-   - Set **Historical Lookback**: `5 Years` (or custom date range `2021-01-01` to `2026-08-01`).
-5. Click **⚡ Run DNT Barrier Backtest & Knockout Matrix** (`id='dnt-backtest-btn'`).
-6. Review the **Empirical Survival vs Knockout Summary Matrix**:
-   - Survival (Hit) Rate (%)
-   - Upper Knockout Rate (%) vs Lower Knockout Rate (%)
-   - Average Days Elapsed Before Knockout
-   - Median Days to Knockout
-   - Theoretical QuantLib Implied Fair Value (%) vs Empirical Realized Win Rate (%)
-7. Inspect the **Visual Charts**:
-   - **Knockout Day Distribution Histogram**: Displays on which day of the 1-month lifecycle options get stopped out (typically front-loaded on days 3–8 during momentum breaks).
-   - **Historical Corridor Tunnel Plot**: Interactive AUD/NZD spot trace overlaid with rolling upper and lower barriers, color-coded by survival (green) vs knockout (red).
+1. Navigate to **Multi-Strategy Backtesting** (`/backtest`).
+2. Scroll to the dedicated **AUD/NZD 1-Month Double No-Touch (DNT) Barrier Historical Backtest & Knockout Rate Matrix (Workflow 5.3)** workbench.
+3. Configure simulation parameters:
+   - **Currency Pair** (`id='dnt-pair-select'`): `AUDNZD Curncy` (default)
+   - **Tenor (Days)** (`id='dnt-tenor-days'`): `30` calendar days (21 trading days)
+   - **Barrier Monitoring Mode** (`id='dnt-monitor-mode'`): `Intraday High/Low (Daily Bars)` (`intraday_hl`) or `Close Only` (`close`)
+4. Click **⚡ Run DNT Barrier Backtest & Knockout Matrix** (`id='dnt-backtest-btn'`).
+5. Review the **Empirical Survival vs Knockout Rate Matrix Table**:
+   - Evaluates 6 standard corridors: `[-1.0%, +1.0%]`, `[-1.5%, +1.5%]`, `[-2.0%, +2.0%]`, `[-2.5%, +2.5%]`, and asymmetric corridors `[-1.5%, +2.0%]`, `[-2.0%, +1.5%]`.
+   - Metrics per corridor:
+     - `Survival Rate (%)`: % of 1-month paths where spot stayed entirely within $[L, U]$
+     - `Upper KO Rate (%)` & `Lower KO Rate (%)`: directional breakdown of knockout breaches
+     - `Avg Days to KO` & `Median Days to KO`: timing of first-passage breach
+     - `QuantLib Implied Fair (%)`: theoretical no-arbitrage DNT price from `AnalyticDoubleBarrierEngine`
+     - `Edge (%)`: empirical survival rate minus QuantLib fair price ($>0$ indicates systematic short-vol premium edge)
+6. Inspect Visual Output Charts:
+   - **Knockout Day Distribution Histogram**: Bar chart showing frequency of knockout breaches by day elapsed (days 1 to 21).
+   - **Historical Corridor Tunnel Plot**: Continuous price series overlaid with rolling lower ($L$) and upper ($U$) barriers, color-coded by survival (green) vs knockout (red).
 
 ##### 4. Quantitative Formulation & Barrier Knockout Logic
 For each historical trading day $t_0 \in [1, N]$, with spot $S_{t_0}$:
@@ -814,9 +892,18 @@ For each historical trading day $t_0 \in [1, N]$, with spot $S_{t_0}$:
 
 ##### 1. Step-by-Step Dashboard Navigation & Actions
 1. Navigate to **Monte Carlo Engine** (`/monte-carlo`).
-2. Select Simulation Method $\rightarrow$ `Student-t Copula (Fat-Tailed)`.
-3. Set Number of Paths $\rightarrow$ `10,000`, Horizon $\rightarrow$ `10 Days`.
-4. Click **Run Monte Carlo Simulation**: Inspect the portfolio return distribution histogram, 95% VaR ($), 99% VaR ($), and Expected Shortfall ($).
+2. Under **Simulation Method** (`id='mc-pr-method'`), select:
+   - `Student-t Copula (Fat-Tailed)` (degrees of freedom $\nu = 5$, captures heavy tail risk and simultaneous joint drawdowns)
+   - Or standard `Multivariate Gaussian` / `Historical Bootstrap`
+3. Under **Holding Horizon** (`id='mc-pr-horizon'`), select `10 Days` (slider includes marks at 10, 21, 63, 126, 252, 504 days).
+4. Configure portfolio asset weights (supports custom allocation vectors normalized to 1.0).
+5. Click **⚡ Run Monte Carlo Simulation** (`id='mc-pr-run-btn'`).
+6. Review the **Portfolio Risk KPIs**:
+   - 95% Value-at-Risk: both `%` and Dollar (`$`) VaR
+   - 99% Value-at-Risk: both `%` and Dollar (`$`) VaR
+   - 95% & 99% Expected Shortfall (CVaR): both `%` and Dollar (`$`) amounts
+7. Inspect the **Simulated Return Distribution & Fat-Tail Histogram** with VaR threshold markers.
+
 
 ---
 
@@ -827,8 +914,22 @@ For each historical trading day $t_0 \in [1, N]$, with spot $S_{t_0}$:
 
 ##### 1. Step-by-Step Dashboard Navigation & Actions
 1. Navigate to **XVA Analytics** (`/xva`).
-2. Enter Counterparty Credit Spread (CDS): `120 bps`, Recovery Rate: `40%`.
-3. Click **Compute XVA Profile**: Review the Potential Future Exposure (PFE) profile over time ($T=0$ to $T=10Y$) and unilateral CVA / FVA deduction.
+2. Switch to Sub-tab 3: **CVA & PFE Profile (Workflow 6.3)** (`tab_id="xva-cva-profile"`).
+3. Configure counterparty credit parameters:
+   - **Counterparty CDS Spread (bps)** (`id='xva-cds-spread'`): default `120` bps
+   - **Recovery Rate (%)** (`id='xva-recovery-rate'`): default `40%`
+   - **Portfolio Notional ($)** (`id='xva-profile-notional'`): default `$10,000,000`
+   - **Horizon (Years)** (`id='xva-profile-horizon'`): default `10` Years
+4. Click **⚡ Compute XVA Profile** (`id='xva-compute-profile-btn'`).
+5. Review the **Bilateral XVA KPI Cards**:
+   - Credit Valuation Adjustment (CVA) ($)
+   - Debt Valuation Adjustment (DVA) ($)
+   - Funding Valuation Adjustment (FVA) ($)
+   - Peak Potential Future Exposure (Peak PFE) ($)
+6. Inspect the **Interactive PFE & Expected Exposure Profile Chart**:
+   - Plots Expected Exposure $EE(t)$, 95% PFE $PFE_{95}(t)$, and 99% PFE $PFE_{99}(t)$ across the entire term structure from $T = 0.25$ to $T = 10\text{Y}$.
+   - Shows characteristic interest rate swap diffusion arc peaking at intermediate tenors and pulling to par at maturity.
+
 
 ---
 
@@ -1149,84 +1250,88 @@ For each historical year $y \in \{y_1, \dots, y_K\}$:
 
 ---
 
-#### Workflow 8.8: Asian Currency Basket & Intraday Valuation Monitor (CFETS, THB, SGD, TWD Basket Change within 180 Days)
+#### Workflow 8.8: Asian Currency Basket & Forward Cross RV Monitor (CFETS, SGD, THB, TWD & Custom Baskets)
 
 > [!NOTE]
-> **PM Objective / Question**: *"How do we monitor relative basket valuation, currency strength divergence, and intraday/daily cumulative percentage changes across China (CFETS RMB Index) and key regional trade partners (THB, SGD, TWD) over a rolling 180-day window to identify regional monetary policy decoupling and tactical FX relative-value trade expressions?"*
+> **PM Objective / Question**: *"How do we monitor relative basket valuation, anchor-relative cross rates, and forward term structures across China (CFETS RMB Index) and key regional trade partners (THB, SGD, TWD NEER, Custom Baskets) to identify regional monetary policy decoupling and structure liquid forward relative-value hedge expressions?"*
 
 ##### 1. Strategy Thesis & Macro Rationale
 - **Macro Rationale**:
-  - The **CFETS RMB Index** measures the trade-weighted effective exchange rate of the Renminbi against a basket of 24 currencies. China's export competitiveness and regional supply chain integration closely link the RMB to East Asian trade-partner currencies—specifically the **Thai Baht (USD/THB)**, **Singapore Dollar (USD/SGD)**, and **Taiwan Dollar (USD/TWD)**.
-  - When China eases monetary policy (PBOC cuts RRR or MLF rates) or manages the USD/CNY fixing to prevent depreciation, regional trade competitors experience asymmetric currency pressure.
-  - **S$NEER Tracking**: Singapore's Monetary Authority of Singapore (MAS) conducts policy via the nominal effective exchange rate band (S$NEER), with USD/SGD heavily influenced by CFETS and Asian regional trade weights.
-  - **Export Substitution & High-Tech Supply Chain (TWD)**: Taiwan's semiconductor export cycle creates cyclical co-movement between TWD and RMB/USD. Divergence in TWD performance vs CFETS often flags semiconductor cycle turns or geopolitical risk premia.
-  - **Tourism & Terms-of-Trade Sensitivity (THB)**: Thailand's currency exhibits high beta to Chinese outbound tourism and Asian energy import costs.
-- **Relative Value Trade Construction**:
-  - **CFETS vs Regional Peer Divergence**: A widening valuation spread where CFETS appreciates while peer currencies (THB, TWD) weaken signals relative overvaluation of the RMB against regional trading partners, favoring Long USD/CNH vs Short USD/THB or USD/TWD relative-value expressions.
+  - The Currency Basket Hub (`/cfets`) monitors effective exchange rates across major Asian currency anchors:
+    1. **CFETS RMB Index** (Anchor: `CNY` / `USDCNH`, 24 trade partners)
+    2. **SGD NEER** (Anchor: `SGD` / `USDSGD`, MAS exchange-rate policy band proxy)
+    3. **THB NEER** (Anchor: `THB` / `USDTHB`, Bank of Thailand trade-weighted proxy)
+    4. **TWD NEER** (Anchor: `TWD` / `USDTWD`, CBC export competitiveness proxy)
+    5. **Custom Baskets** (User-defined anchors and constituent weightings)
+  - When regional central banks diverge in monetary policy or FX intervention (e.g. PBOC counter-cyclical fixing, MAS band slope adjustments, or BoT capital management), anchor-relative cross rates ($X_{A/j}$) exhibit distinct valuation misalignments.
+- **Anchor-Relative Cross Triangulation Requirement**:
+  - A persistent point of confusion on FX desks is evaluating constituents solely through USD quotes (e.g., viewing `USDSGD` when analyzing a `THB` basket).
+  - To properly evaluate an anchor basket (e.g. `THB`), each constituent must be modeled as an explicit synthetic cross rate:
+    $$\text{THB/SGD} = \text{THBUSD} \times \text{USDSGD} = \frac{\text{USDSGD}}{\text{USDTHB}}$$
+    $$\text{THB/EUR} = \frac{\text{THBUSD}}{\text{EURUSD}} = \frac{1}{\text{USDTHB} \times \text{EURUSD}}$$
+  - The basket level is then the trade-weighted geometric index of these anchor-relative crosses, not raw USD quote moves.
 
 ##### 2. Target Assets & Canonical Symbology
-| Asset Class | Currency / Index | Display Ticker | Canonical Storage Symbol | Basket Weight / Role | DAO Table |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Currency Index | CFETS RMB Index | `CFETS` | `CFETS Index` / Synthetic | Composite Benchmark (100.0 Base) | `analytics.cfets` / `daily_prices` |
-| G10 / APAC FX | Singapore Dollar | `USDSGD` | `USDSGD Curncy` | CFETS Weight: 3.21% (MAS S$NEER anchor) | `market.daily_prices` |
-| Asian EM FX | Thai Baht | `USDTHB` | `USDTHB Curncy` | CFETS Weight: 2.15% (SE Asian trade beta) | `market.daily_prices` |
-| Asian EM FX | Taiwan Dollar | `USDTWD` | `USDTWD Curncy` | CFETS Weight: 2.37% (Tech / Supply chain proxy) | `market.daily_prices` |
-| Onshore / Offshore | US Dollar / Offshore Yuan | `USDCNH` | `USDCNH Curncy` | Anchor Currency for CFETS Parity | `market.daily_prices` |
+| Benchmark Basket | Anchor Currency | Canonical Anchor Symbol | Primary Constituents & Weights | Interbank Triangulation Example |
+| :--- | :--- | :--- | :--- | :--- |
+| **CFETS RMB** | `CNY` (or `CNH`) | `USDCNH Curncy` | USD (19.8%), EUR (17.5%), JPY (9.2%), SGD (3.2%), TWD (2.4%), THB (2.1%) | `CNY/EUR = CNYUSD / EURUSD` |
+| **SGD NEER** | `SGD` | `USDSGD Curncy` | USD (22.0%), CNH (18.0%), MYR (15.0%), EUR (12.0%), JPY (10.0%), THB (6.0%) | `SGD/THB = SGDUSD * USDTHB` |
+| **THB NEER** | `THB` | `USDTHB Curncy` | CNH (22.0%), USD (20.0%), JPY (14.0%), EUR (11.0%), SGD (8.0%), MYR (7.0%) | `THB/SGD = THBUSD * USDSGD` |
+| **TWD NEER** | `TWD` | `USDTWD Curncy` | CNH (28.0%), USD (24.0%), JPY (12.0%), EUR (9.0%), SGD (6.0%), KRW (5.0%) | `TWD/CNH = TWDUSD * USDCNH` |
 
-##### 3. Input Parameters & Analytical Setup
-- **Evaluation Window**: Rolling 180 Days ($T - 180\text{d}$ to $T$).
-- **Sampling Frequency**: Business Daily Close + Intraday Live Tick Updates via Bloomberg BCon / DAO.
-- **Normalization Baseline**: 
-  - Standardized Base $100.0$ at $T - 180$ days ($P_{\text{norm}, t} = 100 \times \frac{P_t}{P_0}$).
-  - Rolling Cumulative % Change: $\Delta\%_t = \left(\frac{P_t}{P_0} - 1\right) \times 100\%$.
-- **Inversion Convention**: To display consistent currency strength against the USD, foreign quotation pairs (USD/THB, USD/SGD, USD/TWD) are inverted to represent Foreign Currency Value per USD ($1 / S_t$) or displayed as local currency appreciation vs USD.
+##### 3. Quantitative Formulation
+
+###### A. Cross-Rate Triangulation
+For anchor $A$ and constituent $j$:
+$$X_{A/j}(t) = \frac{S_{A/\text{USD}}(t)}{S_{j/\text{USD}}(t)}$$
+- For USD-quoted pairs (`USDSGD`, `USDTHB`, `USDCNH`, `USDJPY`):
+  $$X_{A/j} = A\text{USD} \times \text{USD}j$$
+- For base-quoted pairs (`EURUSD`, `GBPUSD`, `AUDUSD`, `NZDUSD`):
+  $$X_{A/j} = \frac{A\text{USD}}{j\text{USD}}$$
+- For constituent USD:
+  $$X_{A/\text{USD}} = A\text{USD} = \frac{1}{\text{USD}A}$$
+
+###### B. Exponential Currency Basket Index
+$$\text{Basket}_A(t) = 100.0 \times \exp\left( \sum_{j=1}^{N} w_j \ln\left( \frac{X_{A/j}(t)}{X_{A/j}(t_0)} \right) \right)$$
+where $t_0$ is the independent base date configured for the basket, and $\sum w_j = 1$.
+
+###### C. Forward Term Structure & Implied Carry
+For forward tenors $T \in \{1\text{M}, 3\text{M}, 6\text{M}, 12\text{M}\}$:
+$$\text{Ratio}_j(T) = \left( \frac{F_{A/\text{USD}}(T)}{S_{A/\text{USD}}(0)} \right) \div \left( \frac{F_{j/\text{USD}}(T)}{S_{j/\text{USD}}(0)} \right)$$
+$$\text{Basket}_A(T) = \text{Basket}_A(0) \times \exp\left( \sum_{j=1}^{N} w_j \ln\left( \text{Ratio}_j(T) \right) \right)$$
+- **Forward Points (pips)**: $(\text{Basket}_A(T) - 100.0) \times 100.0$
+- **Implied Carry p.a.**: $\frac{\ln(\text{Basket}_A(T) / 100.0)}{T_{\text{years}}} \times 100.0\%$
+
+###### D. Synthetic Outright Hedge Decomposition
+Because synthetic crosses $A/j$ lack direct interbank forward book liquidity, each constituent position is mapped into liquid interbank outright legs:
+- **Peer $j \neq \text{USD}$**:
+  - Synthetic Cross: `f"{anchor}/{j}"` (e.g. `THB/SGD`)
+  - Outright Legs: `USD/{anchor} & USD/{j} {tenor} Outrights`
+  - Hedge Formula: `f"{anchor}USD * USD{j}"` (or `f"{anchor}USD / {j}USD"`)
+- **Peer $j = \text{USD}$**:
+  - Direct Outright: `USD/{anchor} {tenor} Outright` (No redundant `USD/USD` legs)
 
 ##### 4. Step-by-Step Dashboard Navigation & Actions
-1. **Navigate to CFETS Model & Asian Basket Hub** (`/cfets`):
-   - Review the **CFETS RMB Index History** interactive chart (anchored at base 99.54 / 100.0).
-   - Check the **Currency Weight Breakdown** pie chart verifying CFETS constituents (USD 19.8%, EUR 17.5%, JPY 9.2%, SGD 3.2%, TWD 2.4%, THB 2.1%).
-2. **Configure Lookback Window & Regional Basket**:
-   - Set Lookback Duration slider to **180 Days**.
-   - Check the multi-asset comparison overlay to include:
-     - `CFETS RMB Index`
-     - `SGD (USD/SGD inverted)`
-     - `THB (USD/THB inverted)`
-     - `TWD (USD/TWD inverted)`
-3. **Execute Valuation & Spread Analysis**:
-   - Click **🔄 Calculate Index & Basket Divergence**.
-   - Inspect the **180-Day Intraday & Daily Normalized Basket Trajectory Chart**:
-     - Trace 1 (Red): CFETS RMB Index (%)
-     - Trace 2 (Cyan): Singapore Dollar (%)
-     - Trace 3 (Orange): Thai Baht (%)
-     - Trace 4 (Green): Taiwan Dollar (%)
-4. **Transition to Trade Scanner / Carry Monitor** (`/trade-scanner` or `/fx-carry`):
-   - Assess 3M implied carry and volatility for the divergent currency pair.
-   - For example, if THB has underperformed the CFETS basket by $>3.5\%$ over 180 days while carry differentials remain stable, screen for an Asian mean-reversion long THB vs short CNH position.
+1. **Navigate to CFETS & Asian Basket Hub** (`/cfets`):
+   - Select the target basket from the dropdown: **CFETS**, **SGD NEER**, **THB NEER**, **TWD NEER**, or **Custom Basket**.
+   - Configure the base date and lookback horizon (e.g. 180 Days).
+2. **Inspect Constituent FX Cross Performance Chart**:
+   - Verify each constituent line shows the cumulative % return of the anchor-relative cross ($X_{A/j}$).
+   - Hover over data points to review the explicit triangulation formula (e.g. `THB/SGD | Formula: THBUSD * USDSGD`).
+3. **Analyze Forward Curve & Term Structure**:
+   - Inspect the **Basket Forward Curve** plot showing Forward Points (pips) and Annualized Carry (%) across 1M, 3M, 6M, and 12M tenors.
+4. **Generate Forward Basket Trade Ideas**:
+   - Click **Generate Forward Basket Trade Idea** for a selected tenor (e.g. 3M).
+   - Review the **Hedge Implementation Table** detailing:
+     - **Cross Pair**: Anchor synthetic pair with triangulation formula subtext (e.g. `THB/SGD` via `THBUSD * USDSGD`).
+     - **Weight**: Normalized trade weight.
+     - **Hedge Action**: Buy/Sell synthetic cross.
+     - **Interbank Outright Legs**: Liquid executable legs (`USD/THB & USD/SGD 3M Outrights`).
 
-##### 5. Quantitative Formulation
-$$\Delta \%_{\text{CFETS}}(t) = \left( \frac{\text{CFETS}_t}{\text{CFETS}_{t-180}} - 1 \right) \times 100$$
-$$\Delta \%_{\text{CCY}_i}(t) = \left( \frac{S_{i, t-180}}{S_{i, t}} - 1 \right) \times 100 \quad \text{(Local currency appreciation vs USD)}$$
-$$\text{Basket Spread Dislocation}(t) = \Delta \%_{\text{CFETS}}(t) - \sum_{i \in \{\text{THB, SGD, TWD}\}} w_i \cdot \Delta \%_{\text{CCY}_i}(t)$$
-where $w_i = \frac{\omega_i}{\sum_{j} \omega_j}$ represents the normalized trade-weighted sub-basket weight within the CFETS currency hierarchy.
-
-##### 6. Expected Visual Outputs & PM Decision Framework
-- **Plotly Visuals**:
-  - **180-Day Normalized Performance Chart**: Overlaid comparative line plot of CFETS, THB, SGD, and TWD indexed to 100.0 at $T - 180$.
-  - **Rolling 30-Day Correlation Matrix**: Displays pairwise correlation between CFETS daily returns and USD/SGD, USD/THB, and USD/TWD.
-  - **Intraday Fixing vs Spot Gap**: Bar chart showing PBOC fixing deviation vs BFIX benchmark and regional intraday response.
-- **Metric Cards**:
-  - `CFETS 180D Return (%)`
-  - `SGD 180D Return (%)`
-  - `THB 180D Return (%)`
-  - `TWD 180D Return (%)`
-  - `Regional Basket Beta to RMB`
-- **PM Action / Takeaway**:
-  - **Macro Decoupling Signal**: If CFETS holds firm while SGD and TWD sell off sharply, it indicates unilateral PBOC fixing support. Expect eventual catch-down depreciation in CNH or tactical long SGD/THB vs CNH on fix exhaustion.
-  - **Hedge Formulation**: Use SGD as the lowest-volatility proxy hedge for broader Asian EM FX exposure given MAS band stability, while deploying THB for higher-beta cyclical recovery upside.
-
-##### 7. Degraded State Handling & Troubleshooting
-- **Missing TWD or THB Daily Quotes**: The engine automatically applies backward forward-filling (`ffill()`) up to 3 business days for local holidays (e.g. Songkran in Thailand or Taiwan National Day).
-- **Data Source Priority**: Spot rates are resolved via `UnifiedDAO` with primary fallback to Bloomberg `blp` -> Wind `w.wsd` -> Public exchange rates (`stooq/yahoo`).
+##### 5. Degraded State Handling & Troubleshooting
+- **Missing TWD or THB Daily Quotes**: The engine automatically applies backward forward-filling (`ffill()`) up to 3 business days for local holidays.
+- **Data Source Priority**: Spot rates and forward points are resolved via `UnifiedDAO` with primary fallback to Bloomberg `blp` -> Wind `w.wsd` -> Public exchange rates (`stooq/yahoo`).
+- **Zero-Mock Enforcement**: If market data is incomplete, weights are dynamically re-normalized over available liquid constituents rather than generating mock pricing.
 
 ---
 
@@ -1363,6 +1468,9 @@ Systematically identify, price, and capture **Covered Interest Parity (CIP) disl
 ##### 4. Step-by-Step PM Execution Procedure
 
 1. **Step 1: Check SGD Funding Conditions & Rollover Concentration (`/singapore-rates`)**:
+   - Inspect the **Dynamic SORA & MAS Curve KPI Cards** (calculated dynamically from live market data, with Zero-Mock compliance).
+   - Use the **Singapore Rates Preset Selector** (`id='sg-rates-preset-select'`) to pre-fill canonical RV workbench curve pairs and tenors.
+   - Configure **Yield Mode** (`swaps`, `implied_xccy`, `bonds`) to evaluate CIP cross-currency funding spreads computed from DAO forward points.
    - Inspect the **SGD Liquidity Stress Model** banner (`composite_z` score).
    - Check the **FX Swap Rollover Concentration Schedule** (7D/14D/30D upcoming roll wall) and **MAS Bill Net Drainage Pipeline** (4W, 12W, 24W net issuance vs maturity).
    - *Regime Context*: If composite $Z > +1.0\sigma$ (Tightening/Stress), front-end SORA yields trade rich to policy, and FX swap forward points trade at a discount.
@@ -1406,3 +1514,50 @@ Systematically identify, price, and capture **Covered Interest Parity (CIP) disl
   $$\text{Effective Loss} = (\Delta_{\text{stop}} - \text{Carry}_{\text{net}}) \times \text{DV01}$$
   $$\mathbf{R:R} = \frac{\Delta_{\text{target}} + \text{Carry}_{\text{net}}}{\Delta_{\text{stop}} - \text{Carry}_{\text{net}}}$$
 
+
+
+---
+
+#### Workflow 8.11: Singapore & India Interbank Liquidity, Central Bank Corridors & NDOIS Mispricing
+
+##### 1. User & Persona
+- **Primary Persona**: Emerging Markets (EM) & Asia Macro Rates Portfolio Manager, Short-End Money Market Trader, FX Basis / Funding Structurer.
+- **Decision Objective**: Gauge interbank funding pressure, track central bank liquidity injection/absorption operations (MAS vs. RBI), identify unsecured-vs-secured spread distortions (WACR vs. TREPS), and trade relative value mispricings in INR NDOIS forward contracts (Spot vs. IMM1-IMM4).
+
+##### 2. Business & Market Context
+- **Singapore (MAS Framework)**: Unlike traditional inflation-targeting central banks, the Monetary Authority of Singapore (MAS) executes policy through the trade-weighted **S$NEER exchange rate band**. Domestic short-term rates (SORA) are market-determined and tied via CIP to global rates, while autonomous liquidity shocks are neutralized through MAS Bills issuance to maintain bank reserves around the ~3% Minimum Cash Balance (MCB) target. The MAS Standing Facility maintains a corridor of Reference Rate $\pm 50$ bps.
+- **India (RBI Framework)**: The Reserve Bank of India operates a formal policy interest rate corridor centered on the **Policy Repo Rate (6.50%)**, bounded by the non-collateralized **Standing Deposit Facility (SDF, 6.25%)** floor and the collateralized **Marginal Standing Facility (MSF, 6.75%)** ceiling. The **Weighted Average Call Rate (WACR)** is the operating target. Secured funding is dominated by the **Triparty Repo (TREPS)** platform (~75% of volume). When system liquidity is in deficit (banks borrowing via repo/MSF), WACR trades at or above the repo rate; when in surplus, it drifts toward the SDF floor.
+- **Trading Relevance**:
+  1. *INR NDOIS 1s2s Spread*: Measures the forward slope of the 1Y-to-2Y rate curve. When structural liquidity tightens, the 1s2s spread widens or inverts relative to its fair value regression against the 5Y yield (Model 1s2s = $15.6 \times \text{INR}\_5\text{Y} - 129.27$).
+  2. *TREPS vs WACR Spread*: The collateral premium. A widening spread indicates scarcity of sovereign collateral or pressure on non-bank financial institutions (NBFIs) that fund through TREPS rather than the interbank call market.
+
+##### 3. Step-by-Step Practical Walkthrough
+1. **Step 1: Open the Interbank Liquidity Monitor**:
+   - In the left sidebar, click **RATES** $\rightarrow$ **Interbank Liquidity (SG & IN)** (`/interbank-liquidity`).
+   - Select the **Analysis Horizon** (e.g. 90 Days or 1 Year).
+
+2. **Step 2: Inspect Singapore (SGD SORA) Liquidity**:
+   - Click the **Singapore (SGD SORA)** tab.
+   - Review the **SORA Overnight** headline card and its positioning within the **MAS Standing Facility Corridor** ($0.90\% - 1.90\%$).
+   - Examine the **Composite SGD Funding Stress Gauge** ($\approx +0.11\sigma$, Neutral / Balanced).
+   - Review the **6-Factor Pillar Breakdown Table**:
+     - *Front Spread (ON - 1M)*: Checks for immediate funding tightness.
+     - *USD/SGD FX Swap CIP Basis*: Detects cross-currency dollar scarcity.
+     - *14D Roll Wall Pressure*: Monitors upcoming liquidity drains from maturing FX swaps.
+     - *MAS Bill Weekly Net Drainage*: Quantifies net liquidity withdrawal by MAS.
+     - *SORA Slope (2Y - 1M)*: Term-structure carry and liquidity curve slope.
+     - *MAS Bill vs SGS Spread*: Credit/liquidity premium between central bank bills and sovereign debt.
+   - Analyze the **SORA OIS Term Structure** (1M through 10Y) to evaluate forward hedging costs.
+
+3. **Step 3: Analyze India (INR RBI & WACR) Liquidity**:
+   - Click the **India (INR RBI & WACR)** tab.
+   - Check the **WACR (Operating Target)** vs. **Repo Rate (6.50%)**:
+     - If WACR > Repo, liquidity is in the upper corridor half (deficit condition).
+   - Check the **TREPS** rate and the **Collateral Spread** (TREPS - WACR):
+     - Normal range is -15 to -25 bps (secured borrowing discount). If TREPS spikes toward WACR, NBFI collateral funding is strained.
+   - Check the **RBI Net System Liquidity Position**:
+     - Green bar = System Surplus (RBI absorbing via SDF/VRRR).
+     - Red bar = System Deficit (RBI injecting via Repo/MSF).
+   - Inspect the **INR NDOIS Curve & IMM Term Structure**:
+     - Evaluates Spot 1Y, IMM1 (March), IMM2 (June), IMM3 (September), IMM4 (December) forward fixings.
+     - Highlights 1s2s slope mispricings vs fair value model.

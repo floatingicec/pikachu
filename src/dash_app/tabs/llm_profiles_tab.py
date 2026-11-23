@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 import dash
 from dash import html, dcc, dash_table, callback_context, ALL
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 
@@ -380,7 +381,7 @@ def layout():
             dbc.CardBody([
                 html.H5("Environment API Key Status", className="text-light mb-3"),
                 html.P("These environment variables are read automatically when a profile does not provide a custom API key.", className="text-muted small mb-3"),
-                dash_table.DataTable(
+                PerspectiveDataTable(
                     data=env_table_data,
                     columns=[{"name": c, "id": c} for c in ["Provider", "Env Variable", "Status", "Key Preview", "Documentation"]],
                     style_header={"backgroundColor": "#222", "color": "white", "fontWeight": "bold"},
@@ -855,7 +856,7 @@ def run_batch_probes(n_clicks):
             "Diagnostics / Output": res.get("response") if res.get("success") else res.get("error", "Failed"),
         })
 
-    return dash_table.DataTable(
+    return PerspectiveDataTable(
         data=results,
         columns=[{"name": c, "id": c} for c in ["Profile", "Provider", "Model", "Status", "Latency (ms)", "Diagnostics / Output"]],
         style_header={"backgroundColor": "#222", "color": "white", "fontWeight": "bold"},

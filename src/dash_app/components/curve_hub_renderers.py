@@ -8,6 +8,7 @@ import plotly.graph_objects as go
 from dash import dcc, html, dash_table
 
 from src.analytics.curves.curve_hub_models import HubSnapshot, build_snapshot_frame
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 
 
 def normalized_snapshot_meta(snapshot: HubSnapshot) -> dict[str, Any]:
@@ -32,12 +33,13 @@ def render_snapshot_meta(snapshot: HubSnapshot) -> html.Div:
     )
 
 
-def render_snapshot_table(snapshot: HubSnapshot) -> dash_table.DataTable:
-    """Render snapshot points table as a Dash DataTable."""
+def render_snapshot_table(snapshot: HubSnapshot):
+    """Render snapshot points table as an interactive J.P. Morgan Perspective grid."""
     df = build_snapshot_frame(snapshot)
-    return dash_table.DataTable(
+    return PerspectiveDataTable(
         data=df.to_dict("records"),
         columns=[{"name": col, "id": col} for col in df.columns],
+        psp_title=f"{snapshot.series_name} Curve Snapshot Points",
         style_table={"overflowX": "auto"},
         style_cell={"textAlign": "left", "padding": "6px", "backgroundColor": "#161b22", "color": "#c9d1d9"},
         style_header={"backgroundColor": "#21262d", "fontWeight": "bold", "color": "#ffffff"},

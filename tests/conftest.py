@@ -110,10 +110,32 @@ def mock_bloomberg_api(request):
                 raw_metadata={},
             )
 
+        from src.data.access.storage.mariadb import (
+            MariaDBMarketStore,
+            _prepare_frame,
+            _PRICE_COLUMNS,
+            _version_from_batch,
+        )
+        _orig_publish_version = MariaDBMarketStore.publish_version
+
+        def _safe_test_publish_version(self, batch):
+            dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
+            if dialect == "sqlite":
+                return _orig_publish_version(self, batch)
+            # Do not persist synthetic test fixture prices into live MariaDB
+            frame = _prepare_frame(batch.frame, _PRICE_COLUMNS)
+            out_frame = frame.reindex(columns=_PRICE_COLUMNS).copy()
+            for requested_field in batch.request.fields:
+                if requested_field not in out_frame.columns and requested_field in ("value", "price", "net_position") and "close_price" in out_frame.columns:
+                    out_frame[requested_field] = out_frame["close_price"]
+            return _version_from_batch(batch, out_frame)
+
         p1 = patch.object(BloombergProvider, "fetch_history", fake_bbg_fetch)
         p2 = patch.object(WindProvider, "fetch_history", fake_wind_fetch)
+        p3 = patch.object(MariaDBMarketStore, "publish_version", _safe_test_publish_version)
         p1.start()
         p2.start()
+        p3.start()
     except ImportError:
         pass
 
@@ -135,6 +157,8 @@ def mock_bloomberg_api(request):
         p1.stop()
     if p2 is not None:
         p2.stop()
+    if 'p3' in locals() and p3 is not None:
+        p3.stop()
     try:
         import src.core.api_bloomberg
         patch.stopall()

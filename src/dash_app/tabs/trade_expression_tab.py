@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, Input, Output, State, callback, dash_table
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 import pandas as pd
@@ -7,9 +8,6 @@ from src.analytics.engines.trade_expression_engine import TradeExpressionEngine
 
 def layout():
     return dbc.Container([
-        html.H2("🎯 Trade Expression Optimizer & Payoff Architecture", className="mb-4 text-primary"),
-        html.P("Compare Spot, Forward Outrights, Vertical Spreads, and Collars/Risk Reversals across terminal payoffs.", className="lead text-muted"),
-        
         dbc.Card([
             dbc.CardBody([
                 dbc.Row([
@@ -108,7 +106,7 @@ def evaluate_trade(n_clicks, asset, view, target, horizon):
         else html.Div()
     )
     
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=display_df.to_dict('records'),
         columns=[{"name": str(i), "id": str(i)} for i in display_df.columns if str(i) != "Data Warnings"],
         style_table={'overflowX': 'auto'},

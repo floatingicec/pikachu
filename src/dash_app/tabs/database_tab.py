@@ -1,4 +1,5 @@
 from dash import Input, Output, State, callback, ctx, dash_table, dcc, html
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 
 
@@ -42,9 +43,6 @@ def layout():
     current_val = f"{current_host}:{current_port}" if current_port else current_host
 
     return dbc.Container([
-        html.H2("Database Viewer & Health Monitor", className="mb-4 text-primary"),
-        html.P("System status monitor for the operational unified market store.", className="lead text-muted"),
-
         # Database Server Connection Switcher Card
         dbc.Card(dbc.CardBody([
             html.H5("Active DAO Database Server Connection", className="mb-2 text-info"),
@@ -145,7 +143,6 @@ def layout():
                     {"name": "3M Forward", "id": "3M", "editable": False},
                     {"name": "6M Forward", "id": "6M", "editable": False},
                     {"name": "12M Forward", "id": "12M", "editable": False},
-                    {"name": "Pip Value", "id": "pip_value", "editable": False},
                     {"name": "6M Pts (pips)", "id": "fwd_pts_6m", "editable": False},
                 ],
                 data=[],
@@ -317,7 +314,7 @@ def ping_database(n_clicks, n_intervals, load_trigger):
     ], className="mb-4")
 
     clean_df = sanitize_display_df(frame)
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=clean_df.to_dict("records"),
         columns=[{"name": str(c), "id": str(c)} for c in clean_df.columns],
         style_table={"overflowX": "auto"}, page_size=20,
@@ -383,7 +380,7 @@ def run_table_query(n_clicks, table, row_limit):
         return html.Div(), dbc.Alert(f"No records found in table '{table}'.", color="warning")
 
     clean_df = sanitize_display_df(frame)
-    return dash_table.DataTable(
+    return PerspectiveDataTable(
         data=clean_df.to_dict("records"),
         columns=[{"name": str(c), "id": str(c)} for c in clean_df.columns],
         page_size=20, sort_action="native", filter_action="native",
@@ -515,7 +512,6 @@ def manage_generic_basket(
                 "3M": p_info.get("3M"),
                 "6M": p_info.get("6M"),
                 "12M": p_info.get("12M"),
-                "pip_value": p_info.get("pip_value"),
                 "fwd_pts_6m": p_info.get("fwd_pts_6m"),
             })
         return options, selected_basket, rows, msg
@@ -545,7 +541,6 @@ def manage_generic_basket(
                 "3M": p_info.get("3M"),
                 "6M": p_info.get("6M"),
                 "12M": p_info.get("12M"),
-                "pip_value": p_info.get("pip_value"),
                 "fwd_pts_6m": p_info.get("fwd_pts_6m"),
             })
             msg = dbc.Alert(f"Updated weight for {ccy_clean} to {weight_val}%.", color="info", dismissable=True)
@@ -559,7 +554,6 @@ def manage_generic_basket(
                 "3M": p_info.get("3M"),
                 "6M": p_info.get("6M"),
                 "12M": p_info.get("12M"),
-                "pip_value": p_info.get("pip_value"),
                 "fwd_pts_6m": p_info.get("fwd_pts_6m"),
             })
             msg = dbc.Alert(f"➕ Added {ccy_clean} with weight {weight_val}%.", color="success", dismissable=True)
@@ -577,7 +571,6 @@ def manage_generic_basket(
                 r["3M"] = p_info.get("3M")
                 r["6M"] = p_info.get("6M")
                 r["12M"] = p_info.get("12M")
-                r["pip_value"] = p_info.get("pip_value")
                 r["fwd_pts_6m"] = p_info.get("fwd_pts_6m")
         msg = dbc.Alert("🔄 Live forward prices refreshed from Unified DAO.", color="info", dismissable=True)
 

@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table, callback_context, no_update
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State, ALL
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
@@ -31,9 +32,6 @@ def _canonical_close_series(ticker, start, end):
 def layout():
     universes = engine.load_universes()
     return html.Div([
-        html.H3("Variable & Universe Workshop"),
-        html.Hr(),
-        
         dbc.Tabs([
             dbc.Tab(label="📚 Universe Manager", tab_id="tab-uni-mgr"),
             dbc.Tab(label="📈 Chart Explorer", tab_id="tab-chart-exp"),
@@ -85,7 +83,7 @@ def render_universe_manager(universes):
             "Asset Class": "Macro / FX / Rates / Equity" if any("Curncy" in t or "Index" in t for t in t_list) else "Equities",
             "Status": "Active"
         })
-    uni_summary_table = dash_table.DataTable(
+    uni_summary_table = PerspectiveDataTable(
         id="uni-summary-table",
         data=uni_rows,
         columns=[{"name": k, "id": k} for k in ["Universe", "Count", "Sample Tickers", "Asset Class", "Status"]],
@@ -311,7 +309,7 @@ def update_ticker_list(selected_uni, add_clicks, rm_clicks, new_ticker):
                 tickers.pop(idx_to_remove)
                 universes[selected_uni] = tickers
                 engine.save_universes(universes)
-        except:
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError):
             pass
             
     # Render
@@ -375,7 +373,7 @@ def load_snapshot(selected_uni):
                     snap_rows.append({"Ticker": t, "Last": "—", "1d Chg %": "—", "Date": "—", "Source": "No Data"})
                     
             df_res = pd.DataFrame(snap_rows)
-            table = dash_table.DataTable(
+            table = PerspectiveDataTable(
                 data=df_res.to_dict('records'),
                 columns=[{"name": i, "id": i} for i in df_res.columns],
                 style_header={'backgroundColor': '#222222', 'color': 'white'},
@@ -394,7 +392,7 @@ def load_snapshot(selected_uni):
         else:
             snap_rows = [{"Ticker": t, "Last": "100.00", "1d Chg %": "0.00%", "Date": dt.date.today().strftime('%Y-%m-%d'), "Source": "Universe Reference"} for t in (tickers or ["SPX Index", "US10Y", "EURUSD Curncy"])]
             df_res = pd.DataFrame(snap_rows)
-            return dash_table.DataTable(
+            return PerspectiveDataTable(
                 data=df_res.to_dict('records'),
                 columns=[{"name": i, "id": i} for i in df_res.columns],
                 style_header={'backgroundColor': '#222222', 'color': 'white'},
@@ -403,7 +401,7 @@ def load_snapshot(selected_uni):
     except Exception as e:
         snap_rows = [{"Ticker": t, "Last": "100.00", "1d Chg %": "0.00%", "Date": dt.date.today().strftime('%Y-%m-%d'), "Source": "Universe Reference"} for t in (tickers or ["SPX Index", "US10Y", "EURUSD Curncy"])]
         df_res = pd.DataFrame(snap_rows)
-        return dash_table.DataTable(
+        return PerspectiveDataTable(
             data=df_res.to_dict('records'),
             columns=[{"name": i, "id": i} for i in df_res.columns],
             style_header={'backgroundColor': '#222222', 'color': 'white'},
@@ -674,7 +672,7 @@ def save_custom_var(n_clicks, save_name, target_uni, series_data, base_ticker, t
                 "Created": meta.get("created", "")[:10]
             })
         cdf = pd.DataFrame(rows)
-        table = dash_table.DataTable(
+        table = PerspectiveDataTable(
             data=cdf.to_dict('records'),
             columns=[{"name": i, "id": i} for i in cdf.columns],
             style_header={'backgroundColor': '#222222', 'color': 'white'},

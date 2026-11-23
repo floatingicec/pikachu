@@ -16,19 +16,6 @@ from src.analytics.curves.curve_cache_manager import (
 
 layout = html.Div(
     [
-        html.H2(
-            "Curve Cache Monitor",
-            className="pika-section mb-2 text-info fw-bold",
-            style={
-                "fontSize": "1.75rem",
-                "marginTop": "20px",
-            },
-        ),
-        html.P(
-            "Monitor canonical curve snapshots. Configuration changes and "
-            "refreshes are routed through governed boundaries.",
-            className="text-muted",
-        ),
         dbc.Row(
             [
                 dbc.Col(

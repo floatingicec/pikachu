@@ -8,6 +8,7 @@ Provides tools for strategy parameter optimization including:
 - Parameter sensitivity analysis
 """
 
+import logging
 import pandas as pd
 import numpy as np
 from typing import Dict, List, Optional, Any, Callable, Union, Tuple
@@ -20,6 +21,14 @@ import copy
 from .engine import BacktestEngine, BacktestResult, run_backtest
 from .data import BacktestData
 from .strategy import Strategy, create_strategy
+from .validation import (
+    PurgedWalkForwardCV,
+    VectorizedSweepEngine,
+    deflated_sharpe_ratio,
+    probability_of_backtest_overfitting,
+)
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -31,6 +40,10 @@ class OptimizationResult:
     best_score: float = 0.0
     all_results: List[Dict[str, Any]] = field(default_factory=list)
     optimization_time: float = 0.0
+    dsr: Optional[Dict[str, Any]] = None
+    pbo: Optional[Dict[str, Any]] = None
+    overfit_warning: bool = False
+    returns_matrix: Optional[pd.DataFrame] = None
     
     def get_top_n(self, n: int = 10) -> pd.DataFrame:
         """Get top N parameter combinations"""
@@ -529,6 +542,270 @@ class RandomSearch(ParameterOptimizer):
         return metrics.get(self.metric)
 
 
+class PurgedWalkForwardAnalysis(ParameterOptimizer):
+    """Purged & embargoed walk-forward optimization with zero train/test leakage."""
+
+    def __init__(
+        self,
+        data: BacktestData,
+        strategy_type: str,
+        n_splits: int = 5,
+        purge_gap: int = 5,
+        embargo_pct: float = 0.01,
+        metric: str = "sharpe_ratio",
+        maximize: bool = True,
+        initial_capital: float = 100000.0,
+        commission_rate: float = 0.0,
+    ):
+        super().__init__(data, strategy_type, metric, maximize)
+        self.n_splits = int(n_splits)
+        self.purge_gap = int(purge_gap)
+        self.embargo_pct = float(embargo_pct)
+        self.initial_capital = initial_capital
+        self.commission_rate = commission_rate
+
+    def _slice_data(self, indices: np.ndarray) -> BacktestData:
+        new_data = BacktestData()
+        for symbol, df in self.data.data.items():
+            valid_idx = indices[indices < len(df)]
+            new_data._data[symbol] = df.iloc[valid_idx].copy()
+            new_data.symbols.append(symbol)
+        return new_data
+
+    def _extract_metric(self, result: BacktestResult) -> float:
+        if not result or not result.performance_metrics:
+            return 0.0
+        val = result.performance_metrics.to_dict().get(self.metric)
+        return float(val) if val is not None and np.isfinite(val) else 0.0
+
+    def optimize(
+        self,
+        param_grid: Dict[str, List],
+        verbose: bool = False,
+    ) -> Dict[str, Any]:
+        all_dates = sorted({d for df in self.data.data.values() for d in df.index})
+        cv = PurgedWalkForwardCV(
+            n_splits=self.n_splits,
+            purge_gap=self.purge_gap,
+            embargo_pct=self.embargo_pct,
+            mode="walk_forward",
+        )
+        splits = cv.split(len(all_dates))
+        n_combos = max(1, int(np.prod([max(1, len(v)) for v in param_grid.values()])))
+
+        window_results: List[Dict[str, Any]] = []
+        oos_chunks: List[pd.Series] = []
+        for i, (train_idx, test_idx) in enumerate(splits):
+            win_rec, oos_ret = self._run_fold(i + 1, all_dates, train_idx, test_idx, param_grid)
+            window_results.append(win_rec)
+            if oos_ret is not None and len(oos_ret) > 0:
+                oos_chunks.append(oos_ret)
+
+        oos_series = pd.concat(oos_chunks).sort_index() if oos_chunks else pd.Series(dtype=float)
+        dsr_res = deflated_sharpe_ratio(oos_series, n_trials=n_combos, annualization=252)
+        return {
+            "windows": window_results,
+            "avg_train_score": float(np.mean([r["train_score"] for r in window_results])) if window_results else 0.0,
+            "avg_test_score": float(np.mean([r["test_score"] for r in window_results])) if window_results else 0.0,
+            "avg_test_return": float(np.mean([r["test_return"] for r in window_results])) if window_results else 0.0,
+            "oos_returns": oos_series,
+            "dsr": dsr_res,
+            "overfit_warning": bool(dsr_res.get("overfit_warning", False)),
+            "purge_gap": self.purge_gap,
+            "embargo_pct": self.embargo_pct,
+            "n_splits": self.n_splits,
+        }
+
+    def _run_fold(
+        self,
+        fold_num: int,
+        all_dates: List[Any],
+        train_idx: np.ndarray,
+        test_idx: np.ndarray,
+        param_grid: Dict[str, List],
+    ) -> Tuple[Dict[str, Any], Optional[pd.Series]]:
+        train_data = self._slice_data(train_idx)
+        test_data = self._slice_data(test_idx)
+        opt = GridSearch(
+            data=train_data,
+            strategy_type=self.strategy_type,
+            metric=self.metric,
+            maximize=self.maximize,
+            initial_capital=self.initial_capital,
+            commission_rate=self.commission_rate,
+        )
+        opt_res = opt.optimize(param_grid, verbose=False)
+        test_res = run_backtest(
+            data=test_data,
+            strategy=self.strategy_type,
+            strategy_params=opt_res.best_params,
+            initial_capital=self.initial_capital,
+            commission_rate=self.commission_rate,
+            verbose=False,
+        )
+        pm = test_res.performance_metrics if test_res else None
+        rec = {
+            "window": fold_num,
+            "train_start": all_dates[int(train_idx[0])],
+            "train_end": all_dates[int(train_idx[-1])],
+            "test_start": all_dates[int(test_idx[0])],
+            "test_end": all_dates[int(test_idx[-1])],
+            "best_params": opt_res.best_params,
+            "train_score": float(opt_res.best_score),
+            "test_score": self._extract_metric(test_res),
+            "test_return": float(pm.total_return) if pm else 0.0,
+            "test_sharpe": float(pm.sharpe_ratio) if pm else 0.0,
+        }
+        return rec, (test_res.returns if test_res is not None else None)
+
+
+class VectorizedGridSearch(ParameterOptimizer):
+    """Fast vectorized grid search attaching DSR, CSCV PBO, and overfit warnings."""
+
+    def __init__(
+        self,
+        data: BacktestData,
+        strategy_type: str = "sma_crossover",
+        metric: str = "sharpe_ratio",
+        maximize: bool = True,
+        cost_bps: float = 2.0,
+        n_subsamples: int = 16,
+        symbol: Optional[str] = None,
+        initial_capital: float = 100000.0,
+        commission_rate: float = 0.0,
+    ):
+        super().__init__(data, strategy_type, metric, maximize)
+        self.cost_bps = float(cost_bps)
+        self.n_subsamples = int(n_subsamples)
+        self.symbol = symbol
+        self.initial_capital = initial_capital
+        self.commission_rate = commission_rate
+
+    def _get_close_series(self) -> pd.Series:
+        if not self.data or not self.data.data:
+            raise ValueError("BacktestData contains no symbols.")
+        sym = self.symbol if (self.symbol and self.symbol in self.data.data) else next(iter(self.data.data))
+        df = self.data.data[sym]
+        col = "close_price" if "close_price" in df.columns else df.columns[0]
+        return pd.to_numeric(df[col], errors="coerce").dropna()
+
+    def _format_sweep_result(
+        self,
+        sweep: Dict[str, Any],
+        key_map: Dict[str, str],
+        elapsed: float,
+    ) -> OptimizationResult:
+        summary_df = sweep["summary_df"]
+        score_col = self.metric if self.metric in summary_df.columns else "sharpe_ratio"
+        ordered = summary_df.sort_values(score_col, ascending=not self.maximize).reset_index(drop=True)
+
+        all_results: List[Dict[str, Any]] = []
+        for _, row in ordered.iterrows():
+            params = {out_k: row[src_k] for src_k, out_k in key_map.items() if src_k in row}
+            all_results.append(
+                {
+                    "params": params,
+                    "score": float(row[score_col]),
+                    "return": float(row["total_return"]),
+                    "sharpe": float(row["sharpe_ratio"]),
+                    "max_drawdown": float(row["max_drawdown"]),
+                    "trial": str(row["trial"]),
+                }
+            )
+        best_row = all_results[0] if all_results else {"params": {}, "score": 0.0}
+        dsr_res = sweep["dsr"]
+        pbo_res = sweep["pbo"]
+        warn_flag = bool(dsr_res.get("overfit_warning", False) or pbo_res.get("overfit_warning", False))
+        return OptimizationResult(
+            best_params=best_row["params"],
+            best_score=float(best_row["score"]),
+            all_results=all_results,
+            optimization_time=elapsed,
+            dsr=dsr_res,
+            pbo=pbo_res,
+            overfit_warning=warn_flag,
+            returns_matrix=sweep["returns_matrix"],
+        )
+
+    def _fallback_matrix_search(self, param_grid: Dict[str, List], start_time: datetime) -> OptimizationResult:
+        param_names = list(param_grid.keys())
+        combos = list(product(*param_grid.values()))
+        all_results: List[Dict[str, Any]] = []
+        ret_cols: Dict[str, pd.Series] = {}
+
+        for i, combo in enumerate(combos):
+            params = dict(zip(param_names, combo))
+            res = run_backtest(
+                data=self.data,
+                strategy=self.strategy_type,
+                strategy_params=params,
+                initial_capital=self.initial_capital,
+                commission_rate=self.commission_rate,
+                verbose=False,
+            )
+            pm = res.performance_metrics if res else None
+            score = float(pm.to_dict().get(self.metric, 0.0)) if pm else 0.0
+            trial_name = f"trial_{i}"
+            if res is not None and res.returns is not None:
+                ret_cols[trial_name] = res.returns
+            all_results.append({"params": params, "score": score, "trial": trial_name})
+
+        ret_matrix = pd.DataFrame(ret_cols).fillna(0.0) if ret_cols else pd.DataFrame()
+        best_rec = max(all_results, key=lambda r: r["score"]) if (all_results and self.maximize) else (
+            min(all_results, key=lambda r: r["score"]) if all_results else {"params": {}, "score": 0.0, "trial": ""}
+        )
+        best_ret = ret_matrix[best_rec["trial"]] if best_rec.get("trial") in ret_matrix.columns else pd.Series(dtype=float)
+        dsr_res = deflated_sharpe_ratio(best_ret, n_trials=max(1, len(all_results)))
+        pbo_res = probability_of_backtest_overfitting(ret_matrix, n_subsamples=self.n_subsamples)
+        warn_flag = bool(dsr_res.get("overfit_warning", False) or pbo_res.get("overfit_warning", False))
+        return OptimizationResult(
+            best_params=best_rec["params"],
+            best_score=float(best_rec["score"]),
+            all_results=all_results,
+            optimization_time=(datetime.now() - start_time).total_seconds(),
+            dsr=dsr_res,
+            pbo=pbo_res,
+            overfit_warning=warn_flag,
+            returns_matrix=ret_matrix,
+        )
+
+    def optimize(self, param_grid: Dict[str, List], verbose: bool = False, **kwargs) -> OptimizationResult:
+        start_time = datetime.now()
+        stype = str(self.strategy_type or "").lower()
+        if stype in {"sma", "sma_crossover"}:
+            fast_key = "fast_period" if "fast_period" in param_grid else "fast_windows"
+            slow_key = "slow_period" if "slow_period" in param_grid else "slow_windows"
+            prices = self._get_close_series()
+            sweep = VectorizedSweepEngine.sweep_ma_crossover(
+                prices=prices,
+                fast_windows=param_grid[fast_key],
+                slow_windows=param_grid[slow_key],
+                cost_bps=self.cost_bps,
+                n_subsamples=self.n_subsamples,
+            )
+            elapsed = (datetime.now() - start_time).total_seconds()
+            return self._format_sweep_result(sweep, {"fast_window": fast_key, "slow_window": slow_key}, elapsed)
+
+        if stype == "momentum":
+            lb_key = "mom_period" if "mom_period" in param_grid else ("lookbacks" if "lookbacks" in param_grid else "lookback")
+            th_key = "threshold" if "threshold" in param_grid else "thresholds"
+            prices = self._get_close_series()
+            sweep = VectorizedSweepEngine.sweep_momentum(
+                prices=prices,
+                lookbacks=param_grid[lb_key],
+                thresholds=param_grid.get(th_key, [0.0]),
+                cost_bps=self.cost_bps,
+                n_subsamples=self.n_subsamples,
+            )
+            elapsed = (datetime.now() - start_time).total_seconds()
+            key_map = {"lookback": lb_key}
+            if th_key in param_grid:
+                key_map["threshold"] = th_key
+            return self._format_sweep_result(sweep, key_map, elapsed)
+
+        return self._fallback_matrix_search(param_grid, start_time)
+
+
 def optimize_parameters(data: BacktestData,
                        strategy_type: str,
                        param_grid: Dict[str, List],
@@ -544,7 +821,7 @@ def optimize_parameters(data: BacktestData,
         data: BacktestData object
         strategy_type: Strategy type string
         param_grid: Parameter grid
-        method: Optimization method ('grid', 'random', 'walkforward')
+        method: Optimization method ('grid', 'random', 'walkforward', 'purged_walkforward', 'vectorized')
         metric: Metric to optimize
         maximize: Whether to maximize
         n_iterations: Number of iterations for random search
@@ -576,6 +853,26 @@ def optimize_parameters(data: BacktestData,
         
     elif method == "walkforward":
         optimizer = WalkForwardAnalysis(
+            data=data,
+            strategy_type=strategy_type,
+            metric=metric,
+            maximize=maximize,
+            **kwargs
+        )
+        return optimizer.optimize(param_grid)
+
+    elif method == "purged_walkforward":
+        optimizer = PurgedWalkForwardAnalysis(
+            data=data,
+            strategy_type=strategy_type,
+            metric=metric,
+            maximize=maximize,
+            **kwargs
+        )
+        return optimizer.optimize(param_grid)
+
+    elif method == "vectorized":
+        optimizer = VectorizedGridSearch(
             data=data,
             strategy_type=strategy_type,
             metric=metric,

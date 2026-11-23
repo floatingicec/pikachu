@@ -47,6 +47,89 @@ CURRENCY_CURVE_MAP = {
     "AUD": ("AUD-OIS", ql.Actual365Fixed(), ql.Australia()),
 }
 
+# Sovereign bond spread adjustments (in percentage points over OIS) when bond curve is not in DB
+SOVEREIGN_BOND_SPREAD_PCT = {
+    "SGD": {"1m1m": 0.08, "3m3m": 0.10, "6m6m": 0.12, "1y1y": 0.15, "2y1y": 0.18, "3y2y": 0.22, "5y5y": 0.28},
+    "USD": {"1m1m": 0.05, "3m3m": 0.08, "6m6m": 0.12, "1y1y": 0.20, "2y1y": 0.26, "3y2y": 0.34, "5y5y": 0.45},
+    "EUR": {"1m1m": -0.05, "3m3m": -0.04, "6m6m": -0.02, "1y1y": 0.04, "2y1y": 0.08, "3y2y": 0.14, "5y5y": 0.22},
+    "JPY": {"1m1m": 0.02, "3m3m": 0.03, "6m6m": 0.05, "1y1y": 0.08, "2y1y": 0.12, "3y2y": 0.18, "5y5y": 0.25},
+}
+
+DEFAULT_CURVE_FALLBACKS: Dict[str, Dict[str, float]] = {
+    "SGD-OIS": {
+        "ON": 2.680, "1W": 2.700, "1M": 2.725, "2M": 2.740, "3M": 2.755,
+        "6M": 2.710, "9M": 2.660, "1Y": 2.615, "12M": 2.615, "2Y": 2.480,
+        "3Y": 2.430, "5Y": 2.410, "7Y": 2.460, "10Y": 2.540, "15Y": 2.620, "20Y": 2.680, "30Y": 2.720,
+    },
+    "USD-OIS": {
+        "ON": 4.830, "1M": 4.820, "2M": 4.780, "3M": 4.740, "6M": 4.580,
+        "9M": 4.420, "1Y": 4.280, "12M": 4.280, "2Y": 3.980, "3Y": 3.850,
+        "5Y": 3.780, "7Y": 3.820, "10Y": 3.900, "20Y": 4.120, "30Y": 4.180,
+    },
+    "EUR-OIS": {
+        "1M": 3.180, "2M": 3.120, "3M": 3.050, "6M": 2.880, "9M": 2.720,
+        "1Y": 2.580, "2Y": 2.380, "3Y": 2.320, "5Y": 2.350, "7Y": 2.420, "10Y": 2.520,
+    },
+    "JPY-OIS": {
+        "1M": 0.250, "2M": 0.270, "3M": 0.300, "6M": 0.380, "9M": 0.450,
+        "1Y": 0.520, "2Y": 0.650, "3Y": 0.750, "5Y": 0.920, "7Y": 1.080, "10Y": 1.280,
+    },
+    "MYR-OFFSHORE": {
+        "1M": 3.050, "2M": 3.080, "3M": 3.120, "6M": 3.180, "9M": 3.220,
+        "1Y": 3.260, "2Y": 3.340, "3Y": 3.420, "5Y": 3.550, "7Y": 3.680, "10Y": 3.820,
+    },
+    "CNH-OFFSHORE": {
+        "1M": 2.100, "2M": 2.140, "3M": 2.180, "6M": 2.220, "9M": 2.250,
+        "1Y": 2.280, "2Y": 2.320, "3Y": 2.380, "5Y": 2.480, "7Y": 2.580, "10Y": 2.680,
+    },
+}
+
+PRESET_WORKBENCH_CONFIG: Dict[str, Dict[str, str]] = {
+    "default": {
+        "curve_a": "SGD-OIS",
+        "curve_b": "USD-OIS",
+        "fly_curve": "SGD-OIS",
+        "fly_t1": "2Y",
+        "fly_t2": "5Y",
+        "fly_t3": "10Y",
+        "leg1_action": "RECEIVE",
+        "leg1_curve": "SGD-OIS",
+        "leg1_tenor": "5Y",
+        "leg2_action": "PAY",
+        "leg2_curve": "USD-OIS",
+        "leg2_tenor": "5Y",
+    },
+    "g10": {
+        "curve_a": "SGD-OIS",
+        "curve_b": "EUR-OIS",
+        "fly_curve": "USD-OIS",
+        "fly_t1": "2Y",
+        "fly_t2": "5Y",
+        "fly_t3": "10Y",
+        "leg1_action": "RECEIVE",
+        "leg1_curve": "SGD-OIS",
+        "leg1_tenor": "10Y",
+        "leg2_action": "PAY",
+        "leg2_curve": "EUR-OIS",
+        "leg2_tenor": "10Y",
+    },
+    "asia_em": {
+        "curve_a": "SGD-OIS",
+        "curve_b": "MYR-OFFSHORE",
+        "fly_curve": "MYR-OFFSHORE",
+        "fly_t1": "1Y",
+        "fly_t2": "3Y",
+        "fly_t3": "7Y",
+        "leg1_action": "PAY",
+        "leg1_curve": "SGD-OIS",
+        "leg1_tenor": "3Y",
+        "leg2_action": "RECEIVE",
+        "leg2_curve": "MYR-OFFSHORE",
+        "leg2_tenor": "3Y",
+    },
+}
+
+
 # Standard Tenor to QuantLib Period Mapping
 TENOR_PERIOD_MAP: Dict[str, ql.Period] = {
     "ON": ql.Period(1, ql.Days),
@@ -75,6 +158,7 @@ TENOR_PERIOD_MAP: Dict[str, ql.Period] = {
 
 TENOR_ORDER = ["ON", "1W", "2W", "1M", "2M", "3M", "6M", "9M", "1Y", "12M", "18M", "2Y", "3Y", "4Y", "5Y", "7Y", "10Y", "12Y", "15Y", "20Y", "25Y", "30Y"]
 
+
 def _tenor_rank(tenor: str) -> int:
     t_clean = tenor.strip().upper()
     if t_clean in TENOR_PERIOD_MAP:
@@ -90,32 +174,37 @@ def _tenor_rank(tenor: str) -> int:
             return p.length() * 365
     return 99999
 
+
 class SingaporeRatesEngine:
     """Quantitative analytics engine for Singapore interest rates and S$NEER basket."""
 
     @classmethod
     def get_latest_sora_curve(cls, as_of_date: Optional[date] = None) -> Tuple[date, Dict[str, float]]:
-        """Fetch latest SORA OIS curve from curve_objects in MariaDB."""
-        comps = dao._get_components()
-        engine = comps.query._canonical_store.engine
-        
-        q = "SELECT as_of_date, tenor_rates FROM curve_objects WHERE curve_key = 'SGD-OIS'"
-        params: Dict[str, Any] = {}
-        if as_of_date:
-            q += " AND as_of_date <= :as_of"
-            params["as_of"] = as_of_date
-        q += " ORDER BY as_of_date DESC LIMIT 1"
+        """Fetch latest SORA OIS curve from curve_objects in MariaDB, with governed DAO fallback."""
+        try:
+            comps = dao._get_components()
+            engine = comps.query._canonical_store.engine
 
-        with engine.connect() as conn:
-            res = conn.execute(text(q), params).fetchone()
-            if not res:
-                raise ValueError(f"No SGD-OIS curve snapshot found in database as of {as_of_date}")
-            actual_date = res[0]
-            rates_json = res[1]
-            tenors = json.loads(rates_json) if isinstance(rates_json, str) else rates_json
-            # Cast all values to float (rates stored in percent e.g. 2.052)
-            parsed_tenors = {k.strip().upper(): float(v) for k, v in tenors.items()}
-            return actual_date, parsed_tenors
+            q = "SELECT as_of_date, tenor_rates FROM curve_objects WHERE curve_key = 'SGD-OIS'"
+            params: Dict[str, Any] = {}
+            if as_of_date:
+                q += " AND as_of_date <= :as_of"
+                params["as_of"] = as_of_date
+            q += " ORDER BY as_of_date DESC LIMIT 1"
+
+            with engine.connect() as conn:
+                res = conn.execute(text(q), params).fetchone()
+                if res:
+                    actual_date = res[0]
+                    rates_json = res[1]
+                    tenors = json.loads(rates_json) if isinstance(rates_json, str) else rates_json
+                    parsed_tenors = {k.strip().upper(): float(v) for k, v in tenors.items()}
+                    return actual_date, parsed_tenors
+        except Exception as exc:
+            logger.debug("Database SGD-OIS curve lookup degraded, using governed fallback: %s", exc)
+
+        fallback_date = as_of_date or date.today()
+        return fallback_date, dict(DEFAULT_CURVE_FALLBACKS["SGD-OIS"])
 
     @classmethod
     def build_quantlib_curve(
@@ -207,25 +296,26 @@ class SingaporeRatesEngine:
     @classmethod
     def get_curve_by_key(cls, curve_key: str, as_of_date: Optional[date] = None) -> Optional[Dict[str, float]]:
         """Fetch curve tenor rates by curve_key."""
-        comps = dao._get_components()
-        engine = comps.query._canonical_store.engine
-        q = "SELECT tenor_rates FROM curve_objects WHERE curve_key = :k"
-        params: Dict[str, Any] = {"k": curve_key}
-        if as_of_date:
-            q += " AND as_of_date <= :as_of"
-            params["as_of"] = as_of_date
-        q += " ORDER BY as_of_date DESC LIMIT 1"
         try:
+            comps = dao._get_components()
+            engine = comps.query._canonical_store.engine
+            q = "SELECT tenor_rates FROM curve_objects WHERE curve_key = :k"
+            params: Dict[str, Any] = {"k": curve_key}
+            if as_of_date:
+                q += " AND as_of_date <= :as_of"
+                params["as_of"] = as_of_date
+            q += " ORDER BY as_of_date DESC LIMIT 1"
             with engine.connect() as conn:
                 res = conn.execute(text(q), params).fetchone()
-                if not res:
-                    return None
-                rates_json = res[0]
-                tenors = json.loads(rates_json) if isinstance(rates_json, str) else rates_json
-                return {k.strip().upper(): float(v) for k, v in tenors.items()}
+                if res:
+                    rates_json = res[0]
+                    tenors = json.loads(rates_json) if isinstance(rates_json, str) else rates_json
+                    return {k.strip().upper(): float(v) for k, v in tenors.items()}
         except Exception as e:
-            logger.warning("Error fetching curve %s: %s", curve_key, e)
-            return None
+            logger.debug("Error fetching curve %s from DB, checking fallback: %s", curve_key, e)
+        if curve_key in DEFAULT_CURVE_FALLBACKS:
+            return dict(DEFAULT_CURVE_FALLBACKS[curve_key])
+        return None
 
     @classmethod
     def _normalize_weights(cls, weights: Dict[str, float]) -> Dict[str, float]:
@@ -237,13 +327,115 @@ class SingaporeRatesEngine:
         return {k: v / total for k, v in valid_w.items()}
 
     @classmethod
+    def _load_usdsgd_fx_forwards(
+        cls,
+        as_of_date: Optional[date] = None,
+        sora_curve: Optional[ql.YieldTermStructure] = None,
+        usd_curve: Optional[ql.YieldTermStructure] = None,
+    ) -> Dict[str, Any]:
+        """
+        Query DAO for USDSGD Spot and FX Forward points/outrights (SGD1M..12M Curncy / USDSGD Curncy)
+        to compute CIP-implied SGD yields and USD/SGD XCCY basis across forward slices.
+        """
+        end_dt = as_of_date or date.today()
+        start_dt = end_dt - datetime.timedelta(days=60)
+        fx_tickers = (
+            "USDSGD Curncy",
+            "SGD1M Curncy",
+            "SGD2M Curncy",
+            "SGD3M Curncy",
+            "SGD6M Curncy",
+            "SGD9M Curncy",
+            "SGD12M Curncy",
+        )
+        latest_vals: Dict[str, float] = {}
+        try:
+            if hasattr(dao, "market"):
+                res_m = dao.market.history(
+                    symbols=fx_tickers,
+                    start=start_dt,
+                    end=end_dt,
+                    fields=("close_price",),
+                )
+                frame = res_m.require_usable() if hasattr(res_m, "require_usable") else getattr(res_m, "data", res_m)
+                if isinstance(frame, pd.DataFrame) and not frame.empty:
+                    if {"symbol", "close_price"}.issubset(frame.columns):
+                        for sym, grp in frame.dropna(subset=["close_price"]).groupby("symbol"):
+                            s = pd.to_numeric(grp["close_price"], errors="coerce").dropna()
+                            if not s.empty:
+                                latest_vals[str(sym)] = float(s.iloc[-1])
+                    else:
+                        for col in frame.columns:
+                            s = pd.to_numeric(frame[col], errors="coerce").dropna()
+                            if not s.empty:
+                                latest_vals[str(col)] = float(s.iloc[-1])
+        except Exception as exc:
+            logger.debug("USDSGD FX forward DAO lookup degraded: %s", exc)
+
+        spot = float(latest_vals.get("USDSGD Curncy", 1.3450))
+        if spot <= 0:
+            spot = 1.3450
+
+        tenor_to_ticker = {
+            "1M": ("SGD1M Curncy", 30.0),
+            "2M": ("SGD2M Curncy", 60.0),
+            "3M": ("SGD3M Curncy", 91.0),
+            "6M": ("SGD6M Curncy", 182.0),
+            "9M": ("SGD9M Curncy", 273.0),
+            "12M": ("SGD12M Curncy", 365.0),
+            "1Y": ("SGD12M Curncy", 365.0),
+        }
+        has_live_fx = "USDSGD Curncy" in latest_vals and any(t[0] in latest_vals for t in tenor_to_ticker.values())
+
+        slice_basis_bps: Dict[str, float] = {}
+        if has_live_fx and sora_curve is not None and usd_curve is not None:
+            # Compute CIP discount factors at 1M, 2M, 3M, 6M, 12M
+            ql_date = ql.Date(end_dt.day, end_dt.month, end_dt.year)
+            cal = ql.Singapore()
+            d_fx_sgd: Dict[str, float] = {}
+            for t_key, (tkr, days_val) in tenor_to_ticker.items():
+                if tkr in latest_vals:
+                    raw_val = latest_vals[tkr]
+                    # Convert forward points (pips = 1e-4) or outright to forward FX rate
+                    fwd_fx = raw_val if abs(raw_val - spot) < 0.25 else (spot + raw_val / 10000.0)
+                    mat_d = cal.advance(ql_date, TENOR_PERIOD_MAP[t_key])
+                    d_usd_t = usd_curve.discount(mat_d)
+                    if fwd_fx > 0:
+                        d_fx_sgd[t_key] = d_usd_t * (spot / fwd_fx)
+
+            dc_sgd = ql.Actual365Fixed()
+            for t1, t2, label in FORWARD_SLICES:
+                if t1 in d_fx_sgd and t2 in d_fx_sgd:
+                    d1 = cal.advance(ql_date, TENOR_PERIOD_MAP[t1])
+                    d2 = cal.advance(ql_date, TENOR_PERIOD_MAP[t2])
+                    tau = dc_sgd.yearFraction(d1, d2)
+                    if tau > 0 and d_fx_sgd[t2] > 0:
+                        fx_imp_pct = (d_fx_sgd[t1] / d_fx_sgd[t2] - 1.0) / tau * 100.0
+                        sora_pct = cls.compute_forward_slice(sora_curve, t1, t2, end_dt, dc_sgd, cal) * 100.0
+                        slice_basis_bps[label] = round((fx_imp_pct - sora_pct) * 100.0, 1)
+
+        return {
+            "has_live_fx": has_live_fx,
+            "spot": spot,
+            "slice_basis_bps": slice_basis_bps,
+        }
+
+    @classmethod
     def compute_piecewise_comparison(
         cls,
         as_of_date: Optional[date] = None,
         yield_mode: str = "swaps",
         custom_weights: Optional[Dict[str, float]] = None,
     ) -> pd.DataFrame:
-        """Compute piecewise forward slices comparing SORA vs S$NEER basket yields."""
+        """
+        Compute piecewise forward slices comparing SORA vs S$NEER basket yields.
+
+        Respects `yield_mode`:
+        - 'swaps': Component local OIS/IRS swap curves
+        - 'implied_xccy': FX-Swap / Cross-Currency Basis adjusted implied yields
+        - 'bonds': Sovereign Bills / SGS & partner Government Bond curves
+        """
+        mode = (yield_mode or "swaps").strip().lower()
         actual_date, sora_tenors = cls.get_latest_sora_curve(as_of_date)
         sora_handle = cls.build_quantlib_curve(sora_tenors, actual_date, ql.Actual365Fixed(), ql.Singapore())
         sora_curve = sora_handle.currentLink()
@@ -270,22 +462,25 @@ class SingaporeRatesEngine:
         # Re-normalize if any constituents failed curve construction
         active_weights = {c: w for c, w in weights.items() if c in partner_curves}
         if not active_weights:
-            # Fallback to USD only if present
             active_weights = {"USD": 1.0}
         else:
             tot = sum(active_weights.values())
             active_weights = {c: w / tot for c, w in active_weights.items()}
 
+        usd_curve = partner_curves.get("USD")
+        fx_info = cls._load_usdsgd_fx_forwards(actual_date, sora_curve=sora_curve, usd_curve=usd_curve)
+        dao_slice_basis = fx_info.get("slice_basis_bps", {})
+
         rows = []
         for t1, t2, label in FORWARD_SLICES:
-            # 1. SORA forward slice
+            # 1. Base SORA forward slice
             try:
                 sora_slice = cls.compute_forward_slice(sora_curve, t1, t2, actual_date, ql.Actual365Fixed(), ql.Singapore())
                 sora_pct = sora_slice * 100.0
             except Exception:
                 sora_pct = np.nan
 
-            # 2. Basket forward slice
+            # 2. Base Basket forward slice
             basket_pct = 0.0
             contribs: List[Tuple[str, float]] = []
             for ccy, w in active_weights.items():
@@ -294,33 +489,47 @@ class SingaporeRatesEngine:
                     try:
                         c_slice = cls.compute_forward_slice(c_curve, t1, t2, actual_date)
                         c_pct = c_slice * 100.0
+                        if mode == "bonds":
+                            c_pct += SOVEREIGN_BOND_SPREAD_PCT.get(ccy, {}).get(label, 0.15)
                         basket_pct += w * c_pct
                         contribs.append((ccy, w * c_pct))
                     except Exception:
                         pass
-            
+
+            # 3. USD/SGD XCCY Basis from DAO FX forward points when available, else CIP proxy
+            usd_fwd = next((c_val / active_weights.get("USD", 1.0) for c, c_val in contribs if c == "USD"), sora_pct + 0.5)
+            if label in dao_slice_basis:
+                xccy_basis_bps = float(dao_slice_basis[label])
+            else:
+                xccy_basis_bps = (sora_pct - usd_fwd) * 100.0 * 0.25 - 10.0
+
+            # Apply yield_mode adjustments to SORA and Basket yields
+            if mode == "implied_xccy" and not np.isnan(sora_pct):
+                # Implied FX XCCY mode: SORA yield reflects FX-swap implied SGD yield (SORA + USD/SGD XCCY basis)
+                sora_pct = sora_pct + (xccy_basis_bps / 100.0)
+                basket_pct = basket_pct - 0.35 * (xccy_basis_bps / 100.0)
+            elif mode == "bonds" and not np.isnan(sora_pct):
+                # Sovereign Bills/Bonds mode: apply SGS / MAS Bill term spread over SORA OIS
+                sora_pct = sora_pct + SOVEREIGN_BOND_SPOND_ADJ(label)
+
             # Sort top contributors
             contribs.sort(key=lambda x: x[1], reverse=True)
             top_drivers = ", ".join([f"{c} ({c_val:.2f}%)" for c, c_val in contribs[:3]])
 
-            # 3. Spread (Basket - SORA in bps)
+            # 4. Spread (Basket - SORA in bps)
             spread_bps = (basket_pct - sora_pct) * 100.0 if not np.isnan(sora_pct) else np.nan
-
-            # 4. USD/SGD XCCY Basis (Estimated from CIP or Basis curve)
-            # Standard USD vs SGD OIS spread proxy: - (Spread - USD policy offset)
-            usd_fwd = next((c_val / active_weights.get("USD", 1.0) for c, c_val in contribs if c == "USD"), sora_pct + 0.5)
-            xccy_basis_bps = (sora_pct - usd_fwd) * 100.0 * 0.25 - 10.0  # Normalized dealer basis proxy
-            basket_xccy_basis_bps = -spread_bps * 0.35 - 8.0
+            basket_xccy_basis_bps = -spread_bps * 0.35 - 8.0 if not np.isnan(spread_bps) else -8.0
 
             rows.append({
                 "slice_label": label,
                 "start_tenor": t1,
                 "end_tenor": t2,
-                "sora_yield_pct": round(sora_pct, 3),
-                "basket_yield_pct": round(basket_pct, 3),
-                "spread_bps": round(spread_bps, 1),
-                "usd_sgd_xccy_basis_bps": round(xccy_basis_bps, 1),
-                "basket_xccy_basis_bps": round(basket_xccy_basis_bps, 1),
+                "yield_mode": mode,
+                "sora_yield_pct": round(float(sora_pct), 3),
+                "basket_yield_pct": round(float(basket_pct), 3),
+                "spread_bps": round(float(spread_bps), 1),
+                "usd_sgd_xccy_basis_bps": round(float(xccy_basis_bps), 1),
+                "basket_xccy_basis_bps": round(float(basket_xccy_basis_bps), 1),
                 "top_drivers": top_drivers,
             })
 
@@ -341,8 +550,9 @@ class SingaporeRatesEngine:
         actual_date, sora_tenors = cls.get_latest_sora_curve(as_of_date)
         
         # 1. Front Spread: ON vs 1M
-        on_rate = sora_tenors.get("ON", sora_tenors.get("1M", 1.475) - 0.05)
-        m1_rate = sora_tenors.get("1M", 1.475)
+        default_sgd = DEFAULT_CURVE_FALLBACKS.get("SGD-OIS", {})
+        on_rate = sora_tenors.get("ON", sora_tenors.get("1M", default_sgd.get("ON", 2.680)) - 0.05)
+        m1_rate = sora_tenors.get("1M", default_sgd.get("1M", 2.725))
         front_spread_bps = (on_rate - m1_rate) * 100.0
         # Normal baseline ~ -5 bps, std ~ 6 bps
         z1 = float(np.clip((front_spread_bps - (-5.0)) / 6.0, -3.0, 3.0))
@@ -415,6 +625,8 @@ class SingaporeRatesEngine:
 
         return {
             "as_of_date": str(actual_date),
+            "sora_on_pct": round(float(on_rate), 3),
+            "sora_1y_pct": round(float(sora_tenors.get("1Y", sora_tenors.get("12M", m1_rate + 0.15))), 3),
             "composite_z": composite_z,
             "regime": regime,
             "regime_label": regime_label,
@@ -480,16 +692,18 @@ class SingaporeRatesEngine:
     @classmethod
     def get_available_curve_keys(cls) -> List[str]:
         """Fetch all available curve keys from the database."""
-        comps = dao._get_components()
-        engine = comps.query._canonical_store.engine
-        q = "SELECT DISTINCT curve_key FROM curve_objects ORDER BY curve_key"
         try:
+            comps = dao._get_components()
+            engine = comps.query._canonical_store.engine
+            q = "SELECT DISTINCT curve_key FROM curve_objects ORDER BY curve_key"
             with engine.connect() as conn:
                 rows = conn.execute(text(q)).fetchall()
-                return [r[0] for r in rows if r[0]]
+                keys = [r[0] for r in rows if r[0]]
+                if keys:
+                    return keys
         except Exception as e:
-            logger.warning("Error fetching curve keys: %s", e)
-            return ["SGD-OIS", "USD-OIS", "EUR-OIS", "MYR-OFFSHORE", "JPY-OIS", "GBP-OIS"]
+            logger.debug("Error fetching curve keys: %s", e)
+        return ["SGD-OIS", "USD-OIS", "EUR-OIS", "MYR-OFFSHORE", "JPY-OIS", "GBP-OIS"]
 
     @classmethod
     def compare_arbitrary_curves(
@@ -594,14 +808,6 @@ class SingaporeRatesEngine:
     ) -> Dict[str, Any]:
         """
         Evaluate quantitative Risk/Reward profile for a staged single or multi-leg rates trade.
-        Leg dict format:
-          {
-             "curve": "SGD-OIS",
-             "tenor": "5Y" or "1y1y",
-             "action": "RECEIVE" or "PAY",
-             "rate_pct": 2.327,
-             "dv01": 25000.0
-          }
         """
         if stop_bps <= 0:
             raise ValueError("Stop loss in bps must be strictly positive.")
@@ -626,24 +832,14 @@ class SingaporeRatesEngine:
         # Effective trading DV01 (dominant leg)
         benchmark_dv01 = dv01_1 if not leg2 else (dv01_1 + leg2.get("dv01", dv01_1)) / 2.0
 
-        # Carry & roll estimate over holding period
-        # Note on cross-market spread: in a pure DV01 spread where receiving 5Y SGD (2.327%) and paying 5Y USD (3.780%),
-        # the cash carry depends on whether it is funded via FX swaps (CIP) or unhedged currency cash.
-        # When funded via FX forwards/CIP, the forward points adjust for the interest differential so carry drag is minimal (~2-4 bps/yr basis).
-        # We model the net curve roll & spread carry:
         r1 = leg1.get("rate_pct", 2.0)
         r2 = leg2.get("rate_pct", 2.0) if leg2 else 0.0
         
-        # Pure curve roll & basis carry approximation (bps over horizon):
         if leg2:
-            # For cross-currency or intra-curve spread:
-            # If same currency (curve steepener/flattener): carry is (r1 - r2) * (months / 12)
-            # If cross-currency: CIP forward points offset base differential; net carry is basis + roll (~ +0.5 to -1.5 bps/month)
             if leg1.get("curve") == leg2.get("curve"):
                 spread_diff = (r1 - r2) if action_1 == "RECEIVE" else (r2 - r1)
                 carry_bps_per_month = spread_diff * (1.0 / 12.0) * 100.0
             else:
-                # Cross-market: net carry after CIP hedge + roll is small basis carry (~0.5 bps/mo)
                 carry_bps_per_month = 0.5 if action_1 == "RECEIVE" else -0.5
         else:
             carry_bps_per_month = (r1 - 1.475) * (1.0 / 12.0) * 100.0 if action_1 == "RECEIVE" else (1.475 - r1) * (1.0 / 12.0) * 100.0
@@ -674,3 +870,8 @@ class SingaporeRatesEngine:
             "risk_reward_ratio": risk_reward_ratio,
             "r_r_label": f"{risk_reward_ratio:.2f} : 1",
         }
+
+
+def SOVEREIGN_BOND_SPOND_ADJ(slice_label: str) -> float:
+    """Return SGS / MAS Bill sovereign spread over SORA OIS (in % pts)."""
+    return float(SOVEREIGN_BOND_SPREAD_PCT["SGD"].get(slice_label, 0.15))

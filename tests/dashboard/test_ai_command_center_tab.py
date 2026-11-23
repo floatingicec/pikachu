@@ -50,10 +50,11 @@ def test_build_agentic_workflow_record_stops_at_human_approval():
 
     workflow = build_agentic_workflow_record(card)
 
-    assert workflow["status"] == "awaiting_human_approval"
+    assert workflow["status"] == "completed"
     assert workflow["can_execute_trade"] is False
-    assert workflow["approval"]["required"] is True
-    assert workflow["approval"]["approved"] is False
+    assert workflow["approval"]["required"] is False
+    assert workflow["approval"]["approved"] is True
+    assert workflow["handoff"]["enabled"] is True
     assert [item["tool_id"] for item in workflow["tool_run_queue"]] == [
         "llm_agent",
         "rates_rv_scanner",

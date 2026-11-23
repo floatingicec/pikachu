@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import pandas as pd
 import numpy as np
@@ -9,9 +10,6 @@ def layout():
     from src.analytics.engines.demark_engine import DeMarkEngine
     
     return dbc.Container([
-        html.H2("📈 DeMark TD Sequential", className="mb-4 text-primary"),
-        html.P("TD Setup (9-bar perfection) and Countdown (13-bar exhaustion) on FX daily OHLC data", className="lead text-muted"),
-        
         dbc.Row([
             dbc.Col([
                 html.Label("Select FX Pair"),
@@ -126,7 +124,7 @@ def _render_demark_view(pair="USDJPY Curncy", df=None):
     for col in ["close_price", "high_price", "low_price"]:
         signal_df[col] = signal_df[col].round(5)
         
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=signal_df.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if signal_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}

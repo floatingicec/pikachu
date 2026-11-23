@@ -883,7 +883,7 @@ class VolAnalyzer:
             z_vcr = self.compute_zscore(vol_carry_ratio, period=60)
 
             def _r(v, d=2):
-                return round(v, d) if not np.isnan(v) else None
+                return round(v, d) if (v is not None and not np.isnan(v)) else np.nan
 
             rows.append({
                 "Pair": pair,
@@ -896,7 +896,11 @@ class VolAnalyzer:
                 "Realized Vol": _r(hv.iloc[-1], 2),
             })
 
-        return pd.DataFrame(rows)
+        res_df = pd.DataFrame(rows)
+        if not res_df.empty:
+            num_cols = [c for c in res_df.columns if c != "Pair"]
+            res_df[num_cols] = res_df[num_cols].apply(pd.to_numeric, errors='coerce')
+        return res_df
 
     def compute_correlation(self, pairs: List[str], lookback: int = 252) -> Tuple[pd.DataFrame, pd.DataFrame]:
         """Correlation analysis: cross-pair correlation matrix + per-pair stats."""

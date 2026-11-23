@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import pandas as pd
@@ -156,7 +157,7 @@ def update_macro_alert(n_clicks):
         })
     movers_df = pd.DataFrame(movers_list).sort_values(by="abs_chg", ascending=False).drop(columns=["abs_chg"])
     
-    movers_table = dash_table.DataTable(
+    movers_table = PerspectiveDataTable(
         data=movers_df.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if movers_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}

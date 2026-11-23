@@ -1,8 +1,8 @@
 # System API Contracts & Service Interfaces
 ## Pikachu Quantitative Analytics Platform
 
-**Document Version:** 2.2.0  
-**Scope:** UnifiedDAO, Dual Storage Engine, Pricing Engines, AI Gateway, and Data Access Interfaces
+**Document Version:** 2.7.1  
+**Scope:** UnifiedDAO, Dual Storage Engine, Pricing Engines, Vol Surface Arbitrage, HMM Regime & Cointegration Engines, Portfolio Optimizers, LangGraph Multi-Agent Debate, Backtest Validation, Read-Only MCP/REST Gateway, OMS Execution Bridge, and AI Interfaces
 
 ---
 
@@ -328,3 +328,205 @@ class CurrencyBasketEngine:
   $$X_{A/j} = \frac{A\text{USD}}{j\text{USD}} = \frac{1}{\text{USD}A \times j\text{USD}}$$
 - **USD Constituent Handling**:
   Single liquid outright leg: $\text{USD}/A$ outright. Redundant $\text{USD}/\text{USD}$ legs are strictly omitted.
+
+---
+
+## 6. Institutional Portfolio Optimizers Contract (`src.analytics.engines.portfolio_optimizers`)
+
+```python
+@dataclass
+class OptimizationOutput:
+    weights: Dict[str, float]
+    weights_array: np.ndarray
+    method: str                          # ERC | MARKOWITZ | HRP | NCO | CVAR | BLACK_LITTERMAN
+    backend: str                         # "skfolio" | "scipy_native"
+    covariance_method: str               # "ledoit_wolf" | "oas" | "ewma" | "sample"
+    expected_return: float
+    expected_vol: float
+    cvar_95: float
+    risk_contributions: Dict[str, float]
+    views_applied: List[Dict[str, Any]]
+    warnings: List[str]
+
+def optimize_portfolio(
+    returns: pd.DataFrame,
+    method: str = "ERC",
+    cov_method: str = "ledoit_wolf",
+    market_weights: Optional[Dict[str, float]] = None,
+    views: Optional[List[Dict[str, Any]]] = None,
+    alpha: float = 0.95,
+    max_weight: float = 1.0,
+) -> OptimizationOutput: ...
+
+def extract_macro_rag_views(
+    tickers: List[str],
+    sidecar_store: Any = None,
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Extracts Black-Litterman views from SidecarStore; returns ([], [UNAVAILABLE warning]) when unmatched."""
+```
+
+---
+
+## 7. Live LangGraph Multi-Agent Debate Contract (`src.core.trading_agents_graph`)
+
+```python
+def compile_trading_agents_graph():
+    """Returns compiled 5-node LangGraph StateGraph:
+    market_evidence -> analyst_team -> researcher_debate -> risk_overseer -> pm_decision."""
+
+def run_trading_agents_debate(
+    ticker: str,
+    as_of_date: Optional[str] = None,
+    provider: str = "active",
+    use_llm: bool = True,
+    debate_rounds: int = 1,
+    dao_client: Any = None,
+    sidecar_store: Any = None,
+    llm_invoker: Any = None,
+) -> Dict[str, Any]:
+    """
+    Returns auditable TradingAgentsState dict:
+        - data_status: "VALID" | "DEGRADED" | "UNAVAILABLE"
+        - final_decision: {"action": "LONG"|"SHORT"|"HOLD"|"ABSTAIN_DATA_UNAVAILABLE", ...}
+        - analyst_reports, bull_case, bear_case, debate_history, risk_assessment, scorecard
+        - research_only: True (immutable), can_execute_trade: False (immutable)
+        - warnings, audit_log
+    """
+```
+
+---
+
+## 8. Institutional Backtest Validation & Tearsheet Contract (`src.backtest.validation`)
+
+```python
+class PurgedWalkForwardCV:
+    def __init__(self, n_splits: int = 5, purge_gap: int = 5, embargo_pct: float = 0.01, mode: str = "kfold"): ...
+    def split(self, n_samples: int) -> List[Tuple[np.ndarray, np.ndarray]]: ...
+
+def probabilistic_sharpe_ratio(returns, sr_benchmark: float = 0.0, annualization: int = 252) -> Dict[str, float]: ...
+def deflated_sharpe_ratio(returns, n_trials: int = 1, sr_benchmark: float = 0.0, annualization: int = 252) -> Dict[str, Any]: ...
+def probability_of_backtest_overfitting(returns_matrix, n_subsamples: int = 16) -> Dict[str, Any]: ...
+def compute_factor_tearsheet(factor_values: pd.DataFrame, forward_prices: pd.DataFrame, horizons=(1, 5, 21), n_quantiles: int = 5) -> Dict[str, Any]: ...
+def export_html_tearsheet(returns: pd.Series, equity_curve=None, metrics=None, dsr_result=None, pbo_result=None, factor_report=None, title: str = "...", output_path=None) -> str: ...
+```
+
+---
+
+## 9. Read-Only MCP Server & REST/OpenAPI 3.1 Gateway Contract (`src.gateway`)
+
+### 9.1 Unified Response Envelope (`src.gateway.schemas`)
+```python
+class GatewayResponse(BaseModel):
+    ok: bool
+    data_status: str                      # "VALID" | "DEGRADED" | "UNAVAILABLE" | "INVALID"
+    read_only: Literal[True] = True
+    as_of: str                            # ISO-8601 UTC timestamp
+    warnings: List[str] = Field(default_factory=list)
+    data: Any = None
+```
+
+### 9.2 REST & MCP Endpoints (`src.gateway.api_server`, `src.gateway.mcp_server`)
+- **HTTP REST (`create_gateway_app`, default `:8060`)**: `/health`, `/openapi.json` (OpenAPI 3.1.0, 26 paths), `/docs`, `/mcp` (JSON-RPC 2.0 over HTTP), plus 22 read-only endpoints under `/api/v1/dao/*`, `/api/v1/pricing/*` (inc. `gk-fx-smile`, `vol-surface-arbitrage`), `/api/v1/scanners/*` (inc. `hmm-vol-regime`, `risk-overlay`, `fx-cointegration`), and `/api/v1/rag/*`.
+- **MCP JSON-RPC 2.0 (`PikachuMCPServer.handle_jsonrpc`, `run_gateway.py --mode mcp`)**: Supports `initialize`, `ping`, `tools/list`, `tools/call` (22 allowlisted tools), `resources/list`, and `resources/read` (`pikachu://catalog/sources`, `pikachu://dao/freshness`, `pikachu://dao/datasets`).
+
+---
+
+## 10. OMS Execution Bridge & Pre-Trade Risk Guard Contract (`src.core.oms*`)
+
+```python
+class PreTradeRiskGuard:
+    def evaluate(
+        self,
+        intent: OrderIntent,
+        reference_price: Optional[float] = None,
+        current_gross_notional_usd: float = 0.0,
+        current_net_notional_usd: float = 0.0,
+        current_portfolio_var_usd: float = 0.0,
+        estimated_order_var_usd: float = 0.0,
+        realized_daily_pnl_usd: float = 0.0,
+    ) -> RiskCheckResult: ...
+    def engage_kill_switch(self, reason: str, actor: str = "system") -> None: ...
+    def reset_kill_switch(self, authorized_by: str, reason: str = "") -> None: ...
+
+def get_oms(backend: str = "sql", **kwargs) -> OMSInterface:
+    """Factory returning SQLOMS ('sql'), PaperOMS ('paper'), IBKROMS ('ibkr'), or FIXOMS ('fix')."""
+```
+- **Live Safety Invariant**: `IBKROMS` and `FIXOMS` default to `ExecutionMode.PAPER` (IBKR paper port `7497`); live execution (`ExecutionMode.LIVE` or IBKR live ports `7496`/`4001`) raises unless BOTH `allow_live=True` AND `os.getenv("PIKACHU_OMS_LIVE_ENABLED") == "1"`.
+
+---
+
+## 11. Tier 0 Quantitative Engine Contracts (V2.7.1)
+
+### 11.1 Garman-Kohlhagen FX Smile & Delta Conventions (`src.pricing.ql_opt`)
+```python
+ql_opt.solve_strike_for_delta(
+    spot, expiry, val_date, rf_rate, div_yield, vol, target_delta,
+    option_type="call",
+    delta_type="spot",  # "spot" | "forward" | "pa_spot" | "pa_forward"
+) -> float
+
+ql_opt.calibrate_gk_smile(
+    spot, expiry, val_date, rf_rate, div_yield, atm_vol, rr25, bf25,
+    rr10=None, bf10=None, delta_type="spot"
+) -> Dict[str, Any]  # strikes, vols, k_atm, vol_25c, vol_25p, strangle_price_error
+
+ql_opt.create_vol_curve(
+    spot, expiry, val_date, rf_rate, div_yield, atm_vol, rr25, bf25,
+    rr10=None, bf10=None, convention="malz", delta_type="spot"
+) -> ql.BlackVarianceSurface  # convention: "malz" | "gk_straddle"
+```
+
+### 11.2 Volatility Surface Arbitrage & Dupire Diagnostics (`src.risk.vol_surface_fitting`)
+```python
+def check_surface_arbitrage(
+    tenors: List[float],
+    strikes: List[float],
+    vols_matrix: pd.DataFrame | np.ndarray,
+    forwards: List[float] | None = None,
+    tol: float = 1e-8,
+) -> Dict[str, Any]:
+    """Returns arbitrage_free, calendar_violations, butterfly_violations, calendar_count, butterfly_count."""
+
+def compute_local_vol_with_diagnostics(
+    sabr_params: Dict[str, float], spot: float, strikes: List[float],
+    tenors: List[float], forwards: List[float]
+) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """Returns (local_vol_df, {fallback_count, fallback_points, arbitrage_report})."""
+```
+
+### 11.3 Gaussian HMM Regime Clustering & Transition Metrics (`src.risk.cross_asset_vol`, `src.risk.regime_transition_detector`)
+```python
+def fit_gaussian_hmm(series: pd.Series, n_states: int = 3, max_iter: int = 100, tol: float = 1e-6) -> Dict[str, Any]:
+    """Returns labels, means, stds, transition_matrix, state_probabilities, regimes, log_likelihood."""
+
+def detect_vol_regime(composite_vol: pd.Series, thresholds=(0.2, 0.8), method: str = "hmm") -> pd.Series: ...
+
+def compute_hmm_transition_metrics(series: pd.Series, n_states: int = 3) -> Dict[str, Any]:
+    """Returns current_state, state_probabilities, transition_matrix, transition_prob, expected_duration_days."""
+```
+
+### 11.4 Live Vol-Regime & Funding-Stress Risk Overlay (`src.strategies.risk_overlays`)
+```python
+def check_funding_stress(threshold: float = 1.5) -> bool: ...
+
+def evaluate_risk_overlay(
+    annualized_vol: float,
+    target_risk_usd: float = 100000.0,
+    composite_vol_series: Optional[pd.Series] = None,
+    funding_threshold: float = 1.5,
+    stress_haircut: float = 0.50,
+) -> Dict[str, Any]:
+    """Returns data_status ('OK'|'UNAVAILABLE'), funding_stress, vol_regime, scale_multiplier, base_size, adjusted_size."""
+```
+
+### 11.5 Cointegration / VECM & OU Half-Life Engine (`src.strategies.cross_fx_vecm`)
+```python
+def estimate_ou_half_life(spread: pd.Series) -> float: ...
+
+class CrossFXCointegration:
+    def __init__(self, window=90, z_threshold=2.0, require_cointegration=False, pvalue_threshold=0.05, min_half_life=1.0, max_half_life=60.0): ...
+    def analyze_pair(self, df_prices: pd.DataFrame, leg1="USDKRW", leg2="USDTWD") -> Dict[str, Any]: ...
+    def generate_signal(self, df_prices: pd.DataFrame, leg1="USDKRW", leg2="USDTWD") -> pd.DataFrame: ...
+
+def scan_cointegrated_pairs(df_prices: pd.DataFrame, window=90, pvalue_threshold=0.05, min_half_life=1.0, max_half_life=60.0, only_cointegrated=True) -> pd.DataFrame: ...
+```

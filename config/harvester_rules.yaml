@@ -12,8 +12,8 @@ jpmm:
   name: J.P. Morgan Markets
   login_url: https://jpmm.com
   research_url: https://markets.jpmorgan.com/research/CFP?page=home
-  min_download_interval_sec: 20.0
-  max_download_interval_sec: 120.0
+  min_download_interval_sec: 35.0
+  max_download_interval_sec: 180.0
   categories:
   - Economic Research
   - Global Asset Allocation
@@ -60,8 +60,8 @@ citi:
   name: Citi Velocity
   login_url: https://www.citivelocity.com/login/
   research_url: https://www.citivelocity.com/cv/research/
-  min_download_interval_sec: 20
-  max_download_interval_sec: 120
+  min_download_interval_sec: 35.0
+  max_download_interval_sec: 180.0
   categories:
   - Global Economics
   - Emerging Markets Strategy
@@ -95,8 +95,8 @@ gs:
   name: Goldman Sachs Marquee
   login_url: https://marquee.gs.com/welcome/login/
   research_url: https://marquee.gs.com/content/research/portal
-  min_download_interval_sec: 20
-  max_download_interval_sec: 120
+  min_download_interval_sec: 35.0
+  max_download_interval_sec: 180.0
   categories:
   - Global Economics
   - US Interest Rates

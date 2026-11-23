@@ -162,3 +162,48 @@ class INRLiquidityEngine:
             ))
 
         return results
+
+    def fit_liquidity_elasticity_model(
+        self,
+        history: List[Dict[str, Any]],
+        min_samples: int = 5
+    ) -> Dict[str, Any]:
+        """
+        Fit asymmetric liquidity elasticity model (DEPR Patra & Kapur specification):
+        WACR - Repo = alpha + beta_deficit * min(L_net, 0) + beta_surplus * max(L_net, 0)
+        Returns empty dict if valid observations < min_samples (Zero-Mock compliance).
+        """
+        if not history or len(history) < min_samples:
+            return {}
+
+        df = pd.DataFrame(history)
+        cols = ["net_liquidity_lakh_cr", "wacr", "repo_rate"]
+        if not all(c in df.columns for c in cols):
+            return {}
+
+        clean = df[cols].dropna()
+        if len(clean) < min_samples:
+            return {}
+
+        y = (clean["wacr"] - clean["repo_rate"]) * 100.0  # bps
+        x_def = np.minimum(clean["net_liquidity_lakh_cr"].values, 0.0)
+        x_sur = np.maximum(clean["net_liquidity_lakh_cr"].values, 0.0)
+        X = np.column_stack([np.ones(len(clean)), x_def, x_sur])
+
+        try:
+            params, residuals, rank, s = np.linalg.lstsq(X, y.values, rcond=None)
+            alpha, beta_def, beta_sur = params[0], params[1], params[2]
+            y_pred = X @ params
+            ss_tot = np.sum((y.values - np.mean(y.values)) ** 2)
+            r2 = 1.0 - (np.sum((y.values - y_pred) ** 2) / ss_tot) if ss_tot > 0 else 0.0
+
+            return {
+                "alpha_bps": round(float(alpha), 2),
+                "beta_deficit_bps_per_lakh_cr": round(float(beta_def), 2),
+                "beta_surplus_bps_per_lakh_cr": round(float(beta_sur), 2),
+                "r_squared": round(float(r2), 3),
+                "sample_count": len(clean),
+            }
+        except Exception:
+            return {}
+

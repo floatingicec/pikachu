@@ -56,7 +56,7 @@ def fit_sabr(market_vols: pd.Series, strikes: pd.Series, forward: float, expiry:
             try:
                 fitted_vol = _sabr_implied_vol(forward, k, expiry, alpha, beta, rho, nu)
                 error += (fitted_vol - vol)**2
-            except:
+            except Exception:
                 error += 1e6
         return error
         
@@ -152,45 +152,171 @@ def interpolate_vol(model: Dict[str, float], strike: float, tenor: float, forwar
         raise ValueError("Unknown model parameters")
 
 
-def compute_local_vol(sabr_params: Dict[str, float], spot: float, strikes: List[float], tenors: List[float], forwards: List[float]) -> pd.DataFrame:
-    """Compute local volatility using Dupire's formula from fitted SABR via finite difference."""
-    data = []
+def _black_undiscounted_call(fwd: float, strike: float, vol: float, tenor: float) -> float:
+    """Undiscounted Black-76 call price for butterfly convexity checks."""
+    from scipy.stats import norm
+    if tenor <= 0 or vol <= 0 or fwd <= 0 or strike <= 0:
+        return max(fwd - strike, 0.0)
+    std = vol * np.sqrt(tenor)
+    d1 = np.log(fwd / strike) / std + 0.5 * std
+    d2 = d1 - std
+    return float(fwd * norm.cdf(d1) - strike * norm.cdf(d2))
+
+
+def check_surface_arbitrage(
+    tenors: List[float],
+    strikes: List[float],
+    vols_matrix: pd.DataFrame | np.ndarray,
+    forwards: List[float] | None = None,
+    tol: float = 1e-8,
+) -> Dict[str, Any]:
+    """Audit an implied volatility surface for calendar and butterfly arbitrage.
+
+    Checks:
+      1. Calendar arbitrage: total variance w(k, T) = sigma(k, T)^2 * T must be
+         non-decreasing in T at fixed log-moneyness k = ln(K / F(T)).
+      2. Butterfly arbitrage: undiscounted Black call prices must be convex in K
+         (discrete d^2 C / dK^2 >= 0) and Gatheral's density factor g(k) >= 0.
+    """
+    t_arr = np.asarray(tenors, dtype=float)
+    k_arr = np.asarray(strikes, dtype=float)
+    v_mat = vols_matrix.to_numpy(dtype=float) if isinstance(vols_matrix, pd.DataFrame) else np.asarray(vols_matrix, dtype=float)
+    if v_mat.shape != (len(t_arr), len(k_arr)):
+        raise ValueError(f"vols_matrix shape {v_mat.shape} does not match ({len(t_arr)}, {len(k_arr)})")
+
+    t_order = np.argsort(t_arr)
+    k_order = np.argsort(k_arr)
+    t_arr = t_arr[t_order]
+    k_arr = k_arr[k_order]
+    v_mat = v_mat[np.ix_(t_order, k_order)]
+    f_arr = np.asarray(forwards, dtype=float)[t_order] if forwards is not None else np.full(len(t_arr), float(np.median(k_arr)))
+
+    # 1. Calendar arbitrage on common log-moneyness grid
+    calendar_violations: List[Dict[str, Any]] = []
+    for i in range(1, len(t_arr)):
+        t_prev, t_curr = float(t_arr[i - 1]), float(t_arr[i])
+        if t_prev <= 0 or t_curr <= 0:
+            continue
+        k_prev = np.log(np.maximum(k_arr, 1e-9) / max(float(f_arr[i - 1]), 1e-9))
+        k_curr = np.log(np.maximum(k_arr, 1e-9) / max(float(f_arr[i]), 1e-9))
+        w_prev = (np.maximum(v_mat[i - 1], 0.0) ** 2) * t_prev
+        w_curr_interp = np.interp(k_prev, k_curr, (np.maximum(v_mat[i], 0.0) ** 2) * t_curr)
+        for j, dw in enumerate(w_curr_interp - w_prev):
+            if np.isfinite(dw) and dw < -tol:
+                calendar_violations.append({
+                    "tenor_prev": t_prev,
+                    "tenor_curr": t_curr,
+                    "strike": float(k_arr[j]),
+                    "log_moneyness": float(k_prev[j]),
+                    "delta_total_var": float(dw),
+                })
+
+    # 2. Butterfly arbitrage per tenor slice (call convexity + Gatheral g(k))
+    butterfly_violations: List[Dict[str, Any]] = []
+    for i, t in enumerate(t_arr):
+        if t <= 0 or len(k_arr) < 3:
+            continue
+        fwd = max(float(f_arr[i]), 1e-9)
+        calls = np.array([_black_undiscounted_call(fwd, float(k), float(v_mat[i, j]), float(t)) for j, k in enumerate(k_arr)])
+        log_m = np.log(np.maximum(k_arr, 1e-9) / fwd)
+        w_slice = (np.maximum(v_mat[i], 1e-6) ** 2) * float(t)
+        for j in range(1, len(k_arr) - 1):
+            dk_l = k_arr[j] - k_arr[j - 1]
+            dk_r = k_arr[j + 1] - k_arr[j]
+            if dk_l <= 0 or dk_r <= 0:
+                continue
+            slope_l = (calls[j] - calls[j - 1]) / dk_l
+            slope_r = (calls[j + 1] - calls[j]) / dk_r
+            convexity = (slope_r - slope_l) / (0.5 * (dk_l + dk_r))
+
+            dl_l = log_m[j] - log_m[j - 1]
+            dl_r = log_m[j + 1] - log_m[j]
+            w_val = max(float(w_slice[j]), 1e-10)
+            w_p = (w_slice[j + 1] - w_slice[j - 1]) / max(dl_l + dl_r, 1e-9)
+            w_pp = 2.0 * ((w_slice[j + 1] - w_slice[j]) / max(dl_r, 1e-9) - (w_slice[j] - w_slice[j - 1]) / max(dl_l, 1e-9)) / max(dl_l + dl_r, 1e-9)
+            g_k = (1.0 - (log_m[j] * w_p) / (2.0 * w_val)) ** 2 - 0.25 * (w_p ** 2) * (1.0 / w_val + 0.25) + 0.5 * w_pp
+
+            if convexity < -tol or g_k < -tol:
+                butterfly_violations.append({
+                    "tenor": float(t),
+                    "strike": float(k_arr[j]),
+                    "call_convexity": float(convexity),
+                    "gatheral_g": float(g_k),
+                })
+
+    return {
+        "arbitrage_free": len(calendar_violations) == 0 and len(butterfly_violations) == 0,
+        "calendar_violations": calendar_violations,
+        "butterfly_violations": butterfly_violations,
+        "calendar_count": len(calendar_violations),
+        "butterfly_count": len(butterfly_violations),
+    }
+
+
+def compute_local_vol_with_diagnostics(
+    sabr_params: Dict[str, float],
+    spot: float,
+    strikes: List[float],
+    tenors: List[float],
+    forwards: List[float],
+) -> tuple[pd.DataFrame, Dict[str, Any]]:
+    """Compute Dupire local volatility and explicitly surface arbitrage/fallback diagnostics."""
+    lv_rows = []
+    iv_rows = []
+    fallbacks: List[Dict[str, Any]] = []
     eps_t = 1e-4
-    eps_k = spot * 1e-4
-    
+    eps_k = max(spot * 1e-4, 1e-6)
+
     for i, t in enumerate(tenors):
-        row = []
+        lv_row = []
+        iv_row = []
         f = forwards[i] if i < len(forwards) else spot
         for k in strikes:
+            vol = _sabr_implied_vol(f, k, t, sabr_params["alpha"], sabr_params["beta"], sabr_params["rho"], sabr_params["nu"])
+            iv_row.append(vol)
             try:
-                vol = _sabr_implied_vol(f, k, t, sabr_params["alpha"], sabr_params["beta"], sabr_params["rho"], sabr_params["nu"])
                 vol_dt = (_sabr_implied_vol(f, k, t + eps_t, sabr_params["alpha"], sabr_params["beta"], sabr_params["rho"], sabr_params["nu"]) - vol) / eps_t
-                
-                vol_dk = (_sabr_implied_vol(f, k + eps_k, t, sabr_params["alpha"], sabr_params["beta"], sabr_params["rho"], sabr_params["nu"]) - 
-                          _sabr_implied_vol(f, k - eps_k, t, sabr_params["alpha"], sabr_params["beta"], sabr_params["rho"], sabr_params["nu"])) / (2 * eps_k)
-                          
-                vol_dk2 = (_sabr_implied_vol(f, k + eps_k, t, sabr_params["alpha"], sabr_params["beta"], sabr_params["rho"], sabr_params["nu"]) - 
-                           2 * vol + 
+                vol_dk = (_sabr_implied_vol(f, k + eps_k, t, sabr_params["alpha"], sabr_params["beta"], sabr_params["rho"], sabr_params["nu"]) -
+                          _sabr_implied_vol(f, k - eps_k, t, sabr_params["alpha"], sabr_params["beta"], sabr_params["rho"], sabr_params["nu"])) / (2.0 * eps_k)
+                vol_dk2 = (_sabr_implied_vol(f, k + eps_k, t, sabr_params["alpha"], sabr_params["beta"], sabr_params["rho"], sabr_params["nu"]) -
+                           2.0 * vol +
                            _sabr_implied_vol(f, k - eps_k, t, sabr_params["alpha"], sabr_params["beta"], sabr_params["rho"], sabr_params["nu"])) / (eps_k**2)
-                           
-                w = (vol**2) * t
-                w_dt = vol**2 + 2 * vol * vol_dt * t
-                w_dk = 2 * vol * vol_dk * t
-                w_dk2 = 2 * (vol_dk**2 + vol * vol_dk2) * t
-                
-                d1 = (np.log(spot/k)) / (vol * np.sqrt(t)) + 0.5 * vol * np.sqrt(t) if vol > 0 else 0
-                
-                denominator = 1 - (k / vol) * w_dk * d1 + 0.25 * (-0.25 - 1 / w + d1**2) * w_dk**2 + 0.5 * w_dk2 * k**2
-                
-                if denominator <= 0 or w_dt <= 0:
-                    local_vol = vol 
+
+                w = max((vol**2) * t, 1e-10)
+                w_dt = vol**2 + 2.0 * vol * vol_dt * t
+                w_dk = 2.0 * vol * vol_dk * t
+                w_dk2 = 2.0 * (vol_dk**2 + vol * vol_dk2) * t
+                d1 = (np.log(max(f, 1e-9) / max(k, 1e-9))) / (vol * np.sqrt(t)) + 0.5 * vol * np.sqrt(t) if vol > 0 and t > 0 else 0.0
+                denom = 1.0 - (k / max(vol, 1e-9)) * w_dk * d1 + 0.25 * (-0.25 - 1.0 / w + d1**2) * (w_dk**2) + 0.5 * w_dk2 * (k**2)
+
+                if denom <= 0 or w_dt <= 0:
+                    reason = "negative_calendar_variance" if w_dt <= 0 else "negative_dupire_denominator"
+                    fallbacks.append({"tenor": float(t), "strike": float(k), "reason": reason, "w_dt": float(w_dt), "denominator": float(denom)})
+                    local_vol = float(vol)
                 else:
-                    local_vol = np.sqrt(w_dt / denominator)
-            except:
-                local_vol = vol if 'vol' in locals() else 0.0
-            row.append(local_vol)
-        data.append(row)
-    return pd.DataFrame(data, index=tenors, columns=strikes)
+                    local_vol = float(np.sqrt(w_dt / denom))
+            except Exception as exc:
+                fallbacks.append({"tenor": float(t), "strike": float(k), "reason": f"exception:{exc}"})
+                local_vol = float(vol)
+            lv_row.append(local_vol)
+        lv_rows.append(lv_row)
+        iv_rows.append(iv_row)
+
+    lv_df = pd.DataFrame(lv_rows, index=tenors, columns=strikes)
+    iv_df = pd.DataFrame(iv_rows, index=tenors, columns=strikes)
+    arb_report = check_surface_arbitrage(tenors, strikes, iv_df, forwards=forwards)
+    diagnostics = {
+        "fallback_count": len(fallbacks),
+        "fallback_points": fallbacks,
+        "arbitrage_report": arb_report,
+    }
+    return lv_df, diagnostics
+
+
+def compute_local_vol(sabr_params: Dict[str, float], spot: float, strikes: List[float], tenors: List[float], forwards: List[float]) -> pd.DataFrame:
+    """Compute local volatility using Dupire's formula from fitted SABR via finite difference."""
+    lv_df, _ = compute_local_vol_with_diagnostics(sabr_params, spot, strikes, tenors, forwards)
+    return lv_df
 
 
 def render_fitted_vs_market(model: Dict[str, float], market_data: pd.DataFrame, forward: float, expiry: float) -> go.Figure:
@@ -207,7 +333,7 @@ def render_fitted_vs_market(model: Dict[str, float], market_data: pd.DataFrame, 
     for k in strikes:
         try:
             fitted_vols.append(interpolate_vol(model, k, expiry, forward))
-        except:
+        except Exception:
             fitted_vols.append(None)
         
     model_name = "SABR" if "alpha" in model else "SVI"

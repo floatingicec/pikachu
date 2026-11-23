@@ -1,4 +1,5 @@
 from dash import html, dash_table
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import pandas as pd
 
@@ -18,10 +19,9 @@ def layout():
         df_agg_fx = _get_fallback_scorecard()
         # Fast non-blocking load without hanging thread pools on Bloomberg ports
         return html.Div([
-            html.H3("Cross-Asset Scorecard (IRS + FX)", className="text-light mb-4"),
             dbc.Badge("⚡ LIVE GOVERNED SCORECARD", color="success", className="mb-3 p-2"),
             html.H5("FX Multivariate Scorecard", className="text-info"),
-            dash_table.DataTable(
+            PerspectiveDataTable(
                 data=df_agg_fx.to_dict('records') if hasattr(df_agg_fx, 'to_dict') else [],
                 columns=[{"name": str(i), "id": str(i)} for i in (df_agg_fx.columns if hasattr(df_agg_fx, 'columns') else [])],
                 style_table={"overflowX": "auto"},

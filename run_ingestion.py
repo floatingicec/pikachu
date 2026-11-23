@@ -102,7 +102,7 @@ def main():
         "curves.ir_curves": ("USD", "EUR", "CNH"),
         "bonds.issuance.calendar": ("US", "CN", "KR"),
         "commodity.futures_curves": ("CL1 Comdty", "CO1 Comdty", "HG1 Comdty"),
-        "analytics.fx_carry.history": ("EURUSD", "USDJPY", "USDKRW"),
+        "analytics.fx_carry.history": ("EURUSD Curncy", "USDJPY Curncy", "USDKRW Curncy"),
         "equity.korea.flows": ("KOSPI Index", "USDKRW Curncy"),
     }
     target_datasets = [args.dataset] if args.dataset else DATASETS

@@ -610,6 +610,13 @@ class QueryCoordinator:
         correlation_id = uuid.uuid4().hex
         now = self._now()
         if request.snapshot_id is None:
+            # Under BACKTEST policy, strictly require an explicitly pinned snapshot_id or knowledge_cutoff
+            if str(request.policy) == "BACKTEST" and request.knowledge_cutoff is None:
+                return self._snapshot_failure(
+                    request, contract, "BACKTEST_SNAPSHOT_REQUIRED",
+                    "point-in-time backtest requires an explicitly pinned snapshot_id or knowledge_cutoff to prevent lookahead bias",
+                    correlation_id, now,
+                )
             if self._snapshot_store is not None and self._canonical_store is not None:
                 try:
                     canonical = self._canonical_store.read_history(request)
@@ -626,8 +633,8 @@ class QueryCoordinator:
                                  correlation_id,
                                  now,
                             )
-                    manifest = self._snapshot_store.create(canonical)
-                    request = replace(request, snapshot_id=manifest.snapshot_id)
+                        manifest = self._snapshot_store.create(canonical)
+                        request = replace(request, snapshot_id=manifest.snapshot_id)
                 except Exception:
                     pass
         if request.snapshot_id is None:
@@ -1112,14 +1119,23 @@ def _canonical_slice(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFra
     if not required.issubset(sliced.columns):
         return sliced
     dates = pd.to_datetime(sliced["trade_date"], errors="coerce")
-    field_match = sliced["field"].astype(str).isin(request.fields) | sliced["field"].astype(str).str.startswith("OHLC")
+    field_match = (
+        sliced["field"].astype(str).isin(request.fields)
+        | sliced["field"].astype(str).str.startswith("OHLC")
+        | (sliced["field"].astype(str) == "value")
+    )
     mask = (
         sliced["symbol"].astype(str).isin(request.symbols)
         & field_match
         & dates.dt.date.ge(request.start)
         & dates.dt.date.le(request.end)
     )
-    return sliced.loc[mask].copy(deep=True)
+    out = sliced.loc[mask].copy(deep=True)
+    if "close_price" in out.columns and out["close_price"].isna().any() and out["close_price"].notna().any():
+        out = out.loc[out["close_price"].notna()].copy(deep=True)
+    if set(request.fields).issubset(out.columns):
+        out = out.drop_duplicates(subset=["symbol", "trade_date"], keep="last")
+    return out
 
 
 def _issue_warnings(report: ValidationReport) -> tuple[DataWarning, ...]:

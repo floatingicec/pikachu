@@ -7,6 +7,7 @@ def _safe_data(res):
         return res.data
     return pd.DataFrame()
 
+from typing import Any, Dict, List, Optional
 import datetime as dt
 import pandas as pd
 from src.analytics.dao_views import close_history
@@ -119,3 +120,210 @@ def run_roll_monitor_backend(pair, target, roll, lookback):
         return {'success': False, 'msg': res.get('msg', 'Roll monitor failed.')}
     multi = engine.get_multi_tenor_analysis(pair, roll, lookback)
     return {'success': True, 'spot': res['spot'], 'quote_ccy': res['quote_ccy'], 'period_days': res['period_days'], 'df_complete': normalise_df(res.get('df_complete')), 'df_latest': normalise_df(res.get('df_latest')), 'last_metrics': res.get('last_metrics') or {}, 'multi': {'success': bool(multi.get('success')), 'df_multi': normalise_df(multi.get('df_multi'))}}
+
+
+def run_turn_analyzer_backend(pair, lookahead_days=180, schedule_mode='calendar', broken_date=None, turn_overrides=None):
+    from src.analytics.engines.fx_points_engine import FXPointsEngine
+    engine = FXPointsEngine()
+    b_dt = parse_dash_date(broken_date, default_offset_days=30) if broken_date else None
+    res = engine.get_turn_analysis(
+        pair=pair or 'USDJPY',
+        days_lookahead=int(lookahead_days or 180),
+        broken_date=b_dt,
+        schedule_mode=schedule_mode or 'calendar',
+        turn_overrides=turn_overrides,
+    )
+    if not res.get('success'):
+        return {'success': False, 'msg': res.get('msg', 'Turn analysis failed.')}
+    return {
+        'success': True,
+        'pair': res['pair'],
+        'spot': res['spot'],
+        'val_date': res['val_date'],
+        'df_turns': normalise_df(res.get('df_turns')),
+        'df_analogs': normalise_df(res.get('df_analogs')),
+        'df_ladder': normalise_df(res.get('df_ladder')),
+        'fig_ladder': res.get('fig_ladder'),
+        'fig_turns': res.get('fig_turns'),
+        'broken_res': res.get('broken_res') or {},
+    }
+
+
+def save_turn_override_backend(pair, key, jump_rate_bps=None, jump_points=None, mode='date', note='', overrides_path=None):
+    from src.pricing.turn_predictor import TurnPredictor
+    if not key or not str(key).strip():
+        return {'success': False, 'msg': 'Override key (Turn Start YYYY-MM-DD or Signature) is required.'}
+    if jump_rate_bps is None and jump_points is None:
+        return {'success': False, 'msg': 'Provide either Jump Rate (bps) or Jump Points (pips).'}
+    payload = TurnPredictor.set_override(
+        pair=pair or 'USDJPY',
+        key=str(key).strip(),
+        jump_rate_bps=float(jump_rate_bps) if jump_rate_bps is not None else None,
+        jump_points=float(jump_points) if jump_points is not None else None,
+        mode='signature' if mode == 'signature' else 'date',
+        note=str(note or ''),
+        path=overrides_path,
+    )
+    return {
+        'success': True,
+        'msg': f"Saved turn override for {pair} [{mode}: {key}].",
+        'overrides': payload,
+    }
+
+
+def clear_turn_override_backend(pair, key, mode='date', overrides_path=None):
+    from src.pricing.turn_predictor import TurnPredictor
+    if not key or not str(key).strip():
+        return {'success': False, 'msg': 'Override key (Turn Start YYYY-MM-DD or Signature) is required to remove.'}
+    payload = TurnPredictor.remove_override(
+        pair=pair or 'USDJPY',
+        key=str(key).strip(),
+        mode='signature' if mode == 'signature' else 'date',
+        path=overrides_path,
+    )
+    return {
+        'success': True,
+        'msg': f"Removed turn override for {pair} [{mode}: {key}].",
+        'overrides': payload,
+    }
+
+
+class QuantLibDashEngine:
+    """Quantitative Dash backend engine exposing Double No-Touch and Exotic Barrier pricing."""
+
+    @staticmethod
+    def price_dnt_option(
+        spot: float,
+        lower_barrier: float,
+        upper_barrier: float,
+        rd: float = 4.5,
+        rf: float = 2.5,
+        vol: float = 6.5,
+        tau: float = 0.25,
+        notional: float = 10_000_000.0,
+        expiry: Any = None,
+    ) -> dict[str, Any]:
+        from src.pricing.ql_opt import price_dnt_option
+        import plotly.graph_objects as go
+        import numpy as np
+        
+        rd_dec = rd / 100.0 if rd > 1.0 else rd
+        rf_dec = rf / 100.0 if rf > 1.0 else rf
+        vol_dec = vol / 100.0 if vol > 1.0 else vol
+
+        if expiry and tau == 0.25:
+            try:
+                import datetime as dt
+                exp_d = dt.date.fromisoformat(str(expiry)[:10])
+                tau = max(1, (exp_d - dt.date.today()).days) / 365.25
+            except Exception:
+                pass
+
+        base_res = price_dnt_option(
+            spot=spot,
+            lower_barrier=lower_barrier,
+            upper_barrier=upper_barrier,
+            rd=rd_dec,
+            rf=rf_dec,
+            vol=vol_dec,
+            tau=tau,
+            notional=notional,
+        )
+
+        s_min = lower_barrier * 0.98
+        s_max = upper_barrier * 1.02
+        spots = np.linspace(s_min, s_max, 25)
+        sweep_rows = []
+        for s in spots:
+            res_s = price_dnt_option(
+                spot=s,
+                lower_barrier=lower_barrier,
+                upper_barrier=upper_barrier,
+                rd=rd_dec,
+                rf=rf_dec,
+                vol=vol_dec,
+                tau=tau,
+                notional=notional,
+            )
+            sweep_rows.append({"spot": s, "premium_pct": res_s["premium_pct"], "price": res_s["price"]})
+        sweep_df = pd.DataFrame(sweep_rows)
+
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=sweep_df["spot"], y=sweep_df["premium_pct"], mode="lines", name="DNT Premium (%)", line=dict(color="#00e676", width=2)))
+        fig.add_vline(x=lower_barrier, line_dash="dash", line_color="#ff1744", annotation_text="Lower Barrier")
+        fig.add_vline(x=upper_barrier, line_dash="dash", line_color="#ff1744", annotation_text="Upper Barrier")
+        fig.add_vline(x=spot, line_dash="dot", line_color="#ffffff", annotation_text="Current Spot")
+        fig.update_layout(title="Double No-Touch (DNT) Premium Profile across Underlying Spots", xaxis_title="Underlying Spot", yaxis_title="Premium (%)", template="plotly_dark", height=380)
+
+        out = dict(base_res)
+        out.update({
+            "success": True,
+            "spot_sweep": sweep_df,
+            "fig": fig,
+        })
+        return out
+
+    @staticmethod
+    def price_barrier_option(
+        spot: float,
+        strike: float,
+        opt_type: str,
+        expiry: Any,
+        vol: float = 6.5,
+        rf: float = 4.5,
+        div: float = 2.5,
+        lower_barrier: float = 7.05,
+        upper_barrier: float = 7.26,
+        notional: float = 10_000_000.0,
+    ) -> dict[str, Any]:
+        from src.pricing.ql_opt import ql_opt
+        import plotly.graph_objects as go
+        import numpy as np
+        import datetime as dt
+
+        rf_dec = rf / 100.0 if rf > 1.0 else rf
+        div_dec = div / 100.0 if div > 1.0 else div
+        vol_dec = vol / 100.0 if vol > 1.0 else vol
+
+        try:
+            exp_d = dt.date.fromisoformat(str(expiry)[:10])
+        except Exception:
+            exp_d = dt.date.today() + dt.timedelta(days=90)
+        today = dt.date.today()
+
+        barrier = upper_barrier if "uo" in opt_type or "ui" in opt_type else lower_barrier
+        b_type = "UpOut" if "uo" in opt_type else "DownOut"
+        call_put = "call" if "call" in opt_type else "put"
+
+        res = ql_opt.vv_barrier_opt(
+            spot, strike, exp_d, today, call_put, rf_dec, vol_dec, barrier, b_type, div_dec
+        )
+        price = float(res.get("price", 0.0) if isinstance(res, dict) else (res or 0.0))
+        notional_usd = price * notional
+
+        bump = spot * 0.005
+        res_up = ql_opt.vv_barrier_opt(spot + bump, strike, exp_d, today, call_put, rf_dec, vol_dec, barrier, b_type, div_dec)
+        p_up = float(res_up.get("price", 0.0) if isinstance(res_up, dict) else (res_up or 0.0))
+        delta = (p_up - price) / bump if bump > 0 else 0.0
+
+        spots = np.linspace(spot * 0.95, barrier * 1.02 if "Up" in b_type else spot * 1.05, 20)
+        sweep_rows = []
+        for s in spots:
+            p_s = ql_opt.vv_barrier_opt(s, strike, exp_d, today, call_put, rf_dec, vol_dec, barrier, b_type, div_dec)
+            pv = float(p_s.get("price", 0.0) if isinstance(p_s, dict) else (p_s or 0.0))
+            sweep_rows.append({"spot": s, "price": pv, "premium_pct": (pv / s) * 100.0 if s > 0 else 0.0})
+        sweep_df = pd.DataFrame(sweep_rows)
+
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=sweep_df["spot"], y=sweep_df["price"], mode="lines", name=f"{opt_type.upper()} Price", line=dict(color="#38bdf8", width=2)))
+        fig.add_vline(x=barrier, line_dash="dash", line_color="#ff1744", annotation_text=f"Barrier ({barrier:.4f})")
+        fig.update_layout(title=f"Barrier Option ({b_type} {call_put.upper()}) Price Profile", xaxis_title="Underlying Spot", yaxis_title="Option Price", template="plotly_dark", height=380)
+
+        return {
+            "success": True,
+            "price": price,
+            "notional_usd": notional_usd,
+            "delta": delta,
+            "spot_sweep": sweep_df,
+            "fig": fig,
+        }

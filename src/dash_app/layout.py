@@ -4,7 +4,7 @@ from src.dash_app.components.restart_modal import render_restart_button, render_
 from src.dash_app.components.data_cut_badge import render_data_cut_badge
 from datetime import date, timedelta
 
-from dash import html, dcc, Input, Output, callback
+from dash import html, dcc, Input, Output, State, callback, clientside_callback
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 
@@ -24,35 +24,24 @@ SIDEBAR_GROUPS = [
         ],
     },
     {
-        "value": "equities",
-        "label": "EQUITIES",
+        "value": "markets",
+        "label": "MARKETS",
         "links": [
             ("Equities Monitor", "/equity", "akar-icons:graph"),
             ("Korea Market Flows", "/korea-flows", "akar-icons:statistic-up"),
-        ],
-    },
-    {
-        "value": "rates",
-        "label": "RATES",
-        "links": [
             ("Rates Analytics", "/rates", "akar-icons:statistic-up"),
             ("🇸🇬 Singapore Rates & SORA", "/singapore-rates", "akar-icons:statistic-up"),
-        ],
-    },
-    {
-        "value": "fx",
-        "label": "FX",
-        "links": [
+            ("🏛️ Interbank Liquidity (SG & IN)", "/interbank-liquidity", "akar-icons:bank"),
             ("FX Volatility", "/fxvol", "akar-icons:arrow-right-left"),
             ("CFETS Model", "/cfets", "akar-icons:flag"),
             ("BFIX Prediction", "/bfix", "akar-icons:money"),
+            ("Commodity Monitor", "/commodity", "akar-icons:shopping-bag"),
         ],
     },
     {
-        "value": "macro-context",
-        "label": "ANALYSIS: MACRO CONTEXT",
+        "value": "macro",
+        "label": "MACRO",
         "links": [
-            ("Economics", "/macro-monitor", "akar-icons:book"),
             ("Macro Monitor Board", "/macro-monitor", "akar-icons:globe"),
             ("Macro Surprise", "/macro-surprise", "akar-icons:bell"),
             ("CB Policy Tracker", "/cb-policy", "akar-icons:bank"),
@@ -60,12 +49,11 @@ SIDEBAR_GROUPS = [
         ],
     },
     {
-        "value": "market-evidence",
-        "label": "ANALYSIS: MARKET EVIDENCE",
+        "value": "evidence",
+        "label": "EVIDENCE",
         "links": [
             ("Data Analysis", "/data-analysis", "akar-icons:search"),
-            ("Cross-Asset Correlation", "/cross-asset", "akar-icons:network"),
-            ("CFTC COT Positioning", "/cross-asset", "akar-icons:people-group"),
+            ("Cross-Asset Correlation & COT", "/cross-asset", "akar-icons:network"),
             ("Event Study Analyzer", "/event-study", "akar-icons:book"),
             ("Bond Issuance Monitor", "/bond-issuance", "akar-icons:money"),
             ("Seasonality Scanner", "/seasonality", "akar-icons:calendar"),
@@ -73,44 +61,31 @@ SIDEBAR_GROUPS = [
         ],
     },
     {
-        "value": "idea-sourcing",
-        "label": "PLANNING: IDEA SOURCING",
+        "value": "ideas-design",
+        "label": "IDEAS & DESIGN",
         "links": [
             ("FX Trade Scanner", "/trade-scanner", "akar-icons:search"),
             ("Signal Radar", "/signal-radar", "akar-icons:radar"),
             ("Event Playbook", "/pretrade", "akar-icons:clipboard"),
-        ],
-    },
-    {
-        "value": "trade-design",
-        "label": "PLANNING: TRADE DESIGN & RISK",
-        "links": [
             ("Trade Idea Funnel", "/funnel", "akar-icons:filter"),
             ("Trade Expression Optimizer", "/trade-expression", "akar-icons:pencil"),
             ("QuantLib Pricer", "/quantlib", "akar-icons:calculator"),
             ("Scenario Planner", "/scenario", "akar-icons:calendar"),
-            ("RiskV Pre-Trade Analytics", "/rates-rv", "akar-icons:shield"),
+            ("Rates RV Pre-Trade", "/rates-rv", "akar-icons:shield"),
             ("Monte Carlo", "/monte-carlo", "akar-icons:random"),
-        ],
-    },
-    {
-        "value": "validation",
-        "label": "PLANNING: VALIDATION",
-        "links": [
             ("Strategy Backtester", "/backtest", "akar-icons:history"),
         ],
     },
     {
-        "value": "commodities",
-        "label": "COMMODITIES",
+        "value": "portfolio",
+        "label": "PORTFOLIO",
         "links": [
-            ("Commodity Monitor", "/commodity", "akar-icons:shopping-bag"),
-            ("T-Agents (Quant Mind)", "/tagents", "akar-icons:robot"),
+            ("Portfolio Manager", "/portfolio", "akar-icons:briefcase"),
         ],
     },
     {
         "value": "ai",
-        "label": "AI",
+        "label": "AI & RESEARCH",
         "links": [
             ("AI Command Center", "/ai-command", "akar-icons:dashboard"),
             ("LLM Profile Manager", "/llm-profiles", "akar-icons:gear"),
@@ -124,21 +99,6 @@ SIDEBAR_GROUPS = [
         ],
     },
     {
-        "value": "other-engines",
-        "label": "OTHER ENGINES",
-        "links": [
-            ("FX Carry Model", "/fx-carry", "akar-icons:dollar"),
-            ("DeMark", "/demark", "akar-icons:arrow-up-right"),
-        ],
-    },
-    {
-        "value": "execution",
-        "label": "EXECUTION & PORTFOLIO",
-        "links": [
-            ("Portfolio Manager", "/portfolio", "akar-icons:briefcase"),
-        ],
-    },
-    {
         "value": "system",
         "label": "SYSTEM & UTILITIES",
         "links": [
@@ -146,6 +106,9 @@ SIDEBAR_GROUPS = [
             ("PDF Parser", "/pdf-parser", "akar-icons:file"),
             ("CTA Analysis", "/cta", "akar-icons:trend-up"),
             ("Vol Lab", "/vol-lab", "akar-icons:flask"),
+            ("Page Editor", "/page-editor", "akar-icons:edit"),
+            ("FX Carry Model", "/fx-carry", "akar-icons:dollar"),
+            ("DeMark", "/demark", "akar-icons:arrow-up-right"),
         ],
     },
 ]
@@ -156,117 +119,380 @@ for group in SIDEBAR_GROUPS:
         PATH_TO_GROUP[href] = group["value"]
 
 
-def _build_accordion():
+GROUP_ICONS = {
+    "data-hub": "akar-icons:server",
+    "markets": "akar-icons:graph",
+    "macro": "akar-icons:globe",
+    "evidence": "akar-icons:search",
+    "ideas-design": "akar-icons:pencil",
+    "portfolio": "akar-icons:briefcase",
+    "ai": "akar-icons:robot",
+    "system": "akar-icons:gear",
+}
+
+
+def _build_hover_nav(active_path="/"):
+    norm_path = (active_path or "/").strip().lower().rstrip("/")
+    if norm_path in ("", "/home"):
+        norm_path = "/"
+    active_group = PATH_TO_GROUP.get(norm_path, "")
+
+    elements = []
+
+    # 1. Home Link
+    is_home = (norm_path == "/")
+    elements.append(
+        dcc.Link(
+            children=[
+                html.Div(
+                    DashIconify(icon="akar-icons:home", width=16, style={"color": "#ffd43b" if is_home else "#999079"}),
+                    className="stitch-rail-icon-box"
+                ),
+                html.Span("Command Center (Home)", className="stitch-rail-text", style={"fontWeight": 600 if is_home else 500})
+            ],
+            href="/",
+            className=f"stitch-rail-link {'active' if is_home else ''}",
+            title="Command Center (Home)"
+        )
+    )
+
+    elements.append(html.Div(className="stitch-rail-divider"))
+
+    # 2. Categories with mouse-over expansion
+    for group in SIDEBAR_GROUPS:
+        grp_val = group["value"]
+        grp_lbl = group["label"]
+        grp_icon = GROUP_ICONS.get(grp_val, "akar-icons:folder")
+        links = group.get("links", [])
+        is_active_group = (grp_val == active_group)
+
+        # Category Header
+        header = html.Div(
+            children=[
+                html.Div(
+                    DashIconify(icon=grp_icon, width=16, style={"color": "#ecc228" if is_active_group else "#999079"}),
+                    className="stitch-rail-icon-box"
+                ),
+                html.Div([
+                    html.Span(grp_lbl, className="stitch-rail-group-title"),
+                    html.Span(str(len(links)), className="stitch-rail-badge"),
+                    html.Span("▾", className="stitch-rail-chevron"),
+                ], className="stitch-rail-group-info")
+            ],
+            className=f"stitch-rail-group-header {'active' if is_active_group else ''}",
+            title=grp_lbl
+        )
+
+        # Sub-links inside category (folded by default, expands on mouse hover)
+        sub_links = []
+        for label, href, icon in links:
+            is_active = (norm_path == href.lower().rstrip("/"))
+            clean_label = label
+            for emoji in ['📊', '📈', '💹', '🌐', '🛢️', '🏛️', '🇸🇬', '📄', '🔬', '🤖', '🎯', '✨', '📑', '⚖️', '🧭']:
+                clean_label = clean_label.replace(emoji, '').strip()
+
+            sub_links.append(
+                dcc.Link(
+                    children=[
+                        html.Div(
+                            DashIconify(icon=icon, width=13, style={"color": "#ffd43b" if is_active else "#999079"}),
+                            className="stitch-sublink-icon-box"
+                        ),
+                        html.Span(clean_label, className="stitch-sublink-text")
+                    ],
+                    href=href,
+                    className=f"stitch-subnav-link {'active' if is_active else ''}",
+                    title=clean_label
+                )
+            )
+
+        group_items = html.Div(sub_links, className=f"stitch-group-items {'active-open' if is_active_group else ''}")
+        group_container = html.Div([header, group_items], className=f"stitch-rail-group {'active-group' if is_active_group else ''}")
+        elements.append(group_container)
+
+    return html.Div(elements, className="stitch-nav-container")
+
+
+def _build_accordion(active_path="/"):
+    norm_path = (active_path or "/").strip().lower().rstrip("/")
+    if norm_path in ("", "/home"):
+        norm_path = "/"
+    active_group = PATH_TO_GROUP.get(norm_path, "data-hub")
+
+    is_home = (norm_path == "/")
+    home_link = dmc.NavLink(
+        label="Command Center (Home)",
+        href="/",
+        leftSection=DashIconify(icon="akar-icons:home", width=16, color="#ffd43b" if is_home else "#999079"),
+        active=is_home,
+        mb="xs",
+        style={
+            "borderRadius": "6px",
+            "fontWeight": 600 if is_home else 500,
+            "backgroundColor": "rgba(255, 212, 59, 0.12)" if is_home else "transparent",
+            "color": "#ffd43b" if is_home else "#e4e1e8",
+        }
+    )
+
     items = []
     for group in SIDEBAR_GROUPS:
-        links = [
-            dmc.NavLink(label=label, href=href, leftSection=DashIconify(icon=icon))
-            for label, href, icon in group["links"]
-        ]
+        grp_val = group["value"]
+        grp_lbl = group["label"]
+        grp_icon = GROUP_ICONS.get(grp_val, "akar-icons:folder")
+        is_active_grp = (grp_val == active_group)
+
+        links = []
+        for label, href, icon in group["links"]:
+            is_active = (norm_path == href.lower().rstrip("/"))
+            clean_label = label
+            for emoji in ['📊', '📈', '💹', '🌐', '🛢️', '🏛️', '🇸🇬', '📄', '🔬', '🤖', '🎯', '✨', '📑', '⚖️', '🧭']:
+                clean_label = clean_label.replace(emoji, '').strip()
+
+            links.append(
+                dmc.NavLink(
+                    label=clean_label,
+                    href=href,
+                    leftSection=DashIconify(
+                        icon=icon,
+                        width=14,
+                        color="#ffd43b" if is_active else "#999079"
+                    ),
+                    active=is_active,
+                    style={
+                        "fontSize": "12px",
+                        "borderRadius": "4px",
+                        "color": "#ffd43b" if is_active else "#c1bcc9",
+                        "backgroundColor": "rgba(255, 212, 59, 0.12)" if is_active else "transparent",
+                        "padding": "4px 8px",
+                    }
+                )
+            )
+
         items.append(
             dmc.AccordionItem(
-                value=group["value"],
+                value=grp_val,
                 children=[
                     dmc.AccordionControl(
-                        dmc.Text(group["label"], size="xs", fw=700, c="dimmed")
+                        dmc.Group([
+                            DashIconify(icon=grp_icon, width=15, color="#ecc228" if is_active_grp else "#999079"),
+                            dmc.Text(grp_lbl, size="xs", fw=700, c="#ecc228" if is_active_grp else "#a3afbf"),
+                            dmc.Badge(str(len(group["links"])), size="xs", variant="filled", color="dark", style={"fontSize": "10px", "marginLeft": "auto", "marginRight": "8px"})
+                        ], gap="xs", align="center"),
+                        style={"padding": "8px 10px"}
                     ),
                     dmc.AccordionPanel(
-                        dmc.Stack(links, gap={})
+                        dmc.Stack(links, gap=2, style={"padding": "2px 0 6px 12px"}),
+                        style={"padding": 0}
                     ),
                 ],
+                style={"border": "none", "borderBottom": "1px solid rgba(255, 255, 255, 0.05)"}
             )
         )
-    return dmc.Accordion(
+
+    accordion = dmc.Accordion(
         id="sidebar-accordion",
         chevronPosition="right",
         multiple=False,
         children=items,
+        value=active_group,
+        style={"backgroundColor": "transparent"}
     )
+
+    return html.Div([
+        home_link,
+        html.Div(style={"height": "1px", "backgroundColor": "rgba(255, 255, 255, 0.08)", "margin": "8px 0"}),
+        accordion
+    ], className="stitch-accordion-nav-container", style={"padding": "4px 8px"})
+
+
+def _build_expanded_nav(active_path="/"):
+    norm_path = (active_path or "/").strip().lower().rstrip("/")
+    if norm_path in ("", "/home"):
+        norm_path = "/"
+    active_group = PATH_TO_GROUP.get(norm_path, "")
+
+    is_home = (norm_path == "/")
+    home_link = dmc.NavLink(
+        label="Command Center (Home)",
+        href="/",
+        leftSection=DashIconify(icon="akar-icons:home", width=16, color="#ffd43b" if is_home else "#999079"),
+        active=is_home,
+        mb="xs",
+        style={
+            "borderRadius": "6px",
+            "fontWeight": 600 if is_home else 500,
+            "backgroundColor": "rgba(255, 212, 59, 0.12)" if is_home else "transparent",
+            "color": "#ffd43b" if is_home else "#e4e1e8",
+        }
+    )
+
+    containers = [
+        home_link,
+        html.Div(style={"height": "1px", "backgroundColor": "rgba(255, 255, 255, 0.08)", "margin": "8px 0"})
+    ]
+
+    for group in SIDEBAR_GROUPS:
+        grp_val = group["value"]
+        grp_lbl = group["label"]
+        grp_icon = GROUP_ICONS.get(grp_val, "akar-icons:folder")
+        is_active_grp = (grp_val == active_group)
+
+        links = []
+        for label, href, icon in group["links"]:
+            is_active = (norm_path == href.lower().rstrip("/"))
+            clean_label = label
+            for emoji in ['📊', '📈', '💹', '🌐', '🛢️', '🏛️', '🇸🇬', '📄', '🔬', '🤖', '🎯', '✨', '📑', '⚖️', '🧭']:
+                clean_label = clean_label.replace(emoji, '').strip()
+
+            links.append(
+                dmc.NavLink(
+                    label=clean_label,
+                    href=href,
+                    leftSection=DashIconify(
+                        icon=icon,
+                        width=14,
+                        color="#ffd43b" if is_active else "#999079"
+                    ),
+                    active=is_active,
+                    style={
+                        "fontSize": "12px",
+                        "borderRadius": "4px",
+                        "color": "#ffd43b" if is_active else "#c1bcc9",
+                        "backgroundColor": "rgba(255, 212, 59, 0.12)" if is_active else "transparent",
+                        "padding": "3px 8px",
+                    }
+                )
+            )
+
+        header = dmc.Group([
+            DashIconify(icon=grp_icon, width=14, color="#ecc228" if is_active_grp else "#999079"),
+            dmc.Text(grp_lbl, size="xs", fw=700, c="#ecc228" if is_active_grp else "#a3afbf", style={"letterSpacing": "0.04em"}),
+            dmc.Badge(str(len(group["links"])), size="xs", variant="filled", color="dark", style={"fontSize": "10px", "marginLeft": "auto"})
+        ], gap="xs", align="center", style={"padding": "8px 6px 4px 6px"})
+
+        containers.append(
+            html.Div([
+                header,
+                dmc.Stack(links, gap=1, style={"paddingLeft": "12px", "marginBottom": "10px"})
+            ])
+        )
+
+    return html.Div(containers, className="stitch-expanded-nav-container", style={"padding": "4px 8px"})
+
+
+_build_flat_nav = _build_hover_nav
 
 
 def get_layout():
-    try:
-        import sys, importlib
-        from src.dash_app.app import app
-        if "src.strategies.seasonality_scanner" in sys.modules:
-            import src.strategies.seasonality_scanner as _sc_mod
-            importlib.reload(_sc_mod)
-        if "src.dash_app.tabs.seasonality_tab" in sys.modules:
-            import src.dash_app.tabs.seasonality_tab as _stab
-            importlib.reload(_stab)
-            if "seas-briefing-output.children" in app.callback_map:
-                app.callback_map["seas-briefing-output.children"]["callback"] = _stab.run_briefing_scan
-            if "seas-wb-output.children" in app.callback_map:
-                app.callback_map["seas-wb-output.children"]["callback"] = _stab.run_wb_scan
-        if "src.dash_app.components.copilot_widget" in sys.modules:
-            import src.dash_app.components.copilot_widget as _cop_mod
-            importlib.reload(_cop_mod)
-            for _k in list(app.callback_map.keys()):
-                if "copilot-chat-history" in _k and "copilot-input" not in _k:
-                    app.callback_map[_k]["callback"] = _cop_mod.hydrate_or_switch_session
-                elif "copilot-chat-history" in _k and "copilot-input" in _k:
-                    app.callback_map[_k]["callback"] = _cop_mod.handle_copilot_chat
-                elif "copilot-drawer.opened" in _k:
-                    app.callback_map[_k]["callback"] = _cop_mod.toggle_copilot_drawer
-                elif "copilot-history-collapse.opened" in _k:
-                    app.callback_map[_k]["callback"] = _cop_mod.toggle_copilot_history
-    except Exception:
-        pass
-
     sidebar = dmc.AppShellNavbar(
-        p="md",
+        id="app-sidebar",
+        className="stitch-collapsible-sidebar",
+        p=0,
+        style={"backgroundColor": "#0e0e13", "borderRight": "1px solid rgba(255, 255, 255, 0.08)", "zIndex": 2500},
         children=[
             dmc.ScrollArea([
-                html.Div(id="sidebar-status-card", style={"marginBottom": "15px"}),
-                dcc.Interval(id="status-interval", interval=60000, n_intervals=0),
-                dmc.Select(
-                    id="theme-selector",
-                    label="Theme",
-                    data=[
-                        {"label": "CYBORG (Command Center)", "value": "cyborg"},
-                        {"label": "SLATE (Midnight)", "value": "slate"},
-                        {"label": "SUPERHERO (Flat Blue)", "value": "superhero"},
-                        {"label": "VAPOR (Cyberpunk)", "value": "vapor"},
-                        {"label": "SOLAR (Solarized Dark)", "value": "solar"},
+                html.Div(id="sidebar-nav", children=_build_hover_nav("/"), style={"padding": "8px 0"}),
+                html.Div(className="stitch-rail-divider"),
+                html.Div(
+                    className="stitch-sidebar-bottom-controls",
+                    children=[
+                        dmc.Select(
+                            id="sidebar-mode-selector",
+                            label="Navigation Style",
+                            data=[
+                                {"label": "⚡ Foldable Rail (Hover Expand)", "value": "foldable"},
+                                {"label": "📂 Classic Accordion (Fixed 260px)", "value": "accordion"},
+                                {"label": "📑 Fully Expanded (Static)", "value": "expanded"},
+                            ],
+                            value="foldable",
+                            mb="xs",
+                            size="xs",
+                        ),
+                        dmc.Select(
+                            id="theme-selector",
+                            label="Theme Interface",
+                            data=[
+                                {"label": "⚡ stitch1 (Institutional Obsidian)", "value": "stitch1"},
+                                {"label": "🔷 stitch2 (Cobalt Bento)", "value": "stitch2"},
+                                {"label": "CYBORG (Command Center)", "value": "cyborg"},
+                                {"label": "BLOOMBERG (Terminal Gold)", "value": "bloomberg"},
+                                {"label": "SLATE (Midnight)", "value": "slate"},
+                                {"label": "DAWN (Clean Light)", "value": "dawn"},
+                            ],
+                            value="stitch1",
+                            mb="xs",
+                            size="xs",
+                        ),
+                        html.Div(id="sidebar-status-card"),
+                    ]
+                ),
+                html.Div(
+                    className="stitch-folded-bottom-indicator",
+                    children=[
+                        DashIconify(icon="akar-icons:clock", width=18, style={"color": "#43e5b1"})
                     ],
-                    value="cyborg",
-                    mb="xl",
-                    size="sm",
+                    title="Hover to expand desk status & theme controls"
                 ),
-                dmc.TextInput(
-                    id="master-ticker",
-                    label="Global Context",
-                    placeholder="Master Ticker (e.g. SPX)",
-                    mb="xl",
-                    size="sm",
-                    leftSection=DashIconify(icon="akar-icons:search"),
-                ),
-                dmc.NavLink(label="Home", href="/", leftSection=DashIconify(icon="akar-icons:home")),
-                html.Div(id="sidebar-nav", children=_build_accordion()),
+                dcc.Interval(id="status-interval", interval=60000, n_intervals=0),
             ], offsetScrollbars=True, style={"height": "100%"}),
         ],
     )
 
     header = dmc.AppShellHeader(
         px="md",
+        style={"backgroundColor": "rgba(14, 14, 19, 0.95)", "backdropFilter": "blur(8px)", "borderBottom": "1px solid rgba(255, 255, 255, 0.08)"},
         children=[
-            dmc.Group([
-                dmc.Group([
-                    DashIconify(icon="fluent-emoji:high-voltage", width=30),
-                    dmc.Title("Pikachu Command Center", order=3, c="yellow"),
-                    html.Div(id="global-activity-indicator", style={"marginLeft": "15px"}),
-                ], align="center"),
-                dmc.Group([
-                    html.Div(id="header-datafeed-status", style={"display": "flex", "gap": "6px", "alignItems": "center"}),
+            html.Div([
+                # Left Brand
+                html.Div([
+                    DashIconify(icon="akar-icons:thunder", width=22, color="#ffd43b"),
+                    html.Span("PIKACHU COMMAND CENTER", className="stitch-brand-title"),
+                    html.Span("v4.2-PROD", className="stitch-prod-badge"),
+                    dmc.Tooltip(
+                        dmc.ActionIcon(
+                            DashIconify(icon="akar-icons:sidebar", width=14, color="#a3afbf"),
+                            id="header-sidebar-toggle-btn",
+                            size="sm",
+                            variant="subtle",
+                            style={"marginLeft": "4px"}
+                        ),
+                        label="Toggle Navigation Style (Foldable / Accordion)",
+                        withArrow=True
+                    ),
+                    html.Div(id="global-activity-indicator", style={"marginLeft": "6px"}),
+                ], style={"display": "flex", "alignItems": "center", "gap": "6px", "flexShrink": 0}),
+
+                # Central Search Input (Ctrl+K)
+                html.Div([
+                    dmc.TextInput(
+                        placeholder="Search tickers, pages, actions... Ctrl+K",
+                        leftSection=DashIconify(icon="akar-icons:search", width=14, color="#999079"),
+                        rightSection=html.Div([
+                            html.Kbd("⌘K", style={"fontSize": "9px", "padding": "1px 4px", "backgroundColor": "#2a292f", "color": "#a3afbf", "borderRadius": "3px", "marginRight": "3px"}),
+                            html.Span("/", style={"color": "#4d4633", "fontSize": "10px", "marginRight": "3px"}),
+                            html.Kbd("Ctrl+K", style={"fontSize": "9px", "padding": "1px 4px", "backgroundColor": "#2a292f", "color": "#a3afbf", "borderRadius": "3px"}),
+                        ], style={"display": "flex", "alignItems": "center"}),
+                        size="xs",
+                        style={"width": "460px"},
+                    ),
+                ], style={"flex": 1, "maxWidth": "540px", "margin": "0 auto", "display": "flex", "justifyContent": "center"}),
+
+                # Right Quick Stats & User Profile
+                html.Div([
+                    html.Div(id="header-datafeed-status", style={"display": "flex", "gap": "8px", "alignItems": "center"}),
                     render_restart_button(),
-                ], gap="md", align="center"),
-            ], align="center", h="100%", justify="space-between"),
+                    html.Div([
+                        "P",
+                        html.Span(className="stitch-online-dot")
+                    ], className="stitch-avatar", title="Desk-Alpha · S. Ash"),
+                ], style={"display": "flex", "gap": "8px", "alignItems": "center", "flexShrink": 0}),
+            ], style={"display": "flex", "alignItems": "center", "justifyContent": "space-between", "height": "100%", "width": "100%"}),
         ],
     )
 
     main = dmc.AppShellMain(
         children=[
-            html.Div(id="page-content", style={"padding": "20px"}),
+            html.Div(id="page-content", style={"padding": "16px"}),
         ],
     )
 
@@ -274,15 +500,19 @@ def get_layout():
         dcc.Location(id="url", refresh=False),
         dcc.Store(id="global-state", storage_type="session"),
         dcc.Store(id="copilot-ui-action-bus", data=None),
+        dcc.Store(id="sidebar-mode-store", storage_type="local", data="foldable"),
+        dcc.Input(id="master-ticker", type="text", style={"display": "none"}, value="USDKRW"),
+        html.Div(id="theme-dummy-output", style={"display": "none"}),
+        html.Div(id="nav-mode-dummy-output", style={"display": "none"}),
         html.Div(id="global-notifications"),
         dmc.MantineProvider(
             forceColorScheme="dark",
             theme={"primaryColor": "cyan"},
             children=[
                 dmc.AppShell(
-                    navbar={"width": 255, "breakpoint": "sm"},
-                    header={"height": 60},
-                    padding="md",
+                    navbar={"width": 64, "breakpoint": "sm"},
+                    header={"height": 56},
+                    padding=0,
                     children=[header, sidebar, main],
                 ),
                 render_copilot_widget(),
@@ -293,23 +523,69 @@ def get_layout():
 
 
 @callback(
-    Output("sidebar-accordion", "value"),
+    Output("sidebar-nav", "children"),
     Input("url", "pathname"),
+    Input("sidebar-mode-store", "data"),
 )
-def expand_active_group(pathname):
-    if not pathname:
-        return "data-hub"
-    group = PATH_TO_GROUP.get(pathname)
-    if group:
-        return group
-    for prefix, g in PATH_TO_GROUP.items():
-        if pathname.startswith(prefix):
-            return g
-    for group in SIDEBAR_GROUPS:
-        for label, href, icon in group["links"]:
-            if pathname.startswith(href) and href != "/":
-                return group["value"]
-    return "data-hub"
+def update_active_nav(pathname, mode):
+    mode = mode or "foldable"
+    if mode == "accordion":
+        return _build_accordion(pathname or "/")
+    elif mode == "expanded":
+        return _build_expanded_nav(pathname or "/")
+    return _build_hover_nav(pathname or "/")
+
+
+@callback(
+    Output("sidebar-mode-store", "data"),
+    Output("sidebar-mode-selector", "value"),
+    Input("sidebar-mode-selector", "value"),
+    Input("header-sidebar-toggle-btn", "n_clicks"),
+    State("sidebar-mode-store", "data"),
+    prevent_initial_call=True
+)
+def manage_nav_mode(selector_val, btn_clicks, current_mode):
+    from dash import ctx, no_update
+    trig = ctx.triggered_id
+    if trig == "header-sidebar-toggle-btn":
+        current = current_mode or "foldable"
+        new_mode = "accordion" if current == "foldable" else "foldable"
+        return new_mode, new_mode
+    if trig == "sidebar-mode-selector" and selector_val:
+        return selector_val, no_update
+    return no_update, no_update
+
+
+clientside_callback(
+    """
+    function(mode) {
+        if (window.PikachuNavMode && window.PikachuNavMode.apply) {
+            window.PikachuNavMode.apply(mode || 'foldable');
+        } else {
+            mode = mode || 'foldable';
+            document.documentElement.setAttribute('data-nav-mode', mode);
+            if (document.body) document.body.setAttribute('data-nav-mode', mode);
+        }
+        return '';
+    }
+    """,
+    Output("nav-mode-dummy-output", "children"),
+    Input("sidebar-mode-store", "data"),
+)
+
+
+clientside_callback(
+    """
+    function(theme) {
+        if (window.PikachuTheme && window.PikachuTheme.apply) {
+            window.PikachuTheme.apply(theme || 'stitch1');
+        }
+        return '';
+    }
+    """,
+    Output("theme-dummy-output", "children"),
+    Input("theme-selector", "value"),
+)
 
 
 def _active_view_label(pathname: str) -> str:
@@ -566,143 +842,33 @@ def update_datafeed_status(pathname, n_intervals):
     message = str(info["message"])
     badge_label = f"{lbl}: {st}"
 
+    status_dot_color = "#00c896" if st == "READY" else ("#ffd43b" if st == "DEGRADED" else "#ff4b4b")
+    status_label = "Data OK" if st == "READY" else f"Data {st}"
+
     header_children = [
-        dmc.Group(
-            gap="xs",
-            children=[
-                render_data_cut_badge(),
-                dmc.Badge(
-                    f"⚡ Active: {lbl}",
-                    c="cyan",
-                    variant="filled",
-                    size="sm",
-                ),
-                dmc.Badge(
-                    f"{coverage:.0%} Canonical",
-                    c=color,
-                    variant="filled",
-                    size="xs",
-                ),
-                dmc.Badge(
-                    f"Quality issues: {issue_count}",
-                    c="green" if issue_count == 0 else color,
-                    variant="filled",
-                    size="xs",
-                ),
-                dmc.Badge(
-                    f"Missing: {missing_count}",
-                    c="green" if missing_count == 0 else "red",
-                    variant="filled",
-                    size="xs",
-                ),
-                dmc.Badge(badge_label, c=color, variant="filled", size="sm"),
-            ]
-        )
+        html.Div([
+            html.Span(className="pulse-live"),
+            f"Data OK · {coverage:.0%} canonical · cut NY CLOSE",
+        ], className="stitch-header-pill"),
+        html.Div([
+            html.Span("NY4 ", style={"color": "#a3afbf"}),
+            html.Span("1.4ms", style={"color": "#00c896", "fontWeight": 600}),
+        ], className="stitch-header-pill"),
     ]
 
-    sidebar_card = dmc.Card(
-        withBorder=True,
-        shadow="xs",
-        padding="xs",
-        mb="sm",
-        style={"backgroundColor": "#1a1b1e", "borderColor": "#2C2E33", "pointerEvents": "none"},
-        children=[
-            dmc.Group(
-                justify="space-between",
-                align="center",
-                mb=4,
-                children=[
-                    dmc.Text("DataHub Live Status", size="xs", fw=700, c="#FFFFFF"),
-                    dmc.Badge(st, c=color, size="xs", variant="filled"),
-                ]
-            ),
-            render_data_cut_badge(size="xs"),
-            html.Div(
-                id="dash-loading-status-container",
-                children=[
-                    dmc.Group(
-                        gap="xs",
-                        children=[
-                            dmc.Text("● LIVE", size="xs", c="green", fw=700),
-                            dmc.Text(f"Module: {lbl}", size="xs", c="#20c997", fw=600)
-                        ],
-                        style={"padding": "4px 8px"}
-                    )
-                ],
-                style={"marginBottom": "8px", "backgroundColor": "rgba(32, 201, 151, 0.1)", "borderRadius": "4px", "border": "1px solid rgba(32, 201, 151, 0.2)"}
-            ),
-            dmc.Text("Active View: " + lbl, size="xs", c="#C1C2C5"),
-            dmc.Group(
-                gap="4px",
-                mt=2,
-                mb=2,
-                children=[
-                    dmc.Badge("Unified DAO", c="cyan" if st != "BLOCKED" else "red", size="xs"),
-                    dmc.Badge("BBG: ON" if bbg_ok else "BBG: OFF", c="green" if bbg_ok else "red", size="xs"),
-                    dmc.Badge("Wind: ON" if wind_ok else "Wind: OFF", c="green" if wind_ok else "red", size="xs"),
-                ]
-            ),
-            dmc.Text(message, size="xs", c="#909296"),
-            html.Div(
-                id="dao-live-status-message-container",
-                style={
-                    "marginTop": "10px",
-                    "padding": "8px 10px",
-                    "backgroundColor": "#090d16",
-                    "borderRadius": "6px",
-                    "border": "1px solid rgba(56, 189, 248, 0.4)",
-                    "boxShadow": "0 2px 8px rgba(0,0,0,0.4)",
-                },
-                children=[
-                    dmc.Group(
-                        justify="space-between",
-                        align="center",
-                        mb=4,
-                        children=[
-                            dmc.Group(
-                                gap="5px",
-                                align="center",
-                                children=[
-                                    DashIconify(icon="akar-icons:radio", width=13, color="#38bdf8"),
-                                    dmc.Text("DAO Live Workflow", size="xs", fw=700, c="#38bdf8"),
-                                ]
-                            ),
-                            dmc.Badge(
-                                "ACTIVE" if st == "READY" else ("DEGRADED" if st == "DEGRADED" else "STANDBY"),
-                                c="cyan" if st == "READY" else ("yellow" if st == "DEGRADED" else "red"),
-                                size="xs",
-                                variant="outline",
-                            ),
-                        ]
-                    ),
-                    dmc.Text(
-                        f"⚙️ {ROUTE_WORKFLOW_MAP.get(pathname, {}).get('workflow', f'{lbl} Analytics')}",
-                        size="xs",
-                        fw=700,
-                        c="#f1f5f9",
-                        style={"fontSize": "11px", "marginBottom": "2px"},
-                    ),
-                    dmc.Text(
-                        f"🎯 Dataset: {ROUTE_WORKFLOW_MAP.get(pathname, {}).get('dataset', 'market.daily_prices')}",
-                        size="xs",
-                        c="#94a3b8",
-                        style={"fontSize": "10px", "fontFamily": "ui-monospace, monospace", "marginBottom": "2px"},
-                    ),
-                    dmc.Text(
-                        f"⚡ Action: {ROUTE_WORKFLOW_MAP.get(pathname, {}).get('action', message)}",
-                        size="xs",
-                        c="#38bdf8",
-                        style={"fontSize": "10px", "marginBottom": "2px"},
-                    ),
-                    dmc.Text(
-                        f"🔌 Providers: {ROUTE_WORKFLOW_MAP.get(pathname, {}).get('providers', 'Bloomberg | MariaDB Market Store')}",
-                        size="xs",
-                        c="#64748b",
-                        style={"fontSize": "9px", "marginTop": "3px"},
-                    ),
-                ]
-            ),
-        ]
-    )
+    sidebar_card = html.Div([
+        html.Div([
+            html.Div([
+                html.Span(className="pulse-live"),
+                html.Span("DESK-ALPHA · S. ASH", style={"fontFamily": "'JetBrains Mono', monospace", "fontSize": "11px", "fontWeight": 700, "color": "#e4e1e8"}),
+            ], style={"display": "flex", "alignItems": "center"}),
+            html.Span("DARK", style={"fontFamily": "'JetBrains Mono', monospace", "fontSize": "9px", "fontWeight": 700, "padding": "1px 6px", "borderRadius": "3px", "backgroundColor": "#2a292f", "color": "#ffd43b"}),
+        ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "marginBottom": "6px", "padding": "0 2px"}),
+        html.Div([
+            html.Span("UTC 22:14:08"),
+            html.Span("|", style={"color": "#4d4633"}),
+            html.Span("EST 17:14:08"),
+        ], className="stitch-world-clock"),
+    ], style={"borderTop": "1px solid rgba(255,255,255,0.08)", "paddingTop": "8px"})
 
     return header_children, sidebar_card

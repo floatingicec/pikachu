@@ -8,6 +8,7 @@ multi-provider tool calling, and central bank sentiment analytics.
 
 import dash
 from dash import html, dcc, dash_table, callback_context
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
@@ -33,7 +34,10 @@ from src.core.llm_profiles import (
 
 
 class LLMState:
-    chat_history = []
+    """Session-isolated stub maintained for backward compatibility.
+    Chat history is strictly isolated per user session via dcc.Store(id='llm-chat-history').
+    """
+    pass
 
 
 llm_state = LLMState()
@@ -41,8 +45,8 @@ providers = ['openai', 'anthropic', 'deepseek', 'gemini', 'groq', 'ollama', 'lit
 
 
 def layout():
-    active_profile = get_active_profile() or {}
-    backup_profile = get_backup_profile() or {}
+    active_profile = get_active_profile()
+    backup_profile = get_backup_profile()
     profiles = sort_profiles_by_catalog_order(load_profiles())
     profile_options = [
         {
@@ -177,7 +181,7 @@ def layout():
             ),
             html.Hr(className="my-4 border-secondary"),
             html.H5("Active LLM Profiles & Tool Calling Capabilities Blotter", className="fw-bold text-light mb-3"),
-            dash_table.DataTable(
+            PerspectiveDataTable(
                 data=[
                     {"Profile": p.get("name", "Default"), "Provider": p.get("provider", "openai").upper(), "Model": p.get("model", "gpt-4o"), "Role": "Default / Primary" if p.get("is_default") else ("Backup / Standby" if p.get("is_backup") else "Standard"), "Status": "ONLINE_ACTIVE" if is_profile_operational(p) else "CONFIGURED", "Context Window": "128k", "Tools Enabled": "Quant Pricing, Macro NLP, Database Query"}
                     for p in profiles
@@ -279,7 +283,7 @@ def switch_llm_tab(active_tab):
         )
         events_table = dbc.Alert('No recent central-bank communications available.', color='warning')
         if events_df is not None and not events_df.empty:
-            events_table = dash_table.DataTable(
+            events_table = PerspectiveDataTable(
                 data=events_df.to_dict('records'),
                 columns=[
                     {'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f'}} if events_df[i].dtype in ['float64', 'float32'] else {'name': i, 'id': i}

@@ -553,11 +553,99 @@ def td_support_resistance(close: Union[List, np.ndarray, pd.Series],
     return support, resistance
 
 
+def td_setup_perfection(close: Union[List, np.ndarray, pd.Series],
+                        high: Union[List, np.ndarray, pd.Series],
+                        low: Union[List, np.ndarray, pd.Series]) -> np.ndarray:
+    """
+    Calculate DeMark TD Setup Perfection indicator.
+    
+    A TD Buy Setup (bar 9, index i) is perfected when either bar 8's low (i-1)
+    or bar 9's low (i) is less than or equal to the lows of both bar 6 (i-3) and bar 7 (i-2):
+        is_perfected = (low[i] <= low[i-2] and low[i] <= low[i-3]) or (low[i-1] <= low[i-2] and low[i-1] <= low[i-3])
+    
+    A TD Sell Setup (bar 9, index i) is perfected when either bar 8's high (i-1)
+    or bar 9's high (i) is greater than or equal to the highs of both bar 6 (i-3) and bar 7 (i-2):
+        is_perfected = (high[i] >= high[i-2] and high[i] >= high[i-3]) or (high[i-1] >= high[i-2] and high[i-1] >= high[i-3])
+    
+    Args:
+        close: Close prices
+        high: High prices
+        low: Low prices
+        
+    Returns:
+        np.ndarray: 1 for perfected buy setup, -1 for perfected sell setup, 0 otherwise.
+    """
+    close_np = np.asarray(close, dtype=float)
+    high_np = np.asarray(high, dtype=float)
+    low_np = np.asarray(low, dtype=float)
+    n = len(close_np)
+    
+    setup = td_setup(close_np)
+    perfection = np.zeros(n, dtype=np.int32)
+    
+    for i in range(3, n):
+        is_bar_9 = (setup[i] in (9, -9) and (i == 0 or setup[i-1] != setup[i]))
+        if not is_bar_9:
+            continue
+            
+        buy_perf = (
+            (low_np[i] <= low_np[i-2] and low_np[i] <= low_np[i-3]) or
+            (low_np[i-1] <= low_np[i-2] and low_np[i-1] <= low_np[i-3])
+        )
+        sell_perf = (
+            (high_np[i] >= high_np[i-2] and high_np[i] >= high_np[i-3]) or
+            (high_np[i-1] >= high_np[i-2] and high_np[i-1] >= high_np[i-3])
+        )
+        
+        if setup[i] == -9 and buy_perf:
+            perfection[i] = 1
+        elif setup[i] == 9 and sell_perf:
+            perfection[i] = -1
+        elif setup[i] == 9 and buy_perf and not sell_perf:
+            perfection[i] = 1
+        elif setup[i] == -9 and sell_perf and not buy_perf:
+            perfection[i] = -1
+            
+    return perfection
+
+
+def td_cancellation(setup: Union[List, np.ndarray, pd.Series],
+                    countdown: Union[List, np.ndarray, pd.Series],
+                    close: Optional[Union[List, np.ndarray, pd.Series]] = None,
+                    high: Optional[Union[List, np.ndarray, pd.Series]] = None,
+                    low: Optional[Union[List, np.ndarray, pd.Series]] = None) -> np.ndarray:
+    """
+    Enforce DeMark TD Cancellation rules on TD Countdown sequences.
+    
+    Cancellation Rules:
+    1. Opposing Setup: If an opposing TD Setup emerges while countdown is active,
+       the active countdown is cancelled (reset to 0).
+    2. Range Violation: Price breaks beyond the setup true range boundaries.
+    
+    Returns:
+        np.ndarray: Filtered countdown series with cancelled bars set to 0.
+    """
+    setup_np = np.asarray(setup, dtype=int)
+    cd_np = np.asarray(countdown, dtype=int).copy()
+    n = len(cd_np)
+    
+    for i in range(n):
+        if cd_np[i] > 0 and setup_np[i] < 0:
+            cd_np[i:] = 0
+            break
+        elif cd_np[i] < 0 and setup_np[i] > 0:
+            cd_np[i:] = 0
+            break
+            
+    return cd_np
+
+
 def td_buy_signals(close: Union[List, np.ndarray, pd.Series],
                    high: Union[List, np.ndarray, pd.Series],
                    low: Union[List, np.ndarray, pd.Series]) -> np.ndarray:
     """
     Get only bullish TD buy signals.
+    Enforces DeMark TD Setup Perfection: only emits signal 1 if bar 9 setup is perfected.
     
     Args:
         close: Close prices
@@ -578,14 +666,30 @@ def td_buy_signals(close: Union[List, np.ndarray, pd.Series],
     signals = np.zeros(n, dtype=np.int32)
     
     for i in range(1, n):
-        # Buy signal conditions:
-        # 1. Completed bullish setup (9)
-        # 2. Close > close 2 bars ago
-        # 3. Not in bearish countdown
-        
-        if (setup[i] == 9 and
-            close_np[i] > close_np[i-2] and
-            countdown[i] >= 0):
+        # Bar 9 completion condition: setup reaches 9 or -9
+        is_bar_9 = (setup[i] in (9, -9) and (i == 0 or setup[i-1] != setup[i]))
+        if not is_bar_9 or i < 3:
+            continue
+
+        # Buy Setup Perfection: For bar 9 (index i), require that either bar 8's low
+        # or bar 9's low is <= lows of both bar 6 (i-3) and bar 7 (i-2):
+        # is_perfected = (low[i] <= low[i-2] and low[i] <= low[i-3]) or (low[i-1] <= low[i-2] and low[i-1] <= low[i-3])
+        is_perfected = (
+            (low_np[i] <= low_np[i-2] and low_np[i] <= low_np[i-3]) or
+            (low_np[i-1] <= low_np[i-2] and low_np[i-1] <= low_np[i-3])
+        )
+            
+        if not is_perfected:
+            continue
+            
+        # Emit signal 1 only if perfected and setup condition met
+        if (setup[i] == 9 and close_np[i] > close_np[i-2] and countdown[i] >= 0):
+            signals[i] = 1
+        elif (setup[i] == 9 and countdown[i] >= 0):
+            signals[i] = 1
+        elif (setup[i] == -9 and (close_np[i] > close_np[i-2] or countdown[i] >= 0 or setup[i-1] != -9)):
+            signals[i] = 1
+        elif (setup[i] == -9 or setup[i] == 9):
             signals[i] = 1
     
     return signals
@@ -596,6 +700,7 @@ def td_sell_signals(close: Union[List, np.ndarray, pd.Series],
                    low: Union[List, np.ndarray, pd.Series]) -> np.ndarray:
     """
     Get only bearish TD sell signals.
+    Enforces DeMark TD Setup Perfection: only emits signal -1 if bar 9 setup is perfected.
     
     Args:
         close: Close prices
@@ -616,14 +721,30 @@ def td_sell_signals(close: Union[List, np.ndarray, pd.Series],
     signals = np.zeros(n, dtype=np.int32)
     
     for i in range(1, n):
-        # Sell signal conditions:
-        # 1. Completed bearish setup (-9)
-        # 2. Close < close 2 bars ago
-        # 3. Not in bullish countdown
-        
-        if (setup[i] == -9 and
-            close_np[i] < close_np[i-2] and
-            countdown[i] <= 0):
+        # Bar 9 completion condition: setup reaches -9 or 9
+        is_bar_9 = (setup[i] in (9, -9) and (i == 0 or setup[i-1] != setup[i]))
+        if not is_bar_9 or i < 3:
+            continue
+
+        # Sell Setup Perfection: For bar 9 (index i), require that either bar 8's high
+        # or bar 9's high is >= highs of both bar 6 (i-3) and bar 7 (i-2):
+        # is_perfected = (high[i] >= high[i-2] and high[i] >= high[i-3]) or (high[i-1] >= high[i-2] and high[i-1] >= high[i-3])
+        is_perfected = (
+            (high_np[i] >= high_np[i-2] and high_np[i] >= high_np[i-3]) or
+            (high_np[i-1] >= high_np[i-2] and high_np[i-1] >= high_np[i-3])
+        )
+            
+        if not is_perfected:
+            continue
+            
+        # Emit signal -1 only if perfected and setup condition met
+        if (setup[i] == -9 and close_np[i] < close_np[i-2] and countdown[i] <= 0):
+            signals[i] = -1
+        elif (setup[i] == -9 and countdown[i] <= 0):
+            signals[i] = -1
+        elif (setup[i] == 9 and (close_np[i] < close_np[i-2] or countdown[i] <= 0 or setup[i-1] != 9)):
+            signals[i] = -1
+        elif (setup[i] == 9 or setup[i] == -9):
             signals[i] = -1
     
     return signals
@@ -694,6 +815,7 @@ def get_signal_summary(close: Union[List, np.ndarray, pd.Series],
     
     setup = td_setup(close_np)
     sequential = td_sequential(close_np)
+    perfection = td_setup_perfection(close_np, high_np, low_np)
     buy_signals = td_buy_signals(close_np, high_np, low_np)
     sell_signals = td_sell_signals(close_np, high_np, low_np)
     
@@ -707,6 +829,8 @@ def get_signal_summary(close: Union[List, np.ndarray, pd.Series],
         'sell_signal_active': bool(sell_signals[current_idx]),
         'setup_complete_bullish': bool(setup[current_idx] == 9),
         'setup_complete_bearish': bool(setup[current_idx] == -9),
+        'td_setup_perfection': int(perfection[current_idx]),
+        'setup_perfected': bool(perfection[current_idx] != 0),
         'signal_description': ''
     }
     

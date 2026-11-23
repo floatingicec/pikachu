@@ -14,11 +14,23 @@ FOMC_2024_2026 = [
 def get_synced_fomc_dates() -> List[str]:
     return FOMC_2024_2026
 
+import time as _time
+
+_LATEST_MARKET_DATE_CACHE: dict[str, Any] = {"value": None, "ts": 0.0}
+
+
 def get_latest_market_date() -> date:
     """
     Dynamically resolve the latest market trade date from the live Unified DAO store,
     falling back to recent market date if DAO query is unavailable.
+    Cached in-memory for 60s to avoid redundant history queries on badge renders.
     """
+    now_ts = _time.monotonic()
+    cached_val = _LATEST_MARKET_DATE_CACHE.get("value")
+    if cached_val is not None and (now_ts - float(_LATEST_MARKET_DATE_CACHE.get("ts", 0.0))) < 60.0:
+        return cached_val
+
+    resolved = date.today()
     try:
         from src.data import unified_dao
         import datetime as _dt
@@ -31,12 +43,14 @@ def get_latest_market_date() -> date:
         data = res.data if hasattr(res, 'data') else res
         if data is not None and not data.empty:
             if hasattr(data.index, 'max') and isinstance(data.index, pd.DatetimeIndex):
-                return data.index.max().date()
-            if 'trade_date' in data.columns:
-                return pd.to_datetime(data['trade_date']).max().date()
+                resolved = data.index.max().date()
+            elif 'trade_date' in data.columns:
+                resolved = pd.to_datetime(data['trade_date']).max().date()
     except Exception:
         pass
-    return date.today()
+    _LATEST_MARKET_DATE_CACHE["value"] = resolved
+    _LATEST_MARKET_DATE_CACHE["ts"] = now_ts
+    return resolved
 
 def ensure_fresh_catalog_dates() -> Dict[str, Any]:
     return {

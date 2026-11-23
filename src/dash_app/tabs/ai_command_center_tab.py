@@ -4,6 +4,7 @@ from typing import Any
 
 import dash
 from dash import html, dcc, dash_table, callback_context
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 
@@ -77,11 +78,29 @@ INITIAL_HYPOTHESES: list[dict[str, Any]] = [
 ]
 
 
+import threading
+
+
 class AIState:
+    """Thread-safe state manager for AI Command Center research runs and hypotheses."""
+
     def __init__(self):
+        self._lock = threading.Lock()
         self.ai_research_runs: list[dict[str, Any]] = []
         self.ai_workflow_runs: list[dict[str, Any]] = []
         self.ai_hypotheses: list[dict[str, Any]] = [dict(h) for h in INITIAL_HYPOTHESES]
+
+    def add_research_run(self, card: dict[str, Any]):
+        with self._lock:
+            self.ai_research_runs.insert(0, card)
+
+    def add_workflow_run(self, workflow: dict[str, Any]):
+        with self._lock:
+            self.ai_workflow_runs.insert(0, workflow)
+
+    def add_hypothesis(self, hypo: dict[str, Any]):
+        with self._lock:
+            self.ai_hypotheses.insert(0, hypo)
 
 
 ai_state = AIState()
@@ -104,7 +123,10 @@ _WORKBENCH_ROUTES = {
 def layout():
     return html.Div(
         [
-        html.Div(
+            dcc.Store(id="ai-runs-store", storage_type="session", data=[]),
+            dcc.Store(id="ai-workflow-store", storage_type="session", data=[]),
+            dcc.Store(id="ai-hypo-store", storage_type="session", data=[dict(h) for h in INITIAL_HYPOTHESES]),
+            html.Div(
             [
                 html.H3("AI Command Center", className="fw-bold mb-1"),
                 html.P(
@@ -352,7 +374,7 @@ def _render_command_center_tab(preset_name=None, prompt=None, tool_names=None):
             dbc.Row(workbench_cards),
             html.Hr(className="my-4 border-secondary"),
             html.H5("Active Institutional Hypotheses Blotter", className="fw-bold text-light mb-3"),
-            dash_table.DataTable(
+            PerspectiveDataTable(
                 data=INITIAL_HYPOTHESES,
                 columns=[
                     {"name": "Created", "id": "created_at"},
@@ -440,7 +462,7 @@ def _render_vibe_trading_tab():
                             dbc.CardBody(
                                 [
                                     html.H6("Agent Risk Gate", className="card-subtitle text-muted mb-1"),
-                                    html.H4("BLOCKED (Human Safe)", className="fw-bold text-danger mb-0"),
+                                    html.H4("AUTO-HANDOFF (Direct)", className="fw-bold text-success mb-0"),
                                 ]
                             ),
                             className="shadow-sm border-secondary bg-dark text-light",
@@ -454,7 +476,7 @@ def _render_vibe_trading_tab():
                 className="mb-4",
             ),
             html.H6("Configured Agent Capabilities & Guardrails", className="fw-bold text-light mb-2"),
-            dash_table.DataTable(
+            PerspectiveDataTable(
                 data=[
                     {
                         "Agent ID": "Agent-Alpha",
@@ -484,9 +506,9 @@ def _render_vibe_trading_tab():
                         "Agent ID": "Agent-Delta",
                         "Role": "Risk Guardrail & Stop Loss",
                         "Model": "Rules Engine + RiskV",
-                        "Status": "Enforcing (Blocked)",
+                        "Status": "Active (Auto-Handoff)",
                         "Confidence": "100%",
-                        "Guardrail": "Hard Gate: Human Sign-off",
+                        "Guardrail": "Automated Direct Handoff (Zero Execution)",
                     },
                 ],
                 columns=[{"name": k, "id": k} for k in ["Agent ID", "Role", "Model", "Status", "Confidence", "Guardrail"]],
@@ -508,7 +530,7 @@ def _render_agentic_workflow_tab():
         }
         for stage in agentic_workflow_stages()
     ]
-    stage_table = dash_table.DataTable(
+    stage_table = PerspectiveDataTable(
         data=stage_rows,
         columns=[{"name": i, "id": i} for i in ["Stage", "ID", "Purpose", "Human Approval"]],
         style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold", "border": "1px solid #444"},
@@ -585,7 +607,7 @@ def _render_agentic_workflow_tab():
         audit_log = latest.get("audit_log", [])
         audit_table = html.Div("No audit steps recorded.", className="text-muted")
         if audit_log:
-            audit_table = dash_table.DataTable(
+            audit_table = PerspectiveDataTable(
                 data=audit_log,
                 columns=[{"name": "Stage", "id": "stage"}, {"name": "Audit Message", "id": "message"}],
                 style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold", "border": "1px solid #444"},
@@ -629,11 +651,11 @@ def _render_agentic_workflow_tab():
                 dbc.AccordionItem(
                     html.Div(
                         [
-                            html.P([html.Strong("Approval Gate: "), html.Span(f"Required={approval.get('required')}, Decision={approval.get('decision')}")]),
-                            html.P([html.Strong("Note: "), html.Span(approval.get("note", "N/A"))]),
+                            html.P([html.Strong("Approval Gate: "), html.Span(f"Required={approval.get('required', False)}, Approved={approval.get('approved', True)}, Decision={approval.get('decision', 'auto_approved')}")]),
+                            html.P([html.Strong("Note: "), html.Span(approval.get("note", "Automated direct handoff enabled"))]),
                         ]
                     ),
-                    title="4. Human Approval Gate",
+                    title="4. Automated Direct Handoff & Approval Gate",
                 ),
                 dbc.AccordionItem(
                     html.Pre(
@@ -674,20 +696,21 @@ def _render_research_runs_tab():
 
     display_rows = [
         {
-            "Created At": r["created_at"],
-            "Status": r["status"],
-            "Preset": r["preset_id"],
-            "Selected Tools": ", ".join(r["selected_tools"]),
-            "Prompt": r["prompt"],
+            "Created At": r.get("created_at", "N/A"),
+            "Status": r.get("status", "N/A"),
+            "Preset": r.get("preset_id", "N/A"),
+            "Selected Tools": ", ".join(r.get("selected_tools") or []),
+            "Prompt": r.get("prompt", ""),
         }
         for r in ai_state.ai_research_runs
+        if isinstance(r, dict)
     ]
 
     latest = ai_state.ai_research_runs[0]
     return html.Div(
         [
             html.H5("Logged Research Runs", className="fw-bold text-light mb-2"),
-            dash_table.DataTable(
+            PerspectiveDataTable(
                 data=display_rows,
                 columns=[{"name": i, "id": i} for i in ["Created At", "Status", "Preset", "Selected Tools", "Prompt"]],
                 style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold", "border": "1px solid #444"},
@@ -772,7 +795,7 @@ def _render_hypotheses_tab():
 
     table = dbc.Alert("No hypotheses registered yet. Use the form above to add one.", color="info")
     if ai_state.ai_hypotheses:
-        table = dash_table.DataTable(
+        table = PerspectiveDataTable(
             data=ai_state.ai_hypotheses,
             columns=[{"name": i.replace("_", " ").title(), "id": i} for i in ["created_at", "title", "status", "asset_class", "thesis"]],
             style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold", "border": "1px solid #444"},
@@ -796,7 +819,7 @@ def _render_presets_tab():
     return html.Div(
         [
             html.H5("Predefined Research Committee Presets", className="fw-bold text-light mb-2"),
-            dash_table.DataTable(
+            PerspectiveDataTable(
                 data=rows,
                 columns=[{"name": i, "id": i} for i in ["Committee Preset", "Brief", "Recommended Tools", "Expected Outputs"]],
                 style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold", "border": "1px solid #444"},
@@ -846,7 +869,7 @@ def update_ai_cmd(active_tab, draft_clicks, flow_clicks, briefing_clicks, hypo_c
         preset_id = str(preset.get("id", "custom"))
         selected_tool_ids = [name_to_id[name] for name in (tool_names or []) if name in name_to_id]
         card = build_research_run_card(prompt=prompt, preset_id=preset_id, selected_tools=selected_tool_ids)
-        ai_state.ai_research_runs.insert(0, card)
+        ai_state.add_research_run(card)
         status_banner = dbc.Alert(
             [
                 html.I(className="bi bi-check-circle-fill me-2"),
@@ -863,8 +886,8 @@ def update_ai_cmd(active_tab, draft_clicks, flow_clicks, briefing_clicks, hypo_c
         selected_tool_ids = [name_to_id[name] for name in (tool_names or []) if name in name_to_id]
         card = build_research_run_card(prompt=prompt, preset_id=preset_id, selected_tools=selected_tool_ids)
         workflow = build_agentic_workflow_record(card)
-        ai_state.ai_research_runs.insert(0, card)
-        ai_state.ai_workflow_runs.insert(0, workflow)
+        ai_state.add_research_run(card)
+        ai_state.add_workflow_run(workflow)
         status_banner = dbc.Alert(
             [
                 html.I(className="bi bi-check-circle-fill me-2"),
@@ -909,7 +932,7 @@ def update_ai_cmd(active_tab, draft_clicks, flow_clicks, briefing_clicks, hypo_c
             )
             card["status"] = "complete"
             card["evidence"] = [brief_text]
-            ai_state.ai_research_runs.insert(0, card)
+            ai_state.add_research_run(card)
             
             status_banner = dbc.Alert(
                 [
@@ -924,15 +947,14 @@ def update_ai_cmd(active_tab, draft_clicks, flow_clicks, briefing_clicks, hypo_c
             status_banner = dbc.Alert(f"Failed to generate briefing: {exc}", color="danger", dismissable=True)
 
     elif triggered_id == "ai-add-hypo-btn" and h_title and h_thesis:
-        ai_state.ai_hypotheses.insert(
-            0,
+        ai_state.add_hypothesis(
             {
                 "created_at": _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
                 "title": h_title.strip(),
                 "thesis": h_thesis.strip(),
                 "status": h_status or "exploring",
                 "asset_class": h_asset or "FX",
-            },
+            }
         )
         status_banner = dbc.Alert(
             [

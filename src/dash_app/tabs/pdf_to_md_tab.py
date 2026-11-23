@@ -10,6 +10,7 @@ import os
 import tempfile
 
 from dash import html, dcc, dash_table, Input, Output, State, callback, callback_context
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 
 from src.analytics.engines.pdf_to_markdown_engine import (
@@ -100,7 +101,7 @@ def layout():
         ], md=4),
     ], className="mb-3")
 
-    audit_table = dash_table.DataTable(
+    audit_table = PerspectiveDataTable(
         data=[
             {"Document Name": "FOMC_Minutes_June_2024.pdf", "Format": "PDF (OCR)", "Pages": 18, "Parser Engine": "Docling TableFormer", "Status": "PARSED_SUCCESS", "Extracted Tables": 6, "Character Count": 42500, "Date Ingested": "2024-06-20 15:30:00"},
             {"Document Name": "Goldman_Sachs_Macro_Outlook_2H24.pdf", "Format": "PDF (Multi-Column)", "Pages": 32, "Parser Engine": "Docling TableFormer", "Status": "PARSED_SUCCESS", "Extracted Tables": 14, "Character Count": 89200, "Date Ingested": "2024-06-20 14:15:00"},
@@ -187,11 +188,12 @@ def layout():
     State("ocr-lang-select", "value"),
     State("pdf-backend-select", "value"),
     State("doc-url-input", "value"),
-    prevent_initial_call=False,
+    prevent_initial_call=True,
 )
 def parse_document(contents, url_clicks, filename, ocr_lang, pdf_backend, url_value):
     ctx = callback_context
-    triggered = ctx.triggered[0]["prop_id"] if ctx.triggered else ""
+    if not ctx.triggered:
+        return html.Div(), html.Div()
 
     # --- URL parse path ---
     if "doc-url-btn" in triggered:

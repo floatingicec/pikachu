@@ -6,6 +6,7 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from dash import html, dcc, dash_table, Input, Output, State, callback, ctx
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 from src.data import dao, unified_dao
 from src.data.access import DataStatus
@@ -40,7 +41,7 @@ ANALYSIS_MODES = [
 
 def _create_data_table(result_df: pd.DataFrame, max_rows: int = 50) -> dash_table.DataTable:
     if result_df.empty:
-        return dash_table.DataTable(data=[], columns=[])
+        return PerspectiveDataTable(data=[], columns=[])
     res_reset = result_df.reset_index() if isinstance(result_df.index, (pd.DatetimeIndex, pd.Index)) and result_df.index.name else result_df
     if not isinstance(res_reset, pd.DataFrame):
         res_reset = pd.DataFrame(res_reset)
@@ -53,7 +54,7 @@ def _create_data_table(result_df: pd.DataFrame, max_rows: int = 50) -> dash_tabl
             cols.append({'name': col_str, 'id': col_str, 'type': 'numeric', 'format': {'specifier': 'd'}})
         else:
             cols.append({'name': col_str, 'id': col_str})
-    return dash_table.DataTable(
+    return PerspectiveDataTable(
         data=res_reset.head(max_rows).to_dict('records'),
         columns=cols,
         page_size=10,

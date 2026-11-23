@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import pandas as pd
@@ -212,7 +213,7 @@ def layout():
     enriched_df = TradeIdeaFunnelEngine.enrich_candidates_for_review(df)
     initial_content = html.Div([
         _action_pack_cards(df),
-        dash_table.DataTable(
+        PerspectiveDataTable(
             data=enriched_df.to_dict('records'),
             columns=[
                 {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if enriched_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -282,7 +283,7 @@ def update_funnel(n_clicks):
     audit_table = _action_audit_table(load_action_audit(limit=25)) if HAS_DB else html.Div()
     df = TradeIdeaFunnelEngine.enrich_candidates_for_review(df)
         
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=df.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}

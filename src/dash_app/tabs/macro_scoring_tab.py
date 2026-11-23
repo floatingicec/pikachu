@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import pandas as pd
@@ -234,7 +235,7 @@ def render_tab_content(active_tab, data):
             dbc.Row([
                 dbc.Col([
                     html.H5("?? ETF Sector Rotation Momentum"),
-                    dash_table.DataTable(
+                    PerspectiveDataTable(
                         data=rot_df.to_dict('records'),
                         columns=[
                             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if rot_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -250,7 +251,7 @@ def render_tab_content(active_tab, data):
                 ], md=6),
                 dbc.Col([
                     html.H5("?? Market Style Factor Shifts"),
-                    dash_table.DataTable(
+                    PerspectiveDataTable(
                         data=style_df.to_dict('records'),
                         columns=[
                             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if style_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -276,7 +277,7 @@ def render_tab_content(active_tab, data):
             html.P("How the 9 angles are weighted into the final Composite Score.", className="text-muted"),
             dbc.Row([
                 dbc.Col([
-                    dash_table.DataTable(
+                    PerspectiveDataTable(
                         data=w_df.to_dict('records'),
                         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if w_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -359,7 +360,7 @@ def render_tab_content(active_tab, data):
         return html.Div([
             html.H4("Detailed Angle Scores"),
             html.P("All individual angle scores (0-100) per country.", className="text-muted"),
-            dash_table.DataTable(
+            PerspectiveDataTable(
                 data=df_scores.to_dict('records'),
                 columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df_scores[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -433,7 +434,7 @@ def update_leaderboard(selected_regions, data):
     )
     
     cols_to_show = ["Country", "Composite Score", "Sentiment"]
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=disp_df[cols_to_show].to_dict('records'),
         columns=[{"name": i, "id": i} for i in cols_to_show],
         style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},

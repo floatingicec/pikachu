@@ -259,14 +259,18 @@ def create_return_distribution(
         name='Returns'
     ))
     
-    # Add VaR lines
+    # Add VaR and Expected Shortfall lines
     var_95 = -np.percentile(cumulative_returns, 5) * 100
     var_99 = -np.percentile(cumulative_returns, 1) * 100
     
+    # 99% CVaR (Expected Shortfall)
+    tail_returns_99 = cumulative_returns[cumulative_returns <= -var_99 / 100.0]
+    cvar_99 = float(-np.mean(tail_returns_99) * 100.0) if len(tail_returns_99) > 0 else var_99
+
     fig.add_vline(x=-var_95, line_dash="dash", line_color="#ff9f1c", 
                   annotation_text="95% VaR")
-    fig.add_vline(x=-var_99, line_dash="dot", line_color="#ff1744", 
-                  annotation_text="99% VaR")
+    fig.add_vline(x=-cvar_99, line_dash="dot", line_color="#ff1744", 
+                  annotation_text="99% CVaR (Expected Shortfall)")
     
     fig.update_layout(
         title=title,

@@ -56,13 +56,24 @@ class KRWFlowAdapter(Strategy):
         try:
             df_sig = self.krw_model.generate_flow_signal(df_prices, df_kospfnet, method=self.method, z_window=self.z_window)
         except Exception:
-            p_s = df[close_price] if close_price in df.columns else df.iloc[:, 0]
-            ret = p_s.pct_change().fillna(0)
-            z = (ret - ret.rolling(20).mean()) / (ret.rolling(20).std() + 1e-8)
+            if df.empty or len(df.columns) == 0:
+                p_s = pd.Series(dtype=float, index=df.index)
+            elif "close_price" in df.columns:
+                p_s = df["close_price"]
+            elif "Close" in df.columns:
+                p_s = df["Close"]
+            elif "close" in df.columns:
+                p_s = df["close"]
+            else:
+                p_s = df.iloc[:, 0]
+            p_s = pd.to_numeric(p_s, errors="coerce").ffill().fillna(0.0)
+            ret = p_s.pct_change().fillna(0.0)
+            roll_std = ret.rolling(20).std().replace(0.0, 1e-8).fillna(1e-8)
+            z = (ret - ret.rolling(20).mean().fillna(0.0)) / roll_std
             df_sig = pd.DataFrame(index=df.index)
-            df_sig[target_position] = 0.0
-            df_sig.loc[z > 1.0, target_position] = -1.0
-            df_sig.loc[z < -1.0, target_position] = 1.0
+            df_sig["target_position"] = 0.0
+            df_sig.loc[z > 1.0, "target_position"] = -1.0
+            df_sig.loc[z < -1.0, "target_position"] = 1.0
         signals = pd.DataFrame(index=df.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
@@ -117,6 +128,9 @@ class GlobalRatesPCAAdapter(Strategy):
             variance_threshold=p.get("variance_threshold", 0.95),
         )
         self.z_window = p.get("z_window", 60)
+        self.dv01_ratio = float(p.get("dv01_ratio", 4.2))
+        self.leg1_weight = float(p.get("leg1_weight", 50.0))
+        self.leg2_weight = float(p.get("leg2_weight", 50.0))
         
     def generate_signals(self, data=None):
         df = data if data is not None else self.data
@@ -146,9 +160,17 @@ class GlobalRatesPCAAdapter(Strategy):
         signals = pd.DataFrame(index=df.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
-            pos_change = df_sig['target_position'].diff().fillna(0)
+            dv01_scale = max(0.1, float(self.dv01_ratio) / 4.2) if self.dv01_ratio else 1.0
+            if 'Level_Signal' in df_sig.columns and 'Slope_Signal' in df_sig.columns:
+                target_pos = (df_sig['Level_Signal'] + (0.5 * dv01_scale * df_sig['Slope_Signal'])).clip(-1.0, 1.0)
+            else:
+                target_pos = (df_sig['target_position'] * dv01_scale).clip(-1.0, 1.0)
+            target_pos = target_pos.reindex(signals.index).ffill().fillna(0.0)
+            pos_change = target_pos.diff().fillna(0)
             signals.loc[pos_change > 0, 'signal'] = 1
             signals.loc[pos_change < 0, 'signal'] = -1
+            signals['target_position'] = target_pos
+            signals['dv01_ratio'] = float(self.dv01_ratio)
         self.signals = signals
         return signals
 
@@ -157,20 +179,23 @@ class CrossFXVECMAdapter(Strategy):
         super().__init__("CrossFXVECM", p)
         from src.strategies.cross_fx_vecm import CrossFXCointegration
         self.vecm_model = CrossFXCointegration(window=p.get("window", 90), z_threshold=p.get("z_threshold", 2.0))
-        self.leg2_symbol = p.get("leg2")
+        self.leg2_symbol = p.get("leg2") or p.get("leg2_symbol")
         self.leg1_symbol = p.get("symbol", "DEFAULT")
+        self.leg1_weight = float(p.get("leg1_weight", 50.0))
+        self.leg2_weight = float(p.get("leg2_weight", 50.0))
+        self.dv01_ratio = float(p.get("dv01_ratio", 1.0))
         self._bt_data = p.get("bt_data") 
         
     def generate_signals(self, data=None):
         df_leg1 = data if data is not None else self.data
         
         df_aligned = pd.DataFrame(index=df_leg1.index)
-        df_aligned[self.leg1_symbol] = df_leg1['close_price']
+        df_aligned[self.leg1_symbol] = df_leg1['close_price'] if 'close_price' in df_leg1.columns else df_leg1.iloc[:, 0]
         
         if self._bt_data is not None and self.leg2_symbol:
             df_leg2 = self._bt_data.get_symbol_data(self.leg2_symbol)
             if not df_leg2.empty:
-                df_aligned[self.leg2_symbol] = df_leg2['close_price']
+                df_aligned[self.leg2_symbol] = df_leg2['close_price'] if 'close_price' in df_leg2.columns else df_leg2.iloc[:, 0]
         
         if self.leg2_symbol not in df_aligned.columns:
             raise RuntimeError(
@@ -181,13 +206,21 @@ class CrossFXVECMAdapter(Strategy):
         df_aligned = df_aligned.ffill().dropna()
         df_sig = self.vecm_model.generate_signal(df_aligned, leg1=self.leg1_symbol, leg2=self.leg2_symbol)
         
+        total_w = abs(self.leg1_weight) + abs(self.leg2_weight)
+        w1 = (self.leg1_weight / total_w) if total_w > 0 else 0.5
+        w2 = (self.leg2_weight / total_w) if total_w > 0 else 0.5
+
         signals = pd.DataFrame(index=df_leg1.index)
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
             pos = df_sig['target_position'].reindex(signals.index).ffill().fillna(0)
-            pos_change = pos.diff().fillna(0)
+            weighted_pos = pos * (w1 / 0.5 if w1 > 0 else 1.0)
+            pos_change = weighted_pos.diff().fillna(0)
             signals.loc[pos_change > 0, 'signal'] = 1
             signals.loc[pos_change < 0, 'signal'] = -1
+            signals['target_position'] = weighted_pos
+            signals['leg1_weight'] = w1
+            signals['leg2_weight'] = w2
         self.signals = signals
         return signals
 
@@ -226,7 +259,7 @@ class SeasonalityCalendarAdapter(Strategy):
 def create_strategy_with_adapters(strategy_type: str, parameters: dict, bt_data=None, symbol=None) -> Strategy:
     """Factory including custom adapters."""
     from src.backtest.strategy import create_strategy
-    parameters = parameters or {}
+    parameters = dict(parameters or {})
     data_access = getattr(bt_data, "_dao", dao)
     unified_access = getattr(bt_data, "_unified_dao", unified_dao)
     
@@ -263,4 +296,3 @@ def get_strategy_grid(strategy: str) -> dict:
     elif strategy == "breakout":
         return {"lookback": [10, 20, 30, 50]}
     return {}
-

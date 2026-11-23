@@ -12,6 +12,63 @@ from typing import Dict, List
 # ── Theme Definitions ──────────────────────────────────────────────────────
 
 THEMES: Dict[str, Dict[str, str]] = {
+    "stitch2": {
+        "--bg-primary":    "#060e20",
+        "--bg-secondary":  "#0b1326",
+        "--bg-tertiary":   "#131b2e",
+        "--bg-card":       "#131b2e",
+        "--bg-card-hover": "#1c263e",
+        "--border-subtle": "rgba(148, 163, 184, 0.14)",
+        "--border-accent": "rgba(37, 99, 235, 0.5)",
+        "--text-primary":  "#dae2fd",
+        "--text-secondary":"#c3c6d7",
+        "--text-muted":    "#8d90a0",
+        "--accent-gold":   "#2563eb",
+        "--accent-green":  "#00a6e0",
+        "--accent-red":    "#ff4b4b",
+        "--accent-amber":  "#f59e0b",
+        "--accent-cyan":   "#7bd0ff",
+        "--glow-blue":     "0 0 16px rgba(37, 99, 235, 0.2)",
+        "--glow-cyan":     "0 0 12px rgba(123, 208, 255, 0.2)",
+    },
+    "stitch1": {
+        "--bg-primary":    "#0a0a0c",
+        "--bg-secondary":  "#141419",
+        "--bg-tertiary":   "#1b1c23",
+        "--bg-card":       "#141419",
+        "--bg-card-hover": "#1f1f26",
+        "--border-subtle": "rgba(255, 255, 255, 0.08)",
+        "--border-accent": "rgba(255, 212, 59, 0.4)",
+        "--text-primary":  "#ffffff",
+        "--text-secondary":"#d8dee6",
+        "--text-muted":    "#a3afbf",
+        "--accent-gold":   "#ffd43b",
+        "--accent-green":  "#00c896",
+        "--accent-red":    "#ff4b4b",
+        "--accent-amber":  "#ffbe0b",
+        "--accent-cyan":   "#22d3ee",
+        "--glow-blue":     "none",
+        "--glow-cyan":     "none",
+    },
+    "Obsidian Voltage": {
+        "--bg-primary":    "#0a0a0c",
+        "--bg-secondary":  "#141419",
+        "--bg-tertiary":   "#1b1c23",
+        "--bg-card":       "#141419",
+        "--bg-card-hover": "#1f1f26",
+        "--border-subtle": "rgba(255, 255, 255, 0.08)",
+        "--border-accent": "rgba(255, 212, 59, 0.4)",
+        "--text-primary":  "#ffffff",
+        "--text-secondary":"#d8dee6",
+        "--text-muted":    "#a3afbf",
+        "--accent-gold":   "#ffd43b",
+        "--accent-green":  "#00c896",
+        "--accent-red":    "#ff4b4b",
+        "--accent-amber":  "#ffbe0b",
+        "--accent-cyan":   "#22d3ee",
+        "--glow-blue":     "none",
+        "--glow-cyan":     "none",
+    },
     "Pikachu Dark": {
         "--bg-primary":    "#0a0a0c",
         "--bg-secondary":  "#141419",
@@ -118,4 +175,4 @@ def build_theme_css(theme_name: str) -> str:
     return f"<style>:root {{\n{vars_block}\n}}</style>"
 
 
-DEFAULT_THEME = "Pikachu Dark"
+DEFAULT_THEME = "stitch1"

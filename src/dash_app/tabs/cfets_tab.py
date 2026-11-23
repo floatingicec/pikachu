@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
@@ -92,7 +93,7 @@ def compute_cfets_content():
                 
     contrib_df = pd.DataFrame(contrib_data).sort_values("Index Contrib (bps)", ascending=False)
     
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=contrib_df.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if contrib_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -233,7 +234,7 @@ def compute_cfets_content():
                 
     contrib_df = pd.DataFrame(contrib_data).sort_values("Index Contrib (bps)", ascending=False)
     
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=contrib_df.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if contrib_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}

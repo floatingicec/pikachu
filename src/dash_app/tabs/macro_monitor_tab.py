@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import traceback
 import dash_bootstrap_components as dbc
@@ -44,6 +45,18 @@ def cached_compute_market_drivers(target_asset, window_size):
 @cache.memoize(timeout=300)
 def cached_compute_cross_asset_dislocations():
     return MacroMonitorEngine.compute_cross_asset_dislocations()
+
+@cache.memoize(timeout=300)
+def cached_get_current_bridgewater_regime():
+    return MacroMonitorEngine.get_current_bridgewater_regime()
+
+@cache.memoize(timeout=300)
+def cached_decompose_treasury_yield():
+    return MacroMonitorEngine.decompose_treasury_yield()
+
+@cache.memoize(timeout=300)
+def cached_get_real_yield_decomposition_history(days=180):
+    return MacroMonitorEngine.get_real_yield_decomposition_history(days)
 
 # Business cycle static data
 cycle_data = {
@@ -95,6 +108,182 @@ def _build_radar_section(dislocations):
     ]) if dislocation_cards else html.Div()
 
 
+
+def _build_bridgewater_quadrant_widget():
+    try:
+        regime = cached_get_current_bridgewater_regime()
+    except Exception:
+        regime = MacroMonitorEngine.get_current_bridgewater_regime()
+
+    active_q = regime.get("quadrant", 1)
+    
+    def _make_quad_card(q_num, title, growth_text, inf_text, favored, unfavored):
+        is_active = (q_num == active_q)
+        border_style = "2px solid #00e676" if is_active else "1px solid #333333"
+        bg_color = "rgba(0, 230, 118, 0.12)" if is_active else "#181920"
+        
+        return dbc.Card(dbc.CardBody([
+            html.Div([
+                dbc.Badge(f"QUADRANT {q_num}", color="success" if is_active else "secondary", className="fw-bold me-2"),
+                dbc.Badge("★ ACTIVE ALL-WEATHER REGIME", color="success", className="float-end") if is_active else html.Span(),
+            ], className="mb-2"),
+            html.H6(title, className="fw-bold text-light mb-2"),
+            html.Div([
+                html.Span(f"Growth: {growth_text}", className="badge bg-dark border border-secondary me-1 text-info"),
+                html.Span(f"Inflation: {inf_text}", className="badge bg-dark border border-secondary text-warning"),
+            ], className="mb-2"),
+            html.Div([
+                html.Small("Favored: ", className="text-muted fw-bold"),
+                html.Span(", ".join(favored), className="text-success small fw-semibold"),
+            ], className="mb-1"),
+            html.Div([
+                html.Small("Unfavored: ", className="text-muted fw-bold"),
+                html.Span(", ".join(unfavored), className="text-danger small"),
+            ]),
+        ]), style={"border": border_style, "backgroundColor": bg_color, "height": "100%"})
+
+    q2_card = _make_quad_card(
+        2, "Stagflation", "Falling (<=0)", "Rising (>0)",
+        ["Commodities", "TIPS / Gold", "Cash"],
+        ["Equities", "Nominal Bonds", "Corporate Credit"]
+    )
+    q1_card = _make_quad_card(
+        1, "Reflation", "Rising (>0)", "Rising (>0)",
+        ["Commodities", "Equities", "EM", "Inflation-linked bonds"],
+        ["Nominal Treasuries", "Cash", "High-Grade Bonds"]
+    )
+    q3_card = _make_quad_card(
+        3, "Deflation", "Falling (<=0)", "Falling (<=0)",
+        ["Nominal US Treasuries", "Quality Sovereign Bonds"],
+        ["Commodities", "Equities", "High-Yield Credit"]
+    )
+    q4_card = _make_quad_card(
+        4, "Goldilocks", "Rising (>0)", "Falling (<=0)",
+        ["Equities", "Corporate Credit", "Growth Assets"],
+        ["Commodities", "Cash", "TIPS"]
+    )
+
+    badge_color = regime.get("badge_color", "warning")
+    return html.Div([
+        dbc.Card(dbc.CardBody([
+            dbc.Row([
+                dbc.Col([
+                    html.H5("🧭 Bridgewater 4-Quadrant Macro Machine", className="text-warning fw-bold mb-1"),
+                    html.P("Ray Dalio All-Weather asset allocation framework balancing Growth & Inflation surprise shifts.", className="text-muted small mb-0"),
+                ], md=8),
+                dbc.Col([
+                    html.Div([
+                        dbc.Badge(
+                            f"Active: Q{regime['quadrant']} {regime['name']}",
+                            color=badge_color,
+                            className="p-2 fs-6 fw-bold float-end"
+                        )
+                    ])
+                ], md=4),
+            ], className="align-items-center mb-3"),
+            dbc.Row([
+                dbc.Col(q2_card, xs=12, md=6, className="mb-2"),
+                dbc.Col(q1_card, xs=12, md=6, className="mb-2"),
+            ]),
+            dbc.Row([
+                dbc.Col(q3_card, xs=12, md=6, className="mb-2"),
+                dbc.Col(q4_card, xs=12, md=6, className="mb-2"),
+            ]),
+            html.Div([
+                html.Span("Strategic All-Weather Guidance: ", className="fw-bold text-light small"),
+                html.Span(regime.get("description", ""), className="text-muted small"),
+            ], className="mt-2 p-2 rounded bg-dark border border-secondary"),
+        ]), className="bg-dark border-secondary mb-4"),
+    ])
+
+
+def _build_real_yield_decomposition_widget():
+    try:
+        decomp = cached_decompose_treasury_yield()
+    except Exception:
+        decomp = MacroMonitorEngine.decompose_treasury_yield()
+
+    try:
+        hist_df = cached_get_real_yield_decomposition_history(180)
+    except Exception:
+        hist_df = MacroMonitorEngine.get_real_yield_decomposition_history(180)
+
+    nom = decomp.get("nominal_10y", 4.25)
+    real = decomp.get("tips_real_10y", 1.95)
+    be = decomp.get("breakeven_10y", 2.30)
+    identity_verified = decomp.get("identity_verified", True)
+
+    kpi_cards = dbc.Row([
+        dbc.Col([
+            dbc.Card(dbc.CardBody([
+                html.Small("10Y NOMINAL YIELD (USGG10YR)", className="text-muted fw-bold d-block mb-1"),
+                html.H4(f"{nom:.2f}%", className="text-primary fw-bold mb-0"),
+                html.Small("Total sovereign cost of capital", className="text-muted small"),
+            ]), className="bg-dark border-secondary text-center")
+        ], xs=12, md=4, className="mb-2"),
+        dbc.Col([
+            dbc.Card(dbc.CardBody([
+                html.Small("10Y TIPS REAL YIELD", className="text-muted fw-bold d-block mb-1"),
+                html.H4(f"{real:.2f}%", className="text-success fw-bold mb-0"),
+                html.Small("Real risk-free benchmark", className="text-muted small"),
+            ]), className="bg-dark border-secondary text-center")
+        ], xs=12, md=4, className="mb-2"),
+        dbc.Col([
+            dbc.Card(dbc.CardBody([
+                html.Small("10Y BREAKEVEN INFLATION", className="text-muted fw-bold d-block mb-1"),
+                html.H4(f"{be:.2f}%", className="text-warning fw-bold mb-0"),
+                html.Small("Market-implied 10Y CPI expectation", className="text-muted small"),
+            ]), className="bg-dark border-secondary text-center")
+        ], xs=12, md=4, className="mb-2"),
+    ], className="g-2 mb-3")
+
+    fig = go.Figure()
+    if hist_df is not None and not hist_df.empty:
+        fig.add_trace(go.Scatter(
+            x=hist_df.index, y=hist_df['nominal_10y'],
+            mode='lines', name='Nominal 10Y Yield',
+            line=dict(color='#4361ee', width=2.5)
+        ))
+        fig.add_trace(go.Scatter(
+            x=hist_df.index, y=hist_df['tips_real_10y'],
+            mode='lines', name='TIPS 10Y Real Yield',
+            line=dict(color='#00c853', width=2)
+        ))
+        fig.add_trace(go.Scatter(
+            x=hist_df.index, y=hist_df['breakeven_10y'],
+            mode='lines', name='10Y Breakeven Inflation',
+            line=dict(color='#ffb300', width=2, dash='dash')
+        ))
+
+    fig.update_layout(
+        title="10Y Real vs Nominal Treasury Yield Decomposition (Fisher Identity)",
+        yaxis_title="Yield (%)",
+        xaxis_title="Date",
+        template="plotly_dark",
+        height=320,
+        margin=dict(l=20, r=20, t=40, b=30),
+        hovermode="x unified",
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+    )
+
+    alert_badge = (
+        dbc.Badge("✓ Mathematical Identity Verified: Nominal = TIPS Real + 10Y Breakeven (Δ < 1e-6)", color="success", className="p-2 mb-2 d-inline-block")
+        if identity_verified
+        else dbc.Badge("⚠️ Fisher Identity Discrepancy Detected", color="danger", className="p-2 mb-2 d-inline-block")
+    )
+
+    return html.Div([
+        html.H5("📉 TIPS 10Y Real Yield Decomposition", className="text-info fw-bold mb-2"),
+        html.P("Decomposes headline 10-year Treasury yields into TIPS real policy rate and 10-year breakeven inflation expectation.", className="text-muted small mb-3"),
+        kpi_cards,
+        alert_badge,
+        dcc.Graph(figure=fig, style={"height": "320px", "width": "100%", "minHeight": "0"}, className="mb-4"),
+        html.Hr(className="border-secondary"),
+    ])
+
+
 def _render_default_macro_data_view():
     try:
         dislocations = cached_compute_cross_asset_dislocations()
@@ -122,7 +311,7 @@ def _render_default_macro_data_view():
         template='plotly_dark', height=350, margin=dict(l=0, r=0, t=40, b=0),
         plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)'
     )
-    ff_table = dash_table.DataTable(
+    ff_table = PerspectiveDataTable(
         data=ff_df.to_dict('records'),
         columns=[
             {'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f'}} if ff_df[i].dtype in ['float64', 'float32'] else {'name': i, 'id': i}
@@ -145,7 +334,7 @@ def _render_default_macro_data_view():
     display_df = inf_df.copy()
     display_df.index = display_df.index.strftime('%Y-%b')
     display_df = display_df.reset_index().rename(columns={'index': 'Date'})
-    inf_table = dash_table.DataTable(
+    inf_table = PerspectiveDataTable(
         data=display_df.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -156,7 +345,7 @@ def _render_default_macro_data_view():
     )
 
     current_phase = "Expansion"
-    cycle_table = dash_table.DataTable(
+    cycle_table = PerspectiveDataTable(
         data=cycle_df.to_dict('records'),
         columns=[{"name": i, "id": i} for i in cycle_df.columns],
         style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
@@ -175,8 +364,13 @@ def _render_default_macro_data_view():
         dbc.Alert("✓ Inflation metrics loaded through the Unified unified_dao.", color="success", className="mb-2")
     ]
 
+    bridgewater_widget = _build_bridgewater_quadrant_widget()
+    tips_widget = _build_real_yield_decomposition_widget()
+
     return html.Div([
         radar_section,
+        bridgewater_widget,
+        tips_widget,
         html.Div(data_alerts),
         dbc.Row([
             dbc.Col([
@@ -278,7 +472,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 template='plotly_dark', height=350, margin=dict(l=0, r=0, t=40, b=0),
                 plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)'
             )
-            ff_table = dash_table.DataTable(
+            ff_table = PerspectiveDataTable(
                 data=ff_df.to_dict('records'),
                 columns=[
                     {'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f'}} if ff_df[i].dtype in ['float64', 'float32'] else {'name': i, 'id': i}
@@ -302,7 +496,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 display_df.index = display_df.index.strftime('%Y-%b')
             display_df = display_df.reset_index().rename(columns={'index': 'Date'})
             # Format high inflation conditionally
-            inf_table = dash_table.DataTable(
+            inf_table = PerspectiveDataTable(
                 data=display_df.to_dict('records'),
                 columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -333,7 +527,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             else None
         )
         
-        cycle_table = dash_table.DataTable(
+        cycle_table = PerspectiveDataTable(
             data=cycle_df.to_dict('records'),
             columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if cycle_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -378,8 +572,13 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             dislocations = []
         radar_section = _build_radar_section(dislocations)
 
+        bridgewater_widget = _build_bridgewater_quadrant_widget()
+        tips_widget = _build_real_yield_decomposition_widget()
+
         return html.Div([
             radar_section,
+            bridgewater_widget,
+            tips_widget,
             html.Div(data_alerts),
             dbc.Row([
                 dbc.Col([
@@ -458,7 +657,7 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             paper_bgcolor='rgba(0,0,0,0)',
         )
 
-        table = dash_table.DataTable(
+        table = PerspectiveDataTable(
             data=summary_df.to_dict("records"),
             columns=[
                 {"name": "Country", "id": "Country"},
@@ -645,7 +844,7 @@ def decompose_drivers(n_clicks, target_asset, window_size):
         latest.columns = ["Driver", "% Attribution"]
         latest["% Attribution"] = latest["% Attribution"].round(1).astype(str) + "%"
         
-        table = dash_table.DataTable(
+        table = PerspectiveDataTable(
             data=latest.to_dict('records'),
             columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if latest[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}

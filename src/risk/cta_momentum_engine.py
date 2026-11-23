@@ -19,13 +19,13 @@ CTA_UNIVERSE = {
         "USDCAD Curncy", "USDCNH Curncy"
     ],
     "Equities": [
-        "SPX Index", "NDX Index", "DAX Index", "HSI Index", "NKY Index"
+        "SPX Index", "NDX Index", "HSI Index", "NKY Index"
     ],
     "Rates": [
-        "USOSFR2 Curncy", "USOSFR10 Curncy", "USOSFR30 Curncy", "JYSOA10 Curncy"
+        "US10Y Curncy"
     ],
     "Commodities": [
-        "CL1 Comdty", "CO1 Comdty", "HG1 Comdty", "SI1 Comdty", "PL1 Comdty", "C 1 Comdty"
+        "CL1 Comdty", "CO1 Comdty", "GC1 Comdty"
     ]
 }
 
@@ -36,9 +36,10 @@ MOCK_ADV = {
     "AUDUSD Curncy": 30000.0, "USDCAD Curncy": 25000.0, "USDCNH Curncy": 15000.0,
     "SPX Index": 120000.0, "NDX Index": 90000.0, "DAX Index": 15000.0,
     "HSI Index": 10000.0, "NKY Index": 18000.0,
+    "US10Y Curncy": 45000.0,
     "USOSFR2 Curncy": 50000.0, "USOSFR10 Curncy": 40000.0, "USOSFR30 Curncy": 20000.0,
     "JYSOA10 Curncy": 15000.0,
-    "CL1 Comdty": 20000.0, "CO1 Comdty": 18000.0, "HG1 Comdty": 8000.0,
+    "CL1 Comdty": 20000.0, "CO1 Comdty": 18000.0, "GC1 Comdty": 25000.0, "HG1 Comdty": 8000.0,
     "SI1 Comdty": 6000.0, "PL1 Comdty": 2000.0, "C 1 Comdty": 4000.0
 }
 

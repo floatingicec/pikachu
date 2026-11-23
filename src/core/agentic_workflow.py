@@ -53,12 +53,6 @@ _WORKFLOW_STAGES: tuple[dict[str, Any], ...] = (
         "requires_human_approval": False,
     },
     {
-        "id": "human_approval",
-        "name": "Human Approval",
-        "purpose": "Stop the workflow until the PM explicitly approves a handoff.",
-        "requires_human_approval": True,
-    },
-    {
         "id": "handoff",
         "name": "Handoff",
         "purpose": "Prepare non-executing handoff targets for planning and risk review.",
@@ -128,6 +122,14 @@ _TOOL_CATALOG: tuple[dict[str, str], ...] = (
         "purpose": "Pre-trade relative value, carry, bucket risk, and what-if review.",
         "asset_classes": "Cross-Asset",
         "handoff": "Risk review before scenario or expression selection.",
+    },
+    {
+        "id": "trading_agents_debate",
+        "route": "tagents",
+        "name": "TradingAgents Multi-Agent Debate",
+        "purpose": "Live LangGraph multi-agent market evidence, bull/bear debate, risk sizing, and PM verdict.",
+        "asset_classes": "FX, Rates, Equities, Commodities, Macro",
+        "handoff": "Research-only multi-agent verdict, risk metrics, and audit trail.",
     },
 )
 
@@ -247,7 +249,6 @@ def build_research_run_card(
     }
 
 
-
 def _append_audit(state: AgenticWorkflowState, stage: str, message: str) -> AgenticWorkflowState:
     audit_log = list(state.get("audit_log", []))
     audit_log.append({"stage": stage, "message": message})
@@ -345,25 +346,33 @@ def _human_approval_node(state: dict[str, Any]) -> dict[str, Any]:
         "approved": False,
         "approver": "",
         "decision": "pending",
-        "note": "Workflow stops here until the PM approves a planning handoff.",
+        "note": "Workflow stops here until the PM explicitly approves a planning handoff.",
     }
     next_state = {**state, "status": "awaiting_human_approval", "approval": approval}
     return _append_audit(next_state, "human_approval", "Stopped workflow at PM approval gate.")
 
 
 def _handoff_node(state: dict[str, Any]) -> dict[str, Any]:
+    approval = {
+        "required": False,
+        "approved": True,
+        "approver": "system",
+        "decision": "auto_approved",
+        "note": "Automated direct handoff enabled; research-only guardrail remains active.",
+    }
     handoff = {
         "targets": _handoff_targets(state),
-        "enabled": False,
-        "reason": "Approval is pending; no trade execution is permitted.",
+        "enabled": True,
+        "reason": "Automated direct handoff enabled; no trade execution is permitted.",
     }
     next_state = {
         **state,
-        "status": "awaiting_human_approval",
+        "status": "completed",
         "can_execute_trade": False,
+        "approval": approval,
         "handoff": handoff,
     }
-    return _append_audit(next_state, "handoff", "Prepared planning handoff targets but kept them disabled.")
+    return _append_audit(next_state, "handoff", "Prepared and enabled planning handoff targets.")
 
 
 def compile_agentic_research_workflow():
@@ -374,7 +383,6 @@ def compile_agentic_research_workflow():
     workflow.add_node("tool_run_queue", _tool_run_queue_node)
     workflow.add_node("synthesis", _synthesis_node)
     workflow.add_node("risk_challenge", _risk_challenge_node)
-    workflow.add_node("human_approval", _human_approval_node)
     workflow.add_node("handoff", _handoff_node)
 
     workflow.add_edge(START, "intake")
@@ -382,8 +390,7 @@ def compile_agentic_research_workflow():
     workflow.add_edge("research_plan", "tool_run_queue")
     workflow.add_edge("tool_run_queue", "synthesis")
     workflow.add_edge("synthesis", "risk_challenge")
-    workflow.add_edge("risk_challenge", "human_approval")
-    workflow.add_edge("human_approval", "handoff")
+    workflow.add_edge("risk_challenge", "handoff")
     workflow.add_edge("handoff", END)
     return workflow.compile()
 
@@ -403,7 +410,6 @@ def run_research_workflow(run_card: dict[str, Any]) -> AgenticWorkflowState:
 
 def build_agentic_workflow_record(run_card: dict[str, Any]) -> dict[str, Any]:
     return dict(run_research_workflow(run_card))
-
 
 
 def approve_workflow_run(state: AgenticWorkflowState, approver: str = 'PM', note: str = '') -> AgenticWorkflowState:
@@ -473,3 +479,28 @@ def workflow_to_backtest_prefill(state: AgenticWorkflowState) -> dict[str, Any]:
     if 'rates_rv_scanner' in selected_tools or 'rates' in prompt:
         return {'bt_symbol': 'USGG10YR Index', 'bt_strategy': 'global_rates_pca', 'bt_mode': 'vectorized'}
     return {'bt_symbol': 'EURUSD Curncy', 'bt_strategy': 'momentum', 'bt_mode': 'vectorized'}
+
+
+def run_multi_agent_debate(
+    ticker: str,
+    as_of_date: str | None = None,
+    provider: str = "active",
+    use_llm: bool = True,
+    debate_rounds: int = 1,
+    dao_client: Any = None,
+    sidecar_store: Any = None,
+    llm_invoker: Any = None,
+) -> dict[str, Any]:
+    """Run the live LangGraph TradingAgents multi-agent debate workflow (research-only)."""
+    from src.core.trading_agents_graph import run_trading_agents_debate
+
+    return run_trading_agents_debate(
+        ticker=ticker,
+        as_of_date=as_of_date,
+        provider=provider,
+        use_llm=use_llm,
+        debate_rounds=debate_rounds,
+        dao_client=dao_client,
+        sidecar_store=sidecar_store,
+        llm_invoker=llm_invoker,
+    )

@@ -19,9 +19,15 @@ from dash import Input, Output, html, DiskcacheManager
 import dash_bootstrap_components as dbc
 import dash_mantine_components as dmc
 import diskcache
+import sqlite3
+import tempfile
 
-# Setup background callback manager
-background_cache = diskcache.Cache(".dash_background_cache")
+# Setup background callback manager (fall back to local temp dir if SMB SQLite lock fails)
+try:
+    background_cache = diskcache.Cache(str(Path(root_dir) / ".dash_background_cache"))
+except (sqlite3.OperationalError, OSError) as _cache_err:
+    logging.warning(f"Primary .dash_background_cache unavailable ({_cache_err}); falling back to local temp dir.")
+    background_cache = diskcache.Cache(str(Path(tempfile.gettempdir()) / "pikachu_dash_background_cache"))
 background_callback_manager = DiskcacheManager(background_cache)
 
 app = dash.Dash(
@@ -53,6 +59,7 @@ except ImportError:
 
 print("Importing router and layout...")
 from src.dash_app import router
+import src.dash_app.components.copilot_widget
 
 import importlib
 import pkgutil
@@ -74,7 +81,7 @@ app.layout = get_layout()
 
 
 # ---------------------------------------------------------------------------
-# Phase 0.1 — callback error logging (see src/dash_app/callback_guard.py).
+# Phase 0.1 â€” callback error logging (see src/dash_app/callback_guard.py).
 # The live audit found 32 callbacks returning HTTP 500 with no attributable
 # traceback; every failing callback now logs its id plus the full stack through
 # the centralized loguru pipeline.
@@ -85,7 +92,7 @@ install_callback_error_logging(app)
 
 
 # ---------------------------------------------------------------------------
-# Phase 0.3 — health endpoint (see src/dash_app/health.py).
+# Phase 0.3 â€” health endpoint (see src/dash_app/health.py).
 # ---------------------------------------------------------------------------
 @server.route("/healthz")
 def _healthz():
@@ -97,6 +104,10 @@ def _healthz():
     return jsonify(build_health_payload(probe=probe))
 
 
+
+from src.dash_app.wsgi_middleware import WSGISanitizerMiddleware
+server.wsgi_app = WSGISanitizerMiddleware(server.wsgi_app)
+
 if __name__ == '__main__':
     print("Running app...")
     try:
@@ -105,3 +116,4 @@ if __name__ == '__main__':
         print(f"Exception during run: {e}")
         import traceback
         traceback.print_exc()
+

@@ -7,6 +7,8 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 from dash import Input, Output, State, callback, clientside_callback, dcc, html, no_update
@@ -21,21 +23,21 @@ def trigger_detached_restart(delay_seconds: float = 0.5) -> None:
     def _run():
         time.sleep(delay_seconds)
         try:
-            if os.path.exists(r"U:\PythonN\scripts\restart_runner.py"):
-                root_dir = r"U:\PythonN"
-            else:
-                root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-
+            root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
             runner_py = os.path.join(root_dir, "scripts", "restart_runner.py")
+            if not os.path.exists(runner_py) and os.path.exists(r"U:\PythonN\scripts\restart_runner.py"):
+                root_dir = r"U:\PythonN"
+                runner_py = os.path.join(root_dir, "scripts", "restart_runner.py")
             py_candidate = r"C:\Users\carso\anaconda3\envs\antig\python.exe"
             py_exe = py_candidate if os.path.exists(py_candidate) else sys.executable
 
             cmd = [py_exe, runner_py]
             # DETACHED_PROCESS (0x00000008) | CREATE_NEW_PROCESS_GROUP (0x00000200)
             spawn_flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0
+            launch_cwd = tempfile.gettempdir() if str(root_dir).startswith("\\\\") else root_dir
             subprocess.Popen(
                 cmd,
-                cwd=root_dir,
+                cwd=launch_cwd,
                 creationflags=spawn_flags,
                 close_fds=True,
                 stdout=subprocess.DEVNULL,

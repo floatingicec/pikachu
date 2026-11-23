@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table, callback_context
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
@@ -14,10 +15,6 @@ from src.dash_app.utils import apply_plotly_theme
 def layout():
     initial_content = _build_default_event_study_view()
     return html.Div([
-        html.H3("📖 Event Study Analyzer — Multi-Asset Trade P&L Vector"),
-        html.P("Quantify complete realized Spot + Carry/Roll P&L vectors across asset classes following historical events.", className="text-muted"),
-        html.Hr(),
-        
         dbc.Row([
             dbc.Col([
                 html.Label("Asset Class"),
@@ -231,7 +228,7 @@ def _render_event_study_dom(res, cut="16:30"):
     for col in display_df.select_dtypes(include=['float']).columns:
         display_df[col] = display_df[col].round(4)
         
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=display_df.to_dict('records'), 
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}

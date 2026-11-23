@@ -5,11 +5,24 @@ Performance and Risk Metrics module
 Calculates comprehensive performance and risk metrics for backtesting
 """
 
+import logging
 import pandas as pd
 import numpy as np
 from typing import Dict, List, Optional, Any, Union
 from dataclasses import dataclass, field
 from datetime import datetime
+
+from .validation import (
+    PurgedWalkForwardCV,
+    VectorizedSweepEngine,
+    compute_factor_tearsheet,
+    deflated_sharpe_ratio,
+    export_html_tearsheet,
+    probabilistic_sharpe_ratio,
+    probability_of_backtest_overfitting,
+)
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -24,6 +37,7 @@ class PerformanceMetrics:
     initial_capital: float = 100000.0
     risk_free_rate: float = 0.0
     trade_returns: pd.Series = None
+    n_trials: int = 1
     
     # Calculated fields
     total_return: float = 0.0
@@ -35,6 +49,8 @@ class PerformanceMetrics:
     
     # Risk metrics
     sharpe_ratio: float = 0.0
+    probabilistic_sharpe: float = 0.0
+    deflated_sharpe: float = 0.0
     sortino_ratio: float = 0.0
     max_drawdown: float = 0.0
     max_drawdown_duration: int = 0
@@ -73,6 +89,7 @@ class PerformanceMetrics:
         self._calculate_risk_metrics()
         self._calculate_trade_metrics()
         self._calculate_distribution_metrics()
+        self._calculate_validation_metrics()
         
     def _calculate_return_metrics(self):
         """Calculate return-based metrics"""
@@ -187,13 +204,33 @@ class PerformanceMetrics:
         
         # Tail Ratio (95th / 5th percentile)
         if len(self.returns) > 20:
-            self.tail_ratio = abs(self.returns.quantile(0.95) / self.returns.quantile(0.05))
+            q05 = self.returns.quantile(0.05)
+            if pd.notna(q05) and abs(float(q05)) > 1e-12:
+                self.tail_ratio = abs(self.returns.quantile(0.95) / q05)
             
         # Value at Risk (VaR)
         self.var_95 = self.returns.quantile(0.05)
         
         # Conditional VaR (CVaR/Expected Shortfall)
         self.cvar_95 = self.returns[self.returns <= self.var_95].mean()
+
+    def _calculate_validation_metrics(self):
+        """Calculate Probabilistic Sharpe Ratio (PSR) and Deflated Sharpe Ratio (DSR)."""
+        if self.returns is None or len(self.returns) == 0:
+            return
+        excess = (
+            self.returns - (float(self.risk_free_rate) / 252.0)
+            if self.risk_free_rate
+            else self.returns
+        )
+        dsr_res = deflated_sharpe_ratio(
+            excess,
+            n_trials=max(1, int(self.n_trials or 1)),
+            sr_benchmark=0.0,
+            annualization=252,
+        )
+        self.probabilistic_sharpe = float(dsr_res["psr"])
+        self.deflated_sharpe = float(dsr_res["dsr"])
         
     def to_dict(self) -> Dict[str, float]:
         """Convert metrics to dictionary"""
@@ -205,6 +242,8 @@ class PerformanceMetrics:
             'losing_trades': self.losing_trades,
             'win_rate': self.win_rate,
             'sharpe_ratio': self.sharpe_ratio,
+            'probabilistic_sharpe': self.probabilistic_sharpe,
+            'deflated_sharpe': self.deflated_sharpe,
             'sortino_ratio': self.sortino_ratio,
             'max_drawdown': self.max_drawdown,
             'max_drawdown_duration': self.max_drawdown_duration,

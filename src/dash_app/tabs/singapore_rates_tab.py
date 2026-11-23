@@ -21,9 +21,146 @@ from src.analytics.engines.currency_basket_engine import SGD_NEER_WEIGHTS
 
 logger = logging.getLogger(__name__)
 
+PRESET_BASKET_WEIGHTS: Dict[str, Dict[str, float]] = {
+    "default": dict(SGD_NEER_WEIGHTS),
+    "g10": {"USD": 0.45, "EUR": 0.25, "JPY": 0.15, "GBP": 0.10, "AUD": 0.05},
+    "asia_em": {"CNH": 0.35, "MYR": 0.25, "KRW": 0.15, "TWD": 0.15, "THB": 0.05, "INR": 0.05},
+}
+
+PRESET_WORKBENCH_CONFIG: Dict[str, Dict[str, str]] = {
+    "default": {
+        "curve_a": "SGD-OIS",
+        "curve_b": "USD-OIS",
+        "fly_curve": "SGD-OIS",
+        "fly_t1": "2Y",
+        "fly_t2": "5Y",
+        "fly_t3": "10Y",
+        "leg1_action": "RECEIVE",
+        "leg1_curve": "SGD-OIS",
+        "leg1_tenor": "5Y",
+        "leg2_action": "PAY",
+        "leg2_curve": "USD-OIS",
+        "leg2_tenor": "5Y",
+    },
+    "g10": {
+        "curve_a": "SGD-OIS",
+        "curve_b": "EUR-OIS",
+        "fly_curve": "USD-OIS",
+        "fly_t1": "2Y",
+        "fly_t2": "5Y",
+        "fly_t3": "10Y",
+        "leg1_action": "RECEIVE",
+        "leg1_curve": "SGD-OIS",
+        "leg1_tenor": "10Y",
+        "leg2_action": "PAY",
+        "leg2_curve": "EUR-OIS",
+        "leg2_tenor": "10Y",
+    },
+    "asia_em": {
+        "curve_a": "SGD-OIS",
+        "curve_b": "MYR-OFFSHORE",
+        "fly_curve": "MYR-OFFSHORE",
+        "fly_t1": "1Y",
+        "fly_t2": "3Y",
+        "fly_t3": "7Y",
+        "leg1_action": "PAY",
+        "leg1_curve": "SGD-OIS",
+        "leg1_tenor": "3Y",
+        "leg2_action": "RECEIVE",
+        "leg2_curve": "MYR-OFFSHORE",
+        "leg2_tenor": "3Y",
+    },
+}
+
+
+def _build_kpi_cards(
+    sora_tenors: Dict[str, float],
+    df: Optional[pd.DataFrame] = None,
+    liq: Optional[Dict[str, Any]] = None,
+) -> dbc.Row:
+    """Build dynamic top KPI cards computed from loaded SORA / MAS curve data."""
+    liq = liq or {}
+    sora_on_val = sora_tenors.get("ON", sora_tenors.get("1W", sora_tenors.get("1M", liq.get("sora_on_pct"))))
+    sora_1y_val = sora_tenors.get("1Y", sora_tenors.get("12M", liq.get("sora_1y_pct")))
+    sora_on_str = f"{float(sora_on_val):.3f}%" if sora_on_val is not None else "--"
+    sora_1y_str = f"{float(sora_1y_val):.3f}%" if sora_1y_val is not None else "--"
+
+    slice_1y1y = None
+    if df is not None and isinstance(df, pd.DataFrame) and not df.empty and "slice_label" in df.columns:
+        matching = df[df["slice_label"] == "1y1y"]
+        if not matching.empty:
+            slice_1y1y = matching.iloc[0]
+
+    sora_1y1y = f"{slice_1y1y['sora_yield_pct']:.3f}%" if slice_1y1y is not None else "--"
+    basket_1y1y = f"{slice_1y1y['basket_yield_pct']:.3f}%" if slice_1y1y is not None else "--"
+    spread_1y1y = f"{slice_1y1y['spread_bps']:+.1f} bps" if slice_1y1y is not None else "--"
+
+    return dbc.Row(
+        className="g-2",
+        children=[
+            dbc.Col(
+                dbc.Card(
+                    className="py-2 px-3 border-0 shadow-sm text-center",
+                    children=[
+                        html.Small("SORA Overnight Fixing", className="text-muted"),
+                        html.H5(sora_on_str, className="mb-0 fw-bold text-dark"),
+                    ],
+                ),
+                width=2,
+            ),
+            dbc.Col(
+                dbc.Card(
+                    className="py-2 px-3 border-0 shadow-sm text-center",
+                    children=[
+                        html.Small("1Y SORA Par Rate", className="text-muted"),
+                        html.H5(sora_1y_str, className="mb-0 fw-bold text-primary"),
+                    ],
+                ),
+                width=2,
+            ),
+            dbc.Col(
+                dbc.Card(
+                    className="py-2 px-3 border-0 shadow-sm text-center",
+                    children=[
+                        html.Small("1y1y SORA Fwd", className="text-muted"),
+                        html.H5(sora_1y1y, className="mb-0 fw-bold text-dark"),
+                    ],
+                ),
+                width=2,
+            ),
+            dbc.Col(
+                dbc.Card(
+                    className="py-2 px-3 border-0 shadow-sm text-center",
+                    children=[
+                        html.Small("1y1y Basket Yield", className="text-muted"),
+                        html.H5(basket_1y1y, className="mb-0 fw-bold text-info"),
+                    ],
+                ),
+                width=3,
+            ),
+            dbc.Col(
+                dbc.Card(
+                    className="py-2 px-3 border-0 shadow-sm text-center",
+                    children=[
+                        html.Small("1y1y Spread (Bkt - SORA)", className="text-muted"),
+                        html.H5(spread_1y1y, className="mb-0 fw-bold text-success"),
+                    ],
+                ),
+                width=3,
+            ),
+        ],
+    )
+
+
 def layout() -> html.Div:
     """Build the Singapore Rates and SORA Basket dashboard layout."""
     today_str = datetime.date.today().strftime("%Y-%m-%d")
+    try:
+        _, init_sora_tenors = SingaporeRatesEngine.get_latest_sora_curve()
+        init_kpis = _build_kpi_cards(init_sora_tenors)
+    except Exception:
+        init_kpis = html.Div()
+
 
     return html.Div(
         className="p-3",
@@ -170,7 +307,7 @@ def layout() -> html.Div:
             ),
 
             # 3. Top KPI Metric Cards
-            html.Div(id="sg-rates-kpi-container", className="mb-3"),
+            html.Div(id="sg-rates-kpi-container", className="mb-3", children=init_kpis),
 
             # 4. Multi-Factor SGD Liquidity Stress Gauge Banner
             html.Div(id="sg-rates-liquidity-gauge-banner", className="mb-3"),
@@ -548,7 +685,7 @@ def layout() -> html.Div:
                                                                 html.H6("Leg 1 (Primary Expression)", className="fw-bold mb-2 text-primary"),
                                                                 dbc.Row(className="g-1 mb-1", children=[
                                                                     dbc.Col(dbc.Select(id="wb-leg1-action", options=[{"label": "Receive Fixed", "value": "RECEIVE"}, {"label": "Pay Fixed", "value": "PAY"}], value="RECEIVE", size="sm"), width=6),
-                                                                    dbc.Col(dbc.Select(id="wb-leg1-curve", options=[{"label": "SGD-OIS", "value": "SGD-OIS"}, {"label": "USD-OIS", "value": "USD-OIS"}, {"label": "EUR-OIS", "value": "EUR-OIS"}], value="SGD-OIS", size="sm"), width=6),
+                                                                    dbc.Col(dbc.Select(id="wb-leg1-curve", options=[{"label": "SGD-OIS", "value": "SGD-OIS"}, {"label": "USD-OIS", "value": "USD-OIS"}, {"label": "EUR-OIS", "value": "EUR-OIS"}, {"label": "MYR-OFFSHORE", "value": "MYR-OFFSHORE"}], value="SGD-OIS", size="sm"), width=6),
                                                                 ]),
                                                                 dbc.Row(className="g-1 mb-1", children=[
                                                                     dbc.Col(dbc.Input(id="wb-leg1-tenor", placeholder="Tenor (e.g. 5Y, 1y1y)", value="5Y", size="sm"), width=6),
@@ -568,7 +705,7 @@ def layout() -> html.Div:
                                                                 html.H6("Leg 2 (Hedge / Relative Leg - Optional)", className="fw-bold mb-2 text-secondary"),
                                                                 dbc.Row(className="g-1 mb-1", children=[
                                                                     dbc.Col(dbc.Select(id="wb-leg2-action", options=[{"label": "Pay Fixed", "value": "PAY"}, {"label": "Receive Fixed", "value": "RECEIVE"}, {"label": "None (Outright)", "value": "NONE"}], value="PAY", size="sm"), width=6),
-                                                                    dbc.Col(dbc.Select(id="wb-leg2-curve", options=[{"label": "USD-OIS", "value": "USD-OIS"}, {"label": "SGD-OIS", "value": "SGD-OIS"}, {"label": "EUR-OIS", "value": "EUR-OIS"}], value="USD-OIS", size="sm"), width=6),
+                                                                    dbc.Col(dbc.Select(id="wb-leg2-curve", options=[{"label": "USD-OIS", "value": "USD-OIS"}, {"label": "SGD-OIS", "value": "SGD-OIS"}, {"label": "EUR-OIS", "value": "EUR-OIS"}, {"label": "MYR-OFFSHORE", "value": "MYR-OFFSHORE"}], value="USD-OIS", size="sm"), width=6),
                                                                 ]),
                                                                 dbc.Row(className="g-1 mb-1", children=[
                                                                     dbc.Col(dbc.Input(id="wb-leg2-tenor", placeholder="Tenor (e.g. 5Y, 2Y)", value="5Y", size="sm"), width=6),
@@ -652,6 +789,41 @@ def layout() -> html.Div:
         ]
     )
 
+
+@app.callback(
+    Output("wb-curve-a-select", "value"),
+    Output("wb-curve-b-select", "value"),
+    Output("wb-fly-curve-select", "value"),
+    Output("wb-fly-t1", "value"),
+    Output("wb-fly-t2", "value"),
+    Output("wb-fly-t3", "value"),
+    Output("wb-leg1-action", "value"),
+    Output("wb-leg1-curve", "value"),
+    Output("wb-leg1-tenor", "value"),
+    Output("wb-leg2-action", "value"),
+    Output("wb-leg2-curve", "value"),
+    Output("wb-leg2-tenor", "value"),
+    Input("sg-rates-preset-select", "value"),
+    prevent_initial_call=True,
+)
+def apply_preset_to_workbench(preset_value):
+    cfg = PRESET_WORKBENCH_CONFIG.get(preset_value or "default", PRESET_WORKBENCH_CONFIG["default"])
+    return (
+        cfg["curve_a"],
+        cfg["curve_b"],
+        cfg["fly_curve"],
+        cfg["fly_t1"],
+        cfg["fly_t2"],
+        cfg["fly_t3"],
+        cfg["leg1_action"],
+        cfg["leg1_curve"],
+        cfg["leg1_tenor"],
+        cfg["leg2_action"],
+        cfg["leg2_curve"],
+        cfg["leg2_tenor"],
+    )
+
+
 @app.callback(
     Output("sg-rates-weights-modal", "is_open"),
     Output("sg-rates-weights-table", "data"),
@@ -659,34 +831,40 @@ def layout() -> html.Div:
     Input("sg-rates-edit-weights-btn", "n_clicks"),
     Input("sg-rates-weights-apply-btn", "n_clicks"),
     Input("sg-rates-weights-reset-btn", "n_clicks"),
+    Input("sg-rates-preset-select", "value"),
     State("sg-rates-weights-modal", "is_open"),
     State("sg-rates-weights-table", "data"),
     State("sg-rates-weights-store", "data"),
     prevent_initial_call=True,
 )
-def handle_weights_modal(n_edit, n_apply, n_reset, is_open, table_data, current_store):
-        ctx = callback_context
-        if not ctx.triggered:
-            return is_open, table_data or [], current_store
-
-        trig = ctx.triggered[0]["prop_id"].split(".")[0]
-        if trig == "sg-rates-edit-weights-btn":
-            weights = current_store or SGD_NEER_WEIGHTS
-            rows = [{"ccy": k, "weight": round(v * 100.0, 2)} for k, v in weights.items()]
-            return True, rows, current_store
-        elif trig == "sg-rates-weights-reset-btn":
-            rows = [{"ccy": k, "weight": round(v * 100.0, 2)} for k, v in SGD_NEER_WEIGHTS.items()]
-            return True, rows, SGD_NEER_WEIGHTS
-        elif trig == "sg-rates-weights-apply-btn":
-            new_store = {}
-            if table_data:
-                for r in table_data:
-                    c = r.get("ccy")
-                    w = float(r.get("weight", 0.0)) / 100.0
-                    if c and w > 0:
-                        new_store[c] = w
-            return False, table_data, new_store or current_store
+def handle_weights_modal(n_edit, n_apply, n_reset, preset_val, is_open, table_data, current_store):
+    ctx = callback_context
+    if not ctx.triggered:
         return is_open, table_data or [], current_store
+
+    trig = ctx.triggered[0]["prop_id"].split(".")[0]
+    if trig == "sg-rates-preset-select":
+        preset_weights = PRESET_BASKET_WEIGHTS.get(preset_val or "default", SGD_NEER_WEIGHTS)
+        rows = [{"ccy": k, "weight": round(v * 100.0, 2)} for k, v in preset_weights.items()]
+        return is_open, rows, preset_weights
+    elif trig == "sg-rates-edit-weights-btn":
+        weights = current_store or SGD_NEER_WEIGHTS
+        rows = [{"ccy": k, "weight": round(v * 100.0, 2)} for k, v in weights.items()]
+        return True, rows, current_store
+    elif trig == "sg-rates-weights-reset-btn":
+        rows = [{"ccy": k, "weight": round(v * 100.0, 2)} for k, v in SGD_NEER_WEIGHTS.items()]
+        return True, rows, SGD_NEER_WEIGHTS
+    elif trig == "sg-rates-weights-apply-btn":
+        new_store = {}
+        if table_data:
+            for r in table_data:
+                c = r.get("ccy")
+                w = float(r.get("weight", 0.0)) / 100.0
+                if c and w > 0:
+                    new_store[c] = w
+        return False, table_data, new_store or current_store
+    return is_open, table_data or [], current_store
+
 
 @app.callback(
     Output("sg-rates-kpi-container", "children"),
@@ -704,203 +882,146 @@ def handle_weights_modal(n_edit, n_apply, n_reset, is_open, table_data, current_
     Input("sg-rates-weights-store", "data"),
 )
 def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
-        # 1. Parse Date
-        as_of = None
-        if date_str:
-            try:
-                as_of = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
-            except Exception:
-                pass
-
-        # 2. Compute Core Engine Outputs
+    # 1. Parse Date
+    as_of = None
+    if date_str:
         try:
-            df = SingaporeRatesEngine.compute_piecewise_comparison(
-                as_of_date=as_of,
-                yield_mode=yield_mode or "swaps",
-                custom_weights=custom_weights,
-            )
-            liq = SingaporeRatesEngine.compute_sgd_liquidity_gauge(as_of_date=as_of)
-        except Exception as e:
-            logger.error("Error updating Singapore rates tab: %s", e)
-            alert = dbc.Alert(f"Data temporarily unavailable for selected date: {e}", color="warning")
-            empty_fig = go.Figure()
-            return alert, html.Div(), [], empty_fig, empty_fig, empty_fig, empty_fig
+            as_of = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
+        except Exception:
+            pass
 
-        # 3. Top KPI Metric Cards
-        slice_1y1y = df[df["slice_label"] == "1y1y"].iloc[0] if not df.empty else None
-        sora_1y1y = f"{slice_1y1y['sora_yield_pct']:.3f}%" if slice_1y1y is not None else "--"
-        basket_1y1y = f"{slice_1y1y['basket_yield_pct']:.3f}%" if slice_1y1y is not None else "--"
-        spread_1y1y = f"{slice_1y1y['spread_bps']:+.1f} bps" if slice_1y1y is not None else "--"
-
-        kpi_cards = dbc.Row(
-            className="g-2",
-            children=[
-                dbc.Col(
-                    dbc.Card(
-                        className="py-2 px-3 border-0 shadow-sm text-center",
-                        children=[
-                            html.Small("SORA Overnight Fixing", className="text-muted"),
-                            html.H5("1.475%", className="mb-0 fw-bold text-dark"),
-                        ],
-                    ),
-                    width=2,
-                ),
-                dbc.Col(
-                    dbc.Card(
-                        className="py-2 px-3 border-0 shadow-sm text-center",
-                        children=[
-                            html.Small("1Y SORA Par Rate", className="text-muted"),
-                            html.H5("1.812%", className="mb-0 fw-bold text-primary"),
-                        ],
-                    ),
-                    width=2,
-                ),
-                dbc.Col(
-                    dbc.Card(
-                        className="py-2 px-3 border-0 shadow-sm text-center",
-                        children=[
-                            html.Small("1y1y SORA Fwd", className="text-muted"),
-                            html.H5(sora_1y1y, className="mb-0 fw-bold text-dark"),
-                        ],
-                    ),
-                    width=2,
-                ),
-                dbc.Col(
-                    dbc.Card(
-                        className="py-2 px-3 border-0 shadow-sm text-center",
-                        children=[
-                            html.Small("1y1y Basket Yield", className="text-muted"),
-                            html.H5(basket_1y1y, className="mb-0 fw-bold text-info"),
-                        ],
-                    ),
-                    width=3,
-                ),
-                dbc.Col(
-                    dbc.Card(
-                        className="py-2 px-3 border-0 shadow-sm text-center",
-                        children=[
-                            html.Small("1y1y Spread (Bkt - SORA)", className="text-muted"),
-                            html.H5(spread_1y1y, className="mb-0 fw-bold text-success"),
-                        ],
-                    ),
-                    width=3,
-                ),
-            ],
+    # 2. Compute Core Engine Outputs
+    try:
+        _, sora_tenors = SingaporeRatesEngine.get_latest_sora_curve(as_of)
+        df = SingaporeRatesEngine.compute_piecewise_comparison(
+            as_of_date=as_of,
+            yield_mode=yield_mode or "swaps",
+            custom_weights=custom_weights,
         )
+        liq = SingaporeRatesEngine.compute_sgd_liquidity_gauge(as_of_date=as_of)
+    except Exception as e:
+        logger.error("Error updating Singapore rates tab: %s", e)
+        alert = dbc.Alert(f"Data temporarily unavailable for selected date: {e}", color="warning")
+        empty_fig = go.Figure()
+        return alert, html.Div(), [], empty_fig, empty_fig, empty_fig, [], empty_fig, empty_fig
 
-        # 4. Liquidity Gauge Banner
-        gauge_badge = dbc.Badge(
-            f"{liq['regime_label']} (Z = {liq['composite_z']:+.2f}σ)",
-            color=liq["badge_color"],
-            className="ms-2 px-2 py-1 fs-6",
-        )
-        delta_badge = dbc.Badge(
-            liq["delta_1d_text"],
-            color="success" if liq["delta_1d"] < 0 else "danger",
-            className="ms-2 px-2 py-1",
-        )
+    # 3. Top KPI Metric Cards (Dynamically computed from loaded SORA / MAS curve data)
+    kpi_cards = _build_kpi_cards(sora_tenors, df, liq)
 
-        factor_cols = []
-        for f in liq["factors"]:
-            factor_cols.append(
-                dbc.Col(
-                    className="border-end px-2",
-                    children=[
-                        html.Small(f["factor"], className="text-muted d-block text-truncate"),
-                        html.Span(f["current_val"], className="fw-bold me-1"),
-                        html.Small(f"({f['delta_1d']})", className="text-muted"),
-                    ],
-                    width=2,
-                )
-            )
+    # 4. Liquidity Gauge Banner
+    gauge_badge = dbc.Badge(
+        f"{liq['regime_label']} (Z = {liq['composite_z']:+.2f}σ)",
+        color=liq["badge_color"],
+        className="ms-2 px-2 py-1 fs-6",
+    )
+    delta_badge = dbc.Badge(
+        liq["delta_1d_text"],
+        color="success" if liq["delta_1d"] < 0 else "danger",
+        className="ms-2 px-2 py-1",
+    )
 
-        liquidity_banner = dbc.Card(
-            className="shadow-sm border-0 mb-3",
-            style={"backgroundColor": "#f8fafd"},
-            children=dbc.CardBody(
-                className="py-2 px-3",
+    factor_cols = []
+    for f in liq["factors"]:
+        factor_cols.append(
+            dbc.Col(
+                className="border-end px-2",
                 children=[
-                    html.Div(
-                        className="d-flex align-items-center mb-2",
-                        children=[
-                            html.Span("🌊 SGD Liquidity Stress Model:", className="fw-bold text-dark"),
-                            gauge_badge,
-                            delta_badge,
-                        ],
-                    ),
-                    dbc.Row(className="g-0", children=factor_cols),
+                    html.Small(f["factor"], className="text-muted d-block text-truncate"),
+                    html.Span(f["current_val"], className="fw-bold me-1"),
+                    html.Small(f"({f['delta_1d']})", className="text-muted"),
                 ],
-            ),
+                width=2,
+            )
         )
 
-        # 5. Graph 1: Forward Curve Slices
-        fig1 = go.Figure()
-        slices = df["slice_label"].tolist()
-        fig1.add_trace(go.Scatter(x=slices, y=df["sora_yield_pct"], mode="lines+markers", name="SORA Fwd Yield", line=dict(color="#0d6efd", width=2.5)))
-        fig1.add_trace(go.Scatter(x=slices, y=df["basket_yield_pct"], mode="lines+markers", name="Basket Fwd Yield", line=dict(color="#198754", width=2.5)))
-        fig1.update_layout(margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0), template="plotly_white")
+    liquidity_banner = dbc.Card(
+        className="shadow-sm border-0 mb-3",
+        style={"backgroundColor": "#f8fafd"},
+        children=dbc.CardBody(
+            className="py-2 px-3",
+            children=[
+                html.Div(
+                    className="d-flex align-items-center mb-2",
+                    children=[
+                        html.Span("🌊 SGD Liquidity Stress Model:", className="fw-bold text-dark"),
+                        gauge_badge,
+                        delta_badge,
+                    ],
+                ),
+                dbc.Row(className="g-0", children=factor_cols),
+            ],
+        ),
+    )
 
-        # 6. Graph 2: XCCY Basis Term Structure
-        fig2 = go.Figure()
-        fig2.add_trace(go.Bar(x=slices, y=df["usd_sgd_xccy_basis_bps"], name="USD/SGD Basis (bps)", marker_color="#6f42c1"))
-        fig2.add_trace(go.Scatter(x=slices, y=df["basket_xccy_basis_bps"], mode="lines+markers", name="Basket Basis (bps)", line=dict(color="#fd7e14", width=2)))
-        fig2.update_layout(margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0), template="plotly_white")
+    # 5. Graph 1: Forward Curve Slices
+    fig1 = go.Figure()
+    slices = df["slice_label"].tolist()
+    fig1.add_trace(go.Scatter(x=slices, y=df["sora_yield_pct"], mode="lines+markers", name="SORA Fwd Yield", line=dict(color="#0d6efd", width=2.5)))
+    fig1.add_trace(go.Scatter(x=slices, y=df["basket_yield_pct"], mode="lines+markers", name="Basket Fwd Yield", line=dict(color="#198754", width=2.5)))
+    fig1.update_layout(margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0), template="plotly_white")
 
-        # 7. SORA Compounded Rates Monitor (X-axis = Compounding Duration in Days)
-        df_comp = SingaporeRatesEngine.compute_sora_compounded_rates(as_of_date=as_of)
-        fig_comp = go.Figure()
-        fig_comp.add_trace(go.Scatter(
-            x=df_comp["duration_days"],
-            y=df_comp["compounded_rate_pct"],
-            mode="lines+markers+text",
-            name="SORA Compounded Rate (%)",
-            line=dict(color="#0d6efd", width=3, shape="spline"),
-            marker=dict(size=8, color="#0b5ed7"),
-            text=[f"{r:.3f}%" for r in df_comp["compounded_rate_pct"]],
-            textposition="top center",
-        ))
-        fig_comp.update_layout(
-            xaxis=dict(
-                title="Compounding Duration (Days)",
-                tickmode="array",
-                tickvals=df_comp["duration_days"].tolist(),
-                ticktext=df_comp["duration_label"].tolist(),
-                gridcolor="#f1f3f5",
-            ),
-            yaxis=dict(
-                title="Compounded Rate (%)",
-                ticksuffix="%",
-                gridcolor="#f1f3f5",
-            ),
-            margin=dict(l=45, r=20, t=20, b=35),
-            template="plotly_white",
-        )
+    # 6. Graph 2: XCCY Basis Term Structure
+    fig2 = go.Figure()
+    fig2.add_trace(go.Bar(x=slices, y=df["usd_sgd_xccy_basis_bps"], name="USD/SGD Basis (bps)", marker_color="#6f42c1"))
+    fig2.add_trace(go.Scatter(x=slices, y=df["basket_xccy_basis_bps"], mode="lines+markers", name="Basket Basis (bps)", line=dict(color="#fd7e14", width=2)))
+    fig2.update_layout(margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0), template="plotly_white")
 
-        # 8. Graph 3: FX Swap Rollover Concentration Schedule
-        fig3 = go.Figure()
-        swap_wall = liq["fx_swap_roll_wall"]
-        fig3.add_trace(go.Bar(
-            x=[w["window"] for w in swap_wall],
-            y=[w["maturing_mio_usd"] for w in swap_wall],
-            marker_color=["#0dcaf0", "#ffc107", "#fd7e14", "#dc3545"],
-            text=[f"${w['maturing_mio_usd']}M" for w in swap_wall],
-            textposition="auto",
-        ))
-        fig3.update_layout(margin=dict(l=40, r=20, t=20, b=30), yaxis_title="Maturity Volume (USD M)", template="plotly_white")
+    # 7. SORA Compounded Rates Monitor (X-axis = Compounding Duration in Days)
+    df_comp = SingaporeRatesEngine.compute_sora_compounded_rates(as_of_date=as_of)
+    fig_comp = go.Figure()
+    fig_comp.add_trace(go.Scatter(
+        x=df_comp["duration_days"],
+        y=df_comp["compounded_rate_pct"],
+        mode="lines+markers+text",
+        name="SORA Compounded Rate (%)",
+        line=dict(color="#0d6efd", width=3, shape="spline"),
+        marker=dict(size=8, color="#0b5ed7"),
+        text=[f"{r:.3f}%" for r in df_comp["compounded_rate_pct"]],
+        textposition="top center",
+    ))
+    fig_comp.update_layout(
+        xaxis=dict(
+            title="Compounding Duration (Days)",
+            tickmode="array",
+            tickvals=df_comp["duration_days"].tolist(),
+            ticktext=df_comp["duration_label"].tolist(),
+            gridcolor="#f1f3f5",
+        ),
+        yaxis=dict(
+            title="Compounded Rate (%)",
+            ticksuffix="%",
+            gridcolor="#f1f3f5",
+        ),
+        margin=dict(l=45, r=20, t=20, b=35),
+        template="plotly_white",
+    )
 
-        # 9. Graph 4: MAS Bill Issuance vs Maturity Pipeline
-        fig4 = go.Figure()
-        bill_pipe = liq["mas_bill_pipeline"]
-        fig4.add_trace(go.Bar(
-            x=[f"{b['tenor']} ({b['auction_date'][-5:]})" for b in bill_pipe],
-            y=[b["net_drainage_mio"] for b in bill_pipe],
-            marker_color=["#198754" if b["net_drainage_mio"] < 0 else "#dc3545" for b in bill_pipe],
-            text=[f"{b['net_drainage_mio']:+}M" for b in bill_pipe],
-            textposition="auto",
-        ))
-        fig4.update_layout(margin=dict(l=40, r=20, t=20, b=30), yaxis_title="Net Drainage (SGD M)", template="plotly_white")
+    # 8. Graph 3: FX Swap Rollover Concentration Schedule
+    fig3 = go.Figure()
+    swap_wall = liq["fx_swap_roll_wall"]
+    fig3.add_trace(go.Bar(
+        x=[w["window"] for w in swap_wall],
+        y=[w["maturing_mio_usd"] for w in swap_wall],
+        marker_color=["#0dcaf0", "#ffc107", "#fd7e14", "#dc3545"],
+        text=[f"${w['maturing_mio_usd']}M" for w in swap_wall],
+        textposition="auto",
+    ))
+    fig3.update_layout(margin=dict(l=40, r=20, t=20, b=30), yaxis_title="Maturity Volume (USD M)", template="plotly_white")
 
-        return kpi_cards, liquidity_banner, df.to_dict("records"), fig1, fig2, fig_comp, df_comp.to_dict("records"), fig3, fig4
+    # 9. Graph 4: MAS Bill Issuance vs Maturity Pipeline
+    fig4 = go.Figure()
+    bill_pipe = liq["mas_bill_pipeline"]
+    fig4.add_trace(go.Bar(
+        x=[f"{b['tenor']} ({b['auction_date'][-5:]})" for b in bill_pipe],
+        y=[b["net_drainage_mio"] for b in bill_pipe],
+        marker_color=["#198754" if b["net_drainage_mio"] < 0 else "#dc3545" for b in bill_pipe],
+        text=[f"{b['net_drainage_mio']:+}M" for b in bill_pipe],
+        textposition="auto",
+    ))
+    fig4.update_layout(margin=dict(l=40, r=20, t=20, b=30), yaxis_title="Net Drainage (SGD M)", template="plotly_white")
+
+    return kpi_cards, liquidity_banner, df.to_dict("records"), fig1, fig2, fig_comp, df_comp.to_dict("records"), fig3, fig4
+
 
 @app.callback(
     Output("wb-spread-graph", "figure"),
@@ -948,6 +1069,7 @@ def update_workbench_spread(n_clicks, curve_a, curve_b, chart_mode):
         fig.update_layout(yaxis_title="Spread (bps)", template="plotly_white", margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0))
 
     return fig, df.to_dict("records")
+
 
 @app.callback(
     Output("wb-fly-results-container", "children"),
@@ -1014,6 +1136,7 @@ def update_workbench_fly(n_clicks, curve_key, t1, t2, t3):
             ),
         ],
     )
+
 
 @app.callback(
     Output("wb-trade-rr-container", "children"),

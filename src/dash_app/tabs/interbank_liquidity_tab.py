@@ -20,6 +20,7 @@ from typing import Dict, Any, List
 
 import pandas as pd
 from dash import html, dcc, dash_table, Input, Output, callback
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 
@@ -324,7 +325,7 @@ def _render_singapore_view(lookback_days: int) -> html.Div:
             className="p-3 border-0 shadow-sm mb-3",
             children=[
                 html.H6("🌊 SGD 6-Factor Liquidity Stress Breakdown", className="fw-bold mb-2"),
-                dash_table.DataTable(
+                PerspectiveDataTable(
                     columns=pillar_cols,
                     data=pillars,
                     style_as_list_view=True,
@@ -382,7 +383,7 @@ def _render_cross_market_view() -> html.Div:
                     "across the Monetary Authority of Singapore (MAS), Reserve Bank of India (RBI), and Federal Reserve (Fed).",
                     className="text-muted small mb-3",
                 ),
-                dash_table.DataTable(
+                PerspectiveDataTable(
                     columns=cols,
                     data=table_data,
                     style_as_list_view=True,

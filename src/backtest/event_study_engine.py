@@ -34,6 +34,7 @@ class EventStudyEngine:
     def __init__(self, data_access=None):
         self._custom_dao = data_access is not None
         self._dao = data_access or dao
+        self._unified_dao = self._dao
 
     @staticmethod
     def _normalize_history(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
@@ -82,30 +83,44 @@ class EventStudyEngine:
         except Exception as e:
             return pd.DataFrame(), [str(e)]
 
+    def _resolve_symbol(self, asset_class: str, ticker: str) -> str:
+        spot_symbol, _ = self._get_table_names(asset_class, ticker)
+        return spot_symbol
+
     def _get_table_names(self, asset_class: str, ticker: str) -> tuple[str, str | None]:
         """
         Maps standard asset class ticker keys to database tables: (Spot Table, Roll/Fwd Table)
         """
         ac = (asset_class or "").lower()
-        t = (ticker or "").upper()
+        t = (ticker or "").upper().strip()
 
         if ac == "fx":
             mapping = {
+                "DXY": ("DXY Index", None),
+                "DXY INDEX": ("DXY Index", None),
                 "EURUSD": ("EURUSD Curncy", "fx_carry"),
                 "GBPUSD": ("GBPUSD Curncy", "fx_carry"),
                 "USDJPY": ("USDJPY Curncy", "fx_carry"),
                 "AUDUSD": ("AUDUSD Curncy", "fx_carry"),
                 "NZDUSD": ("NZDUSD Curncy", "fx_carry"),
+                "USDCNH": ("USDCNH Curncy", "fx_carry"),
+                "USDCAD": ("USDCAD Curncy", "fx_carry"),
+                "USDCHF": ("USDCHF Curncy", "fx_carry"),
                 "USDSGD": ("USDSGD Curncy", "fx_carry"),
                 "USDKRW": ("USDKRW Curncy", "fx_carry"),
                 "USDILS": ("USDILS Curncy", "fx_carry"),
-                "USDTHB": ("USDTHB Curncy", "fx_carry")
+                "USDTHB": ("USDTHB Curncy", "fx_carry"),
             }
-            return mapping.get(t, (f"{t} Curncy", "fx_carry"))
+            if t in mapping:
+                return mapping[t]
+            if len(t) == 3 and t.isalpha():
+                return (f"{t} Index", None)
+            return (f"{t} Curncy", "fx_carry")
             
         elif ac == "commodities":
             mapping = {
                 "GOLD": ("GC1 Comdty", None),
+                "XAUUSD": ("XAU Curncy", None),
                 "SILVER": ("SI1 Comdty", None),
                 "COPPER": ("HG1 Comdty", None),
                 "ALUMINUM": ("LA1 Comdty", None),
@@ -116,7 +131,9 @@ class EventStudyEngine:
         elif ac == "rates":
             mapping = {
                 "USGG10YR": ("USGG10YR Index", None),
+                "US10Y": ("USGG10YR Index", None),
                 "USGG2YR": ("USGG2YR Index", None),
+                "US2Y": ("USGG2YR Index", None),
                 "GT10": ("GT10 Govt", None)
             }
             return mapping.get(t, (f"{t} Index", None))
@@ -125,6 +142,7 @@ class EventStudyEngine:
             mapping = {
                 "SPX": ("SPX Index", None),
                 "NASDAQ": ("CCMP Index", None),
+                "NDX": ("NDX Index", None),
                 "HSI": ("HSI Index", None),
                 "KOSPI": ("KOSPI Index", None)
             }
@@ -140,17 +158,25 @@ class EventStudyEngine:
                         holding_months: int = 3,
                         roll_time_cut: str = "5pm_ny",
                         roll_mode: str = "legacy",
-                        roll_value_bps: float | None = None) -> dict:
+                        roll_value_bps: float | None = None,
+                        pre_event_days: int = 0) -> dict:
         """
         Runs the multi-asset event study, calculating exact daily PnL vectors.
         """
-        normalized_ticker = str(ticker or "").upper().replace("/", "").strip()
+        raw_ticker = str(ticker or "").upper().replace("/", "").strip()
+        if raw_ticker.endswith(" INDEX"):
+            normalized_ticker = raw_ticker[:-6].strip()
+        elif raw_ticker.endswith(" CURNCY"):
+            normalized_ticker = raw_ticker[:-7].strip()
+        else:
+            normalized_ticker = raw_ticker
+
         if (asset_class or "").lower() == "fx" and (
-            len(normalized_ticker) != 6 or not normalized_ticker.isalpha()
+            len(normalized_ticker) not in (3, 6) or not normalized_ticker.isalpha()
         ):
             return {
                 "success": False,
-                "msg": f"FX pair {ticker!r} was not found: use a six-letter pair such as USDJPY.",
+                "msg": f"FX pair {ticker!r} was not found: use a six-letter pair such as USDJPY or a 3-letter FX index such as DXY.",
             }
         ticker = normalized_ticker if (asset_class or "").lower() == "fx" else ticker
 
@@ -166,7 +192,8 @@ class EventStudyEngine:
                     "h": int(holding_months or 3),
                     "cut": str(roll_time_cut or "16:30"),
                     "mode": str(roll_mode or "legacy"),
-                    "val": float(roll_value_bps or 0.0)
+                    "val": float(roll_value_bps or 0.0),
+                    "pre": int(pre_event_days or 0),
                 }
                 cache_repr = json.dumps(cache_payload, sort_keys=True)
                 cache_key = hashlib.sha256(cache_repr.encode("utf-8")).hexdigest()
@@ -193,7 +220,8 @@ class EventStudyEngine:
         if not trigger_dates:
             return {"success": False, "msg": "At least one trigger date is required."}
         parsed_trigger_dates = [pd.to_datetime(value) for value in trigger_dates]
-        query_start = (min(parsed_trigger_dates) - timedelta(days=10)).date()
+        pre_cal_buffer = max(int(pre_event_days or 0) * 2 + 20, 10)
+        query_start = (min(parsed_trigger_dates) - timedelta(days=pre_cal_buffer)).date()
         query_end = (
             max(parsed_trigger_dates)
             + timedelta(days=holding_months * 30 + 10)
@@ -204,6 +232,10 @@ class EventStudyEngine:
             spot_df, spot_warnings = self._market_history(
                 spot_symbol, query_start, query_end
             )
+            if spot_df.empty and str(ticker).upper() == "NDX":
+                spot_df, spot_warnings = self._market_history(
+                    "CCMP Index", query_start, query_end
+                )
             warnings.extend(spot_warnings)
         except Exception as e:
             logger.error("Unified DAO market history failed for %s: %s", spot_symbol, e)
@@ -231,7 +263,7 @@ class EventStudyEngine:
         requested_roll_mode = str(roll_mode or "legacy").strip().lower()
         load_market_roll = requested_roll_mode in {"legacy", "canonical_annualized_bps"}
 
-        if ac == "fx" and load_market_roll:
+        if ac == "fx" and load_market_roll and fwd_symbol is not None:
             try:
                 carry_result = self._unified_dao.datasets.load(
                     "analytics.fx_carry.history",
@@ -336,6 +368,8 @@ class EventStudyEngine:
         pnl_vectors = []
         all_final_returns = []
         max_len = holding_months * 22  # approx trading days
+        pre_steps = max(int(pre_event_days or 0), 0)
+        symmetric_trajectories: list[dict] = []
 
         for trig_date in trigger_dates:
             trig_dt = pd.to_datetime(trig_date)
@@ -394,6 +428,30 @@ class EventStudyEngine:
             all_paths.append(path_returns)
             all_spot_paths.append(cumulative_spot_path)
             all_roll_paths.append(cumulative_roll_path)
+
+            # Build pre+post trajectory indexed to T=0 (in bps)
+            if pre_steps > 0:
+                pre_start_idx = max(0, entry_idx - pre_steps)
+                pre_prices = spot_df.iloc[pre_start_idx:entry_idx]["close"].values
+                pre_bps = [((p - entry_spot) / entry_spot) * 10000.0 * dir_coef for p in pre_prices]
+                if len(pre_bps) < pre_steps:
+                    pad_val = pre_bps[0] if pre_bps else 0.0
+                    pre_bps = [pad_val] * (pre_steps - len(pre_bps)) + pre_bps
+            else:
+                pre_bps = []
+
+            post_bps = list(path_returns)
+            if len(post_bps) < max_len:
+                post_bps = post_bps + [post_bps[-1]] * (max_len - len(post_bps))
+            else:
+                post_bps = post_bps[:max_len]
+
+            symmetric_trajectories.append({
+                "label": trig_dt.strftime("%Y-%m-%d"),
+                "year": str(trig_dt.year),
+                "path_bps": pre_bps + post_bps,
+            })
+
             spot_cumulative = pd.Series(cumulative_spot_path, index=holding_dates)
             roll_cumulative = pd.Series(cumulative_roll_path, index=holding_dates)
             total_cumulative = pd.Series(path_returns, index=holding_dates)
@@ -462,6 +520,12 @@ class EventStudyEngine:
         avg_spot_path = np.mean(standardized_spot_paths, axis=0)
         avg_roll_path = np.mean(standardized_roll_paths, axis=0)
         std_path = np.std(standardized_paths, axis=0)
+
+        sym_matrix = np.array([item["path_bps"] for item in symmetric_trajectories])
+        t_axis = list(range(-pre_steps, max_len))
+        median_path = np.median(sym_matrix, axis=0).tolist()
+        q25_path = np.percentile(sym_matrix, 25, axis=0).tolist()
+        q75_path = np.percentile(sym_matrix, 75, axis=0).tolist()
 
         # Drawdown of the average path
         peak = -999999.0
@@ -535,7 +599,12 @@ class EventStudyEngine:
             "avg_spot_path": list(avg_spot_path),
             "avg_roll_path": list(avg_roll_path),
             "std_path": list(std_path),
-            "drawdown_path": list(drawdown_path)
+            "drawdown_path": list(drawdown_path),
+            "t_axis": t_axis,
+            "median_path": median_path,
+            "q25_path": q25_path,
+            "q75_path": q75_path,
+            "event_trajectories": symmetric_trajectories,
         }
 
         if cache_key:
@@ -566,23 +635,7 @@ class EventStudyEngine:
 
         For each event date, fetches price history covering [T-days_before, T+days_after],
         computes cumulative return indexed to T=0 (the event), and returns individual
-        paths plus the cross-event average path with standard deviation bands.
-
-        Parameters
-        ----------
-        symbol : str
-            Bloomberg-style ticker e.g. "SPX Index", "USDJPY Curncy", "GC1 Comdty".
-        event_dates : list[str | datetime]
-            One or more event timestamps / dates.
-        days_before : int
-            Trading days to look back before the event (default 30).
-        days_after : int
-            Trading days to look forward after the event (default 30).
-
-        Returns
-        -------
-        dict with keys: success, warnings, events (list of per-event dicts),
-        avg_path, std_path, t_axis, summary.
+        paths plus the cross-event average path with standard deviation and IQR bands.
         """
         warnings: list[str] = []
         if not event_dates:
@@ -674,6 +727,8 @@ class EventStudyEngine:
         avg_path = np.mean(paths_array, axis=0).tolist()
         std_path = np.std(paths_array, axis=0).tolist()
         median_path = np.median(paths_array, axis=0).tolist()
+        q25_path = np.percentile(paths_array, 25, axis=0).tolist()
+        q75_path = np.percentile(paths_array, 75, axis=0).tolist()
 
         # Summary stats on the post-event return (value at T=+days_after)
         post_returns = [e["return_after_pct"] for e in events]
@@ -698,7 +753,8 @@ class EventStudyEngine:
             "avg_path": avg_path,
             "std_path": std_path,
             "median_path": median_path,
+            "q25_path": q25_path,
+            "q75_path": q75_path,
             "t_axis": t_axis,
             "summary": summary,
         }
-

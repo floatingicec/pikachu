@@ -33,9 +33,6 @@ except Exception as e:
 
 def layout():
     return html.Div([
-        html.H3('🔬 Vol Lab'),
-        html.P('Cross-asset volatility analytics, surface fitting, and exotic option pricing.', className='text-muted'),
-        html.Hr(),
         html.Div([dbc.Alert(f'Vol Lab failed to load: {VOLLAB_ERROR}', color='danger')]) if not HAS_VOLLAB else html.Div(),
         dbc.Tabs([
             dbc.Tab(label='Surface Fitting', tab_id='tab-surf'),
@@ -104,9 +101,11 @@ def render_tab(active_tab):
     Output('vl-surf-results', 'children'),
     Input('vl-calib-btn', 'n_clicks'),
     [State('vl-asset', 'value'), State('vl-model', 'value')],
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def calibrate_surface(n_clicks, asset, model):
+    if not n_clicks:
+        return dash.no_update
     if not HAS_VOLLAB:
         return dbc.Alert('Vol Lab engine unavailable.', color='danger')
     asset = asset or 'SPX'
@@ -131,7 +130,8 @@ def calibrate_surface(n_clicks, asset, model):
         except Exception:
             vol_surface_data = None
             
-        if vol_surface_data is None or vol_surface_data.empty:
+        vol_surface_df = _safe_data(vol_surface_data)
+        if vol_surface_df is None or vol_surface_df.empty:
             return dbc.Alert(
                 f"DataStatus.UNAVAILABLE: Market option implied volatilities for {asset} are unpopulated in Unified DAO. "
                 "Please trigger options market data ingestion.",
@@ -139,7 +139,7 @@ def calibrate_surface(n_clicks, asset, model):
                 className="my-3"
             )
         # Construct market smile across strikes rather than flat scalar clone
-        atm_vol = float(vol_surface_data['close_price'].iloc[-1]) / 100.0 if (vol_surface_data is not None and not vol_surface_data.empty and 'close_price' in vol_surface_data.columns) else 0.18
+        atm_vol = float(vol_surface_df['close_price'].iloc[-1]) / 100.0 if ('close_price' in vol_surface_df.columns) else 0.18
         log_m = np.log(strikes / forward)
         # Realistic convex smile skew: ATM + skew * log(K/F) + convexity * log(K/F)^2
         market_vols = pd.Series([round(max(0.05, atm_vol - 0.12 * m + 0.35 * (m**2)), 4) for m in log_m])
@@ -264,13 +264,20 @@ def build_strat(n_clicks, preset, spot):
 @app.callback(
     Output('vl-cross-results', 'children'),
     Input('vl-cross-btn', 'n_clicks'),
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def render_cross_asset_vol_regime(n_clicks):
+    if not n_clicks:
+        return dash.no_update
     try:
         from src.data import dao
         assets = ['SPX', 'EURUSD', 'US10Y', 'Brent', 'Gold']
-        hist = dao.market.history(symbols=assets, lookback_days=60)
+        hist_raw = None
+        try:
+            hist_raw = dao.market.history(symbols=assets, lookback_days=60)
+        except Exception:
+            hist_raw = None
+        hist = _safe_data(hist_raw)
         if hist is None or hist.empty or len(hist) < 30:
             return dbc.Alert(
                 "DataStatus.UNAVAILABLE: Historical price series for cross-asset universe (SPX, EURUSD, US10Y, Brent, Gold) "

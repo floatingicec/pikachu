@@ -219,8 +219,8 @@ class BasePortalHarvester(ABC):
 
             # Query pacing configuration
             pcfg = self.rules_engine.get_portal_config(self.portal_id)
-            min_sec = float(getattr(pcfg, "min_download_interval_sec", 20.0)) if pcfg else 20.0
-            max_sec = float(getattr(pcfg, "max_download_interval_sec", 120.0)) if pcfg else 120.0
+            min_sec = float(getattr(pcfg, "min_download_interval_sec", 35.0)) if pcfg else 35.0
+            max_sec = float(getattr(pcfg, "max_download_interval_sec", 180.0)) if pcfg else 180.0
 
             # Download and register
             successful_paths: List[Path] = []

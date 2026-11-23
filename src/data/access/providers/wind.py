@@ -86,6 +86,8 @@ class WindProvider:
             "NKY Index": "N225.GI",
             "HSI Index": "HSI.HI",
             "SHCOMP Index": "000001.SH",
+            "000300 Index": "000300.SH",
+            "SHSZ300 Index": "000300.SH",
             "KOSPI Index": "KS11.GI",
             "TWSE Index": "TWII.TW",
             "AS51 Index": "AS51.GI",

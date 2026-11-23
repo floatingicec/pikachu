@@ -103,32 +103,32 @@ def _build_initial_figures():
 
     return bar_fig, ts_fig, dd_fig
 
-_init_bar, _init_ts, _init_dd = _build_initial_figures()
-
-layout = html.Div([
-    html.H3("FX Carry Model"),
-    html.P("Carry analysis, z-score monitor, and carry trade drawdown tracking from the fx_carry_analysis table"),
-    html.Hr(),
-    dbc.Button("Refresh Data", id="fx-carry-refresh", color="primary", className="mb-3"),
-    dcc.Store(id="fx-carry-load-trigger", data=True),
-    html.Div(id="fx-carry-status-msg", className="mb-3"),
-    
-    html.H4("Key Metrics"),
-    html.Div(id="fx-carry-kpi-container", className="row mb-4"),
-    html.Hr(),
-    
-    html.Div([
-        html.Div([dcc.Graph(id="fx-carry-zscore-bar", figure=_init_bar)], className="col-md-6"),
-        html.Div([dcc.Graph(id="fx-carry-zscore-ts", figure=_init_ts)], className="col-md-6"),
-    ], className="row mb-4"),
-    
-    html.Hr(),
-    dcc.Graph(id="fx-carry-drawdown-chart", figure=_init_dd, className="mb-4"),
-    
-    html.Hr(),
-    html.H4("Full Data Table"),
-    html.Div(id="fx-carry-table-container")
-])
+def layout():
+    init_status, init_kpis, bar_fig, ts_fig, dd_fig, table_el = update_fx_carry(0, True)
+    return html.Div([
+        html.H3("FX Carry Model"),
+        html.P("Carry analysis, z-score monitor, and carry trade drawdown tracking from the fx_carry_analysis table"),
+        html.Hr(),
+        dbc.Button("Refresh Data", id="fx-carry-refresh", color="primary", className="mb-3"),
+        dcc.Store(id="fx-carry-load-trigger", data=True),
+        html.Div(id="fx-carry-status-msg", children=init_status, className="mb-3"),
+        
+        html.H4("Key Metrics"),
+        html.Div(id="fx-carry-kpi-container", children=init_kpis, className="row mb-4"),
+        html.Hr(),
+        
+        html.Div([
+            html.Div([dcc.Graph(id="fx-carry-zscore-bar", figure=bar_fig)], className="col-md-6"),
+            html.Div([dcc.Graph(id="fx-carry-zscore-ts", figure=ts_fig)], className="col-md-6"),
+        ], className="row mb-4"),
+        
+        html.Hr(),
+        dcc.Graph(id="fx-carry-drawdown-chart", figure=dd_fig, className="mb-4"),
+        
+        html.Hr(),
+        html.H4("Full Data Table"),
+        html.Div(id="fx-carry-table-container", children=table_el)
+    ])
 
 @app.callback(
     [

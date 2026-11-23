@@ -1,33 +1,49 @@
+import logging
 import dash
 from dash import html, dcc, dash_table, callback_context
 from dash.dependencies import Input, Output, State, ALL
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import datetime as _dt
 
 from src.dash_app.app import app, background_callback_manager
 from src.analytics.engines.portfolio_engine import PortfolioEngine
+from src.analytics.engines.portfolio_optimizers import parse_bl_views_text
 from src.core.alert_engine import AlertEngine
 from src.core.llm_providers import ProviderConfig
 from src.core.agent_graph import run_agent_graph
+from src.data.access.types import DataStatus
+
+logger = logging.getLogger(__name__)
 
 engine = PortfolioEngine()
 alert_engine = AlertEngine()
+
+_OPTIMIZER_ROUTES = {"/skfolio", "/risk-parity", "/cvar-tail"}
+
+_STRATEGY_OPTIONS = [
+    {"label": "ERC (Equal Risk Contribution / Risk Parity)", "value": "ERC"},
+    {"label": "Markowitz (Max Sharpe Mean-Variance)", "value": "MARKOWITZ"},
+    {"label": "HRP (Hierarchical Risk Parity)", "value": "HRP"},
+    {"label": "NCO (Nested Clustered Optimization)", "value": "NCO"},
+    {"label": "CVaR (Min 95% Tail Risk LP)", "value": "CVAR"},
+    {"label": "Black-Litterman (Equilibrium + Macro Views)", "value": "BLACK_LITTERMAN"},
+]
+
+_COV_ESTIMATOR_OPTIONS = [
+    {"label": "Ledoit-Wolf Shrinkage (Recommended)", "value": "ledoit_wolf"},
+    {"label": "OAS (Oracle Approximating Shrinkage)", "value": "oas"},
+    {"label": "EWMA (Exponentially Weighted)", "value": "ewma"},
+    {"label": "Sample Covariance (PSD Regularized)", "value": "sample"},
+]
 
 def _fmt_money(x):
     try:
         return f"${x:,.2f}"
     except Exception:
         return x
-
-def _benchmark_portfolios():
-    return pd.DataFrame([
-        {"portfolio_id": "PORT-GLOBAL-001", "name": "Global Macro Risk Parity Fund (Benchmark)"},
-        {"portfolio_id": "PORT-EQUITY-002", "name": "Quant Equity Market Neutral"},
-        {"portfolio_id": "PORT-FX-003", "name": "G10 FX Carry & Vol Asymmetry"}
-    ])
-
 
 def _render_blotter_table(mtm_df):
     if mtm_df is None or mtm_df.empty:
@@ -74,19 +90,183 @@ def _render_blotter_table(mtm_df):
     
     return html.Div([missing_alert, metrics, table])
 
-def layout():
-    init_ports = _benchmark_portfolios()
-    port_opts = [{"label": row["name"], "value": row["portfolio_id"]} for _, row in init_ports.iterrows()]
-    default_pid = port_opts[0]["value"] if port_opts else "PORT-GLOBAL-001"
+def _load_initial_portfolios():
     try:
-        initial_blotter = engine.mark_to_market(default_pid) if default_pid else None
-    except Exception:
-        initial_blotter = None
+        df = engine.get_portfolios()
+        if df is not None and not df.empty:
+            opts = [{"label": row["name"], "value": row["portfolio_id"]} for _, row in df.iterrows()]
+            return opts, opts[0]["value"]
+    except Exception as exc:
+        logger.warning("Initial portfolio fetch unavailable: %s", exc)
+    return [], None
+
+
+def _default_strategy_for_path(pathname):
+    norm = (pathname or "").strip().lower().rstrip("/")
+    if norm == "/cvar-tail":
+        return "CVAR"
+    if norm == "/skfolio":
+        return "HRP"
+    return "ERC"
+
+
+def _render_optimizer_controls_row(default_strat):
+    return dbc.Row([
+        dbc.Col([
+            html.Label("Optimization Strategy"),
+            dcc.Dropdown(
+                id="opt-strategy",
+                options=_STRATEGY_OPTIONS,
+                value=default_strat,
+                clearable=False,
+                className="text-dark mb-3",
+            ),
+        ], md=5),
+        dbc.Col([
+            html.Label("Covariance Shrinkage Estimator"),
+            dcc.Dropdown(
+                id="opt-cov-estimator",
+                options=_COV_ESTIMATOR_OPTIONS,
+                value="ledoit_wolf",
+                clearable=False,
+                className="text-dark mb-3",
+            ),
+        ], md=4),
+        dbc.Col([
+            html.Label("Target Portfolio Volatility (%)"),
+            dcc.Slider(id="opt-vol", min=5, max=30, value=10, step=1, className="mb-4"),
+        ], md=3),
+    ])
+
+
+def _render_optimizer_views_row():
+    return dbc.Row([
+        dbc.Col([
+            html.Label("Black-Litterman Views (one per line: TICKER: +8% @ 80% or LONG > SHORT: +4% @ 70%)"),
+            dbc.Textarea(
+                id="opt-bl-views",
+                placeholder="SPX: +8% @ 80%\nGLD: +6% @ 70%\nSPX > US10Y: +4% @ 65%",
+                style={"height": "88px"},
+                className="mb-2",
+            ),
+        ], md=8),
+        dbc.Col([
+            html.Label("Research RAG View Grounding"),
+            dbc.Switch(
+                id="opt-use-rag-views",
+                label="Load Macro/RAG Views (SidecarStore)",
+                value=False,
+                className="mt-2 mb-3",
+            ),
+            dbc.Button("Generate Rebalancing Plan", id="opt-gen-btn", color="primary", className="w-100"),
+        ], md=4),
+    ], className="mb-3")
+
+
+def _render_optimizer_tab(portfolio_id, pathname=None):
+    notice = html.Div()
+    if not portfolio_id:
+        notice = dbc.Alert(
+            f"DataStatus.{DataStatus.UNAVAILABLE.value}: No live portfolio selected in Unified DAO. "
+            "Create or select a portfolio to run rebalancing trades.",
+            color="warning",
+            className="mb-3",
+        )
+    return html.Div([
+        html.H4("Institutional Portfolio Optimization (skfolio / Black-Litterman / HRP / NCO / CVaR)"),
+        html.P(
+            "Optimize portfolio weights across ERC, Markowitz, HRP, NCO, exact Rockafellar-Uryasev CVaR LP, "
+            "and Black-Litterman with Ledoit-Wolf/OAS covariance shrinkage and Macro/RAG sidecar views."
+        ),
+        notice,
+        _render_optimizer_controls_row(_default_strategy_for_path(pathname)),
+        _render_optimizer_views_row(),
+        dcc.Loading(html.Div(id="opt-results", className="mt-4")),
+    ])
+
+
+def _render_opt_kpi_cards(rebal_df):
+    opt_out = rebal_df.attrs.get("optimization_output")
+    exp_ret = opt_out.expected_return if opt_out else rebal_df.attrs.get("expected_return", 0.0)
+    exp_vol = opt_out.expected_vol if opt_out else rebal_df.attrs.get("expected_vol", 0.0)
+    cvar_95 = opt_out.cvar_95 if opt_out else rebal_df.attrs.get("cvar_95", 0.0)
+    max_rc_dev = rebal_df.attrs.get("max_rc_deviation", 0.0)
+    backend = opt_out.backend if opt_out else rebal_df.attrs.get("backend", "scipy_native")
+    cov_method = opt_out.covariance_method if opt_out else rebal_df.attrs.get("covariance_method", "ledoit_wolf")
+
+    return dbc.Row([
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.H6("Expected Return (Ann.)", className="card-subtitle text-muted"),
+            html.H4(f"{exp_ret * 100:.2f}%", className="text-success" if exp_ret >= 0 else "text-danger"),
+        ])), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.H6("Expected Volatility (Ann.)", className="card-subtitle text-muted"),
+            html.H4(f"{exp_vol * 100:.2f}%", className="text-info"),
+        ])), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.H6("Daily 95% CVaR (Tail Risk)", className="card-subtitle text-muted"),
+            html.H4(f"{cvar_95 * 100:.2f}%", className="text-warning"),
+        ])), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.H6("Risk Contribution Dev / Engine", className="card-subtitle text-muted"),
+            html.H5(f"{max_rc_dev * 100:.2f}% | {cov_method}", className="text-primary mb-0"),
+            html.Small(f"Backend: {backend}", className="text-muted"),
+        ])), md=3),
+    ], className="mb-3")
+
+
+def _render_risk_contrib_chart(rebal_df):
+    rc_map = rebal_df.attrs.get("risk_contributions") or {}
+    w_map = rebal_df.attrs.get("target_weights") or {}
+    if not rc_map:
+        return html.Div()
+    tickers = list(rc_map.keys())
+    fig = go.Figure(data=[
+        go.Bar(name="Target Weight (%)", x=tickers, y=[w_map.get(t, 0.0) * 100.0 for t in tickers]),
+        go.Bar(name="Risk Contribution (%)", x=tickers, y=[rc_map.get(t, 0.0) * 100.0 for t in tickers]),
+    ])
+    fig.update_layout(
+        title="Target Allocation vs Euler Risk Contribution (%)",
+        barmode="group",
+        template="plotly_dark",
+        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor="rgba(0,0,0,0)",
+        height=320,
+        margin=dict(l=30, r=20, t=45, b=30),
+    )
+    return dcc.Graph(id="opt-risk-contrib-chart", figure=fig, className="mb-3")
+
+
+def _render_opt_views_section(views_applied):
+    if not views_applied:
+        return html.Div()
+    items = []
+    for v in views_applied:
+        label = f"{v['long_ticker']} > {v['short_ticker']}" if v.get("long_ticker") else str(v.get("ticker", ""))
+        src = f" [{v['source']}]" if v.get("source") else ""
+        items.append(
+            dbc.Badge(
+                f"{label}: {v['expected_return'] * 100:+.1f}% @ {v['confidence'] * 100:.0f}%{src}",
+                color="info",
+                className="me-2 mb-1",
+            )
+        )
+    return html.Div([html.Small("Applied Black-Litterman Views: ", className="text-muted me-2"), *items], className="mb-3")
+
+
+def layout():
+    port_opts, default_pid = _load_initial_portfolios()
+    initial_blotter = pd.DataFrame()
+    if default_pid is not None:
+        try:
+            initial_blotter = engine.mark_to_market(default_pid)
+        except Exception as exc:
+            logger.warning("Initial mark_to_market failed: %s", exc)
+            initial_blotter = pd.DataFrame()
 
     return html.Div([
         html.H3("💼 Portfolio Manager"),
         html.Hr(),
-        
         dbc.Row([
             dbc.Col([
                 html.Label("Select Portfolio"),
@@ -96,7 +276,6 @@ def layout():
                 dbc.Button("Refresh Market Data 🔄", id="portfolio-refresh-btn", color="secondary", className="mt-4")
             ], md=3)
         ], className="mb-4"),
-        
         dbc.Tabs([
             dbc.Tab(label="Blotter", tab_id="tab-blotter"),
             dbc.Tab(label="P&L Dashboard", tab_id="tab-pnl"),
@@ -105,9 +284,23 @@ def layout():
             dbc.Tab(label="Optimizer", tab_id="tab-opt"),
             dbc.Tab(label="AI Analyst", tab_id="tab-ai"),
         ], id="portfolio-tabs", active_tab="tab-blotter"),
-        
         dcc.Loading(html.Div(id="portfolio-tab-content", className="mt-4", children=_render_blotter_table(initial_blotter)))
     ])
+
+
+@app.callback(
+    Output("portfolio-tabs", "active_tab"),
+    Input("url", "pathname"),
+    prevent_initial_call=False,
+)
+def sync_portfolio_tab_from_url(pathname):
+    norm = (pathname or "").strip().lower().rstrip("/")
+    if norm in _OPTIMIZER_ROUTES:
+        return "tab-opt"
+    if norm == "/risk":
+        return "tab-risk"
+    return dash.no_update
+
 
 @app.callback(
     Output("portfolio-select", "options"),
@@ -125,13 +318,17 @@ def populate_portfolios(_):
 @app.callback(
     Output("portfolio-tab-content", "children"),
     [Input("portfolio-tabs", "active_tab"), Input("portfolio-select", "value"), Input("portfolio-refresh-btn", "n_clicks")],
+    [State("url", "pathname", allow_optional=True)],
     prevent_initial_call=True
 )
-def render_portfolio_content(active_tab, portfolio_id, n_clicks):
+def render_portfolio_content(active_tab, portfolio_id, n_clicks, pathname=None):
+    if active_tab == "tab-opt":
+        return _render_optimizer_tab(portfolio_id, pathname=pathname)
+
     if not portfolio_id:
         return html.Div(
             dbc.Alert(
-                "DataStatus.UNAVAILABLE: No portfolio selected or available in Unified DAO.",
+                f"DataStatus.{DataStatus.UNAVAILABLE.value}: No portfolio selected or available in Unified DAO.",
                 color="info",
                 className="my-3"
             )
@@ -140,10 +337,9 @@ def render_portfolio_content(active_tab, portfolio_id, n_clicks):
     if active_tab == "tab-blotter":
         try:
             mtm_df = engine.mark_to_market(portfolio_id)
-        except Exception:
+        except Exception as exc:
+            logger.warning("mark_to_market failed for %s: %s", portfolio_id, exc)
             mtm_df = pd.DataFrame()
-            
-            
         return _render_blotter_table(mtm_df)
         
     elif active_tab == "tab-pnl":
@@ -166,11 +362,32 @@ def render_portfolio_content(active_tab, portfolio_id, n_clicks):
         limits_div = dcc.Markdown(alert_engine.format_breach_report(breaches)) if breaches else dbc.Alert("✅ All risk limits are currently within acceptable bounds.", color="success")
         
         var_df = engine.compute_marginal_var(portfolio_id)
+        var_95_val = var_df.attrs.get("var_95", 0.0) if var_df is not None else 0.0
+        cvar_99_val = var_df.attrs.get("cvar_99", 0.0) if var_df is not None else 0.0
+        if var_95_val == 0.0 and cvar_99_val == 0.0:
+            try:
+                frtb_dict = engine.compute_frtb_cvar(portfolio_id)
+                var_95_val = frtb_dict.get("var_95", 0.0)
+                cvar_99_val = frtb_dict.get("cvar_99", 0.0)
+            except Exception:
+                pass
+
+        kpi_cards = dbc.Row([
+            dbc.Col(dbc.Card(dbc.CardBody([
+                html.H6("1-Day 95% VaR (Gaussian)", className="card-subtitle text-muted"),
+                html.H4(_fmt_money(var_95_val), className="text-warning")
+            ]))),
+            dbc.Col(dbc.Card(dbc.CardBody([
+                html.H6("1-Day 99% CVaR (FRTB Expected Shortfall)", className="card-subtitle text-muted"),
+                html.H4(_fmt_money(cvar_99_val), className="text-danger")
+            ]))),
+        ], className="mb-3")
+
         var_table = html.Div()
         if var_df is not None and not var_df.empty:
-            show_cols = [c for c in ["ticker", "market_value", "Volatility (ann)", "Marginal_VaR"] if c in var_df.columns]
+            show_cols = [c for c in ["ticker", "market_value", "Volatility (ann)", "Marginal_VaR", "Marginal_CVaR"] if c in var_df.columns]
             v_df = var_df[show_cols].copy()
-            for col in ["market_value", "Marginal_VaR"]:
+            for col in ["market_value", "Marginal_VaR", "Marginal_CVaR"]:
                 if col in v_df.columns:
                     v_df[col] = v_df[col].apply(lambda x: f"${x:,.2f}" if pd.notna(x) else "")
             if "Volatility (ann)" in v_df.columns:
@@ -229,7 +446,8 @@ def render_portfolio_content(active_tab, portfolio_id, n_clicks):
             
         return html.Div([
             html.H4("Risk & Limits"), limits_div, html.Hr(),
-            html.H5("Marginal VaR (1-day, 95%)"), var_table, html.Br(),
+            kpi_cards,
+            html.H5("Marginal VaR & Expected Shortfall (Euler Risk Decomposition)"), var_table, html.Br(),
             html.H5("Position Sensitivities"), greeks_table, html.Hr(),
             stress_div
         ])
@@ -267,16 +485,6 @@ def render_portfolio_content(active_tab, portfolio_id, n_clicks):
             trades_table
         ])
         
-    elif active_tab == "tab-opt":
-        return html.Div([
-            html.H4("Algorithmic Portfolio Rebalancing"),
-            html.P("Run Mean-Variance (Markowitz) optimization to compute optimal position weights."),
-            html.Label("Target Portfolio Volatility (%)"),
-            dcc.Slider(id="opt-vol", min=5, max=30, value=10, step=1, className="mb-4"),
-            dbc.Button("Generate Rebalancing Plan", id="opt-gen-btn", color="primary"),
-            dcc.Loading(html.Div(id="opt-results", className="mt-4"))
-        ])
-        
     elif active_tab == "tab-ai":
         return html.Div([
             html.H4("Agentic Research Synthesis"),
@@ -308,36 +516,84 @@ def submit_trade(n_clicks, portfolio_id, ticker, trade_type, quantity, price, no
         return dbc.Alert(f"Trade for {quantity} {ticker} @ {price} recorded.", color="success")
     return dbc.Alert("Failed to record trade — database unavailable.", color="danger")
 
+def _render_opt_rebalance_table(rebal_df):
+    rc_map = rebal_df.attrs.get("risk_contributions") or {}
+    r_df = rebal_df.copy()
+    r_df["risk_contribution"] = r_df["ticker"].map(lambda tk: f"{rc_map.get(tk, 0.0) * 100:.2f}%")
+    r_df["target_weight"] = r_df["target_weight"].apply(lambda x: f"{x:.2f}%")
+    r_df["current_weight"] = r_df["current_weight"].apply(lambda x: f"{x:.2f}%")
+    r_df["estimated_value"] = r_df["estimated_value"].apply(lambda x: f"${x:,.2f}")
+    return dash_table.DataTable(
+        data=r_df.to_dict("records"),
+        columns=[
+            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}}
+            if r_df[i].dtype in ["float64", "float32"]
+            else {"name": i, "id": i}
+            for i in r_df.columns
+        ],
+        style_header={"backgroundColor": "#222222", "color": "white"},
+        style_cell={"backgroundColor": "#111111", "color": "white"},
+    )
+
+
 @app.callback(
     Output("opt-results", "children"),
     Input("opt-gen-btn", "n_clicks", allow_optional=True),
     [
         State("portfolio-select", "value"),
         State("opt-vol", "value", allow_optional=True),
-    ]
+        State("opt-strategy", "value", allow_optional=True),
+        State("opt-cov-estimator", "value", allow_optional=True),
+        State("opt-bl-views", "value", allow_optional=True),
+        State("opt-use-rag-views", "value", allow_optional=True),
+    ],
 )
-def generate_rebalance(n_clicks, portfolio_id, target_vol):
-    if not n_clicks: return html.Div()
-    rebal_df = engine.generate_rebalance_trades(portfolio_id, target_vol / 100.0)
-    if rebal_df is not None and not rebal_df.empty:
-        r_df = rebal_df.copy()
-        r_df["target_weight"] = r_df["target_weight"].apply(lambda x: f"{x:.2f}%")
-        r_df["current_weight"] = r_df["current_weight"].apply(lambda x: f"{x:.2f}%")
-        r_df["estimated_value"] = r_df["estimated_value"].apply(lambda x: f"${x:,.2f}")
-        table = dash_table.DataTable(
-            data=r_df.to_dict('records'), columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if r_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in r_df.columns
-        ],
-            style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
+def generate_rebalance(
+    n_clicks,
+    portfolio_id,
+    target_vol,
+    strategy=None,
+    cov_estimator=None,
+    bl_views_text=None,
+    use_rag_views=False,
+):
+    if not n_clicks:
+        return html.Div()
+    if not portfolio_id:
+        return dbc.Alert(f"DataStatus.{DataStatus.UNAVAILABLE.value}: Select a portfolio first.", color="warning")
+    strat, cov_est = strategy or "ERC", cov_estimator or "ledoit_wolf"
+    parsed_views, parse_warnings = parse_bl_views_text(bl_views_text)
+    rebal_df = engine.generate_rebalance_trades(
+        portfolio_id,
+        target_volatility=(target_vol or 10) / 100.0,
+        strategy=strat,
+        cov_estimator=cov_est,
+        views=parsed_views or None,
+        use_rag_views=bool(use_rag_views),
+    )
+    if rebal_df is None or rebal_df.empty:
+        return dbc.Alert(
+            f"DataStatus.{DataStatus.UNAVAILABLE.value}: Insufficient live holdings or DAO market history.",
+            color="warning",
         )
-        return html.Div([
-            dbc.Alert("Optimization Complete — Optimal weights computed via Ledoit-Wolf shrinkage & Markowitz quadratic programming.", color="success"),
-            table,
-            dbc.Button("⚡ Execute Rebalancing Orders to Blotter", id="opt-exec-btn", color="primary", className="mt-3"),
-            html.Div(id="opt-exec-status", className="mt-2")
-        ])
-    return dbc.Alert("Portfolio is already optimal or insufficient data for covariance matrix.", color="info")
+    opt_out = rebal_df.attrs.get("optimization_output")
+    summary = (
+        f"Optimization Complete — Strategy: {opt_out.method if opt_out else strat} | "
+        f"Covariance: {opt_out.covariance_method if opt_out else cov_est} | "
+        f"Backend: {opt_out.backend if opt_out else 'scipy_native'}"
+    )
+    all_warnings = list(parse_warnings) + list(rebal_df.attrs.get("warnings") or [])
+    warn_banner = dbc.Alert(" | ".join(all_warnings), color="warning", className="mb-3") if all_warnings else html.Div()
+    return html.Div([
+        dbc.Alert(summary, color="success"),
+        warn_banner,
+        _render_opt_kpi_cards(rebal_df),
+        _render_opt_views_section(rebal_df.attrs.get("views_applied") or []),
+        _render_risk_contrib_chart(rebal_df),
+        _render_opt_rebalance_table(rebal_df),
+        dbc.Button("⚡ Execute Rebalancing Orders to Blotter", id="opt-exec-btn", color="primary", className="mt-3"),
+        html.Div(id="opt-exec-status", className="mt-2"),
+    ])
 
 @app.callback(
     Output("ai-results", "children"),
@@ -481,16 +737,38 @@ def run_portfolio_stress_test(n_clicks, portfolio_id, scen_val):
     [
         State("portfolio-select", "value"),
         State("opt-vol", "value"),
+        State("opt-strategy", "value", allow_optional=True),
+        State("opt-cov-estimator", "value", allow_optional=True),
+        State("opt-bl-views", "value", allow_optional=True),
+        State("opt-use-rag-views", "value", allow_optional=True),
     ],
     prevent_initial_call=True
 )
-def execute_rebalance_orders(n_clicks, portfolio_id, target_vol):
+def execute_rebalance_orders(
+    n_clicks,
+    portfolio_id,
+    target_vol,
+    strategy=None,
+    cov_estimator=None,
+    bl_views_text=None,
+    use_rag_views=False,
+):
     if not n_clicks:
         return dash.no_update
     try:
-        rebal_df = engine.generate_rebalance_trades(portfolio_id, (target_vol or 10) / 100.0)
+        strat = strategy or "ERC"
+        cov_est = cov_estimator or "ledoit_wolf"
+        parsed_views, _ = parse_bl_views_text(bl_views_text)
+        rebal_df = engine.generate_rebalance_trades(
+            portfolio_id,
+            (target_vol or 10) / 100.0,
+            strategy=strat,
+            cov_estimator=cov_est,
+            views=parsed_views or None,
+            use_rag_views=bool(use_rag_views),
+        )
         if rebal_df is None or rebal_df.empty:
-            return dbc.Alert("No rebalance trades required.", color="info")
+            return dbc.Alert(f"DataStatus.{DataStatus.UNAVAILABLE.value}: No rebalance trades available.", color="warning")
         count = 0
         for _, r in rebal_df.iterrows():
             tk = r["ticker"]
@@ -498,8 +776,9 @@ def execute_rebalance_orders(n_clicks, portfolio_id, target_vol):
             qty = float(r["trade_quantity"])
             est_val = float(r["estimated_value"])
             px = est_val / qty if qty > 0 else 100.0
-            engine.add_trade(portfolio_id, tk, act, qty, px, "Algorithmic Rebalancing Execution")
-            count += 1
+            if act in ("BUY", "SELL") and qty > 0:
+                engine.add_trade(portfolio_id, tk, act, qty, px, f"Algorithmic Rebalancing Execution ({strat})")
+                count += 1
         return dbc.Alert(f"✅ Successfully committed {count} rebalance orders into Portfolio Blotter.", color="success")
     except Exception as e:
         return dbc.Alert(f"Rebalance execution failed: {e}", color="danger")

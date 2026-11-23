@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-copilot_widget.py — Omnipresent AI Copilot Floating Widget & Chat Interface
+copilot_widget.py â€” Omnipresent AI Copilot Floating Widget & Chat Interface
 
 Renders a floating action button (FAB) in the bottom-right corner of the dashboard.
 Clicking opens an interactive drawer powered by LangGraph ReAct agent, displaying active
@@ -40,36 +40,26 @@ SUGGESTION_CHIPS = [
 
 
 def render_copilot_fab() -> html.Div:
-    """Render the fixed-position Floating Action Button (FAB)."""
+    """Render the fixed-position Floating Action Button (FAB) matching Stitch institutional style."""
     return html.Div(
         id="copilot-fab-container",
         style={
             "position": "fixed",
-            "bottom": "24px",
-            "right": "24px",
+            "bottom": "18px",
+            "right": "18px",
             "zIndex": 99999,
         },
         children=[
-            dmc.Tooltip(
-                label="Open AI Copilot",
-                position="left",
-                withArrow=True,
+            html.Button(
+                id="copilot-fab-btn",
+                className="stitch-copilot-pill",
                 children=[
-                    dmc.ActionIcon(
-                        id="copilot-fab-btn",
-                        size=56,
-                        radius="xl",
-                        variant="gradient",
-                        gradient={"from": "cyan", "to": "yellow", "deg": 45},
-                        style={
-                            "boxShadow": "0 4px 20px rgba(0, 230, 255, 0.4)",
-                            "border": "2px solid rgba(255, 255, 255, 0.2)",
-                            "cursor": "pointer",
-                        },
-                        children=[
-                            DashIconify(icon="fluent-emoji:robot", width=32),
-                        ],
-                    ),
+                    html.Div([
+                        DashIconify(icon="akar-icons:thunder", width=15, color="#ffd43b"),
+                        html.Span(className="pulse-live", style={"position": "absolute", "top": "-2px", "right": "-2px"}),
+                    ], style={"position": "relative", "display": "inline-flex", "alignItems": "center"}),
+                    html.Span("Copilot", style={"fontWeight": 600, "fontSize": "13px", "color": "#ffffff", "letterSpacing": "-0.01em"}),
+                    html.Kbd("Ctrl+J", style={"fontFamily": "'JetBrains Mono', monospace", "fontSize": "10px", "padding": "2px 5px", "borderRadius": "3px", "backgroundColor": "#1b1b20", "color": "#a3afbf", "border": "1px solid rgba(255,255,255,0.1)"}),
                 ],
             ),
         ],
@@ -129,7 +119,7 @@ def _render_chat_message(item: Dict[str, Any], idx: int) -> html.Div:
                     args_str = args_str[:37] + "..."
                 tool_badges.append(
                     dmc.Badge(
-                        f"🛠️ {t_name}({args_str})",
+                        f"ðŸ› ï¸ {t_name}({args_str})",
                         size="xs",
                         variant="light",
                         color="cyan",
@@ -286,7 +276,11 @@ def _render_session_list(
     return cards
 
 
-def render_copilot_drawer() -> dmc.Drawer:
+def render_copilot_drawer(
+    initial_sessions: Optional[List[Dict[str, Any]]] = None,
+    active_session_id: Optional[str] = None,
+    initial_messages: Optional[List[Dict[str, Any]]] = None,
+) -> dmc.Drawer:
     """Render the slide-out drawer containing the Copilot chat workspace and session management UI."""
     active_profile = get_active_profile()
     backup_profile = get_backup_profile()
@@ -303,7 +297,7 @@ def render_copilot_drawer() -> dmc.Drawer:
                 withArrow=True,
                 children=[
                     dmc.Badge(
-                        f"🛡️ {b_model}",
+                        f"ðŸ›¡ï¸ {b_model}",
                         variant="light",
                         color="blue",
                         size="sm",
@@ -338,7 +332,7 @@ def render_copilot_drawer() -> dmc.Drawer:
                                 style={"textDecoration": "none"},
                                 children=[
                                     dmc.Badge(
-                                        f"⭐ {provider} / {model}",
+                                        f"â­ {provider} / {model}",
                                         variant="gradient",
                                         gradient={"from": "teal", "to": "lime", "deg": 105},
                                         size="sm",
@@ -408,8 +402,19 @@ def render_copilot_drawer() -> dmc.Drawer:
             )
         )
 
-    session_mgr = CopilotSessionManager()
-    initial_sessions = session_mgr.list_sessions()
+    if initial_sessions is None:
+        session_mgr = CopilotSessionManager()
+        initial_sessions = session_mgr.list_sessions()
+        if initial_sessions and not active_session_id:
+            active_session_id = initial_sessions[0]["session_id"]
+            first_sess = session_mgr.load_session(active_session_id)
+            if first_sess:
+                initial_messages = first_sess.get("messages", [])
+
+    if initial_messages:
+        initial_chat_children = [_render_chat_message(m, idx) for idx, m in enumerate(initial_messages)]
+    else:
+        initial_chat_children = _render_initial_welcome()
 
     return dmc.Drawer(
         id="copilot-drawer",
@@ -440,7 +445,7 @@ def render_copilot_drawer() -> dmc.Drawer:
                         "border": "1px solid #2C2E33",
                         "marginBottom": "10px",
                     },
-                    children=_render_session_list(initial_sessions),
+                    children=_render_session_list(initial_sessions, active_session_id=active_session_id),
                 ),
             ),
             # Suggestion Chips Area
@@ -460,7 +465,7 @@ def render_copilot_drawer() -> dmc.Drawer:
                     "display": "flex",
                     "flexDirection": "column",
                 },
-                children=_render_initial_welcome(),
+                children=initial_chat_children,
             ),
             # Chat Input Area
             dcc.Loading(
@@ -499,13 +504,26 @@ def render_copilot_drawer() -> dmc.Drawer:
 
 def render_copilot_widget() -> html.Div:
     """Render the full embedded Copilot widget bundle (FAB, Drawer, and Local Stores)."""
+    session_mgr = CopilotSessionManager()
+    all_sessions = session_mgr.list_sessions()
+    first_sid = all_sessions[0]["session_id"] if all_sessions else None
+    first_msgs: List[Dict[str, Any]] = []
+    if first_sid:
+        sess = session_mgr.load_session(first_sid)
+        if sess:
+            first_msgs = sess.get("messages", [])
+
     return html.Div(
         id="copilot-widget-container",
         children=[
-            dcc.Store(id="copilot-active-session-id", storage_type="local", data=None),
-            dcc.Store(id="copilot-chat-store", storage_type="local", data=[]),
+            dcc.Store(id="copilot-active-session-id", storage_type="local", data=first_sid),
+            dcc.Store(id="copilot-chat-store", storage_type="local", data=first_msgs),
             render_copilot_fab(),
-            render_copilot_drawer(),
+            render_copilot_drawer(
+                initial_sessions=all_sessions,
+                active_session_id=first_sid,
+                initial_messages=first_msgs,
+            ),
         ],
     )
 
@@ -520,7 +538,7 @@ def render_copilot_widget() -> html.Div:
     State("copilot-drawer", "opened"),
     prevent_initial_call=True,
 )
-def toggle_copilot_drawer(n_clicks: Optional[int], is_opened: bool) -> bool:
+def toggle_copilot_drawer(n_clicks: Optional[int], is_opened: bool, **_kwargs: Any) -> bool:
     """Toggle the Copilot drawer visibility when the FAB is clicked."""
     if n_clicks:
         return not is_opened
@@ -533,7 +551,7 @@ def toggle_copilot_drawer(n_clicks: Optional[int], is_opened: bool) -> bool:
     State("copilot-history-collapse", "opened"),
     prevent_initial_call=True,
 )
-def toggle_copilot_history(n_clicks: Optional[int], is_opened: bool) -> bool:
+def toggle_copilot_history(n_clicks: Optional[int], is_opened: bool, **_kwargs: Any) -> bool:
     """Toggle the past sessions collapse panel."""
     if n_clicks:
         return not is_opened
@@ -546,6 +564,7 @@ def toggle_copilot_history(n_clicks: Optional[int], is_opened: bool) -> bool:
     Output("copilot-active-session-id", "data", allow_duplicate=True),
     Output("copilot-sessions-container", "children", allow_duplicate=True),
     Input("copilot-active-session-id", "data"),
+    Input("copilot-drawer", "opened"),
     Input("copilot-new-chat-btn", "n_clicks"),
     Input({"type": "copilot-session-card", "session_id": ALL}, "n_clicks"),
     Input({"type": "copilot-session-del", "session_id": ALL}, "n_clicks"),
@@ -554,20 +573,58 @@ def toggle_copilot_history(n_clicks: Optional[int], is_opened: bool) -> bool:
 )
 def hydrate_or_switch_session(
     active_session_id: Optional[str],
+    drawer_opened: Optional[bool],
     new_chat_clicks: Optional[int],
     card_clicks: List[Optional[int]],
     del_clicks: List[Optional[int]],
     current_chat_store: Optional[List[Dict[str, Any]]],
+    **kwargs
 ):
     """
     Hydrate active session from disk on initial reload, switch between sessions,
     create new sessions, and delete existing sessions.
     """
-    ctx = callback_context
+    triggered = []
+    triggered_id = None
+    try:
+        from dash import ctx as _dash_ctx
+        triggered = _dash_ctx.triggered or []
+        triggered_id = _dash_ctx.triggered_id
+    except Exception:
+        try:
+            triggered = dash.callback_context.triggered or []
+            triggered_id = getattr(dash.callback_context, "triggered_id", None)
+        except Exception:
+            pass
+
     session_mgr = CopilotSessionManager()
 
+    # Case 0: Drawer opened -> ensure active session is hydrated
+    if triggered_id == "copilot-drawer":
+        if not drawer_opened:
+            return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+        target_sid = active_session_id
+        if not target_sid:
+            all_sessions = session_mgr.list_sessions()
+            if all_sessions:
+                target_sid = all_sessions[0]["session_id"]
+        if target_sid:
+            session = session_mgr.load_session(target_sid)
+            if session:
+                msgs = session.get("messages", [])
+                rendered = (
+                    [_render_chat_message(m, idx) for idx, m in enumerate(msgs)]
+                    if msgs
+                    else _render_initial_welcome()
+                )
+                sessions_ui = _render_session_list(
+                    session_mgr.list_sessions(), active_session_id=target_sid
+                )
+                return rendered, msgs, target_sid, sessions_ui
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
     # Case 1: Initial page load / reload (or store data update)
-    if not ctx.triggered or ctx.triggered[0]["prop_id"] == "copilot-active-session-id.data":
+    if not triggered or (triggered and triggered[0]["prop_id"] == "copilot-active-session-id.data"):
         if active_session_id:
             session = session_mgr.load_session(active_session_id)
             if session:
@@ -600,7 +657,15 @@ def hydrate_or_switch_session(
             sessions_ui = _render_session_list(session_mgr.list_sessions(), active_session_id=new_id)
             return _render_initial_welcome(), [], new_id, sessions_ui
 
-    triggered_id = ctx.triggered_id
+    if triggered_id is None:
+        try:
+            from dash import ctx as _dash_ctx
+            triggered_id = _dash_ctx.triggered_id
+        except Exception:
+            try:
+                triggered_id = getattr(dash.callback_context, "triggered_id", None)
+            except Exception:
+                pass
 
     # Case 2: New Chat button clicked
     if triggered_id == "copilot-new-chat-btn":
@@ -686,13 +751,26 @@ def handle_copilot_chat(
     active_session_id: Optional[str],
     current_pathname: Optional[str],
     current_ticker: Optional[str],
+    **_kwargs: Any,
 ):
     """Handle message submissions, prompt chips, clearing, agent invocation, context resolution, and persistence."""
-    ctx = callback_context
-    if not ctx.triggered:
+    triggered = []
+    triggered_id_obj = None
+    try:
+        from dash import ctx as _dash_ctx
+        triggered = _dash_ctx.triggered or []
+        triggered_id_obj = _dash_ctx.triggered_id
+    except Exception:
+        try:
+            triggered = callback_context.triggered or []
+            triggered_id_obj = getattr(callback_context, "triggered_id", None)
+        except Exception:
+            pass
+
+    if not triggered:
         return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
-    triggered_id = ctx.triggered[0]["prop_id"]
+    triggered_id = triggered[0]["prop_id"]
     session_mgr = CopilotSessionManager()
 
     # Ensure valid active session exists
@@ -711,11 +789,11 @@ def handle_copilot_chat(
 
     # Determine user prompt
     prompt = ""
-    if isinstance(ctx.triggered_id, dict) and ctx.triggered_id.get("type") == "copilot-quick-chip":
-        prompt = ctx.triggered_id.get("prompt", "")
+    if isinstance(triggered_id_obj, dict) and triggered_id_obj.get("type") == "copilot-quick-chip":
+        prompt = triggered_id_obj.get("prompt", "")
     elif "copilot-quick-chip" in triggered_id:
         try:
-            prop_dict = json.loads(ctx.triggered[0]["prop_id"].split(".")[0])
+            prop_dict = json.loads(triggered_id.split(".")[0])
             prompt = prop_dict.get("prompt", "")
         except Exception:
             prompt = ""
@@ -729,13 +807,15 @@ def handle_copilot_chat(
     user_item = {"role": "user", "content": prompt, "timestamp": time.time()}
     chat_history.append(user_item)
 
-    # Format messages for agent run
+    # Format messages for agent run (filter out previous failure messages)
     agent_input_messages = []
     for item in chat_history:
-        agent_input_messages.append({
-            "role": item.get("role", "user"),
-            "content": item.get("content", ""),
-        })
+        c = item.get("content", "")
+        if c and not c.startswith("An error occurred while executing Copilot:"):
+            agent_input_messages.append({
+                "role": item.get("role", "user"),
+                "content": c,
+            })
 
     # Resolve viewport context for cognitive grounding
     user_context = CopilotContextResolver.resolve_context(
@@ -862,6 +942,7 @@ def dispatch_action_bus(
     action_bus_data: Optional[Union[Dict[str, Any], List[Dict[str, Any]]]],
     current_pathname: Optional[str],
     current_ticker: Optional[str],
+    **_kwargs: Any,
 ):
     """Dash callback reacting to Action Bus changes to mutate frontend UI state."""
     return process_action_bus_payload(action_bus_data, current_pathname, current_ticker)

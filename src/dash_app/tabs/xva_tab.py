@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
@@ -221,9 +222,11 @@ def load_saccr_portfolio(n_clicks, portfolio_id):
     Output("xva-saccr-fig-cap", "figure"),
     Input("xva-saccr-run-btn", "n_clicks"),
     State("xva-saccr-table", "data"),
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def run_saccr(n_clicks, rows):
+    if not n_clicks:
+        return no_update, no_update, no_update, no_update
     trades = trades_from_dicts(rows)
     portfolio = calc_saccr_portfolio(trades)
     
@@ -235,7 +238,7 @@ def run_saccr(n_clicks, rows):
     ], className="mb-4")
     
     df_saccr = pd.DataFrame(saccr_results_to_dicts(portfolio.trades))
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=df_saccr.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df_saccr[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
@@ -282,9 +285,11 @@ def add_fva_row(n_clicks, rows, columns):
     Input("xva-fva-run-btn", "n_clicks"),
     State("xva-fva-table", "data"),
     State("xva-fva-funding-spread", "value"),
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def run_fva(n_clicks, rows, funding_spread_bps):
+    if not n_clicks:
+        return no_update, no_update, no_update
     trades = trades_from_dicts(rows)
     portfolio_fva = calc_fva_portfolio(trades, funding_spread_bps)
     
@@ -295,7 +300,7 @@ def run_fva(n_clicks, rows, funding_spread_bps):
     ])
     
     df_fva = pd.DataFrame(fva_results_to_dicts(portfolio_fva.trades))
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=df_fva.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df_fva[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}

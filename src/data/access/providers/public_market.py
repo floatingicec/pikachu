@@ -5,6 +5,7 @@ import json
 import logging
 import subprocess
 from typing import Mapping
+import urllib.parse
 import uuid
 import pandas as pd
 from src.data.access.requests import HistoryRequest
@@ -38,6 +39,8 @@ FRED_TICKER_MAP = {
     'USSOFR CURNCY': 'SOFR',
     'SOFR INDEX': 'SOFR',
     'SOFR': 'SOFR',
+    'US0003M INDEX': 'SOFR',
+    'USSW10 CURNCY': 'DGS10',
     'USDJPY CURNCY': 'DEXJPUS',
     'USDJPY': 'DEXJPUS',
     'USDKRW CURNCY': 'DEXKOUS',
@@ -61,9 +64,12 @@ FRED_TICKER_MAP = {
     'CO1 COMDTY': 'DCOILBRENTEU',
     'CO1': 'DCOILBRENTEU',
     'CPI': 'CPIAUCSL',
+    'CPI YOY INDEX': 'CPIAUCSL',
     'CPIAUCSL': 'CPIAUCSL',
     'CORECPI': 'CPILFESL',
     'CPILFESL': 'CPILFESL',
+    'USGDP INDEX': 'GDP',
+    'USURTOT INDEX': 'UNRATE',
     'DFF': 'DFF',
     'FEDFUNDS': 'DFF',
     'GVSK10YR INDEX': 'IRLTLT01KRM156N',
@@ -72,6 +78,37 @@ FRED_TICKER_MAP = {
     'KTB 10Y': 'IRLTLT01KRM156N',
     'CTKRW10 CURNCY': 'IRLTLT01KRM156N',
     'CTKRW10': 'IRLTLT01KRM156N',
+}
+
+CFTC_COT_MAP = {
+    'IMM0EN NCNG INDEX': ('099741', 'net_long'),
+    'IMM0EN NCGS INDEX': ('099741', 'net_short'),
+    'IMM0EN TOTI INDEX': ('099741', 'oi'),
+    'IMM0JY NCNG INDEX': ('097741', 'net_long'),
+    'IMM0JY NCGS INDEX': ('097741', 'net_short'),
+    'IMM0JY TOTI INDEX': ('097741', 'oi'),
+    'IMM0BP NCNG INDEX': ('096742', 'net_long'),
+    'IMM0BP NCGS INDEX': ('096742', 'net_short'),
+    'IMM0BP TOTI INDEX': ('096742', 'oi'),
+    'IMM0AD NCNG INDEX': ('232741', 'net_long'),
+    'IMM0AD NCGS INDEX': ('232741', 'net_short'),
+    'IMM0AD TOTI INDEX': ('232741', 'oi'),
+    'IMM0CD NCNG INDEX': ('090741', 'net_long'),
+    'IMM0CD NCGS INDEX': ('090741', 'net_short'),
+    'IMM0CD TOTI INDEX': ('090741', 'oi'),
+    'IMM0SF NCNG INDEX': ('092741', 'net_long'),
+    'IMM0SF NCGS INDEX': ('092741', 'net_short'),
+    'IMM0SF TOTI INDEX': ('092741', 'oi'),
+    'IMM0NE NCNG INDEX': ('112741', 'net_long'),
+    'IMM0NE NCGS INDEX': ('112741', 'net_short'),
+    'IMM0NE TOTI INDEX': ('112741', 'oi'),
+    'IMM0MP NCNG INDEX': ('095741', 'net_long'),
+    'IMM0MP NCGS INDEX': ('095741', 'net_short'),
+    'IMM0MP TOTI INDEX': ('095741', 'oi'),
+    'CFTCGCNL INDEX': ('088691', 'net_long'),
+    'CFTCSINL INDEX': ('084691', 'net_long'),
+    'CFTCCLNL INDEX': ('067651', 'net_long'),
+    'CFTCHGNL INDEX': ('085692', 'net_long'),
 }
 
 YAHOO_TICKER_MAP = {
@@ -85,6 +122,9 @@ YAHOO_TICKER_MAP = {
     'HSCEI INDEX': '^HSCE',
     'HSCEI': '^HSCE',
     'XAU CURNCY': 'GC=F',
+    'GC1 COMDTY': 'GC=F',
+    'SI1 COMDTY': 'SI=F',
+    'HG1 COMDTY': 'HG=F',
     'GOLD': 'GC=F',
     'XAU': 'GC=F',
     'KOSPI INDEX': '^KS11',
@@ -115,6 +155,71 @@ YAHOO_TICKER_MAP = {
     '^NDX': '^NDX',
 }
 
+
+def _fetch_cftc_cot_series(contract_code: str, metric: str, start_str: str, end_str: str) -> pd.DataFrame:
+    """Fetch weekly CFTC Commitment of Traders series from CFTC Socrata API and forward-fill to business days."""
+    try:
+        start_dt = pd.Timestamp(start_str)
+        end_dt = pd.Timestamp(end_str)
+        fetch_start = (start_dt - pd.Timedelta(days=30)).strftime('%Y-%m-%d')
+        where_clause = (
+            f"cftc_contract_market_code='{contract_code}' "
+            f"AND report_date_as_yyyy_mm_dd >= '{fetch_start}' "
+            f"AND report_date_as_yyyy_mm_dd <= '{end_dt.strftime('%Y-%m-%d')}T23:59:59'"
+        )
+        url = (
+            "https://publicreporting.cftc.gov/resource/6dca-aqww.json?"
+            f"$where={urllib.parse.quote(where_clause)}"
+            "&$order=report_date_as_yyyy_mm_dd%20ASC"
+            "&$limit=2000"
+        )
+        proc = subprocess.run(
+            ['curl.exe', '-s', '--max-time', '15', url],
+            capture_output=True,
+            text=True,
+            check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+        )
+        if not proc.stdout:
+            return pd.DataFrame()
+        records = json.loads(proc.stdout)
+        if not isinstance(records, list) or not records:
+            return pd.DataFrame()
+
+        obs = {}
+        for r in records:
+            dt_raw = str(r.get('report_date_as_yyyy_mm_dd', ''))[:10]
+            if not dt_raw:
+                continue
+            try:
+                if metric == 'net_long':
+                    val = float(r.get('noncomm_positions_long_all', 0)) - float(r.get('noncomm_positions_short_all', 0))
+                elif metric == 'net_short':
+                    val = float(r.get('noncomm_positions_short_all', 0))
+                else:
+                    val = float(r.get('open_interest_all', 0))
+                obs[pd.Timestamp(dt_raw)] = val
+            except (TypeError, ValueError):
+                continue
+
+        if not obs:
+            return pd.DataFrame()
+
+        series = pd.Series(obs).sort_index()
+        bdates = pd.bdate_range(min(series.index.min(), start_dt), end_dt)
+        aligned = series.reindex(series.index.union(bdates)).sort_index().ffill().bfill().reindex(bdates)
+        aligned = aligned.loc[(aligned.index >= start_dt) & (aligned.index <= end_dt)].dropna()
+        if aligned.empty:
+            return pd.DataFrame()
+        return pd.DataFrame({
+            'date_str': [d.strftime('%Y-%m-%d') for d in aligned.index],
+            'value': aligned.values.astype(float),
+        })
+    except Exception as exc:
+        logger.warning('Failed to fetch CFTC COT series %s/%s: %s', contract_code, metric, exc)
+        return pd.DataFrame()
+
+
 def _fetch_fred_csv(fred_id: str) -> pd.DataFrame:
     url = f'https://fred.stlouisfed.org/graph/fredgraph.csv?id={fred_id}'
     try:
@@ -142,7 +247,6 @@ def _fetch_fred_csv(fred_id: str) -> pd.DataFrame:
         return pd.DataFrame()
 
 def _fetch_yahoo_chart(symbol_yf: str, start: object = None, end: object = None) -> pd.DataFrame:
-    import urllib.parse
     symbol_enc = urllib.parse.quote(symbol_yf)
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol_enc}?interval=1d&range=3mo"
 
@@ -225,7 +329,7 @@ class PublicMarketProvider:
             provider=self.name,
             available=True,
             checked_at=now,
-            message='Public market provider (FRED & Yahoo) ready',
+            message='Public market provider (FRED, CFTC & Yahoo) ready',
         )
 
     def fetch_history(self, request: HistoryRequest) -> ProviderBatch:
@@ -238,6 +342,28 @@ class PublicMarketProvider:
 
         def _fetch_single_symbol(raw_sym: str) -> tuple[str, str | None, list[dict]]:
             clean_sym = str(raw_sym).strip().upper()
+
+            if clean_sym in CFTC_COT_MAP:
+                contract_code, metric = CFTC_COT_MAP[clean_sym]
+                df_cftc = _fetch_cftc_cot_series(contract_code, metric, start_str, end_str)
+                if not df_cftc.empty:
+                    sym_rows = []
+                    for _, r in df_cftc.iterrows():
+                        val = float(r['value'])
+                        sym_rows.append({
+                            'symbol': raw_sym,
+                            'trade_date': str(r['date_str']),
+                            'open_price': val,
+                            'high_price': val,
+                            'low_price': val,
+                            'close_price': val,
+                            'volume': 1000.0,
+                            'value': val,
+                            'net_position': val,
+                        })
+                    return raw_sym, f'cftc:{contract_code}:{metric}', sym_rows
+                return raw_sym, None, []
+
             yf_ticker = _resolve_yahoo_ticker(clean_sym)
             if yf_ticker:
                 df_yf = _fetch_yahoo_chart(yf_ticker, start=request.start, end=request.end)
@@ -250,14 +376,17 @@ class PublicMarketProvider:
                         return raw_sym, None, []
                     sym_rows = []
                     for _, r in sub.iterrows():
+                        c_val = float(r['close'])
                         sym_rows.append({
                             'symbol': raw_sym,
                             'trade_date': r['date_str'],
                             'open_price': float(r['open']),
                             'high_price': float(r['high']),
                             'low_price': float(r['low']),
-                            'close_price': float(r['close']),
+                            'close_price': c_val,
                             'volume': float(r['volume']),
+                            'value': c_val,
+                            'net_position': c_val,
                         })
                     return raw_sym, f'yahoo:{yf_ticker}', sym_rows
 
@@ -286,6 +415,8 @@ class PublicMarketProvider:
                             'low_price': val,
                             'close_price': val,
                             'volume': 1000.0,
+                            'value': val,
+                            'net_position': val,
                         })
                     return raw_sym, f'fred:{fred_id}', sym_rows
 
@@ -317,5 +448,5 @@ class PublicMarketProvider:
             received_at=now,
             provider_timestamp=now,
             symbol_map=symbol_map,
-            raw_metadata={'source': 'FRED_Yahoo_Public_Real_Market_Data'},
+            raw_metadata={'source': 'FRED_CFTC_Yahoo_Public_Real_Market_Data'},
         )

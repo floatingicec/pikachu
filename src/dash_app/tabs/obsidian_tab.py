@@ -93,8 +93,10 @@ def layout():
     ], fluid=True, className='mt-4')
 
 
-@callback(Output('obs-output', 'children'), Input('obs-export-btn', 'n_clicks'), State('obs-path', 'value'), State('obs-checklist', 'value'), prevent_initial_call=False)
+@callback(Output('obs-output', 'children'), Input('obs-export-btn', 'n_clicks'), State('obs-path', 'value'), State('obs-checklist', 'value'), prevent_initial_call=True)
 def export_obsidian(n_clicks, path, checks):
+    if not n_clicks:
+        return no_update
     raw_path = (path or '').strip()
     if not raw_path or raw_path.isdigit():
         path = 'data/obsidian_vault'

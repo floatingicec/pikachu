@@ -52,3 +52,27 @@ def test_cb_hawk_dove_scorer_integration():
     )
     assert score_res.expresses_conjuncture_view is True
     assert score_res.score > 0
+
+
+def test_resolve_next_fomc_meeting_rolls_forward_past_date():
+    from src.dash_app.tabs.cb_policy_tab import _resolve_next_fomc_meeting
+    # When meeting date is in the past, it rolls forward to next future meeting (e.g. 2026-12-09)
+    resolved = _resolve_next_fomc_meeting("2026-10-28")
+    assert resolved == "2026-12-09"
+    # When meeting date is in the future, it is preserved
+    assert _resolve_next_fomc_meeting("2027-01-27") == "2027-01-27"
+
+
+def test_fed_snapshot_view_formats_probabilities_and_date():
+    from src.dash_app.tabs.cb_policy_tab import _build_fed_snapshot_view
+    snap = {
+        "current_rate": 3.88,
+        "current_range": "3.75 - 4.00",
+        "next_meeting": "2026-10-28",
+        "cut_25bp_prob": 0.80,
+        "hold_prob": 0.15,
+        "cut_50bp_prob": 0.05,
+        "as_of_date": "2026-11-22",
+    }
+    view = _build_fed_snapshot_view(snap)
+    assert view is not None

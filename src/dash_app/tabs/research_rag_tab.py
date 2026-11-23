@@ -15,6 +15,7 @@ import json
 
 import dash
 from dash import html, dcc, Input, Output, State, callback, dash_table, ALL
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
@@ -288,7 +289,7 @@ def _render_rag_search_view():
 
         html.Hr(className="my-4 border-secondary"),
         html.H5("Recent Ingested Dealer Research Coverage & Citation Library", className="fw-bold text-light mb-3"),
-        dash_table.DataTable(
+        PerspectiveDataTable(
             data=[
                 {"Dealer": "Goldman Sachs", "Report Title": "US Macro: Shelter Disinflation and the Road to 2%", "Author": "Jan Hatzius", "Asset Class": "US Rates / Inflation", "Date": "2024-06-18", "Citations": 14, "Key Recommendation": "Long 5Y Real Yields / 2s10s Steepener"},
                 {"Dealer": "Morgan Stanley", "Report Title": "Global FX Strategist: Summer Volatility & Asymmetric Skew", "Author": "Matthew Hornbach", "Asset Class": "G10 FX", "Date": "2024-06-15", "Citations": 9, "Key Recommendation": "Long EUR/USD 3M Call vs Short USD/JPY Put"},
@@ -420,7 +421,7 @@ def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str
             dbc.Card([
                 dbc.CardHeader([
                     DashIconify(icon="carbon:data-volume", className="me-2 text-warning fs-5"),
-                    html.Span("Recommended Quantitative & Flow Data Feeds (Institutional MSF Catalog)", className="fw-bold text-light"),
+                    html.Span("Recommended Quantitative & Flow Data Feeds (Capula / MSF Catalog)", className="fw-bold text-light"),
                 ], className="py-2 bg-transparent border-bottom border-warning border-opacity-25"),
                 dbc.CardBody([
                     html.P(
@@ -736,7 +737,7 @@ def _render_trade_blotter_view():
             html.P("Real-time mark-to-market performance of extracted sell-side trade ideas against curves loaded via src.data.dao.", className="text-muted small mb-3"),
         ]),
 
-        dash_table.DataTable(
+        PerspectiveDataTable(
             data=df.to_dict("records"),
             columns=[{"name": i, "id": i} for i in df.columns],
             style_table={"overflowX": "auto"},
@@ -906,7 +907,7 @@ def _render_data_catalog_view():
         # Controls & Filter Bar
         dbc.Card([
             dbc.CardBody([
-                html.H5("Explore Institutional Macro & Financial Feeds (Institutional MSF Catalog)", className="fw-bold mb-3"),
+                html.H5("Explore Institutional Macro & Financial Feeds (Capula / MSF Catalog)", className="fw-bold mb-3"),
                 dbc.Row([
                     dbc.Col([
                         dbc.Input(

@@ -28,7 +28,7 @@ from src.dash_app.components import render_freshness_badge
 _TAB_DATASETS = [
     ("rates",       "Rates Analytics",          "/rates",          "pikachu_v2", "ir_curves"),
     ("fxvol",       "FX Volatility",            "/fxvol",          "pikachu_v2", "fx_forwards"),
-    ("macro",       "Macro Monitor",            "/macro-monitor",  "macro_data", "macro_scores"),
+    ("macro",       "Macro Monitor",            "/macro-monitor",  "pikachu_v2", "macro_scores"),
     ("equity",      "Equity Analytics",        "/equity",         "pikachu_v2", "daily_prices"),
     ("bond",        "Bond Issuance",            "/bond-issuance",  "pikachu_v2", "bond_issuance_calendar"),
     ("commodity",   "Commodity Monitor",        "/commodity",      "pikachu_v2", "daily_prices"),
@@ -59,6 +59,16 @@ _DEFAULT_DATASET_SYMBOLS = {
     "bonds.issuance.calendar": ("USGGBOND Index", "KTBBOND Index"),
     "commodity.futures_curves": ("CL1 Comdty", "CO1 Comdty", "GC1 Comdty"),
     "analytics.fx_carry.history": ("USDCNH Curncy", "USDKRW Curncy", "EURUSD Curncy"),
+    "positioning.cot": (
+        "IMM0EN NCNG Index", "IMM0EN TOTI Index",
+        "IMM0JY NCNG Index", "IMM0JY TOTI Index",
+        "IMM0BP NCNG Index", "IMM0BP TOTI Index",
+        "IMM0AD NCNG Index", "IMM0AD TOTI Index",
+        "IMM0CD NCNG Index", "IMM0CD TOTI Index",
+        "IMM0SF NCNG Index", "IMM0SF TOTI Index",
+        "IMM0NE NCNG Index", "IMM0NE TOTI Index",
+        "IMM0MP NCNG Index", "IMM0MP TOTI Index",
+    ),
 }
 
 # Map readiness-button IDs -> dataset_id used by the refresh job
@@ -70,7 +80,7 @@ _READINESS_DATASET_MAP = {
     "readiness-btn-bond":        "bonds.issuance.calendar",
     "readiness-btn-commodity":   "commodity.futures_curves",
     "readiness-btn-fxcarry":     "analytics.fx_carry.history",
-    "readiness-btn-positioning": "cftc.cot.positioning",
+    "readiness-btn-positioning": "positioning.cot",
 }
 
 
@@ -107,9 +117,11 @@ def layout():
         ], className="mb-4 pb-2 border-bottom border-secondary align-items-center"),
 
         # Enterprise Freshness & Lineage Monitor
-        html.Div([
-            render_freshness_badge("market.daily_prices", None, "dp-pipeline-freshness-btn")
-        ], className="mb-3"),
+        html.Div(
+            id="dp-pipeline-freshness-container",
+            children=render_freshness_badge("market.daily_prices", None, "dp-pipeline-freshness-btn"),
+            className="mb-3",
+        ),
 
         # Status Alert Banner. Refresh jobs can take several seconds while
         # providers and fallbacks are consulted, so show explicit progress.
@@ -334,9 +346,11 @@ def _build_static_readiness_table():
     + [Output(f"readiness-btn-{key}", "color") for key, *_ in _TAB_DATASETS]
     + [Output(f"readiness-btn-{key}", "disabled") for key, *_ in _TAB_DATASETS]
     + [Output(f"readiness-card-{key}", "className") for key, *_ in _TAB_DATASETS]
-    + [Output(f"readiness-msg-{key}", "children") for key, *_ in _TAB_DATASETS],
+    + [Output(f"readiness-msg-{key}", "children") for key, *_ in _TAB_DATASETS]
+    + [Output("dp-pipeline-freshness-container", "children")],
     Input("readiness-interval", "n_intervals"),
     [Input(f"readiness-btn-{key}", "n_clicks") for key, *_ in _TAB_DATASETS],
+    Input("dp-pipeline-freshness-btn", "n_clicks"),
     # Probe on page entry as well as on the 30-second interval so the matrix
     # does not sit in an indeterminate "Checking" state after navigation.
     prevent_initial_call=False,
@@ -348,12 +362,12 @@ def _build_static_readiness_table():
 def refresh_readiness_badges(_n_intervals, *_btn_clicks):
     """Probe actual row counts to determine real data availability."""
     # pylint: disable=import-outside-toplevel
-    from src.data import dao, unified_dao
+    from src.data import dao
 
     labels, colors, disabled_flags, card_classes, messages = [], [], [], [], []
     probe_pool = ThreadPoolExecutor(max_workers=max(1, len(_TAB_DATASETS)))
     probe_futures = {
-        key: probe_pool.submit(unified_dao.admin.row_count, database, table)
+        key: probe_pool.submit(dao.admin.row_count, database, table)
         for key, _tab_name, _route, database, table in _TAB_DATASETS
     }
     completed, _ = wait(tuple(probe_futures.values()), timeout=15.0)
@@ -414,7 +428,55 @@ def refresh_readiness_badges(_n_intervals, *_btn_clicks):
             messages.append(html.Span(f"Could not probe {database}.{table}: {reason}", className="text-warning opacity-100"))
 
     probe_pool.shutdown(wait=False, cancel_futures=True)
-    return labels + colors + disabled_flags + card_classes + messages
+
+    # Determine live data health for the top Enterprise Freshness banner
+    freshness_result = None
+    try:
+        from src.data.access.types import DataResult, DataStatus
+        from src.data.access.freshness import evaluate_freshness
+        from sqlalchemy import text
+
+        equity_res = probe_futures.get("equity")
+        if equity_res and equity_res in completed:
+            res_val = equity_res.result()
+            count_val = res_val.data if res_val and res_val.data is not None else 0
+            if count_val > 0:
+                as_of_val = None
+                ingested_val = None
+                try:
+                    adm = unified_dao.admin._get_admin()
+                    engine = getattr(adm._store, "_engine", None)
+                    if engine:
+                        with engine.connect() as conn:
+                            row = conn.execute(text("SELECT MAX(trade_date), MAX(ingested_at) FROM daily_prices")).fetchone()
+                            if row:
+                                as_of_val = row[0]
+                                ingested_val = row[1]
+                except Exception:
+                    pass
+
+                as_of_date = as_of_val or datetime.date.today()
+                eval_res = evaluate_freshness("market.daily_prices", as_of_date)
+                sla_stat = eval_res.sla_status if eval_res else "HEALTHY"
+
+                freshness_result = DataResult(
+                    data=count_val,
+                    status=DataStatus.VALID,
+                    as_of=as_of_date,
+                    source="pikachu_v2.daily_prices",
+                    sla_status=sla_stat,
+                    ingested_at=ingested_val or datetime.datetime.now(),
+                )
+    except Exception:
+        pass
+
+    freshness_badge = render_freshness_badge(
+        "market.daily_prices",
+        freshness_result,
+        "dp-pipeline-freshness-btn",
+    )
+
+    return labels + colors + disabled_flags + card_classes + messages + [freshness_badge]
 
 
 # ---------------------------------------------------------------------------
@@ -458,30 +520,26 @@ def trigger_pipeline(*args):
 
 def _resolve_daily_price_symbols(symbol_text: str | None) -> tuple[str, ...]:
     """Resolve explicit symbols or the governed benchmark active universe."""
-    if symbol_text and symbol_text.strip():
+    if symbol_text is None:
+        return _DEFAULT_DATASET_SYMBOLS["market.daily_prices"]
+    if symbol_text.strip():
         return tuple(
             symbol.strip()
             for symbol in symbol_text.split(",")
             if symbol.strip()
         )
     try:
-        from src.data import dao, unified_dao
+        from src.data import dao
         if hasattr(dao, "reference"):
-            ref = unified_dao.reference
-            if hasattr(ref, "instruments"):
-                res = ref.instruments()
-                df = getattr(res, "data", res)
-                if df is not None and not df.empty and "symbol" in df.columns:
-                    symbols = sorted([str(s) for s in df["symbol"].dropna().unique() if str(s).strip()])
-                    if symbols:
-                        return tuple(symbols)
-            elif hasattr(ref, "active_universe"):
-                res = ref.active_universe(category="daily_prices")
-                df = getattr(res, "data", res)
-                if df is not None and not df.empty and "symbol" in df.columns:
-                    symbols = sorted([str(s) for s in df["symbol"].dropna().unique() if str(s).strip()])
-                    if symbols:
-                        return tuple(symbols)
+            ref = dao.reference
+            for method_name, kwargs in (("instruments", {}), ("active_universe", {"category": "daily_prices"})):
+                if hasattr(ref, method_name):
+                    res = getattr(ref, method_name)(**kwargs)
+                    df = getattr(res, "data", res)
+                    if df is not None and not df.empty and "symbol" in df.columns:
+                        symbols = sorted([str(s) for s in df["symbol"].dropna().unique() if str(s).strip()])
+                        if 0 < len(symbols) <= 20:
+                            return tuple(symbols)
     except Exception:
         pass
     return _DEFAULT_DATASET_SYMBOLS["market.daily_prices"]
@@ -514,11 +572,11 @@ def _table_to_exec_btn(table: str) -> str:
 
 def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()):
     # pylint: disable=import-outside-toplevel
-    from src.data import dao, unified_dao
+    from src.data import dao
     from src.data.access import RefreshRequest
 
     try:
-        job = unified_dao.admin.refresh(
+        job = dao.admin.refresh(
             RefreshRequest(
                 dataset_id=dataset_id,
                 symbols=symbols,
@@ -534,13 +592,78 @@ def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()
             className="mb-3 border-secondary shadow-sm",
         )
 
-    status_name = str(getattr(job.status, "value", job.status)).upper()
+    status_name = str(getattr(job.status, "value", job.status)).upper() if job else "FAILED"
     successful_statuses = {
         "SUCCESS", "COMPLETED", "DEGRADED", "PARTIAL",
         "COMPLETED_WITH_WARNINGS", "COMPLETED_WITH_DEGRADED_FALLBACK",
     }
-    successful = status_name in successful_statuses
-    raw_message = job.message or ""
+    successful = (
+        job is not None
+        and status_name in successful_statuses
+        and (status_name in {"SUCCESS", "COMPLETED"} or getattr(job, "records_updated", 0) > 0)
+    )
+
+    # When all-or-nothing batch refresh fails or updates 0 records, and multiple symbols
+    # were requested: allow whatever data is available to be ingested first instead of giving up.
+    if not successful and 1 < len(symbols) <= 12:
+        import time as _time
+        succeeded_symbols: list[tuple[str, int]] = []
+        failed_symbols: list[tuple[str, str]] = []
+        total_records = 0
+        loop_deadline = _time.monotonic() + 12.0
+
+        for sym in symbols:
+            if _time.monotonic() > loop_deadline:
+                failed_symbols.append((sym, "deadline exceeded"))
+                continue
+            try:
+                sub_job = dao.admin.refresh(
+                    RefreshRequest(
+                        dataset_id=dataset_id,
+                        symbols=(sym,),
+                        force=True,
+                    )
+                )
+                sub_status = str(getattr(sub_job.status, "value", sub_job.status)).upper()
+                sub_updated = getattr(sub_job, "records_updated", 0)
+                if sub_status in successful_statuses and (sub_status in {"SUCCESS", "COMPLETED"} or sub_updated > 0):
+                    succeeded_symbols.append((sym, sub_updated))
+                    total_records += sub_updated
+                else:
+                    msg = (sub_job.message or sub_status).split("Traceback")[0].strip()
+                    if len(msg) > 80:
+                        msg = msg[:80] + "..."
+                    failed_symbols.append((sym, msg))
+            except Exception as sym_exc:
+                msg = str(sym_exc).split("Traceback")[0].strip()
+                if len(msg) > 80:
+                    msg = msg[:80] + "..."
+                failed_symbols.append((sym, msg))
+
+        if succeeded_symbols:
+            succ_names = ", ".join(s for s, _ in succeeded_symbols[:4])
+            if len(succeeded_symbols) > 4:
+                succ_names += f" (+{len(succeeded_symbols) - 4} more)"
+
+            fail_detail = ""
+            if failed_symbols:
+                fail_names = ", ".join(f"{s}" for s, _ in failed_symbols[:3])
+                if len(failed_symbols) > 3:
+                    fail_names += f" (+{len(failed_symbols) - 3} more)"
+                fail_detail = f" (unavailable/failed: {fail_names})"
+
+            is_full = len(failed_symbols) == 0
+            alert_color = "success" if is_full else "warning"
+            status_label = "COMPLETED" if is_full else "PARTIAL_INGESTION_COMPLETED"
+
+            return dbc.Alert(
+                f"[{now_str}] {dataset_id} {status_label}: {total_records:,} records ingested across "
+                f"{len(succeeded_symbols)}/{len(symbols)} symbols [{succ_names}].{fail_detail}",
+                color=alert_color,
+                className="mb-3 border-secondary shadow-sm",
+            )
+
+    raw_message = job.message or "" if job else ""
     if "upstream vendor offline" in raw_message or "bloomberg refresh failed" in raw_message or "Bloomberg returned no history" in raw_message:
         clean_detail = "Offline Fallback Active: Refreshed from validated canonical store"
     else:
@@ -550,9 +673,11 @@ def _run_refresh(dataset_id: str, now_str: str, *, symbols: tuple[str, ...] = ()
     detail = f" ({clean_detail})" if clean_detail else ""
     if successful and status_name not in {"SUCCESS", "COMPLETED"} and not detail:
         detail = " (governed canonical historical fallback active)"
+    records_count = getattr(job, "records_updated", 0) if job else 0
+    job_id_str = getattr(job, "job_id", "N/A") if job else "N/A"
     return dbc.Alert(
-        f"[{now_str}] {dataset_id} job {job.job_id} finished with status "
-        f"{status_name}; {job.records_updated:,} records updated.{detail}",
+        f"[{now_str}] {dataset_id} job {job_id_str} finished with status "
+        f"{status_name}; {records_count:,} records updated.{detail}",
         color="success" if successful else "warning",
         className="mb-3 border-secondary shadow-sm",
     )

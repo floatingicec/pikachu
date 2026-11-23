@@ -1,3 +1,4 @@
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 def _safe_data(res):
     import pandas as pd
     if hasattr(res, 'require_usable'):
@@ -27,7 +28,7 @@ def _build_vintage_comparison_view():
     fig.update_layout(title='US CPI YoY (%): Point-in-Time Vintage vs. Final Revised Series', height=350, template='plotly_dark', yaxis_title='YoY Inflation (%)')
     
     table_df = pd.DataFrame({'Period': dates, 'First Release (%)': first_release, 'Final Revised (%)': revised_final, 'Revision Bias (% pts)': delta})
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=table_df.to_dict('records'),
         columns=[{'name': i, 'id': i} for i in table_df.columns],
         style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
@@ -84,8 +85,10 @@ def layout():
 def compute_vintage(n_clicks):
     return _build_vintage_comparison_view()
 
-@callback(Output('q-beta-output', 'children'), Input('q-beta-btn', 'n_clicks'), State('q-beta-asset', 'value'), State('q-beta-lookback', 'value'), prevent_initial_call=False)
+@callback(Output('q-beta-output', 'children'), Input('q-beta-btn', 'n_clicks'), State('q-beta-asset', 'value'), State('q-beta-lookback', 'value'), prevent_initial_call=True)
 def compute_macro_betas(n_clicks, ticker, lookback):
+    if not n_clicks:
+        return no_update
     end_date = dt.datetime.now()
     st_date = end_date - pd.DateOffset(months=lookback)
     try:
@@ -113,8 +116,10 @@ def compute_macro_betas(n_clicks, ticker, lookback):
     except Exception as e:
         return html.Div(f'Error: {e}', className='text-danger')
 
-@callback(Output('q-rank-output', 'children'), Input('q-rank-btn', 'n_clicks'), prevent_initial_call=False)
+@callback(Output('q-rank-output', 'children'), Input('q-rank-btn', 'n_clicks'), prevent_initial_call=True)
 def compute_rankings(n_clicks):
+    if not n_clicks:
+        return no_update
     countries = {'US': 'USGG10YR Index', 'Eurozone': 'GDBR10 Index', 'Japan': 'GJGB10 Index', 'UK': 'GUKG10 Index', 'Australia': 'GACG10 Index', 'Canada': 'GCAN10YR Index', 'Switzerland': 'GSWISS10 Index'}
     end_dt = dt.datetime.now()
     start_dt = end_dt - dt.timedelta(days=90)
@@ -141,7 +146,7 @@ def compute_rankings(n_clicks):
             std_val = ranking_df[col].std()
             if std_val > 0:
                 ranking_df[f'{col} (Z)'] = (ranking_df[col] - mean_val) / std_val
-        table = dash_table.DataTable(
+        table = PerspectiveDataTable(
             data=ranking_df.round(2).to_dict('records'),
             columns=[{'name': i, 'id': i} for i in ranking_df.columns],
             style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},

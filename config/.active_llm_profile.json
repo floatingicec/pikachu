@@ -1,22 +1,22 @@
 {
-    "name": "gcli",
+    "name": "Antigravity Gateway (Rosematcha)",
     "provider": "custom",
-    "model": "gemini-3.8-flash-medium",
-    "base_url": "https://model2.rosematcha.cc/antigravity/v1",
-    "api_key": "password1",
-    "temperature": 1.4,
-    "max_tokens": 2048,
+    "model": "gemini-3.7-flash-high",
+    "base_url": "https://model2.rosematcha.cc/v1",
+    "api_key": "",
+    "temperature": 1.5,
+    "max_tokens": 4096,
     "agent_mode": true,
     "streaming": true,
     "fallbacks": [
-        "gemini-3.8-flash-low"
+        "gemini-3.5-flash-low"
     ],
-    "description": "Configurable endpoint for self-hosted enterprise model clusters, vLLM servers, or LM Studio instances.",
+    "description": "Antigravity high-speed multi-model gateway hosted at model2.rosematcha.cc",
     "tags": [
-        "Custom",
-        "Self-Hosted",
-        "vLLM",
-        "LM-Studio"
+        "Antigravity",
+        "Gemini",
+        "Fast",
+        "Tool-Calling"
     ],
     "is_default": true,
     "is_backup": false

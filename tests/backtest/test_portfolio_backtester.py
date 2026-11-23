@@ -107,5 +107,65 @@ class TestPortfolioBacktester(unittest.TestCase):
                 # Check that sum of components and residual exactly equals total PnL
                 self.assertAlmostEqual(total_pnl, shift + rolldown + decay + residual, places=5)
 
+    def test_multi_pillar_swap_interpolation_and_decomposition(self):
+        # Extend fake DAO with 5Y swap data
+        rates_data = pd.DataFrame(
+            {
+                "USOSFR1 Curncy": [3.40, 3.41, 3.42, 3.43],
+                "USOSFR2 Curncy": [3.62, 3.63, 3.62, 3.67],
+                "USOSFR5 Curncy": [3.85, 3.87, 3.89, 3.92],
+                "USOSFR10 Curncy": [4.03, 4.05, 4.09, 4.13],
+                "USOSFR30 Curncy": [4.34, 4.35, 4.41, 4.42],
+            },
+            index=pd.to_datetime(["2026-03-31", "2026-04-01", "2026-04-02", "2026-04-03"]),
+        )
+        fake_dao = SimpleNamespace(
+            reference=SimpleNamespace(resolve_canonical=lambda t: t),
+            market=SimpleNamespace(
+                history=lambda symbols, start, end, **kwargs: _Result(
+                    rates_data[[s for s in symbols if s in rates_data.columns]]
+                )
+            ),
+        )
+        backtester = PortfolioBacktester(
+            dt.date(2026, 3, 31), dt.date(2026, 4, 3), data_access=fake_dao
+        )
+        
+        # Test piecewise linear interpolation static method
+        pillars = {1.0: 3.40, 2.0: 3.60, 5.0: 3.90, 10.0: 4.10, 30.0: 4.40}
+        self.assertAlmostEqual(PortfolioBacktester._interpolate_swap_rate(pillars, 1.0), 3.40)
+        self.assertAlmostEqual(PortfolioBacktester._interpolate_swap_rate(pillars, 3.5), 3.75) # Midpoint of 2Y(3.6) and 5Y(3.9)
+        self.assertAlmostEqual(PortfolioBacktester._interpolate_swap_rate(pillars, 7.5), 4.00) # Midpoint of 5Y(3.9) and 10Y(4.1)
+        self.assertAlmostEqual(PortfolioBacktester._interpolate_swap_rate(pillars, 0.5), 3.40) # Flat extrapolation short
+        self.assertAlmostEqual(PortfolioBacktester._interpolate_swap_rate(pillars, 35.0), 4.40) # Flat extrapolation long
+        
+        # Add a 5Y swap trade using 1Y, 2Y, 5Y, 10Y, 30Y pillars
+        backtester.add_trade('Swap_5Y_MultiPillar', 'Swap', {
+            'fixed_rate': 3.85,
+            'tenor': 5.0,
+            'notional': 50_000_000.0,
+            's1_ticker': 'USOSFR1 Curncy',
+            's2_ticker': 'USOSFR2 Curncy',
+            's5_ticker': 'USOSFR5 Curncy',
+            's10_ticker': 'USOSFR10 Curncy',
+            's30_ticker': 'USOSFR30 Curncy',
+            'entry_date': dt.date(2026, 3, 31),
+            'type': 'receiver'
+        })
+        
+        backtester.run_backtest()
+        
+        results = backtester.results['Swap_5Y_MultiPillar']
+        self.assertGreater(len(results), 0)
+        
+        for d, res in results.items():
+            if d > dt.date(2026, 3, 31):
+                total_pnl = res['daily_pnl']
+                shift = res['pnl_shift']
+                rolldown = res['pnl_rolldown']
+                decay = res['pnl_decay']
+                residual = res['pnl_residual']
+                self.assertAlmostEqual(total_pnl, shift + rolldown + decay + residual, places=5)
+
 if __name__ == "__main__":
     unittest.main()

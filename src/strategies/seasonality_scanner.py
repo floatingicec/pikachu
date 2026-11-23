@@ -259,7 +259,7 @@ class SeasonalityScanner:
         min_hit_rate: float = 0.65,
         min_years: int = 3,
     ) -> pd.DataFrame:
-        """Scan a single ticker for seasonal windows. Returns up to 2 rows."""
+        """Scan a single ticker for seasonal windows. Evaluates both Long and Short windows."""
         try:
             df = self.get_historical_data(ticker)
             min_rows = 252 * min_years
@@ -287,14 +287,11 @@ class SeasonalityScanner:
                 )
                 if rows_found:
                     results.extend(rows_found)
-                    break  # prefer Long; only try Short if Long empty
 
             return pd.DataFrame(results)
         except Exception as exc:
             logger.warning("Scan ticker failed for %s: %s", ticker, exc)
             return pd.DataFrame()
-
-        return pd.DataFrame(results)
 
     def _extract_top_windows(
         self,
@@ -421,4 +418,3 @@ def pick_best_per_ticker(df: pd.DataFrame, rank_col: str = "Sharpe") -> pd.DataF
         .first()
         .reset_index()
     )
-

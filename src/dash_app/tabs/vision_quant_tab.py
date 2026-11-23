@@ -28,9 +28,6 @@ def _default_vision_chart():
 
 def layout():
     return dbc.Container([
-        html.H2("Vision Quant Analyst", className="mb-4 text-primary"),
-        html.P("Upload charts or data screenshots. The Vision LLM will attempt to extract data points, explain the chart, or generate code to replicate it.", className="lead text-muted"),
-        
         dbc.Row([
             dbc.Col([
                 dcc.Upload(

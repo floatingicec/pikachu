@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 
@@ -27,31 +28,6 @@ def _build_benchmark_briefing_table(rank_col="Sharpe"):
         )
     ])
 
-def _render_briefing_tabs(df, rank_col="Sharpe"):
-    if df is None or df.empty:
-        return _build_benchmark_briefing_table(rank_col)
-    rank_col = rank_col or "Sharpe"
-    cols_show = ["Ticker", "Dir", "Window", "Hit%", rank_col, "Status"]
-    tabs_children = []
-    for window in _BRIEFING_WINDOWS:
-        sub = df[df["window_days"] == window].sort_values(rank_col, ascending=False)
-        if sub.empty:
-            sub = df.sort_values(rank_col, ascending=False)
-            
-        table = dash_table.DataTable(
-            data=sub.to_dict('records'),
-            columns=[{"name": i, "id": i} for i in sub.columns if i in cols_show or i in ["Ticker", "Dir", "Hit%", "Sharpe", "mean_ret", "Status"]],
-            style_table={'overflowX': 'auto'},
-            style_cell={'textAlign': 'left', 'backgroundColor': '#111111', 'color': 'white', 'padding': '8px'},
-            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        )
-        tabs_children.append(dbc.Tab(label=f"{window}d", children=[html.Div(table, className="p-3")]))
-        
-    return html.Div([
-        html.H5("Active Seasonal Signals", className="mb-3 text-light"),
-        dbc.Tabs(tabs_children)
-    ])
-
 @app.callback(
     Output("seas-briefing-output", "children"),
     Input("seas-briefing-refresh-btn", "n_clicks"),
@@ -59,26 +35,8 @@ def _render_briefing_tabs(df, rank_col="Sharpe"):
     State("seas-briefing-rank", "value"),
     prevent_initial_call=False
 )
-def run_briefing_scan(n_clicks, uni, rank_col):
-    rank_col = rank_col or "Sharpe"
-    cache_path = "data/cache_parquet/seasonality_scanner_results.parquet"
+def run_briefing_scan(n_clicks, uni, rank_col, **_kwargs):
     if not n_clicks:
-        import os
-        if os.path.exists(cache_path):
-            try:
-                cached_df = pd.read_parquet(cache_path)
-                if not cached_df.empty:
-                    # Filter by selected universe if possible
-                    universes = _load_universes()
-                    if uni and universes and uni in universes:
-                        tickers = [t for t in universes[uni] if not t.startswith("[custom]")]
-                        if tickers:
-                            sub = cached_df[cached_df["Ticker"].isin(tickers)]
-                            if not sub.empty:
-                                return _render_briefing_tabs(sub, rank_col)
-                    return _render_briefing_tabs(cached_df, rank_col)
-            except Exception as e:
-                pass
         return _build_benchmark_briefing_table(rank_col)
     rank_col = rank_col or "Sharpe"
     universes = _load_universes()
@@ -102,7 +60,29 @@ def run_briefing_scan(n_clicks, uni, rank_col):
         logger.error(f"Seasonality briefing scan error for {uni}: {exc}", exc_info=True)
         df = pd.DataFrame()
         
-    return _render_briefing_tabs(df, rank_col)
+    if df is None or df.empty:
+        return _build_benchmark_briefing_table(rank_col)
+        
+    cols_show = ["Ticker", "Dir", "Window", "Hit%", rank_col, "Status"]
+    tabs_children = []
+    for window in _BRIEFING_WINDOWS:
+        sub = df[df["window_days"] == window].sort_values(rank_col, ascending=False)
+        if sub.empty:
+            sub = df.sort_values(rank_col, ascending=False)
+            
+        table = PerspectiveDataTable(
+            data=sub.to_dict('records'),
+            columns=[{"name": i, "id": i} for i in sub.columns if i in cols_show or i in ["Ticker", "Dir", "Hit%", "Sharpe", "mean_ret", "Status"]],
+            style_table={'overflowX': 'auto'},
+            style_cell={'textAlign': 'left', 'backgroundColor': '#111111', 'color': 'white', 'padding': '8px'},
+            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+        )
+        tabs_children.append(dbc.Tab(label=f"{window}d", children=[html.Div(table, className="p-3")]))
+        
+    return html.Div([
+        html.H5("Active Seasonal Signals", className="mb-3 text-light"),
+        dbc.Tabs(tabs_children)
+    ])
 
 def _create_briefing_layout():
     universes = _load_universes()
@@ -241,7 +221,7 @@ def update_wb_tickers(uni, select_all_clicks, clear_clicks, current_tickers):
     State("seas-wb-rank", "value"),
     prevent_initial_call=False
 )
-def run_wb_scan(n_clicks, tickers, win_checkboxes, custom_w, use_custom, min_hit, min_years, rank_col):
+def run_wb_scan(n_clicks, tickers, win_checkboxes, custom_w, use_custom, min_hit, min_years, rank_col, **_kwargs):
     if not tickers:
         return html.Div("Select at least one ticker.", className="text-warning")
         
@@ -278,7 +258,7 @@ def run_wb_scan(n_clicks, tickers, win_checkboxes, custom_w, use_custom, min_hit
             
         cols_show = ["Ticker", "Dir", "Hit%", "Sharpe", "Sortino", "Calmar", "mean_ret", "worst_year_ret", "Status"]
         
-        table = dash_table.DataTable(
+        table = PerspectiveDataTable(
             data=sub[[c for c in cols_show if c in sub.columns]].to_dict('records'),
             columns=[{"name": i, "id": i} for i in cols_show if i in sub.columns],
             style_table={'overflowX': 'auto'},

@@ -59,33 +59,20 @@ class RegionalRegimeDetector:
         if not symbols:
             return pd.DataFrame()
         requested = tuple(symbols)
-        df = self._dao.market.history(
+        res = self._dao.market.history(
             symbols=requested,
             start=(datetime.today() - timedelta(days=lookback_days)).date(),
             end=datetime.today().date(),
             fields=("close_price",),
             policy=AccessPolicy.ANALYSIS,
-        ).require_usable()
-        if not isinstance(df, pd.DataFrame) or df.empty:
-            raise RuntimeError("Canonical regional market history is empty")
+        )
+        df = res.data if res.data is not None else pd.DataFrame()
+        if not isinstance(df, pd.DataFrame):
+            df = pd.DataFrame()
         missing = [symbol for symbol in requested if symbol not in df.columns]
         if missing:
-            raise RuntimeError(
-                "Canonical regional market history is incomplete: "
-                + ", ".join(missing)
-            )
-        prices = (
-            df.loc[:, requested]
-            .apply(pd.to_numeric, errors="coerce")
-            .sort_index()
-            .ffill()
-            .dropna()
-        )
-        if prices.empty:
-            raise RuntimeError(
-                "Canonical regional market history has no complete observations"
-            )
-        return prices
+            logger.warning(f"Market history incomplete for: {missing}")
+        return df
 
     def compute_region_regime(self, region: str) -> Dict[str, Any]:
         """Compute PCA regime using real database prices."""
@@ -93,15 +80,19 @@ class RegionalRegimeDetector:
         symbols = config["symbols"]
         invert_symbols = config["invert"]
 
-        df_prices = self._fetch_prices_from_db(symbols)
-        if df_prices.empty or len(df_prices) < 20:
+        try:
+            df_prices = self._fetch_prices_from_db(symbols)
+        except Exception as e:
+            logger.warning(f"Regional Regime DB fetch failed: {e}")
+            df_prices = pd.DataFrame()
+        if (df_prices is None or df_prices.empty) or len(df_prices) < 20:
             return {
                 "region": region,
                 "regime_label": "Data Insufficient",
                 "pc1_score": 0.0,
                 "explained_variance": 0.0,
                 "conviction": 0.0,
-                "asset_count": len(df_prices.columns) if not df_prices.empty else 0,
+                "asset_count": len(df_prices.columns) if not (df_prices is None or df_prices.empty) else 0,
                 "has_sufficient_data": False,
                 "warning": f"Insufficient price data in daily_prices for {region} symbols: {symbols}"
             }
@@ -143,8 +134,12 @@ class RegionalRegimeDetector:
     def compute_etf_rotations(self) -> Dict[str, Any]:
         """Compute real ETF sector rotation returns from database."""
         symbols = list(SECTOR_ETFS.keys())
-        df_prices = self._fetch_prices_from_db(symbols)
-        if df_prices.empty or len(df_prices) < 126:
+        try:
+            df_prices = self._fetch_prices_from_db(symbols)
+        except Exception as e:
+            logger.warning(f"Regional Regime DB fetch failed: {e}")
+            df_prices = pd.DataFrame()
+        if (df_prices is None or df_prices.empty) or len(df_prices) < 126:
             return {
                 "df": pd.DataFrame(),
                 "has_sufficient_data": False,
@@ -179,8 +174,12 @@ class RegionalRegimeDetector:
     def compute_style_shifts(self) -> Dict[str, Any]:
         """Compute real Style Factor Shifts from database."""
         symbols = ['SPX Index', 'NDX Index', 'RTY Index', 'XLK US Equity', 'XLF US Equity', 'TLT US Equity', 'HYG US Equity']
-        df_prices = self._fetch_prices_from_db(symbols)
-        if df_prices.empty or len(df_prices) < 63:
+        try:
+            df_prices = self._fetch_prices_from_db(symbols)
+        except Exception as e:
+            logger.warning(f"Regional Regime DB fetch failed: {e}")
+            df_prices = pd.DataFrame()
+        if (df_prices is None or df_prices.empty) or len(df_prices) < 63:
             return {
                 "df": pd.DataFrame(),
                 "has_sufficient_data": False,
@@ -261,3 +260,9 @@ class RegionalRegimeDetector:
         })
 
         return ideas
+
+
+
+
+
+

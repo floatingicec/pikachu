@@ -10,7 +10,7 @@
   "minimum_coverage": 0.0,
   "duplicate_policy": "reject",
   "null_limits": {"symbol": 0.0, "trade_date": 0.0, "net_position": 0.0},
-  "provider_priority": ["bloomberg"],
+  "provider_priority": ["public_market", "bloomberg"],
   "reconciliation_tolerance_bps": 1.0,
   "timezone": "UTC",
   "manual_override_allowed": true

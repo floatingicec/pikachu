@@ -1,8 +1,8 @@
 # Data Ingestion & Market Feed Dictionary
 ## Pikachu Quantitative Analytics Platform
 
-**Document Version:** 2.3.0  
-**Scope:** Canonical Data Ingestion, Feeds, Schedules, Fallback Priorities, Dual Storage Dialects, Schema Contracts, and Sell-Side Research Harvester Fleet
+**Document Version:** 2.4.0  
+**Scope:** Canonical Data Ingestion, Feeds, Schedules, Fallback Priorities, Dual Storage Dialects, Schema Contracts, Sell-Side Research Harvester Fleet, and Real-Time SLA Lineage Governance
 
 ---
 
@@ -121,13 +121,58 @@ The storage abstraction layer in [`src/data/access/storage/mariadb.py`](file:///
 
 ## 3. Ingestion Execution & Tools
 
-### Ingestion CLI
-Run the automated ingestion pipeline directly from the root workspace:
+### 3.1 Ingestion Execution Routines
+
+#### A. Wind Terminal Ingestion Runner (`run_wind_ingestion.py`)
+Executes governed market data ingestion from Wind Financial Terminal (`WindPy`) into the canonical MariaDB `daily_prices` table:
+```bash
+# Execute Wind market data ingestion
+python run_wind_ingestion.py
+```
+- **Execution Flow**:
+  1. **Wind Terminal Connection**: Starts and validates `WindPy` session with 10s timeout, confirming active local terminal login.
+  2. **Governed DAO Ingestion**: Dispatches `unified_dao.admin.refresh` for `market.daily_prices` across benchmark symbols (`SHCOMP Index`, `HSI Index`, `510300 CH Equity`, `510050 CH Equity`, `510500 CH Equity`, `159919 CH Equity`, `SPX Index`, `KOSPI Index`, `USDCNH`, `EURUSD`, `USDJPY`, `USDKRW`).
+  3. **Macro Series Ingestion**: Triggers `macro.indicators` refresh with explicit symbol scopes (`CPI YOY Index`, `USGDP Index`, `USURTOT Index`).
+  4. **Direct Fallback**: If DAO automated ingestion encounters an upstream network issue, falls back gracefully to direct `WindProvider.fetch_history()`.
+  5. **Persistence Verification**: Probes `COUNT(*)` and `MAX(trade_date)` from MariaDB `daily_prices` to ensure disk commit (>2.77M rows).
+
+#### B. Seasonality Briefing Data Mart (`src/strategies/run_seasonality_ingestion.py`)
+Scans configured multi-asset universes across 7, 14, and 30 day forward windows and caches active seasonal signals:
+```bash
+# Run seasonality scan across 66 benchmark tickers
+python src/strategies/run_seasonality_ingestion.py
+```
+- **Storage Target**: `data/cache_parquet/seasonality_scanner_results.parquet`.
+- **Criteria**: Minimum hit rate >= 55%, historical depth >= 2 years.
+- **Signals**: Precomputes hit rates, Sharpe ratios, directional bias (`Long`/`Short`), and active signal states for sub-second UI delivery.
+
+#### C. Governed Unified DAO Pipeline Suite
+Programmatically execute on-demand background ingestion jobs across all 7 dataset contracts:
+```python
+from src.data import unified_dao
+from src.data.access.requests import RefreshRequest
+from src.dash_app.tabs.data_ingestion_tab import _DEFAULT_DATASET_SYMBOLS, _EXEC_DATASET_MAP
+
+for btn_id, dataset_id in _EXEC_DATASET_MAP.items():
+    symbols = _DEFAULT_DATASET_SYMBOLS.get(dataset_id, ())
+    job = unified_dao.admin.refresh(RefreshRequest(dataset_id=dataset_id, symbols=symbols, force=True))
+    print(f"[{dataset_id}] Status: {job.status} | Updated: {job.records_updated}")
+```
+Supported governed refresh contracts:
+- `market.daily_prices`: Global equities, FX benchmarks, and index OHLCV.
+- `curves.snapshots`: Real-time Bloomberg swap curves (`USD-IRS`, `EUR-IRS`, `JPY-IRS`).
+- `pricing.swaption_vol_cube`: Implied swaption volatility grids and skew structures.
+- `macro.indicators`: FRED, PBOC, and macroeconomic series.
+- `bonds.issuance.calendar`: Sovereign and corporate issuance schedules.
+- `commodity.futures_curves`: Crude oil, gold, and energy term structures.
+- `analytics.fx_carry.history`: FX carry, implied funding basis, and z-scores.
+
+### 3.2 Legacy Ingestion Scripts
 ```bash
 # Ingest live market daily close and forward curves
 python run_ingestion.py --mode live
 
-# Run specific ingestion scripts
+# Run specific domain ingestion scripts
 python scripts/live_market_ingest.py
 python scripts/ingest_korea_flows_fleet.py
 python scripts/update_all_cb_snapshots.py
@@ -250,4 +295,33 @@ python -m src.rag.ingestion.auth --check
 python -m src.rag.ingestion.harvest --portal jpmm --limit 10 --auto-ingest
 python -m src.rag.ingestion.harvest --all --auto-ingest
 ```
+
+---
+
+## 5. Enterprise Lineage & Live Data Freshness Monitor
+
+### 5.1 Architecture & Popover Provenance Schema
+The enterprise lineage and freshness banner is rendered using [`render_freshness_badge`](src/dash_app/components/freshness_badge.py) inside `html.Div(id="dp-pipeline-freshness-container")` at the top of the Data Ingestion tab.
+Hovering over the **"ℹ️ Lineage"** link displays the **Data Provenance & SLA Lineage** popover:
+
+| Lineage Field | Source / Resolution Mechanism | Example Value |
+| :--- | :--- | :--- |
+| **Dataset ID** | Formal contract identifier registered in `DatasetRegistry` | `market.daily_prices` |
+| **Observation Date** | Dynamically queried `MAX(trade_date)` from `pikachu_v2.daily_prices` | `2026-10-23` |
+| **Ingested At** | UTC timestamp of latest row commit `MAX(ingested_at)` | `2026-10-25 12:14 UTC` |
+| **SLA Health** | Evaluated via `evaluate_freshness(dataset_id, as_of_date)` | `ON_TIME` |
+| **Quality Status** | Typed status from `DataStatus` (`VALID`, `DEGRADED`, `UNAVAILABLE`) | `VALID` |
+
+### 5.2 Reactive Event Wiring & Dual-Callback Coordination
+The **"🔄 Force Ingestion Sync"** button (`id="dp-pipeline-freshness-btn"`) coordinates two simultaneous actions without race conditions:
+1. **Pipeline Execution**: Mapped into `_EXEC_DATASET_MAP` so clicking the button triggers `trigger_pipeline`, launching the governed `market.daily_prices` refresh job and streaming progress to `dp-status-alert`.
+2. **Lineage & Badge Re-evaluation**: Registered as an explicit `Input("dp-pipeline-freshness-btn", "n_clicks")` to `refresh_readiness_badges`. Clicking the button immediately re-probes MariaDB for latest row counts, trade dates, and ingestion timestamps, updating `dp-pipeline-freshness-container` in real time.
+3. **Background Auto-Sync**: In addition to button clicks, `dcc.Interval(id="readiness-interval")` probes the cluster every 30 seconds and on initial page navigation (`prevent_initial_call=False`), ensuring zero stale initial states.
+
+### 5.3 SLA Engine Policy (`FeedSLAPolicy`)
+SLA compliance is governed by `src/data/access/freshness.py`:
+- `market.daily_prices`: `frequency="BUSINESS_DAILY"`, `tz_name="America/New_York"`, `cutoff_time=16:30`, `grace_period_minutes=45`.
+- Prior to market close + grace period, the policy expects the previous business day's close.
+- On weekends, `get_last_business_day(current_date)` automatically rolls back to Friday's close, preventing false `SLA_BREACH` alerts when markets are closed.
+
 

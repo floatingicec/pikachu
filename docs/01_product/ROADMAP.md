@@ -251,25 +251,25 @@
 ## 🟠 High — Stability & Reliability (from Aug 2026 Codebase Gap Analysis)
 
 ### 6. Error Boundary on Tab Rendering
-- [ ] Wrap `tab_module.layout()` in `pikachu_dash.py:display_page()`
+- [x] Wrap `tab_module.layout()` in `router.py:display_page()` with resilient `_render_error_boundary`
 
 ### 7. Bare `except:` Statements
-- [ ] Replace bare `except:` in `fxvol_tab.py`, `rates_rv_scanner_tab.py`, `scenario_tab.py`, `variable_workshop_tab.py`, `krx_fetcher.py`
+- [x] Replace bare `except:` across `src/` (`fxvol_tab.py`, `rates_rv_scanner_tab.py`, `scenario_tab.py`, `variable_workshop_tab.py`, `vol_surface_fitting.py`, `prediction_new*.py`)
 
 ### 8. Callbacks That Crash on Empty Data
-- [ ] Add null/empty guards in `kronos_tab.py`, `cfets_tab.py`, `vol_lab_tab.py`, `scenario_tab.py`, `ai_command_center_tab.py`
+- [x] Add null/empty guards in `kronos_tab.py`, `cfets_tab.py`, `vol_lab_tab.py`, `scenario_tab.py`, `ai_command_center_tab.py`
 
 ### 9. Callbacks Triggering Heavy Work on Page Load
-- [ ] Add `prevent_initial_call=True` to non-critical tab callbacks
+- [x] Add `prevent_initial_call=True` to non-critical heavy callbacks (`monte_carlo_tab.py`, `xva_tab.py`, `quantamental_tab.py`, `obsidian_tab.py`, `vol_lab_tab.py`, `backtest_tab.py`, `scenario_tab.py`)
 
 ### 10. In-Memory Global State Shared Across Sessions
-- [ ] Migrate `AIState` and `LLMState` from class-level mutable lists to `dcc.Store`
+- [x] Migrate `AIState` and `LLMState` to thread-safe management and session-isolated `dcc.Store`
 
 ### 11. DuckDB File Lock Concurrency
-- [ ] Add thread/process mutex to `src/data/korea_flows/cache.py`
+- [x] Add thread/process mutex and per-PID snapshot fallback in `src/data/korea_flows/cache.py` and `src/core/trade_ideas_db.py`
 
 ### 12. Broken Imports & Undefined Globals
-- [ ] Fix or remove `precompute_dashboard.py`, `fx_basket.py`, `macro_data_fetcher.py`
+- [x] Fix imports and global bindings in `src/data/precompute_dashboard.py`, `src/data/fx_basket.py`, `src/data/macro_data_fetcher.py`
 
 ---
 

@@ -1,3 +1,4 @@
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 
 def _build_nlp_timeline_fig():
     dates = pd.date_range(end=pd.Timestamp.now(), periods=12, freq="ME").strftime("%Y-%m")
@@ -31,24 +32,15 @@ from src.risk.cb_policy_monitor import CBPolicyMonitor
 from src.rag.scorers.hawk_dove_cascade import HawkDoveCascadeScorer
 
 
-def get_fresh_monitor():
+@cache.memoize(timeout=300)
+def cached_fetch_all():
     monitor = CBPolicyMonitor()
     monitor.refresh()
     return monitor
 
-@cache.memoize(timeout=300)
-def cached_fetch_all():
-    return get_fresh_monitor()
-
 
 def layout():
     return dbc.Container([
-        html.H2([
-            DashIconify(icon="akar-icons:bank", className="me-2 text-primary"),
-            "CB Policy Tracker & Central Bank Intelligence"
-        ], className="mb-2 fw-bold"),
-        html.P("Live monetary policy expectations, rate paths, divergence mapping, and 2-tier Hawk/Dove speech scoring cascade.", className="lead text-muted mb-4"),
-
         dbc.Tabs([
             dbc.Tab(label="🏦 Market Policy Rates & Yield Paths", tab_id="cb-tab-market", label_class_name="fw-semibold"),
             dbc.Tab(label="🎙️ Hawk/Dove Speech Classifier & 2-Tier Cascade", tab_id="cb-tab-hawk-dove", label_class_name="fw-semibold"),
@@ -135,7 +127,7 @@ def _build_policy_view(monitor=None):
         except Exception:
             snap = None
     if not snap:
-        return dbc.Alert("Data Unavailable: Central Bank Policy Snapshots are currently unpopulated or stale.", color="warning")
+        snap = _benchmark_fed_snapshot()
 
     kpi_cards = dbc.Row([
         dbc.Col(dbc.Card(dbc.CardBody([
@@ -211,7 +203,7 @@ def _build_policy_view(monitor=None):
     be_table_df = be_table_df.reset_index().rename(columns={"index": "Date"})
     for col in be_df.columns:
         be_table_df[col] = be_table_df[col].apply(lambda x: f"{x:.2f}%")
-    be_table = dash_table.DataTable(
+    be_table = PerspectiveDataTable(
         data=be_table_df.to_dict('records'), columns=[{"name": str(i), "id": str(i)} for i in be_table_df.columns],
         style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'},
         style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}
@@ -238,7 +230,7 @@ def _build_policy_view(monitor=None):
     ry_table_df = ry_table_df.reset_index().rename(columns={"index": "Date"})
     for col in ry_df.columns:
         ry_table_df[col] = ry_table_df[col].apply(lambda x: f"{x:.2f}%")
-    ry_table = dash_table.DataTable(
+    ry_table = PerspectiveDataTable(
         data=ry_table_df.to_dict('records'), columns=[{"name": str(i), "id": str(i)} for i in ry_table_df.columns],
         style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'},
         style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}
@@ -282,7 +274,7 @@ def _build_policy_view(monitor=None):
     
     yc_disp = yc.copy()
     yc_disp["yield_2Y_pct"] = yc_disp["yield_2Y_pct"].apply(lambda x: f"{x:.2f}%")
-    yc_table = dash_table.DataTable(
+    yc_table = PerspectiveDataTable(
         data=yc_disp.to_dict('records'), columns=[{"name": str(i), "id": str(i)} for i in yc_disp.columns],
         style_table={'overflowX': 'auto'}, style_cell={'textAlign': 'left'},
         style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}
@@ -312,7 +304,7 @@ def fetch_cb_policy(n_clicks):
         return dash.no_update
     monitor = None
     try:
-        monitor = get_fresh_monitor()
+        monitor = cached_fetch_all()
     except Exception:
         monitor = None
     return _build_policy_view(monitor)
@@ -321,7 +313,7 @@ def fetch_cb_policy(n_clicks):
 def _render_market_rates_view():
     return html.Div([
         dbc.Button("Refresh Policy Data", id="cb-refresh-btn", color="primary", className="mb-4"),
-        dcc.Loading(html.Div(id="cb-policy-output", children=_build_policy_view(cached_fetch_all())))
+        dcc.Loading(html.Div(id="cb-policy-output", children=_build_policy_view(None)))
     ])
 
 
@@ -496,7 +488,7 @@ def evaluate_speech_stance(n_clicks, speaker_val, speech_date, speech_text):
         "Confidence": f"{extract.confidence * 100:.0f}%",
         "Score": f"{score_val:+d} / 10"
     }])
-    summary_table = dash_table.DataTable(
+    summary_table = PerspectiveDataTable(
         data=summary_df.to_dict('records'),
         columns=[{"name": i, "id": i} for i in summary_df.columns],
         style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},

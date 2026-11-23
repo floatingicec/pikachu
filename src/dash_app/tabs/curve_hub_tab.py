@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table, callback_context
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
@@ -78,7 +79,7 @@ def render_curve_snapshot(curve_key="USD-SOFR", date_str="2024-06-28"):
         if c["name"] == "Rate":
             c["type"] = "numeric"
             c["format"] = Format(precision=4, scheme=Scheme.fixed)
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=df.to_dict('records'), columns=cols,
         style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
     )
@@ -348,7 +349,7 @@ def render_curve_comparison(curve_key, date_str, compare_date_str):
             if c["name"] != "Tenor":
                 c["type"] = "numeric"
                 c["format"] = Format(precision=4, scheme=Scheme.fixed)
-        table = dash_table.DataTable(
+        table = PerspectiveDataTable(
             data=df_diff.to_dict('records'), columns=cols,
             style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
         )

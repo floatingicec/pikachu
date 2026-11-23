@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update, ctx
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
@@ -140,7 +141,7 @@ def render_cta_analysis(n_clicks, target_vol, force_refresh: bool = False):
     for col in ["Realized Vol", "Position % ADV", "Expected Flow % ADV"]:
         df_disp[col] = df_disp[col].round(4)
 
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=df_disp.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df_disp[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}

@@ -3,7 +3,7 @@
     "name": "Antigravity Gateway (Rosematcha)",
     "provider": "custom",
     "model": "gemini-3.7-flash-high",
-    "base_url": "https://model2.rosematcha.cc/antigravity/v1",
+    "base_url": "https://model2.rosematcha.cc/v1",
     "api_key": "",
     "temperature": 1.5,
     "max_tokens": 4096,
@@ -26,7 +26,7 @@
     "name": "gcli",
     "provider": "custom",
     "model": "gemini-3.8-flash-medium",
-    "base_url": "https://model2.rosematcha.cc/antigravity/v1",
+    "base_url": "https://model2.rosematcha.cc/v1",
     "api_key": "password1",
     "temperature": 1.4,
     "max_tokens": 2048,
@@ -42,7 +42,7 @@
       "vLLM",
       "LM-Studio"
     ],
-    "is_default": true,
+    "is_default": false,
     "is_backup": false
   },
   {
@@ -354,6 +354,29 @@
       "Air-Gapped"
     ],
     "is_default": false,
+    "is_backup": false
+  },
+  {
+    "name": "Aman",
+    "provider": "custom",
+    "model": "gemini-3.8-flash-medium",
+    "base_url": "https://model.rosematcha.cc/v1",
+    "api_key": "sk-9c32dfc4b36f4047b8a8d6c5927c1d2a",
+    "temperature": 1.4,
+    "max_tokens": 2048,
+    "agent_mode": true,
+    "streaming": true,
+    "fallbacks": [
+      "gemini-3.8-flash-low"
+    ],
+    "description": "Configurable endpoint for self-hosted enterprise model clusters, vLLM servers, or LM Studio instances.",
+    "tags": [
+      "Custom",
+      "Self-Hosted",
+      "vLLM",
+      "LM-Studio"
+    ],
+    "is_default": true,
     "is_backup": false
   }
 ]

@@ -1,5 +1,15 @@
 # Project TODO List
 
+## Completed Institutional Upgrades: Track 4 — High Stability & Reliability Hardening (V2.7.2 — November 2026)
+- [x] **§6 — Tab Error Boundary & 404 Resiliency (`src/dash_app/router.py`)**: Added missing `_render_error_boundary` call for missing layouts, styled 404 alert, and UNC launch path guard in `restart_modal.py`.
+- [x] **§7 — Elimination of Bare `except:` Statements Across `src/`**: Removed all 15 bare `except:` statements across `fxvol_tab.py`, `rates_rv_scanner_tab.py`, `scenario_tab.py`, `variable_workshop_tab.py`, `vol_surface_fitting.py`, and `prediction_new*.py` (zero bare excepts remain in `src/`).
+- [x] **§8 — Empty Data & Null Callback Guards**: Added defensive guards preventing crashes in `cfets_tab.py`, `vol_lab_tab.py`, `scenario_tab.py`, `kronos_tab.py`, and `ai_command_center_tab.py`.
+- [x] **§9 — Prevent Initial Call on Heavy Computations**: Added `prevent_initial_call=True` on heavy button-driven calculations (`monte_carlo_tab.py`, `xva_tab.py`, `quantamental_tab.py`, `obsidian_tab.py`, `vol_lab_tab.py`, `backtest_tab.py`, `scenario_tab.py`).
+- [x] **§10 — Session State Isolation**: Cleaned up class-level mutable state in `LLMState` (`llm_tab.py`), added thread lock synchronization and session stores in `AIState` (`ai_command_center_tab.py`).
+- [x] **§11 — DuckDB Concurrency & Mutex Protection**: Added process/thread mutex lock + tempfile clone fallback in `src/core/trade_ideas_db.py` mirroring `src/data/korea_flows/cache.py`.
+- [x] **§12 — Legacy Scripts & Undefined Globals Cleanup**: Fixed imports and global variable bindings in `src/data/precompute_dashboard.py` and `src/data/fx_basket.py`.
+- [x] **TDD Verification**: Created `tests/core/test_stability_and_reliability_audit.py` (6/6 passed); combined verification suite: **92/92 passed** on Python 3.13.9 and **92/92 passed** on `antig` Python 3.10.20.
+
 ## Completed Institutional Upgrades: 3-Track Audit Remediation & Critical Security Hardening (V2.7.2 — November 2026)
 - [x] **Track 1.1 — QuantLib Pricing & Bond Issuance Precision**: Fixed `evaluationDate` across 9 QuantLib modules, eliminated `BondPricingEngine` negative-time error (`settlement_days=0` & anchored `FlatForward`), populated weekend `Euribor6M`/IBOR fixings in `SwapPricingEngine`, added `annuity`/`engine` to `SwaptionPricer`, and added FX-adjusted USD DV01 overhang in `bond_issuance_tab.py` (`tests/pricing/test_bond_and_swap_quantlib_fixes.py`).
 - [x] **Track 1.2 — Cluster C (`/rates-rv`, `/riskv`, `/quantlib`, `/rates`)**: Added canonical curve-key aliases in `RatesRVScannerEngine`, wired XCCY basis components in `rates_rv_scanner_tab.py`, added `/trade-idea-funnel` route alias, added `irs-pay-rec` payer/receiver selector in `rates_tab.py`, added `15Y/20Y/30Y` tenors in `ir_curves.py`, and mounted the DNT & Barrier Pricer sub-tab in `quantlib_tab.py` (`tests/dashboard/test_cluster_c_rates_and_quantlib_fixes.py`).

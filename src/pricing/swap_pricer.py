@@ -1,3 +1,4 @@
+import logging
 import pandas as pd
 import numpy as np
 import datetime
@@ -6,7 +7,35 @@ from typing import Dict, List, Optional, Any
 from src.data import dao
 from src.pricing.rates.live_curve_loader import fetch_live_rates_curves, RATE_TICKER_MAP, DEFAULT_MARKET_CURVES
 
+logger = logging.getLogger(__name__)
 bdp = None
+
+
+class _QuantLibSwapEngineAdapter:
+    """Adapter around SwapPricingEngine exposing price_swap(..., payer=payer)."""
+
+    def price_swap(
+        self,
+        notional: float,
+        fixed_rate: float,
+        maturity_years: int,
+        discount_rate: float,
+        currency: str = "USD",
+        payer: bool = True,
+        valuation_date: Optional[datetime.date] = None,
+    ) -> Dict[str, Any]:
+        from src.analytics.engines.swap_pricing_engine import SwapPricingEngine
+
+        engine = SwapPricingEngine()
+        engine.add_data("notional", notional)
+        engine.add_data("fixed_rate", fixed_rate)
+        engine.add_data("maturity_years", maturity_years)
+        engine.add_data("discount_rate", discount_rate)
+        engine.add_data("currency", currency)
+        engine.add_data("payer", bool(payer))
+        if valuation_date is not None:
+            engine.add_data("valuation_date", valuation_date)
+        return engine.price()
 
 
 class SwapPricer:
@@ -22,6 +51,7 @@ class SwapPricer:
         self.curve_data = curve_data or {}
         self._data_access = data_access or dao
         self.bdp = None
+        self._engine = _QuantLibSwapEngineAdapter()
 
     def get_par_rate(
         self,
@@ -137,6 +167,7 @@ class SwapPricer:
         currency: str = "USD",
         as_of_date: Optional[datetime.date] = None,
         par_rate: Optional[float] = None,
+        payer: bool = True,
     ) -> Dict:
         """Prices a vanilla fixed-vs-floating IRS using institutional QuantLib DiscountingSwapEngine."""
         if par_rate is not None:
@@ -145,21 +176,35 @@ class SwapPricer:
             par_rate_raw = self.get_par_rate(maturity_years, currency, as_of_date=as_of_date)
         par_rate_dec = par_rate_raw if par_rate_raw < 0.20 else par_rate_raw / 100.0
         fixed_rate_dec = fixed_rate if fixed_rate < 0.20 else fixed_rate / 100.0
+        sign = 1.0 if payer else -1.0
 
         try:
-            from src.analytics.engines.swap_pricing_engine import SwapPricingEngine
-            engine = SwapPricingEngine()
-            engine.add_data("notional", notional)
-            engine.add_data("fixed_rate", fixed_rate_dec)
-            engine.add_data("maturity_years", maturity_years)
-            engine.add_data("discount_rate", par_rate_dec)
-            engine.add_data("currency", currency)
-            engine.add_data("payer", True)
-            if as_of_date is not None:
-                engine.add_data("valuation_date", as_of_date)
-            result = engine.price()
+            if self._engine is not None and hasattr(self._engine, "price_swap"):
+                result = self._engine.price_swap(
+                    notional=notional,
+                    fixed_rate=fixed_rate_dec,
+                    maturity_years=maturity_years,
+                    discount_rate=par_rate_dec,
+                    currency=currency,
+                    payer=bool(payer),
+                    valuation_date=as_of_date,
+                )
+            else:
+                from src.analytics.engines.swap_pricing_engine import SwapPricingEngine
+                engine = SwapPricingEngine()
+                engine.add_data("notional", notional)
+                engine.add_data("fixed_rate", fixed_rate_dec)
+                engine.add_data("maturity_years", maturity_years)
+                engine.add_data("discount_rate", par_rate_dec)
+                engine.add_data("currency", currency)
+                engine.add_data("payer", bool(payer))
+                if as_of_date is not None:
+                    engine.add_data("valuation_date", as_of_date)
+                result = engine.price()
             result["par_rate"] = par_rate_dec
-            result["npv"] = (par_rate_dec - fixed_rate_dec) * result["dv01"] * 10000.0
+            result["payer"] = bool(payer)
+            result["direction"] = "Payer" if payer else "Receiver"
+            result["npv"] = sign * (par_rate_dec - fixed_rate_dec) * result["dv01"] * 10000.0
             return result
         except Exception as e:
             logger.warning(f"QuantLib swap pricing failed, using analytical fallback: {e}")
@@ -168,7 +213,7 @@ class SwapPricer:
             r_period = par_rate_dec / freq if par_rate_dec > 0 else 0.02
             annuity = sum(1.0 / freq / ((1.0 + r_period) ** (i + 1)) for i in range(periods)) if periods > 0 else float(maturity_years)
             dv01 = notional * annuity * 0.0001
-            npv = (par_rate_dec - fixed_rate_dec) * dv01 * 10000.0
+            npv = sign * (par_rate_dec - fixed_rate_dec) * dv01 * 10000.0
 
             return {
                 "currency": currency,
@@ -176,6 +221,8 @@ class SwapPricer:
                 "notional": notional,
                 "fixed_rate": fixed_rate_dec,
                 "par_rate": par_rate_dec,
+                "payer": bool(payer),
+                "direction": "Payer" if payer else "Receiver",
                 "npv": npv,
                 "dv01": dv01,
                 "status": "Live"
@@ -246,12 +293,12 @@ class SwapPricer:
         """Generates a DV01 ladder from a portfolio of swaps."""
         tenors = [1, 2, 3, 5, 7, 10, 15, 20, 30]
         ladder = {f"{t}Y": 0.0 for t in tenors}
-        
+
         for trade in portfolio:
             mat = int(trade.get("maturity", "0Y").replace("Y", ""))
             dv01 = trade.get("dv01", 0)
-            
+
             closest_tenor = min(tenors, key=lambda x: abs(x - mat))
             ladder[f"{closest_tenor}Y"] += dv01
-            
+
         return pd.DataFrame([ladder], index=["DV01"])

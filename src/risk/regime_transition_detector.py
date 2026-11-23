@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from src.risk.cross_asset_vol import fit_gaussian_hmm
 from src.risk.cycle_regime_clock import CycleRegimeSnapshot, get_all_regimes
 from src.risk.regime_detector import get_regime_history
 from src.risk.macro_surprise_monitor import MacroSurpriseMonitor
@@ -48,6 +49,37 @@ class TransitionSnapshot:
     coherence: float
     triggered_components: List[str] = field(default_factory=list)
     as_of: date = field(default_factory=date.today)
+    hmm_state: str = "Unknown"
+    hmm_transition_prob: float = 0.0
+
+
+def compute_hmm_transition_metrics(series: pd.Series, n_states: int = 3) -> Dict[str, Any]:
+    """Fit a Gaussian HMM on a regime series and compute next-step transition probability.
+
+    Returns current_state, state_probabilities, transition_matrix, expected_duration_days,
+    and transition_prob = 1 - sum_k P(S_t = k) * A_{k,k}.
+    """
+    hmm = fit_gaussian_hmm(series, n_states=n_states)
+    trans = hmm["transition_matrix"]
+    prob_df = hmm["state_probabilities"]
+    latest_probs = prob_df.iloc[-1].to_numpy(dtype=float)
+    stay_prob = float(np.sum(latest_probs * np.diag(trans)))
+    transition_prob = float(np.clip(1.0 - stay_prob, 0.0, 1.0))
+
+    current_idx = int(np.argmax(latest_probs))
+    current_state = hmm["labels"][current_idx]
+    diag_stay = float(np.clip(trans[current_idx, current_idx], 0.0, 0.9999))
+    expected_duration = float(1.0 / max(1.0 - diag_stay, 1e-4))
+
+    return {
+        "current_state": current_state,
+        "state_probabilities": {lbl: float(latest_probs[i]) for i, lbl in enumerate(hmm["labels"])},
+        "transition_matrix": trans,
+        "transition_prob": transition_prob,
+        "expected_duration_days": expected_duration,
+        "regimes": hmm["regimes"],
+        "history_probs": prob_df,
+    }
 
 
 # ── Signal Collection ────────────────────────────────────────────────────────
@@ -244,6 +276,17 @@ def get_transition_snapshot() -> TransitionSnapshot:
     if cusum_t:
         triggered.append("CUSUM Detected")
 
+    hmm_state = "Unknown"
+    hmm_trans_prob = 0.0
+    try:
+        hist = get_regime_history(lookback_days=120)
+        if not hist.empty and "pc1_score" in hist.columns and len(hist) >= 20:
+            hmm_metrics = compute_hmm_transition_metrics(hist["pc1_score"])
+            hmm_state = hmm_metrics["current_state"]
+            hmm_trans_prob = hmm_metrics["transition_prob"]
+    except Exception as exc:
+        logger.debug(f"HMM transition metrics unavailable: {exc}")
+
     return TransitionSnapshot(
         score=score,
         label=label,
@@ -258,29 +301,44 @@ def get_transition_snapshot() -> TransitionSnapshot:
         coherence=coherence,
         triggered_components=triggered,
         as_of=date.today(),
+        hmm_state=hmm_state,
+        hmm_transition_prob=hmm_trans_prob,
     )
 
 
 def get_transition_history(lookback_days: int = 90) -> pd.DataFrame:
-    """Compute transition snapshots over the last N days.
-
-    Re-runs the detector daily using historical data to build a time series.
-    Returns DataFrame with columns: date, score, label, pca_signal, ...
-    """
+    """Compute transition snapshots over the last N days with HMM state probabilities."""
     rows: List[Dict[str, Any]] = []
     try:
         hist = get_regime_history(lookback_days=lookback_days)
         if hist.empty:
             return pd.DataFrame(rows)
 
-        for _, row in hist.iterrows():
+        hmm_regimes = None
+        hmm_trans_probs = None
+        if "pc1_score" in hist.columns and len(hist) >= 20:
+            try:
+                hmm_res = compute_hmm_transition_metrics(hist["pc1_score"])
+                hmm_regimes = hmm_res["regimes"]
+                diag_stay = np.diag(hmm_res["transition_matrix"])
+                stay_series = hmm_res["history_probs"].to_numpy(dtype=float) @ diag_stay
+                hmm_trans_probs = pd.Series(np.clip(1.0 - stay_series, 0.0, 1.0), index=hmm_res["history_probs"].index)
+            except Exception as exc:
+                logger.debug(f"HMM transition history skipped: {exc}")
+
+        for idx_val, row in hist.iterrows():
             pca_t = bool(row.get("regime_label", "") == "Divergent")
+            t_prob = float(hmm_trans_probs.loc[idx_val]) if hmm_trans_probs is not None and idx_val in hmm_trans_probs.index else 0.0
+            h_state = str(hmm_regimes.loc[idx_val]) if hmm_regimes is not None and idx_val in hmm_regimes.index else "Unknown"
+            score = (25.0 if pca_t else 0.0) + round(t_prob * 25.0, 2)
             rows.append({
                 "date": row.get("date"),
-                "score": 25.0 if pca_t else 0.0,
-                "label": _score_to_label(25.0 if pca_t else 0.0)[0],
+                "score": score,
+                "label": _score_to_label(score)[0],
                 "pca_signal": pca_t,
                 "pc1_explained_var": row.get("pc1_explained_var", 0.0),
+                "hmm_state": h_state,
+                "hmm_transition_prob": round(t_prob, 4),
             })
     except Exception as exc:
         logger.warning(f"RegimeTransition history failed: {exc}")

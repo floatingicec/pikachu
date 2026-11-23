@@ -17,10 +17,13 @@ class TradeExpressionEngine:
 
     def __init__(self, data_access=None):
         self._dao = data_access or dao
-        self._unified_dao = getattr(self._dao, 'unified_dao', unified_dao)
+        if hasattr(self._dao, 'market'):
+            self._unified_dao = self._dao
+        else:
+            self._unified_dao = getattr(self._dao, 'unified_dao', unified_dao)
 
     def _history(self, asset: str, start_d: dt.datetime, end_d: dt.datetime):
-        canonical_asset = self._unified_dao.reference.resolve_canonical(asset) if hasattr(self._dao, 'reference') else asset
+        canonical_asset = self._unified_dao.reference.resolve_canonical(asset) if hasattr(self._unified_dao, 'reference') else asset
         result = self._unified_dao.market.history(symbols=(canonical_asset,), start=start_d.date(), end=end_d.date(), fields=('close_price',))
         frame = _safe_data(result)
         warnings = [warning.message for warning in result.warnings]
@@ -55,9 +58,23 @@ class TradeExpressionEngine:
         
         # Covered Interest Parity (CIP) analytical forward rate fallback via canonical pricer
         from src.pricing.fx_forward_pricer import FXForwardPricer
-        rate_diff = 0.02
+        clean_pair = pair.split()[0].upper()
+        if len(clean_pair) >= 6:
+            base_ccy = clean_pair[:3]
+            quote_ccy = clean_pair[3:6]
+        else:
+            base_ccy, quote_ccy = "USD", "USD"
+        
+        ccy_benchmark_rates = {
+            "USD": 0.0485, "EUR": 0.0325, "JPY": 0.0025, "GBP": 0.0475,
+            "CNH": 0.0210, "CNY": 0.0210, "SGD": 0.0175, "AUD": 0.0435,
+            "NZD": 0.0475, "CAD": 0.0375, "CHF": 0.0100, "KRW": 0.0325,
+            "MXN": 0.1025, "ZAR": 0.0800
+        }
+        r_base = ccy_benchmark_rates.get(base_ccy, 0.0485)
+        r_quote = ccy_benchmark_rates.get(quote_ccy, 0.0300)
         horizon_years = horizon_days / 365.0
-        fwd_rate = FXForwardPricer.cip_theoretical_forward(spot, r_base=0.0, r_quote=rate_diff, tenor_years=horizon_years)
+        fwd_rate = FXForwardPricer.cip_theoretical_forward(spot, r_base=r_base, r_quote=r_quote, tenor_years=horizon_years)
         return (fwd_rate, [f"FX forward calculated via Covered Interest Parity (CIP) for {pair} {tenor}."])
 
     def evaluate_expressions(self, view: str, asset: str, target_price: float, horizon_days: int) -> pd.DataFrame:

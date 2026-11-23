@@ -186,6 +186,7 @@ class _LazyLegacyBloombergClient:
         "volume": "PX_VOLUME",
         "value": "PX_LAST",
         "price": "PX_LAST",
+        "net_position": "PX_LAST",
     }
 
     def bdh(
@@ -247,6 +248,7 @@ if not df.empty:
                         if raw_field == "PX_LAST":
                             obs["close_price"] = raw_val
                             obs["value"] = raw_val
+                            obs["net_position"] = raw_val
 
                         elif raw_field == "PX_VOLUME":
                             obs["volume"] = raw_val
@@ -262,6 +264,7 @@ if not df.empty:
                             "close_price": values.get("close_price", pd.NA),
                             "volume": values.get("volume", 0),
                             "value": values.get("value", pd.NA),
+                            "net_position": values.get("net_position", pd.NA),
                         })
                     if rows:
                         return pd.DataFrame(rows)
@@ -359,6 +362,7 @@ finally:
             if raw_field == "PX_LAST":
                 obs["close_price"] = raw_val
                 obs["value"] = raw_val
+                obs["net_position"] = raw_val
             elif raw_field == "PX_OPEN":
                 obs["open_price"] = raw_val
             elif raw_field == "PX_HIGH":
@@ -383,6 +387,7 @@ finally:
                 "close_price": values.get("close_price", values.get("PX_LAST", pd.NA)),
                 "volume": values.get("volume", values.get("PX_VOLUME", pd.NA)),
                 "value": values.get("value", values.get("PX_LAST", pd.NA)),
+                "net_position": values.get("net_position", values.get("PX_LAST", pd.NA)),
             }
             # Include any extra raw vendor fields verbatim
             for k, v in values.items():

@@ -10,6 +10,7 @@ Supports:
 
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 from datetime import date, timedelta
 import pandas as pd
@@ -89,15 +90,8 @@ def layout():
             ]),
             dbc.Button('🚀 Generate AI Forecast', id='generate-kronos-btn', color='primary', className='mt-4 w-100')
         ]), className='mb-4 shadow-sm'),
-        dcc.Loading([html.Div(id='kronos-output-container', children=_build_default_forecast_view())])
+        dcc.Loading([html.Div(id='kronos-output-container')])
     ], fluid=True, className='mt-3')
-
-
-def _build_default_forecast_view():
-    try:
-        return run_ai_forecast(0, 'EURUSD Curncy', 'chronos-bolt', 'bolt-tiny', 250, 15, 1.0, 3)
-    except Exception:
-        return html.Div()
 
 
 @callback(
@@ -190,10 +184,13 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
             hist_sub = df.tail(lookback).copy()
             if 'datetime' in hist_sub.columns:
                 hist_sub = hist_sub.set_index('datetime')
-            last_p = float(hist_sub['close'].iloc[-1])
-            fc_dates = pd.date_range(start=hist_sub.index[-1] + pd.Timedelta(days=1), periods=predict_days, freq='B')
-            daily_vol = float(hist_sub['close'].pct_change().std()) or 0.005
-            drift = float(hist_sub['close'].pct_change().mean()) or 0.0001
+            last_p = float(hist_sub['close'].iloc[-1]) if not hist_sub.empty and 'close' in hist_sub.columns else 100.0
+            fc_dates = pd.date_range(start=hist_sub.index[-1] + pd.Timedelta(days=1) if not hist_sub.empty else date.today(), periods=predict_days, freq='B')
+            pct_chg = hist_sub['close'].pct_change().dropna() if 'close' in hist_sub.columns else pd.Series(dtype=float)
+            daily_vol_val = float(pct_chg.std()) if len(pct_chg) > 1 else 0.005
+            daily_vol = daily_vol_val if np.isfinite(daily_vol_val) and daily_vol_val > 0 else 0.005
+            drift_val = float(pct_chg.mean()) if len(pct_chg) > 0 else 0.0001
+            drift = drift_val if np.isfinite(drift_val) else 0.0001
             t_steps = np.arange(1, predict_days + 1)
             mean_path = last_p * np.exp((drift - 0.5 * daily_vol**2) * t_steps)
             q10 = mean_path * np.exp(-1.28 * daily_vol * np.sqrt(t_steps))
@@ -217,11 +214,14 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
                 'forecast_target': float(mean_path[-1])
             }
 
-        hist_df = forecast_result['historical_df']
-        pred_df = forecast_result['forecast_df']
-        last_price = forecast_result['last_price']
-        target_price = forecast_result['forecast_target']
-        ret_pct = (target_price - last_price) / last_price * 100.0
+        hist_df = forecast_result.get('historical_df', pd.DataFrame())
+        pred_df = forecast_result.get('forecast_df', pd.DataFrame())
+        last_price = float(forecast_result.get('last_price', 1.0))
+        target_price = float(forecast_result.get('forecast_target', last_price))
+        if not np.isfinite(target_price) or not np.isfinite(last_price) or last_price == 0:
+            ret_pct = 0.0
+        else:
+            ret_pct = (target_price - last_price) / last_price * 100.0
 
         # 3. Build Plotly chart
         fig = go.Figure()
@@ -331,7 +331,7 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
 
         display_pred = pred_df.copy().reset_index()
         display_pred = display_pred.round(4)
-        table = dash_table.DataTable(
+        table = PerspectiveDataTable(
             data=display_pred.to_dict('records'),
             columns=[{'name': str(i), 'id': str(i)} for i in display_pred.columns],
             style_table={'overflowX': 'auto', 'maxHeight': '280px', 'overflowY': 'auto'},

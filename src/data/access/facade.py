@@ -256,11 +256,13 @@ class _MarketNamespace:
         # Egress mapping: if caller queried with aliases (e.g. 'USDJPY', 'USD/JPY'),
         # map DataFrame columns back so client code indexing by requested symbol works smoothly.
         if getattr(result, 'data', None) is not None and not getattr(result.data, 'empty', True) and raw_symbols != canonical_symbols:
-            canonical_to_raw = {
-                resolve_canonical_symbol(raw): raw
-                for raw in raw_symbols
-                if raw != resolve_canonical_symbol(raw)
-            }
+            # Map canonical symbols to raw symbols requested. If multiple raw aliases resolve to the same canonical,
+            # duplicate or rename appropriately to satisfy caller lookups.
+            canonical_to_raw: dict[str, str] = {}
+            for raw in raw_symbols:
+                c_sym = resolve_canonical_symbol(raw)
+                if raw != c_sym and c_sym not in canonical_to_raw:
+                    canonical_to_raw[c_sym] = raw
             if canonical_to_raw:
                 df = result.data.copy()
                 if isinstance(df.columns, pd.MultiIndex):
@@ -269,6 +271,22 @@ class _MarketNamespace:
                     df.columns = pd.MultiIndex.from_arrays([level0, level1], names=df.columns.names)
                 else:
                     df = df.rename(columns=canonical_to_raw)
+                # If the caller queried multiple aliases that resolved to the same canonical symbol,
+                # duplicate columns so every requested raw symbol is accessible.
+                for raw in raw_symbols:
+                    c_sym = resolve_canonical_symbol(raw)
+                    if isinstance(df.columns, pd.MultiIndex):
+                        top_levels = set(df.columns.levels[0])
+                        if raw not in top_levels:
+                            source = canonical_to_raw.get(c_sym, c_sym)
+                            if source in top_levels:
+                                for subcol in df[source].columns:
+                                    df[(raw, subcol)] = df[(source, subcol)]
+                    else:
+                        if raw not in df.columns:
+                            source = canonical_to_raw.get(c_sym, c_sym)
+                            if source in df.columns:
+                                df[raw] = df[source]
                 from dataclasses import replace
                 result = replace(result, data=df)
 

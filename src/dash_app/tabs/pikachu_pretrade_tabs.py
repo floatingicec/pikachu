@@ -1,3 +1,4 @@
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 
 def _create_staging_layout():
     return html.Div([
@@ -57,7 +58,7 @@ def _create_positioning_layout():
     
     return html.Div([
         dbc.Tabs([
-            dbc.Tab(label="📊 Positioning Heatmap", tab_id="positioning-heatmap-tab", children=[
+            dbc.Tab(label="📊 Positioning Heatmap", tab_id="positioning-heatmap-tab", id="positioning-heatmap-tab", children=[
                 html.Div([
                     html.H5("G10 FX + Commodity Positioning Heatmap", className="mt-3"),
                     html.P("CFTC IMM Non-Commercial Net Long positions with 52w and 3Y Z-scores. Updated weekly (Fridays).", className="text-muted"),
@@ -77,7 +78,7 @@ def _create_positioning_layout():
                     )))
                 ], className="p-3")
             ]),
-            dbc.Tab(label="📈 Time Series", tab_id="positioning-timeseries-tab", children=[
+            dbc.Tab(label="📈 Time Series", tab_id="positioning-timeseries-tab", id="positioning-timeseries-tab", children=[
                 html.Div([
                     html.H5("Historical Positioning Time Series", className="mt-3"),
                     html.P("Net long/short contracts over time with Z-score bands.", className="text-muted"),
@@ -97,7 +98,7 @@ def _create_positioning_layout():
                     dcc.Loading(html.Div(id="pos-ts-output"))
                 ], className="p-3")
             ]),
-            dbc.Tab(label="🎯 Gamma Exposure", tab_id="positioning-gamma-tab", children=[
+            dbc.Tab(label="🎯 Gamma Exposure", tab_id="positioning-gamma-tab", id="positioning-gamma-tab", children=[
                 html.Div([
                     html.H5("Dealer Gamma Exposure Proxy", className="mt-3"),
                     html.P("Estimated dealer gamma = OI * Spot^2 * ATM Vol * sqrt(T). High gamma = price pinning. Low gamma = trending.", className="text-muted"),
@@ -113,7 +114,7 @@ def _create_positioning_layout():
                     dcc.Loading(html.Div(id="pos-gamma-output"))
                 ], className="p-3")
             ])
-        ], active_tab="positioning-heatmap-tab")
+        ], id="positioning-tabs", active_tab="positioning-heatmap-tab")
     ])
 
 def _create_event_playbook_layout():
@@ -128,7 +129,7 @@ def _create_event_playbook_layout():
     
     return html.Div([
         dbc.Tabs([
-            dbc.Tab(label="📊 Playbook Summary", tab_id="event-playbook-summary-tab", children=[
+            dbc.Tab(label="📊 Playbook Summary", tab_id="event-playbook-summary-tab", id="event-playbook-summary-tab", children=[
                 html.Div([
                     html.H5("Event Reaction Summary", className="mt-3"),
                     html.P("Select a macro event and target assets to see historical reaction patterns.", className="text-muted"),
@@ -141,7 +142,7 @@ def _create_event_playbook_layout():
                     dcc.Loading(html.Div(id="ep-summary-output"))
                 ], className="p-3")
             ]),
-            dbc.Tab(label="📈 Reaction Chart", tab_id="event-playbook-reaction-tab", children=[
+            dbc.Tab(label="📈 Reaction Chart", tab_id="event-playbook-reaction-tab", id="event-playbook-reaction-tab", children=[
                 html.Div([
                     html.H5("Event Reaction Fan Chart", className="mt-3"),
                     html.P("Overlay all historical event-day paths for a single asset. Thick lines = average Beat/Miss path.", className="text-muted"),
@@ -154,7 +155,7 @@ def _create_event_playbook_layout():
                     dcc.Loading(html.Div(id="ep-fan-output"))
                 ], className="p-3")
             ]),
-            dbc.Tab(label="📋 Release History", tab_id="event-playbook-releases-tab", children=[
+            dbc.Tab(label="📋 Release History", tab_id="event-playbook-releases-tab", id="event-playbook-releases-tab", children=[
                 html.Div([
                     html.H5("Economic Release History", className="mt-3"),
                     html.P("Individual releases with actual vs survey, surprise classification.", className="text-muted"),
@@ -166,7 +167,7 @@ def _create_event_playbook_layout():
                     dcc.Loading(html.Div(id="ep-rel-output"))
                 ], className="p-3")
             ])
-        ], active_tab="event-playbook-summary-tab")
+        ], id="event-playbook-tabs", active_tab="event-playbook-summary-tab")
     ])
 
 def layout():
@@ -175,10 +176,10 @@ def layout():
         html.P("Tools to assess market crowding, dealer gamma, and build reactive event playbooks before execution.", className="lead text-muted"),
         
         dbc.Tabs([
-            dbc.Tab(label="Positioning & Crowding", tab_id="pretrade-positioning-tab", children=[html.Div(_create_positioning_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="Event Playbooks", tab_id="pretrade-event-playbooks-tab", children=[html.Div(_create_event_playbook_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-            dbc.Tab(label="⚡ Order Staging & Blotter Link", tab_id="pretrade-staging-tab", children=[html.Div(_create_staging_layout(), className="p-3 border border-top-0 rounded-bottom")]),
-        ], active_tab="pretrade-positioning-tab")
+            dbc.Tab(label="Positioning & Crowding", tab_id="pretrade-positioning-tab", id="pretrade-positioning-tab", children=[html.Div(_create_positioning_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="Event Playbooks", tab_id="pretrade-event-playbooks-tab", id="pretrade-event-playbooks-tab", children=[html.Div(_create_event_playbook_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+            dbc.Tab(label="⚡ Order Staging & Blotter Link", tab_id="pretrade-staging-tab", id="pretrade-staging-tab", children=[html.Div(_create_staging_layout(), className="p-3 border border-top-0 rounded-bottom")]),
+        ], id="pretrade-tabs", active_tab="pretrade-positioning-tab")
     ], fluid=True, className="mt-4")
 
 
@@ -198,7 +199,7 @@ def _render_positioning_heatmap_content(currencies=None, df=None):
         if df_disp[col].dtype == float:
             df_disp[col] = df_disp[col].round(2)
         
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=df_disp.to_dict('records'), columns=[
         {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df_disp[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
         for i in df_disp.columns
@@ -339,7 +340,7 @@ def fetch_pos_gamma(n_clicks, ccys):
         for col in df_disp.columns:
             if df_disp[col].dtype == float: df_disp[col] = df_disp[col].round(2)
             
-        table = dash_table.DataTable(
+        table = PerspectiveDataTable(
             data=df_disp.to_dict('records'), columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df_disp[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
             for i in df_disp.columns
@@ -392,7 +393,7 @@ def fetch_ep_summary(n_clicks, event, assets, lb):
         for col in df_disp.columns:
             if df_disp[col].dtype == float: df_disp[col] = df_disp[col].round(2)
             
-        table = dash_table.DataTable(
+        table = PerspectiveDataTable(
             data=df_disp.to_dict('records'), columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df_disp[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
             for i in df_disp.columns
@@ -509,7 +510,7 @@ def fetch_ep_rel(n_clicks, event, yrs):
             })
             
         df = pd.DataFrame(rel_rows)
-        table = dash_table.DataTable(
+        table = PerspectiveDataTable(
             data=df.to_dict('records'), columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
             for i in df.columns

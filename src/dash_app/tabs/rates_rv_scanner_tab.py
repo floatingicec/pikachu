@@ -60,29 +60,29 @@ def _parse_tenor_to_days(t):
         parts = [p for p in t_str.split('Y') if p]
         if len(parts) >= 2:
             try: return float(parts[-1]) * 365.25
-            except: pass
+            except (ValueError, IndexError): pass
     elif 'S' in t_str:
         parts = [p for p in t_str.split('S') if p]
         if len(parts) >= 2:
             try: return float(parts[-1]) * 365.25
-            except: pass
+            except (ValueError, IndexError): pass
     try:
         from src.analytics.curves.tenor_utils import _tenor_to_years
         years = _tenor_to_years(t_str)
         if 0 < years < 100:
             return years * 365.25
-    except:
+    except Exception:
         pass
     
     # Fallback
     if 'Y' in t_str:
         parts = t_str.split('Y')
         try: return float(parts[0]) * 365.25
-        except: pass
+        except (ValueError, IndexError): pass
     elif 'M' in t_str:
         parts = t_str.split('M')
         try: return float(parts[0]) * 30.4375
-        except: pass
+        except (ValueError, IndexError): pass
     return 0.0
 
 @cache.memoize(timeout=300)

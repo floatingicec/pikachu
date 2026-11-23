@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output
 import dash_bootstrap_components as dbc
 import pandas as pd
@@ -213,7 +214,7 @@ def update_airl_table(category):
         
     df = _table_rows(filtered)
     
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=df.to_dict('records'),
         columns=[{"name": i, "id": i, "presentation": "markdown"} if i == "Project" else {"name": i, "id": i} for i in df.columns],
         style_header={'backgroundColor': '#222222', 'color': 'white'},

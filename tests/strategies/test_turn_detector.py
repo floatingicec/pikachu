@@ -346,3 +346,66 @@ class TestConstants:
 
     def test_holiday_calendars_have_data(self):
         assert len(_ALL_HOLIDAYS_FLAT) > 50  # sanity: at least 50 distinct holiday dates across all regions & years
+
+class TestCentralBankAndIntervalTurns:
+    """Tests for central bank meeting turn detection and interval discrete turns."""
+
+    def test_is_central_bank_fomc_default(self):
+        from src.strategies.turn_detector import is_central_bank_meeting
+        import datetime as dt
+        # 2024-01-31 is a confirmed FOMC meeting date
+        assert is_central_bank_meeting(dt.date(2024, 1, 31)) is True
+        # 2024-02-15 is not an FOMC meeting date
+        assert is_central_bank_meeting(dt.date(2024, 2, 15)) is False
+
+    def test_is_central_bank_pair_aware(self):
+        from src.strategies.turn_detector import is_central_bank_meeting
+        import datetime as dt
+        # 2024-01-25 is an ECB meeting date
+        assert is_central_bank_meeting(dt.date(2024, 1, 25), pair="EURUSD") is True
+        assert is_central_bank_meeting(dt.date(2024, 1, 25), pair="USDJPY") is False
+
+    def test_detect_turn_with_central_bank_filter(self):
+        from src.strategies.turn_detector import detect_turn
+        import datetime as dt
+        # 2024-01-31 with Central-Bank filter returns Central-Bank
+        assert detect_turn(dt.date(2024, 1, 31), types=["Central-Bank"]) == "Central-Bank"
+
+    def test_get_turns_in_interval_year_end_and_imm(self):
+        from src.strategies.turn_detector import get_turns_in_interval
+        import datetime as dt
+        turns = get_turns_in_interval(dt.date(2024, 12, 1), dt.date(2025, 1, 15), pair="EURUSD")
+        turn_types = [t["turn_type"] for t in turns]
+        turn_dates = [t["turn_date"] for t in turns]
+        assert "Year-End" in turn_types
+        assert "IMM" in turn_types
+        assert dt.date(2024, 12, 31) in turn_dates
+        assert dt.date(2024, 12, 18) in turn_dates
+
+    def test_get_turns_in_interval_filter_type(self):
+        from src.strategies.turn_detector import get_turns_in_interval
+        import datetime as dt
+        turns = get_turns_in_interval(
+            dt.date(2024, 12, 1), dt.date(2025, 1, 15), pair="EURUSD", types=["Year-End"]
+        )
+        assert len(turns) == 1
+        assert turns[0]["turn_type"] == "Year-End"
+        assert turns[0]["turn_date"] == dt.date(2024, 12, 31)
+        assert turns[0]["turn_days"] == 5
+
+    def test_get_turns_in_interval_central_bank(self):
+        from src.strategies.turn_detector import get_turns_in_interval
+        import datetime as dt
+        # FOMC is on 2024-05-01
+        turns = get_turns_in_interval(
+            dt.date(2024, 4, 25), dt.date(2024, 5, 5), pair="EURUSD", types=["Central-Bank"]
+        )
+        assert len(turns) == 1
+        assert turns[0]["turn_type"] == "Central-Bank"
+        assert turns[0]["turn_date"] == dt.date(2024, 5, 1)
+
+    def test_get_turns_in_interval_empty_when_start_gte_end(self):
+        from src.strategies.turn_detector import get_turns_in_interval
+        import datetime as dt
+        assert get_turns_in_interval(dt.date(2024, 5, 5), dt.date(2024, 5, 5)) == []
+        assert get_turns_in_interval(dt.date(2024, 5, 6), dt.date(2024, 5, 5)) == []

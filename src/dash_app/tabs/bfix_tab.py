@@ -1,5 +1,6 @@
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import pandas as pd
 from datetime import datetime
@@ -9,9 +10,6 @@ from src.pricing.bfix_engine import compute_cfets_parity, load_bfix_from_db, upd
 
 layout = html.Div([
     dbc.Container([
-        html.H2("💹 BFIX Prediction & PBOC Fixing Predictor", className="mb-4 text-primary"),
-        html.P("PBOC USD/CNY Central Parity fixing models and CFETS basket tracker.", className="lead text-muted"),
-        
         dbc.Row([
             # Left Column: Parity Calculator Form
             dbc.Col([
@@ -195,7 +193,7 @@ def load_db_records(n_clicks, date_str):
         })
         
     df = pd.DataFrame(rows)
-    table = dash_table.DataTable(
+    table = PerspectiveDataTable(
         data=df.to_dict('records'),
         columns=[{"name": i, "id": i} for i in df.columns],
         style_header={'backgroundColor': '#222222', 'color': 'white'},

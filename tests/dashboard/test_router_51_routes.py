@@ -66,3 +66,25 @@ def test_restart_modal_imports_and_unc_handling():
     _, kwargs = popen_calls[0]
     assert "cwd" in kwargs
     assert not str(kwargs["cwd"]).startswith("\\\\"), f"cwd should not be a UNC path: {kwargs['cwd']}"
+
+
+def test_display_page_error_boundary_and_404():
+    from src.dash_app.router import display_page
+
+    # 404 test
+    not_found = display_page("/non-existent-route-xyz")
+    assert not_found is not None
+    assert "404" in str(not_found)
+
+    # Error boundary test
+    with patch("importlib.import_module") as mock_import:
+        class BuggyModule:
+            @staticmethod
+            def layout():
+                raise RuntimeError("Simulated crash in layout()")
+
+        mock_import.return_value = BuggyModule()
+        err_div = display_page("/database")
+        assert err_div is not None
+        assert "Service Offline" in str(err_div)
+        assert "Simulated crash in layout()" in str(err_div)

@@ -214,6 +214,10 @@ def normalize_openai_compatible_base_url(base_url: str) -> str:
     # Auto-upgrade public domain HTTP URLs that enforce HTTPS redirects to avoid 301 POST-to-GET 405 errors
     if clean.startswith("http://") and ("rosematcha.cc" in clean or "openai.com" in clean or "deepseek.com" in clean):
         clean = "https://" + clean[7:]
+    if "rosematcha.cc/antigravity/v1" in clean:
+        clean = clean.replace("/antigravity/v1", "/v1")
+    elif "rosematcha.cc/antigravity" in clean:
+        clean = clean.replace("/antigravity", "/v1")
     for suffix in ("/chat/completions", "/models"):
         if clean.endswith(suffix):
             clean = clean[:-len(suffix)]

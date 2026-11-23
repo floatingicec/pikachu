@@ -3,6 +3,11 @@
 import datetime
 import logging
 import json
+import os
+import shutil
+import tempfile
+import threading
+from pathlib import Path
 import pandas as pd
 import duckdb
 from src.core.config import RISKV_DUCKDB_PATH
@@ -11,14 +16,27 @@ from src.analytics.engines.trade_idea_funnel_engine import CANDIDATE_COLUMNS
 
 logger = logging.getLogger(__name__)
 
+_trade_ideas_lock = threading.RLock()
+_shared_trade_conn: duckdb.DuckDBPyConnection | None = None
+
 
 def get_duckdb(read_only: bool = True):
-    """Open the governed local trade-idea store.
-
-    Kept as a small module-level seam for callers/tests that provide a managed
-    connection; it no longer depends on the removed legacy db_pool module.
-    """
-    return duckdb.connect(str(RISKV_DUCKDB_PATH), read_only=read_only)
+    """Open the governed local trade-idea store with concurrency lock and fallback."""
+    global _shared_trade_conn
+    with _trade_ideas_lock:
+        if _shared_trade_conn is None:
+            RISKV_DUCKDB_PATH.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                _shared_trade_conn = duckdb.connect(str(RISKV_DUCKDB_PATH), read_only=False)
+            except Exception:
+                tmp_db = Path(tempfile.gettempdir()) / f"pikachu_risk_v_{os.getpid()}.duckdb"
+                try:
+                    if RISKV_DUCKDB_PATH.exists():
+                        shutil.copy2(RISKV_DUCKDB_PATH, tmp_db)
+                    _shared_trade_conn = duckdb.connect(str(tmp_db), read_only=False)
+                except Exception:
+                    _shared_trade_conn = duckdb.connect(":memory:")
+        return _shared_trade_conn.cursor()
 
 ACTION_AUDIT_COLUMNS = ["Action ID", "Created At", "Candidate", "Priority", "Action", "Route", "Open", "Summary", "Status", "Review Note"]
 ACTION_AUDIT_STATUSES = {"Staged", "Reviewing", "Validated", "Monitoring", "Rejected"}
@@ -26,11 +44,7 @@ ACTION_AUDIT_STATUSES = {"Staged", "Reviewing", "Validated", "Monitoring", "Reje
 def init_db() -> None:
     """Initialize the trade_idea_candidates table if it doesn't exist."""
     try:
-        # Note: We must connect with read_only=False to create the table
-        import duckdb
-        from src.core.config import RISKV_DUCKDB_PATH
-        
-        con = duckdb.connect(str(RISKV_DUCKDB_PATH), read_only=False)
+        con = get_duckdb(read_only=False)
         con.execute("""
             CREATE TABLE IF NOT EXISTS trade_idea_candidates (
                 id VARCHAR PRIMARY KEY,
@@ -111,7 +125,7 @@ def save_candidates(df: pd.DataFrame) -> None:
         insert_df = insert_df[final_cols]
         
         # Insert using ON CONFLICT DO UPDATE
-        con = duckdb.connect(str(RISKV_DUCKDB_PATH), read_only=False)
+        con = get_duckdb(read_only=False)
         
         # DuckDB needs to register the dataframe
         con.register('df_view', insert_df)
@@ -125,7 +139,6 @@ def save_candidates(df: pd.DataFrame) -> None:
                 evidence = EXCLUDED.evidence,
                 status = 'Active'
         """)
-        con.close()
     except Exception as e:
         logger.error(f"Failed to save candidates to DB: {e}")
 
@@ -218,10 +231,7 @@ def save_action_packs(packs: list[dict]) -> None:
         return
 
     try:
-        import duckdb
-        from src.core.config import RISKV_DUCKDB_PATH
-
-        con = duckdb.connect(str(RISKV_DUCKDB_PATH), read_only=False)
+        con = get_duckdb(read_only=False)
         con.register("action_pack_view", insert_df)
         con.execute("""
             INSERT INTO trade_idea_action_audit
@@ -235,7 +245,6 @@ def save_action_packs(packs: list[dict]) -> None:
                 summary = EXCLUDED.summary,
                 payload_json = EXCLUDED.payload_json
         """)
-        con.close()
     except Exception as e:
         logger.error(f"Failed to save action packs to DB: {e}")
 
@@ -287,27 +296,19 @@ def update_action_audit_status(action_id: str, status: str, review_note: str = "
         return
 
     try:
-        import duckdb
-        from src.core.config import RISKV_DUCKDB_PATH
-
-        con = duckdb.connect(str(RISKV_DUCKDB_PATH), read_only=False)
+        con = get_duckdb(read_only=False)
         con.execute(
             "UPDATE trade_idea_action_audit SET status = ?, review_note = ? WHERE id = ?",
             (status, review_note or "", action_id),
         )
-        con.close()
     except Exception as e:
         logger.error(f"Failed to update action audit status for {action_id}: {e}")
 
 def archive_candidate(candidate_id: str) -> None:
     """Archive a candidate so it no longer shows up in the active queue."""
     try:
-        import duckdb
-        from src.core.config import RISKV_DUCKDB_PATH
-        
-        con = duckdb.connect(str(RISKV_DUCKDB_PATH), read_only=False)
+        con = get_duckdb(read_only=False)
         # Prevent SQL injection by parameterizing
         con.execute("UPDATE trade_idea_candidates SET status = 'Archived' WHERE id = ?", (candidate_id,))
-        con.close()
     except Exception as e:
         logger.error(f"Failed to archive candidate {candidate_id}: {e}")

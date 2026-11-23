@@ -2,8 +2,16 @@
 Taylor Rule engine for computing implied policy rates across various countries.
 
 This module provides the TaylorRuleEngine class, which computes the implied
-nominal policy rate for 19 different countries using the classic Taylor Rule
-and its variants.
+nominal policy rate for global economies (including the 19 sovereign countries
+and Eurozone 'EZ') using the classic Taylor Rule and its variants.
+
+Policy Gap Sign Convention (`gap` and `gap_bps`):
+- `gap = round(prescribed_rate - actual_rate, 2)` (percentage points)
+- `gap_bps = round((prescribed_rate - actual_rate) * 100.0, 1)` (basis points)
+- Positive `gap` / `gap_bps` (> 0): Taylor prescribed rate > actual policy rate
+  -> Policy stance is Loose / Accommodative (central bank is behind the curve / needs hikes).
+- Negative `gap` / `gap_bps` (< 0): Taylor prescribed rate < actual policy rate
+  -> Policy stance is Tight / Restrictive (policy rate exceeds prescription / room for cuts).
 """
 
 from __future__ import annotations
@@ -114,22 +122,47 @@ TAYLOR_COUNTRY_CONFIG = {
         'inflation_target': 2.0, 'neutral_real_rate': 1.25, 'region': 'G7',
         'fred_cpi_series': 'CANCPIALLMINMEI', 'fred_gdp_series': 'CANGDPDEFQISMEI', 'fred_policy_rate_series': 'IR3TIB01CAM156N',
     },
+    'EZ': {
+        'name': 'Eurozone', 'cb_name': 'European Central Bank', 'currency': 'EUR',
+        'inflation_target': 2.0, 'neutral_real_rate': 0.50, 'region': 'G10',
+        'is_aggregate': True,
+        'fred_cpi_series': 'CP0000EZ19M086NEST', 'fred_gdp_series': None, 'fred_policy_rate_series': 'ECBDFR',
+    },
 }
+
+COUNTRIES = TAYLOR_COUNTRY_CONFIG
+
 
 class TaylorRuleEngine:
     """
     Taylor Rule engine for computing implied policy rates.
 
+    Policy Gap Sign Convention (`gap` and `gap_bps`):
+    - `gap = round(prescribed_rate - actual_rate, 2)` (percentage points)
+    - `gap_bps = round((prescribed_rate - actual_rate) * 100.0, 1)` (basis points)
+    - Positive gap (> 0): Taylor prescribed rate > actual policy rate -> Monetary stance is Loose / Accommodative.
+    - Negative gap (< 0): Taylor prescribed rate < actual policy rate -> Monetary stance is Tight / Restrictive.
+
     Variants:
     - classic (1993): alpha = 0.5, beta = 0.5
     - modified: alpha = 0.5, beta = 1.0 (more weight on output gap)
     - balanced: alpha = 1.0, beta = 1.0
+    - inertial: rho = 0.8 smoothing on r_prev / neutral anchor
+    - forward_looking: alpha = 0.75, beta = 0.5
+    - open_economy: alpha = 0.5, beta = 0.5 with REER/external adjustment
+    - asymmetric: higher inflation weight (alpha = 1.0) when pi > pi*
     """
 
+    COUNTRIES = TAYLOR_COUNTRY_CONFIG
+
     VARIANTS = {
-        'classic': {'alpha': 0.5, 'beta': 0.5},
-        'modified': {'alpha': 0.5, 'beta': 1.0},
-        'balanced': {'alpha': 1.0, 'beta': 1.0},
+        'classic': {'alpha': 0.5, 'beta': 0.5, 'label': 'Classic (1993)'},
+        'modified': {'alpha': 0.5, 'beta': 1.0, 'label': 'Modified (dovish)'},
+        'balanced': {'alpha': 1.0, 'beta': 1.0, 'label': 'Balanced Approach'},
+        'inertial': {'alpha': 0.5, 'beta': 0.5, 'rho': 0.8, 'label': 'Inertial / Smoothed (ρ=0.8)'},
+        'forward_looking': {'alpha': 0.75, 'beta': 0.5, 'label': 'Forward-Looking (1Y Ahead)'},
+        'open_economy': {'alpha': 0.5, 'beta': 0.5, 'gamma_fx': 0.20, 'label': 'Open-Economy (FX Augmented)'},
+        'asymmetric': {'alpha': 0.5, 'beta': 0.5, 'alpha_high': 1.0, 'beta_down': 0.75, 'label': 'Asymmetric / Loss Aversion'},
     }
 
     STANCE_LABELS = [
@@ -161,6 +194,7 @@ class TaylorRuleEngine:
 
     DEFAULT_TAYLOR_INPUTS = {
         'US': {'inflation': 3.0, 'output_gap': -0.3, 'policy_rate': 3.63, 'region': 'G7'},
+        'EZ': {'inflation': 2.4, 'output_gap': -0.4, 'policy_rate': 3.65, 'region': 'G10'},
         'AU': {'inflation': 3.4, 'output_gap': 0.25, 'policy_rate': 4.36, 'region': 'Asia'},
         'NZ': {'inflation': 3.3, 'output_gap': -0.2, 'policy_rate': 5.25, 'region': 'Asia'},
         'CN': {'inflation': 1.1, 'output_gap': 0.25, 'policy_rate': 1.41, 'region': 'Asia'},
@@ -188,12 +222,13 @@ class TaylorRuleEngine:
         if cache_key in self._latest_input_cache:
             return self._latest_input_cache[cache_key]
 
+        dao_region = region if region in ("G7", "Asia", None) else None
         frame = None
         if self._data_access is not None and hasattr(self._data_access, "datasets"):
             try:
                 res = self._data_access.datasets.load(
                     "macro.taylor.inputs.latest_all",
-                    filters={"region": region},
+                    filters={"region": dao_region},
                 )
                 frame = res.require_usable() if hasattr(res, "require_usable") else getattr(res, "data", res)
             except Exception:
@@ -202,7 +237,7 @@ class TaylorRuleEngine:
         if frame is None or not isinstance(frame, pd.DataFrame) or frame.empty:
             rows = []
             for cc, d in self.DEFAULT_TAYLOR_INPUTS.items():
-                if region is None or d.get("region") == region:
+                if dao_region is None or d.get("region") == dao_region:
                     rows.append({
                         "country_code": cc,
                         "region": d.get("region", "G7"),
@@ -213,7 +248,18 @@ class TaylorRuleEngine:
                         "source": "canonical_default",
                     })
             frame = pd.DataFrame(rows)
-
+        elif "EZ" not in set(frame.get("country_code", [])) and "EZ" in self.DEFAULT_TAYLOR_INPUTS:
+            ez_d = self.DEFAULT_TAYLOR_INPUTS["EZ"]
+            ez_row = pd.DataFrame([{
+                "country_code": "EZ",
+                "region": ez_d.get("region", "G10"),
+                "report_date": pd.Timestamp.now().date(),
+                "inflation": ez_d["inflation"],
+                "output_gap": ez_d["output_gap"],
+                "policy_rate": ez_d["policy_rate"],
+                "source": "canonical_default",
+            }])
+            frame = pd.concat([frame, ez_row], ignore_index=True)
 
         required = {
             "country_code",
@@ -259,6 +305,14 @@ class TaylorRuleEngine:
 
         inputs = self._load_latest_inputs() if inputs is None else inputs
         rows = inputs.loc[inputs["country_code"] == country_code]
+        if rows.empty and country_code in self.DEFAULT_TAYLOR_INPUTS:
+            d = self.DEFAULT_TAYLOR_INPUTS[country_code]
+            return {
+                'inflation': float(d["inflation"]),
+                'output_gap': float(d["output_gap"]),
+                'actual_rate': float(d["policy_rate"]),
+                'data_source': 'canonical_default',
+            }
         if rows.empty:
             raise RuntimeError(
                 f"Canonical Taylor inputs are unavailable for {country_code}"
@@ -275,7 +329,7 @@ class TaylorRuleEngine:
 
     @staticmethod
     def classify_stance(gap: float) -> tuple:
-        """Classify the policy stance based on Taylor gap.
+        """Classify the policy stance based on Taylor gap (Prescribed - Actual, in % pts).
 
         Returns (label, color) tuple.
         """
@@ -284,19 +338,65 @@ class TaylorRuleEngine:
                 return label, color
         return 'Unknown', '#78909c'
 
+    def _evaluate_variant_formula(
+        self,
+        variant: str,
+        r_star: float,
+        pi: float,
+        pi_star: float,
+        y: float,
+        r_prev: Optional[float] = None,
+        reer_gap: Optional[float] = None,
+    ) -> float:
+        """Evaluate the prescribed nominal Taylor policy rate for a specific variant."""
+        if variant not in self.VARIANTS:
+            raise ValueError(f"Unknown variant: {variant}")
+
+        v_cfg = self.VARIANTS[variant]
+        alpha = float(v_cfg['alpha'])
+        beta = float(v_cfg['beta'])
+        inf_gap = pi - pi_star
+
+        if variant == 'asymmetric':
+            alpha_eff = float(v_cfg.get('alpha_high', 1.0)) if pi > pi_star else alpha
+            beta_eff = float(v_cfg.get('beta_down', 0.75)) if y < 0 else beta
+            implied_rate = r_star + pi + alpha_eff * inf_gap + beta_eff * y
+        elif variant == 'open_economy':
+            gamma_fx = float(v_cfg.get('gamma_fx', 0.20))
+            fx_gap = reer_gap if reer_gap is not None else (-0.5 * inf_gap + 0.25 * (r_star - 0.5))
+            implied_rate = r_star + pi + alpha * inf_gap + beta * y + gamma_fx * fx_gap
+        elif variant == 'inertial':
+            rho = float(v_cfg.get('rho', 0.8))
+            target_rate = r_star + pi + alpha * inf_gap + beta * y
+            anchor = float(r_prev) if r_prev is not None else (r_star + pi_star)
+            implied_rate = rho * anchor + (1.0 - rho) * target_rate
+        else:
+            # 'classic', 'modified', 'balanced', 'forward_looking'
+            implied_rate = r_star + pi + alpha * inf_gap + beta * y
+
+        if not self.allow_negative:
+            implied_rate = max(0.0, implied_rate)
+        return float(implied_rate)
+
     def compute_taylor_rate(
         self,
         country_code: str,
         variant: str = 'classic',
         *,
         _inputs: pd.DataFrame | None = None,
+        r_prev: Optional[float] = None,
+        reer_gap: Optional[float] = None,
     ) -> Dict[str, Any]:
         """
         Compute Taylor Rule implied rate for a single country.
 
-        Returns dict with: country, cb_name, taylor_rate, actual_rate, gap,
-        inflation, inflation_target, output_gap, neutral_rate, variant,
-        stance, stance_color, data_source
+        Sign Convention:
+            gap = round(implied_rate - actual_rate, 2)       [percentage points]
+            gap_bps = round((implied_rate - actual_rate)*100, 1) [basis points]
+
+        Returns dict with: country, cb_name, taylor_rate, prescribed_rate,
+        actual_rate, gap, gap_bps, inflation, inflation_target, output_gap,
+        neutral_rate, variant, stance, stance_color, data_source
         """
         if variant not in self.VARIANTS:
             raise ValueError(f"Unknown variant: {variant}")
@@ -306,22 +406,27 @@ class TaylorRuleEngine:
             raise ValueError(f"Unknown country code: {country_code}")
 
         data = self._fetch_country_data(country_code, _inputs)
-        alpha = self.VARIANTS[variant]['alpha']
-        beta = self.VARIANTS[variant]['beta']
 
         pi = data['inflation']
         pi_star = config['inflation_target']
         r_star = config['neutral_real_rate']
         y = data['output_gap']
-
-        # Taylor rule formula: i = r* + pi + alpha * (pi - pi_star) + beta * y
-        implied_rate = r_star + pi + alpha * (pi - pi_star) + beta * y
-
-        if not self.allow_negative:
-            implied_rate = max(0.0, implied_rate)
-
         actual_rate = data['actual_rate']
+
+        # For inertial smoothing, default anchor is neutral nominal rate (r* + pi*) or explicit r_prev
+        anchor_prev = r_prev if r_prev is not None else (r_star + pi_star)
+        implied_rate = self._evaluate_variant_formula(
+            variant=variant,
+            r_star=r_star,
+            pi=pi,
+            pi_star=pi_star,
+            y=y,
+            r_prev=anchor_prev,
+            reer_gap=reer_gap,
+        )
+
         gap = round(implied_rate - actual_rate, 2)
+        gap_bps = round((implied_rate - actual_rate) * 100.0, 1)
         stance, stance_color = self.classify_stance(gap)
 
         return {
@@ -330,8 +435,10 @@ class TaylorRuleEngine:
             'cb_name': config['cb_name'],
             'currency': config['currency'],
             'taylor_rate': round(implied_rate, 2),
+            'prescribed_rate': round(implied_rate, 2),
             'actual_rate': round(actual_rate, 2),
             'gap': gap,
+            'gap_bps': gap_bps,
             'inflation': round(pi, 2),
             'inflation_target': pi_star,
             'output_gap': y,
@@ -342,11 +449,60 @@ class TaylorRuleEngine:
             'data_source': data['data_source'],
         }
 
-    def compute_all_countries(self, variant: str = 'classic', region: Optional[str] = None) -> pd.DataFrame:
+    def compute_prescribed_rate(
+        self,
+        country_code: str = 'US',
+        variant: str = 'classic',
+        *,
+        r_prev: Optional[float] = None,
+        reer_gap: Optional[float] = None,
+        _inputs: pd.DataFrame | None = None,
+    ) -> Dict[str, Any]:
+        """Alias for compute_taylor_rate supporting all Taylor Rule variants."""
+        return self.compute_taylor_rate(
+            country_code=country_code,
+            variant=variant,
+            _inputs=_inputs,
+            r_prev=r_prev,
+            reer_gap=reer_gap,
+        )
+
+    @staticmethod
+    def _matches_region(code: str, config: Dict[str, Any], region: Optional[str], include_aggregates: bool) -> bool:
+        """Evaluate whether a country matches the requested region filter."""
+        if region is None:
+            if not include_aggregates and config.get('is_aggregate', False):
+                return False
+            return True
+
+        reg_upper = region.strip().upper()
+        cfg_region = config.get('region', '')
+
+        if reg_upper == 'ALL':
+            return True
+        if region in ('G7', 'Asia'):
+            return cfg_region == region
+        if reg_upper == 'ASIA':
+            return cfg_region == 'Asia'
+        if reg_upper == 'G10':
+            return cfg_region in ('G7', 'G10') or code in ('AU', 'NZ', 'EZ')
+        if reg_upper == 'EM':
+            return code in ('CN', 'IN', 'ID', 'MY', 'PH', 'TH', 'VN', 'KR', 'TW')
+        return cfg_region.upper() == reg_upper
+
+    def compute_all_countries(
+        self,
+        variant: str = 'classic',
+        region: Optional[str] = None,
+        include_aggregates: bool = False,
+    ) -> pd.DataFrame:
         """
         Compute Taylor Rule for all countries. Returns DataFrame.
-        If region='Asia' or 'G7', filter accordingly.
+        If region='Asia' or 'G7' (or 'ALL', 'G10', 'ASIA', 'EM'), filter accordingly.
         """
+        if variant not in self.VARIANTS:
+            raise ValueError(f"Unknown variant: {variant}")
+
         try:
             inputs = self._load_latest_inputs(region)
         except Exception as exc:
@@ -354,7 +510,7 @@ class TaylorRuleEngine:
             return pd.DataFrame()
         results = []
         for code, config in TAYLOR_COUNTRY_CONFIG.items():
-            if region and config['region'] != region:
+            if not self._matches_region(code, config, region, include_aggregates):
                 continue
             try:
                 res = self.compute_taylor_rate(code, variant, _inputs=inputs)
@@ -364,26 +520,36 @@ class TaylorRuleEngine:
 
         return pd.DataFrame(results)
 
+    def scan_all_countries(
+        self,
+        variant: str = 'classic',
+        region: Optional[str] = None,
+        include_aggregates: bool = True,
+    ) -> pd.DataFrame:
+        """Scan all configured economies (including Eurozone 'EZ' by default)."""
+        return self.compute_all_countries(
+            variant=variant,
+            region=region,
+            include_aggregates=include_aggregates,
+        )
+
     def compare_variants(self, country_code: str) -> pd.DataFrame:
         """Compare all Taylor Rule variants for a single country.
 
         Returns DataFrame with columns: variant, label, taylor_rate,
-        actual_rate, gap, stance.
+        prescribed_rate, actual_rate, gap, gap_bps, stance.
         """
-        variant_labels = {
-            'classic': 'Classic (1993)',
-            'modified': 'Modified (dovish)',
-            'balanced': 'Balanced Approach',
-        }
         rows = []
-        for v_key, v_label in variant_labels.items():
+        for v_key, v_cfg in self.VARIANTS.items():
             res = self.compute_taylor_rate(country_code, v_key)
             rows.append({
                 'variant': v_key,
-                'label': v_label,
+                'label': v_cfg.get('label', v_key),
                 'taylor_rate': res['taylor_rate'],
+                'prescribed_rate': res['prescribed_rate'],
                 'actual_rate': res['actual_rate'],
                 'gap': res['gap'],
+                'gap_bps': res['gap_bps'],
                 'stance': res['stance'],
             })
         return pd.DataFrame(rows)
@@ -391,9 +557,12 @@ class TaylorRuleEngine:
     def get_historical_taylor(self, country_code: str, years: int = 5, variant: str = 'classic') -> pd.DataFrame:
         """
         Return monthly time series of Taylor rate vs actual rate.
-        Only works for countries with FRED data.
-        Returns DataFrame with columns: date, taylor_rate, actual_rate, gap
+        Supports all TaylorRuleEngine.VARIANTS.
+        Returns DataFrame with columns: date, taylor_rate, actual_rate, gap, gap_bps, inflation, output_gap
         """
+        if variant not in self.VARIANTS:
+            raise ValueError(f"Unknown variant: {variant}")
+
         config = TAYLOR_COUNTRY_CONFIG.get(country_code)
         if not config:
             raise ValueError(f"Unknown country code: {country_code}")
@@ -434,62 +603,83 @@ class TaylorRuleEngine:
         df = df.dropna(
             subset=["date", "inflation", "output_gap", "actual_rate"]
         ).set_index("date").sort_index()
-        
-        alpha = self.VARIANTS[variant]['alpha']
-        beta = self.VARIANTS[variant]['beta']
+
         pi_star = config['inflation_target']
         r_star = config['neutral_real_rate']
-        
-        df['taylor_rate'] = r_star + df['inflation'] + alpha * (df['inflation'] - pi_star) + beta * df['output_gap']
-        if not self.allow_negative:
-            df['taylor_rate'] = df['taylor_rate'].clip(lower=0.0)
+        prev_rates = df['actual_rate'].shift(1).fillna(r_star + pi_star)
+
+        taylor_vals = []
+        for idx, row in df.iterrows():
+            val = self._evaluate_variant_formula(
+                variant=variant,
+                r_star=r_star,
+                pi=float(row['inflation']),
+                pi_star=pi_star,
+                y=float(row['output_gap']),
+                r_prev=float(prev_rates.loc[idx]),
+            )
+            taylor_vals.append(val)
+
+        df['taylor_rate'] = taylor_vals
         df['gap'] = df['taylor_rate'] - df['actual_rate']
-        
+        df['gap_bps'] = df['gap'] * 100.0
+
         return df[
-            ["taylor_rate", "actual_rate", "gap", "inflation", "output_gap"]
+            ["taylor_rate", "actual_rate", "gap", "gap_bps", "inflation", "output_gap"]
         ].reset_index()
 
     def sensitivity_analysis(self, country_code: str, variant: str = 'classic') -> pd.DataFrame:
         """
         Compute sensitivity of Taylor rate to parameter changes.
         Varies r* by ±50bps and π* by ±100bps.
-        Returns DataFrame with: parameter, change, taylor_rate, gap
+        Returns DataFrame with: parameter, change, taylor_rate, gap, gap_bps
         """
-        base_res = self.compute_taylor_rate(country_code, variant)
+        if variant not in self.VARIANTS:
+            raise ValueError(f"Unknown variant: {variant}")
+
         config = TAYLOR_COUNTRY_CONFIG[country_code]
         data = self._fetch_country_data(country_code)
-        
-        alpha = self.VARIANTS[variant]['alpha']
-        beta = self.VARIANTS[variant]['beta']
+
         pi = data['inflation']
         y = data['output_gap']
         actual_rate = data['actual_rate']
-        
+
         scenarios = [
             ('neutral_real_rate', -0.5),
             ('neutral_real_rate', +0.5),
             ('inflation_target', -1.0),
-            ('inflation_target', +1.0)
+            ('inflation_target', +1.0),
         ]
-        
+
         results = []
         for param, change in scenarios:
             r_star = config['neutral_real_rate']
             pi_star = config['inflation_target']
-            
+
             if param == 'neutral_real_rate':
                 r_star += change
             elif param == 'inflation_target':
                 pi_star += change
-                
-            implied_rate = r_star + pi + alpha * (pi - pi_star) + beta * y
+
+            implied_rate = self._evaluate_variant_formula(
+                variant=variant,
+                r_star=r_star,
+                pi=pi,
+                pi_star=pi_star,
+                y=y,
+            )
             implied_rate = max(0.0, implied_rate)
-            
+
             results.append({
                 'parameter': param,
                 'change': change,
                 'taylor_rate': round(implied_rate, 2),
-                'gap': round(implied_rate - actual_rate, 2)
+                'gap': round(implied_rate - actual_rate, 2),
+                'gap_bps': round((implied_rate - actual_rate) * 100.0, 1),
             })
-            
+
         return pd.DataFrame(results)
+
+
+DEFAULT_TAYLOR_INPUTS = TaylorRuleEngine.DEFAULT_TAYLOR_INPUTS
+

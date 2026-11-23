@@ -38,8 +38,8 @@ class PortalRuleConfig:
     name: str = ""
     login_url: str = ""
     research_url: str = ""
-    min_download_interval_sec: float = 20.0
-    max_download_interval_sec: float = 120.0
+    min_download_interval_sec: float = 35.0
+    max_download_interval_sec: float = 180.0
     categories: List[str] = field(default_factory=list)
     author_watchlist: List[str] = field(default_factory=list)
     keyword_watchlist: List[str] = field(default_factory=list)
@@ -57,8 +57,8 @@ class PortalRuleConfig:
             name=str(data.get("name", default_name)),
             login_url=str(data.get("login_url", "")),
             research_url=str(data.get("research_url", "")),
-            min_download_interval_sec=float(data.get("min_download_interval_sec", 20.0)),
-            max_download_interval_sec=float(data.get("max_download_interval_sec", 120.0)),
+            min_download_interval_sec=float(data.get("min_download_interval_sec", 35.0)),
+            max_download_interval_sec=float(data.get("max_download_interval_sec", 180.0)),
             categories=list(data.get("categories") or []),
             author_watchlist=list(data.get("author_watchlist") or []),
             keyword_watchlist=list(data.get("keyword_watchlist") or []),

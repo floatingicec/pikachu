@@ -119,3 +119,62 @@ def test_india_rates_tab_renders_populated_data(monkeypatch):
     rendered_str = str(view)
     assert "6.620%" in rendered_str or "6.62%" in rendered_str
     assert "UPPER_CORRIDOR_TIGHT" in rendered_str or "DEFICIT" in rendered_str
+
+def test_liquidity_elasticity_model_fit():
+    eng = INRLiquidityEngine()
+    # Test with insufficient data (< 5 points)
+    sparse_data = [{"net_liquidity_lakh_cr": -0.5, "wacr": 6.55, "repo_rate": 6.50}]
+    assert eng.fit_liquidity_elasticity_model(sparse_data) == {}
+
+    # Test with valid historical data
+    hist = [
+        {"net_liquidity_lakh_cr": -1.5, "wacr": 6.70, "repo_rate": 6.50},
+        {"net_liquidity_lakh_cr": -1.0, "wacr": 6.64, "repo_rate": 6.50},
+        {"net_liquidity_lakh_cr": -0.5, "wacr": 6.58, "repo_rate": 6.50},
+        {"net_liquidity_lakh_cr": 0.0, "wacr": 6.51, "repo_rate": 6.50},
+        {"net_liquidity_lakh_cr": 0.5, "wacr": 6.46, "repo_rate": 6.50},
+        {"net_liquidity_lakh_cr": 1.0, "wacr": 6.42, "repo_rate": 6.50},
+        {"net_liquidity_lakh_cr": 1.5, "wacr": 6.38, "repo_rate": 6.50},
+    ]
+    model = eng.fit_liquidity_elasticity_model(hist)
+    assert "alpha_bps" in model
+    assert "beta_deficit_bps_per_lakh_cr" in model
+    assert "beta_surplus_bps_per_lakh_cr" in model
+    assert "r_squared" in model
+    assert model["beta_deficit_bps_per_lakh_cr"] < 0
+
+
+
+def test_s_curve_and_treps_discount_figures():
+    from src.dash_app.tabs.india_rates_tab import (
+        _build_s_curve_figure,
+        _build_treps_discount_figure,
+        _build_research_reference_card,
+    )
+    import pandas as pd
+
+    # Empty data should return valid go.Figure without crashing
+    fig_empty_s = _build_s_curve_figure(pd.DataFrame(), {})
+    assert fig_empty_s is not None
+    assert 'No Data' in str(fig_empty_s.layout.annotations or '')
+
+    fig_empty_t = _build_treps_discount_figure(pd.DataFrame())
+    assert fig_empty_t is not None
+    assert 'No Data' in str(fig_empty_t.layout.annotations or '')
+
+    # Populated data
+    df = pd.DataFrame([
+        {'date': '2025-01-01', 'net_liquidity_lakh_cr': -1.0, 'wacr_spread_to_repo_bps': 15.0, 'treps_rate': 6.20, 'sdf_floor': 6.25},
+        {'date': '2025-01-02', 'net_liquidity_lakh_cr': 0.5, 'wacr_spread_to_repo_bps': -5.0, 'treps_rate': 6.28, 'sdf_floor': 6.25},
+    ])
+    model = {'alpha_bps': 0.5, 'beta_deficit_bps_per_lakh_cr': -12.0, 'beta_surplus_bps_per_lakh_cr': -6.0, 'r_squared': 0.95}
+
+    fig_s = _build_s_curve_figure(df, model)
+    assert len(fig_s.data) >= 1
+
+    fig_t = _build_treps_discount_figure(df)
+    assert len(fig_t.data) >= 1
+
+    card = _build_research_reference_card()
+    assert card is not None
+    assert 'Patra' in str(card)

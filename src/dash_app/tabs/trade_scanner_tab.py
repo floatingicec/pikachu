@@ -1,3 +1,4 @@
+from src.dash_app.components.perspective_grid import PerspectiveDataTable
 
 def _safe_data(res):
     import pandas as pd
@@ -47,8 +48,6 @@ def layout():
     except Exception:
         initial_trades = None
     return dbc.Container([
-        html.H2('📡 Trade Ideas Scanner', className='mb-4 text-primary'),
-        html.P('Aggregated trade ideas generated across all models with dynamic confidence scoring.', className='lead text-muted'),
         dbc.Button('Scan for Trades', id='ts-scan-btn', color='primary', className='mb-4'),
         dcc.Loading(html.Div(children=initial_trades, id='ts-output'))
     ], fluid=True, className='mt-4')
@@ -114,7 +113,7 @@ def compute_trade_scanner(n_clicks, master_ticker_input, global_data):
                 return html.Div(f'No active trade candidates found for {clean_ticker}.', className='text-warning')
         df_res['Total Conviction'] = df_res['Conviction Base'].apply(lambda x: min(100, max(0, x)))
         df_res = df_res.sort_values('Total Conviction', ascending=False).round(4)
-        table = dash_table.DataTable(data=df_res.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df_res.columns], style_table={'overflowX': 'auto', 'maxHeight': '600px', 'overflowY': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}, sort_action='native', filter_action='native', style_data_conditional=[{'if': {'filter_query': '{Total Conviction} > 80', 'column_id': 'Total Conviction'}, 'color': '#00c853', 'fontWeight': 'bold'}, {'if': {'filter_query': '{Total Conviction} < 30', 'column_id': 'Total Conviction'}, 'color': '#ff1744', 'fontWeight': 'bold'}, {'if': {'filter_query': '{Direction} = "Long"', 'column_id': 'Direction'}, 'color': '#00c853'}, {'if': {'filter_query': '{Direction} = "Short"', 'column_id': 'Direction'}, 'color': '#ff1744'}, {'if': {'filter_query': '{Direction} = "Sell"', 'column_id': 'Direction'}, 'color': '#ff1744'}, {'if': {'filter_query': '{Direction} = "Buy"', 'column_id': 'Direction'}, 'color': '#00c853'}])
+        table = PerspectiveDataTable(data=df_res.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df_res.columns], style_table={'overflowX': 'auto', 'maxHeight': '600px', 'overflowY': 'auto'}, style_cell={'textAlign': 'left'}, style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'}, style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}, sort_action='native', filter_action='native', style_data_conditional=[{'if': {'filter_query': '{Total Conviction} > 80', 'column_id': 'Total Conviction'}, 'color': '#00c853', 'fontWeight': 'bold'}, {'if': {'filter_query': '{Total Conviction} < 30', 'column_id': 'Total Conviction'}, 'color': '#ff1744', 'fontWeight': 'bold'}, {'if': {'filter_query': '{Direction} = "Long"', 'column_id': 'Direction'}, 'color': '#00c853'}, {'if': {'filter_query': '{Direction} = "Short"', 'column_id': 'Direction'}, 'color': '#ff1744'}, {'if': {'filter_query': '{Direction} = "Sell"', 'column_id': 'Direction'}, 'color': '#ff1744'}, {'if': {'filter_query': '{Direction} = "Buy"', 'column_id': 'Direction'}, 'color': '#00c853'}])
         children = []
         if excluded_incomplete:
             children.append(dbc.Alert(f'{excluded_incomplete} record(s) were excluded because confidence or carry metrics were missing.', color='warning'))

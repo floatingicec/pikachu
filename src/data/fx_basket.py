@@ -77,18 +77,36 @@ class FXBasket:
     def get_index(self, days: int = 365, force_refresh: bool = False) -> pd.Series:
         """
         Compute the historical index level of the basket.
-        Uses the CFETS-style normalized weighted methodology.
+        Uses the CFETS-style normalized weighted methodology via UnifiedDAO.
         """
+        from datetime import date, timedelta
+        from src.data import unified_dao
+        from src.data.access.types import AccessPolicy
+
         symbols = [self._get_bloomberg_symbol(c) for c in self._currencies]
-        
-        # Fetch prices concurrently from the DataHub
-        price_data = hub.get_bulk(symbols, days=days, field="OHLC", force_bbg=force_refresh)
-        
-        df_prices = pd.DataFrame()
-        for ccy in self._currencies:
-            sym = self._get_bloomberg_symbol(ccy)
-            if sym in price_data and not price_data[sym].empty:
-                df_prices[ccy] = price_data[sym]["close_price"]
+        start_d = date.today() - timedelta(days=days)
+        try:
+            res = unified_dao.market.history(
+                symbols=tuple(symbols),
+                start=start_d,
+                end=date.today(),
+                fields=("close_price",),
+                policy=AccessPolicy.ANALYSIS,
+            )
+            raw = getattr(res, "data", None)
+            df_prices = pd.DataFrame()
+            if raw is not None and not raw.empty:
+                if {"trade_date", "symbol", "close_price"}.issubset(raw.columns):
+                    piv = raw.pivot(index="trade_date", columns="symbol", values="close_price")
+                else:
+                    piv = raw.copy()
+                for ccy in self._currencies:
+                    sym = self._get_bloomberg_symbol(ccy)
+                    if sym in piv.columns:
+                        df_prices[ccy] = piv[sym]
+        except Exception as exc:
+            logger.warning(f"Basket {self.name}: DAO query failed: {exc}")
+            df_prices = pd.DataFrame()
                 
         if df_prices.empty:
             logger.warning(f"Basket {self.name}: No price data retrieved.")
@@ -128,10 +146,14 @@ class FXBasket:
         """
         Compute the historical implied carry of the basket in basis points (BPS).
         """
-        # Load carry data from DuckDB (fx_carry_analysis)
-        carry_df = load_fx_carry_duckdb(lookback_days=lookback_days)
-        if carry_df.empty:
-            logger.warning("No carry data found.")
+        from src.data import unified_dao
+
+        try:
+            res = unified_dao.datasets.load("analytics.fx_carry.latest")
+            carry_df = getattr(res, "data", None)
+            if carry_df is None or carry_df.empty:
+                return pd.Series(dtype=float, name=f"{self.name}_Carry_BPS")
+        except Exception:
             return pd.Series(dtype=float, name=f"{self.name}_Carry_BPS")
             
         pivot_carry = carry_df.pivot(index='analysis_date', columns='pair', values='carry_bps')

@@ -669,6 +669,21 @@ if __name__ == "__main__":
     asyncio.run(verify_platform())
 ```
 
+
+### 8.4 Data Ingestion & Live Freshness Badge Verification Contract
+To ensure the Data Ingestion & Pipeline Hub (/data-ingestion) accurately reflects real-time database state without rendering static fallback artifacts (🔴 STALE / DELAYED (As-Of: Unknown)):
+
+1. **Dynamic Container Contract**:
+   The top freshness badge must reside within an identifiable Dash container html.Div(id='dp-pipeline-freshness-container', ...) rather than an anonymous static wrapper.
+2. **Dynamic Ingestion Callback Binding**:
+   The badge container must be registered as an Output('dp-pipeline-freshness-container', 'children') in 
+efresh_readiness_badges:
+   - Runs with prevent_initial_call=False on page load and on the 30-second interval timer.
+   - Probes the underlying table row count using unified_dao.admin.row_count('pikachu_v2', 'daily_prices').
+   - Renders a live DataResult(data=row_count, status=DataStatus.VALID, as_of=datetime.date.today(), source='pikachu_v2.daily_prices') when active records exist.
+3. **Execution Verification**:
+   Verify via curl or browser test that navigating to /data-ingestion renders 🟢 LIVE / FRESH with valid As-Of timestamps.
+
 ### 8.3 Zero-Mock Compliance Check
 Run this static analysis one-liner to verify that no synthetic mock data fallbacks were introduced:
 
