@@ -9,7 +9,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.backtest.matrix.fx_spot_runner import run_fx_spot_matrix
+from src.backtest.matrix.fx_spot_runner import (
+    _compute_raw_position,
+    _resolve_carry_series,
+    _simulate_cohort_trade,
+    run_fx_spot_matrix,
+)
 from src.backtest.matrix.types import FXPairDataset, MatrixConfig
 
 
@@ -17,11 +22,12 @@ def test_fx_spot_runner_computes_exact_spot_plus_carry_less_tc():
     idx = pd.bdate_range("2025-01-01", periods=40)
     # Deterministic +1% per 5 business days with +5% annualized carry diff
     spot = pd.Series(1.0 * (1.01 ** (np.arange(40) / 5.0)), index=idx)
-    carry = pd.Series(0.05, index=idx)  # rf - rd = +5% ann
+    # types.py: carry_diff = rd - rf = 0.02 - 0.07 = -0.05. Long spot earns rf - rd = +5% ann.
+    carry_diff = pd.Series(-0.05, index=idx)
     ds = FXPairDataset(
         pair="EURUSD",
         spot=spot,
-        carry_diff=carry,
+        carry_diff=carry_diff,
         rd=pd.Series(0.02, index=idx),
         rf=pd.Series(0.07, index=idx),
         vols={},
@@ -45,13 +51,11 @@ def test_fx_spot_runner_computes_exact_spot_plus_carry_less_tc():
 
 def test_fx_spot_runner_evaluates_all_five_strategies():
     idx = pd.bdate_range("2025-01-01", periods=45)
-    # Spot trending upward +1% every 5 bars, carry positive +5%
     spot = pd.Series(1.0 * (1.01 ** (np.arange(45) / 5.0)), index=idx)
-    carry = pd.Series(0.05, index=idx)
     ds = FXPairDataset(
         pair="EURUSD",
         spot=spot,
-        carry_diff=carry,
+        carry_diff=pd.Series(-0.05, index=idx),  # types.py: carry_diff = rd - rf = -0.05
         rd=pd.Series(0.02, index=idx),
         rf=pd.Series(0.07, index=idx),
         vols={},
@@ -80,30 +84,23 @@ def test_fx_spot_runner_evaluates_all_five_strategies():
     for strat_name, expected_dir in expected_strats.items():
         assert strat_map[strat_name].direction == expected_dir
         assert strat_map[strat_name].row_id in details
-        ledger = details[strat_map[strat_name].row_id].trade_ledger
-        assert isinstance(ledger, pd.DataFrame)
+        assert isinstance(details[strat_map[strat_name].row_id].trade_ledger, pd.DataFrame)
 
-    short_row = strat_map["Short Spot+Carry"]
-    assert short_row.native_mean_trade_pnl < -1.0
-    assert short_row.hit_rate_pct == 0.0
-
-    # TSMOM on rising spot should be Long and match Long Spot+Carry performance
-    tsmom_row = strat_map["TSMOM"]
-    assert tsmom_row.native_mean_trade_pnl > 1.0
-
-    # Carry Direction on positive carry should also go Long
-    carry_dir_row = strat_map["Carry Direction"]
-    assert carry_dir_row.native_mean_trade_pnl > 1.0
+    assert strat_map["Short Spot+Carry"].native_mean_trade_pnl < -1.0
+    assert strat_map["Short Spot+Carry"].hit_rate_pct == 0.0
+    assert strat_map["TSMOM"].native_mean_trade_pnl > 1.0
+    assert strat_map["Carry Direction"].native_mean_trade_pnl > 1.0
 
 
 def test_fx_spot_runner_overlapping_sampling_mode():
     idx = pd.bdate_range("2025-01-01", periods=30)
     spot = pd.Series(1.0 * (1.01 ** (np.arange(30) / 5.0)), index=idx)
-    carry = pd.Series(0.04, index=idx)
+    # types.py: carry_diff = rd - rf = 0.02 - 0.06 = -0.04 (rf - rd = +0.04)
+    carry_diff = pd.Series(-0.04, index=idx)
     ds = FXPairDataset(
         pair="EURUSD",
         spot=spot,
-        carry_diff=carry,
+        carry_diff=carry_diff,
         rd=pd.Series(0.02, index=idx),
         rf=pd.Series(0.06, index=idx),
         vols={},
@@ -255,11 +252,11 @@ def test_fx_spot_runner_uses_atm_vol_or_realized_vol_for_hmm():
     idx = pd.bdate_range("2024-01-01", periods=120)
     spot = pd.Series(100.0 * np.exp(np.cumsum(np.full(120, 0.001))), index=idx)
     atm_vol = pd.Series(12.0, index=idx)
-    # Case 1: 1M ATM vol provided
+    # Case 1: 1M ATM vol provided, rf - rd = 0.03 - 0.01 = +0.02
     ds_with_vol = FXPairDataset(
         pair="EURUSD",
         spot=spot,
-        carry_diff=pd.Series(0.02, index=idx),
+        carry_diff=pd.Series(-0.02, index=idx),
         rd=pd.Series(0.01, index=idx),
         rf=pd.Series(0.03, index=idx),
         vols={"1M": {"ATM": atm_vol}},
@@ -283,7 +280,7 @@ def test_fx_spot_runner_uses_atm_vol_or_realized_vol_for_hmm():
     ds_no_vol = FXPairDataset(
         pair="EURUSD",
         spot=spot,
-        carry_diff=pd.Series(0.02, index=idx),
+        carry_diff=pd.Series(-0.02, index=idx),
         rd=pd.Series(0.01, index=idx),
         rf=pd.Series(0.03, index=idx),
         vols={},
@@ -333,10 +330,11 @@ def test_fx_spot_runner_3m_horizon_and_json_safety():
 
     idx = pd.bdate_range("2024-01-01", periods=150)
     spot = pd.Series(1.0 * (1.0005 ** np.arange(150)), index=idx)
+    # rf - rd = 0.05 - 0.02 = +0.03 -> carry_diff = rd - rf = -0.03
     ds = FXPairDataset(
         pair="EURUSD",
         spot=spot,
-        carry_diff=pd.Series(0.03, index=idx),
+        carry_diff=pd.Series(-0.03, index=idx),
         rd=pd.Series(0.02, index=idx),
         rf=pd.Series(0.05, index=idx),
         vols={},
@@ -358,4 +356,157 @@ def test_fx_spot_runner_3m_horizon_and_json_safety():
         assert json_str is not None
         assert r.window == "3M"
         assert r.row_id in details
+
+
+def test_fx_spot_runner_carry_direction_rf_greater_than_rd():
+    """Verify that when rf > rd, long spot earns positive carry and Carry Direction enters Long."""
+    idx = pd.bdate_range("2025-01-01", periods=30)
+    spot = pd.Series(100.0, index=idx)  # flat spot to isolate carry PnL
+    ds_high_base = FXPairDataset(
+        pair="MXNUSD",
+        spot=spot,
+        carry_diff=pd.Series(-0.05, index=idx),  # types.py: carry_diff = rd - rf = -0.05
+        rd=pd.Series(0.02, index=idx),
+        rf=pd.Series(0.07, index=idx),
+        vols={},
+        data_status="VALID",
+        data_provenance="DAO Spot",
+    )
+    cfg = MatrixConfig(
+        start_date=idx[0].date(),
+        end_date=idx[-1].date(),
+        fx_pairs=["MXNUSD"],
+        windows=["1W"],
+        spot_tc_bps=0.0,
+    )
+    rows, details = run_fx_spot_matrix(ds_high_base, cfg)
+    carry_dir = next(r for r in rows if r.strategy == "Carry Direction")
+    assert carry_dir.direction == "Dynamic"
+    assert carry_dir.native_mean_trade_pnl > 0.0
+    ledger = details[carry_dir.row_id].trade_ledger
+    assert (ledger["carry_theta_pnl"] > 0.0).all()
+    assert next(r for r in rows if r.strategy == "Long Spot+Carry").native_mean_trade_pnl > 0.0
+    assert next(r for r in rows if r.strategy == "Short Spot+Carry").native_mean_trade_pnl < 0.0
+
+
+def test_fx_spot_runner_carry_direction_rf_less_than_rd_and_diff_only():
+    """Verify that when rf < rd or carry_diff alone is given, carry sign follows types.py."""
+    idx = pd.bdate_range("2025-01-01", periods=30)
+    spot = pd.Series(100.0, index=idx)
+    ds_low_base = FXPairDataset(
+        pair="USDJPY",
+        spot=spot,
+        carry_diff=pd.Series(0.04, index=idx),  # rd - rf = +0.04 -> long earns -0.04
+        rd=pd.Series(0.05, index=idx),
+        rf=pd.Series(0.01, index=idx),
+        vols={},
+        data_status="VALID",
+        data_provenance="DAO Spot",
+    )
+    cfg = MatrixConfig(
+        start_date=idx[0].date(),
+        end_date=idx[-1].date(),
+        fx_pairs=["USDJPY"],
+        windows=["1W"],
+        spot_tc_bps=0.0,
+    )
+    rows, details = run_fx_spot_matrix(ds_low_base, cfg)
+    carry_dir = next(r for r in rows if r.strategy == "Carry Direction")
+    assert carry_dir.native_mean_trade_pnl > 0.0  # Short position earns carry
+    ledger = details[carry_dir.row_id].trade_ledger
+    assert (ledger["carry_theta_pnl"] > 0.0).all()
+
+    # When rd/rf are absent, -carry_diff is used
+    ds_diff_only = FXPairDataset(
+        pair="EURUSD",
+        spot=spot,
+        carry_diff=pd.Series(-0.05, index=idx),
+        vols={},
+        data_status="VALID",
+        data_provenance="DAO Spot",
+    )
+    assert np.allclose(_resolve_carry_series(ds_diff_only, idx).to_numpy(), 0.05)
+
+
+def test_fx_spot_runner_tsmom_warmup_returns_zero():
+    """Verify that TSMOM returns 0.0 (no trade) during the warmup window."""
+    idx = pd.bdate_range("2025-01-01", periods=100)
+    # Monotonically increasing spot
+    spot = pd.Series(np.arange(100, 200, dtype=float), index=idx)
+    carry = pd.Series(0.0, index=idx)
+
+    # For 1W (H=5 < 60), lookback is 20
+    for t0 in range(20):
+        pos = _compute_raw_position("TSMOM", t0, 5, spot, carry)
+        assert pos == 0.0, f"Expected 0.0 at warmup t0={t0}, got {pos}"
+    assert _compute_raw_position("TSMOM", 20, 5, spot, carry) == 1.0
+
+    # For 3M (H=60 >= 60), lookback is 60
+    for t0 in range(60):
+        pos = _compute_raw_position("TSMOM", t0, 60, spot, carry)
+        assert pos == 0.0, f"Expected 0.0 at warmup t0={t0}, got {pos}"
+    assert _compute_raw_position("TSMOM", 60, 60, spot, carry) == 1.0
+
+
+def test_fx_spot_runner_skew_and_fly_signal_gating():
+    """Verify that run_fx_spot_matrix correctly passes skew/fly series into signal map."""
+    idx = pd.bdate_range("2024-01-01", periods=60)
+    spot = pd.Series(100.0, index=idx)
+    # Trending 25R skew series
+    skew = pd.Series(np.linspace(-2.0, 2.0, 60), index=idx)
+    fly = pd.Series(np.linspace(0.5, 1.5, 60), index=idx)
+    ds = FXPairDataset(
+        pair="EURUSD",
+        spot=spot,
+        carry_diff=pd.Series(0.0, index=idx),
+        rd=pd.Series(0.02, index=idx),
+        rf=pd.Series(0.02, index=idx),
+        vols={"1M": {"ATM": pd.Series(10.0, index=idx), "25R": skew, "25B": fly}},
+        data_status="VALID",
+        data_provenance="Full 3-Pt Smile",
+    )
+    # Signal mode with skew_z
+    cfg_skew = MatrixConfig(
+        start_date=idx[0].date(),
+        end_date=idx[-1].date(),
+        fx_pairs=["EURUSD"],
+        windows=["1W"],
+        entry_mode="signal",
+        signal_name="skew_z",
+        signal_threshold=0.0,
+    )
+    rows_skew, _ = run_fx_spot_matrix(ds, cfg_skew)
+    assert len(rows_skew) == 5
+    for r in rows_skew:
+        assert r.data_status == "VALID"
+
+    # Signal mode with fly_z
+    cfg_fly = MatrixConfig(
+        start_date=idx[0].date(),
+        end_date=idx[-1].date(),
+        fx_pairs=["EURUSD"],
+        windows=["1W"],
+        entry_mode="signal",
+        signal_name="fly_z",
+        signal_threshold=0.0,
+    )
+    rows_fly, _ = run_fx_spot_matrix(ds, cfg_fly)
+    assert len(rows_fly) == 5
+    for r in rows_fly:
+        assert r.data_status == "VALID"
+
+
+def test_fx_spot_runner_zero_division_guard():
+    """Verify defensive handling of zero or negative spot values in trade simulations."""
+    idx = pd.bdate_range("2025-01-01", periods=10)
+    spot_zero = pd.Series([0.0] * 10, index=idx)
+    carry = pd.Series(0.0, index=idx)
+    vol = pd.Series(10.0, index=idx)
+    regimes = pd.Series(["Normal"] * 10, index=idx)
+
+    # _simulate_cohort_trade should return 0.0 gross_pnl when s_entry <= 0.0
+    rec = _simulate_cohort_trade(0, 5, 1.0, spot_zero, carry, vol, regimes, 0.0)
+    assert rec["gross_pnl"] == 0.0
+    assert not math.isnan(rec["net_pnl"])
+
 

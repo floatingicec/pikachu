@@ -57,15 +57,16 @@ def _resolve_tc_pct(pair: str, is_em: bool, config: MatrixConfig) -> float:
 
 def _resolve_carry_series(pair_ds: FXPairDataset, idx: pd.Index) -> pd.Series:
     """Resolve decimal annualized carry series (positive = long earns carry)."""
-    if pair_ds.carry_diff is not None and not pair_ds.carry_diff.dropna().empty:
-        return pair_ds.carry_diff.reindex(idx).ffill().bfill().fillna(0.0)
     if (
         pair_ds.rf is not None
         and pair_ds.rd is not None
         and not pair_ds.rf.dropna().empty
         and not pair_ds.rd.dropna().empty
     ):
-        return (pair_ds.rf - pair_ds.rd).reindex(idx).ffill().bfill().fillna(0.0)
+        return (pair_ds.rf - pair_ds.rd).reindex(idx).ffill().fillna(0.0)
+    if pair_ds.carry_diff is not None and not pair_ds.carry_diff.dropna().empty:
+        # types.py: carry_diff = rd - rf. Long spot earns rf - rd = -carry_diff.
+        return (-pair_ds.carry_diff).reindex(idx).ffill().fillna(0.0)
     return pd.Series(0.0, index=idx, dtype=float)
 
 
@@ -74,11 +75,11 @@ def _resolve_vol_series(pair_ds: FXPairDataset, spot: pd.Series) -> pd.Series:
     if "1M" in pair_ds.vols and "ATM" in pair_ds.vols["1M"]:
         atm = pair_ds.vols["1M"]["ATM"]
         if atm is not None and not atm.dropna().empty:
-            return atm.reindex(spot.index).ffill().bfill().fillna(10.0)
+            return atm.reindex(spot.index).ffill().fillna(10.0)
     pos_spot = spot.where(spot > 0.0)
     log_ret = np.log(pos_spot / pos_spot.shift(1))
     rv = log_ret.rolling(window=20, min_periods=2).std(ddof=1) * math.sqrt(252.0) * 100.0
-    return rv.bfill().fillna(10.0)
+    return rv.ffill().fillna(10.0)
 
 
 def _compute_raw_position(strat: str, t0: int, horizon: int, spot: pd.Series, carry: pd.Series) -> float:
@@ -90,9 +91,11 @@ def _compute_raw_position(strat: str, t0: int, horizon: int, spot: pd.Series, ca
     if strat == "TSMOM":
         lookback = 60 if horizon >= 60 else 20
         if t0 < lookback:
-            ret = (spot.iloc[t0] / spot.iloc[0] - 1.0) if t0 > 0 else 0.0
-        else:
-            ret = spot.iloc[t0] / spot.iloc[t0 - lookback] - 1.0
+            return 0.0
+        s_prev = float(spot.iloc[t0 - lookback])
+        if s_prev <= 0.0:
+            return 0.0
+        ret = float(spot.iloc[t0]) / s_prev - 1.0
         return float(np.sign(ret)) if math.isfinite(ret) else 0.0
     if strat == "Mean Reversion":
         if t0 < 20:
@@ -133,7 +136,7 @@ def _simulate_cohort_trade(
     """Calculate trade ledger entry metrics for one holding period [t_entry, t_exit]."""
     s_entry = float(spot.iloc[t_entry])
     s_exit = float(spot.iloc[t_exit])
-    gross_pnl = pos * (s_exit - s_entry) / s_entry * 100.0
+    gross_pnl = (pos * (s_exit - s_entry) / s_entry * 100.0) if s_entry > 0.0 else 0.0
     carry_slice = carry.iloc[t_entry:t_exit].to_numpy(dtype=float)
     carry_pnl = float(pos * np.sum(carry_slice / 252.0) * 100.0)
     tc_cost = abs(pos) * tc_pct
@@ -184,8 +187,9 @@ def _simulate_spot_strategy(
         trade_record = _simulate_cohort_trade(t0, t0 + horizon, pos, spot, carry, vol, regimes, tc_pct)
         trades.append(trade_record)
         for s in range(t0 + 1, t0 + horizon + 1):
-            s_ret = (spot.iloc[s] - spot.iloc[s - 1]) / spot.iloc[s - 1] * 100.0
-            c_ret = (carry.iloc[s - 1] / 252.0) * 100.0
+            s_prev = float(spot.iloc[s - 1])
+            s_ret = ((float(spot.iloc[s]) - s_prev) / s_prev * 100.0) if s_prev > 0.0 else 0.0
+            c_ret = (float(carry.iloc[s - 1]) / 252.0) * 100.0
             day_tc = (abs(pos) * tc_pct) if s == t0 + 1 else 0.0
             daily_pnl.iloc[s] += weight * (pos * (s_ret + c_ret) - day_tc)
 
@@ -268,6 +272,26 @@ def _evaluate_single_window_strat(
     )
 
 
+def _build_signal_series_map(
+    spot: pd.Series,
+    vol: pd.Series,
+    carry: pd.Series,
+    pair_ds: FXPairDataset,
+) -> dict[str, pd.Series]:
+    """Assemble series map for causal entry signal calculation including skew/fly if present."""
+    s_map = {"spot": spot, "price": spot, "iv": vol, "carry": carry, "carry_diff": carry}
+    vols_1m = pair_ds.vols.get("1M", {})
+    skew_ser = vols_1m.get("25R") if "25R" in vols_1m else vols_1m.get("25D_RR")
+    if skew_ser is not None and not skew_ser.dropna().empty:
+        s_map["skew"] = skew_ser.reindex(spot.index).ffill().fillna(0.0)
+        s_map["25R"] = s_map["skew"]
+    fly_ser = vols_1m.get("25B") if "25B" in vols_1m else vols_1m.get("25D_BF")
+    if fly_ser is not None and not fly_ser.dropna().empty:
+        s_map["fly"] = fly_ser.reindex(spot.index).ffill().fillna(0.0)
+        s_map["25B"] = s_map["fly"]
+    return s_map
+
+
 def run_fx_spot_matrix(
     pair_ds: FXPairDataset,
     config: MatrixConfig,
@@ -295,7 +319,7 @@ def run_fx_spot_matrix(
 
         gate_sig = None
         if config.entry_mode == "signal":
-            s_map = {"spot": spot, "price": spot, "iv": vol, "carry": carry, "carry_diff": carry}
+            s_map = _build_signal_series_map(spot, vol, carry, pair_ds)
             gate_sig = compute_causal_signal(s_map, config.signal_name, window=20)
 
         for strat_name, strat_dir in SPOT_STRATEGIES:
