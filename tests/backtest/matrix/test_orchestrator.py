@@ -41,8 +41,11 @@ def test_orchestrator_end_to_end_on_live_dao_starter_subset():
     assert set(df["asset_class"].unique()) >= {"FX Spot", "FX Options", "Rates"}
     assert set(df["window"].unique()) == {"1W", "2W", "1M", "3M"}
     assert set(df["native_unit"].unique()) >= {"%", "% notional", "bps"}
-    # DSR must use total trial count > 1
-    assert df["dsr"].notna().all()
+    # DSR must be computed only for VALID rows, keeping UNAVAILABLE rows as None
+    valid_mask = df["data_status"] == "VALID"
+    if valid_mask.any():
+        assert df.loc[valid_mask, "dsr"].notna().all()
+    assert df.loc[~valid_mask, "dsr"].isna().all()
     pivot = build_horizon_pivot(df, metric="sharpe")
     assert all(w in pivot.columns for w in ["1W", "2W", "1M", "3M"])
 
@@ -146,14 +149,7 @@ def test_filter_result_by_regime():
     assert float(df_all.iloc[0]["sharpe"]) == pytest.approx(1.5)
 
 
-def test_snapshot_roundtrip_save_and_load(tmp_path, monkeypatch):
-    """Test saving and loading matrix snapshots with complete fidelity."""
-    cfg = MatrixConfig(
-        start_date=dt.date(2025, 1, 1),
-        end_date=dt.date(2025, 6, 30),
-        fx_pairs=["EURUSD"],
-        windows=["1W", "1M"],
-    )
+def _build_sample_matrix_result_for_snapshot(cfg: MatrixConfig) -> MatrixRunResult:
     row = StrategyWindowRow(
         row_id="Row_Snap_1",
         asset_class="FX Spot",
@@ -181,7 +177,7 @@ def test_snapshot_roundtrip_save_and_load(tmp_path, monkeypatch):
         regime_stats={"Low": {"sharpe": 2.0, "n_obs": 10}},
         trade_ledger=pd.DataFrame([{"entry_date": "2025-01-02", "net_pnl": 0.01}]),
     )
-    res = MatrixRunResult(
+    return MatrixRunResult(
         config=cfg,
         rows=[row],
         details={"Row_Snap_1": detail},
@@ -189,6 +185,17 @@ def test_snapshot_roundtrip_save_and_load(tmp_path, monkeypatch):
         n_trials=42,
         data_status="VALID",
     )
+
+
+def test_snapshot_roundtrip_save_and_load(tmp_path, monkeypatch):
+    """Test saving and loading matrix snapshots with complete fidelity."""
+    cfg = MatrixConfig(
+        start_date=dt.date(2025, 1, 1),
+        end_date=dt.date(2025, 6, 30),
+        fx_pairs=["EURUSD"],
+        windows=["1W", "1M"],
+    )
+    res = _build_sample_matrix_result_for_snapshot(cfg)
 
     # Override cache directory to tmp_path
     from src.core import config as cfg_module
@@ -291,28 +298,11 @@ def test_cross_matrix_dsr_recomputed_with_total_trials():
             assert r.dsr is not None
 
 
-def test_run_strategy_matrix_with_valid_stub_dao_evaluates_cross_matrix_dsr():
-    """Verify that with valid market bundle, n_trials reflects all valid rows and DSR deflates."""
-    idx = pd.bdate_range("2025-01-02", periods=60)
-    data_map = {
-        "EURUSD Curncy": pd.Series(np.linspace(1.05, 1.10, len(idx)), index=idx),
-        "EUR1M Curncy": pd.Series(15.0, index=idx),
-        "EURUSDV1W Curncy": pd.Series(8.0, index=idx),
-        "EURV1M Curncy": pd.Series(8.5, index=idx),
-        "EURV3M Curncy": pd.Series(9.0, index=idx),
-        "USOSFR1 Curncy": pd.Series(4.50, index=idx),
-        "USOSFR2 Curncy": pd.Series(4.30, index=idx),
-        "USOSFR5 Curncy": pd.Series(4.10, index=idx),
-        "USOSFR10 Curncy": pd.Series(4.20, index=idx),
-    }
-
+def _create_stub_dao(data_map: dict[str, pd.Series], idx: pd.DatetimeIndex) -> Any:
     class _StubMarket:
         def history(self, *, symbols, start, end, fields=("close_price",), policy=None, **kwargs):
             if len(fields) > 1:
-                cols = {}
-                for s in symbols:
-                    for f in fields:
-                        cols[(s, f)] = data_map.get(s, pd.Series(1.0, index=idx))
+                cols = {(s, f): data_map.get(s, pd.Series(1.0, index=idx)) for s in symbols for f in fields}
                 df = pd.DataFrame(cols, index=idx)
                 df.columns = pd.MultiIndex.from_tuples(df.columns)
             else:
@@ -329,12 +319,26 @@ def test_run_strategy_matrix_with_valid_stub_dao_evaluates_cross_matrix_dsr():
     class _StubDAO:
         market = _StubMarket()
         reference = _StubRef()
-        datasets = type(
-            "D",
-            (),
-            {"load": staticmethod(lambda *a, **k: type("R", (), {"data": pd.DataFrame()})())},
-        )()
+        datasets = type("D", (), {"load": staticmethod(lambda *a, **k: type("R", (), {"data": pd.DataFrame()})())})()
 
+    return _StubDAO()
+
+
+def test_run_strategy_matrix_with_valid_stub_dao_evaluates_cross_matrix_dsr():
+    """Verify that with valid market bundle, n_trials reflects all valid rows and DSR deflates."""
+    idx = pd.bdate_range("2025-01-02", periods=60)
+    data_map = {
+        "EURUSD Curncy": pd.Series(np.linspace(1.05, 1.10, len(idx)), index=idx),
+        "EUR1M Curncy": pd.Series(15.0, index=idx),
+        "EURUSDV1W Curncy": pd.Series(8.0, index=idx),
+        "EURV1M Curncy": pd.Series(8.5, index=idx),
+        "EURV3M Curncy": pd.Series(9.0, index=idx),
+        "USOSFR1 Curncy": pd.Series(4.50, index=idx),
+        "USOSFR2 Curncy": pd.Series(4.30, index=idx),
+        "USOSFR5 Curncy": pd.Series(4.10, index=idx),
+        "USOSFR10 Curncy": pd.Series(4.20, index=idx),
+    }
+    stub_dao = _create_stub_dao(data_map, idx)
     cfg = MatrixConfig(
         start_date=idx[0].date(),
         end_date=idx[-1].date(),
@@ -343,7 +347,7 @@ def test_run_strategy_matrix_with_valid_stub_dao_evaluates_cross_matrix_dsr():
         windows=["1W", "1M"],
         asset_classes=["FX Spot", "Rates"],
     )
-    res = run_strategy_matrix(cfg, dao_client=_StubDAO())
+    res = run_strategy_matrix(cfg, dao_client=stub_dao)
     valid_rows = [r for r in res.rows if r.data_status == "VALID"]
     assert len(valid_rows) > 0
     assert res.n_trials == len(valid_rows)
@@ -351,4 +355,139 @@ def test_run_strategy_matrix_with_valid_stub_dao_evaluates_cross_matrix_dsr():
     for r in valid_rows:
         assert r.dsr is not None
         assert 0.0 <= r.dsr <= 1.0
+
+
+def test_recompute_cross_matrix_dsr_preserves_none_on_unavailable_rows():
+    """Verify that UNAVAILABLE rows keep dsr = None and are not overwritten by DSR recomputation."""
+    from src.backtest.matrix.orchestrator import _recompute_cross_matrix_dsr
+
+    base = dict(
+        asset_class="FX Spot",
+        instrument="EURUSD",
+        strategy="TSMOM",
+        direction="Dynamic",
+        moneyness="N/A",
+        strike_mode="N/A",
+        hedge_mode="Unhedged",
+        sampling_mode="non_overlapping",
+        entry_mode="unconditional",
+    )
+    r_val = StrategyWindowRow(row_id="R_Val", window="1W", sharpe=1.2, data_status="VALID", **base)
+    r_unavail = StrategyWindowRow(row_id="R_Unavail", window="2W", dsr=None, data_status="UNAVAILABLE", **base)
+    details = {
+        "R_Val": StrategyDetail(row_id="R_Val", dates=["2025-01-02"], daily_returns=[0.01, 0.02]),
+        "R_Unavail": StrategyDetail(row_id="R_Unavail", dates=[], daily_returns=[]),
+    }
+
+    n_trials = _recompute_cross_matrix_dsr([r_val, r_unavail], details)
+    assert n_trials == 1
+    assert r_val.dsr is not None
+    assert r_unavail.dsr is None
+
+
+def test_run_strategy_matrix_cache_config_mismatch_triggers_rerun(tmp_path, monkeypatch):
+    """Verify that use_cache=True re-runs backtest when cached config does not match."""
+    from src.core import config as cfg_module
+    monkeypatch.setattr(cfg_module, "PROJECT_ROOT", tmp_path)
+
+    cfg_a = MatrixConfig(fx_pairs=["EURUSD"], windows=["1W"])
+    mock_row = StrategyWindowRow(
+        row_id="Row_A",
+        asset_class="FX Spot",
+        instrument="EURUSD",
+        strategy="TSMOM",
+        direction="Dynamic",
+        moneyness="N/A",
+        strike_mode="N/A",
+        hedge_mode="Unhedged",
+        window="1W",
+        entry_mode="unconditional",
+        sampling_mode="non_overlapping",
+    )
+    res_cached = MatrixRunResult(config=cfg_a, rows=[mock_row], details={}, n_trials=1)
+    save_matrix_snapshot(res_cached, "mismatch_test_cache")
+
+    cfg_b = MatrixConfig(fx_pairs=["USDJPY"], windows=["1W"])
+    mock_dao = MagicMock()
+    mock_dao.reference.instruments.return_value = type(
+        "R", (), {"data": pd.DataFrame({"symbol": ["USDJPY Curncy"]})}
+    )()
+    mock_dao.market.history.return_value = type(
+        "R", (), {"data": pd.DataFrame(), "status": "UNAVAILABLE"}
+    )()
+
+    res_b = run_strategy_matrix(cfg_b, dao_client=mock_dao, use_cache=True, cache_key="mismatch_test_cache")
+    assert res_b.config == cfg_b
+    assert mock_dao.reference.instruments.called
+    assert mock_dao.market.history.called
+
+
+def test_build_horizon_pivot_missing_metric_returns_empty_with_expected_columns():
+    """Verify that build_horizon_pivot returns empty DataFrame with 1W, 2W, 1M, 3M when metric is missing."""
+    df = pd.DataFrame([
+        {
+            "asset_class": "FX Spot",
+            "instrument": "EURUSD",
+            "strategy": "TSMOM",
+            "direction": "Dynamic",
+            "moneyness": "N/A",
+            "strike_mode": "N/A",
+            "hedge_mode": "Unhedged",
+            "entry_mode": "unconditional",
+            "sampling_mode": "non_overlapping",
+            "window": "1W",
+            "sharpe": 1.5,
+        }
+    ])
+    pivot = build_horizon_pivot(df, metric="nonexistent_kpi")
+    assert list(pivot.columns) == ["1W", "2W", "1M", "3M"]
+    assert pivot.empty
+
+
+def test_build_horizon_pivot_does_not_collapse_sampling_modes():
+    """Verify that overlapping and non-overlapping rows remain distinct rows in pivot table."""
+    df = pd.DataFrame([
+        {
+            "asset_class": "FX Spot",
+            "instrument": "EURUSD",
+            "strategy": "TSMOM",
+            "direction": "Dynamic",
+            "moneyness": "N/A",
+            "strike_mode": "N/A",
+            "hedge_mode": "Unhedged",
+            "entry_mode": "unconditional",
+            "sampling_mode": "non_overlapping",
+            "window": "1W",
+            "sharpe": 1.2,
+        },
+        {
+            "asset_class": "FX Spot",
+            "instrument": "EURUSD",
+            "strategy": "TSMOM",
+            "direction": "Dynamic",
+            "moneyness": "N/A",
+            "strike_mode": "N/A",
+            "hedge_mode": "Unhedged",
+            "entry_mode": "unconditional",
+            "sampling_mode": "overlapping",
+            "window": "1W",
+            "sharpe": 1.4,
+        },
+    ])
+    pivot = build_horizon_pivot(df, metric="sharpe")
+    assert len(pivot) == 2
+    assert set(pivot["sampling_mode"].unique()) == {"non_overlapping", "overlapping"}
+
+
+def test_run_strategy_matrix_empty_rows_sets_unavailable():
+    """Verify that when no rows are generated, data_status is UNAVAILABLE."""
+    cfg = MatrixConfig(
+        asset_classes=[],
+        windows=["1W"],
+    )
+    mock_dao = MagicMock()
+    res = run_strategy_matrix(cfg, dao_client=mock_dao)
+    assert res.rows == []
+    assert res.data_status == "UNAVAILABLE"
+
 

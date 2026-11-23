@@ -48,6 +48,7 @@ _PIVOT_INDEX_COLS: tuple[str, ...] = (
     "strike_mode",
     "hedge_mode",
     "entry_mode",
+    "sampling_mode",
 )
 
 
@@ -202,7 +203,7 @@ def _recompute_cross_matrix_dsr(
     valid_count = len([r for r in rows if r.data_status == "VALID"])
     n_trials = max(1, valid_count)
     for row in rows:
-        if row.row_id in details:
+        if row.row_id in details and row.data_status == "VALID":
             daily_rets = details[row.row_id].daily_returns
             dsr_res = deflated_sharpe_ratio(daily_rets, n_trials=n_trials, annualization=252)
             row.dsr = sanitize_json_float(float(dsr_res.get("dsr", 0.0)))
@@ -220,14 +221,16 @@ def run_strategy_matrix(
     if use_cache:
         cached = load_matrix_snapshot(cache_key)
         if cached is not None:
-            return cached
+            if cached.config == config:
+                return cached
+            logger.info("Cache key %r has mismatched config; re-running matrix", cache_key)
 
     bundle = load_matrix_market_bundle(config, dao_client=dao_client)
     rows, details = _run_asset_class_runners(bundle, config)
     n_trials = _recompute_cross_matrix_dsr(rows, details)
 
     valid_rows = [r for r in rows if r.data_status == "VALID"]
-    if not valid_rows and rows:
+    if not rows or not valid_rows:
         data_status = "UNAVAILABLE"
     elif len(valid_rows) < len(rows):
         data_status = "DEGRADED"
@@ -251,18 +254,18 @@ def run_strategy_matrix(
 
 def build_horizon_pivot(summary_df: pd.DataFrame, metric: str = "sharpe") -> pd.DataFrame:
     """Pivot summary DataFrame to horizontal horizon format with 1W, 2W, 1M, 3M columns."""
-    index_cols = [c for c in _PIVOT_INDEX_COLS if c in summary_df.columns]
     expected_windows = list(_DEFAULT_WINDOWS)
+    if summary_df.empty or metric not in summary_df.columns:
+        return pd.DataFrame(columns=expected_windows)
 
-    if summary_df.empty or not index_cols or "window" not in summary_df.columns:
-        cols = index_cols + expected_windows
-        return pd.DataFrame(columns=cols)
+    index_cols = [c for c in _PIVOT_INDEX_COLS if c in summary_df.columns]
+    if not index_cols or "window" not in summary_df.columns:
+        return pd.DataFrame(columns=index_cols + expected_windows)
 
-    val_col = metric if metric in summary_df.columns else "sharpe"
     pivot = summary_df.pivot_table(
         index=index_cols,
         columns="window",
-        values=val_col,
+        values=metric,
         aggfunc="first",
     ).reset_index()
     pivot.columns.name = None
