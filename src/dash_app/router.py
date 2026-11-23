@@ -45,6 +45,7 @@ TAB_MAP = {
     "/rates-rv": "rates_rv_scanner_tab",
     "/monte-carlo": "monte_carlo_tab",
     "/backtest": "backtest_tab",
+    "/strategy-matrix": "strategy_matrix_tab",
     "/commodity": "commodity_tab",
     "/cot-positioning": "commodity_tab",
     "/tagents": "tagents_tab",

@@ -98,6 +98,7 @@ SIDEBAR_GROUPS = [
         "label": "PLANNING: VALIDATION",
         "links": [
             ("Strategy Backtester", "/backtest", "akar-icons:history"),
+            ("Strategy Matrix (1W–3M)", "/strategy-matrix", "akar-icons:grid"),
         ],
     },
     {
@@ -428,6 +429,12 @@ ROUTE_WORKFLOW_MAP = {
         "workflow": "Quantitative Backtesting & PnL Attribution",
         "dataset": "market.daily_prices (Point-in-Time)",
         "action": "Simulating execution & 4-way PnL vector decomposition",
+        "providers": "Unified DAO Canonical Market Store",
+    },
+    "/strategy-matrix": {
+        "workflow": "Cross-Asset Multi-Horizon Strategy Backtest Matrix",
+        "dataset": "market.daily_prices / fx_vol_surface / ir_curves",
+        "action": "Evaluating 1W–3M multi-horizon strategy matrix & regime analytics",
         "providers": "Unified DAO Canonical Market Store",
     },
     "/commodity": {

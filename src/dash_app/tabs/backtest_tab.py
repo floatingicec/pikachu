@@ -18,6 +18,7 @@ from src.backtest.validation import (
     export_html_tearsheet,
     probability_of_backtest_overfitting,
 )
+from src.dash_app.components.strategy_matrix_panel import render_strategy_matrix_panel
 
 logger = logging.getLogger(__name__)
 
@@ -884,7 +885,7 @@ DEFAULT_PB_TRADES = [
 
 _build_strategy = create_strategy_with_adapters if HAS_BACKTEST else None
 
-layout = html.Div([
+_single_portfolio_backtest_layout = html.Div([
     dcc.Store(id='bt-store-state', storage_type='session'),
     dcc.Store(id='bt-comparison-basket', storage_type='session', data=[]),
     dcc.Store(id='bt-tearsheet-store', storage_type='session'),
@@ -1049,6 +1050,26 @@ layout = html.Div([
             dcc.Loading(html.Div(id='dnt-backtest-output')),
         ]),
     ], className='mb-4 bg-dark border-secondary'),
+])
+
+layout = html.Div([
+    dbc.Tabs(
+        id="bt-main-tabs",
+        active_tab="bt-tab-single",
+        children=[
+            dbc.Tab(
+                _single_portfolio_backtest_layout,
+                label="Single & Portfolio Backtest",
+                tab_id="bt-tab-single",
+            ),
+            dbc.Tab(
+                render_strategy_matrix_panel(),
+                label="Cross-Asset Matrix (1W–3M)",
+                tab_id="bt-tab-matrix",
+                id="bt-tab-matrix",
+            ),
+        ],
+    ),
 ])
 
 @app.callback(
