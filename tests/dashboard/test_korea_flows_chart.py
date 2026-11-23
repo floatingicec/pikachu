@@ -127,6 +127,14 @@ def test_seibro_live_result_is_written_to_cache(monkeypatch):
         "src.data.korea_flows.seibro_fetcher.fetch_outbound_flows",
         lambda *_args, **_kwargs: frame,
     )
+    class _FakeDAO:
+        class datasets:
+            @staticmethod
+            def load(*args, **kwargs):
+                return type("Res", (), {"data": pd.DataFrame()})()
+
+    monkeypatch.setattr(korea_flows_tab, "dao", _FakeDAO())
+    monkeypatch.setattr(korea_flows_tab, "unified_dao", _FakeDAO())
 
     loaded = korea_flows_tab._load_seibro_flow_frame("2026-08-06", "2026-08-07")
 

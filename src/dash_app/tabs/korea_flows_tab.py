@@ -33,6 +33,7 @@ from src.data.korea_flows.bop import (
     load_nps_overseas_investment,
     load_household_overseas_investment,
     load_kospi_foreign_holdings,
+    load_customs_trade_flash,
     sync_all_bop_data,
 )
 from src.data.korea_flows.chart import prepare_krx_flow_frame, prepare_seibro_flow_frame
@@ -296,14 +297,24 @@ from src.dash_app.app import app
 # Callbacks
 # ---------------------------------------------------------------------------
 
+def _is_force_refresh(n_clicks: Any, trigger_btn_id: str = "kr-refresh-btn") -> bool:
+    """Safely check if the callback was triggered by a force refresh button without throwing MissingCallbackContextException."""
+    if not n_clicks:
+        return False
+    try:
+        triggered = getattr(dash.ctx, "triggered_id", None)
+        return triggered == trigger_btn_id or (triggered is None and n_clicks > 0)
+    except Exception:
+        return bool(n_clicks and n_clicks > 0)
+
+
 @app.callback(
     Output("bop-kpi-banner-container", "children"),
     Input("kr-refresh-btn", "n_clicks"),
     prevent_initial_call=False,
 )
 def update_bop_kpi_banner(n_clicks):
-    triggered = getattr(dash.ctx, 'triggered_id', None) or getattr(dash.callback_context, 'triggered_id', None)
-    force = bool(n_clicks and n_clicks > 0 and triggered == 'kr-refresh-btn')
+    force = _is_force_refresh(n_clicks)
     if force:
         try:
             sync_korea_flows(force=True)
@@ -418,7 +429,8 @@ def update_bop_summary(n_clicks):
     prevent_initial_call=False,
 )
 def update_current_account(n_clicks):
-    ca_df = load_bop_current_account()
+    force = _is_force_refresh(n_clicks)
+    ca_df = load_bop_current_account(force=force)
     if ca_df.empty:
         return dbc.Alert("Current Account data unavailable.", color="warning")
 
@@ -490,14 +502,15 @@ def update_current_account(n_clicks):
         style_cell={'backgroundColor': '#14171f', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
     )
 
-    # Query High-Frequency Korea Customs Exporter Flash via Unified DAO
-    active_dao = globals().get("dao", unified_dao)
-    customs_df = pd.DataFrame()
-    try:
-        c_res = active_dao.datasets.load("trade.korea.customs_flash")
-        customs_df = getattr(c_res, "data", pd.DataFrame())
-    except Exception as exc:
-        logger.info("Customs flash load failed: %s", exc)
+    # Query High-Frequency Korea Customs Exporter Flash
+    customs_df = load_customs_trade_flash(force=force)
+    if customs_df.empty:
+        try:
+            active_dao = globals().get("dao", unified_dao)
+            c_res = active_dao.datasets.load("trade.korea.customs_flash")
+            customs_df = getattr(c_res, "data", pd.DataFrame())
+        except Exception as exc:
+            logger.info("Customs flash load failed: %s", exc)
 
     customs_card = None
     if isinstance(customs_df, pd.DataFrame) and not customs_df.empty:
@@ -545,7 +558,8 @@ def update_current_account(n_clicks):
     prevent_initial_call=False,
 )
 def update_nps_flows(n_clicks):
-    nps_df = load_nps_overseas_investment()
+    force = _is_force_refresh(n_clicks)
+    nps_df = load_nps_overseas_investment(force=force)
     if nps_df.empty:
         return dbc.Alert("NPS overseas investment data unavailable.", color="warning")
 
@@ -628,7 +642,8 @@ def update_nps_flows(n_clicks):
     prevent_initial_call=False,
 )
 def update_household_flows(n_clicks):
-    hh_df = load_household_overseas_investment()
+    force = _is_force_refresh(n_clicks)
+    hh_df = load_household_overseas_investment(force=force)
     if hh_df.empty:
         return dbc.Alert("Household investment data unavailable.", color="warning")
 
@@ -717,7 +732,8 @@ def update_household_flows(n_clicks):
     prevent_initial_call=False,
 )
 def update_fwd_hedge_matrix(n_clicks):
-    holdings_df = load_kospi_foreign_holdings()
+    force = _is_force_refresh(n_clicks)
+    holdings_df = load_kospi_foreign_holdings(force=force)
     base_kospi = 2580.0
     try:
         from datetime import date, timedelta
