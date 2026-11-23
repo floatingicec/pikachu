@@ -22,11 +22,6 @@ from src.data.access.types import AccessPolicy
 
 logger = logging.getLogger(__name__)
 
-if not hasattr(AccessPolicy, "INGEST"):
-    try:
-        setattr(AccessPolicy, "INGEST", AccessPolicy.ANALYSIS)
-    except Exception:
-        pass
 
 BACKFILL_TARGETS: dict[str, list[str]] = {
     "fx_2w_vols": [
@@ -105,9 +100,9 @@ def _query_daily_prices_ranges(engine: Any, symbols: Sequence[str]) -> dict[str,
         with engine.connect() as conn:
             for row in conn.execute(stmt, params).fetchall():
                 sym, min_d, max_d = row[0], row[1], row[2]
-                if min_d and max_d:
-                    d_min = min_d if isinstance(min_d, date) else pd.to_datetime(min_d).date()
-                    d_max = max_d if isinstance(max_d, date) else pd.to_datetime(max_d).date()
+                d_min = pd.to_datetime(min_d).date() if pd.notna(min_d) else None
+                d_max = pd.to_datetime(max_d).date() if pd.notna(max_d) else None
+                if d_min is not None and d_max is not None:
                     out[sym] = (d_min, d_max)
     except Exception as exc:
         logger.warning("Failed querying daily_prices ranges via engine: %s", exc)
@@ -138,7 +133,11 @@ def _query_dao_history_ranges(
                 series = df[sym] if sym in df.columns else None
                 if series is not None and not series.dropna().empty:
                     valid_idx = series.dropna().index
-                    out[sym] = (valid_idx.min().date(), valid_idx.max().date())
+                    min_idx, max_idx = valid_idx.min(), valid_idx.max()
+                    d_min = pd.to_datetime(min_idx).date() if pd.notna(min_idx) else None
+                    d_max = pd.to_datetime(max_idx).date() if pd.notna(max_idx) else None
+                    if d_min is not None and d_max is not None:
+                        out[sym] = (d_min, d_max)
     except Exception as exc:
         logger.warning("Failed querying history ranges via dao_client: %s", exc)
     return out
@@ -152,7 +151,16 @@ def discover_existing_ranges(
 ) -> dict[str, tuple[date, date] | None]:
     """Discover min and max dates per symbol from database or DAO history."""
     if hasattr(dao_client, "available_ranges") and isinstance(dao_client.available_ranges, dict):
-        return {s: dao_client.available_ranges.get(s) for s in symbols}
+        out: dict[str, tuple[date, date] | None] = {}
+        for s in symbols:
+            rng = dao_client.available_ranges.get(s)
+            if rng is not None:
+                d_min = pd.to_datetime(rng[0]).date() if pd.notna(rng[0]) else None
+                d_max = pd.to_datetime(rng[1]).date() if pd.notna(rng[1]) else None
+                out[s] = (d_min, d_max) if (d_min and d_max) else None
+            else:
+                out[s] = None
+        return out
 
     engine = _extract_engine(dao_client)
     if engine is not None:
@@ -171,7 +179,9 @@ def plan_backfill_windows(
     target_end: date,
 ) -> list[tuple[str, date, date]]:
     """Plan non-overlapping gap windows for missing series and incomplete date boundaries."""
-    if target_start > target_end:
+    t_start = pd.to_datetime(target_start).date()
+    t_end = pd.to_datetime(target_end).date()
+    if t_start > t_end:
         return []
 
     planned: list[tuple[str, date, date]] = []
@@ -180,17 +190,22 @@ def plan_backfill_windows(
 
     for sym, rng in available_ranges.items():
         if rng is None:
-            planned.append((sym, target_start, target_end))
+            planned.append((sym, t_start, t_end))
             continue
         min_d, max_d = rng
-        if min_d > target_start + tol:
-            gap_end = min_d - step
-            if gap_end >= target_start:
-                planned.append((sym, target_start, min(gap_end, target_end)))
-        if max_d < target_end - tol:
-            gap_start = max_d + step
-            if gap_start <= target_end:
-                planned.append((sym, max(gap_start, target_start), target_end))
+        d_min = pd.to_datetime(min_d).date() if pd.notna(min_d) else None
+        d_max = pd.to_datetime(max_d).date() if pd.notna(max_d) else None
+        if d_min is None or d_max is None:
+            planned.append((sym, t_start, t_end))
+            continue
+        if d_min > t_start + tol:
+            gap_end = d_min - step
+            if gap_end >= t_start:
+                planned.append((sym, t_start, min(gap_end, t_end)))
+        if d_max < t_end - tol:
+            gap_start = d_max + step
+            if gap_start <= t_end:
+                planned.append((sym, max(gap_start, t_start), t_end))
 
     return planned
 
@@ -202,7 +217,7 @@ def _execute_gap_ingest(
     gap_end: date,
 ) -> tuple[int, bool, str | None]:
     """Execute one gap backfill call against dao_client.market.history."""
-    policy = getattr(AccessPolicy, "INGEST", AccessPolicy.ANALYSIS)
+    policy = AccessPolicy.INGEST
     try:
         res = dao_client.market.history(
             symbols=(sym,),

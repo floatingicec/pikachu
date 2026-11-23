@@ -11,11 +11,13 @@ import pytest
 
 from scripts.backfill_matrix_market_data import (
     BACKFILL_TARGETS,
+    _query_daily_prices_ranges,
     discover_existing_ranges,
     plan_backfill_windows,
     run_backfill,
 )
 from src.data import unified_dao
+from src.data.access.types import AccessPolicy
 
 
 def test_plan_backfill_windows_skips_complete_series_and_targets_gaps() -> None:
@@ -198,3 +200,54 @@ def test_discover_existing_ranges_with_mock() -> None:
     ranges = discover_existing_ranges(["SYM_A", "SYM_B"], dao_client=mock_dao)
     assert ranges["SYM_A"] == (dt.date(2021, 1, 1), dt.date(2026, 1, 1))
     assert ranges["SYM_B"] is None
+
+
+def test_access_policy_enum_has_ingest() -> None:
+    """Validate AccessPolicy formally contains INGEST without monkeypatching."""
+    assert hasattr(AccessPolicy, "INGEST")
+    assert AccessPolicy.INGEST == "INGEST"
+    assert AccessPolicy("INGEST") is AccessPolicy.INGEST
+
+
+def test_plan_backfill_windows_handles_datetime_and_timestamp_types() -> None:
+    """Verify plan_backfill_windows converts datetime/Timestamp to pure date without TypeError."""
+    target_start = dt.datetime(2021, 1, 1, 12, 0, 0)
+    target_end = pd.Timestamp("2026-11-20 23:59:59")
+
+    existing = {
+        "TS_GAP": (dt.datetime(2023, 1, 1, 0, 0, 0), pd.Timestamp("2026-06-01")),
+        "FULL": (pd.Timestamp("2020-01-01"), dt.datetime(2026, 11, 20, 23, 59)),
+    }
+
+    plan = plan_backfill_windows(existing, target_start, target_end)
+    assert len(plan) == 2  # TS_GAP has both head and tail gap
+    for sym, w_start, w_end in plan:
+        assert sym == "TS_GAP"
+        assert type(w_start) is dt.date
+        assert type(w_end) is dt.date
+        assert not isinstance(w_start, dt.datetime)
+        assert not isinstance(w_end, dt.datetime)
+
+
+def test_query_daily_prices_ranges_normalizes_timestamps_to_pure_date() -> None:
+    """Verify _query_daily_prices_ranges parses datetime/Timestamp bounds to pure dates."""
+    mock_engine = MagicMock()
+    mock_conn = MagicMock()
+    mock_engine.connect.return_value.__enter__.return_value = mock_conn
+
+    # Simulate database driver returning datetime and Timestamp objects
+    mock_conn.execute.return_value.fetchall.return_value = [
+        ("SYM_TS", dt.datetime(2021, 5, 1, 10, 0), pd.Timestamp("2026-05-01 15:30:00")),
+        ("SYM_NONE", None, None),
+    ]
+
+    ranges = _query_daily_prices_ranges(mock_engine, ["SYM_TS", "SYM_NONE"])
+    assert ranges["SYM_NONE"] is None
+    d_min, d_max = ranges["SYM_TS"]
+    assert type(d_min) is dt.date
+    assert type(d_max) is dt.date
+    assert not isinstance(d_min, dt.datetime)
+    assert not isinstance(d_max, dt.datetime)
+    assert d_min == dt.date(2021, 5, 1)
+    assert d_max == dt.date(2026, 5, 1)
+
