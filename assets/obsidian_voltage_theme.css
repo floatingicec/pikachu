@@ -289,18 +289,248 @@ nav, aside, .mantine-AppShell-navbar {
   font-weight: 500;
 }
 
-/* Buttons */
+/* ==========================================================================
+   Global Button Typography & Theme Harmonization (All Tabs & Dialogs)
+   ========================================================================== */
+.btn, button.btn, input[type="button"].btn, input[type="submit"].btn {
+  font-family: var(--font-ui) !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.03em !important;
+  border-radius: 6px !important;
+  transition: all 0.15s ease-in-out !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2) !important;
+  text-transform: none !important;
+}
+
+.btn-sm, button.btn-sm {
+  font-size: 11px !important;
+  padding: 4px 10px !important;
+  border-radius: 5px !important;
+}
+
+.btn-lg, button.btn-lg {
+  font-size: 13px !important;
+  padding: 8px 18px !important;
+}
+
+/* Primary Button */
 .btn-primary, .stitch-btn-primary {
+  background-color: var(--accent-gold) !important;
+  border: 1px solid var(--accent-gold) !important;
+  color: #0a0a0c !important;
+  font-weight: 700 !important;
+}
+.btn-primary:hover, .stitch-btn-primary:hover {
+  background-color: color-mix(in srgb, var(--accent-gold) 85%, white) !important;
+  border-color: color-mix(in srgb, var(--accent-gold) 85%, white) !important;
+  color: #0a0a0c !important;
+  transform: translateY(-1px);
+}
+
+/* Secondary Button */
+.btn-secondary {
+  background-color: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text-secondary) !important;
+}
+.btn-secondary:hover {
+  background-color: rgba(255, 255, 255, 0.12) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  color: var(--text-primary) !important;
+  transform: translateY(-1px);
+}
+
+/* Warning Button */
+.btn-warning {
+  background-color: rgba(255, 190, 11, 0.22) !important;
+  border: 1px solid rgba(255, 190, 11, 0.6) !important;
+  color: var(--accent-gold) !important;
+}
+.btn-warning:hover {
   background-color: var(--accent-gold) !important;
   border-color: var(--accent-gold) !important;
   color: #0a0a0c !important;
-  font-weight: 600 !important;
+  transform: translateY(-1px);
 }
 
-.btn-primary:hover, .stitch-btn-primary:hover {
-  background-color: #ffe082 !important;
-  border-color: #ffe082 !important;
+/* Success Button */
+.btn-success {
+  background-color: rgba(0, 200, 150, 0.2) !important;
+  border: 1px solid rgba(0, 200, 150, 0.55) !important;
+  color: var(--accent-green) !important;
+}
+.btn-success:hover {
+  background-color: var(--accent-green) !important;
+  border-color: var(--accent-green) !important;
   color: #0a0a0c !important;
+  transform: translateY(-1px);
+}
+
+/* Info Button */
+.btn-info {
+  background-color: rgba(34, 211, 238, 0.18) !important;
+  border: 1px solid rgba(34, 211, 238, 0.5) !important;
+  color: var(--accent-cyan) !important;
+}
+.btn-info:hover {
+  background-color: var(--accent-cyan) !important;
+  border-color: var(--accent-cyan) !important;
+  color: #0a0a0c !important;
+  transform: translateY(-1px);
+}
+
+/* Danger Button */
+.btn-danger {
+  background-color: rgba(255, 75, 75, 0.18) !important;
+  border: 1px solid rgba(255, 75, 75, 0.5) !important;
+  color: var(--accent-red) !important;
+}
+.btn-danger:hover {
+  background-color: var(--accent-red) !important;
+  border-color: var(--accent-red) !important;
+  color: #ffffff !important;
+  transform: translateY(-1px);
+}
+
+/* Outlined Buttons */
+.btn-outline-primary {
+  background-color: transparent !important;
+  border: 1px solid var(--accent-gold) !important;
+  color: var(--accent-gold) !important;
+}
+.btn-outline-primary:hover {
+  background-color: var(--accent-gold) !important;
+  color: #0a0a0c !important;
+}
+
+.btn-outline-secondary {
+  background-color: transparent !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text-muted) !important;
+}
+.btn-outline-secondary:hover {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  color: var(--text-primary) !important;
+}
+
+.btn-outline-warning {
+  background-color: transparent !important;
+  border: 1px solid rgba(255, 190, 11, 0.55) !important;
+  color: var(--accent-gold) !important;
+}
+.btn-outline-warning:hover {
+  background-color: rgba(255, 190, 11, 0.2) !important;
+  color: var(--accent-gold) !important;
+}
+
+.btn-outline-success {
+  background-color: transparent !important;
+  border: 1px solid rgba(0, 200, 150, 0.55) !important;
+  color: var(--accent-green) !important;
+}
+.btn-outline-success:hover {
+  background-color: rgba(0, 200, 150, 0.2) !important;
+  color: var(--accent-green) !important;
+}
+
+.btn-outline-danger {
+  background-color: transparent !important;
+  border: 1px solid rgba(255, 75, 75, 0.5) !important;
+  color: var(--accent-red) !important;
+}
+.btn-outline-danger:hover {
+  background-color: rgba(255, 75, 75, 0.2) !important;
+  color: var(--accent-red) !important;
+}
+
+.btn-outline-info {
+  background-color: transparent !important;
+  border: 1px solid rgba(34, 211, 238, 0.5) !important;
+  color: var(--accent-cyan) !important;
+}
+.btn-outline-info:hover {
+  background-color: rgba(34, 211, 238, 0.2) !important;
+  color: var(--accent-cyan) !important;
+}
+
+/* ==========================================================================
+   Global Captions, Labels & Subtitles Harmonization
+   ========================================================================== */
+label, .form-label, .col-form-label, legend, .mantine-InputWrapper-label {
+  font-family: var(--font-ui) !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.05em !important;
+  text-transform: uppercase !important;
+  color: var(--text-muted) !important;
+  margin-bottom: 4px !important;
+}
+
+/* Input Group Text Addons */
+.input-group-text {
+  font-family: var(--font-ui) !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.04em !important;
+  text-transform: uppercase !important;
+  background-color: var(--bg-tertiary) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text-muted) !important;
+}
+
+/* Subtitles, Descriptions & Captions */
+.card p, p.lead, p.small, p.text-muted, .text-muted, small, .small, caption, figcaption, .form-text {
+  font-family: var(--font-ui) !important;
+  color: var(--text-muted) !important;
+  font-size: 12.5px !important;
+  line-height: 1.55 !important;
+}
+
+caption, .table caption {
+  font-family: var(--font-ui) !important;
+  color: var(--text-muted) !important;
+  font-size: 11px !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.05em !important;
+}
+
+/* Headings & Title Captions */
+h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
+  font-family: var(--font-ui) !important;
+  letter-spacing: -0.01em !important;
+  font-weight: 700 !important;
+}
+
+/* Contextual Text Harmonization */
+.text-info, .text-info * { color: var(--accent-cyan) !important; }
+.text-warning, .text-warning * { color: var(--accent-gold) !important; }
+.text-success, .text-success * { color: var(--accent-green) !important; }
+.text-danger, .text-danger * { color: var(--accent-red) !important; }
+.text-primary, .text-primary * { color: var(--accent-gold) !important; }
+.text-secondary, .text-secondary * { color: var(--text-secondary) !important; }
+.text-muted, .text-muted * { color: var(--text-muted) !important; }
+
+/* Bloomberg Theme Font Override: Monospace Everything */
+[data-theme="bloomberg"] .btn,
+[data-theme="bloomberg"] button,
+[data-theme="bloomberg"] label,
+[data-theme="bloomberg"] .form-label,
+[data-theme="bloomberg"] .input-group-text,
+[data-theme="bloomberg"] .card p,
+[data-theme="bloomberg"] small,
+[data-theme="bloomberg"] h1, [data-theme="bloomberg"] h2, [data-theme="bloomberg"] h3,
+[data-theme="bloomberg"] h4, [data-theme="bloomberg"] h5, [data-theme="bloomberg"] h6,
+.theme-bloomberg .btn,
+.theme-bloomberg button,
+.theme-bloomberg label,
+.theme-bloomberg .form-label,
+.theme-bloomberg .input-group-text,
+.theme-bloomberg .card p,
+.theme-bloomberg small,
+.theme-bloomberg h1, .theme-bloomberg h2, .theme-bloomberg h3,
+.theme-bloomberg h4, .theme-bloomberg h5, .theme-bloomberg h6 {
+  font-family: var(--font-data) !important;
 }
 
 /* Scrollbars */
@@ -791,6 +1021,7 @@ nav, aside, .mantine-AppShell-navbar {
 
 /* Ensure the main area reserves 64px gutter */
 .mantine-AppShell-main {
+  padding-left: 64px !important;
   transition: padding-left 0.22s ease !important;
 }
 
