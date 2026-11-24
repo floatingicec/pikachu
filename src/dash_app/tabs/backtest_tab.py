@@ -1050,7 +1050,7 @@ _single_portfolio_backtest_layout = html.Div([
     ], className='mb-4 bg-dark border-secondary'),
 ])
 
-def layout():
+def _build_backtest_layout():
     from src.dash_app.components.strategy_matrix_panel import render_strategy_matrix_panel
     return html.Div([
         dbc.Tabs(
@@ -1071,6 +1071,8 @@ def layout():
             ],
         ),
     ])
+
+layout = _build_backtest_layout()
 
 @app.callback(
     Output('bt-prefill-context', 'children'),
@@ -1183,6 +1185,19 @@ def render_params(strategy, search=None):
                 value=param_text('direction', 'short'),
                 className='mb-2',
                 inputStyle={'margin-right': '5px'}
+            ),
+            html.Label('Delta Hedge Instrument / Futures Lot Sizing'),
+            dcc.Dropdown(
+                id={'type': 'bt-param-str', 'name': 'hedge_lot_mode'},
+                options=[
+                    {'label': '⚡ OTC Broken Amount / Spot (Continuous Exact Delta)', 'value': 'otc_exact'},
+                    {'label': '🏛️ CME Standard FX Futures ($100,000 Notional Lot)', 'value': 'cme_std_100k'},
+                    {'label': '🔬 CME Micro FX Futures ($10,000 Notional Lot)', 'value': 'cme_micro_10k'},
+                    {'label': '🇰🇷 CME KRW/USD Futures (25,000,000 KRW Lot)', 'value': 'cme_krw_25m'}
+                ],
+                value=param_text('hedge_lot_mode', 'otc_exact'),
+                clearable=False,
+                className='text-light mb-2'
             )
         ])
     elif strategy == 'sma_crossover':
@@ -1386,6 +1401,63 @@ def manage_basket(add_clicks, quick_freq_clicks, clear_clicks, basket_data, symb
         ])
         
     return basket, display
+
+
+def build_option_multi_leg_views(strat_inst):
+    """Build multi-leg roll cycles blotter and daily delta-hedge position log for option straddles."""
+    views = []
+    if not hasattr(strat_inst, 'roll_ledger') or strat_inst.roll_ledger is None:
+        return views
+
+    if not strat_inst.roll_ledger.empty:
+        roll_df = strat_inst.roll_ledger.copy()
+        roll_cols = [{'name': c, 'id': c} for c in roll_df.columns]
+        roll_table = dash_table.DataTable(
+            data=roll_df.to_dict('records'),
+            columns=roll_cols,
+            style_header={'backgroundColor': '#1a2332', 'color': '#00d4ff', 'fontWeight': 'bold', 'fontSize': '11px'},
+            style_cell={'backgroundColor': '#0d131d', 'color': '#e2e8f0', 'textAlign': 'center', 'padding': '6px', 'fontSize': '12px'},
+            style_data_conditional=[
+                {'if': {'filter_query': '{Net Cycle PnL ($)} > 0 or {Return (%)} contains "+"' }, 'color': '#00e676', 'fontWeight': 'bold'},
+                {'if': {'filter_query': '{Net Cycle PnL ($)} < 0 or {Return (%)} contains "-"' }, 'color': '#ff5252', 'fontWeight': 'bold'},
+            ],
+            page_size=8,
+            sort_action='native',
+            filter_action='native',
+        )
+        views.append(dbc.Card([
+            dbc.CardHeader(html.H5('⚡ Option Straddle Roll Cycles & Multi-Leg Blotter', className='mb-0 text-info')),
+            dbc.CardBody([
+                html.P('Discrete option roll cycles with locked strikes, entry/exit spot, option premium PnL, and delta-hedge PnL.', className='small text-muted mb-2'),
+                roll_table
+            ])
+        ], className='mb-4 bg-dark border-info shadow-sm'))
+
+    if hasattr(strat_inst, 'daily_position_ledger') and strat_inst.daily_position_ledger is not None and not strat_inst.daily_position_ledger.empty:
+        daily_df = strat_inst.daily_position_ledger.copy()
+        daily_cols = [{'name': c, 'id': c} for c in daily_df.columns]
+        daily_table = dash_table.DataTable(
+            data=daily_df.to_dict('records'),
+            columns=daily_cols,
+            style_header={'backgroundColor': '#1e293b', 'color': '#ffd43b', 'fontWeight': 'bold', 'fontSize': '11px'},
+            style_cell={'backgroundColor': '#0f172a', 'color': '#e2e8f0', 'textAlign': 'center', 'padding': '5px', 'fontSize': '11px'},
+            style_data_conditional=[
+                {'if': {'filter_query': '{Total Daily PnL ($)} > 0'}, 'color': '#00e676'},
+                {'if': {'filter_query': '{Total Daily PnL ($)} < 0'}, 'color': '#ff5252'},
+            ],
+            page_size=10,
+            sort_action='native',
+            filter_action='native',
+        )
+        views.append(dbc.Card([
+            dbc.CardHeader(html.H5('📊 Daily Option Delta & Futures Hedge Position Log', className='mb-0 text-warning')),
+            dbc.CardBody([
+                html.P('Daily tracking of straddle delta drift, futures contracts held, unhedged residual delta, and separate option vs hedge daily PnL.', className='small text-muted mb-2'),
+                daily_table
+            ])
+        ], className='mb-4 bg-dark border-warning shadow-sm'))
+
+    return views
 
 @app.callback(
     [Output('bt-main-content', 'children'), Output('bt-tearsheet-store', 'data')],
@@ -1661,12 +1733,14 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             
         ledger_table = build_trade_ledger_table(res, symbol=symbol, initial_capital=float(cap or 100000))
         pnl_vector_view = build_pnl_vector_view(res)
+        option_views = build_option_multi_leg_views(strat_inst)
         return html.Div([
             dbc.Alert(f'Backtest completed in {t_ms}ms.', color='success'),
             metrics_row1,
             metrics_row2,
             validation_card,
             chart_div,
+            *option_views,
             factor_attribution_card,
             html.Hr(),
             html.H4('Daily P&L Vector & Attribution', className='mt-4 mb-2'),
