@@ -22,18 +22,26 @@ class FuturesCurvePricer:
         """
         Fetches a real futures curve from unified DAO if available, else returns structured curve.
         """
-        # Resolve base ticker prefix via registry or canonical reference mapping
-        prefix = commodity
-        if hasattr(self._dao, "registry") and hasattr(self._dao.registry, "resolve_ticker"):
-            prefix = self._dao.registry.resolve_ticker(commodity)
-        if prefix == commodity or 'Comdty' not in prefix:
-            from src.data.access.reference import resolve_canonical_symbol
-            prefix = resolve_canonical_symbol(commodity)
-        # Handle cases where registry might return full ticker vs prefix.
-        # Logic: If registry maps 'WTI' -> 'CL1 Comdty', strip suffix for strip generation.
-        base = prefix.split(' ')[0].rstrip('1234567890')
-        if not base:
-            base = commodity.split(' ')[0].rstrip('1234567890')
+        # Canonical commodity futures prefix mapping
+        COMMODITY_PREFIX_MAP = {
+            "GOLD": "GC", "XAU": "GC", "SILVER": "SI", "XAG": "SI",
+            "COPPER": "HG", "WTI": "CL", "CRUDE": "CL", "BRENT": "CO",
+            "NATGAS": "NG", "NATURAL GAS": "NG", "CORN": "C ", "SOYBEANS": "S "
+        }
+        comm_clean = str(commodity or "").strip().upper()
+        if comm_clean in COMMODITY_PREFIX_MAP:
+            base = COMMODITY_PREFIX_MAP[comm_clean].strip()
+        else:
+            # Resolve base ticker prefix via registry or canonical reference mapping
+            prefix = commodity
+            if hasattr(self._dao, "registry") and hasattr(self._dao.registry, "resolve_ticker"):
+                prefix = self._dao.registry.resolve_ticker(commodity)
+            if prefix == commodity or 'Comdty' not in prefix:
+                from src.data.access.reference import resolve_canonical_symbol
+                prefix = resolve_canonical_symbol(commodity)
+            base = prefix.split(' ')[0].rstrip('1234567890')
+            if not base or base.upper() in COMMODITY_PREFIX_MAP:
+                base = COMMODITY_PREFIX_MAP.get(base.upper(), commodity.split(' ')[0].rstrip('1234567890')).strip()
         
         tickers = [f"{base}{i} Comdty" for i in range(1, 13)]
         

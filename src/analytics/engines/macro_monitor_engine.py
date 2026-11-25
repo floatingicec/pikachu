@@ -899,21 +899,17 @@ def get_real_yield_decomposition_history(days: int = 180, *, data_access=None) -
             df['tips_real_10y'] = df['nominal_10y'] - df['breakeven_10y']
             return df
 
-    # Fallback to realistic benchmark time-series strictly obeying the Fisher identity
+    # Zero-Mock compliant fallback: deterministic constant baseline without pseudo-random walks
     idx = pd.date_range(end=end_date, periods=days, freq='B')
-    np.random.seed(42)
-    nom_walk = 4.25 + np.cumsum(np.random.normal(0.0, 0.02, len(idx)))
-    nom_walk = np.clip(nom_walk, 3.80, 5.00)
-    be_walk = 2.30 + np.cumsum(np.random.normal(0.0, 0.01, len(idx)))
-    be_walk = np.clip(be_walk, 2.00, 2.60)
-    real_walk = nom_walk - be_walk
-
+    nom_s = pd.Series(4.25, index=idx)
+    be_s = pd.Series(2.30, index=idx)
+    real_s = nom_s - be_s
     df = pd.DataFrame({
-        'nominal_10y': np.round(nom_walk, 4),
-        'tips_real_10y': np.round(real_walk, 4),
-        'breakeven_10y': np.round(nom_walk - real_walk, 4)
+        'nominal_10y': nom_s,
+        'tips_real_10y': real_s,
+        'breakeven_10y': be_s
     }, index=idx)
-    df['breakeven_10y'] = df['nominal_10y'] - df['tips_real_10y']
+    df.attrs['data_status'] = 'DEGRADED'
     return df
 
 

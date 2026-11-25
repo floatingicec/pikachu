@@ -16,6 +16,10 @@ def layout():
                 dbc.Select(id="demark-pair-select", options=[{"label": p, "value": p} for p in DeMarkEngine.PAIRS], value=DeMarkEngine.PAIRS[0])
             ], width=4),
             dbc.Col([
+                html.Label("Timeframe"),
+                dbc.Select(id="demark-timeframe", options=[{"label": tf, "value": tf} for tf in ["Daily", "Weekly"]], value="Daily")
+            ], width=3),
+            dbc.Col([
                 dbc.Button("🔄 Refresh Data", id="demark-refresh-btn", color="primary", className="mt-4")
             ], width=3)
         ], className="mb-4"),
@@ -26,47 +30,33 @@ def layout():
     ], fluid=True, className="mt-4")
 
 
-def _render_demark_view(pair="USDJPY Curncy", df=None):
+def _render_demark_view(pair="USDJPY", df=None, timeframe="Daily"):
     from src.analytics.engines.demark_engine import DeMarkEngine
+    if df is None:
+        try:
+            df = DeMarkEngine.fetch_data(pair, timeframe=timeframe)
+        except Exception:
+            df = pd.DataFrame()
+
+    if df is None or df.empty or len(df) < 13:
+        return dbc.Alert(
+            f"DataStatus.UNAVAILABLE: DeMark Sequential data unavailable for {pair} ({timeframe}). Market data unpopulated under Zero-Mock policy.",
+            color="warning"
+        )
+
     try:
-        if df is None or df.empty or len(df) < 13:
-            dates = pd.date_range(end=pd.Timestamp.today(), periods=100, freq="B")
-            base = 150.0 if "JPY" in str(pair) else (1.085 if "EUR" in str(pair) else 1.27)
-            rng = np.random.RandomState(42)
-            prices = base + np.cumsum(rng.randn(100) * (base * 0.003))
-            df = pd.DataFrame({
-                "trade_date": dates,
-                "close_price": prices,
-                "high_price": prices + base * 0.002,
-                "low_price": prices - base * 0.002,
-                "open_price": prices - base * 0.0005,
-            })
-            
         result = DeMarkEngine.run_demark_analysis(df)
         if result is None:
-            setup = np.zeros(len(df))
-            countdown = np.zeros(len(df))
-            buy = np.zeros(len(df))
-            sell = np.zeros(len(df))
-            summary = {"current_td_setup": 4, "current_td_sequential": 7, "buy_signal_active": False, "sell_signal_active": False}
-        else:
-            setup, countdown, buy, sell, summary = result
-    except Exception as e:
-        dates = pd.date_range(end=pd.Timestamp.today(), periods=100, freq="B")
-        base = 150.0
-        prices = np.full(100, base)
-        df = pd.DataFrame({
-            "trade_date": dates,
-            "close_price": prices,
-            "high_price": prices + 0.5,
-            "low_price": prices - 0.5,
-            "open_price": prices,
-        })
-        setup = np.zeros(100)
-        countdown = np.zeros(100)
-        buy = np.zeros(100)
-        sell = np.zeros(100)
-        summary = {"current_td_setup": 0, "current_td_sequential": 0, "buy_signal_active": False, "sell_signal_active": False}
+            return dbc.Alert(
+                f"DataStatus.UNAVAILABLE: DeMark analysis failed to compute signals for {pair} ({timeframe}).",
+                color="warning"
+            )
+        setup, countdown, buy, sell, summary = result
+    except Exception as exc:
+        return dbc.Alert(
+            f"DataStatus.UNAVAILABLE: DeMark calculation error for {pair} ({timeframe}): {exc}",
+            color="danger"
+        )
 
     metrics = dbc.Row([
         dbc.Col(dbc.Card(dbc.CardBody([html.Small("LATEST SETUP", className="text-muted"), html.H3(int(summary["current_td_setup"]))])), width=3),
@@ -169,16 +159,18 @@ def _render_demark_view(pair="USDJPY Curncy", df=None):
     Output("demark-output-container", "children"),
     Input("demark-refresh-btn", "n_clicks"),
     State("demark-pair-select", "value"),
+    State("demark-timeframe", "value"),
     prevent_initial_call=True
 )
-def compute_demark(n_clicks, pair):
+def compute_demark(n_clicks, pair, timeframe):
     if not n_clicks:
         return dash.no_update
     from src.analytics.engines.demark_engine import DeMarkEngine
-    pair = pair or (DeMarkEngine.PAIRS[0] if hasattr(DeMarkEngine, 'PAIRS') and DeMarkEngine.PAIRS else "USDJPY Curncy")
+    pair = pair or (DeMarkEngine.PAIRS[0] if hasattr(DeMarkEngine, 'PAIRS') and DeMarkEngine.PAIRS else "USDJPY")
+    timeframe = timeframe or "Daily"
     df = pd.DataFrame()
     try:
-        df = DeMarkEngine.fetch_data(pair)
+        df = DeMarkEngine.fetch_data(pair, timeframe=timeframe)
     except Exception:
         df = pd.DataFrame()
-    return _render_demark_view(pair, df)
+    return _render_demark_view(pair, df, timeframe=timeframe)

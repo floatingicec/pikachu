@@ -155,24 +155,14 @@ def update_curves(commodity):
         curve_df = cached_get_futures_curve(commodity)
         if curve_df is None or curve_df.empty:
             raise ValueError("Empty curve")
-    except Exception:
-        # Fallback to standard baseline futures term structure
-        months = ["M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10", "M11", "M12"]
-        commodity_baselines = {
-            "WTI": 75.50,
-            "Brent": 80.20,
-            "Gold": 2450.0,
-            "Silver": 28.50,
-            "Copper": 4.25,
-            "Natural Gas": 2.65,
-            "Corn": 435.0,
-            "Soybeans": 1025.0
-        }
-        base_px = commodity_baselines.get(commodity, 100.0)
-        # Scaled decay per commodity unit magnitude
-        decay = 0.35 if base_px < 100 else (base_px * 0.003)
-        prices = [round(base_px - i * decay + np.sin(i) * (decay * 0.2), 2) for i in range(len(months))]
-        curve_df = pd.DataFrame({"Contract": months, "Price": prices})
+    except Exception as exc:
+        alert = dbc.Alert(
+            f"Term Structure Unavailable: {exc}. Unified DAO futures strip is unpopulated under Zero-Mock policy.",
+            color="warning"
+        )
+        empty_table = html.Div("No active contract strip data.")
+        empty_fig = _warning_figure(f"Term Structure Unavailable: {commodity}")
+        return (alert, empty_table, empty_fig)
     pricer = FuturesCurvePricer()
     state = pricer.get_curve_state(curve_df)
     # Annualized roll yield with exact ACT/365 settlement normalization (91 days for 3M horizon)
