@@ -3,7 +3,7 @@
    Theme Engine supporting "stitch1", "bloomberg", "cyborg", "slate", "dawn"
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 
 /* --- Theme 1: stitch1 (Default Obsidian Voltage) --- */
 :root, [data-theme="stitch1"], .theme-stitch1 {
@@ -30,6 +30,7 @@
   --accent-red: #ff4b4b;
   --accent-amber: #ffbe0b;
   --accent-cyan: #22d3ee;
+  --btn-primary-text: #0a0a0c;
 }
 
 /* --- Theme 2: Bloomberg Terminal Gold --- */
@@ -49,6 +50,7 @@
   --accent-red: #ff4444;
   --accent-amber: #ffd700;
   --accent-cyan: #ffd700;
+  --btn-primary-text: #000000;
 }
 
 /* --- Theme 3: Cyborg Command Center --- */
@@ -68,6 +70,7 @@
   --accent-red: #e03131;
   --accent-amber: #fcc419;
   --accent-cyan: #15aabf;
+  --btn-primary-text: #060606;
 }
 
 /* --- Theme 4: Slate Midnight --- */
@@ -87,6 +90,7 @@
   --accent-red: #f87171;
   --accent-amber: #fbbf24;
   --accent-cyan: #38bdf8;
+  --btn-primary-text: #0f172a;
 }
 
 /* --- Theme 5: Dawn Clean Light --- */
@@ -106,6 +110,7 @@
   --accent-red: #e63946;
   --accent-amber: #f4a261;
   --accent-cyan: #00b4d8;
+  --btn-primary-text: #ffffff;
 }
 
 /* --- Theme 6: stitch2 (Cobalt Bento Quantitative) --- */
@@ -130,6 +135,7 @@
   --accent-red: #ff4b4b;
   --accent-amber: #f59e0b;
   --accent-cyan: #7bd0ff;
+  --btn-primary-text: #ffffff;
 }
 
 body, html {
@@ -318,13 +324,13 @@ nav, aside, .mantine-AppShell-navbar {
 .btn-primary, .stitch-btn-primary {
   background-color: var(--accent-gold) !important;
   border: 1px solid var(--accent-gold) !important;
-  color: #0a0a0c !important;
+  color: var(--btn-primary-text, #0a0a0c) !important;
   font-weight: 700 !important;
 }
 .btn-primary:hover, .stitch-btn-primary:hover {
   background-color: color-mix(in srgb, var(--accent-gold) 85%, white) !important;
   border-color: color-mix(in srgb, var(--accent-gold) 85%, white) !important;
-  color: #0a0a0c !important;
+  color: var(--btn-primary-text, #0a0a0c) !important;
   transform: translateY(-1px);
 }
 
@@ -511,6 +517,69 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
 .text-secondary, .text-secondary * { color: var(--text-secondary) !important; }
 .text-muted, .text-muted * { color: var(--text-muted) !important; }
 
+/* Ensure .text-light always renders high-contrast text matching theme */
+.text-light, .text-light * {
+  color: var(--text-primary) !important;
+}
+
+/* Form Controls & Inputs Harmonization */
+.form-control, .form-select, select.form-select, input.form-control {
+  background-color: var(--bg-secondary) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-ui) !important;
+  font-size: 12px !important;
+  border-radius: 6px !important;
+}
+
+.form-control:focus, .form-select:focus {
+  background-color: var(--bg-card-hover) !important;
+  border-color: var(--border-accent) !important;
+  color: var(--text-primary) !important;
+  box-shadow: 0 0 0 2px rgba(255, 212, 59, 0.2) !important;
+}
+
+/* React-Select / dcc.Dropdown Harmonization */
+.Select-control, .Select--single > .Select-control, .Select--multi > .Select-control {
+  background-color: var(--bg-secondary) !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: 6px !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-ui) !important;
+  font-size: 12px !important;
+}
+
+.Select-value-label, .Select-placeholder, .Select-input > input {
+  color: var(--text-primary) !important;
+  font-family: var(--font-ui) !important;
+}
+
+.Select-menu-outer {
+  background-color: var(--bg-card) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-ui) !important;
+  z-index: 9999 !important;
+}
+
+.Select-option {
+  background-color: var(--bg-card) !important;
+  color: var(--text-secondary) !important;
+  font-family: var(--font-ui) !important;
+  font-size: 12px !important;
+}
+
+.Select-option:hover, .Select-option.is-focused {
+  background-color: var(--bg-card-hover) !important;
+  color: var(--text-primary) !important;
+}
+
+.Select-option.is-selected {
+  background-color: rgba(255, 212, 59, 0.15) !important;
+  color: var(--accent-gold) !important;
+  font-weight: 600 !important;
+}
+
 /* Bloomberg Theme Font Override: Monospace Everything */
 [data-theme="bloomberg"] .btn,
 [data-theme="bloomberg"] button,
@@ -531,6 +600,28 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
 .theme-bloomberg h1, .theme-bloomberg h2, .theme-bloomberg h3,
 .theme-bloomberg h4, .theme-bloomberg h5, .theme-bloomberg h6 {
   font-family: var(--font-data) !important;
+}
+
+/* Stitch2 Theme Font Override: Plus Jakarta Sans for UI elements */
+[data-theme="stitch2"] .btn,
+[data-theme="stitch2"] button,
+[data-theme="stitch2"] label,
+[data-theme="stitch2"] .form-label,
+[data-theme="stitch2"] .input-group-text,
+[data-theme="stitch2"] .card p,
+[data-theme="stitch2"] small,
+[data-theme="stitch2"] h1, [data-theme="stitch2"] h2, [data-theme="stitch2"] h3,
+[data-theme="stitch2"] h4, [data-theme="stitch2"] h5, [data-theme="stitch2"] h6,
+.theme-stitch2 .btn,
+.theme-stitch2 button,
+.theme-stitch2 label,
+.theme-stitch2 .form-label,
+.theme-stitch2 .input-group-text,
+.theme-stitch2 .card p,
+.theme-stitch2 small,
+.theme-stitch2 h1, .theme-stitch2 h2, .theme-stitch2 h3,
+.theme-stitch2 h4, .theme-stitch2 h5, .theme-stitch2 h6 {
+  font-family: var(--font-ui) !important;
 }
 
 /* Scrollbars */

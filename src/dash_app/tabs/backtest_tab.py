@@ -900,14 +900,14 @@ _single_portfolio_backtest_layout = html.Div([
     dbc.Card([
         dbc.CardHeader([
             dbc.Row([
-                dbc.Col(html.H5('📊 Multi-Strategy Comparison Basket (Compare 2, 3, 4, or more Strategies)', className='mb-0 text-info'), md=7),
+                dbc.Col(html.H5('📊 Multi-Strategy Comparison Basket (Compare 2, 3, 4, or more Strategies)', className='mb-0 text-info'), md=6),
                 dbc.Col(
                     dbc.ButtonGroup([
-                        dbc.Button('🚀 Run Multi-Strategy Comparison', id='bt-run-compare-btn', color='success', size='sm'),
-                        dbc.Button('⚡ Compare All Frequencies', id='bt-quick-freq-compare-btn', color='warning', size='sm'),
-                        dbc.Button('🗑️ Clear Basket', id='bt-clear-basket-btn', color='outline-danger', size='sm')
+                        dbc.Button('🚀 Compare Basket', id='bt-run-compare-btn', color='success', size='sm'),
+                        dbc.Button('⚡ All Frequencies', id='bt-quick-freq-compare-btn', color='warning', size='sm'),
+                        dbc.Button('🗑️ Clear', id='bt-clear-basket-btn', color='outline-danger', size='sm')
                     ], className='float-end'),
-                    md=5
+                    md=6
                 )
             ])
         ]),
