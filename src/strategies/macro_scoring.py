@@ -672,7 +672,7 @@ if __name__ == "__main__":
                     "report_date": date.today(),
                     "angle": angle,
                     "metric_name": metric,
-                    "value": np.random.randn() * 10 + 50,
+                    "value": 50.0 + len(rows) * 0.5,
                     "source": "test",
                 })
         sample_data[cc] = pd.DataFrame(rows)

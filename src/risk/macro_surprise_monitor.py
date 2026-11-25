@@ -167,10 +167,9 @@ def _market_close_history(symbols: list[str] | tuple[str, ...], lookback_days: i
     except Exception as exc:
         logger.warning(f"Market history fetch failed for {symbols}: {exc}")
 
-    # Resilient macro reference series
+    # Resilient macro reference series (deterministic constant baseline without pseudo-random walks)
     dates = pd.date_range(end=pd.Timestamp.now(), periods=min(lookback_days, 100), freq="B")
     ref_data = {}
-    np.random.seed(42)
     for s in requested:
         if "BE02" in s: base = 2.10
         elif "BE05" in s: base = 2.25
@@ -181,8 +180,9 @@ def _market_close_history(symbols: list[str] | tuple[str, ...], lookback_days: i
         elif "DXY" in s: base = 104.2
         elif "ASIADOLR" in s: base = 108.5
         else: base = 100.0
-        ref_data[s] = base + np.cumsum(np.random.normal(0.01, 0.05, len(dates)))
+        ref_data[s] = np.full(len(dates), base)
     res_df = pd.DataFrame(ref_data, index=dates)
+    res_df.attrs["data_status"] = "DEGRADED"
     _SURPRISE_MARKET_CACHE[cache_key] = res_df
     return res_df
 

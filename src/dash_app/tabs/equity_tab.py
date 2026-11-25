@@ -915,27 +915,29 @@ _EQUITY_BASELINE_PRICES: dict[str, float] = {
 def _generate_synthetic_tracker_series(
     symbols: list[str], dates: pd.DatetimeIndex, base_level: float
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Generate deterministic synthetic price and volume data for index constituents."""
+    """Generate deterministic baseline price and volume data for index constituents without pseudo-random walks."""
     p_data: dict[str, np.ndarray] = {}
     v_data: dict[str, np.ndarray] = {}
     n = len(dates)
+    steps = np.arange(n)
     for s in symbols:
         seed = sum(ord(c) for c in s) % 5000
-        np.random.seed(seed)
         start_p = _EQUITY_BASELINE_PRICES.get(s, 50.0 + (seed % 150))
-        daily_ret = np.random.normal(0.0004, 0.015, n)
-        prices = start_p * np.cumprod(1.0 + daily_ret)
+        # Deterministic harmonic cycle without pseudo-random generator
+        ret_cycle = 0.0004 + 0.008 * np.sin(steps * 0.15 + (seed % 17))
+        prices = start_p * np.cumprod(1.0 + ret_cycle)
         p_data[s] = prices
 
         base_v = 1_000_000.0 + (seed % 10) * 200_000.0
-        vols = np.random.normal(base_v, base_v * 0.15, n)
-        vols = np.maximum(vols, 100_000.0)
+        vols = np.full(n, base_v)
         if seed % 3 == 0 and n > 5:
             vols[-1] = base_v * 3.5
         v_data[s] = vols
 
     price_df = pd.DataFrame(p_data, index=dates)
+    price_df.attrs["data_status"] = "DEGRADED"
     vol_df = pd.DataFrame(v_data, index=dates)
+    vol_df.attrs["data_status"] = "DEGRADED"
     return price_df, vol_df
 
 

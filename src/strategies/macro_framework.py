@@ -682,7 +682,7 @@ if __name__ == "__main__":
             "angle": ["bop", "inflation", "growth", "financial", "monetary",
                      "fiscal", "tot", "capital_flows", "political"] * 2,
             "metric_name": ["ca_gdp", "cpi_yoy"] * 9,
-            "value": np.random.randn(18) * 10 + 50,
+            "value": [50.0 + (i % 7) * 2.0 for i in range(18)],
             "report_date": [date.today()] * 18,
             "source": ["test"] * 18,
         })

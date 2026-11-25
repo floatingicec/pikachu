@@ -75,7 +75,10 @@ class EMRatesFactorModelEngine:
             df = df.iloc[-window_days:]
 
         if len(df) < 15:
-            df = self._generate_synthetic_benchmark(target_currency, target_tenor, window_days)
+            raise ValueError(
+                f"Insufficient historical observations for EM Factor Model ({len(df)} < 15 bars required). "
+                "Market data unpopulated under Zero-Mock policy."
+            )
 
         y = df["target"].values
         is_2_factor = "sec_factor" in df.columns
@@ -148,29 +151,3 @@ class EMRatesFactorModelEngine:
             fitted_series=fitted_series,
             residual_series=res_series
         )
-
-    def _generate_synthetic_benchmark(self, ccy: str, tenor: str, n_days: int) -> pd.DataFrame:
-        dates = pd.date_range(end=pd.Timestamp.today(), periods=n_days, freq="B")
-        np.random.seed(42)
-        base_us = 4.25 + np.cumsum(np.random.normal(0, 0.03, n_days))
-        sec_factor = 0.40 + np.cumsum(np.random.normal(0, 0.02, n_days))
-
-        if ccy.upper() == "INR":
-            alpha = 3.50
-            b1 = 0.60
-            b2 = 0.35
-        elif ccy.upper() == "KRW":
-            alpha = 1.20
-            b1 = 0.55
-            b2 = 0.25
-        else:
-            alpha = 0.50
-            b1 = 0.63
-            b2 = -0.30
-
-        target = alpha + b1 * base_us + b2 * sec_factor + np.random.normal(0, 0.08, n_days)
-        return pd.DataFrame({
-            "target": target,
-            "us_rate": base_us,
-            "sec_factor": sec_factor
-        }, index=dates)

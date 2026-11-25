@@ -186,7 +186,7 @@ class DNTBarrierBacktester:
                 start=start_dt,
                 end=end_dt,
                 fields=("close_price", "high_price", "low_price", "open_price"),
-                policy=AccessPolicy.INTERACTIVE,
+                policy=AccessPolicy.ANALYSIS,
             )
             raw = res.require_usable()
             if raw is not None and not raw.empty:
@@ -269,24 +269,24 @@ class DNTBarrierBacktester:
     def _generate_synthetic_fallback(self) -> pd.DataFrame:
         """Create deterministic AUD/NZD mean-reverting price path with 5.5% annual vol."""
         dates = pd.date_range(end=dt.date(2026, 4, 1), periods=500, freq="B")
-        np.random.seed(42)
         base = 1.0850
         daily_vol = 0.055 / math.sqrt(252)
-        # Ornstein-Uhlenbeck mean-reverting process
-        rets = np.zeros(len(dates))
-        level = base
+        # Deterministic mean-reverting process without pseudo-random generator
         prices = [base]
-        for _ in range(1, len(dates)):
+        level = base
+        for i in range(1, len(dates)):
             reversion = -0.05 * (level - base)
-            shock = np.random.normal(0, daily_vol)
-            level = max(0.95, level * (1.0 + reversion + shock))
+            drift = daily_vol * math.sin(i * 0.15)
+            level = max(0.95, level * (1.0 + reversion + drift))
             prices.append(level)
 
         close = pd.Series(prices, index=dates)
-        high = close * (1.0 + np.abs(np.random.normal(0.0015, 0.001, len(dates))))
-        low = close * (1.0 - np.abs(np.random.normal(0.0015, 0.001, len(dates))))
+        high = close * 1.0025
+        low = close * 0.9975
         open_px = close.shift(1).fillna(close)
-        return pd.DataFrame({"close": close, "high": high, "low": low, "open": open_px}, index=dates)
+        df = pd.DataFrame({"close": close, "high": high, "low": low, "open": open_px}, index=dates)
+        df.attrs["data_status"] = "DEGRADED"
+        return df
 
     def calculate_realized_vol(self, as_of_idx: int | None = None) -> float:
         """Calculate annualized historical volatility from log returns.

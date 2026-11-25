@@ -109,6 +109,18 @@ layout = html.Div([
     [Input("macro-surprise-refresh", "n_clicks")]
 )
 def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figure, Any]:
+    # 0. Check data availability from DAO gate under Zero-Mock policy
+    inputs_res = fetch_macro_surprise_inputs()
+    if inputs_res.status == DataStatus.UNAVAILABLE or inputs_res.data is None or getattr(inputs_res.data, "empty", False):
+        _, widget_alert = render_quality_alerts(inputs_res)
+        return (
+            widget_alert,
+            html.Div(dbc.Alert("Macro surprise data unavailable.", color="secondary")),
+            html.Div(),
+            _empty_details_fig("Macro data temporarily unavailable in database"),
+            html.Div(),
+        )
+
     # 1. Fetch surprise components directly from MacroSurpriseEngine
     try:
         composite, details, cn, be, yc, fx = MacroSurpriseEngine.fetch_all_data()
