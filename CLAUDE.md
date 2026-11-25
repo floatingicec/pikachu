@@ -98,20 +98,32 @@ docs/           # Standardized documentation suite (Diátaxis structure)
 outputs/        # Charts, reports, backtest results, system logs
 ```
 
-## Agent System
-Specialized agents are available in `src/agents/`. Use them proactively:
+## Agent System (Pikachu Team & pstack Integration)
+Specialized agents and pstack skills are configured across four operational pods (see `src/agents/AGENTS.md`):
 
-| Task | Agent | When |
-|------|-------|------|
-| Strategy / signal / backtest | `mle-reviewer` | Mandatory for quant logic |
-| Data pipelines / SQL | `database-reviewer` | Mandatory for DAO-layer code |
-| Auth / API / secrets | `security-reviewer` | Mandatory for secrets hardening |
-| Cleanup dead code | `refactor-cleaner` | Maintenance phase |
+| Pod | Role / Skill | Responsibility |
+|-----|--------------|----------------|
+| **Architecture & Design** | `architect`, `how`, `why`, `valuation-quant-consultant` | Type sketching, API contracts, QuantLib curve design |
+| **Domain Implementation** | `poteto-agent`, `rates-rv-specialist`, `fx-vol-specialist`, `tdd` | Pricing engines, backtesters, TDD with real market data |
+| **Adversarial Review** | `interrogate`, `quant-auditor`, `data-auditor`, `arena` | Adversarial stress testing, Zero-Mock enforcement |
+| **Verification & UI** | `comment-sicko`, `unslop`, `playwright-ui-tester` | Deslopping code/prose, live browser automation on port 8050 |
 
-### How to Invoke an Agent
-```
-Task → description: "Review quant strategy"
-       prompt: [apply MLE standards from src/agents/mle-reviewer.md]
+### How to Invoke an Agent or pstack Skill
+```python
+# 1. Load an engineering skill or playbook
+skill(name='architect')
+skill(name='interrogate')
+skill(name='unslop')
+
+# 2. Delegate a scoped role through pstack_spawn
+pstack_spawn(
+    role='poteto-agent',
+    description='Implement SOFR fly',
+    prompt='...'
+)
+
+# 3. Coordinate durable teammates in Agent Teams
+send_message(target='quant-auditor', message='...')
 ```
 
 ## Code Standards
