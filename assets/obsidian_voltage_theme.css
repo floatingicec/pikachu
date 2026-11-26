@@ -1,185 +1,601 @@
 /* ==========================================================================
-   Obsidian Voltage Quantitative Interface (Stitch Design System)
-   Theme Engine supporting "stitch1", "bloomberg", "cyborg", "slate", "dawn"
+   Pikachu Command Center — Multi-Theme & Unified 5-Slot Typography Engine
+   Supports: stitch1, stitch2, emerald, copper, swiss, ft_paper,
+             bloomberg, cyborg, slate, dawn
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Libre+Franklin:wght@500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400..600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Source+Sans+3:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+
+/* --------------------------------------------------------------------------
+   Shared Modular Quantitative Type Scale (Aligned Across All 10 Themes)
+   -------------------------------------------------------------------------- */
+:root {
+  --fs-hero: 18px;
+  --fs-section: 14px;
+  --fs-body: 12.5px;
+  --fs-table-cell: 12px;
+  --fs-button: 11.5px;
+  --fs-table-header: 11px;
+  --fs-caption: 11px;
+  --fs-kpi: 22px;
+}
 
 /* --- Theme 1: stitch1 (Default Obsidian Voltage) --- */
 :root, [data-theme="stitch1"], .theme-stitch1 {
-  /* Surfaces & Canvas */
+  --color-scheme: dark;
   --bg-primary: #0a0a0c;
   --bg-secondary: #141419;
   --bg-tertiary: #1b1c23;
   --bg-card: #141419;
   --bg-card-hover: #1f1f26;
+  --bg-sidebar: #0e0e13;
+  --bg-header: rgba(14, 14, 19, 0.95);
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-accent: rgba(255, 212, 59, 0.4);
-
-  /* Typography */
-  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-data: 'JetBrains Mono', monospace;
+  --border-accent: rgba(255, 212, 59, 0.40);
 
   --text-primary: #ffffff;
   --text-secondary: #d8dee6;
   --text-muted: #a3afbf;
+  --text-on-accent: #0a0a0c;
 
-  /* Institutional Accent Palette */
   --accent-gold: #ffd43b;
+  --accent-soft-bg: rgba(255, 212, 59, 0.12);
   --accent-green: #00c896;
   --accent-red: #ff4b4b;
   --accent-amber: #ffbe0b;
   --accent-cyan: #22d3ee;
-  --btn-primary-text: #0a0a0c;
+
+  --card-radius: 8px;
+  --card-shadow: none;
+
+  --font-heading: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-caption: 'JetBrains Mono', Consolas, monospace;
+  --font-button: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-data: 'JetBrains Mono', Consolas, monospace;
+
+  --tt-caption: uppercase;
+  --ls-caption: 0.06em;
+  --fw-caption: 700;
+  --tt-button: none;
+  --ls-button: 0.02em;
+  --fw-button: 600;
 }
 
-/* --- Theme 2: Bloomberg Terminal Gold --- */
-[data-theme="bloomberg"], .theme-bloomberg {
-  --bg-primary: #000000;
-  --bg-secondary: #0d0d0d;
-  --bg-tertiary: #1a1a1a;
-  --bg-card: #141414;
-  --bg-card-hover: #222222;
-  --border-subtle: rgba(255, 255, 255, 0.12);
-  --border-accent: rgba(255, 215, 0, 0.5);
-  --text-primary: #ffffff;
-  --text-secondary: #c0c0c0;
-  --text-muted: #808080;
-  --accent-gold: #ffd700;
-  --accent-green: #00ff7f;
-  --accent-red: #ff4444;
-  --accent-amber: #ffd700;
-  --accent-cyan: #ffd700;
-  --btn-primary-text: #000000;
-}
-
-/* --- Theme 3: Cyborg Command Center --- */
-[data-theme="cyborg"], .theme-cyborg {
-  --bg-primary: #060606;
-  --bg-secondary: #0f1117;
-  --bg-tertiary: #171923;
-  --bg-card: #0f1117;
-  --bg-card-hover: #1f2330;
-  --border-subtle: rgba(255, 255, 255, 0.12);
-  --border-accent: rgba(32, 201, 151, 0.4);
-  --text-primary: #ffffff;
-  --text-secondary: #d1d5db;
-  --text-muted: #9ca3af;
-  --accent-gold: #20c997;
-  --accent-green: #20c997;
-  --accent-red: #e03131;
-  --accent-amber: #fcc419;
-  --accent-cyan: #15aabf;
-  --btn-primary-text: #060606;
-}
-
-/* --- Theme 4: Slate Midnight --- */
-[data-theme="slate"], .theme-slate {
-  --bg-primary: #0f172a;
-  --bg-secondary: #1e293b;
-  --bg-tertiary: #334155;
-  --bg-card: #1e293b;
-  --bg-card-hover: #293548;
-  --border-subtle: rgba(255, 255, 255, 0.10);
-  --border-accent: rgba(56, 189, 248, 0.4);
-  --text-primary: #f8fafc;
-  --text-secondary: #cbd5e1;
-  --text-muted: #94a3b8;
-  --accent-gold: #38bdf8;
-  --accent-green: #34d399;
-  --accent-red: #f87171;
-  --accent-amber: #fbbf24;
-  --accent-cyan: #38bdf8;
-  --btn-primary-text: #0f172a;
-}
-
-/* --- Theme 5: Dawn Clean Light --- */
-[data-theme="dawn"], .theme-dawn {
-  --bg-primary: #f5f0eb;
-  --bg-secondary: #ffffff;
-  --bg-tertiary: #e8e3dc;
-  --bg-card: #ffffff;
-  --bg-card-hover: #f0ebe1;
-  --border-subtle: rgba(0, 0, 0, 0.12);
-  --border-accent: rgba(67, 97, 238, 0.4);
-  --text-primary: #1a1a2e;
-  --text-secondary: #4a4a6a;
-  --text-muted: #888899;
-  --accent-gold: #4361ee;
-  --accent-green: #2ec4b6;
-  --accent-red: #e63946;
-  --accent-amber: #f4a261;
-  --accent-cyan: #00b4d8;
-  --btn-primary-text: #ffffff;
-}
-
-/* --- Theme 6: stitch2 (Cobalt Bento Quantitative) --- */
+/* --- Theme 2: stitch2 (Cobalt Bento Quantitative) --- */
 [data-theme="stitch2"], .theme-stitch2 {
+  --color-scheme: dark;
   --bg-primary: #060e20;
   --bg-secondary: #0b1326;
   --bg-tertiary: #131b2e;
   --bg-card: #131b2e;
   --bg-card-hover: #1c263e;
+  --bg-sidebar: #081124;
+  --bg-header: rgba(8, 17, 36, 0.95);
   --border-subtle: rgba(148, 163, 184, 0.14);
-  --border-accent: rgba(37, 99, 235, 0.5);
-
-  --font-ui: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
-  --font-data: 'JetBrains Mono', monospace;
+  --border-accent: rgba(37, 99, 235, 0.50);
 
   --text-primary: #dae2fd;
   --text-secondary: #c3c6d7;
   --text-muted: #8d90a0;
+  --text-on-accent: #ffffff;
 
   --accent-gold: #2563eb;
+  --accent-soft-bg: rgba(37, 99, 235, 0.16);
   --accent-green: #00a6e0;
   --accent-red: #ff4b4b;
   --accent-amber: #f59e0b;
   --accent-cyan: #7bd0ff;
-  --btn-primary-text: #ffffff;
+
+  --card-radius: 10px;
+  --card-shadow: none;
+
+  --font-heading: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --font-ui: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --font-caption: 'Space Grotesk', 'Inter', sans-serif;
+  --font-button: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --font-data: 'JetBrains Mono', Consolas, monospace;
+
+  --tt-caption: uppercase;
+  --ls-caption: 0.06em;
+  --fw-caption: 600;
+  --tt-button: none;
+  --ls-button: 0.02em;
+  --fw-button: 600;
 }
+
+/* --- Theme 3 (NEW): emerald (Emerald Sovereign — Forest & Jade) --- */
+[data-theme="emerald"], .theme-emerald {
+  --color-scheme: dark;
+  --bg-primary: #06110e;
+  --bg-secondary: #0a1814;
+  --bg-tertiary: #132821;
+  --bg-card: #0d1d18;
+  --bg-card-hover: #152c25;
+  --bg-sidebar: #050e0b;
+  --bg-header: rgba(6, 17, 14, 0.95);
+  --border-subtle: rgba(52, 211, 153, 0.14);
+  --border-accent: rgba(16, 185, 129, 0.45);
+
+  --text-primary: #ecfdf5;
+  --text-secondary: #b8d8cc;
+  --text-muted: #7aa395;
+  --text-on-accent: #04120e;
+
+  --accent-gold: #10b981;
+  --accent-soft-bg: rgba(16, 185, 129, 0.14);
+  --accent-green: #34d399;
+  --accent-red: #f87171;
+  --accent-amber: #fbbf24;
+  --accent-cyan: #2dd4bf;
+
+  --card-radius: 8px;
+  --card-shadow: none;
+
+  --font-heading: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --font-ui: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --font-caption: 'Space Grotesk', 'Inter', sans-serif;
+  --font-button: 'Outfit', 'Inter', sans-serif;
+  --font-data: 'JetBrains Mono', Consolas, monospace;
+
+  --tt-caption: uppercase;
+  --ls-caption: 0.06em;
+  --fw-caption: 600;
+  --tt-button: none;
+  --ls-button: 0.02em;
+  --fw-button: 600;
+}
+
+/* --- Theme 4 (NEW): copper (Copper Macro — Espresso & Burnished Bronze) --- */
+[data-theme="copper"], .theme-copper {
+  --color-scheme: dark;
+  --bg-primary: #100c0a;
+  --bg-secondary: #16110e;
+  --bg-tertiary: #241c17;
+  --bg-card: #1a1411;
+  --bg-card-hover: #261d18;
+  --bg-sidebar: #0d0908;
+  --bg-header: rgba(16, 12, 10, 0.95);
+  --border-subtle: rgba(224, 142, 69, 0.16);
+  --border-accent: rgba(224, 142, 69, 0.48);
+
+  --text-primary: #f5ebe6;
+  --text-secondary: #d6c5bc;
+  --text-muted: #9c877c;
+  --text-on-accent: #120c08;
+
+  --accent-gold: #e08e45;
+  --accent-soft-bg: rgba(224, 142, 69, 0.15);
+  --accent-green: #4ade80;
+  --accent-red: #ef4444;
+  --accent-amber: #f59e0b;
+  --accent-cyan: #f4a261;
+
+  --card-radius: 4px;
+  --card-shadow: none;
+
+  --font-heading: 'IBM Plex Sans', -apple-system, sans-serif;
+  --font-ui: 'IBM Plex Sans', -apple-system, sans-serif;
+  --font-caption: 'IBM Plex Mono', Consolas, monospace;
+  --font-button: 'IBM Plex Sans Condensed', 'IBM Plex Sans', sans-serif;
+  --font-data: 'IBM Plex Mono', Consolas, monospace;
+
+  --tt-caption: uppercase;
+  --ls-caption: 0.07em;
+  --fw-caption: 600;
+  --tt-button: uppercase;
+  --ls-button: 0.05em;
+  --fw-button: 600;
+}
+
+/* --- Theme 5 (NEW): swiss (Swiss Daylight — Crisp Alabaster & Cobalt) --- */
+[data-theme="swiss"], .theme-swiss {
+  --color-scheme: light;
+  --bg-primary: #f4f6f9;
+  --bg-secondary: #ffffff;
+  --bg-tertiary: #e9eef5;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f8fafc;
+  --bg-sidebar: #ffffff;
+  --bg-header: rgba(255, 255, 255, 0.95);
+  --border-subtle: rgba(15, 23, 42, 0.10);
+  --border-accent: rgba(15, 82, 186, 0.40);
+
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --text-on-accent: #ffffff;
+
+  --accent-gold: #0f52ba;
+  --accent-soft-bg: rgba(15, 82, 186, 0.10);
+  --accent-green: #059669;
+  --accent-red: #dc2626;
+  --accent-amber: #d97706;
+  --accent-cyan: #0284c7;
+
+  --card-radius: 8px;
+  --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+
+  --font-heading: 'DM Sans', 'Inter', sans-serif;
+  --font-ui: 'Inter', -apple-system, sans-serif;
+  --font-caption: 'DM Sans', 'Inter', sans-serif;
+  --font-button: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --font-data: 'Fira Code', 'JetBrains Mono', monospace;
+
+  --tt-caption: uppercase;
+  --ls-caption: 0.05em;
+  --fw-caption: 700;
+  --tt-button: none;
+  --ls-button: 0.01em;
+  --fw-button: 600;
+}
+
+/* --- Theme 6 (NEW): ft_paper (FT Research Paper — Editorial Broadsheet) --- */
+[data-theme="ft_paper"], .theme-ft_paper {
+  --color-scheme: light;
+  --bg-primary: #fff1e5;
+  --bg-secondary: #fff8f2;
+  --bg-tertiary: #f2dfce;
+  --bg-card: #fff9f5;
+  --bg-card-hover: #f7e7d8;
+  --bg-sidebar: #f9e8d9;
+  --bg-header: rgba(255, 241, 229, 0.96);
+  --border-subtle: rgba(38, 42, 51, 0.15);
+  --border-accent: rgba(153, 15, 61, 0.42);
+
+  --text-primary: #1d1d1b;
+  --text-secondary: #3b3834;
+  --text-muted: #6b6257;
+  --text-on-accent: #ffffff;
+
+  --accent-gold: #990f3d;
+  --accent-soft-bg: rgba(153, 15, 61, 0.10);
+  --accent-green: #0d7680;
+  --accent-red: #cc0000;
+  --accent-amber: #b45309;
+  --accent-cyan: #0f5499;
+
+  --card-radius: 2px;
+  --card-shadow: 0 1px 2px rgba(38, 42, 51, 0.05);
+
+  --font-heading: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --font-ui: 'Source Sans 3', 'Inter', sans-serif;
+  --font-caption: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --font-button: 'Libre Franklin', 'Inter', sans-serif;
+  --font-data: 'IBM Plex Mono', 'JetBrains Mono', monospace;
+
+  --tt-caption: none;
+  --ls-caption: 0.02em;
+  --fw-caption: 600;
+  --tt-button: uppercase;
+  --ls-button: 0.05em;
+  --fw-button: 700;
+  --fs-caption: 11.5px;
+}
+
+/* --- Theme 7: Bloomberg Terminal Gold --- */
+[data-theme="bloomberg"], .theme-bloomberg {
+  --color-scheme: dark;
+  --bg-primary: #000000;
+  --bg-secondary: #0d0d0d;
+  --bg-tertiary: #1a1a1a;
+  --bg-card: #141414;
+  --bg-card-hover: #222222;
+  --bg-sidebar: #050505;
+  --bg-header: rgba(0, 0, 0, 0.96);
+  --border-subtle: rgba(255, 255, 255, 0.14);
+  --border-accent: rgba(255, 215, 0, 0.50);
+
+  --text-primary: #ffffff;
+  --text-secondary: #c0c0c0;
+  --text-muted: #8c8c8c;
+  --text-on-accent: #000000;
+
+  --accent-gold: #ffd700;
+  --accent-soft-bg: rgba(255, 215, 0, 0.14);
+  --accent-green: #00ff7f;
+  --accent-red: #ff4444;
+  --accent-amber: #ffd700;
+  --accent-cyan: #ffd700;
+
+  --card-radius: 2px;
+  --card-shadow: none;
+
+  --font-heading: 'IBM Plex Mono', Consolas, monospace;
+  --font-ui: 'IBM Plex Sans', -apple-system, sans-serif;
+  --font-caption: 'JetBrains Mono', Consolas, monospace;
+  --font-button: 'JetBrains Mono', Consolas, monospace;
+  --font-data: 'JetBrains Mono', Consolas, monospace;
+
+  --tt-caption: uppercase;
+  --ls-caption: 0.07em;
+  --fw-caption: 700;
+  --tt-button: uppercase;
+  --ls-button: 0.05em;
+  --fw-button: 700;
+}
+
+/* --- Theme 8: Cyborg Command Center --- */
+[data-theme="cyborg"], .theme-cyborg {
+  --color-scheme: dark;
+  --bg-primary: #060606;
+  --bg-secondary: #0f1117;
+  --bg-tertiary: #171923;
+  --bg-card: #0f1117;
+  --bg-card-hover: #1f2330;
+  --bg-sidebar: #090b10;
+  --bg-header: rgba(6, 6, 6, 0.95);
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --border-accent: rgba(32, 201, 151, 0.40);
+
+  --text-primary: #ffffff;
+  --text-secondary: #d1d5db;
+  --text-muted: #9ca3af;
+  --text-on-accent: #06080b;
+
+  --accent-gold: #20c997;
+  --accent-soft-bg: rgba(32, 201, 151, 0.14);
+  --accent-green: #20c997;
+  --accent-red: #e03131;
+  --accent-amber: #fcc419;
+  --accent-cyan: #15aabf;
+
+  --card-radius: 6px;
+  --card-shadow: none;
+
+  --font-heading: 'Space Grotesk', 'Inter', sans-serif;
+  --font-ui: 'Inter', -apple-system, sans-serif;
+  --font-caption: 'Space Grotesk', 'Inter', sans-serif;
+  --font-button: 'JetBrains Mono', Consolas, monospace;
+  --font-data: 'JetBrains Mono', Consolas, monospace;
+
+  --tt-caption: uppercase;
+  --ls-caption: 0.07em;
+  --fw-caption: 600;
+  --tt-button: uppercase;
+  --ls-button: 0.05em;
+  --fw-button: 600;
+}
+
+/* --- Theme 9: Slate Midnight --- */
+[data-theme="slate"], .theme-slate {
+  --color-scheme: dark;
+  --bg-primary: #0f172a;
+  --bg-secondary: #1e293b;
+  --bg-tertiary: #334155;
+  --bg-card: #1e293b;
+  --bg-card-hover: #293548;
+  --bg-sidebar: #0b1120;
+  --bg-header: rgba(15, 23, 42, 0.95);
+  --border-subtle: rgba(255, 255, 255, 0.10);
+  --border-accent: rgba(56, 189, 248, 0.40);
+
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-on-accent: #08111f;
+
+  --accent-gold: #38bdf8;
+  --accent-soft-bg: rgba(56, 189, 248, 0.14);
+  --accent-green: #34d399;
+  --accent-red: #f87171;
+  --accent-amber: #fbbf24;
+  --accent-cyan: #38bdf8;
+
+  --card-radius: 8px;
+  --card-shadow: none;
+
+  --font-heading: 'Inter', -apple-system, sans-serif;
+  --font-ui: 'Inter', -apple-system, sans-serif;
+  --font-caption: 'Outfit', 'Inter', sans-serif;
+  --font-button: 'DM Sans', 'Inter', sans-serif;
+  --font-data: 'JetBrains Mono', Consolas, monospace;
+
+  --tt-caption: uppercase;
+  --ls-caption: 0.05em;
+  --fw-caption: 600;
+  --tt-button: none;
+  --ls-button: 0.01em;
+  --fw-button: 600;
+}
+
+/* --- Theme 10: Dawn Clean Light --- */
+[data-theme="dawn"], .theme-dawn {
+  --color-scheme: light;
+  --bg-primary: #f5f0eb;
+  --bg-secondary: #ffffff;
+  --bg-tertiary: #e8e3dc;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f0ebe1;
+  --bg-sidebar: #efe9e1;
+  --bg-header: rgba(245, 240, 235, 0.95);
+  --border-subtle: rgba(0, 0, 0, 0.12);
+  --border-accent: rgba(67, 97, 238, 0.40);
+
+  --text-primary: #1a1a2e;
+  --text-secondary: #4a4a6a;
+  --text-muted: #6e6e85;
+  --text-on-accent: #ffffff;
+
+  --accent-gold: #4361ee;
+  --accent-soft-bg: rgba(67, 97, 238, 0.10);
+  --accent-green: #0f9d8e;
+  --accent-red: #e63946;
+  --accent-amber: #d97706;
+  --accent-cyan: #0096c7;
+
+  --card-radius: 8px;
+  --card-shadow: 0 1px 3px rgba(26, 26, 46, 0.06);
+
+  --font-heading: 'DM Sans', 'Inter', sans-serif;
+  --font-ui: 'Inter', -apple-system, sans-serif;
+  --font-caption: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  --font-button: 'DM Sans', 'Inter', sans-serif;
+  --font-data: 'Fira Code', 'JetBrains Mono', monospace;
+
+  --tt-caption: uppercase;
+  --ls-caption: 0.05em;
+  --fw-caption: 600;
+  --tt-button: none;
+  --ls-button: 0.01em;
+  --fw-button: 600;
+}
+
+/* ==========================================================================
+   Global Canvas, Headings, Form Controls & Aligned Typography
+   ========================================================================== */
 
 body, html {
   background-color: var(--bg-primary) !important;
   color: var(--text-primary) !important;
   font-family: var(--font-ui) !important;
+  font-size: var(--fs-body);
+  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+/* Headings */
+h1, h2, h3, h4, h5, h6,
+.mantine-Title-root {
+  font-family: var(--font-heading) !important;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+h1, h2, .stitch-page-title {
+  font-size: var(--fs-hero);
+  line-height: 1.25;
+}
+
+h3, h4, h5 {
+  font-size: var(--fs-section);
+  line-height: 1.35;
+}
+
+/* Form Inputs & Selects (Bootstrap + Mantine + Dash Core) */
+.form-control,
+.form-select,
+.mantine-Input-input,
+.mantine-Select-input,
+.mantine-MultiSelect-input,
+.Select-control {
+  font-family: var(--font-ui) !important;
+  font-size: var(--fs-body) !important;
+  background-color: var(--bg-secondary) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
+  border-radius: min(var(--card-radius), 6px) !important;
+}
+
+.form-control::placeholder,
+.mantine-Input-input::placeholder {
+  color: var(--text-muted) !important;
+}
+
+.mantine-Combobox-dropdown,
+.mantine-Popover-dropdown,
+.Select-menu-outer {
+  background-color: var(--bg-secondary) !important;
+  border-color: var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+}
+
+.mantine-Combobox-option {
+  font-family: var(--font-ui) !important;
+  font-size: var(--fs-body) !important;
+  color: var(--text-primary) !important;
+}
+
+.mantine-Combobox-option:hover,
+.mantine-Combobox-option[data-combobox-selected="true"] {
+  background-color: var(--accent-soft-bg) !important;
+  color: var(--accent-gold) !important;
+}
+
+/* Light-theme safety net for Bootstrap utility classes used across legacy tabs */
+[data-theme="swiss"] .bg-dark,
+[data-theme="ft_paper"] .bg-dark,
+[data-theme="dawn"] .bg-dark {
+  background-color: var(--bg-tertiary) !important;
+  color: var(--text-primary) !important;
+}
+
+[data-theme="swiss"] .text-white,
+[data-theme="swiss"] .text-light,
+[data-theme="ft_paper"] .text-white,
+[data-theme="ft_paper"] .text-light,
+[data-theme="dawn"] .text-white,
+[data-theme="dawn"] .text-light {
+  color: var(--text-primary) !important;
+}
+
+[data-theme="swiss"] .border-secondary,
+[data-theme="ft_paper"] .border-secondary,
+[data-theme="dawn"] .border-secondary {
+  border-color: var(--border-subtle) !important;
 }
 
 /* Tabular figures for all quantitative metrics */
-.tabular-nums, table, .dash-spreadsheet, td, th, [data-dash-is-loading="false"] .data-cell {
+.tabular-nums, table, .dash-spreadsheet, td, [data-dash-is-loading="false"] .data-cell {
   font-family: var(--font-data);
   font-variant-numeric: tabular-nums;
 }
 
-/* App Shell Header */
+/* App Shell Header & Sidebar */
 header, .mantine-AppShell-header {
-  background-color: var(--bg-primary) !important;
+  background-color: var(--bg-header) !important;
   border-bottom: 1px solid var(--border-subtle) !important;
 }
 
-/* App Shell Sidebar */
 nav, aside, .mantine-AppShell-navbar {
-  background-color: var(--bg-primary) !important;
+  background-color: var(--bg-sidebar) !important;
   border-right: 1px solid var(--border-subtle) !important;
 }
 
-/* Bootstrap Card Uniformity (across all 55+ tabs) */
+.mantine-AppShell-main {
+  background-color: var(--bg-primary) !important;
+  color: var(--text-primary) !important;
+  transition: padding-left 0.22s ease, background-color 0.18s ease !important;
+}
+
+/* ==========================================================================
+   Unified Captions, Structural Labels & Card Headers (var(--font-caption))
+   ========================================================================== */
+
+caption,
+.form-label,
+.mantine-InputWrapper-label,
+.card-header,
+.stitch-kpi-label,
+.stitch-metric-label,
+.stitch-breadcrumb,
+.stitch-nav-group-title,
+.stitch-rail-group-title,
+.stitch-category-row,
+.psp-offline-badge {
+  font-family: var(--font-caption) !important;
+  font-size: var(--fs-caption) !important;
+  font-weight: var(--fw-caption) !important;
+  letter-spacing: var(--ls-caption) !important;
+  text-transform: var(--tt-caption) !important;
+  line-height: 1.35;
+}
+
+/* Bootstrap Card Uniformity (across all 58 tabs) */
 .card {
   background-color: var(--bg-card) !important;
   border: 1px solid var(--border-subtle) !important;
-  border-radius: 8px !important;
+  border-radius: var(--card-radius) !important;
   color: var(--text-primary) !important;
-  box-shadow: none !important;
+  box-shadow: var(--card-shadow) !important;
   margin-bottom: 12px;
-  transition: background-color 0.2s ease, border-color 0.2s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .card-header {
-  background-color: rgba(255, 255, 255, 0.02) !important;
+  background-color: var(--bg-tertiary) !important;
   border-bottom: 1px solid var(--border-subtle) !important;
-  font-weight: 600;
-  font-size: 13px;
   color: var(--text-secondary) !important;
   padding: 8px 12px !important;
 }
@@ -188,7 +604,7 @@ nav, aside, .mantine-AppShell-navbar {
   padding: 12px 14px !important;
 }
 
-/* Unified Sub-Tabs (Underline Style from Stitch) */
+/* Unified Sub-Tabs (Underline Style) */
 .nav-tabs {
   border-bottom: 1px solid var(--border-subtle) !important;
   margin-bottom: 16px;
@@ -196,19 +612,20 @@ nav, aside, .mantine-AppShell-navbar {
 }
 
 .nav-tabs .nav-link {
+  font-family: var(--font-ui) !important;
+  font-size: var(--fs-body) !important;
   color: var(--text-muted) !important;
   background: transparent !important;
   border: none !important;
   border-bottom: 2px solid transparent !important;
-  padding: 8px 14px !important;
-  font-size: 13px !important;
+  padding: 7px 13px !important;
   font-weight: 500 !important;
   transition: all 0.15s ease-in-out;
 }
 
 .nav-tabs .nav-link:hover {
   color: var(--text-primary) !important;
-  background: rgba(255, 255, 255, 0.03) !important;
+  background: var(--accent-soft-bg) !important;
   border-radius: 4px 4px 0 0;
 }
 
@@ -219,9 +636,12 @@ nav, aside, .mantine-AppShell-navbar {
   background: transparent !important;
 }
 
-/* Tables & Blotters */
+/* ==========================================================================
+   Unified Tables, Dash DataTables & Perspective Blotters
+   ========================================================================== */
+
 .table {
-  color: var(--text-secondary) !important;
+  color: var(--text-primary) !important;
   border-color: var(--border-subtle) !important;
 }
 
@@ -229,399 +649,211 @@ nav, aside, .mantine-AppShell-navbar {
   background-color: transparent !important;
   border-bottom-color: var(--border-subtle) !important;
   padding: 6px 10px !important;
-  font-size: 12px;
 }
 
-.table thead th {
-  color: var(--text-muted) !important;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-weight: 600;
+.table thead th,
+.psp-grid-container table th,
+.psp-grid-container .dash-header,
+.dash-table-container th,
+.dash-table-container .column-header--name {
+  font-family: var(--font-caption) !important;
+  font-size: var(--fs-table-header) !important;
+  font-weight: var(--fw-caption) !important;
+  letter-spacing: var(--ls-caption) !important;
+  text-transform: var(--tt-caption) !important;
+  color: var(--accent-cyan) !important;
+  background-color: var(--bg-tertiary) !important;
   border-bottom: 1px solid var(--border-subtle) !important;
+  line-height: 1.3;
 }
 
-.table tbody tr:hover td, .table-row-hover:hover {
+.table tbody td,
+.psp-grid-container table td,
+.psp-grid-container .dash-cell,
+.dash-table-container td,
+.dash-table-container .dash-cell div {
+  font-family: var(--font-data) !important;
+  font-size: var(--fs-table-cell) !important;
+  font-variant-numeric: tabular-nums !important;
+  color: var(--text-primary) !important;
+  line-height: 1.4;
+}
+
+.dash-table-container .dash-spreadsheet-container .dash-spreadsheet-inner td {
+  background-color: var(--bg-card) !important;
+  border-color: var(--border-subtle) !important;
+}
+
+.table tbody tr:hover td,
+.table-row-hover:hover,
+.dash-table-container tr:hover td {
   background-color: var(--bg-card-hover) !important;
 }
 
-/* Custom Stitch Metric KPI Cards */
-.stitch-kpi-card {
+.psp-grid-container {
+  background: var(--bg-card) !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: var(--card-radius) !important;
+  box-shadow: var(--card-shadow);
+}
+
+/* ==========================================================================
+   Unified Buttons & Interactive Action Controls (var(--font-button))
+   ========================================================================== */
+
+.btn,
+.mantine-Button-root,
+.stitch-btn-primary,
+.stitch-btn-gold,
+.stitch-btn-secondary,
+.stitch-hdr-btn,
+.stitch-hdr-btn-accent,
+.psp-mode-btn,
+.stitch-filter-tab {
+  font-family: var(--font-button) !important;
+  font-size: var(--fs-button) !important;
+  font-weight: var(--fw-button) !important;
+  letter-spacing: var(--ls-button) !important;
+  text-transform: var(--tt-button) !important;
+  line-height: 1.1 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: min(var(--card-radius), 6px) !important;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, filter 0.15s ease;
+}
+
+.btn,
+.mantine-Button-root,
+.stitch-btn-primary,
+.stitch-btn-gold,
+.stitch-btn-secondary,
+.stitch-hdr-btn {
+  min-height: 30px;
+  padding: 5px 12px !important;
+}
+
+.btn-sm,
+.psp-mode-btn,
+.stitch-filter-tab {
+  min-height: 26px;
+  padding: 3px 9px !important;
+}
+
+.btn-primary,
+.stitch-btn-primary,
+.stitch-btn-gold {
+  background-color: var(--accent-gold) !important;
+  border: 1px solid var(--accent-gold) !important;
+  color: var(--text-on-accent) !important;
+  cursor: pointer;
+}
+
+.btn-primary:hover,
+.stitch-btn-primary:hover,
+.stitch-btn-gold:hover {
+  filter: brightness(1.08);
+  color: var(--text-on-accent) !important;
+}
+
+.btn-outline-secondary,
+.btn-secondary,
+.stitch-btn-secondary,
+.stitch-hdr-btn {
+  background-color: var(--bg-tertiary) !important;
+  color: var(--text-secondary) !important;
+  border: 1px solid var(--border-subtle) !important;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.btn-outline-secondary:hover,
+.btn-secondary:hover,
+.stitch-btn-secondary:hover,
+.stitch-hdr-btn:hover {
+  background-color: var(--bg-card-hover) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-accent) !important;
+}
+
+.stitch-hdr-btn-accent {
+  background-color: var(--accent-soft-bg) !important;
+  border: 1px solid var(--border-accent) !important;
+  color: var(--accent-gold) !important;
+}
+
+.stitch-hdr-btn-accent:hover {
+  filter: brightness(1.08);
+}
+
+/* ==========================================================================
+   Custom Stitch KPI Cards, Badges, Scrollbars & Modules
+   ========================================================================== */
+
+.stitch-kpi-card,
+.stitch-metric-card,
+.stitch-module-card {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.stitch-kpi-label {
-  font-size: 11px;
-  font-weight: 600;
+.stitch-kpi-card:hover,
+.stitch-metric-card:hover,
+.stitch-module-card:hover {
+  background: var(--bg-card-hover);
+}
+
+.stitch-kpi-label,
+.stitch-metric-label {
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
 }
 
-.stitch-kpi-value {
-  font-family: var(--font-data);
-  font-size: 22px;
+.stitch-kpi-value,
+.stitch-metric-val {
+  font-family: var(--font-data) !important;
+  font-size: var(--fs-kpi) !important;
   font-weight: 700;
   color: var(--text-primary);
   margin: 4px 0;
   letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Badges & Pills */
 .stitch-badge-overweight {
-  background: rgba(0, 200, 150, 0.15) !important;
+  background: rgba(16, 185, 129, 0.14) !important;
   color: var(--accent-green) !important;
-  border: 1px solid rgba(0, 200, 150, 0.3) !important;
+  border: 1px solid rgba(16, 185, 129, 0.30) !important;
+  font-family: var(--font-caption) !important;
+  font-size: 10px !important;
   font-weight: 600;
 }
 
 .stitch-badge-underweight {
-  background: rgba(255, 75, 75, 0.15) !important;
+  background: rgba(239, 68, 68, 0.14) !important;
   color: var(--accent-red) !important;
-  border: 1px solid rgba(255, 75, 75, 0.3) !important;
+  border: 1px solid rgba(239, 68, 68, 0.30) !important;
+  font-family: var(--font-caption) !important;
+  font-size: 10px !important;
   font-weight: 600;
 }
 
 .stitch-badge-neutral {
-  background: rgba(163, 175, 191, 0.15) !important;
+  background: var(--bg-tertiary) !important;
   color: var(--text-muted) !important;
-  border: 1px solid rgba(163, 175, 191, 0.25) !important;
+  border: 1px solid var(--border-subtle) !important;
+  font-family: var(--font-caption) !important;
+  font-size: 10px !important;
   font-weight: 500;
-}
-
-/* ==========================================================================
-   Global Button Typography & Theme Harmonization (All Tabs & Dialogs)
-   ========================================================================== */
-.btn, button.btn, input[type="button"].btn, input[type="submit"].btn {
-  font-family: var(--font-ui) !important;
-  font-size: 11.5px !important;
-  font-weight: 600 !important;
-  letter-spacing: 0.03em !important;
-  border-radius: 6px !important;
-  transition: all 0.15s ease-in-out !important;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2) !important;
-  text-transform: none !important;
-}
-
-.btn-sm, button.btn-sm {
-  font-size: 11px !important;
-  padding: 4px 10px !important;
-  border-radius: 5px !important;
-}
-
-.btn-lg, button.btn-lg {
-  font-size: 13px !important;
-  padding: 8px 18px !important;
-}
-
-/* Primary Button */
-.btn-primary, .stitch-btn-primary {
-  background-color: var(--accent-gold) !important;
-  border: 1px solid var(--accent-gold) !important;
-  color: var(--btn-primary-text, #0a0a0c) !important;
-  font-weight: 700 !important;
-}
-.btn-primary:hover, .stitch-btn-primary:hover {
-  background-color: color-mix(in srgb, var(--accent-gold) 85%, white) !important;
-  border-color: color-mix(in srgb, var(--accent-gold) 85%, white) !important;
-  color: var(--btn-primary-text, #0a0a0c) !important;
-  transform: translateY(-1px);
-}
-
-/* Secondary Button */
-.btn-secondary {
-  background-color: rgba(255, 255, 255, 0.06) !important;
-  border: 1px solid var(--border-subtle) !important;
-  color: var(--text-secondary) !important;
-}
-.btn-secondary:hover {
-  background-color: rgba(255, 255, 255, 0.12) !important;
-  border-color: rgba(255, 255, 255, 0.22) !important;
-  color: var(--text-primary) !important;
-  transform: translateY(-1px);
-}
-
-/* Warning Button */
-.btn-warning {
-  background-color: rgba(255, 190, 11, 0.22) !important;
-  border: 1px solid rgba(255, 190, 11, 0.6) !important;
-  color: var(--accent-gold) !important;
-}
-.btn-warning:hover {
-  background-color: var(--accent-gold) !important;
-  border-color: var(--accent-gold) !important;
-  color: #0a0a0c !important;
-  transform: translateY(-1px);
-}
-
-/* Success Button */
-.btn-success {
-  background-color: rgba(0, 200, 150, 0.2) !important;
-  border: 1px solid rgba(0, 200, 150, 0.55) !important;
-  color: var(--accent-green) !important;
-}
-.btn-success:hover {
-  background-color: var(--accent-green) !important;
-  border-color: var(--accent-green) !important;
-  color: #0a0a0c !important;
-  transform: translateY(-1px);
-}
-
-/* Info Button */
-.btn-info {
-  background-color: rgba(34, 211, 238, 0.18) !important;
-  border: 1px solid rgba(34, 211, 238, 0.5) !important;
-  color: var(--accent-cyan) !important;
-}
-.btn-info:hover {
-  background-color: var(--accent-cyan) !important;
-  border-color: var(--accent-cyan) !important;
-  color: #0a0a0c !important;
-  transform: translateY(-1px);
-}
-
-/* Danger Button */
-.btn-danger {
-  background-color: rgba(255, 75, 75, 0.18) !important;
-  border: 1px solid rgba(255, 75, 75, 0.5) !important;
-  color: var(--accent-red) !important;
-}
-.btn-danger:hover {
-  background-color: var(--accent-red) !important;
-  border-color: var(--accent-red) !important;
-  color: #ffffff !important;
-  transform: translateY(-1px);
-}
-
-/* Outlined Buttons */
-.btn-outline-primary {
-  background-color: transparent !important;
-  border: 1px solid var(--accent-gold) !important;
-  color: var(--accent-gold) !important;
-}
-.btn-outline-primary:hover {
-  background-color: var(--accent-gold) !important;
-  color: #0a0a0c !important;
-}
-
-.btn-outline-secondary {
-  background-color: transparent !important;
-  border: 1px solid var(--border-subtle) !important;
-  color: var(--text-muted) !important;
-}
-.btn-outline-secondary:hover {
-  background-color: rgba(255, 255, 255, 0.08) !important;
-  color: var(--text-primary) !important;
-}
-
-.btn-outline-warning {
-  background-color: transparent !important;
-  border: 1px solid rgba(255, 190, 11, 0.55) !important;
-  color: var(--accent-gold) !important;
-}
-.btn-outline-warning:hover {
-  background-color: rgba(255, 190, 11, 0.2) !important;
-  color: var(--accent-gold) !important;
-}
-
-.btn-outline-success {
-  background-color: transparent !important;
-  border: 1px solid rgba(0, 200, 150, 0.55) !important;
-  color: var(--accent-green) !important;
-}
-.btn-outline-success:hover {
-  background-color: rgba(0, 200, 150, 0.2) !important;
-  color: var(--accent-green) !important;
-}
-
-.btn-outline-danger {
-  background-color: transparent !important;
-  border: 1px solid rgba(255, 75, 75, 0.5) !important;
-  color: var(--accent-red) !important;
-}
-.btn-outline-danger:hover {
-  background-color: rgba(255, 75, 75, 0.2) !important;
-  color: var(--accent-red) !important;
-}
-
-.btn-outline-info {
-  background-color: transparent !important;
-  border: 1px solid rgba(34, 211, 238, 0.5) !important;
-  color: var(--accent-cyan) !important;
-}
-.btn-outline-info:hover {
-  background-color: rgba(34, 211, 238, 0.2) !important;
-  color: var(--accent-cyan) !important;
-}
-
-/* ==========================================================================
-   Global Captions, Labels & Subtitles Harmonization
-   ========================================================================== */
-label, .form-label, .col-form-label, legend, .mantine-InputWrapper-label {
-  font-family: var(--font-ui) !important;
-  font-size: 11px !important;
-  font-weight: 600 !important;
-  letter-spacing: 0.05em !important;
-  text-transform: uppercase !important;
-  color: var(--text-muted) !important;
-  margin-bottom: 4px !important;
-}
-
-/* Input Group Text Addons */
-.input-group-text {
-  font-family: var(--font-ui) !important;
-  font-size: 11px !important;
-  font-weight: 600 !important;
-  letter-spacing: 0.04em !important;
-  text-transform: uppercase !important;
-  background-color: var(--bg-tertiary) !important;
-  border: 1px solid var(--border-subtle) !important;
-  color: var(--text-muted) !important;
-}
-
-/* Subtitles, Descriptions & Captions */
-.card p, p.lead, p.small, p.text-muted, .text-muted, small, .small, caption, figcaption, .form-text {
-  font-family: var(--font-ui) !important;
-  color: var(--text-muted) !important;
-  font-size: 12.5px !important;
-  line-height: 1.55 !important;
-}
-
-caption, .table caption {
-  font-family: var(--font-ui) !important;
-  color: var(--text-muted) !important;
-  font-size: 11px !important;
-  text-transform: uppercase !important;
-  letter-spacing: 0.05em !important;
-}
-
-/* Headings & Title Captions */
-h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
-  font-family: var(--font-ui) !important;
-  letter-spacing: -0.01em !important;
-  font-weight: 700 !important;
-}
-
-/* Contextual Text Harmonization */
-.text-info, .text-info * { color: var(--accent-cyan) !important; }
-.text-warning, .text-warning * { color: var(--accent-gold) !important; }
-.text-success, .text-success * { color: var(--accent-green) !important; }
-.text-danger, .text-danger * { color: var(--accent-red) !important; }
-.text-primary, .text-primary * { color: var(--accent-gold) !important; }
-.text-secondary, .text-secondary * { color: var(--text-secondary) !important; }
-.text-muted, .text-muted * { color: var(--text-muted) !important; }
-
-/* Ensure .text-light always renders high-contrast text matching theme */
-.text-light, .text-light * {
-  color: var(--text-primary) !important;
-}
-
-/* Form Controls & Inputs Harmonization */
-.form-control, .form-select, select.form-select, input.form-control {
-  background-color: var(--bg-secondary) !important;
-  border: 1px solid var(--border-subtle) !important;
-  color: var(--text-primary) !important;
-  font-family: var(--font-ui) !important;
-  font-size: 12px !important;
-  border-radius: 6px !important;
-}
-
-.form-control:focus, .form-select:focus {
-  background-color: var(--bg-card-hover) !important;
-  border-color: var(--border-accent) !important;
-  color: var(--text-primary) !important;
-  box-shadow: 0 0 0 2px rgba(255, 212, 59, 0.2) !important;
-}
-
-/* React-Select / dcc.Dropdown Harmonization */
-.Select-control, .Select--single > .Select-control, .Select--multi > .Select-control {
-  background-color: var(--bg-secondary) !important;
-  border: 1px solid var(--border-subtle) !important;
-  border-radius: 6px !important;
-  color: var(--text-primary) !important;
-  font-family: var(--font-ui) !important;
-  font-size: 12px !important;
-}
-
-.Select-value-label, .Select-placeholder, .Select-input > input {
-  color: var(--text-primary) !important;
-  font-family: var(--font-ui) !important;
-}
-
-.Select-menu-outer {
-  background-color: var(--bg-card) !important;
-  border: 1px solid var(--border-subtle) !important;
-  color: var(--text-primary) !important;
-  font-family: var(--font-ui) !important;
-  z-index: 9999 !important;
-}
-
-.Select-option {
-  background-color: var(--bg-card) !important;
-  color: var(--text-secondary) !important;
-  font-family: var(--font-ui) !important;
-  font-size: 12px !important;
-}
-
-.Select-option:hover, .Select-option.is-focused {
-  background-color: var(--bg-card-hover) !important;
-  color: var(--text-primary) !important;
-}
-
-.Select-option.is-selected {
-  background-color: rgba(255, 212, 59, 0.15) !important;
-  color: var(--accent-gold) !important;
-  font-weight: 600 !important;
-}
-
-/* Bloomberg Theme Font Override: Monospace Everything */
-[data-theme="bloomberg"] .btn,
-[data-theme="bloomberg"] button,
-[data-theme="bloomberg"] label,
-[data-theme="bloomberg"] .form-label,
-[data-theme="bloomberg"] .input-group-text,
-[data-theme="bloomberg"] .card p,
-[data-theme="bloomberg"] small,
-[data-theme="bloomberg"] h1, [data-theme="bloomberg"] h2, [data-theme="bloomberg"] h3,
-[data-theme="bloomberg"] h4, [data-theme="bloomberg"] h5, [data-theme="bloomberg"] h6,
-.theme-bloomberg .btn,
-.theme-bloomberg button,
-.theme-bloomberg label,
-.theme-bloomberg .form-label,
-.theme-bloomberg .input-group-text,
-.theme-bloomberg .card p,
-.theme-bloomberg small,
-.theme-bloomberg h1, .theme-bloomberg h2, .theme-bloomberg h3,
-.theme-bloomberg h4, .theme-bloomberg h5, .theme-bloomberg h6 {
-  font-family: var(--font-data) !important;
-}
-
-/* Stitch2 Theme Font Override: Plus Jakarta Sans for UI elements */
-[data-theme="stitch2"] .btn,
-[data-theme="stitch2"] button,
-[data-theme="stitch2"] label,
-[data-theme="stitch2"] .form-label,
-[data-theme="stitch2"] .input-group-text,
-[data-theme="stitch2"] .card p,
-[data-theme="stitch2"] small,
-[data-theme="stitch2"] h1, [data-theme="stitch2"] h2, [data-theme="stitch2"] h3,
-[data-theme="stitch2"] h4, [data-theme="stitch2"] h5, [data-theme="stitch2"] h6,
-.theme-stitch2 .btn,
-.theme-stitch2 button,
-.theme-stitch2 label,
-.theme-stitch2 .form-label,
-.theme-stitch2 .input-group-text,
-.theme-stitch2 .card p,
-.theme-stitch2 small,
-.theme-stitch2 h1, .theme-stitch2 h2, .theme-stitch2 h3,
-.theme-stitch2 h4, .theme-stitch2 h5, .theme-stitch2 h6 {
-  font-family: var(--font-ui) !important;
 }
 
 /* Scrollbars */
@@ -633,20 +865,16 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   background: var(--bg-primary);
 }
 ::-webkit-scrollbar-thumb {
-  background: #2a292f;
+  background: var(--border-subtle);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #39393e;
+  background: var(--text-muted);
 }
-
-/* ==========================================================================
-   Stitch Institutional UI High-Fidelity Components
-   ========================================================================== */
 
 /* Pulsing Heartbeat Dot */
 @keyframes pulse-dot {
-  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(0, 200, 150, 0.7); }
+  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(0, 200, 150, 0.6); }
   70% { transform: scale(1); box-shadow: 0 0 0 5px rgba(0, 200, 150, 0); }
   100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(0, 200, 150, 0); }
 }
@@ -656,71 +884,32 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--accent-green, #00c896);
+  background: var(--accent-green);
   animation: pulse-dot 2s infinite;
   margin-right: 6px;
   vertical-align: middle;
 }
 
-/* Flat Terminal Sidebar */
-.stitch-nav-group-title {
-  font-family: var(--font-data);
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #999079;
-  padding: 10px 10px 3px 12px;
-}
-
-.stitch-nav-link {
-  display: flex;
-  align-items: center;
-  height: 25px;
-  padding: 0 8px 0 12px;
-  font-size: 12px;
-  color: #c3c6d7 !important;
-  text-decoration: none !important;
-  border-left: 2px solid transparent;
-  border-radius: 0 4px 4px 0;
-  transition: all 0.15s ease;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.stitch-nav-link:hover {
-  background-color: rgba(255, 255, 255, 0.04);
-  color: #ffffff !important;
-}
-
-.stitch-nav-link.active {
-  background-color: #2a292f !important;
-  color: #ffd43b !important;
-  font-weight: 600;
-  border-left: 2px solid #ffd43b;
-}
-
-/* Top Header */
+/* Top Header Pills & Brand */
 .stitch-brand-title {
-  font-family: var(--font-ui);
-  font-size: 15px;
+  font-family: var(--font-heading) !important;
+  font-size: var(--fs-section);
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text-primary);
   letter-spacing: -0.01em;
   text-transform: uppercase;
 }
 
 .stitch-prod-badge {
-  font-family: var(--font-data);
+  font-family: var(--font-caption) !important;
   font-size: 10px;
   font-weight: 600;
-  color: #ecc228;
-  background: #2a292f;
-  border: 1px solid rgba(236, 194, 40, 0.4);
+  color: var(--accent-gold);
+  background: var(--accent-soft-bg);
+  border: 1px solid var(--border-accent);
   border-radius: 4px;
   padding: 1px 6px;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
 }
 
 .stitch-header-pill {
@@ -729,24 +918,25 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   gap: 6px;
   height: 28px;
   padding: 0 10px;
-  border-radius: 4px;
-  background: #1b1b20;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: min(var(--card-radius), 6px);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
   font-family: var(--font-data);
-  font-size: 11px;
-  color: #a3afbf;
+  font-size: var(--fs-caption);
+  color: var(--text-secondary);
 }
 
 .stitch-avatar {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #2a292f;
-  color: #ffffff;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-family: var(--font-heading);
   font-weight: 700;
   font-size: 12px;
   position: relative;
@@ -759,146 +949,70 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #00c896;
-  border: 2px solid #0e0e13;
+  background: var(--accent-green);
+  border: 2px solid var(--bg-header);
 }
 
-/* Breadcrumb & Hero Action Buttons */
-.stitch-breadcrumb {
-  font-family: var(--font-data);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: #999079;
-  text-transform: uppercase;
-  margin-bottom: 4px;
-}
-
-.stitch-btn-gold {
-  background: #ffd43b !important;
-  color: #0e0e13 !important;
-  font-weight: 600 !important;
-  font-size: 12px !important;
-  border: none !important;
-  border-radius: 4px !important;
-  padding: 6px 12px !important;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  transition: background 0.15s ease;
-}
-
-.stitch-btn-gold:hover {
-  background: #ffe082 !important;
-}
-
-.stitch-btn-secondary {
-  background: #2a292f !important;
-  color: #e4e1e8 !important;
-  font-weight: 600 !important;
-  font-size: 10px !important;
-  letter-spacing: 0.06em !important;
-  text-transform: uppercase !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  border-radius: 4px !important;
-  padding: 6px 10px !important;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  transition: all 0.15s ease;
-}
-
-.stitch-btn-secondary:hover {
-  background: #35343a !important;
-  color: #ffffff !important;
-}
-
-/* Metric KPI Cards */
-.stitch-metric-card {
-  background: #1b1b20;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 6px;
-  padding: 12px 14px;
+.stitch-world-clock {
   display: flex;
-  flex-direction: column;
   justify-content: space-between;
-  transition: background 0.15s;
-}
-
-.stitch-metric-card:hover {
-  background: #1f1f24;
-}
-
-.stitch-metric-label {
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #999079;
-}
-
-.stitch-metric-val {
+  align-items: center;
   font-family: var(--font-data);
-  font-size: 24px;
-  font-weight: 700;
-  color: #ffffff;
-  letter-spacing: -0.02em;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  padding: 2px 4px;
+}
+
+.stitch-breadcrumb {
+  color: var(--text-muted);
+  margin-bottom: 4px;
 }
 
 /* Cross-Asset Tactical Snapshot Panel */
 .stitch-table-container {
-  background: #1b1b20;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
   overflow: hidden;
   margin-bottom: 16px;
 }
 
 .stitch-table-toolbar {
-  background: #1f1f24;
+  background: var(--bg-tertiary);
   padding: 8px 12px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--border-subtle);
   flex-wrap: wrap;
   gap: 8px;
 }
 
 .stitch-filter-tab {
-  padding: 3px 8px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  border-radius: 3px;
-  cursor: pointer;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
-  color: #a3afbf;
-  transition: all 0.15s ease;
+  color: var(--text-muted);
+  cursor: pointer;
 }
 
 .stitch-filter-tab:hover {
-  color: #ffffff;
+  color: var(--text-primary);
+  background: var(--bg-card-hover);
 }
 
 .stitch-filter-tab.active {
-  background: #2a292f;
-  color: #ffd43b;
+  background: var(--accent-soft-bg);
+  border-color: var(--border-accent);
+  color: var(--accent-gold);
 }
 
 .stitch-category-row {
-  background: #141419;
-  color: #999079;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  background: var(--bg-secondary);
+  color: var(--text-muted);
   padding: 6px 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .stitch-data-row {
@@ -907,34 +1021,18 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
 }
 
 .stitch-data-row:hover {
-  background: #1f1f24 !important;
-}
-
-/* Quick Launch Interactive Modules */
-.stitch-module-card {
-  background: #1b1b20;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 6px;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  transition: all 0.15s ease;
-}
-
-.stitch-module-card:hover {
-  background: #1f1f24;
+  background: var(--bg-card-hover) !important;
 }
 
 .stitch-module-chip {
-  font-family: var(--font-data);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  font-family: var(--font-caption);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: var(--ls-caption);
   padding: 2px 6px;
   border-radius: 3px;
-  background: #2a292f;
-  color: #999079;
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
 }
 
 /* Floating Copilot Button */
@@ -946,34 +1044,33 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   height: 36px;
   padding: 0 14px;
   border-radius: 18px;
-  background: #2a292f;
-  border: 1px solid rgba(255, 212, 59, 0.4);
-  color: #ffffff;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-accent);
+  color: var(--text-primary);
+  font-family: var(--font-button);
+  font-size: var(--fs-button);
   display: flex;
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
   transition: all 0.2s ease;
 }
 
 .stitch-copilot-pill:hover {
-  background: #35343a;
-  border-color: #ffd43b;
+  background: var(--bg-card-hover);
+  border-color: var(--accent-gold);
 }
 
-/* ==========================================================================
-   Stitch Institutional Page Header & Desk Ribbon System
-   ========================================================================== */
-
+/* Stitch Institutional Page Header & Desk Ribbon System */
 .stitch-page-header-wrapper {
   margin-bottom: 14px;
 }
 
 .stitch-master-ribbon {
-  background-color: var(--bg-surface-container-low, #1b1b20);
-  border-radius: 8px 8px 0 0;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: var(--bg-card);
+  border-radius: var(--card-radius) var(--card-radius) 0 0;
+  border: 1px solid var(--border-subtle);
   border-bottom: none;
   padding: 8px 16px;
   display: flex;
@@ -984,10 +1081,10 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
 }
 
 .stitch-subtitle-strip {
-  background-color: var(--bg-surface-container-lowest, #131318);
-  border-radius: 0 0 8px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-top: 1px solid rgba(255, 255, 255, 0.04);
+  background-color: var(--bg-secondary);
+  border-radius: 0 0 var(--card-radius) var(--card-radius);
+  border: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-subtle);
   padding: 6px 16px;
   display: flex;
   align-items: center;
@@ -996,48 +1093,13 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   gap: 10px;
 }
 
-.stitch-hdr-btn {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 4px;
-  background-color: #1f1f24;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #d0c6ad;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  text-decoration: none;
-}
-
-.stitch-hdr-btn:hover {
-  background-color: #2a292f;
-  color: #fff4db;
-  border-color: rgba(255, 255, 255, 0.2);
-}
-
-.stitch-hdr-btn-accent {
-  background-color: rgba(255, 212, 59, 0.08);
-  border: 1px solid rgba(255, 212, 59, 0.3);
-  color: #ffd43b;
-}
-
-.stitch-hdr-btn-accent:hover {
-  background-color: rgba(255, 212, 59, 0.16);
-  border-color: #ffd43b;
-  color: #fff4db;
-}
-
 .stitch-live-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background-color: #43e5b1;
+  background-color: var(--accent-green);
   display: inline-block;
-  box-shadow: 0 0 8px #43e5b1;
+  box-shadow: 0 0 8px var(--accent-green);
   animation: stitch-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
@@ -1046,11 +1108,11 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   50% { opacity: 0.4; }
 }
 
-/* Institutional Bootstrap Alert Overrides (Obsidian Tone) */
+/* Institutional Bootstrap Alert Overrides */
 .alert {
-  border-radius: 6px !important;
-  font-family: 'JetBrains Mono', 'Inter', monospace !important;
-  font-size: 12px !important;
+  border-radius: min(var(--card-radius), 6px) !important;
+  font-family: var(--font-ui) !important;
+  font-size: var(--fs-body) !important;
   padding: 8px 14px !important;
   margin-bottom: 12px !important;
   border-width: 1px !important;
@@ -1058,65 +1120,58 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
 }
 
 .alert-info {
-  background-color: rgba(67, 229, 177, 0.08) !important;
-  border-color: rgba(67, 229, 177, 0.25) !important;
-  color: #60fcc6 !important;
+  background-color: var(--accent-soft-bg) !important;
+  border-color: var(--border-accent) !important;
+  color: var(--text-primary) !important;
 }
 
 .alert-warning {
-  background-color: rgba(255, 212, 59, 0.08) !important;
-  border-color: rgba(255, 212, 59, 0.25) !important;
-  color: #ffd43b !important;
+  background-color: rgba(245, 158, 11, 0.12) !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
+  color: var(--accent-amber) !important;
 }
 
 .alert-danger {
-  background-color: rgba(255, 75, 75, 0.1) !important;
-  border-color: rgba(255, 75, 75, 0.3) !important;
-  color: #ff8585 !important;
+  background-color: rgba(239, 68, 68, 0.12) !important;
+  border-color: rgba(239, 68, 68, 0.35) !important;
+  color: var(--accent-red) !important;
 }
 
 .alert-success {
-  background-color: rgba(67, 229, 177, 0.1) !important;
-  border-color: rgba(67, 229, 177, 0.3) !important;
-  color: #43e5b1 !important;
+  background-color: rgba(16, 185, 129, 0.12) !important;
+  border-color: rgba(16, 185, 129, 0.35) !important;
+  color: var(--accent-green) !important;
 }
 
 .alert-secondary {
-  background-color: rgba(148, 163, 184, 0.08) !important;
-  border-color: rgba(148, 163, 184, 0.2) !important;
-  color: #94a3b8 !important;
+  background-color: var(--bg-tertiary) !important;
+  border-color: var(--border-subtle) !important;
+  color: var(--text-secondary) !important;
 }
 
 /* ==========================================================================
-   Hover Auto-Folding Sidebar & Mouse-Over Expand Menu System
+   Hover Auto-Folding Sidebar & Multi-Mode Navigation System
    ========================================================================== */
 
 #app-sidebar,
 .stitch-collapsible-sidebar {
   width: 64px !important;
   min-width: 64px !important;
-  transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.22s ease !important;
+  transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.22s ease, background-color 0.18s ease !important;
   overflow-x: hidden !important;
   z-index: 2500 !important;
-  background-color: #0e0e13 !important;
-  border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
+  background-color: var(--bg-sidebar, #0e0e13) !important;
+  border-right: 1px solid var(--border-subtle) !important;
   box-shadow: none !important;
 }
 
 #app-sidebar:hover,
 .stitch-collapsible-sidebar:hover {
   width: 260px !important;
-  box-shadow: 12px 0 36px rgba(0, 0, 0, 0.85) !important;
+  box-shadow: 10px 0 30px rgba(0, 0, 0, 0.28) !important;
   transition-delay: 0.04s;
 }
 
-/* Ensure the main area reserves 64px gutter */
-.mantine-AppShell-main {
-  padding-left: 64px !important;
-  transition: padding-left 0.22s ease !important;
-}
-
-/* Icon box: always 40px wide and centered in the 64px rail */
 .stitch-rail-icon-box {
   width: 40px;
   height: 36px;
@@ -1125,17 +1180,17 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   justify-content: center;
   flex-shrink: 0;
   border-radius: 4px;
+  color: var(--text-muted);
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-/* Link items */
 .stitch-rail-link {
   display: flex;
   align-items: center;
   height: 38px;
   padding: 0 12px;
-  border-radius: 6px;
-  color: #999079;
+  border-radius: min(var(--card-radius), 6px);
+  color: var(--text-muted);
   text-decoration: none;
   transition: all 0.15s ease;
   overflow: hidden;
@@ -1144,26 +1199,29 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
 }
 
 .stitch-rail-link:hover {
-  background-color: rgba(255, 255, 255, 0.05);
-  color: #fff4db;
+  background-color: var(--bg-card-hover);
+  color: var(--text-primary);
   text-decoration: none;
 }
 
 .stitch-rail-link.active {
-  background-color: rgba(255, 212, 59, 0.08);
-  color: #ffd43b;
-  border-left: 2px solid #ffd43b;
+  background-color: var(--accent-soft-bg);
+  color: var(--accent-gold);
+  border-left: 2px solid var(--accent-gold);
 }
 
-/* Group Headers */
+.stitch-rail-link.active .stitch-rail-icon-box {
+  color: var(--accent-gold);
+}
+
 .stitch-rail-group-header {
   display: flex;
   align-items: center;
   height: 38px;
   padding: 0 12px;
-  border-radius: 6px;
+  border-radius: min(var(--card-radius), 6px);
   cursor: pointer;
-  color: #999079;
+  color: var(--text-muted);
   transition: all 0.15s ease;
   overflow: hidden;
   white-space: nowrap;
@@ -1172,12 +1230,16 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
 
 .stitch-rail-group-header:hover,
 .stitch-rail-group:hover .stitch-rail-group-header {
-  background-color: rgba(255, 255, 255, 0.04);
-  color: #fff4db;
+  background-color: var(--bg-card-hover);
+  color: var(--text-primary);
 }
 
 .stitch-rail-group-header.active {
-  color: #ecc228;
+  color: var(--accent-gold);
+}
+
+.stitch-rail-group-header.active .stitch-rail-icon-box {
+  color: var(--accent-gold);
 }
 
 .stitch-rail-group-info {
@@ -1193,34 +1255,29 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
 }
 
 .stitch-rail-group-title {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: inherit;
 }
 
 .stitch-rail-badge {
-  font-size: 9px;
-  color: #999079;
-  background: rgba(255, 255, 255, 0.06);
+  font-family: var(--font-data);
+  font-size: 10px;
+  color: var(--text-muted);
+  background: var(--bg-tertiary);
   border-radius: 3px;
-  padding: 1px 4px;
+  padding: 1px 5px;
   margin-right: 4px;
 }
 
 .stitch-rail-chevron {
   font-size: 10px;
-  color: #999079;
+  color: var(--text-muted);
   display: inline-block;
   transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), color 0.15s ease;
 }
 
-/* Rail Text (Labels) */
 .stitch-rail-text {
-  font-family: 'Inter', sans-serif;
-  font-size: 12.5px;
+  font-family: var(--font-ui) !important;
+  font-size: var(--fs-body) !important;
   margin-left: 6px;
   opacity: 0;
   pointer-events: none;
@@ -1228,7 +1285,6 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   white-space: nowrap;
 }
 
-/* When sidebar is hovered (expanded), show text & group info */
 #app-sidebar:hover .stitch-rail-text,
 #app-sidebar:hover .stitch-rail-group-info,
 .stitch-collapsible-sidebar:hover .stitch-rail-text,
@@ -1237,7 +1293,6 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   pointer-events: auto;
 }
 
-/* Group Sublinks container (mouse over to expand, otherwise folded) */
 .stitch-group-items {
   max-height: 0;
   opacity: 0;
@@ -1249,7 +1304,6 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   padding-left: 14px;
 }
 
-/* When folded (64px): hide all sub-items even for active-group */
 #app-sidebar:not(:hover) .stitch-group-items,
 .stitch-collapsible-sidebar:not(:hover) .stitch-group-items {
   max-height: 0 !important;
@@ -1258,7 +1312,6 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   padding: 0 !important;
 }
 
-/* When sidebar is hovered (260px): active-group is open, and any hovered group expands! */
 #app-sidebar:hover .stitch-rail-group.active-group .stitch-group-items,
 #app-sidebar:hover .stitch-rail-group:hover .stitch-group-items,
 .stitch-collapsible-sidebar:hover .stitch-rail-group.active-group .stitch-group-items,
@@ -1274,10 +1327,9 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
 #app-sidebar:hover .stitch-rail-group.active-group .stitch-rail-chevron,
 .stitch-collapsible-sidebar:hover .stitch-rail-group.active-group .stitch-rail-chevron {
   transform: rotate(90deg);
-  color: #ffd43b;
+  color: var(--accent-gold);
 }
 
-/* Sublink styling */
 .stitch-sublink-icon-box {
   width: 24px;
   height: 24px;
@@ -1285,11 +1337,12 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  color: var(--text-muted);
 }
 
 .stitch-sublink-text {
-  font-family: 'Inter', sans-serif;
-  font-size: 12px;
+  font-family: var(--font-ui) !important;
+  font-size: var(--fs-body) !important;
   white-space: nowrap;
   margin-left: 4px;
 }
@@ -1297,36 +1350,38 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
 .stitch-subnav-link {
   display: flex;
   align-items: center;
-  height: 26px;
+  height: 27px;
   padding: 0 8px;
-  border-radius: 4px;
-  color: #999079;
+  border-radius: min(var(--card-radius), 4px);
+  color: var(--text-secondary);
   text-decoration: none;
   transition: all 0.15s ease;
   overflow: hidden;
 }
 
 .stitch-subnav-link:hover {
-  background-color: rgba(255, 255, 255, 0.05);
-  color: #fff4db;
+  background-color: var(--bg-card-hover);
+  color: var(--text-primary);
   text-decoration: none;
 }
 
 .stitch-subnav-link.active {
-  background-color: rgba(255, 212, 59, 0.08);
-  color: #ffd43b;
+  background-color: var(--accent-soft-bg);
+  color: var(--accent-gold);
   font-weight: 600;
-  border-left: 2px solid #ffd43b;
+  border-left: 2px solid var(--accent-gold);
 }
 
-/* Rail Divider */
+.stitch-subnav-link.active .stitch-sublink-icon-box {
+  color: var(--accent-gold);
+}
+
 .stitch-rail-divider {
   height: 1px;
-  background-color: rgba(255, 255, 255, 0.08);
+  background-color: var(--border-subtle);
   margin: 6px 12px;
 }
 
-/* Bottom Controls (Theme Selector + Desk Status) */
 .stitch-sidebar-bottom-controls {
   max-height: 0;
   opacity: 0;
@@ -1338,50 +1393,18 @@ h1, h2, h3, h4, h5, h6, .card-title, .modal-title, .alert-heading {
 
 #app-sidebar:hover .stitch-sidebar-bottom-controls,
 .stitch-collapsible-sidebar:hover .stitch-sidebar-bottom-controls {
-  max-height: 350px;
+  max-height: 360px;
   opacity: 1;
   pointer-events: auto;
   padding-bottom: 12px;
 }
 
-/* Ensure Mantine Combobox / Select / Popover dropdowns always render above sidebar (z-index 2500) and headers */
-.mantine-Select-dropdown,
-.mantine-Combobox-dropdown,
-.mantine-Popover-dropdown {
-  z-index: 9999 !important;
-}
-
-/* Keep sidebar expanded and controls interactive while select dropdown menu is open */
-body:has(.mantine-Select-dropdown:not([style*="display: none"])) #app-sidebar,
-body:has(.mantine-Select-dropdown:not([style*="display: none"])) .stitch-collapsible-sidebar {
-  width: 260px !important;
-  box-shadow: 12px 0 36px rgba(0, 0, 0, 0.85) !important;
-}
-
-body:has(.mantine-Select-dropdown:not([style*="display: none"])) .stitch-sidebar-bottom-controls {
-  max-height: 500px !important;
-  opacity: 1 !important;
-  pointer-events: auto !important;
-  padding-bottom: 12px !important;
-}
-
-body:has(.mantine-Select-dropdown:not([style*="display: none"])) .stitch-rail-text,
-body:has(.mantine-Select-dropdown:not([style*="display: none"])) .stitch-rail-group-info {
-  opacity: 1 !important;
-  pointer-events: auto !important;
-}
-
-body:has(.mantine-Select-dropdown:not([style*="display: none"])) .stitch-folded-bottom-indicator {
-  display: none !important;
-}
-
-/* Folded mini indicator at bottom */
 .stitch-folded-bottom-indicator {
   display: flex;
   align-items: center;
   justify-content: center;
   height: 40px;
-  color: #43e5b1;
+  color: var(--accent-green);
   opacity: 1;
   transition: opacity 0.15s ease;
 }
@@ -1392,37 +1415,7 @@ body:has(.mantine-Select-dropdown:not([style*="display: none"])) .stitch-folded-
   opacity: 0;
 }
 
-
-
-/* High Contrast Monitor Grids & Perspective Blotters (Fleet-wide) */
-.psp-grid-container {
-  background: #12161f !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-}
-
-.psp-grid-container table th,
-.psp-grid-container .dash-header,
-.dash-table-container th,
-.dash-table-container .column-header--name {
-  color: #00d4ff !important;
-  font-weight: 700 !important;
-  font-family: var(--font-data) !important;
-}
-
-.psp-grid-container table td,
-.psp-grid-container .dash-cell,
-.dash-table-container td,
-.dash-table-container .dash-cell div {
-  color: #e6edf3 !important;
-  font-family: var(--font-data) !important;
-}
-
-
-/* ==========================================================================
-   Multi-Mode Navigation: Accordion (Like Yesterday) & Full Expanded Modes
-   ========================================================================== */
-
-/* In Accordion or Expanded Mode: Sidebar is permanently 260px wide (no hover animation needed) */
+/* Multi-Mode Navigation: Accordion & Expanded Modes */
 body[data-nav-mode="accordion"] #app-sidebar,
 body[data-nav-mode="accordion"] .stitch-collapsible-sidebar,
 body[data-nav-mode="expanded"] #app-sidebar,
@@ -1439,61 +1432,61 @@ body[data-nav-mode="expanded"] .mantine-AppShell-navbar {
   min-width: 260px !important;
 }
 
-/* Offset the main dashboard area so 260px sidebar does not overlap any content */
 body[data-nav-mode="accordion"] .mantine-AppShell-main,
 body[data-nav-mode="expanded"] .mantine-AppShell-main {
   padding-left: 260px !important;
 }
 
-/* Make bottom controls permanently visible in Accordion and Expanded modes */
 body[data-nav-mode="accordion"] .stitch-sidebar-bottom-controls,
 body[data-nav-mode="expanded"] .stitch-sidebar-bottom-controls {
   opacity: 1 !important;
-  max-height: 350px !important;
+  max-height: 360px !important;
   pointer-events: auto !important;
   padding: 0 10px 12px 10px !important;
 }
 
-/* Hide the folded mini clock icon in fixed modes */
 body[data-nav-mode="accordion"] .stitch-folded-bottom-indicator,
 body[data-nav-mode="expanded"] .stitch-folded-bottom-indicator {
   display: none !important;
 }
 
-/* Mantine Accordion & NavLink custom Stitch Dark styles */
 .stitch-accordion-nav-container .mantine-Accordion-item {
   border: none !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
 }
 
 .stitch-accordion-nav-container .mantine-Accordion-control {
   padding: 7px 10px !important;
-  border-radius: 4px !important;
+  border-radius: min(var(--card-radius), 4px) !important;
   transition: background-color 0.15s ease !important;
 }
 
 .stitch-accordion-nav-container .mantine-Accordion-control:hover {
-  background-color: rgba(255, 255, 255, 0.04) !important;
+  background-color: var(--bg-card-hover) !important;
 }
 
 .stitch-accordion-nav-container .mantine-Accordion-chevron {
-  color: #999079 !important;
+  color: var(--text-muted) !important;
 }
 
 .stitch-accordion-nav-container .mantine-NavLink-root,
 .stitch-expanded-nav-container .mantine-NavLink-root {
-  border-radius: 4px !important;
+  font-family: var(--font-ui) !important;
+  font-size: var(--fs-body) !important;
+  color: var(--text-secondary) !important;
+  border-radius: min(var(--card-radius), 4px) !important;
   transition: background-color 0.12s ease, color 0.12s ease !important;
 }
 
 .stitch-accordion-nav-container .mantine-NavLink-root:hover,
 .stitch-expanded-nav-container .mantine-NavLink-root:hover {
-  background-color: rgba(255, 255, 255, 0.04) !important;
+  background-color: var(--bg-card-hover) !important;
+  color: var(--text-primary) !important;
 }
 
 .stitch-accordion-nav-container .mantine-NavLink-root[data-active="true"],
 .stitch-expanded-nav-container .mantine-NavLink-root[data-active="true"] {
-  background-color: rgba(255, 212, 59, 0.12) !important;
-  color: #ffd43b !important;
+  background-color: var(--accent-soft-bg) !important;
+  color: var(--accent-gold) !important;
   font-weight: 600 !important;
 }

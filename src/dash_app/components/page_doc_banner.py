@@ -932,77 +932,78 @@ def render_page_doc_banner(pathname):
     master_ribbon = html.Div([
         # Left cluster: Breadcrumb + Title + Live Pulsing Status
         html.Div([
-            # Monospace Breadcrumb
+            # Theme-aware Caption Breadcrumb
             html.Div([
                 html.Span(group_label.upper(), style={
-                    'color': '#999079',
-                    'fontWeight': '600',
-                    'fontSize': '10px',
-                    'letterSpacing': '0.08em',
-                    'fontFamily': "'JetBrains Mono', monospace"
+                    'color': 'var(--text-muted)',
+                    'fontWeight': 'var(--fw-caption)',
+                    'fontSize': 'var(--fs-caption)',
+                    'letterSpacing': 'var(--ls-caption)',
+                    'fontFamily': 'var(--font-caption)'
                 }),
                 html.Span(' / ', style={
-                    'color': 'rgba(255, 255, 255, 0.25)',
+                    'color': 'var(--text-muted)',
+                    'opacity': '0.5',
                     'margin': '0 4px',
-                    'fontSize': '10px',
-                    'fontFamily': "'JetBrains Mono', monospace"
+                    'fontSize': 'var(--fs-caption)',
+                    'fontFamily': 'var(--font-caption)'
                 }),
                 html.Span(breadcrumb_sub.upper(), style={
-                    'color': '#ecc228',
-                    'fontWeight': '600',
-                    'fontSize': '10px',
-                    'letterSpacing': '0.08em',
-                    'fontFamily': "'JetBrains Mono', monospace"
+                    'color': 'var(--accent-gold)',
+                    'fontWeight': 'var(--fw-caption)',
+                    'fontSize': 'var(--fs-caption)',
+                    'letterSpacing': 'var(--ls-caption)',
+                    'fontFamily': 'var(--font-caption)'
                 }),
             ], className='d-flex align-items-center shrink-0'),
 
-            html.Span('|', style={'color': 'rgba(255, 255, 255, 0.15)', 'fontSize': '12px', 'margin': '0 6px'}),
+            html.Span('|', style={'color': 'var(--border-subtle)', 'fontSize': '12px', 'margin': '0 6px'}),
 
             # Main Page Title
-            html.Span(title, style={
-                'color': '#fff4db',
+            html.Span(title, className='stitch-page-title', style={
+                'color': 'var(--text-primary)',
                 'fontWeight': '700',
-                'fontSize': '15px',
+                'fontSize': 'var(--fs-hero)',
                 'letterSpacing': '-0.01em',
-                'fontFamily': 'Inter, sans-serif'
+                'fontFamily': 'var(--font-heading)'
             }),
 
             # Live Indicator Badge
             html.Div([
                 html.Span(className='stitch-live-dot me-1.5'),
                 html.Span(live_badge, style={
-                    'color': '#43e5b1',
+                    'color': 'var(--accent-green)',
                     'fontWeight': '600',
                     'fontSize': '10px',
                     'letterSpacing': '0.05em',
-                    'fontFamily': "'JetBrains Mono', monospace"
+                    'fontFamily': 'var(--font-caption)'
                 }),
             ], className='d-flex align-items-center px-2 py-0.5 rounded ms-2', style={
-                'backgroundColor': '#2a292f',
-                'border': '1px solid rgba(67, 229, 177, 0.25)'
+                'backgroundColor': 'var(--bg-tertiary)',
+                'border': '1px solid var(--border-subtle)'
             })
         ], className='d-flex align-items-center flex-wrap gap-1 min-w-0'),
 
         # Right cluster: Action Buttons + Methodology Toggle
         html.Div([
             html.Button([
-                DashIconify(icon='akar-icons:download', width=12, className='me-1 text-muted'),
+                DashIconify(icon='akar-icons:download', width=12, className='me-1', style={'color': 'var(--text-muted)'}),
                 html.Span('EXPORT'),
             ], className='stitch-hdr-btn', type='button'),
 
             html.Button([
-                DashIconify(icon='akar-icons:arrow-cycle', width=12, className='me-1 text-warning'),
+                DashIconify(icon='akar-icons:arrow-cycle', width=12, className='me-1', style={'color': 'var(--accent-gold)'}),
                 html.Span('SYNC BOOK'),
             ], className='stitch-hdr-btn', type='button'),
 
             html.Button([
-                DashIconify(icon='akar-icons:grid', width=12, className='me-1 text-muted'),
+                DashIconify(icon='akar-icons:grid', width=12, className='me-1', style={'color': 'var(--text-muted)'}),
                 html.Span('F9'),
             ], className='stitch-hdr-btn', title='Layout Preferences', type='button'),
 
             # Methodology Toggle Button
             dbc.Button([
-                DashIconify(icon='akar-icons:book-open', width=12, className='me-1 text-warning'),
+                DashIconify(icon='akar-icons:book-open', width=12, className='me-1', style={'color': 'var(--accent-gold)'}),
                 html.Span('METHODOLOGY'),
                 html.Span(' ▾', className='ms-1 small'),
             ], id={'type': 'stitch-doc-btn', 'index': clean_path}, className='stitch-hdr-btn stitch-hdr-btn-accent', size='sm'),
@@ -1013,24 +1014,24 @@ def render_page_doc_banner(pathname):
     subtitle_strip = html.Div([
         # Left: Caption / Subtitle
         html.Div(desc, style={
-            'color': '#999079',
-            'fontSize': '12px',
-            'fontFamily': 'Inter, sans-serif'
+            'color': 'var(--text-muted)',
+            'fontSize': 'var(--fs-body)',
+            'fontFamily': 'var(--font-caption)'
         }, className='truncate me-2'),
 
-        # Right: Monospace Metadata Pills
+        # Right: Metadata Pills
         html.Div([
             html.Span([
-                html.Span(f'{lbl}: ', style={'color': '#999079', 'fontWeight': '600'}),
+                html.Span(f'{lbl}: ', style={'color': 'var(--text-muted)', 'fontWeight': '600', 'fontFamily': 'var(--font-caption)'}),
                 html.Span(val, style={
-                    'color': '#ecc228' if any(k in lbl.upper() for k in ['DATA', 'SURFACE', 'CALC']) else '#e4e1e8',
-                    'fontWeight': '600'
+                    'color': 'var(--accent-gold)' if any(k in lbl.upper() for k in ['DATA', 'SURFACE', 'CALC']) else 'var(--text-primary)',
+                    'fontWeight': '600',
+                    'fontFamily': 'var(--font-data)'
                 }),
             ], className='px-2 py-0.5 rounded me-1.5', style={
-                'backgroundColor': '#1b1b20',
-                'border': '1px solid rgba(255, 255, 255, 0.08)',
-                'fontSize': '10.5px',
-                'fontFamily': "'JetBrains Mono', monospace"
+                'backgroundColor': 'var(--bg-card)',
+                'border': '1px solid var(--border-subtle)',
+                'fontSize': 'var(--fs-caption)'
             })
             for lbl, val in pills
         ], className='d-flex align-items-center flex-wrap shrink-0')
@@ -1044,61 +1045,61 @@ def render_page_doc_banner(pathname):
                     # Col 1: Information Sources
                     dbc.Col([
                         html.Div([
-                            DashIconify(icon='akar-icons:statistic-up', width=13, className='me-1.5 text-info'),
+                            DashIconify(icon='akar-icons:statistic-up', width=13, className='me-1.5', style={'color': 'var(--accent-cyan)'}),
                             html.Span('INFORMATION SOURCES', style={
-                                'color': '#60a5fa',
-                                'fontSize': '11px',
-                                'fontWeight': '700',
-                                'letterSpacing': '0.06em',
-                                'fontFamily': "'JetBrains Mono', monospace"
+                                'color': 'var(--accent-cyan)',
+                                'fontSize': 'var(--fs-caption)',
+                                'fontWeight': 'var(--fw-caption)',
+                                'letterSpacing': 'var(--ls-caption)',
+                                'fontFamily': 'var(--font-caption)'
                             }),
                         ], className='d-flex align-items-center mb-2'),
                         html.Ul([
-                            html.Li(s, style={'fontSize': '12px', 'color': '#94a3b8', 'marginBottom': '4px'})
+                            html.Li(s, style={'fontSize': 'var(--fs-body)', 'color': 'var(--text-secondary)', 'marginBottom': '4px'})
                             for s in sources
-                        ] if sources else [html.Li('Institutional live market feeds', style={'fontSize': '12px', 'color': '#94a3b8'})], className='ps-3 mb-0')
+                        ] if sources else [html.Li('Institutional live market feeds', style={'fontSize': 'var(--fs-body)', 'color': 'var(--text-secondary)'})], className='ps-3 mb-0')
                     ], md=4, className='border-end border-secondary border-opacity-10 mb-2 mb-md-0'),
 
                     # Col 2: Calculation Method
                     dbc.Col([
                         html.Div([
-                            DashIconify(icon='akar-icons:gear', width=13, className='me-1.5 text-success'),
+                            DashIconify(icon='akar-icons:gear', width=13, className='me-1.5', style={'color': 'var(--accent-green)'}),
                             html.Span('CALCULATION METHOD', style={
-                                'color': '#34d399',
-                                'fontSize': '11px',
-                                'fontWeight': '700',
-                                'letterSpacing': '0.06em',
-                                'fontFamily': "'JetBrains Mono', monospace"
+                                'color': 'var(--accent-green)',
+                                'fontSize': 'var(--fs-caption)',
+                                'fontWeight': 'var(--fw-caption)',
+                                'letterSpacing': 'var(--ls-caption)',
+                                'fontFamily': 'var(--font-caption)'
                             }),
                         ], className='d-flex align-items-center mb-2'),
                         html.Ul([
-                            html.Li(c, style={'fontSize': '12px', 'color': '#94a3b8', 'marginBottom': '4px'})
+                            html.Li(c, style={'fontSize': 'var(--fs-body)', 'color': 'var(--text-secondary)', 'marginBottom': '4px'})
                             for c in calc_methods
-                        ] if calc_methods else [html.Li('Standard quantitative model engines', style={'fontSize': '12px', 'color': '#94a3b8'})], className='ps-3 mb-0')
+                        ] if calc_methods else [html.Li('Standard quantitative model engines', style={'fontSize': 'var(--fs-body)', 'color': 'var(--text-secondary)'})], className='ps-3 mb-0')
                     ], md=4, className='border-end border-secondary border-opacity-10 mb-2 mb-md-0'),
 
                     # Col 3: How-To Steps
                     dbc.Col([
                         html.Div([
-                            DashIconify(icon='akar-icons:check-box', width=13, className='me-1.5 text-warning'),
+                            DashIconify(icon='akar-icons:check-box', width=13, className='me-1.5', style={'color': 'var(--accent-amber)'}),
                             html.Span('HOW TO USE & CREATE OUTPUT', style={
-                                'color': '#f59e0b',
-                                'fontSize': '11px',
-                                'fontWeight': '700',
-                                'letterSpacing': '0.06em',
-                                'fontFamily': "'JetBrains Mono', monospace"
+                                'color': 'var(--accent-amber)',
+                                'fontSize': 'var(--fs-caption)',
+                                'fontWeight': 'var(--fw-caption)',
+                                'letterSpacing': 'var(--ls-caption)',
+                                'fontFamily': 'var(--font-caption)'
                             }),
                         ], className='d-flex align-items-center mb-2'),
                         html.Ol([
-                            html.Li(st, style={'fontSize': '12px', 'color': '#94a3b8', 'marginBottom': '4px'})
+                            html.Li(st, style={'fontSize': 'var(--fs-body)', 'color': 'var(--text-secondary)', 'marginBottom': '4px'})
                             for st in steps
-                        ] if steps else [html.Li('Configure parameters and evaluate outputs', style={'fontSize': '12px', 'color': '#94a3b8'})], className='ps-3 mb-0')
+                        ] if steps else [html.Li('Configure parameters and evaluate outputs', style={'fontSize': 'var(--fs-body)', 'color': 'var(--text-secondary)'})], className='ps-3 mb-0')
                     ], md=4),
                 ])
             ], style={
-                'backgroundColor': '#1b1b20',
-                'border': '1px solid rgba(255, 255, 255, 0.08)',
-                'borderRadius': '8px',
+                'backgroundColor': 'var(--bg-card)',
+                'border': '1px solid var(--border-subtle)',
+                'borderRadius': 'var(--card-radius)',
                 'padding': '14px 18px',
                 'marginTop': '8px',
                 'marginBottom': '14px'

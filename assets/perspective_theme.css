@@ -1,0 +1,82 @@
+/* Multi-Theme & Aligned Typography Styling for J.P. Morgan / FINOS Perspective Containers */
+.psp-grid-container {
+    border: 1px solid var(--border-subtle, #263042);
+    border-radius: var(--card-radius, 6px);
+    background: var(--bg-card, #12161f);
+    box-shadow: var(--card-shadow, none);
+    overflow: hidden;
+}
+
+.psp-toolbar {
+    background: var(--bg-tertiary, rgba(18, 24, 36, 0.98));
+    border-bottom: 1px solid var(--border-subtle, #263042);
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.psp-mode-btn {
+    font-family: var(--font-button, "Inter", sans-serif) !important;
+    font-size: var(--fs-button, 11.5px) !important;
+    font-weight: var(--fw-button, 600) !important;
+    letter-spacing: var(--ls-button, 0.02em) !important;
+    text-transform: var(--tt-button, none) !important;
+    line-height: 1.1 !important;
+    white-space: nowrap;
+}
+
+.psp-mode-btn.disabled,
+.psp-mode-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
+.psp-offline-badge {
+    font-family: var(--font-caption, "JetBrains Mono", Consolas, monospace) !important;
+    font-size: var(--fs-caption, 11px) !important;
+    letter-spacing: var(--ls-caption, 0.04em) !important;
+    text-transform: var(--tt-caption, uppercase) !important;
+    border: 1px solid var(--border-subtle, #39465e);
+    background-color: var(--bg-secondary, #1c2433) !important;
+    color: var(--text-muted, #9fb0c8) !important;
+}
+
+.psp-viewer-slot perspective-viewer {
+    width: 100%;
+    height: 100%;
+    color: var(--text-primary, #e6edf3) !important;
+    background-color: var(--bg-card, #12161f) !important;
+    --root--background: var(--bg-card, #12161f) !important;
+    --plugin--background: var(--bg-card, #12161f) !important;
+    --inactive--color: var(--text-muted, #8b949e) !important;
+    --inactive--border-color: var(--border-subtle, rgba(255, 255, 255, 0.15)) !important;
+    --active--color: var(--accent-cyan, #00d4ff) !important;
+    --icon--color: var(--text-primary, #e6edf3) !important;
+    --rt-pos-cell--color: var(--accent-green, #00e676) !important;
+    --rt-neg-cell--color: var(--accent-red, #ff5252) !important;
+    font-family: var(--font-data, "JetBrains Mono", Consolas, monospace);
+    font-size: var(--fs-table-cell, 12px);
+}
+
+/* Aligned table headers (--font-caption / --fs-table-header) and cells (--font-data / --fs-table-cell) */
+.psp-grid-container table td,
+.psp-grid-container .dash-cell {
+    font-family: var(--font-data, "JetBrains Mono", Consolas, monospace) !important;
+    font-size: var(--fs-table-cell, 12px) !important;
+    color: var(--text-primary, #e6edf3) !important;
+    font-variant-numeric: tabular-nums !important;
+}
+
+.psp-grid-container table th,
+.psp-grid-container .dash-header {
+    font-family: var(--font-caption, "JetBrains Mono", Consolas, monospace) !important;
+    font-size: var(--fs-table-header, 11px) !important;
+    font-weight: var(--fw-caption, 600) !important;
+    letter-spacing: var(--ls-caption, 0.05em) !important;
+    text-transform: var(--tt-caption, uppercase) !important;
+    color: var(--accent-cyan, #00d4ff) !important;
+}
+
+.psp-fallback-slot {
+    background: var(--bg-card, #12161f);
+}

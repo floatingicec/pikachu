@@ -55,11 +55,11 @@ def render_copilot_fab() -> html.Div:
                 className="stitch-copilot-pill",
                 children=[
                     html.Div([
-                        DashIconify(icon="akar-icons:thunder", width=15, color="#ffd43b"),
+                        DashIconify(icon="akar-icons:thunder", width=15, style={"color": "var(--accent-gold)"}),
                         html.Span(className="pulse-live", style={"position": "absolute", "top": "-2px", "right": "-2px"}),
                     ], style={"position": "relative", "display": "inline-flex", "alignItems": "center"}),
-                    html.Span("Copilot", style={"fontWeight": 600, "fontSize": "13px", "color": "#ffffff", "letterSpacing": "-0.01em"}),
-                    html.Kbd("Ctrl+J", style={"fontFamily": "'JetBrains Mono', monospace", "fontSize": "10px", "padding": "2px 5px", "borderRadius": "3px", "backgroundColor": "#1b1b20", "color": "#a3afbf", "border": "1px solid rgba(255,255,255,0.1)"}),
+                    html.Span("Copilot", style={"fontFamily": "var(--font-button)", "fontWeight": "var(--fw-button)", "fontSize": "var(--fs-button)", "color": "var(--text-primary)", "letterSpacing": "var(--ls-button)"}),
+                    html.Kbd("Ctrl+J", style={"fontFamily": "var(--font-data)", "fontSize": "10px", "padding": "2px 5px", "borderRadius": "3px", "backgroundColor": "var(--bg-tertiary)", "color": "var(--text-muted)", "border": "1px solid var(--border-subtle)"}),
                 ],
             ),
         ],

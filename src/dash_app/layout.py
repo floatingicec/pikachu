@@ -10,6 +10,7 @@ from dash_iconify import DashIconify
 
 from src.data import dao
 from src.data.access import DataStatus
+from src.dash_app.utils.theme_manager import THEME_OPTIONS
 
 SIDEBAR_GROUPS = [
     {
@@ -74,7 +75,6 @@ SIDEBAR_GROUPS = [
             ("Rates RV Pre-Trade", "/rates-rv", "akar-icons:shield"),
             ("Monte Carlo", "/monte-carlo", "akar-icons:random"),
             ("Strategy Backtester", "/backtest", "akar-icons:history"),
-            ("Strategy Matrix (1W–3M)", "/strategy-matrix", "akar-icons:grid"),
         ],
     },
     {
@@ -146,7 +146,7 @@ def _build_hover_nav(active_path="/"):
         dcc.Link(
             children=[
                 html.Div(
-                    DashIconify(icon="akar-icons:home", width=16, style={"color": "#ffd43b" if is_home else "#999079"}),
+                    DashIconify(icon="akar-icons:home", width=16, style={"color": "var(--accent-gold)" if is_home else "var(--text-muted)"}),
                     className="stitch-rail-icon-box"
                 ),
                 html.Span("Command Center (Home)", className="stitch-rail-text", style={"fontWeight": 600 if is_home else 500})
@@ -171,7 +171,7 @@ def _build_hover_nav(active_path="/"):
         header = html.Div(
             children=[
                 html.Div(
-                    DashIconify(icon=grp_icon, width=16, style={"color": "#ecc228" if is_active_group else "#999079"}),
+                    DashIconify(icon=grp_icon, width=16, style={"color": "var(--accent-gold)" if is_active_group else "var(--text-muted)"}),
                     className="stitch-rail-icon-box"
                 ),
                 html.Div([
@@ -196,7 +196,7 @@ def _build_hover_nav(active_path="/"):
                 dcc.Link(
                     children=[
                         html.Div(
-                            DashIconify(icon=icon, width=13, style={"color": "#ffd43b" if is_active else "#999079"}),
+                            DashIconify(icon=icon, width=13, style={"color": "var(--accent-gold)" if is_active else "var(--text-muted)"}),
                             className="stitch-sublink-icon-box"
                         ),
                         html.Span(clean_label, className="stitch-sublink-text")
@@ -224,14 +224,14 @@ def _build_accordion(active_path="/"):
     home_link = dmc.NavLink(
         label="Command Center (Home)",
         href="/",
-        leftSection=DashIconify(icon="akar-icons:home", width=16, color="#ffd43b" if is_home else "#999079"),
+        leftSection=DashIconify(icon="akar-icons:home", width=16, style={"color": "var(--accent-gold)" if is_home else "var(--text-muted)"}),
         active=is_home,
         mb="xs",
         style={
             "borderRadius": "6px",
             "fontWeight": 600 if is_home else 500,
-            "backgroundColor": "rgba(255, 212, 59, 0.12)" if is_home else "transparent",
-            "color": "#ffd43b" if is_home else "#e4e1e8",
+            "backgroundColor": "var(--accent-soft-bg)" if is_home else "transparent",
+            "color": "var(--accent-gold)" if is_home else "var(--text-primary)",
         }
     )
 
@@ -256,14 +256,14 @@ def _build_accordion(active_path="/"):
                     leftSection=DashIconify(
                         icon=icon,
                         width=14,
-                        color="#ffd43b" if is_active else "#999079"
+                        style={"color": "var(--accent-gold)" if is_active else "var(--text-muted)"}
                     ),
                     active=is_active,
                     style={
-                        "fontSize": "12px",
+                        "fontSize": "var(--fs-body)",
                         "borderRadius": "4px",
-                        "color": "#ffd43b" if is_active else "#c1bcc9",
-                        "backgroundColor": "rgba(255, 212, 59, 0.12)" if is_active else "transparent",
+                        "color": "var(--accent-gold)" if is_active else "var(--text-secondary)",
+                        "backgroundColor": "var(--accent-soft-bg)" if is_active else "transparent",
                         "padding": "4px 8px",
                     }
                 )
@@ -275,9 +275,26 @@ def _build_accordion(active_path="/"):
                 children=[
                     dmc.AccordionControl(
                         dmc.Group([
-                            DashIconify(icon=grp_icon, width=15, color="#ecc228" if is_active_grp else "#999079"),
-                            dmc.Text(grp_lbl, size="xs", fw=700, c="#ecc228" if is_active_grp else "#a3afbf"),
-                            dmc.Badge(str(len(group["links"])), size="xs", variant="filled", color="dark", style={"fontSize": "10px", "marginLeft": "auto", "marginRight": "8px"})
+                            DashIconify(icon=grp_icon, width=15, style={"color": "var(--accent-gold)" if is_active_grp else "var(--text-muted)"}),
+                            dmc.Text(
+                                grp_lbl,
+                                size="xs",
+                                fw=700,
+                                style={
+                                    "color": "var(--accent-gold)" if is_active_grp else "var(--text-muted)",
+                                    "fontFamily": "var(--font-caption)",
+                                    "fontSize": "var(--fs-caption)",
+                                    "letterSpacing": "var(--ls-caption)",
+                                    "textTransform": "var(--tt-caption)",
+                                },
+                            ),
+                            dmc.Badge(
+                                str(len(group["links"])),
+                                size="xs",
+                                variant="light",
+                                color="gray",
+                                style={"fontSize": "10px", "marginLeft": "auto", "marginRight": "8px", "fontFamily": "var(--font-data)"},
+                            )
                         ], gap="xs", align="center"),
                         style={"padding": "8px 10px"}
                     ),
@@ -286,7 +303,7 @@ def _build_accordion(active_path="/"):
                         style={"padding": 0}
                     ),
                 ],
-                style={"border": "none", "borderBottom": "1px solid rgba(255, 255, 255, 0.05)"}
+                style={"border": "none", "borderBottom": "1px solid var(--border-subtle)"}
             )
         )
 
@@ -301,7 +318,7 @@ def _build_accordion(active_path="/"):
 
     return html.Div([
         home_link,
-        html.Div(style={"height": "1px", "backgroundColor": "rgba(255, 255, 255, 0.08)", "margin": "8px 0"}),
+        html.Div(style={"height": "1px", "backgroundColor": "var(--border-subtle)", "margin": "8px 0"}),
         accordion
     ], className="stitch-accordion-nav-container", style={"padding": "4px 8px"})
 
@@ -316,20 +333,20 @@ def _build_expanded_nav(active_path="/"):
     home_link = dmc.NavLink(
         label="Command Center (Home)",
         href="/",
-        leftSection=DashIconify(icon="akar-icons:home", width=16, color="#ffd43b" if is_home else "#999079"),
+        leftSection=DashIconify(icon="akar-icons:home", width=16, style={"color": "var(--accent-gold)" if is_home else "var(--text-muted)"}),
         active=is_home,
         mb="xs",
         style={
             "borderRadius": "6px",
             "fontWeight": 600 if is_home else 500,
-            "backgroundColor": "rgba(255, 212, 59, 0.12)" if is_home else "transparent",
-            "color": "#ffd43b" if is_home else "#e4e1e8",
+            "backgroundColor": "var(--accent-soft-bg)" if is_home else "transparent",
+            "color": "var(--accent-gold)" if is_home else "var(--text-primary)",
         }
     )
 
     containers = [
         home_link,
-        html.Div(style={"height": "1px", "backgroundColor": "rgba(255, 255, 255, 0.08)", "margin": "8px 0"})
+        html.Div(style={"height": "1px", "backgroundColor": "var(--border-subtle)", "margin": "8px 0"})
     ]
 
     for group in SIDEBAR_GROUPS:
@@ -352,23 +369,34 @@ def _build_expanded_nav(active_path="/"):
                     leftSection=DashIconify(
                         icon=icon,
                         width=14,
-                        color="#ffd43b" if is_active else "#999079"
+                        style={"color": "var(--accent-gold)" if is_active else "var(--text-muted)"}
                     ),
                     active=is_active,
                     style={
-                        "fontSize": "12px",
+                        "fontSize": "var(--fs-body)",
                         "borderRadius": "4px",
-                        "color": "#ffd43b" if is_active else "#c1bcc9",
-                        "backgroundColor": "rgba(255, 212, 59, 0.12)" if is_active else "transparent",
+                        "color": "var(--accent-gold)" if is_active else "var(--text-secondary)",
+                        "backgroundColor": "var(--accent-soft-bg)" if is_active else "transparent",
                         "padding": "3px 8px",
                     }
                 )
             )
 
         header = dmc.Group([
-            DashIconify(icon=grp_icon, width=14, color="#ecc228" if is_active_grp else "#999079"),
-            dmc.Text(grp_lbl, size="xs", fw=700, c="#ecc228" if is_active_grp else "#a3afbf", style={"letterSpacing": "0.04em"}),
-            dmc.Badge(str(len(group["links"])), size="xs", variant="filled", color="dark", style={"fontSize": "10px", "marginLeft": "auto"})
+            DashIconify(icon=grp_icon, width=14, style={"color": "var(--accent-gold)" if is_active_grp else "var(--text-muted)"}),
+            dmc.Text(
+                grp_lbl,
+                size="xs",
+                fw=700,
+                style={
+                    "color": "var(--accent-gold)" if is_active_grp else "var(--text-muted)",
+                    "fontFamily": "var(--font-caption)",
+                    "fontSize": "var(--fs-caption)",
+                    "letterSpacing": "var(--ls-caption)",
+                    "textTransform": "var(--tt-caption)",
+                },
+            ),
+            dmc.Badge(str(len(group["links"])), size="xs", variant="light", color="gray", style={"fontSize": "10px", "marginLeft": "auto", "fontFamily": "var(--font-data)"})
         ], gap="xs", align="center", style={"padding": "8px 6px 4px 6px"})
 
         containers.append(
@@ -389,7 +417,7 @@ def get_layout():
         id="app-sidebar",
         className="stitch-collapsible-sidebar",
         p=0,
-        style={"backgroundColor": "#0e0e13", "borderRight": "1px solid rgba(255, 255, 255, 0.08)", "zIndex": 2500},
+        style={"backgroundColor": "var(--bg-sidebar)", "borderRight": "1px solid var(--border-subtle)", "zIndex": 2500},
         children=[
             dmc.ScrollArea([
                 html.Div(id="sidebar-nav", children=_build_hover_nav("/"), style={"padding": "8px 0"}),
@@ -408,23 +436,14 @@ def get_layout():
                             value="foldable",
                             mb="xs",
                             size="xs",
-                            comboboxProps={"zIndex": 9999},
                         ),
                         dmc.Select(
                             id="theme-selector",
                             label="Theme Interface",
-                            data=[
-                                {"label": "⚡ stitch1 (Institutional Obsidian)", "value": "stitch1"},
-                                {"label": "🔷 stitch2 (Cobalt Bento)", "value": "stitch2"},
-                                {"label": "CYBORG (Command Center)", "value": "cyborg"},
-                                {"label": "BLOOMBERG (Terminal Gold)", "value": "bloomberg"},
-                                {"label": "SLATE (Midnight)", "value": "slate"},
-                                {"label": "DAWN (Clean Light)", "value": "dawn"},
-                            ],
+                            data=THEME_OPTIONS,
                             value="stitch1",
                             mb="xs",
                             size="xs",
-                            comboboxProps={"zIndex": 9999},
                         ),
                         html.Div(id="sidebar-status-card"),
                     ]
@@ -432,7 +451,7 @@ def get_layout():
                 html.Div(
                     className="stitch-folded-bottom-indicator",
                     children=[
-                        DashIconify(icon="akar-icons:clock", width=18, style={"color": "#43e5b1"})
+                        DashIconify(icon="akar-icons:clock", width=18, style={"color": "var(--accent-green)"})
                     ],
                     title="Hover to expand desk status & theme controls"
                 ),
@@ -443,17 +462,17 @@ def get_layout():
 
     header = dmc.AppShellHeader(
         px="md",
-        style={"backgroundColor": "rgba(14, 14, 19, 0.95)", "backdropFilter": "blur(8px)", "borderBottom": "1px solid rgba(255, 255, 255, 0.08)"},
+        style={"backgroundColor": "var(--bg-header)", "backdropFilter": "blur(8px)", "borderBottom": "1px solid var(--border-subtle)"},
         children=[
             html.Div([
                 # Left Brand
                 html.Div([
-                    DashIconify(icon="akar-icons:thunder", width=22, color="#ffd43b"),
+                    DashIconify(icon="akar-icons:thunder", width=22, style={"color": "var(--accent-gold)"}),
                     html.Span("PIKACHU COMMAND CENTER", className="stitch-brand-title"),
                     html.Span("v4.2-PROD", className="stitch-prod-badge"),
                     dmc.Tooltip(
                         dmc.ActionIcon(
-                            DashIconify(icon="akar-icons:sidebar", width=14, color="#a3afbf"),
+                            DashIconify(icon="akar-icons:sidebar", width=14, style={"color": "var(--text-muted)"}),
                             id="header-sidebar-toggle-btn",
                             size="sm",
                             variant="subtle",
@@ -469,11 +488,11 @@ def get_layout():
                 html.Div([
                     dmc.TextInput(
                         placeholder="Search tickers, pages, actions... Ctrl+K",
-                        leftSection=DashIconify(icon="akar-icons:search", width=14, color="#999079"),
+                        leftSection=DashIconify(icon="akar-icons:search", width=14, style={"color": "var(--text-muted)"}),
                         rightSection=html.Div([
-                            html.Kbd("⌘K", style={"fontSize": "9px", "padding": "1px 4px", "backgroundColor": "#2a292f", "color": "#a3afbf", "borderRadius": "3px", "marginRight": "3px"}),
-                            html.Span("/", style={"color": "#4d4633", "fontSize": "10px", "marginRight": "3px"}),
-                            html.Kbd("Ctrl+K", style={"fontSize": "9px", "padding": "1px 4px", "backgroundColor": "#2a292f", "color": "#a3afbf", "borderRadius": "3px"}),
+                            html.Kbd("⌘K", style={"fontSize": "9px", "padding": "1px 4px", "backgroundColor": "var(--bg-tertiary)", "color": "var(--text-muted)", "borderRadius": "3px", "marginRight": "3px", "border": "1px solid var(--border-subtle)"}),
+                            html.Span("/", style={"color": "var(--text-muted)", "fontSize": "10px", "marginRight": "3px"}),
+                            html.Kbd("Ctrl+K", style={"fontSize": "9px", "padding": "1px 4px", "backgroundColor": "var(--bg-tertiary)", "color": "var(--text-muted)", "borderRadius": "3px", "border": "1px solid var(--border-subtle)"}),
                         ], style={"display": "flex", "alignItems": "center"}),
                         size="xs",
                         style={"width": "460px"},
@@ -509,7 +528,7 @@ def get_layout():
         html.Div(id="nav-mode-dummy-output", style={"display": "none"}),
         html.Div(id="global-notifications"),
         dmc.MantineProvider(
-            forceColorScheme="dark",
+            defaultColorScheme="dark",
             theme={"primaryColor": "cyan"},
             children=[
                 dmc.AppShell(
@@ -709,12 +728,6 @@ ROUTE_WORKFLOW_MAP = {
         "action": "Simulating execution & 4-way PnL vector decomposition",
         "providers": "Unified DAO Canonical Market Store",
     },
-    "/strategy-matrix": {
-        "workflow": "Cross-Asset Multi-Horizon Strategy Backtest Matrix",
-        "dataset": "market.daily_prices / fx_vol_surface / ir_curves",
-        "action": "Evaluating 1W–3M multi-horizon strategy matrix & regime analytics",
-        "providers": "Unified DAO Canonical Market Store",
-    },
     "/commodity": {
         "workflow": "Commodity Supply-Demand & Term Structure",
         "dataset": "commodity.futures_curves / inventory",
@@ -860,8 +873,8 @@ def update_datafeed_status(pathname, n_intervals):
             f"Data OK · {coverage:.0%} canonical · cut NY CLOSE",
         ], className="stitch-header-pill"),
         html.Div([
-            html.Span("NY4 ", style={"color": "#a3afbf"}),
-            html.Span("1.4ms", style={"color": "#00c896", "fontWeight": 600}),
+            html.Span("NY4 ", style={"color": "var(--text-muted)"}),
+            html.Span("1.4ms", style={"color": "var(--accent-green)", "fontWeight": 600}),
         ], className="stitch-header-pill"),
     ]
 
@@ -869,15 +882,15 @@ def update_datafeed_status(pathname, n_intervals):
         html.Div([
             html.Div([
                 html.Span(className="pulse-live"),
-                html.Span("DESK-ALPHA · S. ASH", style={"fontFamily": "'JetBrains Mono', monospace", "fontSize": "11px", "fontWeight": 700, "color": "#e4e1e8"}),
+                html.Span("DESK-ALPHA · S. ASH", style={"fontFamily": "var(--font-caption)", "fontSize": "var(--fs-caption)", "fontWeight": 700, "color": "var(--text-primary)"}),
             ], style={"display": "flex", "alignItems": "center"}),
-            html.Span("DARK", style={"fontFamily": "'JetBrains Mono', monospace", "fontSize": "9px", "fontWeight": 700, "padding": "1px 6px", "borderRadius": "3px", "backgroundColor": "#2a292f", "color": "#ffd43b"}),
+            html.Span("LIVE", style={"fontFamily": "var(--font-caption)", "fontSize": "9.5px", "fontWeight": 700, "padding": "1px 6px", "borderRadius": "3px", "backgroundColor": "var(--accent-soft-bg)", "color": "var(--accent-gold)"}),
         ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "marginBottom": "6px", "padding": "0 2px"}),
         html.Div([
             html.Span("UTC 22:14:08"),
-            html.Span("|", style={"color": "#4d4633"}),
+            html.Span("|", style={"color": "var(--border-subtle)"}),
             html.Span("EST 17:14:08"),
         ], className="stitch-world-clock"),
-    ], style={"borderTop": "1px solid rgba(255,255,255,0.08)", "paddingTop": "8px"})
+    ], style={"borderTop": "1px solid var(--border-subtle)", "paddingTop": "8px"})
 
     return header_children, sidebar_card

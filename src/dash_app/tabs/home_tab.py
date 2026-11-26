@@ -74,7 +74,7 @@ def _render_snapshot_grid(rows=None):
         table_rows.append(
             html.Tr([
                 html.Td([
-                    html.Span("■ ", style={"color": "#ffd43b", "fontWeight": 700}),
+                    html.Span("■ ", style={"color": "var(--accent-gold)", "fontWeight": 700}),
                     cat_name
                 ], colSpan=8, className="stitch-category-row")
             ])
@@ -84,7 +84,7 @@ def _render_snapshot_grid(rows=None):
             d1_text = str(item.get("d1", ""))
             is_pos = "+" in d1_text
             is_neg = "-" in d1_text
-            d1_color = "#00c896" if is_pos else ("#ff4b4b" if is_neg else "#a3afbf")
+            d1_color = "var(--accent-green)" if is_pos else ("var(--accent-red)" if is_neg else "var(--text-muted)")
 
             m1_text = str(item.get("m1", ""))
             ytd_text = str(item.get("ytd", ""))
@@ -105,50 +105,50 @@ def _render_snapshot_grid(rows=None):
                 html.Tr([
                     # Ticker & Asset Name
                     html.Td([
-                        html.Span(item.get("ticker", ""), style={"fontWeight": 700, "color": "#ffffff", "marginRight": "8px", "fontSize": "12px"}),
-                        html.Span(item.get("name", ""), style={"color": "#999079", "fontSize": "11px"}),
-                    ], style={"padding": "6px 12px", "borderBottom": "1px solid rgba(255,255,255,0.04)"}),
+                        html.Span(item.get("ticker", ""), style={"fontFamily": "var(--font-data)", "fontWeight": 700, "color": "var(--text-primary)", "marginRight": "8px", "fontSize": "var(--fs-table-cell)"}),
+                        html.Span(item.get("name", ""), style={"fontFamily": "var(--font-caption)", "color": "var(--text-muted)", "fontSize": "var(--fs-caption)"}),
+                    ], style={"padding": "6px 12px", "borderBottom": "1px solid var(--border-subtle)"}),
 
                     # Spot
                     html.Td(
-                        html.Span(item.get("spot", ""), style={"fontFamily": "'JetBrains Mono', monospace", "fontWeight": 600, "color": "#e4e1e8", "fontSize": "12px"}),
-                        style={"padding": "6px 12px", "textAlign": "right", "borderBottom": "1px solid rgba(255,255,255,0.04)"}
+                        html.Span(item.get("spot", ""), style={"fontFamily": "var(--font-data)", "fontWeight": 600, "color": "var(--text-primary)", "fontSize": "var(--fs-table-cell)"}),
+                        style={"padding": "6px 12px", "textAlign": "right", "borderBottom": "1px solid var(--border-subtle)"}
                     ),
 
                     # 1D
                     html.Td(
-                        html.Span(d1_text, style={"fontFamily": "'JetBrains Mono', monospace", "fontWeight": 600, "color": d1_color, "fontSize": "12px"}),
-                        style={"padding": "6px 12px", "textAlign": "right", "borderBottom": "1px solid rgba(255,255,255,0.04)"}
+                        html.Span(d1_text, style={"fontFamily": "var(--font-data)", "fontWeight": 600, "color": d1_color, "fontSize": "var(--fs-table-cell)"}),
+                        style={"padding": "6px 12px", "textAlign": "right", "borderBottom": "1px solid var(--border-subtle)"}
                     ),
 
                     # 1M
                     html.Td(
-                        html.Span(m1_text, style={"fontFamily": "'JetBrains Mono', monospace", "color": "#00c896" if "+" in m1_text else ("#ff4b4b" if "-" in m1_text else "#a3afbf"), "fontSize": "12px"}),
-                        style={"padding": "6px 12px", "textAlign": "right", "borderBottom": "1px solid rgba(255,255,255,0.04)"}
+                        html.Span(m1_text, style={"fontFamily": "var(--font-data)", "color": "var(--accent-green)" if "+" in m1_text else ("var(--accent-red)" if "-" in m1_text else "var(--text-muted)"), "fontSize": "var(--fs-table-cell)"}),
+                        style={"padding": "6px 12px", "textAlign": "right", "borderBottom": "1px solid var(--border-subtle)"}
                     ),
 
                     # YTD
                     html.Td(
-                        html.Span(ytd_text, style={"fontFamily": "'JetBrains Mono', monospace", "color": "#00c896" if "+" in ytd_text else ("#ff4b4b" if "-" in ytd_text else "#a3afbf"), "fontSize": "12px"}),
-                        style={"padding": "6px 12px", "textAlign": "right", "borderBottom": "1px solid rgba(255,255,255,0.04)"}
+                        html.Span(ytd_text, style={"fontFamily": "var(--font-data)", "color": "var(--accent-green)" if "+" in ytd_text else ("var(--accent-red)" if "-" in ytd_text else "var(--text-muted)"), "fontSize": "var(--fs-table-cell)"}),
+                        style={"padding": "6px 12px", "textAlign": "right", "borderBottom": "1px solid var(--border-subtle)"}
                     ),
 
                     # Implied Vol
                     html.Td(
-                        html.Span(item.get("iv", ""), style={"fontFamily": "'JetBrains Mono', monospace", "color": "#a3afbf", "fontSize": "11px"}),
-                        style={"padding": "6px 12px", "textAlign": "right", "borderBottom": "1px solid rgba(255,255,255,0.04)"}
+                        html.Span(item.get("iv", ""), style={"fontFamily": "var(--font-data)", "color": "var(--text-secondary)", "fontSize": "var(--fs-table-cell)"}),
+                        style={"padding": "6px 12px", "textAlign": "right", "borderBottom": "1px solid var(--border-subtle)"}
                     ),
 
                     # Quant Signal
                     html.Td(
-                        html.Span(sig, className=f"{badge_class}", style={"padding": "2px 6px", "borderRadius": "3px", "fontSize": "10px", "letterSpacing": "0.04em"}),
-                        style={"padding": "6px 12px", "textAlign": "center", "borderBottom": "1px solid rgba(255,255,255,0.04)"}
+                        html.Span(sig, className=f"{badge_class}", style={"padding": "2px 6px", "borderRadius": "3px", "letterSpacing": "0.04em"}),
+                        style={"padding": "6px 12px", "textAlign": "center", "borderBottom": "1px solid var(--border-subtle)"}
                     ),
 
                     # Trend Sparkline
                     html.Td(
                         html.Img(src=trend_svg, style={"width": "48px", "height": "12px", "display": "inline-block"}),
-                        style={"padding": "6px 12px", "textAlign": "right", "borderBottom": "1px solid rgba(255,255,255,0.04)"}
+                        style={"padding": "6px 12px", "textAlign": "right", "borderBottom": "1px solid var(--border-subtle)"}
                     ),
                 ], className="stitch-data-row")
             )
@@ -165,7 +165,18 @@ def _render_snapshot_grid(rows=None):
     ]
 
     th_elements = [
-        html.Th(label, style={"fontSize": "10px", "fontWeight": 700, "letterSpacing": "0.08em", "color": "#999079", "padding": "8px 12px", "textAlign": align, "textTransform": "uppercase", "borderBottom": "1px solid rgba(255,255,255,0.08)"})
+        html.Th(label, style={
+            "fontFamily": "var(--font-caption)",
+            "fontSize": "var(--fs-table-header)",
+            "fontWeight": "var(--fw-caption)",
+            "letterSpacing": "var(--ls-caption)",
+            "color": "var(--accent-cyan)",
+            "backgroundColor": "var(--bg-tertiary)",
+            "padding": "8px 12px",
+            "textAlign": align,
+            "textTransform": "var(--tt-caption)",
+            "borderBottom": "1px solid var(--border-subtle)"
+        })
         for label, align in header_cols
     ]
 
@@ -173,9 +184,9 @@ def _render_snapshot_grid(rows=None):
         # Table Header Toolbar
         html.Div([
             html.Div([
-                DashIconify(icon="akar-icons:statistic-up", width=16, color="#ffd43b", style={"marginRight": "6px"}),
-                html.Span("Cross-Asset Tactical Snapshot", style={"fontWeight": 700, "fontSize": "13px", "color": "#ffffff", "marginRight": "10px"}),
-                html.Span("12 Assets Tracked", style={"fontFamily": "'JetBrains Mono', monospace", "fontSize": "10px", "color": "#999079", "background": "#2a292f", "padding": "2px 6px", "borderRadius": "3px"}),
+                DashIconify(icon="akar-icons:statistic-up", width=16, style={"color": "var(--accent-gold)", "marginRight": "6px"}),
+                html.Span("Cross-Asset Tactical Snapshot", style={"fontFamily": "var(--font-heading)", "fontWeight": 700, "fontSize": "var(--fs-section)", "color": "var(--text-primary)", "marginRight": "10px"}),
+                html.Span("12 Assets Tracked", style={"fontFamily": "var(--font-caption)", "fontSize": "var(--fs-caption)", "color": "var(--text-muted)", "background": "var(--bg-secondary)", "border": "1px solid var(--border-subtle)", "padding": "2px 6px", "borderRadius": "3px"}),
             ], style={"display": "flex", "alignItems": "center"}),
 
             html.Div([
@@ -185,14 +196,14 @@ def _render_snapshot_grid(rows=None):
                     html.Button("RATES", className="stitch-filter-tab"),
                     html.Button("FX", className="stitch-filter-tab"),
                     html.Button("COMMODITIES", className="stitch-filter-tab"),
-                ], style={"display": "flex", "gap": "2px", "background": "#141419", "padding": "2px", "borderRadius": "4px"}),
-                
+                ], style={"display": "flex", "gap": "2px", "background": "var(--bg-secondary)", "border": "1px solid var(--border-subtle)", "padding": "2px", "borderRadius": "4px"}),
+
                 dcc.Input(
                     placeholder="Filter ticker...",
                     type="text",
-                    style={"background": "#141419", "border": "1px solid rgba(255,255,255,0.08)", "borderRadius": "4px", "color": "#ffffff", "fontSize": "11px", "fontFamily": "'JetBrains Mono', monospace", "padding": "3px 8px", "width": "110px"}
+                    style={"background": "var(--bg-secondary)", "border": "1px solid var(--border-subtle)", "borderRadius": "4px", "color": "var(--text-primary)", "fontSize": "var(--fs-body)", "fontFamily": "var(--font-ui)", "padding": "3px 8px", "width": "120px"}
                 ),
-                html.Button(DashIconify(icon="akar-icons:arrow-cycle", width=12, color="#999079"), style={"background": "#141419", "border": "1px solid rgba(255,255,255,0.08)", "borderRadius": "4px", "padding": "4px 6px", "cursor": "pointer"}),
+                html.Button(DashIconify(icon="akar-icons:arrow-cycle", width=12, style={"color": "var(--text-muted)"}), className="stitch-hdr-btn"),
             ], style={"display": "flex", "gap": "8px", "alignItems": "center"}),
         ], className="stitch-table-toolbar"),
 
@@ -206,13 +217,13 @@ def _render_snapshot_grid(rows=None):
         html.Div([
             html.Div([
                 html.Span(className="pulse-live"),
-                html.Span("All feeds active · Sub-millisecond tick router NY4-PROD", style={"fontFamily": "'JetBrains Mono', monospace", "fontSize": "11px", "color": "#999079"}),
+                html.Span("All feeds active · Sub-millisecond tick router NY4-PROD", style={"fontFamily": "var(--font-caption)", "fontSize": "var(--fs-caption)", "color": "var(--text-muted)"}),
             ], style={"display": "flex", "alignItems": "center"}),
             html.Div([
-                html.Span("Pricing Engine: v2.9-Q", style={"fontFamily": "'JetBrains Mono', monospace", "fontSize": "11px", "color": "#999079", "marginRight": "12px"}),
-                html.Span("Composite Alpha Weight: 100%", style={"fontFamily": "'JetBrains Mono', monospace", "fontSize": "11px", "color": "#999079"}),
+                html.Span("Pricing Engine: v2.9-Q", style={"fontFamily": "var(--font-caption)", "fontSize": "var(--fs-caption)", "color": "var(--text-muted)", "marginRight": "12px"}),
+                html.Span("Composite Alpha Weight: 100%", style={"fontFamily": "var(--font-caption)", "fontSize": "var(--fs-caption)", "color": "var(--text-muted)"}),
             ], style={"display": "flex", "alignItems": "center"}),
-        ], style={"background": "#1f1f24", "padding": "6px 12px", "borderTop": "1px solid rgba(255,255,255,0.08)", "display": "flex", "justifyContent": "space-between", "alignItems": "center"}),
+        ], style={"background": "var(--bg-tertiary)", "padding": "6px 12px", "borderTop": "1px solid var(--border-subtle)", "display": "flex", "justifyContent": "space-between", "alignItems": "center"}),
     ], className="stitch-table-container")
 
 
@@ -221,42 +232,42 @@ def layout():
     hero_bar = html.Div([
         html.Div([
             html.Div([
-                dcc.Link("HOME", href="/", style={"color": "#999079", "textDecoration": "none"}),
-                html.Span(" › ", style={"color": "#4d4633", "margin": "0 4px"}),
-                html.Span("OVERVIEW", style={"color": "#ffd43b", "fontWeight": 700}),
-                html.Span(" / ", style={"color": "#4d4633", "margin": "0 4px"}),
-                html.Span("GLOBAL MACRO DESK 01", style={"color": "#a3afbf", "fontFamily": "'JetBrains Mono', monospace", "fontSize": "10px"}),
+                dcc.Link("HOME", href="/", style={"color": "var(--text-muted)", "textDecoration": "none"}),
+                html.Span(" › ", style={"color": "var(--text-muted)", "opacity": "0.5", "margin": "0 4px"}),
+                html.Span("OVERVIEW", style={"color": "var(--accent-gold)", "fontWeight": 700}),
+                html.Span(" / ", style={"color": "var(--text-muted)", "opacity": "0.5", "margin": "0 4px"}),
+                html.Span("GLOBAL MACRO DESK 01", style={"color": "var(--text-muted)"}),
             ], className="stitch-breadcrumb"),
             html.Div([
-                html.H1("Overview", className="stitch-title-h1", style={"display": "inline-block"}),
+                html.H1("Overview", className="stitch-page-title", style={"display": "inline-block", "margin": "0"}),
                 html.Span([
                     html.Span(className="pulse-live"),
                     "LIVE DESK"
-                ], style={"marginLeft": "10px", "padding": "2px 8px", "borderRadius": "4px", "backgroundColor": "rgba(0, 200, 150, 0.15)", "color": "#00c896", "fontSize": "10px", "fontWeight": 700, "letterSpacing": "0.08em", "border": "1px solid rgba(0, 200, 150, 0.3)"}),
+                ], style={"marginLeft": "10px", "padding": "2px 8px", "borderRadius": "4px", "backgroundColor": "var(--accent-soft-bg)", "color": "var(--accent-green)", "fontFamily": "var(--font-caption)", "fontSize": "var(--fs-caption)", "fontWeight": 700, "letterSpacing": "var(--ls-caption)", "border": "1px solid var(--border-subtle)"}),
                 html.Span([
                     "Updated ",
-                    html.Span("14s", id="sync-counter", style={"color": "#ffffff", "fontWeight": 600}),
+                    html.Span("14s", id="sync-counter", style={"color": "var(--text-primary)", "fontWeight": 600}),
                     " ago"
-                ], style={"marginLeft": "12px", "color": "#a3afbf", "fontSize": "12px", "fontFamily": "'JetBrains Mono', monospace"}),
+                ], style={"marginLeft": "12px", "color": "var(--text-muted)", "fontSize": "var(--fs-caption)", "fontFamily": "var(--font-data)"}),
             ], style={"display": "flex", "alignItems": "center", "flexWrap": "wrap"}),
-            html.P("Global cross-asset quantitative trading and multi-horizon research platform.", style={"color": "#a3afbf", "fontSize": "12px", "margin": "4px 0 0 0"}),
+            html.P("Global cross-asset quantitative trading and multi-horizon research platform.", style={"color": "var(--text-muted)", "fontFamily": "var(--font-caption)", "fontSize": "var(--fs-body)", "margin": "4px 0 0 0"}),
         ]),
 
         html.Div([
             html.Button([
-                DashIconify(icon="akar-icons:download", width=13, style={"marginRight": "6px"}),
+                DashIconify(icon="akar-icons:download", width=13),
                 "EXPORT (CSV/PARQUET)"
             ], className="stitch-btn-secondary"),
             html.Button([
-                DashIconify(icon="akar-icons:arrow-cycle", width=13, style={"marginRight": "6px", "color": "#ffd43b"}),
+                DashIconify(icon="akar-icons:arrow-cycle", width=13, style={"color": "var(--accent-gold)"}),
                 "SYNC BOOK"
             ], className="stitch-btn-secondary", id="btn-sync-book"),
             html.Button([
-                DashIconify(icon="akar-icons:grid", width=14, style={"marginRight": "6px"}),
+                DashIconify(icon="akar-icons:grid", width=14),
                 "Custom Layout"
             ], className="stitch-btn-gold"),
         ], style={"display": "flex", "gap": "6px", "alignItems": "center"}),
-    ], style={"backgroundColor": "#1b1b20", "padding": "10px 14px", "borderRadius": "6px", "border": "1px solid rgba(255,255,255,0.06)", "display": "flex", "justifyContent": "space-between", "alignItems": "center", "flexWrap": "wrap", "gap": "10px", "marginBottom": "10px"})
+    ], style={"backgroundColor": "var(--bg-card)", "boxShadow": "var(--card-shadow)", "padding": "10px 14px", "borderRadius": "var(--card-radius)", "border": "1px solid var(--border-subtle)", "display": "flex", "justifyContent": "space-between", "alignItems": "center", "flexWrap": "wrap", "gap": "10px", "marginBottom": "10px"})
 
     # 2. KPI Cards Strip
     kpi_strip = dmc.Grid([
@@ -265,19 +276,19 @@ def layout():
             html.Div([
                 html.Div([
                     html.Span("ACTIVE STRATEGIES", className="stitch-metric-label"),
-                    DashIconify(icon="akar-icons:sliders", width=16, color="#999079"),
+                    DashIconify(icon="akar-icons:sliders", width=16, style={"color": "var(--text-muted)"}),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center"}),
                 html.Div([
                     html.Span("12", className="stitch-metric-val"),
                     html.Div([
-                        DashIconify(icon="akar-icons:statistic-up", width=14, color="#00c896", style={"marginRight": "4px"}),
-                        html.Span("+8.4% 30D", style={"fontFamily": "'JetBrains Mono', monospace", "color": "#00c896", "fontSize": "12px", "fontWeight": 600}),
-                    ], style={"display": "flex", "alignItems": "center"}),
+                        DashIconify(icon="akar-icons:statistic-up", width=14, style={"color": "var(--accent-green)", "marginRight": "4px"}),
+                        html.Span("+8.4% 30D", style={"fontFamily": "var(--font-data)", "color": "var(--accent-green)", "fontSize": "var(--fs-table-cell)", "fontWeight": 600}),
+                    ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center"}),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "baseline", "margin": "4px 0"}),
                 html.Div([
-                    html.Span("+2 deployed this week", style={"fontFamily": "'JetBrains Mono', monospace", "color": "#a3afbf", "fontSize": "11px"}),
+                    html.Span("+2 deployed this week", style={"fontFamily": "var(--font-caption)", "color": "var(--text-muted)", "fontSize": "var(--fs-caption)"}),
                     html.Img(src=SPARKLINE_STRATEGY, style={"width": "64px", "height": "12px"}),
-                ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "borderTop": "1px solid rgba(255,255,255,0.06)", "paddingTop": "6px", "marginTop": "4px"}),
+                ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "borderTop": "1px solid var(--border-subtle)", "paddingTop": "6px", "marginTop": "4px"}),
             ], className="stitch-metric-card")
         ], span=3),
 
@@ -286,25 +297,24 @@ def layout():
             html.Div([
                 html.Div([
                     html.Span("OPEN POSITIONS", className="stitch-metric-label"),
-                    DashIconify(icon="akar-icons:circle", width=16, color="#00c896"),
+                    DashIconify(icon="akar-icons:circle", width=16, style={"color": "var(--accent-green)"}),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center"}),
                 html.Div([
                     html.Span("8", className="stitch-metric-val"),
                     html.Span([
                         "Util: ",
-                        html.Span("62.0%", style={"color": "#ffffff", "fontWeight": 600})
-                    ], style={"fontFamily": "'JetBrains Mono', monospace", "color": "#a3afbf", "fontSize": "12px"}),
+                        html.Span("62.0%", style={"color": "var(--text-primary)", "fontWeight": 600})
+                    ], style={"fontFamily": "var(--font-data)", "color": "var(--text-muted)", "fontSize": "var(--fs-table-cell)"}),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "baseline", "margin": "4px 0"}),
                 html.Div([
-                    # Utilization progress bar
                     html.Div([
-                        html.Div(style={"width": "62%", "height": "100%", "backgroundColor": "#00c896", "borderRadius": "2px"}),
-                    ], style={"width": "100%", "height": "4px", "backgroundColor": "#2a292f", "borderRadius": "2px", "marginBottom": "6px"}),
+                        html.Div(style={"width": "62%", "height": "100%", "backgroundColor": "var(--accent-green)", "borderRadius": "2px"}),
+                    ], style={"width": "100%", "height": "4px", "backgroundColor": "var(--bg-tertiary)", "borderRadius": "2px", "marginBottom": "6px"}),
                     html.Div([
-                        html.Span("Gross: $48.2M", style={"fontFamily": "'JetBrains Mono', monospace", "color": "#a3afbf", "fontSize": "11px"}),
-                        html.Span("Net: +$14.1M", style={"fontFamily": "'JetBrains Mono', monospace", "color": "#00c896", "fontWeight": 600, "fontSize": "11px"}),
+                        html.Span("Gross: $48.2M", style={"fontFamily": "var(--font-data)", "color": "var(--text-muted)", "fontSize": "var(--fs-caption)"}),
+                        html.Span("Net: +$14.1M", style={"fontFamily": "var(--font-data)", "color": "var(--accent-green)", "fontWeight": 600, "fontSize": "var(--fs-caption)"}),
                     ], style={"display": "flex", "justifyContent": "space-between"}),
-                ], style={"borderTop": "1px solid rgba(255,255,255,0.06)", "paddingTop": "6px", "marginTop": "4px"}),
+                ], style={"borderTop": "1px solid var(--border-subtle)", "paddingTop": "6px", "marginTop": "4px"}),
             ], className="stitch-metric-card")
         ], span=3),
 
@@ -313,19 +323,19 @@ def layout():
             html.Div([
                 html.Div([
                     html.Span("ACTIVE PORTFOLIOS", className="stitch-metric-label"),
-                    DashIconify(icon="akar-icons:folder", width=16, color="#22d3ee"),
+                    DashIconify(icon="akar-icons:folder", width=16, style={"color": "var(--accent-cyan)"}),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center"}),
                 html.Div([
                     html.Span("3", className="stitch-metric-val"),
-                    html.Span("Target Vol: 8.5%", style={"fontFamily": "'JetBrains Mono', monospace", "color": "#a3afbf", "fontSize": "12px"}),
+                    html.Span("Target Vol: 8.5%", style={"fontFamily": "var(--font-data)", "color": "var(--text-muted)", "fontSize": "var(--fs-table-cell)"}),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "baseline", "margin": "4px 0"}),
                 html.Div([
-                    html.Span("Alpha", style={"color": "#e4e1e8", "fontSize": "11px"}),
-                    html.Span(" · ", style={"color": "#4d4633"}),
-                    html.Span("G10 Carry", style={"color": "#e4e1e8", "fontSize": "11px"}),
-                    html.Span(" · ", style={"color": "#4d4633"}),
-                    html.Span("US Steepener", style={"color": "#e4e1e8", "fontSize": "11px"}),
-                ], style={"fontFamily": "'JetBrains Mono', monospace", "borderTop": "1px solid rgba(255,255,255,0.06)", "paddingTop": "6px", "marginTop": "4px", "whiteSpace": "nowrap", "overflow": "hidden", "textOverflow": "ellipsis"}),
+                    html.Span("Alpha", style={"color": "var(--text-secondary)", "fontSize": "var(--fs-caption)"}),
+                    html.Span(" · ", style={"color": "var(--text-muted)"}),
+                    html.Span("G10 Carry", style={"color": "var(--text-secondary)", "fontSize": "var(--fs-caption)"}),
+                    html.Span(" · ", style={"color": "var(--text-muted)"}),
+                    html.Span("US Steepener", style={"color": "var(--text-secondary)", "fontSize": "var(--fs-caption)"}),
+                ], style={"fontFamily": "var(--font-caption)", "borderTop": "1px solid var(--border-subtle)", "paddingTop": "6px", "marginTop": "4px", "whiteSpace": "nowrap", "overflow": "hidden", "textOverflow": "ellipsis"}),
             ], className="stitch-metric-card")
         ], span=3),
 
@@ -334,16 +344,16 @@ def layout():
             html.Div([
                 html.Div([
                     html.Span("MACRO REGIME", className="stitch-metric-label"),
-                    DashIconify(icon="akar-icons:network", width=16, color="#ffd43b"),
+                    DashIconify(icon="akar-icons:network", width=16, style={"color": "var(--accent-gold)"}),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center"}),
                 html.Div([
-                    html.Span("REFLATION", style={"padding": "3px 8px", "borderRadius": "3px", "backgroundColor": "#ffd43b", "color": "#0e0e13", "fontFamily": "'JetBrains Mono', monospace", "fontWeight": 700, "fontSize": "11px", "letterSpacing": "0.06em"}),
-                    html.Span("Conf. 89%", style={"fontFamily": "'JetBrains Mono', monospace", "color": "#ecc228", "fontSize": "12px", "fontWeight": 600}),
+                    html.Span("REFLATION", style={"padding": "3px 8px", "borderRadius": "3px", "backgroundColor": "var(--accent-gold)", "color": "var(--text-on-accent)", "fontFamily": "var(--font-caption)", "fontWeight": 700, "fontSize": "var(--fs-caption)", "letterSpacing": "var(--ls-caption)"}),
+                    html.Span("Conf. 89%", style={"fontFamily": "var(--font-data)", "color": "var(--accent-gold)", "fontSize": "var(--fs-table-cell)", "fontWeight": 600}),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "margin": "6px 0"}),
                 html.Div([
-                    html.Span("Growth Accel · Mod Inflation", style={"fontFamily": "'JetBrains Mono', monospace", "color": "#a3afbf", "fontSize": "11px"}),
-                    html.Span("Q4 CYCLE", style={"fontFamily": "'JetBrains Mono', monospace", "color": "#999079", "fontSize": "9px", "fontWeight": 700}),
-                ], style={"display": "flex", "justifyContent": "space-between", "borderTop": "1px solid rgba(255,255,255,0.06)", "paddingTop": "6px", "marginTop": "4px"}),
+                    html.Span("Growth Accel · Mod Inflation", style={"fontFamily": "var(--font-caption)", "color": "var(--text-muted)", "fontSize": "var(--fs-caption)"}),
+                    html.Span("Q4 CYCLE", style={"fontFamily": "var(--font-caption)", "color": "var(--text-muted)", "fontSize": "10px", "fontWeight": 700}),
+                ], style={"display": "flex", "justifyContent": "space-between", "borderTop": "1px solid var(--border-subtle)", "paddingTop": "6px", "marginTop": "4px"}),
             ], className="stitch-metric-card")
         ], span=3),
     ], mb="sm")
@@ -358,16 +368,16 @@ def layout():
             html.Div([
                 html.Div([
                     html.Div([
-                        DashIconify(icon="akar-icons:globe", width=16, color="#ffd43b", style={"marginRight": "6px"}),
-                        html.Span("Macro Monitor", style={"fontWeight": 700, "fontSize": "13px", "color": "#ffffff"}),
+                        DashIconify(icon="akar-icons:globe", width=16, style={"color": "var(--accent-gold)", "marginRight": "6px"}),
+                        html.Span("Macro Monitor", style={"fontFamily": "var(--font-heading)", "fontWeight": 700, "fontSize": "var(--fs-section)", "color": "var(--text-primary)"}),
                     ], style={"display": "flex", "alignItems": "center"}),
                     html.Span("WORKSPACE 01", className="stitch-module-chip"),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "marginBottom": "6px"}),
-                html.P("Real-time global liquidity, central bank rate curves & Taylor rule nowcasts across G10.", style={"color": "#a3afbf", "fontSize": "11px", "lineHeight": "16px", "margin": "0 0 12px 0"}),
+                html.P("Real-time global liquidity, central bank rate curves & Taylor rule nowcasts across G10.", style={"fontFamily": "var(--font-ui)", "color": "var(--text-muted)", "fontSize": "var(--fs-body)", "lineHeight": "1.45", "margin": "0 0 12px 0"}),
                 dcc.Link([
-                    html.Span("Launch Workspace →", style={"fontSize": "12px", "fontWeight": 600, "color": "#ecc228"}),
+                    html.Span("Launch Workspace →", style={"fontFamily": "var(--font-button)", "fontSize": "var(--fs-button)", "fontWeight": "var(--fw-button)", "color": "var(--accent-gold)"}),
                 ], href="/macro-monitor", style={"textDecoration": "none"}),
-            ], className="stitch-module-card", style={"borderLeft": "3px solid #ffd43b"})
+            ], className="stitch-module-card", style={"borderLeft": "3px solid var(--accent-gold)"})
         ], span=3),
 
         # Module 2: FX Trade Scanner
@@ -375,16 +385,16 @@ def layout():
             html.Div([
                 html.Div([
                     html.Div([
-                        DashIconify(icon="akar-icons:search", width=16, color="#00c896", style={"marginRight": "6px"}),
-                        html.Span("FX Trade Scanner", style={"fontWeight": 700, "fontSize": "13px", "color": "#ffffff"}),
+                        DashIconify(icon="akar-icons:search", width=16, style={"color": "var(--accent-green)", "marginRight": "6px"}),
+                        html.Span("FX Trade Scanner", style={"fontFamily": "var(--font-heading)", "fontWeight": 700, "fontSize": "var(--fs-section)", "color": "var(--text-primary)"}),
                     ], style={"display": "flex", "alignItems": "center"}),
                     html.Span("SCANNER 04", className="stitch-module-chip"),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "marginBottom": "6px"}),
-                html.P("G10/EM multi-horizon carry, valuation z-scores & volatility surface mispricings.", style={"color": "#a3afbf", "fontSize": "11px", "lineHeight": "16px", "margin": "0 0 12px 0"}),
+                html.P("G10/EM multi-horizon carry, valuation z-scores & volatility surface mispricings.", style={"fontFamily": "var(--font-ui)", "color": "var(--text-muted)", "fontSize": "var(--fs-body)", "lineHeight": "1.45", "margin": "0 0 12px 0"}),
                 dcc.Link([
-                    html.Span("Launch Scanner →", style={"fontSize": "12px", "fontWeight": 600, "color": "#00c896"}),
+                    html.Span("Launch Scanner →", style={"fontFamily": "var(--font-button)", "fontSize": "var(--fs-button)", "fontWeight": "var(--fw-button)", "color": "var(--accent-green)"}),
                 ], href="/trade-scanner", style={"textDecoration": "none"}),
-            ], className="stitch-module-card", style={"borderLeft": "3px solid #00c896"})
+            ], className="stitch-module-card", style={"borderLeft": "3px solid var(--accent-green)"})
         ], span=3),
 
         # Module 3: Scenario Planner
@@ -392,16 +402,16 @@ def layout():
             html.Div([
                 html.Div([
                     html.Div([
-                        DashIconify(icon="akar-icons:calculator", width=16, color="#ffbe0b", style={"marginRight": "6px"}),
-                        html.Span("Scenario Planner", style={"fontWeight": 700, "fontSize": "13px", "color": "#ffffff"}),
+                        DashIconify(icon="akar-icons:calculator", width=16, style={"color": "var(--accent-amber)", "marginRight": "6px"}),
+                        html.Span("Scenario Planner", style={"fontFamily": "var(--font-heading)", "fontWeight": 700, "fontSize": "var(--fs-section)", "color": "var(--text-primary)"}),
                     ], style={"display": "flex", "alignItems": "center"}),
                     html.Span("RISK ENGINE", className="stitch-module-chip"),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "marginBottom": "6px"}),
-                html.P("Monte Carlo macro stress-test & geopolitics shock simulations across active books.", style={"color": "#a3afbf", "fontSize": "11px", "lineHeight": "16px", "margin": "0 0 12px 0"}),
+                html.P("Monte Carlo macro stress-test & geopolitics shock simulations across active books.", style={"fontFamily": "var(--font-ui)", "color": "var(--text-muted)", "fontSize": "var(--fs-body)", "lineHeight": "1.45", "margin": "0 0 12px 0"}),
                 dcc.Link([
-                    html.Span("Open Simulator →", style={"fontSize": "12px", "fontWeight": 600, "color": "#ffbe0b"}),
+                    html.Span("Open Simulator →", style={"fontFamily": "var(--font-button)", "fontSize": "var(--fs-button)", "fontWeight": "var(--fw-button)", "color": "var(--accent-amber)"}),
                 ], href="/scenario", style={"textDecoration": "none"}),
-            ], className="stitch-module-card", style={"borderLeft": "3px solid #ffbe0b"})
+            ], className="stitch-module-card", style={"borderLeft": "3px solid var(--accent-amber)"})
         ], span=3),
 
         # Module 4: Portfolio Manager
@@ -409,16 +419,16 @@ def layout():
             html.Div([
                 html.Div([
                     html.Div([
-                        DashIconify(icon="akar-icons:folder", width=16, color="#999079", style={"marginRight": "6px"}),
-                        html.Span("Portfolio Manager", style={"fontWeight": 700, "fontSize": "13px", "color": "#ffffff"}),
+                        DashIconify(icon="akar-icons:folder", width=16, style={"color": "var(--accent-cyan)", "marginRight": "6px"}),
+                        html.Span("Portfolio Manager", style={"fontFamily": "var(--font-heading)", "fontWeight": 700, "fontSize": "var(--fs-section)", "color": "var(--text-primary)"}),
                     ], style={"display": "flex", "alignItems": "center"}),
                     html.Span("ALLOCATION", className="stitch-module-chip"),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "marginBottom": "6px"}),
-                html.P("Factor tilts, VaR decomposition, tracking error & desk margin utilization metrics.", style={"color": "#a3afbf", "fontSize": "11px", "lineHeight": "16px", "margin": "0 0 12px 0"}),
+                html.P("Factor tilts, VaR decomposition, tracking error & desk margin utilization metrics.", style={"fontFamily": "var(--font-ui)", "color": "var(--text-muted)", "fontSize": "var(--fs-body)", "lineHeight": "1.45", "margin": "0 0 12px 0"}),
                 dcc.Link([
-                    html.Span("Manage Books →", style={"fontSize": "12px", "fontWeight": 600, "color": "#e4e1e8"}),
+                    html.Span("Manage Books →", style={"fontFamily": "var(--font-button)", "fontSize": "var(--fs-button)", "fontWeight": "var(--fw-button)", "color": "var(--accent-cyan)"}),
                 ], href="/portfolio", style={"textDecoration": "none"}),
-            ], className="stitch-module-card", style={"borderLeft": "3px solid #999079"})
+            ], className="stitch-module-card", style={"borderLeft": "3px solid var(--accent-cyan)"})
         ], span=3),
     ], mb="md")
 
