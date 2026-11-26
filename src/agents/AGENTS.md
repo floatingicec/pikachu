@@ -1,8 +1,11 @@
-# Pikachu Agent Team Structure
+# Pikachu Agent Team Structure (Orchestrator: Lauren)
 
-The Pikachu analytics platform uses a dual-tier agent structure that combines domain trading specialists with pstack engineering rigor.
+The Pikachu analytics platform uses an autonomous agent team led by the **Lauren Orchestrator** (`src/agents/lauren-orchestrator.md`), combining domain trading specialists with pstack engineering rigor.
 
-## Operational Pods
+## Orchestration & Operational Pods
+
+### 0. Project Orchestrator
+- **Lauren (`lauren`, `lead`)**: Autonomous technical lead and orchestrator. Manages end-to-end coding, refactoring, debugging, and UAT across all 52 dashboard tabs, QuantLib pricing kernels, and UnifiedDAO data pipelines under poteto mode and the 22 core principles.
 
 ### 1. Architecture & Quantitative Design Pod
 Owns mathematical models, QuantLib pricing curves, and API contracts before implementation begins.

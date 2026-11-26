@@ -205,6 +205,7 @@ class UnifiedDAORepository(DataRepository):
 
     def __init__(self, *, data_access=dao):
         self._dao = data_access
+        self._unified_dao = getattr(data_access, "_unified_dao", data_access)
 
     def fetch(
         self,

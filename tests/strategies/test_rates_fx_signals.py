@@ -9,6 +9,7 @@ from src.strategies.rates_fx_signals import RatesFXSignalModel
 class _Result:
     def __init__(self, data):
         self._data = data
+        self.data = data
 
     def require_usable(self):
         return self._data
@@ -31,6 +32,7 @@ def test_lru_cache_load_prices(monkeypatch):
         )
     )
     monkeypatch.setattr('src.data.dao', fake_dao)
+    monkeypatch.setattr('src.data.unified_dao', fake_dao)
 
     res1 = model._load_prices("MOCK_SYMBOL")
     assert len(calls) == 1
@@ -54,6 +56,7 @@ def test_lru_cache_load_macro_score(monkeypatch):
         )
     )
     monkeypatch.setattr('src.data.dao', fake_dao)
+    monkeypatch.setattr('src.data.unified_dao', fake_dao)
 
     score1 = model._load_macro_score("US", "COMPOSITE_SCORE", dt.datetime(2026, 7, 15))
     assert len(calls) == 1

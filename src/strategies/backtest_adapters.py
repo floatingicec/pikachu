@@ -7,7 +7,7 @@ class KRWFlowAdapter(Strategy):
     def __init__(self, p, *, data_access=dao, unified_access=unified_dao):
         super().__init__("KRWFlowBasket", p)
         self._dao = data_access
-        self._unified_dao = unified_access
+        self._unified_dao = data_access if (data_access is not dao and unified_access is unified_dao) else unified_access
         from src.strategies.krw_flow_basket import KRWFlowBasketSignal
         self.krw_model = KRWFlowBasketSignal(rolling_window=p.get("rolling_window", 60))
         self.method = p.get("method", "ridge")
@@ -78,8 +78,8 @@ class KRWFlowAdapter(Strategy):
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
             pos_change = df_sig['target_position'].diff().fillna(0)
-            signals.loc[pos_change > 0, 'signal'] = 1
-            signals.loc[pos_change < 0, 'signal'] = -1
+            signals.loc[(pos_change > 0).to_numpy(), 'signal'] = 1
+            signals.loc[(pos_change < 0).to_numpy(), 'signal'] = -1
         self.signals = signals
         return signals
 
@@ -87,7 +87,7 @@ class VRPAdapter(Strategy):
     def __init__(self, p, *, data_access=dao, unified_access=unified_dao):
         super().__init__("VolRiskPremium", p)
         self._dao = data_access
-        self._unified_dao = unified_access
+        self._unified_dao = data_access if (data_access is not dao and unified_access is unified_dao) else unified_access
         from src.strategies.vol_risk_premium import VolatilityRiskPremium
         self.vrp_model = VolatilityRiskPremium(rv_window=p.get("rv_window", 20), z_threshold=p.get("z_threshold", 1.5))
         
@@ -112,8 +112,8 @@ class VRPAdapter(Strategy):
         signals['signal'] = 0
         if 'target_position' in df_sig.columns:
             pos_change = df_sig['target_position'].diff().fillna(0)
-            signals.loc[pos_change > 0, 'signal'] = 1
-            signals.loc[pos_change < 0, 'signal'] = -1
+            signals.loc[(pos_change > 0).to_numpy(), 'signal'] = 1
+            signals.loc[(pos_change < 0).to_numpy(), 'signal'] = -1
         self.signals = signals
         return signals
 
@@ -121,7 +121,7 @@ class GlobalRatesPCAAdapter(Strategy):
     def __init__(self, p, *, data_access=dao, unified_access=unified_dao):
         super().__init__("GlobalRatesPCA", p)
         self._dao = data_access
-        self._unified_dao = unified_access
+        self._unified_dao = data_access if (data_access is not dao and unified_access is unified_dao) else unified_access
         from src.strategies.global_rates_pca import GlobalRatesPCA
         self.pca_model = GlobalRatesPCA(
             rolling_window=p.get("rolling_window", 120),
