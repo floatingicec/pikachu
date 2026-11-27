@@ -32,24 +32,44 @@ def _validate_identifier(name: str) -> str:
 
 _duckdb_lock = threading.RLock()
 _shared_conn: duckdb.DuckDBPyConnection | None = None
+_shared_is_read_only: bool = False
 
 def get_duckdb_connection(read_only: bool = False) -> duckdb.DuckDBPyConnection:
     """Return a process-wide shared connection, falling back to a per-PID snapshot if locked by another process."""
-    global _shared_conn
+    global _shared_conn, _shared_is_read_only
     with _duckdb_lock:
+        # Re-open if write access is requested but currently holding a read-only handle
+        if _shared_conn is not None and (_shared_is_read_only and not read_only):
+            try:
+                _shared_conn.close()
+            except Exception:
+                pass
+            _shared_conn = None
+
         if _shared_conn is None:
             DB_DIR.mkdir(parents=True, exist_ok=True)
             try:
-                _shared_conn = duckdb.connect(str(KOREA_FLOWS_DB), read_only=False)
+                _shared_conn = duckdb.connect(str(KOREA_FLOWS_DB), read_only=read_only)
+                _shared_is_read_only = read_only
             except Exception:
-                # Another OS process holds the DuckDB write lock: clone to a per-PID temp file
-                tmp_db = Path(tempfile.gettempdir()) / f"pikachu_korea_flows_{os.getpid()}.duckdb"
-                try:
-                    if KOREA_FLOWS_DB.exists():
-                        shutil.copy2(KOREA_FLOWS_DB, tmp_db)
-                    _shared_conn = duckdb.connect(str(tmp_db), read_only=False)
-                except Exception:
-                    _shared_conn = duckdb.connect(":memory:")
+                # Fallback: if write lock is held by another process and read_only is acceptable
+                if not read_only:
+                    try:
+                        _shared_conn = duckdb.connect(str(KOREA_FLOWS_DB), read_only=True)
+                        _shared_is_read_only = True
+                    except Exception:
+                        pass
+                if _shared_conn is None:
+                    # Clone to a per-PID temp file or fall back to in-memory
+                    tmp_db = Path(tempfile.gettempdir()) / f"pikachu_korea_flows_{os.getpid()}.duckdb"
+                    try:
+                        if KOREA_FLOWS_DB.exists():
+                            shutil.copy2(KOREA_FLOWS_DB, tmp_db)
+                        _shared_conn = duckdb.connect(str(tmp_db), read_only=False)
+                        _shared_is_read_only = False
+                    except Exception:
+                        _shared_conn = duckdb.connect(":memory:")
+                        _shared_is_read_only = False
         return _shared_conn.cursor()
 
 def _get_conn(read_only: bool = False) -> duckdb.DuckDBPyConnection:

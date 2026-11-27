@@ -434,32 +434,71 @@ def update_current_account(n_clicks):
     if ca_df.empty:
         return dbc.Alert("Current Account data unavailable.", color="warning")
 
+    # Query High-Frequency Korea Customs Exporter Flash (covers Oct & Nov before BOK BoP lag)
+    customs_df = load_customs_trade_flash(force=force)
+    if customs_df.empty:
+        try:
+            active_dao = globals().get("dao", unified_dao)
+            c_res = active_dao.datasets.load("trade.korea.customs_flash")
+            customs_df = getattr(c_res, "data", pd.DataFrame())
+        except Exception as exc:
+            logger.info("Customs flash load failed: %s", exc)
+
     # Pivot / split FY2025 vs FY2026 for side-by-side comparison
     df_25 = ca_df[ca_df["fiscal_year"] == 2025].copy()
     df_26 = ca_df[ca_df["fiscal_year"] == 2026].copy()
+
+    # Map FY2026 KCS Customs Flash trade balance for months not yet released by BOK BoP (~5w lag)
+    bok_months_26 = {int(str(p).split("/")[0]) for p in df_26["period"] if "/" in str(p)}
+    flash_by_month_26: dict[int, dict[str, Any]] = {}
+    if isinstance(customs_df, pd.DataFrame) and not customs_df.empty:
+        c_tmp = customs_df.copy()
+        c_tmp["_dt"] = pd.to_datetime(c_tmp["report_date"], errors="coerce")
+        c_tmp = c_tmp.dropna(subset=["_dt"]).sort_values("_dt")
+        for _, cr in c_tmp.iterrows():
+            dt_val = cr["_dt"]
+            if dt_val.year == 2026 and dt_val.month not in bok_months_26:
+                # Latest release in that month wins (M > 20D > 10D since sorted by report_date)
+                flash_by_month_26[dt_val.month] = {
+                    "period": f"{cr.get('period', '')} (KCS {cr.get('period_type', '')})",
+                    "period_type": str(cr.get("period_type", "")),
+                    "trade_balance_usd_mn": float(cr.get("trade_balance_usd_mn", 0.0)),
+                    "total_export_usd_mn": float(cr.get("total_export_usd_mn", 0.0)),
+                }
 
     fig = go.Figure()
     fig.add_trace(go.Bar(
         x=[p.split("/")[0] + "M" for p in df_25["period"]],
         y=df_25["ca_balance_usd_mn"],
-        name="FY2025 Current Account",
+        name="FY2025 BOK Current Account",
         marker_color="#868e96",
     ))
     fig.add_trace(go.Bar(
         x=[p.split("/")[0] + "M" for p in df_26["period"]],
         y=df_26["ca_balance_usd_mn"],
-        name="FY2026 Current Account",
+        name="FY2026 BOK Current Account",
         marker_color="#20c997",
     ))
+    if flash_by_month_26:
+        flash_months_sorted = sorted(flash_by_month_26.keys())
+        fig.add_trace(go.Bar(
+            x=[f"{m}M" for m in flash_months_sorted],
+            y=[flash_by_month_26[m]["trade_balance_usd_mn"] for m in flash_months_sorted],
+            name="FY2026 KCS Customs Flash (Oct / Nov)",
+            marker_color="#ffd43b",
+            marker_pattern_shape="/",
+            customdata=[flash_by_month_26[m]["period"] for m in flash_months_sorted],
+            hovertemplate="<b>%{customdata}</b><br>Customs Trade Balance: $%{y:,.1f}M<extra></extra>",
+        ))
 
     fig.update_layout(
-        title="Monthly Current Account Surplus: FY2025 vs. FY2026 (Mio USD)",
+        title="Monthly Current Account Surplus: FY2025 vs. FY2026 + Oct/Nov KCS Flash (Mio USD)",
         barmode="group",
         template="plotly_dark",
         plot_bgcolor="rgba(0,0,0,0)",
         paper_bgcolor="rgba(0,0,0,0)",
         margin=dict(l=40, r=40, t=50, b=40),
-        yaxis_title="Current Account Balance (Mio USD)",
+        yaxis_title="Current Account / Trade Balance (Mio USD)",
     )
 
     # Format side-by-side comparison table
@@ -471,18 +510,24 @@ def update_current_account(n_clicks):
     yoy_total = f"{((tot_26 / tot_25) - 1.0) * 100:+.1f}%" if tot_25 > 0 else "--"
 
     for i in range(12):
-        month_label = f"M{i+1}"
+        month_num = i + 1
+        month_label = f"M{month_num}"
         val_25 = df_25["ca_balance_usd_mn"].iloc[i] if i < len(df_25) else None
         p_25 = df_25["period"].iloc[i] if i < len(df_25) else ""
         val_26 = df_26["ca_balance_usd_mn"].iloc[i] if i < len(df_26) else None
         p_26 = df_26["period"].iloc[i] if i < len(df_26) else ""
+        is_flash = False
+        if val_26 is None and month_num in flash_by_month_26:
+            val_26 = flash_by_month_26[month_num]["trade_balance_usd_mn"]
+            p_26 = flash_by_month_26[month_num]["period"]
+            is_flash = True
 
         merged_rows.append({
             "Month": month_label,
             "Date FY25": p_25,
             "FY2025 (Mio USD)": f"{val_25:,.1f}" if val_25 is not None else "--",
             "Date FY26": p_26,
-            "FY2026 (Mio USD)": f"{val_26:,.1f}" if val_26 is not None else "--",
+            "FY2026 (Mio USD)": (f"{val_26:,.1f}*" if is_flash else f"{val_26:,.1f}") if val_26 is not None else "--",
             "YoY Growth": f"{((val_26 / val_25) - 1.0)*100:+.1f}%" if (val_25 and val_26) else "--",
         })
 
@@ -490,7 +535,7 @@ def update_current_account(n_clicks):
         "Month": "TOTAL",
         "Date FY25": "Full Year",
         "FY2025 (Mio USD)": f"{tot_25:,.1f}",
-        "Date FY26": f"Actual ({n_months_26}M)",
+        "Date FY26": f"BOK Actual ({n_months_26}M)",
         "FY2026 (Mio USD)": f"{tot_26:,.1f}",
         "YoY Growth": yoy_total,
     })
@@ -502,20 +547,10 @@ def update_current_account(n_clicks):
         style_cell={'backgroundColor': '#14171f', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
     )
 
-    # Query High-Frequency Korea Customs Exporter Flash
-    customs_df = load_customs_trade_flash(force=force)
-    if customs_df.empty:
-        try:
-            active_dao = globals().get("dao", unified_dao)
-            c_res = active_dao.datasets.load("trade.korea.customs_flash")
-            customs_df = getattr(c_res, "data", pd.DataFrame())
-        except Exception as exc:
-            logger.info("Customs flash load failed: %s", exc)
-
     customs_card = None
     if isinstance(customs_df, pd.DataFrame) and not customs_df.empty:
         c_rows = []
-        for _, cr in customs_df.tail(6).iloc[::-1].iterrows():
+        for _, cr in customs_df.tail(8).iloc[::-1].iterrows():
             c_rows.append({
                 "Release": f"{cr.get('period', '')} ({cr.get('period_type', '')})",
                 "Total Export (Mio USD)": f"{cr.get('total_export_usd_mn', 0):,.1f}",
@@ -535,7 +570,7 @@ def update_current_account(n_clicks):
         customs_card = html.Div([
             html.Hr(className="border-secondary my-3"),
             html.H6("Korea Customs Service (KCS) High-Frequency Exporter Flash (10D / 20D / Full Month)", className="text-muted fw-bold mb-2"),
-            dbc.Alert("⚡ Intra-month corporate trade receivables: 10-day & 20-day releases track gross exporter USD supply before monthly BOK Current Account settlement.", color="secondary", className="py-2 mb-2 small"),
+            dbc.Alert("⚡ Intra-month corporate trade receivables: 10-day & 20-day releases track gross exporter USD supply before monthly BOK Current Account settlement. (*M10/M11 above reflect official MOTIR/KCS customs trade flash prior to BOK BoP release.)", color="secondary", className="py-2 mb-2 small"),
             c_table,
         ])
 
@@ -600,17 +635,18 @@ def update_nps_flows(n_clicks):
 
     tot_eq = df_26["equity_usd_mn"].sum()
     tot_debt = df_26["debt_usd_mn"].sum()
+    n_nps_m = max(len(df_26), 1)
     table_data.append({
-        "Period": "TOTAL (7M)",
+        "Period": f"TOTAL ({n_nps_m}M)",
         "Equity (Mio USD)": f"{tot_eq:,.1f}",
         "Debt (Mio USD)": f"{tot_debt:,.1f}",
         "Total (Mio USD)": f"{tot_eq + tot_debt:,.1f}",
     })
     table_data.append({
         "Period": "Annualized",
-        "Equity (Mio USD)": f"{tot_eq * 12 / 7:,.1f}",
-        "Debt (Mio USD)": f"{tot_debt * 12 / 7:,.1f}",
-        "Total (Mio USD)": f"{(tot_eq + tot_debt) * 12 / 7:,.1f}",
+        "Equity (Mio USD)": f"{tot_eq * 12 / n_nps_m:,.1f}",
+        "Debt (Mio USD)": f"{tot_debt * 12 / n_nps_m:,.1f}",
+        "Total (Mio USD)": f"{(tot_eq + tot_debt) * 12 / n_nps_m:,.1f}",
     })
 
     table = dash_table.DataTable(
@@ -684,17 +720,18 @@ def update_household_flows(n_clicks):
 
     tot_eq = df_26["equity_usd_mn"].sum()
     tot_debt = df_26["debt_usd_mn"].sum()
+    n_hh_m = max(len(df_26), 1)
     table_data.append({
-        "Period": "TOTAL (7M)",
+        "Period": f"TOTAL ({n_hh_m}M)",
         "Households (Equity)": f"{tot_eq:,.1f}",
         "Households (Debt)": f"{tot_debt:,.1f}",
         "Total (Mio USD)": f"{tot_eq + tot_debt:,.1f}",
     })
     table_data.append({
         "Period": "Annualized",
-        "Households (Equity)": f"{tot_eq * 12 / 7:,.1f}",
-        "Debt (Mio USD)": f"{tot_debt * 12 / 7:,.1f}",
-        "Total (Mio USD)": f"{(tot_eq + tot_debt) * 12 / 7:,.1f}",
+        "Households (Equity)": f"{tot_eq * 12 / n_hh_m:,.1f}",
+        "Households (Debt)": f"{tot_debt * 12 / n_hh_m:,.1f}",
+        "Total (Mio USD)": f"{(tot_eq + tot_debt) * 12 / n_hh_m:,.1f}",
     })
 
     table = dash_table.DataTable(
@@ -749,7 +786,7 @@ def update_fwd_hedge_matrix(n_clicks):
         df_k = getattr(res_k, "data", None)
         if df_k is not None and not df_k.empty:
             s_k = pd.to_numeric(df_k.iloc[:, 0], errors="coerce").dropna()
-            if not s_k.empty and 1500.0 <= float(s_k.iloc[-1]) <= 4500.0:
+            if not s_k.empty and 1000.0 <= float(s_k.iloc[-1]) <= 10000.0:
                 base_kospi = float(s_k.iloc[-1])
     except Exception:
         pass

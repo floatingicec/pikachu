@@ -552,6 +552,11 @@ class SQLDatasetRepository:
                 pass
             if df.empty:
                 try:
+                    from src.data.korea_flows.bop import init_bop_tables
+                    init_bop_tables()
+                except Exception:
+                    pass
+                try:
                     from src.data.korea_flows.cache import _get_conn, KOREA_FLOWS_DB
                     if KOREA_FLOWS_DB.exists():
                         conn = _get_conn(read_only=True)
