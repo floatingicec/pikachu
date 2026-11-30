@@ -13,7 +13,7 @@ from __future__ import annotations
 import io
 import logging
 from dataclasses import asdict, dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -37,7 +37,7 @@ FRED_CSV_BASE_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id="
 FRED_SERIES_MAP: Dict[str, str] = {
     "total_nonfarm": "PAYEMS",
     "goods_producing": "USGOOD",
-    "private_services": "SRVPRD",
+    "private_services": "CES0800000001",
     "government": "USGOVT",
     "initial_claims": "ICSA",
     "adp_payrolls": "ADPMNUSNERSA",
@@ -158,7 +158,7 @@ def _save_series_cache(series: pd.Series, path: Path) -> None:
 def _download_fred_csv(series_id: str, timeout_sec: int = 10) -> pd.Series:
     """Download genuine historical series directly from FRED CSV endpoint."""
     url = f"{FRED_CSV_BASE_URL}{series_id}"
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Pikachu/2.7"}
+    headers = {"User-Agent": "curl/8.4.0", "Accept": "*/*", "Connection": "close"}
     try:
         resp = requests.get(url, headers=headers, timeout=timeout_sec, verify=_SSL_VERIFY)
         resp.raise_for_status()
@@ -171,7 +171,8 @@ def _download_fred_csv(series_id: str, timeout_sec: int = 10) -> pd.Series:
         return series.sort_index()
     except Exception as exc:
         logger.warning(
-            "DataStatus.UNAVAILABLE: Public fetch failed for FRED series %s: %s",
+            "%s: Public fetch failed for FRED series %s: %s",
+            DataStatus.UNAVAILABLE.value,
             series_id,
             exc,
         )
@@ -217,16 +218,25 @@ def align_jobless_claims_to_ref_week(
         cutoff_ts = pd.Timestamp(ref_sat)
         pit_claims = claims_clean.loc[:cutoff_ts]
         if not pit_claims.empty:
-            ref_val = float(pit_claims.iloc[-1])
-            normalized_ref = ref_val / 1000.0 if ref_val > 10000.0 else ref_val
-            last_4 = pit_claims.tail(4)
-            ma_val = float(last_4.mean())
-            normalized_ma = ma_val / 1000.0 if ma_val > 10000.0 else ma_val
+            days_lag = abs((cutoff_ts - pit_claims.index[-1]).days)
+            if days_lag <= 7:
+                ref_val = float(pit_claims.iloc[-1])
+                normalized_ref = ref_val / 1000.0 if ref_val > 10000.0 else ref_val
+                last_4 = pit_claims.tail(4)
+                ma_val = float(last_4.mean())
+                normalized_ma = ma_val / 1000.0 if ma_val > 10000.0 else ma_val
 
-            row["ref_week_claims"] = normalized_ref
-            row["claims_ref_week"] = normalized_ref
-            row["claims_4w_ma"] = normalized_ma
-            row["claims_4w_avg"] = normalized_ma
+                row["ref_week_claims"] = normalized_ref
+                row["claims_ref_week"] = normalized_ref
+                row["claims_4w_ma"] = normalized_ma
+                row["claims_4w_avg"] = normalized_ma
+            else:
+                logger.warning(
+                    "%s: Claims data stale (%s vs ref week %s)",
+                    DataStatus.UNAVAILABLE.value,
+                    pit_claims.index[-1].date(),
+                    ref_sat,
+                )
 
     return pd.DataFrame([row], index=[pd.to_datetime(target_date)])
 
@@ -275,13 +285,13 @@ def _extract_point_value(series: Optional[pd.Series], ts: pd.Timestamp) -> Optio
 
 
 def _extract_actuals(
-    payems: pd.Series, usgood: pd.Series, srvprd: pd.Series, usgovt: pd.Series, ts: pd.Timestamp
+    payems: pd.Series, usgood: pd.Series, ces08: pd.Series, usgovt: pd.Series, ts: pd.Timestamp
 ) -> Dict[str, Optional[float]]:
-    """Extract first-print actual values across sectors."""
+    """Extract first-print actual values across sectors ensuring exact accounting identity."""
     return {
         "actual_nfp_first_print": _extract_mom_diff(payems, ts),
         "actual_goods_first_print": _extract_mom_diff(usgood, ts),
-        "actual_services_first_print": _extract_mom_diff(srvprd, ts),
+        "actual_services_first_print": _extract_mom_diff(ces08, ts),
         "actual_gov_first_print": _extract_mom_diff(usgovt, ts),
     }
 
@@ -291,7 +301,7 @@ def _build_nfp_record(
     claims_df: pd.DataFrame,
     payems: pd.Series,
     usgood: pd.Series,
-    srvprd: pd.Series,
+    ces08: pd.Series,
     usgovt: pd.Series,
     adp: pd.Series,
     t10yie: pd.Series,
@@ -306,18 +316,20 @@ def _build_nfp_record(
     rel_date = get_nfp_release_date(m_date.year, m_date.month)
     ts = pd.Timestamp(m_date)
     rel_ts = pd.Timestamp(rel_date)
+    prior_m = ts - pd.DateOffset(months=1)
+    prior_2m = ts - pd.DateOffset(months=2)
 
     c_row = claims_df.iloc[0] if not claims_df.empty else {}
     c_ref = float(c_row.get("claims_ref_week", np.nan))
     c_ma = float(c_row.get("claims_4w_avg", np.nan))
 
-    j_val = _extract_point_value(jolts.loc[:rel_ts] if not jolts.empty else None, ts)
-    u_val = _extract_point_value(unemp.loc[:rel_ts] if not unemp.empty else None, ts)
+    j_val = _extract_point_value(jolts.loc[:rel_ts] if not jolts.empty else None, prior_2m)
+    u_val = _extract_point_value(unemp.loc[:rel_ts] if not unemp.empty else None, prior_2m)
 
     adp_sub = adp.loc[:rel_ts] if not adp.empty else None
     adp_d = _extract_mom_diff(adp_sub, ts)
     adp_val = adp_d / 1000.0 if adp_d is not None and abs(adp_d) > 10000.0 else adp_d
-    actuals = _extract_actuals(payems, usgood, srvprd, usgovt, ts)
+    actuals = _extract_actuals(payems, usgood, ces08, usgovt, ts)
 
     return NFPPublicDataset(
         target_date=m_date,
@@ -326,8 +338,8 @@ def _build_nfp_record(
         claims_4w_avg=c_ma,
         adp_change=adp_val,
         philly_fed_emp=_extract_point_value(philly.loc[:rel_ts] if not philly.empty else None, ts),
-        cpi_core_mom=_extract_pct_change(cpi.loc[:rel_ts] if not cpi.empty else None, ts),
-        ppi_mom=_extract_pct_change(ppi.loc[:rel_ts] if not ppi.empty else None, ts),
+        cpi_core_mom=_extract_pct_change(cpi.loc[:rel_ts] if not cpi.empty else None, prior_m),
+        ppi_mom=_extract_pct_change(ppi.loc[:rel_ts] if not ppi.empty else None, prior_m),
         breakeven_10y=_extract_point_value(t10yie.loc[:rel_ts] if not t10yie.empty else None, rel_ts),
         beveridge_ratio_vu=compute_beveridge_ratio(j_val, u_val),
         census_business_apps=_extract_point_value(biz_apps.loc[:rel_ts] if not biz_apps.empty else None, ts),
@@ -345,7 +357,7 @@ def fetch_nfp_macro_features(
 
     payems = fetch_fred_series(FRED_SERIES_MAP["total_nonfarm"], use_cache)
     usgood = fetch_fred_series(FRED_SERIES_MAP["goods_producing"], use_cache)
-    srvprd = fetch_fred_series(FRED_SERIES_MAP["private_services"], use_cache)
+    ces08 = fetch_fred_series(FRED_SERIES_MAP["private_services"], use_cache)
     usgovt = fetch_fred_series(FRED_SERIES_MAP["government"], use_cache)
     claims_s = fetch_fred_series(FRED_SERIES_MAP["initial_claims"], use_cache)
     adp = fetch_fred_series(FRED_SERIES_MAP["adp_payrolls"], use_cache)
@@ -361,7 +373,7 @@ def fetch_nfp_macro_features(
     for m_date in dates:
         c_df = align_jobless_claims_to_ref_week(m_date, claims_s)
         rec = _build_nfp_record(
-            m_date, c_df, payems, usgood, srvprd, usgovt, adp, t10yie, jolts, unemp, biz, cpi, ppi, philly
+            m_date, c_df, payems, usgood, ces08, usgovt, adp, t10yie, jolts, unemp, biz, cpi, ppi, philly
         )
         records.append(rec.to_dict())
 

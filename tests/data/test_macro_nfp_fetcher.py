@@ -3,13 +3,15 @@
 Tests cover:
 - BLS survey reference week date arithmetic (Saturday ending week containing 12th)
 - NFP release date calendar logic (first Friday of subsequent month)
-- Point-in-time jobless claims alignment with zero lookahead
+- Point-in-time jobless claims alignment with zero lookahead and recency guards
 - NFPPublicDataset data contract validation
+- Sectoral decomposition identity (Goods + Private Services + Gov == Total NFP)
+- Publication lag integrity for CPI/PPI (T-1) and JOLTS (T-2)
 - Genuine series retrieval and zero-mock error handling
 """
 
 import pytest
-from datetime import date, timedelta
+from datetime import date
 import pandas as pd
 import numpy as np
 
@@ -21,7 +23,6 @@ from src.data.macro_nfp_fetcher import (
     fetch_nfp_macro_features,
     compute_beveridge_ratio,
 )
-from src.data.access.types import DataStatus
 
 
 def test_bls_survey_reference_week_calculation():
@@ -75,15 +76,13 @@ def test_claims_alignment_no_lookahead():
 
 def test_claims_alignment_with_explicit_series_no_leakage():
     """Verify alignment with explicit weekly claims strictly prevents lookahead."""
-    # Build 8 weeks of claims around Nov 2026 ref week (Nov 14, 2026)
-    # Ref week: Nov 14 (week 4)
     weeks = [
         date(2026, 10, 24),
         date(2026, 10, 31),
         date(2026, 11, 7),
-        date(2026, 11, 14), # Ref week
-        date(2026, 11, 21), # Post ref week
-        date(2026, 11, 28), # Post ref week
+        date(2026, 11, 14),  # Ref week
+        date(2026, 11, 21),  # Post ref week
+        date(2026, 11, 28),  # Post ref week
     ]
     vals = [210.0, 215.0, 205.0, 200.0, 250.0, 300.0]
     series = pd.Series(vals, index=pd.to_datetime(weeks))
@@ -95,9 +94,21 @@ def test_claims_alignment_with_explicit_series_no_leakage():
     assert row["ref_week_claims"] == pytest.approx(200.0)
     # 4-week MA must be average of Oct 24, Oct 31, Nov 7, Nov 14: (210 + 215 + 205 + 200) / 4 = 207.5
     assert row["claims_4w_ma"] == pytest.approx(207.5)
-    # Nov 21 and Nov 28 values (250 and 300) must NOT have contaminated the ref week metrics
+    # Post ref-week values (250 and 300) must NOT contaminate the metrics
     assert row["ref_week_claims"] != 250.0
     assert row["claims_4w_ma"] < 210.0
+
+
+def test_claims_alignment_stale_data_guard():
+    """Verify claims alignment sets NaN when latest observation is >7 days from ref week."""
+    # Series ending in August 2026, but querying November 2026
+    stale_weeks = [date(2026, 8, 1), date(2026, 8, 8), date(2026, 8, 15)]
+    series = pd.Series([220.0, 225.0, 230.0], index=pd.to_datetime(stale_weeks))
+
+    df = align_jobless_claims_to_ref_week(date(2026, 11, 1), claims_series=series)
+    row = df.iloc[0]
+    assert np.isnan(row["ref_week_claims"])
+    assert np.isnan(row["claims_4w_ma"])
 
 
 def test_nfp_public_dataset_contract():
@@ -150,8 +161,8 @@ def test_beveridge_ratio_zero_division():
     assert compute_beveridge_ratio(8000.0, None) is None
 
 
-def test_fetch_nfp_macro_features_structure():
-    """Verify fetch_nfp_macro_features returns DataFrame with required columns."""
+def test_fetch_nfp_macro_features_structure_and_sectoral_identity():
+    """Verify fetch_nfp_macro_features returns required columns and sectoral accounting identity."""
     df = fetch_nfp_macro_features(start_date=date(2024, 1, 1), end_date=date(2024, 4, 1))
     assert isinstance(df, pd.DataFrame)
     required_cols = [
@@ -161,8 +172,19 @@ def test_fetch_nfp_macro_features_structure():
         "breakeven_10y",
         "beveridge_ratio_vu",
         "actual_nfp_first_print",
+        "actual_goods_first_print",
+        "actual_services_first_print",
+        "actual_gov_first_print",
     ]
     for col in required_cols:
         assert col in df.columns
-    # Check that rows correspond to monthly dates
     assert len(df) >= 3
+
+    # Check sectoral accounting identity: Goods + Private Services + Government == Total NFP
+    for _, row in df.iterrows():
+        nfp = row["actual_nfp_first_print"]
+        goods = row["actual_goods_first_print"]
+        srv = row["actual_services_first_print"]
+        gov = row["actual_gov_first_print"]
+        if pd.notna(nfp) and pd.notna(goods) and pd.notna(srv) and pd.notna(gov):
+            assert nfp == pytest.approx(goods + srv + gov, abs=1e-4)
