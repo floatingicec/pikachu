@@ -7,6 +7,7 @@ Tests cover:
 - 3-factor PCA decomposition (Labor Momentum, Cyclical Activity, Inflation Pressure)
 - Idiosyncratic shock adjustments (weather, strikes, birth-death)
 - NFPParsedFeatures data contract and sectoral target slicing
+- Fix Round 1: Stationarity differencing/centering, OOS single-row inference, and transform_macro_factors
 """
 
 import pytest
@@ -170,3 +171,72 @@ def test_parse_dataset_and_sectoral_slicing():
     # Check that candidate features are present
     assert "claims_ref_week" in parsed.feature_names
     assert "adp_change" in parsed.feature_names
+
+
+def test_stationarity_transformations():
+    """Verify level differencing and diffusion 50-centering stationarity transforms."""
+    df = pd.DataFrame(
+        {
+            "claims_ref_week": [200.0, 205.0, 220.0],
+            "ism_mfg_emp": [48.0, 52.0, 55.0],
+            "cpi_core_mom": [0.2, 0.3, 0.4],
+        }
+    )
+    transformer = NFPFeatureTransformer()
+    stat_df = transformer._apply_stationarity(df)
+
+    # Level column claims_ref_week must be first-differenced: [0.0, 5.0, 15.0]
+    np.testing.assert_allclose(stat_df["claims_ref_week"].values, [0.0, 5.0, 15.0])
+    # Diffusion column ism_mfg_emp must be centered around 50: [-2.0, 2.0, 5.0]
+    np.testing.assert_allclose(stat_df["ism_mfg_emp"].values, [-2.0, 2.0, 5.0])
+    # Already stationary rates should remain unchanged: [0.2, 0.3, 0.4]
+    np.testing.assert_allclose(stat_df["cpi_core_mom"].values, [0.2, 0.3, 0.4])
+
+
+def test_oos_single_row_transform_does_not_collapse():
+    """Verify out-of-sample single row transform uses fitted training distribution stats."""
+    train_dates = pd.date_range("2020-01-01", periods=24, freq="MS")
+    train_df = pd.DataFrame(
+        {"feat": np.linspace(100.0, 200.0, 24)},
+        index=train_dates,
+    )
+    transformer = NFPFeatureTransformer()
+    transformer.fit(train_df)
+
+    # Single OOS row with value far from mean
+    test_dates = pd.date_range("2022-01-01", periods=1, freq="MS")
+    test_df = pd.DataFrame({"feat": [300.0]}, index=test_dates)
+
+    oos_res = transformer.transform(test_df)
+    assert oos_res.shape == (1, 1)
+    # The z-score must NOT collapse to 0.0
+    val = oos_res.iloc[0, 0]
+    assert val > 1.0  # 300 is well above training mean of 150
+
+
+def test_transform_macro_factors_oos_projection():
+    """Verify transform_macro_factors projects out-of-sample observations onto fitted PCA space."""
+    train_dates = pd.date_range("2020-01-01", periods=36, freq="MS")
+    train_df = pd.DataFrame(
+        {
+            "c1": np.linspace(1.0, 10.0, 36),
+            "c2": np.linspace(5.0, 1.0, 36),
+            "c3": np.linspace(2.0, 8.0, 36),
+        },
+        index=train_dates,
+    )
+    transformer = NFPFeatureTransformer(n_factors=2)
+    transformer.fit(train_df)
+
+    test_dates = pd.date_range("2023-01-01", periods=2, freq="MS")
+    test_df = pd.DataFrame(
+        {
+            "c1": [11.0, 12.0],
+            "c2": [0.5, 0.2],
+            "c3": [8.5, 9.0],
+        },
+        index=test_dates,
+    )
+    factors_oos = transformer.transform_macro_factors(test_df)
+    assert factors_oos.shape == (2, 2)
+    assert not factors_oos.isna().any().any()

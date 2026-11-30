@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 import numpy as np
 import pandas as pd
@@ -27,6 +27,17 @@ DEFAULT_FACTOR_NAMES: List[str] = [
     "Factor_Cyclical_Activity",
     "Factor_Inflation_Pressure",
 ]
+
+LEVEL_COLUMNS: Set[str] = {
+    "claims_ref_week",
+    "claims_4w_avg",
+    "census_business_apps",
+}
+
+DIFFUSION_50_COLUMNS: Set[str] = {
+    "ism_mfg_emp",
+    "ism_srv_emp",
+}
 
 TARGET_COLUMNS: List[str] = [
     "actual_nfp_first_print",
@@ -65,10 +76,31 @@ class NFPFeatureTransformer:
         self.min_periods = min_periods
         self.pca_model: Optional[PCA] = None
         self.feature_names_: List[str] = []
+        self.means_: Optional[pd.Series] = None
+        self.stds_: Optional[pd.Series] = None
+
+    def _apply_stationarity(self, X: pd.DataFrame) -> pd.DataFrame:
+        """Apply stationarity transforms: first diffs for levels, 50-centering for diffusion indices."""
+        df = X.copy()
+        for col in df.columns:
+            if col in LEVEL_COLUMNS:
+                df[col] = pd.to_numeric(df[col], errors="coerce").diff().fillna(0.0)
+            elif col in DIFFUSION_50_COLUMNS:
+                df[col] = pd.to_numeric(df[col], errors="coerce") - 50.0
+        return df
 
     def fit(self, X: pd.DataFrame, y: Optional[pd.Series] = None) -> NFPFeatureTransformer:
-        """Fit transformer by recording feature columns and validating structure."""
+        """Fit transformer by computing baseline stats on stationarized features and fitting PCA."""
         self.feature_names_ = list(X.columns)
+        X_stat = self._apply_stationarity(X)
+        self.means_ = X_stat.mean()
+        self.stds_ = X_stat.std().clip(lower=1e-8).fillna(1.0)
+
+        clean_X = X_stat.ffill().fillna(0.0)
+        if clean_X.shape[0] >= 2 and clean_X.shape[1] >= 1:
+            n_comp = min(self.n_factors, clean_X.shape[1], clean_X.shape[0])
+            self.pca_model = PCA(n_components=n_comp, svd_solver="full")
+            self.pca_model.fit(clean_X)
         return self
 
     def _expanding_zscore_series(self, series: pd.Series) -> pd.Series:
@@ -83,15 +115,20 @@ class NFPFeatureTransformer:
         return z.fillna(0.0)
 
     def transform(self, X: pd.DataFrame) -> pd.DataFrame:
-        """Transform features using strictly expanding-window z-score normalization."""
+        """Transform features using point-in-time expanding z-score or fitted stats for OOS."""
         if X.empty:
             return pd.DataFrame(index=X.index)
 
-        transformed_cols: Dict[str, pd.Series] = {}
-        for col in X.columns:
-            transformed_cols[col] = self._expanding_zscore_series(X[col])
+        X_stat = self._apply_stationarity(X)
+        if len(X_stat) < self.min_periods and self.means_ is not None and self.stds_ is not None:
+            out_df = (X_stat - self.means_) / self.stds_
+            return out_df.fillna(0.0)
 
-        out_df = pd.DataFrame(transformed_cols, index=X.index)
+        transformed_cols: Dict[str, pd.Series] = {}
+        for col in X_stat.columns:
+            transformed_cols[col] = self._expanding_zscore_series(X_stat[col])
+
+        out_df = pd.DataFrame(transformed_cols, index=X_stat.index)
         return out_df.fillna(0.0)
 
     def fit_transform(
@@ -104,11 +141,14 @@ class NFPFeatureTransformer:
         self, X: pd.DataFrame, n_components: int = 3
     ) -> Tuple[pd.DataFrame, pd.DataFrame]:
         """Decompose collinear macro indicators into orthogonal PCA factors."""
-        if X.empty or X.shape[1] == 0:
-            logger.warning("%s: Cannot extract factors from empty DataFrame", DataStatus.UNAVAILABLE.value)
+        if X.empty or X.shape[1] == 0 or X.shape[0] < 2:
+            logger.warning(
+                "%s: Insufficient observations to extract PCA factors (rows < 2)",
+                DataStatus.UNAVAILABLE.value,
+            )
             return pd.DataFrame(index=X.index), pd.DataFrame()
 
-        clean_X = X.ffill().bfill().fillna(0.0)
+        clean_X = X.ffill().fillna(0.0)
         n_comp = min(n_components, clean_X.shape[1], clean_X.shape[0])
         self.pca_model = PCA(n_components=n_comp, svd_solver="full")
         scores = self.pca_model.fit_transform(clean_X)
@@ -123,6 +163,23 @@ class NFPFeatureTransformer:
             self.pca_model.components_, index=col_names, columns=X.columns
         )
         return factor_scores_df, factor_loadings_df
+
+    def transform_macro_factors(self, X: pd.DataFrame) -> pd.DataFrame:
+        """Project out-of-sample feature rows onto fitted PCA macro factor space."""
+        if self.pca_model is None or X.empty:
+            logger.warning(
+                "%s: PCA model not fitted or X empty", DataStatus.UNAVAILABLE.value
+            )
+            return pd.DataFrame(index=X.index)
+
+        clean_X = X.ffill().fillna(0.0)
+        scores = self.pca_model.transform(clean_X)
+        n_comp = getattr(self.pca_model, "n_components_", clean_X.shape[1])
+        if n_comp == 3:
+            col_names = DEFAULT_FACTOR_NAMES[:3]
+        else:
+            col_names = [f"Factor_{i+1}" for i in range(n_comp)]
+        return pd.DataFrame(scores, index=X.index, columns=col_names)
 
     def compute_idiosyncratic_adjustments(self, df: pd.DataFrame) -> pd.DataFrame:
         """Compute idiosyncratic shock adjustments for weather, strike headcounts, and birth-death."""
