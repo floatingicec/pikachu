@@ -9,6 +9,7 @@ Tests cover:
 - Beveridge Curve ratio (V/U) with defensive zero-division guard
 - Consensus dispersion (IQR) and whisper skew from prediction market densities
 - Cleveland Fed inflation nowcast integration
+- Empty series defense and missing consensus distributions (Fix Round 1)
 """
 
 import pytest
@@ -37,13 +38,11 @@ def test_inflation_labor_linkage_regime():
 
 def test_all_four_macro_regimes():
     """Verify distinct economic conditions trigger all 4 macro regimes accurately."""
-    dates = pd.date_range("2026-01-01", periods=4, freq="MS")
-
     # 1. Stagflationary: Rising inflation (0.5%), negative real wages (wages 0.1% vs cpi 0.5%)
     reg_stag = classify_macro_regime(cpi_mom=0.5, real_wage_growth=-0.4, be_zscore=1.5, vu_ratio=0.8)
     assert reg_stag == "Stagflationary"
 
-    # 2. Reflationary: Rising inflation (0.4%), positive real wages (wages 0.6% vs cpi 0.4%)
+    # 2. Reflationary: Rising inflation (0.4%), positive real wages, tight labor market (V/U=1.4 >= 1.0)
     reg_refl = classify_macro_regime(cpi_mom=0.4, real_wage_growth=0.2, be_zscore=1.0, vu_ratio=1.4)
     assert reg_refl == "Reflationary"
 
@@ -54,6 +53,12 @@ def test_all_four_macro_regimes():
     # 4. Disinflationary: Decelerating/falling inflation (0.05%), falling breakevens
     reg_dis = classify_macro_regime(cpi_mom=0.05, real_wage_growth=0.0, be_zscore=-1.5, vu_ratio=0.7)
     assert reg_dis == "Disinflationary"
+
+
+def test_vu_ratio_regime_impact():
+    """Verify slack labor market (vu_ratio < 1.0) flags Stagflationary even if real wages are flat."""
+    reg = classify_macro_regime(cpi_mom=0.35, real_wage_growth=0.0, be_zscore=0.8, vu_ratio=0.75)
+    assert reg == "Stagflationary"
 
 
 def test_beveridge_curve_ratio_and_zero_division():
@@ -107,6 +112,33 @@ def test_consensus_dispersion_iqr_and_whisper_skew():
     )
     assert linkage.consensus_dispersion_iqr > 0.0
     assert linkage.whisper_skew > 0.0  # Whisper distribution is higher than consensus median
+
+
+def test_missing_consensus_distributions():
+    """Verify IQR returns 0.0 without crashing when consensus distribution is omitted or singleton."""
+    dates = pd.date_range("2026-01-01", periods=3, freq="MS")
+    cpi = pd.Series([0.2, 0.2, 0.2], index=dates)
+    wages = pd.Series([0.3, 0.3, 0.3], index=dates)
+    be = pd.Series([2.3, 2.3, 2.3], index=dates)
+
+    linkage_none = evaluate_inflation_labor_linkage(cpi, wages, be, consensus_forecasts=None)
+    assert linkage_none.consensus_dispersion_iqr == 0.0
+
+    linkage_single = evaluate_inflation_labor_linkage(cpi, wages, be, consensus_forecasts=[175.0])
+    assert linkage_single.consensus_dispersion_iqr == 0.0
+
+
+def test_empty_series_handling():
+    """Verify evaluate_inflation_labor_linkage handles empty series gracefully without IndexError."""
+    empty_s = pd.Series(dtype=float)
+    valid_s = pd.Series([0.2, 0.3], index=pd.date_range("2026-01-01", periods=2, freq="MS"))
+
+    linkage = evaluate_inflation_labor_linkage(empty_s, valid_s, valid_s)
+    assert np.isnan(linkage.real_wage_growth)
+    assert np.isnan(linkage.wage_push_inflation_pressure)
+    assert np.isnan(linkage.margin_compression_risk)
+    assert np.isnan(linkage.breakeven_momentum_zscore)
+    assert linkage.inflation_regime == "Disinflationary"
 
 
 def test_cleveland_fed_nowcast_integration():
