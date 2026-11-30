@@ -47,13 +47,15 @@ class NFPValidationSummary:
 
 
 def compute_diebold_mariano(
-    e1: np.ndarray, e2: np.ndarray, power: int = 2
+    e1: Any, e2: Any, power: int = 2
 ) -> Tuple[float, float]:
     """Compute Diebold-Mariano test statistic and two-sided p-value for equal predictive accuracy."""
-    if len(e1) != len(e2) or len(e1) < 2:
+    e1_arr = np.asarray(e1, dtype=float)
+    e2_arr = np.asarray(e2, dtype=float)
+    if len(e1_arr) != len(e2_arr) or len(e1_arr) < 2:
         return 0.0, 1.0
 
-    d = np.abs(e1) ** power - np.abs(e2) ** power
+    d = np.abs(e1_arr) ** power - np.abs(e2_arr) ** power
     d_mean = float(np.mean(d))
     d_var = float(np.var(d, ddof=1)) / len(d)
 
@@ -105,7 +107,8 @@ def _step_forecast(
     X_tr, y_tr = X.iloc[:t], y.iloc[:t]
     X_te, y_te = X.iloc[t:t + 1], float(y.iloc[t])
     prior_y = float(y.iloc[t - 1])
-    test_d = X.index[t].date() if hasattr(X.index[t], "date") else date.today()
+    raw_dt = X.index[t]
+    test_d = raw_dt.date() if hasattr(raw_dt, "date") else (raw_dt if isinstance(raw_dt, date) else pd.to_datetime(raw_dt).date())
 
     sec_tr = {k: v.iloc[:t] for k, v in sector_targets.items()} if sector_targets else None
     model = NFPPredictorModel(model_type=model_type)
@@ -170,10 +173,15 @@ def run_walk_forward_nfp_validation(
     sector_targets: Optional[Dict[str, pd.Series]] = None,
 ) -> NFPValidationSummary:
     """Execute expanding out-of-sample walk-forward validation and anti-overfitting audit."""
-    common_idx = features_df.index.intersection(target.index)
+    common_idx = features_df.index.intersection(target.index).sort_values()
     X = features_df.loc[common_idx]
     y = target.loc[common_idx]
     n_samples = len(X)
+
+    if consensus is not None:
+        consensus = consensus.reindex(common_idx)
+    if sector_targets is not None:
+        sector_targets = {k: v.reindex(common_idx) for k, v in sector_targets.items()}
 
     if n_samples <= min_train_months:
         raise ValueError(
