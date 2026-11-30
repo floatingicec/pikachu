@@ -4,7 +4,7 @@ Implements:
 - Dual-track architecture: Top-down regularized ElasticNet / Dynamic Factor Model (DFM)
   combined with bottom-up 3-sector decomposition (Goods, Private Services, Government).
 - Empirical and conformal interval calibration for 80% prediction corridors.
-- Linear feature attribution decomposition.
+- Linear feature attribution decomposition across models and factor spaces.
 - Sequential news revisions timeline (Claims -> ISM -> ADP -> NFP).
 - Sell-side / Whisper consensus integration with inverse-variance dispersion weighting.
 Strictly zero-mock compliant with defensive numerics and no lookahead.
@@ -15,13 +15,14 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
 from sklearn.decomposition import PCA
-from sklearn.linear_model import ElasticNet, Ridge
+from sklearn.linear_model import ElasticNet, ElasticNetCV, Ridge
 
+from src.analytics.engines.nfp_feature_engine import NFPParsedFeatures
 from src.data.access.types import DataStatus
 
 logger = logging.getLogger(__name__)
@@ -64,7 +65,7 @@ class NFPPredictorModel:
     ) -> None:
         """Initialize nowcasting model with specified top-down/bottom-up architecture."""
         self.model_type = model_type
-        self.alpha = alpha if alpha is not None else 0.1
+        self.alpha = alpha
         self.l1_ratio = l1_ratio
         self.n_factors = n_factors
         self.top_model: Optional[Any] = None
@@ -74,9 +75,13 @@ class NFPPredictorModel:
         self.residuals_: np.ndarray = np.array([])
         self.standard_error_: float = 15.0
 
-    def _init_regressor(self) -> Any:
-        """Create a single linear regressor with coordinate descent shrinkage."""
-        return ElasticNet(alpha=self.alpha, l1_ratio=self.l1_ratio, max_iter=3000)
+    def _init_regressor(self, n_samples: int = 100) -> Any:
+        """Create a single linear regressor with coordinate descent shrinkage or CV."""
+        if self.alpha is None and n_samples >= 6:
+            cv_folds = min(5, max(2, n_samples // 5))
+            return ElasticNetCV(l1_ratio=self.l1_ratio, cv=cv_folds, max_iter=3000, tol=1e-3)
+        eff_alpha = self.alpha if self.alpha is not None else 0.1
+        return ElasticNet(alpha=eff_alpha, l1_ratio=self.l1_ratio, max_iter=3000, tol=1e-3)
 
     def _fit_top_down(self, X: pd.DataFrame, y: pd.Series) -> np.ndarray:
         """Fit top-down ElasticNet or Dynamic Factor Model."""
@@ -88,7 +93,7 @@ class NFPPredictorModel:
             self.top_model.fit(factors, y)
             return self.top_model.predict(factors)
 
-        self.top_model = self._init_regressor()
+        self.top_model = self._init_regressor(len(X))
         self.top_model.fit(X, y)
         return self.top_model.predict(X)
 
@@ -99,18 +104,27 @@ class NFPPredictorModel:
                 s_y = sector_targets[sector]
                 if isinstance(s_y, pd.Series) and len(s_y) != len(X):
                     s_y = s_y.reindex(X.index).ffill().fillna(0.0)
-                s_model = self._init_regressor()
+                s_model = self._init_regressor(len(X))
                 s_model.fit(X, s_y)
                 self.sector_models[sector] = s_model
 
     def fit(
         self,
-        X: pd.DataFrame,
-        y: pd.Series,
+        X: Union[pd.DataFrame, NFPParsedFeatures],
+        y: Optional[pd.Series] = None,
         sector_targets: Optional[Dict[str, pd.Series]] = None,
     ) -> NFPPredictorModel:
-        """Fit top-down and bottom-up models with residual calibration."""
-        if X.empty or len(y) == 0:
+        """Fit top-down and bottom-up models with residual calibration, supporting NFPParsedFeatures."""
+        if isinstance(X, NFPParsedFeatures):
+            y = X.target_total
+            sector_targets = {
+                "goods": X.target_goods,
+                "services": X.target_services,
+                "gov": X.target_gov,
+            }
+            X = X.feature_matrix
+
+        if X.empty or y is None or len(y) == 0:
             logger.warning("%s: Cannot fit model on empty data", DataStatus.UNAVAILABLE.value)
             return self
 
@@ -123,27 +137,27 @@ class NFPPredictorModel:
             self._fit_sectors(clean_X, sector_targets)
 
         self.residuals_ = clean_y.values - preds
-        std_val = float(np.std(self.residuals_))
-        self.standard_error_ = max(std_val, 5.0)
+        std_val = float(np.std(self.residuals_)) if len(self.residuals_) > 0 else 15.0
+        self.standard_error_ = max(std_val, 5.0) if not np.isnan(std_val) else 15.0
         return self
 
     def calibrate_intervals(
         self, residuals: np.ndarray, confidence: float = 0.80
     ) -> Tuple[float, float]:
-        """Calibrate prediction interval offsets using empirical residual quantiles with guards."""
-        if len(residuals) < 5 or float(np.std(residuals)) < 1e-4:
-            se = max(float(np.std(residuals)), 5.0)
+        """Calibrate prediction interval offsets using empirical residual quantiles with defensive guards."""
+        if residuals is None or len(residuals) == 0:
+            return -1.28155 * 5.0, 1.28155 * 5.0
+
+        std_val = float(np.std(residuals))
+        if np.isnan(std_val) or std_val < 1e-4 or len(residuals) < 5:
+            se = 5.0 if np.isnan(std_val) or std_val < 1e-4 else std_val
             z = 1.28155  # 80% two-sided normal quantile
             return -z * se, z * se
 
         alpha_tail = (1.0 - confidence) / 2.0
         lower = float(np.quantile(residuals, alpha_tail))
         upper = float(np.quantile(residuals, 1.0 - alpha_tail))
-        if lower >= 0.0:
-            lower = -5.0
-        if upper <= 0.0:
-            upper = 5.0
-        return lower, upper
+        return (lower if lower < 0.0 else -5.0), (upper if upper > 0.0 else 5.0)
 
     def _predict_sectors(self, X: pd.DataFrame, top_pred: float) -> Tuple[float, float, float]:
         """Predict sectoral components using fitted models or baseline proportions."""
@@ -158,29 +172,69 @@ class NFPPredictorModel:
         f_gov = top_pred * DEFAULT_SECTOR_RATIOS["gov"]
         return f_g, f_s, f_gov
 
+    def _compute_effective_coefficients(self) -> np.ndarray:
+        """Compute effective feature-space coefficients for DFM, top-down, and sectoral ensembles."""
+        n_feats = len(self.feature_names_)
+        if n_feats == 0:
+            return np.array([])
+
+        beta_top = np.zeros(n_feats)
+        if self.model_type == "dfm" and self.pca_model is not None and self.top_model is not None:
+            if hasattr(self.top_model, "coef_"):
+                beta_top = np.dot(self.top_model.coef_, self.pca_model.components_)
+        elif self.top_model is not None and hasattr(self.top_model, "coef_"):
+            beta_top = np.asarray(self.top_model.coef_).flatten()
+
+        beta_bottom = np.zeros(n_feats)
+        for s_model in self.sector_models.values():
+            if hasattr(s_model, "coef_"):
+                beta_bottom = beta_bottom + np.asarray(s_model.coef_).flatten()
+
+        if self.model_type == "sectoral_bottom_up" and len(self.sector_models) > 0:
+            return beta_bottom
+        if self.model_type == "ensemble" and len(self.sector_models) > 0:
+            return 0.5 * beta_top + 0.5 * beta_bottom
+        return beta_top
+
     def _compute_attributions(self, row: pd.DataFrame) -> Dict[str, float]:
         """Compute linear marginal feature attributions for a single observation row."""
-        if self.top_model is None or not hasattr(self.top_model, "coef_"):
-            return {c: 0.0 for c in row.columns}
-
-        coefs = self.top_model.coef_
-        if len(coefs) != len(row.columns):
+        beta = self._compute_effective_coefficients()
+        if len(beta) != len(row.columns):
             return {c: 0.0 for c in row.columns}
 
         attrs: Dict[str, float] = {}
         for idx, col in enumerate(row.columns):
             val = float(row[col].iloc[0]) if not row.empty else 0.0
-            attrs[col] = float(coefs[idx] * val)
+            attrs[col] = float(beta[idx] * val)
         return attrs
+
+    def _blend_consensus(
+        self, point_pred: float, consensus_median: float, consensus_std: Optional[float]
+    ) -> Tuple[float, float]:
+        """Calculate inverse-variance blended nowcast and calibrated standard error."""
+        c_std = float(consensus_std) if consensus_std and float(consensus_std) > 0 else 15.0
+        w_model = 1.0 / max(self.standard_error_ ** 2, 1e-4)
+        w_cons = 1.0 / max(c_std ** 2, 1e-4)
+        blended = (w_model * point_pred + w_cons * float(consensus_median)) / (w_model + w_cons)
+        blended_se = float(np.sqrt(1.0 / (w_model + w_cons)))
+        return blended, blended_se
 
     def predict(
         self,
         X: pd.DataFrame,
         consensus_median: Optional[float] = None,
         consensus_std: Optional[float] = None,
+        blend_consensus: bool = False,
     ) -> NFPPredictionOutput:
         """Generate point nowcast, sectoral breakdown, confidence interval, and attributions."""
-        clean_X = X[self.feature_names_].ffill().fillna(0.0) if self.feature_names_ else X.copy()
+        if X is None or X.empty:
+            logger.warning("%s: Input X is empty in predict", DataStatus.UNAVAILABLE.value)
+            return NFPPredictionOutput(
+                date.today(), 0.0, 0.0, 0.0, 0.0, self.standard_error_, -10.0, 10.0,
+                self.model_type, {}, [], consensus_median, None
+            )
+
+        clean_X = X.reindex(columns=self.feature_names_).ffill().fillna(0.0) if self.feature_names_ else X.copy()
         target_d = clean_X.index[0].date() if hasattr(clean_X.index[0], "date") else date.today()
 
         if self.model_type == "dfm" and self.pca_model is not None:
@@ -193,32 +247,24 @@ class NFPPredictorModel:
 
         f_g, f_s, f_gov = self._predict_sectors(clean_X, raw_top)
         bottom_up_sum = f_g + f_s + f_gov
+        point_pred = (
+            bottom_up_sum if self.model_type == "sectoral_bottom_up"
+            else (0.5 * raw_top + 0.5 * bottom_up_sum) if self.model_type == "ensemble"
+            else raw_top
+        )
 
-        if self.model_type == "sectoral_bottom_up":
-            point_pred = bottom_up_sum
-        elif self.model_type == "ensemble":
-            point_pred = 0.5 * raw_top + 0.5 * bottom_up_sum
-        else:
-            point_pred = raw_top
+        eff_pred, eff_se = point_pred, self.standard_error_
+        whisper = (point_pred - float(consensus_median)) if consensus_median is not None else None
+        if consensus_median is not None and blend_consensus:
+            eff_pred, eff_se = self._blend_consensus(point_pred, consensus_median, consensus_std)
 
         low_d, up_d = self.calibrate_intervals(self.residuals_, confidence=0.80)
-        whisper = (point_pred - consensus_median) if consensus_median is not None else None
-        attributions = self._compute_attributions(clean_X)
-
         return NFPPredictionOutput(
-            target_date=target_d,
-            point_forecast=float(point_pred),
-            forecast_goods=float(f_g),
-            forecast_services=float(f_s),
-            forecast_gov=float(f_gov),
-            standard_error=self.standard_error_,
-            ci_80_lower=float(point_pred + low_d),
-            ci_80_upper=float(point_pred + up_d),
-            model_type=self.model_type,
-            feature_attributions=attributions,
-            news_revisions_timeline=[],
-            consensus_median=consensus_median,
-            whisper_delta=whisper,
+            target_date=target_d, point_forecast=float(eff_pred), forecast_goods=float(f_g),
+            forecast_services=float(f_s), forecast_gov=float(f_gov), standard_error=eff_se,
+            ci_80_lower=float(eff_pred + low_d), ci_80_upper=float(eff_pred + up_d),
+            model_type=self.model_type, feature_attributions=self._compute_attributions(clean_X),
+            news_revisions_timeline=[], consensus_median=consensus_median, whisper_delta=whisper,
         )
 
     def compute_news_timeline(
