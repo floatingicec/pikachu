@@ -241,18 +241,23 @@ def align_jobless_claims_to_ref_week(
     return pd.DataFrame([row], index=[pd.to_datetime(target_date)])
 
 
-def _extract_mom_diff(series: Optional[pd.Series], ts: pd.Timestamp) -> Optional[float]:
+def _extract_mom_diff(
+    series: Optional[pd.Series], ts: pd.Timestamp, allow_pad: bool = True
+) -> Optional[float]:
     """Compute month-over-month first difference safely."""
     if series is None or series.empty or not isinstance(series.index, pd.DatetimeIndex):
         return None
     if ts not in series.index:
+        if not allow_pad:
+            return None
         loc = series.index.get_indexer([ts], method="pad")[0]
         if loc < 0:
             return None
         ts = series.index[loc]
     loc = series.index.get_loc(ts)
-    if isinstance(loc, int) and loc > 0:
-        return float(series.iloc[loc] - series.iloc[loc - 1])
+    if isinstance(loc, (int, np.integer)) and int(loc) > 0:
+        diff = series.iloc[int(loc)] - series.iloc[int(loc) - 1]
+        return float(diff) if pd.notna(diff) else None
     return None
 
 
@@ -266,21 +271,30 @@ def _extract_pct_change(series: Optional[pd.Series], ts: pd.Timestamp) -> Option
             return None
         ts = series.index[loc]
     loc = series.index.get_loc(ts)
-    if isinstance(loc, int) and loc > 0:
-        prev = float(series.iloc[loc - 1])
+    if isinstance(loc, (int, np.integer)) and int(loc) > 0:
+        prev = float(series.iloc[int(loc) - 1])
         if abs(prev) > 1e-9:
-            return float((series.iloc[loc] - prev) / prev * 100.0)
+            return float((series.iloc[int(loc)] - prev) / prev * 100.0)
     return None
 
 
-def _extract_point_value(series: Optional[pd.Series], ts: pd.Timestamp) -> Optional[float]:
+def _extract_point_value(
+    series: Optional[pd.Series], ts: pd.Timestamp, allow_pad: bool = True
+) -> Optional[float]:
     """Extract point observation as of a date."""
     if series is None or series.empty or not isinstance(series.index, pd.DatetimeIndex):
         return None
+    if not allow_pad:
+        if ts not in series.index:
+            return None
+        val = series.loc[ts]
+        if isinstance(val, pd.Series):
+            val = val.iloc[-1]
+        return float(val) if pd.notna(val) else None
     loc = series.index.get_indexer([ts], method="pad")[0]
     if loc >= 0:
         val = series.iloc[loc]
-        return float(val) if not np.isnan(val) else None
+        return float(val) if pd.notna(val) else None
     return None
 
 
@@ -289,61 +303,48 @@ def _extract_actuals(
 ) -> Dict[str, Optional[float]]:
     """Extract first-print actual values across sectors ensuring exact accounting identity."""
     return {
-        "actual_nfp_first_print": _extract_mom_diff(payems, ts),
-        "actual_goods_first_print": _extract_mom_diff(usgood, ts),
-        "actual_services_first_print": _extract_mom_diff(ces08, ts),
-        "actual_gov_first_print": _extract_mom_diff(usgovt, ts),
+        "actual_nfp_first_print": _extract_mom_diff(payems, ts, allow_pad=False),
+        "actual_goods_first_print": _extract_mom_diff(usgood, ts, allow_pad=False),
+        "actual_services_first_print": _extract_mom_diff(ces08, ts, allow_pad=False),
+        "actual_gov_first_print": _extract_mom_diff(usgovt, ts, allow_pad=False),
     }
 
 
 def _build_nfp_record(
-    m_date: date,
-    claims_df: pd.DataFrame,
-    payems: pd.Series,
-    usgood: pd.Series,
-    ces08: pd.Series,
-    usgovt: pd.Series,
-    adp: pd.Series,
-    t10yie: pd.Series,
-    jolts: pd.Series,
-    unemp: pd.Series,
-    biz_apps: pd.Series,
-    cpi: pd.Series,
-    ppi: pd.Series,
-    philly: pd.Series,
+    m_date: date, claims_df: pd.DataFrame, payems: pd.Series, usgood: pd.Series,
+    ces08: pd.Series, usgovt: pd.Series, adp: pd.Series, t10yie: pd.Series,
+    jolts: pd.Series, unemp: pd.Series, biz_apps: pd.Series, cpi: pd.Series,
+    ppi: pd.Series, philly: pd.Series,
 ) -> NFPPublicDataset:
     """Build a single validated point-in-time NFPPublicDataset record for one month."""
     rel_date = get_nfp_release_date(m_date.year, m_date.month)
-    ts = pd.Timestamp(m_date)
-    rel_ts = pd.Timestamp(rel_date)
-    prior_m = ts - pd.DateOffset(months=1)
-    prior_2m = ts - pd.DateOffset(months=2)
+    ts, rel_ts = pd.Timestamp(m_date), pd.Timestamp(rel_date)
+    pre_rel_ts = rel_ts - pd.Timedelta(days=1)
+    prior_m, prior_2m = ts - pd.DateOffset(months=1), ts - pd.DateOffset(months=2)
 
     c_row = claims_df.iloc[0] if not claims_df.empty else {}
-    c_ref = float(c_row.get("claims_ref_week", np.nan))
-    c_ma = float(c_row.get("claims_4w_avg", np.nan))
-
     j_val = _extract_point_value(jolts.loc[:rel_ts] if not jolts.empty else None, prior_2m)
     u_val = _extract_point_value(unemp.loc[:rel_ts] if not unemp.empty else None, prior_2m)
 
-    adp_sub = adp.loc[:rel_ts] if not adp.empty else None
-    adp_d = _extract_mom_diff(adp_sub, ts)
+    adp_d = _extract_mom_diff(adp.loc[:rel_ts] if not adp.empty else None, ts, allow_pad=False)
     adp_val = adp_d / 1000.0 if adp_d is not None and abs(adp_d) > 10000.0 else adp_d
-    actuals = _extract_actuals(payems, usgood, ces08, usgovt, ts)
+    philly_s = philly.loc[:rel_ts] if not philly.empty else None
+    t10_s = t10yie.loc[:pre_rel_ts] if not t10yie.empty else None
+    biz_s = biz_apps.loc[:rel_ts] if not biz_apps.empty else None
 
     return NFPPublicDataset(
         target_date=m_date,
         release_date=rel_date,
-        claims_ref_week=c_ref,
-        claims_4w_avg=c_ma,
+        claims_ref_week=float(c_row.get("claims_ref_week", np.nan)),
+        claims_4w_avg=float(c_row.get("claims_4w_avg", np.nan)),
         adp_change=adp_val,
-        philly_fed_emp=_extract_point_value(philly.loc[:rel_ts] if not philly.empty else None, ts),
+        philly_fed_emp=_extract_point_value(philly_s, ts, allow_pad=False),
         cpi_core_mom=_extract_pct_change(cpi.loc[:rel_ts] if not cpi.empty else None, prior_m),
         ppi_mom=_extract_pct_change(ppi.loc[:rel_ts] if not ppi.empty else None, prior_m),
-        breakeven_10y=_extract_point_value(t10yie.loc[:rel_ts] if not t10yie.empty else None, rel_ts),
+        breakeven_10y=_extract_point_value(t10_s, pre_rel_ts),
         beveridge_ratio_vu=compute_beveridge_ratio(j_val, u_val),
-        census_business_apps=_extract_point_value(biz_apps.loc[:rel_ts] if not biz_apps.empty else None, ts),
-        **actuals,
+        census_business_apps=_extract_point_value(biz_s, prior_m, allow_pad=False),
+        **_extract_actuals(payems, usgood, ces08, usgovt, ts),
     )
 
 

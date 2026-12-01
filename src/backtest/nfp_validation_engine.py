@@ -15,16 +15,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from itertools import combinations
 import logging
 from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from scipy.stats import t as student_t
+from scipy.stats import rankdata, t as student_t
 
 from src.analytics.engines.nfp_predictor_engine import NFPPredictorModel
-from src.backtest.validation import probability_of_backtest_overfitting
-from src.data.access.types import DataStatus
 
 logger = logging.getLogger(__name__)
 
@@ -80,19 +79,36 @@ def _compute_directional_hit_rate(
 
 
 def _compute_pbo_from_trials(
-    model_errors: np.ndarray, naive_errors: np.ndarray
+    model_errors: np.ndarray, naive_errors: Optional[np.ndarray] = None
 ) -> float:
-    """Calculate Probability of Backtest Overfitting (PBO) via CSCV on forecast errors."""
-    if len(model_errors) < 8:
+    """Calculate Probability of Backtest Overfitting (PBO) via MSE-based CSCV."""
+    if naive_errors is None:
+        loss_matrix = np.asarray(model_errors, dtype=float)
+    else:
+        m_err = np.asarray(model_errors, dtype=float).ravel()
+        n_err = np.asarray(naive_errors, dtype=float).ravel()
+        loss_matrix = np.column_stack([m_err ** 2, n_err ** 2])
+    if loss_matrix.ndim != 2 or loss_matrix.shape[1] < 2:
         return 0.0
-    # Negative squared errors represent utility (higher is better)
-    trial_matrix = np.column_stack([- (model_errors ** 2), - (naive_errors ** 2)])
-    try:
-        pbo_res = probability_of_backtest_overfitting(trial_matrix, n_subsamples=8)
-        return float(pbo_res.get("pbo", 0.0))
-    except Exception as exc:
-        logger.warning("%s: CSCV PBO evaluation error: %s", DataStatus.UNAVAILABLE.value, exc)
+    loss_matrix = loss_matrix[np.all(np.isfinite(loss_matrix), axis=1)]
+    n = len(loss_matrix)
+    if n < 8:
         return 0.0
+    s_blocks = 8 if n >= 16 else 4
+    blocks = np.array_split(np.arange(n), s_blocks)
+    n_models = loss_matrix.shape[1]
+    overfit_count = 0
+    combos = list(combinations(range(s_blocks), s_blocks // 2))
+    for is_blocks in combos:
+        oos_blocks = [b for b in range(s_blocks) if b not in is_blocks]
+        is_idx = np.concatenate([blocks[b] for b in is_blocks])
+        oos_idx = np.concatenate([blocks[b] for b in oos_blocks])
+        best_idx = int(np.argmin(np.mean(loss_matrix[is_idx], axis=0)))
+        oos_ranks = rankdata(-np.mean(loss_matrix[oos_idx], axis=0))
+        omega = float(oos_ranks[best_idx]) / (n_models + 1)
+        if omega < 0.5:
+            overfit_count += 1
+    return float(overfit_count / len(combos))
 
 
 def _step_forecast(

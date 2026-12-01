@@ -132,11 +132,23 @@ class NFPPredictorModel:
         clean_X = X.ffill().fillna(0.0)
         clean_y = y.ffill().fillna(0.0)
 
-        preds = self._fit_top_down(clean_X, clean_y)
+        top_preds = self._fit_top_down(clean_X, clean_y)
+        self.sector_models = {}
         if sector_targets is not None:
             self._fit_sectors(clean_X, sector_targets)
 
-        self.residuals_ = clean_y.values - preds
+        in_sample_preds = top_preds
+        if len(self.sector_models) == 3:
+            sec_sum = np.sum(
+                [self.sector_models[k].predict(clean_X) for k in ("goods", "services", "gov")],
+                axis=0,
+            )
+            if self.model_type == "sectoral_bottom_up":
+                in_sample_preds = sec_sum
+            elif self.model_type == "ensemble":
+                in_sample_preds = 0.5 * top_preds + 0.5 * sec_sum
+
+        self.residuals_ = clean_y.values - in_sample_preds
         std_val = float(np.std(self.residuals_)) if len(self.residuals_) > 0 else 15.0
         self.standard_error_ = max(std_val, 5.0) if not np.isnan(std_val) else 15.0
         return self

@@ -9,6 +9,7 @@ Tests cover:
   and Real Wage N/A display when wage data is unavailable
 """
 
+import re
 import time
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ import dash_bootstrap_components as dbc
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+import pytest
 
 from src.analytics.engines.macro_inflation_nfp_bridge import InflationLaborLinkage
 from src.analytics.engines.nfp_feature_engine import NFPFeatureTransformer
@@ -240,3 +242,56 @@ def test_extract_sector_targets_guards_empty_and_partial_nans():
     sample_df.iloc[-1, sample_df.columns.get_loc("actual_gov_first_print")] = np.nan
     parsed_nan = NFPFeatureTransformer().parse_dataset(sample_df)
     assert _extract_sector_targets(parsed_nan, parsed_nan.target_total.notna()) is None
+
+
+def test_pipeline_forecasts_first_unreleased_month_and_pit_linkage():
+    """Verify pipeline forecasts first unreleased month (Nov) rather than trailing Dec and aligns linkage."""
+    sample_df = _sample_macro_frame(n_months=66, all_none_consensus=False)
+    dates = pd.date_range("2021-07-01", periods=66, freq="MS")
+    sample_df.index = dates
+    sample_df["target_date"] = [d.date() for d in dates]
+    sample_df["wages_mom"] = 0.45
+
+    # Mark last two months (Nov & Dec 2026) as unreleased
+    for col in [
+        "actual_nfp_first_print",
+        "actual_goods_first_print",
+        "actual_services_first_print",
+        "actual_gov_first_print",
+    ]:
+        sample_df.iloc[-2:, sample_df.columns.get_loc(col)] = np.nan
+
+    sample_df.iloc[-2, sample_df.columns.get_loc("consensus_median")] = 195.0  # Nov consensus
+    sample_df.iloc[-1, sample_df.columns.get_loc("consensus_median")] = 999.0  # Dec consensus
+
+    captured_as_of = []
+    orig_linkage = _compute_inflation_linkage
+
+    def _spy_linkage(df, as_of_ts=None):
+        captured_as_of.append(as_of_ts)
+        return orig_linkage(df, as_of_ts=as_of_ts)
+
+    with (
+        patch("src.dash_app.tabs.nfp_nowcast_tab.fetch_nfp_macro_features", return_value=sample_df),
+        patch("src.dash_app.tabs.nfp_nowcast_tab._compute_inflation_linkage", side_effect=_spy_linkage),
+    ):
+        alert, kpi, regime, fan_fig, sec_fig, news_fig, mse_card = update_nfp_nowcast(1, "ensemble")
+
+    assert alert is None
+    latest_trace = [t for t in fan_fig.data if t.name == "Latest Point Nowcast"][0]
+    assert pd.Timestamp(latest_trace.x[0]) == pd.Timestamp("2026-11-01")
+    assert captured_as_of == [pd.Timestamp("2026-11-01")]
+    m = re.search(r"Whisper vs Cons:\s*([+-]?\d+(?:\.\d+)?)k", str(kpi))
+    assert m is not None
+    assert abs(float(m.group(1))) < 100.0  # Used Nov consensus (195k), not Dec consensus (999k)
+
+    # Verify JOLTS / UNEMPLOY fallback uses prior_2m (2026-09-01) when as_of_ts = 2026-11-01
+    sample_df["beveridge_ratio_vu"] = np.nan
+    jolts_s = pd.Series([7500.0, 15000.0], index=pd.to_datetime(["2026-09-01", "2026-10-01"]))
+    unemp_s = pd.Series([7000.0, 5000.0], index=pd.to_datetime(["2026-09-01", "2026-10-01"]))
+    with patch(
+        "src.dash_app.tabs.nfp_nowcast_tab.fetch_fred_series",
+        side_effect=lambda sid: jolts_s if sid == "JTSJOL" else unemp_s,
+    ):
+        linkage = _compute_inflation_linkage(sample_df, as_of_ts=pd.Timestamp("2026-11-01"))
+    assert linkage.beveridge_ratio_vu == pytest.approx(7500.0 / 7000.0)

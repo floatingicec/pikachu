@@ -18,6 +18,7 @@ import numpy as np
 
 from src.backtest.nfp_validation_engine import (
     NFPValidationSummary,
+    _compute_pbo_from_trials,
     run_walk_forward_nfp_validation,
     compute_diebold_mariano,
 )
@@ -100,3 +101,26 @@ def test_walk_forward_consensus_benchmark_integration():
     assert summary.mse_consensus is not None
     assert summary.mse_consensus >= 0.0
     assert "consensus" in summary.historical_forecasts.columns
+
+
+def test_cscv_pbo_mse_no_sharpe_sign_inversion():
+    """Verify MSE-based CSCV returns PBO=0.0 when model consistently beats naive even with higher SE variance."""
+    model_errors = np.array([1.0, 15.0] * 8)  # MSE = 113.0, high error variance
+    naive_const = np.full(16, 20.0)          # MSE = 400.0, zero error variance
+    naive_noisy = np.array([19.5, 20.5] * 8)  # MSE = 400.25, tiny error variance
+
+    assert _compute_pbo_from_trials(model_errors, naive_const) == pytest.approx(0.0)
+    assert _compute_pbo_from_trials(model_errors, naive_noisy) == pytest.approx(0.0)
+
+    loss_matrix = np.column_stack([model_errors ** 2, naive_const ** 2])
+    assert _compute_pbo_from_trials(loss_matrix) == pytest.approx(0.0)
+
+
+def test_cscv_pbo_detects_is_vs_oos_overfitting():
+    """Verify CSCV PBO > 0 when in-sample winner degrades out-of-sample across splits."""
+    model_errors = np.array([1.0] * 8 + [14.0] * 8)
+    naive_errors = np.full(16, 10.0)
+
+    pbo = _compute_pbo_from_trials(model_errors, naive_errors)
+    assert pbo > 0.0
+    assert pbo <= 1.0

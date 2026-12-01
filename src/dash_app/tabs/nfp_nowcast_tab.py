@@ -369,42 +369,59 @@ def _extract_consensus_series(
     return cons_s if cons_s.notna().sum() > 0 else None
 
 
-def _compute_inflation_linkage(raw_df: pd.DataFrame) -> InflationLaborLinkage:
+def _compute_inflation_linkage(
+    raw_df: pd.DataFrame, as_of_ts: Optional[pd.Timestamp] = None
+) -> InflationLaborLinkage:
     """Compute genuine inflation-labor linkage from CPI, AHE wages, TIPS breakevens, and JOLTS V/U."""
-    cpi_s = pd.to_numeric(raw_df["cpi_core_mom"], errors="coerce").dropna() if "cpi_core_mom" in raw_df.columns else pd.Series(dtype=float)
-    be_s = pd.to_numeric(raw_df["breakeven_10y"], errors="coerce").dropna() if "breakeven_10y" in raw_df.columns else pd.Series(dtype=float)
-    ppi_s = pd.to_numeric(raw_df["ppi_mom"], errors="coerce").dropna() if "ppi_mom" in raw_df.columns else pd.Series(dtype=float)
+    target_ts = as_of_ts if as_of_ts is not None else (pd.Timestamp(raw_df.index[-1]) if not raw_df.empty else None)
+    scoped_df = raw_df.loc[:target_ts] if (target_ts is not None and not raw_df.empty) else raw_df
+    cpi_s = pd.to_numeric(scoped_df["cpi_core_mom"], errors="coerce").dropna() if "cpi_core_mom" in scoped_df.columns else pd.Series(dtype=float)
+    be_s = pd.to_numeric(scoped_df["breakeven_10y"], errors="coerce").dropna() if "breakeven_10y" in scoped_df.columns else pd.Series(dtype=float)
+    ppi_s = pd.to_numeric(scoped_df["ppi_mom"], errors="coerce").dropna() if "ppi_mom" in scoped_df.columns else pd.Series(dtype=float)
 
-    if "wages_mom" in raw_df.columns:
-        wages_s = pd.to_numeric(raw_df["wages_mom"], errors="coerce").dropna()
+    if "wages_mom" in scoped_df.columns:
+        wages_s = pd.to_numeric(scoped_df["wages_mom"], errors="coerce").dropna()
     else:
         ahe = fetch_fred_series("CES0500000003")
         wages_mom = (ahe.pct_change() * 100.0).dropna() if ahe is not None and not ahe.empty else pd.Series(dtype=float)
-        if not wages_mom.empty and not raw_df.empty:
-            prior_m = pd.Timestamp(raw_df.index[-1]) - pd.DateOffset(months=1)
-            wages_mom = wages_mom.loc[:prior_m]
+        if not wages_mom.empty and target_ts is not None:
+            wages_mom = wages_mom.loc[: target_ts - pd.DateOffset(months=1)]
         wages_s = wages_mom
 
     jolts_s: Optional[pd.Series] = None
     unemp_s: Optional[pd.Series] = None
-    if "beveridge_ratio_vu" in raw_df.columns:
-        vu_valid = pd.to_numeric(raw_df["beveridge_ratio_vu"], errors="coerce").dropna()
+    if "beveridge_ratio_vu" in scoped_df.columns:
+        vu_valid = pd.to_numeric(scoped_df["beveridge_ratio_vu"], errors="coerce").dropna()
         if not vu_valid.empty:
             jolts_s, unemp_s = vu_valid, pd.Series(1.0, index=vu_valid.index)
     if jolts_s is None:
         j_raw, u_raw = fetch_fred_series("JTSJOL"), fetch_fred_series("UNEMPLOY")
         if j_raw is not None and not j_raw.empty and u_raw is not None and not u_raw.empty:
-            jolts_s, unemp_s = j_raw, u_raw
+            if target_ts is not None:
+                prior_2m = target_ts - pd.DateOffset(months=2)
+                j_raw, u_raw = j_raw.loc[:prior_2m], u_raw.loc[:prior_2m]
+            if not j_raw.empty and not u_raw.empty:
+                jolts_s, unemp_s = j_raw, u_raw
 
     return evaluate_inflation_labor_linkage(
         cpi_s, wages_s, be_s, jolts_series=jolts_s, unemp_series=unemp_s, ppi_series=ppi_s
     )
 
 
+def _extract_target_consensus(raw_df: pd.DataFrame, target_ts: pd.Timestamp) -> Optional[float]:
+    """Extract numeric consensus median for a specific target timestamp if available."""
+    if "consensus_median" not in raw_df.columns or target_ts not in raw_df.index:
+        return None
+    raw_c = pd.to_numeric(raw_df.loc[target_ts, "consensus_median"], errors="coerce")
+    if isinstance(raw_c, pd.Series):
+        raw_c = raw_c.iloc[0]
+    return float(raw_c) if pd.notna(raw_c) else None
+
+
 def _execute_nowcast_pipeline(model_type: str) -> Tuple[Any, ...]:
     """Run live macro ingestion, transformation, walk-forward validation, and nowcast."""
     end_dt = date.today()
-    start_dt = date(end_dt.year - 6, 1, 1)
+    start_dt = date(max(2015, end_dt.year - 10), 1, 1)
     raw_df = fetch_nfp_macro_features(start_dt, end_dt)
 
     if raw_df is None or raw_df.empty or "actual_nfp_first_print" not in raw_df.columns:
@@ -419,21 +436,25 @@ def _execute_nowcast_pipeline(model_type: str) -> Tuple[Any, ...]:
     y_val = parsed.target_total.loc[valid_mask]
     sec_targets = _extract_sector_targets(parsed, valid_mask)
     cons_s = _extract_consensus_series(raw_df, valid_mask)
-    min_tr = min(36, max(8, int(len(X_val) * 0.55)))
+    min_tr = min(48, max(8, int(len(X_val) * 0.55)))
 
     summary = run_walk_forward_nfp_validation(X_val, y_val, min_train_months=min_tr, model_type=model_type, consensus=cons_s, sector_targets=sec_targets)
     model = NFPPredictorModel(model_type=model_type).fit(X_val, y_val, sector_targets=sec_targets)
 
-    latest_cons: Optional[float] = None
-    if "consensus_median" in raw_df.columns and not raw_df.empty:
-        raw_c = pd.to_numeric(raw_df["consensus_median"].iloc[-1], errors="coerce")
-        if pd.notna(raw_c):
-            latest_cons = float(raw_c)
+    last_valid = parsed.feature_matrix.index[valid_mask][-1]
+    unreleased = parsed.feature_matrix.loc[(~valid_mask) & (parsed.feature_matrix.index > last_valid)]
+    pred_row = unreleased.iloc[0:1] if not unreleased.empty else parsed.feature_matrix.iloc[-1:]
+    target_ts = pd.Timestamp(pred_row.index[0])
 
-    pred = model.predict(parsed.feature_matrix.iloc[-1:], consensus_median=latest_cons)
-    events = [{"indicator": c, "value": float(parsed.feature_matrix.iloc[-1][c]), "date": pred.target_date} for c in ["claims_ref_week", "philly_fed_emp", "adp_change"] if c in parsed.feature_matrix.columns]
+    latest_cons = _extract_target_consensus(raw_df, target_ts)
+    pred = model.predict(pred_row, consensus_median=latest_cons)
+    events = [
+        {"indicator": c, "value": float(pred_row.iloc[0][c]), "date": pred.target_date}
+        for c in ["claims_ref_week", "philly_fed_emp", "adp_change"]
+        if c in pred_row.columns
+    ]
     timeline = model.compute_news_timeline(events)
-    linkage = _compute_inflation_linkage(raw_df)
+    linkage = _compute_inflation_linkage(raw_df, as_of_ts=target_ts)
 
     return (
         None,

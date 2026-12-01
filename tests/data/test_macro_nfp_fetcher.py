@@ -12,11 +12,13 @@ Tests cover:
 
 import pytest
 from datetime import date
+from unittest.mock import patch
 import pandas as pd
 import numpy as np
 
 from src.data.macro_nfp_fetcher import (
     NFPPublicDataset,
+    _extract_actuals,
     get_bls_survey_reference_week,
     get_nfp_release_date,
     align_jobless_claims_to_ref_week,
@@ -188,3 +190,80 @@ def test_fetch_nfp_macro_features_structure_and_sectoral_identity():
         gov = row["actual_gov_first_print"]
         if pd.notna(nfp) and pd.notna(goods) and pd.notna(srv) and pd.notna(gov):
             assert nfp == pytest.approx(goods + srv + gov, abs=1e-4)
+
+
+def _mock_fred_series_map() -> dict:
+    """Build deterministic FRED series ending Oct 2026 (except Philly Fed ending Nov 2026)."""
+    idx_oct = pd.to_datetime(["2026-08-01", "2026-09-01", "2026-10-01"])
+    idx_nov = pd.to_datetime(["2026-09-01", "2026-10-01", "2026-11-01"])
+    return {
+        "PAYEMS": pd.Series([159000.0, 159120.0, 159285.0], index=idx_oct),
+        "USGOOD": pd.Series([21600.0, 21620.0, 21645.0], index=idx_oct),
+        "CES0800000001": pd.Series([114080.0, 114170.0, 114300.0], index=idx_oct),
+        "USGOVT": pd.Series([23320.0, 23330.0, 23340.0], index=idx_oct),
+        "ADPMNUSNERSA": pd.Series([132800000.0, 132900000.0, 133010000.0], index=idx_oct),
+        "GACDFSA066MSFRBPHI": pd.Series([37.8, 20.9, 6.3], index=idx_nov),
+        "BABATOTALSAUS": pd.Series([530216.0, 533637.0, 501609.0], index=idx_oct),
+        "T10YIE": pd.Series(
+            [2.21, 2.95, 2.14, 2.88],
+            index=pd.to_datetime(["2026-11-05", "2026-11-06", "2026-12-03", "2026-12-04"]),
+        ),
+        "ICSA": pd.Series(
+            [205000.0, 202000.0, 189000.0],
+            index=pd.to_datetime(["2026-11-07", "2026-11-14", "2026-11-21"]),
+        ),
+        "JTSJOL": pd.Series([7335.0, 7523.0], index=pd.to_datetime(["2026-08-01", "2026-09-01"])),
+        "UNEMPLOY": pd.Series([7031.0, 7109.0, 7068.0], index=idx_oct),
+        "CPILFESL": pd.Series([337.7, 338.9, 339.9], index=idx_oct),
+        "PPIACO": pd.Series([287.5, 294.4, 293.9], index=idx_oct),
+    }
+
+
+def test_unreleased_months_return_nan_not_padded():
+    """Verify _extract_actuals and fetch_nfp_macro_features never pad unreleased target months."""
+    mock_map = _mock_fred_series_map()
+    actual_oct = _extract_actuals(
+        mock_map["PAYEMS"], mock_map["USGOOD"], mock_map["CES0800000001"], mock_map["USGOVT"],
+        pd.Timestamp("2026-10-01"),
+    )
+    assert actual_oct["actual_nfp_first_print"] == pytest.approx(165.0)
+    for ts_unrel in (pd.Timestamp("2026-11-01"), pd.Timestamp("2026-12-01")):
+        unrel_res = _extract_actuals(
+            mock_map["PAYEMS"], mock_map["USGOOD"], mock_map["CES0800000001"], mock_map["USGOVT"], ts_unrel
+        )
+        assert all(v is None for v in unrel_res.values())
+
+    with patch("src.data.macro_nfp_fetcher.fetch_fred_series", side_effect=lambda sid, *_: mock_map[sid]):
+        df = fetch_nfp_macro_features(date(2026, 9, 1), date(2026, 12, 1))
+
+    assert df.loc["2026-10-01", "actual_nfp_first_print"] == pytest.approx(165.0)
+    for col in [
+        "actual_nfp_first_print",
+        "actual_goods_first_print",
+        "actual_services_first_print",
+        "actual_gov_first_print",
+        "adp_change",
+    ]:
+        assert pd.isna(df.loc["2026-11-01", col])
+        assert pd.isna(df.loc["2026-12-01", col])
+
+    assert df.loc["2026-11-01", "philly_fed_emp"] == pytest.approx(6.3)
+    assert pd.isna(df.loc["2026-12-01", "philly_fed_emp"])
+
+
+def test_pit_breakeven_excludes_release_day_and_biz_apps_uses_prior_month():
+    """Verify breakeven_10y cuts strictly before rel_ts and census_business_apps uses T-1."""
+    mock_map = _mock_fred_series_map()
+    with patch("src.data.macro_nfp_fetcher.fetch_fred_series", side_effect=lambda sid, *_: mock_map[sid]):
+        df = fetch_nfp_macro_features(date(2026, 10, 1), date(2026, 12, 1))
+
+    # Oct 2026 NFP released 2026-11-06 -> must use 2026-11-05 (2.21), NOT 2026-11-06 (2.95)
+    assert df.loc["2026-10-01", "breakeven_10y"] == pytest.approx(2.21)
+    assert df.loc["2026-10-01", "census_business_apps"] == pytest.approx(533637.0)
+
+    # Nov 2026 NFP released 2026-12-04 -> must use 2026-12-03 (2.14), NOT 2026-12-04 (2.88)
+    assert df.loc["2026-11-01", "breakeven_10y"] == pytest.approx(2.14)
+    assert df.loc["2026-11-01", "census_business_apps"] == pytest.approx(501609.0)
+
+    # Dec 2026 prior_m is 2026-11-01 (unavailable) -> must be NaN, not copied from Oct
+    assert pd.isna(df.loc["2026-12-01", "census_business_apps"])

@@ -81,13 +81,16 @@ class NFPFeatureTransformer:
 
     def _apply_stationarity(self, X: pd.DataFrame) -> pd.DataFrame:
         """Apply stationarity transforms: first diffs for levels, 50-centering for diffusion indices."""
-        df = X.copy()
-        for col in df.columns:
+        cols: Dict[str, pd.Series] = {}
+        for col in X.columns:
+            num = pd.to_numeric(X[col], errors="coerce").astype(float)
             if col in LEVEL_COLUMNS:
-                df[col] = pd.to_numeric(df[col], errors="coerce").diff().fillna(0.0)
+                cols[col] = num.diff().fillna(0.0)
             elif col in DIFFUSION_50_COLUMNS:
-                df[col] = pd.to_numeric(df[col], errors="coerce") - 50.0
-        return df
+                cols[col] = num - 50.0
+            else:
+                cols[col] = num
+        return pd.DataFrame(cols, index=X.index)
 
     def fit(self, X: pd.DataFrame, y: Optional[pd.Series] = None) -> NFPFeatureTransformer:
         """Fit transformer by computing baseline stats on stationarized features and fitting PCA."""
