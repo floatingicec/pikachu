@@ -115,6 +115,7 @@ TAB_MAP = {
     "/liquidity-drag": "portfolio_tab",
     "/margin-analysis": "xva_tab",
     "/frtb-standard": "xva_tab",
+    "/nfp-nowcast": "nfp_nowcast_tab",
 }
 
 
