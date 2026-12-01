@@ -2,11 +2,11 @@
 
 Tests cover:
 - Fast cold layout rendering with all required institutional component IDs
-- Router registration at /nfp-nowcast without altering existing /nowcast route
+- Router registration at /nfp-nowcast, SIDEBAR_GROUPS entry, and page doc banner metadata
 - Zero-Mock graceful degradation returning DataStatus.UNAVAILABLE alert on empty data
-- Full callback execution rendering fan chart, sectoral bars, news timeline, MSE card, and regime badge
-- Fix Round 1: all-None consensus_median handling, partial sectoral NaNs, genuine AHE wages & Beveridge V/U,
-  and Real Wage N/A display when wage data is unavailable
+- Full callback execution rendering release banner, fan chart, sectoral bars, news timeline,
+  MSE card, regime badge, cross-model/regime matrix, and live PIT inputs telemetry table
+- Regime switching ("post_covid" vs "full_10y"), live FRED refresh toggle, and PIT AHE/JOLTS cutoffs
 """
 
 import re
@@ -21,6 +21,8 @@ import pytest
 
 from src.analytics.engines.macro_inflation_nfp_bridge import InflationLaborLinkage
 from src.analytics.engines.nfp_feature_engine import NFPFeatureTransformer
+from src.dash_app.components.page_doc_banner import render_page_doc_banner
+from src.dash_app.layout import SIDEBAR_GROUPS
 from src.dash_app.router import TAB_MAP, display_page
 from src.dash_app.tabs.nfp_nowcast_tab import (
     _build_regime_badge_content,
@@ -30,6 +32,7 @@ from src.dash_app.tabs.nfp_nowcast_tab import (
     render_nfp_nowcast_layout,
     update_nfp_nowcast,
 )
+from src.data.macro_nfp_fetcher import get_bls_survey_reference_week, get_nfp_release_date
 
 
 def _sample_macro_frame(n_months: int = 66, all_none_consensus: bool = False) -> pd.DataFrame:
@@ -82,16 +85,29 @@ def test_nfp_nowcast_layout_components():
         "nfp-nowcast-refresh-btn",
         "nfp-model-type-select",
         "nfp-status-alert",
+        "nfp-regime-select",
+        "nfp-force-refresh-check",
+        "nfp-release-banner",
+        "nfp-model-matrix-table",
+        "nfp-inputs-telemetry-table",
     ]
     for cid in required_ids:
         assert cid in layout_str, f"Missing component ID: {cid}"
 
 
-def test_router_nfp_nowcast_route():
-    """Verify /nfp-nowcast is registered in TAB_MAP and resolves without touching /nowcast."""
+def test_router_sidebar_and_doc_banner_nfp_nowcast():
+    """Verify /nfp-nowcast is registered in TAB_MAP, SIDEBAR_GROUPS macro, and page_metadata."""
     assert "/nfp-nowcast" in TAB_MAP
     assert TAB_MAP["/nfp-nowcast"] == "nfp_nowcast_tab"
     assert TAB_MAP.get("/nowcast") == "quantamental_tab"
+
+    macro_group = next(g for g in SIDEBAR_GROUPS if g["value"] == "macro")
+    macro_hrefs = [href for _, href, _ in macro_group["links"]]
+    assert "/nfp-nowcast" in macro_hrefs
+
+    banner = render_page_doc_banner("/nfp-nowcast")
+    assert banner is not None
+    assert "NFP Nowcast & Calibration" in str(banner)
 
     page = display_page("/nfp-nowcast")
     assert page is not None
@@ -104,7 +120,7 @@ def test_unavailable_data_graceful_degradation():
         "src.dash_app.tabs.nfp_nowcast_tab.fetch_nfp_macro_features",
         return_value=pd.DataFrame(),
     ):
-        alert, kpi, regime, fan_fig, sec_fig, news_fig, mse_card = update_nfp_nowcast(
+        alert, banner, kpi, regime, fan_fig, sec_fig, news_fig, mse_card, matrix_tbl, inputs_tbl = update_nfp_nowcast(
             1, "ensemble"
         )
 
@@ -113,10 +129,13 @@ def test_unavailable_data_graceful_degradation():
     assert isinstance(fan_fig, go.Figure)
     assert isinstance(sec_fig, go.Figure)
     assert isinstance(news_fig, go.Figure)
+    assert "Unavailable" in str(kpi) or "empty" in str(mse_card).lower()
+    assert matrix_tbl is not None
+    assert inputs_tbl is not None
 
 
 def test_nowcast_pipeline_callback_outputs():
-    """Verify full pipeline callback produces valid figures, KPI cards, and validation metrics."""
+    """Verify full pipeline callback produces valid figures, KPI cards, banner, matrix, and inputs table."""
     sample_df = _sample_macro_frame(all_none_consensus=False)
     sample_df["wages_mom"] = 0.45
 
@@ -124,7 +143,7 @@ def test_nowcast_pipeline_callback_outputs():
         "src.dash_app.tabs.nfp_nowcast_tab.fetch_nfp_macro_features",
         return_value=sample_df,
     ):
-        alert, kpi, regime, fan_fig, sec_fig, news_fig, mse_card = update_nfp_nowcast(
+        alert, banner, kpi, regime, fan_fig, sec_fig, news_fig, mse_card, matrix_tbl, inputs_tbl = update_nfp_nowcast(
             1, "ensemble"
         )
 
@@ -138,14 +157,82 @@ def test_nowcast_pipeline_callback_outputs():
     assert "PBO" in str(mse_card)
     assert "1.35" in str(regime)
 
+    matrix_str = str(matrix_tbl)
+    for model_lbl in ("Dual-Track Ensemble", "ElasticNet Shrinkage", "Dynamic Factor (DFM)", "Bottom-Up 3-Sector"):
+        assert model_lbl in matrix_str
+    assert "Alt Regime Ensemble" in matrix_str
+
+    inputs_str = str(inputs_tbl)
+    for field_lbl in ("Initial Claims", "Philly Fed", "10Y Breakeven", "Core CPI", "Beveridge", "Real Wage"):
+        assert field_lbl in inputs_str
+    assert banner is not None
+
+
+def test_regime_switching_post_covid_vs_full_10y_and_release_banner():
+    """Verify post_covid vs full_10y yields distinct training sample sizes and accurate release banner."""
+    sample_df = _sample_macro_frame(n_months=66, all_none_consensus=False)
+    sample_df["wages_mom"] = 0.45
+    # Mark final month (2023-06-01) as upcoming unreleased print with ADP pending
+    sample_df.iloc[-1, sample_df.columns.get_loc("actual_nfp_first_print")] = np.nan
+    sample_df.iloc[-1, sample_df.columns.get_loc("adp_change")] = np.nan
+
+    with patch(
+        "src.dash_app.tabs.nfp_nowcast_tab.fetch_nfp_macro_features",
+        return_value=sample_df,
+    ):
+        out_post = update_nfp_nowcast(1, "ensemble", "post_covid", [])
+        out_10y = update_nfp_nowcast(1, "ensemble", "full_10y", [])
+
+    banner_post, matrix_post, inputs_post = out_post[1], out_post[8], out_post[9]
+    banner_10y, matrix_10y = out_10y[1], out_10y[8]
+
+    # 2018-01..2023-05 has 65 released months, 2021-01..2023-05 has 29 released months
+    assert "n=29" in str(matrix_post)
+    assert "Alt Regime Ensemble: 10Y Full Cycle 2016+ (n=65)" in str(matrix_post)
+    assert "n=65" in str(matrix_10y)
+    assert "Alt Regime Ensemble: Post-COVID 2021+ (n=29)" in str(matrix_10y)
+
+    # Check exact BLS survey ref week, official release date, last print, and 6M avg in banner
+    ref_sat = get_bls_survey_reference_week(2023, 6)
+    rel_dt = get_nfp_release_date(2023, 6)
+    released = sample_df["actual_nfp_first_print"].dropna()
+    last_print = float(released.iloc[-1])
+    avg_6m = float(released.tail(6).mean())
+
+    banner_str = str(banner_post)
+    assert ref_sat.isoformat() in banner_str
+    assert f"{rel_dt.isoformat()} 08:30 ET" in banner_str
+    assert f"{last_print:+.1f}k" in banner_str
+    assert f"{avg_6m:+.1f}k" in banner_str
+    assert "ADP Pending" in banner_str
+    assert "Pending/N/A" in str(inputs_post)
+    assert banner_10y is not None
+
+
+def test_post_covid_fallback_on_pre_2021_frame_and_live_refresh_flag():
+    """Verify post_covid falls back cleanly on pre-2021 frames and refresh toggle sets use_cache=False."""
+    dates = pd.date_range("2016-01-01", periods=36, freq="MS")
+    pre21_df = _sample_macro_frame(n_months=36, all_none_consensus=True)
+    pre21_df.index = dates
+    pre21_df["target_date"] = [d.date() for d in dates]
+
+    with (
+        patch("src.dash_app.tabs.nfp_nowcast_tab.fetch_nfp_macro_features", return_value=pre21_df) as mock_feat,
+        patch("src.dash_app.tabs.nfp_nowcast_tab.fetch_fred_series", return_value=pd.Series(dtype=float)) as mock_fred,
+    ):
+        out = update_nfp_nowcast(1, "ensemble", "post_covid", ["refresh"])
+
+    assert out[0] is None
+    assert "n=36" in str(out[8])
+    assert mock_feat.call_args.kwargs.get("use_cache") is False
+    assert any(c.kwargs.get("use_cache") is False for c in mock_fred.call_args_list)
+
 
 def test_all_none_consensus_and_partial_sectoral_nans():
     """Verify real fetch_nfp_macro_features shape (consensus=None, partial sectoral NaNs) runs cleanly."""
     sample_df = _sample_macro_frame(all_none_consensus=True)
-    # Introduce NaN in sectoral targets for last few months
     sample_df.iloc[-2:, sample_df.columns.get_loc("actual_goods_first_print")] = np.nan
 
-    # Mock AHE wage growth series (CES0500000003)
     ahe_dates = pd.date_range("2018-01-01", periods=66, freq="MS")
     ahe_series = pd.Series(np.linspace(27.0, 35.0, 66), index=ahe_dates)
 
@@ -153,15 +240,13 @@ def test_all_none_consensus_and_partial_sectoral_nans():
         patch("src.dash_app.tabs.nfp_nowcast_tab.fetch_nfp_macro_features", return_value=sample_df),
         patch("src.dash_app.tabs.nfp_nowcast_tab.fetch_fred_series", return_value=ahe_series),
     ):
-        alert, kpi, regime, fan_fig, sec_fig, news_fig, mse_card = update_nfp_nowcast(
-            1, "ensemble"
-        )
+        alert, _, kpi, regime, _, _, _, mse_card, _, _ = update_nfp_nowcast(1, "ensemble")
 
     assert alert is None
     assert "No active consensus" in str(kpi)
     assert "Cons MSE" not in str(mse_card)
-    assert "1.35" in str(regime)  # Beveridge V/U preserved
-    assert "+0.00%" not in str(regime)  # Genuine real wage calculated from AHE, not CPI-CPI=0
+    assert "1.35" in str(regime)
+    assert "+0.00%" not in str(regime)
 
 
 def test_partial_none_consensus_handled_in_walk_forward():
@@ -174,9 +259,7 @@ def test_partial_none_consensus_handled_in_walk_forward():
         "src.dash_app.tabs.nfp_nowcast_tab.fetch_nfp_macro_features",
         return_value=sample_df,
     ):
-        alert, kpi, regime, fan_fig, sec_fig, news_fig, mse_card = update_nfp_nowcast(
-            1, "ensemble"
-        )
+        alert, _, kpi, _, _, _, _, mse_card, _, _ = update_nfp_nowcast(1, "ensemble")
 
     assert alert is None
     assert "Cons MSE" in str(mse_card)
@@ -252,7 +335,6 @@ def test_pipeline_forecasts_first_unreleased_month_and_pit_linkage():
     sample_df["target_date"] = [d.date() for d in dates]
     sample_df["wages_mom"] = 0.45
 
-    # Mark last two months (Nov & Dec 2026) as unreleased
     for col in [
         "actual_nfp_first_print",
         "actual_goods_first_print",
@@ -261,21 +343,21 @@ def test_pipeline_forecasts_first_unreleased_month_and_pit_linkage():
     ]:
         sample_df.iloc[-2:, sample_df.columns.get_loc(col)] = np.nan
 
-    sample_df.iloc[-2, sample_df.columns.get_loc("consensus_median")] = 195.0  # Nov consensus
-    sample_df.iloc[-1, sample_df.columns.get_loc("consensus_median")] = 999.0  # Dec consensus
+    sample_df.iloc[-2, sample_df.columns.get_loc("consensus_median")] = 195.0
+    sample_df.iloc[-1, sample_df.columns.get_loc("consensus_median")] = 999.0
 
     captured_as_of = []
     orig_linkage = _compute_inflation_linkage
 
-    def _spy_linkage(df, as_of_ts=None):
+    def _spy_linkage(df, as_of_ts=None, use_cache=True):
         captured_as_of.append(as_of_ts)
-        return orig_linkage(df, as_of_ts=as_of_ts)
+        return orig_linkage(df, as_of_ts=as_of_ts, use_cache=use_cache)
 
     with (
         patch("src.dash_app.tabs.nfp_nowcast_tab.fetch_nfp_macro_features", return_value=sample_df),
         patch("src.dash_app.tabs.nfp_nowcast_tab._compute_inflation_linkage", side_effect=_spy_linkage),
     ):
-        alert, kpi, regime, fan_fig, sec_fig, news_fig, mse_card = update_nfp_nowcast(1, "ensemble")
+        alert, _, kpi, _, fan_fig, _, _, _, _, _ = update_nfp_nowcast(1, "ensemble")
 
     assert alert is None
     latest_trace = [t for t in fan_fig.data if t.name == "Latest Point Nowcast"][0]
@@ -283,9 +365,8 @@ def test_pipeline_forecasts_first_unreleased_month_and_pit_linkage():
     assert captured_as_of == [pd.Timestamp("2026-11-01")]
     m = re.search(r"Whisper vs Cons:\s*([+-]?\d+(?:\.\d+)?)k", str(kpi))
     assert m is not None
-    assert abs(float(m.group(1))) < 100.0  # Used Nov consensus (195k), not Dec consensus (999k)
+    assert abs(float(m.group(1))) < 100.0
 
-    # Verify JOLTS / UNEMPLOY fallback uses prior_2m (2026-09-01) when as_of_ts = 2026-11-01
     sample_df["beveridge_ratio_vu"] = np.nan
     jolts_s = pd.Series([7500.0, 15000.0], index=pd.to_datetime(["2026-09-01", "2026-10-01"]))
     unemp_s = pd.Series([7000.0, 5000.0], index=pd.to_datetime(["2026-09-01", "2026-10-01"]))

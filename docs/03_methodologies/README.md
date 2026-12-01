@@ -5,6 +5,7 @@ This directory contains key institutional research and methodology documents tha
 ## Macro & Regimes
 *   [BNP_MarFA Macro.md](BNP_MarFA%20Macro.md) - Methodology for BNP Paribas's Macro Regime Identification (underpins Macro Monitor).
 *   [BNP_MarFA Macro.pdf](BNP_MarFA%20Macro.pdf) - Original source PDF for the BNP Macro methodology.
+*   [NFP_Nowcasting_Methodology.md](NFP_Nowcasting_Methodology.md) - Point-in-time US Nonfarm Payrolls nowcasting, dual-track ElasticNet/DFM/sectoral calibration, Beveridge curve inflation bridge, and direct MSE-loss CSCV validation (`/nfp-nowcast`).
 
 ## Systematic Trend & Momentum
 *   [UBS_CTA.md](UBS_CTA.md) - Replicates the UBS Q-Series CTA momentum model (CTAs: How $375 bln Influences Global Assets).

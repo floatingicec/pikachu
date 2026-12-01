@@ -241,6 +241,7 @@ The project is structured around a strict separation of concerns, broken down in
         *   `contracts.py` — Versioned dataset policy contracts.
         *   `datasets.py` — Macro & rate governance datasets, including `macro.taylor.inputs.latest_all` (live 100% database-driven policy rates from `curve_objects` and Bloomberg series).
         *   `trading.py` — Mediates trade execution data with the OMS.
+    *   `macro_nfp_fetcher.py` — Point-in-time public FRED CSV ingestion for NFP nowcasting (`PAYEMS = USGOOD + CES0800000001 + USGOVT`), BLS 12th-day survey week alignment (`ICSA`), first-Friday release calendar rules, and local Parquet caching (`data/cache/macro/`).
     *   `analytics/` — Data-layer analytics: `event_impact.py`, `momentum.py`, `risk_metrics.py`, `time_series.py`.
     *   `korea_flows/` — Korea capital market participant flows engine.
 *   **Best Practice**: Tabs and Engines should **never** make direct raw SQL queries or direct API calls to Bloomberg/Wind. They must access data through the DAO layer (`dao.market.history`, `dao.datasets.load`, `dao.reference.instruments`), which handles caching, canonical symbology normalization, fallback, and quality checks.
@@ -266,6 +267,7 @@ The project is structured around a strict separation of concerns, broken down in
     *   `option_pricing_engine.py` — QuantLib European Option engine (`ql.AnalyticEuropeanEngine`, `ql.BlackScholesMertonProcess`) with complete analytical Greeks (Delta, Gamma, Vega, Theta, Rho).
 *   **Analytics & Strategy Engines**:
     *   `macro_monitor_engine.py` — Processes macro data into regime probabilities (Expansion, Slowdown) and Financial Conditions Indices (FCI). [Read the BNP Macro Methodology](../03_methodologies/BNP_MarFA%20Macro.md).
+    *   `nfp_feature_engine.py`, `nfp_predictor_engine.py`, & `macro_inflation_nfp_bridge.py` — Point-in-time US Nonfarm Payrolls nowcasting suite: causal expanding-window standardization, 3-factor PCA/Ridge DFM, dual-track `ElasticNetCV` + 3-sector bottom-up ensemble, empirical 80% prediction intervals, Beveridge curve $V/U$ slack, and 4-quadrant inflation-labor regime classification (`/nfp-nowcast`). [Read the NFP Nowcasting Methodology](../03_methodologies/NFP_Nowcasting_Methodology.md).
     *   `roll_monitor_engine.py` — Evaluates quoted outright forward points vs. realized sequential rolling points, computing roll alpha, basis diffs, and multi-tenor performance.
     *   `rates_curve_engine.py` — Wraps QuantLib to construct zero curves, forward curves, and pricing structures.
     *   `relative_value_engine.py` — Computes Z-scores, cointegration, and pair-trading signals.
@@ -325,6 +327,7 @@ The project is structured around a strict separation of concerns, broken down in
     *   `portfolio_backtester.py` — Full QuantLib-based portfolio backtesting (FX, Swaps, Futures, Options).
     *   `event_study_engine.py` — Event-driven backtesting.
     *   `rates_rv_backtester.py` — Rates relative value backtesting.
+    *   `nfp_validation_engine.py` — Causal expanding walk-forward NFP validator, Student-$t$ Diebold-Mariano test, empirical 80% coverage, and direct MSE-loss CSCV PBO auditor.
     *   `c_ws.py` — Custom worksheet backtesting.
 *   **`backtest/`** (root) — Standalone backtesting framework with its own `engine.py`, `strategy.py`, `portfolio.py`, `optimization.py`, `visualization.py`, and `metrics.py`. Designed for independent use outside the dashboard.
 
@@ -335,7 +338,7 @@ The platform currently has **two parallel UI frameworks**:
 #### Dash UI (Primary) — `src/dash_app/` and `pikachu_dash.py`
 *   **Role**: The primary Dash-based UI framework.
 *   **Mechanism**: `pikachu_dash.py` or `run_app_prod.py` initializes the Dash app and router. `src/dash_app/tabs/` contains 48 isolated, componentized tabs. `src/dash_app/components/` provides shared UI building blocks.
-*   **Key Tabs**: FX Vol, Macro Monitor, Rates, Cross-Asset, Curve Hub, Portfolio, QuantLib, Seasonality, Signal Radar, Trade Scanner, XVA, Research Portal RAG (`/research-rag`), Central Bank Policy (`/cb-policy`), and LLM Profiles (`/llm-profiles`).
+*   **Key Tabs**: FX Vol, Macro Monitor, NFP Nowcast (`/nfp-nowcast` in `src/dash_app/tabs/nfp_nowcast_tab.py` with `prevent_initial_call=True` cold-load deferral, regime window switcher, 4-model matrix, and live FRED telemetry), Rates, Cross-Asset, Curve Hub, Portfolio, QuantLib, Seasonality, Signal Radar, Trade Scanner, XVA, Research Portal RAG (`/research-rag`), Central Bank Policy (`/cb-policy`), and LLM Profiles (`/llm-profiles`).
 *   **Global Task Center & Decoupled Execution**: Long-running scans (Rates RV, Cross-Asset RV pairs, Monte Carlo, Backtest) run asynchronously via `TaskManager`. A persistent header widget (`src/dash_app/components/task_center.py`) exposes active task count, elapsed timers, a slide-out drawer, and an instant OS-level 1-click **[✕ Kill]** button. Tabs re-attach or load finished results automatically upon return without losing state.
 
 #### Persistent AI Copilot, Viewport Context & In-App SPA Navigation

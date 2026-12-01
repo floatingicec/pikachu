@@ -530,3 +530,150 @@ class CrossFXCointegration:
 
 def scan_cointegrated_pairs(df_prices: pd.DataFrame, window=90, pvalue_threshold=0.05, min_half_life=1.0, max_half_life=60.0, only_cointegrated=True) -> pd.DataFrame: ...
 ```
+
+---
+
+## 12. NFP Nowcasting & Inflation-Labor Contracts
+
+### 12.1 Point-in-Time Macro Ingestion (`src.data.macro_nfp_fetcher`)
+```python
+@dataclass(frozen=True)
+class NFPPublicDataset:
+    target_date: date
+    release_date: date
+    claims_ref_week: float
+    claims_4w_avg: float
+    adp_change: Optional[float] = None
+    ism_mfg_emp: Optional[float] = None
+    ism_srv_emp: Optional[float] = None
+    philly_fed_emp: Optional[float] = None
+    empire_state_emp: Optional[float] = None
+    umich_labor_diff: Optional[float] = None
+    cpi_core_mom: Optional[float] = None
+    ppi_mom: Optional[float] = None
+    breakeven_10y: Optional[float] = None
+    beveridge_ratio_vu: Optional[float] = None
+    census_business_apps: Optional[float] = None
+    weather_disruption_index: Optional[float] = None
+    strike_impact_headcount: Optional[float] = None
+    actual_nfp_first_print: Optional[float] = None
+    actual_goods_first_print: Optional[float] = None
+    actual_services_first_print: Optional[float] = None
+    actual_gov_first_print: Optional[float] = None
+    consensus_median: Optional[float] = None
+    consensus_std: Optional[float] = None
+    def to_dict(self) -> Dict[str, Any]: ...
+
+def get_bls_survey_reference_week(year: int, month: int) -> date: ...
+def get_nfp_release_date(year: int, month: int) -> date: ...
+def compute_beveridge_ratio(vacancies: Optional[float], unemployed: Optional[float]) -> Optional[float]: ...
+def fetch_fred_series(series_id: str, use_cache: bool = True) -> pd.Series: ...
+def align_jobless_claims_to_ref_week(target_date: date, claims_series: Optional[pd.Series] = None) -> pd.DataFrame: ...
+def fetch_nfp_macro_features(start_date: date, end_date: date, use_cache: bool = True) -> pd.DataFrame: ...
+```
+
+### 12.2 Feature Engineering & PCA Factor Extraction (`src.analytics.engines.nfp_feature_engine`)
+```python
+@dataclass
+class NFPParsedFeatures:
+    feature_matrix: pd.DataFrame
+    target_total: pd.Series
+    target_goods: pd.Series
+    target_services: pd.Series
+    target_gov: pd.Series
+    feature_names: List[str]
+    factor_loadings: Optional[pd.DataFrame] = None
+
+class NFPFeatureTransformer:
+    def __init__(self, n_factors: int = 3, min_periods: int = 2) -> None: ...
+    def fit(self, X: pd.DataFrame, y: Optional[pd.Series] = None) -> NFPFeatureTransformer: ...
+    def transform(self, X: pd.DataFrame) -> pd.DataFrame: ...
+    def fit_transform(self, X: pd.DataFrame, y: Optional[pd.Series] = None) -> pd.DataFrame: ...
+    def extract_macro_factors(self, X: pd.DataFrame, n_components: int = 3) -> Tuple[pd.DataFrame, pd.DataFrame]: ...
+    def transform_macro_factors(self, X: pd.DataFrame) -> pd.DataFrame: ...
+    def compute_idiosyncratic_adjustments(self, df: pd.DataFrame) -> pd.DataFrame: ...
+    def parse_dataset(self, df: pd.DataFrame, extract_factors: bool = False, n_factors: int = 3) -> NFPParsedFeatures: ...
+```
+
+### 12.3 Dual-Track Nowcasting Engine (`src.analytics.engines.nfp_predictor_engine`)
+```python
+@dataclass(frozen=True)
+class NFPPredictionOutput:
+    target_date: date
+    point_forecast: float
+    forecast_goods: float
+    forecast_services: float
+    forecast_gov: float
+    standard_error: float
+    ci_80_lower: float
+    ci_80_upper: float
+    model_type: str                      # "ensemble" | "elastic_net" | "dfm" | "sectoral_bottom_up"
+    feature_attributions: Dict[str, float]
+    news_revisions_timeline: List[Dict[str, Any]]
+    consensus_median: Optional[float] = None
+    whisper_delta: Optional[float] = None
+
+class NFPPredictorModel:
+    def __init__(self, model_type: str = "ensemble", alpha: Optional[float] = None, l1_ratio: float = 0.5, n_factors: int = 3) -> None: ...
+    def fit(self, X: Union[pd.DataFrame, NFPParsedFeatures], y: Optional[pd.Series] = None, sector_targets: Optional[Dict[str, pd.Series]] = None) -> NFPPredictorModel: ...
+    def calibrate_intervals(self, residuals: np.ndarray, confidence: float = 0.80) -> Tuple[float, float]: ...
+    def predict(self, X: pd.DataFrame, consensus_median: Optional[float] = None, consensus_std: Optional[float] = None, blend_consensus: bool = False) -> NFPPredictionOutput: ...
+    def compute_news_timeline(self, incoming_events: List[Dict[str, Any]]) -> List[Dict[str, Any]]: ...
+```
+
+### 12.4 Anti-Overfitting Walk-Forward Validation (`src.backtest.nfp_validation_engine`)
+```python
+@dataclass(frozen=True)
+class NFPValidationSummary:
+    mse_model: float
+    rmse_model: float
+    mae_model: float
+    mse_naive: float
+    mse_consensus: Optional[float]
+    diebold_mariano_stat: float
+    diebold_mariano_pvalue: float
+    hit_rate_direction: float
+    coverage_80_pct: float
+    pbo_probability: float
+    historical_forecasts: pd.DataFrame
+
+def compute_diebold_mariano(e1: Any, e2: Any, power: int = 2) -> Tuple[float, float]: ...
+def run_walk_forward_nfp_validation(
+    features_df: pd.DataFrame,
+    target: pd.Series,
+    min_train_months: int = 48,
+    model_type: str = "ensemble",
+    consensus: Optional[pd.Series] = None,
+    sector_targets: Optional[Dict[str, pd.Series]] = None,
+) -> NFPValidationSummary: ...
+```
+
+### 12.5 Inflation-Labor Transmission & Macro Regime Bridge (`src.analytics.engines.macro_inflation_nfp_bridge`)
+```python
+@dataclass(frozen=True)
+class InflationLaborLinkage:
+    real_wage_growth: float
+    wage_push_inflation_pressure: float
+    margin_compression_risk: float
+    breakeven_momentum_zscore: float
+    beveridge_ratio_vu: float
+    cleveland_fed_nowcast_cpi_mom: Optional[float]
+    inflation_regime: str                # "Stagflationary" | "Reflationary" | "Goldilocks" | "Disinflationary"
+    consensus_dispersion_iqr: float
+    whisper_skew: float
+
+def classify_macro_regime(cpi_mom: float, real_wage_growth: float, be_zscore: float, vu_ratio: float) -> str: ...
+def compute_consensus_dispersion(consensus_forecasts: Optional[Sequence[float]] = None, whisper_forecasts: Optional[Sequence[float]] = None) -> Tuple[float, float]: ...
+def evaluate_inflation_labor_linkage(
+    cpi_series: pd.Series,
+    wages_series: pd.Series,
+    breakeven_series: pd.Series,
+    jolts_series: Optional[pd.Series] = None,
+    unemp_series: Optional[pd.Series] = None,
+    ppi_series: Optional[pd.Series] = None,
+    cleveland_fed_cpi: Optional[float] = None,
+    consensus_forecasts: Optional[Sequence[float]] = None,
+    whisper_forecasts: Optional[Sequence[float]] = None,
+) -> InflationLaborLinkage: ...
+```
+
