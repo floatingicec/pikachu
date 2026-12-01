@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -116,7 +116,11 @@ def _step_forecast(
     pred_out = model.predict(X_te)
 
     naive_val = float(y_tr.tail(12).mean()) if len(y_tr) >= 1 else 0.0
-    c_val = float(consensus.iloc[t]) if consensus is not None and t < len(consensus) else None
+    c_val: Optional[float] = None
+    if consensus is not None and t < len(consensus):
+        raw_c = consensus.iloc[t]
+        if pd.notna(raw_c):
+            c_val = float(raw_c)
 
     return {
         "date": test_d,

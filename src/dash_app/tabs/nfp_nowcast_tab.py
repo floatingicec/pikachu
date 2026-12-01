@@ -4,7 +4,7 @@ Provides interactive Plotly Dash UI for:
 - Real-time Nonfarm Payrolls (NFP) point nowcast with calibrated 80% confidence corridor
 - Bottom-up 3-sector composition (Goods, Private Services, Government)
 - Ragged-edge news revision attribution timeline (Claims -> Surveys -> ADP -> NFP)
-- Anti-overfitting walk-forward validation metrics (MSE, RMSE, Diebold-Mariano, CSCV PBO)
+- Anti-overfitting walk-forward validation metrics (MSE, RMSE, MAE, Diebold-Mariano, CSCV PBO)
 - Inflation-labor transmission regime badge & Beveridge V/U curve telemetry
 Strictly Zero-Mock compliant: cold layout avoids live network calls and missing series
 render explicit DataStatus.UNAVAILABLE alerts.
@@ -41,7 +41,7 @@ from src.backtest.nfp_validation_engine import (
 )
 from src.dash_app.app import app
 from src.data.access.types import DataStatus
-from src.data.macro_nfp_fetcher import fetch_nfp_macro_features
+from src.data.macro_nfp_fetcher import fetch_fred_series, fetch_nfp_macro_features
 
 logger = logging.getLogger(__name__)
 
@@ -296,24 +296,27 @@ def _build_regime_badge_content(linkage: InflationLaborLinkage) -> html.Div:
     }
     badge_color = color_map.get(linkage.inflation_regime, "secondary")
     rw_txt = f"{linkage.real_wage_growth:+.2f}%" if not np.isnan(linkage.real_wage_growth) else "N/A"
+    vu_txt = f"{linkage.beveridge_ratio_vu:.2f}" if not np.isnan(linkage.beveridge_ratio_vu) else "N/A"
     return html.Div(
         [
             dbc.Badge(f"{linkage.inflation_regime} Regime", color=badge_color, className="fs-6 mb-1"),
-            html.Small(f"Beveridge V/U: {linkage.beveridge_ratio_vu:.2f} | Real Wage: {rw_txt}", className="text-light d-block"),
+            html.Small(f"Beveridge V/U: {vu_txt} | Real Wage: {rw_txt}", className="text-light d-block"),
             html.Small(f"Consensus IQR: {linkage.consensus_dispersion_iqr:.1f}k", className="text-muted"),
         ]
     )
 
 
 def _build_mse_card(summary: NFPValidationSummary) -> html.Div:
-    """Render out-of-sample MSE, RMSE, Diebold-Mariano, and CSCV PBO audit card."""
+    """Render out-of-sample MSE, RMSE, MAE, Diebold-Mariano, and CSCV PBO audit card."""
+    cons_txt = f" | Cons MSE: {summary.mse_consensus:.1f}" if summary.mse_consensus is not None else ""
     return html.Div(
         [
             html.Div(
                 [
                     html.Span(f"MSE: {summary.mse_model:.1f} ", className="fw-bold text-light me-2"),
                     html.Span(f"RMSE: {summary.rmse_model:.1f}k ", className="text-info me-2"),
-                    html.Span(f"(Naive MSE: {summary.mse_naive:.1f})", className="text-muted small"),
+                    html.Span(f"MAE: {summary.mae_model:.1f}k ", className="text-secondary me-2"),
+                    html.Span(f"(Naive MSE: {summary.mse_naive:.1f}{cons_txt})", className="text-muted small"),
                 ]
             ),
             html.Small(
@@ -342,6 +345,62 @@ def _unavailable_response(reason: str) -> Tuple[Any, ...]:
     )
 
 
+def _extract_sector_targets(
+    parsed: NFPParsedFeatures, valid_mask: pd.Series
+) -> Optional[Dict[str, pd.Series]]:
+    """Extract clean sectoral targets only if all 3 sectors are fully populated without NaNs."""
+    goods = parsed.target_goods.loc[valid_mask]
+    services = parsed.target_services.loc[valid_mask]
+    gov = parsed.target_gov.loc[valid_mask]
+    if goods.empty or services.empty or gov.empty:
+        return None
+    if not (goods.notna().all() and services.notna().all() and gov.notna().all()):
+        return None
+    return {"goods": goods, "services": services, "gov": gov}
+
+
+def _extract_consensus_series(
+    raw_df: pd.DataFrame, valid_mask: pd.Series
+) -> Optional[pd.Series]:
+    """Safely extract numeric consensus series or None if missing/all-NaN."""
+    if "consensus_median" not in raw_df.columns:
+        return None
+    cons_s = pd.to_numeric(raw_df.loc[valid_mask, "consensus_median"], errors="coerce")
+    return cons_s if cons_s.notna().sum() > 0 else None
+
+
+def _compute_inflation_linkage(raw_df: pd.DataFrame) -> InflationLaborLinkage:
+    """Compute genuine inflation-labor linkage from CPI, AHE wages, TIPS breakevens, and JOLTS V/U."""
+    cpi_s = pd.to_numeric(raw_df["cpi_core_mom"], errors="coerce").dropna() if "cpi_core_mom" in raw_df.columns else pd.Series(dtype=float)
+    be_s = pd.to_numeric(raw_df["breakeven_10y"], errors="coerce").dropna() if "breakeven_10y" in raw_df.columns else pd.Series(dtype=float)
+    ppi_s = pd.to_numeric(raw_df["ppi_mom"], errors="coerce").dropna() if "ppi_mom" in raw_df.columns else pd.Series(dtype=float)
+
+    if "wages_mom" in raw_df.columns:
+        wages_s = pd.to_numeric(raw_df["wages_mom"], errors="coerce").dropna()
+    else:
+        ahe = fetch_fred_series("CES0500000003")
+        wages_mom = (ahe.pct_change() * 100.0).dropna() if ahe is not None and not ahe.empty else pd.Series(dtype=float)
+        if not wages_mom.empty and not raw_df.empty:
+            prior_m = pd.Timestamp(raw_df.index[-1]) - pd.DateOffset(months=1)
+            wages_mom = wages_mom.loc[:prior_m]
+        wages_s = wages_mom
+
+    jolts_s: Optional[pd.Series] = None
+    unemp_s: Optional[pd.Series] = None
+    if "beveridge_ratio_vu" in raw_df.columns:
+        vu_valid = pd.to_numeric(raw_df["beveridge_ratio_vu"], errors="coerce").dropna()
+        if not vu_valid.empty:
+            jolts_s, unemp_s = vu_valid, pd.Series(1.0, index=vu_valid.index)
+    if jolts_s is None:
+        j_raw, u_raw = fetch_fred_series("JTSJOL"), fetch_fred_series("UNEMPLOY")
+        if j_raw is not None and not j_raw.empty and u_raw is not None and not u_raw.empty:
+            jolts_s, unemp_s = j_raw, u_raw
+
+    return evaluate_inflation_labor_linkage(
+        cpi_s, wages_s, be_s, jolts_series=jolts_s, unemp_series=unemp_s, ppi_series=ppi_s
+    )
+
+
 def _execute_nowcast_pipeline(model_type: str) -> Tuple[Any, ...]:
     """Run live macro ingestion, transformation, walk-forward validation, and nowcast."""
     end_dt = date.today()
@@ -358,26 +417,23 @@ def _execute_nowcast_pipeline(model_type: str) -> Tuple[Any, ...]:
 
     X_val = parsed.feature_matrix.loc[valid_mask]
     y_val = parsed.target_total.loc[valid_mask]
-    sec_targets = {
-        "goods": parsed.target_goods.loc[valid_mask],
-        "services": parsed.target_services.loc[valid_mask],
-        "gov": parsed.target_gov.loc[valid_mask],
-    }
-    cons_s = raw_df.loc[valid_mask, "consensus_median"] if "consensus_median" in raw_df.columns else None
+    sec_targets = _extract_sector_targets(parsed, valid_mask)
+    cons_s = _extract_consensus_series(raw_df, valid_mask)
     min_tr = min(36, max(8, int(len(X_val) * 0.55)))
 
     summary = run_walk_forward_nfp_validation(X_val, y_val, min_train_months=min_tr, model_type=model_type, consensus=cons_s, sector_targets=sec_targets)
     model = NFPPredictorModel(model_type=model_type).fit(X_val, y_val, sector_targets=sec_targets)
-    latest_cons = raw_df["consensus_median"].iloc[-1] if "consensus_median" in raw_df.columns and pd.notna(raw_df["consensus_median"].iloc[-1]) else None
-    pred = model.predict(parsed.feature_matrix.iloc[-1:], consensus_median=latest_cons)
 
+    latest_cons: Optional[float] = None
+    if "consensus_median" in raw_df.columns and not raw_df.empty:
+        raw_c = pd.to_numeric(raw_df["consensus_median"].iloc[-1], errors="coerce")
+        if pd.notna(raw_c):
+            latest_cons = float(raw_c)
+
+    pred = model.predict(parsed.feature_matrix.iloc[-1:], consensus_median=latest_cons)
     events = [{"indicator": c, "value": float(parsed.feature_matrix.iloc[-1][c]), "date": pred.target_date} for c in ["claims_ref_week", "philly_fed_emp", "adp_change"] if c in parsed.feature_matrix.columns]
     timeline = model.compute_news_timeline(events)
-
-    cpi_s = raw_df.get("cpi_core_mom", pd.Series(dtype=float)).dropna()
-    be_s = raw_df.get("breakeven_10y", pd.Series(dtype=float)).dropna()
-    ppi_s = raw_df.get("ppi_mom", pd.Series(dtype=float)).dropna()
-    linkage = evaluate_inflation_labor_linkage(cpi_s, cpi_s, be_s, ppi_series=ppi_s)
+    linkage = _compute_inflation_linkage(raw_df)
 
     return (
         None,
