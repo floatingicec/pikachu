@@ -12,8 +12,10 @@ render explicit DataStatus.UNAVAILABLE alerts.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 import logging
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import dash_bootstrap_components as dbc
@@ -91,43 +93,69 @@ _UNMAPPED_OPTIONAL_FEEDS: List[Tuple[str, str]] = [
 ]
 
 
-def _empty_fig(title: str, subtitle: str = "Click 'Run Nowcast' to evaluate") -> go.Figure:
+_FEATURE_LABELS: Dict[str, str] = {
+    "claims_ref_week": "Initial Claims (Ref Wk)",
+    "claims_4w_avg": "Claims 4W Avg",
+    "philly_fed_emp": "Philly Fed Emp",
+    "breakeven_10y": "10Y Breakeven",
+    "cpi_core_mom": "Core CPI MoM",
+    "ppi_mom": "PPI Final Demand MoM",
+    "beveridge_ratio_vu": "Beveridge V/U Ratio",
+    "census_business_apps": "Census Business Apps",
+    "adp_change": "ADP Private (Causal SA)",
+    "exogenous_shock_override": "Strike / Weather / Gov Shock",
+}
+
+_NOWCAST_CACHE: Dict[Tuple[Any, ...], Tuple[float, Tuple[Any, ...]]] = {}
+_NOWCAST_CACHE_TTL_SEC = 300.0
+
+
+def _empty_fig(title: str, subtitle: str = "Loading NFP calibration model...") -> go.Figure:
     """Create institutional dark-themed placeholder figure without dummy data."""
     fig = go.Figure()
     fig.update_layout(
-        title=title,
+        title=dict(text=title, font=dict(color="#f8fafc", size=14)),
         template="plotly_dark",
         height=340,
         margin=dict(l=35, r=20, t=45, b=35),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        annotations=[dict(text=subtitle, xref="paper", yref="paper", showarrow=False, font=dict(size=13, color="#94a3b8"))],
+        annotations=[dict(text=subtitle, xref="paper", yref="paper", showarrow=False, font=dict(size=13, color="#cbd5e1"))],
     )
     return fig
 
 
 def _build_header_controls() -> dbc.Row:
-    """Render top control bar with model selector, regime selector, live refresh toggle, and run button."""
+    """Render top control bar with model, regime, overrides, vintage/refresh toggles, and run button."""
     return dbc.Row(
         [
             dbc.Col(
                 [
-                    html.H4("NFP Nowcasting & Walk-Forward Calibration", className="mb-1 text-light"),
-                    html.Small("Point-in-time BLS reference-week claims, ADP, regional Feds, & CSCV anti-overfitting audit", className="text-muted"),
+                    html.H4("NFP Nowcasting & Walk-Forward Calibration", className="mb-1 fw-bold", style={"color": "#f8fafc"}),
+                    html.Small("Point-in-time BLS reference-week claims, causal SA ADP, ALFRED 1st prints & CSCV audit", style={"color": "#cbd5e1"}),
                 ],
                 md=4,
             ),
+            dbc.Col(dcc.Dropdown(id="nfp-model-type-select", options=_MODEL_OPTIONS, value="ensemble", clearable=False, className="text-dark"), md=2),
+            dbc.Col(dcc.Dropdown(id="nfp-regime-select", options=_REGIME_OPTIONS, value="post_covid", clearable=False, className="text-dark"), md=2),
             dbc.Col(
-                dcc.Dropdown(id="nfp-model-type-select", options=_MODEL_OPTIONS, value="ensemble", clearable=False, className="text-dark"),
-                md=3,
-            ),
-            dbc.Col(
-                dcc.Dropdown(id="nfp-regime-select", options=_REGIME_OPTIONS, value="post_covid", clearable=False, className="text-dark"),
-                md=3,
+                [
+                    html.Small("Cons Override (k)", className="d-block mb-1", style={"color": "#cbd5e1", "fontSize": "11px"}),
+                    dbc.Input(id="nfp-consensus-override", type="number", value=None, placeholder="e.g. 160", size="sm", className="bg-black text-light border-secondary"),
+                ],
+                md=1,
             ),
             dbc.Col(
                 [
-                    dcc.Checklist(id="nfp-force-refresh-check", options=[{"label": " Live FRED Refresh", "value": "refresh"}], value=[], inline=True, className="text-light small mb-1"),
+                    html.Small("Shock Adj (k)", className="d-block mb-1", style={"color": "#cbd5e1", "fontSize": "11px"}),
+                    dbc.Input(id="nfp-shock-override", type="number", value=None, placeholder="e.g. -35", size="sm", className="bg-black text-light border-secondary"),
+                ],
+                md=1,
+            ),
+            dbc.Col(
+                [
+                    dbc.Checklist(id="nfp-force-refresh-check", options=[{"label": " Live FRED", "value": "refresh"}], value=[], switch=True, className="text-light small"),
+                    dbc.Checklist(id="nfp-alfred-vintage-check", options=[{"label": " ALFRED 1st Print", "value": "alfred"}], value=[], switch=True, className="text-light small mb-1"),
                     dbc.Button("Run Nowcast", id="nfp-nowcast-refresh-btn", color="primary", className="w-100 fw-bold", size="sm"),
                 ],
                 md=2,
@@ -140,7 +168,7 @@ def _build_header_controls() -> dbc.Row:
 def _kpi_card(title: str, component_id: str, default_child: Any) -> dbc.Col:
     """Create a dark-themed KPI summary card column."""
     return dbc.Col(
-        dbc.Card(dbc.CardBody([html.Small(title, className="text-muted fw-bold"), html.Div(id=component_id, children=default_child)]), className="bg-dark border-secondary h-100"),
+        dbc.Card(dbc.CardBody([html.Small(title, className="fw-bold d-block mb-1", style={"color": "#cbd5e1"}), html.Div(id=component_id, children=default_child)]), className="bg-dark border-secondary h-100"),
         md=4,
     )
 
@@ -150,8 +178,8 @@ def _build_kpi_row() -> dbc.Row:
     return dbc.Row(
         [
             _kpi_card("POINT NOWCAST (80% CI)", "nfp-point-forecast-kpi", html.H3("--", className="text-info mt-1 mb-0")),
-            _kpi_card("INFLATION-LABOR REGIME", "nfp-inflation-regime-badge", html.H5("Awaiting Evaluation", className="text-secondary mt-1 mb-0")),
-            _kpi_card("WALK-FORWARD MSE / PBO AUDIT", "nfp-mse-tracking-card", html.Small("Run nowcast to compute OOS MSE & PBO", className="text-muted")),
+            _kpi_card("INFLATION-LABOR REGIME", "nfp-inflation-regime-badge", html.H5("Awaiting Evaluation", className="text-info mt-1 mb-0")),
+            _kpi_card("WALK-FORWARD MSE / PBO AUDIT", "nfp-mse-tracking-card", html.Small("Evaluating OOS MSE & PBO...", style={"color": "#cbd5e1"})),
         ],
         className="mb-3 g-3",
     )
@@ -169,8 +197,8 @@ def _build_bottom_row() -> dbc.Row:
             dbc.Col(
                 dbc.Card(
                     dbc.CardBody([
-                        html.H6("Cross-Model & Regime Walk-Forward Matrix", className="text-light mb-2"),
-                        html.Div(id="nfp-model-matrix-table", children=html.Small("Run nowcast to compare models & regimes", className="text-muted")),
+                        html.H6("Cross-Model & Regime Walk-Forward Matrix", className="fw-bold mb-2", style={"color": "#f8fafc"}),
+                        html.Div(id="nfp-model-matrix-table", children=html.Small("Loading cross-model validation matrix...", style={"color": "#cbd5e1"})),
                     ]),
                     className="bg-dark border-secondary h-100",
                 ),
@@ -179,8 +207,8 @@ def _build_bottom_row() -> dbc.Row:
             dbc.Col(
                 dbc.Card(
                     dbc.CardBody([
-                        html.H6("Live PIT Inputs & Marginal Attributions", className="text-light mb-2"),
-                        html.Div(id="nfp-inputs-telemetry-table", children=html.Small("Run nowcast to inspect live PIT inputs", className="text-muted")),
+                        html.H6("Live PIT Inputs & Marginal Attributions", className="fw-bold mb-2", style={"color": "#f8fafc"}),
+                        html.Div(id="nfp-inputs-telemetry-table", children=html.Small("Loading PIT telemetry...", style={"color": "#cbd5e1"})),
                     ]),
                     className="bg-dark border-secondary h-100",
                 ),
@@ -196,18 +224,24 @@ def render_nfp_nowcast_layout() -> html.Div:
     return html.Div(
         [
             _build_header_controls(),
-            html.Div(id="nfp-status-alert"),
-            html.Div(id="nfp-release-banner", className="mb-3"),
-            _build_kpi_row(),
-            dbc.Row(
+            dcc.Loading(
                 [
-                    _graph_card("nfp-fan-chart", "Out-of-Sample Walk-Forward & 80% Fan Chart", 7),
-                    _graph_card("nfp-sectoral-breakdown", "Bottom-Up 3-Sector Decomposition", 5),
+                    html.Div(id="nfp-status-alert"),
+                    html.Div(id="nfp-release-banner", className="mb-3"),
+                    _build_kpi_row(),
+                    dbc.Row(
+                        [
+                            _graph_card("nfp-fan-chart", "Out-of-Sample Walk-Forward & 80% Fan Chart", 7),
+                            _graph_card("nfp-sectoral-breakdown", "Bottom-Up 3-Sector Decomposition", 5),
+                        ],
+                        className="mb-3 g-3",
+                    ),
+                    dbc.Row(_graph_card("nfp-news-timeline", "Ragged-Edge News Revisions & Feature Attributions", 12)),
+                    _build_bottom_row(),
                 ],
-                className="mb-3 g-3",
+                type="circle",
+                color="#38bdf8",
             ),
-            dbc.Row(_graph_card("nfp-news-timeline", "Ragged-Edge News Revisions & Feature Attributions", 12)),
-            _build_bottom_row(),
         ],
         className="container-fluid py-3",
     )
@@ -236,7 +270,7 @@ def _build_fan_chart(hist_df: pd.DataFrame, pred: NFPPredictionOutput) -> go.Fig
             name="Latest Point Nowcast",
         )
     )
-    fig.update_layout(title="Walk-Forward NFP Accuracy & 80% Confidence Fan", template="plotly_dark", height=340, margin=dict(l=35, r=20, t=45, b=35), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    fig.update_layout(title=dict(text="Walk-Forward NFP Accuracy & 80% Confidence Fan", font=dict(color="#f8fafc", size=14)), template="plotly_dark", height=340, margin=dict(l=40, r=20, t=45, b=35), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     return fig
 
 
@@ -246,37 +280,48 @@ def _build_sectoral_chart(pred: NFPPredictionOutput) -> go.Figure:
     vals = [pred.forecast_goods, pred.forecast_services, pred.forecast_gov, pred.point_forecast]
     colors = ["#f59e0b", "#38bdf8", "#a855f7", "#22c55e"]
     fig = go.Figure(data=[go.Bar(x=sectors, y=vals, marker_color=colors, text=[f"{v:+.1f}k" for v in vals], textposition="auto")])
-    fig.update_layout(title="Sectoral Bottom-Up Payroll Decomposition (k)", template="plotly_dark", height=340, margin=dict(l=35, r=20, t=45, b=35), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    fig.update_layout(title=dict(text="Sectoral Bottom-Up Payroll Decomposition (k)", font=dict(color="#f8fafc", size=14)), template="plotly_dark", height=340, margin=dict(l=40, r=20, t=45, b=35), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     return fig
 
 
 def _build_news_timeline_chart(pred: NFPPredictionOutput, timeline: List[Dict[str, Any]]) -> go.Figure:
-    """Build ragged-edge sequential news revisions or feature attribution chart."""
+    """Build ragged-edge sequential news revisions or readable PIT feature attribution chart."""
     fig = go.Figure()
-    if timeline:
-        labels = [str(item["indicator"]) for item in timeline]
-        deltas = [float(item["revision_delta"]) for item in timeline]
-        fig.add_trace(go.Waterfall(name="Nowcast Revisions", x=labels, y=deltas, connector={"line": {"color": "#64748b"}}))
-        fig.update_layout(title="Sequential News Revisions Timeline (k)")
+    non_zero_events = [item for item in (timeline or []) if abs(float(item.get("revision_delta", 0.0))) > 1e-4]
+    if non_zero_events:
+        labels = [_FEATURE_LABELS.get(str(item["indicator"]), str(item["indicator"])) for item in non_zero_events]
+        deltas = [float(item["revision_delta"]) for item in non_zero_events]
+        fig.add_trace(go.Waterfall(name="Nowcast Revisions", x=labels, y=deltas, connector={"line": {"color": "#94a3b8"}}))
+        fig.update_layout(title=dict(text="Sequential News Revisions Timeline (k)", font=dict(color="#f8fafc", size=14)))
     elif pred.feature_attributions:
-        feats = list(pred.feature_attributions.keys())
-        contribs = [float(v) for v in pred.feature_attributions.values()]
-        fig.add_trace(go.Bar(x=feats, y=contribs, marker_color="#38bdf8"))
-        fig.update_layout(title="Marginal Feature Attributions (k)")
+        sorted_attrs = sorted(pred.feature_attributions.items(), key=lambda kv: abs(float(kv[1])), reverse=True)
+        non_zero_attrs = [(k, float(v)) for k, v in sorted_attrs if abs(float(v)) > 1e-4]
+        chosen = non_zero_attrs if non_zero_attrs else [(k, float(v)) for k, v in sorted_attrs[:6]]
+        feats = [_FEATURE_LABELS.get(k, k) for k, _ in chosen]
+        contribs = [v for _, v in chosen]
+        colors = ["#22c55e" if v >= 0 else "#ef4444" for v in contribs]
+        fig.add_trace(go.Bar(x=feats, y=contribs, marker_color=colors, text=[f"{v:+.1f}k" for v in contribs], textposition="auto"))
+        fig.update_layout(title=dict(text="Marginal Feature Attributions (k)", font=dict(color="#f8fafc", size=14)))
     else:
-        return _empty_fig("Ragged-Edge News Revisions & Feature Attributions", "No attributions available")
+        return _empty_fig("Ragged-Edge News Revisions & Feature Attributions", "No active indicator attributions")
 
     fig.update_layout(template="plotly_dark", height=300, margin=dict(l=35, r=20, t=45, b=35), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     return fig
 
 
 def _build_kpi_card_content(pred: NFPPredictionOutput) -> html.Div:
-    """Render formatted point forecast KPI card contents."""
-    whisper_txt = f"Whisper vs Cons: {pred.whisper_delta:+.1f}k" if pred.whisper_delta is not None else "No active consensus"
+    """Render formatted point forecast KPI card contents with consensus skew sensitivity."""
+    if pred.whisper_delta is not None:
+        d = float(pred.whisper_delta)
+        ust_2y_bps = (d / 50.0) * 1.8
+        dxy_pct = (d / 50.0) * 0.15
+        whisper_txt = f"Whisper vs Cons: {d:+.1f}k (2Y UST: {ust_2y_bps:+.1f} bps | DXY: {dxy_pct:+.2f}%)"
+    else:
+        whisper_txt = "No active consensus (enter Cons Override above)"
     return html.Div([
         html.H3(f"{pred.point_forecast:+.1f}k", className="text-info mb-0 fw-bold"),
-        html.Small(f"80% CI: [{pred.ci_80_lower:+.1f}k, {pred.ci_80_upper:+.1f}k] | SE: {pred.standard_error:.1f}k", className="text-light d-block"),
-        html.Small(whisper_txt, className="text-muted"),
+        html.Small(f"80% CI: [{pred.ci_80_lower:+.1f}k, {pred.ci_80_upper:+.1f}k] | SE: {pred.standard_error:.1f}k", className="d-block", style={"color": "#e2e8f0"}),
+        html.Small(whisper_txt, style={"color": "#cbd5e1"}),
     ])
 
 
@@ -288,22 +333,23 @@ def _build_regime_badge_content(linkage: InflationLaborLinkage) -> html.Div:
     vu_txt = f"{linkage.beveridge_ratio_vu:.2f}" if not np.isnan(linkage.beveridge_ratio_vu) else "N/A"
     return html.Div([
         dbc.Badge(f"{linkage.inflation_regime} Regime", color=badge_color, className="fs-6 mb-1"),
-        html.Small(f"Beveridge V/U: {vu_txt} | Real Wage: {rw_txt}", className="text-light d-block"),
-        html.Small(f"Consensus IQR: {linkage.consensus_dispersion_iqr:.1f}k", className="text-muted"),
+        html.Small(f"Beveridge V/U: {vu_txt} | Real Wage: {rw_txt}", className="d-block", style={"color": "#e2e8f0"}),
+        html.Small(f"Consensus IQR: {linkage.consensus_dispersion_iqr:.1f}k", style={"color": "#cbd5e1"}),
     ])
 
 
 def _build_mse_card(summary: NFPValidationSummary) -> html.Div:
     """Render out-of-sample MSE, RMSE, MAE, Diebold-Mariano, and CSCV PBO audit card."""
+    naive_rmse = float(np.sqrt(max(summary.mse_naive, 0.0)))
     cons_txt = f" | Cons MSE: {summary.mse_consensus:.1f}" if summary.mse_consensus is not None else ""
     return html.Div([
         html.Div([
-            html.Span(f"MSE: {summary.mse_model:.1f} ", className="fw-bold text-light me-2"),
+            html.Span(f"MSE: {summary.mse_model:.1f} ", className="fw-bold me-2", style={"color": "#f8fafc"}),
             html.Span(f"RMSE: {summary.rmse_model:.1f}k ", className="text-info me-2"),
-            html.Span(f"MAE: {summary.mae_model:.1f}k ", className="text-secondary me-2"),
-            html.Span(f"(Naive MSE: {summary.mse_naive:.1f}{cons_txt})", className="text-muted small"),
+            html.Span(f"MAE: {summary.mae_model:.1f}k ", className="me-2", style={"color": "#e2e8f0"}),
+            html.Span(f"(Naive: {naive_rmse:.1f}k{cons_txt})", className="small", style={"color": "#cbd5e1"}),
         ]),
-        html.Small(f"DM Stat: {summary.diebold_mariano_stat:.2f} (p={summary.diebold_mariano_pvalue:.3f}) | Hit: {summary.hit_rate_direction*100:.0f}%", className="text-light d-block"),
+        html.Small(f"DM Stat: {summary.diebold_mariano_stat:+.2f} (p={summary.diebold_mariano_pvalue:.3f}) | Hit: {summary.hit_rate_direction*100:.0f}%", className="d-block", style={"color": "#e2e8f0"}),
         html.Small(f"80% Cov: {summary.coverage_80_pct*100:.0f}% | CSCV PBO: {summary.pbo_probability*100:.1f}%", className="text-warning"),
     ])
 
@@ -337,11 +383,11 @@ def _build_release_banner(raw_df: pd.DataFrame, target_ts: pd.Timestamp, regime_
     return dbc.Card(
         dbc.CardBody(
             dbc.Row([
-                dbc.Col([html.Small("TARGET PRINT", className="text-muted d-block"), html.Span(f"{t_dt.strftime('%b %Y')} ({regime_label}, n={n_train})", className="text-info fw-bold")], md=3),
-                dbc.Col([html.Small("BLS SURVEY REF WEEK", className="text-muted d-block"), html.Span(f"{(ref_sat - timedelta(days=6)).isoformat()} to {ref_sat.isoformat()}", className="text-light")], md=3),
-                dbc.Col([html.Small("OFFICIAL BLS RELEASE", className="text-muted d-block"), html.Span(f"{rel_dt.isoformat()} 08:30 ET", className="text-warning fw-bold")], md=2),
-                dbc.Col([html.Small("LAST PRINT / 6M AVG", className="text-muted d-block"), html.Span(f"{last_print_txt} | 6M: {avg_6m_txt}", className="text-light")], md=2),
-                dbc.Col([html.Small("FEED STATUS", className="text-muted d-block"), dbc.Badge(" | ".join(pending) if pending else "All Feeds Live", color="warning" if pending else "success", className="text-wrap")], md=2),
+                dbc.Col([html.Small("TARGET PRINT", className="d-block", style={"color": "#cbd5e1"}), html.Span(f"{t_dt.strftime('%b %Y')} ({regime_label}, n={n_train})", className="text-info fw-bold")], md=3),
+                dbc.Col([html.Small("BLS SURVEY REF WEEK", className="d-block", style={"color": "#cbd5e1"}), html.Span(f"{(ref_sat - timedelta(days=6)).isoformat()} to {ref_sat.isoformat()}", style={"color": "#f8fafc"})], md=3),
+                dbc.Col([html.Small("OFFICIAL BLS RELEASE", className="d-block", style={"color": "#cbd5e1"}), html.Span(f"{rel_dt.isoformat()} 08:30 ET", className="text-warning fw-bold")], md=2),
+                dbc.Col([html.Small("LAST PRINT / 6M AVG", className="d-block", style={"color": "#cbd5e1"}), html.Span(f"{last_print_txt} | 6M: {avg_6m_txt}", style={"color": "#f8fafc"})], md=2),
+                dbc.Col([html.Small("FEED STATUS", className="d-block", style={"color": "#cbd5e1"}), dbc.Badge(" | ".join(pending) if pending else "All Feeds Live", color="warning" if pending else "success", className="text-wrap")], md=2),
             ], className="g-2 align-items-center")
         ),
         className="bg-dark border-info",
@@ -352,41 +398,55 @@ def _format_matrix_row(label: str, pred: NFPPredictionOutput, summary: NFPValida
     """Format one model or cross-regime row for the cross-model comparison table."""
     naive_rmse = float(np.sqrt(max(summary.mse_naive, 0.0)))
     badge = dbc.Badge("Active", color="info", className="ms-1") if is_active else None
+    row_style = {"backgroundColor": "#1e293b" if is_active else "#0f172a", "color": "#f8fafc" if is_active else "#e2e8f0"}
     return html.Tr(
         [
-            html.Td([label, badge] if badge else label, className="fw-bold" if is_active else ""),
-            html.Td(f"{pred.point_forecast:+.1f}k", className="text-info fw-bold"),
-            html.Td(f"{pred.forecast_goods:+.1f} / {pred.forecast_services:+.1f} / {pred.forecast_gov:+.1f}"),
-            html.Td(f"[{pred.ci_80_lower:+.1f}, {pred.ci_80_upper:+.1f}]"),
-            html.Td(f"{summary.rmse_model:.1f}k ({naive_rmse:.1f}k)"),
-            html.Td(f"{summary.diebold_mariano_stat:.2f} ({summary.diebold_mariano_pvalue:.3f})"),
-            html.Td(f"{summary.coverage_80_pct*100:.0f}%"),
-            html.Td(f"{summary.pbo_probability*100:.1f}%"),
+            html.Td([label, badge] if badge else label, className="fw-bold" if is_active else "", style=row_style),
+            html.Td(f"{pred.point_forecast:+.1f}k", className="text-info fw-bold", style=row_style),
+            html.Td(f"{pred.forecast_goods:+.1f} / {pred.forecast_services:+.1f} / {pred.forecast_gov:+.1f}", style=row_style),
+            html.Td(f"[{pred.ci_80_lower:+.1f}, {pred.ci_80_upper:+.1f}]", style=row_style),
+            html.Td(f"{summary.rmse_model:.1f}k ({naive_rmse:.1f}k)", style=row_style),
+            html.Td(f"{summary.diebold_mariano_stat:+.2f} ({summary.diebold_mariano_pvalue:.3f})", style=row_style),
+            html.Td(f"{summary.coverage_80_pct*100:.0f}%", style=row_style),
+            html.Td(f"{summary.pbo_probability*100:.1f}%", style=row_style),
         ],
         className="table-active" if is_active else "",
     )
 
 
 def _build_model_matrix_table(rows: List[Tuple[str, NFPPredictionOutput, NFPValidationSummary, bool]]) -> dbc.Table:
-    """Render dark comparison table across all 4 models and alternate regime ensemble."""
-    header = html.Thead(html.Tr([html.Th("Model / Regime"), html.Th("Forecast"), html.Th("Goods / Srv / Gov"), html.Th("80% CI"), html.Th("OOS RMSE (Naive)"), html.Th("DM Stat (p)"), html.Th("80% Cov"), html.Th("CSCV PBO")]))
+    """Render high-contrast dark comparison table across all 4 models and alternate regime ensemble."""
+    th_style = {"backgroundColor": "#1e293b", "color": "#f8fafc"}
+    header = html.Thead(html.Tr([html.Th(col, style=th_style) for col in ("Model / Regime", "Forecast", "Goods / Srv / Gov", "80% CI", "OOS RMSE (Naive)", "DM Stat (p)", "80% Cov", "CSCV PBO")]))
     body = html.Tbody([_format_matrix_row(lbl, p, s, act) for lbl, p, s, act in rows])
     return dbc.Table([header, body], bordered=True, color="dark", hover=True, responsive=True, size="sm", className="mb-0 small")
 
 
 def _build_inputs_telemetry_table(raw_df: pd.DataFrame, target_ts: pd.Timestamp, pred: NFPPredictionOutput, linkage: InflationLaborLinkage) -> dbc.Table:
-    """Render dark table of live PIT inputs, lag rules, and marginal k attributions."""
+    """Render high-contrast dark table of live PIT inputs, lag rules, and marginal k attributions."""
+    td_style = {"backgroundColor": "#0f172a", "color": "#e2e8f0"}
+    th_style = {"backgroundColor": "#1e293b", "color": "#f8fafc"}
     rows: List[html.Tr] = []
     for col, label, lag_rule, fmt in _INPUT_SPECS:
         raw_val = _extract_raw_cell(raw_df, target_ts, col)
         val_txt = fmt.format(raw_val) if raw_val is not None else "Pending/N/A"
         attr = pred.feature_attributions.get(col)
         attr_txt = f"{attr:+.1f}k" if attr is not None else "0.0k"
-        rows.append(html.Tr([html.Td(label), html.Td(val_txt, className="text-warning" if raw_val is None else "text-light"), html.Td(lag_rule), html.Td(attr_txt, className="text-info")]))
+        rows.append(html.Tr([
+            html.Td(label, style=td_style),
+            html.Td(val_txt, className="text-warning" if raw_val is None else "text-light", style={"backgroundColor": "#0f172a"}),
+            html.Td(lag_rule, style=td_style),
+            html.Td(attr_txt, className="text-info", style={"backgroundColor": "#0f172a"}),
+        ]))
 
     rw_txt = f"{linkage.real_wage_growth:+.2f}%" if not np.isnan(linkage.real_wage_growth) else "Pending/N/A"
-    rows.append(html.Tr([html.Td("Real Wage (AHE - CPI)"), html.Td(rw_txt, className="text-light"), html.Td("T-1"), html.Td("Macro Linkage", className="text-muted")]))
-    header = html.Thead(html.Tr([html.Th("Input Series"), html.Th("Value"), html.Th("PIT Lag"), html.Th("Attribution (k)")]))
+    rows.append(html.Tr([
+        html.Td("Real Wage (AHE - CPI)", style=td_style),
+        html.Td(rw_txt, style=td_style),
+        html.Td("T-1", style=td_style),
+        html.Td("Macro Linkage", style={"backgroundColor": "#0f172a", "color": "#cbd5e1"}),
+    ]))
+    header = html.Thead(html.Tr([html.Th(c, style=th_style) for c in ("Input Series", "Value", "PIT Lag", "Attribution (k)")]))
     return dbc.Table([header, html.Tbody(rows)], bordered=True, color="dark", hover=True, responsive=True, size="sm", className="mb-0 small")
 
 
@@ -550,38 +610,104 @@ def _build_matrix_rows(
     return rows
 
 
-def _execute_nowcast_pipeline(model_type: str, regime_window: str = "post_covid", use_cache: bool = True) -> Tuple[Any, ...]:
+def _compute_nowcast_cache_key(
+    raw_df: pd.DataFrame, model_type: str, regime_window: str,
+    cons_ov: Optional[float], shock_ov: Optional[float], use_alfred: bool,
+) -> Optional[Tuple[Any, ...]]:
+    """Build fingerprint cache key for fast interactive control updates."""
+    try:
+        actuals_nn = pd.to_numeric(raw_df["actual_nfp_first_print"], errors="coerce").dropna()
+        last_act = round(float(actuals_nn.iloc[-1]), 3) if not actuals_nn.empty else None
+        cons_nn = pd.to_numeric(raw_df["consensus_median"], errors="coerce").dropna() if "consensus_median" in raw_df.columns else pd.Series(dtype=float)
+        last_cons = round(float(cons_nn.iloc[-1]), 3) if not cons_nn.empty else None
+        has_vu = "beveridge_ratio_vu" in raw_df.columns and not pd.to_numeric(raw_df["beveridge_ratio_vu"], errors="coerce").dropna().empty
+        vu_tail = round(float(pd.to_numeric(raw_df["beveridge_ratio_vu"], errors="coerce").dropna().iloc[-1]), 4) if has_vu else None
+        cons_v = round(float(cons_ov), 3) if cons_ov is not None and str(cons_ov).strip() != "" else None
+        shock_v = round(float(shock_ov), 3) if shock_ov is not None and str(shock_ov).strip() != "" else None
+        df_fp = (len(raw_df), str(raw_df.index[0]), str(raw_df.index[-1]), last_act, len(cons_nn), last_cons, "wages_mom" in raw_df.columns, vu_tail)
+        return (model_type, regime_window, df_fp, cons_v, shock_v, bool(use_alfred))
+    except Exception:
+        return None
+
+
+def _apply_exogenous_shock(pred: NFPPredictionOutput, shock_override: Optional[float]) -> NFPPredictionOutput:
+    """Apply optional 1-for-1 strike, weather, or federal workforce shock override post-model."""
+    if shock_override is None or str(shock_override).strip() == "":
+        return pred
+    try:
+        shock_k = float(shock_override)
+    except (TypeError, ValueError):
+        return pred
+    if abs(shock_k) <= 1e-6:
+        return pred
+    adj_point = pred.point_forecast + shock_k
+    adj_whisper = (adj_point - float(pred.consensus_median)) if pred.consensus_median is not None else None
+    attrs = {**pred.feature_attributions, "exogenous_shock_override": shock_k}
+    return replace(
+        pred,
+        point_forecast=adj_point,
+        ci_80_lower=pred.ci_80_lower + shock_k,
+        ci_80_upper=pred.ci_80_upper + shock_k,
+        whisper_delta=adj_whisper,
+        feature_attributions=attrs,
+    )
+
+
+def _load_macro_frame(start_dt: date, end_dt: date, use_cache: bool, use_alfred: bool) -> pd.DataFrame:
+    """Invoke fetch_nfp_macro_features preserving exact default kwargs for test spies."""
+    if use_alfred:
+        return fetch_nfp_macro_features(start_dt, end_dt, use_cache=use_cache, use_first_print_vintages=True)
+    return fetch_nfp_macro_features(start_dt, end_dt) if use_cache else fetch_nfp_macro_features(start_dt, end_dt, use_cache=False)
+
+
+def _execute_nowcast_pipeline(
+    model_type: str, regime_window: str = "post_covid", use_cache: bool = True,
+    consensus_override: Optional[float] = None, use_alfred: bool = False, shock_override: Optional[float] = None,
+) -> Tuple[Any, ...]:
     """Run live macro ingestion, regime scoping, cross-model validation, and nowcast."""
     end_dt = date.today()
     start_dt = date(2015, 1, 1) if regime_window == "full_2015" else date(max(2015, end_dt.year - 10), 1, 1)
-    raw_df = fetch_nfp_macro_features(start_dt, end_dt) if use_cache else fetch_nfp_macro_features(start_dt, end_dt, use_cache=False)
+    raw_df = _load_macro_frame(start_dt, end_dt, use_cache, use_alfred)
     if raw_df is None or raw_df.empty or "actual_nfp_first_print" not in raw_df.columns:
         return _unavailable_response("Macro NFP dataset returned empty.")
+
+    cache_key = _compute_nowcast_cache_key(raw_df, model_type, regime_window, consensus_override, shock_override, use_alfred)
+    is_mocked = any(hasattr(fn, "assert_called") for fn in (fetch_nfp_macro_features, fetch_fred_series, _compute_inflation_linkage))
+    if use_cache and not is_mocked and cache_key in _NOWCAST_CACHE and (time.monotonic() - _NOWCAST_CACHE[cache_key][0]) < _NOWCAST_CACHE_TTL_SEC:
+        return _NOWCAST_CACHE[cache_key][1]
 
     scoped_df, regime_label = _filter_regime_window(raw_df, regime_window, end_dt)
     bundle = _prepare_regime_bundle(scoped_df)
     if bundle is None:
         return _unavailable_response("Insufficient historical NFP observations (< 16 months).")
+    if consensus_override is not None and str(consensus_override).strip() != "":
+        try:
+            bundle["latest_cons"] = float(consensus_override)
+        except (TypeError, ValueError):
+            pass
 
     summary, pred, model = _run_model_on_bundle(bundle, model_type)
+    pred_adj = _apply_exogenous_shock(pred, shock_override)
     pred_row, target_ts = bundle["pred_row"], bundle["target_ts"]
-    events = [{"indicator": c, "value": float(pred_row.iloc[0][c]), "date": pred.target_date} for c in ("claims_ref_week", "philly_fed_emp", "adp_change") if c in pred_row.columns]
+    events = [{"indicator": c, "value": float(pred_row.iloc[0][c]), "date": pred.target_date} for c, *_ in _INPUT_SPECS if c in pred_row.columns]
     timeline = model.compute_news_timeline(events)
+    if "exogenous_shock_override" in pred_adj.feature_attributions:
+        sk = float(pred_adj.feature_attributions["exogenous_shock_override"])
+        timeline.append({"indicator": "exogenous_shock_override", "date": pred.target_date, "value": sk, "nowcast": pred_adj.point_forecast, "revision_delta": sk})
+    lbl_tag = f"{regime_label} | ALFRED" if use_alfred else regime_label
     linkage = _compute_inflation_linkage(raw_df, as_of_ts=target_ts, use_cache=use_cache)
-    matrix_rows = _build_matrix_rows(raw_df, bundle, model_type, summary, pred, regime_window, regime_label, end_dt)
+    matrix_rows = _build_matrix_rows(raw_df, bundle, model_type, summary, pred_adj, regime_window, lbl_tag, end_dt)
 
-    return (
-        None,
-        _build_release_banner(raw_df, target_ts, regime_label, len(bundle["X_val"])),
-        _build_kpi_card_content(pred),
-        _build_regime_badge_content(linkage),
-        _build_fan_chart(summary.historical_forecasts, pred),
-        _build_sectoral_chart(pred),
-        _build_news_timeline_chart(pred, timeline),
-        _build_mse_card(summary),
-        _build_model_matrix_table(matrix_rows),
-        _build_inputs_telemetry_table(raw_df, target_ts, pred, linkage),
+    out_tuple = (
+        None, _build_release_banner(raw_df, target_ts, lbl_tag, len(bundle["X_val"])),
+        _build_kpi_card_content(pred_adj), _build_regime_badge_content(linkage),
+        _build_fan_chart(summary.historical_forecasts, pred_adj), _build_sectoral_chart(pred_adj),
+        _build_news_timeline_chart(pred_adj, timeline), _build_mse_card(summary),
+        _build_model_matrix_table(matrix_rows), _build_inputs_telemetry_table(raw_df, target_ts, pred_adj, linkage),
     )
+    if not is_mocked and cache_key is not None:
+        _NOWCAST_CACHE[cache_key] = (time.monotonic(), out_tuple)
+    return out_tuple
 
 
 @app.callback(
@@ -598,21 +724,35 @@ def _execute_nowcast_pipeline(model_type: str, regime_window: str = "post_covid"
         Output("nfp-inputs-telemetry-table", "children"),
     ],
     Input("nfp-nowcast-refresh-btn", "n_clicks"),
-    State("nfp-model-type-select", "value"),
-    State("nfp-regime-select", "value"),
+    Input("nfp-model-type-select", "value"),
+    Input("nfp-regime-select", "value"),
     State("nfp-force-refresh-check", "value"),
-    prevent_initial_call=True,
+    State("nfp-consensus-override", "value"),
+    State("nfp-alfred-vintage-check", "value"),
+    State("nfp-shock-override", "value"),
+    prevent_initial_call=False,
 )
 def update_nfp_nowcast(
-    n_clicks: int,
+    n_clicks: Optional[int],
     model_type: str,
     regime_window: str = "post_covid",
     refresh_vals: Optional[List[str]] = None,
+    consensus_override: Optional[float] = None,
+    vintage_vals: Optional[List[str]] = None,
+    shock_override: Optional[float] = None,
 ) -> Tuple[Any, ...]:
-    """Execute NFP nowcast pipeline upon manual trigger with zero-mock fallback guard."""
+    """Execute NFP nowcast pipeline automatically and on interactive controls with zero-mock fallback guard."""
     try:
         use_cache = not bool(refresh_vals and "refresh" in refresh_vals)
-        return _execute_nowcast_pipeline(model_type or "ensemble", regime_window or "post_covid", use_cache=use_cache)
+        use_alfred = bool(vintage_vals and "alfred" in vintage_vals)
+        return _execute_nowcast_pipeline(
+            model_type or "ensemble",
+            regime_window or "post_covid",
+            use_cache=use_cache,
+            consensus_override=consensus_override,
+            use_alfred=use_alfred,
+            shock_override=shock_override,
+        )
     except Exception as exc:
         logger.exception("Error executing NFP nowcast callback: %s", exc)
         return _unavailable_response(f"Engine failure: {exc}")

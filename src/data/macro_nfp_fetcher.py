@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import io
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -33,6 +34,7 @@ from src.data.access.types import DataStatus
 logger = logging.getLogger(__name__)
 
 FRED_CSV_BASE_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id="
+ALFRED_CSV_BASE_URL = "https://alfred.stlouisfed.org/graph/alfredgraph.csv?id="
 
 FRED_SERIES_MAP: Dict[str, str] = {
     "total_nonfarm": "PAYEMS",
@@ -131,6 +133,52 @@ def _get_cache_path(series_id: str) -> Path:
     return cache_dir / f"fred_{series_id.upper()}.parquet"
 
 
+def _get_alfred_cache_path(series_id: str) -> Path:
+    """Resolve project-relative parquet cache path for ALFRED first-print MoM diffs."""
+    cache_dir = PROJECT_ROOT / "data" / "cache" / "macro"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir / f"alfred_{series_id.upper()}_first_prints.parquet"
+
+
+def _scale_adp_series_to_thousands(adp: pd.Series) -> pd.Series:
+    """Normalize raw ADPMNUSNERSA levels from persons to thousands using series-level magnitude."""
+    if adp is None or adp.empty:
+        return pd.Series(dtype=float)
+    num = pd.to_numeric(adp, errors="coerce").dropna().sort_index()
+    if num.empty:
+        return num
+    if float(num.abs().median()) > 1e5:
+        return num / 1000.0
+    return num
+
+
+def compute_causal_seasonal_adjusted_diff(
+    series: Optional[pd.Series], min_month_obs: int = 2
+) -> pd.Series:
+    """Compute MoM diff in thousands with strictly causal expanding month-of-year seasonal adjustment."""
+    if series is None or series.empty or not isinstance(series.index, pd.DatetimeIndex):
+        return pd.Series(dtype=float)
+    scaled = _scale_adp_series_to_thousands(series)
+    diffs = scaled.diff().dropna()
+    if diffs.empty:
+        return diffs
+
+    sa_vals = np.empty(len(diffs), dtype=float)
+    months = diffs.index.month.to_numpy()
+    raw_arr = diffs.to_numpy(dtype=float)
+    for idx in range(len(raw_arr)):
+        if idx < min_month_obs:
+            sa_vals[idx] = raw_arr[idx]
+            continue
+        prior_vals = raw_arr[:idx]
+        same_m = prior_vals[months[:idx] == months[idx]]
+        if len(same_m) >= min_month_obs:
+            sa_vals[idx] = raw_arr[idx] - (float(np.mean(same_m)) - float(np.mean(prior_vals)))
+        else:
+            sa_vals[idx] = raw_arr[idx]
+    return pd.Series(sa_vals, index=diffs.index, name=series.name)
+
+
 def _read_series_cache(path: Path) -> Optional[pd.Series]:
     """Read cached macro series from parquet file if present and valid."""
     if not path.exists():
@@ -155,7 +203,7 @@ def _save_series_cache(series: pd.Series, path: Path) -> None:
         logger.warning("Failed to write cache at %s: %s", path, exc)
 
 
-def _download_fred_csv(series_id: str, timeout_sec: int = 10) -> pd.Series:
+def _download_fred_csv(series_id: str, timeout_sec: int = 5) -> pd.Series:
     """Download genuine historical series directly from FRED CSV endpoint."""
     url = f"{FRED_CSV_BASE_URL}{series_id}"
     headers = {"User-Agent": "curl/8.4.0", "Accept": "*/*", "Connection": "close"}
@@ -180,16 +228,28 @@ def _download_fred_csv(series_id: str, timeout_sec: int = 10) -> pd.Series:
 
 
 def fetch_fred_series(series_id: str, use_cache: bool = True) -> pd.Series:
-    """Fetch genuine public series with local parquet caching and zero-mock guarantee."""
+    """Fetch genuine public series with local parquet caching and LKG fallback on offline errors."""
     cache_path = _get_cache_path(series_id)
     if use_cache:
         cached = _read_series_cache(cache_path)
         if cached is not None and len(cached) > 0:
             return cached
 
-    series = _download_fred_csv(series_id)
+    series = _download_fred_csv(series_id, timeout_sec=5)
     if not series.empty:
         _save_series_cache(series, cache_path)
+        return series
+
+    # Graceful LKG fallback when live FRED download fails during an on-demand refresh
+    if not use_cache:
+        lkg = _read_series_cache(cache_path)
+        if lkg is not None and len(lkg) > 0:
+            logger.warning(
+                "Live FRED refresh failed for %s; falling back to LKG parquet cache (%d obs).",
+                series_id,
+                len(lkg),
+            )
+            return lkg
     return series
 
 
@@ -298,23 +358,84 @@ def _extract_point_value(
     return None
 
 
+def _download_alfred_vintage_diff(
+    series_id: str, m_date: date, timeout_sec: int = 8
+) -> Optional[float]:
+    """Download single ALFRED release-date vintage and extract exact unrevised MoM diff."""
+    rel_date = get_nfp_release_date(m_date.year, m_date.month)
+    url = f"{ALFRED_CSV_BASE_URL}{series_id}&vintage_date={rel_date.isoformat()}"
+    headers = {"User-Agent": "curl/8.4.0", "Accept": "*/*", "Connection": "close"}
+    try:
+        resp = requests.get(url, headers=headers, timeout=timeout_sec, verify=_SSL_VERIFY)
+        resp.raise_for_status()
+        df = pd.read_csv(io.StringIO(resp.text), parse_dates=["observation_date"], na_values=".")
+        val_col = [c for c in df.columns if c != "observation_date"][0]
+        df[val_col] = pd.to_numeric(df[val_col], errors="coerce")
+        s = df.dropna(subset=["observation_date", val_col]).set_index("observation_date")[val_col].sort_index()
+        return _extract_mom_diff(s, pd.Timestamp(m_date), allow_pad=False)
+    except Exception as exc:
+        logger.warning("ALFRED vintage fetch failed for %s (%s): %s", series_id, m_date, exc)
+        return None
+
+
+def fetch_alfred_first_prints(
+    series_id: str, target_dates: Sequence[date], use_cache: bool = True
+) -> pd.Series:
+    """Fetch unrevised first-print MoM payroll changes from ALFRED with parquet caching."""
+    cache_path = _get_alfred_cache_path(series_id)
+    cached = _read_series_cache(cache_path) if use_cache else None
+    out: Dict[pd.Timestamp, float] = (
+        {pd.Timestamp(k): float(v) for k, v in cached.dropna().items()}
+        if cached is not None
+        else {}
+    )
+    today = date.today()
+    missing = [
+        d for d in target_dates
+        if pd.Timestamp(d) not in out and get_nfp_release_date(d.year, d.month) <= today
+    ]
+    if missing:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            fetched = list(pool.map(lambda d: _download_alfred_vintage_diff(series_id, d), missing))
+        updated = False
+        for d, val in zip(missing, fetched):
+            if val is not None:
+                out[pd.Timestamp(d)] = float(val)
+                updated = True
+        if updated and out:
+            _save_series_cache(pd.Series(out).sort_index(), cache_path)
+    if not out:
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([]), name=series_id)
+    return pd.Series(out, name=series_id).sort_index()
+
+
 def _extract_actuals(
-    payems: pd.Series, usgood: pd.Series, ces08: pd.Series, usgovt: pd.Series, ts: pd.Timestamp
+    payems: pd.Series,
+    usgood: pd.Series,
+    ces08: pd.Series,
+    usgovt: pd.Series,
+    ts: pd.Timestamp,
+    is_diff_series: bool = False,
 ) -> Dict[str, Optional[float]]:
     """Extract first-print actual values across sectors ensuring exact accounting identity."""
+    extractor = (
+        (lambda s: _extract_point_value(s, ts, allow_pad=False))
+        if is_diff_series
+        else (lambda s: _extract_mom_diff(s, ts, allow_pad=False))
+    )
     return {
-        "actual_nfp_first_print": _extract_mom_diff(payems, ts, allow_pad=False),
-        "actual_goods_first_print": _extract_mom_diff(usgood, ts, allow_pad=False),
-        "actual_services_first_print": _extract_mom_diff(ces08, ts, allow_pad=False),
-        "actual_gov_first_print": _extract_mom_diff(usgovt, ts, allow_pad=False),
+        "actual_nfp_first_print": extractor(payems),
+        "actual_goods_first_print": extractor(usgood),
+        "actual_services_first_print": extractor(ces08),
+        "actual_gov_first_print": extractor(usgovt),
     }
 
 
 def _build_nfp_record(
     m_date: date, claims_df: pd.DataFrame, payems: pd.Series, usgood: pd.Series,
-    ces08: pd.Series, usgovt: pd.Series, adp: pd.Series, t10yie: pd.Series,
+    ces08: pd.Series, usgovt: pd.Series, adp_sa: pd.Series, t10yie: pd.Series,
     jolts: pd.Series, unemp: pd.Series, biz_apps: pd.Series, cpi: pd.Series,
-    ppi: pd.Series, philly: pd.Series,
+    ppi: pd.Series, philly: pd.Series, actuals_are_diffs: bool = False,
 ) -> NFPPublicDataset:
     """Build a single validated point-in-time NFPPublicDataset record for one month."""
     rel_date = get_nfp_release_date(m_date.year, m_date.month)
@@ -326,8 +447,8 @@ def _build_nfp_record(
     j_val = _extract_point_value(jolts.loc[:rel_ts] if not jolts.empty else None, prior_2m)
     u_val = _extract_point_value(unemp.loc[:rel_ts] if not unemp.empty else None, prior_2m)
 
-    adp_d = _extract_mom_diff(adp.loc[:rel_ts] if not adp.empty else None, ts, allow_pad=False)
-    adp_val = adp_d / 1000.0 if adp_d is not None and abs(adp_d) > 10000.0 else adp_d
+    adp_s = adp_sa.loc[:rel_ts] if not adp_sa.empty else None
+    adp_val = _extract_point_value(adp_s, ts, allow_pad=False)
     philly_s = philly.loc[:rel_ts] if not philly.empty else None
     t10_s = t10yie.loc[:pre_rel_ts] if not t10yie.empty else None
     biz_s = biz_apps.loc[:rel_ts] if not biz_apps.empty else None
@@ -344,37 +465,51 @@ def _build_nfp_record(
         breakeven_10y=_extract_point_value(t10_s, pre_rel_ts),
         beveridge_ratio_vu=compute_beveridge_ratio(j_val, u_val),
         census_business_apps=_extract_point_value(biz_s, prior_m, allow_pad=False),
-        **_extract_actuals(payems, usgood, ces08, usgovt, ts),
+        **_extract_actuals(payems, usgood, ces08, usgovt, ts, is_diff_series=actuals_are_diffs),
     )
 
 
+def _fetch_all_raw_series(use_cache: bool) -> Dict[str, pd.Series]:
+    """Fetch core FRED series concurrently using a bounded thread pool."""
+    keys = (
+        "total_nonfarm", "goods_producing", "private_services", "government",
+        "initial_claims", "adp_payrolls", "breakeven_10y", "job_openings",
+        "unemployed", "business_apps", "cpi_core", "ppi", "philly_fed_emp",
+    )
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        return dict(zip(keys, pool.map(lambda k: fetch_fred_series(FRED_SERIES_MAP[k], use_cache), keys)))
+
+
 def fetch_nfp_macro_features(
-    start_date: date, end_date: date, use_cache: bool = True
+    start_date: date,
+    end_date: date,
+    use_cache: bool = True,
+    use_first_print_vintages: bool = False,
 ) -> pd.DataFrame:
     """Fetch point-in-time macroeconomic dataset for NFP nowcasting between start and end dates."""
     dates = pd.date_range(start=start_date, end=end_date, freq="MS").date
     if len(dates) == 0:
         return pd.DataFrame()
 
-    payems = fetch_fred_series(FRED_SERIES_MAP["total_nonfarm"], use_cache)
-    usgood = fetch_fred_series(FRED_SERIES_MAP["goods_producing"], use_cache)
-    ces08 = fetch_fred_series(FRED_SERIES_MAP["private_services"], use_cache)
-    usgovt = fetch_fred_series(FRED_SERIES_MAP["government"], use_cache)
-    claims_s = fetch_fred_series(FRED_SERIES_MAP["initial_claims"], use_cache)
-    adp = fetch_fred_series(FRED_SERIES_MAP["adp_payrolls"], use_cache)
-    t10yie = fetch_fred_series(FRED_SERIES_MAP["breakeven_10y"], use_cache)
-    jolts = fetch_fred_series(FRED_SERIES_MAP["job_openings"], use_cache)
-    unemp = fetch_fred_series(FRED_SERIES_MAP["unemployed"], use_cache)
-    biz = fetch_fred_series(FRED_SERIES_MAP["business_apps"], use_cache)
-    cpi = fetch_fred_series(FRED_SERIES_MAP["cpi_core"], use_cache)
-    ppi = fetch_fred_series(FRED_SERIES_MAP["ppi"], use_cache)
-    philly = fetch_fred_series(FRED_SERIES_MAP["philly_fed_emp"], use_cache)
+    fetched = _fetch_all_raw_series(use_cache)
+    if use_first_print_vintages:
+        payems = fetch_alfred_first_prints(FRED_SERIES_MAP["total_nonfarm"], dates, use_cache=use_cache)
+        usgood = fetch_alfred_first_prints(FRED_SERIES_MAP["goods_producing"], dates, use_cache=use_cache)
+        ces08 = fetch_alfred_first_prints(FRED_SERIES_MAP["private_services"], dates, use_cache=use_cache)
+        usgovt = fetch_alfred_first_prints(FRED_SERIES_MAP["government"], dates, use_cache=use_cache)
+    else:
+        payems, usgood = fetched["total_nonfarm"], fetched["goods_producing"]
+        ces08, usgovt = fetched["private_services"], fetched["government"]
 
+    adp_sa = compute_causal_seasonal_adjusted_diff(fetched["adp_payrolls"])
     records: List[Dict[str, Any]] = []
     for m_date in dates:
-        c_df = align_jobless_claims_to_ref_week(m_date, claims_s)
+        c_df = align_jobless_claims_to_ref_week(m_date, fetched["initial_claims"])
         rec = _build_nfp_record(
-            m_date, c_df, payems, usgood, ces08, usgovt, adp, t10yie, jolts, unemp, biz, cpi, ppi, philly
+            m_date, c_df, payems, usgood, ces08, usgovt, adp_sa,
+            fetched["breakeven_10y"], fetched["job_openings"], fetched["unemployed"],
+            fetched["business_apps"], fetched["cpi_core"], fetched["ppi"],
+            fetched["philly_fed_emp"], actuals_are_diffs=use_first_print_vintages,
         )
         records.append(rec.to_dict())
 

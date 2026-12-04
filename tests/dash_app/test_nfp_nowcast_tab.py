@@ -87,6 +87,8 @@ def test_nfp_nowcast_layout_components():
         "nfp-status-alert",
         "nfp-regime-select",
         "nfp-force-refresh-check",
+        "nfp-alfred-vintage-check",
+        "nfp-shock-override",
         "nfp-release-banner",
         "nfp-model-matrix-table",
         "nfp-inputs-telemetry-table",
@@ -376,3 +378,25 @@ def test_pipeline_forecasts_first_unreleased_month_and_pit_linkage():
     ):
         linkage = _compute_inflation_linkage(sample_df, as_of_ts=pd.Timestamp("2026-11-01"))
     assert linkage.beveridge_ratio_vu == pytest.approx(7500.0 / 7000.0)
+
+
+def test_alfred_vintage_toggle_and_exogenous_shock_override():
+    """Verify ALFRED first-print flag forwards to fetcher and shock override shifts nowcast 1-for-1."""
+    sample_df = _sample_macro_frame(n_months=66, all_none_consensus=False)
+    sample_df["wages_mom"] = 0.45
+
+    with patch(
+        "src.dash_app.tabs.nfp_nowcast_tab.fetch_nfp_macro_features",
+        return_value=sample_df,
+    ) as mock_feat:
+        base_out = update_nfp_nowcast(1, "ensemble", "post_covid", [], None, [], None)
+        shock_out = update_nfp_nowcast(1, "ensemble", "post_covid", [], None, ["alfred"], -40.0)
+
+    assert mock_feat.call_args.kwargs.get("use_first_print_vintages") is True
+    assert "ALFRED" in str(shock_out[1])
+
+    m_base = re.search(r"([+-]?\d+(?:\.\d+)?)k", str(base_out[2]))
+    m_shock = re.search(r"([+-]?\d+(?:\.\d+)?)k", str(shock_out[2]))
+    assert m_base is not None and m_shock is not None
+    assert float(m_shock.group(1)) == pytest.approx(float(m_base.group(1)) - 40.0, abs=0.2)
+    assert "Strike / Weather / Gov Shock" in str(shock_out[6].to_dict())

@@ -24,6 +24,8 @@ from src.data.macro_nfp_fetcher import (
     align_jobless_claims_to_ref_week,
     fetch_nfp_macro_features,
     compute_beveridge_ratio,
+    compute_causal_seasonal_adjusted_diff,
+    fetch_alfred_first_prints,
 )
 
 
@@ -267,3 +269,67 @@ def test_pit_breakeven_excludes_release_day_and_biz_apps_uses_prior_month():
 
     # Dec 2026 prior_m is 2026-11-01 (unavailable) -> must be NaN, not copied from Oct
     assert pd.isna(df.loc["2026-12-01", "census_business_apps"])
+
+
+def test_adp_scaling_small_change_no_1000x_bug():
+    """Verify ADPMNUSNERSA small diffs (e.g. -1,000 persons = -1.0k) are scaled by level, not diff magnitude."""
+    idx = pd.to_datetime(["2025-04-01", "2025-05-01", "2025-06-01"])
+    adp_persons = pd.Series([131939000.0, 131915000.0, 131914000.0], index=idx)
+    sa_s = compute_causal_seasonal_adjusted_diff(adp_persons)
+    assert sa_s.loc[pd.Timestamp("2025-05-01")] == pytest.approx(-24.0, abs=1e-6)
+    assert sa_s.loc[pd.Timestamp("2025-06-01")] == pytest.approx(-1.0, abs=1e-6)
+
+
+def test_causal_seasonal_adjustment_adp_no_lookahead():
+    """Verify causal seasonal adjustment removes November seasonal spikes strictly using prior years."""
+    dates = pd.date_range("2020-01-01", "2025-12-01", freq="MS")
+    diffs = np.array([250.0 if d.month == 11 else 50.0 for d in dates])
+    levels = 120000000.0 + np.cumsum(diffs) * 1000.0
+    s1 = pd.Series(levels, index=dates)
+
+    # Modify future Year 2025 strongly; 2024 and earlier must remain identical
+    s2 = s1.copy()
+    s2.loc["2025-01-01":] += 5000000.0
+
+    sa1 = compute_causal_seasonal_adjusted_diff(s1)
+    sa2 = compute_causal_seasonal_adjusted_diff(s2)
+
+    np.testing.assert_allclose(sa1.loc[:"2024-12-01"].values, sa2.loc[:"2024-12-01"].values, atol=1e-6)
+    # By Nov 2024 (4 prior Novembers: +250k vs ~67k overall), SA removes ~+183k seasonal premium
+    assert sa1.loc[pd.Timestamp("2024-11-01")] < 100.0
+
+
+def test_alfred_first_print_vintages_and_caching(tmp_path):
+    """Verify ALFRED unrevised first-print extraction ignores later benchmark revisions and caches cleanly."""
+    class _FakeResp:
+        def __init__(self, text: str) -> None:
+            self.text = text
+            self.status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+    def _fake_get(url: str, **kwargs):
+        if "vintage_date=2026-10-02" in url:
+            return _FakeResp("observation_date,PAYEMS_20261002\n2026-08-01,159000\n2026-09-01,159060\n")
+        if "vintage_date=2026-11-06" in url:
+            # Simulates Sept revised down to 159003 in Nov vintage, while Oct first print is 159168 (+165k)
+            return _FakeResp("observation_date,PAYEMS_20261106\n2026-08-01,159000\n2026-09-01,159003\n2026-10-01,159168\n")
+        return _FakeResp("observation_date,PAYEMS\n")
+
+    cache_file = tmp_path / "alfred_PAYEMS_first_prints.parquet"
+    with (
+        patch("src.data.macro_nfp_fetcher._get_alfred_cache_path", return_value=cache_file),
+        patch("src.data.macro_nfp_fetcher.requests.get", side_effect=_fake_get) as mock_get,
+    ):
+        res = fetch_alfred_first_prints("PAYEMS", [date(2026, 9, 1), date(2026, 10, 1), date(2099, 1, 1)], use_cache=True)
+        assert res.loc[pd.Timestamp("2026-09-01")] == pytest.approx(60.0)
+        assert res.loc[pd.Timestamp("2026-10-01")] == pytest.approx(165.0)
+        assert pd.Timestamp("2099-01-01") not in res.index
+        assert mock_get.call_count == 2
+
+        # Second call hits local parquet cache without making any HTTP calls
+        res_cached = fetch_alfred_first_prints("PAYEMS", [date(2026, 9, 1), date(2026, 10, 1)], use_cache=True)
+        assert res_cached.loc[pd.Timestamp("2026-09-01")] == pytest.approx(60.0)
+        assert mock_get.call_count == 2
+
