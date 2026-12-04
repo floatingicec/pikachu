@@ -264,9 +264,44 @@ class FXForwardPricer:
 
     @staticmethod
     def _to_date(val: dt.date | str) -> dt.date:
-        if isinstance(val, dt.date):
+        if isinstance(val, dt.date) and not isinstance(val, dt.datetime):
             return val
+        if isinstance(val, dt.datetime):
+            return val.date()
         return dt.date.fromisoformat(str(val)[:10])
+
+    @classmethod
+    def _resolve_turn_accrual_date(cls, turn: dict[str, Any], fallback: dt.date) -> dt.date:
+        """Return the settlement date on which a discrete turn accrues (``turn_end`` when spanning an interval)."""
+        if turn.get("turn_end") is not None:
+            t_end = cls._to_date(turn["turn_end"])
+            t_start_raw = turn.get("turn_start")
+            t_start = cls._to_date(t_start_raw) if t_start_raw is not None else None
+            if t_start is None or t_end > t_start:
+                return t_end
+        raw = turn.get("turn_date") or turn.get("turn_start") or fallback
+        return cls._to_date(raw)
+
+    @classmethod
+    def _resolve_turn_jump_points(
+        cls,
+        turn: dict[str, Any],
+        spot: float,
+        pair: str,
+        day_count_basis: float | None = None,
+    ) -> float:
+        """Resolve a turn record's jump impact in forward pips from points or annualized bps."""
+        if turn.get("jump_points") is not None:
+            return float(turn["jump_points"])
+        if turn.get("jump_rate_bps") is not None:
+            return cls.turn_jump_to_points(
+                spot=spot,
+                jump_rate_bps=float(turn["jump_rate_bps"]),
+                pair=pair,
+                turn_days=turn.get("turn_days", 5),
+                day_count_basis=day_count_basis,
+            )
+        return 0.0
 
     @classmethod
     def interpolate_broken_date_points(
@@ -322,10 +357,20 @@ class FXForwardPricer:
 
         if turns is None:
             try:
-                from src.strategies.turn_detector import get_turns_in_interval
-                turns = get_turns_in_interval(t1, t2, pair=pair)
+                from src.pricing.turn_predictor import TurnPredictor
+                turns = TurnPredictor.resolve_turns(
+                    pair=pair,
+                    start_date=t1,
+                    end_date=t2,
+                    spot=spot,
+                    day_count_basis=day_count_basis,
+                )
             except Exception:
-                turns = []
+                try:
+                    from src.strategies.turn_detector import get_turns_in_interval
+                    turns = get_turns_in_interval(t1, t2, pair=pair)
+                except Exception:
+                    turns = []
 
         # Process straddling turns
         straddling_turns: list[dict[str, Any]] = []
@@ -334,22 +379,11 @@ class FXForwardPricer:
         j_accrued = 0.0
 
         for turn in turns:
-            turn_d = cls._to_date(turn.get("turn_date"))
+            turn_d = cls._resolve_turn_accrual_date(turn, t1)
             if t1 < turn_d <= t2:
-                # Compute jump points for this turn
-                if "jump_points" in turn:
-                    jk = float(turn["jump_points"])
-                elif "jump_rate_bps" in turn:
-                    t_days = turn.get("turn_days", 5)
-                    jk = cls.turn_jump_to_points(
-                        spot=spot,
-                        jump_rate_bps=float(turn["jump_rate_bps"]),
-                        pair=pair,
-                        turn_days=t_days,
-                        day_count_basis=day_count_basis,
-                    )
-                else:
-                    jk = 0.0
+                jk = cls._resolve_turn_jump_points(
+                    turn, spot=spot, pair=pair, day_count_basis=day_count_basis
+                )
 
                 turn_record = {**turn, "turn_date": turn_d, "jump_points_calc": jk}
                 straddling_turns.append(turn_record)
@@ -665,13 +699,15 @@ class FXForwardPricer:
         applied_turns = []
         if turns is not None:
             for turn in turns:
-                td = cls._to_date(turn.get("turn_date", t1))
+                td = cls._resolve_turn_accrual_date(turn, t1)
                 if t1 < td <= t2:
-                    jk = float(turn.get("jump_points", 0.0))
+                    jk = cls._resolve_turn_jump_points(
+                        turn, spot=spot, pair=pair, day_count_basis=basis
+                    )
                     total_turn_jump += jk
                     if td <= t:
                         accrued_turn_jump += jk
-                        applied_turns.append(turn)
+                        applied_turns.append({**turn, "turn_date": td, "jump_points_calc": jk})
 
         # Solve initial slope m_0
         m0 = ((far_points - near_points) - total_turn_jump - sum_delta_m_x_rem) / float(total_days)
@@ -741,6 +777,13 @@ class FXForwardPricer:
         base_meetings = [m for m in meetings if m.get("leg") == "base"]
         quote_meetings = [m for m in meetings if m.get("leg") == "quote"]
 
+        # Map explicit turns by accrual settlement date when provided
+        turns_by_date: dict[dt.date, list[dict[str, Any]]] = {}
+        if turns:
+            for tr in turns:
+                td = cls._resolve_turn_accrual_date(tr, t0)
+                turns_by_date.setdefault(td, []).append(tr)
+
         results = []
         cumulative_points = 0.0
 
@@ -754,19 +797,32 @@ class FXForwardPricer:
             r_base_inst = res_base["instantaneous_rate"]
             r_quote_inst = res_quote["instantaneous_rate"]
 
-            # Daily incremental slope
+            # Daily incremental slope (pure OIS carry slope)
             daily_slope = spot * ((r_quote_inst - r_base_inst) / basis) * scale
+
+            # Discrete turn jump landing on cur_date (for d >= 1)
+            turn_jump_today = 0.0
+            if d > 0 and cur_date in turns_by_date:
+                turn_jump_today = sum(
+                    cls._resolve_turn_jump_points(tr, spot=spot, pair=pair, day_count_basis=basis)
+                    for tr in turns_by_date[cur_date]
+                )
 
             # 1W forward points starting at cur_date
             res_1w_base = cls.ois_meeting_step_rate(cur_date, cur_date + dt.timedelta(days=7), r_base_inst, base_meetings, day_count_basis=basis)
             res_1w_quote = cls.ois_meeting_step_rate(cur_date, cur_date + dt.timedelta(days=7), r_quote_inst, quote_meetings, day_count_basis=basis)
-            fwd_1w_points = spot * (((res_1w_quote["ois_rate"] - res_1w_base["ois_rate"]) * 7.0) / basis) * scale
+            turn_jump_1w = sum(
+                cls._resolve_turn_jump_points(tr, spot=spot, pair=pair, day_count_basis=basis)
+                for offset in range(1, 8)
+                for tr in turns_by_date.get(cur_date + dt.timedelta(days=offset), [])
+            )
+            fwd_1w_points = spot * (((res_1w_quote["ois_rate"] - res_1w_base["ois_rate"]) * 7.0) / basis) * scale + turn_jump_1w
 
-            # Cumulative CIP forward points
+            # Cumulative CIP forward points + discrete turn jumps
             if d == 0:
                 cumulative_points = 0.0
             else:
-                cumulative_points += daily_slope
+                cumulative_points += daily_slope + turn_jump_today
 
             outright = cls.points_to_outright(spot, cumulative_points, pair)
 
@@ -779,6 +835,8 @@ class FXForwardPricer:
                 "days": d,
                 "forward_points": float(round(cumulative_points, 4)),
                 "daily_slope": float(round(daily_slope, 5)),
+                "turn_jump_points": float(round(turn_jump_today, 5)),
+                "effective_daily_slope": float(round(daily_slope + turn_jump_today, 5)),
                 "fwd_1w_points": float(round(fwd_1w_points, 4)),
                 "outright": float(round(outright, 6)),
                 "base_ois_rate": float(round(res_base["ois_rate"] * 100.0, 4)),
@@ -831,14 +889,24 @@ class FXForwardPricer:
         # 2. Resolve calendar turns
         if turns is None:
             try:
-                from src.strategies.turn_detector import get_turns_in_interval
-                turns = get_turns_in_interval(
-                    t0, end_date + dt.timedelta(days=7), pair=pair
+                from src.pricing.turn_predictor import TurnPredictor
+                turns = TurnPredictor.resolve_turns(
+                    pair=pair,
+                    start_date=t0,
+                    end_date=end_date + dt.timedelta(days=7),
+                    spot=spot,
+                    day_count_basis=basis,
                 )
             except Exception:
-                turns = []
+                try:
+                    from src.strategies.turn_detector import get_turns_in_interval
+                    turns = get_turns_in_interval(
+                        t0, end_date + dt.timedelta(days=7), pair=pair
+                    )
+                except Exception:
+                    turns = []
 
-        turn_map = {cls._to_date(t.get("turn_date")): t for t in turns}
+        turn_map = {cls._resolve_turn_accrual_date(t, t0): t for t in turns}
 
         # Standard milestone labels
         tenor_milestones = {
@@ -914,6 +982,12 @@ class FXForwardPricer:
 
                 implied_carry = (daily_slope / (spot * scale)) * basis * 100.0
 
+                turn_jump_today = (
+                    cls._resolve_turn_jump_points(turn_entry, spot=spot, pair=pair, day_count_basis=basis)
+                    if (d > 0 and turn_entry)
+                    else 0.0
+                )
+
                 ladder.append({
                     "date": cur_date,
                     "days": d,
@@ -921,6 +995,7 @@ class FXForwardPricer:
                     "forward_points": float(round(pts, 4)),
                     "outright": float(round(outright, 6)),
                     "daily_slope": float(round(daily_slope, 4)),
+                    "turn_jump_points": float(round(turn_jump_today, 4)),
                     "implied_carry_pct": float(round(implied_carry, 3)),
                     "turn_type": turn_type,
                     "cb_meeting": cb_meeting,
@@ -948,7 +1023,8 @@ class FXForwardPricer:
                 cur_date = item["date"]
                 pts = item["forward_points"]
                 outright = item["outright"]
-                daily_slope = item["daily_slope"]
+                daily_slope = item.get("effective_daily_slope", item["daily_slope"])
+                turn_jump_today = float(item.get("turn_jump_points", 0.0))
 
                 turn_entry = turn_map.get(cur_date)
                 turn_type = str(turn_entry.get("turn_type", "")) if turn_entry else ""
@@ -975,6 +1051,7 @@ class FXForwardPricer:
                     "forward_points": float(round(pts, 4)),
                     "outright": float(round(outright, 6)),
                     "daily_slope": float(round(daily_slope, 4)),
+                    "turn_jump_points": float(round(turn_jump_today, 4)),
                     "implied_carry_pct": float(round(implied_carry, 3)),
                     "turn_type": turn_type,
                     "cb_meeting": cb_meeting,

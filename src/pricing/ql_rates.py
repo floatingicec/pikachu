@@ -79,33 +79,52 @@ class ql_rates:
         raise TypeError(f"Cannot convert {type(d)} to ql.Date")
 
     @staticmethod
+    def _parse_tenor_period(tenor_str: Any) -> Any:
+        if not isinstance(tenor_str, str):
+            return tenor_str
+        s = tenor_str.strip().upper()
+        special = {
+            "ON": ql.Period(1, ql.Days),
+            "TN": ql.Period(2, ql.Days),
+            "SN": ql.Period(3, ql.Days),
+        }
+        if s in special:
+            return special[s]
+        return ql.Period(s)
+
+    @staticmethod
     def create_ois_curve(swaps_dict: Dict[str, float], val_date: Optional[Any] = None, benchmark: str = 'SOFR', day_counter: Optional[Any] = None):
         """
         Creates a Piecewise curve from a dictionary of tenor:rate.
-        benchmark: 'SOFR', 'EONIA', 'FED_FUNDS'
+        benchmark: 'SOFR', 'EONIA', 'FED_FUNDS', 'HIBOR', 'CNY NDIRS', etc.
         """
         if not swaps_dict:
             raise ValueError("swaps_dict must contain at least one valid tenor:rate pair")
 
         ql_val_date = ql_rates._to_ql_date(val_date)
         ql.Settings.instance().evaluationDate = ql_val_date
-        
+
+        b_upper = str(benchmark or 'SOFR').strip().upper()
         if day_counter is None:
-            day_counter = ql.Actual360()
-            
+            act365_benchmarks = {
+                "HIBOR", "SONIA", "TONA", "SORA", "CNY NDIRS",
+                "BBSW", "KRW CD", "TAIBOR", "THORA", "KLIBOR", "INR MIBOR",
+            }
+            day_counter = ql.Actual365Fixed() if b_upper in act365_benchmarks else ql.Actual360()
+
         yts_handle = ql.RelinkableYieldTermStructureHandle()
-        if benchmark.upper() == 'SOFR':
+        if b_upper == 'SOFR':
             index = ql.OvernightIndex("SOFR", 0, ql.USDCurrency(), ql.UnitedStates(ql.UnitedStates.Settlement), day_counter, yts_handle)
-        elif benchmark.upper() == 'EONIA':
+        elif b_upper == 'EONIA':
             index = ql.Eonia(yts_handle)
-        elif benchmark.upper() == 'FED_FUNDS':
+        elif b_upper == 'FED_FUNDS':
             index = ql.FedFunds(yts_handle)
         else:
-            index = ql.OvernightIndex(benchmark, 0, ql.USDCurrency(), ql.UnitedStates(ql.UnitedStates.Settlement), day_counter, yts_handle)
+            index = ql.OvernightIndex(str(benchmark), 0, ql.USDCurrency(), ql.UnitedStates(ql.UnitedStates.Settlement), day_counter, yts_handle)
 
         helpers = []
         for tenor_str, rate in swaps_dict.items():
-            tenor = ql.Period(tenor_str) if isinstance(tenor_str, str) else tenor_str
+            tenor = ql_rates._parse_tenor_period(tenor_str)
             r = rate / 100.0
             helpers.append(ql.OISRateHelper(2, tenor, ql.QuoteHandle(ql.SimpleQuote(r)), index))
 

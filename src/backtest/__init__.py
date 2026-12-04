@@ -31,7 +31,11 @@ __all__ = [
     "ParameterOptimizer",
     "GridSearch",
     "WalkForwardAnalysis",
+    "PurgedWalkForwardAnalysis",
+    "run_walk_forward_backtest",
     "RandomSearch",
+    "analyze_parameter_sensitivity",
+    "bootstrap_performance_ci",
     "BacktestVisualizer",
     "plot_optimization_results",
     "create_backtest_report",
@@ -65,7 +69,11 @@ _LAZY_EXPORTS = {
     "ParameterOptimizer": (".optimization", "ParameterOptimizer"),
     "GridSearch": (".optimization", "GridSearch"),
     "WalkForwardAnalysis": (".optimization", "WalkForwardAnalysis"),
+    "PurgedWalkForwardAnalysis": (".optimization", "PurgedWalkForwardAnalysis"),
+    "run_walk_forward_backtest": (".optimization", "run_walk_forward_backtest"),
     "RandomSearch": (".optimization", "RandomSearch"),
+    "analyze_parameter_sensitivity": (".validation", "analyze_parameter_sensitivity"),
+    "bootstrap_performance_ci": (".validation", "bootstrap_performance_ci"),
     "BacktestVisualizer": (".visualization", "BacktestVisualizer"),
     "plot_optimization_results": (".visualization", "plot_optimization_results"),
     "create_backtest_report": (".visualization", "create_backtest_report"),
@@ -90,4 +98,3 @@ def __getattr__(name):
 
 def __dir__():
     return sorted(set(globals()) | set(__all__))
-

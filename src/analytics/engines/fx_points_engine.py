@@ -148,7 +148,10 @@ class FXPointsEngine:
         for tenor in all_tenors:
             df_t = scanner.compute_roll_monitor(roll_tenor=roll_tenor, target_tenor=tenor, lookback_days=lookback_days)
             if df_t is not None and not df_t.empty:
-                df_c = df_t[df_t['Maturity Date'] <= datetime.now()]
+                if 'Is Complete' in df_t.columns:
+                    df_c = df_t[df_t['Is Complete']]
+                else:
+                    df_c = df_t[df_t['Maturity Date'] <= datetime.now()]
                 if not df_c.empty:
                     last = df_c.iloc[-1]
                     rows.append({
@@ -622,4 +625,940 @@ class FXPointsEngine:
             "turns_count": int(df_ladder["is_turn"].sum()),
             "meetings_count": int(df_ladder["is_meeting"].sum()),
             "events_flagged": int((df_ladder["is_turn"] | df_ladder["is_meeting"]).sum()),
+        }
+
+    # ------------------------------------------------------------------
+    # Turn Curve Analyzer & Asia-Close Realized-Points Verification
+    # ------------------------------------------------------------------
+
+    _DEFAULT_ASIA_PAIRS: tuple[str, ...] = (
+        "USDJPY",
+        "USDCNH",
+        "USDCNY",
+        "USDSGD",
+        "USDHKD",
+        "USDKRW",
+        "USDTWD",
+        "USDINR",
+        "USDTHB",
+        "USDIDR",
+        "USDMYR",
+        "USDPHP",
+    )
+
+    def get_turn_analysis(
+        self,
+        pair: str,
+        days_lookahead: int = 180,
+        val_date: dt.date | str | None = None,
+        broken_date: dt.date | str | None = None,
+        schedule_mode: str = "calendar",
+        turn_overrides: dict[str, Any] | list[dict[str, Any]] | None = None,
+        overrides_path: str | None = None,
+        turn_profile: str | None = None,
+    ) -> dict[str, Any]:
+        """
+        Resolve forward curve pillars, market-specific turns, historical turn analogs,
+        daily turn-adjusted points ladder, and broken-date pricing for ``pair``.
+        """
+        from src.pricing.turn_predictor import TurnPredictor
+        from src.strategies.turn_detector import _clean_pair_code, get_standard_pillar_dates
+
+        clean_pair = _clean_pair_code(pair or "USDJPY")
+        v_dt = FXForwardPricer._to_date(val_date) if val_date else dt.date.today()
+        end_dt = v_dt + dt.timedelta(days=max(1, int(days_lookahead)))
+
+        spot = None
+        data_source = "fallback"
+        pillar_dates: list[dt.date] | None = None
+        pillar_points: list[float] | None = None
+
+        try:
+            scanner = ForwardScanner(ccy_pair=clean_pair)
+            df_fwd = scanner.run_analysis()
+            if getattr(scanner, "spot", None):
+                spot = float(scanner.spot)
+            data_source = getattr(scanner, "data_source", "unknown")
+            if df_fwd is not None and not df_fwd.empty:
+                tenors = [str(idx).replace("*", "") for idx in df_fwd.index]
+                dt_map = get_standard_pillar_dates(v_dt, clean_pair, tenors=["Spot"] + tenors)
+                by_date: dict[dt.date, float] = {}
+                for idx_raw, t_clean in zip(df_fwd.index, tenors):
+                    if t_clean in dt_map and pd.notna(df_fwd.loc[idx_raw, "Points"]):
+                        by_date[dt_map[t_clean]] = float(df_fwd.loc[idx_raw, "Points"])
+                if "Spot" in dt_map:
+                    by_date[dt_map["Spot"]] = 0.0
+                if len(by_date) >= 2:
+                    sorted_items = sorted(by_date.items(), key=lambda kv: kv[0])
+                    pillar_dates = [k for k, _ in sorted_items]
+                    pillar_points = [v for _, v in sorted_items]
+        except Exception as exc:
+            logger.warning("Could not load ForwardScanner pillars for %s: %s", clean_pair, exc)
+
+        if spot is None or spot <= 0:
+            spot = 1.0
+
+        resolved_turns = TurnPredictor.resolve_turns(
+            pair=clean_pair,
+            start_date=v_dt,
+            end_date=end_dt,
+            spot=spot,
+            turn_overrides=turn_overrides,
+            overrides_path=overrides_path,
+            turn_profile=turn_profile,
+        )
+        analogs = TurnPredictor.measure_historical_turns(clean_pair, ref_date=v_dt)
+
+        df_turns = pd.DataFrame(
+            [
+                {
+                    "Turn Date": str(t.get("turn_date", "")),
+                    "Turn Start": str(t.get("turn_start", "")),
+                    "Turn End": str(t.get("turn_end", "")),
+                    "Signature": t.get("signature", ""),
+                    "Turn Type": t.get("turn_type", ""),
+                    "Driver": t.get("turn_driver", ""),
+                    "Accrual Days": t.get("accrual_days", 1),
+                    "Turn Days": t.get("turn_days", 1),
+                    "Jump (bps)": t.get("jump_rate_bps", 0.0),
+                    "Jump (pips)": t.get("jump_points", 0.0),
+                    "Source": t.get("source", ""),
+                    "Obs": t.get("n_obs", 0),
+                    "Note": t.get("note", ""),
+                }
+                for t in resolved_turns
+            ]
+        )
+
+        df_analogs = pd.DataFrame(analogs)
+
+        ladder_res = self.get_daily_points_ladder(
+            pair=clean_pair,
+            spot=spot,
+            days_lookahead=int(days_lookahead),
+            val_date=v_dt,
+            pillar_dates=pillar_dates,
+            pillar_points=pillar_points,
+            turns=resolved_turns,
+        )
+        df_ladder = ladder_res.get("df_ladder", pd.DataFrame())
+        fig_ladder = ladder_res.get("fig_ladder")
+
+        # Broken-date comparison against resolved pillars
+        target_broken = (
+            FXForwardPricer._to_date(broken_date)
+            if broken_date
+            else (
+                FXForwardPricer._to_date(resolved_turns[0]["turn_end"])
+                if resolved_turns
+                else v_dt + dt.timedelta(days=30)
+            )
+        )
+        broken_res: dict[str, Any] = {}
+        if pillar_dates and pillar_points and len(pillar_dates) >= 2:
+            curve_pts = FXForwardPricer.turn_adjusted_forward_curve(
+                grid_dates=[target_broken],
+                pillar_dates=pillar_dates,
+                pillar_points=pillar_points,
+                spot=spot,
+                pair=clean_pair,
+                turns=resolved_turns,
+            )
+            if curve_pts:
+                broken_res = dict(curve_pts[0])
+                broken_res["broken_date"] = str(broken_res.get("broken_date", target_broken))
+                broken_res["mode"] = schedule_mode
+        elif not df_ladder.empty:
+            match_rows = df_ladder[df_ladder["date"] == target_broken]
+            if match_rows.empty:
+                match_rows = df_ladder.tail(1)
+            row_b = match_rows.iloc[0]
+            broken_res = {
+                "broken_date": str(row_b["date"]),
+                "broken_points": float(row_b["forward_points"]),
+                "broken_outright": float(row_b["outright"]),
+                "naive_points": float(row_b["forward_points"]),
+                "turn_adjustment": float(row_b.get("turn_jump_points", 0.0)),
+                "mode": schedule_mode,
+            }
+
+        fig_turns = go.Figure()
+        if not df_turns.empty:
+            colors = [
+                "#00c853" if float(v) >= 0 else "#ff1744"
+                for v in df_turns["Jump (bps)"]
+            ]
+            fig_turns.add_trace(
+                go.Bar(
+                    x=[f"{r['Turn Start']} ({r['Signature']})" for _, r in df_turns.iterrows()],
+                    y=df_turns["Jump (bps)"],
+                    marker_color=colors,
+                    text=[f"{float(v):+.1f} bps" for v in df_turns["Jump (bps)"]],
+                    textposition="outside",
+                )
+            )
+        fig_turns.update_layout(
+            title=f"{clean_pair} Expected Calendar Turn Premiums (Annualized bps)",
+            xaxis_title="Turn Window",
+            yaxis_title="Turn Jump (bps)",
+            height=340,
+            template="plotly_white",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+        )
+        fig_turns.add_hline(y=0, line_dash="dot", line_color="grey")
+
+        return {
+            "success": True,
+            "pair": clean_pair,
+            "spot": spot,
+            "val_date": str(v_dt),
+            "data_source": data_source,
+            "schedule_mode": schedule_mode,
+            "turn_count": len(df_turns),
+            "analog_count": len(df_analogs),
+            "df_turns": df_turns,
+            "df_analogs": df_analogs,
+            "df_ladder": df_ladder,
+            "fig_ladder": fig_ladder,
+            "fig_turns": fig_turns,
+            "broken_res": broken_res,
+        }
+
+    @staticmethod
+    def _compute_realized_roll_windows(
+        pair: str,
+        target_series: pd.Series,
+        roll_series: pd.Series,
+        spot_val: float,
+        target_tenor: str,
+    ) -> tuple[pd.DataFrame, dt.date | None]:
+        """Compare quoted target-tenor points vs full-window compounded roll-tenor points."""
+        import re as _re
+        from pandas.tseries.offsets import BDay
+
+        s_tgt = pd.to_numeric(target_series, errors="coerce").dropna().sort_index()
+        s_roll = pd.to_numeric(roll_series, errors="coerce").dropna().sort_index()
+        if s_tgt.empty or s_roll.empty:
+            return pd.DataFrame(), None
+
+        tgt_df = s_tgt.to_frame(name="quoted_pts")
+        tgt_df.index = pd.to_datetime(tgt_df.index)
+        tgt_df["spot_date"] = pd.to_datetime((tgt_df.index + BDay(2)).date)
+
+        match = _re.match(r"(\d+)([WMY])", str(target_tenor).upper().strip())
+
+        def _add_t(d: pd.Timestamp) -> pd.Timestamp:
+            if not match:
+                return d + BDay(1)
+            val, unit = int(match.group(1)), match.group(2)
+            if unit == "W":
+                nd = d + pd.Timedelta(days=val * 7)
+            elif unit == "M":
+                nd = d + pd.DateOffset(months=val)
+            else:
+                nd = d + pd.DateOffset(years=val)
+            if nd.weekday() >= 5:
+                nd = nd + BDay(1)
+            return nd
+
+        tgt_df["period_end"] = pd.to_datetime(tgt_df["spot_date"].apply(_add_t).dt.date)
+        tgt_df["actual_days"] = (tgt_df["period_end"] - tgt_df["spot_date"]).dt.days
+        tgt_df = tgt_df[tgt_df["actual_days"] > 0]
+
+        roll_df = s_roll.to_frame(name="roll_pts")
+        roll_df.index = pd.to_datetime(roll_df.index)
+        roll_df["tom_date"] = pd.to_datetime((roll_df.index + BDay(1)).date)
+        roll_df = roll_df.sort_index().drop_duplicates(subset=["tom_date"], keep="first").sort_values("tom_date")
+        roll_df["cum_pts"] = roll_df["roll_pts"].cumsum()
+        roll_df["cum_rolls"] = 1
+        roll_df["cum_rolls"] = roll_df["cum_rolls"].cumsum()
+
+        spot_match = pd.merge_asof(
+            tgt_df[["spot_date"]].sort_values("spot_date"),
+            roll_df[["tom_date", "cum_pts", "cum_rolls"]],
+            left_on="spot_date",
+            right_on="tom_date",
+            direction="backward",
+            allow_exact_matches=False,
+        ).fillna(0)
+        end_match = pd.merge_asof(
+            tgt_df[["period_end"]].sort_values("period_end"),
+            roll_df[["tom_date", "cum_pts", "cum_rolls"]],
+            left_on="period_end",
+            right_on="tom_date",
+            direction="backward",
+            allow_exact_matches=False,
+        ).fillna(0)
+
+        tgt_df = tgt_df.reset_index()
+        tgt_df = tgt_df.rename(columns={tgt_df.columns[0]: "Entry Date"})
+        spot_match = spot_match.rename(columns={"cum_pts": "start_pts", "cum_rolls": "start_rolls"}).drop_duplicates("spot_date")
+        end_match = end_match.rename(columns={"cum_pts": "end_pts", "cum_rolls": "end_rolls"}).drop_duplicates("period_end")
+
+        tgt_df = tgt_df.merge(spot_match[["spot_date", "start_pts", "start_rolls"]], on="spot_date", how="left")
+        tgt_df = tgt_df.merge(end_match[["period_end", "end_pts", "end_rolls"]], on="period_end", how="left")
+
+        tgt_df["Realized Pts"] = tgt_df["end_pts"] - tgt_df["start_pts"]
+        tgt_df["N Roll Obs"] = tgt_df["end_rolls"] - tgt_df["start_rolls"]
+        tgt_df = tgt_df[tgt_df["N Roll Obs"] > 0].copy()
+        if tgt_df.empty:
+            return pd.DataFrame(), None
+
+        scale = FXForwardPricer.pip_scale(pair)
+        max_tom = roll_df["tom_date"].max()
+        expected_rolls = (tgt_df["actual_days"] * (5.0 / 7.0)).clip(lower=1.0)
+        coverage = tgt_df["N Roll Obs"] / expected_rolls
+        tgt_df["Roll Coverage (%)"] = (coverage * 100.0).clip(upper=150.0).round(1)
+        tgt_df["Is Complete"] = (tgt_df["period_end"] <= max_tom) & (coverage >= 0.65)
+        tgt_df["Quoted Pts"] = tgt_df["quoted_pts"]
+        tgt_df["Quoted Prem (%)"] = (tgt_df["Quoted Pts"] / scale / spot_val) * (360.0 / tgt_df["actual_days"]) * 100.0
+        tgt_df["Realized Prem (%)"] = (tgt_df["Realized Pts"] / scale / spot_val) * (360.0 / tgt_df["actual_days"]) * 100.0
+        tgt_df["Diff (bps)"] = (tgt_df["Realized Prem (%)"] - tgt_df["Quoted Prem (%)"]).round(4) * 100.0
+        tgt_df["Roll Adv (pts)"] = (tgt_df["Quoted Pts"] - tgt_df["Realized Pts"]).round(4)
+
+        out = tgt_df[[
+            "Entry Date", "spot_date", "period_end", "actual_days", "N Roll Obs",
+            "Roll Coverage (%)", "Is Complete", "Quoted Pts", "Quoted Prem (%)",
+            "Realized Pts", "Realized Prem (%)", "Diff (bps)", "Roll Adv (pts)",
+        ]].rename(columns={"spot_date": "Spot Date", "period_end": "Maturity Date", "actual_days": "Days"})
+        return out.set_index("Entry Date").sort_index(), max_tom.date()
+
+    def _load_pair_pillar_history(
+        self,
+        pair: str,
+        lookback_days: int = 365,
+        roll_tenor: str = "TN",
+    ) -> dict[str, Any]:
+        """Load historical spot, multi-tenor forward pillars, and optional short-tenor rolls from canonical DB."""
+        from sqlalchemy import text
+        from src.data import dao
+        from src.strategies.fwdscanner import FWD_TICKER_PREFIX
+        from src.strategies.turn_detector import _clean_pair_code
+
+        clean_pair = _clean_pair_code(pair)
+        prefix = FWD_TICKER_PREFIX.get(clean_pair, clean_pair[3:6] if len(clean_pair) >= 6 else clean_pair)
+        end_dt = dt.date.today()
+        start_dt = end_dt - dt.timedelta(days=max(90, int(lookback_days) + 90))
+        scale = FXForwardPricer.pip_scale(clean_pair)
+
+        tenors = ("1W", "2W", "1M", "2M", "3M", "6M", "12M")
+        pillar_syms: dict[str, list[str]] = {
+            t: [f"{prefix}{t} Curncy", f"{prefix}+{t} Curncy"] for t in tenors
+        }
+        roll_syms = [f"{prefix}{roll_tenor} Curncy", f"{prefix}+{roll_tenor} Curncy"]
+        spot_sym = f"{clean_pair} Curncy"
+        all_syms = sorted(
+            {spot_sym, *roll_syms, *(sym for cands in pillar_syms.values() for sym in cands)}
+        )
+
+        close_cut_source = "daily_close_proxy"
+        asia_close_warning: str | None = (
+            "Canonical DB stores generic daily close_price snapshots without an explicit "
+            "Asia-close session cut tag (BGNT/CMPT/TKY); metrics reflect daily close proxy."
+        )
+
+        spot_s = pd.Series(dtype=float)
+        tn_s = pd.Series(dtype=float)
+        pillar_wide = pd.DataFrame()
+
+        try:
+            comps = dao._get_components()
+            eng = comps.query._canonical_store.engine
+            with eng.connect() as conn:
+                placeholders = ", ".join(f":s{i}" for i in range(len(all_syms)))
+                params: dict[str, Any] = {f"s{i}": sym for i, sym in enumerate(all_syms)}
+                params["start_dt"] = start_dt
+                params["end_dt"] = end_dt
+
+                # Check whether explicit Asia-close forward tickers exist
+                asia_cut_cnt = conn.execute(
+                    text(
+                        "SELECT COUNT(*) FROM daily_prices "
+                        "WHERE symbol REGEXP :pat AND symbol REGEXP '(BGNT|CMPT|TKY|T150)'"
+                    ),
+                    {"pat": f"^({prefix}|{clean_pair})"},
+                ).scalar() or 0
+                if int(asia_cut_cnt) > 0:
+                    close_cut_source = "explicit_asia_close"
+                    asia_close_warning = None
+
+                rows = conn.execute(
+                    text(
+                        f"SELECT symbol, trade_date, COALESCE(close_price, sett_price) AS px "
+                        f"FROM daily_prices WHERE symbol IN ({placeholders}) "
+                        f"AND trade_date BETWEEN :start_dt AND :end_dt "
+                        f"ORDER BY trade_date ASC"
+                    ),
+                    params,
+                ).fetchall()
+
+                wide_dp = pd.DataFrame()
+                if rows:
+                    df_dp = pd.DataFrame(rows, columns=["symbol", "trade_date", "px"])
+                    df_dp["px"] = pd.to_numeric(df_dp["px"], errors="coerce")
+                    df_dp = df_dp.dropna(subset=["px"])
+                    if not df_dp.empty:
+                        wide_dp = df_dp.pivot_table(
+                            index="trade_date", columns="symbol", values="px", aggfunc="last"
+                        )
+                        wide_dp.index = pd.to_datetime(wide_dp.index)
+                        wide_dp = wide_dp.sort_index()
+
+                if spot_sym in wide_dp.columns:
+                    spot_s = wide_dp[spot_sym].dropna()
+
+                for rsym in roll_syms:
+                    if rsym in wide_dp.columns and not wide_dp[rsym].dropna().empty:
+                        tn_s = wide_dp[rsym].dropna()
+                        break
+
+                p_cols: dict[str, pd.Series] = {}
+                for t in tenors:
+                    for cand in pillar_syms[t]:
+                        if cand in wide_dp.columns and not wide_dp[cand].dropna().empty:
+                            p_cols[t] = wide_dp[cand].dropna()
+                            break
+                if p_cols:
+                    pillar_wide = pd.DataFrame(p_cols).sort_index()
+
+                # Supplement/fallback from fx_forwards table if canonical 1W/1M/3M curve is incomplete
+                if not {"1W", "1M", "3M"}.issubset(pillar_wide.columns):
+                    fx_rows = conn.execute(
+                        text(
+                            "SELECT quote_date, tenor, fwd_points, outright "
+                            "FROM fx_forwards WHERE pair = :pair "
+                            "AND quote_date BETWEEN :start_dt AND :end_dt "
+                            "ORDER BY quote_date ASC"
+                        ),
+                        {"pair": clean_pair, "start_dt": start_dt, "end_dt": end_dt},
+                    ).fetchall()
+                    if not fx_rows:
+                        fx_rows = conn.execute(
+                            text(
+                                "SELECT quote_date, tenor, fwd_points, outright "
+                                "FROM fx_forwards WHERE pair = :pair "
+                                "ORDER BY quote_date DESC LIMIT 2000"
+                            ),
+                            {"pair": clean_pair},
+                        ).fetchall()
+                    if fx_rows:
+                        df_fx = pd.DataFrame(fx_rows, columns=["quote_date", "tenor", "fwd_points", "outright"])
+                        df_fx["fwd_points"] = pd.to_numeric(df_fx["fwd_points"], errors="coerce")
+                        df_fx["outright"] = pd.to_numeric(df_fx["outright"], errors="coerce")
+                        df_fx = df_fx.dropna(subset=["fwd_points", "outright"])
+                        if not df_fx.empty:
+                            df_fx["quote_date"] = pd.to_datetime(df_fx["quote_date"])
+                            df_fx["pips"] = df_fx["fwd_points"] * scale
+                            df_fx["spot_implied"] = df_fx["outright"] - df_fx["fwd_points"]
+                            fx_wide = df_fx.pivot_table(
+                                index="quote_date", columns="tenor", values="pips", aggfunc="last"
+                            ).sort_index()
+                            if spot_s.empty:
+                                spot_s = df_fx.groupby("quote_date")["spot_implied"].median().sort_index()
+                            for t in fx_wide.columns:
+                                if t not in pillar_wide.columns or len(fx_wide[t].dropna()) > len(pillar_wide[t].dropna()):
+                                    pillar_wide[t] = fx_wide[t]
+                            pillar_wide = pillar_wide.sort_index()
+        except Exception as exc:
+            logger.warning("Failed loading canonical pillar history for %s: %s", clean_pair, exc)
+
+        return {
+            "close_cut_source": close_cut_source,
+            "asia_close_warning": asia_close_warning,
+            "spot_series": spot_s,
+            "tn_series": tn_s,
+            "pillar_df": pillar_wide,
+        }
+
+    def evaluate_asia_close_realized_points(
+        self,
+        pair: str,
+        lookback_days: int = 365,
+        target_tenor: str = "1M",
+        roll_tenor: str = "TN",
+        close_cut: str = "ASIA_CLOSE",
+        asia_close_tn_series: pd.Series | None = None,
+        asia_close_pillar_df: pd.DataFrame | None = None,
+        spot_series: pd.Series | None = None,
+        turn_profile: str | None = None,
+    ) -> dict[str, Any]:
+        """
+        Evaluate turn-adjusted FX forward curves against realized points for Asian currencies:
+          1. Out-of-sample turn-jump prediction accuracy vs. realized TN/ON/SN excess turn points.
+          2. Full-window realized rolled short-tenor points vs. quoted outright tenor points.
+          3. Leave-one-tenor-out mid-tenor curve interpolation error (turn-adjusted vs naive linear).
+        """
+        from src.pricing.turn_predictor import TurnPredictor
+        from src.strategies.turn_detector import (
+            _clean_pair_code,
+            get_standard_pillar_dates,
+            get_turns_in_interval,
+        )
+
+        clean_pair = _clean_pair_code(pair)
+        db_bundle = self._load_pair_pillar_history(
+            clean_pair, lookback_days=lookback_days, roll_tenor=roll_tenor
+        )
+
+        has_explicit_caller = asia_close_tn_series is not None or asia_close_pillar_df is not None
+        close_cut_source = "explicit_asia_close" if has_explicit_caller else db_bundle["close_cut_source"]
+        asia_close_warning = None if has_explicit_caller else db_bundle["asia_close_warning"]
+
+        spot_s = spot_series if spot_series is not None else db_bundle["spot_series"]
+        tn_s = asia_close_tn_series if asia_close_tn_series is not None else db_bundle["tn_series"]
+        pillar_df = asia_close_pillar_df if asia_close_pillar_df is not None else db_bundle["pillar_df"]
+
+        latest_spot = float(pd.to_numeric(spot_s, errors="coerce").dropna().iloc[-1]) if spot_s is not None and not spot_s.dropna().empty else 1.0
+
+        # ── Metric 1: Out-of-sample Turn-Jump Attribution ───────────────
+        turn_eval_rows: list[dict[str, Any]] = []
+        turn_mae_pts = None
+        turn_mae_bps = None
+        turn_hit_rate = None
+
+        if tn_s is not None and not tn_s.dropna().empty:
+            ref_end = pd.to_datetime(tn_s.index).max().date() + dt.timedelta(days=5)
+            all_analogs = TurnPredictor.measure_historical_turns(
+                pair=clean_pair,
+                hist_tn=tn_s,
+                hist_spot=spot_s,
+                lookback_years=max(2, int(lookback_days / 365) + 1),
+                ref_date=ref_end,
+            )
+            all_analogs_sorted = sorted(all_analogs, key=lambda x: x["turn_start"])
+            for idx_a, analog in enumerate(all_analogs_sorted):
+                prior_analogs = [
+                    a for a in all_analogs_sorted[:idx_a]
+                    if a["turn_start"] < analog["turn_start"]
+                ]
+                pred = TurnPredictor.predict_turn(
+                    pair=clean_pair,
+                    turn=analog,
+                    spot=float(analog.get("spot") or latest_spot),
+                    historical_turns=prior_analogs,
+                    ref_date=analog["turn_start"],
+                )
+                pred_pts = float(pred["jump_points"])
+                real_pts = float(analog["jump_points"])
+                pred_bps = float(pred["jump_rate_bps"])
+                real_bps = float(analog["jump_rate_bps"])
+                same_dir = (pred_bps == 0 and real_bps == 0) or (pred_bps * real_bps > 0)
+                turn_eval_rows.append({
+                    "turn_date": analog["turn_date"],
+                    "turn_start": analog["turn_start"],
+                    "turn_type": analog["turn_type"],
+                    "signature": analog["signature"],
+                    "pred_source": pred["source"],
+                    "prior_obs": pred["n_obs"],
+                    "predicted_pts": round(pred_pts, 4),
+                    "realized_pts": round(real_pts, 4),
+                    "error_pts": round(pred_pts - real_pts, 4),
+                    "abs_error_pts": round(abs(pred_pts - real_pts), 4),
+                    "predicted_bps": round(pred_bps, 2),
+                    "realized_bps": round(real_bps, 2),
+                    "error_bps": round(pred_bps - real_bps, 2),
+                    "abs_error_bps": round(abs(pred_bps - real_bps), 2),
+                    "direction_hit": bool(same_dir),
+                })
+            if turn_eval_rows:
+                df_te = pd.DataFrame(turn_eval_rows)
+                turn_mae_pts = round(float(df_te["abs_error_pts"].mean()), 4)
+                turn_mae_bps = round(float(df_te["abs_error_bps"].mean()), 2)
+                turn_hit_rate = round(float(df_te["direction_hit"].mean() * 100.0), 1)
+        turn_eval_df = pd.DataFrame(turn_eval_rows)
+
+        # ── Metric 2: Realized Roll Windows vs Quoted Outright ──────────
+        roll_df = pd.DataFrame()
+        last_roll_date = None
+        if tn_s is not None and not tn_s.dropna().empty and not pillar_df.empty and target_tenor in pillar_df.columns:
+            roll_df, last_roll_date = self._compute_realized_roll_windows(
+                pair=clean_pair,
+                target_series=pillar_df[target_tenor],
+                roll_series=tn_s,
+                spot_val=latest_spot,
+                target_tenor=target_tenor,
+            )
+            if not roll_df.empty:
+                roll_df = roll_df[roll_df["Is Complete"]].copy()
+                if not roll_df.empty:
+                    roll_df["straddles_turn"] = [
+                        bool(get_turns_in_interval(pd.Timestamp(sd).date(), pd.Timestamp(md).date(), pair=clean_pair, turn_profile=turn_profile))
+                        for sd, md in zip(roll_df["Spot Date"], roll_df["Maturity Date"])
+                    ]
+
+        roll_summary: dict[str, Any] = {
+            "n_complete_windows": int(len(roll_df)),
+            "last_roll_date": str(last_roll_date) if last_roll_date else None,
+            "mae_pts": None,
+            "mean_diff_bps": None,
+            "mean_roll_adv_pts": None,
+            "turn_window_mae_pts": None,
+            "non_turn_window_mae_pts": None,
+        }
+        if not roll_df.empty:
+            roll_summary["mae_pts"] = round(float((roll_df["Quoted Pts"] - roll_df["Realized Pts"]).abs().mean()), 4)
+            roll_summary["mean_diff_bps"] = round(float(roll_df["Diff (bps)"].mean()), 2)
+            roll_summary["mean_roll_adv_pts"] = round(float(roll_df["Roll Adv (pts)"].mean()), 4)
+            turn_sub = roll_df[roll_df["straddles_turn"]]
+            nonturn_sub = roll_df[~roll_df["straddles_turn"]]
+            if not turn_sub.empty:
+                roll_summary["turn_window_mae_pts"] = round(
+                    float((turn_sub["Quoted Pts"] - turn_sub["Realized Pts"]).abs().mean()), 4
+                )
+            if not nonturn_sub.empty:
+                roll_summary["non_turn_window_mae_pts"] = round(
+                    float((nonturn_sub["Quoted Pts"] - nonturn_sub["Realized Pts"]).abs().mean()), 4
+                )
+
+        # ── Metric 3: Leave-One-Tenor-Out Curve Evaluation ──────────────
+        curve_rows: list[dict[str, Any]] = []
+        triple = None
+        for cand_triple in (("1W", "1M", "3M"), ("1M", "2M", "3M"), ("1M", "3M", "6M"), ("3M", "6M", "12M")):
+            if all(t in pillar_df.columns for t in cand_triple):
+                sub = pillar_df[list(cand_triple)].dropna()
+                if not sub.empty:
+                    triple = cand_triple
+                    break
+
+        if triple is not None:
+            t_near, t_mid, t_far = triple
+            sub_df = pillar_df[[t_near, t_mid, t_far]].dropna().sort_index()
+            if len(sub_df) > 260:
+                sub_df = sub_df.tail(260)
+
+            prior_analog_pool: list[dict[str, Any]] = []
+            if tn_s is not None and not tn_s.dropna().empty:
+                prior_analog_pool = sorted(
+                    TurnPredictor.measure_historical_turns(
+                        pair=clean_pair,
+                        hist_tn=tn_s,
+                        hist_spot=spot_s,
+                        lookback_years=max(2, int(lookback_days / 365) + 1),
+                    ),
+                    key=lambda x: x["turn_start"],
+                )
+
+            for ts, row in sub_df.iterrows():
+                t_dt = pd.Timestamp(ts).date()
+                p_dates = get_standard_pillar_dates(t_dt, clean_pair, tenors=[t_near, t_mid, t_far])
+                d_near, d_mid, d_far = p_dates[t_near], p_dates[t_mid], p_dates[t_far]
+                if not (d_near < d_mid < d_far):
+                    continue
+
+                obs_spot = latest_spot
+                if spot_s is not None and not spot_s.empty:
+                    if ts in spot_s.index and pd.notna(spot_s.loc[ts]):
+                        obs_spot = float(spot_s.loc[ts])
+                    else:
+                        prior_s = spot_s.loc[:ts].dropna()
+                        if not prior_s.empty:
+                            obs_spot = float(prior_s.iloc[-1])
+
+                strictly_prior = [a for a in prior_analog_pool if a["turn_start"] < t_dt]
+                raw_turns_in = get_turns_in_interval(
+                    d_near, d_far, pair=clean_pair, turn_profile=turn_profile
+                )
+                turns_in = [
+                    TurnPredictor.predict_turn(
+                        pair=clean_pair,
+                        turn=tr,
+                        spot=obs_spot,
+                        historical_turns=strictly_prior,
+                        ref_date=t_dt,
+                    )
+                    for tr in raw_turns_in
+                ]
+
+                interp = FXForwardPricer.interpolate_broken_date_points(
+                    broken_date=d_mid,
+                    near_pillar_date=d_near,
+                    far_pillar_date=d_far,
+                    near_points=float(row[t_near]),
+                    far_points=float(row[t_far]),
+                    spot=obs_spot,
+                    pair=clean_pair,
+                    turns=turns_in,
+                )
+                actual_mid = float(row[t_mid])
+                turn_pred = float(interp["broken_points"])
+                naive_pred = float(interp["naive_points"])
+                curve_rows.append({
+                    "trade_date": t_dt,
+                    "bracket": f"{t_near}/{t_mid}/{t_far}",
+                    "actual_mid_pts": round(actual_mid, 4),
+                    "turn_adj_pts": round(turn_pred, 4),
+                    "naive_pts": round(naive_pred, 4),
+                    "turn_abs_err": round(abs(turn_pred - actual_mid), 4),
+                    "naive_abs_err": round(abs(naive_pred - actual_mid), 4),
+                    "turns_straddling": len(interp.get("turns_straddling", [])),
+                })
+
+        curve_eval_df = pd.DataFrame(curve_rows)
+        curve_summary: dict[str, Any] = {
+            "bracket": f"{triple[0]}/{triple[1]}/{triple[2]}" if triple else None,
+            "n_obs": int(len(curve_eval_df)),
+            "n_turn_windows": int((curve_eval_df["turns_straddling"] > 0).sum()) if not curve_eval_df.empty else 0,
+            "turn_adj_mae_pts": None,
+            "naive_mae_pts": None,
+            "turn_window_turn_adj_mae_pts": None,
+            "turn_window_naive_mae_pts": None,
+            "improvement_pts": None,
+        }
+        if not curve_eval_df.empty:
+            t_mae = float(curve_eval_df["turn_abs_err"].mean())
+            n_mae = float(curve_eval_df["naive_abs_err"].mean())
+            curve_summary["turn_adj_mae_pts"] = round(t_mae, 4)
+            curve_summary["naive_mae_pts"] = round(n_mae, 4)
+            curve_summary["improvement_pts"] = round(n_mae - t_mae, 4)
+            t_only = curve_eval_df[curve_eval_df["turns_straddling"] > 0]
+            if not t_only.empty:
+                curve_summary["turn_window_turn_adj_mae_pts"] = round(float(t_only["turn_abs_err"].mean()), 4)
+                curve_summary["turn_window_naive_mae_pts"] = round(float(t_only["naive_abs_err"].mean()), 4)
+
+        return {
+            "success": True,
+            "pair": clean_pair,
+            "close_cut": close_cut,
+            "close_cut_source": close_cut_source,
+            "asia_close_warning": asia_close_warning,
+            "spot": latest_spot,
+            "pip_scale": FXForwardPricer.pip_scale(clean_pair),
+            "turn_eval_df": turn_eval_df,
+            "turn_mae_pts": turn_mae_pts,
+            "turn_mae_bps": turn_mae_bps,
+            "turn_hit_rate": turn_hit_rate,
+            "n_turn_analogs_evaluated": len(turn_eval_df),
+            "roll_eval_df": roll_df,
+            "roll_summary": roll_summary,
+            "curve_eval_df": curve_eval_df,
+            "curve_summary": curve_summary,
+        }
+
+    def evaluate_asia_close_panel(
+        self,
+        pairs: list[str] | tuple[str, ...] | None = None,
+        lookback_days: int = 365,
+        target_tenor: str = "1M",
+        roll_tenor: str = "TN",
+        turn_profile: str | None = None,
+    ) -> pd.DataFrame:
+        """Run Asia-close realized-points evaluation across all Asian FX pairs and summarize in a table."""
+        target_pairs = list(pairs) if pairs is not None else list(self._DEFAULT_ASIA_PAIRS)
+        summary_rows: list[dict[str, Any]] = []
+        for pair in target_pairs:
+            res = self.evaluate_asia_close_realized_points(
+                pair=pair,
+                lookback_days=lookback_days,
+                target_tenor=target_tenor,
+                roll_tenor=roll_tenor,
+                turn_profile=turn_profile,
+            )
+            cs = res.get("curve_summary", {})
+            rs = res.get("roll_summary", {})
+            summary_rows.append({
+                "Pair": res["pair"],
+                "Spot": round(float(res["spot"]), 4),
+                "Pip Scale": res["pip_scale"],
+                "Cut Source": res["close_cut_source"],
+                "Turn Analogs": res["n_turn_analogs_evaluated"],
+                "Turn MAE (pts)": res["turn_mae_pts"],
+                "Turn MAE (bps)": res["turn_mae_bps"],
+                "Turn Hit (%)": res["turn_hit_rate"],
+                "Roll Windows": rs.get("n_complete_windows", 0),
+                "Roll Mean Diff (bps)": rs.get("mean_diff_bps"),
+                "Curve Bracket": cs.get("bracket"),
+                "Curve Obs": cs.get("n_obs", 0),
+                "Turn-Window Obs": cs.get("n_turn_windows", 0),
+                "Turn-Adj MAE (pts)": cs.get("turn_adj_mae_pts"),
+                "Naive MAE (pts)": cs.get("naive_mae_pts"),
+                "TurnWin Turn MAE": cs.get("turn_window_turn_adj_mae_pts"),
+                "TurnWin Naive MAE": cs.get("turn_window_naive_mae_pts"),
+                "Improvement (pts)": cs.get("improvement_pts"),
+            })
+        return pd.DataFrame(summary_rows)
+
+    def get_turn_validity_and_evolution(
+        self,
+        pair: str,
+        signature: str | None = None,
+        turn_date: dt.date | str | None = None,
+        lookback_years: int = 5,
+        turn_profile: str | None = "core",
+    ) -> dict[str, Any]:
+        """
+        Compute historical special-vs-neighboring-date turn validity statistics and
+        1M -> 1W -> daily -> S/N -> T/N -> O/N countdown evolution with Plotly charts.
+        """
+        from src.pricing.turn_predictor import TurnPredictor
+
+        val_res = TurnPredictor.validate_historical_turns(
+            pair=pair,
+            lookback_years=lookback_years,
+            turn_profile=turn_profile,
+        )
+        evo_res = TurnPredictor.track_turn_evolution(
+            pair=pair,
+            signature=signature,
+            turn_date=turn_date,
+            lookback_years=lookback_years,
+            turn_profile=turn_profile,
+        )
+        disc_res = TurnPredictor.discover_empirical_turns(
+            pair=pair,
+            lookback_years=lookback_years,
+        )
+
+        clean_pair = val_res["pair"]
+        tn_val_df = val_res["tn_validity_df"]
+        tenor_val_df = val_res["tenor_validity_df"]
+        daily_evo_df = evo_res["daily_evolution_df"]
+        checkpoints_df = evo_res["checkpoints_df"]
+        sig_evo_df = evo_res["signature_evolution_df"]
+
+        # Figure 1: Empirical Turn Validity by Signature
+        fig_validity = go.Figure()
+        plot_df = tn_val_df if not tn_val_df.empty else tenor_val_df
+        if not plot_df.empty:
+            status_color = {
+                "VALID_SIGNIFICANT": "#00c853",
+                "DIRECTIONAL": "#ffa000",
+                "WEAK_OR_NOISE": "#78909c",
+            }
+            colors = [status_color.get(str(s), "#78909c") for s in plot_df["validity_status"]]
+            x_labels = (
+                [f"{r['signature']} (N={r['n_obs']})" for _, r in plot_df.iterrows()]
+                if "horizon" not in plot_df.columns
+                else [f"{r['horizon']}:{r['signature']} (N={r['n_obs']})" for _, r in plot_df.iterrows()]
+            )
+            fig_validity.add_trace(
+                go.Bar(
+                    x=x_labels,
+                    y=plot_df["median_bps"],
+                    marker_color=colors,
+                    text=[
+                        f"{float(r['median_bps']):+.1f}bps (t={float(r['t_stat']):+.1f}, z={float(r['median_event_z']):+.1f})"
+                        for _, r in plot_df.iterrows()
+                    ],
+                    textposition="outside",
+                )
+            )
+        fig_validity.update_layout(
+            title=f"{clean_pair} Empirical Turn Validity (Special Date vs. Neighboring Baseline)",
+            xaxis_title="Turn Signature",
+            yaxis_title="Median Excess Jump (bps)",
+            height=360,
+            template="plotly_white",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+        )
+        fig_validity.add_hline(y=0, line_dash="dot", line_color="grey")
+
+        # Figure 2: Countdown Evolution (1M -> 1W -> Daily -> S/N -> Realized T/N) in pts (primary) & bps (secondary)
+        fig_evolution = make_subplots(specs=[[{"secondary_y": True}]])
+        if not sig_evo_df.empty:
+            plot_sig = signature
+            if not plot_sig:
+                # Choose most informative structural signature in data
+                for pref in ("Year-End", "CN-Golden-Week", "Lunar-New-Year", "JP-Fiscal-Half-Year", "Quarter-End-Q3"):
+                    if pref in set(sig_evo_df["signature"]):
+                        plot_sig = pref
+                        break
+                if not plot_sig:
+                    plot_sig = str(sig_evo_df["signature"].iloc[0])
+
+            sub_sig = sig_evo_df[sig_evo_df["signature"] == plot_sig].sort_values("bdays_to_turn")
+            act_sub = sub_sig[sub_sig["median_active_bps"].notna()] if "median_active_bps" in sub_sig.columns else pd.DataFrame()
+            m1_sub = sub_sig[sub_sig["median_1m_pts"].notna()] if "median_1m_pts" in sub_sig.columns else pd.DataFrame()
+            w1_sub = sub_sig[sub_sig["median_1w_pts"].notna()] if "median_1w_pts" in sub_sig.columns else pd.DataFrame()
+            sn_sub = sub_sig[sub_sig["median_sn_pts"].notna()] if "median_sn_pts" in sub_sig.columns else pd.DataFrame()
+            tn_sub = sub_sig[sub_sig["median_tn_pts"].notna()] if "median_tn_pts" in sub_sig.columns else pd.DataFrame()
+
+            if not m1_sub.empty:
+                fig_evolution.add_trace(
+                    go.Scatter(
+                        x=m1_sub["bdays_to_turn"],
+                        y=m1_sub["median_1m_pts"],
+                        mode="lines+markers",
+                        name="1M Implied Turn (pts)",
+                        line=dict(color="#00d2ff", width=2.2),
+                    ),
+                    secondary_y=False,
+                )
+            if not w1_sub.empty:
+                fig_evolution.add_trace(
+                    go.Scatter(
+                        x=w1_sub["bdays_to_turn"],
+                        y=w1_sub["median_1w_pts"],
+                        mode="lines+markers",
+                        name="1W Implied Turn (pts)",
+                        line=dict(color="#ffa000", width=2.5),
+                    ),
+                    secondary_y=False,
+                )
+            if not sn_sub.empty:
+                fig_evolution.add_trace(
+                    go.Scatter(
+                        x=sn_sub["bdays_to_turn"],
+                        y=sn_sub["median_sn_pts"],
+                        mode="markers",
+                        name="Realized S/N Turn (pts)",
+                        marker=dict(color="#ab47bc", size=10, symbol="triangle-up"),
+                    ),
+                    secondary_y=False,
+                )
+            if not tn_sub.empty:
+                fig_evolution.add_trace(
+                    go.Scatter(
+                        x=tn_sub["bdays_to_turn"],
+                        y=tn_sub["median_tn_pts"],
+                        mode="markers",
+                        name="Realized T/N Turn (pts)",
+                        marker=dict(color="#ff1744", size=11, symbol="diamond"),
+                    ),
+                    secondary_y=False,
+                )
+            if not act_sub.empty:
+                fig_evolution.add_trace(
+                    go.Scatter(
+                        x=act_sub["bdays_to_turn"],
+                        y=act_sub["median_active_bps"],
+                        mode="lines",
+                        name="Active Turn Rate (bps ann.)",
+                        line=dict(color="#78909c", width=1.6, dash="dash"),
+                    ),
+                    secondary_y=True,
+                )
+
+            fig_evolution.update_layout(
+                title=f"{clean_pair} {plot_sig} Pricing Evolution (1M → 1W → S/N → T/N)",
+                xaxis_title="Business Days to T/N Crossing (0 = Cash Turn Date)",
+                height=380,
+                template="plotly_white",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            )
+            fig_evolution.update_yaxes(title_text="Turn Price (pips / pts)", secondary_y=False)
+            fig_evolution.update_yaxes(title_text="Annualized Turn Rate (bps over accrual_days)", secondary_y=True, showgrid=False)
+            fig_evolution.add_vline(x=0, line_dash="dash", line_color="#ff1744")
+            fig_evolution.add_hline(y=0, line_dash="dot", line_color="grey")
+
+        return {
+            "success": True,
+            "pair": clean_pair,
+            "turn_profile": turn_profile,
+            "n_events": evo_res["n_events"],
+            "tn_validity_df": tn_val_df,
+            "tenor_validity_df": tenor_val_df,
+            "tn_events_df": val_res["tn_events_df"],
+            "daily_evolution_df": daily_evo_df,
+            "checkpoints_df": checkpoints_df,
+            "signature_evolution_df": sig_evo_df,
+            "eom_offset_df": disc_res["eom_offset_df"],
+            "dom_seasonality_df": disc_res["dom_seasonality_df"],
+            "discovered_turns_df": disc_res["discovered_turns_df"],
+            "top_anomalies_df": disc_res["top_anomalies_df"],
+            "fig_validity": fig_validity,
+            "fig_evolution": fig_evolution,
         }

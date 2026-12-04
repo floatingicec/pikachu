@@ -49,8 +49,10 @@ class PurgedWalkForwardCV:
     Supports:
     - ``mode="kfold"`` (default): Purged K-Fold removing ``[test_start - purge_gap,
       test_end + embargo_n]`` from every fold's training set.
-    - ``mode="walk_forward"``: Strictly causal expanding walk-forward splits where
-      training indices end strictly before ``test_start - purge_gap``.
+    - ``mode="walk_forward"`` / ``"expanding"``: Causal expanding walk-forward
+      splits where training ends strictly before ``test_start - purge_gap``.
+    - ``mode="rolling"``: Fixed-length causal rolling training windows ending
+      strictly before ``test_start - purge_gap``.
     """
 
     def __init__(
@@ -59,6 +61,7 @@ class PurgedWalkForwardCV:
         purge_gap: int = 5,
         embargo_pct: float = 0.01,
         mode: str = "kfold",
+        train_window: Optional[int] = None,
     ) -> None:
         if int(n_splits) < 2:
             raise ValueError(f"n_splits must be >= 2, got {n_splits}")
@@ -66,13 +69,18 @@ class PurgedWalkForwardCV:
             raise ValueError(f"purge_gap must be >= 0, got {purge_gap}")
         if not (0.0 <= float(embargo_pct) < 1.0):
             raise ValueError(f"embargo_pct must be in [0.0, 1.0), got {embargo_pct}")
-        if mode not in {"kfold", "walk_forward"}:
-            raise ValueError(f"mode must be 'kfold' or 'walk_forward', got {mode!r}")
+        if mode not in {"kfold", "walk_forward", "expanding", "rolling"}:
+            raise ValueError(
+                f"mode must be 'kfold', 'walk_forward', 'expanding', or 'rolling', got {mode!r}"
+            )
+        if train_window is not None and int(train_window) < 1:
+            raise ValueError(f"train_window must be >= 1, got {train_window}")
 
         self.n_splits = int(n_splits)
         self.purge_gap = int(purge_gap)
         self.embargo_pct = float(embargo_pct)
         self.mode = mode
+        self.train_window = int(train_window) if train_window is not None else None
 
     def embargo_size(self, n_samples: int) -> int:
         """Return integer embargo bar count for a dataset of length ``n_samples``."""
@@ -92,8 +100,10 @@ class PurgedWalkForwardCV:
                 f"Insufficient samples ({n_samples}) for n_splits={self.n_splits}"
             )
         embargo_n = self.embargo_size(n_samples)
-        if self.mode == "walk_forward":
+        if self.mode in {"walk_forward", "expanding"}:
             return self._split_walk_forward(n_samples)
+        if self.mode == "rolling":
+            return self._split_rolling(n_samples)
         return self._split_purged_kfold(n_samples, embargo_n)
 
     def _split_purged_kfold(
@@ -135,6 +145,26 @@ class PurgedWalkForwardCV:
                 raise ValueError(
                     f"Insufficient samples ({n_samples}) for walk-forward fold {fold_idx} "
                     f"with purge_gap={self.purge_gap}"
+                )
+            splits.append((train_idx, test_idx))
+        return splits
+
+    def _split_rolling(self, n_samples: int) -> List[Tuple[np.ndarray, np.ndarray]]:
+        indices = np.arange(n_samples, dtype=int)
+        blocks = np.array_split(indices, self.n_splits + 1)
+        win_len = int(self.train_window) if self.train_window is not None else len(blocks[0])
+        splits: List[Tuple[np.ndarray, np.ndarray]] = []
+
+        for fold_idx in range(1, self.n_splits + 1):
+            test_idx = blocks[fold_idx]
+            test_start = int(test_idx[0])
+            train_stop = max(0, test_start - self.purge_gap)
+            train_start = max(0, train_stop - win_len)
+            train_idx = np.arange(train_start, train_stop, dtype=int)
+            if len(train_idx) == 0 or len(test_idx) == 0:
+                raise ValueError(
+                    f"Insufficient samples ({n_samples}) for rolling fold {fold_idx} "
+                    f"with purge_gap={self.purge_gap}, train_window={win_len}"
                 )
             splits.append((train_idx, test_idx))
         return splits
@@ -1242,6 +1272,29 @@ _TEARSHEET_CSS = (
 )
 
 
+def _render_bootstrap_section_html(bootstrap_result: Optional[Dict[str, Any]]) -> str:
+    """Render block-bootstrap confidence intervals block for HTML tearsheet."""
+    if not bootstrap_result or bootstrap_result.get("data_status") != "VALID":
+        return ""
+    sh = bootstrap_result.get("sharpe") or {}
+    mdd = bootstrap_result.get("max_drawdown") or {}
+    ann = bootstrap_result.get("annualized_return") or {}
+    method = str(bootstrap_result.get("method", "stationary"))
+    blk = int(bootstrap_result.get("block_size", 0) or 0)
+    n_b = int(bootstrap_result.get("n_bootstrap", 0) or 0)
+    pval = float(bootstrap_result.get("p_value", 1.0))
+    return (
+        "<section><h2>Statistical Block Bootstrap Confidence Intervals</h2>"
+        f"<p class='muted'>Method: {escape(method)} | Block Size: {blk}d | Resamples: {n_b:,}</p>"
+        "<div class='grid'>"
+        f"<div class='card'><div class='k'>95% Sharpe CI</div><div class='v'>[{sh.get('ci_low', 0.0):.2f}, {sh.get('ci_high', 0.0):.2f}]</div></div>"
+        f"<div class='card'><div class='k'>95% Ann. Return CI</div><div class='v'>[{ann.get('ci_low', 0.0):.1%}, {ann.get('ci_high', 0.0):.1%}]</div></div>"
+        f"<div class='card'><div class='k'>95% Max Drawdown CI</div><div class='v'>[{mdd.get('ci_low', 0.0):.1%}, {mdd.get('ci_high', 0.0):.1%}]</div></div>"
+        f"<div class='card'><div class='k'>P(Boot Sharpe &lt;= 0)</div><div class='v'>{pval:.2%}</div></div>"
+        "</div></section>"
+    )
+
+
 def _assemble_tearsheet_html(
     title: str,
     date_span: str,
@@ -1253,6 +1306,7 @@ def _assemble_tearsheet_html(
     ret_clean: pd.Series,
     drawdowns: List[Dict[str, Any]],
     factor_report: Optional[Dict[str, Any]],
+    bootstrap_result: Optional[Dict[str, Any]] = None,
 ) -> str:
     generated_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     safe_title = escape(str(title))
@@ -1265,6 +1319,7 @@ def _assemble_tearsheet_html(
         f"Generated: {generated_at}</div>"
         + _render_kpi_grid_html(kpis)
         + _render_validation_section_html(dsr, pbo_result)
+        + _render_bootstrap_section_html(bootstrap_result)
         + "<section><h2>Cumulative Equity Curve</h2>" + _render_svg_equity_curve(eq) + "</section>"
         + _render_monthly_heatmap_html(ret_clean)
         + _render_drawdowns_html(drawdowns)
@@ -1282,6 +1337,7 @@ def export_html_tearsheet(
     factor_report: Optional[Dict[str, Any]] = None,
     title: str = "Pikachu Institutional Backtest Tearsheet",
     output_path: Optional[Union[Path, str]] = None,
+    bootstrap_result: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Build a standalone institutional HTML5 tearsheet and optionally write to disk."""
     ret_series = pd.Series(returns, dtype=float) if not isinstance(returns, pd.Series) else returns.astype(float)
@@ -1296,7 +1352,17 @@ def export_html_tearsheet(
     drawdowns = _extract_top_drawdowns(eq, top_n=5)
     date_span = f"{str(ret_clean.index[0])[:10]} to {str(ret_clean.index[-1])[:10]}" if len(ret_clean) > 0 else "N/A"
     html_doc = _assemble_tearsheet_html(
-        title, date_span, len(ret_clean), kpis, dsr, pbo_result, eq, ret_clean, drawdowns, factor_report
+        title,
+        date_span,
+        len(ret_clean),
+        kpis,
+        dsr,
+        pbo_result,
+        eq,
+        ret_clean,
+        drawdowns,
+        factor_report,
+        bootstrap_result=bootstrap_result,
     )
     if output_path is not None:
         dest = Path(output_path)
@@ -1304,3 +1370,473 @@ def export_html_tearsheet(
         dest.write_text(html_doc, encoding="utf-8")
         logger.info("Exported institutional HTML tearsheet to %s", dest)
     return html_doc
+
+
+# ---------------------------------------------------------------------------
+# 7. Statistical Block Bootstrapping (Politis & Romano 1992 / 1994)
+# ---------------------------------------------------------------------------
+
+
+def _auto_block_size(n_obs: int) -> int:
+    """Select automatic expected block length proportional to T^(1/3)."""
+    return min(max(5, int(round(float(n_obs) ** (1.0 / 3.0)))), max(5, n_obs // 4))
+
+
+def _draw_bootstrap_indices(
+    n_obs: int,
+    n_boot: int,
+    method: str,
+    block_size: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Sample integer return index matrix of shape (n_boot, n_obs)."""
+    if method == "iid":
+        return rng.integers(0, n_obs, size=(n_boot, n_obs), dtype=int)
+    if method == "circular_block":
+        blk = max(1, int(block_size))
+        n_blocks = int(math.ceil(float(n_obs) / float(blk)))
+        starts = rng.integers(0, n_obs, size=(n_boot, n_blocks), dtype=int)
+        offsets = np.arange(blk, dtype=int)
+        idx = (starts[:, :, None] + offsets[None, None, :]) % n_obs
+        return idx.reshape(n_boot, n_blocks * blk)[:, :n_obs]
+
+    p_jump = 1.0 / float(max(1, int(block_size)))
+    starts = rng.integers(0, n_obs, size=(n_boot, n_obs), dtype=int)
+    new_block = rng.random((n_boot, n_obs)) < p_jump
+    idx = np.empty((n_boot, n_obs), dtype=int)
+    idx[:, 0] = starts[:, 0]
+    for t in range(1, n_obs):
+        idx[:, t] = np.where(new_block[:, t], starts[:, t], (idx[:, t - 1] + 1) % n_obs)
+    return idx
+
+
+def _compute_bootstrap_metric_vectors(
+    boot_rets: np.ndarray, annualization: int, risk_free_rate: float
+) -> Dict[str, np.ndarray]:
+    """Compute annualized Sharpe, Sortino, Return, and Max Drawdown across rows."""
+    ann_i = max(1, int(annualization))
+    ann_scale = math.sqrt(float(ann_i))
+    rf_daily = float(risk_free_rate) / float(ann_i)
+    excess = boot_rets - rf_daily
+    means = np.mean(excess, axis=1)
+    stds = np.std(boot_rets, axis=1, ddof=1)
+    sharpe = np.where(stds > 1e-12, (means / stds) * ann_scale, 0.0)
+
+    down_std = np.sqrt(np.mean(np.minimum(excess, 0.0) ** 2, axis=1)) * ann_scale
+    sortino = np.where(down_std > 1e-12, (means * float(ann_i)) / down_std, 0.0)
+
+    safe_growth = np.maximum(1e-9, 1.0 + boot_rets)
+    equity = np.cumprod(safe_growth, axis=1)
+    total_ret = equity[:, -1] - 1.0
+    years = max(1e-9, float(boot_rets.shape[1]) / float(ann_i))
+    ann_ret = np.where(equity[:, -1] > 1e-9, np.power(equity[:, -1], 1.0 / years) - 1.0, -1.0)
+    peaks = np.maximum.accumulate(equity, axis=1)
+    max_dd = np.min((equity - peaks) / np.maximum(peaks, 1e-12), axis=1)
+    return {
+        "sharpe": sharpe,
+        "sortino": sortino,
+        "annualized_return": ann_ret,
+        "max_drawdown": max_dd,
+        "total_return": total_ret,
+    }
+
+
+def _summarize_boot_vector(vec: np.ndarray, point_est: float, alpha: float) -> Dict[str, float]:
+    q_lo = float(np.quantile(vec, alpha / 2.0))
+    q_hi = float(np.quantile(vec, 1.0 - alpha / 2.0))
+    return {
+        "point_estimate": float(point_est),
+        "mean": float(np.mean(vec)),
+        "median": float(np.median(vec)),
+        "std": float(np.std(vec, ddof=1)) if len(vec) > 1 else 0.0,
+        "p05": float(np.quantile(vec, 0.05)),
+        "p95": float(np.quantile(vec, 0.95)),
+        "ci_low": q_lo,
+        "ci_high": q_hi,
+    }
+
+
+def _unavailable_bootstrap_result(n_obs: int, method: str, reason: str) -> Dict[str, Any]:
+    return {
+        "data_status": "UNAVAILABLE",
+        "warning": reason,
+        "method": method,
+        "n_obs": int(n_obs),
+        "n_bootstrap": 0,
+        "block_size": 0,
+        "confidence": 0.95,
+        "sharpe": None,
+        "sortino": None,
+        "annualized_return": None,
+        "max_drawdown": None,
+        "p_value": 1.0,
+        "prob_loss": 0.0,
+        "distributions": {},
+    }
+
+
+def _validate_bootstrap_args(
+    returns: Any, method: str, n_bootstrap: int, block_size: Optional[int], confidence: float
+) -> Tuple[str, np.ndarray]:
+    m = str(method or "stationary").strip().lower()
+    if m not in {"stationary", "circular_block", "iid"}:
+        raise ValueError(f"method must be 'stationary', 'circular_block', or 'iid', got {method!r}")
+    if int(n_bootstrap) < 10:
+        raise ValueError(f"n_bootstrap must be >= 10, got {n_bootstrap}")
+    if not (0.5 <= float(confidence) < 1.0):
+        raise ValueError(f"confidence must be in [0.5, 1.0), got {confidence}")
+    if block_size is not None and int(block_size) < 1:
+        raise ValueError(f"block_size must be >= 1, got {block_size}")
+    return m, _clean_return_array(returns)
+
+
+def bootstrap_performance_ci(
+    returns: Union[pd.Series, np.ndarray, Sequence[float]],
+    *,
+    method: str = "stationary",
+    n_bootstrap: int = 1000,
+    block_size: Optional[int] = None,
+    confidence: float = 0.95,
+    annualization: int = 252,
+    risk_free_rate: float = 0.0,
+    seed: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Compute stationary, circular-block, or IID bootstrap CIs over realized returns."""
+    m, arr = _validate_bootstrap_args(returns, method, n_bootstrap, block_size, confidence)
+    n_obs = int(len(arr))
+    if n_obs < 20:
+        return _unavailable_bootstrap_result(n_obs, m, f"Insufficient return observations ({n_obs} < 20) for bootstrap.")
+    if float(np.std(arr, ddof=1)) <= 1e-12:
+        return _unavailable_bootstrap_result(n_obs, m, "Zero-variance return series cannot be bootstrapped.")
+
+    eff_block = 1 if m == "iid" else (int(block_size) if block_size is not None else _auto_block_size(n_obs))
+    idx = _draw_bootstrap_indices(n_obs, int(n_bootstrap), m, eff_block, np.random.default_rng(seed))
+    pt = _compute_bootstrap_metric_vectors(arr[None, :], annualization, risk_free_rate)
+    bv = _compute_bootstrap_metric_vectors(arr[idx], annualization, risk_free_rate)
+    alpha = 1.0 - float(confidence)
+    return {
+        "data_status": "VALID", "warning": None, "method": m,
+        "n_obs": n_obs, "n_bootstrap": int(n_bootstrap), "block_size": int(eff_block), "confidence": float(confidence),
+        "sharpe": _summarize_boot_vector(bv["sharpe"], float(pt["sharpe"][0]), alpha),
+        "sortino": _summarize_boot_vector(bv["sortino"], float(pt["sortino"][0]), alpha),
+        "annualized_return": _summarize_boot_vector(bv["annualized_return"], float(pt["annualized_return"][0]), alpha),
+        "max_drawdown": _summarize_boot_vector(bv["max_drawdown"], float(pt["max_drawdown"][0]), alpha),
+        "p_value": float(np.mean(bv["sharpe"] <= 0.0)), "prob_loss": float(np.mean(bv["total_return"] < 0.0)),
+        "distributions": {"sharpe": [round(float(x), 4) for x in bv["sharpe"]], "max_drawdown": [round(float(x), 5) for x in bv["max_drawdown"]]},
+    }
+
+
+# ---------------------------------------------------------------------------
+# 8. Parameter Sensitivity & Plateau Robustness Analysis
+# ---------------------------------------------------------------------------
+
+
+def build_perturbation_grid(
+    base_value: float, *, is_int: bool = False, min_value: Optional[float] = None
+) -> List[Any]:
+    """Generate [-40%, -20%, 0%, +20%, +40%] grid around baseline parameter."""
+    mults = (0.6, 0.8, 1.0, 1.2, 1.4)
+    base_f = float(base_value)
+    raw = [base_f * m for m in mults] if abs(base_f) > 1e-9 else [-0.4, -0.2, 0.0, 0.2, 0.4]
+    floor_v = (1.0 if min_value is None else float(min_value)) if is_int else min_value
+    vals: List[Any] = []
+    seen = set()
+    for v in raw:
+        v_clamped = max(floor_v, v) if floor_v is not None else v
+        item: Any = int(round(v_clamped)) if is_int else round(float(v_clamped), 6)
+        if item not in seen:
+            seen.add(item)
+            vals.append(item)
+    return sorted(vals)
+
+
+def _plateau_status_from_score(score: float) -> str:
+    if score >= 0.50:
+        return "ROBUST_PLATEAU"
+    if score >= 0.25:
+        return "MODERATE_STABILITY"
+    return "OVERFIT_SPIKE"
+
+
+def _empty_plateau_payload(status: str = "UNAVAILABLE", peak_sharpe: float = 0.0, peak_loc: Any = None) -> Dict[str, Any]:
+    return {
+        "plateau_score": 0.0, "grid_plateau_ratio": 0.0, "peak_sharpe": float(peak_sharpe),
+        "peak_location": peak_loc, "neighbor_count": 0,
+        "plateau_status": status, "overfit_spike_warning": True,
+    }
+
+
+def compute_plateau_score(
+    sharpe_matrix: pd.DataFrame, plateau_threshold: float = 0.75
+) -> Dict[str, Any]:
+    """Measure local neighbor stability around peak Sharpe (plateau vs isolated spike)."""
+    if sharpe_matrix is None or sharpe_matrix.empty:
+        return _empty_plateau_payload()
+    vals = sharpe_matrix.to_numpy(dtype=float)
+    finite_mask = np.isfinite(vals)
+    if not np.any(finite_mask):
+        return _empty_plateau_payload()
+    peak_sharpe = float(np.nanmax(vals))
+    best_pos = np.argwhere(finite_mask & (vals == peak_sharpe))[0]
+    iy, ix = int(best_pos[0]), int(best_pos[1])
+    peak_loc = {"y": sharpe_matrix.index[iy], "x": sharpe_matrix.columns[ix]}
+    if peak_sharpe <= 0.0:
+        return _empty_plateau_payload("NEGATIVE_PEAK", peak_sharpe, peak_loc)
+
+    neighbors = [
+        vals[r, c]
+        for r in range(max(0, iy - 1), min(vals.shape[0], iy + 2))
+        for c in range(max(0, ix - 1), min(vals.shape[1], ix + 2))
+        if (r != iy or c != ix) and np.isfinite(vals[r, c])
+    ] or [float(vals[r, c]) for r, c in np.argwhere(finite_mask) if r != iy or c != ix]
+    thresh = float(plateau_threshold) * peak_sharpe
+    nb_arr, all_arr = np.asarray(neighbors, dtype=float), vals[finite_mask]
+    score = float(np.mean((nb_arr >= thresh) & (nb_arr > 0.0))) if len(nb_arr) > 0 else 1.0
+    return {
+        "plateau_score": score, "grid_plateau_ratio": float(np.mean((all_arr >= thresh) & (all_arr > 0.0))),
+        "peak_sharpe": peak_sharpe, "peak_location": peak_loc, "neighbor_count": int(len(nb_arr)),
+        "plateau_status": _plateau_status_from_score(score), "overfit_spike_warning": bool(score < 0.25),
+    }
+
+
+def _pivot_sensitivity_matrices(
+    summary_df: pd.DataFrame, param_x: str, param_y: Optional[str]
+) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    df = summary_df.copy()
+    y_col = param_y
+    if y_col is None or y_col == param_x:
+        y_col = "_axis_y"
+        df[y_col] = "baseline"
+    sh_mat = df.pivot_table(index=y_col, columns=param_x, values="sharpe_ratio", aggfunc="mean")
+    ret_mat = df.pivot_table(index=y_col, columns=param_x, values="total_return", aggfunc="mean")
+    dd_mat = df.pivot_table(index=y_col, columns=param_x, values="max_drawdown", aggfunc="mean")
+    return sh_mat.sort_index(), ret_mat.sort_index(), dd_mat.sort_index()
+
+
+def _can_use_vectorized_sweep(
+    strategy_type: str,
+    param_x: str,
+    param_y: Optional[str],
+    roll_spec: Any,
+    mode: str,
+    strategy_factory: Any,
+) -> bool:
+    if strategy_factory is not None or mode != "vectorized":
+        return False
+    if roll_spec is not None and getattr(roll_spec, "mode", "none") != "none":
+        return False
+    st = str(strategy_type or "").lower()
+    axes = {param_x} | ({param_y} if param_y else set())
+    if st in {"sma", "sma_crossover"}:
+        return axes == {"fast_period", "slow_period"}
+    if st == "momentum":
+        return axes.issubset({"mom_period", "lookback", "threshold"})
+    return False
+
+
+def _run_vectorized_sensitivity(
+    prices: pd.Series,
+    strategy_type: str,
+    param_x: str,
+    x_vals: List[Any],
+    param_y: Optional[str],
+    y_vals: Optional[List[Any]],
+    cost_bps: float,
+    n_subsamples: int,
+) -> Dict[str, Any]:
+    st = str(strategy_type or "").lower()
+    grid_map = {param_x: x_vals}
+    if param_y and y_vals is not None:
+        grid_map[param_y] = y_vals
+    if st in {"sma", "sma_crossover"}:
+        sweep = VectorizedSweepEngine.sweep_ma_crossover(
+            prices=prices,
+            fast_windows=grid_map["fast_period"],
+            slow_windows=grid_map["slow_period"],
+            cost_bps=cost_bps,
+            n_subsamples=n_subsamples,
+        )
+        sweep["summary_df"] = sweep["summary_df"].rename(
+            columns={"fast_window": "fast_period", "slow_window": "slow_period"}
+        )
+        return sweep
+
+    lb_key = "mom_period" if "mom_period" in grid_map else "lookback"
+    sweep = VectorizedSweepEngine.sweep_momentum(
+        prices=prices,
+        lookbacks=grid_map.get(lb_key, [10]),
+        thresholds=grid_map.get("threshold", [0.0]),
+        cost_bps=cost_bps,
+        n_subsamples=n_subsamples,
+    )
+    if lb_key != "lookback":
+        sweep["summary_df"] = sweep["summary_df"].rename(columns={"lookback": lb_key})
+    return sweep
+
+
+def _build_strategy_for_sweep(
+    strategy_factory: Any, strategy_type: str, params: Dict[str, Any], bt_data: Any, symbol: Optional[str]
+) -> Any:
+    if strategy_factory is None:
+        from src.strategies.backtest_adapters import create_strategy_with_adapters
+
+        strategy_factory = create_strategy_with_adapters
+    try:
+        return strategy_factory(strategy_type, params, bt_data=bt_data, symbol=symbol)
+    except TypeError:
+        return strategy_factory(strategy_type, params)
+
+
+def _eval_sensitivity_trial(
+    data: Any,
+    strategy_type: str,
+    cand: Dict[str, Any],
+    trial_name: str,
+    param_x: str,
+    param_y: Optional[str],
+    initial_capital: float,
+    commission_rate: float,
+    slippage: float,
+    mode: str,
+    roll_spec: Any,
+    symbol: Optional[str],
+    strategy_factory: Any,
+) -> Optional[Tuple[Dict[str, Any], pd.Series]]:
+    from .engine import run_backtest
+
+    try:
+        strat_inst = _build_strategy_for_sweep(strategy_factory, strategy_type, cand, data, symbol)
+        res = run_backtest(
+            data=data,
+            strategy=strat_inst,
+            initial_capital=initial_capital,
+            commission_rate=commission_rate,
+            slippage=slippage,
+            mode=mode,
+            roll_spec=roll_spec,
+            verbose=False,
+        )
+        pm = res.performance_metrics if res else None
+        if pm is None or res.returns is None or len(res.returns) == 0:
+            return None
+        rec: Dict[str, Any] = {
+            param_x: cand[param_x],
+            "trial": trial_name,
+            "total_return": float(pm.total_return),
+            "annualized_return": float(pm.annualized_return),
+            "volatility": float(pm.volatility),
+            "sharpe_ratio": float(pm.sharpe_ratio),
+            "max_drawdown": float(pm.max_drawdown),
+        }
+        if param_y and param_y in cand:
+            rec[param_y] = cand[param_y]
+        return rec, res.returns.astype(float)
+    except Exception as exc:
+        logger.debug("Sensitivity trial %s failed: %s", cand, exc)
+        return None
+
+
+def _run_adapter_sensitivity(
+    data: Any,
+    strategy_type: str,
+    base_params: Dict[str, Any],
+    param_x: str,
+    x_vals: List[Any],
+    param_y: Optional[str],
+    y_vals: Optional[List[Any]],
+    initial_capital: float,
+    commission_rate: float,
+    slippage: float,
+    mode: str,
+    roll_spec: Any,
+    symbol: Optional[str],
+    n_subsamples: int,
+    strategy_factory: Any,
+) -> Dict[str, Any]:
+    y_iter = y_vals if (param_y and y_vals is not None and param_y != param_x) else [None]
+    rows: List[Dict[str, Any]] = []
+    ret_cols: Dict[str, pd.Series] = {}
+    for iy, yv in enumerate(y_iter):
+        for ix, xv in enumerate(x_vals):
+            cand = {**base_params, param_x: xv, **({param_y: yv} if (yv is not None and param_y) else {})}
+            tname = f"T_{iy}_{ix}"
+            res = _eval_sensitivity_trial(data, strategy_type, cand, tname, param_x, param_y, initial_capital, commission_rate, slippage, mode, roll_spec, symbol, strategy_factory)
+            if res is not None:
+                rows.append(res[0])
+                ret_cols[tname] = res[1]
+    if not rows:
+        return {}
+    sdf = pd.DataFrame(rows).sort_values("sharpe_ratio", ascending=False).reset_index(drop=True)
+    rmat = pd.DataFrame(ret_cols).fillna(0.0)
+    btrial = str(sdf.iloc[0]["trial"])
+    sr_v = sdf["sharpe_ratio"].to_numpy(dtype=float) / math.sqrt(252.0)
+    best_p = {param_x: sdf.iloc[0][param_x], **({param_y: sdf.iloc[0][param_y]} if (param_y and param_y in sdf.columns) else {})}
+    return {
+        "summary_df": sdf, "returns_matrix": rmat, "best_trial": btrial, "best_params": best_p,
+        "dsr": deflated_sharpe_ratio(rmat[btrial], n_trials=len(sdf), trials_sr_var=float(np.var(sr_v, ddof=1)) if len(sr_v) > 1 else None),
+        "pbo": probability_of_backtest_overfitting(rmat, n_subsamples=n_subsamples), "n_trials": len(sdf),
+    }
+
+
+def _extract_primary_close(data: Any, symbol: Optional[str]) -> Tuple[Optional[pd.Series], Optional[str]]:
+    if data is None or not getattr(data, "data", None):
+        return None, None
+    sym = symbol if (symbol and symbol in data.data) else next(iter(data.data))
+    df = data.data.get(sym)
+    if df is None or df.empty:
+        return None, sym
+    col = "close_price" if "close_price" in df.columns else df.columns[0]
+    return pd.to_numeric(df[col], errors="coerce").dropna(), sym
+
+
+def _unavailable_sensitivity(reason: str) -> Dict[str, Any]:
+    return {"data_status": "UNAVAILABLE", "warning": reason, "summary_df": pd.DataFrame(), "sharpe_matrix": pd.DataFrame()}
+
+
+def _resolve_sensitivity_axes(base: Dict[str, Any], px: str, xv: Optional[Sequence[Any]], py: Optional[str], yv: Optional[Sequence[Any]]) -> Tuple[List[Any], Optional[str], Optional[List[Any]]]:
+    xb = base.get(px, 10)
+    xl = list(xv) if xv is not None else build_perturbation_grid(float(xb), is_int=isinstance(xb, int))
+    py_c = py if (py and py != px) else None
+    yl = list(yv) if yv is not None else (build_perturbation_grid(float(base.get(py_c, 20)), is_int=isinstance(base.get(py_c, 20), int)) if py_c else None)
+    return xl, py_c, yl
+
+
+def analyze_parameter_sensitivity(
+    data: Any,
+    strategy_type: str,
+    *,
+    base_params: Optional[Dict[str, Any]] = None,
+    param_x: str,
+    x_values: Optional[Sequence[Any]] = None,
+    param_y: Optional[str] = None,
+    y_values: Optional[Sequence[Any]] = None,
+    initial_capital: float = 100000.0,
+    commission_rate: float = 0.0,
+    slippage: float = 0.0,
+    mode: str = "vectorized",
+    roll_spec: Any = None,
+    symbol: Optional[str] = None,
+    n_subsamples: int = 16,
+    strategy_factory: Any = None,
+) -> Dict[str, Any]:
+    """Run 1D/2D parameter sensitivity sweep returning matrices, plateau score, DSR & PBO."""
+    close_s, sym = _extract_primary_close(data, symbol)
+    if close_s is None or len(close_s) < 20:
+        return _unavailable_sensitivity(f"Insufficient price data ({len(close_s) if close_s is not None else 0} < 20 bars) for parameter sensitivity analysis.")
+    base = dict(base_params or {})
+    x_list, py_c, y_list = _resolve_sensitivity_axes(base, param_x, x_values, param_y, y_values)
+    use_vec = _can_use_vectorized_sweep(strategy_type, param_x, py_c, roll_spec, mode, strategy_factory)
+    sweep = (
+        _run_vectorized_sensitivity(close_s, strategy_type, param_x, x_list, py_c, y_list, (float(commission_rate) + float(slippage)) * 10000.0, n_subsamples)
+        if use_vec else _run_adapter_sensitivity(data, strategy_type, base, param_x, x_list, py_c, y_list, initial_capital, commission_rate, slippage, mode, roll_spec, sym, n_subsamples, strategy_factory)
+    )
+    if not sweep or sweep.get("summary_df") is None or sweep["summary_df"].empty:
+        return _unavailable_sensitivity("No valid parameter combinations produced usable backtest results.")
+    sh_mat, ret_mat, dd_mat = _pivot_sensitivity_matrices(sweep["summary_df"], param_x, py_c)
+    return {
+        "data_status": "VALID", "warning": None, "engine": "vectorized" if use_vec else "adapter",
+        "param_x": param_x, "param_y": py_c, "summary_df": sweep["summary_df"],
+        "returns_matrix": sweep["returns_matrix"], "sharpe_matrix": sh_mat,
+        "return_matrix": ret_mat, "max_dd_matrix": dd_mat, "best_params": sweep["best_params"],
+        "plateau": compute_plateau_score(sh_mat), "dsr": sweep["dsr"], "pbo": sweep["pbo"], "n_trials": sweep["n_trials"],
+    }

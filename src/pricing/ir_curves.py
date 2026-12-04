@@ -101,7 +101,8 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
             convention=ql.ModifiedFollowing,
             eom=True,
             deposit_tickers={
-                "1M": "HIHD01M Index", "3M": "HIHD03M Index", "6M": "HIHD06M Index", "12M": "HIHD12M Index"
+                "1W": "HIHD1W Index", "1M": "HIHD01M Index", "2M": "HIHD02M Index",
+                "3M": "HIHD03M Index", "6M": "HIHD06M Index", "12M": "HIHD12M Index"
             },
             swap_tickers={
                 "1Y": "HDSW1 Curncy", "2Y": "HDSW2 Curncy", "3Y": "HDSW3 Curncy",
@@ -117,7 +118,8 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
             convention=ql.ModifiedFollowing,
             eom=True,
             deposit_tickers={
-                "ON": "SOFRRATE Index", "3M": "US0003M Index"
+                "ON": "SOFRRATE Index", "1W": "USOSFR1Z Curncy",
+                "1M": "USOSFRA Curncy", "3M": "USOSFRC Curncy", "6M": "USOSFRF Curncy"
             },
             swap_tickers={
                 "1Y": "USOSFR1 Curncy", "2Y": "USOSFR2 Curncy", "3Y": "USOSFR3 Curncy",
@@ -133,7 +135,10 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
             frequency=ql.Quarterly,
             convention=ql.ModifiedFollowing,
             eom=True,
-            deposit_tickers={},
+            deposit_tickers={
+                "1W": "CNRR007 Index", "1M": "CCSWNIA Curncy",
+                "3M": "CCSWNIC Curncy", "6M": "CCSWNIF Curncy", "9M": "CCSWNII Curncy"
+            },
             swap_tickers={
                 "1Y": "CCSWNI1 Curncy", "2Y": "CCSWNI2 Curncy", "3Y": "CCSWNI3 Curncy",
                 "5Y": "CCSWNI5 Curncy", "7Y": "CCSWNI7 Curncy", "10Y": "CCSWNI10 Curncy"
@@ -148,12 +153,13 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
             convention=ql.ModifiedFollowing,
             eom=True,
             deposit_tickers={
-                "ON": "ESTRON Index", "3M": "EUR003M Index", "6M": "EUR006M Index"
+                "ON": "ESTRON Index", "1W": "EESWE1Z Curncy",
+                "1M": "EESWEA Curncy", "3M": "EESWEC Curncy", "6M": "EESWEF Curncy"
             },
             swap_tickers={
-                "1Y": "EUSA1 Curncy", "2Y": "EUSA2 Curncy", "3Y": "EUSA3 Curncy",
-                "5Y": "EUSA5 Curncy", "7Y": "EUSA7 Curncy", "10Y": "EUSA10 Curncy",
-                "30Y": "EUSA30 Curncy"
+                "1Y": "EESWE1 Curncy", "2Y": "EESWE2 Curncy", "3Y": "EESWE3 Curncy",
+                "5Y": "EESWE5 Curncy", "7Y": "EESWE7 Curncy", "10Y": "EESWE10 Curncy",
+                "30Y": "EESWE30 Curncy"
             },
         ),
         Currency.SGD: CurrencyConfig(
@@ -165,7 +171,8 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
             convention=ql.ModifiedFollowing,
             eom=True,
             deposit_tickers={
-                "ON": "SIBCSORA Index"
+                "ON": "SIBCSORA Index", "1M": "SDSOAA Curncy",
+                "3M": "SDSOAC Curncy", "6M": "SDSOAF Curncy"
             },
             swap_tickers={
                 "1Y": "SDSOA1 Curncy", "2Y": "SDSOA2 Curncy", "3Y": "SDSOA3 Curncy",
@@ -199,7 +206,8 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
             convention=ql.ModifiedFollowing,
             eom=True,
             deposit_tickers={
-                "ON": "MUTSCALM Index"
+                "ON": "MUTKCALM Index", "1W": "JYSO1Z Curncy",
+                "1M": "JYSOA Curncy", "3M": "JYSOC Curncy", "6M": "JYSOF Curncy"
             },
             swap_tickers={
                 "1Y": "JYSO1 Curncy", "2Y": "JYSO2 Curncy", "3Y": "JYSO3 Curncy",
@@ -216,7 +224,8 @@ def _get_currency_config(currency: Currency) -> CurrencyConfig:
             convention=ql.ModifiedFollowing,
             eom=True,
             deposit_tickers={
-                "ON": "SONIO/N Index"
+                "ON": "SONIO/N Index", "1W": "BPSWS1Z Curncy",
+                "1M": "BPSWSA Curncy", "3M": "BPSWSC Curncy", "6M": "BPSWSF Curncy"
             },
             swap_tickers={
                 "1Y": "BPSWS1 Curncy", "2Y": "BPSWS2 Curncy", "3Y": "BPSWS3 Curncy",

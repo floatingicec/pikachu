@@ -8,19 +8,36 @@ Calculates comprehensive performance and risk metrics for backtesting
 import logging
 import pandas as pd
 import numpy as np
-from typing import Dict, List, Optional, Any, Union
-from dataclasses import dataclass, field
-from datetime import datetime
+from typing import Any, Dict, Optional, Union
+from dataclasses import dataclass
 
 from .validation import (
     PurgedWalkForwardCV,
     VectorizedSweepEngine,
+    analyze_parameter_sensitivity,
+    bootstrap_performance_ci,
     compute_factor_tearsheet,
     deflated_sharpe_ratio,
     export_html_tearsheet,
     probabilistic_sharpe_ratio,
     probability_of_backtest_overfitting,
 )
+
+__all__ = [
+    "PerformanceMetrics",
+    "RiskMetrics",
+    "calculate_metrics_from_equity",
+    "create_metrics_summary",
+    "PurgedWalkForwardCV",
+    "VectorizedSweepEngine",
+    "analyze_parameter_sensitivity",
+    "bootstrap_performance_ci",
+    "compute_factor_tearsheet",
+    "deflated_sharpe_ratio",
+    "export_html_tearsheet",
+    "probabilistic_sharpe_ratio",
+    "probability_of_backtest_overfitting",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +92,7 @@ class PerformanceMetrics:
     tail_ratio: float = 0.0
     var_95: float = 0.0
     cvar_95: float = 0.0
+    bootstrap_ci: Optional[Dict[str, Any]] = None
     
     def __post_init__(self):
         if self.returns is not None:
@@ -231,10 +249,28 @@ class PerformanceMetrics:
         )
         self.probabilistic_sharpe = float(dsr_res["psr"])
         self.deflated_sharpe = float(dsr_res["dsr"])
-        
+
+    def compute_bootstrap_ci(
+        self,
+        method: str = "stationary",
+        n_bootstrap: int = 1000,
+        block_size: Optional[int] = None,
+        seed: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Compute block-bootstrap confidence intervals over realized returns."""
+        res = bootstrap_performance_ci(
+            self.returns,
+            method=method,
+            n_bootstrap=n_bootstrap,
+            block_size=block_size,
+            seed=seed,
+        )
+        self.bootstrap_ci = {k: v for k, v in res.items() if k != "distributions"}
+        return res
+
     def to_dict(self) -> Dict[str, float]:
         """Convert metrics to dictionary"""
-        return {
+        out = {
             'total_return': self.total_return,
             'annualized_return': self.annualized_return,
             'total_trades': self.total_trades,
@@ -261,6 +297,15 @@ class PerformanceMetrics:
             'var_95': self.var_95,
             'cvar_95': self.cvar_95,
         }
+        if isinstance(self.bootstrap_ci, dict) and self.bootstrap_ci.get("data_status") == "VALID":
+            sh = self.bootstrap_ci.get("sharpe") or {}
+            mdd = self.bootstrap_ci.get("max_drawdown") or {}
+            out["bootstrap_sharpe_ci_low"] = float(sh.get("ci_low", 0.0))
+            out["bootstrap_sharpe_ci_high"] = float(sh.get("ci_high", 0.0))
+            out["bootstrap_mdd_ci_low"] = float(mdd.get("ci_low", 0.0))
+            out["bootstrap_mdd_ci_high"] = float(mdd.get("ci_high", 0.0))
+            out["bootstrap_p_value"] = float(self.bootstrap_ci.get("p_value", 1.0))
+        return out
         
     def __repr__(self) -> str:
         return f"PerformanceMetrics(total_return={self.total_return:.2%}, sharpe={self.sharpe_ratio:.2f}, max_dd={self.max_drawdown:.2%})"

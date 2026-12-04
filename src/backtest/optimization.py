@@ -24,6 +24,8 @@ from .strategy import Strategy, create_strategy
 from .validation import (
     PurgedWalkForwardCV,
     VectorizedSweepEngine,
+    analyze_parameter_sensitivity,
+    bootstrap_performance_ci,
     deflated_sharpe_ratio,
     probability_of_backtest_overfitting,
 )
@@ -542,8 +544,48 @@ class RandomSearch(ParameterOptimizer):
         return metrics.get(self.metric)
 
 
+def _default_strategy_factory(
+    strategy_type: str, params: Dict[str, Any], bt_data: BacktestData, symbol: Optional[str]
+) -> Strategy:
+    try:
+        from src.strategies.backtest_adapters import create_strategy_with_adapters
+
+        return create_strategy_with_adapters(strategy_type, params, bt_data=bt_data, symbol=symbol)
+    except Exception:
+        return create_strategy(strategy_type, params)
+
+
+def _compute_param_stability(windows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    if not windows:
+        return {"n_changes": 0, "stability_ratio": 1.0, "unique_param_sets": 0, "most_common_params": {}}
+    param_keys = [tuple(sorted(w.get("best_params", {}).items())) for w in windows]
+    n_changes = sum(1 for i in range(1, len(param_keys)) if param_keys[i] != param_keys[i - 1])
+    stability_ratio = 1.0 - (n_changes / float(max(1, len(param_keys) - 1))) if len(param_keys) > 1 else 1.0
+    counts: Dict[Tuple[Tuple[str, Any], ...], int] = {}
+    for pk in param_keys:
+        counts[pk] = counts.get(pk, 0) + 1
+    top_key = max(counts, key=lambda k: counts[k])
+    return {
+        "n_changes": int(n_changes),
+        "stability_ratio": float(stability_ratio),
+        "unique_param_sets": int(len(counts)),
+        "most_common_params": dict(top_key),
+    }
+
+
+def _stitch_returns_and_equity(
+    chunks: List[pd.Series], initial_capital: float
+) -> Tuple[pd.Series, pd.Series]:
+    if not chunks:
+        return pd.Series(dtype=float), pd.Series(dtype=float)
+    stitched = pd.concat(chunks).sort_index()
+    stitched = stitched[~stitched.index.duplicated(keep="last")].astype(float)
+    equity = float(initial_capital) * (1.0 + stitched).cumprod()
+    return stitched, equity
+
+
 class PurgedWalkForwardAnalysis(ParameterOptimizer):
-    """Purged & embargoed walk-forward optimization with zero train/test leakage."""
+    """Purged & embargoed walk-forward optimization supporting expanding and rolling windows."""
 
     def __init__(
         self,
@@ -556,16 +598,34 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
         maximize: bool = True,
         initial_capital: float = 100000.0,
         commission_rate: float = 0.0,
+        *,
+        wf_mode: str = "expanding",
+        train_window: Optional[int] = None,
+        mode: str = "vectorized",
+        slippage: float = 0.0,
+        roll_spec: Optional[Any] = None,
+        symbol: Optional[str] = None,
+        strategy_factory: Optional[Callable] = None,
+        base_params: Optional[Dict[str, Any]] = None,
     ):
         super().__init__(data, strategy_type, metric, maximize)
         self.n_splits = int(n_splits)
         self.purge_gap = int(purge_gap)
         self.embargo_pct = float(embargo_pct)
-        self.initial_capital = initial_capital
-        self.commission_rate = commission_rate
+        self.initial_capital = float(initial_capital)
+        self.commission_rate = float(commission_rate)
+        self.wf_mode = "rolling" if str(wf_mode).lower() == "rolling" else "expanding"
+        self.train_window = train_window
+        self.mode = mode
+        self.slippage = float(slippage)
+        self.roll_spec = roll_spec
+        self.symbol = symbol or (next(iter(data.data.keys()), None) if getattr(data, "data", None) else None)
+        self._strategy_factory = strategy_factory or _default_strategy_factory
+        self.base_params = dict(base_params or {})
 
     def _slice_data(self, indices: np.ndarray) -> BacktestData:
-        new_data = BacktestData()
+        new_data = BacktestData(data_access=self.data._dao)
+        new_data._unified_dao = getattr(self.data, "_unified_dao", new_data._unified_dao)
         for symbol, df in self.data.data.items():
             valid_idx = indices[indices < len(df)]
             new_data._data[symbol] = df.iloc[valid_idx].copy()
@@ -578,43 +638,47 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
         val = result.performance_metrics.to_dict().get(self.metric)
         return float(val) if val is not None and np.isfinite(val) else 0.0
 
-    def optimize(
-        self,
-        param_grid: Dict[str, List],
-        verbose: bool = False,
-    ) -> Dict[str, Any]:
-        all_dates = sorted({d for df in self.data.data.values() for d in df.index})
-        cv = PurgedWalkForwardCV(
-            n_splits=self.n_splits,
-            purge_gap=self.purge_gap,
-            embargo_pct=self.embargo_pct,
-            mode="walk_forward",
+    def _build_strategy(self, params: Dict[str, Any], bt_data: BacktestData) -> Strategy:
+        merged = {**self.base_params, **dict(params or {})}
+        try:
+            return self._strategy_factory(self.strategy_type, merged, bt_data=bt_data, symbol=self.symbol)
+        except TypeError:
+            return self._strategy_factory(self.strategy_type, merged)
+
+    def _evaluate_candidate(self, bt_data: BacktestData, params: Dict[str, Any]) -> BacktestResult:
+        strat_inst = self._build_strategy(params, bt_data)
+        return run_backtest(
+            data=bt_data,
+            strategy=strat_inst,
+            initial_capital=self.initial_capital,
+            commission_rate=self.commission_rate,
+            slippage=self.slippage,
+            mode=self.mode,
+            roll_spec=self.roll_spec,
+            verbose=False,
         )
-        splits = cv.split(len(all_dates))
-        n_combos = max(1, int(np.prod([max(1, len(v)) for v in param_grid.values()])))
 
-        window_results: List[Dict[str, Any]] = []
-        oos_chunks: List[pd.Series] = []
-        for i, (train_idx, test_idx) in enumerate(splits):
-            win_rec, oos_ret = self._run_fold(i + 1, all_dates, train_idx, test_idx, param_grid)
-            window_results.append(win_rec)
-            if oos_ret is not None and len(oos_ret) > 0:
-                oos_chunks.append(oos_ret)
+    def _optimize_train_fold(
+        self, train_data: BacktestData, param_grid: Dict[str, List]
+    ) -> Tuple[Dict[str, Any], float, float, Optional[pd.Series]]:
+        names = list(param_grid.keys())
+        combos = [dict(zip(names, c)) for c in product(*param_grid.values())] if names else [{}]
+        best_params: Dict[str, Any] = dict(combos[0]) if combos else {}
+        best_score = -1e18 if self.maximize else 1e18
+        best_sharpe, best_ret = 0.0, None
 
-        oos_series = pd.concat(oos_chunks).sort_index() if oos_chunks else pd.Series(dtype=float)
-        dsr_res = deflated_sharpe_ratio(oos_series, n_trials=n_combos, annualization=252)
-        return {
-            "windows": window_results,
-            "avg_train_score": float(np.mean([r["train_score"] for r in window_results])) if window_results else 0.0,
-            "avg_test_score": float(np.mean([r["test_score"] for r in window_results])) if window_results else 0.0,
-            "avg_test_return": float(np.mean([r["test_return"] for r in window_results])) if window_results else 0.0,
-            "oos_returns": oos_series,
-            "dsr": dsr_res,
-            "overfit_warning": bool(dsr_res.get("overfit_warning", False)),
-            "purge_gap": self.purge_gap,
-            "embargo_pct": self.embargo_pct,
-            "n_splits": self.n_splits,
-        }
+        for cand in combos:
+            try:
+                res = self._evaluate_candidate(train_data, cand)
+                score = self._extract_metric(res)
+                pm = res.performance_metrics if res else None
+                sh = float(pm.sharpe_ratio) if pm and np.isfinite(pm.sharpe_ratio) else 0.0
+                if (score > best_score) if self.maximize else (score < best_score):
+                    best_params, best_score, best_sharpe = cand, float(score), sh
+                    best_ret = res.returns if res is not None else None
+            except Exception as exc:
+                logger.debug("Walk-forward candidate %s failed: %s", cand, exc)
+        return best_params, (0.0 if abs(best_score) > 1e17 else best_score), best_sharpe, best_ret
 
     def _run_fold(
         self,
@@ -623,26 +687,11 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
         train_idx: np.ndarray,
         test_idx: np.ndarray,
         param_grid: Dict[str, List],
-    ) -> Tuple[Dict[str, Any], Optional[pd.Series]]:
+    ) -> Tuple[Dict[str, Any], Optional[pd.Series], Optional[pd.Series]]:
         train_data = self._slice_data(train_idx)
         test_data = self._slice_data(test_idx)
-        opt = GridSearch(
-            data=train_data,
-            strategy_type=self.strategy_type,
-            metric=self.metric,
-            maximize=self.maximize,
-            initial_capital=self.initial_capital,
-            commission_rate=self.commission_rate,
-        )
-        opt_res = opt.optimize(param_grid, verbose=False)
-        test_res = run_backtest(
-            data=test_data,
-            strategy=self.strategy_type,
-            strategy_params=opt_res.best_params,
-            initial_capital=self.initial_capital,
-            commission_rate=self.commission_rate,
-            verbose=False,
-        )
+        best_p, train_score, train_sh, train_ret = self._optimize_train_fold(train_data, param_grid)
+        test_res = self._evaluate_candidate(test_data, best_p)
         pm = test_res.performance_metrics if test_res else None
         rec = {
             "window": fold_num,
@@ -650,13 +699,113 @@ class PurgedWalkForwardAnalysis(ParameterOptimizer):
             "train_end": all_dates[int(train_idx[-1])],
             "test_start": all_dates[int(test_idx[0])],
             "test_end": all_dates[int(test_idx[-1])],
-            "best_params": opt_res.best_params,
-            "train_score": float(opt_res.best_score),
+            "train_bars": int(len(train_idx)),
+            "test_bars": int(len(test_idx)),
+            "best_params": best_p,
+            "train_score": float(train_score),
+            "train_sharpe": float(train_sh),
             "test_score": self._extract_metric(test_res),
-            "test_return": float(pm.total_return) if pm else 0.0,
             "test_sharpe": float(pm.sharpe_ratio) if pm else 0.0,
+            "test_return": float(pm.total_return) if pm else 0.0,
+            "test_max_dd": float(pm.max_drawdown) if pm else 0.0,
         }
-        return rec, (test_res.returns if test_res is not None else None)
+        return rec, train_ret, (test_res.returns if test_res is not None else None)
+
+    def _assemble_summary(
+        self,
+        windows: List[Dict[str, Any]],
+        is_chunks: List[pd.Series],
+        oos_chunks: List[pd.Series],
+        n_combos: int,
+    ) -> Dict[str, Any]:
+        is_ret, is_eq = _stitch_returns_and_equity(is_chunks, self.initial_capital)
+        oos_ret, oos_eq = _stitch_returns_and_equity(oos_chunks, self.initial_capital)
+        avg_tr_sh = float(np.mean([r["train_sharpe"] for r in windows])) if windows else 0.0
+        avg_te_sh = float(np.mean([r["test_sharpe"] for r in windows])) if windows else 0.0
+        degrad_ratio = (avg_te_sh / avg_tr_sh) if abs(avg_tr_sh) > 1e-12 else (1.0 if abs(avg_te_sh) <= 1e-12 else 0.0)
+        dsr_res = deflated_sharpe_ratio(oos_ret, n_trials=n_combos, annualization=252)
+        return {
+            "data_status": "VALID", "warning": None, "windows": windows,
+            "avg_train_score": float(np.mean([r["train_score"] for r in windows])) if windows else 0.0,
+            "avg_train_sharpe": avg_tr_sh,
+            "avg_test_score": float(np.mean([r["test_score"] for r in windows])) if windows else 0.0,
+            "avg_test_sharpe": avg_te_sh,
+            "avg_test_return": float(np.mean([r["test_return"] for r in windows])) if windows else 0.0,
+            "is_oos_sharpe_ratio": float(degrad_ratio),
+            "sharpe_degradation": float(avg_tr_sh - avg_te_sh),
+            "parameter_stability": _compute_param_stability(windows),
+            "oos_returns": oos_ret, "oos_equity_curve": oos_eq,
+            "is_returns": is_ret, "is_equity_curve": is_eq,
+            "dsr": dsr_res, "overfit_warning": bool(dsr_res.get("overfit_warning", False)),
+            "wf_mode": self.wf_mode, "purge_gap": self.purge_gap,
+            "embargo_pct": self.embargo_pct, "n_splits": self.n_splits, "n_trials": n_combos,
+        }
+
+    def optimize(self, param_grid: Dict[str, List], verbose: bool = False) -> Dict[str, Any]:
+        all_dates = sorted({d for df in self.data.data.values() for d in df.index})
+        cv_mode = "rolling" if self.wf_mode == "rolling" else "walk_forward"
+        cv = PurgedWalkForwardCV(
+            n_splits=self.n_splits, purge_gap=self.purge_gap,
+            embargo_pct=self.embargo_pct, mode=cv_mode, train_window=self.train_window,
+        )
+        splits = cv.split(len(all_dates))
+        n_combos = max(1, int(np.prod([max(1, len(v)) for v in param_grid.values()]))) if param_grid else 1
+        windows, is_chunks, oos_chunks = [], [], []
+        for i, (train_idx, test_idx) in enumerate(splits):
+            rec, is_r, oos_r = self._run_fold(i + 1, all_dates, train_idx, test_idx, param_grid)
+            windows.append(rec)
+            if is_r is not None and len(is_r) > 0:
+                is_chunks.append(is_r)
+            if oos_r is not None and len(oos_r) > 0:
+                oos_chunks.append(oos_r)
+        return self._assemble_summary(windows, is_chunks, oos_chunks, n_combos)
+
+
+def run_walk_forward_backtest(
+    data: BacktestData,
+    strategy_type: str,
+    param_grid: Dict[str, List],
+    *,
+    wf_mode: str = "expanding",
+    n_splits: int = 4,
+    purge_gap: int = 5,
+    embargo_pct: float = 0.01,
+    train_window: Optional[int] = None,
+    metric: str = "sharpe_ratio",
+    maximize: bool = True,
+    initial_capital: float = 100000.0,
+    commission_rate: float = 0.0,
+    slippage: float = 0.0,
+    mode: str = "vectorized",
+    roll_spec: Optional[Any] = None,
+    symbol: Optional[str] = None,
+    base_params: Optional[Dict[str, Any]] = None,
+    strategy_factory: Optional[Callable] = None,
+) -> Dict[str, Any]:
+    """Unified purged/embargoed walk-forward backtest entrypoint with safe empty-data guards."""
+    empty_res = {
+        "data_status": "UNAVAILABLE",
+        "windows": [],
+        "oos_returns": pd.Series(dtype=float),
+        "oos_equity_curve": pd.Series(dtype=float),
+    }
+    if data is None or not getattr(data, "data", None):
+        return {**empty_res, "warning": "No market data available for walk-forward backtest."}
+    all_dates = sorted({d for df in data.data.values() for d in df.index})
+    if len(all_dates) < max(20, int(n_splits) + int(purge_gap) + 2):
+        return {**empty_res, "warning": f"Insufficient observations ({len(all_dates)}) for {n_splits}-fold walk-forward."}
+    try:
+        analyzer = PurgedWalkForwardAnalysis(
+            data=data, strategy_type=strategy_type, n_splits=n_splits, purge_gap=purge_gap,
+            embargo_pct=embargo_pct, metric=metric, maximize=maximize, initial_capital=initial_capital,
+            commission_rate=commission_rate, wf_mode=wf_mode, train_window=train_window,
+            mode=mode, slippage=slippage, roll_spec=roll_spec, symbol=symbol,
+            strategy_factory=strategy_factory, base_params=base_params,
+        )
+        return analyzer.optimize(param_grid, verbose=False)
+    except Exception as exc:
+        logger.warning("Walk-forward backtest unavailable: %s", exc)
+        return {**empty_res, "warning": str(exc)}
 
 
 class VectorizedGridSearch(ParameterOptimizer):

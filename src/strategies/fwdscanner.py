@@ -11,6 +11,13 @@ import QuantLib as ql
 from src.data import dao, unified_dao
 from src.core import api_bloomberg as bw
 from src.pricing.ql_rates import ql_rates
+from src.pricing.rates.live_curve_loader import (
+    CURVE_METADATA as _LCL_CURVE_METADATA,
+    RATE_TICKER_MAP as _LCL_RATE_TICKER_MAP,
+    TENOR_TO_YEARS as _LCL_TENOR_TO_YEARS,
+    get_benchmark_name as _lcl_get_benchmark_name,
+    get_primary_ticker as _lcl_get_primary_ticker,
+)
 from src.strategies.turn_detector import detect_turn, next_turn
 
 # ── Per-currency benchmark definitions ──────────────────────────────────────
@@ -19,12 +26,12 @@ from src.strategies.turn_detector import detect_turn, next_turn
 # e.g. USDCNH → CNH1M Curncy, EURUSD → EUR1M Curncy, GBPUSD → GBP1M Curncy
 FWD_TICKER_PREFIX = {
     "USDCNH": "CNH", "USDCNY": "CCN", "EURUSD": "EUR", "GBPUSD": "GBP", "USDJPY": "JPY",
-    "AUDUSD": "AUD", "NZDUSD": "NZD", "USDSGD": "SGD", "USDKRW": "KRW",
+    "AUDUSD": "AUD", "NZDUSD": "NZD", "USDSGD": "SGD", "USDKRW": "KWN",
     "USDHKD": "HKD", "USDCAD": "CAD", "USDCHF": "CHF", "USDEUR": "EUR",
     "EURGBP": "EUR", "EURJPY": "EUR", "EURCHF": "EUR", "EURCNH": "EUR",
     "GBPJPY": "GBP", "GBPCHF": "GBP",
-    "USDINR": "IRN+", "USDTWD": "NTN+", "USDIDR": "IHN+",
-    "USDMYR": "MRN+", "USDPHP": "PPN+", "USDTHB": "THB",
+    "USDINR": "IRN", "USDTWD": "NTN", "USDIDR": "IHN",
+    "USDMYR": "MRN", "USDPHP": "PPN", "USDTHB": "THB",
 }
 
 NDF_TICKERS = {
@@ -40,39 +47,36 @@ NDF_TICKERS = {
     "USDTHB": {"prefix": "THB", "1M": "THB1M Curncy", "3M": "THB3M Curncy", "6M": "THB6M Curncy", "12M": "THB12M Curncy"},
 }
 
-_UNUSED_BRACE_HOLDER = {
-}
-
-# Reference rate curve info per currency
+# Reference rate curve metadata derived from canonical live_curve_loader
 CURVE_INFO = {
-    "USD": {"bbg_curve": "YCSW0490 Index", "fallback": {"1M": "USOSFR1 Index", "3M": "USOSFR3 Index", "6M": "USOSFR6 Index", "2Y": "USOSFR2 Index"}, "name": "SOFR"},
-    "EUR": {"bbg_curve": "YCSW0010 Index", "fallback": {"1M": "EUREST1M Index", "3M": "EUREST3 Index", "6M": "EUREST6M Index"}, "name": "ESTR"},
-    "GBP": {"bbg_curve": "YCSW0020 Index", "fallback": {"1M": "SONIOFR1 Index", "3M": "SONIOFR3 Index"}, "name": "SONIA"},
-    "JPY": {"bbg_curve": "YCSW0030 Index", "fallback": {"1M": "TONA1M Index", "3M": "TONA3M Index"}, "name": "TONA"},
-    "HKD": {"bbg_curve": None, "fallback": {"3M": "HIBOR3M Index"}, "name": "HIBOR"},
-    "SGD": {"bbg_curve": None, "fallback": {"3M": "SORACURN Index"}, "name": "SORA"},
-    "CNH": {"bbg_curve": None, "fallback": {"3M": "CNH3MDF Index"}, "name": "CNH Fwd Rate"},
-    "KRW": {"bbg_curve": None, "fallback": {"3M": "KRW3M Index"}, "name": "KRW CD"},
-    "INR": {"bbg_curve": None, "fallback": {"3M": "MIBOR3M Index"}, "name": "INR MIBOR"},
-    "TWD": {"bbg_curve": None, "fallback": {"3M": "TAIBOR3M Index"}, "name": "TAIBOR"},
-    "IDR": {"bbg_curve": None, "fallback": {"3M": "JIBOR3M Index"}, "name": "JIBOR"},
-    "MYR": {"bbg_curve": None, "fallback": {"3M": "KLIB3M Index"}, "name": "KLIBOR"},
-    "PHP": {"bbg_curve": None, "fallback": {"3M": "PHIREF3M Index"}, "name": "PHIREF"},
-    "THB": {"bbg_curve": None, "fallback": {"3M": "THFX3M Index"}, "name": "THORA"},
+    ccy: {
+        "bbg_curve": None,
+        "fallback": {
+            tenor: syms[0]
+            for tenor, syms in _LCL_RATE_TICKER_MAP.get(ccy, {}).items()
+            if syms and _LCL_TENOR_TO_YEARS.get(tenor, 1.0) <= 5.0
+        },
+        "name": _LCL_CURVE_METADATA[ccy]["name"],
+    }
+    for ccy in _LCL_CURVE_METADATA
 }
 
 LOCAL_RATE_NAMES = {k: v["name"] for k, v in CURVE_INFO.items()}
 
+
 def get_base_rate_name(ccy: str) -> str:
-    return CURVE_INFO.get(ccy, {}).get("name", f"{ccy} OIS")
+    return _lcl_get_benchmark_name(ccy)
+
 
 def get_quote_rate_name(ccy: str) -> str:
-    return CURVE_INFO.get(ccy, {}).get("name", f"{ccy} Rate")
+    c = str(ccy or "").upper().strip()
+    if c in _LCL_CURVE_METADATA:
+        return str(_LCL_CURVE_METADATA[c]["name"])
+    return f"{c} Rate"
 
-def get_quote_tickers(ccy: str) -> str:
-    info = CURVE_INFO.get(ccy, {})
-    fb = info.get("fallback", {})
-    return fb.get("3M")
+
+def get_quote_tickers(ccy: str):
+    return _lcl_get_primary_ticker(ccy, "3M")
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -93,73 +97,20 @@ def _parse_pair(pair: str) -> Tuple[str, str]:
 
 
 def fetch_curve_for_ccy(ccy: str):
-    """Fetch the OIS curve for a given currency. Returns dict of tenor→rate."""
-    info = CURVE_INFO.get(ccy)
-    if not info:
+    """Fetch canonical base/benchmark rate curve via the project's shared RatesCurveEngine."""
+    from src.analytics.engines.rates_curve_engine import RatesCurveEngine
+
+    pillars, source = RatesCurveEngine().fetch_rates(
+        ccy,
+        include_live_bbg=True,
+        allow_static_fallback=True,
+        max_tenor_years=5.0,
+    )
+    if not pillars:
         logger.warning(f"No curve info for {ccy}")
         return None
-
-    bbg_ok = getattr(bw, "is_terminal_available", lambda: False)()
-    if bbg_ok:
-        # Try Bloomberg curve ticker first
-        if info["bbg_curve"]:
-            try:
-                result = ql_rates.fetch_curve(info["bbg_curve"])
-                if result:
-                    return result
-            except Exception as e:
-                logger.warning(f"Bloomberg curve fetch failed for {ccy} ({info['bbg_curve']}): {e}")
-
-        # Fallback to manual tickers
-        fb = info["fallback"]
-        try:
-            tickers = list(fb.values())
-            res = bw.bdp(tickers, "PX_LAST")
-            result = {}
-            for k, v in fb.items():
-                try:
-                    result[k] = float(res.loc[v, "value"])
-                except Exception:
-                    result[k] = float(res.iloc[0, 0])
-            if result:
-                return result
-        except Exception as e:
-            logger.warning(f"Manual fallback fetch failed for {ccy}: {e}")
-
-    # Canonical DAO / static curve fallback
-    fb = info["fallback"]
-    try:
-        tickers = tuple(fb.values())
-        res_dao = dao.market.history(symbols=tickers, start=dt.date.today() - dt.timedelta(days=7), end=dt.date.today(), fields=("close_price",))
-        if res_dao.data is not None and not res_dao.data.empty:
-            result = {}
-            for k, v in fb.items():
-                if v in res_dao.data.columns:
-                    s = res_dao.data[v].dropna()
-                    if not s.empty:
-                        result[k] = float(s.iloc[-1])
-            if result:
-                return result
-    except Exception:
-        pass
-
-    static_defaults = {
-        "USD": {"1M": 5.25, "3M": 5.20, "6M": 5.10, "1Y": 4.90, "2Y": 4.60},
-        "EUR": {"1M": 3.65, "3M": 3.60, "6M": 3.45, "1Y": 3.25},
-        "GBP": {"1M": 5.15, "3M": 5.10, "6M": 4.95, "1Y": 4.70},
-        "JPY": {"1M": 0.25, "3M": 0.30, "6M": 0.40, "1Y": 0.55},
-        "HKD": {"3M": 4.25},
-        "SGD": {"3M": 3.10},
-        "CNH": {"3M": 2.20},
-        "KRW": {"3M": 3.35},
-        "INR": {"3M": 6.50},
-        "TWD": {"3M": 1.75},
-        "IDR": {"3M": 6.25},
-        "MYR": {"3M": 3.25},
-        "PHP": {"3M": 6.00},
-        "THB": {"3M": 2.50},
-    }
-    return static_defaults.get(ccy)
+    logger.debug(f"Fetched {ccy} rate curve via RatesCurveEngine ({source}): {pillars}")
+    return pillars
 
 
 _run_analysis_cache = {}
@@ -198,6 +149,9 @@ class ForwardScanner:
         self._jpy_pair = self.base_ccy == "JPY" or self.quote_ccy == "JPY"
         self._settle_cache = {}  # persists across compute_roll_monitor calls
         self._bdh_cache = {}     # cached BDH: {(ticker, field, start, end): DataFrame}
+        self.spot = None
+        self.data_source = "uninitialized"
+        self._last_roll_date = None
 
     def _scale(self) -> float:
         """Return the standard market convention divisor (10 ** FWD_SCALE) for forward points."""
@@ -238,6 +192,158 @@ class ForwardScanner:
             index=hist_index,
             name="Turn Type",
         )
+
+    def _load_canonical_forward_snapshot(self):
+        """Load stored FX spot & forward-point curves from canonical DB (daily_prices -> fx_forwards)."""
+        days_map = {
+            "ON": 1, "TN": 2, "SN": 3,
+            "1W": 7, "2W": 14, "3W": 21,
+            "1M": 30, "2M": 60, "3M": 90,
+            "4M": 120, "5M": 150, "6M": 180,
+            "7M": 210, "8M": 240, "9M": 270,
+            "10M": 300, "11M": 330, "12M": 360, "1Y": 360,
+            "18M": 540, "2Y": 720,
+        }
+        try:
+            from sqlalchemy import text
+            comps = dao._get_components()
+            eng = comps.query._canonical_store.engine
+        except Exception:
+            return None
+
+        canon_to_alt: dict[str, str] = {}
+        query_symbols = [self.spot_ticker]
+        for t in self.terms:
+            canon_tkr = f"{self.fwd_prefix}{t} Curncy"
+            alt_tkr = f"{self.fwd_prefix}+{t} Curncy"
+            canon_to_alt[alt_tkr] = canon_tkr
+            query_symbols.append(canon_tkr)
+            query_symbols.append(alt_tkr)
+
+        try:
+            with eng.connect() as conn:
+                # 1. Load spot history (up to ~400 calendar days)
+                end_dt = dt.date.today()
+                start_dt = end_dt - dt.timedelta(days=400)
+                placeholders = ", ".join(f":s{i}" for i in range(len(query_symbols)))
+                params = {f"s{i}": sym for i, sym in enumerate(query_symbols)}
+                params["start_dt"] = start_dt
+                params["end_dt"] = end_dt
+                q = text(
+                    f"SELECT symbol, trade_date, COALESCE(close_price, sett_price) AS px "
+                    f"FROM daily_prices "
+                    f"WHERE symbol IN ({placeholders}) "
+                    f"AND trade_date BETWEEN :start_dt AND :end_dt "
+                    f"ORDER BY trade_date ASC"
+                )
+                rows = conn.execute(q, params).fetchall()
+                if rows:
+                    df_raw = pd.DataFrame(rows, columns=["symbol", "trade_date", "px"])
+                    df_raw["px"] = pd.to_numeric(df_raw["px"], errors="coerce")
+                    df_raw = df_raw.dropna(subset=["px"])
+                    if not df_raw.empty:
+                        df_raw["canon_sym"] = df_raw["symbol"].map(lambda s: canon_to_alt.get(s, s))
+                        # Prefer direct ticker over + alias when both present on same date
+                        df_raw["is_alt"] = df_raw["symbol"].isin(canon_to_alt).astype(int)
+                        df_raw = df_raw.sort_values(["trade_date", "is_alt"])
+                        wide = df_raw.pivot_table(
+                            index="trade_date", columns="canon_sym", values="px", aggfunc="last"
+                        )
+                        wide.index = pd.to_datetime(wide.index)
+                        wide = wide.sort_index()
+
+                        if self.spot_ticker in wide.columns and not wide[self.spot_ticker].dropna().empty:
+                            self.spot = float(wide[self.spot_ticker].dropna().iloc[-1])
+
+                        hist_spot = (
+                            wide[[self.spot_ticker]].dropna()
+                            if self.spot_ticker in wide.columns
+                            else pd.DataFrame()
+                        )
+                        fwd_cols = [f"{self.fwd_prefix}{t} Curncy" for t in self.terms if f"{self.fwd_prefix}{t} Curncy" in wide.columns]
+                        if len(fwd_cols) >= 2 and self.spot is not None and self.spot > 0:
+                            hist_pts = wide[fwd_cols].copy()
+                            last_dates = {
+                                f"{self.fwd_prefix}{t} Curncy": pd.Timestamp(
+                                    hist_pts[f"{self.fwd_prefix}{t} Curncy"].dropna().index[-1]
+                                ).normalize()
+                                for t in self.terms
+                                if f"{self.fwd_prefix}{t} Curncy" in hist_pts.columns
+                                and not hist_pts[f"{self.fwd_prefix}{t} Curncy"].dropna().empty
+                            }
+                            max_fwd_dt = max(last_dates.values()) if last_dates else None
+                            latest_rows = []
+                            for t in self.terms:
+                                tkr = f"{self.fwd_prefix}{t} Curncy"
+                                if tkr in last_dates:
+                                    if max_fwd_dt is not None and (max_fwd_dt - last_dates[tkr]).days > 5:
+                                        continue
+                                    s_col = hist_pts[tkr].dropna()
+                                    latest_rows.append({"ticker": tkr, "PX_LAST": float(s_col.iloc[-1]), "DS132": days_map.get(t, 30)})
+                            if len(latest_rows) < 2 and last_dates:
+                                latest_rows = [
+                                    {
+                                        "ticker": f"{self.fwd_prefix}{t} Curncy",
+                                        "PX_LAST": float(hist_pts[f"{self.fwd_prefix}{t} Curncy"].dropna().iloc[-1]),
+                                        "DS132": days_map.get(t, 30),
+                                    }
+                                    for t in self.terms
+                                    if f"{self.fwd_prefix}{t} Curncy" in last_dates
+                                ]
+                            if len(latest_rows) >= 2:
+                                curr_fwd = pd.DataFrame(latest_rows).set_index("ticker")
+                                base_dict = fetch_curve_for_ccy(self.base_ccy)
+                                quote_dict = fetch_curve_for_ccy(self.quote_ccy)
+                                if base_dict:
+                                    self.data_source = "canonical_daily_prices"
+                                    return curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, None
+
+                # 2. Fallback to canonical fx_forwards table (latest snapshot + history scaled to Bloomberg pips)
+                fx_rows = conn.execute(
+                    text(
+                        "SELECT quote_date, tenor, fwd_points, outright "
+                        "FROM fx_forwards WHERE pair = :pair "
+                        "ORDER BY quote_date ASC"
+                    ),
+                    {"pair": self.pair},
+                ).fetchall()
+                if fx_rows:
+                    df_fx = pd.DataFrame(fx_rows, columns=["quote_date", "tenor", "fwd_points", "outright"])
+                    df_fx["fwd_points"] = pd.to_numeric(df_fx["fwd_points"], errors="coerce")
+                    df_fx["outright"] = pd.to_numeric(df_fx["outright"], errors="coerce")
+                    df_fx = df_fx.dropna(subset=["fwd_points", "outright"])
+                    if not df_fx.empty:
+                        df_fx["spot_implied"] = df_fx["outright"] - df_fx["fwd_points"]
+                        df_fx["pips"] = df_fx["fwd_points"] * self._scale()
+                        df_fx["ticker"] = df_fx["tenor"].map(lambda t: f"{self.fwd_prefix}{t} Curncy")
+                        df_fx["quote_date"] = pd.to_datetime(df_fx["quote_date"])
+
+                        latest_qdt = df_fx["quote_date"].max()
+                        snap_df = df_fx[df_fx["quote_date"] == latest_qdt]
+                        if self.spot == 1.0 or self.spot is None:
+                            self.spot = float(snap_df["spot_implied"].median())
+
+                        curr_rows = []
+                        for _, row in snap_df.iterrows():
+                            t = str(row["tenor"])
+                            curr_rows.append({
+                                "ticker": f"{self.fwd_prefix}{t} Curncy",
+                                "PX_LAST": float(row["pips"]),
+                                "DS132": days_map.get(t, 30),
+                            })
+                        if curr_rows:
+                            curr_fwd = pd.DataFrame(curr_rows).drop_duplicates("ticker").set_index("ticker")
+                            hist_pts = df_fx.pivot_table(index="quote_date", columns="ticker", values="pips", aggfunc="last").sort_index()
+                            spot_series = df_fx.groupby("quote_date")["spot_implied"].median().sort_index()
+                            hist_spot = spot_series.to_frame(name=self.spot_ticker)
+                            base_dict = fetch_curve_for_ccy(self.base_ccy)
+                            quote_dict = fetch_curve_for_ccy(self.quote_ccy)
+                            if base_dict:
+                                self.data_source = "canonical_fx_forwards"
+                                return curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, None
+        except Exception as exc:
+            logger.debug("Canonical forward snapshot load failed for %s: %s", self.pair, exc)
+        return None
 
     def _fetch_data(self):
         """Fetches current and historical data."""
@@ -291,7 +397,12 @@ class ForwardScanner:
                             bw.reset_bloomberg()
 
         if not fwd_tickers:
+            canonical_res = self._load_canonical_forward_snapshot()
+            if canonical_res is not None:
+                return canonical_res
+
             logger.info(f"Using IRP fallback for {self.pair} forward points")
+            self.data_source = "irp_fallback"
             days_map = {
                 "ON": 1, "TN": 2, "SN": 3,
                 "1W": 7, "2W": 14, "3W": 21,
@@ -322,6 +433,7 @@ class ForwardScanner:
             return curr_fwd, pd.DataFrame(), pd.DataFrame(), base_dict, quote_dict, None
 
         curr_fwd = bw.bdp(fwd_tickers, fields)
+        self.data_source = "bloomberg"
 
         # Base currency curve
         logger.info(f"Fetching {self.base_rate_name} curve for base currency {self.base_ccy}...")
@@ -329,17 +441,12 @@ class ForwardScanner:
         if not base_dict:
             raise ValueError(f"No {self.base_rate_name} benchmark data for {self.base_ccy}. Cannot build curve.")
 
-        # Quote currency rate
-        logger.info(f"Fetching {self.quote_rate_name} rate for quote currency {self.quote_ccy}...")
+        # Quote currency curve (full multi-tenor HIBOR / CNY NDIRS / etc.)
+        logger.info(f"Fetching {self.quote_rate_name} curve for quote currency {self.quote_ccy}...")
         quote_ticker = get_quote_tickers(self.quote_ccy)
-        quote_dict = None
-        if quote_ticker:
-            try:
-                q_res = bw.bdp(quote_ticker, "PX_LAST")
-                quote_dict = {"3M": float(q_res.loc[quote_ticker, "value"])}
-                logger.info(f"Fetched {self.quote_rate_name} for {self.quote_ccy}: {quote_dict}")
-            except Exception as e:
-                logger.warning(f"Could not fetch {self.quote_rate_name} for {self.quote_ccy}: {e}")
+        quote_dict = fetch_curve_for_ccy(self.quote_ccy)
+        if quote_dict:
+            logger.info(f"Fetched {self.quote_rate_name} for {self.quote_ccy}: {quote_dict}")
 
         # Historical data (1Y)
         logger.info("Fetching historical data (1Y) for Z-Score calculation...")
@@ -361,7 +468,7 @@ class ForwardScanner:
     def run_analysis(self):
         # 1-hour cache key to prevent repetitive Bloomberg fetches during session interaction
         import datetime as dt_mod
-        cache_key = (self.pair, dt_mod.date.today(), dt_mod.datetime.now().hour)
+        cache_key = (self.pair, self.imply_leg, dt_mod.date.today(), dt_mod.datetime.now().hour)
         if cache_key in _run_analysis_cache:
             logger.info(f"Returning cached run_analysis for {self.pair}")
             cached_res = _run_analysis_cache[cache_key]
@@ -370,6 +477,7 @@ class ForwardScanner:
             self.curve_slope = cached_res['curve_slope']
             self.slope_zscore = cached_res['slope_zscore']
             self.curve_signal = cached_res['curve_signal']
+            self.data_source = cached_res.get('data_source', 'cached')
             return self.df_res
 
         curr_fwd, hist_pts, hist_spot, base_dict, quote_dict, hist_quote = self._fetch_data()
@@ -599,7 +707,8 @@ class ForwardScanner:
             'spot': self.spot,
             'curve_slope': self.curve_slope,
             'slope_zscore': self.slope_zscore,
-            'curve_signal': self.curve_signal
+            'curve_signal': self.curve_signal,
+            'data_source': getattr(self, 'data_source', 'unknown'),
         }
         return self.df_res
 
@@ -754,24 +863,32 @@ class ForwardScanner:
             except Exception:
                 self.spot = 1.0
 
-        # Cached BDH fetches with immediate canonical store read when Bloomberg is unavailable
+        # Cached BDH fetches with immediate canonical store + '+' ticker fallback
         def _cached_bdh(ticker, field):
             key = (ticker, field, start_str, end_str)
             if key not in self._bdh_cache:
                 res = None
+                candidates = [ticker]
+                if "+" not in ticker and ticker.endswith(" Curncy") and len(self.fwd_prefix) >= 3 and ticker.startswith(self.fwd_prefix):
+                    candidates.append(f"{self.fwd_prefix}+{ticker[len(self.fwd_prefix):]}")
                 if bbg_ok:
-                    res = bw.bdh(ticker, field, start_str, end_str)
+                    for cand in candidates:
+                        res = bw.bdh(cand, field, start_str, end_str)
+                        if res is not None and not res.empty:
+                            break
                 if res is None or res.empty:
                     try:
                         from src.data.access.requests import HistoryRequest
                         comps = dao._get_components()
                         store = comps.query._canonical_store
-                        req = HistoryRequest(symbols=(ticker,), start=start_date.date(), end=end_date.date(), fields=("close_price",))
-                        ver = store.read_history(req)
-                        if ver is not None and ver.frame is not None and not ver.frame.empty:
-                            df_p = ver.frame.pivot_table(index="trade_date", columns="symbol", values="close_price", aggfunc="last")
-                            if ticker in df_p.columns:
-                                res = df_p[[ticker]]
+                        for cand in candidates:
+                            req = HistoryRequest(symbols=(cand,), start=start_date.date(), end=end_date.date(), fields=("close_price",))
+                            ver = store.read_history(req)
+                            if ver is not None and ver.frame is not None and not ver.frame.empty:
+                                df_p = ver.frame.pivot_table(index="trade_date", columns="symbol", values="close_price", aggfunc="last")
+                                if cand in df_p.columns and not df_p[cand].dropna().empty:
+                                    res = df_p[[cand]]
+                                    break
                     except Exception:
                         pass
                 self._bdh_cache[key] = res
@@ -859,6 +976,13 @@ class ForwardScanner:
         
         target_df = target_df[target_df['N Roll Obs'] > 0].copy()
 
+        max_roll_tom_date = roll_df['tom_date'].max()
+        self._last_roll_date = max_roll_tom_date.date() if pd.notna(max_roll_tom_date) else None
+        expected_rolls = (target_df['actual_days'] * (5.0 / 7.0)).clip(lower=1.0)
+        roll_coverage = target_df['N Roll Obs'] / expected_rolls
+        target_df['Roll Coverage (%)'] = (roll_coverage * 100.0).clip(upper=150.0).round(1)
+        target_df['Is Complete'] = (target_df['period_end'] <= max_roll_tom_date) & (roll_coverage >= 0.65)
+
         target_df['Quoted Pts'] = target_df['quoted_pts']
         target_df['Realized Pts'] = target_df['realized_pts']
         
@@ -869,6 +993,7 @@ class ForwardScanner:
 
         results = target_df[[
             'Entry Date', 'spot_date', 'period_end', 'actual_days', 'N Roll Obs',
+            'Roll Coverage (%)', 'Is Complete',
             'Quoted Pts', 'Quoted Prem (%)', 'Realized Pts', 'Realized Prem (%)',
             'Diff (bps)', 'Roll Adv (pts)'
         ]].copy()
