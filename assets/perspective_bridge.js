@@ -20,23 +20,40 @@
 
     async function getPerspectiveWorker() {
         if (pspLoadFailed) return null;
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+            console.warn("[PerspectiveBridge] Browser offline; keeping styled Dash DataTable fallback.");
+            pspLoadFailed = true;
+            return null;
+        }
         if (pspWorkerPromise) return pspWorkerPromise;
 
         pspWorkerPromise = (async () => {
+            const CDN_TIMEOUT_MS = 4000;
+            let timeoutId = null;
             try {
-                loadCssOnce(`${CDN_BASE}/@finos/perspective-viewer@${PSP_VERSION}/dist/css/pro-dark.css`);
-                const [pspMod] = await Promise.all([
-                    import(`${CDN_BASE}/@finos/perspective@${PSP_VERSION}/dist/cdn/perspective.js`),
-                    import(`${CDN_BASE}/@finos/perspective-viewer@${PSP_VERSION}/dist/cdn/perspective-viewer.js`),
-                    import(`${CDN_BASE}/@finos/perspective-viewer-datagrid@${PSP_VERSION}/dist/cdn/perspective-viewer-datagrid.js`),
-                    import(`${CDN_BASE}/@finos/perspective-viewer-d3fc@${PSP_VERSION}/dist/cdn/perspective-viewer-d3fc.js`),
-                ]);
-                const perspective = pspMod.default || pspMod;
-                return await perspective.worker();
+                const loadTask = (async () => {
+                    loadCssOnce(`${CDN_BASE}/@finos/perspective-viewer@${PSP_VERSION}/dist/css/pro.css`);
+                    loadCssOnce(`${CDN_BASE}/@finos/perspective-viewer@${PSP_VERSION}/dist/css/pro-dark.css`);
+                    loadCssOnce(`${CDN_BASE}/@finos/perspective-viewer-datagrid@${PSP_VERSION}/dist/css/perspective-viewer-datagrid.css`);
+                    const [pspMod] = await Promise.all([
+                        import(`${CDN_BASE}/@finos/perspective@${PSP_VERSION}/dist/cdn/perspective.js`),
+                        import(`${CDN_BASE}/@finos/perspective-viewer@${PSP_VERSION}/dist/cdn/perspective-viewer.js`),
+                        import(`${CDN_BASE}/@finos/perspective-viewer-datagrid@${PSP_VERSION}/dist/cdn/perspective-viewer-datagrid.js`),
+                        import(`${CDN_BASE}/@finos/perspective-viewer-d3fc@${PSP_VERSION}/dist/cdn/perspective-viewer-d3fc.js`),
+                    ]);
+                    const perspective = pspMod.default || pspMod;
+                    return await perspective.worker();
+                })();
+                const timeoutPromise = new Promise((_, reject) => {
+                    timeoutId = setTimeout(() => reject(new Error(`CDN load timed out after ${CDN_TIMEOUT_MS}ms`)), CDN_TIMEOUT_MS);
+                });
+                return await Promise.race([loadTask, timeoutPromise]);
             } catch (err) {
-                console.warn("[PerspectiveBridge] Offline or CDN blocked; keeping styled Dash DataTable fallback.", err);
+                console.warn("[PerspectiveBridge] Offline or CDN blocked/slow; keeping styled Dash DataTable fallback.", err);
                 pspLoadFailed = true;
                 return null;
+            } finally {
+                if (timeoutId !== null) clearTimeout(timeoutId);
             }
         })();
         return pspWorkerPromise;
@@ -115,6 +132,124 @@
         if (lines.length === 0) return;
         downloadCsv(lines.join("\n"), container.getAttribute("data-table-id"));
     }
+
+    function isCurrentThemeLight() {
+        if (window.PikachuTheme && typeof window.PikachuTheme.isLight === "function") {
+            return Boolean(window.PikachuTheme.isLight());
+        }
+        const scheme = document.documentElement.getAttribute("data-mantine-color-scheme");
+        return scheme === "light";
+    }
+
+    function applyPerspectiveTheme(viewer) {
+        if (!viewer) return;
+        try {
+            const isLight = isCurrentThemeLight();
+            const pspTheme = isLight ? "Pro Light" : "Pro Dark";
+            const cs = window.getComputedStyle(document.body || document.documentElement);
+
+            const bgCard = cs.getPropertyValue("--bg-card").trim() || (isLight ? "#ffffff" : "#12161f");
+            const bgHover = cs.getPropertyValue("--bg-card-hover").trim() || (isLight ? "#f1f5f9" : "rgba(255, 255, 255, 0.06)");
+            const textPrimary = cs.getPropertyValue("--text-primary").trim() || (isLight ? "#0f172a" : "#e6edf3");
+            const textSecondary = cs.getPropertyValue("--text-secondary").trim() || (isLight ? "#334155" : "#7dc3f0");
+            const textMuted = cs.getPropertyValue("--text-muted").trim() || (isLight ? "#64748b" : "#8b949e");
+            const borderSubtle = cs.getPropertyValue("--border-subtle").trim() || "rgba(148, 163, 184, 0.16)";
+            const accentCyan = cs.getPropertyValue("--accent-cyan").trim() || (isLight ? "#0284c7" : "#00d4ff");
+            const accentGreen = cs.getPropertyValue("--accent-green").trim() || (isLight ? "#059669" : "#00e676");
+            const accentRed = cs.getPropertyValue("--accent-red").trim() || (isLight ? "#dc2626" : "#ff5252");
+
+            const fontCaption = cs.getPropertyValue("--font-caption").trim() || "'JetBrains Mono', Consolas, monospace";
+            const fontData = cs.getPropertyValue("--font-data").trim() || "'JetBrains Mono', Consolas, monospace";
+            const fsTableHeader = cs.getPropertyValue("--fs-table-header").trim() || "11px";
+            const fsTableCell = cs.getPropertyValue("--fs-table-cell").trim() || "12px";
+            const ttCaption = cs.getPropertyValue("--tt-caption").trim() || "uppercase";
+            const lsCaption = cs.getPropertyValue("--ls-caption").trim() || "0.05em";
+            const fwCaption = cs.getPropertyValue("--fw-caption").trim() || "700";
+
+            viewer.setAttribute("theme", pspTheme);
+            viewer.style.color = textPrimary;
+            viewer.style.backgroundColor = bgCard;
+            viewer.style.setProperty("--root--background", bgCard);
+            viewer.style.setProperty("--plugin--background", bgCard);
+            viewer.style.setProperty("--inactive--color", textMuted);
+            viewer.style.setProperty("--inactive--border-color", borderSubtle);
+            viewer.style.setProperty("--active--color", accentCyan);
+            viewer.style.setProperty("--icon--color", textPrimary);
+            viewer.style.setProperty("--rt-pos-cell--color", accentGreen);
+            viewer.style.setProperty("--rt-neg-cell--color", accentRed);
+
+            const shadowCss = `
+                :host {
+                    color: ${textPrimary} !important;
+                    background-color: ${bgCard} !important;
+                }
+                #main_panel_container {
+                    background-color: ${bgCard} !important;
+                    color: ${textPrimary} !important;
+                }
+                regular-table {
+                    color: ${textPrimary} !important;
+                    background-color: ${bgCard} !important;
+                }
+                regular-table table {
+                    color: ${textPrimary} !important;
+                    font-family: ${fontData} !important;
+                    font-size: ${fsTableCell} !important;
+                }
+                regular-table th,
+                regular-table th span {
+                    color: ${accentCyan} !important;
+                    font-family: ${fontCaption} !important;
+                    font-size: ${fsTableHeader} !important;
+                    font-weight: ${fwCaption} !important;
+                    letter-spacing: ${lsCaption} !important;
+                    text-transform: ${ttCaption} !important;
+                }
+                regular-table td {
+                    color: ${textPrimary} !important;
+                    font-family: ${fontData} !important;
+                    font-size: ${fsTableCell} !important;
+                    font-variant-numeric: tabular-nums !important;
+                    border-bottom-color: ${borderSubtle} !important;
+                }
+                regular-table td.psp-align-left {
+                    color: ${textPrimary} !important;
+                    font-weight: 500 !important;
+                }
+                regular-table td.psp-align-right:not(.psp-positive):not(.psp-negative) {
+                    color: ${textSecondary} !important;
+                }
+                regular-table tr:hover td {
+                    background-color: ${bgHover} !important;
+                }
+            `;
+
+            if (viewer.shadowRoot) {
+                let style = viewer.shadowRoot.querySelector("#psp-high-contrast-style");
+                if (!style) {
+                    style = document.createElement("style");
+                    style.id = "psp-high-contrast-style";
+                    viewer.shadowRoot.appendChild(style);
+                }
+                style.textContent = shadowCss;
+            }
+
+            const datagrid = viewer.querySelector("perspective-viewer-datagrid");
+            if (datagrid && datagrid.shadowRoot) {
+                let dgStyle = datagrid.shadowRoot.querySelector("#psp-datagrid-contrast-style");
+                if (!dgStyle) {
+                    dgStyle = document.createElement("style");
+                    dgStyle.id = "psp-datagrid-contrast-style";
+                    datagrid.shadowRoot.appendChild(dgStyle);
+                }
+                dgStyle.textContent = shadowCss;
+            }
+        } catch (e) {
+            console.warn("[PerspectiveBridge] Could not apply active theme:", e);
+        }
+    }
+
+    const applyHighContrastDarkTheme = applyPerspectiveTheme;
 
     function applyOfflineState(container) {
         const viewerSlot = container.querySelector(".psp-viewer-slot");
@@ -208,14 +343,16 @@
                         return;
                     }
 
+                    const activePspTheme = isCurrentThemeLight() ? "Pro Light" : "Pro Dark";
                     let viewer = viewerSlot.querySelector("perspective-viewer");
                     if (!viewer) {
                         viewer = document.createElement("perspective-viewer");
-                        viewer.setAttribute("theme", "Pro Dark");
+                        viewer.setAttribute("theme", activePspTheme);
                         viewerSlot.innerHTML = "";
                         viewerSlot.appendChild(viewer);
                     }
                     container._pspViewer = viewer;
+                    applyPerspectiveTheme(viewer);
 
                     const arrowBytes = base64ToUint8Array(b64);
                     table = await worker.table(arrowBytes.buffer);
@@ -239,10 +376,12 @@
 
                     const initialConfig = {
                         ...baseConfig,
+                        theme: isCurrentThemeLight() ? "Pro Light" : "Pro Dark",
                         group_by: [],
                         split_by: [],
                     };
                     await viewer.restore(initialConfig);
+                    applyPerspectiveTheme(viewer);
                     if (bailIfStaleOrDetached(container, mountSeq)) return;
 
                     container._pspRenderedB64 = b64;
@@ -323,7 +462,11 @@
                 plugin: "X/Y Scatter",
                 group_by: defaultGroupBy,
                 split_by: [],
-                columns: numericCols.slice(0, 2),
+                columns: (
+                    numericCols.length === 1 && baseConfig.aggregates && baseConfig.aggregates._tenor_order
+                        ? ["_tenor_order", numericCols[0]]
+                        : numericCols.slice(0, 2)
+                ),
                 plugin_config: {},
             },
             heatmap: {
@@ -372,6 +515,7 @@
                 const nextConfig = buildToolbarConfig(action, baseConfig);
                 if (nextConfig) {
                     await viewer.restore(nextConfig);
+                    applyHighContrastDarkTheme(viewer);
                 }
             } catch (err) {
                 console.warn("[PerspectiveBridge] Toolbar action failed:", err);
@@ -428,6 +572,12 @@
     } else {
         scanAllContainers();
     }
+
+    window.addEventListener("pikachu:themechange", () => {
+        document.querySelectorAll("perspective-viewer").forEach((viewer) => {
+            applyPerspectiveTheme(viewer);
+        });
+    });
 
     const observer = new MutationObserver((mutations) => {
         for (const mutation of mutations) {

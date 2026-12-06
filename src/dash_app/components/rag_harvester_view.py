@@ -83,11 +83,12 @@ def render_harvester_fleet_view() -> html.Div:
                         html.H4([
                             DashIconify(icon="carbon:cloud-service-management", className="me-2 text-primary"),
                             "Research Harvester Fleet & Ingestion Tracing"
-                        ], className="fw-bold mb-1"),
+                        ], className="fw-bold mb-1", style={"color": "#f8fafc"}),
                         html.P(
                             "Multi-dealer automated research acquisition (JPMM, Citi Velocity, GS Marquee) "
                             "with waterfall execution telemetry, SHA-256 deduplication manifests, and audit logging.",
-                            className="text-muted small mb-0"
+                            className="small mb-0",
+                            style={"color": "#cbd5e1"},
                         ),
                     ], width=7),
                     dbc.Col([
@@ -150,11 +151,12 @@ def render_harvester_fleet_view() -> html.Div:
                 html.H5([
                     DashIconify(icon="carbon:security", className="me-2 text-info"),
                     "Institutional Dealer Portal Authentication & Health"
-                ], className="fw-semibold mb-1"),
+                ], className="fw-semibold mb-1", style={"color": "#f8fafc"}),
                 html.P(
                     "Real-time session status monitoring across Chromium browser storage states (config/browser_state/). "
                     "One-click bootstrap opens an interactive DOM window for manual multi-factor login capture.",
-                    className="text-muted small mb-3"
+                    className="small mb-3",
+                    style={"color": "#cbd5e1"},
                 ),
             ]),
             html.Div(render_portal_health_cards(), id="harvester-health-cards-container"),
@@ -166,11 +168,12 @@ def render_harvester_fleet_view() -> html.Div:
                 html.H5([
                     DashIconify(icon="carbon:chart-waterfall", className="me-2 text-warning"),
                     "Execution Waterfall & Job Trace Explorer"
-                ], className="fw-semibold mb-1"),
+                ], className="fw-semibold mb-1", style={"color": "#f8fafc"}),
                 html.P(
                     "End-to-end execution breakdown: source acquisition -> docling parse -> schema extraction "
                     "-> trade normalization -> vector indexing -> sidecar generation.",
-                    className="text-muted small mb-3"
+                    className="small mb-3",
+                    style={"color": "#cbd5e1"},
                 ),
             ]),
             html.Div(render_waterfall_explorer(), id="harvester-waterfall-container"),
@@ -182,11 +185,12 @@ def render_harvester_fleet_view() -> html.Div:
                 html.H5([
                     DashIconify(icon="carbon:document-blank", className="me-2 text-primary"),
                     "Recent Downloads & Ingestion Blotter"
-                ], className="fw-semibold mb-1"),
+                ], className="fw-semibold mb-1", style={"color": "#f8fafc"}),
                 html.P(
                     "Persistent audit trail of all downloaded institutional research publications from ManifestStore "
                     "with SHA-256 content deduplication.",
-                    className="text-muted small mb-3"
+                    className="small mb-3",
+                    style={"color": "#cbd5e1"},
                 ),
             ]),
             html.Div(render_manifest_blotter(), id="harvester-manifest-container"),
@@ -198,11 +202,12 @@ def render_harvester_fleet_view() -> html.Div:
                 html.H5([
                     DashIconify(icon="carbon:terminal", className="me-2 text-success"),
                     "External Source Audit & Live Debug Console"
-                ], className="fw-semibold mb-1"),
+                ], className="fw-semibold mb-1", style={"color": "#f8fafc"}),
                 html.P(
                     "Comprehensive audit logs of external HTTP requests, Playwright browser automations, latencies, "
                     "and JSON payload inspection.",
-                    className="text-muted small mb-3"
+                    className="small mb-3",
+                    style={"color": "#cbd5e1"},
                 ),
             ]),
             html.Div(render_audit_console(), id="harvester-audit-container"),
@@ -263,10 +268,10 @@ def render_portal_health_cards(browser_label: str = "Chrome") -> dbc.Row:
                     html.Div([
                         html.Div([
                             DashIconify(icon=picon, className="me-2 text-info", width=22),
-                            html.Span(pname, className="fw-bold text-light fs-5"),
+                            html.Span(pname, className="fw-bold fs-5", style={"color": "#f8fafc"}),
                         ], className="d-flex align-items-center"),
                         badge,
-                    ], className="d-flex justify-content-between align-items-center"),
+                    ], className="d-flex justify-content-between align-items-center flex-wrap gap-2"),
                 ], className="bg-dark bg-opacity-50 border-bottom border-secondary border-opacity-25 py-2"),
 
                 dbc.CardBody([

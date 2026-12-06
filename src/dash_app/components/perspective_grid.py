@@ -34,6 +34,80 @@ _BAR_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
+# Hidden numeric sort column injected into Arrow payloads when a tenor column is detected
+_TENOR_SORT_COL = "_tenor_order"
+
+_TENOR_COL_NAME_RE = re.compile(r"(tenor|maturity|term|bucket|pillar)", re.IGNORECASE)
+_TENOR_SIMPLE_RE = re.compile(
+    r"^(\d+(?:\.\d+)?)\s*(D|DAY|DAYS|W|WK|WKS|WEEK|WEEKS|M|MO|MOS|MTH|MTHS|MONTH|MONTHS|Y|YR|YRS|YEAR|YEARS)$"
+)
+_TENOR_FWD_RE = re.compile(
+    r"^(\d+(?:\.\d+)?)(D|W|M|Y)(\d+(?:\.\d+)?)(D|W|M|Y)$"
+)
+
+_TENOR_SPECIAL_YEARS: dict[str, float] = {
+    "SPOT": 0.0,
+    "O/N": 1.0 / 365.0,
+    "ON": 1.0 / 365.0,
+    "O/NIGHT": 1.0 / 365.0,
+    "T/N": 2.0 / 365.0,
+    "TN": 2.0 / 365.0,
+    "S/N": 3.0 / 365.0,
+    "SN": 3.0 / 365.0,
+    "SW": 7.0 / 365.0 - 2e-9,
+}
+
+
+def _unit_to_years(val: float, unit: str) -> float:
+    if unit in ("D", "DAY", "DAYS"):
+        return val / 365.0 - 3e-9
+    if unit in ("W", "WK", "WKS", "WEEK", "WEEKS"):
+        return (val * 7.0) / 365.0 - 2e-9
+    if unit in ("M", "MO", "MOS", "MTH", "MTHS", "MONTH", "MONTHS"):
+        return val / 12.0 - 1e-9
+    return val
+
+
+def _parse_tenor_years(val: Any) -> float | None:
+    """Parse a financial tenor label (e.g. 'O/N', '3M', '9M', '10M', '1Y', '10Y', '5Y5Y') into years."""
+    if val is None or isinstance(val, (bool, int, float, np.number, dt.date, dt.datetime)):
+        return None
+    s = str(val).strip().upper().rstrip("*")
+    if not s:
+        return None
+    if s in _TENOR_SPECIAL_YEARS:
+        return _TENOR_SPECIAL_YEARS[s]
+    m = _TENOR_SIMPLE_RE.match(s)
+    if m:
+        return _unit_to_years(float(m.group(1)), m.group(2))
+    mf = _TENOR_FWD_RE.match(s)
+    if mf:
+        start_y = _unit_to_years(float(mf.group(1)), mf.group(2))
+        len_y = _unit_to_years(float(mf.group(3)), mf.group(4))
+        return start_y + len_y * 1e-4
+    return None
+
+
+def _detect_tenor_column(df: pd.DataFrame) -> str | None:
+    """Return the first string column whose values are predominantly financial tenor labels."""
+    candidates: list[tuple[int, str]] = []
+    for col in df.columns:
+        s = df[col]
+        if pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s) or pd.api.types.is_datetime64_any_dtype(s):
+            continue
+        non_empty = [v for v in s if v is not None and not (isinstance(v, float) and np.isnan(v)) and str(v).strip() != ""]
+        if len(non_empty) < 2:
+            continue
+        parsed = [_parse_tenor_years(v) for v in non_empty]
+        valid = [p for p in parsed if p is not None]
+        if len(valid) / len(non_empty) >= 0.7 and len(set(valid)) >= 2:
+            priority = 0 if _TENOR_COL_NAME_RE.search(str(col)) else 1
+            candidates.append((priority, str(col)))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
+
 
 def _normalise_input_df(value: Any) -> pd.DataFrame:
     if value is None:
@@ -253,7 +327,16 @@ def create_perspective_grid(
         return dbc.Alert("No rows returned.", color="warning")
 
     clean_df = _sanitize_for_arrow(norm_df)
-    arrow_b64 = _arrow_b64_from_sanitized(clean_df)
+    tenor_col = _detect_tenor_column(norm_df)
+    arrow_df = clean_df
+    if tenor_col is not None and _TENOR_SORT_COL not in clean_df.columns:
+        arrow_df = clean_df.copy()
+        arrow_df[_TENOR_SORT_COL] = (
+            norm_df[tenor_col]
+            .map(lambda v: _parse_tenor_years(v) if _parse_tenor_years(v) is not None else 999999.0)
+            .astype(float)
+        )
+    arrow_b64 = _arrow_b64_from_sanitized(arrow_df)
     psp_config = infer_perspective_config(
         norm_df,
         group_by=group_by,
@@ -262,6 +345,10 @@ def create_perspective_grid(
         plugin=plugin,
         expressions=expressions,
     )
+    if tenor_col is not None and _TENOR_SORT_COL in arrow_df.columns:
+        psp_config["aggregates"][_TENOR_SORT_COL] = "min"
+        if not psp_config["sort"]:
+            psp_config["sort"] = [[_TENOR_SORT_COL, "asc"]]
 
     records = _clean_records_for_json(clean_df)
     dt_columns = []
