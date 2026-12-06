@@ -102,9 +102,8 @@ def _evaluate_robustness_bundle(
     panel_df: pd.DataFrame,
     wf_res: NestedWFResult,
     fast: bool,
-    rand_wf_res: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """Compute sensitivity, bootstraps, stress, friction, and promotion decision."""
+    """Compute sensitivity, bootstraps, stress, friction, own-config rand WF & gates."""
     rec_cfg = wf_res.recommended_config or BacktestConfig()
     sens_kw = {"x_vals": [60.0, 120.0, 240.0], "y_vals": [0.75, 1.5, 3.0]} if fast else {}
     sens_res = run_parameter_sensitivity_2d(
@@ -117,31 +116,35 @@ def _evaluate_robustness_bundle(
     stress_res = run_regime_and_scenario_stress(det, panel_df, b_id)
     cost_bps = float(rec_cfg.cost_bps or BENCHMARK_SPECS[b_id].default_spread_cost_bps)
     friction_res = run_friction_stress_sweep(det, cost_bps, n_trials=wf_res.total_trading_trials)
+    rand_wf = run_multiple_randomized_backtests(
+        {b_id: panel_df}, {b_id: rec_cfg}, n_draws=12 if fast else 60
+    )
     decision = evaluate_promotion_gates(
-        wf_res, sens_res, loss_boot, stress_res, rand_wf_res=rand_wf_res
+        wf_res, sens_res, loss_boot, stress_res, rand_wf_res=rand_wf
     )
     return {
         "status": DataStatus.VALID.value, "wf_res": wf_res, "sens_res": sens_res,
         "loss_boot": loss_boot, "pnl_boot": pnl_boot, "stress_res": stress_res,
-        "friction_res": friction_res, "decision": decision, "rec_cfg": rec_cfg,
+        "friction_res": friction_res, "rand_wf": rand_wf, "decision": decision, "rec_cfg": rec_cfg,
     }
 
 
-def _run_opt_bundle_for_benchmark(
+def _run_benchmark_audit(
     b_id: BenchmarkId,
     panel_df: Optional[pd.DataFrame],
     *,
-    cv_mode: str,
-    outer_splits: int,
-    inner_splits: int,
-    fast: bool,
-    rand_wf_res: Optional[Dict[str, Any]],
+    cv_mode: str = "expanding",
+    outer_splits: int = 5,
+    inner_splits: int = 3,
+    fast: bool = False,
+    warnings: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """Execute nested WF optimization and full robustness bundle for one benchmark."""
+    """Run nested WF optimization, own-config randomized WF, and full audit for one benchmark."""
     if panel_df is None or panel_df.empty or len(panel_df) < 40:
+        reasons = list(warnings or []) or ["DataStatus.UNAVAILABLE: insufficient canonical/cached history."]
         decision = PromotionDecision(
             benchmark_id=b_id, approved=False, overall_status=GateStatus.UNAVAILABLE,
-            gates={}, reasons=["DataStatus.UNAVAILABLE: insufficient canonical/cached history."],
+            gates={}, reasons=reasons,
         )
         return {"status": DataStatus.UNAVAILABLE.value, "decision": decision}
 
@@ -151,9 +154,23 @@ def _run_opt_bundle_for_benchmark(
         cv_mode=cv_mode, candidate_configs=cands,
     )
     if wf_res.data_status == DataStatus.UNAVAILABLE or wf_res.oos_summary is None:
-        decision = evaluate_promotion_gates(wf_res, None, None, None, rand_wf_res=rand_wf_res)
+        decision = evaluate_promotion_gates(wf_res, None, None, None, rand_wf_res=None)
         return {"status": DataStatus.UNAVAILABLE.value, "wf_res": wf_res, "decision": decision}
-    return _evaluate_robustness_bundle(b_id, panel_df, wf_res, fast, rand_wf_res)
+    return _evaluate_robustness_bundle(b_id, panel_df, wf_res, fast)
+
+
+def _build_tearsheet_bundle(b_id: BenchmarkId, bundle: Dict[str, Any]) -> Dict[str, Any]:
+    """Package audit bundle for export_fixing_html_tearsheet."""
+    wf = bundle.get("wf_res")
+    return {
+        "benchmark_id": b_id,
+        "title": f"APAC Fixing Predictor Audit - {b_id.value}",
+        "summary": wf.oos_summary if wf is not None else None,
+        "detail_df": wf.detail_df if wf is not None else pd.DataFrame(),
+        "decision": bundle["decision"],
+        "stress": bundle.get("stress_res") or {},
+        "friction": bundle.get("friction_res") or {},
+    }
 
 
 def _snapshot_metrics(wf_res: NestedWFResult, sens_res: Dict[str, Any]) -> Dict[str, Any]:
@@ -418,6 +435,26 @@ def _maybe_promote_benchmark(
         click.echo(f"  Promotion skipped ({b_id.value}): status={decision.overall_status.value}")
 
 
+def _echo_multi_portfolio_rand_wf(
+    panels: Dict[BenchmarkId, pd.DataFrame],
+    rec_cfgs: Dict[BenchmarkId, BacktestConfig],
+    fast: bool,
+) -> None:
+    """Print informational multi-benchmark randomized WF summary using each benchmark's rec_cfg."""
+    if len(rec_cfgs) < 2:
+        return
+    multi = run_multiple_randomized_backtests(panels, rec_cfgs, n_draws=12 if fast else 60)
+    rows = [[
+        ",".join(b.value for b in rec_cfgs),
+        str(multi.get("n_draws_valid", 0)),
+        f"{float(multi.get('median_rmse_skill', 0.0)) * 100:+.2f}%",
+        f"{float(multi.get('pct_beats_rw', 0.0)):.1%}",
+        f"{float(multi.get('median_sharpe', 0.0)):.2f}",
+    ]]
+    click.echo("\n=== INFORMATIONAL MULTI-BENCHMARK PORTFOLIO RANDOMIZED WF ===")
+    click.echo(_format_ascii_table(["Benchmarks", "Draws", "Median Skill", "Pct Beats RW", "Median Sharpe"], rows))
+
+
 @cli.command("optimize")
 @click.option("--benchmark", "-b", type=click.Choice([b.value for b in BenchmarkId] + ["ALL"]), default="ALL")
 @click.option("--cv-mode", type=click.Choice(["expanding", "rolling", "kfold"]), default="expanding")
@@ -427,27 +464,34 @@ def _maybe_promote_benchmark(
 @click.option("--fast", is_flag=True, help="Compact 6-config grid, 200 bootstrap reps, 12 randomized draws")
 @click.option("--promote", is_flag=True, help="Persist passing benchmark configs to JSON artifact store")
 @click.option("--force", is_flag=True, help="Allow overwriting existing promoted config")
-@click.option("--out-dir", default="outputs", help="Output directory for optional artifacts")
+@click.option("--out-dir", default=None, help="Optional directory to export HTML5 tearsheets per benchmark")
 def optimize(
     benchmark: str, cv_mode: str, outer_splits: int, inner_splits: int,
-    days: int, fast: bool, promote: bool, force: bool, out_dir: str,
+    days: int, fast: bool, promote: bool, force: bool, out_dir: Optional[str],
 ) -> None:
     """Run nested walk-forward optimization, anti-overfitting audit, and promotion gates."""
-    del out_dir
     dao = UnifiedFixingDAO()
     end_d = datetime.date.today()
     start_d = end_d - datetime.timedelta(days=days)
-    targets = _resolve_benchmarks(benchmark)
-    panels = {b: dao.load_historical_panel(b, start_d, end_d, policy=AccessPolicy.BACKTEST).data for b in targets}
-    valid = {b: df for b, df in panels.items() if df is not None and not df.empty}
-    rand_wf = run_multiple_randomized_backtests(valid, {b: BacktestConfig() for b in valid}, n_draws=12 if fast else 60) if valid else None
-    for b_id in targets:
-        bundle = _run_opt_bundle_for_benchmark(
-            b_id, panels.get(b_id), cv_mode=cv_mode, outer_splits=outer_splits,
-            inner_splits=inner_splits, fast=fast, rand_wf_res=rand_wf,
+    elig_panels: Dict[BenchmarkId, pd.DataFrame] = {}
+    elig_cfgs: Dict[BenchmarkId, BacktestConfig] = {}
+    for b_id in _resolve_benchmarks(benchmark):
+        p_res = dao.load_historical_panel(b_id, start_d, end_d, policy=AccessPolicy.BACKTEST)
+        warns = [w.message for w in p_res.warnings]
+        panel_df = p_res.data if p_res.status != DataStatus.UNAVAILABLE else None
+        bundle = _run_benchmark_audit(
+            b_id, panel_df, cv_mode=cv_mode, outer_splits=outer_splits,
+            inner_splits=inner_splits, fast=fast, warnings=warns,
         )
         _echo_optimize_bundle(b_id, bundle)
         _maybe_promote_benchmark(b_id, bundle, start_d, end_d, promote, force)
+        if bundle.get("status") == DataStatus.VALID.value and panel_df is not None:
+            elig_panels[b_id] = panel_df
+            elig_cfgs[b_id] = bundle["rec_cfg"]
+        if out_dir is not None:
+            dest = export_fixing_html_tearsheet(_build_tearsheet_bundle(b_id, bundle), Path(out_dir) / f"fixing_{b_id.value.lower()}_tearsheet.html")
+            click.echo(f"  Exported tearsheet -> {dest}")
+    _echo_multi_portfolio_rand_wf(elig_panels, elig_cfgs, fast)
 
 
 @cli.command("stress")
@@ -490,21 +534,13 @@ def export_tearsheet(benchmark: str, out_path: str, days: int, fast: bool) -> No
     dao = UnifiedFixingDAO()
     end_d = datetime.date.today()
     start_d = end_d - datetime.timedelta(days=days)
-    panel_df = dao.load_historical_panel(b_id, start_d, end_d, policy=AccessPolicy.BACKTEST).data
-    bundle = _run_opt_bundle_for_benchmark(
-        b_id, panel_df, cv_mode="expanding", outer_splits=5, inner_splits=3, fast=fast, rand_wf_res=None
+    p_res = dao.load_historical_panel(b_id, start_d, end_d, policy=AccessPolicy.BACKTEST)
+    warns = [w.message for w in p_res.warnings]
+    panel_df = p_res.data if p_res.status != DataStatus.UNAVAILABLE else None
+    bundle = _run_benchmark_audit(
+        b_id, panel_df, cv_mode="expanding", outer_splits=5, inner_splits=3, fast=fast, warnings=warns
     )
-    wf = bundle.get("wf_res")
-    report_bundle = {
-        "benchmark_id": b_id,
-        "title": f"APAC Fixing Predictor Audit - {b_id.value}",
-        "summary": wf.oos_summary if wf is not None else None,
-        "detail_df": wf.detail_df if wf is not None else pd.DataFrame(),
-        "decision": bundle["decision"],
-        "stress": bundle.get("stress_res") or {},
-        "friction": bundle.get("friction_res") or {},
-    }
-    dest = export_fixing_html_tearsheet(report_bundle, Path(out_path))
+    dest = export_fixing_html_tearsheet(_build_tearsheet_bundle(b_id, bundle), Path(out_path))
     click.echo(f"Exported HTML5 tearsheet -> {dest}")
 
 

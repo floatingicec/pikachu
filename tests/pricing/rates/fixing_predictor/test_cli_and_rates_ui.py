@@ -269,3 +269,133 @@ def test_fixing_predictor_view_figures_and_job_runner(rates_panel_factory) -> No
 
     alert = build_unavailable_alert("UNAVAILABLE", ["No cached rows"])
     assert "UNAVAILABLE" in str(alert)
+
+
+def test_export_tearsheet_cb_rejects_stale_and_empty_without_sync_opt() -> None:
+    import dash
+    from src.dash_app.components.fixing_predictor_view import register_fixing_predictor_callbacks
+
+    test_app = dash.Dash(__name__, suppress_callback_exceptions=True)
+    register_fixing_predictor_callbacks(test_app)
+    export_cb = next(
+        cb["callback"].__wrapped__
+        for out_id, cb in test_app.callback_map.items()
+        if "fp-download-html.data" in out_id
+    )
+    stale = {"status": "OK", "benchmark_id": "HIBOR_ON", "oos_series": {}}
+    with patch(
+        "src.dash_app.components.fixing_predictor_view.run_fixing_optimization_job",
+        side_effect=AssertionError("Must never run optimization synchronously inside export callback!"),
+    ):
+        dl_empty, alert_empty = export_cb(1, "HIBOR_ON", None)
+        assert dl_empty is dash.no_update
+        assert "HIBOR_ON" in str(alert_empty)
+
+        dl_stale, alert_stale = export_cb(1, "HIBOR_1M", stale)
+        assert dl_stale is dash.no_update
+        assert "HIBOR_1M" in str(alert_stale)
+
+    matched = {
+        "status": "OK",
+        "benchmark_id": "HIBOR_ON",
+        "oos_series": {"actual": [3.0, 3.1], "predicted": [3.01, 3.09], "cum_net_pnl_bps": [0.5, 1.0]},
+        "summary": {"rmse_bps": 1.0, "rmse_rw_bps": 1.5, "rmse_skill_vs_rw": 0.33},
+        "decision": {"overall_status": "PASS", "gates": {}},
+    }
+    dl_ok, alert_ok = export_cb(1, "HIBOR_ON", matched)
+    assert isinstance(dl_ok, dict) and dl_ok["filename"] == "fixing_hibor_on_tearsheet.html"
+    assert "<!DOCTYPE html>" in dl_ok["content"]
+    assert alert_ok is dash.no_update
+
+
+def test_waterfall_reconciles_exact_and_handles_zero_prior() -> None:
+    from src.dash_app.components.fixing_predictor_view import build_gate_badges, build_waterfall_figure
+
+    fig = build_waterfall_figure(
+        {
+            "prior_fixing": 0.0,
+            "anchor_rate": 0.15,
+            "ml_spread_adjustment": -0.02,
+            "predicted_fixing": 0.17,
+        }
+    )
+    trace = fig.data[0]
+    y_vals = list(trace.y)
+    assert y_vals[0] == pytest.approx(0.0)
+    assert y_vals[1] == pytest.approx(0.15)
+    assert y_vals[2] == pytest.approx(-0.02)
+    assert y_vals[3] == pytest.approx(0.04)
+    assert sum(y_vals[:-1]) == pytest.approx(0.17)
+
+    badges = str(
+        build_gate_badges(
+            {
+                "status": "OK",
+                "summary": {
+                    "dm_vs_rw": {"p_value_one_sided": 0.02},
+                    "spa_vs_rw": {"p_value": 0.08},
+                    "cw_vs_rw": {"p_value_one_sided": 0.01},
+                    "loss_pbo": {"pbo": 0.05},
+                    "dsr": {"dsr": 0.99},
+                    "kupiec_90": {"p_value": 0.8},
+                    "christoffersen_90": {"p_value": 0.7},
+                },
+                "decision": {
+                    "gates": {
+                        "sample_size": {"value": 500, "status": "PASS"},
+                        "rmse_skill": {"status": "PASS"},
+                        "clark_west": {"status": "PASS"},
+                        "cscv_loss_pbo": {"status": "PASS"},
+                        "plateau_stability": {"status": "PASS"},
+                        "ci90_coverage": {"status": "PASS"},
+                        "randomized_wf": {"status": "CAUTION"},
+                        "trading_dsr": {"status": "PASS"},
+                    }
+                },
+            }
+        )
+    )
+    for label in ("Sample Size", "RMSE Skill", "DM/HLN p", "Hansen SPA p", "Randomized WF %"):
+        assert label in badges
+    assert "CAUTION" in badges
+
+
+def test_cli_optimize_and_tearsheet_use_own_rec_cfg_for_randomized_wf(rates_panel_factory, tmp_path: Path) -> None:
+    runner = CliRunner()
+    panel = rates_panel_factory(BenchmarkId.HIBOR_ON, n_days=320)
+    out_dir = tmp_path / "opt_tearsheets"
+    tearsheet_path = tmp_path / "audit_hibor_on.html"
+
+    with (
+        patch(
+            "src.pricing.rates.fixing_predictor.dao.UnifiedFixingDAO.load_historical_panel",
+            return_value=_panel_result(panel),
+        ),
+        patch(
+            "src.pricing.rates.fixing_predictor.cli.run_multiple_randomized_backtests",
+            wraps=__import__(
+                "src.pricing.rates.fixing_predictor.robustness",
+                fromlist=["run_multiple_randomized_backtests"],
+            ).run_multiple_randomized_backtests,
+        ) as rand_spy,
+    ):
+        res_opt = runner.invoke(
+            cli,
+            [
+                "optimize", "--benchmark", "HIBOR_ON", "--outer-splits", "3", "--inner-splits", "2",
+                "--days", "320", "--fast", "--out-dir", str(out_dir),
+            ],
+        )
+        assert res_opt.exit_code == 0, res_opt.output
+        assert "randomized_wf" in res_opt.output
+        assert (out_dir / "fixing_hibor_on_tearsheet.html").exists()
+        assert rand_spy.call_count >= 1
+        cfgs_passed = rand_spy.call_args_list[0].args[1]
+        assert list(cfgs_passed.keys()) == [BenchmarkId.HIBOR_ON]
+
+        res_tear = runner.invoke(
+            cli,
+            ["export-tearsheet", "--benchmark", "HIBOR_ON", "--out", str(tearsheet_path), "--days", "320", "--fast"],
+        )
+        assert res_tear.exit_code == 0, res_tear.output
+        assert "randomized_wf" in tearsheet_path.read_text(encoding="utf-8")

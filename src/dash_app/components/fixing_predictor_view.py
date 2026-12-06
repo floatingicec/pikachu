@@ -141,23 +141,18 @@ def build_live_kpi_cards(live_payload: Optional[Dict[str, Any]]) -> html.Div:
 
 
 def build_waterfall_figure(live_payload: Optional[Dict[str, Any]]) -> go.Figure:
-    """Build microstructure waterfall attribution chart (Prior -> ECM -> CIP -> Liq -> ML -> VWAP)."""
+    """Build exact additive microstructure waterfall (Prior -> Stage1 -> Stage2 -> VWAP/FX -> Forecast)."""
     fig = go.Figure()
     if not live_payload or str(live_payload.get("data_status", "")).endswith("UNAVAILABLE"):
         return _dark_layout(fig, "Microstructure Waterfall Attribution (No Live Data)", "Rate (%)", height=310)
-    notes = live_payload.get("microstructure_notes") or {}
-    prior = float(live_payload.get("prior_fixing") or live_payload.get("anchor_rate", 0.0))
-    anchor = float(live_payload.get("anchor_rate", prior))
-    pol_d = float(notes.get("policy_contribution", 0.0)) * 0.05
-    cip_d = float(notes.get("cip_contribution", 0.0)) * 0.05
-    liq_d = float(notes.get("liquidity_contribution", 0.0))
-    turn_d = float(notes.get("turn_contribution", 0.0))
-    ecm_rem = (anchor - prior) - (pol_d + cip_d + liq_d + turn_d)
+    prior_raw = live_payload.get("prior_fixing")
+    anchor = float(live_payload.get("anchor_rate", 0.0))
+    prior = float(prior_raw) if prior_raw is not None else anchor
     ml_d = float(live_payload.get("ml_spread_adjustment", 0.0))
-    vwap_d = float(live_payload.get("predicted_fixing", anchor + ml_d)) - (anchor + ml_d)
-    labels = ["Prior", "Policy/ECM", "CIP", "Liquidity", "Turn/CB", "Stage 2 ML", "VWAP Update", "Forecast"]
-    measures = ["absolute", "relative", "relative", "relative", "relative", "relative", "relative", "total"]
-    vals = [prior, ecm_rem + pol_d, cip_d, liq_d, turn_d, ml_d, vwap_d, 0.0]
+    pred = float(live_payload.get("predicted_fixing", anchor + ml_d))
+    labels = ["Prior Fixing", "Stage 1 Anchor Shift", "Stage 2 ML Residual", "Intraday VWAP / FX Update", "Forecast"]
+    measures = ["absolute", "relative", "relative", "relative", "total"]
+    vals = [prior, anchor - prior, ml_d, pred - (anchor + ml_d), 0.0]
     fig.add_trace(go.Waterfall(
         x=labels, y=vals, measure=measures,
         increasing=dict(marker=dict(color="#00bc8c")),
@@ -188,24 +183,36 @@ def build_oos_walkforward_figure(oos_series: Optional[Dict[str, Any]]) -> go.Fig
     return _dark_layout(fig, "Walk-Forward OOS Trajectory & Net PnL", "Rate (%)", height=380)
 
 
+def _p_val_badge(p_val: Any) -> Tuple[str, str]:
+    """Format p-value string and gate status (<0.05 PASS, <0.10 CAUTION, >=0.10 FAIL)."""
+    if p_val is None or not np.isfinite(float(p_val)):
+        return "N/A", "UNAVAILABLE"
+    pv = float(p_val)
+    status = "PASS" if pv < 0.05 else ("CAUTION" if pv < 0.10 else "FAIL")
+    return f"{pv:.4f}", status
+
+
 def build_gate_badges(opt_payload: Optional[Dict[str, Any]]) -> html.Div:
-    """Render anti-overfitting gate badges (DM, CW, SPA, CSCV PBO, DSR, Kupiec, Plateau, Rand WF)."""
+    """Render all 8 promotion gate badges plus DM/HLN and Hansen SPA p-value badges."""
     if not opt_payload or opt_payload.get("status") != "OK":
         return html.Div(dbc.Alert("Run Walk-Forward Optimization to populate anti-overfitting gates.", color="secondary"))
     s = opt_payload.get("summary") or {}
-    dec = opt_payload.get("decision") or {}
-    gates = dec.get("gates") or {}
+    gates = (opt_payload.get("decision") or {}).get("gates") or {}
     plat = (opt_payload.get("sensitivity") or {}).get("skill_plateau") or {}
     rand_wf = opt_payload.get("randomized_wf") or {}
+    dm_txt, dm_st = _p_val_badge((s.get("dm_vs_rw") or {}).get("p_value_one_sided"))
+    spa_txt, spa_st = _p_val_badge((s.get("spa_vs_rw") or {}).get("p_value"))
     items = [
-        ("DM/HLN p", f"{float((s.get('dm_vs_rw') or {}).get('p_value_one_sided', 1.0)):.4f}", gates.get("rmse_skill", {}).get("status", "UNAVAILABLE")),
-        ("Clark-West p", f"{float((s.get('cw_vs_rw') or {}).get('p_value_one_sided', 1.0)):.4f}", gates.get("clark_west", {}).get("status", "UNAVAILABLE")),
-        ("Hansen SPA p", f"{float((s.get('spa_vs_rw') or {}).get('p_value', 1.0)):.4f}", "PASS" if float((s.get("spa_vs_rw") or {}).get("p_value", 1.0)) < 0.10 else "CAUTION"),
-        ("CSCV Loss PBO", f"{float((s.get('loss_pbo') or {}).get('pbo', 1.0)):.3f}", gates.get("cscv_loss_pbo", {}).get("status", "UNAVAILABLE")),
-        ("DSR", f"{float((s.get('dsr') or {}).get('dsr', 0.0)):.3f}", gates.get("trading_dsr", {}).get("status", "UNAVAILABLE")),
-        ("Kupiec / Christ.", f"{float((s.get('kupiec_90') or {}).get('p_value', 0.0)):.3f} / {float((s.get('christoffersen_90') or {}).get('p_value', 0.0)):.3f}", gates.get("ci90_coverage", {}).get("status", "UNAVAILABLE")),
-        ("Plateau Score", f"{float(plat.get('plateau_score', 0.0)):.3f}", gates.get("plateau_stability", {}).get("status", "UNAVAILABLE")),
-        ("Randomized WF %", f"{float(rand_wf.get('pct_beats_rw', 0.0)):.1%}", gates.get("randomized_wf", {}).get("status", "UNAVAILABLE")),
+        ("Sample Size", str((gates.get("sample_size") or {}).get("value", s.get("n_observations", 0))), (gates.get("sample_size") or {}).get("status", "UNAVAILABLE")),
+        ("RMSE Skill", f"{float(s.get('rmse_skill_vs_rw', 0.0)):.2%}", (gates.get("rmse_skill") or {}).get("status", "UNAVAILABLE")),
+        ("DM/HLN p", dm_txt, dm_st),
+        ("Clark-West p", f"{float((s.get('cw_vs_rw') or {}).get('p_value_one_sided', 1.0)):.4f}", (gates.get("clark_west") or {}).get("status", "UNAVAILABLE")),
+        ("Hansen SPA p", spa_txt, spa_st),
+        ("CSCV Loss PBO", f"{float((s.get('loss_pbo') or {}).get('pbo', 1.0)):.3f}", (gates.get("cscv_loss_pbo") or {}).get("status", "UNAVAILABLE")),
+        ("DSR", f"{float((s.get('dsr') or {}).get('dsr', 0.0)):.3f}", (gates.get("trading_dsr") or {}).get("status", "UNAVAILABLE")),
+        ("Kupiec / Christ.", f"{float((s.get('kupiec_90') or {}).get('p_value', 0.0)):.3f} / {float((s.get('christoffersen_90') or {}).get('p_value', 0.0)):.3f}", (gates.get("ci90_coverage") or {}).get("status", "UNAVAILABLE")),
+        ("Plateau Score", f"{float(plat.get('plateau_score', 0.0)):.3f}", (gates.get("plateau_stability") or {}).get("status", "UNAVAILABLE")),
+        ("Randomized WF %", f"{float(rand_wf.get('pct_beats_rw', 0.0)):.1%}", (gates.get("randomized_wf") or {}).get("status", "UNAVAILABLE")),
     ]
     color_map = {"PASS": "success", "CAUTION": "warning", "FAIL": "danger"}
     cols = [
@@ -471,9 +478,11 @@ def _register_live_callback(dash_app: Any) -> None:
     def _refresh_live_forecast(n_clicks: int, bench_val: str):
         del n_clicks
         b_id = BenchmarkId(bench_val or "HIBOR_ON")
-        pred = RealTimeFixingPredictor().predict(b_id, dt.datetime.now())
+        now = dt.datetime.now()
+        predictor = RealTimeFixingPredictor()
+        pred = predictor.predict(b_id, now)
         payload = _to_json_safe(pred.model_dump())
-        obs = RealTimeFixingPredictor().dao.get_market_observation(b_id, dt.datetime.now())
+        obs = predictor.dao.get_market_observation(b_id, now)
         payload["prior_fixing"] = float(obs.prior_fixing) if obs is not None else float(payload.get("anchor_rate", 0.0))
         status_str = pred.data_status.value
         badge = build_data_status_badge(status_str, pred.data_source.value, pred.model_version)
@@ -541,21 +550,39 @@ def _register_render_and_export_callbacks(dash_app: Any) -> None:
         return build_oos_walkforward_figure(res_data.get("oos_series")), build_gate_badges(res_data), build_sensitivity_heatmap_figure(res_data.get("sensitivity")), build_bootstrap_histogram_figure(res_data.get("loss_bootstrap")), build_regime_tables(res_data.get("stress"), res_data.get("friction")), build_friction_curve_figure(res_data.get("friction")), alert
 
     @dash_app.callback(
-        Output("fp-download-html", "data"),
+        [Output("fp-download-html", "data"), Output("fp-status-alert", "children", allow_duplicate=True)],
         Input("fp-export-html-btn", "n_clicks"),
         [State("fp-benchmark-select", "value"), State("fp-results-store", "data")],
         prevent_initial_call=True,
     )
     def _export_tearsheet_cb(n_clicks: int, bench_val: str, res_data: Optional[Dict[str, Any]]):
         if not n_clicks:
-            return no_update
-        data = res_data if (res_data and res_data.get("status") == "OK") else run_fixing_optimization_job({"benchmark_id": bench_val or "HIBOR_ON", "fast": True})
-        oos = data.get("oos_series") or {}
-        det_df = pd.DataFrame({"actual_fixing": oos.get("actual", []), "predicted_fixing": oos.get("predicted", []), "net_pnl_bps": np.diff([0.0] + list(oos.get("cum_net_pnl_bps", []))).tolist() if oos.get("cum_net_pnl_bps") else []})
-        bundle = {"benchmark_id": bench_val or "HIBOR_ON", "summary": data.get("summary"), "detail_df": det_df, "decision": data.get("decision"), "stress": data.get("stress") or {}, "friction": data.get("friction") or {}}
+            return no_update, no_update
+        selected = bench_val or "HIBOR_ON"
+        if not isinstance(res_data, dict) or res_data.get("status") != "OK" or res_data.get("benchmark_id") != selected:
+            warn = dbc.Alert(
+                f"Run Walk-Forward Optimization for {selected} before exporting HTML5 tearsheet.",
+                color="warning",
+                className="py-2 mb-2",
+            )
+            return no_update, warn
+        oos = res_data.get("oos_series") or {}
+        det_df = pd.DataFrame({
+            "actual_fixing": oos.get("actual", []),
+            "predicted_fixing": oos.get("predicted", []),
+            "net_pnl_bps": np.diff([0.0] + list(oos.get("cum_net_pnl_bps", []))).tolist() if oos.get("cum_net_pnl_bps") else [],
+        })
+        bundle = {
+            "benchmark_id": selected,
+            "summary": res_data.get("summary"),
+            "detail_df": det_df,
+            "decision": res_data.get("decision"),
+            "stress": res_data.get("stress") or {},
+            "friction": res_data.get("friction") or {},
+        }
         with tempfile.TemporaryDirectory() as tmpdir:
-            out_path = export_fixing_html_tearsheet(bundle, Path(tmpdir) / f"fixing_{(bench_val or 'HIBOR_ON').lower()}_tearsheet.html")
-            return dcc.send_string(out_path.read_text(encoding="utf-8"), filename=out_path.name)
+            out_path = export_fixing_html_tearsheet(bundle, Path(tmpdir) / f"fixing_{selected.lower()}_tearsheet.html")
+            return dcc.send_string(out_path.read_text(encoding="utf-8"), filename=out_path.name), no_update
 
 
 def register_fixing_predictor_callbacks(dash_app: Any) -> None:
