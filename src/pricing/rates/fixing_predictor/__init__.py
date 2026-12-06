@@ -33,8 +33,14 @@ from src.pricing.rates.fixing_predictor.stage2_residual import (
     CANDIDATE_FAMILIES,
     MicrostructureResidualPredictor,
 )
-from src.pricing.rates.fixing_predictor.stage3_bayesian import BayesianIntradayFilter
-from src.pricing.rates.fixing_predictor.predictor import RealTimeFixingPredictor
+from src.pricing.rates.fixing_predictor.stage3_bayesian import (
+    AdaptiveConformalCalibrator,
+    BayesianIntradayFilter,
+)
+from src.pricing.rates.fixing_predictor.predictor import (
+    RealTimeFixingPredictor,
+    load_calibrated_config,
+)
 from src.pricing.rates.fixing_predictor.backtester import (
     FixingBacktester,
     BacktestSummaryMetrics,
@@ -60,8 +66,10 @@ __all__ = [
     "compute_cip_implied_rate",
     "CANDIDATE_FAMILIES",
     "MicrostructureResidualPredictor",
+    "AdaptiveConformalCalibrator",
     "BayesianIntradayFilter",
     "RealTimeFixingPredictor",
+    "load_calibrated_config",
     "FixingBacktester",
     "BacktestSummaryMetrics",
 ]

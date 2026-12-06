@@ -2,32 +2,71 @@
 Composite Real-Time Fixing Predictor Engine.
 Orchestrates:
 - Stage 1: Macro & Policy Econometric Anchor
-- Stage 2: Intraday Microstructure GBDT Residual Predictor
-- Stage 3: Real-Time Bayesian Kalman / VWAP Filter
+- Stage 2: Intraday Microstructure Multi-Family Residual Predictor
+- Stage 3: Real-Time Bayesian Residual-Volume VWAP Filter & ACI Calibration
 """
 
 from __future__ import annotations
 
 import datetime
+import json
 import logging
-from typing import Dict, List, Optional, Tuple, Any
-import pandas as pd
-import numpy as np
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
+import pandas as pd
+
+from src.core.config import PROJECT_ROOT
+from src.data.access.types import AccessPolicy, DataStatus
+from src.pricing.rates.fixing_predictor.dao import UnifiedFixingDAO
+from src.pricing.rates.fixing_predictor.features import build_pit_feature_matrix
+from src.pricing.rates.fixing_predictor.stage1_anchor import EconometricAnchorModel
+from src.pricing.rates.fixing_predictor.stage2_residual import (
+    MicrostructureResidualPredictor,
+    _obs_to_feature_dict,
+)
+from src.pricing.rates.fixing_predictor.stage3_bayesian import (
+    AdaptiveConformalCalibrator,
+    BayesianIntradayFilter,
+)
 from src.pricing.rates.fixing_predictor.types import (
     BenchmarkId,
-    BenchmarkSpec,
-    BENCHMARK_SPECS,
+    DataSourceType,
     MarketObservation,
-    TradePrint,
     PredictionResult,
+    TradePrint,
 )
-from src.pricing.rates.fixing_predictor.dao import UnifiedFixingDAO
-from src.pricing.rates.fixing_predictor.stage1_anchor import EconometricAnchorModel
-from src.pricing.rates.fixing_predictor.stage2_residual import MicrostructureResidualPredictor
-from src.pricing.rates.fixing_predictor.stage3_bayesian import BayesianIntradayFilter
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_PARAMS_PATH: Path = PROJECT_ROOT / "config" / "fixing_predictor_params.json"
+
+
+def load_calibrated_config(path: Optional[Path] = None) -> Dict[str, Any]:
+    """Load promoted JSON configuration cleanly; returns ``{}`` when absent."""
+    target = Path(path) if path is not None else DEFAULT_PARAMS_PATH
+    if not target.exists():
+        return {}
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else {}
+    except Exception as exc:
+        logger.warning("Failed reading calibrated config %s: %s", target, exc)
+        return {}
+
+
+def _extract_benchmark_entry(
+    cfg: Dict[str, Any], benchmark_id: BenchmarkId
+) -> Optional[Dict[str, Any]]:
+    """Extract promoted benchmark config dict, returning None if absent or rejected."""
+    if not cfg:
+        return None
+    benchmarks_map = cfg.get("benchmarks", cfg)
+    entry = benchmarks_map.get(benchmark_id.value) if isinstance(benchmarks_map, dict) else None
+    if not isinstance(entry, dict) or entry.get("promoted") is False:
+        return None
+    return entry
 
 
 class RealTimeFixingPredictor:
@@ -36,80 +75,169 @@ class RealTimeFixingPredictor:
     HIBOR (ON, 1M), SORA (ON), and THOR (ON).
     """
 
-    def __init__(self, dao: Optional[UnifiedFixingDAO] = None):
+    def __init__(
+        self,
+        dao: Optional[UnifiedFixingDAO] = None,
+        config_path: Optional[Path] = None,
+    ) -> None:
         self.dao = dao or UnifiedFixingDAO()
-        self.anchors: Dict[BenchmarkId, EconometricAnchorModel] = {
-            b: EconometricAnchorModel(b) for b in BenchmarkId
-        }
-        self.residuals: Dict[BenchmarkId, MicrostructureResidualPredictor] = {
-            b: MicrostructureResidualPredictor(b) for b in BenchmarkId
-        }
-        self.bayesian_filters: Dict[BenchmarkId, BayesianIntradayFilter] = {
-            b: BayesianIntradayFilter(b) for b in BenchmarkId
-        }
+        self.calibrated_config: Dict[str, Any] = load_calibrated_config(config_path)
+        self.anchors: Dict[BenchmarkId, EconometricAnchorModel] = {}
+        self.residuals: Dict[BenchmarkId, MicrostructureResidualPredictor] = {}
+        self.bayesian_filters: Dict[BenchmarkId, BayesianIntradayFilter] = {}
+        self.calibrators: Dict[BenchmarkId, AdaptiveConformalCalibrator] = {}
+        self.model_versions: Dict[BenchmarkId, str] = {}
+        for b in BenchmarkId:
+            self._init_benchmark_components(b)
+
+    def _init_benchmark_components(self, b: BenchmarkId) -> None:
+        """Initialize Stage 1-3 components and ACI calibrator for one benchmark."""
+        entry = _extract_benchmark_entry(self.calibrated_config, b)
+        params = entry.get("config", entry) if entry is not None else {}
+        if not isinstance(params, dict):
+            params = {}
+        anchor_mode = str(params.get("anchor_mode", "fixed_prior"))
+        anchor_hl = float(params.get("anchor_halflife", 120.0))
+        anchor_alpha = float(params.get("anchor_alpha", 10.0))
+        model_family = str(params.get("model_family", "lgbm_monotonic"))
+        model_params = params.get("model_params", {})
+        if not isinstance(model_params, dict):
+            model_params = {}
+        vol_el = float(params.get("volume_elasticity", 0.85))
+        base_unc_bps = float(params.get("base_uncertainty_bps", 8.5))
+        aci_win = int(params.get("aci_window", 120))
+        aci_gamma = float(params.get("aci_gamma", 0.02))
+
+        self.anchors[b] = EconometricAnchorModel(
+            b, mode=anchor_mode, halflife_days=anchor_hl, ridge_alpha=anchor_alpha
+        )
+        self.residuals[b] = MicrostructureResidualPredictor(
+            b, model_family=model_family, **model_params
+        )
+        self.bayesian_filters[b] = BayesianIntradayFilter(
+            b, volume_elasticity=vol_el, base_uncertainty_bps=base_unc_bps
+        )
+        self.calibrators[b] = AdaptiveConformalCalibrator(
+            window=aci_win, gamma=aci_gamma, fallback_scale_bps=base_unc_bps
+        )
+        schema_ver = str(self.calibrated_config.get("schema_version", "calibrated"))
+        self.model_versions[b] = (
+            str(entry.get("model_version", schema_ver)) if entry is not None else "uncalibrated"
+        )
+
+    def _seed_calibrator(self, b: BenchmarkId, X: pd.DataFrame, y: pd.Series) -> None:
+        """Seed ACI calibrator strictly causally using trailing walk-forward OOS residuals."""
+        if len(X) < 45:
+            return
+        split = max(30, len(X) - 60)
+        anc_tmp = EconometricAnchorModel(
+            b,
+            mode=self.anchors[b].mode,
+            halflife_days=self.anchors[b].halflife_days,
+            ridge_alpha=self.anchors[b].ridge_alpha,
+        )
+        res_tmp = self.residuals[b]._spawn_child(self.residuals[b].model_family)
+        anc_tmp.fit(X.iloc[:split], y.iloc[:split])
+        anc_tr = anc_tmp.predict_batch(X.iloc[:split])
+        res_tr = pd.Series(y.iloc[:split].to_numpy(dtype=np.float64) - anc_tr, index=X.iloc[:split].index)
+        res_tmp.fit(X.iloc[:split], res_tr)
+
+        X_tail, y_tail = X.iloc[split:], y.iloc[split:].to_numpy(dtype=np.float64)
+        anc_oos = anc_tmp.predict_batch(X_tail)
+        oos_preds = anc_oos + res_tmp.predict_batch(X_tail)
+        q_oos = (
+            res_tmp.predict_quantiles(X_tail)
+            if res_tmp.model_family == "lgbm_quantile"
+            else None
+        )
+        default_scale = self.bayesian_filters[b].base_uncertainty
+        for i in range(len(X_tail)):
+            row = X_tail.iloc[i]
+            is_turn = bool(row.get("is_month_end_bday", 0.0) > 0.5 or row.get("is_quarter_end_bday", 0.0) > 0.5)
+            rv = float(row.get("realized_vol_20d", np.nan))
+            scale = max(rv, 1e-4) if (np.isfinite(rv) and rv > 0.0) else default_scale
+            q_row = {q: float(anc_oos[i] + arr[i]) for q, arr in q_oos.items()} if q_oos else None
+            self.calibrators[b].update(
+                actual=float(y_tail[i]),
+                point_pred=float(oos_preds[i]),
+                local_scale=scale,
+                is_turn=is_turn,
+                quantiles=q_row,
+            )
 
     def train_models(
         self,
         start_date: datetime.date,
         end_date: datetime.date,
     ) -> Dict[BenchmarkId, Dict[str, float]]:
-        """
-        Train Stage 2 GBDT residual predictors on historical spreads.
-        Returns feature importances for each benchmark.
-        """
+        """Train Stage 1-2 PIT models and seed causal ACI calibrators per benchmark."""
         importances: Dict[BenchmarkId, Dict[str, float]] = {}
-
         for b in BenchmarkId:
-            df = self.dao.get_historical_fixings(b, start_date, end_date)
-            if df.empty or len(df) < 30:
-                logger.warning("Insufficient history to train %s, skipping.", b)
+            res = self.dao.load_historical_panel(
+                b, start_date, end_date, policy=AccessPolicy.ANALYSIS
+            )
+            if res.status == DataStatus.UNAVAILABLE or res.data is None or len(res.data) < 30:
+                logger.warning("Insufficient history to train %s, skipping.", b.value)
                 continue
-
-            # Calculate anchor across historical dataset
-            anchor_vals = []
-            prior_series = df["fixing"].shift(1).bfill()
-            for (dt, row), prior_val in zip(df.iterrows(), prior_series):
-                obs = MarketObservation(
-                    benchmark_id=b,
-                    timestamp=dt.to_pydatetime(),
-                    policy_rate=row["policy_rate"],
-                    us_sofr=row["us_sofr"],
-                    prior_fixing=float(prior_val),  # Uncontaminated lag t-1
-                    spot_fx=row["spot_fx"],
-                    forward_points=row["fwd_points"],
-                    forward_tenor_days=30 if b in (BenchmarkId.HIBOR_1M, BenchmarkId.SORA_ON) else 1,
-                    liquidity_metric=row["liquidity_metric"],
-                    net_liquidity_drain=float(row.get("net_liquidity_drain", 0.0)),
-                    mas_bill_issuance_pressure=float(row.get("mas_bill_issuance_pressure", 0.0)),
-                    reserve_maintenance_cycle_day=int(row.get("reserve_maintenance_cycle_day", 5)),
-                )
-                anc, _ = self.anchors[b].calculate_anchor(obs)
-                anchor_vals.append(anc)
-
-            # Target is the spread residual: actual fixing - macro anchor
-            y = pd.Series(df["fixing"].values - np.array(anchor_vals), index=df.index)
-
-            # Build feature matrix
-            X = pd.DataFrame(index=df.index)
-            X["delta_fwd_points"] = 0.0
-            X["liquidity_metric"] = df["liquidity_metric"]
-            X["day_of_week"] = df.index.dayofweek
-            X["is_month_end"] = df["is_month_end"].astype(float)
-            X["is_quarter_end"] = df["is_quarter_end"].astype(float)
-            X["days_to_month_end"] = 30 - df.index.day
-            X["lagged_spread"] = df["spread"]
-            X["realized_vol_5d"] = df["spread"].rolling(5, min_periods=1).std().fillna(0.05)
-            X["realized_vol_20d"] = df["spread"].rolling(20, min_periods=1).std().fillna(0.05)
-            X["net_liquidity_drain"] = df["net_liquidity_drain"] if "net_liquidity_drain" in df.columns else 0.0
-            X["mas_bill_issuance_pressure"] = df["mas_bill_issuance_pressure"] if "mas_bill_issuance_pressure" in df.columns else 0.0
-            X["reserve_maintenance_cycle_day"] = df["reserve_maintenance_cycle_day"] if "reserve_maintenance_cycle_day" in df.columns else 5.0
-
-            # Train Stage 2 LightGBM model
-            self.residuals[b].fit(X, y)
+            X, y, _ = build_pit_feature_matrix(res.data, b)
+            if len(X) < 30:
+                logger.warning("Insufficient PIT rows (%d) to train %s, skipping.", len(X), b.value)
+                continue
+            self._seed_calibrator(b, X, y)
+            self.anchors[b].fit(X, y)
+            anchor_preds = self.anchors[b].predict_batch(X)
+            resid_target = pd.Series(
+                y.to_numpy(dtype=np.float64) - anchor_preds, index=X.index, dtype=float
+            )
+            self.residuals[b].fit(X, resid_target)
             importances[b] = self.residuals[b].feature_importances_
-            logger.info("Successfully trained GBDT residual model for %s", b.value)
-
+            logger.info("Successfully trained PIT Stage 1-2 models for %s", b.value)
         return importances
+
+    def _unavailable_result(
+        self, benchmark_id: BenchmarkId, as_of: datetime.datetime
+    ) -> PredictionResult:
+        """Build explicit zero-filled UNAVAILABLE PredictionResult when market data is missing."""
+        msg = f"Market observation unavailable for {benchmark_id.value} as of {as_of.isoformat()}."
+        return PredictionResult(
+            benchmark_id=benchmark_id,
+            as_of=as_of,
+            predicted_fixing=0.0,
+            anchor_rate=0.0,
+            ml_spread_adjustment=0.0,
+            vwap_observed=None,
+            vwap_weight=0.0,
+            cumulative_volume=0.0,
+            expected_daily_volume=round(float(self.bayesian_filters[benchmark_id].expected_daily_vol), 0),
+            ci_80_lower=0.0,
+            ci_80_upper=0.0,
+            ci_90_lower=0.0,
+            ci_90_upper=0.0,
+            ci_99_lower=0.0,
+            ci_99_upper=0.0,
+            uncertainty_std=0.0,
+            data_status=DataStatus.UNAVAILABLE,
+            data_source=DataSourceType.DAO_DATABASE,
+            warnings=[msg],
+            model_version=self.model_versions[benchmark_id],
+            microstructure_notes={"status": DataStatus.UNAVAILABLE.value},
+        )
+
+    def _compute_stage1_stage2(
+        self, benchmark_id: BenchmarkId, obs: MarketObservation
+    ) -> Tuple[float, Dict[str, Any], float, Optional[Dict[float, float]]]:
+        """Evaluate Stage 1 anchor, Stage 2 residual, and optional quantile predictions."""
+        anchor_rate, anchor_meta = self.anchors[benchmark_id].calculate_anchor(obs)
+        obs_df = pd.DataFrame([_obs_to_feature_dict(obs)])
+        if self.anchors[benchmark_id].mode != "fixed_prior" and self.anchors[benchmark_id]._is_fitted:
+            anchor_rate = float(self.anchors[benchmark_id].predict_batch(obs_df)[0])
+        res_model = self.residuals[benchmark_id]
+        ml_residual = res_model.predict_observation(obs)
+        quantiles: Optional[Dict[float, float]] = None
+        if res_model._is_fitted and res_model.model_family == "lgbm_quantile":
+            q_preds = res_model.predict_quantiles(obs_df)
+            quantiles = {q: float(anchor_rate + arr[0]) for q, arr in q_preds.items()}
+        return float(anchor_rate), anchor_meta, float(ml_residual), quantiles
 
     def predict(
         self,
@@ -117,35 +245,45 @@ class RealTimeFixingPredictor:
         as_of: datetime.datetime,
         observation: Optional[MarketObservation] = None,
         trades: Optional[List[TradePrint]] = None,
+        intraday_fx_update_bps: float = 0.0,
     ) -> PredictionResult:
-        """
-        Generate real-time fixing prediction for a single benchmark.
-        """
-        obs = observation or self.dao.get_market_observation(benchmark_id, as_of)
-        
-        # 1. Stage 1: Macro Econometric Anchor
-        anchor_rate, anchor_meta = self.anchors[benchmark_id].calculate_anchor(obs)
+        """Generate real-time fixing prediction for a single benchmark."""
+        obs = observation if observation is not None else self.dao.get_market_observation(benchmark_id, as_of)
+        if obs is None:
+            return self._unavailable_result(benchmark_id, as_of)
 
-        # 2. Stage 2: Microstructure GBDT Residual
-        ml_residual = self.residuals[benchmark_id].predict_observation(obs)
-
-        # 3. Stage 3: Real-Time Bayesian Kalman / VWAP Filter
-        if trades is None:
-            trades = self.dao.get_intraday_trades(
+        anchor_rate, anchor_meta, ml_residual, quantiles = self._compute_stage1_stage2(benchmark_id, obs)
+        trade_list = (
+            trades
+            if trades is not None
+            else self.dao.get_intraday_trades(
                 benchmark_id=benchmark_id,
                 trade_date=as_of.date(),
                 up_to_time=as_of.time(),
             )
-
+        )
+        rv20 = float(obs.realized_vol_20d)
+        local_scale = (
+            max(rv20, 1e-4)
+            if (np.isfinite(rv20) and rv20 > 0.0)
+            else self.bayesian_filters[benchmark_id].base_uncertainty
+        )
         result = self.bayesian_filters[benchmark_id].update_forecast(
             as_of=as_of,
             prior_rate=obs.prior_fixing,
             anchor_rate=anchor_rate,
             ml_residual=ml_residual,
-            trades=trades,
+            trades=trade_list,
+            intraday_fx_update_bps=intraday_fx_update_bps,
+            calibrator=self.calibrators[benchmark_id],
+            local_scale=local_scale,
+            is_turn=bool(obs.is_month_end or obs.is_quarter_end),
+            quantiles=quantiles,
+            data_status=DataStatus.VALID,
+            data_source=DataSourceType.DAO_DATABASE,
+            warnings=[],
+            model_version=self.model_versions[benchmark_id],
         )
-        
-        # Enrich metadata
         result.microstructure_notes.update(anchor_meta)
         return result
 
@@ -155,7 +293,4 @@ class RealTimeFixingPredictor:
     ) -> Dict[BenchmarkId, PredictionResult]:
         """Generate forecasts for all APAC benchmarks simultaneously."""
         now = as_of or datetime.datetime.now()
-        results = {}
-        for b in BenchmarkId:
-            results[b] = self.predict(b, now)
-        return results
+        return {b: self.predict(b, now) for b in BenchmarkId}
