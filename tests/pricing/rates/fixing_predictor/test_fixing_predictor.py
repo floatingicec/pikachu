@@ -10,6 +10,7 @@ Tests:
 - Out-of-sample Walk-Forward Backtester
 """
 
+from unittest.mock import patch
 import datetime
 import pytest
 import numpy as np
@@ -234,20 +235,34 @@ class TestStage3BayesianFilter:
 class TestEndToEndPipelineAndBacktester:
     """Validate full workflow: DAO -> Predictor -> Backtester."""
 
-    def test_composite_predictor(self):
-        predictor = RealTimeFixingPredictor()
-        all_preds = predictor.predict_all()
+    @staticmethod
+    def _build_fixture_dao(tmp_path, rates_panel_factory) -> UnifiedFixingDAO:
+        dao_obj = UnifiedFixingDAO(cache_dir=tmp_path)
+        end_d = datetime.date.today()
+        for bm in BenchmarkId:
+            panel = rates_panel_factory(bm, n_days=60, seed=7)
+            panel.index = pd.bdate_range(end=end_d, periods=len(panel), name="date")
+            dao_obj._write_parquet_cache(bm, panel)
+        return dao_obj
+
+    def test_composite_predictor(self, tmp_path, rates_panel_factory):
+        dao_obj = self._build_fixture_dao(tmp_path, rates_panel_factory)
+        predictor = RealTimeFixingPredictor(dao=dao_obj)
+        with patch.object(dao_obj, "_read_canonical_sql", return_value=None):
+            all_preds = predictor.predict_all()
         assert len(all_preds) == 4
         for b, res in all_preds.items():
             assert isinstance(res, PredictionResult)
             assert res.predicted_fixing > 0
             assert res.ci_90_lower < res.ci_90_upper
 
-    def test_walk_forward_backtest(self):
-        backtester = FixingBacktester()
+    def test_walk_forward_backtest(self, tmp_path, rates_panel_factory):
+        dao_obj = self._build_fixture_dao(tmp_path, rates_panel_factory)
+        backtester = FixingBacktester(dao=dao_obj)
         end_d = datetime.date.today()
         start_d = end_d - datetime.timedelta(days=35)
-        summary, df = backtester.run_backtest(BenchmarkId.HIBOR_ON, start_d, end_d)
+        with patch.object(dao_obj, "_read_canonical_sql", return_value=None):
+            summary, df = backtester.run_backtest(BenchmarkId.HIBOR_ON, start_d, end_d)
         assert summary.n_observations >= 20
         assert summary.rmse_bps > 0
         assert summary.mae_bps > 0
