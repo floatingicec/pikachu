@@ -20,6 +20,10 @@ from src.pricing.rates.fixing_predictor.types import (
 )
 from src.pricing.rates.fixing_predictor.dao import UnifiedFixingDAO
 from src.pricing.rates.fixing_predictor.dao_market_data import FixingMarketDataAdapter
+from src.pricing.rates.fixing_predictor.features import (
+    PIT_FEATURE_COLUMNS,
+    build_pit_feature_matrix,
+)
 from src.pricing.rates.fixing_predictor.stage1_anchor import (
     EconometricAnchorModel,
     compute_cip_implied_rate,
@@ -45,6 +49,8 @@ __all__ = [
     "PredictionResult",
     "UnifiedFixingDAO",
     "FixingMarketDataAdapter",
+    "PIT_FEATURE_COLUMNS",
+    "build_pit_feature_matrix",
     "EconometricAnchorModel",
     "compute_cip_implied_rate",
     "MicrostructureResidualPredictor",

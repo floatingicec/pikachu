@@ -12,10 +12,16 @@ Mechanisms:
 from __future__ import annotations
 
 import logging
-from typing import Dict, Any, Tuple, Optional
+import math
+from typing import Any, Dict, Optional, Tuple
 import numpy as np
 
-from src.pricing.rates.fixing_predictor.types import BenchmarkId, MarketObservation
+from src.pricing.fx_forward_pricer import FXForwardPricer
+from src.pricing.rates.fixing_predictor.types import (
+    BENCHMARK_SPECS,
+    BenchmarkId,
+    MarketObservation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -25,21 +31,32 @@ def compute_cip_implied_rate(
     forward_points: float,
     tenor_days: int,
     us_rate: float,
-    convention_day_count: int = 360,
+    convention_day_count: Optional[int] = None,
+    *,
+    pair: str = "USDHKD",
+    base_day_count: int = 360,
+    quote_day_count: int = 365,
 ) -> Optional[float]:
     """
-    Compute Covered Interest Parity (CIP) implied domestic interest rate:
-    r_implied = ((F - S) / S) * (convention / Delta_t) * 100 + r_USD
-    where forward points are in pips (e.g. -12.5 pips = -0.00125 for USDHKD, USDSGD).
+    Compute exact discrete Covered Interest Parity (CIP) implied domestic interest rate:
+    r_dom = (quote_dc / dt) * [((S + pts / pip_scale(pair)) / S) * (1 + r_USD / 100 * dt / base_dc) - 1] * 100
+    Preserves tenor_days == 1 without coercing overnight quotes to 30 days.
     """
-    if spot_fx <= 0 or tenor_days <= 0:
+    if not (
+        math.isfinite(spot_fx)
+        and math.isfinite(forward_points)
+        and math.isfinite(us_rate)
+    ):
+        return None
+    eff_quote_dc = int(convention_day_count) if convention_day_count is not None else int(quote_day_count)
+    if spot_fx <= 0 or tenor_days <= 0 or base_day_count <= 0 or eff_quote_dc <= 0:
         return None
 
-    pip_factor = 10000.0 if abs(forward_points) < 5000.0 else 1.0
-    outright_fwd = spot_fx + (forward_points / pip_factor)
-    effective_tenor = tenor_days if tenor_days > 1 else 30  # Align standard 1M market forward quotes to 30d
-    tenor_factor = float(convention_day_count) / float(effective_tenor)
-    cip_yield = ((outright_fwd - spot_fx) / spot_fx) * tenor_factor * 100.0 + us_rate
+    pip_divisor = FXForwardPricer.pip_scale(pair)
+    outright_fwd = float(spot_fx) + (float(forward_points) / pip_divisor)
+    dt_days = float(tenor_days)
+    us_factor = 1.0 + (float(us_rate) / 100.0) * (dt_days / float(base_day_count))
+    cip_yield = (float(eff_quote_dc) / dt_days) * ((outright_fwd / float(spot_fx)) * us_factor - 1.0) * 100.0
     return float(cip_yield)
 
 
@@ -100,13 +117,16 @@ class EconometricAnchorModel:
         us_rate: float,
         tenor_days: int = 30,
     ) -> float:
-        """Instance method wrapper."""
+        """Instance method wrapper using benchmark-specific FX pair and day-count conventions."""
+        spec = BENCHMARK_SPECS[self.benchmark_id]
         res = compute_cip_implied_rate(
             spot_fx=spot_fx,
             forward_points=forward_points,
             tenor_days=tenor_days,
             us_rate=us_rate,
-            convention_day_count=360,
+            pair=spec.fx_pair,
+            base_day_count=spec.base_day_count,
+            quote_day_count=spec.quote_day_count,
         )
         return res if res is not None else us_rate
 
