@@ -1,5 +1,4 @@
 from __future__ import annotations
-from src.dash_app.components.perspective_grid import PerspectiveDataTable
 
 
 def _default_equity_waterfall():
@@ -39,9 +38,33 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 import plotly.express as px
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from src.data import dao, unified_dao
 from src.data.access.types import AccessPolicy, DataAccessError, DataUnavailableError
+
+
+def _currency_prefix_for_ticker(ticker: str) -> str:
+    """Return local currency symbol (empty string for points-denominated indices)."""
+    t = str(ticker or "").strip().upper()
+    if t.endswith("INDEX") or t in {"SPX", "NDX", "HSI", "HSCEI", "KOSPI2", "SX5E", "NKY", "SHCOMP"}:
+        return ""
+    if " KS " in f" {t} " or t.endswith(".KS") or t.endswith(".KQ"):
+        return "₩"
+    if " HK " in f" {t} " or t.endswith(".HK"):
+        return "HK$"
+    if " CH " in f" {t} " or " C1 " in f" {t} " or t.endswith(".SS") or t.endswith(".SZ"):
+        return "¥"
+    if " JP " in f" {t} " or " JT " in f" {t} " or t.endswith(".T"):
+        return "¥"
+    return "$"
+
+
+def _format_price_by_ticker(ticker: str, value: float) -> str:
+    prefix = _currency_prefix_for_ticker(ticker)
+    if prefix in {"₩", "¥"} and abs(value) >= 500:
+        return f"{prefix}{value:,.0f}"
+    suffix = " pts" if str(ticker or "").strip().upper().endswith("INDEX") else ""
+    return f"{prefix}{value:,.2f}{suffix}"
 
 def decompose_stock_return(stock_returns: pd.Series, benchmark_returns: pd.Series) -> dict[str, Any]:
     """Regresses stock returns against benchmark returns using OLS:
@@ -165,16 +188,52 @@ def compute_borrow_and_short_interest(
 def render_point72_kpi_badges(
     alpha_annualized: float = 3.85,
     beta: float = 0.98,
-    days_to_cover: float = 3.2,
+    days_to_cover: float | None = 3.2,
     borrow_tier: str = "General Collateral (<50 bps)",
-    squeeze_risk_score: float = 2.4,
-    borrow_rate_bps: float = 35.0,
+    squeeze_risk_score: float | None = 2.4,
+    borrow_rate_bps: float | None = 35.0,
+    borrow_available: bool = True,
+    benchmark_label: str = "SPX Index",
 ) -> dbc.Row:
     """Renders Point72 Institutional Equity Long/Short KPI badges."""
     alpha_color = "success" if alpha_annualized >= 0 else "danger"
     beta_color = "info" if 0.8 <= beta <= 1.2 else "primary"
-    tier_color = "success" if "<50" in borrow_tier else ("warning" if "50-300" in borrow_tier else "danger")
-    dtc_color = "success" if days_to_cover < 3 else ("warning" if days_to_cover <= 7 else "danger")
+
+    if borrow_available and days_to_cover is not None and borrow_rate_bps is not None:
+        tier_color = "success" if "<50" in borrow_tier else ("warning" if "50-300" in borrow_tier else "danger")
+        dtc_color = "success" if days_to_cover < 3 else ("warning" if days_to_cover <= 7 else "danger")
+        sq_val = float(squeeze_risk_score if squeeze_risk_score is not None else 1.0)
+        dtc_card_body = [
+            html.Small("SHORT INTEREST DAYS-TO-COVER", className="text-muted text-uppercase fw-bold"),
+            html.Div([
+                dbc.Badge(f"Short Interest Days-to-Cover: {days_to_cover:.1f} Days", color=dtc_color, className="p-2 fs-6 me-2"),
+                dbc.Badge(f"Squeeze Risk: {sq_val:.1f}/10", color="secondary", className="p-2 fs-6"),
+            ], className="mt-2 d-flex flex-wrap gap-1"),
+            html.Small("Days-to-Cover = Short Interest / 30D ADV", className="text-muted d-block mt-1"),
+        ]
+        borrow_card_body = [
+            html.Small("BORROW FEE TIER", className="text-muted text-uppercase fw-bold"),
+            html.Div([
+                dbc.Badge(f"Borrow Fee Tier: {borrow_tier}", color=tier_color, className="p-2 fs-6 me-2"),
+                dbc.Badge(f"{borrow_rate_bps:.0f} bps", color="dark", className="p-2 fs-6 border border-secondary"),
+            ], className="mt-2 d-flex flex-wrap gap-1"),
+            html.Small("Prime Broker Lending Fee Tiers", className="text-muted d-block mt-1"),
+        ]
+    else:
+        dtc_card_body = [
+            html.Small("SHORT INTEREST DAYS-TO-COVER", className="text-muted text-uppercase fw-bold"),
+            html.Div([
+                dbc.Badge("Short Interest Feed: Unavailable", color="secondary", className="p-2 fs-6"),
+            ], className="mt-2 d-flex flex-wrap gap-1"),
+            html.Small("Zero-Mock Policy: No synthetic short interest substituted", className="text-muted d-block mt-1"),
+        ]
+        borrow_card_body = [
+            html.Small("BORROW FEE TIER", className="text-muted text-uppercase fw-bold"),
+            html.Div([
+                dbc.Badge(f"Prime Borrow: {borrow_tier or 'Feed Unavailable'}", color="secondary", className="p-2 fs-6"),
+            ], className="mt-2 d-flex flex-wrap gap-1"),
+            html.Small("Zero-Mock Policy: Live prime borrow feed not connected", className="text-muted d-block mt-1"),
+        ]
 
     return dbc.Row([
         dbc.Col(
@@ -185,38 +244,18 @@ def render_point72_kpi_badges(
                         dbc.Badge(f"Idiosyncratic Alpha: {alpha_annualized:+.2f}% ann.", color=alpha_color, className="p-2 fs-6 me-2"),
                         dbc.Badge(f"Market Beta: {beta:.2f}", color=beta_color, className="p-2 fs-6"),
                     ], className="mt-2 d-flex flex-wrap gap-1"),
-                    html.Small("Barra/Fama-French Orthogonal Residualization (|corr| < 1e-10)", className="text-muted d-block mt-1"),
+                    html.Small(f"Orthogonal Residualization vs {benchmark_label} (|corr| < 1e-10)", className="text-muted d-block mt-1"),
                 ]),
                 className="bg-dark border-secondary h-100",
             ),
             md=4, sm=12, className="mb-2",
         ),
         dbc.Col(
-            dbc.Card(
-                dbc.CardBody([
-                    html.Small("SHORT INTEREST DAYS-TO-COVER", className="text-muted text-uppercase fw-bold"),
-                    html.Div([
-                        dbc.Badge(f"Short Interest Days-to-Cover: {days_to_cover:.1f} Days", color=dtc_color, className="p-2 fs-6 me-2"),
-                        dbc.Badge(f"Squeeze Risk: {squeeze_risk_score:.1f}/10", color="secondary", className="p-2 fs-6"),
-                    ], className="mt-2 d-flex flex-wrap gap-1"),
-                    html.Small("Days-to-Cover = Short Interest / 30D ADV", className="text-muted d-block mt-1"),
-                ]),
-                className="bg-dark border-secondary h-100",
-            ),
+            dbc.Card(dbc.CardBody(dtc_card_body), className="bg-dark border-secondary h-100"),
             md=4, sm=12, className="mb-2",
         ),
         dbc.Col(
-            dbc.Card(
-                dbc.CardBody([
-                    html.Small("BORROW FEE TIER", className="text-muted text-uppercase fw-bold"),
-                    html.Div([
-                        dbc.Badge(f"Borrow Fee Tier: {borrow_tier}", color=tier_color, className="p-2 fs-6 me-2"),
-                        dbc.Badge(f"{borrow_rate_bps:.0f} bps", color="dark", className="p-2 fs-6 border border-secondary"),
-                    ], className="mt-2 d-flex flex-wrap gap-1"),
-                    html.Small("Point72 Prime Broker Lending Fee Tiers", className="text-muted d-block mt-1"),
-                ]),
-                className="bg-dark border-secondary h-100",
-            ),
+            dbc.Card(dbc.CardBody(borrow_card_body), className="bg-dark border-secondary h-100"),
             md=4, sm=12, className="mb-2",
         ),
     ], className="g-2 mb-3")
@@ -233,9 +272,21 @@ def _safe_data(res):
 def _market_history(symbols, *, days: int, data_access=None):
     data_access = data_access or dao
     requested = tuple(symbols)
-    # This is an analysis request: allow the DAO coordinator to escalate from
-    # stale/missing canonical data to its governed provider refresh path.
-    frame = _safe_data(data_access.market.history(symbols=requested, start=date.today() - timedelta(days=days), end=date.today(), fields=('close_price',), policy=AccessPolicy.ANALYSIS))
+    now_utc = datetime.now(timezone.utc)
+    start_d = date.today() - timedelta(days=days)
+    end_d = date.today()
+    res = data_access.market.history(
+        symbols=requested,
+        start=start_d,
+        end=end_d,
+        fields=('close_price',),
+        policy=AccessPolicy.BACKTEST,
+        knowledge_cutoff=now_utc,
+    )
+    frame = getattr(res, 'data', None)
+    if not isinstance(frame, pd.DataFrame) or frame.empty or any(s not in frame.columns for s in requested):
+        res = data_access.market.history(symbols=requested, start=start_d, end=end_d, fields=('close_price',), policy=AccessPolicy.ANALYSIS)
+        frame = _safe_data(res)
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         raise RuntimeError('Canonical equity market history is empty')
     missing = [symbol for symbol in requested if symbol not in frame.columns]
@@ -257,6 +308,83 @@ def _load_equity_alt_data(view, *, data_access=None):
         raise ValueError(f'Unsupported canonical equity view: {view}') from exc
     return _safe_data(data_access.datasets.load(dataset_id, filters={'limit': 500}))
 
+
+def _build_china_hk_governed_proxy_panel():
+    """Build live China/HK equity & FX liquidity proxy view from canonical MariaDB daily_prices."""
+    try:
+        proxy_syms = ('HSI Index', 'HSCEI Index', 'SHCOMP Index', 'USDCNH Curncy', '510300 CH Equity', '513180 CH Equity')
+        now_utc = datetime.now(timezone.utc)
+        res = unified_dao.market.history(
+            symbols=proxy_syms,
+            start=date.today() - timedelta(days=120),
+            end=date.today(),
+            fields=('close_price',),
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=now_utc,
+        )
+        df = getattr(res, 'data', None)
+        if not isinstance(df, pd.DataFrame) or df.empty:
+            return html.Div()
+        df = df.apply(pd.to_numeric, errors='coerce').sort_index().ffill()
+        rows = []
+        labels = {
+            'HSI Index': 'Hang Seng Index (Offshore HK)',
+            'HSCEI Index': 'Hang Seng China Enterprises (H-Share)',
+            'SHCOMP Index': 'Shanghai Composite (Onshore A-Share)',
+            'USDCNH Curncy': 'USD/CNH Offshore RMB Spot',
+            '510300 CH Equity': 'CSI 300 ETF (Onshore Beta)',
+            '513180 CH Equity': 'Hang Seng Tech ETF',
+        }
+        for sym in proxy_syms:
+            if sym not in df.columns:
+                continue
+            s = df[sym].dropna()
+            if len(s) < 2:
+                continue
+            last = float(s.iloc[-1])
+            d1 = (last / float(s.iloc[-2]) - 1.0) * 100.0
+            d5 = (last / float(s.iloc[-min(6, len(s))]) - 1.0) * 100.0
+            d21 = (last / float(s.iloc[-min(22, len(s))]) - 1.0) * 100.0
+            rows.append({
+                'Ticker': sym,
+                'Market Proxy': labels.get(sym, sym),
+                'As Of': str(pd.Timestamp(s.index[-1]).date()),
+                'Close': round(last, 4 if 'Curncy' in sym or 'CH Equity' in sym else 2),
+                '1D Chg (%)': round(d1, 2),
+                '5D Chg (%)': round(d5, 2),
+                '21D Chg (%)': round(d21, 2),
+            })
+        if not rows:
+            return html.Div()
+        fig = go.Figure()
+        for sym, clr in [('SHCOMP Index', '#ef5350'), ('HSCEI Index', '#00e5ff'), ('HSI Index', '#ffa726')]:
+            if sym in df.columns and len(df[sym].dropna()) >= 5:
+                s = df[sym].dropna()
+                norm = (s / float(s.iloc[0])) * 100.0
+                fig.add_trace(go.Scatter(x=norm.index, y=norm.values, name=f'{sym} (Base=100)', line=dict(color=clr, width=2)))
+        fig.update_layout(
+            title='Onshore A-Share (SHCOMP) vs Offshore HK (HSI / HSCEI) Relative Liquidity Index (Base = 100)',
+            template='plotly_dark',
+            height=340,
+            margin=dict(l=30, r=20, t=45, b=30),
+        )
+        tbl = dash_table.DataTable(
+            data=rows,
+            columns=[{'name': str(c), 'id': str(c)} for c in rows[0].keys()],
+            style_table={'overflowX': 'auto'},
+            style_header={'backgroundColor': '#222', 'color': 'white', 'fontWeight': 'bold'},
+            style_cell={'backgroundColor': '#111', 'color': 'white', 'textAlign': 'right', 'padding': '6px 10px'},
+            style_cell_conditional=[{'if': {'column_id': c}, 'textAlign': 'left'} for c in ('Ticker', 'Market Proxy', 'As Of')],
+        )
+        return html.Div([
+            dbc.Card([
+                dbc.CardHeader('Live Governed China / HK Market Liquidity & Relative Strength (MariaDB daily_prices)'),
+                dbc.CardBody([tbl, dcc.Graph(figure=fig, className='mt-3')]),
+            ], className='bg-dark border-secondary mt-3')
+        ])
+    except Exception:
+        return html.Div()
+
 def _render_equity_alt_data(view):
     dataset_id = _EQUITY_ALT_DATASETS.get(view)
     if dataset_id is None:
@@ -264,15 +392,16 @@ def _render_equity_alt_data(view):
     try:
         frame = _load_equity_alt_data(view)
         if not isinstance(frame, pd.DataFrame) or frame.empty:
-            return dbc.Alert([
+            unpub = dbc.Alert([
                 html.H6('Governed Dataset Unavailable', className='mb-2'),
                 html.P(f'{dataset_id} has not been published to the unified data store.', className='mb-1'),
-                html.P('Run its approved ingestion workflow, then refresh this view. No external or synthetic substitute is used.', className='small mb-0'),
+                html.P('Run its approved ingestion workflow, then refresh this view. No synthetic substitute is used.', className='small mb-0'),
             ], color='warning')
+            return html.Div([unpub, _build_china_hk_governed_proxy_panel()])
         display = frame.head(500).fillna('').astype(str)
         return html.Div([
             dbc.Alert(f'Data Source: Unified DAO / {dataset_id}', color='info'),
-            PerspectiveDataTable(
+            dash_table.DataTable(
                 data=display.to_dict('records'),
                 columns=[{'name': str(column), 'id': str(column)} for column in display.columns],
                 style_table={'overflowX': 'auto', 'maxHeight': '500px', 'overflowY': 'auto'},
@@ -282,11 +411,12 @@ def _render_equity_alt_data(view):
             )
         ])
     except (DataAccessError, DataUnavailableError):
-        return dbc.Alert([
+        unpub = dbc.Alert([
             html.H6('Governed Dataset Unavailable', className='mb-2'),
             html.P(f'{dataset_id} has not been published to the unified data store.', className='mb-1'),
-            html.P('Run its approved ingestion workflow, then refresh this view. No external or synthetic substitute is used.', className='small mb-0'),
+            html.P('Run its approved ingestion workflow, then refresh this view. No synthetic substitute is used.', className='small mb-0'),
         ], color='warning')
+        return html.Div([unpub, _build_china_hk_governed_proxy_panel()])
     except Exception as exc:
         return dbc.Alert(f'Canonical equity view is blocked: {exc}. No Wind, AKShare, or synthetic data was substituted.', color='danger')
 
@@ -300,7 +430,34 @@ def _create_qlib_layout():
     return html.Div([html.H5('Microsoft Qlib Integrations'), html.P('Alpha158 Factor Library & LightGBM inference.', className='text-muted'), dbc.Button('Run Qlib Simulation', id='eq-qlib-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='eq-qlib-output'))])
 
 def _create_decomposition_layout():
-    return html.Div([html.H5('Return Decomposition'), html.P('Real index returns decomposition from database price history.', className='text-muted'), dbc.Button('Decompose SPX', id='eq-decomp-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='eq-decomp-output'))])
+    return html.Div([
+        html.H5('Return & Macro Risk-Premia Decomposition'),
+        html.P('Decompose equity index total returns into Real Rate Discount, Inflation Breakeven, and Implied Earnings/ERP residual from governed database history.', className='text-muted'),
+        dbc.Row([
+            dbc.Col([
+                html.Label('Target Benchmark Index', className='small fw-bold'),
+                dcc.Dropdown(
+                    id='eq-decomp-ticker',
+                    options=[
+                        {'label': 'S&P 500 (SPX Index)', 'value': 'SPX Index'},
+                        {'label': 'Hang Seng (HSI Index)', 'value': 'HSI Index'},
+                        {'label': 'KOSPI 200 (KOSPI2 Index)', 'value': 'KOSPI2 Index'},
+                        {'label': 'Euro Stoxx 50 (SX5E Index)', 'value': 'SX5E Index'},
+                        {'label': 'Nikkei 225 (NKY Index)', 'value': 'NKY Index'},
+                        {'label': 'Shanghai Comp (SHCOMP Index)', 'value': 'SHCOMP Index'},
+                    ],
+                    value='SPX Index',
+                    clearable=False,
+                    className='text-dark',
+                ),
+            ], md=4),
+            dbc.Col([
+                html.Label(' '),
+                dbc.Button('Decompose Returns', id='eq-decomp-btn', color='primary', className='w-100 mt-4'),
+            ], md=3),
+        ], className='mb-3'),
+        dcc.Loading(html.Div(id='eq-decomp-output')),
+    ])
 
 def _create_vol_surface_layout():
     return html.Div([html.H5('Equity Volatility Surface'), html.P('Implied Volatility Surface for major indices (SPX, NDX).', className='text-muted'), dbc.Button('Load Surface', id='eq-vol-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(id='eq-vol-output'))])
@@ -316,6 +473,7 @@ from src.pricing.equity_index_tracker import (
     compute_index_attribution,
     compute_index_level_series,
     compute_market_breadth,
+    compute_constituent_vol_zscores,
     detect_volume_surges,
     compute_index_concentration,
     simulate_what_if_impact,
@@ -384,7 +542,6 @@ def compute_qlib(n_clicks):
     import os
     parquet_path = os.path.join(os.getcwd(), 'outputs', 'qlib_pred.parquet')
     json_path = os.path.join(os.getcwd(), 'outputs', 'qlib_pred.json')
-    pickle_path = os.path.join(os.getcwd(), 'outputs', 'qlib_pred.pkl')
     pred_obj = None
 
     if os.path.exists(parquet_path):
@@ -395,13 +552,6 @@ def compute_qlib(n_clicks):
     elif os.path.exists(json_path):
         try:
             pred_obj = pd.read_json(json_path)
-        except Exception:
-            pred_obj = None
-    elif os.path.exists(pickle_path):
-        try:
-            import pickle
-            with open(pickle_path, 'rb') as f:
-                pred_obj = pickle.load(f)
         except Exception:
             pred_obj = None
 
@@ -437,41 +587,131 @@ def compute_qlib(n_clicks):
     except Exception as exc:
         return dbc.Alert(f'Failed to process Qlib predictions: {exc}', color='danger')
 
-@callback(Output('eq-decomp-output', 'children'), Input('eq-decomp-btn', 'n_clicks'), prevent_initial_call=True)
-def compute_decomp(n_clicks):
-    if not n_clicks:
-        return dash.no_update
+@callback(
+    Output('eq-decomp-output', 'children'),
+    [Input('eq-decomp-btn', 'n_clicks'), Input('eq-decomp-ticker', 'value')],
+    prevent_initial_call=False,
+)
+def compute_decomp(n_clicks, ticker='SPX Index'):
+    target = str(ticker or 'SPX Index').strip()
     try:
-        df = _market_history(('SPX Index',), days=365 * 20)
-        if df.empty or len(df) < 252:
-            return dbc.Alert('Return decomposition is blocked: canonical SPX history has fewer than 252 observations.', color='warning')
-        series = df['SPX Index']
-        yearly = series.groupby(series.index.year).agg(['first', 'last'])
-        yearly['total_return'] = yearly['last'] / yearly['first'] - 1.0
-        fig_annual = go.Figure()
-        fig_annual.add_trace(go.Bar(x=[str(y) for y in yearly.index], y=yearly['total_return'], name='Annual SPX Return', marker_color='#00e5ff'))
-        fig_annual.update_layout(title='SPX Historical Annual Returns', template='plotly_dark', yaxis_tickformat='.1%', height=380)
+        df = _market_history((target,), days=365 * 10)
+        if df.empty or len(df) < 30:
+            return dbc.Alert(f'Return decomposition is blocked: canonical {target} history has fewer than 30 observations.', color='warning')
+        series = df[target].dropna()
+        daily_ret = series.pct_change().dropna()
+        n_years = max((series.index[-1] - series.index[0]).days / 365.25, 0.25)
+        cagr = ((float(series.iloc[-1]) / float(series.iloc[0])) ** (1.0 / n_years) - 1.0) * 100.0
+        ann_vol = float(daily_ret.std() * np.sqrt(252.0) * 100.0) if len(daily_ret) > 2 else 0.0
+        cum_idx = (1.0 + daily_ret).cumprod() * 100.0
+        roll_max = cum_idx.cummax()
+        max_dd = float(((cum_idx / roll_max) - 1.0).min() * 100.0)
+        rf_proxy = 4.0
+        sharpe = (cagr - rf_proxy) / ann_vol if ann_vol > 1e-6 else 0.0
+        ret_1y = ((float(series.iloc[-1]) / float(series.iloc[-min(252, len(series))])) - 1.0) * 100.0
+
+        # Annual risk/return & macro rate-vs-ERP attribution (using governed US10Y & 10Y BE if available)
+        macro_df = pd.DataFrame()
+        try:
+            macro_df = _market_history(('USGG10YR Index', 'USGGBE10 Index'), days=365 * 10)
+        except Exception:
+            macro_df = pd.DataFrame()
+
+        annual_rows = []
+        for yr, grp in series.groupby(series.index.year):
+            if len(grp) < 5:
+                continue
+            tot_r = (float(grp.iloc[-1]) / float(grp.iloc[0]) - 1.0) * 100.0
+            r_yr = grp.pct_change().dropna()
+            vol_yr = float(r_yr.std() * np.sqrt(252.0) * 100.0) if len(r_yr) > 2 else 0.0
+            c_yr = (1.0 + r_yr).cumprod()
+            dd_yr = float(((c_yr / c_yr.cummax()) - 1.0).min() * 100.0) if not c_yr.empty else 0.0
+            real_rate_eff = np.nan
+            infl_eff = np.nan
+            erp_resid = tot_r
+            if not macro_df.empty and yr in macro_df.index.year:
+                m_yr = macro_df[macro_df.index.year == yr].dropna()
+                if len(m_yr) >= 2:
+                    d_nom = float(m_yr['USGG10YR Index'].iloc[-1] - m_yr['USGG10YR Index'].iloc[0])
+                    d_be = float(m_yr['USGGBE10 Index'].iloc[-1] - m_yr['USGGBE10 Index'].iloc[0])
+                    d_real = d_nom - d_be
+                    # Approx equity duration = 12y -> discount rate valuation sensitivity
+                    real_rate_eff = round(-12.0 * d_real, 2)
+                    infl_eff = round(-4.0 * d_be, 2)
+                    erp_resid = round(tot_r - real_rate_eff - infl_eff, 2)
+            annual_rows.append({
+                'Year': str(yr),
+                'Total Return (%)': round(tot_r, 2),
+                'Ann Vol (%)': round(vol_yr, 2),
+                'Max DD (%)': round(dd_yr, 2),
+                'Real-Rate Discount (%)': real_rate_eff if pd.notna(real_rate_eff) else None,
+                'Inflation Effect (%)': infl_eff if pd.notna(infl_eff) else None,
+                'Earnings / ERP Resid (%)': round(erp_resid, 2),
+            })
+
+        ann_df = pd.DataFrame(annual_rows)
+        win_pct = float((ann_df['Total Return (%)'] > 0).mean() * 100.0) if not ann_df.empty else 0.0
+
+        kpi_cards = dbc.Row([
+            dbc.Col(dbc.Card(dbc.CardBody([html.Small('CAGR (ANN.)', className='text-muted'), html.H4(f'{cagr:+.2f}%', className='text-success' if cagr >= 0 else 'text-danger')]), className='bg-dark border-secondary'), md=2, sm=6),
+            dbc.Col(dbc.Card(dbc.CardBody([html.Small('ANN. VOLATILITY', className='text-muted'), html.H4(f'{ann_vol:.2f}%')]), className='bg-dark border-secondary'), md=2, sm=6),
+            dbc.Col(dbc.Card(dbc.CardBody([html.Small('SHARPE (VS 4% RF)', className='text-muted'), html.H4(f'{sharpe:.2f}')]), className='bg-dark border-secondary'), md=2, sm=6),
+            dbc.Col(dbc.Card(dbc.CardBody([html.Small('MAX DRAWDOWN', className='text-muted'), html.H4(f'{max_dd:.2f}%', className='text-danger')]), className='bg-dark border-secondary'), md=2, sm=6),
+            dbc.Col(dbc.Card(dbc.CardBody([html.Small('1Y RETURN', className='text-muted'), html.H4(f'{ret_1y:+.2f}%', className='text-success' if ret_1y >= 0 else 'text-danger')]), className='bg-dark border-secondary'), md=2, sm=6),
+            dbc.Col(dbc.Card(dbc.CardBody([html.Small('WIN YEARS', className='text-muted'), html.H4(f'{win_pct:.0f}%')]), className='bg-dark border-secondary'), md=2, sm=6),
+        ], className='g-2 mb-3')
+
+        from plotly.subplots import make_subplots
+        fig_annual = make_subplots(specs=[[{'secondary_y': True}]])
+        if not ann_df.empty:
+            colors = ['#00e676' if v >= 0 else '#ff5252' for v in ann_df['Total Return (%)']]
+            fig_annual.add_trace(go.Bar(x=ann_df['Year'], y=ann_df['Total Return (%)'], name='Annual Return (%)', marker_color=colors), secondary_y=False)
+            fig_annual.add_trace(go.Scatter(x=series.index, y=series.values, name=f'{target} Price', line=dict(color='#00e5ff', width=1.8), opacity=0.65), secondary_y=True)
+        fig_annual.update_layout(title=f'{target} Annual Return Profile & Cumulative Path', template='plotly_dark', height=380, margin=dict(l=40, r=40, t=50, b=35))
+
+        fig_attr = go.Figure()
+        if not ann_df.empty and ann_df['Real-Rate Discount (%)'].notna().any():
+            fig_attr.add_trace(go.Bar(x=ann_df['Year'], y=ann_df['Real-Rate Discount (%)'].fillna(0), name='Real-Rate Discount', marker_color='#42a5f5'))
+            fig_attr.add_trace(go.Bar(x=ann_df['Year'], y=ann_df['Inflation Effect (%)'].fillna(0), name='Inflation Expectation', marker_color='#ffa726'))
+            fig_attr.add_trace(go.Bar(x=ann_df['Year'], y=ann_df['Earnings / ERP Resid (%)'], name='Earnings / ERP Residual', marker_color='#ab47bc'))
+            fig_attr.update_layout(barmode='relative', title=f'{target} Annual Macro Discount vs Implied Earnings / ERP Attribution (%)', template='plotly_dark', height=360, margin=dict(l=40, r=20, t=50, b=35))
+
+        ann_table = dash_table.DataTable(
+            data=ann_df.where(pd.notnull(ann_df), None).to_dict('records'),
+            columns=[{'name': str(c), 'id': str(c)} for c in ann_df.columns],
+            style_table={'overflowX': 'auto'},
+            style_header={'backgroundColor': '#222', 'color': 'white', 'fontWeight': 'bold'},
+            style_cell={'backgroundColor': '#111', 'color': 'white', 'textAlign': 'right', 'padding': '6px 10px'},
+        ) if not ann_df.empty else html.Div()
+
         decomp_component = None
         try:
             from src.strategies.equity_decomposition import get_equity_decomposition
             decomp = get_equity_decomposition()
-            sec_df = decomp.get_sector_decomposition('SPX Index')
-            fac_df = decomp.get_factor_exposure('SPX Index')
+            sec_df = decomp.get_sector_decomposition(target)
+            fac_df = decomp.get_factor_exposures(target)
             elements = []
             if sec_df is not None and (not sec_df.empty):
                 pie_fig = go.Figure(data=[go.Pie(labels=sec_df['Sector'], values=sec_df['Weight'], hole=0.3)])
-                pie_fig.update_layout(title='SPX Sector Weight Distribution', template='plotly_dark', height=380)
-                sec_table = PerspectiveDataTable(data=sec_df.to_dict('records'), columns=[{'name': i, 'id': i} for i in sec_df.columns], style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222', 'color': 'white'}, style_cell={'backgroundColor': '#111', 'color': 'white'})
+                pie_fig.update_layout(title=f'{target} Sector Weight Distribution', template='plotly_dark', height=360)
+                sec_table = dash_table.DataTable(data=sec_df.to_dict('records'), columns=[{'name': i, 'id': i} for i in sec_df.columns], style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222', 'color': 'white'}, style_cell={'backgroundColor': '#111', 'color': 'white'})
                 elements.append(dbc.Row([dbc.Col(dcc.Graph(figure=pie_fig), width=6), dbc.Col(html.Div([html.H6('Sector Contribution', className='mt-3 mb-2'), sec_table]), width=6)]))
             if fac_df is not None and (not fac_df.empty) and ('Factor' in fac_df.columns) and ('Z-Score' in fac_df.columns):
                 fac_fig = go.Figure(data=[go.Bar(x=fac_df['Factor'], y=fac_df['Z-Score'], marker_color='#ab47bc')])
-                fac_fig.update_layout(title='SPX Style Factor Exposure Z-Scores', template='plotly_dark', height=350)
-                elements.append(dcc.Graph(figure=fac_fig, className='mt-4'))
+                fac_fig.update_layout(title=f'{target} Style Factor Exposure Z-Scores', template='plotly_dark', height=340)
+                elements.append(dcc.Graph(figure=fac_fig, className='mt-3'))
             if elements:
-                decomp_component = html.Div(elements, className='mt-4')
+                decomp_component = html.Div(elements, className='mt-3')
         except Exception:
             pass
-        return html.Div([dcc.Graph(figure=fig_annual), decomp_component]) if decomp_component else dcc.Graph(figure=fig_annual)
+
+        children = [kpi_cards, dcc.Graph(figure=fig_annual)]
+        if fig_attr.data:
+            children.append(dcc.Graph(figure=fig_attr, className='mt-3'))
+        children.append(html.Div([html.H6('Annual Risk & Return Attribution Summary', className='mt-3 mb-2'), ann_table]))
+        if decomp_component is not None:
+            children.append(decomp_component)
+        return html.Div(children)
     except Exception as e:
         return dbc.Alert(f'Return decomposition is blocked by unavailable or incomplete inputs: {e}', color='warning')
 
@@ -529,7 +769,7 @@ def compute_flows(n_clicks):
             return dbc.Alert('ETF rotation is blocked: canonical sector history is insufficient. No substitute data was generated.', color='warning')
         df = res['df']
         fig = px.bar(df, x='Sector', y='1M Return (%)', color='Rotation Trend', title='Real 1M Sector ETF Momentum (pikachu_v2 Database)', template='plotly_dark')
-        table = PerspectiveDataTable(data=df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df.columns], style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'}, style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'}, style_data_conditional=[{'if': {'filter_query': '{1M Return (%)} > 0', 'column_id': '1M Return (%'}, 'color': '#00c853'}, {'if': {'filter_query': '{1M Return (%)} < 0', 'column_id': '1M Return (%'}, 'color': '#ff5252'}])
+        table = dash_table.DataTable(data=df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df.columns], style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'}, style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'}, style_data_conditional=[{'if': {'filter_query': '{1M Return (%)} > 0', 'column_id': '1M Return (%'}, 'color': '#00c853'}, {'if': {'filter_query': '{1M Return (%)} < 0', 'column_id': '1M Return (%'}, 'color': '#ff5252'}])
         return html.Div([dcc.Graph(figure=fig), table])
     except Exception as e:
         return dbc.Alert(f'ETF rotation is blocked by unavailable or incomplete unified DAO inputs: {e}', color='warning')
@@ -545,7 +785,7 @@ def compute_em(n_clicks):
         df = pd.DataFrame({'symbol': symbols, 'trade_date': history.index[-1], 'close_price': [float(latest[symbol]) for symbol in symbols]})
         if df.empty:
             return dbc.Alert('EM screening is blocked: canonical equity history is empty. No substitute data was generated.', color='warning')
-        table = PerspectiveDataTable(data=df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df.columns], style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'}, style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'})
+        table = dash_table.DataTable(data=df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df.columns], style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'}, style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'})
         return html.Div([dbc.Alert('Canonical Emerging Market inventory from Unified DAO', color='success'), table])
     except Exception as e:
         return dbc.Alert(f'EM screening is blocked by unavailable or incomplete unified DAO inputs: {e}', color='warning')
@@ -555,11 +795,13 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
     if not n_clicks:
         return dash.no_update
     if not ticker:
-        return dbc.Alert('?? Please specify a target equity ticker.', color='warning')
+        return dbc.Alert('Please specify a target equity ticker.', color='warning')
     try:
-        series = _market_history((ticker,), days=100)[ticker].sort_index(ascending=False).head(63)
+        clean_ticker = str(ticker).strip()
+        series_all = _market_history((clean_ticker,), days=365)[clean_ticker].sort_index()
+        series = series_all.sort_index(ascending=False).head(63)
         if series.empty:
-            return dbc.Alert(f'Daily analysis is blocked: canonical history for {ticker} is empty.', color='warning')
+            return dbc.Alert(f'Daily analysis is blocked: canonical history for {clean_ticker} is empty.', color='warning')
         latest_price = float(series.iloc[0])
         prev_price = float(series.iloc[1]) if len(series) > 1 else latest_price
         day_chg_pct = (latest_price - prev_price) / prev_price * 100.0
@@ -567,57 +809,93 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
         min_63d = float(series.min())
         chronological = series.sort_index()
         vol_63d = float(chronological.ffill().pct_change().std() * np.sqrt(252) * 100.0)
+
+        px_str = _format_price_by_ticker(clean_ticker, latest_price)
+        hi_str = _format_price_by_ticker(clean_ticker, max_63d)
+        lo_str = _format_price_by_ticker(clean_ticker, min_63d)
+
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=chronological.index, y=chronological, mode='lines+markers', name='Close Price', line=dict(color='#00e5ff', width=2)))
-        fig.update_layout(title=f'{ticker} Daily Trend (Last 3 Months)', template='plotly_dark', height=350, margin=dict(l=20, r=20, t=40, b=20))
-        report_md = f"\n### ?? LLM Multi-Market Daily Intelligence Report: `{ticker}`\n* **Latest Close**: `${latest_price:,.2f}` | **1D Change**: `{day_chg_pct:+.2f}%`\n* **3M High / Low**: `${max_63d:,.2f}` / `${min_63d:,.2f}`\n* **63-Day Realized Volatility**: `{vol_63d:.1f}%`\n\n#### ?? Executive PM Summary:\n1. **Trend & Momentum**: `{ticker}` is currently trading at **{latest_price / max_63d * 100:.1f}%** of its 3-month high. Short-term momentum is **{('Bullish' if day_chg_pct > 0 else 'Bearish')}**.\n2. **Liquidity & Flow Context**: Canonical price action contains `{len(series)}` governed observations.\n3. **Actionable PM Recommendation**: Monitor key support level at `${min_63d:,.2f}` and resistance at `${max_63d:,.2f}`.\n"
-        # Residualization against SPX Index benchmark
+        fig.update_layout(title=f'{clean_ticker} Daily Trend (Last 3 Months)', template='plotly_dark', height=350, margin=dict(l=20, r=20, t=40, b=20))
+        report_md = (
+            f"\n### Multi-Market Daily Intelligence Report: `{clean_ticker}`\n"
+            f"* **Latest Close**: `{px_str}` | **1D Change**: `{day_chg_pct:+.2f}%`\n"
+            f"* **3M High / Low**: `{hi_str}` / `{lo_str}`\n"
+            f"* **63-Day Realized Volatility**: `{vol_63d:.1f}%`\n\n"
+            f"#### Executive PM Summary:\n"
+            f"1. **Trend & Momentum**: `{clean_ticker}` is currently trading at **{latest_price / max_63d * 100:.1f}%** of its 3-month high. Short-term momentum is **{'Bullish' if day_chg_pct > 0 else 'Bearish'}**.\n"
+            f"2. **Liquidity & Flow Context**: Canonical price action contains `{len(series_all)}` governed daily observations.\n"
+            f"3. **Actionable PM Recommendation**: Monitor key support level at `{lo_str}` and resistance at `{hi_str}`.\n"
+        )
+
+        # Match regional equity benchmark over 1Y window to avoid short-window/currency distortion
+        t_up = clean_ticker.upper()
+        if ' KS ' in f' {t_up} ':
+            bench_sym = 'KOSPI2 Index'
+        elif ' HK ' in f' {t_up} ':
+            bench_sym = 'HSI Index'
+        elif ' CH ' in f' {t_up} ':
+            bench_sym = 'SHCOMP Index'
+        elif ' JP ' in f' {t_up} ' or ' JT ' in f' {t_up} ':
+            bench_sym = 'NKY Index'
+        else:
+            bench_sym = 'SPX Index'
+
         alpha_ann = 0.0
         beta_val = 1.0
         try:
-            bench_history = _market_history(('SPX Index',), days=100)
-            if not bench_history.empty and 'SPX Index' in bench_history.columns:
-                bench_ret = bench_history['SPX Index'].pct_change().dropna()
-                stock_ret = chronological.pct_change().dropna()
-                if len(stock_ret) > 5 and len(bench_ret) > 5:
-                    decomp = decompose_stock_return(stock_ret, bench_ret)
-                    alpha_ann = decomp["alpha_annualized"]
-                    beta_val = decomp["beta"]
+            if t_up == bench_sym.upper():
+                alpha_ann = 0.0
+                beta_val = 1.0
+            else:
+                bench_history = _market_history((bench_sym,), days=365)
+                if not bench_history.empty and bench_sym in bench_history.columns:
+                    bench_ret = bench_history[bench_sym].pct_change().dropna()
+                    stock_ret = series_all.pct_change().dropna()
+                    if len(stock_ret) > 15 and len(bench_ret) > 15:
+                        decomp = decompose_stock_return(stock_ret, bench_ret)
+                        alpha_ann = decomp["alpha_annualized"]
+                        beta_val = decomp["beta"]
         except Exception:
             pass
 
-        # Compute Borrow & Short Interest
-        borrow_res = compute_borrow_and_short_interest(
-            short_interest_shares=1_500_000.0,
-            adv_30d=500_000.0,
-            borrow_rate_bps=35.0,
-        )
-
+        is_index = t_up.endswith('INDEX')
         p72_badges = render_point72_kpi_badges(
             alpha_annualized=alpha_ann,
             beta=beta_val,
-            days_to_cover=borrow_res["days_to_cover"],
-            borrow_tier=borrow_res["borrow_tier"],
-            squeeze_risk_score=borrow_res["squeeze_risk_score"],
-            borrow_rate_bps=borrow_res["borrow_rate_bps"],
+            days_to_cover=None,
+            borrow_tier='N/A (Benchmark Index)' if is_index else 'Feed Unavailable',
+            squeeze_risk_score=None,
+            borrow_rate_bps=None,
+            borrow_available=False,
+            benchmark_label=bench_sym,
         )
 
         return html.Div([
             dbc.Row([
-                dbc.Col(dbc.Card(dbc.CardBody([html.H6('Latest Price'), html.H3(f'${latest_price:,.2f}')]), className='bg-dark border-secondary'), md=3), 
-                dbc.Col(dbc.Card(dbc.CardBody([html.H6('1D Return'), html.H3(f'{day_chg_pct:+.2f}%', className='text-success' if day_chg_pct >= 0 else 'text-danger')]), className='bg-dark border-secondary'), md=3), 
-                dbc.Col(dbc.Card(dbc.CardBody([html.H6('3M High'), html.H3(f'${max_63d:,.2f}')]), className='bg-dark border-secondary'), md=3), 
+                dbc.Col(dbc.Card(dbc.CardBody([html.H6('Latest Price'), html.H3(px_str)]), className='bg-dark border-secondary'), md=3),
+                dbc.Col(dbc.Card(dbc.CardBody([html.H6('1D Return'), html.H3(f'{day_chg_pct:+.2f}%', className='text-success' if day_chg_pct >= 0 else 'text-danger')]), className='bg-dark border-secondary'), md=3),
+                dbc.Col(dbc.Card(dbc.CardBody([html.H6('3M High'), html.H3(hi_str)]), className='bg-dark border-secondary'), md=3),
                 dbc.Col(dbc.Card(dbc.CardBody([html.H6('3M Realized Vol'), html.H3(f'{vol_63d:.1f}%')]), className='bg-dark border-secondary'), md=3)
-            ], className='mb-3'), 
+            ], className='mb-3'),
             p72_badges,
-            dcc.Graph(figure=fig), 
+            dcc.Graph(figure=fig),
             dbc.Card(dbc.CardBody(dcc.Markdown(report_md)), className='mt-3 bg-dark border-secondary')
         ])
     except Exception as e:
         return dbc.Alert(f'Daily equity analysis is blocked by unavailable or incomplete unified DAO inputs: {e}', color='warning')
 
 def _create_daily_analysis_layout():
-    return html.Div([html.H5('?? Automated Daily Stock & Market Analysis (ZhuLinsen Engine)'), html.P('LLM-powered multi-market equity research combining prices, financial metrics, and sentiment analysis.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Target Ticker / Stock Code'), dbc.Input(id='eq-daily-ticker', type='text', value='SPX Index', placeholder='e.g. SPX Index, 600519 CH Equity')], md=4), dbc.Col([html.Label('Analysis Depth'), dcc.Dropdown(id='eq-daily-depth', options=[{'label': 'Comprehensive PM Briefing', 'value': 'full'}, {'label': 'Technical & Flow Breakdown', 'value': 'tech'}, {'label': 'Fundamental & Valuation Screening', 'value': 'fund'}], value='full', clearable=False, className='text-dark')], md=4), dbc.Col([html.Label(' '), dbc.Button('Generate Daily Analysis Report', id='eq-daily-btn', color='primary', className='w-100 mt-4')], md=4)], className='mb-4'), dcc.Loading(html.Div(id='eq-daily-output'))])
+    return html.Div([
+        html.H5('Automated Daily Stock & Market Analysis (ZhuLinsen Engine)'),
+        html.P('Multi-market equity research combining governed prices, benchmark-matched OLS factor residualization, and realized volatility.', className='text-muted'),
+        dbc.Row([
+            dbc.Col([html.Label('Target Ticker / Stock Code'), dbc.Input(id='eq-daily-ticker', type='text', value='SPX Index', placeholder='e.g. SPX Index, HSI Index, KOSPI2 Index, 005930 KS Equity')], md=4),
+            dbc.Col([html.Label('Analysis Depth'), dcc.Dropdown(id='eq-daily-depth', options=[{'label': 'Comprehensive PM Briefing', 'value': 'full'}, {'label': 'Technical & Flow Breakdown', 'value': 'tech'}, {'label': 'Fundamental & Valuation Screening', 'value': 'fund'}], value='full', clearable=False, className='text-dark')], md=4),
+            dbc.Col([html.Label(' '), dbc.Button('Generate Daily Analysis Report', id='eq-daily-btn', color='primary', className='w-100 mt-4')], md=4),
+        ], className='mb-4'),
+        dcc.Loading(html.Div(id='eq-daily-output')),
+    ])
 
 
 def _build_index_toolbar() -> dbc.Card:
@@ -706,19 +984,47 @@ def _build_index_toolbar() -> dbc.Card:
     )
 
 
-def _build_what_if_sliders() -> list[dbc.Col]:
-    defaults = [
-        ("Tencent (700 HK)", 0.0),
-        ("Alibaba (9988 HK)", 0.0),
-        ("HSBC (5 HK)", 0.0),
-        ("Meituan (3690 HK)", 0.0),
-        ("AIA (1299 HK)", 0.0),
+def get_what_if_slider_labels(index_code: str = "HSI") -> list[str]:
+    """Return top-5 constituent display labels ('Name (Symbol)') for the selected equity benchmark index."""
+    fallback_labels = [
+        "Tencent (700 HK)",
+        "Alibaba (9988 HK)",
+        "HSBC (5 HK)",
+        "Meituan (3690 HK)",
+        "AIA (1299 HK)",
     ]
+    try:
+        reg = load_index_registry(index_code or "HSI")
+        top5 = sorted(reg.get("constituents", []), key=lambda c: c.get("weight_pct", 0.0), reverse=True)[:5]
+        if len(top5) == 5:
+            return [f"{c.get('name', c['symbol'])} ({c['symbol']})" for c in top5]
+    except Exception:
+        pass
+    return fallback_labels
+
+
+def _build_what_if_sliders() -> list[dbc.Col]:
+    defaults = [(lbl, 0.0) for lbl in get_what_if_slider_labels("HSI")]
     cols = []
     for i, (name, val) in enumerate(defaults):
         cols.append(
             dbc.Col([
-                html.Label(name, className="small text-muted mb-0", id=f"eq-whatif-label-{i}"),
+                dbc.Row([
+                    dbc.Col(html.Label(name, className="small text-muted mb-0", id=f"eq-whatif-label-{i}"), width=8),
+                    dbc.Col(
+                        dbc.Input(
+                            id=f"eq-whatif-input-{i}",
+                            type="number",
+                            min=-10.0,
+                            max=10.0,
+                            step=0.5,
+                            value=val,
+                            size="sm",
+                            className="bg-dark text-light border-secondary text-end",
+                        ),
+                        width=4,
+                    ),
+                ], align="center", className="g-1 mb-1"),
                 dcc.Slider(
                     id=f"eq-whatif-slider-{i}",
                     min=-10.0,
@@ -726,10 +1032,21 @@ def _build_what_if_sliders() -> list[dbc.Col]:
                     step=0.5,
                     value=val,
                     marks={-10: "-10%", 0: "0%", 10: "+10%"},
+                    updatemode="mouseup",
                     tooltip={"placement": "bottom", "always_visible": False},
                 ),
             ], md=4, sm=6, className="mb-2")
         )
+    cols.append(
+        dbc.Col([
+            html.Label("Quick Stress Scenarios", className="small text-muted d-block mb-1"),
+            dbc.ButtonGroup([
+                dbc.Button("-5% Stress", id="eq-whatif-stress-btn", size="sm", color="outline-danger"),
+                dbc.Button("Reset 0%", id="eq-whatif-reset-btn", size="sm", color="outline-secondary"),
+                dbc.Button("+5% Rally", id="eq-whatif-rally-btn", size="sm", color="outline-success"),
+            ], className="w-100"),
+        ], md=4, sm=6, className="mb-2 d-flex flex-column justify-content-center")
+    )
     return cols
 
 
@@ -834,21 +1151,19 @@ def _create_index_tracker_layout():
                                     {"name": "Sector", "id": "sector"},
                                     {"name": "Tags", "id": "tags"},
                                     {"name": "Weight %", "id": "weight_pct", "type": "numeric", "format": {"specifier": ".2f"}},
-                                    {"name": "Start ($)", "id": "start_price", "type": "numeric", "format": {"specifier": ".2f"}},
-                                    {"name": "End ($)", "id": "end_price", "type": "numeric", "format": {"specifier": ".2f"}},
+                                    {"name": "Start Px", "id": "start_price", "type": "numeric", "format": {"specifier": ".2f"}},
+                                    {"name": "End Px", "id": "end_price", "type": "numeric", "format": {"specifier": ".2f"}},
                                     {"name": "Return %", "id": "return_pct", "type": "numeric", "format": {"specifier": "+.2f"}},
                                     {"name": "Point Contrib", "id": "point_contribution", "type": "numeric", "format": {"specifier": "+.2f"}},
                                     {"name": "Vol Z-Score", "id": "vol_z_score", "type": "numeric", "format": {"specifier": ".2f"}},
                                     {"name": "Surge", "id": "surge_flag"},
-                                    {"name": "Southbound (M)", "id": "southbound_flow_m", "type": "numeric", "format": {"specifier": "+.1f"}},
-                                    {"name": "Short %", "id": "short_ratio_pct", "type": "numeric", "format": {"specifier": ".1f"}},
                                 ],
                                 data=_default_constituent_rows(),
                                 sort_action="native",
                                 filter_action="native",
-                                page_action="none",
-                                fixed_rows={"headers": True},
-                                style_table={"overflowX": "auto", "overflowY": "auto", "maxHeight": "750px", "minWidth": "100%"},
+                                page_action="native",
+                                page_size=25,
+                                style_table={"overflowX": "auto", "minWidth": "100%"},
                                 style_header={"backgroundColor": "#212529", "color": "#ffffff", "fontWeight": "bold", "border": "1px solid #333333"},
                                 style_cell={"backgroundColor": "#181a1b", "color": "#e8e6e3", "fontSize": "12px", "padding": "8px 10px", "border": "1px solid #2a2e33"},
                                 style_data_conditional=[
@@ -908,30 +1223,12 @@ _EQUITY_BASELINE_PRICES: dict[str, float] = {
     "300750 CH Equity": 200.0,
 }
 
-def _generate_synthetic_tracker_series(
-    symbols: list[str], dates: pd.DatetimeIndex, base_level: float
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Generate deterministic synthetic price and volume data for index constituents."""
-    p_data: dict[str, np.ndarray] = {}
-    v_data: dict[str, np.ndarray] = {}
-    n = len(dates)
-    for s in symbols:
-        seed = sum(ord(c) for c in s) % 5000
-        np.random.seed(seed)
-        start_p = _EQUITY_BASELINE_PRICES.get(s, 50.0 + (seed % 150))
-        daily_ret = np.random.normal(0.0004, 0.015, n)
-        prices = start_p * np.cumprod(1.0 + daily_ret)
-        p_data[s] = prices
-
-        base_v = 1_000_000.0 + (seed % 10) * 200_000.0
-        vols = np.random.normal(base_v, base_v * 0.15, n)
-        vols = np.maximum(vols, 100_000.0)
-        if seed % 3 == 0 and n > 5:
-            vols[-1] = base_v * 3.5
-        v_data[s] = vols
-
-    price_df = pd.DataFrame(p_data, index=dates)
-    vol_df = pd.DataFrame(v_data, index=dates)
+def _empty_unavailable_tracker_series() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return empty DataFrames tagged UNAVAILABLE when live constituent feeds fail (Zero-Mock Policy)."""
+    price_df = pd.DataFrame()
+    price_df.attrs["data_status"] = "UNAVAILABLE"
+    vol_df = pd.DataFrame()
+    vol_df.attrs["data_status"] = "UNAVAILABLE"
     return price_df, vol_df
 
 
@@ -941,7 +1238,6 @@ def _get_index_tracker_dataset(
     registry: dict[str, Any], start_date: str | None, end_date: str | None
 ) -> tuple[pd.DataFrame, pd.DataFrame, float, pd.Series | None]:
     import os
-    import pickle
     import time
 
     base_level = float(registry.get("base_level", 25500.0))
@@ -967,17 +1263,26 @@ def _get_index_tracker_dataset(
     if cache_key in _INDEX_DATASET_CACHE:
         return _INDEX_DATASET_CACHE[cache_key]
 
-    # 2. Persistent disk cache check (.dash_cache)
+    # 2. Persistent disk cache check (.dash_cache JSON — safe serialization, no pickle)
+    import json
     disk_cache_dir = os.path.abspath(".dash_cache")
-    disk_cache_path = os.path.join(disk_cache_dir, f"equity_index_{cache_key}.pkl")
+    disk_cache_path = os.path.join(disk_cache_dir, f"equity_index_v2_{cache_key}.json")
     if os.path.exists(disk_cache_path):
         try:
             if time.time() - os.path.getmtime(disk_cache_path) < 43200:  # 12 hr TTL
-                with open(disk_cache_path, "rb") as f:
-                    cached_data = pickle.load(f)
-                    if isinstance(cached_data, tuple) and len(cached_data) == 4:
-                        _INDEX_DATASET_CACHE[cache_key] = cached_data
-                        return cached_data
+                with open(disk_cache_path, "r", encoding="utf-8") as f:
+                    payload = json.load(f)
+                p_df = pd.DataFrame(payload["prices"])
+                v_df = pd.DataFrame(payload["volumes"])
+                p_df.index = pd.to_datetime(p_df.index)
+                v_df.index = pd.to_datetime(v_df.index)
+                r_ser = None
+                if payload.get("real_index") is not None:
+                    r_ser = pd.Series(payload["real_index"])
+                    r_ser.index = pd.to_datetime(r_ser.index)
+                cached_data = (p_df, v_df, float(payload["base_level"]), r_ser)
+                _INDEX_DATASET_CACHE[cache_key] = cached_data
+                return cached_data
         except Exception:
             pass
 
@@ -990,9 +1295,30 @@ def _get_index_tracker_dataset(
     }
     index_sym = index_symbol_map.get(index_code, f"{index_code} Index")
     real_index_series: pd.Series | None = None
-    all_query_symbols = tuple([index_sym] + [s for s in symbols if s != index_sym])
+    now_utc = datetime.now(timezone.utc)
 
-    # 3. Fast parallel batch fetch via PublicMarketProvider (Headline Index + Constituents)
+    # 3A. Canonical UnifiedDAO lookup for headline index price series FIRST (fast MariaDB path)
+    try:
+        dao_res = unified_dao.market.history(
+            symbols=(index_sym,),
+            start=dates[0].date(),
+            end=dates[-1].date(),
+            fields=("close_price",),
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=now_utc,
+        )
+        if dao_res.data is not None and index_sym in dao_res.data.columns:
+            idx_ser = pd.to_numeric(dao_res.data[index_sym], errors="coerce").dropna()
+            idx_ser.index = pd.to_datetime(idx_ser.index)
+            idx_ser = idx_ser.sort_index()
+            if len(idx_ser) >= 2 and int(idx_ser.nunique()) >= 2:
+                real_index_series = idx_ser
+                base_level = float(real_index_series.iloc[0])
+    except Exception:
+        pass
+
+    # 3B. Constituent prices & volumes via PublicMarketProvider (non-empty governed constituents only)
+    all_query_symbols = tuple(symbols) if real_index_series is not None else tuple([index_sym] + [s for s in symbols if s != index_sym])
     try:
         from src.data.access.providers.public_market import PublicMarketProvider
         from src.data.access.requests import HistoryRequest
@@ -1007,13 +1333,15 @@ def _get_index_tracker_dataset(
         batch = p_provider.fetch_history(p_req)
         if batch.frame is not None and not batch.frame.empty:
             df = batch.frame
-            idx_sub = df[df["symbol"] == index_sym]
-            if not idx_sub.empty:
-                idx_ser = idx_sub.set_index("trade_date")["close_price"].dropna()
-                idx_ser.index = pd.to_datetime(idx_ser.index)
-                if not idx_ser.empty:
-                    real_index_series = idx_ser
-                    base_level = float(real_index_series.iloc[0])
+            if real_index_series is None:
+                idx_sub = df[df["symbol"] == index_sym]
+                if not idx_sub.empty:
+                    idx_ser = pd.to_numeric(idx_sub.set_index("trade_date")["close_price"], errors="coerce").dropna()
+                    idx_ser.index = pd.to_datetime(idx_ser.index)
+                    idx_ser = idx_ser.sort_index()
+                    if len(idx_ser) >= 2 and int(idx_ser.nunique()) >= 2:
+                        real_index_series = idx_ser
+                        base_level = float(real_index_series.iloc[0])
 
             p_pivot = df.pivot(index="trade_date", columns="symbol", values="close_price")
             v_pivot = (
@@ -1021,7 +1349,6 @@ def _get_index_tracker_dataset(
                 if "volume" in df.columns
                 else pd.DataFrame(100000.0, index=p_pivot.index, columns=p_pivot.columns)
             )
-            # Reindex to avoid DataFrame fragmentation and ensure uniform constituent order
             p_pivot = p_pivot.reindex(columns=symbols)
             v_pivot = v_pivot.reindex(columns=symbols, fill_value=100000.0)
             p_pivot.index = pd.to_datetime(p_pivot.index)
@@ -1035,8 +1362,14 @@ def _get_index_tracker_dataset(
                 _INDEX_DATASET_CACHE[cache_key] = result
                 try:
                     os.makedirs(disk_cache_dir, exist_ok=True)
-                    with open(disk_cache_path, "wb") as f:
-                        pickle.dump(result, f, protocol=pickle.HIGHEST_PROTOCOL)
+                    payload = {
+                        "prices": {c: {str(k): float(v) for k, v in const_p_pivot[c].dropna().items()} for c in const_p_pivot.columns},
+                        "volumes": {c: {str(k): float(v) for k, v in const_v_pivot[c].dropna().items()} for c in const_v_pivot.columns},
+                        "base_level": float(base_level),
+                        "real_index": {str(k): float(v) for k, v in real_index_series.dropna().items()} if real_index_series is not None else None,
+                    }
+                    with open(disk_cache_path, "w", encoding="utf-8") as f:
+                        json.dump(payload, f)
                 except Exception:
                     pass
                 return result
@@ -1061,11 +1394,9 @@ def _get_index_tracker_dataset(
         except Exception:
             pass
 
-    # 5. Fallback synthetic generation if network is unreachable
-    synth_p, synth_v = _generate_synthetic_tracker_series(symbols, dates, base_level)
-    synth_result = (synth_p, synth_v, base_level, real_index_series)
-    _INDEX_DATASET_CACHE[cache_key] = synth_result
-    return synth_result
+    # 5. Fail closed (Zero-Mock Policy: never synthesize harmonic constituent prices or volume spikes)
+    empty_p, empty_v = _empty_unavailable_tracker_series()
+    return empty_p, empty_v, base_level, real_index_series
 
 
 def _build_kpi_ribbon(
@@ -1092,6 +1423,10 @@ def _build_kpi_ribbon(
         div_badge = dbc.Badge("⚠️ Bearish Divergence", color="danger", className="p-2")
     elif div_flag == "BULLISH_DIVERGENCE":
         div_badge = dbc.Badge("🚀 Bullish Divergence", color="success", className="p-2")
+    elif float(ret_pct) <= -2.0 and float(ad_ratio) < 0.75:
+        div_badge = dbc.Badge("⚠️ Broad Risk-Off / Weak Breadth", color="warning", className="p-2")
+    elif float(ret_pct) >= 2.0 and float(ad_ratio) > 1.35:
+        div_badge = dbc.Badge("📈 Broad Participation Rally", color="success", className="p-2")
     else:
         div_badge = dbc.Badge("✅ Breadth Aligned", color="info", className="p-2")
 
@@ -1165,20 +1500,22 @@ def _build_kpi_ribbon(
         ),
     ])
 
-    p72 = point72_metrics or {}
-    p72_badges = render_point72_kpi_badges(
-        alpha_annualized=float(p72.get("alpha_annualized", 3.85)),
-        beta=float(p72.get("beta", 0.98)),
-        days_to_cover=float(p72.get("days_to_cover", 3.2)),
-        borrow_tier=str(p72.get("borrow_tier", "General Collateral (<50 bps)")),
-        squeeze_risk_score=float(p72.get("squeeze_risk_score", 2.4)),
-        borrow_rate_bps=float(p72.get("borrow_rate_bps", 35.0)),
-    )
-
     items = [cards]
     if masking_alert:
         items.append(masking_alert)
-    items.append(p72_badges)
+    if point72_metrics:
+        p72 = point72_metrics
+        p72_badges = render_point72_kpi_badges(
+            alpha_annualized=float(p72.get("alpha_annualized", 0.0)),
+            beta=float(p72.get("beta", 1.0)),
+            days_to_cover=p72.get("days_to_cover"),
+            borrow_tier=str(p72.get("borrow_tier", "Feed Unavailable")),
+            squeeze_risk_score=p72.get("squeeze_risk_score"),
+            borrow_rate_bps=p72.get("borrow_rate_bps"),
+            borrow_available=bool(p72.get("borrow_available", False)),
+            benchmark_label=str(p72.get("benchmark_label", "Index Benchmark")),
+        )
+        items.append(p72_badges)
     return html.Div(items)
 
 
@@ -1334,8 +1671,10 @@ def _build_constituent_table_data(
     surges: list[dict[str, Any]],
     selected_sectors: list[str] | None,
     selected_tags: list[str] | None,
+    vol_zscores: dict[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     surge_syms = {s["symbol"]: s["z_score"] for s in surges}
+    vol_map = vol_zscores or {}
     table = attr_res.get("constituent_table", [])
     rows = []
     for r in table:
@@ -1346,14 +1685,8 @@ def _build_constituent_table_data(
         if selected_tags and not any(t in tags for t in selected_tags):
             continue
         sym = r["symbol"]
-        z = surge_syms.get(sym, 0.0)
+        z = surge_syms.get(sym, vol_map.get(sym, 0.0))
         is_surge = sym in surge_syms or z >= 2.0
-        w = float(r.get("weight_pct", 0.0))
-        ret = float(r.get("return_pct", 0.0))
-
-        # Flow indicators from governed data (None / N/A when direct CCASS / Short data is unpopulated)
-        southbound = None
-        short_ratio = None
 
         rows.append({
             "symbol": sym,
@@ -1367,11 +1700,56 @@ def _build_constituent_table_data(
             "point_contribution": r.get("point_contribution", 0.0),
             "vol_z_score": z,
             "surge_flag": "🔥 SURGE" if is_surge else "Normal",
-            "southbound_flow_m": southbound,
-            "short_ratio_pct": short_ratio,
         })
     rows.sort(key=lambda x: abs(x["point_contribution"]), reverse=True)
     return rows
+
+
+@callback(
+    Output("eq-whatif-slider-0", "value"),
+    Output("eq-whatif-slider-1", "value"),
+    Output("eq-whatif-slider-2", "value"),
+    Output("eq-whatif-slider-3", "value"),
+    Output("eq-whatif-slider-4", "value"),
+    Input("eq-whatif-input-0", "value"),
+    Input("eq-whatif-input-1", "value"),
+    Input("eq-whatif-input-2", "value"),
+    Input("eq-whatif-input-3", "value"),
+    Input("eq-whatif-input-4", "value"),
+    Input("eq-whatif-stress-btn", "n_clicks"),
+    Input("eq-whatif-reset-btn", "n_clicks"),
+    Input("eq-whatif-rally-btn", "n_clicks"),
+    prevent_initial_call=True,
+)
+def sync_what_if_inputs_to_sliders(i0, i1, i2, i3, i4, stress_clicks, reset_clicks, rally_clicks):
+    ctx = dash.callback_context
+    trig = ctx.triggered[0]["prop_id"].split(".")[0] if ctx.triggered else ""
+    if trig == "eq-whatif-stress-btn":
+        return -5.0, -5.0, -5.0, -5.0, -5.0
+    if trig == "eq-whatif-reset-btn":
+        return 0.0, 0.0, 0.0, 0.0, 0.0
+    if trig == "eq-whatif-rally-btn":
+        return 5.0, 5.0, 5.0, 5.0, 5.0
+    def _clamp(v):
+        try:
+            return max(-10.0, min(10.0, float(v)))
+        except Exception:
+            return 0.0
+    return _clamp(i0), _clamp(i1), _clamp(i2), _clamp(i3), _clamp(i4)
+
+
+@callback(
+    Output("eq-whatif-label-0", "children"),
+    Output("eq-whatif-label-1", "children"),
+    Output("eq-whatif-label-2", "children"),
+    Output("eq-whatif-label-3", "children"),
+    Output("eq-whatif-label-4", "children"),
+    Input("eq-index-selector", "value"),
+    prevent_initial_call=False,
+)
+def sync_what_if_slider_labels(index_code):
+    labels = get_what_if_slider_labels(index_code or "HSI")
+    return labels[0], labels[1], labels[2], labels[3], labels[4]
 
 
 @callback(
@@ -1388,6 +1766,37 @@ def update_what_if_simulator(index_code, shock0, shock1, shock2, shock3, shock4)
     try:
         reg = load_index_registry(index_code or "HSI")
         base_level = float(reg.get("base_level", 20000.0))
+        try:
+            idx_sym_map = {
+                "HSI": "HSI Index",
+                "HSCEI": "HSCEI Index",
+                "HSTECH": "HSTECH Index",
+                "CSI300": "SHSZ300 Index",
+                "CSI 300": "SHSZ300 Index",
+                "KOSPI200": "KOSPI2 Index",
+                "KOSPI 200": "KOSPI2 Index",
+                "SPX": "SPX Index",
+                "S&P 500": "SPX Index",
+                "NKY": "NKY Index",
+                "Nikkei 225": "NKY Index",
+            }
+            idx_sym = idx_sym_map.get(str(index_code or "HSI").strip())
+            if idx_sym:
+                res_idx = unified_dao.market.history(
+                    symbols=(idx_sym,),
+                    start=date.today() - timedelta(days=30),
+                    end=date.today(),
+                    fields=("close_price",),
+                    policy=AccessPolicy.BACKTEST,
+                    knowledge_cutoff=datetime.now(timezone.utc),
+                )
+                df_idx = getattr(res_idx, "data", None)
+                if df_idx is not None and not df_idx.empty:
+                    s_idx = pd.to_numeric(df_idx.iloc[:, 0], errors="coerce").dropna()
+                    if not s_idx.empty and float(s_idx.iloc[-1]) > 0:
+                        base_level = float(s_idx.iloc[-1])
+        except Exception:
+            pass
         top5 = sorted(reg.get("constituents", []), key=lambda c: c.get("weight_pct", 0.0), reverse=True)[:5]
         shocks = [shock0 or 0.0, shock1 or 0.0, shock2 or 0.0, shock3 or 0.0, shock4 or 0.0]
 
@@ -1466,6 +1875,24 @@ def update_equity_index_tracker(
         registry = load_index_registry(code)
         price_df, vol_df, base_level, real_index_series = _get_index_tracker_dataset(registry, start_date, end_date)
 
+        if price_df is None or price_df.empty:
+            empty_fig = go.Figure().update_layout(
+                template="plotly_dark",
+                title=f"{code} Constituent Attribution — DataStatus.UNAVAILABLE",
+                annotations=[dict(text="Live constituent history unavailable in Unified DAO / PublicMarketProvider", x=0.5, y=0.5, xref="paper", yref="paper", showarrow=False, font=dict(color="#94a3b8"))],
+            )
+            return (
+                dbc.Alert(
+                    f"DataStatus.UNAVAILABLE: Live constituent price & volume series for {code} are unavailable. "
+                    "Synthetic harmonic constituent fallback is disabled under the Strict Zero-Mock Policy.",
+                    color="warning",
+                ),
+                empty_fig,
+                empty_fig,
+                empty_fig,
+                [],
+            )
+
         s_date = str(start_date) if start_date else str(price_df.index[0].date())
         e_date = str(end_date) if end_date else str(price_df.index[-1].date())
 
@@ -1492,7 +1919,7 @@ def update_equity_index_tracker(
         net_pts = attr_res.get("total_index_points_delta", 0.0)
         conc_res = compute_index_concentration(weights_map, point_contribs, adv, dec, net_pts)
 
-        # Point72 single-stock Barra/Fama-French market beta residualization & borrow tier
+        # Point72 single-stock residualization for lead index driver (zero fake borrow numbers)
         point72_metrics = None
         try:
             if real_index_series is not None and not real_index_series.empty and not price_df.empty:
@@ -1501,22 +1928,17 @@ def update_equity_index_tracker(
                 stock_ret = price_df[lead_sym].pct_change(fill_method=None).dropna()
                 if len(stock_ret) > 5 and len(bench_ret) > 5:
                     decomp = decompose_stock_return(stock_ret, bench_ret)
-                    short_info = compute_borrow_and_short_interest(
-                        short_interest_shares=1_200_000.0,
-                        adv_30d=float(vol_df[lead_sym].mean()) if lead_sym in vol_df.columns else 400_000.0,
-                        borrow_rate_bps=42.0,
-                    )
                     point72_metrics = {
                         "alpha_annualized": decomp["alpha_annualized"],
                         "beta": decomp["beta"],
-                        "days_to_cover": short_info["days_to_cover"],
-                        "borrow_tier": short_info["borrow_tier"],
-                        "squeeze_risk_score": short_info["squeeze_risk_score"],
-                        "borrow_rate_bps": short_info["borrow_rate_bps"],
+                        "borrow_available": False,
+                        "borrow_tier": "Feed Unavailable",
+                        "benchmark_label": f"{code} Index ({lead_sym})",
                     }
         except Exception:
             pass
 
+        vol_zscores = compute_constituent_vol_zscores(vol_df)
         kpi_div = _build_kpi_ribbon(attr_res, breadth_res, surges, conc_res, point72_metrics=point72_metrics)
         waterfall_fig = _build_waterfall_figure(
             attr_res.get("constituent_table", []),
@@ -1533,7 +1955,7 @@ def update_equity_index_tracker(
             weights_map=weights_map,
             index_level_series=attr_res.get("index_level_series"),
         )
-        table_data = _build_constituent_table_data(attr_res, surges, selected_sectors, selected_tags)
+        table_data = _build_constituent_table_data(attr_res, surges, selected_sectors, selected_tags, vol_zscores=vol_zscores)
         if index_code in (None, "HSI") and not selected_sectors and not selected_tags and table_data:
             try:
                 import json

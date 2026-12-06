@@ -16,30 +16,16 @@ from src.pricing.rates.interbank_liquidity_engine import InterbankLiquidityEngin
 
 
 def _build_kpi_cards(ind: Dict[str, Any]) -> dbc.Row:
-    """Build the top 4 KPI cards for India rates liquidity."""
-    wacr_val = f"{ind['wacr_current']:.3f}%" if ind.get("wacr_current") is not None else "N/A"
-    wacr_spread = (
-        f"{ind['wacr_spread_to_repo_bps']:+.1f} bps vs. Repo ({ind['repo_rate']}%)"
-        if ind.get("wacr_spread_to_repo_bps") is not None and ind.get("repo_rate") is not None
-        else "N/A vs. Repo"
-    )
-
-    treps_val = f"{ind['treps_current']:.3f}%" if ind.get("treps_current") is not None else "N/A"
-    treps_spread = (
-        f"TREPS - WACR Spread: {ind['treps_wacr_spread_bps']:+.1f} bps (Collateral Premium)"
-        if ind.get("treps_wacr_spread_bps") is not None
-        else "Collateral Premium: N/A"
-    )
-
-    net_liq_val = (
-        f"{ind['net_liquidity_lakh_cr']:+.2f} L Cr"
-        if ind.get("net_liquidity_lakh_cr") is not None
-        else "N/A"
-    )
-    regime = ind.get("regime", "UNKNOWN")
-    regime_color = ind.get("regime_color", "secondary")
-
-    mibor_val = f"{ind['mibor_current']:.3f}%" if ind.get("mibor_current") is not None else "N/A"
+    """Build KPI cards for India NDOIS curves & honest cash feed status."""
+    front_val = f"{ind['front_ois_1m']:.3f}%" if ind.get("front_ois_1m") is not None else "N/A"
+    y5_val = f"{ind['inr_5y_yield']:.3f}%" if ind.get("inr_5y_yield") is not None else "N/A"
+    s1s2 = f"{ind['spread_1s2s_bps']:+.1f} bps" if ind.get("spread_1s2s_bps") is not None else "N/A"
+    fv_1s2 = f"Model FV: {ind['model_1s2s_fair_value_bps']:+.1f} bps" if ind.get("model_1s2s_fair_value_bps") is not None else ""
+    ndf_rows = ind.get("ndf_curve", [])
+    ndf_3m = next((r for r in ndf_rows if r.get("tenor") == "3M"), ndf_rows[0] if ndf_rows else None)
+    ndf_str = f"{ndf_3m['ndf_outright']:.2f}" if ndf_3m else "N/A"
+    ndf_sub = f"USD/INR {ndf_3m['tenor']} NDF ({ndf_3m['ann_prem_pct']:.2f}% imp. prem)" if ndf_3m else "NDF Feed Unavailable"
+    cash_note = ind.get("cash_feed_status", "Direct RBI Cash (WACR/TREPS) Unavailable")
 
     return dbc.Row(
         className="g-3 mb-3",
@@ -48,118 +34,72 @@ def _build_kpi_cards(ind: Dict[str, Any]) -> dbc.Row:
                 dbc.Card(
                     className="p-3 border-0 shadow-sm text-center",
                     children=[
-                        html.Small("WACR (Operating Target)", className="text-muted d-block"),
-                        html.H3(wacr_val, className="fw-bold my-1 text-primary"),
-                        html.Small(wacr_spread, className="text-muted"),
+                        html.Small("INR 1M Offshore NDOIS", className="text-muted d-block"),
+                        html.H3(front_val, className="fw-bold my-1 text-primary"),
+                        html.Small(f"As-Of {ind.get('as_of_date', 'N/A')}", className="text-muted"),
                     ],
                 ),
-                width=12,
-                md=3,
+                width=12, md=3,
             ),
             dbc.Col(
                 dbc.Card(
                     className="p-3 border-0 shadow-sm text-center",
                     children=[
-                        html.Small("TREPS (Triparty Repo)", className="text-muted d-block"),
-                        html.H3(treps_val, className="fw-bold my-1 text-success"),
-                        html.Small(treps_spread, className="text-muted"),
+                        html.Small("INR 5Y NDOIS Benchmark", className="text-muted d-block"),
+                        html.H3(y5_val, className="fw-bold my-1 text-info"),
+                        html.Small("Live INR-OFFSHORE Curve", className="text-muted"),
                     ],
                 ),
-                width=12,
-                md=3,
+                width=12, md=3,
             ),
             dbc.Col(
                 dbc.Card(
                     className="p-3 border-0 shadow-sm text-center",
                     children=[
-                        html.Small("RBI Net System Liquidity", className="text-muted d-block"),
-                        html.H3(net_liq_val, className=f"fw-bold my-1 text-{regime_color}"),
-                        dbc.Badge(regime, color=regime_color, className="px-2 py-1"),
+                        html.Small("INR NDOIS 1s2s Slope", className="text-muted d-block"),
+                        html.H3(s1s2, className="fw-bold my-1 text-success"),
+                        html.Small(fv_1s2 or "2Y minus 1Y OIS", className="text-muted"),
                     ],
                 ),
-                width=12,
-                md=3,
+                width=12, md=3,
             ),
             dbc.Col(
                 dbc.Card(
                     className="p-3 border-0 shadow-sm text-center",
                     children=[
-                        html.Small("Overnight MIBOR (FBIL)", className="text-muted d-block"),
-                        html.H3(mibor_val, className="fw-bold my-1 text-dark"),
-                        html.Small("CCIL NDS-CALL Traded Benchmark", className="text-muted"),
+                        html.Small("USD/INR NDF Implied", className="text-muted d-block"),
+                        html.H3(ndf_str, className="fw-bold my-1 text-warning"),
+                        html.Small(ndf_sub, className="text-muted"),
                     ],
                 ),
+                width=12, md=3,
+            ),
+            dbc.Col(
+                dbc.Alert(cash_note, color="info", className="mb-0 py-2 small"),
                 width=12,
-                md=3,
             ),
         ],
     )
 
 
 def _build_corridor_figure(df_inr: pd.DataFrame) -> go.Figure:
-    """Build RBI Monetary Policy Corridor & Fixings line chart."""
+    """Build INR Offshore OIS historical trajectory (1M, 1Y, 2Y, 5Y) chart."""
     fig = go.Figure()
     if not df_inr.empty and "date" in df_inr.columns:
-        if "msf_ceiling" in df_inr.columns:
-            fig.add_trace(
-                go.Scatter(
-                    x=df_inr["date"],
-                    y=df_inr["msf_ceiling"],
-                    mode="lines",
-                    name="MSF Ceiling",
-                    line=dict(color="#dc3545", dash="dash", width=1.5),
-                )
-            )
-        if "sdf_floor" in df_inr.columns:
-            fig.add_trace(
-                go.Scatter(
-                    x=df_inr["date"],
-                    y=df_inr["sdf_floor"],
-                    mode="lines",
-                    name="SDF Floor",
-                    line=dict(color="#198754", dash="dash", width=1.5),
-                    fill="tonexty",
-                    fillcolor="rgba(13, 110, 253, 0.05)",
-                )
-            )
-        if "repo_rate" in df_inr.columns:
-            fig.add_trace(
-                go.Scatter(
-                    x=df_inr["date"],
-                    y=df_inr["repo_rate"],
-                    mode="lines",
-                    name="RBI Policy Repo",
-                    line=dict(color="#ffc107", dash="dot", width=2),
-                )
-            )
-        if "wacr" in df_inr.columns:
-            fig.add_trace(
-                go.Scatter(
-                    x=df_inr["date"],
-                    y=df_inr["wacr"],
-                    mode="lines+markers",
-                    name="WACR (Call Money)",
-                    line=dict(color="#0d6efd", width=2.5),
-                    marker=dict(size=4),
-                )
-            )
-        if "treps" in df_inr.columns:
-            fig.add_trace(
-                go.Scatter(
-                    x=df_inr["date"],
-                    y=df_inr["treps"],
-                    mode="lines",
-                    name="TREPS (Secured Repo)",
-                    line=dict(color="#20c997", width=1.8),
-                )
-            )
-
+        for col, lbl, clr in (
+            ("ois_1m", "INR 1M OIS", "#38bdf8"),
+            ("ois_1y", "INR 1Y OIS", "#00e676"),
+            ("ois_2y", "INR 2Y OIS", "#f59e0b"),
+            ("ois_5y", "INR 5Y OIS", "#c084fc"),
+        ):
+            if col in df_inr.columns and df_inr[col].notna().any():
+                fig.add_trace(go.Scatter(x=df_inr["date"], y=df_inr[col], mode="lines", name=lbl, line=dict(color=clr, width=2)))
     fig.update_layout(
-        title="RBI LAF Policy Corridor vs. Market Cash Fixings (WACR, TREPS)",
-        template="plotly_white",
+        title="INR Offshore NDOIS Historical Trajectory (1M – 5Y)",
+        template="plotly_dark",
         height=380,
         margin=dict(l=40, r=20, t=50, b=40),
-        legend=dict(orientation="h", y=1.12, x=0),
+        legend=dict(orientation="h", y=1.10, x=0),
         yaxis_title="Rate (% p.a.)",
         xaxis_title="Date",
     )
@@ -167,24 +107,18 @@ def _build_corridor_figure(df_inr: pd.DataFrame) -> go.Figure:
 
 
 def _build_liquidity_figure(df_inr: pd.DataFrame) -> go.Figure:
-    """Build Net System Liquidity bar chart."""
+    """Build historical 1s2s Slope (2Y - 1Y OIS) bar/line chart when net LAF cash feed is absent."""
     fig = go.Figure()
-    if not df_inr.empty and "date" in df_inr.columns and "net_liquidity_lakh_cr" in df_inr.columns:
-        colors = ["#dc3545" if (v or 0) < 0 else "#198754" for v in df_inr["net_liquidity_lakh_cr"]]
-        fig.add_trace(
-            go.Bar(
-                x=df_inr["date"],
-                y=df_inr["net_liquidity_lakh_cr"],
-                name="Net Liquidity Injected (+) / Absorbed (-)",
-                marker_color=colors,
-            )
-        )
+    if not df_inr.empty and "date" in df_inr.columns and "spread_1s2s_bps" in df_inr.columns and df_inr["spread_1s2s_bps"].notna().any():
+        vals = df_inr["spread_1s2s_bps"].fillna(0.0)
+        colors = ["#ef4444" if v < 0 else "#22c55e" for v in vals]
+        fig.add_trace(go.Bar(x=df_inr["date"], y=vals, name="1s2s Slope (bps)", marker_color=colors))
     fig.update_layout(
-        title="RBI Net System Liquidity Position (₹ Lakh Crore)",
-        template="plotly_white",
+        title="INR NDOIS 1s2s Carry/Curve Slope History (bps)",
+        template="plotly_dark",
         height=380,
         margin=dict(l=40, r=20, t=50, b=40),
-        yaxis_title="₹ Lakh Crore (+Deficit/-Surplus)",
+        yaxis_title="2Y - 1Y Spread (bps)",
         xaxis_title="Date",
     )
     return fig
@@ -207,7 +141,7 @@ def _build_curve_figure(curve_data: List[Dict[str, Any]]) -> go.Figure:
         )
     fig.update_layout(
         title="INR MIBOR OIS Term Structure (1M - 10Y)",
-        template="plotly_white",
+        template="plotly_dark",
         height=380,
         margin=dict(l=40, r=20, t=50, b=40),
         yaxis_title="Rate (% p.a.)",
@@ -449,19 +383,33 @@ def _build_research_reference_card() -> dbc.Card:
     )
 
 
-def _build_analytics_section(df_inr: pd.DataFrame) -> html.Div:
-    """Build the bottom advanced analytics row."""
-    fig_s = _build_s_curve_figure(df_inr)
-    fig_t = _build_treps_discount_figure(df_inr)
+def _build_analytics_section(df_inr: pd.DataFrame, ndf_curve: Optional[List[Dict[str, Any]]] = None) -> html.Div:
+    """Build bottom USDINR NDF implied yield table and academic reference card."""
+    ndf_rows = ndf_curve or []
+    ndf_cols = [
+        {"name": "Tenor", "id": "tenor"},
+        {"name": "Spot USD/INR", "id": "spot"},
+        {"name": "NDF Outright", "id": "ndf_outright"},
+        {"name": "Fwd Pts (Pips)", "id": "pts_pips"},
+        {"name": "Ann. Implied Prem (%)", "id": "ann_prem_pct"},
+        {"name": "As-Of", "id": "as_of"},
+    ]
+    ndf_card = dbc.Card(
+        className="p-3 border-0 shadow-sm mb-3",
+        children=[
+            html.H6("USD/INR Non-Deliverable Forward (NDF) Implied Funding Curve", className="fw-bold mb-2"),
+            PerspectiveDataTable(
+                columns=ndf_cols,
+                data=ndf_rows,
+                style_as_list_view=True,
+                style_header={"backgroundColor": "#222", "fontWeight": "bold", "color": "#f8fafc"},
+                style_cell={"padding": "8px 12px", "fontSize": "13px", "backgroundColor": "#111", "color": "#f8fafc"},
+            ) if ndf_rows else html.P("No live USD/INR NDF points available.", className="text-muted small mb-0"),
+        ],
+    )
     ref_card = _build_research_reference_card()
     return html.Div([
-        dbc.Row(
-            className="g-3 mb-3",
-            children=[
-                dbc.Col(dbc.Card(className="p-3 border-0 shadow-sm", children=dcc.Graph(figure=fig_s)), width=12, lg=6),
-                dbc.Col(dbc.Card(className="p-3 border-0 shadow-sm", children=dcc.Graph(figure=fig_t)), width=12, lg=6),
-            ],
-        ),
+        dbc.Row(children=[dbc.Col(ndf_card, width=12)]),
         dbc.Row(children=[dbc.Col(ref_card, width=12)]),
     ])
 
@@ -473,7 +421,7 @@ def _build_dashboard_content(ind: Dict[str, Any], df_inr: pd.DataFrame) -> html.
     fig_liq = _build_liquidity_figure(df_inr)
     fig_curve = _build_curve_figure(ind.get("ois_curve", []))
     imm_card = _build_imm_table(ind)
-    analytics_sec = _build_analytics_section(df_inr)
+    analytics_sec = _build_analytics_section(df_inr, ind.get("ndf_curve"))
 
     return html.Div(
         [

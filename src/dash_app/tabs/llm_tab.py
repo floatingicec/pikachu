@@ -7,8 +7,7 @@ multi-provider tool calling, and central bank sentiment analytics.
 """
 
 import dash
-from dash import html, dcc, dash_table, callback_context
-from src.dash_app.components.perspective_grid import PerspectiveDataTable
+from dash import ALL, callback_context, dash_table, dcc, html, no_update
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
@@ -34,11 +33,76 @@ from src.core.llm_profiles import (
 
 
 class LLMState:
-    chat_history = []
+    """Session-isolated stub maintained for backward compatibility.
+    Chat history is strictly isolated per user session via dcc.Store(id='llm-chat-history').
+    """
+    pass
 
 
 llm_state = LLMState()
 providers = ['openai', 'anthropic', 'deepseek', 'gemini', 'groq', 'ollama', 'litellm', 'minimax', 'custom']
+_STARTER_PROMPTS = [
+    "Summarize US Treasury 2s10s curve positioning ahead of payrolls.",
+    "Compare Fed vs ECB policy trajectory from recent communications.",
+    "Explain key drivers of G10 FX carry and USD/JPY risk reversals.",
+]
+
+
+def _render_profiles_blotter(profiles):
+    """Render operational LLM profiles table or informative empty alert (Zero-Mock)."""
+    if not profiles:
+        return dbc.Alert(
+            "No LLM profiles configured yet. Open Manage LLM Profiles to configure one.",
+            color="info",
+            className="mb-3",
+        )
+    rows = [
+        {
+            "Profile": p.get("name", "Default"),
+            "Provider": str(p.get("provider", "openai")).upper(),
+            "Model": p.get("model", ""),
+            "Role": "Default / Primary" if p.get("is_default") else ("Backup / Standby" if p.get("is_backup") else "Standard"),
+            "Status": "ONLINE_ACTIVE" if is_profile_operational(p) else "CONFIGURED",
+            "Max Tokens": f"{int(p.get('max_tokens', 2048)):,}",
+            "Tools Enabled": "Quant Pricing, Macro NLP, Database Query",
+        }
+        for p in profiles
+    ]
+    return dash_table.DataTable(
+        id="llm-profiles-blotter",
+        data=rows,
+        columns=[
+            {"name": "Profile Name", "id": "Profile"},
+            {"name": "Provider", "id": "Provider"},
+            {"name": "Model Architecture", "id": "Model"},
+            {"name": "Fleet Role", "id": "Role"},
+            {"name": "Operational Status", "id": "Status"},
+            {"name": "Max Tokens", "id": "Max Tokens"},
+            {"name": "Function Tools", "id": "Tools Enabled"},
+        ],
+        page_size=10,
+        style_table={"overflowX": "auto"},
+        style_header={
+            "backgroundColor": "#1e293b",
+            "color": "#f8fafc",
+            "fontWeight": "bold",
+            "border": "1px solid #334155",
+        },
+        style_cell={
+            "backgroundColor": "#0f172a",
+            "color": "#f8fafc",
+            "textAlign": "left",
+            "padding": "8px 10px",
+            "whiteSpace": "normal",
+            "height": "auto",
+            "border": "1px solid #1e293b",
+            "fontSize": "0.86rem",
+        },
+        style_data_conditional=[
+            {"if": {"filter_query": '{Role} contains "Default"'}, "color": "#4ade80", "fontWeight": "bold"},
+            {"if": {"filter_query": '{Role} contains "Backup"'}, "color": "#facc15", "fontWeight": "bold"},
+        ],
+    )
 
 
 def layout():
@@ -66,14 +130,15 @@ def layout():
 
     return html.Div([
         html.Div([
-            html.H3('🤖 LLM Macro Assistant & NLP', className="text-light font-weight-bold"),
+            html.H3('🤖 LLM Macro Assistant & NLP', className="fw-bold mb-1", style={"color": "#f8fafc"}),
             html.P(
                 'Interactive quantitative assistant with tool calling and central-bank NLP sentiment. '
-                'Powered by your default LLM Profile.',
-                className="text-muted",
+                'Powered by your active LLM Engine Profile.',
+                className="mb-0",
+                style={"color": "#cbd5e1"},
             ),
         ], className="mb-3"),
-        html.Hr(),
+        html.Hr(style={"borderColor": "#334155"}),
 
         dbc.Tabs([
             dbc.Tab(label='💬 Chat Assistant', tab_id='tab-chat'),
@@ -86,7 +151,7 @@ def layout():
                 dbc.CardBody([
                     dbc.Row([
                         dbc.Col([
-                            html.Label('⚡ Active LLM Engine Profile', className='small text-uppercase font-weight-bold text-info'),
+                            html.Label('⚡ Active LLM Engine Profile', className='small text-uppercase fw-bold', style={"color": "#38bdf8"}),
                             dcc.Dropdown(
                                 id='llm-profile-selector',
                                 options=profile_options,
@@ -98,16 +163,16 @@ def layout():
                         dbc.Col([
                             html.Div([
                                 dcc.Link(
-                                    dbc.Button("⚙️ Manage LLM Profiles", color="secondary", outline=True, size="sm", className="mt-4 w-100"),
+                                    dbc.Button("⚙️ Manage LLM Profiles", color="info", outline=True, size="sm", className="mt-4 w-100"),
                                     href="/llm-profiles",
                                 ),
                             ]),
                         ], md=4),
                     ], className="mb-2"),
-                    html.Hr(style={"borderColor": "#333"}),
+                    html.Hr(style={"borderColor": "#334155"}),
                     dbc.Row([
                         dbc.Col([
-                            html.Label('Provider', className='small text-muted'),
+                            html.Label('Provider', className='small fw-semibold', style={"color": "#cbd5e1"}),
                             dcc.Dropdown(
                                 id='llm-provider',
                                 options=[{'label': p.upper(), 'value': p} for p in providers],
@@ -116,97 +181,78 @@ def layout():
                             ),
                         ], md=4),
                         dbc.Col([
-                            html.Label('Model', className='small text-muted'),
+                            html.Label('Model', className='small fw-semibold', style={"color": "#cbd5e1"}),
                             dbc.Input(id='llm-model', value=active_model, type='text'),
                         ], md=4),
                         dbc.Col([
-                            html.Label('Temperature', className='small text-muted'),
+                            html.Label('Temperature', className='small fw-semibold', style={"color": "#cbd5e1"}),
                             dcc.Slider(id='llm-temp', min=0.0, max=1.5, value=active_temp, step=0.05, marks={0.0: "0.0", 0.7: "0.7", 1.5: "1.5"}),
                         ], md=4),
                     ], className='mb-3'),
                     dbc.Row([
                         dbc.Col([
-                            html.Label('Max Tokens', className='small text-muted'),
+                            html.Label('Max Tokens', className='small fw-semibold', style={"color": "#cbd5e1"}),
                             dbc.Input(id='llm-max-tokens', type='number', min=128, max=32768, step=128, value=active_max_tokens),
                         ], md=4),
                         dbc.Col([
-                            html.Label('API Key Override (Optional)', className='small text-muted'),
+                            html.Label('API Key Override (Optional)', className='small fw-semibold', style={"color": "#cbd5e1"}),
                             dbc.Input(id='llm-api-key', type='password', value=active_api_key, placeholder='sk-... (leave blank to use .env)'),
                         ], md=4),
                         dbc.Col([
-                            html.Label('Base URL (Optional)', className='small text-muted'),
+                            html.Label('Base URL (Optional)', className='small fw-semibold', style={"color": "#cbd5e1"}),
                             dbc.Input(id='llm-base-url', type='text', value=active_base_url, placeholder='https://...'),
                         ], md=4),
                     ], className='mb-2'),
                 ]),
                 className="shadow-sm border-0 mb-3",
-                style={"backgroundColor": "#1e1e1e", "borderRadius": "8px"},
+                style={"backgroundColor": "#0f172a", "border": "1px solid #334155", "borderRadius": "8px"},
             ),
             dcc.Loading(
                 id='llm-chat-loading',
                 type='circle',
-                color='#0d6efd',
+                color='#38bdf8',
                 children=[
                     html.Div(
                         id='llm-chat-display',
-                        style={'height': '420px', 'overflowY': 'scroll', 'padding': '15px', 'backgroundColor': '#141414', 'border': '1px solid #333', 'borderRadius': '8px'},
+                        style={'height': '360px', 'overflowY': 'auto', 'padding': '15px', 'backgroundColor': '#0b1120', 'border': '1px solid #334155', 'borderRadius': '8px'},
                         className="mb-3",
                     ),
                 ],
             ),
+            html.Div([
+                html.Span("Starter Prompts: ", className="small fw-semibold me-2", style={"color": "#cbd5e1"}),
+                *[
+                    dbc.Button(
+                        prompt,
+                        id={"type": "llm-quick-prompt", "index": idx},
+                        color="secondary",
+                        outline=True,
+                        size="sm",
+                        className="me-2 mb-2 rounded-pill text-start",
+                        style={"fontSize": "0.82rem", "color": "#e2e8f0", "borderColor": "#475569"},
+                    )
+                    for idx, prompt in enumerate(_STARTER_PROMPTS)
+                ],
+            ], className="d-flex flex-wrap align-items-center mb-2"),
             dbc.Row([
-                dbc.Col([dbc.Input(id='llm-chat-input', placeholder='Ask about market macro, FX rates, yields, or scenario impacts (Press Enter or Click Send)...', type='text')], width=9),
+                dbc.Col([dbc.Input(id='llm-chat-input', placeholder='Ask about macro rates, FX vol, curves, or scenario impacts...', type='text')], md=8),
                 dbc.Col([
-                    dcc.Loading(
-                        id='llm-send-loading',
-                        type='dot',
-                        color='#ffffff',
-                        children=[
-                            dbc.Button('🚀 Send', id='llm-send-btn', color='primary', className='w-100'),
-                        ],
-                    ),
-                ], width=1),
-                dbc.Col([dbc.Button('🗑️ Clear', id='llm-clear-chat-btn', color='danger', outline=True, className='w-100')], width=2),
-            ], className='mt-2'),
-            dcc.Loading(
-                id='llm-status-loading',
-                type='cube',
-                color='#0dcaf0',
-                children=[
-                    html.Div(id='llm-chat-status', className='text-muted small mt-2 ps-1', children='⚡ Ready for macro & market analysis queries.'),
-                ],
+                    dbc.Button('Send Query', id='llm-send-btn', color='primary', className='w-100 fw-semibold'),
+                ], md=2),
+                dbc.Col([dbc.Button('Clear Chat', id='llm-clear-chat-btn', color='danger', outline=True, className='w-100')], md=2),
+            ], className='mt-2 g-2'),
+            html.Div(
+                id='llm-chat-status',
+                className='small mt-2 ps-1',
+                style={"color": "#cbd5e1"},
+                children='Ready for macro & market analysis queries.',
             ),
-            html.Hr(className="my-4 border-secondary"),
-            html.H5("Active LLM Profiles & Tool Calling Capabilities Blotter", className="fw-bold text-light mb-3"),
-            PerspectiveDataTable(
-                data=[
-                    {"Profile": p.get("name", "Default"), "Provider": p.get("provider", "openai").upper(), "Model": p.get("model", "gpt-4o"), "Role": "Default / Primary" if p.get("is_default") else ("Backup / Standby" if p.get("is_backup") else "Standard"), "Status": "ONLINE_ACTIVE" if is_profile_operational(p) else "CONFIGURED", "Context Window": "128k", "Tools Enabled": "Quant Pricing, Macro NLP, Database Query"}
-                    for p in profiles
-                ] if profiles else [
-                    {"Profile": "OpenAI-Primary", "Provider": "OPENAI", "Model": "gpt-4o", "Role": "Default / Primary", "Status": "ONLINE_ACTIVE", "Context Window": "128k", "Tools Enabled": "Quant Pricing, Macro NLP, Database Query"},
-                    {"Profile": "Anthropic-Claude", "Provider": "ANTHROPIC", "Model": "claude-3-5-sonnet", "Role": "Backup / Standby", "Status": "ONLINE_ACTIVE", "Context Window": "200k", "Tools Enabled": "Quant Pricing, Macro NLP, Database Query"},
-                    {"Profile": "DeepSeek-V3", "Provider": "DEEPSEEK", "Model": "deepseek-chat", "Role": "Standard", "Status": "ONLINE_ACTIVE", "Context Window": "64k", "Tools Enabled": "Quant Pricing, Macro NLP, Database Query"}
-                ],
-                columns=[
-                    {"name": "Profile Name", "id": "Profile"},
-                    {"name": "Provider", "id": "Provider"},
-                    {"name": "Model Architecture", "id": "Model"},
-                    {"name": "Fleet Role", "id": "Role"},
-                    {"name": "Operational Status", "id": "Status"},
-                    {"name": "Context Window", "id": "Context Window"},
-                    {"name": "Function Tools", "id": "Tools Enabled"},
-                ],
-                style_table={"overflowX": "auto"},
-                style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-                style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left', 'padding': '8px'},
-                style_data_conditional=[
-                    {'if': {'filter_query': '{Role} contains "Default"'}, 'color': '#51cf66', 'fontWeight': 'bold'},
-                    {'if': {'filter_query': '{Role} contains "Backup"'}, 'color': '#fcc419', 'fontWeight': 'bold'},
-                ]
-            ),
-        ], id='llm-chat-container'),
+            html.Hr(className="my-4", style={"borderColor": "#334155"}),
+            html.H5("Active LLM Profiles & Tool Calling Capabilities Blotter", className="fw-bold mb-3", style={"color": "#f8fafc"}),
+            _render_profiles_blotter(profiles),
+        ], id='llm-chat-container', className='pb-5'),
 
-        html.Div(id='llm-nlp-container', style={'display': 'none'})
+        html.Div(id='llm-nlp-container', style={'display': 'none'}, className='pb-5')
     ])
 
 
@@ -224,7 +270,7 @@ def layout():
 )
 def switch_profile_in_chat(profile_name):
     if not profile_name:
-        return dash.no_update
+        return (no_update,) * 6
     p = get_profile(profile_name) or get_active_profile()
     return (
         p.get("provider", "openai"),
@@ -251,10 +297,11 @@ def switch_llm_tab(active_tab):
                 color="warning",
             )
             nlp_content = html.Div([
-                html.H5('Central Bank NLP Sentiment (Hawk vs Dove)'),
+                html.H5('Central Bank NLP Sentiment (Hawk vs Dove)', style={"color": "#f8fafc"}),
                 html.P(
                     'Sentiment is shown only for versioned central-bank '
-                    'communications supplied by the unified DAO.'
+                    'communications supplied by the unified DAO.',
+                    style={"color": "#cbd5e1"},
                 ),
                 warning,
             ])
@@ -268,9 +315,9 @@ def switch_llm_tab(active_tab):
         
         if ts_df is not None and not ts_df.empty:
             if 'Fed_Sentiment' in ts_df.columns and ts_df['Fed_Sentiment'].notna().any():
-                fig.add_trace(go.Scatter(x=ts_df.index, y=ts_df['Fed_Sentiment'], mode='lines+markers', name='Fed Sentiment', line=dict(color='blue')))
+                fig.add_trace(go.Scatter(x=ts_df.index, y=ts_df['Fed_Sentiment'], mode='lines+markers', name='Fed Sentiment', line=dict(color='#38bdf8')))
             if 'ECB_Sentiment' in ts_df.columns and ts_df['ECB_Sentiment'].notna().any():
-                fig.add_trace(go.Scatter(x=ts_df.index, y=ts_df['ECB_Sentiment'], mode='lines+markers', name='ECB Sentiment', line=dict(color='gold')))
+                fig.add_trace(go.Scatter(x=ts_df.index, y=ts_df['ECB_Sentiment'], mode='lines+markers', name='ECB Sentiment', line=dict(color='#facc15')))
                 
             fig.update_layout(title='Rolling CB NLP Sentiment (Positive = Hawkish, Negative = Dovish)', yaxis_title='NLP Score', template='plotly_dark', plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
             nlp_chart = dcc.Graph(figure=fig)
@@ -280,23 +327,28 @@ def switch_llm_tab(active_tab):
         )
         events_table = dbc.Alert('No recent central-bank communications available.', color='warning')
         if events_df is not None and not events_df.empty:
-            events_table = PerspectiveDataTable(
+            events_table = dash_table.DataTable(
                 data=events_df.to_dict('records'),
                 columns=[
                     {'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f'}} if events_df[i].dtype in ['float64', 'float32'] else {'name': i, 'id': i}
                     for i in events_df.columns
                 ],
-                style_header={'backgroundColor': '#222222', 'color': 'white'},
-                style_cell={'backgroundColor': '#111111', 'color': 'white'}
+                style_table={'overflowX': 'auto'},
+                style_header={'backgroundColor': '#1e293b', 'color': '#f8fafc', 'fontWeight': 'bold'},
+                style_cell={'backgroundColor': '#0f172a', 'color': '#e2e8f0', 'textAlign': 'left', 'padding': '8px'},
             )
             
         nlp_content = html.Div([
-            html.H5('Central Bank NLP Sentiment (Hawk vs Dove)'),
+            html.H5('Central Bank NLP Sentiment (Hawk vs Dove)', style={"color": "#f8fafc"}),
             html.P(
                 'Sentiment is computed from versioned central-bank '
-                'communications supplied by the unified DAO.'
+                'communications supplied by the unified DAO.',
+                style={"color": "#cbd5e1"},
             ),
-            nlp_chart, html.Hr(), html.H5('Recent Central Bank Communications Analysis'), events_table
+            nlp_chart,
+            html.Hr(style={"borderColor": "#334155"}),
+            html.H5('Recent Central Bank Communications Analysis', style={"color": "#f8fafc"}),
+            events_table,
         ])
         return {'display': 'none'}, {'display': 'block'}, nlp_content
     else:
@@ -330,18 +382,24 @@ def switch_llm_tab(active_tab):
 )
 def handle_llm_chat(send_clicks, clear_clicks, n_submit, provider, model, temp, chat_input, max_tokens, api_key_override, base_url_override, profile_name, session_history):
     ctx = callback_context
-    triggered_id = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else None
+    try:
+        triggered_id = ctx.triggered[0]['prop_id'].split('.')[0] if ctx.triggered else None
+    except Exception:
+        triggered_id = None
 
     chat_history = list(session_history or [])
-    input_val_out = dash.no_update
+    input_val_out = no_update
     status_out = '⚡ Ready for macro & market analysis queries.'
 
     if triggered_id == 'llm-clear-chat-btn':
         chat_history = []
         status_out = '🗑️ Chat history cleared.'
-    elif triggered_id in ('llm-send-btn', 'llm-chat-input') and chat_input:
+    elif triggered_id in ('llm-send-btn', 'llm-chat-input') and not (chat_input or '').strip():
+        status_out = '⚠️ Please enter a macro or market query before sending.'
+    elif triggered_id in ('llm-send-btn', 'llm-chat-input') and chat_input.strip():
+        clean_input = chat_input.strip()
         input_val_out = ''
-        chat_history.append({'role': 'user', 'content': chat_input})
+        chat_history.append({'role': 'user', 'content': clean_input})
         try:
             # Build config based on form, falling back to active profile
             active_p = (get_profile(profile_name) if profile_name else None) or get_active_profile()
@@ -373,7 +431,7 @@ def handle_llm_chat(send_clicks, clear_clicks, n_submit, provider, model, temp, 
                     'content': f'⚠️ No API key found for {prov.upper()} in profile or environment. Paste your API key or configure it in LLM Profile Manager.'
                 })
             else:
-                messages = build_messages(chat_history[:-1] + [{'role': 'user', 'content': chat_input}], config)
+                messages = build_messages(chat_history[:-1] + [{'role': 'user', 'content': clean_input}], config)
                 text, tool_calls = run_agent(messages, config)
                 tool_note = f"\n\n*(Executed {len(tool_calls)} tool calls: {', '.join(tc.name for tc in tool_calls)})*" if tool_calls else ""
                 chat_history.append({'role': 'assistant', 'content': text + tool_note})
@@ -381,6 +439,17 @@ def handle_llm_chat(send_clicks, clear_clicks, n_submit, provider, model, temp, 
             chat_history.append({'role': 'assistant', 'content': f'❌ LLM error: {e}'})
 
     chat_display = []
+    if not chat_history:
+        chat_display.append(
+            html.Div([
+                html.Div("Ready for institutional macro analysis", className="fw-semibold mb-1", style={"color": "#f8fafc"}),
+                html.Div(
+                    "Select a starter prompt below or type a query about macro regimes, FX curves, or policy shifts.",
+                    className="small",
+                    style={"color": "#94a3b8"},
+                ),
+            ], className="text-center py-5")
+        )
     for msg in chat_history:
         if msg['role'] == 'user':
             chat_display.append(
@@ -396,9 +465,29 @@ def handle_llm_chat(send_clicks, clear_clicks, n_submit, provider, model, temp, 
                 dbc.Alert(
                     dcc.Markdown(msg['content']),
                     color='secondary',
-                    className='me-auto mb-2',
-                    style={'width': '92%', 'backgroundColor': '#212529', 'borderColor': '#373b3e', 'borderRadius': '12px 12px 12px 2px'},
+                    className='me-auto mb-2 text-light',
+                    style={'width': '92%', 'backgroundColor': '#1e293b', 'borderColor': '#334155', 'borderRadius': '12px 12px 12px 2px', 'color': '#f8fafc'},
                 )
             )
 
     return chat_display, input_val_out, status_out, chat_history
+
+
+@app.callback(
+    Output('llm-chat-input', 'value', allow_duplicate=True),
+    Input({'type': 'llm-quick-prompt', 'index': ALL}, 'n_clicks'),
+    prevent_initial_call=True,
+)
+def populate_llm_quick_prompt(n_clicks_list):
+    """Populate chat input box when a starter prompt chip is clicked."""
+    import json
+    ctx = callback_context
+    if not ctx.triggered or not any(n_clicks_list or []):
+        return no_update
+    try:
+        idx = json.loads(ctx.triggered[0]['prop_id'].split('.')[0]).get('index', -1)
+        if 0 <= idx < len(_STARTER_PROMPTS):
+            return _STARTER_PROMPTS[idx]
+    except Exception:
+        pass
+    return no_update

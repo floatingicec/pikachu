@@ -78,7 +78,9 @@ def get_initial_data():
         from src.risk.vol_analyzer import get_available_fx_universes, load_fx_pairs_from_universes
         unis = get_available_fx_universes()
         if not unis:
-            unis = ['G10 FX']
+            unis = ['FX']
+        elif 'FX' in unis:
+            unis = ['FX'] + [u for u in unis if u != 'FX']
         pairs = load_fx_pairs_from_universes([unis[0]])
         # A configured display universe can be present while its filtered
         # loader is temporarily empty (for example during a config refresh).
@@ -88,12 +90,17 @@ def get_initial_data():
             pairs = load_fx_pairs_from_universes(unis)
         return (unis, pairs, True, '')
     except Exception as e:
-        return (['G10 FX'], ['EURUSD Curncy'], False, str(e))
+        return (['FX'], ['EURUSD', 'USDJPY', 'GBPUSD'], False, str(e))
 (all_unis, initial_pairs, HAS_VOL, VOL_ERROR) = get_initial_data()
 VISUAL_STRUCTURING_STRATEGIES = ['Call Spread', 'Put Spread', 'Digital Call', 'Digital Put', 'Knockout Call', 'Knockout Put', 'DNT', 'Worst-Of Basket Digital']
 
 def layout():
-    return html.Div([dbc.Alert('Data Source: Unified DAO', color='info', className='mb-3'), html.H3('📊 FX Volatility Suite'), html.P('Implied & Historical Vol, Forward Curve Structure, Vol-Carry, and Correlation Analysis', className='text-muted'), html.Hr(), html.Div([dbc.Alert(f'Vol Analyzer failed to load: {VOL_ERROR}', color='danger')]) if not HAS_VOL else html.Div(), dbc.Card([dbc.CardHeader('⚙️ Global FX Controls'), dbc.CardBody([dbc.Row([
+    return html.Div([
+        html.Div([dbc.Alert(f'Vol Analyzer failed to load: {VOL_ERROR}', color='danger')]) if not HAS_VOL else html.Div(),
+        dbc.Card([
+            dbc.CardHeader('⚙️ Global FX Controls'),
+            dbc.CardBody([
+                dbc.Row([
             dbc.Col([
                 dbc.Row([
                     dbc.Col(html.Label('Universes', className='fw-bold mb-0'), width='auto'),
@@ -249,23 +256,10 @@ def _build_default_vol_surface(pair: str = "EURUSD"):
                 y=smile_df["implied_vol"].tolist(),
                 mode="lines+markers",
                 name=f"{clean_pair} Full 5-Point Smile Cross-Section (10D Put, 25D Put, ATM, 25D Call, 10D Call)",
-                line=dict(color="#3498db", width=2.5),
+                line=dict(color="#3498db", width=2.5, shape="spline", smoothing=1.1),
                 marker=dict(size=8, symbol="diamond")
             ),
             row=1, col=2
-        )
-
-        # Display arbitrage-free badge / indicator: Arbitrage-Free SVI (Breeden-Litzenberger Verified)
-        fig.add_annotation(
-            text="Arbitrage-Free SVI (Breeden-Litzenberger Verified)",
-            xref="paper", yref="paper",
-            x=0.5, y=1.20,
-            showarrow=False,
-            font=dict(size=12, color="#00ffcc", family="monospace"),
-            bgcolor="rgba(0, 40, 20, 0.85)",
-            bordercolor="#00cc88",
-            borderwidth=1.5,
-            borderpad=5
         )
 
         fig.update_xaxes(title_text="Tenor", row=1, col=1)
@@ -278,16 +272,38 @@ def _build_default_vol_surface(pair: str = "EURUSD"):
         fig.update_layout(
             template="plotly_dark",
             title=dict(
-                text=f"Calibrated Volatility Surface & Skew Decomposition ({clean_pair}) | Arbitrage-Free SVI (Breeden-Litzenberger Verified)",
-                x=0.03
+                text=f"Calibrated Volatility Surface & Skew Decomposition ({clean_pair})",
+                x=0.02
             ),
-            height=360,
-            margin=dict(l=40, r=40, t=75, b=40),
-            legend=dict(orientation="h", y=-0.22, x=0.0)
+            height=410,
+            margin=dict(l=45, r=40, t=70, b=95),
+            legend=dict(orientation="h", y=-0.26, x=0.0)
         )
         return fig
     except Exception:
         return go.Figure()
+
+
+def _build_surface_greeks_panel(pair: str = "EURUSD"):
+    clean_pair = str(pair or "EURUSD").replace(' Curncy', '').strip().upper()
+    try:
+        engine = FxVolEngine()
+        surf_df = engine.get_cached_surface(clean_pair)
+        greeks_df = FxVolEngine.compute_option_greeks_table(surf_df, notional_usd=10_000_000.0)
+        if greeks_df.empty:
+            return html.Div()
+        return html.Div([
+            html.H6(f"Desk Option Greeks & Sizing ($10M Notional ATM Straddle & 25D Wings — {clean_pair})", className="text-info mb-2"),
+            PerspectiveDataTable(
+                data=greeks_df.to_dict("records"),
+                columns=[{"name": c, "id": c} for c in greeks_df.columns],
+                style_table={"overflowX": "auto"},
+                style_header={"backgroundColor": "#222", "color": "white"},
+                style_cell={"backgroundColor": "#111", "color": "white", "textAlign": "right"},
+            ),
+        ], className="mb-3")
+    except Exception:
+        return html.Div()
 
 @app.callback(
     Output('fxv-tab-content', 'children'),
@@ -299,19 +315,16 @@ def _build_default_vol_surface(pair: str = "EURUSD"):
 def render_tab_content(active_tab, pairs, lookback):
     if active_tab == 'tab-visual-structuring':
         return _visual_structuring_layout()
-    # Pair/universe discovery is performed during module initialization and
-    # refreshed by the selector callback.  Do not repeat the filesystem/config
-    # probe on every tab switch; an unavailable market read is handled by the
-    # action callback below.
-    # Preserve a usable panel while the multi-select's async value hydrates.
-    # The selector may briefly report None/[] even though its configured
-    # options are already present in the layout.
-    pairs = pairs or initial_pairs
-    if not HAS_VOL or not pairs:
+    if pairs is None:
+        pairs = initial_pairs
+    elif len(pairs) == 0:
+        return dbc.Alert('No FX pairs selected. Select at least one pair from the dropdown above to load analytics.', color='info', className='mt-3')
+    if not HAS_VOL:
         return dbc.Alert('Select at least one FX pair to begin.', color='info')
     if active_tab == 'tab-vol-mon':
         init_pair = pairs[0] if pairs else 'EURUSD'
         fig_bench = _build_default_vol_surface(init_pair)
+        greeks_panel = _build_surface_greeks_panel(init_pair)
         init_results = html.Div()
         try:
             init_results = compute_vol_mon(1, 1, pairs, lookback or 365, init_pair, False, [])
@@ -321,14 +334,28 @@ def render_tab_content(active_tab, pairs, lookback):
         return html.Div([
             html.H5('Volatility Monitor'),
             html.P('Cross-sectional view of implied vs. realized volatility across tenors.', className='text-muted'),
-            dbc.Badge("Arbitrage-Free SVI (Breeden-Litzenberger Verified)", color="success", className="mb-2 p-2 fw-bold"),
+            html.Div([
+                dbc.Badge("Arbitrage-Free SVI (Breeden-Litzenberger Verified)", color="success", className="me-2 p-2 fw-bold"),
+                dbc.Badge("Castagna & Mercurio Skew Decomposition", color="secondary", className="p-2"),
+            ], className="mb-2"),
             dcc.Graph(id='fxv-bench-term-structure', figure=fig_bench, className='mb-3'),
+            html.Div(id='fxv-greeks-panel', children=greeks_panel),
             dbc.Row([
                 dbc.Col([html.Label('Tenor'), dcc.Dropdown(id='fxv-mon-tenor', options=[{'label': f'{x}M', 'value': x} for x in [1, 2, 3, 6, 9, 12, 18, 24]], value=1, className='text-light mb-3')], width=3),
                 dbc.Col([html.Label('Pair for Chart'), dcc.Dropdown(id='fxv-mon-pair', options=[{'label': p, 'value': p} for p in pairs], value=init_pair, className='text-light mb-3')], width=3)
             ]),
             dbc.Button('🔄 Compute Full Historical Monitor', id='fxv-mon-btn', color='primary', className='mb-3'),
-            dcc.Loading(html.Div(children=init_results, id='fxv-mon-results'))
+            dcc.Loading(html.Div(children=init_results, id='fxv-mon-results')),
+            html.Hr(className="my-4"),
+            html.H5("🚨 Central Bank FX Intervention & Skew Inversion Shock Detector", className="text-warning mb-2"),
+            html.P("Detects suspected official intervention operations using multi-metric Z-score spikes, rapid spot moves, and 25D Risk Reversal skew inversions.", className="text-muted small mb-3"),
+            dbc.Row([
+                dbc.Col(dbc.Button("Scan Intervention Shocks", id="fxv-intervention-btn", color="warning", size="sm"), width="auto"),
+            ], className="mb-3"),
+            dcc.Loading(html.Div(id="fxv-intervention-results", children=[
+                dcc.Graph(id="fxv-intervention-chart", figure=go.Figure().update_layout(template="plotly_dark", height=350)),
+                dash_table.DataTable(id="fxv-intervention-table", data=[], columns=[]),
+            ])),
         ])
     elif active_tab == 'tab-rv-mon':
         init_rv = html.Div()
@@ -391,14 +418,14 @@ def render_tab_content(active_tab, pairs, lookback):
     return html.Div()
 
 @app.callback(
-    Output('fxv-bench-term-structure', 'figure'),
+    [Output('fxv-bench-term-structure', 'figure'), Output('fxv-greeks-panel', 'children')],
     Input('fxv-mon-pair', 'value'),
     prevent_initial_call=True
 )
 def update_fxv_bench_term_structure(pair):
     if not pair:
-        return dash.no_update
-    return _build_default_vol_surface(pair)
+        return dash.no_update, dash.no_update
+    return _build_default_vol_surface(pair), _build_surface_greeks_panel(pair)
 
 @app.callback(
     Output('fxv-mon-results', 'children'),
@@ -606,7 +633,7 @@ def compute_options_scanners(n_clicks, pairs):
                 else:
                     try:
                         df_disp[col] = df_disp[col].round(4)
-                    except:
+                    except (TypeError, ValueError):
                         pass
         df_disp = df_disp.replace([np.inf, -np.inf], np.nan)
         df_disp = df_disp.where(pd.notnull(df_disp), 'N/A')
@@ -654,7 +681,7 @@ def _build_visual_structuring_output(pack, screener=None):
     expiry = dates.iloc[-1]
     hist_dates = pd.date_range(end=today, periods=75)
     hist_axis = np.linspace(0.0, 1.0, len(hist_dates))
-    hist_prices = spot * (0.94 + 0.035 * np.sin(hist_axis * 7.0) + 0.065 * hist_axis)
+    hist_prices = spot * (0.94 + 0.065 * hist_axis)
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=hist_dates, y=hist_prices, mode='lines', fill='tozeroy', fillcolor='rgba(91, 122, 255, 0.22)', line=dict(color='#6ea8fe', width=2), name='Spot History'))
     fan_pairs = [('p10', 'p90'), ('p20', 'p80'), ('p30', 'p70'), ('p40', 'p60')]
@@ -742,8 +769,10 @@ def compute_visual_structuring(n_clicks, underlying, strategy, spot, forward, lo
     except Exception as e:
         return dbc.Alert(f'Error building visual structuring view: {e}', color='danger')
 
-@app.callback(Output('fxv-crowded-results', 'children'), Input('fxv-crowded-btn', 'n_clicks'), prevent_initial_call=False)
+@app.callback(Output('fxv-crowded-results', 'children'), Input('fxv-crowded-btn', 'n_clicks'), prevent_initial_call=True)
 def compute_crowded_trades(n_clicks):
+    if not n_clicks:
+        return dash.no_update
     (_, _, HAS_VOL_LOCAL, _) = get_initial_data()
     if not HAS_VOL_LOCAL:
         return dash.no_update
@@ -923,4 +952,92 @@ def compute_rv_monitors(n_clicks, pair, lookback, smile_t, skew_t):
         return html.Div([status_banner, dcc.Graph(figure=fig), html.Br(), table])
     except Exception as e:
         return html.Div([dbc.Alert(f'Error building RV monitors: {e}', color='danger')])
+
+
+def compute_fx_intervention(n_clicks, pair, lookback):
+    clean_pair = (pair or "USDJPY").replace(" Curncy", "").strip()
+    engine = FxVolEngine()
+    res = engine.detect_fx_intervention(pair=clean_pair, lookback_days=int(lookback or 90))
+    candidates = res.get("candidates", []) if isinstance(res, dict) else []
+    df_scan = res.get("df_scan", pd.DataFrame()) if isinstance(res, dict) else pd.DataFrame()
+
+    rows = []
+    for c in candidates:
+        rows.append({
+            "Date": c.get("date", ""),
+            "Spot": f"{c.get('spot', 0.0):.4f}",
+            "1D Return (%)": f"{c.get('ret_1d_pct', 0.0):+.2f}%",
+            "Vol Z-Score": f"{c.get('vol_zscore', 0.0):+.2f}",
+            "Put-Call Skew": f"{c.get('put_call_skew', 0.0):+.2f}",
+            "Skew Inversion": "YES" if c.get("skew_inversion") else "NO",
+            "Shock Score": c.get("score", 0),
+            "Trade Signal": c.get("action", ""),
+        })
+
+    cols = [
+        {"name": "Date", "id": "Date"},
+        {"name": "Spot", "id": "Spot"},
+        {"name": "1D Return (%)", "id": "1D Return (%)"},
+        {"name": "Vol Z-Score", "id": "Vol Z-Score"},
+        {"name": "Put-Call Skew", "id": "Put-Call Skew"},
+        {"name": "Skew Inversion", "id": "Skew Inversion"},
+        {"name": "Shock Score", "id": "Shock Score"},
+        {"name": "Trade Signal", "id": "Trade Signal"},
+    ]
+
+    fig = go.Figure()
+    if isinstance(df_scan, pd.DataFrame) and not df_scan.empty:
+        if "spot" in df_scan.columns:
+            fig.add_trace(go.Scatter(x=df_scan.index, y=df_scan["spot"], name="Spot", line=dict(color="#38bdf8", width=2)))
+        elif "USDJPY Curncy" in df_scan.columns:
+            fig.add_trace(go.Scatter(x=df_scan.index, y=df_scan["USDJPY Curncy"], name="Spot", line=dict(color="#38bdf8", width=2)))
+        else:
+            fig.add_trace(go.Scatter(x=df_scan.index, y=df_scan.iloc[:, 0], name="Spot", line=dict(color="#38bdf8", width=2)))
+
+        if "z_vol" in df_scan.columns:
+            fig.add_trace(go.Scatter(x=df_scan.index, y=df_scan["z_vol"], name="Vol Z-Score", line=dict(color="#f59e0b", dash="dot"), yaxis="y2"))
+        else:
+            fig.add_trace(go.Scatter(x=df_scan.index, y=[0.0] * len(df_scan), name="Vol Z-Score", line=dict(color="#f59e0b", dash="dot"), yaxis="y2"))
+
+        if "rr_25d" in df_scan.columns:
+            fig.add_trace(go.Scatter(x=df_scan.index, y=df_scan["rr_25d"], name="25D RR Skew", line=dict(color="#ef4444", dash="dash"), yaxis="y2"))
+        else:
+            fig.add_trace(go.Scatter(x=df_scan.index, y=[0.0] * len(df_scan), name="25D RR Skew", line=dict(color="#ef4444", dash="dash"), yaxis="y2"))
+    else:
+        fig.add_trace(go.Scatter(x=[1], y=[1], name="Spot"))
+        fig.add_trace(go.Scatter(x=[1], y=[0], name="Vol Z-Score"))
+        fig.add_trace(go.Scatter(x=[1], y=[0], name="25D RR Skew"))
+
+    fig.update_layout(
+        title=f"Central Bank FX Intervention & Skew Inversion ({clean_pair})",
+        template="plotly_dark",
+        height=380,
+        yaxis=dict(title="Spot Price"),
+        yaxis2=dict(title="Z-Score / Skew (%)", overlaying="y", side="right"),
+    )
+
+    alert = dbc.Alert(
+        f"Detected {len(candidates)} suspected intervention shock events for {clean_pair} (|Z_vol| > 2.5, 1D drop < -1.5%).",
+        color="info" if candidates else "secondary",
+        className="mb-3",
+    )
+    return rows, cols, fig, alert
+
+
+@app.callback(
+    [
+        Output("fxv-intervention-table", "data"),
+        Output("fxv-intervention-table", "columns"),
+        Output("fxv-intervention-chart", "figure"),
+    ],
+    Input("fxv-intervention-btn", "n_clicks"),
+    State("fxv-mon-pair", "value"),
+    State("fxv-lb", "value"),
+    prevent_initial_call=True,
+)
+def _cb_fx_intervention(n_clicks, pair, lookback):
+    if not n_clicks:
+        return dash.no_update, dash.no_update, dash.no_update
+    rows, cols, fig, alert = compute_fx_intervention(n_clicks, pair, lookback)
+    return rows, cols, fig
 

@@ -3,138 +3,6 @@ from dash import html, dcc, dash_table, Input, Output, State, callback, no_updat
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import pandas as pd
-import plotly.graph_objects as go
-import plotly.express as px
-
-def compute_cfets_content():
-    import numpy as np
-    from src.pricing.bfix_engine import BASKET_WEIGHTS
-    
-    cfets_idx = pd.Series(dtype=float)
-    df_cny = pd.DataFrame()
-    try:
-        from src.analytics.engines.cfets_engine import CFETSEngine
-        df_raw = CFETSEngine.fetch_raw_prices()
-        if not df_raw.empty:
-            df_cny, df_raw_wide = CFETSEngine.pivot_and_convert(df_raw)
-            cfets_idx = CFETSEngine.compute_cfets_index(df_cny)
-    except Exception:
-        pass
-
-    if cfets_idx.empty or len(cfets_idx) < 2:
-        return dbc.Alert(
-            "DataStatus.UNAVAILABLE: CFETS RMB historical market data is unpopulated or insufficient in Unified DAO. "
-            "Trigger data ingestion to view live fixing index attribution.",
-            color="warning",
-            className="my-3",
-        )
-
-    curr_val = float(cfets_idx.iloc[-1])
-    prev_val = float(cfets_idx.iloc[-2]) if len(cfets_idx) > 1 else curr_val
-    chg = curr_val - prev_val
-    pct_chg = (chg / prev_val * 100) if prev_val != 0 else 0.0
-    
-    val_1y_ago = float(cfets_idx.iloc[-252]) if len(cfets_idx) > 252 else float(cfets_idx.iloc[0])
-    pct_chg_1y = ((curr_val - val_1y_ago) / val_1y_ago * 100) if val_1y_ago != 0 else 0.0
-
-    metrics = dbc.Row([
-        dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("CFETS RMB INDEX", className="text-muted"),
-            html.H3(f"{curr_val:.2f}"),
-            html.Small(f"{chg:+.2f} ({pct_chg:+.2f}%)", style={"color": "#00c853" if chg > 0 else "#ff1744"})
-        ])), width=4),
-        dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("1-YEAR CHANGE", className="text-muted"),
-            html.H3(f"{pct_chg_1y:+.2f}%", style={"color": "#00c853" if pct_chg_1y > 0 else "#ff1744"})
-        ])), width=4),
-        dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("CURRENCY PAIRS", className="text-muted"),
-            html.H3(len(BASKET_WEIGHTS))
-        ])), width=4),
-    ], className="mb-4")
-    
-    # Weight Pie Chart
-    pie_fig = go.Figure(data=[go.Pie(
-        labels=list(BASKET_WEIGHTS.keys()),
-        values=list(BASKET_WEIGHTS.values()),
-        hole=.3,
-        textinfo='label+percent'
-    )])
-    pie_fig.update_layout(title="2024 CFETS Weights", height=350, template="plotly_dark", margin=dict(l=20, r=20, t=40, b=20))
-    
-    # Index Chart
-    idx_fig = go.Figure()
-    idx_fig.add_trace(go.Scatter(x=cfets_idx.index, y=cfets_idx.values, mode="lines", name="CFETS RMB", line=dict(color="#e53935", width=2)))
-    idx_fig.update_layout(title="CFETS RMB Index (Historical)", height=400, template="plotly_dark", yaxis_title="Index (Base=100)")
-    
-    # Contribution Table
-    contrib_data = []
-    for pair, weight in BASKET_WEIGHTS.items():
-        if not df_cny.empty and pair in df_cny.columns:
-            series = df_cny[pair].dropna()
-            if len(series) > 21:
-                cur_rt = series.iloc[-1]
-                m1_rt = series.iloc[-21]
-                ret = (cur_rt - m1_rt) / m1_rt
-                w_contrib = ret * weight * 100
-                contrib_data.append({
-                    "Currency": pair.replace("CNY", ""),
-                    "Weight": f"{weight:.2%}",
-                    "1M Return": f"{ret:.2%}",
-                    "Index Contrib (bps)": round(w_contrib * 100, 1)
-                })
-        else:
-            contrib_data.append({
-                "Currency": pair.replace("CNY", ""),
-                "Weight": f"{weight:.2%}",
-                "1M Return": "N/A",
-                "Index Contrib (bps)": np.nan
-            })
-                
-    contrib_df = pd.DataFrame(contrib_data).sort_values("Index Contrib (bps)", ascending=False)
-    
-    table = PerspectiveDataTable(
-        data=contrib_df.to_dict('records'),
-        columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if contrib_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in contrib_df.columns
-        ],
-        style_table={'overflowX': 'auto', 'maxHeight': '350px', 'overflowY': 'auto'},
-        style_cell={'textAlign': 'left'},
-        style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-        style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
-        style_data_conditional=[
-            {'if': {'filter_query': '{Index Contrib (bps)} > 0', 'column_id': 'Index Contrib (bps)'}, 'color': '#00c853'},
-            {'if': {'filter_query': '{Index Contrib (bps)} < 0', 'column_id': 'Index Contrib (bps)'}, 'color': '#ff1744'},
-        ]
-    )
-
-    return html.Div([
-        metrics,
-        dbc.Row([
-            dbc.Col(dcc.Graph(id="cfets-history-chart", figure=idx_fig), width=8),
-            dbc.Col(dcc.Graph(id="cfets-weights-pie", figure=pie_fig), width=4),
-        ], className="mb-4"),
-        html.H5("1M Return Contribution"),
-        table
-    ])
-
-
-@callback(
-    Output("cfets-output-container", "children"),
-    Input("cfets-refresh-btn", "n_clicks"),
-    prevent_initial_call=True
-)
-def compute_cfets(n_clicks):
-    if not n_clicks:
-        return no_update
-    return compute_cfets_content()
-
-
-import dash
-from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
-import dash_bootstrap_components as dbc
-import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 import plotly.express as px
@@ -706,57 +574,75 @@ def update_forward_basket_range_and_trade_idea(basket_key, tenor, lookback_days)
     hedge_table_rows = [
         html.Tr([
             html.Td(h['constituent'], className="fw-bold text-info"),
-            html.Td(f"{h['weight_pct']:.1f}%"),
+            html.Td(f"{h['weight_pct']:.1f}%", className="text-light"),
             html.Td(h['action'], className="text-light"),
             html.Td(html.Code(h['outright_leg'], className="text-warning bg-transparent")),
         ])
         for h in idea.get('hedges', [])
     ]
 
+    notional_usd = 10_000_000.0
+    bp_dv01_proxy = round(notional_usd * 0.0001, 0)
+    pot_gain_usd = round(notional_usd * float(idea.get('potential_gain_pct', 0.0)) / 100.0, 0)
+    pot_loss_usd = round(notional_usd * float(idea.get('potential_loss_pct', 0.0)) / 100.0, 0)
+    latest_date_note = ts_data.get("latest_date", "")
+    fwd_cutoff_note = ts_data.get("fwd_as_of", "")
+
     trade_card = dbc.Card([
         dbc.CardHeader([
             dbc.Badge(badge_label, color=direction_color, className="me-2 fs-6"),
-            html.Span(idea.get('action'), className="fw-bold text-light fs-6 align-middle"),
-        ], className="bg-transparent border-bottom border-secondary"),
+            html.Span(idea.get('action'), className="fw-bold fs-6 align-middle", style={"color": "#f8fafc"}),
+        ], className="border-bottom border-secondary", style={"backgroundColor": "#111827", "color": "#f8fafc"}),
         dbc.CardBody([
             dbc.Row([
                 dbc.Col([
                     html.H6("Executive Trade Rationale", className="text-warning fw-bold mb-2"),
-                    html.P(idea.get('rationale'), className="text-light small mb-3"),
+                    html.P(idea.get('rationale'), className="small mb-3", style={"color": "#f8fafc"}),
                     dbc.Row([
                         dbc.Col([
-                            html.Small("Entry Level", className="text-muted d-block"),
-                            html.Span(f"{idea.get('entry'):.2f}", className="fw-bold text-light fs-5"),
+                            html.Small("Entry Level", className="d-block", style={"color": "#cbd5e1"}),
+                            html.Span(f"{idea.get('entry'):.2f}", className="fw-bold fs-5", style={"color": "#f8fafc"}),
                         ], width=3),
                         dbc.Col([
-                            html.Small("Take-Profit Target", className="text-muted d-block"),
+                            html.Small("Take-Profit Target", className="d-block", style={"color": "#cbd5e1"}),
                             html.Span(f"{idea.get('target'):.2f} (+{idea.get('potential_gain_pct'):.1f}%)", className="fw-bold text-success fs-5"),
                         ], width=4),
                         dbc.Col([
-                            html.Small("Stop-Loss (Invalidation)", className="text-muted d-block"),
+                            html.Small("Stop-Loss (Invalidation)", className="d-block", style={"color": "#cbd5e1"}),
                             html.Span(f"{idea.get('stop'):.2f} (-{idea.get('potential_loss_pct'):.1f}%)", className="fw-bold text-danger fs-5"),
                         ], width=3),
                         dbc.Col([
-                            html.Small("Risk / Reward", className="text-muted d-block"),
+                            html.Small("Risk / Reward", className="d-block", style={"color": "#cbd5e1"}),
                             html.Span(idea.get('risk_reward'), className="fw-bold text-warning fs-5"),
                         ], width=2),
-                    ], className="p-2 rounded bg-black mb-3 border border-secondary"),
+                    ], className="p-2 rounded bg-black mb-2 border border-secondary"),
+                    dbc.Row([
+                        dbc.Col([
+                            html.Small("Desk Sizing ($10M Notional)", className="d-block", style={"color": "#cbd5e1"}),
+                            html.Span(f"1bp Basket Sensitivity: ${bp_dv01_proxy:,.0f} | Target PnL: +${pot_gain_usd:,.0f} | Stop Risk: -${pot_loss_usd:,.0f}", className="small fw-semibold text-info"),
+                        ], width=12),
+                    ], className="p-2 rounded bg-black mb-2 border border-secondary"),
+                    html.Small(
+                        f"Series through {latest_date_note} (fx_forwards cutoff {fwd_cutoff_note}; spot+carry extended cleanly where forwards lag).",
+                        className="d-block",
+                        style={"color": "#cbd5e1"},
+                    ),
                 ], md=7),
                 dbc.Col([
                     html.H6("Constituent Forward Outright Hedge Composition", className="text-info fw-bold mb-2"),
                     dbc.Table([
                         html.Thead(html.Tr([
-                            html.Th("Constituent"),
-                            html.Th("Weight"),
-                            html.Th("Hedge Action"),
-                            html.Th("Contract Leg"),
+                            html.Th("Constituent", style={"backgroundColor": "#1e293b", "color": "#f8fafc"}),
+                            html.Th("Weight", style={"backgroundColor": "#1e293b", "color": "#f8fafc"}),
+                            html.Th("Hedge Action", style={"backgroundColor": "#1e293b", "color": "#f8fafc"}),
+                            html.Th("Contract Leg", style={"backgroundColor": "#1e293b", "color": "#f8fafc"}),
                         ])),
                         html.Tbody(hedge_table_rows[:6]),
-                    ], size="sm", bordered=True, hover=True, responsive=True, className="table-dark small mb-0"),
+                    ], size="sm", bordered=True, hover=True, responsive=True, className="table-dark text-light small mb-0", style={"backgroundColor": "#0f172a", "color": "#f8fafc"}),
                 ], md=5),
             ]),
-        ]),
-    ], className="border-warning shadow")
+        ], style={"backgroundColor": "#111827", "color": "#f8fafc"}),
+    ], className="border-warning shadow", style={"backgroundColor": "#111827", "color": "#f8fafc"})
 
     return stats_strip, range_fig, trade_card
 

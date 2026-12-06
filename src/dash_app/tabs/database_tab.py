@@ -43,9 +43,6 @@ def layout():
     current_val = f"{current_host}:{current_port}" if current_port else current_host
 
     return dbc.Container([
-        html.H2("Database Viewer & Health Monitor", className="mb-4 text-primary"),
-        html.P("System status monitor for the operational unified market store.", className="lead text-muted"),
-
         # Database Server Connection Switcher Card
         dbc.Card(dbc.CardBody([
             html.H5("Active DAO Database Server Connection", className="mb-2 text-info"),
@@ -146,7 +143,9 @@ def layout():
                     {"name": "3M Forward", "id": "3M", "editable": False},
                     {"name": "6M Forward", "id": "6M", "editable": False},
                     {"name": "12M Forward", "id": "12M", "editable": False},
+                    {"name": "Pip Scale", "id": "pip_unit", "editable": False},
                     {"name": "6M Pts (pips)", "id": "fwd_pts_6m", "editable": False},
+                    {"name": "6M Carry (% p.a.)", "id": "carry_6m_pa", "editable": False},
                 ],
                 data=[],
                 editable=True,
@@ -515,7 +514,9 @@ def manage_generic_basket(
                 "3M": p_info.get("3M"),
                 "6M": p_info.get("6M"),
                 "12M": p_info.get("12M"),
+                "pip_unit": p_info.get("pip_unit", "0.0001 (10,000x)"),
                 "fwd_pts_6m": p_info.get("fwd_pts_6m"),
+                "carry_6m_pa": p_info.get("carry_6m_pa"),
             })
         return options, selected_basket, rows, msg
 
@@ -544,7 +545,9 @@ def manage_generic_basket(
                 "3M": p_info.get("3M"),
                 "6M": p_info.get("6M"),
                 "12M": p_info.get("12M"),
+                "pip_unit": p_info.get("pip_unit", "0.0001 (10,000x)"),
                 "fwd_pts_6m": p_info.get("fwd_pts_6m"),
+                "carry_6m_pa": p_info.get("carry_6m_pa"),
             })
             msg = dbc.Alert(f"Updated weight for {ccy_clean} to {weight_val}%.", color="info", dismissable=True)
         else:
@@ -557,7 +560,9 @@ def manage_generic_basket(
                 "3M": p_info.get("3M"),
                 "6M": p_info.get("6M"),
                 "12M": p_info.get("12M"),
+                "pip_unit": p_info.get("pip_unit", "0.0001 (10,000x)"),
                 "fwd_pts_6m": p_info.get("fwd_pts_6m"),
+                "carry_6m_pa": p_info.get("carry_6m_pa"),
             })
             msg = dbc.Alert(f"➕ Added {ccy_clean} with weight {weight_val}%.", color="success", dismissable=True)
 
@@ -574,7 +579,9 @@ def manage_generic_basket(
                 r["3M"] = p_info.get("3M")
                 r["6M"] = p_info.get("6M")
                 r["12M"] = p_info.get("12M")
+                r["pip_unit"] = p_info.get("pip_unit", "0.0001 (10,000x)")
                 r["fwd_pts_6m"] = p_info.get("fwd_pts_6m")
+                r["carry_6m_pa"] = p_info.get("carry_6m_pa")
         msg = dbc.Alert("🔄 Live forward prices refreshed from Unified DAO.", color="info", dismissable=True)
 
     # Handle Save Basket
@@ -597,7 +604,7 @@ def manage_generic_basket(
     Input("db-basket-table", "data"),
 )
 def update_basket_carry_bar(table_data):
-    from src.data.basket_manager import compute_generic_basket_carry
+    from src.data.basket_manager import compute_basket_coverage, compute_generic_basket_carry
 
     if not table_data:
         return html.Div()
@@ -611,12 +618,25 @@ def update_basket_carry_bar(table_data):
 
     total_w = sum(weights.values()) * 100.0
     carry_info = compute_generic_basket_carry(weights=weights, anchor="USD")
+    cov = compute_basket_coverage(weights=weights, anchor="USD")
+    missing_w = cov.get("missing_weight_pct", 0.0)
+    priced_w = cov.get("priced_weight_pct", total_w)
+    missing_ccys = cov.get("missing_ccys", [])
 
-    return dbc.Card(dbc.CardBody([
+    cov_alert = None
+    if missing_w > 0.1 and missing_ccys:
+        cov_alert = dbc.Alert(
+            f"⚠️ Forward Curve Coverage Warning: {missing_w:.2f}% weight missing 6M quotes ({', '.join(missing_ccys)}). "
+            f"Implied carry is re-normalized across {priced_w:.2f}% priced constituents.",
+            color="warning",
+            className="mt-2 mb-0 py-2 small",
+        )
+
+    children = [
         dbc.Row([
             dbc.Col([
                 html.Small("Total Constituent Weight", className="text-muted text-uppercase fw-bold"),
-                html.H4(f"{total_w:.2f}%", className="text-info mb-0"),
+                html.H4(f"{total_w:.2f}% ({priced_w:.1f}% Priced)", className="text-info mb-0 fs-5"),
             ], md=2),
             dbc.Col([
                 html.Small("1M Implied Carry", className="text-muted text-uppercase fw-bold"),
@@ -635,6 +655,10 @@ def update_basket_carry_bar(table_data):
                 html.H4(f"{carry_info.get('12M', 0.0):+.2f}% p.a.", className="text-light mb-0"),
             ], md=3),
         ], className="text-center align-items-center"),
-    ]), className="bg-dark border-secondary")
+    ]
+    if cov_alert is not None:
+        children.append(cov_alert)
+
+    return dbc.Card(dbc.CardBody(children), className="bg-dark border-secondary")
 
 

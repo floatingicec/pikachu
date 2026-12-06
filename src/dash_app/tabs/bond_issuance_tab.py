@@ -1,4 +1,3 @@
-from src.dash_app.components.perspective_grid import PerspectiveDataTable
 def _safe_data(res):
     import pandas as pd
     if hasattr(res, 'require_usable'):
@@ -45,13 +44,60 @@ def _get_canonical_issuance_volume(months: int = 12) -> pd.DataFrame:
     return pd.DataFrame(data)
 
 
+# Institutional FX conversion rates to USD (units of CCY per 1 USD) for DV01 overhang normalization
+_USD_FX_DIVISOR = {
+    'USD': 1.0,
+    'EUR': 1.0 / 1.0968,
+    'GBP': 1.0 / 1.3084,
+    'AUD': 1.0 / 0.6628,
+    'JPY': 158.57,
+    'KRW': 1341.85,
+    'CNH': 6.6745,
+    'CNY': 6.6927,
+    'HKD': 7.8390,
+    'SGD': 1.2900,
+    'THB': 33.9200,
+    'TWD': 32.9730,
+    'INR': 92.6763,
+}
+
+
+def _coupon_modified_duration(tenor_years: float, ytm_dec: float = 0.035) -> float:
+    """ISDA semi-annual discounted annuity Modified Duration: A(y, T) = (1 - (1 + y/2)^(-2T)) / y."""
+    t = max(float(tenor_years), 0.25)
+    y = max(float(ytm_dec), 0.001)
+    return float((1.0 - (1.0 + y / 2.0) ** (-2.0 * t)) / y)
+
+
 def build_default_pricing_metrics(
-    clean_price: float = 97.80,
-    dirty_price: float = 98.67,
-    accrued_interest: float = 0.87,
-    macaulay_duration: str | float = "4.51 yrs",
+    clean_price: float | None = None,
+    dirty_price: float | None = None,
+    accrued_interest: float | None = None,
+    macaulay_duration: str | float | None = None,
 ):
-    """Generates the 4 baseline KPI cards for bond pricing."""
+    """Generates the 4 baseline KPI cards for bond pricing (computed via QuantLib when defaults are omitted)."""
+    if clean_price is None or dirty_price is None or accrued_interest is None or macaulay_duration is None:
+        try:
+            eng = BondPricingEngine()
+            eng.add_data('face_value', 100.0)
+            eng.add_data('coupon_rate', 0.035)
+            eng.add_data('yield_to_maturity', 0.04)
+            eng.add_data('coupon_frequency', 'semiannual')
+            eng.add_data('issue_date', date.today() - timedelta(days=365 * 5))
+            eng.add_data('maturity_date', date.today() + timedelta(days=365 * 5))
+            eng.add_data('settlement_date', date.today())
+            res = eng.price()
+            if res.get('success'):
+                clean_price = float(res['clean_price'])
+                dirty_price = float(res['dirty_price'])
+                accrued_interest = float(res['accrued_interest'])
+                macaulay_duration = float(res['risk_metrics']['macaulay_duration'])
+        except Exception:
+            pass
+    clean_price = 97.75 if clean_price is None else clean_price
+    dirty_price = 97.79 if dirty_price is None else dirty_price
+    accrued_interest = 0.04 if accrued_interest is None else accrued_interest
+    macaulay_duration = 4.61 if macaulay_duration is None else macaulay_duration
     duration_str = f"{macaulay_duration:.2f} yrs" if isinstance(macaulay_duration, (int, float)) else str(macaulay_duration)
     clean_str = f"{clean_price:.2f}" if isinstance(clean_price, (int, float)) else str(clean_price)
     dirty_str = f"{dirty_price:.2f}" if isinstance(dirty_price, (int, float)) else str(dirty_price)
@@ -61,7 +107,7 @@ def build_default_pricing_metrics(
         dbc.Col([dbc.Card([dbc.CardHeader('Clean Price'), dbc.CardBody(html.H3(clean_str))], color='primary', inverse=True)], width=3),
         dbc.Col([dbc.Card([dbc.CardHeader('Dirty Price'), dbc.CardBody(html.H3(dirty_str))], color='info', inverse=True)], width=3),
         dbc.Col([dbc.Card([dbc.CardHeader('Accrued Interest'), dbc.CardBody(html.H3(accrued_str))], color='success', inverse=True)], width=3),
-        dbc.Col([dbc.Card([dbc.CardHeader('Macaulay Duration'), dbc.CardBody(html.H3(duration_str))], color='warning', inverse=True)], width=3),
+        dbc.Col([dbc.Card([dbc.CardHeader('Macaulay Duration'), dbc.CardBody(html.H3(duration_str, className='text-dark'))], color='warning', inverse=False)], width=3),
     ])
 
 
@@ -106,7 +152,7 @@ def layout():
                                     dbc.Col([html.Label('Face Value'), dcc.Input(id='bp-face', type='number', value=100.0, step=1, className='form-control')], width=3),
                                     dbc.Col([html.Label('Coupon Rate (%)'), dcc.Input(id='bp-coupon', type='number', value=3.5, step=0.01, className='form-control')], width=3),
                                     dbc.Col([html.Label('Yield to Maturity (%)'), dcc.Input(id='bp-ytm', type='number', value=4.0, step=0.01, className='form-control')], width=3),
-                                    dbc.Col([html.Label('Coupon Frequency'), dcc.Dropdown(id='bp-freq', options=[{'label': 'Annual', 'value': 'annual'}, {'label': 'Semi-Annual', 'value': 'semiannual'}, {'label': 'Quarterly', 'value': 'quarterly'}, {'label': 'Monthly', 'value': 'monthly'}], value='semiannual')], width=3),
+                                    dbc.Col([html.Label('Coupon Frequency'), dcc.Dropdown(id='bp-freq', options=[{'label': 'Annual', 'value': 'annual'}, {'label': 'Semi-Annual', 'value': 'semiannual'}, {'label': 'Quarterly', 'value': 'quarterly'}, {'label': 'Monthly', 'value': 'monthly'}], value='semiannual', className='text-dark')], width=3),
                                 ], className='mb-3'),
                                 dbc.Row([
                                     dbc.Col([html.Label('Issue Date'), dcc.DatePickerSingle(id='bp-issue', date=date.today() - timedelta(days=365 * 5), display_format='YYYY-MM-DD', className='d-block')], width=3),
@@ -141,7 +187,7 @@ def fetch_calendar(cal_clicks=None):
         else:
             source_badge = 'Data Source: Unified DAO / bonds.issuance.calendar'
 
-        table = PerspectiveDataTable(
+        table = dash_table.DataTable(
             id='bond-calendar-table',
             data=df.to_dict('records'),
             columns=[{'name': str(col).replace('_', ' ').title(), 'id': str(col)} for col in df.columns],
@@ -163,13 +209,18 @@ def fetch_calendar(cal_clicks=None):
             calc_df = df.copy()
             calc_df['issue_dt'] = pd.to_datetime(calc_df['issue_date'], errors='coerce')
             calc_df['mat_dt'] = pd.to_datetime(calc_df['maturity_date'], errors='coerce')
-            calc_df['tenor_yrs'] = (calc_df['mat_dt'] - calc_df['issue_dt']).dt.days / 365.25
+            calc_df['tenor_yrs'] = ((calc_df['mat_dt'] - calc_df['issue_dt']).dt.days / 365.25).clip(lower=0.25).fillna(5.0)
             calc_df['amount_num'] = pd.to_numeric(calc_df['amount'], errors='coerce').fillna(0.0)
+            cpn_col = pd.to_numeric(calc_df['coupon'], errors='coerce').fillna(3.5) / 100.0 if 'coupon' in calc_df.columns else pd.Series(0.035, index=calc_df.index)
 
-            # Approximate modified duration: D_mod ≈ Tenor / (1 + YTM/2), assuming ~3.5% YTM
-            calc_df['mod_dur'] = calc_df['tenor_yrs'] / 1.025
-            # DV01 in millions = Amount (in M) * ModDur * 0.0001
-            calc_df['dv01_m'] = calc_df['amount_num'] * calc_df['mod_dur'] * 0.0001
+            # Exact semi-annual discounted annuity Modified Duration & FX-converted USD notional
+            calc_df['mod_dur'] = [
+                _coupon_modified_duration(t, y)
+                for t, y in zip(calc_df['tenor_yrs'], cpn_col.clip(lower=0.01, upper=0.15))
+            ]
+            calc_df['fx_div'] = calc_df['currency'].astype(str).str.upper().map(_USD_FX_DIVISOR).fillna(1.0)
+            calc_df['amount_usd_m'] = calc_df['amount_num'] / calc_df['fx_div']
+            calc_df['dv01_m'] = calc_df['amount_usd_m'] * calc_df['mod_dur'] * 0.0001
 
             # Group upcoming supply by currency
             ccy_supply = calc_df.groupby('currency').agg({
@@ -185,6 +236,7 @@ def fetch_calendar(cal_clicks=None):
                 cnt = int(r['issuer'])
                 card_color = "danger" if dv01 >= 50.0 else ("warning" if dv01 >= 15.0 else "info")
 
+                dv01_str = f"${dv01:.2f}M" if dv01 >= 0.1 else f"${dv01 * 1000:.1f}K"
                 concession_cards.append(
                     dbc.Col([
                         dbc.Card(dbc.CardBody([
@@ -195,7 +247,7 @@ def fetch_calendar(cal_clicks=None):
                             ]),
                             html.Div([
                                 html.Small("Estimated DV01 Overhang: ", className="text-muted"),
-                                html.Span(f"${dv01:.1f}M", className=f"text-{card_color} fw-bold ms-1"),
+                                html.Span(dv01_str, className=f"text-{card_color} fw-bold ms-1"),
                             ]),
                             dbc.Badge("Heavy Supply Absorption" if dv01 >= 30.0 else "Normal Digestion", color=card_color, className="mt-2 text-uppercase")
                         ]), className="bg-dark border-secondary h-100")
@@ -301,13 +353,15 @@ def calculate_bond_price(n_clicks, face, coupon, ytm, freq, issue, maturity, set
         engine.add_data('maturity_date', maturity)
         engine.add_data('settlement_date', settle)
         results = engine.price()
+        if not results.get('success'):
+            return dbc.Alert(f"Bond pricing calculation failed: {results.get('msg', 'Unknown error')}", color='danger')
         risk_metrics = results.get('risk_metrics', {})
         duration_val = f"{risk_metrics.get('macaulay_duration', 0):.4f}"
         return dbc.Row([
             dbc.Col([dbc.Card([dbc.CardHeader('Clean Price'), dbc.CardBody(html.H3(f"{results.get('clean_price', 0):.4f}"))], color='primary', inverse=True)], width=3),
             dbc.Col([dbc.Card([dbc.CardHeader('Dirty Price'), dbc.CardBody(html.H3(f"{results.get('dirty_price', 0):.4f}"))], color='info', inverse=True)], width=3),
             dbc.Col([dbc.Card([dbc.CardHeader('Accrued Interest'), dbc.CardBody(html.H3(f"{results.get('accrued_interest', 0):.4f}"))], color='success', inverse=True)], width=3),
-            dbc.Col([dbc.Card([dbc.CardHeader('Macaulay Duration'), dbc.CardBody(html.H3(duration_val))], color='warning', inverse=True)], width=3),
+            dbc.Col([dbc.Card([dbc.CardHeader('Macaulay Duration'), dbc.CardBody(html.H3(duration_val, className='text-dark'))], color='warning', inverse=False)], width=3),
         ])
     except Exception as e:
         import traceback

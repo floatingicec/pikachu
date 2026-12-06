@@ -1,10 +1,8 @@
 import dash
-from dash import html, dcc, dash_table
-from src.dash_app.components.perspective_grid import PerspectiveDataTable
+from dash import dcc, html
 from dash.dependencies import Input, Output
 import dash_bootstrap_components as dbc
-import pandas as pd
-from typing import Any, Iterable
+from typing import Any, Iterable, List
 
 from src.dash_app.app import app
 
@@ -161,78 +159,224 @@ _REFERENCE_PROJECTS = (
     },
 )
 
-def _table_rows(projects: Iterable[dict[str, Any]]) -> pd.DataFrame:
-    rows = []
-    for project in projects:
-        rows.append({
-            "Project": f"[{project['name']}]({project['url']})",
-            "Category": project["category"],
-            "Status": project["status"],
-            "Fit": project["fit_for_project"],
-            "Useful Patterns": ", ".join(project["borrowable_patterns"])
-        })
-    return pd.DataFrame(rows)
+def github_reference_projects() -> List[dict[str, Any]]:
+    """Return structured curated GitHub reference project records."""
+    return [dict(project, borrowable_patterns=list(project["borrowable_patterns"])) for project in _REFERENCE_PROJECTS]
 
-categories = ["All"] + sorted({str(project["category"]) for project in _REFERENCE_PROJECTS})
+
+def reference_categories(projects: Iterable[dict[str, Any]] | None = None) -> List[str]:
+    """Return sorted unique category names across reference projects."""
+    items = _REFERENCE_PROJECTS if projects is None else projects
+    return sorted({str(project["category"]) for project in items})
+
+
+def filter_reference_projects(
+    projects: Iterable[dict[str, Any]],
+    category: str = "All",
+    query: str = "",
+    status: str = "All",
+) -> List[dict[str, Any]]:
+    """Filter reference projects by category, status, and keyword substring."""
+    cat_val = category or "All"
+    stat_val = status or "All"
+    kw = (query or "").strip().lower()
+    results: List[dict[str, Any]] = []
+    for project in projects:
+        if cat_val != "All" and project.get("category") != cat_val:
+            continue
+        if stat_val != "All" and project.get("status") != stat_val:
+            continue
+        if kw:
+            haystack = " ".join([
+                str(project.get("name", "")),
+                str(project.get("repository", "")),
+                str(project.get("category", "")),
+                str(project.get("why_useful", "")),
+                str(project.get("fit_for_project", "")),
+                str(project.get("status", "")),
+                " ".join(str(x) for x in project.get("borrowable_patterns", [])),
+            ]).lower()
+            if kw not in haystack:
+                continue
+        results.append(project)
+    return results
+
+
+categories = ["All"] + reference_categories(_REFERENCE_PROJECTS)
+statuses = ["All"] + sorted({str(project["status"]) for project in _REFERENCE_PROJECTS})
+
 
 def layout():
+    card_style = {"backgroundColor": "#0f172a", "border": "1px solid #334155"}
     return html.Div([
-    html.H3("📚 AI Reference Library"),
-    html.P("Curated GitHub projects worth tracking as design references for this hedge-fund workflow dashboard.", className="text-muted"),
-    dbc.Alert("This is a static curation layer: it records why each project matters without making the app depend on GitHub at runtime.", color="info"),
-    
-    dbc.Row([
-        dbc.Col(dbc.Card([dbc.CardBody([html.H6("References", className="text-muted"), html.H4(str(len(_REFERENCE_PROJECTS)))])])),
-        dbc.Col(dbc.Card([dbc.CardBody([html.H6("Categories", className="text-muted"), html.H4(str(len(categories)-1))])])),
-        dbc.Col(dbc.Card([dbc.CardBody([html.H6("Primary", className="text-muted"), html.H4(str(sum(p["status"] == "Primary reference" for p in _REFERENCE_PROJECTS)))])]))
-    ], className="mb-4"),
-    
-    dbc.Row([
-        dbc.Col([
-            html.Label("Filter by Category"),
-            dcc.Dropdown(
-                id="airl-category",
-                options=[{"label": c, "value": c} for c in categories],
-                value="All",
-                clearable=False,
-                className="text-dark"
-            )
-        ], width=4)
-    ], className="mb-3"),
-    
-    html.Div(id="airl-table-container", children=update_airl_table("All"))
-])
+        html.H3("📚 AI Reference Library", className="fw-bold mb-1", style={"color": "#f8fafc"}),
+        html.P(
+            "Curated GitHub projects worth tracking as architectural references for this quantitative dashboard.",
+            className="mb-3",
+            style={"color": "#cbd5e1"},
+        ),
+        dbc.Alert(
+            "Static Curation Layer (Zero-Runtime GitHub Dependency): records open-source design patterns without external runtime API calls.",
+            color="info",
+            className="mb-4",
+        ),
+
+        dbc.Row([
+            dbc.Col(dbc.Card(dbc.CardBody([
+                html.H6("Curated References", className="small text-uppercase mb-1", style={"color": "#94a3b8"}),
+                html.H4(str(len(_REFERENCE_PROJECTS)), className="fw-bold mb-0", style={"color": "#f8fafc"}),
+            ]), style=card_style), md=4, className="mb-2"),
+            dbc.Col(dbc.Card(dbc.CardBody([
+                html.H6("Engineering Domains", className="small text-uppercase mb-1", style={"color": "#94a3b8"}),
+                html.H4(str(len(categories) - 1), className="fw-bold mb-0", style={"color": "#38bdf8"}),
+            ]), style=card_style), md=4, className="mb-2"),
+            dbc.Col(dbc.Card(dbc.CardBody([
+                html.H6("Primary References", className="small text-uppercase mb-1", style={"color": "#94a3b8"}),
+                html.H4(str(sum(p["status"] == "Primary reference" for p in _REFERENCE_PROJECTS)), className="fw-bold mb-0", style={"color": "#4ade80"}),
+            ]), style=card_style), md=4, className="mb-2"),
+        ], className="mb-4"),
+
+        dbc.Row([
+            dbc.Col([
+                html.Label("Search Keyword / Pattern", className="small fw-semibold mb-1", style={"color": "#cbd5e1"}),
+                dbc.Input(
+                    id="airl-search",
+                    type="text",
+                    placeholder="Search repo, pattern, or fit (e.g. factor, DataFrame, backtest, agent)...",
+                    value="",
+                ),
+            ], md=5, className="mb-2"),
+            dbc.Col([
+                html.Label("Filter by Category", className="small fw-semibold mb-1", style={"color": "#cbd5e1"}),
+                dbc.Select(
+                    id="airl-category",
+                    options=[{"label": c, "value": c} for c in categories],
+                    value="All",
+                ),
+            ], md=4, className="mb-2"),
+            dbc.Col([
+                html.Label("Reference Status", className="small fw-semibold mb-1", style={"color": "#cbd5e1"}),
+                dbc.Select(
+                    id="airl-status",
+                    options=[{"label": s, "value": s} for s in statuses],
+                    value="All",
+                ),
+            ], md=3, className="mb-2"),
+        ], className="mb-3"),
+
+        html.Div(id="airl-table-container", children=update_airl_table("All")),
+    ], className="pb-5")
+
 
 @app.callback(
     Output("airl-table-container", "children"),
-    Input("airl-category", "value")
+    Input("airl-category", "value"),
+    Input("airl-search", "value"),
+    Input("airl-status", "value"),
 )
-def update_airl_table(category):
-    filtered = _REFERENCE_PROJECTS
-    if category != "All":
-        filtered = [p for p in _REFERENCE_PROJECTS if p["category"] == category]
-        
-    df = _table_rows(filtered)
-    
-    table = PerspectiveDataTable(
-        data=df.to_dict('records'),
-        columns=[{"name": i, "id": i, "presentation": "markdown"} if i == "Project" else {"name": i, "id": i} for i in df.columns],
-        style_header={'backgroundColor': '#222222', 'color': 'white'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left', 'whiteSpace': 'normal', 'height': 'auto', 'minWidth': '150px'},
-        page_size=15,
-        markdown_options={"html": True}
+def update_airl_table(category="All", search_query="", status="All"):
+    filtered = filter_reference_projects(
+        _REFERENCE_PROJECTS,
+        category=category or "All",
+        query=search_query or "",
+        status=status or "All",
     )
-    
-    details = []
+
+    count_badge = dbc.Badge(
+        f"Showing {len(filtered)} of {len(_REFERENCE_PROJECTS)} curated repositories",
+        color="secondary",
+        className="mb-3 px-2 py-1",
+    )
+
+    if not filtered:
+        return html.Div([
+            count_badge,
+            dbc.Alert(
+                "No reference repositories match the active category, status, or keyword filter. Clear search or reset filters to All.",
+                color="warning",
+                className="mb-3",
+            ),
+        ])
+
+    table_header = html.Thead(
+        html.Tr([
+            html.Th("Repository", style={"color": "#f8fafc", "backgroundColor": "#1e293b"}),
+            html.Th("Category", style={"color": "#f8fafc", "backgroundColor": "#1e293b"}),
+            html.Th("Status", style={"color": "#f8fafc", "backgroundColor": "#1e293b"}),
+            html.Th("Dashboard Fit", style={"color": "#f8fafc", "backgroundColor": "#1e293b"}),
+            html.Th("Borrowable Patterns", style={"color": "#f8fafc", "backgroundColor": "#1e293b"}),
+        ])
+    )
+    table_rows = []
     for p in filtered:
-        details.append(dbc.AccordionItem([
-            html.P([html.Strong("Why useful: "), p["why_useful"]]),
-            html.P([html.Strong("Fit for this project: "), p["fit_for_project"]]),
-            html.P(html.Strong("Borrowable patterns:")),
-            html.Ul([html.Li(pat) for pat in p["borrowable_patterns"]]),
-            html.A("Open GitHub Repository", href=p["url"], target="_blank", className="btn btn-outline-info btn-sm mt-2")
-        ], title=f"{p['name']} - {p['repository']}"))
-        
-    accordion = dbc.Accordion(details, start_collapsed=True, className="mt-4")
-    
-    return html.Div([table, html.H5("Reference Notes", className="mt-5"), accordion])
+        status_color = "success" if p["status"] == "Primary reference" else "info"
+        table_rows.append(
+            html.Tr([
+                html.Td([
+                    html.A(
+                        p["name"],
+                        href=p["url"],
+                        target="_blank",
+                        style={"color": "#38bdf8", "fontWeight": "600", "textDecoration": "none"},
+                    ),
+                    html.Div(p["repository"], className="small font-monospace", style={"color": "#94a3b8"}),
+                ], style={"backgroundColor": "#0f172a"}),
+                html.Td(
+                    dbc.Badge(p["category"], color="primary", className="text-wrap text-start"),
+                    style={"backgroundColor": "#0f172a"},
+                ),
+                html.Td(
+                    dbc.Badge(p["status"], color=status_color, className="text-wrap text-start"),
+                    style={"backgroundColor": "#0f172a"},
+                ),
+                html.Td(p["fit_for_project"], className="small", style={"backgroundColor": "#0f172a", "color": "#e2e8f0"}),
+                html.Td(", ".join(p["borrowable_patterns"]), className="small", style={"backgroundColor": "#0f172a", "color": "#cbd5e1"}),
+            ])
+        )
+
+    table = dbc.Table(
+        [table_header, html.Tbody(table_rows)],
+        id="airl-projects-table",
+        bordered=True,
+        hover=True,
+        responsive=True,
+        className="align-middle mb-4",
+        style={"borderColor": "#334155"},
+    )
+
+    details = [
+        html.Details([
+            html.Summary(
+                f"{p['name']} — {p['repository']} ({p['category']})",
+                style={
+                    "cursor": "pointer",
+                    "padding": "10px 14px",
+                    "color": "#f8fafc",
+                    "fontWeight": "600",
+                    "backgroundColor": "#1e293b",
+                    "borderRadius": "6px",
+                    "listStylePosition": "inside",
+                },
+            ),
+            html.Div([
+                html.P([html.Strong("Why useful: ", style={"color": "#38bdf8"}), html.Span(p["why_useful"], style={"color": "#e2e8f0"})], className="mb-2"),
+                html.P([html.Strong("Fit for this project: ", style={"color": "#38bdf8"}), html.Span(p["fit_for_project"], style={"color": "#e2e8f0"})], className="mb-2"),
+                html.P(html.Strong("Borrowable patterns:", style={"color": "#38bdf8"}), className="mb-1"),
+                html.Ul([html.Li(pat, style={"color": "#cbd5e1"}) for pat in p["borrowable_patterns"]], className="mb-3"),
+                html.A(
+                    "Open GitHub Repository ↗",
+                    href=p["url"],
+                    target="_blank",
+                    className="btn btn-info btn-sm fw-semibold",
+                ),
+            ], style={"padding": "14px", "backgroundColor": "#0f172a", "borderTop": "1px solid #334155"}),
+        ], style={"backgroundColor": "#0f172a", "border": "1px solid #334155", "borderRadius": "8px", "marginBottom": "10px"})
+        for p in filtered
+    ]
+
+    return html.Div([
+        count_badge,
+        table,
+        html.H5("Reference Notes", className="mt-4 mb-3 fw-bold", style={"color": "#f8fafc"}),
+        html.Div(details, id="airl-notes-list"),
+    ])

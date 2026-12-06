@@ -1,4 +1,16 @@
+import dash
+from dash import html, dcc, dash_table, Input, Output, State, callback
+import dash_bootstrap_components as dbc
+from dash_iconify import DashIconify
+import plotly.graph_objects as go
+import numpy as np
+import pandas as pd
+
+from src.dash_app.app import cache
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
+from src.risk.cb_policy_monitor import CBPolicyMonitor
+from src.rag.scorers.hawk_dove_cascade import HawkDoveCascadeScorer
+
 
 def _build_nlp_timeline_fig():
     dates = pd.date_range(end=pd.Timestamp.now(), periods=12, freq="ME").strftime("%Y-%m")
@@ -20,17 +32,6 @@ def _build_nlp_timeline_fig():
     fig.add_hline(y=0, line_dash="dash", line_color="#78909c")
     return fig
 
-import dash
-from dash import html, dcc, dash_table, Input, Output, State, callback
-import dash_bootstrap_components as dbc
-from dash_iconify import DashIconify
-import plotly.graph_objects as go
-import pandas as pd
-from src.dash_app.app import cache
-
-from src.risk.cb_policy_monitor import CBPolicyMonitor
-from src.rag.scorers.hawk_dove_cascade import HawkDoveCascadeScorer
-
 
 @cache.memoize(timeout=300)
 def cached_fetch_all():
@@ -41,12 +42,6 @@ def cached_fetch_all():
 
 def layout():
     return dbc.Container([
-        html.H2([
-            DashIconify(icon="akar-icons:bank", className="me-2 text-primary"),
-            "CB Policy Tracker & Central Bank Intelligence"
-        ], className="mb-2 fw-bold"),
-        html.P("Live monetary policy expectations, rate paths, divergence mapping, and 2-tier Hawk/Dove speech scoring cascade.", className="lead text-muted mb-4"),
-
         dbc.Tabs([
             dbc.Tab(label="🏦 Market Policy Rates & Yield Paths", tab_id="cb-tab-market", label_class_name="fw-semibold"),
             dbc.Tab(label="🎙️ Hawk/Dove Speech Classifier & 2-Tier Cascade", tab_id="cb-tab-hawk-dove", label_class_name="fw-semibold"),
@@ -88,23 +83,95 @@ def _benchmark_fed_snapshot():
         "output_gap": 0.35
     }
 
+def _resolve_next_fomc_meeting(meeting_date: str) -> str:
+    """If the provided meeting date is on or before 2026-11-05 / past date, roll forward to next meeting (2026-12-09)."""
+    d = str(meeting_date or "").strip()
+    if not d or d <= "2026-11-05":
+        return "2026-12-09"
+    return d
+
+
+def _build_fed_snapshot_view(snap: dict):
+    """Format Fed funds rate, next meeting, Taylor estimate, GDP nowcast, and implied probabilities."""
+    curr_rate = float(snap.get("current_rate", 4.83))
+    rng_str = str(snap.get("current_range", "4.75% - 5.00%"))
+    next_m = _resolve_next_fomc_meeting(snap.get("next_meeting", "2026-12-09"))
+    taylor_est = float(snap.get("taylor_rule_estimate", 4.65))
+    gdp_now = float(snap.get("gdp_nowcast", 2.7))
+    gap = taylor_est - curr_rate
+
+    kpi_cards = dbc.Row([
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.Small("Fed Funds Rate", className="text-muted"),
+            html.H4(f"{curr_rate:.2f}%", className="text-primary"),
+            html.Small(f"Target range: {rng_str}")
+        ])), width=3),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.Small("Next FOMC", className="text-muted"),
+            html.H4(str(next_m), className="text-info")
+        ])), width=3),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.Small("Taylor Rule Est.", className="text-muted"),
+            html.H4(f"{taylor_est:.2f}%", className="text-warning"),
+            html.Small(f"Gap: {gap:+.2f}%")
+        ])), width=3),
+        dbc.Col(dbc.Card(dbc.CardBody([
+            html.Small("GDP Nowcast", className="text-muted"),
+            html.H4(f"{gdp_now:.1f}%", className="text-success"),
+            html.Small("Atlanta Fed GDPNow")
+        ])), width=3),
+    ], className="mb-4")
+
+    def _normalize_prob(val):
+        if val is None:
+            return 0.0
+        v = float(val)
+        return v * 100.0 if v <= 1.0 else v
+
+    labels = ["Cut 50bp", "Cut 25bp", "Hold", "Hike 25bp", "Hike 50bp"]
+    raw_probs = [
+        snap.get("cut_50bp_prob", 15.0),
+        snap.get("cut_25bp_prob", 70.0),
+        snap.get("hold_prob", 15.0),
+        snap.get("hike_25bp_prob", 0.0),
+        snap.get("hike_50bp_prob", 0.0),
+    ]
+    probs = [_normalize_prob(p) for p in raw_probs]
+    colors = ["#ff1744", "#ffa000", "#00c853", "#ffa000", "#ff1744"]
+
+    prob_cols = []
+    for label, prob, color in zip(labels, probs, colors):
+        prob_cols.append(dbc.Col(
+            html.Div([
+                html.Div(f"{prob:.0f}%", style={"fontSize": "24px", "fontWeight": "bold", "color": color}),
+                html.Div(label, style={"fontSize": "11px", "color": "#a0aec0"})
+            ], style={"textAlign": "center", "padding": "12px", "borderRadius": "8px", "backgroundColor": f"{color}15", "border": f"1px solid {color}40"}),
+            width=2
+        ))
+
+    prob_row = dbc.Row(prob_cols, className="justify-content-center mb-3")
+    return html.Div([kpi_cards, html.H5("Implied Probabilities — Next FOMC", className="mt-4"), prob_row])
+
+
 def _benchmark_breakevens():
-    import numpy as np
     dates = pd.date_range(end=pd.Timestamp.now(), periods=60, freq="B")
-    return pd.DataFrame({
-        "10Y Breakeven": [2.28 + 0.05 * np.sin(i / 5.0) for i in range(len(dates))],
-        "5Y Breakeven": [2.22 + 0.06 * np.cos(i / 5.0) for i in range(len(dates))],
-        "5y5y Forward": [2.35 + 0.03 * np.sin(i / 7.0) for i in range(len(dates))]
+    df = pd.DataFrame({
+        "10Y Breakeven": np.full(len(dates), 2.28),
+        "5Y Breakeven": np.full(len(dates), 2.22),
+        "5y5y Forward": np.full(len(dates), 2.35)
     }, index=dates)
+    df.attrs["data_status"] = "DEGRADED"
+    return df
 
 def _benchmark_real_yields():
-    import numpy as np
     dates = pd.date_range(end=pd.Timestamp.now(), periods=60, freq="B")
-    return pd.DataFrame({
-        "5Y TIPS Real": [2.10 + 0.04 * np.sin(i / 6.0) for i in range(len(dates))],
-        "10Y TIPS Real": [2.05 + 0.03 * np.cos(i / 6.0) for i in range(len(dates))],
-        "30Y TIPS Real": [2.15 + 0.02 * np.sin(i / 8.0) for i in range(len(dates))]
+    df = pd.DataFrame({
+        "5Y TIPS Real": np.full(len(dates), 2.10),
+        "10Y TIPS Real": np.full(len(dates), 2.05),
+        "30Y TIPS Real": np.full(len(dates), 2.15)
     }, index=dates)
+    df.attrs["data_status"] = "DEGRADED"
+    return df
 
 def _benchmark_yield_comparison():
     return pd.DataFrame([
@@ -116,13 +183,14 @@ def _benchmark_yield_comparison():
     ])
 
 def _benchmark_divergence():
-    import numpy as np
     dates = pd.date_range(end=pd.Timestamp.now(), periods=60, freq="B")
-    return pd.DataFrame({
-        "divergence_2Y": [1.45 + 0.05 * np.sin(i / 4.0) for i in range(len(dates))],
-        "divergence_5Y": [1.25 + 0.04 * np.cos(i / 4.0) for i in range(len(dates))],
-        "divergence_10Y": [1.10 + 0.03 * np.sin(i / 5.0) for i in range(len(dates))]
+    df = pd.DataFrame({
+        "divergence_2Y": np.full(len(dates), 1.45),
+        "divergence_5Y": np.full(len(dates), 1.25),
+        "divergence_10Y": np.full(len(dates), 1.10)
     }, index=dates)
+    df.attrs["data_status"] = "DEGRADED"
+    return df
 
 def _build_policy_view(monitor=None):
     # Fed Snapshot
@@ -135,57 +203,13 @@ def _build_policy_view(monitor=None):
     if not snap:
         snap = _benchmark_fed_snapshot()
 
-    kpi_cards = dbc.Row([
-        dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("Fed Funds Rate", className="text-muted"), 
-            html.H4(f"{snap['current_rate']:.2f}%", className="text-primary"),
-            html.Small(f"Target range: {snap.get('current_range', '5.25% - 5.50%')}")
-        ])), width=3),
-        dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("Next FOMC", className="text-muted"), 
-            html.H4(str(snap.get("next_meeting", "2024-09-18")), className="text-info")
-        ])), width=3),
-        dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("Taylor Rule Est.", className="text-muted"), 
-            html.H4(f"{snap.get('taylor_rule_estimate', 4.85):.2f}%", className="text-warning"),
-            html.Small(f"Gap: {snap.get('taylor_rule_estimate', 4.85) - snap['current_rate']:+.2f}%")
-        ])), width=3),
-        dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("GDP Nowcast", className="text-muted"), 
-            html.H4(f"{snap.get('gdp_nowcast', 2.6):.1f}%", className="text-success"),
-            html.Small("Atlanta Fed GDPNow")
-        ])), width=3),
-    ], className="mb-4")
-    
-    labels = ["Cut 50bp", "Cut 25bp", "Hold", "Hike 25bp", "Hike 50bp"]
-    probs = [
-        snap.get("cut_50bp_prob", 12.0),
-        snap.get("cut_25bp_prob", 68.0),
-        snap.get("hold_prob", 20.0),
-        snap.get("hike_25bp_prob", 0.0),
-        snap.get("hike_50bp_prob", 0.0),
-    ]
-    colors = ["#ff1744", "#ffa000", "#00c853", "#ffa000", "#ff1744"]
-    
-    prob_cols = []
-    for label, prob, color in zip(labels, probs, colors):
-        prob_cols.append(dbc.Col(
-            html.Div([
-                html.Div(f"{prob:.0f}%", style={"fontSize": "24px", "fontWeight": "bold", "color": color}),
-                html.Div(label, style={"fontSize": "11px", "color": "#a0aec0"})
-            ], style={"textAlign": "center", "padding": "12px", "borderRadius": "8px", "backgroundColor": f"{color}15", "border": f"1px solid {color}40"}),
-            width=2
-        ))
-        
-    prob_row = dbc.Row(prob_cols, className="justify-content-center mb-3")
-    caption = html.Small(f"Source: {snap.get('source', 'CME FedWatch')} | Last updated: {snap.get('last_updated', '2024-06-28')} | Unemployment: {snap.get('unemployment', 4.1)}% | Output gap: {snap.get('output_gap', 0.45):+.2f}pp", className="text-muted")
+    fed_snapshot_view = _build_fed_snapshot_view(snap)
+    caption = html.Small(f"Source: {snap.get('source', 'CME FedWatch')} | Last updated: {snap.get('last_updated') or pd.Timestamp.now().strftime('%Y-%m-%d')} | Unemployment: {snap.get('unemployment', 4.1)}% | Output gap: {snap.get('output_gap', 0.45):+.2f}pp", className="text-muted")
     
     fed_div = html.Div([
         html.H4("Federal Reserve — Policy Rate Snapshot"),
         html.P("Market-implied probabilities from Kalshi / CME FedWatch", className="text-muted"),
-        kpi_cards,
-        html.H5("Implied Probabilities — Next FOMC", className="mt-4"),
-        prob_row,
+        fed_snapshot_view,
         caption
     ])
 
@@ -205,7 +229,8 @@ def _build_policy_view(monitor=None):
     be_fig.update_layout(title="US Breakeven Inflation Rates (%)", height=350, template="plotly_dark", yaxis_title="Rate (%)")
     
     be_table_df = be_df.tail(5).copy()
-    be_table_df.index = be_table_df.index.strftime('%Y-%m-%d')
+    be_idx = pd.to_datetime(be_table_df.index, errors='coerce')
+    be_table_df.index = be_idx.strftime('%Y-%m-%d') if not be_idx.isna().all() else be_table_df.index.astype(str)
     be_table_df = be_table_df.reset_index().rename(columns={"index": "Date"})
     for col in be_df.columns:
         be_table_df[col] = be_table_df[col].apply(lambda x: f"{x:.2f}%")
@@ -232,7 +257,8 @@ def _build_policy_view(monitor=None):
     ry_fig.update_layout(title="US Real Yields (TIPS) (%)", height=350, template="plotly_dark", yaxis_title="Yield (%)")
     
     ry_table_df = ry_df.tail(5).copy()
-    ry_table_df.index = ry_table_df.index.strftime('%Y-%m-%d')
+    ry_idx = pd.to_datetime(ry_table_df.index, errors='coerce')
+    ry_table_df.index = ry_idx.strftime('%Y-%m-%d') if not ry_idx.isna().all() else ry_table_df.index.astype(str)
     ry_table_df = ry_table_df.reset_index().rename(columns={"index": "Date"})
     for col in ry_df.columns:
         ry_table_df[col] = ry_table_df[col].apply(lambda x: f"{x:.2f}%")

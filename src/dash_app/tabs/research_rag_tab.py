@@ -14,8 +14,7 @@ from typing import Dict, List, Optional
 import json
 
 import dash
-from dash import html, dcc, Input, Output, State, callback, dash_table, ALL
-from src.dash_app.components.perspective_grid import PerspectiveDataTable
+from dash import ALL, Input, Output, State, callback, callback_context, dash_table, dcc, html, no_update
 import dash_bootstrap_components as dbc
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
@@ -38,8 +37,9 @@ from src.rag.schemas.data_catalog import CatalogSourceCategory, AccessProtocol
 from src.dash_app.components.rag_harvester_view import render_harvester_fleet_view
 
 
-# Lazy singletons for the dashboard
-_DATA_DIR = Path("data")
+# Lazy singletons for the dashboard (anchored to repo root so CWD changes never drop reports)
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_DATA_DIR = _REPO_ROOT / "data"
 _PIPELINE: Optional[RAGPipeline] = None
 _SIDECAR_STORE: Optional[SidecarStore] = None
 _QUERY_PLANNER: Optional[QueryPlanner] = None
@@ -85,10 +85,11 @@ def layout():
                     html.H2([
                         DashIconify(icon="carbon:ibm-watson-discovery", className="me-2 text-primary"),
                         "Research Portal RAG & Macro Intelligence"
-                    ], className="fw-bold mb-1"),
+                    ], className="fw-bold mb-1", style={"color": "#f8fafc"}),
                     html.P(
                         "Institutional multi-modal research ingestion, zero-latency sidecars, grounded dealer synthesis, and Unified DAO trade blotters.",
-                        className="text-muted mb-0"
+                        className="mb-0",
+                        style={"color": "#cbd5e1"},
                     ),
                 ])
             ], width=7),
@@ -123,7 +124,7 @@ def layout():
             type="circle",
             color="#0d6efd",
         )
-    ], fluid=True, className="mt-3")
+    ], fluid=True, className="mt-3 pb-5")
 
 
 # =============================================================================
@@ -141,7 +142,8 @@ def toggle_heartbeat(is_enabled):
 @callback(
     Output("rag-tab-content", "children"),
     Input("rag-main-tabs", "active_tab"),
-    Input("rag-heartbeat", "n_intervals")
+    Input("rag-heartbeat", "n_intervals"),
+    prevent_initial_call=True,
 )
 def render_tab_content(active_tab, n_intervals=0):
     if active_tab == "tab-rag-search":
@@ -193,7 +195,7 @@ def _render_rag_search_view():
     return html.Div([
         dbc.Card([
             dbc.CardBody([
-                html.H5("Ask Institutional Research Intelligence", className="fw-semibold mb-3"),
+                html.H5("Ask Institutional Research Intelligence", className="fw-semibold mb-3", style={"color": "#f8fafc"}),
                 dbc.InputGroup([
                     dbc.Input(
                         id="rag-query-input",
@@ -211,13 +213,13 @@ def _render_rag_search_view():
                 ], className="mb-3"),
 
                 html.Div([
-                    html.Span("Quick Prompts: ", className="text-muted small fw-semibold me-2"),
+                    html.Span("Quick Prompts: ", className="small fw-semibold me-2", style={"color": "#cbd5e1"}),
                     *query_chips,
                 ], className="d-flex flex-wrap align-items-center mb-2"),
 
                 dbc.Row([
                     dbc.Col([
-                        dbc.Label("Strategist Persona Lens", className="small text-muted mb-1 fw-bold text-info"),
+                        dbc.Label("Strategist Persona Lens", className="small mb-1 fw-bold", style={"color": "#38bdf8"}),
                         dbc.Select(
                             id="rag-filter-strategist",
                             options=[
@@ -288,35 +290,55 @@ def _render_rag_search_view():
         ),
 
         html.Hr(className="my-4 border-secondary"),
-        html.H5("Recent Ingested Dealer Research Coverage & Citation Library", className="fw-bold text-light mb-3"),
-        PerspectiveDataTable(
-            data=[
-                {"Dealer": "Goldman Sachs", "Report Title": "US Macro: Shelter Disinflation and the Road to 2%", "Author": "Jan Hatzius", "Asset Class": "US Rates / Inflation", "Date": "2024-06-18", "Citations": 14, "Key Recommendation": "Long 5Y Real Yields / 2s10s Steepener"},
-                {"Dealer": "Morgan Stanley", "Report Title": "Global FX Strategist: Summer Volatility & Asymmetric Skew", "Author": "Matthew Hornbach", "Asset Class": "G10 FX", "Date": "2024-06-15", "Citations": 9, "Key Recommendation": "Long EUR/USD 3M Call vs Short USD/JPY Put"},
-                {"Dealer": "J.P. Morgan", "Report Title": "Global Fixed Income: Term Premium Re-expansion Dynamics", "Author": "Fabio Bassi", "Asset Class": "Sovereign Debt", "Date": "2024-06-12", "Citations": 18, "Key Recommendation": "Underweight 30Y Treasuries vs 5Y Bunds"},
-                {"Dealer": "Barclays", "Report Title": "Commodity Radar: Energy Backwardation and Inventory Tightness", "Author": "Amarpreet Singh", "Asset Class": "Energy Commodities", "Date": "2024-06-10", "Citations": 11, "Key Recommendation": "Prompt Brent Roll Capture Over Crack Spreads"},
-                {"Dealer": "Citigroup", "Report Title": "EM Macro Pulse: Asian Central Bank Reserve Adequacy", "Author": "Dirk Willer", "Asset Class": "Asia EM FX", "Date": "2024-06-05", "Citations": 8, "Key Recommendation": "Long INR/USD NDF funded in CNH with Gamma Overlay"},
-            ],
-            columns=[
-                {"name": "Research House", "id": "Dealer"},
-                {"name": "Report Publication", "id": "Report Title"},
-                {"name": "Lead Strategist", "id": "Author"},
-                {"name": "Macro Domain", "id": "Asset Class"},
-                {"name": "Publication Date", "id": "Date"},
-                {"name": "Grounded Citations", "id": "Citations", "type": "numeric"},
-                {"name": "Consensus Recommendation", "id": "Key Recommendation"},
-            ],
-            style_table={"overflowX": "auto"},
-            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left', 'padding': '8px'},
-            style_data_conditional=[
-                {'if': {'filter_query': '{Dealer} contains "Goldman"'}, 'color': '#64b5f6', 'fontWeight': 'bold'},
-                {'if': {'filter_query': '{Dealer} contains "Morgan"'}, 'color': '#81c784', 'fontWeight': 'bold'},
-                {'if': {'filter_query': '{Dealer} contains "J.P."'}, 'color': '#ffb74d', 'fontWeight': 'bold'},
-            ],
-            page_size=10
-        )
+        html.H5("Recent Ingested Dealer Research Coverage & Citation Library", className="fw-bold mb-3", style={"color": "#f8fafc"}),
+        _render_live_coverage_table(),
     ])
+
+
+def _render_live_coverage_table():
+    """Render live indexed sidecar research coverage table without static mock rows (Zero-Mock)."""
+    docs = get_sidecar_store().list_documents()
+    if not docs:
+        return dbc.Alert(
+            "No ingested dealer research reports found in data/processed/. Run the Research Harvester to ingest documents.",
+            color="warning",
+            className="mb-3",
+        )
+    live_rows = [
+        {
+            "Dealer": d.get("source", "Unknown"),
+            "Report Title": d.get("doc_name", d.get("doc_id", "")),
+            "Publication Date": d.get("publication_date", "-"),
+            "Region": d.get("region", "-"),
+            "Macro Topic": d.get("topic", "-"),
+            "Chunks": int(d.get("chunks_count", 0)),
+            "Charts": int(d.get("charts_count", 0)),
+        }
+        for d in sorted(docs, key=lambda item: str(item.get("publication_date", "")), reverse=True)
+    ]
+    return dash_table.DataTable(
+        id="rag-live-coverage-table",
+        data=live_rows,
+        columns=[
+            {"name": "Research House", "id": "Dealer"},
+            {"name": "Report Publication", "id": "Report Title"},
+            {"name": "Publication Date", "id": "Publication Date"},
+            {"name": "Region", "id": "Region"},
+            {"name": "Macro Domain", "id": "Macro Topic"},
+            {"name": "Semantic Chunks", "id": "Chunks", "type": "numeric"},
+            {"name": "Extracted Charts", "id": "Charts", "type": "numeric"},
+        ],
+        style_table={"overflowX": "auto"},
+        style_header={"backgroundColor": "#1e293b", "color": "#f8fafc", "fontWeight": "bold", "border": "1px solid #334155"},
+        style_cell={"backgroundColor": "#0f172a", "color": "#e2e8f0", "textAlign": "left", "padding": "8px 10px", "whiteSpace": "normal", "height": "auto", "border": "1px solid #1e293b"},
+        style_data_conditional=[
+            {"if": {"filter_query": '{Dealer} contains "Goldman"'}, "color": "#64b5f6", "fontWeight": "bold"},
+            {"if": {"filter_query": '{Dealer} contains "Morgan"'}, "color": "#4ade80", "fontWeight": "bold"},
+            {"if": {"filter_query": '{Dealer} contains "J.P." || {Dealer} contains "JPM"'}, "color": "#fbbf24", "fontWeight": "bold"},
+            {"if": {"filter_query": '{Dealer} contains "Citi"'}, "color": "#38bdf8", "fontWeight": "bold"},
+        ],
+        page_size=10,
+    )
 
 
 @callback(
@@ -346,7 +368,15 @@ def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str
         pass
 
     try:
-        response = planner.execute_rag(query, top_sources=4, strategist_id=strategist_id)
+        eff_region = None if region_filter in (None, "", "All") else region_filter
+        eff_topic = None if topic_filter in (None, "", "All") else topic_filter
+        response = planner.execute_rag(
+            query,
+            top_sources=4,
+            strategist_id=strategist_id,
+            region=eff_region,
+            topic=eff_topic,
+        )
     except Exception as e:
         return dbc.Alert(f"RAG execution error: {e}", color="danger")
 
@@ -370,9 +400,9 @@ def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str
         card = dbc.Card([
             dbc.CardHeader([
                 html.Div([
-                    html.Span(f"[{cit.get('citation_id', 1)}] ", className="fw-bold text-primary fs-6"),
-                    html.Span(f"{cit.get('source')} ", className="fw-bold"),
-                    html.Small(f"({cit.get('publication_date')}, {cit.get('region')} / {cit.get('topic')})", className="text-muted"),
+                    html.Span(f"[{cit.get('citation_id', 1)}] ", className="fw-bold", style={"color": "#38bdf8"}),
+                    html.Span(f"{cit.get('source')} ", className="fw-bold", style={"color": "#f8fafc"}),
+                    html.Small(f"({cit.get('publication_date')}, {cit.get('region')} / {cit.get('topic')})", style={"color": "#94a3b8"}),
                 ], className="d-inline-block"),
                 html.Div([
                     dbc.Badge(f"Recency: {rec_mult}x", color="primary", className="me-1 small"),
@@ -381,9 +411,9 @@ def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str
                 ], className="float-end"),
             ], className="bg-transparent py-2"),
             dbc.CardBody([
-                html.P(cit.get("content", ""), className="small text-secondary mb-0 font-monospace", style={"whiteSpace": "pre-wrap", "maxHeight": "140px", "overflowY": "auto"}),
+                html.P(cit.get("content", ""), className="small mb-0 font-monospace", style={"color": "#e2e8f0", "whiteSpace": "pre-wrap", "maxHeight": "140px", "overflowY": "auto"}),
             ], className="py-2"),
-        ], className="mb-3 border-secondary border-opacity-25 shadow-sm")
+        ], id=f"rag-citation-{cit.get('citation_id', 1)}", className="mb-3 border-secondary border-opacity-25 shadow-sm", style={"backgroundColor": "#0f172a"})
         citation_cards.append(card)
 
     # Recommended Institutional Data Feeds from Catalog
@@ -447,7 +477,7 @@ def execute_rag_query(n_clicks, query, region_filter, topic_filter, halflife_str
         *catalog_section,
 
         # Citation Cards Accordion
-        html.H5("Grounded Research Citations & Source Evidence", className="fw-bold mb-3"),
+        html.H5("Grounded Research Citations & Source Evidence", className="fw-bold mb-3", style={"color": "#f8fafc"}),
         *citation_cards,
     ])
 
@@ -733,16 +763,17 @@ def _render_trade_blotter_view():
 
     return html.Div([
         html.Div([
-            html.H5("Unified DAO Quantitative Trade Blotter", className="fw-bold mb-1"),
-            html.P("Real-time mark-to-market performance of extracted sell-side trade ideas against curves loaded via src.data.dao.", className="text-muted small mb-3"),
+            html.H5("Unified DAO Quantitative Trade Blotter", className="fw-bold mb-1", style={"color": "#f8fafc"}),
+            html.P("Real-time mark-to-market performance of extracted sell-side trade ideas against curves loaded via src.data.dao.", className="small mb-3", style={"color": "#cbd5e1"}),
         ]),
 
-        PerspectiveDataTable(
+        dash_table.DataTable(
+            id="rag-trade-blotter-table",
             data=df.to_dict("records"),
             columns=[{"name": i, "id": i} for i in df.columns],
             style_table={"overflowX": "auto"},
-            style_cell={"padding": "12px", "fontSize": "13px", "textAlign": "left"},
-            style_header={"backgroundColor": "#1e293b", "color": "#f8fafc", "fontWeight": "bold"},
+            style_cell={"padding": "10px", "fontSize": "13px", "textAlign": "left", "whiteSpace": "normal", "height": "auto"},
+            style_header={"backgroundColor": "#1e293b", "color": "#f8fafc", "fontWeight": "bold", "border": "1px solid #334155"},
             style_data={"backgroundColor": "#0f172a", "color": "#e2e8f0", "border": "1px solid #334155"},
             style_data_conditional=[
                 {
@@ -825,13 +856,15 @@ def _render_macro_themes_view():
 
 @callback(
     Output("rag-query-input", "value"),
+    Output("rag-search-btn", "n_clicks"),
     Input({"type": "preset-query-btn", "index": ALL}, "n_clicks"),
+    State("rag-search-btn", "n_clicks"),
     prevent_initial_call=True
 )
-def handle_preset_query(n_clicks_list):
+def handle_preset_query(n_clicks_list, current_search_clicks):
     ctx = callback_context
     if not ctx.triggered or not any(n_clicks_list):
-        return no_update
+        return no_update, no_update
     import json
     prop_id = ctx.triggered[0]["prop_id"].split(".")[0]
     try:
@@ -844,10 +877,10 @@ def handle_preset_query(n_clicks_list):
             "China excess reserves and PBoC RRR policy outlook",
         ]
         if 0 <= idx < len(preset_queries):
-            return preset_queries[idx]
+            return preset_queries[idx], int(current_search_clicks or 0) + 1
     except Exception:
         pass
-    return no_update
+    return no_update, no_update
 
 
 # =============================================================================

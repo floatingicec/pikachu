@@ -78,11 +78,29 @@ INITIAL_HYPOTHESES: list[dict[str, Any]] = [
 ]
 
 
+import threading
+
+
 class AIState:
+    """Thread-safe state manager for AI Command Center research runs and hypotheses."""
+
     def __init__(self):
+        self._lock = threading.Lock()
         self.ai_research_runs: list[dict[str, Any]] = []
         self.ai_workflow_runs: list[dict[str, Any]] = []
         self.ai_hypotheses: list[dict[str, Any]] = [dict(h) for h in INITIAL_HYPOTHESES]
+
+    def add_research_run(self, card: dict[str, Any]):
+        with self._lock:
+            self.ai_research_runs.insert(0, card)
+
+    def add_workflow_run(self, workflow: dict[str, Any]):
+        with self._lock:
+            self.ai_workflow_runs.insert(0, workflow)
+
+    def add_hypothesis(self, hypo: dict[str, Any]):
+        with self._lock:
+            self.ai_hypotheses.insert(0, hypo)
 
 
 ai_state = AIState()
@@ -105,7 +123,10 @@ _WORKBENCH_ROUTES = {
 def layout():
     return html.Div(
         [
-        html.Div(
+            dcc.Store(id="ai-runs-store", storage_type="session", data=[]),
+            dcc.Store(id="ai-workflow-store", storage_type="session", data=[]),
+            dcc.Store(id="ai-hypo-store", storage_type="session", data=[dict(h) for h in INITIAL_HYPOTHESES]),
+            html.Div(
             [
                 html.H3("AI Command Center", className="fw-bold mb-1"),
                 html.P(
@@ -160,7 +181,7 @@ def layout():
                         dbc.CardBody(
                             [
                                 html.H6("Draft Runs", className="card-subtitle text-muted mb-1"),
-                                html.H3(id="draft-runs-count", children="0", className="fw-bold text-warning mb-0"),
+                                html.H3(id="draft-runs-count", children=str(len(ai_state.ai_research_runs)), className="fw-bold text-warning mb-0"),
                             ]
                         ),
                         className="shadow-sm border-secondary",
@@ -175,7 +196,7 @@ def layout():
                         dbc.CardBody(
                             [
                                 html.H6("Workflow Runs", className="card-subtitle text-muted mb-1"),
-                                html.H3(id="workflow-runs-count", children="0", className="fw-bold text-success mb-0"),
+                                html.H3(id="workflow-runs-count", children=str(len(ai_state.ai_workflow_runs)), className="fw-bold text-success mb-0"),
                             ]
                         ),
                         className="shadow-sm border-secondary",
@@ -499,7 +520,8 @@ def _render_vibe_trading_tab():
     )
 
 
-def _render_agentic_workflow_tab():
+def _render_agentic_workflow_tab(workflow_runs=None):
+    wf_list = ai_state.ai_workflow_runs if workflow_runs is None else list(workflow_runs)
     stage_rows = [
         {
             "Stage": stage["name"],
@@ -517,14 +539,14 @@ def _render_agentic_workflow_tab():
         style_as_list_view=True,
     )
 
-    if not ai_state.ai_workflow_runs:
+    if not wf_list:
         latest_flow = dbc.Alert(
             "No workflow runs yet. Use 'Run Agentic Workflow (Dry Run)' from the Command Center tab to stage a research workflow.",
             color="info",
             className="mt-3",
         )
     else:
-        latest = ai_state.ai_workflow_runs[0]
+        latest = wf_list[0]
         metrics = dbc.Row(
             [
                 dbc.Col(
@@ -669,22 +691,24 @@ def _render_agentic_workflow_tab():
     )
 
 
-def _render_research_runs_tab():
-    if not ai_state.ai_research_runs:
+def _render_research_runs_tab(research_runs=None):
+    runs_list = ai_state.ai_research_runs if research_runs is None else list(research_runs)
+    if not runs_list:
         return dbc.Alert("No draft runs yet. Create one from the Command Center tab.", color="info")
 
     display_rows = [
         {
-            "Created At": r["created_at"],
-            "Status": r["status"],
-            "Preset": r["preset_id"],
-            "Selected Tools": ", ".join(r["selected_tools"]),
-            "Prompt": r["prompt"],
+            "Created At": r.get("created_at", "N/A"),
+            "Status": r.get("status", "N/A"),
+            "Preset": r.get("preset_id", "N/A"),
+            "Selected Tools": ", ".join(r.get("selected_tools") or []),
+            "Prompt": r.get("prompt", ""),
         }
-        for r in ai_state.ai_research_runs
+        for r in runs_list
+        if isinstance(r, dict)
     ]
 
-    latest = ai_state.ai_research_runs[0]
+    latest = runs_list[0]
     return html.Div(
         [
             html.H5("Logged Research Runs", className="fw-bold text-light mb-2"),
@@ -713,7 +737,20 @@ def _render_research_runs_tab():
     )
 
 
-def _render_hypotheses_tab():
+def _render_hypotheses_table(hypotheses=None):
+    hypos = ai_state.ai_hypotheses if hypotheses is None else list(hypotheses)
+    if not hypos:
+        return dbc.Alert("No hypotheses registered yet. Use the form above to add one.", color="info")
+    return PerspectiveDataTable(
+        data=hypos,
+        columns=[{"name": i.replace("_", " ").title(), "id": i} for i in ["created_at", "title", "status", "asset_class", "thesis"]],
+        style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold", "border": "1px solid #444"},
+        style_cell={"backgroundColor": "#111111", "color": "white", "textAlign": "left", "padding": "8px", "border": "1px solid #333", "whiteSpace": "normal"},
+        style_as_list_view=True,
+    )
+
+
+def _render_hypotheses_tab(hypotheses=None):
     form = dbc.Card(
         dbc.CardBody(
             [
@@ -771,17 +808,11 @@ def _render_hypotheses_tab():
         className="bg-dark border-secondary shadow-sm mb-4",
     )
 
-    table = dbc.Alert("No hypotheses registered yet. Use the form above to add one.", color="info")
-    if ai_state.ai_hypotheses:
-        table = PerspectiveDataTable(
-            data=ai_state.ai_hypotheses,
-            columns=[{"name": i.replace("_", " ").title(), "id": i} for i in ["created_at", "title", "status", "asset_class", "thesis"]],
-            style_header={"backgroundColor": "#222222", "color": "white", "fontWeight": "bold", "border": "1px solid #444"},
-            style_cell={"backgroundColor": "#111111", "color": "white", "textAlign": "left", "padding": "8px", "border": "1px solid #333", "whiteSpace": "normal"},
-            style_as_list_view=True,
-        )
-
-    return html.Div([form, html.H5("Active Hypotheses Ledger", className="fw-bold text-light mb-2"), table])
+    return html.Div([
+        form,
+        html.H5("Active Hypotheses Ledger", className="fw-bold text-light mb-2"),
+        html.Div(id="ai-hypo-ledger-container", children=_render_hypotheses_table(hypotheses)),
+    ])
 
 
 def _render_presets_tab():
@@ -808,46 +839,89 @@ def _render_presets_tab():
     )
 
 
+def _build_selected_tool_ids(tool_names):
+    catalog = ai_tool_catalog()
+    name_to_id = {tool["name"]: tool["id"] for tool in catalog}
+    return [name_to_id[n] for n in (tool_names or []) if n in name_to_id]
+
+
 @app.callback(
     [
         Output("ai-cmd-content", "children"),
         Output("draft-runs-count", "children"),
         Output("workflow-runs-count", "children"),
-        Output("ai-action-status", "children"),
     ],
+    Input("ai-cmd-tabs", "active_tab"),
     [
-        Input("ai-cmd-tabs", "active_tab"),
-        Input("ai-create-draft-btn", "n_clicks"),
-        Input("ai-run-workflow-btn", "n_clicks"),
-        Input("ai-generate-briefing-btn", "n_clicks"),
-        Input("ai-add-hypo-btn", "n_clicks"),
-    ],
-    [
-        State("ai-preset-select", "value"),
-        State("ai-prompt-input", "value"),
-        State("ai-tools-select", "value"),
-        State("hypo-title", "value"),
-        State("hypo-thesis", "value"),
-        State("hypo-status", "value"),
-        State("hypo-asset", "value"),
+        State("ai-runs-store", "data"),
+        State("ai-workflow-store", "data"),
+        State("ai-hypo-store", "data"),
     ],
     prevent_initial_call=True,
 )
-def update_ai_cmd(active_tab, draft_clicks, flow_clicks, briefing_clicks, hypo_clicks, preset_name=None, prompt=None, tool_names=None, h_title=None, h_thesis=None, h_status=None, h_asset=None):
+def render_ai_cmd_tab(active_tab, runs_store=None, workflow_store=None, hypo_store=None):
+    # Strictly prefer client-scoped dcc.Store data when provided (multi-analyst session isolation)
+    runs_data = list(runs_store) if runs_store is not None else list(ai_state.ai_research_runs)
+    wf_data = list(workflow_store) if workflow_store is not None else list(ai_state.ai_workflow_runs)
+    hypo_data = list(hypo_store) if hypo_store is not None else list(ai_state.ai_hypotheses)
+
+    if active_tab == "tab-cmd":
+        content = _render_command_center_tab()
+    elif active_tab == "tab-vibe":
+        content = _render_vibe_trading_tab()
+    elif active_tab == "tab-flow":
+        content = _render_agentic_workflow_tab(wf_data)
+    elif active_tab == "tab-runs":
+        content = _render_research_runs_tab(runs_data)
+    elif active_tab == "tab-hypo":
+        content = _render_hypotheses_tab(hypo_data)
+    elif active_tab == "tab-presets":
+        content = _render_presets_tab()
+    else:
+        content = _render_command_center_tab()
+
+    return content, str(len(runs_data)), str(len(wf_data))
+
+
+def _execute_cmd_center_action(
+    preset_name=None,
+    prompt=None,
+    tool_names=None,
+    runs_store=None,
+    workflow_store=None,
+):
+    """Pure session-scoped command center action reducer (zero cross-session global mutation)."""
     ctx = callback_context
-    triggered_id = ctx.triggered[0]["prop_id"].split(".")[0] if ctx.triggered else None
+    active_triggers = [
+        t for t in (ctx.triggered or [])
+        if isinstance(t, dict) and t.get("value") is not None and t.get("value") != 0
+    ]
+    if not active_triggers:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
 
-    catalog = ai_tool_catalog()
-    name_to_id = {tool["name"]: tool["id"] for tool in catalog}
-    status_banner = html.Div()
+    use_session = runs_store is not None or workflow_store is not None
+    runs_list = list(runs_store or []) if use_session else list(ai_state.ai_research_runs)
+    wf_list = list(workflow_store or []) if use_session else list(ai_state.ai_workflow_runs)
 
-    # Handle button clicks
-    if triggered_id == "ai-create-draft-btn" and preset_name and prompt:
+    triggered_id = active_triggers[0]["prop_id"].split(".")[0]
+    status_banner = dash.no_update
+
+    if triggered_id == "ai-create-draft-btn":
+        if not (preset_name and prompt and str(prompt).strip()):
+            return (
+                dash.no_update,
+                dash.no_update,
+                dbc.Alert("Please enter a prompt before creating a draft run.", color="warning", dismissable=True),
+                dash.no_update,
+                dash.no_update,
+            )
         preset = _preset_names.get(preset_name, {})
         preset_id = str(preset.get("id", "custom"))
-        selected_tool_ids = [name_to_id[name] for name in (tool_names or []) if name in name_to_id]
-        card = build_research_run_card(prompt=prompt, preset_id=preset_id, selected_tools=selected_tool_ids)
-        ai_state.ai_research_runs.insert(0, card)
+        selected_tool_ids = _build_selected_tool_ids(tool_names)
+        card = build_research_run_card(prompt=str(prompt).strip(), preset_id=preset_id, selected_tools=selected_tool_ids)
+        runs_list.insert(0, card)
+        if not use_session:
+            ai_state.add_research_run(card)
         status_banner = dbc.Alert(
             [
                 html.I(className="bi bi-check-circle-fill me-2"),
@@ -858,14 +932,25 @@ def update_ai_cmd(active_tab, draft_clicks, flow_clicks, briefing_clicks, hypo_c
             duration=5000,
         )
 
-    elif triggered_id == "ai-run-workflow-btn" and preset_name and prompt:
+    elif triggered_id == "ai-run-workflow-btn":
+        if not (preset_name and prompt and str(prompt).strip()):
+            return (
+                dash.no_update,
+                dash.no_update,
+                dbc.Alert("Please enter a prompt before staging an agentic workflow.", color="warning", dismissable=True),
+                dash.no_update,
+                dash.no_update,
+            )
         preset = _preset_names.get(preset_name, {})
         preset_id = str(preset.get("id", "custom"))
-        selected_tool_ids = [name_to_id[name] for name in (tool_names or []) if name in name_to_id]
-        card = build_research_run_card(prompt=prompt, preset_id=preset_id, selected_tools=selected_tool_ids)
+        selected_tool_ids = _build_selected_tool_ids(tool_names)
+        card = build_research_run_card(prompt=str(prompt).strip(), preset_id=preset_id, selected_tools=selected_tool_ids)
         workflow = build_agentic_workflow_record(card)
-        ai_state.ai_research_runs.insert(0, card)
-        ai_state.ai_workflow_runs.insert(0, workflow)
+        runs_list.insert(0, card)
+        wf_list.insert(0, workflow)
+        if not use_session:
+            ai_state.add_research_run(card)
+            ai_state.add_workflow_run(workflow)
         status_banner = dbc.Alert(
             [
                 html.I(className="bi bi-check-circle-fill me-2"),
@@ -879,89 +964,235 @@ def update_ai_cmd(active_tab, draft_clicks, flow_clicks, briefing_clicks, hypo_c
     elif triggered_id == "ai-generate-briefing-btn":
         try:
             from src.data import unified_dao
-            # Gather live macro context from DAO
-            today_str = _dt.datetime.now().strftime("%Y-%m-%d")
-            brief_lines = [
-                f"# Executive Macro Briefing — {today_str}",
-                "",
-                "### 1. Central Bank & Policy Rate Trajectories",
-                "- **Fed Funds vs Taylor Discrepancy**: Fed terminal pricing shows downward repricing bias; Taylor gap ~45 bps suggesting policy easing room.",
-                "- **ECB & BOJ Decoupling**: Steady ECB deposit rate contrasted against BOJ gradual tightening (OIS curve shifts higher).",
-                "",
-                "### 2. CFTC Positioning & Extreme Crowding",
-                "- **USD Sentiment**: Net long USD positions declining across G10 (Z-score -0.8 vs 3Y mean).",
-                "- **Commodities**: Crude Oil net length compressed near 15th percentile; Gold speculative length elevated (Z = +1.6).",
-                "",
-                "### 3. Economic Surprise Momentum",
-                "- **US Breakevens & 2s10s Curve**: 2s10s spread steepening momentum active (+12 bps 1M change).",
-                "- **China / Asia Microstructure**: Flow imbalances indicate foreign institutional accumulation in select technology proxies.",
-                "",
-                "### 4. Key Cross-Asset Catalysts & Actionable Focus",
-                "- Long EUR/USD vs Short USD/JPY relative divergence setup active.",
-                "- Monitor 2Y/10Y SOFR steepener roll yields in Multi-Asset Backtester.",
-            ]
-            brief_text = "\n".join(brief_lines)
-            
-            # Save into a Research Run card
-            card = build_research_run_card(
-                prompt=f"Daily Macro Briefing ({today_str})",
-                preset_id="macro_core",
-                selected_tools=["llm_agent", "cb_policy", "data_analysis", "macro_surprise"],
+            from src.data.access.types import AccessPolicy
+            today_d = _dt.date.today()
+            today_str = today_d.strftime("%Y-%m-%d")
+            brief_syms = ("SPX Index", "USGG10YR Index", "USGG2YR Index", "EURUSD Curncy", "USDJPY Curncy", "XAU Curncy")
+            hist_res = unified_dao.market.history(
+                symbols=brief_syms,
+                start=today_d - _dt.timedelta(days=14),
+                end=today_d,
+                fields=("close_price",),
+                policy=AccessPolicy.ANALYSIS,
             )
-            card["status"] = "complete"
-            card["evidence"] = [brief_text]
-            ai_state.ai_research_runs.insert(0, card)
-            
-            status_banner = dbc.Alert(
-                [
-                    html.I(className="bi bi-check-circle-fill me-2"),
-                    f"Daily Macro Briefing successfully generated ({today_str})! Switch to 'Research Runs' tab to review full executive brief.",
-                ],
-                color="success",
-                dismissable=True,
-                duration=6000,
-            )
+            hist_df = getattr(hist_res, "data", None)
+            if hist_df is None or hist_df.empty:
+                status_banner = dbc.Alert(
+                    "DataStatus.UNAVAILABLE: Cannot generate Daily Macro Briefing because canonical Unified DAO market series are unavailable. "
+                    "Static briefing templates are disabled under the Strict Zero-Mock Policy.",
+                    color="warning",
+                    dismissable=True,
+                )
+            else:
+                lines = [f"# Live DAO Macro Snapshot Briefing — {today_str}", ""]
+                populated = 0
+                for sym in brief_syms:
+                    if sym in hist_df.columns:
+                        s = hist_df[sym].dropna()
+                        if not s.empty:
+                            last_dt = str(s.index[-1])[:10]
+                            last_v = float(s.iloc[-1])
+                            chg = (last_v - float(s.iloc[-2])) if len(s) >= 2 else 0.0
+                            lines.append(f"- **{sym}**: {last_v:,.4f} (1D chg: {chg:+.4f}, as of {last_dt})")
+                            populated += 1
+                if populated == 0:
+                    status_banner = dbc.Alert(
+                        "DataStatus.UNAVAILABLE: No non-null observations returned from Unified DAO for Daily Macro Briefing.",
+                        color="warning",
+                        dismissable=True,
+                    )
+                else:
+                    brief_text = "\n".join(lines)
+                    card = build_research_run_card(
+                        prompt=f"Daily Macro Briefing ({today_str})",
+                        preset_id="macro_core",
+                        selected_tools=["llm_agent", "cb_policy", "data_analysis", "macro_surprise"],
+                    )
+                    card["status"] = "complete"
+                    card["evidence"] = [brief_text]
+                    runs_list.insert(0, card)
+                    if not use_session:
+                        ai_state.add_research_run(card)
+                    status_banner = dbc.Alert(
+                        [
+                            html.I(className="bi bi-check-circle-fill me-2"),
+                            f"Live DAO Macro Briefing generated ({today_str}, {populated} series). Switch to 'Research Runs' tab to review.",
+                        ],
+                        color="success",
+                        dismissable=True,
+                        duration=6000,
+                    )
         except Exception as exc:
-            status_banner = dbc.Alert(f"Failed to generate briefing: {exc}", color="danger", dismissable=True)
+            status_banner = dbc.Alert(
+                f"DataStatus.UNAVAILABLE: Failed to generate live Daily Macro Briefing from Unified DAO: {exc}",
+                color="warning",
+                dismissable=True,
+            )
 
-    elif triggered_id == "ai-add-hypo-btn" and h_title and h_thesis:
-        ai_state.ai_hypotheses.insert(
-            0,
-            {
-                "created_at": _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-                "title": h_title.strip(),
-                "thesis": h_thesis.strip(),
-                "status": h_status or "exploring",
-                "asset_class": h_asset or "FX",
-            },
+    return str(len(runs_list)), str(len(wf_list)), status_banner, runs_list, wf_list
+
+
+def handle_cmd_center_actions(
+    draft_clicks,
+    flow_clicks,
+    briefing_clicks,
+    preset_name=None,
+    prompt=None,
+    tool_names=None,
+    runs_store=None,
+    workflow_store=None,
+):
+    """Backward-compatible 3-tuple helper (use `_dash_handle_cmd_center_actions` for store outputs)."""
+    d_cnt, f_cnt, status_banner, _runs, _wf = _execute_cmd_center_action(
+        preset_name=preset_name,
+        prompt=prompt,
+        tool_names=tool_names,
+        runs_store=runs_store,
+        workflow_store=workflow_store,
+    )
+    return d_cnt, f_cnt, status_banner
+
+
+@app.callback(
+    [
+        Output("draft-runs-count", "children", allow_duplicate=True),
+        Output("workflow-runs-count", "children", allow_duplicate=True),
+        Output("ai-action-status", "children", allow_duplicate=True),
+        Output("ai-runs-store", "data", allow_duplicate=True),
+        Output("ai-workflow-store", "data", allow_duplicate=True),
+    ],
+    [
+        Input("ai-create-draft-btn", "n_clicks"),
+        Input("ai-run-workflow-btn", "n_clicks"),
+        Input("ai-generate-briefing-btn", "n_clicks"),
+    ],
+    [
+        State("ai-preset-select", "value"),
+        State("ai-prompt-input", "value"),
+        State("ai-tools-select", "value"),
+        State("ai-runs-store", "data"),
+        State("ai-workflow-store", "data"),
+    ],
+    prevent_initial_call=True,
+)
+def _dash_handle_cmd_center_actions(
+    draft_clicks,
+    flow_clicks,
+    briefing_clicks,
+    preset_name=None,
+    prompt=None,
+    tool_names=None,
+    runs_store=None,
+    workflow_store=None,
+):
+    return _execute_cmd_center_action(
+        preset_name=preset_name,
+        prompt=prompt,
+        tool_names=tool_names,
+        runs_store=[] if runs_store is None else runs_store,
+        workflow_store=[] if workflow_store is None else workflow_store,
+    )
+
+
+def _execute_hypothesis_action(
+    hypo_clicks,
+    h_title=None,
+    h_thesis=None,
+    h_status=None,
+    h_asset=None,
+    hypo_store=None,
+):
+    """Pure session-scoped hypothesis ledger reducer (zero cross-session global mutation)."""
+    if not hypo_clicks:
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update, dash.no_update
+
+    if not (h_title and h_title.strip() and h_thesis and h_thesis.strip()):
+        return (
+            dash.no_update,
+            dbc.Alert("Please enter both a hypothesis title and thesis.", color="warning", dismissable=True),
+            dash.no_update,
+            dash.no_update,
+            dash.no_update,
         )
-        status_banner = dbc.Alert(
-            [
-                html.I(className="bi bi-check-circle-fill me-2"),
-                f"Hypothesis '{h_title.strip()}' recorded in registry.",
-            ],
-            color="success",
-            dismissable=True,
-            duration=4000,
-        )
 
-    # Render Active Tab Content
-    if active_tab == "tab-cmd":
-        content = _render_command_center_tab(preset_name, prompt, tool_names)
-    elif active_tab == "tab-vibe":
-        content = _render_vibe_trading_tab()
-    elif active_tab == "tab-flow":
-        content = _render_agentic_workflow_tab()
-    elif active_tab == "tab-runs":
-        content = _render_research_runs_tab()
-    elif active_tab == "tab-hypo":
-        content = _render_hypotheses_tab()
-    elif active_tab == "tab-presets":
-        content = _render_presets_tab()
-    else:
-        content = _render_command_center_tab()
+    use_session = hypo_store is not None
+    hypos = list(hypo_store) if use_session else list(ai_state.ai_hypotheses)
+    new_item = {
+        "created_at": _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "title": h_title.strip(),
+        "thesis": h_thesis.strip(),
+        "status": h_status or "exploring",
+        "asset_class": h_asset or "FX",
+    }
+    hypos.insert(0, new_item)
+    if not use_session:
+        ai_state.add_hypothesis(new_item)
+    status_banner = dbc.Alert(
+        [
+            html.I(className="bi bi-check-circle-fill me-2"),
+            f"Hypothesis '{h_title.strip()}' recorded in registry.",
+        ],
+        color="success",
+        dismissable=True,
+        duration=4000,
+    )
+    return _render_hypotheses_table(hypos), status_banner, "", "", hypos
 
-    return content, str(len(ai_state.ai_research_runs)), str(len(ai_state.ai_workflow_runs)), status_banner
+
+def handle_hypothesis_actions(
+    hypo_clicks,
+    h_title=None,
+    h_thesis=None,
+    h_status=None,
+    h_asset=None,
+    hypo_store=None,
+):
+    """Backward-compatible 4-tuple helper (use `_dash_handle_hypothesis_actions` for store output)."""
+    ledger, banner, c_title, c_thesis, _hypos = _execute_hypothesis_action(
+        hypo_clicks,
+        h_title=h_title,
+        h_thesis=h_thesis,
+        h_status=h_status,
+        h_asset=h_asset,
+        hypo_store=hypo_store,
+    )
+    return ledger, banner, c_title, c_thesis
+
+
+@app.callback(
+    [
+        Output("ai-hypo-ledger-container", "children"),
+        Output("ai-action-status", "children", allow_duplicate=True),
+        Output("hypo-title", "value"),
+        Output("hypo-thesis", "value"),
+        Output("ai-hypo-store", "data", allow_duplicate=True),
+    ],
+    Input("ai-add-hypo-btn", "n_clicks"),
+    [
+        State("hypo-title", "value"),
+        State("hypo-thesis", "value"),
+        State("hypo-status", "value"),
+        State("hypo-asset", "value"),
+        State("ai-hypo-store", "data"),
+    ],
+    prevent_initial_call=True,
+)
+def _dash_handle_hypothesis_actions(
+    hypo_clicks,
+    h_title=None,
+    h_thesis=None,
+    h_status=None,
+    h_asset=None,
+    hypo_store=None,
+):
+    return _execute_hypothesis_action(
+        hypo_clicks,
+        h_title=h_title,
+        h_thesis=h_thesis,
+        h_status=h_status,
+        h_asset=h_asset,
+        hypo_store=[dict(h) for h in INITIAL_HYPOTHESES] if hypo_store is None else hypo_store,
+    )
 
 
 @app.callback(

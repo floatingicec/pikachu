@@ -12,7 +12,6 @@ from typing import Any, Dict, List, Optional
 
 import dash
 from dash import html, dcc, dash_table, callback_context, ALL
-from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 
@@ -36,6 +35,31 @@ from src.core.llm_providers import PROVIDER_MODELS
 
 logger = logging.getLogger(__name__)
 
+_REDACTED_API_KEY = "[REDACTED]"
+
+
+def _redact_profile_for_ui(profile: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a shallow copy of profile with any non-empty api_key masked for browser DOM safety."""
+    sanitized = dict(profile)
+    if sanitized.get("api_key"):
+        sanitized["api_key"] = _REDACTED_API_KEY
+    return sanitized
+
+
+def _redact_profiles_for_ui(profiles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [_redact_profile_for_ui(p) for p in profiles if isinstance(p, dict)]
+
+
+def _restore_redacted_api_key(
+    profile_name: str, submitted_key: Optional[str], existing_profiles: List[Dict[str, Any]]
+) -> str:
+    """If the UI submitted '[REDACTED]', restore the stored secret for that profile name server-side."""
+    key_str = (submitted_key or "").strip()
+    if key_str == _REDACTED_API_KEY:
+        existing = next((p for p in existing_profiles if p.get("name") == profile_name), None)
+        return str(existing.get("api_key", "") or "") if existing else ""
+    return key_str
+
 
 def _extract_triggered_dict(ctx) -> dict:
     """Safely extract dict from pattern-matching callback triggered property."""
@@ -53,7 +77,9 @@ def _extract_triggered_dict(ctx) -> dict:
             if "value" not in t or (val is not None and val != 0 and not hasattr(val, "_mock_return_value")):
                 active_triggers.append(t)
     
-    target_trigger = active_triggers[0] if active_triggers else (ctx.triggered[0] if isinstance(ctx.triggered[0], dict) else {})
+    if not active_triggers:
+        return {}
+    target_trigger = active_triggers[0]
     prop_id = target_trigger.get("prop_id", "")
     
     if ".n_clicks" in prop_id:
@@ -123,7 +149,7 @@ def _render_profile_card(p: Dict[str, Any]) -> dbc.Card:
             dbc.Row([
                 dbc.Col([
                     html.Div([
-                        html.H5(name, className="text-light font-weight-bold d-inline me-2"),
+                        html.H5(name, className="fw-bold d-inline me-2", style={"color": "#f8fafc"}),
                         dbc.Badge(provider.upper(), style={"backgroundColor": badge_color, "color": "white"}, className="me-2"),
                         dbc.Badge("⭐ ACTIVE", color="success", className="me-2") if is_default else (
                             dbc.Badge("🛡️ BACKUP", color="info", className="me-2") if is_backup else (
@@ -265,6 +291,7 @@ def layout():
                     options=[{"label": "All Providers", "value": "all"}] + [{"label": p.upper(), "value": p} for p in providers_list],
                     value="all",
                     className="mb-3",
+                    style={"minWidth": "160px"},
                 ),
             ], md=3),
             dbc.Col([
@@ -278,7 +305,7 @@ def layout():
     editor_content = html.Div([
         dbc.Card(
             dbc.CardBody([
-                html.H5("Configure LLM Profile", className="text-light mb-3"),
+                html.H5("Configure LLM Profile", className="fw-bold mb-3", style={"color": "#f8fafc"}),
                 dbc.Row([
                     dbc.Col([
                         html.Label("⚡ Quick Fill from Preset Template", className="small text-muted"),
@@ -379,16 +406,18 @@ def layout():
     diagnostics_content = html.Div([
         dbc.Card(
             dbc.CardBody([
-                html.H5("Environment API Key Status", className="text-light mb-3"),
-                html.P("These environment variables are read automatically when a profile does not provide a custom API key.", className="text-muted small mb-3"),
-                PerspectiveDataTable(
+                html.H5("Environment API Key Status", className="fw-bold mb-2", style={"color": "#f8fafc"}),
+                html.P("These environment variables are read automatically when a profile does not provide a custom API key.", className="small mb-3", style={"color": "#cbd5e1"}),
+                dash_table.DataTable(
+                    id="llm-env-keys-table",
                     data=env_table_data,
                     columns=[{"name": c, "id": c} for c in ["Provider", "Env Variable", "Status", "Key Preview", "Documentation"]],
-                    style_header={"backgroundColor": "#222", "color": "white", "fontWeight": "bold"},
-                    style_cell={"backgroundColor": "#111", "color": "white", "textAlign": "left", "padding": "10px"},
+                    style_table={"overflowX": "auto"},
+                    style_header={"backgroundColor": "#1e293b", "color": "#f8fafc", "fontWeight": "bold", "border": "1px solid #334155"},
+                    style_cell={"backgroundColor": "#0f172a", "color": "#e2e8f0", "textAlign": "left", "padding": "10px", "whiteSpace": "normal", "height": "auto", "border": "1px solid #1e293b"},
                     style_data_conditional=[
-                        {"if": {"filter_query": '{Status} eq "Configured"', "column_id": "Status"}, "color": "#10a37f", "fontWeight": "bold"},
-                        {"if": {"filter_query": '{Status} eq "Missing"', "column_id": "Status"}, "color": "#ef4444"},
+                        {"if": {"filter_query": '{Status} eq "Configured"', "column_id": "Status"}, "color": "#4ade80", "fontWeight": "bold"},
+                        {"if": {"filter_query": '{Status} eq "Missing"', "column_id": "Status"}, "color": "#f87171", "fontWeight": "bold"},
                     ],
                 ),
             ]),
@@ -398,8 +427,8 @@ def layout():
         dbc.Card(
             dbc.CardBody([
                 html.Div([
-                    html.H5("Batch Health & Latency Probe", className="text-light mb-1"),
-                    html.P("Send a test ping across all configured profiles to evaluate connectivity, tool calling, and latency.", className="text-muted small mb-3"),
+                    html.H5("Batch Health & Latency Probe", className="fw-bold mb-1", style={"color": "#f8fafc"}),
+                    html.P("Send a test ping across all configured profiles to evaluate connectivity, tool calling, and latency.", className="small mb-3", style={"color": "#cbd5e1"}),
                     dbc.Button("🚀 Run Full Profile Health Check", id="btn-run-all-probes", color="primary", className="mb-3"),
                 ]),
                 dcc.Loading(html.Div(id="llm-batch-probe-results")),
@@ -413,11 +442,11 @@ def layout():
     raw_json_content = html.Div([
         dbc.Card(
             dbc.CardBody([
-                html.H5("Direct JSON Profile Configuration", className="text-light mb-2"),
-                html.P("View or update the underlying config/llm_profiles.json directly.", className="text-muted small mb-3"),
+                html.H5("Direct JSON Profile Configuration", className="fw-bold mb-2", style={"color": "#f8fafc"}),
+                html.P("View or update the underlying config/llm_profiles.json directly.", className="small mb-3", style={"color": "#cbd5e1"}),
                 dbc.Textarea(
                     id="llm-raw-json-area",
-                    value=json.dumps(profiles, indent=2, ensure_ascii=False),
+                    value=json.dumps(_redact_profiles_for_ui(profiles), indent=2, ensure_ascii=False),
                     style={"height": "400px", "fontFamily": "monospace", "backgroundColor": "#111", "color": "#00d2ff"},
                     className="mb-3",
                 ),
@@ -435,8 +464,8 @@ def layout():
 
     return html.Div([
         html.Div([
-            html.H3("⚙️ LLM Profile Manager & Model Gateways", className="text-light font-weight-bold"),
-            html.P("Configure, test, and manage multi-provider LLM models, API gateways, local Ollama nodes, and fallback chains.", className="text-muted"),
+            html.H3("⚙️ LLM Profile Manager & Model Gateways", className="fw-bold mb-1", style={"color": "#f8fafc"}),
+            html.P("Configure, test, and manage multi-provider LLM models, API gateways, local Ollama nodes, and fallback chains.", style={"color": "#cbd5e1"}),
         ], className="mb-4"),
         kpi_cards,
         dbc.Tabs([
@@ -450,7 +479,7 @@ def layout():
         html.Div(diagnostics_content, id="llm-tab-diag-pane", style={"display": "none"}),
         html.Div(raw_json_content, id="llm-tab-json-pane", style={"display": "none"}),
         dcc.Store(id="llm-profile-store-refresh-trigger", data=0),
-    ])
+    ], className="pb-5")
 
 
 @app.callback(
@@ -564,9 +593,6 @@ def populate_form(preset_name, clear_clicks, goto_create_clicks, edit_clicks):
             if "value" not in t or (val is not None and val != 0 and not hasattr(val, "_mock_return_value")):
                 active_triggers.append(t)
 
-    if not active_triggers and ctx.triggered:
-        active_triggers = [t for t in ctx.triggered if isinstance(t, dict)]
-
     if not active_triggers:
         return (dash.no_update,) * 13
 
@@ -589,7 +615,7 @@ def populate_form(preset_name, clear_clicks, goto_create_clicks, edit_clicks):
                 str(p.get("provider", "openai")).lower().strip(),
                 p.get("model", ""),
                 p.get("base_url", ""),
-                p.get("api_key", ""),
+                _REDACTED_API_KEY if p.get("api_key") else "",
                 float(p.get("temperature", 0.3)),
                 int(p.get("max_tokens", 2048)),
                 _format_list(p.get("fallbacks", [])),
@@ -613,7 +639,7 @@ def populate_form(preset_name, clear_clicks, goto_create_clicks, edit_clicks):
                     str(p.get("provider", "openai")).lower().strip(),
                     p.get("model", ""),
                     p.get("base_url", ""),
-                    p.get("api_key", ""),
+                    _REDACTED_API_KEY if p.get("api_key") else "",
                     float(p.get("temperature", 0.3)),
                     int(p.get("max_tokens", 2048)),
                     _format_list(p.get("fallbacks", [])),
@@ -708,7 +734,7 @@ def handle_profile_actions(
             "provider": provider or "openai",
             "model": (model or "").strip() or PROVIDER_MODELS.get(provider, [""])[0],
             "base_url": (base_url or "").strip(),
-            "api_key": (api_key or "").strip(),
+            "api_key": _restore_redacted_api_key(name.strip(), api_key, profiles),
             "temperature": float(temp or 0.3),
             "max_tokens": int(max_tokens or 2048),
             "agent_mode": True,
@@ -739,12 +765,13 @@ def handle_profile_actions(
 
     # 2. Form Ping Test
     if "btn-form-ping" in prop_id:
+        existing_profiles = load_profiles()
         probe_profile = {
             "name": name or "Probe",
             "provider": provider or "openai",
             "model": (model or "").strip() or PROVIDER_MODELS.get(provider, [""])[0],
             "base_url": (base_url or "").strip(),
-            "api_key": (api_key or "").strip(),
+            "api_key": _restore_redacted_api_key((name or "").strip(), api_key, existing_profiles),
             "temperature": float(temp or 0.3),
             "max_tokens": int(max_tokens or 2048),
         }
@@ -765,12 +792,13 @@ def handle_profile_actions(
 
     # 3. Form Discover Models
     if "btn-form-discover" in prop_id:
+        existing_profiles = load_profiles()
         probe_profile = {
             "name": name or "Probe",
             "provider": provider or "openai",
             "model": model or "",
             "base_url": (base_url or "").strip(),
-            "api_key": (api_key or "").strip(),
+            "api_key": _restore_redacted_api_key((name or "").strip(), api_key, existing_profiles),
         }
         res = discover_models_for_profile(probe_profile)
         if res.get("success"):
@@ -856,14 +884,16 @@ def run_batch_probes(n_clicks):
             "Diagnostics / Output": res.get("response") if res.get("success") else res.get("error", "Failed"),
         })
 
-    return PerspectiveDataTable(
+    return dash_table.DataTable(
+        id="llm-batch-probe-table",
         data=results,
         columns=[{"name": c, "id": c} for c in ["Profile", "Provider", "Model", "Status", "Latency (ms)", "Diagnostics / Output"]],
-        style_header={"backgroundColor": "#222", "color": "white", "fontWeight": "bold"},
-        style_cell={"backgroundColor": "#111", "color": "white", "textAlign": "left", "padding": "10px"},
+        style_table={"overflowX": "auto"},
+        style_header={"backgroundColor": "#1e293b", "color": "#f8fafc", "fontWeight": "bold", "border": "1px solid #334155"},
+        style_cell={"backgroundColor": "#0f172a", "color": "#e2e8f0", "textAlign": "left", "padding": "10px", "whiteSpace": "normal", "height": "auto", "border": "1px solid #1e293b"},
         style_data_conditional=[
-            {"if": {"filter_query": '{Status} eq "Operational"', "column_id": "Status"}, "color": "#10a37f", "fontWeight": "bold"},
-            {"if": {"filter_query": '{Status} eq "Failed"', "column_id": "Status"}, "color": "#ef4444", "fontWeight": "bold"},
+            {"if": {"filter_query": '{Status} eq "Operational"', "column_id": "Status"}, "color": "#4ade80", "fontWeight": "bold"},
+            {"if": {"filter_query": '{Status} eq "Failed"', "column_id": "Status"}, "color": "#f87171", "fontWeight": "bold"},
         ],
     )
 
@@ -893,17 +923,25 @@ def handle_raw_json_actions(save_clicks, reload_clicks, reset_clicks, raw_text):
             parsed = json.loads(raw_text)
             if not isinstance(parsed, list):
                 return dash.no_update, dbc.Alert("JSON must be an array of profile objects.", color="danger")
+            existing_profiles = load_profiles()
+            for item in parsed:
+                if isinstance(item, dict):
+                    item["api_key"] = _restore_redacted_api_key(
+                        str(item.get("name", "")),
+                        item.get("api_key"),
+                        existing_profiles,
+                    )
             save_profiles(parsed)
-            return json.dumps(parsed, indent=2, ensure_ascii=False), dbc.Alert("✅ Raw JSON profiles saved to disk.", color="success")
+            return json.dumps(_redact_profiles_for_ui(parsed), indent=2, ensure_ascii=False), dbc.Alert("✅ Raw JSON profiles saved to disk.", color="success")
         except Exception as exc:
             return dash.no_update, dbc.Alert(f"Invalid JSON: {exc}", color="danger")
 
     if "btn-reload-raw-json" in prop_id:
         profiles = load_profiles()
-        return json.dumps(profiles, indent=2, ensure_ascii=False), dbc.Alert("🔄 Reloaded profiles from disk.", color="info")
+        return json.dumps(_redact_profiles_for_ui(profiles), indent=2, ensure_ascii=False), dbc.Alert("🔄 Reloaded profiles from disk.", color="info")
 
     if "btn-reset-factory-profiles" in prop_id:
         save_profiles(DEFAULT_PRESET_PROFILES)
-        return json.dumps(DEFAULT_PRESET_PROFILES, indent=2, ensure_ascii=False), dbc.Alert("⚠️ Reset all profiles to factory defaults.", color="warning")
+        return json.dumps(_redact_profiles_for_ui(DEFAULT_PRESET_PROFILES), indent=2, ensure_ascii=False), dbc.Alert("⚠️ Reset all profiles to factory defaults.", color="warning")
 
     return dash.no_update, dash.no_update

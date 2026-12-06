@@ -12,21 +12,148 @@ import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 
 from src.data import dao, unified_dao
+from src.data.access.types import AccessPolicy, DataStatus
 from src.analytics.engines.chronos_bolt_engine import ChronosBoltEngine
 from src.pricing.stats_forecast_engine import StatsForecastEngine
 
+KRONOS_TICKER_OPTIONS = [
+    {"label": "EURUSD Curncy (EUR/USD Spot)", "value": "EURUSD Curncy"},
+    {"label": "USDJPY Curncy (USD/JPY Spot)", "value": "USDJPY Curncy"},
+    {"label": "GBPUSD Curncy (GBP/USD Spot)", "value": "GBPUSD Curncy"},
+    {"label": "USDCNH Curncy (USD/CNH Offshore)", "value": "USDCNH Curncy"},
+    {"label": "SPX Index (S&P 500)", "value": "SPX Index"},
+    {"label": "NDX Index (Nasdaq 100)", "value": "NDX Index"},
+    {"label": "VIX Index (CBOE Volatility)", "value": "VIX Index"},
+    {"label": "USGG10YR Index (US 10Y Treasury Yield)", "value": "USGG10YR Index"},
+    {"label": "USGG2YR Index (US 2Y Treasury Yield)", "value": "USGG2YR Index"},
+    {"label": "USGGBE10 Index (US 10Y Breakeven)", "value": "USGGBE10 Index"},
+    {"label": "SPY US Equity (SPDR S&P 500 ETF)", "value": "SPY US Equity"},
+    {"label": "AAPL US Equity (Apple Inc.)", "value": "AAPL US Equity"},
+    {"label": "NVDA US Equity (NVIDIA Corp.)", "value": "NVDA US Equity"},
+    {"label": "MSFT US Equity (Microsoft Corp.)", "value": "MSFT US Equity"},
+    {"label": "XAU Curncy (Gold Spot)", "value": "XAU Curncy"},
+    {"label": "CL1 Comdty (WTI Crude Front)", "value": "CL1 Comdty"},
+]
+
+_KRONOS_ALIAS_MAP = {
+    "SPY": ("SPY US Equity", "SPX Index"),
+    "SPX": ("SPX Index",),
+    "NDX": ("NDX Index",),
+    "AAPL": ("AAPL US Equity",),
+    "NVDA": ("NVDA US Equity",),
+    "MSFT": ("MSFT US Equity",),
+    "EURUSD": ("EURUSD Curncy",),
+    "USDJPY": ("USDJPY Curncy",),
+    "GBPUSD": ("GBPUSD Curncy",),
+    "USDCNH": ("USDCNH Curncy",),
+    "USGG10YR": ("USGG10YR Index",),
+    "USGG2YR": ("USGG2YR Index",),
+    "US10Y": ("USGG10YR Index",),
+    "US2Y": ("USGG2YR Index",),
+    "VIX": ("VIX Index",),
+    "XAU": ("XAU Curncy",),
+}
+
+
+def _resolve_kronos_candidates(raw_ticker: str) -> list[str]:
+    clean = (raw_ticker or "").strip()
+    if not clean:
+        return []
+    upper = clean.upper()
+    cands: list[str] = []
+    try:
+        resolved = unified_dao.reference.resolve_canonical(clean)
+        if resolved and resolved not in cands:
+            cands.append(resolved)
+    except Exception:
+        pass
+    if upper in _KRONOS_ALIAS_MAP:
+        for alt in _KRONOS_ALIAS_MAP[upper]:
+            if alt not in cands:
+                cands.append(alt)
+    if clean not in cands:
+        cands.append(clean)
+    if " " not in clean and len(clean) <= 8 and clean.isalnum():
+        for suffix in (" US Equity", " Index", " Curncy"):
+            s = f"{upper}{suffix}"
+            if s not in cands:
+                cands.append(s)
+    return cands
+
+
+def _extract_ohlcv_df(res, sym: str) -> pd.DataFrame:
+    """Normalize MultiIndex, flat-wide, or long-form DAO DataResult into OHLCV DataFrame."""
+    if res is None:
+        return pd.DataFrame()
+    raw = getattr(res, "data", res) if not isinstance(res, pd.DataFrame) else res
+    if raw is None or not isinstance(raw, pd.DataFrame) or raw.empty:
+        return pd.DataFrame()
+
+    df = raw.copy()
+    # MultiIndex columns: (symbol, field)
+    if isinstance(df.columns, pd.MultiIndex):
+        lvl0 = df.columns.get_level_values(0).unique().tolist()
+        pick = sym if sym in lvl0 else lvl0[0]
+        df = df[pick].copy()
+
+    # Long form with symbol/trade_date
+    if "symbol" in df.columns and "trade_date" in df.columns:
+        sub = df[df["symbol"].astype(str) == sym]
+        df = (sub if not sub.empty else df).copy()
+
+    rename_map = {
+        "trade_date": "datetime",
+        "open_price": "open",
+        "high_price": "high",
+        "low_price": "low",
+        "close_price": "close",
+    }
+    df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
+
+    if "datetime" not in df.columns:
+        dt_vals = pd.to_datetime(df.index)
+        df = df.reset_index(drop=True)
+        df["datetime"] = dt_vals
+    else:
+        df = df.reset_index(drop=True)
+        df["datetime"] = pd.to_datetime(df["datetime"])
+
+    # Handle single wide column named after symbol or close
+    if "close" not in df.columns:
+        for col in (sym, "close_price", "Close", "PX_LAST"):
+            if col in df.columns:
+                df["close"] = df[col]
+                break
+        if "close" not in df.columns:
+            num_cols = [c for c in df.columns if c != "datetime" and pd.api.types.is_numeric_dtype(df[c])]
+            if num_cols:
+                df["close"] = df[num_cols[0]]
+
+    if "close" not in df.columns:
+        return pd.DataFrame()
+
+    df["close"] = pd.to_numeric(df["close"], errors="coerce")
+    df = df.dropna(subset=["datetime", "close"]).sort_values("datetime")
+    for col in ("open", "high", "low"):
+        if col not in df.columns:
+            df[col] = df["close"]
+        else:
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(df["close"])
+    return df[["datetime", "open", "high", "low", "close"]].drop_duplicates(subset=["datetime"], keep="last").reset_index(drop=True)
+
 
 def _safe_data(res):
-    if hasattr(res, 'require_usable'):
-        return res.require_usable()
-    if hasattr(res, 'data') and res.data is not None:
-        return res.data
+    if res is None:
+        return pd.DataFrame()
+    data = getattr(res, "data", None)
+    if data is not None and isinstance(data, pd.DataFrame) and not data.empty:
+        return data
     return pd.DataFrame()
 
 
@@ -68,8 +195,22 @@ def layout():
             dbc.Row([
                 dbc.Col([
                     html.Label('Ticker Symbol', className='fw-bold'),
-                    dbc.Input(id='kronos-ticker', type='text', value='EURUSD Curncy', placeholder='e.g. EURUSD Curncy'),
-                    html.Small('Canonical ticker in daily_data database (e.g. EURUSD Curncy, USGG10YR Index)', className='text-muted'),
+                    dcc.Dropdown(
+                        id='kronos-ticker',
+                        options=KRONOS_TICKER_OPTIONS,
+                        value='EURUSD Curncy',
+                        clearable=False,
+                        className='text-dark',
+                    ),
+                    dbc.Input(
+                        id='kronos-custom-ticker',
+                        type='text',
+                        value='',
+                        placeholder='Optional custom alias (e.g. SPY, AAPL, NVDA)',
+                        size='sm',
+                        className='mt-2',
+                    ),
+                    html.Small('Resolves canonical UnifiedDAO tickers and common desk aliases via BACKTEST snapshot access.', className='text-muted d-block mt-1'),
                     html.Label('Forecasting Engine', className='mt-3 fw-bold'),
                     dbc.Select(id='kronos-engine-type', options=ENGINE_OPTIONS, value='chronos-bolt'),
                     html.Label('Model / Variant', className='mt-3 fw-bold'),
@@ -108,53 +249,78 @@ def update_model_options(engine_type):
 @callback(
     Output('kronos-output-container', 'children'),
     Input('generate-kronos-btn', 'n_clicks'),
-    State('kronos-ticker', 'value'),
+    Input('kronos-ticker', 'value'),
     State('kronos-engine-type', 'value'),
     State('kronos-model', 'value'),
     State('kronos-lookback', 'value'),
     State('kronos-predict', 'value'),
     State('kronos-temp', 'value'),
     State('kronos-samples', 'value'),
-    prevent_initial_call=True
+    State('kronos-custom-ticker', 'value'),
+    prevent_initial_call=False
 )
-def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict_days, temperature, samples):
-    if not ticker:
-        return html.Div('Please enter a ticker symbol.', className='text-warning')
+def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict_days, temperature, samples, custom_ticker=None):
+    raw_ticker = (custom_ticker or "").strip() or (ticker or "").strip()
+    if not raw_ticker:
+        return html.Div('Please select or enter a ticker symbol.', className='text-warning')
+
+    engine_type = engine_type or 'chronos-bolt'
+    model_name = model_name or 'bolt-tiny'
+    lookback = int(lookback or 250)
+    predict_days = int(predict_days or 15)
+    temperature = float(temperature or 1.0)
+    samples = int(samples or 3)
 
     try:
-        # 1. Fetch data from DAO
+        # 1. Resolve canonical aliases and fetch data from UnifiedDAO via BACKTEST policy
         start_dt = date.today() - timedelta(days=(lookback + 60) * 2)
         df = pd.DataFrame()
-        try:
-            res = unified_dao.market.history(
-                symbols=(ticker,),
-                start=start_dt,
-                end=date.today(),
-                fields=('open_price', 'high_price', 'low_price', 'close_price'),
-            )
-            df = _safe_data(res)
-        except Exception:
-            df = pd.DataFrame()
+        resolved_sym = raw_ticker
+        data_status_str = DataStatus.UNAVAILABLE.value
+        cutoff_utc = datetime.now(timezone.utc)
+        for cand in _resolve_kronos_candidates(raw_ticker):
+            try:
+                try:
+                    res = unified_dao.market.history(
+                        symbols=(cand,),
+                        start=start_dt,
+                        end=date.today(),
+                        fields=('open_price', 'high_price', 'low_price', 'close_price'),
+                        policy=AccessPolicy.BACKTEST,
+                        knowledge_cutoff=cutoff_utc,
+                    )
+                except TypeError:
+                    res = unified_dao.market.history(
+                        symbols=(cand,),
+                        start=start_dt,
+                        end=date.today(),
+                        fields=('open_price', 'high_price', 'low_price', 'close_price'),
+                        policy=AccessPolicy.BACKTEST,
+                    )
+                status_val = getattr(res, 'status', None)
+                status_name = str(getattr(status_val, 'value', status_val)).upper()
+                if status_name in ('UNAVAILABLE', 'INVALID'):
+                    continue
+                parsed = _extract_ohlcv_df(res, cand)
+                if not parsed.empty:
+                    df = parsed.tail(lookback + 60).reset_index(drop=True)
+                    resolved_sym = cand
+                    data_status_str = status_name
+                    break
+            except Exception:
+                continue
 
-        if df is None or df.empty or 'close_price' not in df.columns:
-            empty_fig = go.Figure().update_layout(template='plotly_dark', title=f"No Data Available for {ticker}")
+        if df is None or df.empty or 'close' not in df.columns:
+            empty_fig = go.Figure().update_layout(template='plotly_dark', title=f"No Data Available for {raw_ticker}")
             alert = dbc.Alert(
-                f"DataStatus.UNAVAILABLE: Historical market data for '{ticker}' is unpopulated or missing in Unified DAO. "
-                "Please trigger data ingestion before running Kronos AI forecasting.",
+                f"DataStatus.UNAVAILABLE: Historical market data for '{raw_ticker}' is unpopulated or missing in Unified DAO. "
+                "Select a canonical ticker from the dropdown or trigger data ingestion before forecasting.",
                 color="warning",
                 className="my-3"
             )
             return html.Div([alert, dcc.Graph(figure=empty_fig)])
-        else:
-            df = df.sort_values('trade_date', ascending=False).head(lookback + 60)
-            df = df.rename(columns={
-                'trade_date': 'datetime',
-                'open_price': 'open',
-                'high_price': 'high',
-                'low_price': 'low',
-                'close_price': 'close'
-            })
-            df = df.sort_values('datetime').reset_index(drop=True)
+
+        display_ticker = f"{raw_ticker} → {resolved_sym}" if resolved_sym != raw_ticker else resolved_sym
 
         # 2. Execute selected forecasting engine
         forecast_result = None
@@ -184,10 +350,13 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
             hist_sub = df.tail(lookback).copy()
             if 'datetime' in hist_sub.columns:
                 hist_sub = hist_sub.set_index('datetime')
-            last_p = float(hist_sub['close'].iloc[-1])
-            fc_dates = pd.date_range(start=hist_sub.index[-1] + pd.Timedelta(days=1), periods=predict_days, freq='B')
-            daily_vol = float(hist_sub['close'].pct_change().std()) or 0.005
-            drift = float(hist_sub['close'].pct_change().mean()) or 0.0001
+            last_p = float(hist_sub['close'].iloc[-1]) if not hist_sub.empty and 'close' in hist_sub.columns else 100.0
+            fc_dates = pd.date_range(start=hist_sub.index[-1] + pd.Timedelta(days=1) if not hist_sub.empty else date.today(), periods=predict_days, freq='B')
+            pct_chg = hist_sub['close'].pct_change().dropna() if 'close' in hist_sub.columns else pd.Series(dtype=float)
+            daily_vol_val = float(pct_chg.std()) if len(pct_chg) > 1 else 0.005
+            daily_vol = daily_vol_val if np.isfinite(daily_vol_val) and daily_vol_val > 0 else 0.005
+            drift_val = float(pct_chg.mean()) if len(pct_chg) > 0 else 0.0001
+            drift = drift_val if np.isfinite(drift_val) else 0.0001
             t_steps = np.arange(1, predict_days + 1)
             mean_path = last_p * np.exp((drift - 0.5 * daily_vol**2) * t_steps)
             q10 = mean_path * np.exp(-1.28 * daily_vol * np.sqrt(t_steps))
@@ -211,11 +380,14 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
                 'forecast_target': float(mean_path[-1])
             }
 
-        hist_df = forecast_result['historical_df']
-        pred_df = forecast_result['forecast_df']
-        last_price = forecast_result['last_price']
-        target_price = forecast_result['forecast_target']
-        ret_pct = (target_price - last_price) / last_price * 100.0
+        hist_df = forecast_result.get('historical_df', pd.DataFrame())
+        pred_df = forecast_result.get('forecast_df', pd.DataFrame())
+        last_price = float(forecast_result.get('last_price', 1.0))
+        target_price = float(forecast_result.get('forecast_target', last_price))
+        if not np.isfinite(target_price) or not np.isfinite(last_price) or last_price == 0:
+            ret_pct = 0.0
+        else:
+            ret_pct = (target_price - last_price) / last_price * 100.0
 
         # 3. Build Plotly chart
         fig = go.Figure()
@@ -287,7 +459,7 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
         ))
 
         fig.update_layout(
-            title=dict(text=f'<b>{ticker}</b> — {predict_days}-Day Forecast ({engine_type}: {model_name})', font=dict(size=18)),
+            title=dict(text=f'<b>{display_ticker}</b> — {predict_days}-Day Forecast ({engine_type}: {model_name})', font=dict(size=18)),
             yaxis_title='Price',
             xaxis_title='Date',
             height=580,
@@ -334,7 +506,14 @@ def run_ai_forecast(n_clicks, ticker, engine_type, model_name, lookback, predict
             style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}
         )
 
+        status_note = dbc.Alert(
+            f"Canonical DAO Series: {display_ticker} ({len(df)} bars, last={visible_hist.index[-1].strftime('%Y-%m-%d') if hasattr(visible_hist.index[-1], 'strftime') else visible_hist.index[-1]}, Status={data_status_str}).",
+            color="info" if data_status_str == "VALID" else "secondary",
+            className="mb-3 py-2 small",
+        )
+
         return html.Div([
+            status_note,
             metrics,
             dcc.Graph(figure=fig),
             html.Details([

@@ -25,7 +25,8 @@ def _curve_unavailable_alert(exc):
 
 engine = CurveBrowserEngine()
 
-def _benchmark_snapshot(curve_key="USD-SOFR", date_str="2024-06-28"):
+def _benchmark_snapshot(curve_key="USD-SOFR", date_str: str | None = None):
+    date_str = date_str or date.today().isoformat()
     tenors = {
         "1M": 0.0533, "3M": 0.0534, "6M": 0.0525, "1Y": 0.0505,
         "2Y": 0.0465, "3Y": 0.0440, "5Y": 0.0425, "7Y": 0.0423,
@@ -39,13 +40,72 @@ def _benchmark_snapshot(curve_key="USD-SOFR", date_str="2024-06-28"):
         "tenor_rates": tenors
     }
 
+def _default_curve_and_date() -> tuple[str, str]:
+    """Resolve best available curve key and its most recent snapshot date cleanly."""
+    try:
+        keys = engine.load_curve_keys()
+        if keys:
+            key_names = [k[0] for k in keys]
+            pref = next((p for p in ("USD-OIS", "SGD-OIS", "EUR-OIS", "USD-SOFR") if p in key_names), key_names[0])
+            dates = engine.load_curve_dates(pref)
+            if dates:
+                return pref, dates[0].isoformat()
+            return pref, date.today().isoformat()
+    except Exception:
+        pass
+    return "SGD-OIS", date.today().isoformat()
+
+
+def _compute_discount_factors(sorted_tenors: list[str], tenors_map: dict[str, float]) -> tuple[list[float], list[float], bool]:
+    """Return (rates_pct, discount_factors, is_yield_curve) with DF = exp(-r_dec * t)."""
+    import math
+    raw_vals = [float(tenors_map[t]) for t in sorted_tenors]
+    if not raw_vals:
+        return [], [], True
+    is_df_input = all(0.0 < v <= 1.05 for v in raw_vals) and any(v < 0.99 for v in raw_vals) and (raw_vals[-1] < raw_vals[0])
+    if is_df_input:
+        dfs = raw_vals
+        rates_pct = []
+        for t, df_v in zip(sorted_tenors, raw_vals):
+            yrs = max(_tenor_to_years(t), 1.0 / 365.0)
+            rates_pct.append((-math.log(max(df_v, 1e-6)) / yrs) * 100.0)
+        return rates_pct, dfs, False
+    # Zero/swap rates: detect percent (e.g. 3.8) vs decimal (0.038)
+    scale = 100.0 if max(abs(v) for v in raw_vals) < 0.25 else 1.0
+    rates_pct = [v * scale for v in raw_vals]
+    dfs = []
+    for t, rp in zip(sorted_tenors, rates_pct):
+        yrs = max(_tenor_to_years(t), 0.0)
+        dfs.append(round(math.exp(-(rp / 100.0) * yrs), 6))
+    return rates_pct, dfs, True
+
+
+def _staleness_alert(date_str: str) -> dbc.Alert:
+    """Build explicit freshness/staleness banner so stale curve snapshots are never masked as Fresh."""
+    from datetime import timedelta as _td
+    try:
+        snap_d = date.fromisoformat(str(date_str)[:10])
+    except Exception:
+        return dbc.Alert(f"Unknown Snapshot Date: {date_str}", color="warning", className="mb-3")
+    today = date.today()
+    last_bday = today - _td(days=1) if today.weekday() == 5 else (today - _td(days=2) if today.weekday() == 6 else today)
+    lag = max(0, (last_bday - snap_d).days)
+    if lag <= 3:
+        return dbc.Alert(f"Fresh Canonical Curve Snapshot · As-Of {snap_d.isoformat()} ({lag}d lag vs last business day)", color="success", className="mb-3 py-2")
+    if lag <= 14:
+        return dbc.Alert(f"Stale Curve Snapshot ({lag}d behind last business day) · As-Of {snap_d.isoformat()}", color="warning", className="mb-3 py-2")
+    return dbc.Alert(f"Severely Stale Curve Snapshot ({lag}d old) · As-Of {snap_d.isoformat()} — Click 'Refresh Live' or inspect Curve Monitor before pricing.", color="danger", className="mb-3 py-2")
+
+
 @app.callback(
     Output("curve-content", "children"),
     [Input("curve-select", "value"), Input("curve-date", "value")]
 )
-def render_curve_snapshot(curve_key="USD-SOFR", date_str="2024-06-28"):
-    curve_key = curve_key or "USD-SOFR"
-    date_str = date_str or "2024-06-28"
+def render_curve_snapshot(curve_key=None, date_str=None):
+    if not curve_key or not date_str:
+        def_ck, def_dt = _default_curve_and_date()
+        curve_key = curve_key or def_ck
+        date_str = date_str or def_dt
 
     snap = None
     try:
@@ -62,23 +122,31 @@ def render_curve_snapshot(curve_key="USD-SOFR", date_str="2024-06-28"):
             className="my-3"
         )
 
+    registry_entry = load_registry().get("curves", {}).get(curve_key, {})
+    bbg_ticker = snap.get('bbg_ticker') or registry_entry.get('bbg_ticker') or 'N/A'
+    freshness_banner = _staleness_alert(date_str)
+
     meta_row = dbc.Row([
         dbc.Col(dbc.Card(dbc.CardBody([html.H6("Source", className="card-subtitle"), html.H4(snap.get('source', '-'))]))),
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Currency", className="card-subtitle"), html.H4(snap.get('currency', '-'))]))),
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Curve Type", className="card-subtitle"), html.H4(snap.get('curve_type', '-'))]))),
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("BBG Ticker", className="card-subtitle"), html.H4(snap.get('bbg_ticker', '-') or 'N/A')])))
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Currency", className="card-subtitle"), html.H4(snap.get('currency') or registry_entry.get('currency', '-'))]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Curve Type", className="card-subtitle"), html.H4(snap.get('curve_type') or registry_entry.get('type', '-'))]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("BBG Ticker", className="card-subtitle"), html.H4(bbg_ticker)])))
     ], className="mb-4")
 
     tenors = snap.get('tenor_rates', {})
     sorted_tenors = sorted(tenors.keys(), key=_tenor_sort_key)
-    df = pd.DataFrame({'Tenor': sorted_tenors, 'Rate': [tenors[t] for t in sorted_tenors]})
+    rates_pct, dfs, _ = _compute_discount_factors(sorted_tenors, tenors)
+    df = pd.DataFrame({'Tenor': sorted_tenors, 'Rate (%)': rates_pct, 'Discount Factor': dfs})
 
     from dash.dash_table.Format import Format, Scheme
     cols = [{"name": i, "id": i} for i in df.columns]
     for c in cols:
-        if c["name"] == "Rate":
+        if c["name"] == "Rate (%)":
             c["type"] = "numeric"
             c["format"] = Format(precision=4, scheme=Scheme.fixed)
+        elif c["name"] == "Discount Factor":
+            c["type"] = "numeric"
+            c["format"] = Format(precision=5, scheme=Scheme.fixed)
     table = PerspectiveDataTable(
         data=df.to_dict('records'), columns=cols,
         style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
@@ -86,22 +154,44 @@ def render_curve_snapshot(curve_key="USD-SOFR", date_str="2024-06-28"):
 
     numeric_x = [_tenor_to_years(t) for t in sorted_tenors]
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=numeric_x, y=df['Rate'], mode='lines+markers', name=f'{curve_key} @ {date_str}', customdata=sorted_tenors, hovertemplate="<b>%{customdata}</b><br>Rate: %{y:.4f}<extra></extra>"))
-    fig.update_layout(title=f'{curve_key} — {date_str}', xaxis_title='Tenor (Years to Maturity)', yaxis_title='Rate / Discount Factor', height=450, hovermode='closest', xaxis=dict(tickvals=numeric_x, ticktext=sorted_tenors, tickangle=-45), template='plotly_dark', plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
+    fig.add_trace(go.Scatter(
+        x=numeric_x, y=df['Rate (%)'], mode='lines+markers', name=f'{curve_key} Rate (%) @ {date_str}',
+        customdata=sorted_tenors, hovertemplate="<b>%{customdata}</b><br>Rate: %{y:.4f}%<extra></extra>",
+        line=dict(color='#38bdf8', width=2.5),
+    ))
+    fig.add_trace(go.Scatter(
+        x=numeric_x, y=df['Discount Factor'], mode='lines+markers', name='Discount Factor DF(t)',
+        customdata=sorted_tenors, hovertemplate="<b>%{customdata}</b><br>DF: %{y:.5f}<extra></extra>",
+        line=dict(color='#f59e0b', width=2.0, dash='dot'), yaxis='y2',
+    ))
+    fig.update_layout(
+        title=f'{curve_key} — {date_str}',
+        xaxis_title='Tenor (Years to Maturity)',
+        yaxis=dict(title='Rate (%)'),
+        yaxis2=dict(title='Discount Factor DF(t)', overlaying='y', side='right', showgrid=False),
+        height=450, hovermode='x unified',
+        xaxis=dict(tickvals=numeric_x, ticktext=sorted_tenors, tickangle=-45),
+        template='plotly_dark', plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)',
+        legend=dict(orientation='h', y=1.08, x=0),
+    )
 
     return html.Div([
+        freshness_banner,
         meta_row,
         dbc.Row([
-            dbc.Col([html.H5("Tenor Rates"), table], md=3),
+            dbc.Col([html.H5("Tenor Rates & Discount Factors"), table], md=4),
             dbc.Col([
-                html.H5("Curve Shape"),
+                html.H5("Zero Curve & Discount Factor"),
                 dcc.Graph(figure=fig, style={"height": "450px", "width": "100%", "minHeight": "0"}),
-            ], md=9)
+            ], md=8)
         ])
     ])
 
+
+_DEF_CURVE, _DEF_DATE = _default_curve_and_date()
+
 layout = html.Div([
-    html.H3("ðŸ“ˆ Curve Hub (Data Hub)"),
+    html.H3("📈 Curve Hub (Data Hub)"),
     html.P("Browse interest rate curve snapshots from Pricer V5 data and Bloomberg YCSW tickers", className="text-muted"),
     html.Hr(),
     
@@ -132,11 +222,11 @@ layout = html.Div([
     dbc.Row([
         dbc.Col([
             html.Label("Select Curve"),
-            dcc.Dropdown(id="curve-select", value="USD-SOFR", className="text-light")
+            dcc.Dropdown(id="curve-select", value=_DEF_CURVE, className="text-light")
         ], md=6),
         dbc.Col([
             html.Label("As of Date"),
-            dcc.Dropdown(id="curve-date", value="2024-06-28", className="text-light")
+            dcc.Dropdown(id="curve-date", value=_DEF_DATE, className="text-light")
         ], md=4),
         dbc.Col([
             html.Label(" "),
@@ -145,7 +235,7 @@ layout = html.Div([
     ], className="mb-4"),
     html.Div(id="curve-refresh-status", className="mb-3"),
     
-    html.Div(id="curve-content", children=render_curve_snapshot("USD-SOFR", "2024-06-28")),
+    html.Div(id="curve-content", children=render_curve_snapshot(_DEF_CURVE, _DEF_DATE)),
     html.Hr(className="mt-5"),
     html.H4("Historical Tenor Comparison"),
     dbc.Row([
@@ -236,10 +326,10 @@ def filter_curves(region, currency, types, search, live_only):
     for r in res:
         label = f"{r['curve_key']} ({r['currency']} {r['curve_type']})"
         if r.get("bbg_ticker"): label += f" [{r['bbg_ticker']}]"
-        label += f" â€” {r['snapshots']} snapshots"
+        label += f" — {r['snapshots']} snapshots"
         options.append({"label": label, "value": r['curve_key']})
         
-    default_val = options[0]["value"] if options else None
+    default_val = _DEF_CURVE if any(o["value"] == _DEF_CURVE for o in options) else (options[0]["value"] if options else None)
     return options, default_val, f"Showing {len(res)} of {len(records)} curves"
 
 @app.callback(
@@ -252,6 +342,7 @@ def update_dates(curve_key, n_clicks):
     ctx = callback_context
     status_msg = html.Div()
     if ctx.triggered and ctx.triggered[0]["prop_id"].startswith("curve-refresh-btn") and n_clicks:
+        engine.clear_cache()
         from src.data import dao, unified_dao
         from src.data.access.requests import RefreshRequest
         try:

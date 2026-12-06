@@ -42,7 +42,12 @@ ANALYSIS_MODES = [
 def _create_data_table(result_df: pd.DataFrame, max_rows: int = 50) -> dash_table.DataTable:
     if result_df.empty:
         return PerspectiveDataTable(data=[], columns=[])
-    res_reset = result_df.reset_index() if isinstance(result_df.index, (pd.DatetimeIndex, pd.Index)) and result_df.index.name else result_df
+    if not isinstance(result_df.index, pd.RangeIndex) or result_df.index.name:
+        res_reset = result_df.reset_index()
+        if "index" in res_reset.columns:
+            res_reset = res_reset.rename(columns={"index": "Period / Key"})
+    else:
+        res_reset = result_df
     if not isinstance(res_reset, pd.DataFrame):
         res_reset = pd.DataFrame(res_reset)
     cols = []
@@ -121,10 +126,31 @@ def layout():
             id='da-analysis-type',
             options=[{'label': m, 'value': m} for m in ANALYSIS_MODES],
             value='Risk Scoring (VAR)',
-            className='text-light mb-3'
+            className='text-dark mb-3'
         ),
         html.Div(id='da-analysis-controls'),
-        html.Div(id='da-analysis-results')
+        html.Div(id='da-analysis-results'),
+        html.Hr(),
+        html.H4('Multi-Asset Cross-Correlation, Rolling Vol & Summary Stats'),
+        html.P('Compare return correlations, annualized volatility, and Sharpe across multiple canonical tickers.', className='text-muted small'),
+        dbc.Row([
+            dbc.Col([
+                dcc.Dropdown(
+                    id='da-multi-tickers',
+                    options=[
+                        {'label': s, 'value': s}
+                        for s in ['USDJPY Curncy', 'EURUSD Curncy', 'USDCNH Curncy', 'GBPUSD Curncy', 'SPX Index', 'NDX Index', 'USGG10YR Index', 'XAU Curncy', 'CL1 Comdty']
+                    ],
+                    value=['USDJPY Curncy', 'EURUSD Curncy', 'USDCNH Curncy', 'SPX Index', 'USGG10YR Index', 'XAU Curncy'],
+                    multi=True,
+                    className='text-dark',
+                )
+            ], md=9),
+            dbc.Col([
+                dbc.Button('Run Cross-Asset Stats', id='da-multi-btn', color='info', className='w-100')
+            ], md=3),
+        ], className='mb-3 g-2'),
+        dcc.Loading(html.Div(id='da-multi-output')),
     ])
 
 @callback(
@@ -477,6 +503,7 @@ def render_analysis_controls(analysis_type):
     State('da-stress-shocks', 'value'),
     State('da-jpy-vol-z', 'value'),
     State('da-jpy-px-pct', 'value'),
+    Input('da-analysis-type', 'value'),
     prevent_initial_call=True
 )
 def run_analysis(*args, **kwargs):
@@ -493,14 +520,17 @@ def run_analysis(*args, **kwargs):
     stress_shocks = '-5, -10, -15, -20, -25'
     jpy_vol_z = 2.0
     jpy_px_pct = -1.5
+    analysis_type_selected = None
 
-    # If full callback args passed (18 arguments from Dash)
+    # If full callback args passed (18+ arguments from Dash)
     if len(args) >= 18:
         (
             var_clicks, event_clicks, mom_clicks, stress_clicks, jpy_clicks, bubble_clicks,
             store_data, var_periods, var_confidence, event_dates, event_period, event_mode,
             mom_lb, mom_zlb, mom_avg, stress_shocks, jpy_vol_z, jpy_px_pct
         ) = args[:18]
+        if len(args) >= 19:
+            analysis_type_selected = args[18]
     elif len(args) == 17:
         (
             var_clicks, event_clicks, mom_clicks, stress_clicks, jpy_clicks,
@@ -537,10 +567,33 @@ def run_analysis(*args, **kwargs):
             break
 
     trigger = None
+    triggered_list = []
     try:
         trigger = ctx.triggered_id
+        triggered_list = list(getattr(ctx, 'triggered', None) or [])
     except Exception:
         trigger = None
+        triggered_list = []
+
+    triggered_ids = [t.get('prop_id', '').split('.')[0] for t in triggered_list if isinstance(t, dict)]
+    if trigger == 'da-analysis-type' or 'da-analysis-type' in triggered_ids:
+        return dbc.Alert(
+            f"Switched tool to '{analysis_type_selected or 'Selected Tool'}'. Configure parameters above and click the tool button to run.",
+            color='info',
+            className='py-2 mb-2',
+        )
+
+    # When render_analysis_controls remounts buttons after switching tools, all button values are None/0
+    if triggered_list and all(
+        (t.get('value') in (None, 0) and t.get('prop_id', '').split('.')[0].endswith('-btn'))
+        for t in triggered_list
+        if isinstance(t, dict)
+    ):
+        return dbc.Alert(
+            f"Switched tool to '{analysis_type_selected or 'Selected Tool'}'. Configure parameters above and click the tool button to run.",
+            color='info',
+            className='py-2 mb-2',
+        )
 
     if not trigger:
         if len(args) >= 6:
@@ -625,21 +678,27 @@ def run_analysis(*args, **kwargs):
             
             fig = go.Figure()
             if result is not None and not result.empty:
-                chart_cols = [c for c in result.columns if 'Score' in str(c) or 'aggSZ' in str(c) or 'csZ' in str(c)]
+                # Mask initial burn-in window to prevent cold-start variance Z-score spikes (>10 sigma)
+                burn_in = min(max(zlb // 2, 30), max(len(result) - 10, 0))
+                result_plot = result.iloc[burn_in:].copy() if len(result) > 40 else result.copy()
+                chart_cols = [c for c in result_plot.columns if 'Score' in str(c) or 'aggSZ' in str(c) or 'csZ' in str(c)]
                 if not chart_cols:
-                    chart_cols = list(result.columns[:5])
+                    chart_cols = list(result_plot.columns[:5])
                 for col in chart_cols[:5]:
-                    fig.add_trace(go.Scatter(x=result.index, y=result[col], mode='lines', name=str(col)))
+                    s_col = pd.to_numeric(result_plot[col], errors='coerce').clip(-6.0, 6.0)
+                    fig.add_trace(go.Scatter(x=result_plot.index, y=s_col, mode='lines', name=str(col)))
                 fig.update_layout(
-                    title='Momentum Ribbon Signals & Standardized Z-Scores',
+                    title=f'Momentum Ribbon Signals & Z-Scores (Burn-in {burn_in}d Masked)',
                     template='plotly_dark',
-                    height=350,
+                    height=380,
+                    yaxis_title='Z-Score',
+                    legend=dict(orientation='h', yanchor='top', y=-0.18, x=0.0),
                     plot_bgcolor='rgba(0,0,0,0)',
                     paper_bgcolor='rgba(0,0,0,0)',
-                    margin=dict(l=20, r=20, t=40, b=20)
+                    margin=dict(l=45, r=25, t=55, b=75)
                 )
             return html.Div([
-                dbc.Alert('Momentum analysis complete.', color='success', className='py-2 mb-2'),
+                dbc.Alert('Momentum analysis complete (warm-up burn-in masked).', color='success', className='py-2 mb-2'),
                 _create_data_table(result.tail(20)),
                 dcc.Graph(figure=fig)
             ])
@@ -648,20 +707,29 @@ def run_analysis(*args, **kwargs):
         elif trigger == 'da-stress-btn':
             shocks = [float(s.strip()) for s in (stress_shocks or '-5,-10,-15,-20,-25').split(',') if s.strip()]
             result = engine.run_stress_test(df, shocks)
+            if not result.empty:
+                result['Return Impact (%)'] = result['shock_pct'].round(2)
+                result['PnL ($1M Notional)'] = (1_000_000.0 * result['shock_pct'] / 100.0).round(0)
             
             fig = go.Figure()
             if not result.empty:
                 colors = ['#ff4d4f' if x < 0 else '#52c41a' for x in result['shock_pct']]
-                fig.add_trace(go.Bar(x=result['shock_pct'], y=result['loss_amount'], marker_color=colors))
+                fig.add_trace(go.Bar(
+                    x=[f"{p:+.1f}%" for p in result['shock_pct']],
+                    y=result['PnL ($1M Notional)'],
+                    marker_color=colors,
+                    text=[f"${v:,.0f}" for v in result['PnL ($1M Notional)']],
+                    textposition='outside',
+                ))
                 fig.update_layout(
-                    title='Stress Test Scenario Impacts',
+                    title='Stress Test Scenario Impacts ($1M Standard Notional)',
                     xaxis_title='Price Shock (%)',
-                    yaxis_title='PnL / Loss Amount',
+                    yaxis_title='PnL Impact ($ on $1M)',
                     template='plotly_dark',
-                    height=350,
+                    height=360,
                     plot_bgcolor='rgba(0,0,0,0)',
                     paper_bgcolor='rgba(0,0,0,0)',
-                    margin=dict(l=20, r=20, t=40, b=20)
+                    margin=dict(l=55, r=25, t=50, b=40)
                 )
             return html.Div([
                 dbc.Alert('Stress test complete.', color='success', className='py-2 mb-2'),
@@ -731,4 +799,109 @@ def run_analysis(*args, **kwargs):
         return dbc.Alert(f'Analysis failed: {e}\n{traceback.format_exc()}', color='danger')
 
     return html.Div()
+
+
+@callback(
+    Output('da-multi-output', 'children'),
+    Input('da-multi-btn', 'n_clicks'),
+    Input('da-multi-tickers', 'value'),
+    prevent_initial_call=False,
+)
+def run_multi_asset_stats(n_clicks, tickers):
+    """Compute cross-asset return correlation matrix, rolling 60D vol, and summary stats via Unified DAO."""
+    from datetime import date, timedelta
+    from src.data.access import AccessPolicy
+
+    selected = list(tickers or ['USDJPY Curncy', 'EURUSD Curncy', 'USDCNH Curncy', 'SPX Index', 'USGG10YR Index', 'XAU Curncy'])
+    if len(selected) < 2:
+        return dbc.Alert('Select at least 2 tickers for cross-asset correlation analysis.', color='warning')
+
+    end_d = date.today()
+    start_d = end_d - timedelta(days=365)
+    cols = {}
+    for sym in selected:
+        try:
+            res = unified_dao.market.history(
+                symbols=(sym,), start=start_d, end=end_d, fields=('close_price',), policy=AccessPolicy.BACKTEST
+            )
+            df_s = _safe_data(res)
+            if df_s is not None and not df_s.empty:
+                if {'trade_date', 'close_price'}.issubset(df_s.columns):
+                    s = pd.to_numeric(df_s.drop_duplicates('trade_date').set_index(pd.to_datetime(df_s.drop_duplicates('trade_date')['trade_date']))['close_price'], errors='coerce').dropna()
+                else:
+                    col = sym if sym in df_s.columns else df_s.columns[0]
+                    s = pd.to_numeric(df_s[col], errors='coerce').dropna()
+                    s.index = pd.to_datetime(s.index)
+                if len(s) >= 20:
+                    cols[sym] = s.sort_index()
+        except Exception:
+            continue
+
+    if len(cols) < 2:
+        return dbc.Alert('DataStatus.UNAVAILABLE: Fewer than 2 series available for cross-asset correlation.', color='warning')
+
+    panel = pd.DataFrame(cols).sort_index().ffill()
+    rets = pd.DataFrame(index=panel.index)
+    for col in panel.columns:
+        is_rate = any(k in col for k in ('USGG', 'GDBR', 'GJGB', 'GUKG'))
+        rets[col] = panel[col].diff() if is_rate else panel[col].pct_change() * 100.0
+    rets = rets.dropna(how='all')
+
+    corr = rets.corr().round(2)
+    fig_corr = go.Figure(go.Heatmap(
+        z=corr.values,
+        x=list(corr.columns),
+        y=list(corr.index),
+        colorscale='RdBu',
+        zmid=0.0,
+        zmin=-1.0,
+        zmax=1.0,
+        xgap=2,
+        ygap=2,
+        text=[[f'{v:.2f}' for v in row] for row in corr.values],
+        texttemplate='%{text}',
+        textfont={'size': 11, 'color': '#0f172a'},
+    ))
+    fig_corr.update_layout(
+        title=f'1Y Daily Return Correlation Matrix ({len(rets)} Obs, As-Of {str(panel.index.max())[:10]})',
+        template='plotly_dark',
+        height=380,
+        margin=dict(l=110, r=30, t=50, b=80),
+    )
+
+    fig_vol = go.Figure()
+    stat_rows = []
+    for col in panel.columns:
+        s = panel[col].dropna()
+        r = rets[col].dropna()
+        roll_v = r.rolling(60, min_periods=20).std() * np.sqrt(252.0)
+        fig_vol.add_trace(go.Scatter(x=roll_v.index, y=roll_v.values, mode='lines', name=col))
+        mean_ann = float(r.mean() * 252.0)
+        vol_ann = float(r.std(ddof=1) * np.sqrt(252.0))
+        sharpe = mean_ann / vol_ann if vol_ann > 1e-6 else 0.0
+        stat_rows.append({
+            'Ticker': col,
+            'Last': round(float(s.iloc[-1]), 4),
+            '1Y Ann. Return / Δ': round(mean_ann, 2),
+            '1Y Ann. Vol / σ': round(vol_ann, 2),
+            'Info / Sharpe': round(sharpe, 2),
+            'As-Of': str(s.index.max())[:10],
+        })
+    fig_vol.update_layout(
+        title='60D Rolling Annualized Volatility',
+        template='plotly_dark',
+        height=380,
+        yaxis_title='Annualized Vol (% or bp*sqrt(252))',
+        margin=dict(l=50, r=25, t=50, b=40),
+    )
+
+    stats_df = pd.DataFrame(stat_rows)
+    return html.Div([
+        dbc.Row([
+            dbc.Col(dcc.Graph(figure=fig_corr), md=6),
+            dbc.Col(dcc.Graph(figure=fig_vol), md=6),
+        ], className='mb-3'),
+        html.H6('Cross-Asset Summary Statistics', className='text-light mb-2'),
+        _create_data_table(stats_df),
+    ])
 

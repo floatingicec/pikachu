@@ -182,7 +182,7 @@ def _render_singapore_view(lookback_days: int) -> html.Div:
                 dbc.Card(
                     className="p-3 border-0 shadow-sm text-center",
                     children=[
-                        html.Small("SORA Overnight Benchmark", className="text-muted d-block"),
+                        html.Small("SORA 1M OIS Front Rate", className="text-muted d-block"),
                         html.H3(f"{sg['sora_current']:.4f}%", className="fw-bold my-1 text-primary"),
                         html.Small(
                             f"1D Change: {sg['sora_1d_change_bps']:+.1f} bps | As of {sg['as_of_date']}",
@@ -196,12 +196,12 @@ def _render_singapore_view(lookback_days: int) -> html.Div:
                 dbc.Card(
                     className="p-3 border-0 shadow-sm text-center",
                     children=[
-                        html.Small("MAS Standing Facility Corridor", className="text-muted d-block"),
+                        html.Small("30D Rolling Statistical Envelope", className="text-muted d-block"),
                         html.H4(
-                            f"{sg['mas_floor_rate']:.2f}% — {sg['mas_ceiling_rate']:.2f}%",
-                            className="fw-bold my-1 text-dark",
+                            f"{sg['band_lower_rate']:.2f}% — {sg['band_upper_rate']:.2f}%",
+                            className="fw-bold my-1 text-info",
                         ),
-                        html.Small("Ceiling: Ref + 50bps | Floor: Ref - 50bps", className="text-muted"),
+                        html.Small(f"30D Mean ± 1.5σ · 2Y-1M Slope {sg.get('slope_2y1m_bps', 0.0):+.1f} bps", className="text-muted"),
                     ],
                 ),
                 width=12, md=3,
@@ -243,21 +243,21 @@ def _render_singapore_view(lookback_days: int) -> html.Div:
         fig_corridor.add_trace(
             go.Scatter(
                 x=df_hist["date"],
-                y=df_hist["mas_ceiling"],
+                y=df_hist["band_upper"],
                 mode="lines",
-                name="MAS Standing Facility Ceiling (Ref + 50bps)",
+                name="30D Rolling +1.5σ",
                 line=dict(color="#dc3545", dash="dash", width=1.5),
             )
         )
         fig_corridor.add_trace(
             go.Scatter(
                 x=df_hist["date"],
-                y=df_hist["mas_floor"],
+                y=df_hist["band_lower"],
                 mode="lines",
-                name="MAS Standing Facility Floor (Ref - 50bps)",
+                name="30D Rolling -1.5σ",
                 line=dict(color="#198754", dash="dash", width=1.5),
                 fill="tonexty",
-                fillcolor="rgba(13, 110, 253, 0.05)",
+                fillcolor="rgba(13, 110, 253, 0.08)",
             )
         )
         fig_corridor.add_trace(
@@ -265,14 +265,24 @@ def _render_singapore_view(lookback_days: int) -> html.Div:
                 x=df_hist["date"],
                 y=df_hist["sora_rate"],
                 mode="lines+markers",
-                name="SORA Fixing (OIS Front)",
+                name="SGD-OIS 1M Rate",
                 line=dict(color="#0d6efd", width=2.5),
                 marker=dict(size=4),
             )
         )
+        if "ois_2y" in df_hist.columns:
+            fig_corridor.add_trace(
+                go.Scatter(
+                    x=df_hist["date"],
+                    y=df_hist["ois_2y"],
+                    mode="lines",
+                    name="SGD-OIS 2Y Rate",
+                    line=dict(color="#f59e0b", width=1.8, dash="dot"),
+                )
+            )
     fig_corridor.update_layout(
-        title="SORA Overnight Rate within the MAS Policy Corridor",
-        template="plotly_white",
+        title="SORA 1M OIS Trajectory & 30D Statistical Envelope",
+        template="plotly_dark",
         height=360,
         margin=dict(l=40, r=20, t=50, b=40),
         legend=dict(orientation="h", y=1.12, x=0),
@@ -296,7 +306,7 @@ def _render_singapore_view(lookback_days: int) -> html.Div:
         )
     fig_curve.update_layout(
         title="SORA OIS Curve Term Structure",
-        template="plotly_white",
+        template="plotly_dark",
         height=360,
         margin=dict(l=40, r=20, t=50, b=40),
         yaxis_title="Rate (% p.a.)",

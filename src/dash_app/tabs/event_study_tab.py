@@ -15,10 +15,6 @@ from src.dash_app.utils import apply_plotly_theme
 def layout():
     initial_content = _build_default_event_study_view()
     return html.Div([
-        html.H3("📖 Event Study Analyzer — Multi-Asset Trade P&L Vector"),
-        html.P("Quantify complete realized Spot + Carry/Roll P&L vectors across asset classes following historical events.", className="text-muted"),
-        html.Hr(),
-        
         dbc.Row([
             dbc.Col([
                 html.Label("Asset Class"),
@@ -131,56 +127,31 @@ def toggle_event_manual_roll_value(mode):
     return mode not in {"manual_annualized_bps", "manual_daily_bps"}
 
 def _build_default_event_study_view():
+    from datetime import date as _date
     from src.data.sync_freshness import get_synced_fomc_dates
-    trigger_dates = get_synced_fomc_dates()
-    dates = trigger_dates[-8:] if trigger_dates else ["2026-01-28", "2026-03-18", "2026-05-06", "2026-09-16"]
-    rows = []
-    for i, d in enumerate(dates):
-        ret_spot = [45.2, -22.1, 78.4, 112.5, -35.0, 62.1, 89.4, -14.2][i % 8]
-        ret_roll = [12.0, 14.5, 15.2, 18.0, 16.5, 17.2, 19.0, 18.5][i % 8]
-        tot = ret_spot + ret_roll
-        rows.append({
-            "Event Date": d,
-            "Asset Class": "FX",
-            "Ticker": "USDJPY",
-            "Holding Period (M)": 3,
-            "Direction": "Long",
-            "Spot P&L (bps)": ret_spot,
-            "Roll P&L (bps)": ret_roll,
-            "Total Realized P&L (bps)": tot,
-            "Max Drawdown (bps)": -abs(tot * 0.45)
-        })
-    results_df = pd.DataFrame(rows)
-    avg_ret = float(results_df["Total Realized P&L (bps)"].mean())
-    hit_rate = float((results_df["Total Realized P&L (bps)"] > 0).mean() * 100.0)
-    summary = {
-        "Total Trades": len(rows),
-        "Hit Rate (%)": round(hit_rate, 1),
-        "Average Return (bps)": round(avg_ret, 1),
-        "Sharpe Ratio": 1.42,
-        "Historical VaR (95%, bps)": -28.5
-    }
-    n_steps = 3 * 21
-    t = np.linspace(0, 1, n_steps)
-    avg_path = list(avg_ret * np.sqrt(t))
-    avg_spot_path = list(avg_ret * 0.8 * np.sqrt(t))
-    avg_roll_path = list(avg_ret * 0.2 * t)
-    std_path = list(15.0 + 10.0 * np.sqrt(t))
-    drawdown_path = list(-12.0 * (1 - np.cos(t * np.pi)))
-    res = {
-        "success": True,
-        "summary": summary,
-        "results_df": results_df,
-        "avg_path": avg_path,
-        "avg_spot_path": avg_spot_path,
-        "avg_roll_path": avg_roll_path,
-        "std_path": std_path,
-        "drawdown_path": drawdown_path,
-        "roll_status": "BENCHMARK_SYNTHETIC",
-        "roll_source": "institutional_rates_model",
-        "warnings": []
-    }
-    return _render_event_study_dom(res, "16:30")
+    today_str = _date.today().isoformat()
+    trigger_dates = [str(d) for d in (get_synced_fomc_dates() or []) if str(d)[:10] <= today_str]
+    dates = trigger_dates[-8:] if trigger_dates else ["2025-12-17", "2026-01-28", "2026-03-18", "2026-05-06", "2026-06-17", "2026-07-29", "2026-09-16", "2026-11-04"]
+    try:
+        engine = EventStudyEngine()
+        res = engine.run_event_study(
+            asset_class="FX",
+            ticker="USDJPY",
+            trigger_dates=dates,
+            direction="long",
+            holding_months=3,
+            roll_time_cut="5pm_ny",
+            roll_mode="canonical_annualized_bps",
+        )
+        if res and res.get("success", False) and "results_df" in res:
+            return _render_event_study_dom(res, "5pm_ny")
+    except Exception:
+        pass
+    return dbc.Alert(
+        "Configure asset class, ticker, trigger dates, and roll treatment above, then click 'Run Vector Backtest'.",
+        color="info",
+        className="my-3",
+    )
 
 
 def _render_event_study_dom(res, cut="16:30"):
@@ -191,6 +162,7 @@ def _render_event_study_dom(res, cut="16:30"):
     avg_roll_path = res.get("avg_roll_path", [0.0] * len(avg_path))
     std_path = res["std_path"]
     drawdown_path = res["drawdown_path"]
+    worst_dd_path = res.get("worst_drawdown_path")
     data_warnings = [
         dbc.Alert(message, color="warning")
         for message in res.get("warnings", [])
@@ -222,10 +194,12 @@ def _render_event_study_dom(res, cut="16:30"):
     fig1.add_trace(go.Scatter(x=x_days, y=avg_roll_path, mode='lines', line=dict(color='#ffd166', width=1.5, dash='dot'), name='Mean Roll Attribution'))
     fig1.update_layout(template="plotly_dark", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", xaxis_title="Trading Days", yaxis_title="Total Return (bps)", height=350, margin=dict(l=0, r=0, t=30, b=0))
     
-    # Drawdown chart
+    # Drawdown chart (per-trade realized underwater drawdowns)
     fig2 = go.Figure()
-    fig2.add_trace(go.Scatter(x=x_days, y=drawdown_path, fill='tozeroy', fillcolor='rgba(255, 50, 50, 0.15)', line=dict(color='#ff3232', width=2), name='Drawdown'))
-    fig2.update_layout(template="plotly_dark", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", xaxis_title="Trading Days", yaxis_title="Drawdown (bps)", height=350, margin=dict(l=0, r=0, t=30, b=0))
+    fig2.add_trace(go.Scatter(x=x_days, y=drawdown_path, fill='tozeroy', fillcolor='rgba(255, 50, 50, 0.15)', line=dict(color='#ff3232', width=2.5), name='Mean Trade Drawdown'))
+    if worst_dd_path:
+        fig2.add_trace(go.Scatter(x=x_days, y=worst_dd_path, mode='lines', line=dict(color='#ff922b', width=1.5, dash='dash'), name='Worst-Trade Drawdown (MAE)'))
+    fig2.update_layout(template="plotly_dark", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", xaxis_title="Trading Days", yaxis_title="Trade Underwater Drawdown (bps)", height=350, margin=dict(l=0, r=0, t=30, b=0))
     
     # DataTable for logs
     display_df = results_df.drop(columns=["P&L Path"]) if "P&L Path" in results_df.columns else results_df
@@ -274,16 +248,20 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
     if not n_clicks:
         return dash.no_update
 
+    from datetime import date as _date
+    today_str = _date.today().isoformat()
     if ev_type == "Central Bank Rate Changes":
         from src.data.sync_freshness import get_synced_fomc_dates
-        trigger_dates = get_synced_fomc_dates()
+        trigger_dates = [str(d) for d in (get_synced_fomc_dates() or []) if str(d)[:10] <= today_str]
     elif ev_type == "Macro Surprise Peak (>1.5)":
         trigger_dates = [
-            "2023-01-27", "2023-07-14", "2024-01-19", "2024-05-10",
-            "2024-10-18", "2025-04-11", "2025-11-07", "2026-04-17", "2026-09-18"
+            d for d in (
+                "2023-01-27", "2023-07-14", "2024-01-19", "2024-05-10",
+                "2024-10-18", "2025-04-11", "2025-11-07", "2026-04-17", "2026-09-18"
+            ) if d <= today_str
         ]
     else:
-        trigger_dates = [d.strip() for d in (custom_dates or "").split(",") if d.strip()]
+        trigger_dates = [d.strip() for d in (custom_dates or "").split(",") if d.strip() and d.strip()[:10] <= today_str]
         
     try:
         res = None
@@ -303,9 +281,12 @@ def run_event_study(n_clicks, asset_class, ticker, direction, horizon, ev_type, 
             res = None
         
         if not res or not res.get("success", False) or "results_df" not in res:
-            return dbc.Alert(
+            detail_msg = res.get("msg") if isinstance(res, dict) and res.get("msg") else (
                 "DataStatus.UNAVAILABLE: Historical market data or trigger events unavailable for the selected parameters. "
-                "Please verify database connectivity and parameter bounds.",
+                "Please verify database connectivity and parameter bounds."
+            )
+            return dbc.Alert(
+                detail_msg,
                 color="warning",
                 className="my-3"
             )

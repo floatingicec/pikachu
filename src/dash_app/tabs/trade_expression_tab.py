@@ -4,13 +4,13 @@ from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 import pandas as pd
+from urllib.parse import parse_qs
 from src.analytics.engines.trade_expression_engine import TradeExpressionEngine
+from src.core.trade_ticket import TradeTicket, extract_active_ticket, merge_ticket_into_global_state
 
 def layout():
     return dbc.Container([
-        html.H2("🎯 Trade Expression Optimizer & Payoff Architecture", className="mb-4 text-primary"),
-        html.P("Compare Spot, Forward Outrights, Vertical Spreads, and Collars/Risk Reversals across terminal payoffs.", className="lead text-muted"),
-        
+        html.Div(id="te-ticket-banner", className="mb-2"),
         dbc.Card([
             dbc.CardBody([
                 dbc.Row([
@@ -26,7 +26,9 @@ def layout():
                                 {"label": "Bullish (Up)", "value": "bullish"},
                                 {"label": "Bearish (Down)", "value": "bearish"}
                             ],
-                            value="bullish"
+                            value="bullish",
+                            clearable=False,
+                            className="text-dark",
                         )
                     ], width=3),
                     dbc.Col([
@@ -40,9 +42,14 @@ def layout():
                 ]),
                 dbc.Row([
                     dbc.Col([
-                        dbc.Button("Evaluate Expressions", id="te-eval-btn", color="primary", className="mt-4")
+                        dbc.Button("Evaluate Expressions", id="te-eval-btn", color="primary", className="mt-4 me-2"),
+                        dbc.Button("Stage Ticket → Global State", id="te-stage-btn", color="success", outline=True, className="mt-4 me-2"),
+                        dcc.Link("Send to Backtest", href="/backtest", className="btn btn-outline-warning btn-sm mt-4 me-1"),
+                        dcc.Link("Send to Portfolio", href="/portfolio", className="btn btn-outline-light btn-sm mt-4 me-1"),
+                        dcc.Link("Send to XVA", href="/xva", className="btn btn-outline-secondary btn-sm mt-4"),
                     ], width=12)
-                ])
+                ]),
+                html.Div(id="te-stage-status", className="mt-2"),
             ])
         ], className="mb-4 bg-dark border-secondary"),
         
@@ -52,13 +59,13 @@ def layout():
 @callback(
     Output("te-output", "children"),
     Input("te-eval-btn", "n_clicks"),
+    Input("te-view", "value"),
     State("te-asset", "value"),
-    State("te-view", "value"),
     State("te-target", "value"),
     State("te-horizon", "value"),
     prevent_initial_call=False
 )
-def evaluate_trade(n_clicks, asset, view, target, horizon):
+def evaluate_trade(n_clicks, view, asset, target, horizon):
     asset = asset or "EURUSD Curncy"
     target = target if target is not None else 1.15
     horizon = horizon if horizon is not None else 90
@@ -191,6 +198,9 @@ def evaluate_trade(n_clicks, asset, view, target, horizon):
                         html.Br(),
                         html.Small("Carry / Drag: ", className="text-muted"),
                         html.Span(f"{vals['carry_drag_pa']}", className="text-warning fw-semibold ms-1"),
+                        html.Br(),
+                        html.Small("Delta: ", className="text-muted"),
+                        html.Span(f"{vals.get('delta', 'N/A')}", className="text-light fw-semibold ms-1"),
                     ]), className="bg-dark border-secondary h-100")
                 ], md=True)
             )
@@ -206,4 +216,70 @@ def evaluate_trade(n_clicks, asset, view, target, horizon):
         html.H5("🎯 Asymmetric Payoff & Carry Profiling", className="mb-3 text-light"),
         metrics_cards,
     ])
+
+
+@callback(
+    Output("te-asset", "value"),
+    Output("te-view", "value"),
+    Output("te-horizon", "value"),
+    Output("te-ticket-banner", "children"),
+    Input("global-state", "data"),
+    Input("url", "search"),
+    prevent_initial_call=False,
+)
+def hydrate_expression_from_global_state(global_state, search=None):
+    """Hydrate Trade Expression inputs from canonical global-state TradeTicket or URL query params."""
+    if search:
+        qs = parse_qs(str(search).lstrip("?"))
+        if "asset" in qs and qs["asset"]:
+            q_asset = qs["asset"][0]
+            q_dir = qs.get("direction", ["bullish"])[0]
+            q_hor = int(qs.get("horizon", ["90"])[0]) if str(qs.get("horizon", ["90"])[0]).isdigit() else 90
+            banner = dbc.Alert(
+                f"Prefilled from Signal link: {q_dir.upper()} {q_asset} ({q_hor}D horizon).",
+                color="info",
+                className="py-2 small mb-2",
+            )
+            return q_asset, ("bearish" if q_dir == "bearish" else "bullish"), q_hor, banner
+
+    ticket = extract_active_ticket(global_state)
+    if ticket is None:
+        return dash.no_update, dash.no_update, dash.no_update, html.Div()
+
+    banner = dbc.Alert(
+        f"Active TradeTicket [{ticket.ticket_id}] from {ticket.source_tab}: "
+        f"{ticket.direction} {ticket.symbol} (${ticket.notional / 1e6:.1f}M, {ticket.horizon_days}D).",
+        color="info",
+        className="py-2 small mb-2",
+    )
+    return ticket.symbol, ticket.expression_view, ticket.horizon_days, banner
+
+
+@callback(
+    Output("global-state", "data", allow_duplicate=True),
+    Output("te-stage-status", "children"),
+    Input("te-stage-btn", "n_clicks"),
+    State("te-asset", "value"),
+    State("te-view", "value"),
+    State("te-target", "value"),
+    State("te-horizon", "value"),
+    State("global-state", "data"),
+    prevent_initial_call=True,
+)
+def stage_expression_ticket(n_clicks, asset, view, target, horizon, current_global_state):
+    """Persist Trade Expression parameters as a canonical TradeTicket in dcc.Store('global-state')."""
+    if not n_clicks or not asset:
+        return dash.no_update, dash.no_update
+    ticket = TradeTicket(
+        symbol=str(asset).strip(),
+        direction="LONG" if str(view or "bullish").lower() == "bullish" else "SHORT",
+        take_profit=target,
+        horizon_days=int(horizon or 90),
+        strategy="trade_expression",
+        source_tab="trade_expression_tab",
+    )
+    return (
+        merge_ticket_into_global_state(current_global_state, ticket),
+        dbc.Alert(f"Staged [{ticket.ticket_id}]: {ticket.direction} {ticket.symbol} → Global State.", color="success", className="py-1 small"),
+    )
 

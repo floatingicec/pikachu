@@ -6,17 +6,6 @@ import pandas as pd
 import plotly.graph_objects as go
 import plotly.express as px
 
-def _benchmark_cta_df():
-    data = [
-        {"Symbol": "SPX Index", "Asset Class": "Equities", "Price": 5120.50, "Signal(t)": 0.65, "Signal(t-2w)": 0.55, "Exp Signal(t+2w)": 0.70, "Position": 1250000.0, "Realized Vol": 0.1245, "Position % ADV": 0.2850, "Expected Flow % ADV": 0.0820},
-        {"Symbol": "NDX Index", "Asset Class": "Equities", "Price": 18240.00, "Signal(t)": 0.85, "Signal(t-2w)": 0.72, "Exp Signal(t+2w)": 0.88, "Position": 980000.0, "Realized Vol": 0.1650, "Position % ADV": 0.3420, "Expected Flow % ADV": 0.1150},
-        {"Symbol": "US10Y", "Asset Class": "Rates", "Price": 110.25, "Signal(t)": -0.45, "Signal(t-2w)": -0.30, "Exp Signal(t+2w)": -0.55, "Position": -850000.0, "Realized Vol": 0.0780, "Position % ADV": -0.1940, "Expected Flow % ADV": -0.0650},
-        {"Symbol": "EURUSD", "Asset Class": "FX", "Price": 1.0850, "Signal(t)": -0.25, "Signal(t-2w)": -0.15, "Exp Signal(t+2w)": -0.30, "Position": -620000.0, "Realized Vol": 0.0620, "Position % ADV": -0.1450, "Expected Flow % ADV": -0.0420},
-        {"Symbol": "Gold (GC)", "Asset Class": "Commodity", "Price": 2340.20, "Signal(t)": 0.78, "Signal(t-2w)": 0.60, "Exp Signal(t+2w)": 0.82, "Position": 740000.0, "Realized Vol": 0.1420, "Position % ADV": 0.2280, "Expected Flow % ADV": 0.0740},
-        {"Symbol": "Crude (CL)", "Asset Class": "Commodity", "Price": 82.50, "Signal(t)": 0.15, "Signal(t-2w)": -0.05, "Exp Signal(t+2w)": 0.25, "Position": 310000.0, "Realized Vol": 0.2650, "Position % ADV": 0.0920, "Expected Flow % ADV": 0.0380},
-    ]
-    return pd.DataFrame(data)
-
 def layout():
     initial_content = render_cta_analysis(0, 0.15, force_refresh=False)
     return dbc.Container([
@@ -79,12 +68,14 @@ def render_cta_analysis(n_clicks, target_vol, force_refresh: bool = False):
         dbc.Col(dbc.Card(dbc.CardBody([html.Small("AVG TREND CONVICTION", className="text-muted"), html.H4(f"{avg_conv:.2f}")])), width=3),
     ], className="mb-4")
     
-    m_longs = df[(df["Signal(t)"] > 0.1) & (df["Expected Flow % ADV"] > 0.05)]
-    m_shorts = df[(df["Signal(t)"] < -0.1) & (df["Expected Flow % ADV"] < -0.05)]
+    flow_adv_num = pd.to_numeric(df["Expected Flow % ADV"], errors="coerce")
+    pos_adv_num = pd.to_numeric(df["Position % ADV"], errors="coerce")
+    m_longs = df[(df["Signal(t)"] > 0.1) & (flow_adv_num > 0.05)]
+    m_shorts = df[(df["Signal(t)"] < -0.1) & (flow_adv_num < -0.05)]
     momentum_trades = pd.concat([m_longs, m_shorts])
     
-    c_longs = df[(df["Signal(t)"] > 0.2) & (df["Expected Flow % ADV"] < -0.1)]
-    c_shorts = df[(df["Signal(t)"] < -0.2) & (df["Expected Flow % ADV"] > 0.1)]
+    c_longs = df[(df["Signal(t)"] > 0.2) & (flow_adv_num < -0.1)]
+    c_shorts = df[(df["Signal(t)"] < -0.2) & (flow_adv_num > 0.1)]
     contrarian_trades = pd.concat([c_longs, c_shorts])
     
     mom_items = []
@@ -136,10 +127,19 @@ def render_cta_analysis(n_clicks, target_vol, force_refresh: bool = False):
         else:
             demark_states.append("Neutral Consolidation")
     df_disp["DeMark Signal"] = demark_states
-    for col in ["Price", "Signal(t)", "Signal(t-2w)", "Exp Signal(t+2w)", "Position"]:
-        df_disp[col] = df_disp[col].round(2)
+    for col in ["Price", "Signal(t)", "Fast (1M)", "Medium (3M)", "Slow (6M-12M)", "Signal(t-2w)", "Exp Signal(t+2w)", "Position"]:
+        if col in df_disp.columns:
+            df_disp[col] = df_disp[col].round(2)
     for col in ["Realized Vol", "Position % ADV", "Expected Flow % ADV"]:
-        df_disp[col] = df_disp[col].round(4)
+        if col in df_disp.columns:
+            df_disp[col] = pd.to_numeric(df_disp[col], errors="coerce").round(4)
+
+    as_of_max = str(df_disp["As-Of"].max()) if "As-Of" in df_disp.columns else "N/A"
+    as_of_badge = dbc.Badge(
+        f"Canonical SQL CTA Proxy · Vol Floor >= 4% · Leverage Cap ±3.0x · As-Of {as_of_max}",
+        color="info",
+        className="mb-3 p-2",
+    )
 
     table = PerspectiveDataTable(
         data=df_disp.to_dict('records'),
@@ -160,14 +160,18 @@ def render_cta_analysis(n_clicks, target_vol, force_refresh: bool = False):
     fig = go.Figure()
     fig.add_trace(go.Bar(
         x=df["Symbol"],
-        y=df["Position % ADV"],
+        y=pos_adv_num,
         name="Position (% ADV)",
-        marker_color=["rgba(46, 204, 113, 0.7)" if p > 0 else "rgba(231, 76, 60, 0.7)" for p in df["Position % ADV"]],
+        marker_color=[
+            "rgba(46, 204, 113, 0.7)" if (pd.notna(p) and p > 0)
+            else ("rgba(231, 76, 60, 0.7)" if pd.notna(p) else "rgba(148, 163, 184, 0.4)")
+            for p in pos_adv_num
+        ],
         yaxis="y"
     ))
     fig.add_trace(go.Scatter(
         x=df["Symbol"],
-        y=df["Expected Flow % ADV"],
+        y=flow_adv_num,
         name="Expected Flow (% ADV)",
         mode="markers+lines",
         marker=dict(size=10, color="orange"),
@@ -205,13 +209,18 @@ def render_cta_analysis(n_clicks, target_vol, force_refresh: bool = False):
                 html.H6(f"{ac} Summary"),
                 html.P(f"Total Assets: {len(df_ac)}"),
                 html.P(f"Average Signal: {df_ac['Signal(t)'].mean():.2f}"),
-                html.P(f"Max Position % ADV: {df_ac['Position % ADV'].abs().max():.2f}%")
+                html.P(
+                    f"Max Position % ADV: {pd.to_numeric(df_ac['Position % ADV'], errors='coerce').abs().max():.2f}%"
+                    if pd.to_numeric(df_ac["Position % ADV"], errors="coerce").notna().any()
+                    else "Max Position % ADV: UNAVAILABLE (no live volume)"
+                )
             ], className="mt-4"), width=4)
         ], className="p-3")
         
         tabs_children.append(dbc.Tab(label=ac, children=[tab_content]))
 
     return html.Div([
+        as_of_badge,
         metrics,
         setups,
         html.H5("📊 Replicated Positioning & Flow Matrix", className="mt-4"),

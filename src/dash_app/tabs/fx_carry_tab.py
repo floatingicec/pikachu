@@ -1,6 +1,5 @@
 import dash
 from dash import html, dcc, dash_table
-from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import pandas as pd
@@ -95,41 +94,41 @@ def _build_initial_figures():
             ))
             apply_plotly_theme(dd_fig)
             dd_fig.update_layout(
-                title="Carry Trade Drawdown (Long Top-3 / Short Bottom-3)",
-                yaxis_title="Cumulative Z-Score P&L",
+                title="Carry Trade Cumulative Total Return & Drawdown (Lagged Long Top-3 / Short Bottom-3)",
+                yaxis_title="Cumulative Return / Drawdown (%)",
                 height=400,
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-                margin=dict(l=40, r=20, t=30, b=40),
+                margin=dict(l=40, r=20, t=55, b=40),
             )
 
     return bar_fig, ts_fig, dd_fig
 
-_init_bar, _init_ts, _init_dd = _build_initial_figures()
-
-layout = html.Div([
-    html.H3("FX Carry Model"),
-    html.P("Carry analysis, z-score monitor, and carry trade drawdown tracking from the fx_carry_analysis table"),
-    html.Hr(),
-    dbc.Button("Refresh Data", id="fx-carry-refresh", color="primary", className="mb-3"),
-    dcc.Store(id="fx-carry-load-trigger", data=True),
-    html.Div(id="fx-carry-status-msg", className="mb-3"),
-    
-    html.H4("Key Metrics"),
-    html.Div(id="fx-carry-kpi-container", className="row mb-4"),
-    html.Hr(),
-    
-    html.Div([
-        html.Div([dcc.Graph(id="fx-carry-zscore-bar", figure=_init_bar)], className="col-md-6"),
-        html.Div([dcc.Graph(id="fx-carry-zscore-ts", figure=_init_ts)], className="col-md-6"),
-    ], className="row mb-4"),
-    
-    html.Hr(),
-    dcc.Graph(id="fx-carry-drawdown-chart", figure=_init_dd, className="mb-4"),
-    
-    html.Hr(),
-    html.H4("Full Data Table"),
-    html.Div(id="fx-carry-table-container")
-])
+def layout():
+    init_status, init_kpis, bar_fig, ts_fig, dd_fig, table_el = update_fx_carry(0, True)
+    return html.Div([
+        html.H3("FX Carry Model"),
+        html.P("CIP-implied 3M forward carry (bps p.a.), carry-to-vol efficiency, and lagged Long Top-3 / Short Bottom-3 realized drawdown", className="text-muted"),
+        html.Hr(),
+        dbc.Button("Refresh Data", id="fx-carry-refresh", color="primary", className="mb-3"),
+        dcc.Store(id="fx-carry-load-trigger", data=True),
+        html.Div(id="fx-carry-status-msg", children=init_status, className="mb-3"),
+        
+        html.H4("Key Metrics (Annualized Carry bps & Carry/Vol Ratio)"),
+        html.Div(id="fx-carry-kpi-container", children=init_kpis, className="row mb-4"),
+        html.Hr(),
+        
+        html.Div([
+            html.Div([dcc.Graph(id="fx-carry-zscore-bar", figure=bar_fig)], className="col-md-6"),
+            html.Div([dcc.Graph(id="fx-carry-zscore-ts", figure=ts_fig)], className="col-md-6"),
+        ], className="row mb-4"),
+        
+        html.Hr(),
+        dcc.Graph(id="fx-carry-drawdown-chart", figure=dd_fig, className="mb-4"),
+        
+        html.Hr(),
+        html.H4("FX Carry & 3M Forward Ladder / History"),
+        html.Div(id="fx-carry-table-container", children=table_el)
+    ])
 
 @app.callback(
     [
@@ -153,16 +152,24 @@ def update_fx_carry(n_clicks, load_trigger):
         return (
             dbc.Alert(message, color="warning"),
             [],
-            _init_bar,
-            _init_ts,
-            _init_dd,
+            go.Figure(),
+            go.Figure(),
+            go.Figure(),
             html.Div(),
         )
     
     if df.empty:
-        return dbc.Alert("No data available in fx_carry_analysis table.", color="warning"), [], _init_bar, _init_ts, _init_dd, html.Div()
+        return dbc.Alert("No data available in daily_prices or fx_carry_analysis.", color="warning"), [], go.Figure(), go.Figure(), go.Figure(), html.Div()
     
-    status_msg = dbc.Alert(f"Loaded {len(df):,} rows across {df['pair'].nunique()} pairs (latest: {df['analysis_date'].max().date()})", color="success")
+    pts_as_of = str(df["pts_as_of"].max()) if "pts_as_of" in df.columns and df["pts_as_of"].notna().any() else str(df["analysis_date"].max().date())
+    pnl = FXCarryEngine.compute_basket_pnl(df)
+    dd_df = FXCarryEngine.compute_drawdowns(pnl) if not pnl.empty else pd.DataFrame()
+    max_dd = float(dd_df["drawdown"].min()) if not dd_df.empty else 0.0
+    status_msg = dbc.Alert(
+        f"Loaded {len(df):,} rows across {df['pair'].nunique()} pairs | Spot As-Of: {df['analysis_date'].max().date()} | "
+        f"3M Swap Pts As-Of: {pts_as_of} | Lagged Top-3/Bot-3 Max DD: {max_dd:.2f}%",
+        color="success",
+    )
     
     # 1. KPI Cards
     latest = df.loc[df.groupby("pair")["analysis_date"].idxmax()].copy()
@@ -170,6 +177,8 @@ def update_fx_carry(n_clicks, load_trigger):
     
     for pair in FXCarryEngine.PAIRS:
         if pair not in latest.index:
+            continue
+        if "vol_adj_carry_ratio" in latest.columns and pd.notna(latest.loc[pair, "vol_adj_carry_ratio"]):
             continue
         pair_df = df[df["pair"] == pair]["carry_bps"].dropna()
         if len(pair_df) < 21:
@@ -187,14 +196,22 @@ def update_fx_carry(n_clicks, load_trigger):
         row = latest.loc[pair]
         carry = row.get("carry_bps")
         vol_adj = row.get("vol_adj_carry_ratio")
-        carry_str = f"{carry:.1f}" if pd.notna(carry) else "—"
-        delta_str = f"vol-adj: {vol_adj:.2f}" if pd.notna(vol_adj) else ""
+        carry_str = f"{carry:+.1f} bps" if pd.notna(carry) else "—"
+        carry_cls = "text-success" if pd.notna(carry) and float(carry) >= 0 else "text-danger"
+        spot_v = row.get("spot_close")
+        pts_v = row.get("pts_3m")
+        sub_parts = []
+        if pd.notna(vol_adj):
+            sub_parts.append(f"Carry/Vol: {vol_adj:+.2f}")
+        if pd.notna(spot_v) and pd.notna(pts_v):
+            sub_parts.append(f"Spot: {spot_v:.4g} | 3M: {pts_v:+.2f}p")
+        delta_str = " | ".join(sub_parts)
         
         card = html.Div(
             dbc.Card([
                 dbc.CardBody([
                     html.H5(pair, className="card-title"),
-                    html.H3(carry_str, className="card-text text-primary"),
+                    html.H3(carry_str, className=f"card-text {carry_cls}"),
                     html.Small(delta_str, className="text-muted")
                 ])
             ]),
@@ -278,31 +295,27 @@ def update_fx_carry(n_clicks, load_trigger):
         ))
         apply_plotly_theme(dd_fig)
         dd_fig.update_layout(
-            title="Carry Trade Drawdown (Long Top-3 / Short Bottom-3)",
-            yaxis_title="Cumulative Z-Score P&L",
+            title="Carry Trade Cumulative Total Return & Drawdown (Lagged Long Top-3 / Short Bottom-3)",
+            yaxis_title="Cumulative Return / Drawdown (%)",
             height=400,
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-            margin=dict(l=40, r=20, t=30, b=40),
+            margin=dict(l=40, r=20, t=55, b=40),
             plot_bgcolor='rgba(0,0,0,0)',
             paper_bgcolor='rgba(0,0,0,0)'
         )
 
-    # 5. Data Table
-    display = df.sort_values(["analysis_date", "pair"], ascending=[False, True])
-    display["analysis_date"] = display["analysis_date"].dt.strftime("%Y-%m-%d")
-    table = PerspectiveDataTable(
+    # 5. Latest Ladder + Recent History Data Table
+    display = df.sort_values(["analysis_date", "pair"], ascending=[False, True]).copy()
+    display["analysis_date"] = pd.to_datetime(display["analysis_date"]).dt.strftime("%Y-%m-%d")
+    table = dash_table.DataTable(
         data=display.head(100).to_dict("records"),
         columns=[{"name": col, "id": col} for col in display.columns],
         page_size=15,
+        sort_action="native",
+        filter_action="native",
         style_table={"overflowX": "auto"},
-        style_header={"backgroundColor": "#2c3e50", "color": "white", "fontWeight": "bold"},
-        style_cell={"textAlign": "center", "padding": "5px"},
-        style_data_conditional=[
-            {
-                "if": {"row_index": "odd"},
-                "backgroundColor": "#f8f9fa"
-            }
-        ]
+        style_header={"backgroundColor": "#1e222d", "color": "#00bc8c", "fontWeight": "bold"},
+        style_cell={"backgroundColor": "#14171f", "color": "#e2e8f0", "textAlign": "center", "padding": "6px"},
     )
     
     return status_msg, kpi_cards, bar_fig, ts_fig, dd_fig, table

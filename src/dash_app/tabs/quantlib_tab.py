@@ -1,13 +1,16 @@
 import datetime as _dt
+import math
 
 import dash
 from dash import Input, Output, State, callback, dash_table, dcc, html, no_update
 import dash_bootstrap_components as dbc
+import pandas as pd
 import plotly.graph_objects as go
 
 from src.dash_app.components.perspective_grid import create_perspective_grid
 from src.dash_app.utils import _load_universes, apply_plotly_theme
 from src.analytics.engines import quantlib_dash_engine as quantlib_service
+from src.analytics.engines.quantlib_dash_engine import QuantLibDashEngine
 
 DEFAULT_MANUAL_ROWS = [
     {"tenor": "ON", "rate_pct": 5.30, "instrument": "Deposit"},
@@ -18,7 +21,11 @@ DEFAULT_MANUAL_ROWS = [
     {"tenor": "2Y", "rate_pct": 4.70, "instrument": "Swap"},
     {"tenor": "3Y", "rate_pct": 4.60, "instrument": "Swap"},
     {"tenor": "5Y", "rate_pct": 4.50, "instrument": "Swap"},
+    {"tenor": "7Y", "rate_pct": 4.45, "instrument": "Swap"},
     {"tenor": "10Y", "rate_pct": 4.40, "instrument": "Swap"},
+    {"tenor": "15Y", "rate_pct": 4.48, "instrument": "Swap"},
+    {"tenor": "20Y", "rate_pct": 4.55, "instrument": "Swap"},
+    {"tenor": "30Y", "rate_pct": 4.62, "instrument": "Swap"},
 ]
 
 FX_FALLBACK = [
@@ -32,6 +39,11 @@ FX_FALLBACK = [
     "AUDUSD",
     "NZDUSD",
     "USDEUR",
+    "USDINR",
+    "USDTWD",
+    "USDIDR",
+    "USDMYR",
+    "USDPHP",
 ]
 
 
@@ -93,7 +105,7 @@ def _create_ir_curve_layout():
                             html.Label("Currency"),
                             dbc.Select(
                                 id="ql-curve-ccy",
-                                options=[{"label": c, "value": c} for c in ["USD", "HKD", "CNH", "EUR", "SGD"]],
+                                options=[{"label": c, "value": c} for c in ["USD", "HKD", "CNH", "EUR", "SGD", "GBP", "JPY", "KRW"]],
                                 value="USD",
                             ),
                         ],
@@ -278,7 +290,13 @@ def _create_options_pricer_layout():
                                                     html.Label("Type"),
                                                     dbc.Select(
                                                         id="ql-opt-type",
-                                                        options=[{"label": "Call", "value": "call"}, {"label": "Put", "value": "put"}],
+                                                        options=[
+                                                            {"label": "Call", "value": "call"},
+                                                            {"label": "Put", "value": "put"},
+                                                            {"label": "Double No-Touch (DNT)", "value": "dnt"},
+                                                            {"label": "Up-and-Out Call", "value": "uo_call"},
+                                                            {"label": "Down-and-Out Put", "value": "do_put"},
+                                                        ],
                                                         value="call",
                                                     ),
                                                 ],
@@ -331,6 +349,9 @@ def _create_options_pricer_layout():
                                             dbc.Col([html.Label("Volatility (%)"), dbc.Input(id="ql-opt-vol", type="number", value=8.5, step=0.1)], md=2),
                                             dbc.Col([html.Label("Risk-Free Rate (%)"), dbc.Input(id="ql-opt-rf", type="number", value=5.25, step=0.1)], md=2),
                                             dbc.Col([html.Label("Div/Foreign Rate (%)"), dbc.Input(id="ql-opt-div", type="number", value=2.5, step=0.1)], md=2),
+                                            dbc.Col([html.Label("Lower Barrier"), dbc.Input(id="ql-opt-lower-barrier", type="number", value=7.05, step=0.0001)], md=2),
+                                            dbc.Col([html.Label("Upper Barrier"), dbc.Input(id="ql-opt-upper-barrier", type="number", value=7.26, step=0.0001)], md=2),
+                                            dbc.Col([html.Label("Notional (USD)"), dbc.Input(id="ql-opt-notional", type="number", value=10000000, step=100000)], md=2),
                                         ],
                                         className="g-3 mb-3",
                                     ),
@@ -441,6 +462,42 @@ def _create_options_pricer_layout():
                             )
                         ],
                     ),
+                    dbc.Tab(
+                        label="DNT & Barrier Pricer",
+                        tab_id="quantlib-dnt-barrier-tab",
+                        id="quantlib-dnt-barrier-tab",
+                        children=[
+                            html.Div(
+                                [
+                                    html.P(
+                                        "Price continuous Double No-Touch (DNT) barrier options via QuantLib AnalyticDoubleBarrierEngine with finite-difference Greeks.",
+                                        className="text-muted",
+                                    ),
+                                    dbc.Row(
+                                        [
+                                            dbc.Col([html.Label("Spot"), dbc.Input(id="ql-dnt-spot", type="number", value=6.6745, step=0.0001)], md=2),
+                                            dbc.Col([html.Label("Lower Barrier (L)"), dbc.Input(id="ql-dnt-lower", type="number", value=6.5500, step=0.0001)], md=2),
+                                            dbc.Col([html.Label("Upper Barrier (U)"), dbc.Input(id="ql-dnt-upper", type="number", value=6.8000, step=0.0001)], md=2),
+                                            dbc.Col([html.Label("Volatility (%)"), dbc.Input(id="ql-dnt-vol", type="number", value=6.5, step=0.1)], md=2),
+                                            dbc.Col([html.Label("Tenor (Days)"), dbc.Input(id="ql-dnt-days", type="number", value=30, step=1)], md=2),
+                                            dbc.Col([html.Label("Payout Notional ($)"), dbc.Input(id="ql-dnt-notional", type="number", value=1_000_000, step=50_000)], md=2),
+                                        ],
+                                        className="g-3 mb-3",
+                                    ),
+                                    dbc.Row(
+                                        [
+                                            dbc.Col([html.Label("Domestic Rate (%)"), dbc.Input(id="ql-dnt-rd", type="number", value=2.10, step=0.05)], md=2),
+                                            dbc.Col([html.Label("Foreign Rate (%)"), dbc.Input(id="ql-dnt-rf", type="number", value=4.85, step=0.05)], md=2),
+                                            dbc.Col(dbc.Button("Price DNT Barrier", id="ql-dnt-price-btn", color="primary", className="mt-4"), md=3),
+                                        ],
+                                        className="g-3 mb-3",
+                                    ),
+                                    dcc.Loading(html.Div(id="ql-dnt-results")),
+                                ],
+                                className="p-3 border border-top-0 rounded-bottom",
+                            )
+                        ],
+                    ),
                 ],
                 id="quantlib-options-tabs",
                 active_tab="quantlib-vanilla-option-tab",
@@ -532,7 +589,7 @@ def _create_turn_analyzer_layout():
     return html.Div(
         [
             html.P(
-                "LSEG Workspace FWDS / Adfin Turn-Impact & Broken-Date Forward Calculator with historical similar-turn prediction and manual override management.",
+                "LSEG Workspace FWDS / Adfin Turn-Impact & Broken-Date Forward Calculator with live market turn stripping, historical similar-turn prediction, and manual override management.",
                 className="text-muted",
             ),
             dbc.Row(
@@ -693,10 +750,62 @@ def layout():
 @callback(
     Output("ql-opt-spot", "value"),
     Input("ql-fwd-pair", "value"),
+    prevent_initial_call=True,
 )
 def update_options_pricer_spot(pair):
     spot = quantlib_service.get_latest_spot(pair)
     return spot if spot is not None else dash.no_update
+
+
+@callback(
+    Output("ql-dnt-results", "children"),
+    Input("ql-dnt-price-btn", "n_clicks"),
+    State("ql-dnt-spot", "value"),
+    State("ql-dnt-lower", "value"),
+    State("ql-dnt-upper", "value"),
+    State("ql-dnt-vol", "value"),
+    State("ql-dnt-days", "value"),
+    State("ql-dnt-notional", "value"),
+    State("ql-dnt-rd", "value"),
+    State("ql-dnt-rf", "value"),
+    prevent_initial_call=False,
+)
+def run_dnt_barrier_pricer(n_clicks, spot, lower, upper, vol, days, notional, rd, rf):
+    try:
+        s = float(spot or 0)
+        lo = float(lower or 0)
+        hi = float(upper or 0)
+        v = float(vol or 0) / 100.0
+        tau = max(float(days or 30), 1.0) / 365.0
+        notional_val = float(notional or 1_000_000.0)
+        rd_val = float(rd or 0.0) / 100.0
+        rf_val = float(rf or 0.0) / 100.0
+        if not (0 < lo < s < hi):
+            return dbc.Alert("Spot must lie strictly between Lower Barrier (L) and Upper Barrier (U): 0 < L < Spot < U.", color="warning")
+        res = quantlib_service.ql_opt.price_dnt_option(
+            spot=s, lower_barrier=lo, upper_barrier=hi, rd=rd_val, rf=rf_val, vol=v, tau=tau, notional=notional_val
+        )
+        unit_price = float(res.get("price", 0.0))
+        pv_usd = float(res.get("notional_usd", unit_price * notional_val))
+        surv_prob = float(res.get("survival_prob", min(1.0, max(0.0, unit_price * math.exp(rd_val * tau)))))
+        surv_pct = surv_prob * 100.0
+        d_delta = float(res.get("delta", 0.0)) * notional_val
+        d_gamma = float(res.get("gamma", 0.0)) * notional_val
+        d_vega = float(res.get("vega", 0.0)) * notional_val
+        d_theta = float(res.get("theta", 0.0)) * notional_val
+        return dbc.Row(
+            [
+                dbc.Col(_metric_card("DNT Fair Value ($)", f"${pv_usd:,.2f}", f"{unit_price * 100.0:.2f}% | {surv_pct:.2f}% Survival"), md=2),
+                dbc.Col(_metric_card("Knockout Prob", f"{max(0.0, 100.0 - surv_pct):.2f}%"), md=2),
+                dbc.Col(_metric_card("Delta ($ / 1.0 spot)", f"${d_delta:,.2f}"), md=2),
+                dbc.Col(_metric_card("Gamma ($ / spot²)", f"${d_gamma:,.2f}"), md=2),
+                dbc.Col(_metric_card("Vega ($ / 1% vol)", f"${d_vega:,.2f}"), md=2),
+                dbc.Col(_metric_card("Theta ($ / 1D)", f"${d_theta:,.2f}"), md=2),
+            ],
+            className="g-3",
+        )
+    except Exception as exc:
+        return dbc.Alert(f"DNT pricing error: {exc}", color="danger")
 
 
 @callback(
@@ -724,25 +833,10 @@ def run_curve_builder(n_clicks, ccy, interp_label, data_source, manual_rows):
         forward_df = res.get("forward_df")
         forward_table = html.Div()
         if forward_df is not None and not forward_df.empty:
-            forward_table = html.Div(
-                [
-                    html.H5("Forward Rate Matrix"),
-                    _data_table(
-                        forward_df,
-                        "ql-curve-fwd-output-table",
-                        title=f"{ccy} Forward Rate Matrix",
-                        height=360,
-                    ),
-                ]
-            )
+            forward_table = html.Div([html.H5("Forward Rate Matrix"), _data_table(forward_df, "ql-curve-fwd-output-table")])
         return (
             dbc.Alert(res.get("status"), color=res.get("status_kind", "info")),
-            _data_table(
-                res.get("curve_df"),
-                "ql-curve-output-table",
-                title=f"{ccy} Bootstrapped Yield Curve Nodes",
-                height=380,
-            ),
+            _data_table(res.get("curve_df"), "ql-curve-output-table"),
             forward_table,
             fig_primary,
             fig_secondary,
@@ -784,19 +878,7 @@ def run_fwd_scan(n_clicks, pair, imply, turns, spot_shock, rate_shock):
         fig_yld = res.get("fig_yld") or _empty_figure("Implied yield")
         apply_plotly_theme(fig_comp)
         apply_plotly_theme(fig_yld)
-        imply_label = (imply or "quote").upper()
-        table = html.Div(
-            [
-                _data_table(
-                    res.get("table_df"),
-                    "ql-fwd-output-table",
-                    title=f"{pair} FX Forward Scanner ({imply_label} implied)",
-                    sort=[["Days", "asc"]],
-                    height=440,
-                ),
-                html.Small(res.get("sn_caption", ""), className="text-muted"),
-            ]
-        )
+        table = html.Div([_data_table(res.get("table_df"), "ql-fwd-output-table"), html.Small(res.get("sn_caption", ""), className="text-muted")])
         return metrics, table, fig_comp, fig_yld
     except Exception as exc:
         return dbc.Alert(f"Scanner error: {exc}", color="danger"), no_update, no_update, no_update
@@ -815,9 +897,12 @@ def run_fwd_scan(n_clicks, pair, imply, turns, spot_shock, rate_shock):
     State("ql-opt-div", "value"),
     State("ql-opt-vol-source", "value"),
     State("ql-store-vol-surface", "data"),
+    State("ql-opt-lower-barrier", "value"),
+    State("ql-opt-upper-barrier", "value"),
+    State("ql-opt-notional", "value"),
     prevent_initial_call=False,
 )
-def run_options_pricer(n_clicks, spot, strike, opt_type, exercise, expiry, vol, rf, div, vol_source, surface_data):
+def run_options_pricer(n_clicks, spot, strike, opt_type, exercise, expiry, vol, rf, div, vol_source, surface_data, lower_barrier=7.05, upper_barrier=7.26, notional=10000000):
     try:
         if not spot or float(spot) <= 0:
             return dbc.Alert("Spot price must be strictly positive (> 0).", color="warning")
@@ -830,22 +915,97 @@ def run_options_pricer(n_clicks, spot, strike, opt_type, exercise, expiry, vol, 
             exp_d = date.fromisoformat(str(expiry)[:10])
             if exp_d <= date.today():
                 return dbc.Alert("Option expiry date must be strictly after valuation date (today).", color="warning")
+                
+        if opt_type == "dnt":
+            lb = float(lower_barrier or 7.05)
+            ub = float(upper_barrier or 7.26)
+            not_val = float(notional or 10_000_000)
+            dnt_res = QuantLibDashEngine.price_dnt_option(
+                spot=float(spot),
+                lower_barrier=lb,
+                upper_barrier=ub,
+                rd=float(rf or 5.25),
+                rf=float(div or 2.5),
+                vol=float(vol or 8.5),
+                notional=not_val,
+                expiry=expiry,
+            )
+            fig = dnt_res.get("fig") or go.Figure()
+            return html.Div([
+                dbc.Row([
+                    dbc.Col(_metric_card("DNT Price", f"{dnt_res.get('price', 0):.4f}"), md=3),
+                    dbc.Col(_metric_card("Premium (%)", f"{dnt_res.get('premium_pct', 0):.2f}%"), md=3),
+                    dbc.Col(_metric_card("Cost ($)", f"${dnt_res.get('notional_usd', 0):,.2f}"), md=3),
+                    dbc.Col(_metric_card("Delta", f"{dnt_res.get('delta', 0):.4f}"), md=3),
+                ], className="g-3 mb-3"),
+                dcc.Graph(id="ql-opt-barrier-sweep-fig", figure=fig),
+            ])
+        elif opt_type in ("uo_call", "do_put"):
+            lb = float(lower_barrier or 7.05)
+            ub = float(upper_barrier or 7.26)
+            not_val = float(notional or 10_000_000)
+            bar_res = QuantLibDashEngine.price_barrier_option(
+                spot=float(spot),
+                strike=float(strike),
+                opt_type=opt_type,
+                expiry=expiry,
+                vol=float(vol or 8.5),
+                rf=float(rf or 5.25),
+                div=float(div or 2.5),
+                lower_barrier=lb,
+                upper_barrier=ub,
+                notional=not_val,
+            )
+            fig = bar_res.get("fig") or go.Figure()
+            return html.Div([
+                dbc.Row([
+                    dbc.Col(_metric_card("Barrier Price", f"{bar_res.get('price', 0):.4f}"), md=3),
+                    dbc.Col(_metric_card("Cost ($)", f"${bar_res.get('notional_usd', 0):,.2f}"), md=3),
+                    dbc.Col(_metric_card("Delta", f"{bar_res.get('delta', 0):.4f}"), md=3),
+                    dbc.Col(_metric_card("Gamma", f"{bar_res.get('gamma', 0):.6f}"), md=3),
+                ], className="g-3 mb-3"),
+                dcc.Graph(id="ql-opt-barrier-sweep-fig", figure=fig),
+            ])
+            
         service_res = quantlib_service.price_vanilla_option(
             spot, strike, opt_type, exercise, expiry, vol, rf, div, vol_source, surface_data
         )
         if not service_res.get("success"):
             return dbc.Alert(service_res.get("msg", "Pricing failed."), color=service_res.get("kind", "danger"))
         result = service_res.get("result") or {}
-        return dbc.Row(
-            [
-                dbc.Col(_metric_card("Price", f"{result.get('price', 0):.4f}"), md=2),
-                dbc.Col(_metric_card("Delta", f"{result.get('delta', 0):.4f}"), md=2),
-                dbc.Col(_metric_card("Gamma", f"{result.get('gamma', 0):.6f}"), md=2),
-                dbc.Col(_metric_card("Theta (daily)", f"{result.get('theta', 0):.4f}"), md=2),
-                dbc.Col(_metric_card("Vega", f"{result.get('vega', 0):.4f}"), md=2),
-            ],
-            className="g-3",
-        )
+        unit_price = float(result.get("price", 0.0))
+        unit_delta = float(result.get("delta", 0.0))
+        unit_gamma = float(result.get("gamma", 0.0))
+        unit_theta = float(result.get("theta", 0.0))
+        unit_vega = float(result.get("vega", 0.0))
+        not_val = float(notional or 10_000_000.0)
+        spot_f = float(spot)
+        prem_pct = (unit_price / spot_f) * 100.0
+        notional_pv = (unit_price / spot_f) * not_val
+        dollar_delta = unit_delta * not_val
+        dollar_vega = (unit_vega / spot_f) * not_val
+        dollar_theta = (unit_theta / spot_f) * not_val
+        return html.Div([
+            dbc.Row(
+                [
+                    dbc.Col(_metric_card("Notional PV ($)", f"${notional_pv:,.2f}", f"{prem_pct:.3f}% of ${not_val:,.0f}"), md=3),
+                    dbc.Col(_metric_card("Dollar Delta ($)", f"${dollar_delta:,.2f}"), md=3),
+                    dbc.Col(_metric_card("Dollar Vega ($ / 1% vol)", f"${dollar_vega:,.2f}"), md=3),
+                    dbc.Col(_metric_card("Dollar Theta ($ / 1D)", f"${dollar_theta:,.2f}"), md=3),
+                ],
+                className="g-3 mb-3",
+            ),
+            dbc.Row(
+                [
+                    dbc.Col(_metric_card("Price (unit)", f"{unit_price:.4f}"), md=2),
+                    dbc.Col(_metric_card("Delta", f"{unit_delta:.4f}"), md=2),
+                    dbc.Col(_metric_card("Gamma", f"{unit_gamma:.6f}"), md=2),
+                    dbc.Col(_metric_card("Theta (daily)", f"{unit_theta:.4f}"), md=2),
+                    dbc.Col(_metric_card("Vega", f"{unit_vega:.4f}"), md=2),
+                ],
+                className="g-3",
+            ),
+        ])
     except Exception as exc:
         return dbc.Alert(f"Pricing error: {exc}", color="danger")
 
@@ -935,17 +1095,7 @@ def run_cross_pair_callback(n_clicks, pairs_text):
             )
             fig.update_layout(title="Best Carry Spread by Pair", yaxis_title="Carry Spread (%)", height=350)
             apply_plotly_theme(fig)
-        return (
-            metrics,
-            _data_table(
-                df,
-                "ql-xpair-output-table",
-                title="Cross-Pair FX Forward Carry & Signal Scanner",
-                sort=[["Best Carry (%)", "desc"]],
-                height=380,
-            ),
-            fig,
-        )
+        return metrics, _data_table(df, "ql-xpair-output-table"), fig
     except Exception as exc:
         return dbc.Alert(f"Cross-pair scan error: {exc}", color="danger"), no_update, no_update
 
@@ -1010,18 +1160,7 @@ def run_roll_monitor(n_clicks, pair, target, roll, lookback):
                 fig_multi.update_layout(title=f"{pair} Quoted vs Realized Premium by Tenor", barmode="group", height=320)
                 apply_plotly_theme(fig_multi)
 
-        return (
-            summary,
-            metrics,
-            _data_table(
-                res.get("df_latest"),
-                "ql-roll-output-table",
-                title=f"{pair} {target} vs {roll} Roll Monitor",
-                height=400,
-            ),
-            fig_diff,
-            fig_multi,
-        )
+        return summary, metrics, _data_table(res.get("df_latest"), "ql-roll-output-table"), fig_diff, fig_multi
     except Exception as exc:
         return dbc.Alert(f"Roll monitor error: {exc}", color="danger"), no_update, no_update, no_update, no_update
 
@@ -1096,17 +1235,27 @@ def run_or_update_turn_analyzer(
 
         if status_banner is None:
             status_banner = dbc.Alert(
-                f"LSEG FWDS Turn & Broken-Date Analysis for {res['pair']} | Spot: {res['spot']:.4f} | Spot Value Date: {res['val_date']}",
+                f"LSEG FWDS Turn & Broken-Date Analysis for {res['pair']} | Spot: {float(res['spot']):.4f} | Valuation Date: {res['val_date']}",
                 color="info",
             )
 
         brk = res.get("broken_res") or {}
+        near_p = brk.get("near_pillar_date", "")
+        far_p = brk.get("far_pillar_date", "")
+        pillar_delta = f"Pillars: {near_p} -> {far_p}" if near_p and far_p else f"Mode: {brk.get('mode', schedule_mode)}"
+        fwd_pts = float(brk.get("forward_points", brk.get("broken_points", 0.0)) or 0.0)
+        outright = float(brk.get("outright_forward", brk.get("broken_outright", res.get("spot", 0.0))) or 0.0)
+        naive_pts = float(brk.get("naive_linear_points", brk.get("naive_points", 0.0)) or 0.0)
+        smooth_slope = float(brk.get("smooth_daily_slope", brk.get("smooth_slope_daily", 0.0)) or 0.0)
+        turn_adj = float(brk.get("turn_adjustment_points", brk.get("turn_adjustment", 0.0)) or 0.0)
+        turns_spanned = int(brk.get("turns_spanned", len(brk.get("turns_applied", []))) or 0)
+
         broken_metrics = dbc.Row(
             [
-                dbc.Col(_metric_card("Broken Date", str(brk.get("broken_date", "")), f"Pillars: {brk.get('near_pillar_date')} -> {brk.get('far_pillar_date')}"), md=3),
-                dbc.Col(_metric_card("Turn-Adjusted Points", f"{brk.get('forward_points', 0):.4f} pips", f"Outright: {brk.get('outright_forward', 0):.5f}"), md=3),
-                dbc.Col(_metric_card("Smooth Points (ex-turn)", f"{brk.get('naive_linear_points', 0):.4f} pips", f"Smooth Slope: {brk.get('smooth_daily_slope', 0):.4f} pts/d"), md=3),
-                dbc.Col(_metric_card("Turn Impact Adjustment", f"{brk.get('turn_adjustment_points', 0):+.4f} pips", f"Turns Spanned: {brk.get('turns_spanned', 0)}"), md=3),
+                dbc.Col(_metric_card("Broken Date", str(brk.get("broken_date", broken_date or "")), pillar_delta), md=3),
+                dbc.Col(_metric_card("Turn-Adjusted Points", f"{fwd_pts:.4f} pips", f"Outright: {outright:.5f}"), md=3),
+                dbc.Col(_metric_card("Smooth Points (ex-turn)", f"{naive_pts:.4f} pips", f"Smooth Slope: {smooth_slope:.4f} pts/d"), md=3),
+                dbc.Col(_metric_card("Turn Impact Adjustment", f"{turn_adj:+.4f} pips", f"Turns Spanned: {turns_spanned}"), md=3),
             ],
             className="g-3",
         )

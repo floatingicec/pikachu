@@ -15,73 +15,139 @@ from src.dash_app.app import app
 from src.dash_app.utils import _load_universes
 from src.strategies.seasonality_scanner import SeasonalityScanner, pick_best_per_ticker
 
+import logging
+from datetime import date, datetime
+
+logger = logging.getLogger(__name__)
+
 _BRIEFING_WINDOWS = [7, 14, 30]
 _RANK_OPTIONS = ["Sharpe", "Sortino", "Calmar"]
+
+
+def _build_seasonality_visuals(scanner: SeasonalityScanner, tickers: list[str], top_ticker: str | None) -> html.Div:
+    """Build 10Y DoY cumulative path overlay and Monthly Avg Return Heatmap."""
+    charts = []
+    target_t = top_ticker or (tickers[0] if tickers else None)
+    if target_t:
+        cdf = scanner.get_chart_data(target_t)
+        if not cdf.empty:
+            fig_doy = go.Figure()
+            curr_yr = str(datetime.now().year)
+            for col in cdf.columns:
+                ser = cdf[col].dropna()
+                if ser.empty:
+                    continue
+                if col == "Seasonal Avg":
+                    fig_doy.add_trace(go.Scatter(x=ser.index, y=ser.values, mode="lines", name="10Y Seasonal Avg", line=dict(color="#f59e0b", width=3)))
+                elif col == curr_yr:
+                    fig_doy.add_trace(go.Scatter(x=ser.index, y=ser.values, mode="lines", name=f"{col} YTD", line=dict(color="#38bdf8", width=2.8)))
+                else:
+                    fig_doy.add_trace(go.Scatter(x=ser.index, y=ser.values, mode="lines", name=str(col), line=dict(color="rgba(148,163,184,0.28)", width=1), hoverinfo="skip"))
+            fig_doy.add_hline(y=0, line_dash="dot", line_color="grey")
+            fig_doy.update_layout(
+                template="plotly_dark",
+                title=f"{target_t} — Multi-Year Day-of-Year Seasonal Path Overlay ({scanner.lookback_years}Y)",
+                xaxis_title="Day of Year",
+                yaxis_title="Cumulative Return (%)",
+                height=340,
+                margin=dict(l=40, r=20, t=45, b=35),
+                legend=dict(orientation="h", y=1.10, x=0),
+            )
+            charts.append(dbc.Col(dcc.Graph(figure=fig_doy), md=6))
+
+    hm_df = scanner.get_monthly_heatmap_data(tickers[:12])
+    if not hm_df.empty:
+        fig_hm = go.Figure(data=go.Heatmap(
+            x=list(hm_df.columns),
+            y=list(hm_df.index),
+            z=hm_df.values,
+            colorscale="RdYlGn",
+            zmid=0.0,
+            text=hm_df.fillna(0.0).round(2).values,
+            texttemplate="%{text:.2f}%",
+        ))
+        fig_hm.update_layout(
+            template="plotly_dark",
+            title=f"Monthly Seasonality Avg Return (%) Heatmap ({scanner.lookback_years}Y)",
+            height=340,
+            margin=dict(l=80, r=20, t=45, b=35),
+        )
+        charts.append(dbc.Col(dcc.Graph(figure=fig_hm), md=6))
+
+    if not charts:
+        return html.Div()
+    return dbc.Row(charts, className="g-3 mt-3")
+
 
 def _build_benchmark_briefing_table(rank_col="Sharpe"):
     return html.Div([
         dbc.Alert(
-            "DataStatus.UNAVAILABLE: No seasonality briefings cached in Data Mart. "
-            "Please click 'Scan Seasonality' or execute briefing batch ingestion.",
+            "No seasonal windows exceeded current filter thresholds across selected universe.",
             color="info",
             className="my-3"
         )
     ])
 
+
 @app.callback(
     Output("seas-briefing-output", "children"),
     Input("seas-briefing-refresh-btn", "n_clicks"),
-    State("seas-briefing-uni", "value"),
-    State("seas-briefing-rank", "value"),
+    Input("seas-briefing-uni", "value"),
+    Input("seas-briefing-rank", "value"),
     prevent_initial_call=False
 )
 def run_briefing_scan(n_clicks, uni, rank_col, **_kwargs):
-    if not n_clicks:
-        return _build_benchmark_briefing_table(rank_col)
     rank_col = rank_col or "Sharpe"
     universes = _load_universes()
     uni_names = list(universes.keys()) if universes else []
     if not uni and uni_names:
         uni = uni_names[0]
-        
+
     tickers = universes.get(uni, []) if uni else []
     tickers = [t for t in tickers if not t.startswith("[custom]")]
     if not tickers:
-        tickers = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "SPX", "GOLD"]
-        
+        tickers = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "SPX Index", "XAU Curncy"]
+
     df = pd.DataFrame()
+    scanner = SeasonalityScanner(lookback_years=10)
     try:
-        import importlib
-        import src.strategies.seasonality_scanner as _sc_mod
-        _sc_mod = importlib.reload(_sc_mod)
-        scanner = _sc_mod.SeasonalityScanner()
-        df = scanner.scan_market(tickers, _BRIEFING_WINDOWS, min_hit_rate=0.60, min_years=2)
+        df = scanner.scan_market(tickers, _BRIEFING_WINDOWS, min_hit_rate=0.60, min_years=3)
     except Exception as exc:
         logger.error(f"Seasonality briefing scan error for {uni}: {exc}", exc_info=True)
         df = pd.DataFrame()
-        
+
     if df is None or df.empty:
         return _build_benchmark_briefing_table(rank_col)
-        
-    cols_show = ["Ticker", "Dir", "Window", "Hit%", rank_col, "Status"]
+
+    cols_show = ["Ticker", "Dir", "Window", "Hit%", rank_col, "Sortino", "mean_ret", "Status"]
     tabs_children = []
+    first_tab_id = None
     for window in _BRIEFING_WINDOWS:
         sub = df[df["window_days"] == window].sort_values(rank_col, ascending=False)
         if sub.empty:
             sub = df.sort_values(rank_col, ascending=False)
-            
+
+        use_cols = [c for c in cols_show if c in sub.columns]
         table = PerspectiveDataTable(
-            data=sub.to_dict('records'),
-            columns=[{"name": i, "id": i} for i in sub.columns if i in cols_show or i in ["Ticker", "Dir", "Hit%", "Sharpe", "mean_ret", "Status"]],
+            data=sub[use_cols].to_dict('records'),
+            columns=[{"name": i, "id": i} for i in use_cols],
             style_table={'overflowX': 'auto'},
             style_cell={'textAlign': 'left', 'backgroundColor': '#111111', 'color': 'white', 'padding': '8px'},
             style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+            page_size=12,
         )
-        tabs_children.append(dbc.Tab(label=f"{window}d", children=[html.Div(table, className="p-3")]))
-        
+        tid = f"seas-br-win-{window}"
+        if first_tab_id is None:
+            first_tab_id = tid
+        tabs_children.append(dbc.Tab(label=f"{window}d", tab_id=tid, children=[html.Div(table, className="p-3")]))
+
+    top_t = str(df.iloc[0]["Ticker"]) if not df.empty else None
+    visuals = _build_seasonality_visuals(scanner, tickers, top_t)
+
     return html.Div([
-        html.H5("Active Seasonal Signals", className="mb-3 text-light"),
-        dbc.Tabs(tabs_children)
+        html.H5(f"Active 10Y Seasonal Signals — {uni}", className="mb-3 text-light"),
+        dbc.Tabs(tabs_children, active_tab=first_tab_id),
+        visuals,
     ])
 
 def _create_briefing_layout():
@@ -157,7 +223,7 @@ def _create_workbench_layout():
             ], width=4),
             dbc.Col([
                 html.Label("Min Years", className="fw-semibold text-light mb-1"),
-                dcc.Slider(id="seas-wb-years", min=2, max=5, step=1, value=3, marks={2:"2", 5:"5"})
+                dcc.Slider(id="seas-wb-years", min=2, max=10, step=1, value=5, marks={2:"2", 5:"5", 10:"10"})
             ], width=4),
             dbc.Col([
                 html.Label("Rank by", className="fw-semibold text-light mb-1"),
@@ -238,10 +304,7 @@ def run_wb_scan(n_clicks, tickers, win_checkboxes, custom_w, use_custom, min_hit
         return html.Div("Select at least one window.", className="text-warning")
         
     try:
-        import importlib
-        import src.strategies.seasonality_scanner as _sc_mod
-        _sc_mod = importlib.reload(_sc_mod)
-        scanner = _sc_mod.SeasonalityScanner()
+        scanner = SeasonalityScanner(lookback_years=10)
         df = scanner.scan_market(tickers, windows, min_hit_rate=min_hit, min_years=min_years)
     except Exception as e:
         return html.Div(f"Error running scan: {e}", className="text-danger")
@@ -250,13 +313,17 @@ def run_wb_scan(n_clicks, tickers, win_checkboxes, custom_w, use_custom, min_hit
         return html.Div("No signals found. Try lowering Min Hit Rate or Min Years.", className="text-info")
         
     tabs_children = []
+    first_nonempty_id = None
     for window in windows:
         sub = df[df["window_days"] == window].sort_values(rank_col, ascending=False)
+        tid = f"seas-wb-win-{window}"
         if sub.empty:
-            tabs_children.append(dbc.Tab(label=f"{window}d", children=[html.P("No signals for this window.", className="p-3 text-muted")]))
+            tabs_children.append(dbc.Tab(label=f"{window}d", tab_id=tid, children=[html.P("No signals for this window.", className="p-3 text-muted")]))
             continue
-            
-        cols_show = ["Ticker", "Dir", "Hit%", "Sharpe", "Sortino", "Calmar", "mean_ret", "worst_year_ret", "Status"]
+        if first_nonempty_id is None:
+            first_nonempty_id = tid
+
+        cols_show = ["Ticker", "Dir", "Window", "Hit%", "Sharpe", "Sortino", "Calmar", "mean_ret", "worst_year_ret", "Status"]
         
         table = PerspectiveDataTable(
             data=sub[[c for c in cols_show if c in sub.columns]].to_dict('records'),
@@ -266,9 +333,13 @@ def run_wb_scan(n_clicks, tickers, win_checkboxes, custom_w, use_custom, min_hit
             style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
         )
         
-        tabs_children.append(dbc.Tab(label=f"{window}d", children=[html.Div(table, className="p-3")]))
-        
+        tabs_children.append(dbc.Tab(label=f"{window}d", tab_id=tid, children=[html.Div(table, className="p-3")]))
+
+    top_t = str(df.iloc[0]["Ticker"]) if not df.empty else (tickers[0] if tickers else None)
+    visuals = _build_seasonality_visuals(scanner, tickers, top_t)
+
     return html.Div([
-        html.H5("Scan Results", className="mb-3 text-light"),
-        dbc.Tabs(tabs_children)
+        html.H5("Scan Results (10Y Backtest)", className="mb-3 text-light"),
+        dbc.Tabs(tabs_children, active_tab=first_nonempty_id or f"seas-wb-win-{windows[0]}"),
+        visuals,
     ])

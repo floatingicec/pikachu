@@ -1,20 +1,46 @@
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
+import numpy as np
+
+
+def _empty_scenario_fig(title: str, subtitle: str = "Add scenarios & trades, then click 'Calculate Rankings'"):
+    fig = go.Figure()
+    fig.update_layout(
+        title=title,
+        template="plotly_dark",
+        height=380,
+        margin=dict(l=40, r=20, t=40, b=40),
+        annotations=[
+            dict(
+                text=subtitle,
+                xref="paper",
+                yref="paper",
+                x=0.5,
+                y=0.5,
+                showarrow=False,
+                font=dict(size=13, color="#94a3b8"),
+            )
+        ],
+    )
+    return fig
+
 
 def _default_pnl_heatmap():
-    scenarios = ["Base Case", "Fed Hike +50bp", "Stagflation", "Risk-Off Flight"]
-    trades = ["2s10s Curve Flattener", "USDKRW 3M Carry", "Brent/WTI Spread", "China Rebound"]
-    z = [[120, -45, 80, 210], [-30, 95, 140, -80], [60, -110, -50, 130], [-90, 40, 110, -150]]
-    fig = go.Figure(go.Heatmap(z=z, x=scenarios, y=trades, colorscale="RdYlGn", texttemplate="%{z}k", colorbar=dict(title="PnL ($k)")))
-    fig.update_layout(title="Scenario PnL Matrix ($k)", template="plotly_dark", height=380, margin=dict(l=40, r=20, t=40, b=40))
-    return fig
+    return _empty_scenario_fig("Scenario P&L Matrix ($k) — Awaiting Stress Run")
+
 
 def _default_sharpe_bar():
-    trades = ["2s10s Flattener", "USDKRW Carry", "Brent/WTI", "China Rebound"]
-    sharpes = [1.85, 1.42, 1.15, 0.92]
-    colors = ["#00c853" if s >= 1.0 else "#ffa000" for s in sharpes]
-    fig = go.Figure(go.Bar(x=trades, y=sharpes, marker_color=colors, text=[f"{s:.2f}" for s in sharpes], textposition="outside"))
-    fig.update_layout(title="Multi-Scenario Sharpe Ratio Ranking", template="plotly_dark", height=380, margin=dict(l=40, r=20, t=40, b=40))
-    return fig
+    return _empty_scenario_fig("Multi-Scenario Sharpe Ranking — Awaiting Stress Run")
+
+
+def project_covariance_psd(cov: np.ndarray, min_eig: float = 1e-6) -> np.ndarray:
+    """Project a symmetric covariance matrix onto the positive semi-definite cone."""
+    arr = np.asarray(cov, dtype=float)
+    if arr.ndim != 2 or arr.shape[0] != arr.shape[1]:
+        raise ValueError("Input must be a square 2D covariance matrix.")
+    sym = 0.5 * (arr + arr.T)
+    vals, vecs = np.linalg.eigh(sym)
+    vals_clipped = np.maximum(vals, min_eig)
+    return (vecs * vals_clipped) @ vecs.T
 
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update, ALL
@@ -99,33 +125,41 @@ def _create_scenario_builder_layout():
             ], width=4)
         ], className="mb-3"),
         
-        html.H6("Asset Shocks"),
+        html.H6("Asset Shocks (FX, Rates, Equity, Vol & Credit)"),
         dbc.Row([
             dbc.Col([
                 html.Label("USD_CNH (%)"),
                 dbc.Input(id="scen-shock-usdcnh", type="number", value=0.0, step=0.1)
-            ], width=2),
+            ], md=3),
             dbc.Col([
                 html.Label("US10Y (bps)"),
                 dbc.Input(id="scen-shock-us10y", type="number", value=0.0, step=1.0)
-            ], width=2),
+            ], md=3),
             dbc.Col([
                 html.Label("SPX (%)"),
                 dbc.Input(id="scen-shock-spx", type="number", value=0.0, step=1.0)
-            ], width=2),
+            ], md=3),
             dbc.Col([
                 html.Label("XAU (%)"),
                 dbc.Input(id="scen-shock-xau", type="number", value=0.0, step=1.0)
-            ], width=2),
+            ], md=3),
             dbc.Col([
                 html.Label("EURUSD (%)"),
                 dbc.Input(id="scen-shock-eurusd", type="number", value=0.0, step=0.1)
-            ], width=2),
+            ], md=3),
             dbc.Col([
                 html.Label("USDJPY (%)"),
                 dbc.Input(id="scen-shock-usdjpy", type="number", value=0.0, step=0.1)
-            ], width=2),
-        ], className="mb-3"),
+            ], md=3),
+            dbc.Col([
+                html.Label("VIX Vol (pts)"),
+                dbc.Input(id="scen-shock-vix", type="number", value=0.0, step=1.0)
+            ], md=3),
+            dbc.Col([
+                html.Label("HY Credit OAS (bps)"),
+                dbc.Input(id="scen-shock-credit", type="number", value=0.0, step=5.0)
+            ], md=3),
+        ], className="mb-3 g-2"),
         
         dbc.Row([
             dbc.Col([
@@ -169,13 +203,13 @@ def _create_trade_ideas_layout():
             dbc.Col([
                 html.Label("Instrument"),
                 dbc.Select(id="trade-instrument", options=[
-                    {"label": i, "value": i} for i in ["USD_CNH", "US10Y_bps", "SPX", "XAU", "EURUSD", "USDJPY"]
+                    {"label": i, "value": i} for i in ["USD_CNH", "US10Y_bps", "SPX", "XAU", "EURUSD", "USDJPY", "VIX_pts", "HY_OAS_bps"]
                 ], value="USD_CNH")
             ], width=4),
             dbc.Col([
                 html.Label("Asset Class"),
                 dbc.Select(id="trade-asset-class", options=[
-                    {"label": c, "value": c} for c in ["fx", "rates", "equity", "commodity"]
+                    {"label": c, "value": c} for c in ["fx", "rates", "equity", "commodity", "vol", "credit"]
                 ], value="fx")
             ], width=4),
         ], className="mb-3"),
@@ -298,10 +332,28 @@ def apply_scenario_prefill(search):
     State("scen-shock-xau", "value"),
     State("scen-shock-eurusd", "value"),
     State("scen-shock-usdjpy", "value"),
+    State("scen-shock-vix", "value"),
+    State("scen-shock-credit", "value"),
     State("scen-shock-custom", "value"),
     prevent_initial_call=False
 )
-def manage_scenarios(add_n, preset_ns, del_ns, store_data, name, prob, shock_usdcnh, shock_us10y, shock_spx, shock_xau, shock_eurusd, shock_usdjpy, shock_custom):
+def manage_scenarios(
+    add_n,
+    preset_ns,
+    del_ns,
+    store_data,
+    name,
+    prob,
+    shock_usdcnh,
+    shock_us10y,
+    shock_spx,
+    shock_xau,
+    shock_eurusd,
+    shock_usdjpy,
+    shock_vix=0.0,
+    shock_credit=0.0,
+    shock_custom=None,
+):
     ctx = dash.callback_context
     if not ctx.triggered:
         return no_update
@@ -313,7 +365,7 @@ def manage_scenarios(add_n, preset_ns, del_ns, store_data, name, prob, shock_usd
         if shock_custom:
             try:
                 custom_dict = json.loads(shock_custom)
-            except:
+            except (json.JSONDecodeError, TypeError, ValueError):
                 pass
                 
         def _clamp(val, min_v, max_v):
@@ -329,7 +381,9 @@ def manage_scenarios(add_n, preset_ns, del_ns, store_data, name, prob, shock_usd
             "SPX": _clamp(shock_spx, -90.0, 200.0),
             "XAU": _clamp(shock_xau, -90.0, 200.0),
             "EURUSD": _clamp(shock_eurusd, -50.0, 50.0),
-            "USDJPY": _clamp(shock_usdjpy, -50.0, 50.0)
+            "USDJPY": _clamp(shock_usdjpy, -50.0, 50.0),
+            "VIX_pts": _clamp(shock_vix, -50.0, 100.0),
+            "HY_OAS_bps": _clamp(shock_credit, -500.0, 2000.0),
         }
         shocks_dict.update(custom_dict)
         
@@ -348,7 +402,7 @@ def manage_scenarios(add_n, preset_ns, del_ns, store_data, name, prob, shock_usd
             ]
             if preset_ns[idx] and preset_ns[idx] > 0:
                 store_data.append(presets[idx])
-        except:
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError):
             pass
     elif "del-scen-btn" in trigger_id:
         try:
@@ -356,7 +410,7 @@ def manage_scenarios(add_n, preset_ns, del_ns, store_data, name, prob, shock_usd
             idx = trigger_dict["index"]
             if idx < len(store_data):
                 store_data.pop(idx)
-        except:
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError):
             pass
             
     return store_data
@@ -370,7 +424,11 @@ def render_active_scenarios(scenarios):
         return html.P("No active scenarios.", className="text-muted")
         
     total_prob = sum(s["probability"] for s in scenarios)
-    prob_warning = f"⚠️ Total probability: {total_prob:.2f}" if abs(total_prob - 1.0) > 0.01 else f"✅ Total probability: {total_prob:.2f}"
+    prob_warning = (
+        f"⚠️ Total probability: {total_prob:.2f} (auto-scaled to 100% during optimization)"
+        if abs(total_prob - 1.0) > 0.01
+        else f"✅ Total probability: {total_prob:.2f} (normalized)"
+    )
     
     items = []
     items.append(html.P(prob_warning, className="text-muted"))
@@ -436,7 +494,7 @@ def manage_trades(add_n, del_ns, load_n, portfolio_id, store_data, name, instrum
             idx = trigger_dict["index"]
             if idx < len(store_data):
                 store_data.pop(idx)
-        except:
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError):
             pass
             
     return store_data
@@ -470,12 +528,18 @@ def render_active_trades(trades):
     Input("calc-rankings-btn", "n_clicks"),
     State("scenarios-store", "data"),
     State("trades-store", "data"),
-    prevent_initial_call=False
+    prevent_initial_call=True
 )
 def run_scenario_optimizer(n_clicks, scenarios_data, trades_data):
+    if not n_clicks:
+        return no_update, no_update, no_update, no_update
     if not scenarios_data or not trades_data:
         warning_msg = dbc.Alert("Please add at least one scenario and one trade to run optimization.", color="warning", className="mb-3")
-        empty_fig = go.Figure().update_layout(template="plotly_dark", height=400)
+        empty_fig = go.Figure().update_layout(
+            template="plotly_dark",
+            height=400,
+            annotations=[dict(text="No active trades or scenarios to analyze.", showarrow=False, xref="paper", yref="paper", x=0.5, y=0.5)]
+        )
         return warning_msg, html.Div(), empty_fig, empty_fig
         
     try:
@@ -505,11 +569,30 @@ def run_scenario_optimizer(n_clicks, scenarios_data, trades_data):
             return alert, html.Div(), empty_fig, empty_fig
             
         best_trade = df_results.iloc[0]
-        metrics = dbc.Row([
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Best Trade"), html.H4(best_trade["Trade"]), html.Small(f"Sharpe: {best_trade['Scenario Sharpe']:.2f}")]), color="dark", outline=True), width=4),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("E[P&L]"), html.H4(f"${best_trade['E[P&L]']:,.0f}")]), color="dark", outline=True), width=4),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6("P&L Std"), html.H4(f"${best_trade['P&L Std']:,.0f}")]), color="dark", outline=True), width=4),
-        ], className="mb-3")
+        total_book_epnl = float(df_results["E[P&L]"].sum())
+        top_title = "Top Ranked Trade" if float(best_trade["E[P&L]"]) >= 0 else "Top Ranked (Min Loss)"
+        book_color = "text-success" if total_book_epnl >= 0 else "text-danger"
+        missing_instruments = sorted({
+            t.instrument for t in trades
+            if not any(t.instrument in s.shocks for s in normalized_scenarios)
+        })
+        metrics_row = dbc.Row([
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6(top_title), html.H4(best_trade["Trade"]), html.Small(f"Sharpe: {best_trade['Scenario Sharpe']:.2f}")]), color="dark", outline=True), md=3),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Portfolio Stress E[P&L]"), html.H4(f"${total_book_epnl:,.0f}", className=book_color), html.Small(f"Across {len(df_results)} active trade(s)")]), color="dark", outline=True), md=3),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Top Trade E[P&L]"), html.H4(f"${best_trade['E[P&L]']:,.0f}")]), color="dark", outline=True), md=3),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6("Top Trade P&L Std"), html.H4(f"${best_trade['P&L Std']:,.0f}")]), color="dark", outline=True), md=3),
+        ], className="mb-3 g-2")
+        if missing_instruments:
+            metrics = html.Div([
+                dbc.Alert(
+                    f"Missing direct shock factors for {', '.join(missing_instruments)} — fallback / zero sensitivity applied.",
+                    color="warning",
+                    className="mb-3 py-2 small",
+                ),
+                metrics_row,
+            ])
+        else:
+            metrics = metrics_row
         
         display_df = df_results[["Trade", "E[P&L]", "P&L Std", "Scenario Sharpe", "Best Scenario"]].copy()
         display_df["E[P&L]"] = display_df["E[P&L]"].apply(lambda x: f"${x:,.0f}" if pd.notna(x) else "$0")
@@ -555,3 +638,24 @@ def run_scenario_optimizer(n_clicks, scenarios_data, trades_data):
         err_alert = dbc.Alert(f"Numerical / execution error in scenario optimizer: {str(exc)}", color="danger", className="mb-3")
         empty_fig = go.Figure().update_layout(template="plotly_dark", height=400)
         return err_alert, html.Div(), empty_fig, empty_fig
+
+
+def run_scenario_optimizer_wrapper(n_clicks, scenarios_data, trades_data):
+    """Compatibility wrapper normalizing missing trade fields before delegating."""
+    norm_trades = []
+    for t in trades_data or []:
+        t_dict = dict(t)
+        if "asset_class" not in t_dict or not t_dict["asset_class"]:
+            inst = str(t_dict.get("instrument", "")).upper()
+            if "10Y" in inst or "BPS" in inst:
+                t_dict["asset_class"] = "rates"
+            elif "VIX" in inst:
+                t_dict["asset_class"] = "vol"
+            elif "OAS" in inst or "HY" in inst:
+                t_dict["asset_class"] = "credit"
+            elif inst in {"USD_CNH", "EURUSD", "USDJPY"}:
+                t_dict["asset_class"] = "fx"
+            else:
+                t_dict["asset_class"] = "equity"
+        norm_trades.append(t_dict)
+    return run_scenario_optimizer(n_clicks, scenarios_data, norm_trades)

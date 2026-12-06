@@ -1,5 +1,5 @@
 import dash
-from dash import html, dcc, dash_table, Input, Output, State, callback
+from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
 import dash_bootstrap_components as dbc
 import pandas as pd
@@ -10,10 +10,19 @@ from src.risk.xva_engine import (
     trades_from_dicts,
     calc_saccr_portfolio, saccr_results_to_dicts,
     calc_fva_portfolio, fva_results_to_dicts,
+    calc_bilateral_xva_trade, compute_xva_profile,
     DEFAULT_SACCR_TRADES, DEFAULT_FVA_TRADES,
     RATING_RW,
 )
 from src.analytics.engines.portfolio_engine import PortfolioEngine
+from src.core.trade_ticket import extract_active_ticket
+
+
+def _empty_dark_fig(title: str) -> go.Figure:
+    fig = go.Figure()
+    apply_plotly_theme(fig)
+    fig.update_layout(title=title, height=340)
+    return fig
 
 def _create_xva_layout():
     port_options = []
@@ -38,9 +47,11 @@ def _create_xva_layout():
                         dcc.Dropdown(id="xva-portfolio-select", options=port_options, placeholder="Select Portfolio to Load...")
                     ], width=4),
                     dbc.Col([
-                        dbc.Button("Load Portfolio Trades", id="xva-load-port-btn", color="secondary", size="sm")
-                    ], width=3)
+                        dbc.Button("Load Portfolio Trades", id="xva-load-port-btn", color="secondary", size="sm", className="me-2"),
+                        dbc.Button("Import Staged Ticket", id="xva-load-ticket-btn", color="outline-success", size="sm"),
+                    ], width=5)
                 ], className="mb-3"),
+                html.Div(id="xva-global-ticket-banner", className="mb-2"),
                 html.Div(id="xva-load-status"),
                 
                 dash_table.DataTable(
@@ -76,8 +87,8 @@ def _create_xva_layout():
                     html.Div(id="xva-saccr-metrics", className="mb-3"),
                     html.Div(id="xva-saccr-results-table", className="mb-3"),
                     dbc.Row([
-                        dbc.Col(dcc.Graph(id="xva-saccr-fig-ead"), width=6),
-                        dbc.Col(dcc.Graph(id="xva-saccr-fig-cap"), width=6),
+                        dbc.Col(dcc.Graph(id="xva-saccr-fig-ead", figure=_empty_dark_fig("EAD by Counterparty (USDmm)")), width=6),
+                        dbc.Col(dcc.Graph(id="xva-saccr-fig-cap", figure=_empty_dark_fig("Capital Charge by Counterparty (USDmm)")), width=6),
                     ])
                 ])
             ]),
@@ -128,8 +139,44 @@ def _create_xva_layout():
                 dcc.Loading([
                     html.Div(id="xva-fva-metrics", className="mb-3"),
                     html.Div(id="xva-fva-results-table", className="mb-3"),
-                    dcc.Graph(id="xva-fva-fig")
+                    dcc.Graph(id="xva-fva-fig", figure=_empty_dark_fig("Carry vs FVA vs All-in P&L (USDmm)"))
                 ])
+            ]),
+            dbc.Tab(label="Bilateral CVA / DVA & 0–10Y PFE", tab_id="xva-cva-profile", children=[
+                dbc.Alert(
+                    "Bilateral CVA, DVA, and 0–10Y Exposure Term Profile (EE / PFE 95% / PFE 99%). "
+                    "Uses CDS hazard calibration with strict 1.0 bp hazard floor.",
+                    color="info",
+                    className="mt-2",
+                ),
+                dbc.Row([
+                    dbc.Col([
+                        html.Label("Counterparty CDS Spread (bps)"),
+                        dbc.Input(id="xva-cds-spread", type="number", value=120, min=1, step=5),
+                    ], md=3),
+                    dbc.Col([
+                        html.Label("Recovery Rate (%)"),
+                        dbc.Input(id="xva-recovery-rate", type="number", value=40, min=0, max=95, step=5),
+                    ], md=2),
+                    dbc.Col([
+                        html.Label("Notional (USD)"),
+                        dbc.Input(id="xva-profile-notional", type="number", value=10000000, min=100000, step=1000000),
+                    ], md=3),
+                    dbc.Col([
+                        html.Label("Horizon (Years)"),
+                        dbc.Input(id="xva-profile-horizon", type="number", value=10, min=1, max=30, step=1),
+                    ], md=2),
+                    dbc.Col([
+                        html.Label("Own CDS (bps)"),
+                        dbc.Input(id="xva-own-cds-spread", type="number", value=60, min=1, step=5),
+                    ], md=2),
+                ], className="mb-3 g-2"),
+                dbc.Button("Compute Bilateral XVA & PFE Profile", id="xva-compute-profile-btn", color="primary", className="mb-4"),
+                dcc.Loading([
+                    html.Div(id="xva-profile-metrics", className="mb-3"),
+                    dcc.Graph(id="xva-cva-profile-fig", figure=_empty_dark_fig("Expected Exposure (EE) & 0–10Y PFE Term Profile"), className="mb-3"),
+                    html.Div(id="xva-profile-table"),
+                ]),
             ]),
         ], id="xva-tabs", active_tab="xva-saccr")
     ])
@@ -196,7 +243,7 @@ def load_saccr_portfolio(n_clicks, portfolio_id):
                         "mtm": row['mtm'] / 1e6,
                         "collateral": 0.0,
                         "counterparty_name": "PB",
-                        "counterparty_rating": "AA- to A-",
+                        "counterparty_rating": "A",
                         "carry_spread_bps": 10.0
                     })
             if not saccr_data:
@@ -225,6 +272,7 @@ def load_saccr_portfolio(n_clicks, portfolio_id):
     prevent_initial_call=False
 )
 def run_saccr(n_clicks, rows):
+    rows = rows or list(DEFAULT_SACCR_TRADES)
     trades = trades_from_dicts(rows)
     portfolio = calc_saccr_portfolio(trades)
     
@@ -286,13 +334,15 @@ def add_fva_row(n_clicks, rows, columns):
     prevent_initial_call=False
 )
 def run_fva(n_clicks, rows, funding_spread_bps):
+    rows = rows or list(DEFAULT_FVA_TRADES)
+    spread = float(funding_spread_bps) if funding_spread_bps is not None else 80.0
     trades = trades_from_dicts(rows)
-    portfolio_fva = calc_fva_portfolio(trades, funding_spread_bps)
+    portfolio_fva = calc_fva_portfolio(trades, spread)
     
     metrics = dbc.Row([
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Carry"), html.H4(f"{portfolio_fva.total_carry:.4f}")]))),
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total FVA"), html.H4(f"{portfolio_fva.total_fva:.4f}")]))),
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("All-in P&L"), html.H4(f"{portfolio_fva.total_allin:.4f}")]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Carry (USDmm)"), html.H4(f"${portfolio_fva.total_carry:,.4f}M", className="text-info"), html.Small("MTM Carry Accrual", className="text-muted")]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total FVA Cost (USDmm)"), html.H4(f"${portfolio_fva.total_fva:,.4f}M", className="text-warning"), html.Small(f"At {spread:.0f} bps funding spread", className="text-muted")]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("All-in P&L (USDmm)"), html.H4(f"${portfolio_fva.total_allin:,.4f}M", className="text-success" if portfolio_fva.total_allin >= 0 else "text-danger"), html.Small("Carry Net of FVA", className="text-muted")]))),
     ])
     
     df_fva = pd.DataFrame(fva_results_to_dicts(portfolio_fva.trades))
@@ -311,17 +361,132 @@ def run_fva(n_clicks, rows, funding_spread_bps):
     labels = [r.pair for r in portfolio_fva.trades]
     fig_fva = go.Figure()
     fig_fva.add_trace(go.Bar(
-        name="Carry P&L", x=labels, y=[r.carry_usd for r in portfolio_fva.trades],
+        name="Carry P&L ($M)", x=labels, y=[r.carry_usd for r in portfolio_fva.trades],
     ))
     fig_fva.add_trace(go.Bar(
-        name="FVA Cost", x=labels, y=[r.fva_usd for r in portfolio_fva.trades],
+        name="FVA Cost ($M)", x=labels, y=[r.fva_usd for r in portfolio_fva.trades],
     ))
     fig_fva.add_trace(go.Bar(
-        name="All-in P&L", x=labels, y=[r.allin_pnl for r in portfolio_fva.trades],
+        name="All-in P&L ($M)", x=labels, y=[r.allin_pnl for r in portfolio_fva.trades],
     ))
     apply_plotly_theme(fig_fva)
     fig_fva.update_layout(
-        barmode="group", title=f"Carry vs FVA vs All-in P&L",
+        barmode="group", title="Carry vs FVA vs All-in P&L (USDmm)", yaxis_title="USD Million ($M)",
     )
     
     return metrics, table, fig_fva
+
+
+@callback(
+    Output("xva-profile-metrics", "children"),
+    Output("xva-cva-profile-fig", "figure"),
+    Output("xva-profile-table", "children"),
+    Input("xva-compute-profile-btn", "n_clicks"),
+    State("xva-cds-spread", "value"),
+    State("xva-recovery-rate", "value"),
+    State("xva-profile-notional", "value"),
+    State("xva-profile-horizon", "value"),
+    State("xva-own-cds-spread", "value"),
+    prevent_initial_call=False,
+)
+def run_xva_profile(
+    n_clicks,
+    cds_spread_bps=120.0,
+    recovery_pct=40.0,
+    notional=10_000_000.0,
+    horizon_years=10.0,
+    own_cds_spread_bps=60.0,
+):
+    cds = float(cds_spread_bps if cds_spread_bps is not None else 120.0)
+    rec = float(recovery_pct if recovery_pct is not None else 40.0)
+    n_val = float(notional if notional is not None else 10_000_000.0)
+    horizon = float(horizon_years if horizon_years is not None else 10.0)
+    own_cds = float(own_cds_spread_bps if own_cds_spread_bps is not None else 60.0)
+
+    rec_dec = rec / 100.0 if rec > 1.0 else rec
+    prof = compute_xva_profile(
+        cpty_cds_spread_bps=cds,
+        cpty_recovery=rec_dec,
+        own_cds_spread_bps=own_cds,
+        own_recovery=rec_dec,
+        funding_spread_bps=80.0,
+        notional=n_val,
+        maturity_years=horizon,
+        vol=0.10,
+    )
+
+    metrics = dbc.Row([
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Unilateral CVA"), html.H4(f"${prof['cva_usd']:,.0f}", className="text-danger"), html.Small(f"Cpty λ={prof['hazard_rate_cpty']*100:.2f}%", className="text-muted")]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Own DVA Benefit"), html.H4(f"${prof['dva_usd']:,.0f}", className="text-info"), html.Small(f"Own λ={prof['hazard_rate_own']*100:.2f}%", className="text-muted")]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Bilateral Net CVA"), html.H4(f"${prof['net_cva_usd']:,.0f}", className="text-warning"), html.Small("CVA − DVA (USD)", className="text-muted")]))),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Peak PFE 95% / 99%"), html.H4(f"${prof['peak_pfe_95']:,.0f}", className="text-primary"), html.Small(f"99%: ${prof['peak_pfe_99']:,.0f} | EPE ${prof['epe_usd']:,.0f}", className="text-muted")]))),
+    ], className="mb-3")
+
+    tenors = prof["tenors"]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=tenors, y=prof["ee"], mode="lines+markers", name="Expected Exposure (EE)", line=dict(color="#00d2ff", width=2.5)))
+    fig.add_trace(go.Scatter(x=tenors, y=prof["pfe_95"], mode="lines+markers", name="PFE 95%", line=dict(color="#ffa000", width=2.5)))
+    fig.add_trace(go.Scatter(x=tenors, y=prof["pfe_99"], mode="lines+markers", name="PFE 99%", line=dict(color="#ff5252", width=2.5, dash="dot")))
+    apply_plotly_theme(fig)
+    fig.update_layout(
+        title=f"0–{horizon:g}Y Bilateral Exposure Term Profile (Notional ${n_val/1e6:,.1f}M)",
+        xaxis_title="Tenor (Years)",
+        yaxis_title="Exposure (USD)",
+        height=380,
+    )
+
+    df_prof = pd.DataFrame(prof["profile"]).rename(columns={
+        "tenor_years": "Tenor (Y)",
+        "ee_usd": "EE (USD)",
+        "pfe_95_usd": "PFE 95% (USD)",
+        "pfe_99_usd": "PFE 99% (USD)",
+    })
+    table = PerspectiveDataTable(
+        data=df_prof.to_dict("records"),
+        columns=[
+            {"name": c, "id": c, "type": "numeric", "format": {"specifier": ",.2f"}} if "USD" in c else {"name": c, "id": c}
+            for c in df_prof.columns
+        ],
+        style_table={"overflowX": "auto"},
+        style_header={"backgroundColor": "rgb(30, 30, 30)", "color": "white"},
+        style_data={"backgroundColor": "rgb(50, 50, 50)", "color": "white"},
+    )
+    return metrics, fig, table
+
+
+@callback(
+    Output("xva-global-ticket-banner", "children"),
+    Input("global-state", "data"),
+    prevent_initial_call=False,
+)
+def render_xva_ticket_banner(global_state):
+    """Show active staged TradeTicket from dcc.Store('global-state')."""
+    ticket = extract_active_ticket(global_state)
+    if ticket is None:
+        return html.Div()
+    return dbc.Alert(
+        f"Staged TradeTicket [{ticket.ticket_id}] ({ticket.source_tab}): {ticket.direction} {ticket.symbol} "
+        f"(${ticket.notional / 1e6:.2f}M, {ticket.horizon_days}D). Click 'Import Staged Ticket' to add to SA-CCR.",
+        color="info",
+        className="py-1 small mb-2",
+    )
+
+
+@callback(
+    Output("xva-saccr-table", "data", allow_duplicate=True),
+    Output("xva-load-status", "children", allow_duplicate=True),
+    Input("xva-load-ticket-btn", "n_clicks"),
+    State("xva-saccr-table", "data"),
+    State("global-state", "data"),
+    prevent_initial_call=True,
+)
+def import_staged_ticket_to_xva(n_clicks, current_rows, global_state):
+    """Append active global-state TradeTicket row into SA-CCR editable blotter."""
+    if not n_clicks:
+        return dash.no_update, dash.no_update
+    ticket = extract_active_ticket(global_state)
+    if ticket is None:
+        return dash.no_update, dbc.Alert("No staged TradeTicket in Global State yet.", color="warning", className="py-1 small")
+    rows = list(current_rows or [])
+    rows.append(ticket.to_xva_trade_dict())
+    return rows, dbc.Alert(f"Imported TradeTicket [{ticket.ticket_id}] ({ticket.symbol}) into SA-CCR table.", color="success", className="py-1 small")

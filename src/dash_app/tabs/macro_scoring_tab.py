@@ -64,7 +64,20 @@ fig_pie.update_layout(
 )
 fig_pie.update_traces(textposition='inside', textinfo='percent+label')
 
-angle_defs = [html.P([html.Strong(f"{ANGLE_DISPLAY_NAMES.get(k, k)}: "), v]) for k, v in ANGLE_INFO.items()]
+def _format_angle_info(val) -> str:
+    if isinstance(val, dict):
+        desc = val.get("description") or val.get("name") or ""
+        weight = val.get("weight")
+        if isinstance(weight, (int, float)):
+            return f"{desc} (Default Weight: {weight * 100:.0f}%)"
+        return str(desc)
+    return str(val or "")
+
+
+angle_defs = [
+    html.P([html.Strong(f"{ANGLE_DISPLAY_NAMES.get(k, k)}: "), _format_angle_info(v)])
+    for k, v in ANGLE_INFO.items()
+]
 
 # layout function defined below after callback definitions
 
@@ -234,7 +247,7 @@ def render_tab_content(active_tab, data):
             
             dbc.Row([
                 dbc.Col([
-                    html.H5("?? ETF Sector Rotation Momentum"),
+                    html.H5("📊 ETF Sector Rotation Momentum"),
                     PerspectiveDataTable(
                         data=rot_df.to_dict('records'),
                         columns=[
@@ -250,7 +263,7 @@ def render_tab_content(active_tab, data):
                     )
                 ], md=6),
                 dbc.Col([
-                    html.H5("?? Market Style Factor Shifts"),
+                    html.H5("🔀 Market Style Factor Shifts"),
                     PerspectiveDataTable(
                         data=style_df.to_dict('records'),
                         columns=[
@@ -267,7 +280,7 @@ def render_tab_content(active_tab, data):
                 ], md=6)
             ], className="mb-4"),
             
-            html.H5("?? Actionable PM Trade Ideas Generator"),
+            html.H5("💡 Actionable PM Trade Ideas Generator"),
             html.Div(idea_cards)
         ])
 

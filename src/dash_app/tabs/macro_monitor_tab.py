@@ -199,14 +199,26 @@ def _build_bridgewater_quadrant_widget():
 
 def _build_real_yield_decomposition_widget():
     try:
-        decomp = cached_decompose_treasury_yield()
-    except Exception:
-        decomp = MacroMonitorEngine.decompose_treasury_yield()
-
-    try:
         hist_df = cached_get_real_yield_decomposition_history(180)
     except Exception:
         hist_df = MacroMonitorEngine.get_real_yield_decomposition_history(180)
+
+    valid_hist = (
+        hist_df.dropna(subset=["nominal_10y", "breakeven_10y"])
+        if hist_df is not None and not hist_df.empty and {"nominal_10y", "breakeven_10y"}.issubset(hist_df.columns)
+        else pd.DataFrame()
+    )
+    if not valid_hist.empty:
+        latest = valid_hist.iloc[-1]
+        decomp = MacroMonitorEngine.decompose_treasury_yield(
+            nominal_10y=float(latest["nominal_10y"]),
+            breakeven_10y=float(latest["breakeven_10y"]),
+        )
+    else:
+        try:
+            decomp = cached_decompose_treasury_yield()
+        except Exception:
+            decomp = MacroMonitorEngine.decompose_treasury_yield()
 
     nom = decomp.get("nominal_10y", 4.25)
     real = decomp.get("tips_real_10y", 1.95)
@@ -284,147 +296,7 @@ def _build_real_yield_decomposition_widget():
     ])
 
 
-def _render_default_macro_data_view():
-    try:
-        dislocations = cached_compute_cross_asset_dislocations()
-    except Exception:
-        dislocations = []
-    radar_section = _build_radar_section(dislocations)
-
-    ff_df = pd.DataFrame([
-        {'Contract': 'FFV26', 'Expiry': '2026-10', 'Price': 95.17, 'Implied Rate': 4.83},
-        {'Contract': 'FFZ26', 'Expiry': '2026-12', 'Price': 95.35, 'Implied Rate': 4.65},
-        {'Contract': 'FFH27', 'Expiry': '2027-03', 'Price': 95.60, 'Implied Rate': 4.40},
-        {'Contract': 'FFM27', 'Expiry': '2027-06', 'Price': 95.85, 'Implied Rate': 4.15},
-        {'Contract': 'FFU27', 'Expiry': '2027-09', 'Price': 96.05, 'Implied Rate': 3.95},
-        {'Contract': 'FFZ27', 'Expiry': '2027-12', 'Price': 96.25, 'Implied Rate': 3.75},
-    ])
-    ff_fig = go.Figure()
-    ff_fig.add_trace(go.Scatter(
-        x=[f'Month {i}' for i in range(1, len(ff_df)+1)],
-        y=ff_df['Implied Rate'],
-        mode='lines+markers', name='Implied Rate',
-        line=dict(color='#4361ee', width=3), marker=dict(size=8)
-    ))
-    ff_fig.update_layout(
-        title='Fed Funds Futures Curve', yaxis_title='Implied Rate (%)', xaxis_title='Contract Horizon',
-        template='plotly_dark', height=350, margin=dict(l=0, r=0, t=40, b=0),
-        plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)'
-    )
-    ff_table = PerspectiveDataTable(
-        data=ff_df.to_dict('records'),
-        columns=[
-            {'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f'}} if ff_df[i].dtype in ['float64', 'float32'] else {'name': i, 'id': i}
-            for i in ff_df.columns
-        ],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
-    )
-
-    inf_df = pd.DataFrame([
-        {'Date': '2026-04-01', 'CPI Headline (YoY %)': 2.7, 'Core CPI (YoY %)': 2.9, 'PCE Deflator (YoY %)': 2.3, 'Wage Growth (YoY %)': 3.6},
-        {'Date': '2026-05-01', 'CPI Headline (YoY %)': 2.6, 'Core CPI (YoY %)': 2.8, 'PCE Deflator (YoY %)': 2.2, 'Wage Growth (YoY %)': 3.5},
-        {'Date': '2026-06-01', 'CPI Headline (YoY %)': 2.5, 'Core CPI (YoY %)': 2.7, 'PCE Deflator (YoY %)': 2.2, 'Wage Growth (YoY %)': 3.5},
-        {'Date': '2026-07-01', 'CPI Headline (YoY %)': 2.6, 'Core CPI (YoY %)': 2.7, 'PCE Deflator (YoY %)': 2.1, 'Wage Growth (YoY %)': 3.4},
-        {'Date': '2026-08-01', 'CPI Headline (YoY %)': 2.5, 'Core CPI (YoY %)': 2.6, 'PCE Deflator (YoY %)': 2.1, 'Wage Growth (YoY %)': 3.4},
-        {'Date': '2026-09-01', 'CPI Headline (YoY %)': 2.4, 'Core CPI (YoY %)': 2.6, 'PCE Deflator (YoY %)': 2.0, 'Wage Growth (YoY %)': 3.3},
-    ])
-    inf_df['Date'] = pd.to_datetime(inf_df['Date'])
-    inf_df = inf_df.set_index('Date')
-    display_df = inf_df.copy()
-    display_df.index = display_df.index.strftime('%Y-%b')
-    display_df = display_df.reset_index().rename(columns={'index': 'Date'})
-    inf_table = PerspectiveDataTable(
-        data=display_df.to_dict('records'),
-        columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in display_df.columns
-        ],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'}
-    )
-
-    current_phase = "Expansion"
-    cycle_table = PerspectiveDataTable(
-        data=cycle_df.to_dict('records'),
-        columns=[{"name": i, "id": i} for i in cycle_df.columns],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
-        style_data_conditional=[
-            {
-                'if': {'column_id': current_phase},
-                'backgroundColor': 'rgba(255, 165, 0, 0.3)',
-                'border': '2px solid orange'
-            }
-        ]
-    )
-
-    data_alerts = [
-        dbc.Alert("✓ Fed Funds Futures curve retrieved through the Unified unified_dao.", color="success", className="mb-2"),
-        dbc.Alert("✓ Inflation metrics loaded through the Unified unified_dao.", color="success", className="mb-2")
-    ]
-
-    bridgewater_widget = _build_bridgewater_quadrant_widget()
-    tips_widget = _build_real_yield_decomposition_widget()
-
-    return html.Div([
-        radar_section,
-        bridgewater_widget,
-        tips_widget,
-        html.Div(data_alerts),
-        dbc.Row([
-            dbc.Col([
-                html.H5("🏦 Fed Funds Implied Policy Rate"),
-                dcc.Graph(figure=ff_fig, style={"height": "350px", "width": "100%", "minHeight": "0"}),
-                html.Div(ff_table, className="mt-3"),
-            ], md=6),
-            dbc.Col([html.H5("📈 Inflation & Wage Monitor"), html.Div(inf_table)], md=6)
-        ]),
-        html.Hr(),
-        html.H5("🔄 Business Cycle Positioning"),
-        cycle_table,
-        html.P(f"Current Market-Proxy Phase: {current_phase}", className="mt-2 fw-bold text-warning"),
-    ])
-
-
-class _MacroMonitorLayout(html.Div):
-    def __call__(self):
-        return self
-
-def _build_layout():
-    """Build the Macro Monitor layout with pre-populated data view for instant zero-latency loading."""
-    return _MacroMonitorLayout([
-        html.H3("🌐 Economics & Macro Monitor Board"),
-        html.P("Tracks Fed policy expectations, inflation metrics, and business cycle."),
-        html.Hr(),
-
-        dbc.Tabs([
-            dbc.Tab(label="Macro Data", tab_id="tab-macro-data"),
-            dbc.Tab(label="Cycle Map", tab_id="tab-cycle-map"),
-            dbc.Tab(label="Regime Model", tab_id="tab-regime-model"),
-            dbc.Tab(label="FCI Model", tab_id="tab-fci-model"),
-            dbc.Tab(label="🧠 Market Driver Attribution", tab_id="tab-attribution"),
-        ], id="macro-monitor-tabs", active_tab="tab-macro-data"),
-
-        html.Div([
-            dbc.Row([
-                dbc.Col([
-                    html.Label("Cycle Map Country / Region"),
-                    dcc.Dropdown(
-                        id="cycle-map-country",
-                        options=MacroMonitorEngine.get_cycle_country_options(),
-                        value="US",
-                        clearable=False,
-                        className="text-dark",
-                    ),
-                ], md=4),
-            ], className="mt-3")
-        ], id="cycle-map-country-wrapper"),
-
-        dcc.Loading(html.Div(_render_default_macro_data_view(), id="macro-monitor-tab-content", className="mt-4"))
-    ])
-
-layout = _build_layout()
+# Placeholder fixed below after render_macro_monitor_content definition
 
 
 
@@ -454,12 +326,12 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         ff_fig = go.Figure()
         ff_table = html.Div('No data')
         if not ff_df.empty:
-            if 'Month' in ff_df.columns:
+            if 'Contract' in ff_df.columns and 'Month' in ff_df.columns:
+                x_vals = [f"{r['Contract']} ({r['Month']})" for _, r in ff_df.iterrows()]
+            elif 'Month' in ff_df.columns:
                 x_vals = ff_df['Month']
-            elif 'Expiry' in ff_df.columns:
-                x_vals = ff_df['Expiry']
             else:
-                x_vals = [f'Month {i}' for i in range(1, len(ff_df)+1)]
+                x_vals = [f'Contract {i}' for i in range(1, len(ff_df)+1)]
 
             ff_fig.add_trace(go.Scatter(
                 x=x_vals,
@@ -468,8 +340,8 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 line=dict(color='#4361ee', width=3), marker=dict(size=8)
             ))
             ff_fig.update_layout(
-                title='Fed Funds Futures Curve', yaxis_title='Implied Rate (%)', xaxis_title='Contract Horizon',
-                template='plotly_dark', height=350, margin=dict(l=0, r=0, t=40, b=0),
+                title='Fed Funds Futures Curve (Live Strip)', yaxis_title='Implied Rate (%)', xaxis_title='Contract (Horizon)',
+                template='plotly_dark', height=350, margin=dict(l=40, r=10, t=40, b=50),
                 plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)'
             )
             ff_table = PerspectiveDataTable(
@@ -512,20 +384,13 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 ]
             )
             
-        # Business Cycle Tracker
+        # Business Cycle Tracker (unified with Bridgewater 4-Quadrant & Regime Model)
         try:
-            regime_df = cached_get_regime_probabilities(30)
+            unified_reg = MacroMonitorEngine.get_unified_macro_regime(365)
+            current_phase = unified_reg.get("dominant_regime")
         except Exception:
-            regime_df = None
-        current_phase = (
-            regime_df["Dominant_Regime"].iloc[-1]
-            if (
-                regime_df is not None
-                and not regime_df.empty
-                and "Dominant_Regime" in regime_df.columns
-            )
-            else None
-        )
+            unified_reg = {}
+            current_phase = None
         
         cycle_table = PerspectiveDataTable(
             data=cycle_df.to_dict('records'),
@@ -736,6 +601,9 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             title="Regime Probabilities (1Y Lookback)", yaxis_title="Probability",
             template="plotly_dark", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', height=500
         )
+        unified_reg = MacroMonitorEngine.get_unified_macro_regime(365)
+        dom_regime = unified_reg.get('dominant_regime', regime_df['Dominant_Regime'].iloc[-1])
+        quad_badge = f"Unified State: {dom_regime} | Bridgewater Q{unified_reg.get('quadrant', '')} {unified_reg.get('name', '')}"
         return html.Div([
             html.H4("Canonical Market-Proxy Regime Model"),
             html.P(
@@ -744,7 +612,8 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                 className="text-muted",
             ),
             dcc.Graph(figure=fig, style={"height": "400px", "width": "100%", "minHeight": "0"}),
-            html.H5(f"Current Dominant Regime: {regime_df['Dominant_Regime'].iloc[-1]}", className="text-info")
+            html.H5(f"Current Dominant Regime: {dom_regime}", className="text-info mt-2"),
+            dbc.Badge(quad_badge, color=unified_reg.get('badge_color', 'info'), className="p-2"),
         ])
         
     elif active_tab == "tab-fci-model":
@@ -789,13 +658,14 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         ])
         
     elif active_tab == "tab-attribution":
+        default_status, default_fig, default_table = decompose_drivers(1, "USDKRW Curncy", 60)
         return html.Div([
             html.H4("🧠 Market Driver Attribution"),
             html.P("Decompose daily asset movements into macroeconomic drivers using ElasticNet regression.", className="text-muted"),
             dbc.Row([
                 dbc.Col([
-                    html.Label("Target Asset Ticker (e.g., KRW Curncy, SPX Index)"),
-                    dbc.Input(id="attribution-target", value="KRW Curncy", type="text")
+                    html.Label("Target Asset Ticker (e.g., USDKRW Curncy, SPX Index)"),
+                    dbc.Input(id="attribution-target", value="USDKRW Curncy", type="text")
                 ], md=5),
                 dbc.Col([
                     html.Label("Rolling Window (Days)"),
@@ -806,22 +676,23 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
                     dbc.Button("Decompose Drivers", id="attribution-btn", color="primary", className="w-100 mt-4")
                 ], md=3)
             ]),
-            html.Div(id="attribution-status", className="mt-3"),
+            html.Div(default_status, id="attribution-status", className="mt-3"),
             dcc.Loading(html.Div([
-                dcc.Graph(id="attribution-chart", className="mt-4", style={"height": "400px", "width": "100%", "minHeight": "0"}),
+                dcc.Graph(id="attribution-chart", figure=default_fig, className="mt-4", style={"height": "420px", "width": "100%", "minHeight": "0"}),
                 html.H5("Latest Attribution Snapshot", className="mt-4"),
-                html.Div(id="attribution-table")
+                html.Div(default_table, id="attribution-table")
             ]))
         ])
 
 @app.callback(
     [Output("attribution-status", "children"), Output("attribution-chart", "figure"), Output("attribution-table", "children")],
     [Input("attribution-btn", "n_clicks")],
-    [State("attribution-target", "value"), State("attribution-window", "value")]
+    [State("attribution-target", "value"), State("attribution-window", "value")],
+    prevent_initial_call=True,
 )
 def decompose_drivers(n_clicks, target_asset, window_size):
     if not n_clicks or not target_asset:
-        return html.Div(), go.Figure(), html.Div()
+        return dash.no_update, dash.no_update, dash.no_update
         
     try:
         decomposition_df = cached_compute_market_drivers(target_asset, window_size)
@@ -861,11 +732,57 @@ def decompose_drivers(n_clicks, target_asset, window_size):
             dbc.Alert(
                 f"Market driver decomposition is blocked: {str(e)}. No synthetic market history was substituted.",
                 color="danger", className="alert-danger",
-
             ),
             go.Figure(),
             html.Div(),
         )
+
+
+def _render_default_macro_data_view():
+    """Render live Macro Data view by delegating directly to the canonical callback handler."""
+    return render_macro_monitor_content("tab-macro-data", cycle_country="US")
+
+
+class _MacroMonitorLayout(html.Div):
+    def __call__(self):
+        return self
+
+
+def _build_layout():
+    """Build the Macro Monitor layout with pre-populated live DAO view for zero-latency loading."""
+    return _MacroMonitorLayout([
+        html.H3("🌐 Economics & Macro Monitor Board"),
+        html.P("Tracks Fed policy expectations, inflation metrics, and business cycle."),
+        html.Hr(),
+
+        dbc.Tabs([
+            dbc.Tab(label="Macro Data", tab_id="tab-macro-data"),
+            dbc.Tab(label="Cycle Map", tab_id="tab-cycle-map"),
+            dbc.Tab(label="Regime Model", tab_id="tab-regime-model"),
+            dbc.Tab(label="FCI Model", tab_id="tab-fci-model"),
+            dbc.Tab(label="🧠 Market Driver Attribution", tab_id="tab-attribution"),
+        ], id="macro-monitor-tabs", active_tab="tab-macro-data"),
+
+        html.Div([
+            dbc.Row([
+                dbc.Col([
+                    html.Label("Cycle Map Country / Region"),
+                    dcc.Dropdown(
+                        id="cycle-map-country",
+                        options=MacroMonitorEngine.get_cycle_country_options(),
+                        value="US",
+                        clearable=False,
+                        className="text-dark",
+                    ),
+                ], md=4),
+            ], className="mt-3")
+        ], id="cycle-map-country-wrapper"),
+
+        dcc.Loading(html.Div(_render_default_macro_data_view(), id="macro-monitor-tab-content", className="mt-4"))
+    ])
+
+
+layout = _build_layout()
 
 
 

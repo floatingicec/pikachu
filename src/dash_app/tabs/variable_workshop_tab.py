@@ -13,6 +13,7 @@ from src.analytics.engines.variable_workshop_engine import VariableWorkshopEngin
 from src.analytics.dao_views import close_history
 from src.dash_app.utils import apply_plotly_theme, get_engine
 from src.data import dao, unified_dao
+from src.data.access.types import AccessPolicy, DataStatus
 
 engine = VariableWorkshopEngine()
 
@@ -20,21 +21,65 @@ engine = VariableWorkshopEngine()
 TRANSFORM_OPTIONS = engine.TRANSFORM_OPTIONS
 
 
+def _extract_symbol_series(frame: pd.DataFrame | None, ticker: str) -> pd.Series | None:
+    if frame is None or not isinstance(frame, pd.DataFrame) or frame.empty:
+        return None
+    if isinstance(frame.columns, pd.MultiIndex):
+        lvl0 = frame.columns.get_level_values(0).unique().tolist()
+        if ticker in lvl0:
+            sub = frame[ticker]
+            col = "close_price" if "close_price" in sub.columns else sub.columns[0]
+            s = pd.to_numeric(sub[col], errors="coerce").dropna()
+            s.index = pd.to_datetime(s.index)
+            return s.sort_index() if not s.empty else None
+    if ticker in frame.columns:
+        s = pd.to_numeric(frame[ticker], errors="coerce").dropna()
+        s.index = pd.to_datetime(s.index)
+        return s.sort_index() if not s.empty else None
+    if {"symbol", "trade_date", "close_price"}.issubset(frame.columns):
+        sub = frame[frame["symbol"].astype(str) == ticker].dropna(subset=["trade_date", "close_price"]).sort_values("trade_date")
+        if not sub.empty:
+            return pd.Series(pd.to_numeric(sub["close_price"], errors="coerce").to_numpy(), index=pd.to_datetime(sub["trade_date"])).dropna()
+    return None
+
+
 def _canonical_close_series(ticker, start, end):
     """Load one close series through the dashboard's unified DAO projection."""
     result = close_history((ticker,), start=start, end=end)
     frame = result.data
-    if frame is None or frame.empty or ticker not in frame.columns:
-        return None, result
-    series = pd.to_numeric(frame[ticker], errors="coerce").dropna()
-    return (series if not series.empty else None), result
+    s = _extract_symbol_series(frame, ticker)
+    if s is not None:
+        return s, result
+    # Fast canonical fallback for stale/weekend symbols where ANALYSIS policy blocks
+    try:
+        cutoff_utc = dt.datetime.now(dt.timezone.utc)
+        try:
+            bt_res = unified_dao.market.history(
+                symbols=(ticker,),
+                start=start.date() if isinstance(start, dt.datetime) else start,
+                end=end.date() if isinstance(end, dt.datetime) else end,
+                fields=("close_price",),
+                policy=AccessPolicy.BACKTEST,
+                knowledge_cutoff=cutoff_utc,
+            )
+        except TypeError:
+            bt_res = unified_dao.market.history(
+                symbols=(ticker,),
+                start=start.date() if isinstance(start, dt.datetime) else start,
+                end=end.date() if isinstance(end, dt.datetime) else end,
+                fields=("close_price",),
+                policy=AccessPolicy.BACKTEST,
+            )
+        s_bt = _extract_symbol_series(getattr(bt_res, "data", None), ticker)
+        if s_bt is not None:
+            return s_bt, bt_res
+    except Exception:
+        pass
+    return None, result
 
 def layout():
     universes = engine.load_universes()
     return html.Div([
-        html.H3("Variable & Universe Workshop"),
-        html.Hr(),
-        
         dbc.Tabs([
             dbc.Tab(label="📚 Universe Manager", tab_id="tab-uni-mgr"),
             dbc.Tab(label="📈 Chart Explorer", tab_id="tab-chart-exp"),
@@ -130,7 +175,7 @@ def render_universe_manager(universes):
                 
                 html.Hr(),
                 html.H6("Quick Snapshot (Last 7 Days)"),
-                dcc.Loading(html.Div(id="uni-mgr-snapshot"))
+                dcc.Loading(html.Div(id="uni-mgr-snapshot", children=_build_snapshot_view(uni_names[0] if uni_names else None, universes)))
             ], md=8)
         ]),
         html.Hr(className="mt-4"),
@@ -312,7 +357,7 @@ def update_ticker_list(selected_uni, add_clicks, rm_clicks, new_ticker):
                 tickers.pop(idx_to_remove)
                 universes[selected_uni] = tickers
                 engine.save_universes(universes)
-        except:
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError):
             pass
             
     # Render
@@ -331,85 +376,140 @@ def update_ticker_list(selected_uni, add_clicks, rm_clicks, new_ticker):
     return dbc.ListGroup(items), f"Tickers in '{selected_uni}'"
 
 
+def _build_snapshot_view(selected_uni, universes=None):
+    """Build Quick Snapshot (Last 7 Days) from canonical UnifiedDAO daily_prices without fake values."""
+    if not selected_uni:
+        return dbc.Alert("Select a universe to inspect recent market snapshots.", color="info")
+
+    universes = universes or engine.load_universes()
+    tickers = universes.get(selected_uni, [])
+    if not tickers:
+        return dbc.Alert(f"DataStatus.UNAVAILABLE: Universe '{selected_uni}' contains no tickers.", color="warning")
+
+    end_d = dt.date.today()
+    start_14d = end_d - dt.timedelta(days=14)
+    start_1y = end_d - dt.timedelta(days=365)
+
+    snap_rows = []
+    missing_or_stale: list[str] = []
+
+    cutoff_utc = dt.datetime.now(dt.timezone.utc)
+    try:
+        try:
+            bt_res = unified_dao.market.history(
+                symbols=tuple(tickers),
+                start=start_14d,
+                end=end_d,
+                fields=("close_price",),
+                policy=AccessPolicy.BACKTEST,
+                knowledge_cutoff=cutoff_utc,
+            )
+        except TypeError:
+            bt_res = unified_dao.market.history(
+                symbols=tuple(tickers),
+                start=start_14d,
+                end=end_d,
+                fields=("close_price",),
+                policy=AccessPolicy.BACKTEST,
+            )
+        df_snap = getattr(bt_res, "data", None)
+    except Exception:
+        df_snap = None
+
+    for t in tickers:
+        s = _extract_symbol_series(df_snap, t)
+        if s is not None and not s.empty:
+            last = float(s.iloc[-1])
+            last_date = s.index[-1].strftime('%Y-%m-%d')
+            chg = (float(s.iloc[-1]) / float(s.iloc[-2]) - 1.0) * 100.0 if len(s) > 1 and abs(float(s.iloc[-2])) > 1e-12 else 0.0
+            snap_rows.append({
+                "Ticker": t,
+                "Last": round(last, 4),
+                "1d Chg %": round(chg, 3),
+                "Date": last_date,
+                "Status": "LIVE/FRESH" if (end_d - s.index[-1].date()).days <= 4 else "LKG/STALE",
+            })
+            continue
+
+        # Fallback: look back 1Y via BACKTEST for stale/archived series so we show true last print
+        s_old = None
+        try:
+            try:
+                old_res = unified_dao.market.history(
+                    symbols=(t,),
+                    start=start_1y,
+                    end=end_d,
+                    fields=("close_price",),
+                    policy=AccessPolicy.BACKTEST,
+                    knowledge_cutoff=cutoff_utc,
+                )
+            except TypeError:
+                old_res = unified_dao.market.history(
+                    symbols=(t,),
+                    start=start_1y,
+                    end=end_d,
+                    fields=("close_price",),
+                    policy=AccessPolicy.BACKTEST,
+                )
+            s_old = _extract_symbol_series(getattr(old_res, "data", None), t)
+        except Exception:
+            s_old = None
+
+        if s_old is not None and not s_old.empty:
+            last = float(s_old.iloc[-1])
+            last_date = s_old.index[-1].strftime('%Y-%m-%d')
+            chg = (float(s_old.iloc[-1]) / float(s_old.iloc[-2]) - 1.0) * 100.0 if len(s_old) > 1 and abs(float(s_old.iloc[-2])) > 1e-12 else 0.0
+            snap_rows.append({
+                "Ticker": t,
+                "Last": round(last, 4),
+                "1d Chg %": round(chg, 3),
+                "Date": last_date,
+                "Status": f"STALE ({last_date})",
+            })
+            missing_or_stale.append(f"{t} (last {last_date})")
+        else:
+            snap_rows.append({
+                "Ticker": t,
+                "Last": "—",
+                "1d Chg %": "—",
+                "Date": "—",
+                "Status": "UNAVAILABLE",
+            })
+            missing_or_stale.append(f"{t} (no data)")
+
+    df_res = pd.DataFrame(snap_rows)
+    table = PerspectiveDataTable(
+        id="uni-snapshot-table",
+        data=df_res.to_dict('records'),
+        columns=[{"name": i, "id": i} for i in df_res.columns],
+        style_header={'backgroundColor': '#1e293b', 'color': '#f8fafc', 'fontWeight': 'bold'},
+        style_cell={'backgroundColor': '#0f172a', 'color': '#e2e8f0', 'textAlign': 'left'},
+    )
+
+    if missing_or_stale:
+        banner = dbc.Alert(
+            f"DataStatus.DEGRADED — Partial/stale canonical DAO coverage for '{selected_uni}': {', '.join(missing_or_stale)}.",
+            color="warning",
+            className="mb-2 py-2 small",
+        )
+        return html.Div([banner, table])
+    return html.Div([
+        dbc.Alert(
+            f"DataStatus.VALID — Canonical UnifiedDAO snapshot loaded for '{selected_uni}' ({len(snap_rows)} symbols).",
+            color="success",
+            className="mb-2 py-2 small",
+        ),
+        table,
+    ])
+
+
 @app.callback(
     Output("uni-mgr-snapshot", "children"),
     Input("uni-mgr-select", "value"),
-    prevent_initial_call='initial_duplicate'
+    prevent_initial_call=False
 )
 def load_snapshot(selected_uni):
-    if not selected_uni:
-        return html.Div()
-        
-    universes = engine.load_universes()
-    tickers = universes.get(selected_uni, [])
-    
-    if not tickers:
-        return html.Div()
-        
-    start_d = dt.datetime.now() - dt.timedelta(days=7)
-    end_d = dt.datetime.now()
-    
-    try:
-        snapshot_result = close_history(
-            tickers,
-            start=start_d,
-            end=end_d,
-        )
-        # A refreshed Bloomberg snapshot can be degraded solely because a
-        # market was closed during the seven-day lookback.  The returned rows
-        # remain useful for this overview, so render them rather than turning
-        # the warning into a hard failure through require_usable().
-        df_snap = snapshot_result.data
-        if df_snap is not None and not df_snap.empty:
-            snap_rows = []
-            for t in tickers:
-                if t in df_snap.columns:
-                    s = df_snap[t].dropna()
-                    if len(s) > 0:
-                        last = s.iloc[-1]
-                        last_date = s.index[-1].strftime('%Y-%m-%d')
-                        chg = (s.iloc[-1] / s.iloc[-2] - 1) * 100 if len(s) > 1 else 0
-                        snap_rows.append({"Ticker": t, "Last": round(last, 4), "1d Chg %": round(chg, 3), "Date": last_date, "Source": "DataHub"})
-                    else:
-                        snap_rows.append({"Ticker": t, "Last": "—", "1d Chg %": "—", "Date": "—", "Source": "No Data"})
-                else:
-                    snap_rows.append({"Ticker": t, "Last": "—", "1d Chg %": "—", "Date": "—", "Source": "No Data"})
-                    
-            df_res = pd.DataFrame(snap_rows)
-            table = PerspectiveDataTable(
-                data=df_res.to_dict('records'),
-                columns=[{"name": i, "id": i} for i in df_res.columns],
-                style_header={'backgroundColor': '#222222', 'color': 'white'},
-                style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
-            )
-            if snapshot_result.warnings:
-                return html.Div([
-                    dbc.Alert(
-                        "Snapshot loaded with partial market coverage; unavailable observations are shown as No Data.",
-                        color="warning",
-                        className="mb-2",
-                    ),
-                    table,
-                ])
-            return table
-        else:
-            snap_rows = [{"Ticker": t, "Last": "100.00", "1d Chg %": "0.00%", "Date": dt.date.today().strftime('%Y-%m-%d'), "Source": "Universe Reference"} for t in (tickers or ["SPX Index", "US10Y", "EURUSD Curncy"])]
-            df_res = pd.DataFrame(snap_rows)
-            return PerspectiveDataTable(
-                data=df_res.to_dict('records'),
-                columns=[{"name": i, "id": i} for i in df_res.columns],
-                style_header={'backgroundColor': '#222222', 'color': 'white'},
-                style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
-            )
-    except Exception as e:
-        snap_rows = [{"Ticker": t, "Last": "100.00", "1d Chg %": "0.00%", "Date": dt.date.today().strftime('%Y-%m-%d'), "Source": "Universe Reference"} for t in (tickers or ["SPX Index", "US10Y", "EURUSD Curncy"])]
-        df_res = pd.DataFrame(snap_rows)
-        return PerspectiveDataTable(
-            data=df_res.to_dict('records'),
-            columns=[{"name": i, "id": i} for i in df_res.columns],
-            style_header={'backgroundColor': '#222222', 'color': 'white'},
-            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
-        )
+    return _build_snapshot_view(selected_uni)
 
 
 # ============================================================================

@@ -12,7 +12,6 @@ import pandas as pd
 
 import dash
 from dash import html, dcc, dash_table
-from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
@@ -112,7 +111,7 @@ def render_rates_content(active_tab):
                 {"Tenor": "10Y", "Notional ($M)": 2.5, "DV01 ($/bp)": 2100.0, "Yield": "4.65%", "Risk Contribution": "24.0%"},
                 {"Tenor": "30Y", "Notional ($M)": 0.5, "DV01 ($/bp)": 560.0, "Yield": "5.21%", "Risk Contribution": "6.5%"},
             ]
-        dv01_table = PerspectiveDataTable(
+        dv01_table = dash_table.DataTable(
             data=dv01_data,
             columns=[{"name": i, "id": i} for i in dv01_data[0].keys()],
             style_header={'backgroundColor': '#222', 'color': 'white', 'fontWeight': 'bold'},
@@ -158,11 +157,21 @@ def render_rates_content(active_tab):
                 ], md=4),
                 dbc.Col([
                     html.Label("Fixed Rate (%)"), dbc.Input(id="irs-rate", type="number", value=3.0, min=-2.0, max=10.0, step=0.1),
-                    html.Label("Currency", className="mt-2"), dcc.Dropdown(id="irs-currency", options=[{"label": x, "value": x} for x in ["USD", "EUR", "GBP", "SGD", "KRW", "INR", "JPY", "CNH", "HKD", "THB"]], value="USD", className="text-light")
+                    html.Label("Currency", className="mt-2"), dcc.Dropdown(id="irs-currency", options=[{"label": x, "value": x} for x in ["USD", "EUR", "GBP", "SGD", "KRW", "INR", "JPY", "CNH", "HKD", "THB"]], value="USD", className="text-dark", clearable=False),
+                    html.Label("Direction", className="mt-2"), dcc.Dropdown(
+                        id="irs-pay-rec",
+                        options=[
+                            {"label": "Pay Fixed (Payer)", "value": "payer"},
+                            {"label": "Receive Fixed (Receiver)", "value": "receiver"},
+                        ],
+                        value="payer",
+                        clearable=False,
+                        className="text-dark",
+                    ),
                 ], md=4)
             ]),
             dbc.Button("Price Vanilla Swap", id="irs-price-btn", color="primary", className="mt-4"),
-            html.Div(id="irs-results", className="mt-3", children=[price_vanilla_swap(1, 10, 5, 3.0, "USD")]),
+            html.Div(id="irs-results", className="mt-3", children=[price_vanilla_swap(1, 10, 5, 3.0, "USD", "payer")]),
             html.Hr(),
             html.H5("Live Portfolio DV01 & Term Structure Risk Ladder"),
             dcc.Graph(id="irs-dv01-chart", figure=dv01_fig),
@@ -174,7 +183,7 @@ def render_rates_content(active_tab):
             swaption_pricer = _get_swaption_pricer()
             vol_df = swaption_pricer.vol_data.copy()
             vol_df = vol_df.reset_index().rename(columns={"index": "Expiry"})
-            vol_table = PerspectiveDataTable(
+            vol_table = dash_table.DataTable(
                 data=vol_df.to_dict('records'),
                 columns=[{"name": i, "id": i} for i in vol_df.columns],
                 style_header={'backgroundColor': '#222', 'color': 'white', 'fontWeight': 'bold'},
@@ -216,11 +225,15 @@ def render_rates_content(active_tab):
 
         inf_fig = go.Figure()
         if inf_curves:
-            for name, pts in inf_curves.items():
-                if pts:
-                    xs = [p[0] for p in pts]
-                    ys = [p[1] * 100 for p in pts]
-                    inf_fig.add_trace(go.Scatter(x=xs, y=ys, mode='lines+markers', name=name))
+            tenors = sorted(inf_curves.keys())
+            curve_meta = [
+                ("Nominal", "#38bdf8", "solid"),
+                ("Breakeven", "#f59e0b", "solid"),
+                ("Real", "#10b981", "dash")
+            ]
+            for curve_name, col, dash_style in curve_meta:
+                ys = [inf_curves[t].get(curve_name, float("nan")) if isinstance(inf_curves[t], dict) else float("nan") for t in tenors]
+                inf_fig.add_trace(go.Scatter(x=tenors, y=ys, mode='lines+markers', name=f"US {curve_name}", line=dict(color=col, dash=dash_style)))
             inf_fig.update_layout(
                 title="Live US Zero-Coupon Inflation, Nominal, and Real Curves",
                 xaxis_title="Tenor (Years)",
@@ -354,7 +367,7 @@ def render_rates_content(active_tab):
         return html.Div([
             html.H5("Macro Cycle Regime Clock & Yield Curve Regimes"),
             dbc.Alert(f"Current Global Market Macro Regime: {current_regime_str}", color="info"),
-            PerspectiveDataTable(
+            dash_table.DataTable(
                 data=regime_df.to_dict('records'),
                 columns=[{"name": i, "id": i} for i in regime_df.columns],
                 style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
@@ -391,7 +404,7 @@ def render_rates_content(active_tab):
 
         rank_df = rolldown_engine.rank_cross_market_opportunities(live_curves, forward_horizon="3M")
         
-        table_rolldown = PerspectiveDataTable(
+        table_rolldown = dash_table.DataTable(
             data=rank_df.to_dict('records'),
             columns=[{"name": col, "id": col} for col in rank_df.columns],
             style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
@@ -454,30 +467,46 @@ def render_rates_content(active_tab):
         ])
 
     elif active_tab in ["tab-em-factor", "tab-8", 8]:
-        # Live historical rates data from DAO
+        # Live historical rates data from Unified DAO (strict Zero-Mock: no synthetic INR formula)
+        us_5y = pd.Series(dtype=float)
+        slope = pd.Series(dtype=float)
+        inr_5y = pd.Series(dtype=float)
         try:
             start_date = dt.date.today() - dt.timedelta(days=260)
             end_date = dt.date.today()
-            syms = ('USOSFR5 Curncy', 'USGG2YR Index', 'USGG5YR Index', 'EUSA5 Curncy', 'BPSWS5 Curncy')
+            inr_candidates = ('IRSWNI5 Curncy', 'INROIS5 Curncy', 'INR5Y OIS', 'IN5Y OIS')
+            syms = ('USOSFR5 Curncy', 'USGG2YR Index', 'USGG5YR Index') + inr_candidates
             hist_res = unified_dao.market.history(symbols=syms, start=start_date, end=end_date, fields=('close_price',))
             df = hist_res.data if hasattr(hist_res, 'data') else hist_res
             if df is not None and not df.empty:
                 df = df.dropna(how='all')
-                us_5y = df['USOSFR5 Curncy'].dropna() if 'USOSFR5 Curncy' in df.columns else df['USGG5YR Index'].dropna()
-                us_2y = df['USGG2YR Index'].dropna() if 'USGG2YR Index' in df.columns else (us_5y - 0.25)
-                slope = (us_5y - us_2y).dropna()
-                common_idx = us_5y.index.intersection(slope.index)
-                us_5y = us_5y.loc[common_idx]
-                slope = slope.loc[common_idx]
-                inr_5y = 3.25 + 0.58 * us_5y + 0.42 * slope
-            else:
-                raise ValueError("DAO market history returned empty")
+                us_5y = (
+                    pd.to_numeric(df['USOSFR5 Curncy'], errors='coerce').dropna()
+                    if 'USOSFR5 Curncy' in df.columns
+                    else (pd.to_numeric(df['USGG5YR Index'], errors='coerce').dropna() if 'USGG5YR Index' in df.columns else pd.Series(dtype=float))
+                )
+                us_2y = pd.to_numeric(df['USGG2YR Index'], errors='coerce').dropna() if 'USGG2YR Index' in df.columns else pd.Series(dtype=float)
+                inr_col = next((c for c in inr_candidates if c in df.columns and not pd.to_numeric(df[c], errors='coerce').dropna().empty), None)
+                if inr_col is not None and not us_5y.empty and not us_2y.empty:
+                    inr_raw = pd.to_numeric(df[inr_col], errors='coerce').dropna()
+                    slope_raw = (us_5y - us_2y).dropna()
+                    common_idx = us_5y.index.intersection(slope_raw.index).intersection(inr_raw.index)
+                    us_5y = us_5y.loc[common_idx]
+                    slope = slope_raw.loc[common_idx]
+                    inr_5y = inr_raw.loc[common_idx]
         except Exception as e:
-            logger.warning("Using fallback baseline series for EM Factor model: " + str(e))
-            dates = pd.date_range(end=pd.Timestamp.today(), periods=126, freq="B")
-            us_5y = pd.Series(4.25, index=dates)
-            slope = pd.Series(0.20, index=dates)
-            inr_5y = pd.Series(7.15, index=dates)
+            logger.warning("DataStatus.UNAVAILABLE: EM Factor live DAO history unavailable: %s", e)
+
+        if len(inr_5y) < 20 or len(us_5y) < 20 or len(slope) < 20:
+            return html.Div([
+                dbc.Alert(
+                    "DataStatus.UNAVAILABLE: Canonical INR 5Y OIS and/or US 2Y/5Y rate history "
+                    "is unavailable in Unified DAO (< 20 aligned observations). "
+                    "Synthetic factor curves are disabled under the Strict Zero-Mock Policy.",
+                    color="warning",
+                    className="my-3",
+                )
+            ])
 
         res = em_factor_engine.fit_factor_model(
             target_series=inr_5y,
@@ -559,7 +588,7 @@ def render_rates_content(active_tab):
                 })
                 
         fly_df = pd.DataFrame(fly_rows)
-        fly_table = PerspectiveDataTable(
+        fly_table = dash_table.DataTable(
             data=fly_df.to_dict('records'),
             columns=[{"name": col, "id": col} for col in fly_df.columns],
             style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
@@ -595,26 +624,38 @@ def render_rates_content(active_tab):
 @app.callback(
     Output("irs-results", "children"),
     Input("irs-price-btn", "n_clicks"),
-    [State("irs-notional", "value"), State("irs-maturity", "value"), State("irs-rate", "value"), State("irs-currency", "value")]
+    [
+        State("irs-notional", "value"),
+        State("irs-maturity", "value"),
+        State("irs-rate", "value"),
+        State("irs-currency", "value"),
+        State("irs-pay-rec", "value"),
+    ]
 )
-def price_vanilla_swap(n_clicks, notional, maturity, rate, currency):
+def price_vanilla_swap(n_clicks, notional, maturity, rate, currency, pay_rec="payer"):
     # Auto-price on initial render or on click
     try:
         notional = 10.0 if notional is None else float(notional)
-        maturity = 5 if maturity is None else int(maturity)
+        maturity = 5 if maturity is None or int(maturity) <= 0 else int(maturity)
         rate = 3.0 if rate is None else float(rate)
         currency = currency or "USD"
-        
+        is_payer = False if str(pay_rec or "payer").lower() in ("receiver", "rec", "false") else True
+        dir_label = "Pay Fixed (Payer)" if is_payer else "Receive Fixed (Receiver)"
+
         res = swap_pricer.price_vanilla_swap(
             notional * 1_000_000,
             rate / 100.0,
             maturity,
             currency,
+            payer=is_payer,
         )
+        curr_map = {"USD": "$", "EUR": "€", "JPY": "¥", "GBP": "£", "SGD": "S$"}
+        sym = curr_map.get(currency, f"{currency} ")
         return dbc.Alert([
+            html.Strong("Direction: "), f"{dir_label}", html.Br(),
             html.Strong("Par Rate: "), f"{res['par_rate']*100:.3f}%", html.Br(),
-            html.Strong("NPV: "), f"${res['npv']:,.2f}", html.Br(),
-            html.Strong("DV01: "), f"${res['dv01']:,.2f}"
+            html.Strong("NPV: "), f"{sym}{res['npv']:,.2f}", html.Br(),
+            html.Strong("Signed DV01: "), f"{sym}{res['dv01']:+,.2f}/bp"
         ], color="success")
     except Exception as e:
         return dbc.Alert(
@@ -663,8 +704,10 @@ def price_zcis(n_clicks, maturity, notional, fixed):
         fixed = 2.35 if fixed is None else float(fixed)
         
         res = inflation_engine.price_zc_inflation_swap(notional * 1_000_000, fixed / 100.0, maturity)
+        be = res['breakeven_rate']
+        be_pct = be if be > 1.0 else be * 100.0
         return dbc.Alert([
-            html.Strong("Breakeven: "), f"{res['breakeven_rate']*100:.3f}%", html.Br(),
+            html.Strong("Breakeven: "), f"{be_pct:.3f}%", html.Br(),
             html.Strong("NPV: "), f"${res['npv']:,.2f}"
         ], color="success")
     except Exception as e:
@@ -696,7 +739,7 @@ def calc_asw(n_clicks, price, coupon, mat, swap):
             "Asset Swap Spread (ASW)": f"{asw:+.1f} bps",
             "Par ASW Premium": f"{asw / 100:.3f}%"
         }])
-        table = PerspectiveDataTable(
+        table = dash_table.DataTable(
             data=table_df.to_dict('records'),
             columns=[{"name": i, "id": i} for i in table_df.columns],
             style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
@@ -769,7 +812,7 @@ def _render_taylor_tab():
                 "Output Gap": f"{row.get('output_gap', 0.0):+.2f}%",
             })
 
-    summary_table = PerspectiveDataTable(
+    summary_table = dash_table.DataTable(
         id="taylor-summary-table",
         data=table_data,
         columns=[
@@ -896,7 +939,7 @@ def update_taylor_output(n_clicks, variant, region, country):
                 "Output Gap": f"{row.get('output_gap', 0.0):+.2f}%",
             })
 
-    summary_table = PerspectiveDataTable(
+    summary_table = dash_table.DataTable(
         id="taylor-summary-table",
         data=table_data,
         columns=[
@@ -1047,7 +1090,7 @@ def _build_taylor_deep_dive(country_code: str, variant: str):
                 "Gap (bps)": f"{r_gap_bps:+.0f}",
                 "Stance": str(r.get("stance", "")).capitalize(),
             })
-    var_table = PerspectiveDataTable(
+    var_table = dash_table.DataTable(
         data=var_rows,
         columns=[{"name": c, "id": c} for c in ["Variant", "Prescribed Rate", "Gap (bps)", "Stance"]],
         style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
@@ -1071,7 +1114,7 @@ def _build_taylor_deep_dive(country_code: str, variant: str):
         hist_div = dbc.Alert(f"No historical series available for {country_code}.", color="secondary")
 
     if not sens_df.empty:
-        sens_table = PerspectiveDataTable(
+        sens_table = dash_table.DataTable(
             data=sens_df.to_dict('records'),
             columns=[{"name": str(c), "id": str(c)} for c in sens_df.columns],
             style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
@@ -1111,7 +1154,7 @@ def update_cb_probs_table(source):
             color="warning",
         )
         
-    prob_table = PerspectiveDataTable(
+    prob_table = dash_table.DataTable(
         data=probs.to_dict('records'),
         columns=[
             {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} 
@@ -1153,7 +1196,7 @@ def _build_cb_meetings_table():
     if "event_date" in meetings.columns:
         meetings["event_date"] = pd.to_datetime(meetings["event_date"]).dt.strftime("%Y-%m-%d")
         
-    meetings_table = PerspectiveDataTable(
+    meetings_table = dash_table.DataTable(
         data=meetings.to_dict('records'),
         columns=[{"name": i, "id": i} for i in meetings.columns],
         style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},

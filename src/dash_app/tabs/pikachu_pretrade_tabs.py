@@ -26,11 +26,14 @@ import plotly.graph_objects as go
 import pandas as pd
 import numpy as np
 import logging
+import time
 
 from src.dash_app.app import app
 from src.data.access.types import DataStatus
 
 logger = logging.getLogger(__name__)
+_PRETRADE_AUTOLOAD_CACHE: dict = {}
+_PRETRADE_CACHE_TTL = 120.0
 
 try:
     from src.risk.positioning_engine import get_positioning_engine
@@ -65,7 +68,7 @@ def _create_positioning_layout():
                     dbc.Row([
                         dbc.Col([
                             dbc.Row([dbc.Col(html.Label("FX Currencies", className="fw-bold mb-0"), width="auto"), dbc.Col([dbc.Button("Select All", id="pos-ccy-select-all", size="sm", color="link", className="p-0 text-info small me-2 text-decoration-none"), dbc.Button("Clear", id="pos-ccy-clear", size="sm", color="link", className="p-0 text-muted small text-decoration-none")], width="auto")], align="center", className="justify-content-between mb-1"),
-                            dcc.Dropdown(id="pos-ccy-dropdown", options=ccy_options, value=["EUR", "JPY", "GBP", "AUD", "CAD", "CHF"], multi=True, className="text-dark")
+                            dcc.Dropdown(id="pos-ccy-dropdown", options=ccy_options, value=list(available_ccys), multi=True, className="text-dark")
                         ], width=6),
                         dbc.Col([
                             dbc.Button("🔄 Fetch COT Data", id="pos-fetch-btn", color="primary", className="mt-4")
@@ -105,7 +108,7 @@ def _create_positioning_layout():
                     dbc.Row([
                         dbc.Col([
                             html.Label("Currencies"),
-                            dcc.Dropdown(id="pos-gamma-ccy", options=ccy_options, value=["EUR", "JPY", "GBP", "AUD"], multi=True, className="text-dark")
+                            dcc.Dropdown(id="pos-gamma-ccy", options=ccy_options, value=list(available_ccys), multi=True, className="text-dark")
                         ], width=6),
                         dbc.Col([
                             dbc.Button("🎯 Compute Gamma", id="pos-gamma-btn", color="primary", className="mt-4")
@@ -123,8 +126,15 @@ def _create_event_playbook_layout():
         
     events = list_available_events()
     assets = list_available_assets()
-    
-    event_options = [{"label": e, "value": e} for e in events]
+    db_backed_events = {
+        e for e, cfg in EVENT_CATALOG.items() if cfg.get("indicator_code")
+    }
+    default_event = "CN CPI YoY" if "CN CPI YoY" in events else (events[0] if events else None)
+
+    event_options = [
+        {"label": f"{e} (DB Macro History)" if e in db_backed_events else e, "value": e}
+        for e in events
+    ]
     asset_options = [{"label": a, "value": a} for a in assets]
     
     return html.Div([
@@ -134,7 +144,7 @@ def _create_event_playbook_layout():
                     html.H5("Event Reaction Summary", className="mt-3"),
                     html.P("Select a macro event and target assets to see historical reaction patterns.", className="text-muted"),
                     dbc.Row([
-                        dbc.Col([html.Label("Macro Event"), dcc.Dropdown(id="ep-event", options=event_options, value=events[0] if events else None, className="text-dark")], width=4),
+                        dbc.Col([html.Label("Macro Event"), dcc.Dropdown(id="ep-event", options=event_options, value=default_event, className="text-dark")], width=4),
                         dbc.Col([dbc.Row([dbc.Col(html.Label("Target Assets", className="fw-bold mb-0"), width="auto"), dbc.Col([dbc.Button("Select All", id="ep-assets-select-all", size="sm", color="link", className="p-0 text-info small me-2 text-decoration-none"), dbc.Button("Clear", id="ep-assets-clear", size="sm", color="link", className="p-0 text-muted small text-decoration-none")], width="auto")], align="center", className="justify-content-between mb-1"), dcc.Dropdown(id="ep-assets", options=asset_options, value=["USDCNH", "EURUSD", "Gold", "US 10Y", "DXY"], multi=True, className="text-dark")], width=4),
                         dbc.Col([html.Label("Lookback (years)"), dcc.Slider(id="ep-lb", min=1, max=10, step=1, value=5)], width=4)
                     ], className="mb-3"),
@@ -147,7 +157,7 @@ def _create_event_playbook_layout():
                     html.H5("Event Reaction Fan Chart", className="mt-3"),
                     html.P("Overlay all historical event-day paths for a single asset. Thick lines = average Beat/Miss path.", className="text-muted"),
                     dbc.Row([
-                        dbc.Col([html.Label("Macro Event"), dcc.Dropdown(id="ep-fan-event", options=event_options, value=events[0] if events else None, className="text-dark")], width=4),
+                        dbc.Col([html.Label("Macro Event"), dcc.Dropdown(id="ep-fan-event", options=event_options, value=default_event, className="text-dark")], width=4),
                         dbc.Col([html.Label("Target Asset"), dcc.Dropdown(id="ep-fan-asset", options=asset_options, value=assets[0] if assets else None, className="text-dark")], width=4),
                         dbc.Col([html.Label("Lookback (years)"), dcc.Slider(id="ep-fan-lb", min=1, max=10, step=1, value=3)], width=4)
                     ], className="mb-3"),
@@ -160,7 +170,7 @@ def _create_event_playbook_layout():
                     html.H5("Economic Release History", className="mt-3"),
                     html.P("Individual releases with actual vs survey, surprise classification.", className="text-muted"),
                     dbc.Row([
-                        dbc.Col([html.Label("Event"), dcc.Dropdown(id="ep-rel-event", options=event_options, value=events[0] if events else None, className="text-dark")], width=4),
+                        dbc.Col([html.Label("Event"), dcc.Dropdown(id="ep-rel-event", options=event_options, value=default_event, className="text-dark")], width=4),
                         dbc.Col([html.Label("Years of history"), dcc.Slider(id="ep-rel-yrs", min=1, max=10, step=1, value=3)], width=4),
                         dbc.Col([dbc.Button("📋 Load Releases", id="ep-rel-btn", color="primary", className="mt-4")], width=4)
                     ], className="mb-3"),
@@ -249,14 +259,17 @@ def _render_positioning_heatmap_content(currencies=None, df=None):
     Output("pos-heatmap-output", "children"),
     Input("pos-fetch-btn", "n_clicks"),
     State("pos-ccy-dropdown", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def fetch_pos_heatmap(n_clicks, currencies):
-    if not n_clicks:
-        return dash.no_update
     if not HAS_POS:
         return dbc.Alert("Engine offline.", color="danger")
     currencies = currencies or ["EUR", "JPY", "GBP", "AUD", "CAD", "CHF"]
+    cache_key = ("pos_heatmap", tuple(currencies))
+    if not n_clicks:
+        cached = _PRETRADE_AUTOLOAD_CACHE.get(cache_key)
+        if cached and (time.monotonic() - cached[0]) < _PRETRADE_CACHE_TTL:
+            return cached[1]
     try:
         engine = get_positioning_engine()
         df = engine.get_positioning_heatmap(currencies)
@@ -266,7 +279,10 @@ def fetch_pos_heatmap(n_clicks, currencies):
                 "No synthetic mock positions were generated.",
                 color="warning",
             )
-        return _render_positioning_heatmap_content(currencies, df)
+        rendered = _render_positioning_heatmap_content(currencies, df)
+        if not n_clicks:
+            _PRETRADE_AUTOLOAD_CACHE[cache_key] = (time.monotonic(), rendered)
+        return rendered
     except Exception as e:
         logger.error(f"[pretrade] Error fetching positioning heatmap: {e}")
         return dbc.Alert(f"DataStatus.UNAVAILABLE: Failed to fetch COT positioning data: {e}", color="danger")
@@ -323,13 +339,18 @@ def fetch_pos_ts(n_clicks, ccy, lb):
     prevent_initial_call=False
 )
 def fetch_pos_gamma(n_clicks, ccys):
-    if not n_clicks: return dash.no_update
     if not HAS_POS: return dbc.Alert("Engine offline.", color="danger")
-    
+    ccys = ccys or ["EUR", "JPY", "GBP", "AUD", "CAD", "CHF"]
+    cache_key = ("pos_gamma", tuple(ccys))
+    if not n_clicks:
+        cached = _PRETRADE_AUTOLOAD_CACHE.get(cache_key)
+        if cached and (time.monotonic() - cached[0]) < _PRETRADE_CACHE_TTL:
+            return cached[1]
+
     try:
         engine = get_positioning_engine()
         gamma_df = engine.get_gamma_dataframe(ccys)
-        if gamma_df.empty:
+        if gamma_df is None or gamma_df.empty:
             return dbc.Alert(
                 "No usable gamma inputs are available from the unified DAO. "
                 "No substitute exposure was generated.",
@@ -348,7 +369,14 @@ def fetch_pos_gamma(n_clicks, ccys):
             style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222', 'color': 'white'}, style_cell={'backgroundColor': '#111', 'color': 'white'}
         )
         
-        divs = [table]
+        divs = [
+            table,
+            dbc.Alert(
+                "Data Provenance: Canonical Fallback Proxy — COT OI × Spot² × 1M ATM IV × √(1/12).",
+                color="info",
+                className="py-1 px-2 mt-2 mb-0 small",
+            ),
+        ]
         if "Gamma Z-Score" in gamma_df.columns:
             fig = go.Figure(go.Bar(
                 x=gamma_df["Currency"], y=gamma_df["Gamma Z-Score"],
@@ -360,7 +388,10 @@ def fetch_pos_gamma(n_clicks, ccys):
             fig.add_hline(y=-2.0, line_dash="dot", line_color="red")
             divs.append(dcc.Graph(figure=fig, className="mt-4"))
             
-        return html.Div(divs)
+        rendered = html.Div(divs)
+        if not n_clicks:
+            _PRETRADE_AUTOLOAD_CACHE[cache_key] = (time.monotonic(), rendered)
+        return rendered
     except Exception as e:
         return dbc.Alert(f"Error: {e}", color="danger")
 
@@ -376,13 +407,20 @@ def fetch_pos_gamma(n_clicks, ccys):
     prevent_initial_call=False
 )
 def fetch_ep_summary(n_clicks, event, assets, lb):
-    if not n_clicks: return dash.no_update
     if not HAS_PLAYBOOK: return dbc.Alert("Engine offline.", color="danger")
+    if not event:
+        return dash.no_update
+    assets_list = list(assets or ["USDCNH", "EURUSD", "Gold", "US 10Y", "DXY"])
+    cache_key = ("ep_summary", event, tuple(assets_list), lb)
+    if not n_clicks:
+        cached = _PRETRADE_AUTOLOAD_CACHE.get(cache_key)
+        if cached and (time.monotonic() - cached[0]) < _PRETRADE_CACHE_TTL:
+            return cached[1]
     
     try:
         playbook = get_event_playbook()
-        df = playbook.get_playbook_summary(event, assets, lb)
-        if df.empty:
+        df = playbook.get_playbook_summary(event, assets_list, lb)
+        if df is None or df.empty:
             return dbc.Alert(
                 "No usable governed releases and reaction histories are "
                 "available from the unified DAO. No playbook was generated.",
@@ -402,6 +440,15 @@ def fetch_ep_summary(n_clicks, event, assets, lb):
         )
         
         divs = [table]
+        rel_src = getattr(playbook, "last_release_source", {})
+        if isinstance(rel_src, dict) and str(rel_src.get(event, "")).endswith("_proxy"):
+            divs.append(
+                dbc.Alert(
+                    "Consensus Proxy: Trailing 3-Release Median (Canonical Macro History)",
+                    color="info",
+                    className="py-1 px-2 mt-2 mb-0 small",
+                )
+            )
         if "Avg Ret Beat (T+1)" in df.columns and "Avg Ret Miss (T+1)" in df.columns:
             fig = go.Figure()
             fig.add_trace(go.Bar(x=df["Asset"], y=df["Avg Ret Beat (T+1)"], name="Beat (T+1)", marker_color="#00c853"))
@@ -418,7 +465,10 @@ def fetch_ep_summary(n_clicks, event, assets, lb):
             fig2.add_hline(y=0, line_dash="solid", line_color="grey")
             divs.append(dcc.Graph(figure=fig2, className="mt-4"))
             
-        return html.Div(divs)
+        rendered = html.Div(divs)
+        if not n_clicks:
+            _PRETRADE_AUTOLOAD_CACHE[cache_key] = (time.monotonic(), rendered)
+        return rendered
     except Exception as e:
         return dbc.Alert(f"Error: {e}", color="danger")
 
@@ -519,6 +569,15 @@ def fetch_ep_rel(n_clicks, event, yrs):
         )
         
         divs = [table]
+        rel_src = getattr(playbook, "last_release_source", {})
+        if isinstance(rel_src, dict) and str(rel_src.get(event, "")).endswith("_proxy"):
+            divs.append(
+                dbc.Alert(
+                    "Consensus Proxy: Trailing 3-Release Median (Canonical Macro History)",
+                    color="info",
+                    className="py-1 px-2 mt-2 mb-0 small",
+                )
+            )
         if "Surprise" in df.columns:
             fig = go.Figure(go.Histogram(x=df["Surprise"], nbinsx=20, marker_color="#4a90d9"))
             fig.update_layout(title="Surprise Distribution", height=300, template="plotly_dark", xaxis_title="Surprise", yaxis_title="Frequency")

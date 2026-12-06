@@ -78,11 +78,51 @@ def fetch_macro_surprise_inputs() -> DataResult[pd.DataFrame]:
         )
 
 
+_PILLAR_OPTIONS = [
+    {"label": "All Pillars (7)", "value": "ALL"},
+    {"label": "Chinese Macro", "value": "Chinese Macro"},
+    {"label": "US Macro", "value": "US Macro"},
+    {"label": "Breakeven Inflation", "value": "Breakeven Inflation"},
+    {"label": "Yield Curve", "value": "Yield Curve"},
+    {"label": "FX Sentiment", "value": "FX Sentiment"},
+    {"label": "Volatility & Financial Conditions", "value": "Volatility & Financial Conditions"},
+    {"label": "Commodities & Cyclicals", "value": "Commodities & Cyclicals"},
+]
+
+_TIER_OPTIONS = [
+    {"label": "All Tiers (Hard + Soft)", "value": "ALL"},
+    {"label": "Tier-1 Hard Data (3.0x)", "value": "Hard Data"},
+    {"label": "Soft Data / Market Signals (1.0x)", "value": "Soft Data"},
+]
+
+
 layout = html.Div([
     html.H3("Macro Surprise Momentum"),
-    html.P("Composite macroeconomic momentum index from Chinese macro data, US breakevens, yield curve, and FX sentiment"),
+    html.P("Composite macroeconomic momentum index across 7 macro & market pillars with Tier-1 Hard Data weighting"),
     html.Hr(),
-    dbc.Button("Refresh Data", id="macro-surprise-refresh", color="primary", className="mb-3"),
+    dbc.Row([
+        dbc.Col([dbc.Button("Refresh Data", id="macro-surprise-refresh", color="primary")], width="auto"),
+        dbc.Col([
+            dcc.Dropdown(
+                id="macro-surprise-pillar-filter",
+                options=_PILLAR_OPTIONS,
+                value="ALL",
+                clearable=False,
+                className="text-dark",
+                style={"minWidth": "240px"},
+            )
+        ], width="auto"),
+        dbc.Col([
+            dcc.Dropdown(
+                id="macro-surprise-tier-filter",
+                options=_TIER_OPTIONS,
+                value="ALL",
+                clearable=False,
+                className="text-dark",
+                style={"minWidth": "230px"},
+            )
+        ], width="auto"),
+    ], className="g-2 mb-3 align-items-center"),
     dcc.Loading(html.Div(id="macro-surprise-status-msg", className="mb-3")),
     
     dcc.Loading(html.Div(id="macro-surprise-gauge-container", className="mb-4")),
@@ -106,11 +146,39 @@ layout = html.Div([
         Output("macro-surprise-details-chart", "figure"),
         Output("macro-surprise-details-table", "children")
     ],
-    [Input("macro-surprise-refresh", "n_clicks")]
+    [
+        Input("macro-surprise-refresh", "n_clicks"),
+        Input("macro-surprise-pillar-filter", "value"),
+        Input("macro-surprise-tier-filter", "value"),
+    ]
 )
-def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figure, Any]:
+def update_macro_surprise(
+    n_clicks: int | None,
+    pillar_filter: str | None = "ALL",
+    tier_filter: str | None = "ALL",
+) -> tuple[Any, Any, Any, go.Figure, Any]:
+    # 0. Check data availability from DAO gate under Zero-Mock policy
+    inputs_res = fetch_macro_surprise_inputs()
+    if inputs_res.status == DataStatus.UNAVAILABLE or inputs_res.data is None or getattr(inputs_res.data, "empty", False):
+        _, widget_alert = render_quality_alerts(inputs_res)
+        return (
+            widget_alert,
+            html.Div(dbc.Alert("Macro surprise data unavailable.", color="secondary")),
+            html.Div(),
+            _empty_details_fig("Macro data temporarily unavailable in database"),
+            html.Div(),
+        )
+
     # 1. Fetch surprise components directly from MacroSurpriseEngine
+    force_refresh = False
     try:
+        force_refresh = dash.callback_context.triggered_id == "macro-surprise-refresh"
+    except Exception:
+        force_refresh = False
+
+    try:
+        composite, details, cn, be, yc, fx = MacroSurpriseEngine.fetch_all_data(force_refresh=force_refresh)
+    except TypeError:
         composite, details, cn, be, yc, fx = MacroSurpriseEngine.fetch_all_data()
     except Exception as exc:
         err_res = DataResult(
@@ -224,9 +292,9 @@ def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figur
             hard_soft_cards
         ])
 
-    # 2. Component Table
+    # 2. Component Table & China CPI vs PPIRM Dislocation Monitor
     comps = composite[composite["component"] != "Composite Surprise Score"].copy()
-    table_div = html.Div()
+    table_children = []
     if not comps.empty:
         table_rows = []
         for _, row in comps.iterrows():
@@ -235,28 +303,71 @@ def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figur
                 html.Td(row['component'], style={"fontWeight": "600"}),
                 html.Td(f"{row['avg_z_score']:+.2f}", style={"color": c, "fontWeight": "700", "textAlign": "center"}),
                 html.Td(html.Span(label, style={"backgroundColor": f"{c}22", "color": c, "padding": "2px 10px", "borderRadius": "10px", "fontSize": "12px", "fontWeight": "600"}), style={"textAlign": "center"}),
-                html.Td(row['count'], style={"textAlign": "center"})
+                html.Td(row['count'], style={"textAlign": "center"}),
+                html.Td(str(row.get('as_of_date', '')), style={"textAlign": "center", "color": "#cbd5e1"}),
             ]))
-        table_div = dbc.Table([
-            html.Thead(html.Tr([
-                html.Th("Component"), html.Th("Z-Score", style={"textAlign": "center"}), html.Th("Signal", style={"textAlign": "center"}), html.Th("Sub-Components", style={"textAlign": "center"})
-            ])),
-            html.Tbody(table_rows)
-        ], bordered=False, hover=True, striped=True, responsive=True, style={"backgroundColor": "#1b1c23"})
+        table_children.append(
+            dbc.Table([
+                html.Thead(html.Tr([
+                    html.Th("Component"),
+                    html.Th("Z-Score", style={"textAlign": "center"}),
+                    html.Th("Signal", style={"textAlign": "center"}),
+                    html.Th("Sub-Components", style={"textAlign": "center"}),
+                    html.Th("As-Of", style={"textAlign": "center"}),
+                ])),
+                html.Tbody(table_rows)
+            ], bordered=False, hover=True, striped=True, responsive=True, style={"backgroundColor": "#1b1c23"})
+        )
 
-    # 3. Details Chart & Table
+    disloc = MacroSurpriseEngine.compute_china_cpi_ppi_dislocation(cn)
+    if disloc.get("available"):
+        stale_days = int(disloc.get("stale_days", 0))
+        stale_badge = (
+            dbc.Badge(f"STALE DATA ({stale_days}d old — As-Of {disloc['as_of_date']})", color="warning", text_color="dark", className="ms-2")
+            if disloc.get("is_stale")
+            else dbc.Badge(f"CURRENT (As-Of {disloc['as_of_date']})", color="success", className="ms-2")
+        )
+        spread_val = float(disloc["spread_pp"])
+        spread_color = "#00c853" if spread_val > 0 else "#ff5252" if spread_val < -0.5 else "#ffa000"
+        table_children.append(
+            dbc.Card(
+                dbc.CardBody([
+                    html.Div([
+                        html.Strong("🇨🇳 China Core CPI vs Industrial Input Prices (PPIRM) Dislocation Monitor", style={"color": "#f8fafc"}),
+                        stale_badge,
+                    ], className="d-flex align-items-center flex-wrap mb-2"),
+                    dbc.Row([
+                        dbc.Col([html.Small("Core CPI (ex Food & Energy YoY%)", className="d-block", style={"color": "#cbd5e1"}), html.Span(f"{disloc['cpi_val']:.2f}%", className="fw-bold fs-5 text-info")], md=3),
+                        dbc.Col([html.Small("Industrial Input Prices (PPIRM YoY%)", className="d-block", style={"color": "#cbd5e1"}), html.Span(f"{disloc['ppi_val']:.2f}%", className="fw-bold fs-5 text-warning")], md=3),
+                        dbc.Col([html.Small("Spread (CPI − PPIRM)", className="d-block", style={"color": "#cbd5e1"}), html.Span(f"{spread_val:+.2f} pp", style={"color": spread_color, "fontWeight": "bold", "fontSize": "1.25rem"})], md=3),
+                        dbc.Col([html.Small("Transmission Regime", className="d-block", style={"color": "#cbd5e1"}), html.Span(disloc["regime"], className="fw-semibold", style={"color": "#f8fafc"})], md=3),
+                    ]),
+                ]),
+                className="bg-dark border-secondary mt-3",
+            )
+        )
+    table_div = html.Div(table_children)
+
+    # 3. Details Chart & Table (apply pillar/tier filters safely)
+    filtered_details = details.copy() if details is not None else pd.DataFrame()
+    if not filtered_details.empty:
+        if pillar_filter and pillar_filter != "ALL" and "component" in filtered_details.columns:
+            filtered_details = filtered_details[filtered_details["component"] == pillar_filter]
+        if tier_filter and tier_filter != "ALL" and "tier" in filtered_details.columns:
+            filtered_details = filtered_details[filtered_details["tier"] == tier_filter]
+
     fig = go.Figure()
     details_table = html.Div()
-    if details is not None and not details.empty:
+    if filtered_details is not None and not filtered_details.empty:
         colors = [
             MacroSurpriseEngine.classify_composite(v)[1] if pd.notna(v) else "#78909c"
-            for v in details["z_score"]
+            for v in filtered_details["z_score"]
         ]
         fig.add_trace(go.Bar(
-            x=details["sub_component"],
-            y=details["z_score"],
+            x=filtered_details["sub_component"],
+            y=filtered_details["z_score"],
             marker_color=colors,
-            text=details["z_score"].round(2).astype(str),
+            text=filtered_details["z_score"].round(2).astype(str),
             textposition="outside",
         ))
         fig.update_layout(
@@ -273,10 +384,19 @@ def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figur
         fig.add_hline(y=-1.5, line_dash="dot", line_color="#ff1744", annotation_text="Strong -")
         fig.add_hline(y=0, line_dash="solid", line_color="#78909c")
 
-        display_details = details.copy()
+        display_details = filtered_details.copy()
         for col in ["current_value", "prior_value", "monthly_change", "z_score"]:
             if col in display_details.columns:
                 display_details[col] = display_details[col].round(2)
+        preferred_cols = [
+            "component", "sub_component", "tier", "tier_weight",
+            "current_value", "prior_value", "change_fmt", "unit",
+            "z_score", "z_change_1m", "z_change_3m", "as_of_date", "signal",
+        ]
+        ordered_cols = [c for c in preferred_cols if c in display_details.columns] + [
+            c for c in display_details.columns if c not in preferred_cols and c != "monthly_change"
+        ]
+        display_details = display_details[ordered_cols]
 
         details_table = PerspectiveDataTable(
             data=display_details.to_dict('records'),
@@ -284,7 +404,7 @@ def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figur
                 {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_details[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
                 for i in display_details.columns
             ],
-            page_size=15,
+            page_size=20,
             style_table={'overflowX': 'auto'},
             style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
             style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
@@ -294,7 +414,7 @@ def update_macro_surprise(n_clicks: int | None) -> tuple[Any, Any, Any, go.Figur
             ]
         )
     else:
-        fig = _empty_details_fig("No detailed signals available")
+        fig = _empty_details_fig("No detailed signals match the active pillar/tier filters")
 
     return status_msg, gauge_div, table_div, fig, details_table
 
