@@ -225,3 +225,88 @@ def test_stage2_drops_all_nan_columns_and_supports_legacy_observation(rates_pane
     val = model.predict_observation(obs)
     assert isinstance(val, float) and np.isfinite(val)
     assert len(FEATURE_NAMES) == 12
+
+
+def test_stage2_stacking_blend_uses_benchmark_purge_gap_for_hibor_1m(
+    monkeypatch, rates_panel_factory
+):
+    from src.pricing.rates.fixing_predictor import stage2_residual as s2
+
+    captured_gaps = []
+    orig_cv = s2.PurgedWalkForwardCV
+
+    def spy_cv(*args, **kwargs):
+        captured_gaps.append(kwargs.get("purge_gap"))
+        return orig_cv(*args, **kwargs)
+
+    monkeypatch.setattr(s2, "PurgedWalkForwardCV", spy_cv)
+
+    df = rates_panel_factory(BenchmarkId.HIBOR_1M, n_days=260, seed=31)
+    X, y, prior = build_pit_feature_matrix(df, BenchmarkId.HIBOR_1M)
+    res_y = y - prior
+
+    # Large panel (n=220 >= 4 * (22 + 10) = 128) uses purge_gap=22
+    m_large = MicrostructureResidualPredictor(
+        BenchmarkId.HIBOR_1M, model_family="stacking_blend", n_estimators=15
+    )
+    m_large.fit(X.iloc[:220], res_y.iloc[:220])
+    assert captured_gaps == [22]
+    assert sum(m_large.stacking_weights_.values()) == pytest.approx(1.0)
+
+    # Small panel (n=60 < 128) safely falls back to equal weights without calling CV
+    m_small = MicrostructureResidualPredictor(
+        BenchmarkId.HIBOR_1M, model_family="stacking_blend", n_estimators=15
+    )
+    m_small.fit(X.iloc[:60], res_y.iloc[:60])
+    assert captured_gaps == [22]
+    assert all(w == pytest.approx(1.0 / 3.0) for w in m_small.stacking_weights_.values())
+
+
+def test_stage2_obs_feature_dict_gates_benchmark_specific_fields():
+    from src.pricing.rates.fixing_predictor.stage2_residual import _obs_to_feature_dict
+
+    sora_obs = MarketObservation(
+        benchmark_id=BenchmarkId.SORA_ON,
+        timestamp=datetime.datetime(2026, 10, 10, 9, 30),
+        policy_rate=3.40,
+        us_sofr=4.85,
+        prior_fixing=3.35,
+        spot_fx=1.33,
+        forward_points=-5.0,
+        liquidity_metric=20.0,
+    )
+    sora_feats = _obs_to_feature_dict(sora_obs)
+    assert sora_feats["cu_band_pos"] == 0.0
+    assert sora_feats["cu_weak_hinge"] == 0.0
+    assert sora_feats["cu_strong_hinge"] == 0.0
+    assert sora_feats["inv_log_agg_bal"] == 0.0
+    assert sora_feats["corridor_spread_lag"] == 0.0
+
+    hibor_feats = _obs_to_feature_dict(sora_obs.model_copy(update={"benchmark_id": BenchmarkId.HIBOR_ON, "spot_fx": 7.84}))
+    assert hibor_feats["cu_weak_hinge"] == pytest.approx(0.005)
+    assert hibor_feats["inv_log_agg_bal"] > 0.0
+    assert hibor_feats["corridor_spread_lag"] == 0.0
+
+    thor_feats = _obs_to_feature_dict(sora_obs.model_copy(update={"benchmark_id": BenchmarkId.THOR_ON}))
+    assert thor_feats["corridor_spread_lag"] == pytest.approx(-0.05)
+
+
+def test_stage1_fit_drops_all_nan_prior_and_policy_rows(rates_panel_factory):
+    df = rates_panel_factory(BenchmarkId.HIBOR_ON, n_days=140, seed=41)
+    X, y, _ = build_pit_feature_matrix(df, BenchmarkId.HIBOR_ON)
+    X_clean = X.iloc[:100].copy()
+    y_clean = y.iloc[:100].copy()
+
+    anc_clean = EconometricAnchorModel(BenchmarkId.HIBOR_ON, mode="ewls_ecm", halflife_days=90.0)
+    anc_clean.fit(X_clean, y_clean)
+
+    X_malformed = X_clean.copy()
+    X_malformed.iloc[:10, X_malformed.columns.get_loc("prior_fixing")] = np.nan
+    X_malformed.iloc[:10, X_malformed.columns.get_loc("policy_rate_pit")] = np.nan
+    # If malformed rows were coerced to 0.0, theta would distort sharply
+    anc_malformed = EconometricAnchorModel(BenchmarkId.HIBOR_ON, mode="ewls_ecm", halflife_days=90.0)
+    anc_malformed.fit(X_malformed, y_clean)
+
+    anc_dropped = EconometricAnchorModel(BenchmarkId.HIBOR_ON, mode="ewls_ecm", halflife_days=90.0)
+    anc_dropped.fit(X_clean.iloc[10:], y_clean.iloc[10:])
+    np.testing.assert_allclose(anc_malformed._theta_, anc_dropped._theta_, atol=1e-12)

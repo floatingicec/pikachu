@@ -113,6 +113,8 @@ def _winsorize_mad_targets(y_arr: np.ndarray, k_mad: Optional[float]) -> np.ndar
 def _obs_base_dict(obs: MarketObservation, cip_val: float, dow: float) -> Dict[str, float]:
     """Build core numeric and microstructure observation dictionary."""
     lagged_spread = float(obs.prior_fixing - obs.policy_rate)
+    is_hibor = obs.benchmark_id in (BenchmarkId.HIBOR_ON, BenchmarkId.HIBOR_1M)
+    is_thor = obs.benchmark_id == BenchmarkId.THOR_ON
     return {
         "prior_fixing": float(obs.prior_fixing), "policy_rate_pit": float(obs.policy_rate),
         "us_sofr_pit": float(obs.us_sofr), "spot_fx_pit": float(obs.spot_fx),
@@ -120,7 +122,7 @@ def _obs_base_dict(obs: MarketObservation, cip_val: float, dow: float) -> Dict[s
         "delta_fwd_points": float(obs.delta_forward_points_intraday),
         "liquidity_metric_pit": float(obs.liquidity_metric),
         "liquidity_metric": float(obs.liquidity_metric), "lagged_spread": lagged_spread,
-        "corridor_spread_lag": lagged_spread,
+        "corridor_spread_lag": lagged_spread if is_thor else 0.0,
         "realized_vol_5d": float(obs.realized_vol_5d), "realized_vol_20d": float(obs.realized_vol_20d),
         "cip_implied_pit": cip_val,
         "cip_basis_pit": float(obs.prior_fixing - cip_val) if np.isfinite(cip_val) else np.nan,
@@ -128,10 +130,10 @@ def _obs_base_dict(obs: MarketObservation, cip_val: float, dow: float) -> Dict[s
         "net_liquidity_drain_pit": float(obs.net_liquidity_drain),
         "mas_bill_issuance_pressure": float(obs.mas_bill_issuance_pressure),
         "mas_bill_issuance_pressure_pit": float(obs.mas_bill_issuance_pressure),
-        "cu_band_pos": (float(obs.spot_fx) - 7.75) / 0.10,
-        "cu_weak_hinge": max(0.0, float(obs.spot_fx) - 7.835),
-        "cu_strong_hinge": max(0.0, 7.765 - float(obs.spot_fx)),
-        "inv_log_agg_bal": 1.0 / math.log(max(float(obs.liquidity_metric), 2.0)),
+        "cu_band_pos": ((float(obs.spot_fx) - 7.75) / 0.10) if is_hibor else 0.0,
+        "cu_weak_hinge": max(0.0, float(obs.spot_fx) - 7.835) if is_hibor else 0.0,
+        "cu_strong_hinge": max(0.0, 7.765 - float(obs.spot_fx)) if is_hibor else 0.0,
+        "inv_log_agg_bal": (1.0 / math.log(max(float(obs.liquidity_metric), 2.0))) if is_hibor else 0.0,
     }
 
 
@@ -394,11 +396,15 @@ class MicrostructureResidualPredictor(BaseEstimator, RegressorMixin):
         """Compute strictly causal Bates-Granger inverse-MSE weights via expanding inner CV."""
         n = len(X_sub)
         equal = {fam: 1.0 / len(STACKING_BASE_FAMILIES) for fam in STACKING_BASE_FAMILIES}
-        if n < 40:
+        purge_gap = BENCHMARK_SPECS[self.benchmark_id].default_purge_gap
+        if n < max(40, 4 * (purge_gap + 10)):
             return equal
-        cv = PurgedWalkForwardCV(n_splits=3, purge_gap=2, mode="expanding")
+        try:
+            splits = PurgedWalkForwardCV(n_splits=3, purge_gap=purge_gap, mode="expanding").split(n)
+        except ValueError:
+            return equal
         sq_errs: Dict[str, List[float]] = {fam: [] for fam in STACKING_BASE_FAMILIES}
-        for tr_idx, te_idx in cv.split(n):
+        for tr_idx, te_idx in splits:
             if len(tr_idx) < 10 or len(te_idx) == 0:
                 continue
             y_te = y_sub.iloc[te_idx].to_numpy(dtype=np.float64)
@@ -411,9 +417,7 @@ class MicrostructureResidualPredictor(BaseEstimator, RegressorMixin):
             return equal
         inv_mse = {fam: 1.0 / max(float(np.mean(sq_errs[fam])), 1e-12) for fam in STACKING_BASE_FAMILIES}
         total = sum(max(v, 0.0) for v in inv_mse.values())
-        if total <= 0.0:
-            return equal
-        return {fam: max(inv_mse[fam], 0.0) / total for fam in STACKING_BASE_FAMILIES}
+        return equal if total <= 0.0 else {fam: max(inv_mse[fam], 0.0) / total for fam in STACKING_BASE_FAMILIES}
 
     def _fit_stacking(self, X_sub: pd.DataFrame, y_sub: pd.Series) -> None:
         """Fit causal Bates-Granger stacking ensemble and refit base learners on full ``X_sub``."""

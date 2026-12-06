@@ -67,8 +67,8 @@ def compute_cip_implied_rate(
     return float(cip_yield)
 
 
-def _extract_prior_array(X: pd.DataFrame) -> np.ndarray:
-    """Extract finite prior_fixing array, falling back to policy_rate_pit or 0.0 if missing."""
+def _extract_prior_array(X: pd.DataFrame, default_zero: bool = True) -> np.ndarray:
+    """Extract prior_fixing array, falling back to policy_rate_pit (and optionally 0.0)."""
     n = len(X)
     if "prior_fixing" in X.columns:
         prior = pd.to_numeric(X["prior_fixing"], errors="coerce").to_numpy(dtype=np.float64)
@@ -77,7 +77,7 @@ def _extract_prior_array(X: pd.DataFrame) -> np.ndarray:
     if "policy_rate_pit" in X.columns:
         pol = pd.to_numeric(X["policy_rate_pit"], errors="coerce").to_numpy(dtype=np.float64)
         prior = np.where(np.isfinite(prior), prior, pol)
-    return np.where(np.isfinite(prior), prior, 0.0)
+    return np.where(np.isfinite(prior), prior, 0.0) if default_zero else prior
 
 
 def _safe_rate_col(X: pd.DataFrame, col: str, fallback: np.ndarray) -> np.ndarray:
@@ -88,9 +88,9 @@ def _safe_rate_col(X: pd.DataFrame, col: str, fallback: np.ndarray) -> np.ndarra
     return np.where(np.isfinite(arr), arr, fallback)
 
 
-def _extract_ecm_design(X: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray]:
+def _extract_ecm_design(X: pd.DataFrame, default_zero: bool = True) -> Tuple[np.ndarray, np.ndarray]:
     """Build ECM regressor matrix [1, prior-pol, prior-cip, prior-sofr, delta_1d] and prior array."""
-    prior = _extract_prior_array(X)
+    prior = _extract_prior_array(X, default_zero=default_zero)
     policy = _safe_rate_col(X, "policy_rate_pit", prior)
     cip = _safe_rate_col(X, "cip_implied_pit", prior)
     sofr = _safe_rate_col(X, "us_sofr_pit", prior)
@@ -202,7 +202,7 @@ class EconometricAnchorModel:
             self._is_fitted = True
             return self
 
-        Z, prior = _extract_ecm_design(X_train)
+        Z, prior = _extract_ecm_design(X_train, default_zero=False)
         y_arr = pd.to_numeric(y_train, errors="coerce").to_numpy(dtype=np.float64)
         valid = np.isfinite(y_arr) & np.isfinite(prior) & np.all(np.isfinite(Z), axis=1)
         if int(np.sum(valid)) < 2:
