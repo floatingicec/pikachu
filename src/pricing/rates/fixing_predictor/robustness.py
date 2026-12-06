@@ -171,6 +171,8 @@ def _normalize_dt_frame(df: pd.DataFrame) -> pd.DataFrame:
             out.index = pd.to_datetime(out["date"])
         else:
             out.index = pd.to_datetime(out.index)
+    if out.index.tz is not None:
+        out.index = out.index.tz_localize(None)
     if not out.index.is_monotonic_increasing:
         out = out.sort_index()
     return out
@@ -553,7 +555,8 @@ def _build_stat_gates(
     """Evaluate sample size, RMSE skill, Clark-West, CSCV PBO, and plateau gates."""
     n_obs = int(wf_res.n_oos_observations)
     skill = float(wf_res.oos_skill_vs_rw)
-    boot_p = loss_boot.get("prob_worse_than_bench") if isinstance(loss_boot, dict) else None
+    boot_valid = isinstance(loss_boot, dict) and loss_boot.get("data_status") == DataStatus.VALID.value
+    boot_p = loss_boot.get("prob_worse_than_bench") if boot_valid else None
     cw, lp = wf_res.cw_vs_rw or {}, wf_res.loss_pbo or {}
     plat = (sens_res or {}).get("skill_plateau", {}) if isinstance(sens_res, dict) else {}
 

@@ -201,14 +201,17 @@ def _scale_svg_points(vals: Sequence[float], y_min: float, y_max: float, w: int,
 
 def _render_actual_pred_svg(detail_df: Optional[pd.DataFrame]) -> str:
     """Render inline SVG comparing actual vs. predicted fixing rates."""
-    if detail_df is None or detail_df.empty or "actual_fixing" not in detail_df.columns:
+    if (
+        detail_df is None
+        or detail_df.empty
+        or not {"actual_fixing", "predicted_fixing"}.issubset(detail_df.columns)
+    ):
         return "<p class='meta'>Actual vs. predicted series unavailable.</p>"
-    act = pd.to_numeric(detail_df["actual_fixing"], errors="coerce").dropna().to_numpy(dtype=float)
-    pred = pd.to_numeric(detail_df.get("predicted_fixing", pd.Series(dtype=float)), errors="coerce").dropna().to_numpy(dtype=float)
-    n = min(len(act), len(pred))
-    if n < 2:
+    paired = detail_df[["actual_fixing", "predicted_fixing"]].apply(pd.to_numeric, errors="coerce").dropna()
+    if len(paired) < 2:
         return "<p class='meta'>Insufficient points for actual-vs-predicted chart.</p>"
-    act, pred = act[-n:], pred[-n:]
+    act = paired["actual_fixing"].to_numpy(dtype=float)
+    pred = paired["predicted_fixing"].to_numpy(dtype=float)
     y_min = float(min(np.min(act), np.min(pred)))
     y_max = float(max(np.max(act), np.max(pred)))
     p_act = _scale_svg_points(act, y_min, y_max, 920, 210, 18)

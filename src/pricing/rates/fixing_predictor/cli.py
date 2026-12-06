@@ -36,8 +36,10 @@ from src.pricing.rates.fixing_predictor.backtester import (
 from src.pricing.rates.fixing_predictor.dao import UnifiedFixingDAO
 from src.pricing.rates.fixing_predictor.optimizer import (
     NestedWFResult,
+    build_fast_sensitivity_kwargs,
     run_nested_walk_forward_optimization,
     run_parameter_sensitivity_2d,
+    select_forecast_sensitivity_axes,
 )
 from src.pricing.rates.fixing_predictor.predictor import RealTimeFixingPredictor
 from src.pricing.rates.fixing_predictor.robustness import (
@@ -105,16 +107,17 @@ def _evaluate_robustness_bundle(
 ) -> Dict[str, Any]:
     """Compute sensitivity, bootstraps, stress, friction, own-config rand WF & gates."""
     rec_cfg = wf_res.recommended_config or BacktestConfig()
-    sens_kw = {"x_vals": [60.0, 120.0, 240.0], "y_vals": [0.75, 1.5, 3.0]} if fast else {}
+    param_x, param_y = select_forecast_sensitivity_axes(rec_cfg)
+    sens_kw = build_fast_sensitivity_kwargs(rec_cfg, param_x, param_y) if fast else {}
     sens_res = run_parameter_sensitivity_2d(
-        panel_df, b_id, rec_cfg, "anchor_halflife", "trade_threshold_bps", **sens_kw
+        panel_df, b_id, rec_cfg, param_x, param_y, **sens_kw
     )
     det = wf_res.detail_df
     n_boot = 200 if fast else 1000
     loss_boot = run_paired_loss_bootstrap(det["error_bps"], det["rw_error_bps"], n_bootstrap=n_boot)
     pnl_boot = run_pnl_bootstrap(det["net_pnl_bps"], n_bootstrap=n_boot)
     stress_res = run_regime_and_scenario_stress(det, panel_df, b_id)
-    cost_bps = float(rec_cfg.cost_bps or BENCHMARK_SPECS[b_id].default_spread_cost_bps)
+    cost_bps = float(rec_cfg.cost_bps if rec_cfg.cost_bps is not None else BENCHMARK_SPECS[b_id].default_spread_cost_bps)
     friction_res = run_friction_stress_sweep(det, cost_bps, n_trials=wf_res.total_trading_trials)
     rand_wf = run_multiple_randomized_backtests(
         {b_id: panel_df}, {b_id: rec_cfg}, n_draws=12 if fast else 60
@@ -354,7 +357,7 @@ def live(benchmark: str, json_out: bool) -> None:
     """Generate real-time fixing predictions with DataStatus, conformal CIs, and waterfall."""
     predictor = RealTimeFixingPredictor()
     now = datetime.datetime.now()
-    results = {b.value: predictor.predict(b, now).model_dump() for b in _resolve_benchmarks(benchmark)}
+    results = {b.value: predictor.predict(b, now, auto_fit=True).model_dump() for b in _resolve_benchmarks(benchmark)}
     if json_out:
         click.echo(json.dumps(results, indent=2, default=str))
         return

@@ -28,8 +28,10 @@ from src.pricing.rates.fixing_predictor.artifact_store import (
 from src.pricing.rates.fixing_predictor.backtester import BacktestConfig
 from src.pricing.rates.fixing_predictor.dao import UnifiedFixingDAO
 from src.pricing.rates.fixing_predictor.optimizer import (
+    build_fast_sensitivity_kwargs,
     run_nested_walk_forward_optimization,
     run_parameter_sensitivity_2d,
+    select_forecast_sensitivity_axes,
 )
 from src.pricing.rates.fixing_predictor.predictor import RealTimeFixingPredictor
 from src.pricing.rates.fixing_predictor.robustness import (
@@ -395,23 +397,27 @@ def run_fixing_optimization_job(payload: Dict[str, Any]) -> Dict[str, Any]:
         warns = [w.message for w in panel_res.warnings] if panel_res.warnings else ["Insufficient history."]
         return _to_json_safe({"status": "UNAVAILABLE", "benchmark_id": b_id.value, "data_status": "UNAVAILABLE", "warnings": warns})
 
+    spec = BENCHMARK_SPECS[b_id]
+    eff_cost_bps = float(spec.default_spread_cost_bps) * cost_mult
     cands = _compact_fast_grid(b_id) if fast else None
     wf_res = run_nested_walk_forward_optimization(
-        panel_res.data, b_id, outer_splits=3 if fast else 5, inner_splits=2 if fast else 3, cv_mode=cv_mode, candidate_configs=cands,
+        panel_res.data, b_id, outer_splits=3 if fast else 5, inner_splits=2 if fast else 3,
+        cv_mode=cv_mode, candidate_configs=cands, cost_bps=eff_cost_bps,
     )
     if wf_res.data_status == DataStatus.UNAVAILABLE or wf_res.oos_summary is None:
         return _to_json_safe({"status": "UNAVAILABLE", "benchmark_id": b_id.value, "data_status": "UNAVAILABLE", "warnings": wf_res.warnings})
 
     rec_cfg = wf_res.recommended_config or BacktestConfig()
-    sens_kw = {"x_vals": [60.0, 120.0, 240.0], "y_vals": [0.75, 1.5, 3.0]} if fast else {}
-    sens_res = run_parameter_sensitivity_2d(panel_res.data, b_id, rec_cfg, "anchor_halflife", "trade_threshold_bps", **sens_kw)
+    param_x, param_y = select_forecast_sensitivity_axes(rec_cfg)
+    sens_kw = build_fast_sensitivity_kwargs(rec_cfg, param_x, param_y) if fast else {}
+    sens_res = run_parameter_sensitivity_2d(panel_res.data, b_id, rec_cfg, param_x, param_y, **sens_kw)
     det = wf_res.detail_df
     n_boot = 200 if fast else 800
     loss_boot = run_paired_loss_bootstrap(det["error_bps"], det["rw_error_bps"], n_bootstrap=n_boot)
     pnl_boot = run_pnl_bootstrap(det["net_pnl_bps"], n_bootstrap=n_boot)
     stress_res = run_regime_and_scenario_stress(det, panel_res.data, b_id)
-    base_cost = float(rec_cfg.cost_bps or BENCHMARK_SPECS[b_id].default_spread_cost_bps) * cost_mult
-    friction_res = run_friction_stress_sweep(det, max(base_cost, 1e-6) if cost_mult > 0 else BENCHMARK_SPECS[b_id].default_spread_cost_bps, n_trials=wf_res.total_trading_trials)
+    sweep_base = max(eff_cost_bps, 1e-6) if cost_mult > 0 else float(spec.default_spread_cost_bps)
+    friction_res = run_friction_stress_sweep(det, sweep_base, n_trials=wf_res.total_trading_trials)
     rand_wf = run_multiple_randomized_backtests({b_id: panel_res.data}, {b_id: rec_cfg}, n_draws=12 if fast else 40)
     decision = evaluate_promotion_gates(wf_res, sens_res, loss_boot, stress_res, rand_wf_res=rand_wf)
     return _package_job_output(b_id, panel_res, wf_res, sens_res, (loss_boot, pnl_boot, stress_res, friction_res, rand_wf, decision))
@@ -480,10 +486,10 @@ def _register_live_callback(dash_app: Any) -> None:
         b_id = BenchmarkId(bench_val or "HIBOR_ON")
         now = dt.datetime.now()
         predictor = RealTimeFixingPredictor()
-        pred = predictor.predict(b_id, now)
+        pred = predictor.predict(b_id, now, auto_fit=True)
         payload = _to_json_safe(pred.model_dump())
-        obs = predictor.dao.get_market_observation(b_id, now)
-        payload["prior_fixing"] = float(obs.prior_fixing) if obs is not None else float(payload.get("anchor_rate", 0.0))
+        prior_raw = (payload.get("microstructure_notes") or {}).get("prior_fixing")
+        payload["prior_fixing"] = float(prior_raw) if prior_raw is not None else float(payload.get("anchor_rate", 0.0))
         status_str = pred.data_status.value
         badge = build_data_status_badge(status_str, pred.data_source.value, pred.model_version)
         alert = build_unavailable_alert(status_str, pred.warnings) if pred.data_status != DataStatus.VALID else html.Div()
@@ -533,6 +539,17 @@ def _register_async_opt_callbacks(dash_app: Any) -> None:
         return state.get("result"), {"status": "DONE"}, True
 
 
+def _build_tearsheet_detail_df(oos: Dict[str, Any]) -> pd.DataFrame:
+    """Build length-guarded detail DataFrame for HTML5 tearsheet export."""
+    actual = list(oos.get("actual") or [])
+    predicted = list(oos.get("predicted") or [])
+    cum = list(oos.get("cum_net_pnl_bps") or [])
+    cols: Dict[str, Any] = {"actual_fixing": actual, "predicted_fixing": predicted} if len(actual) == len(predicted) else {}
+    if cols and len(cum) == len(actual):
+        cols["net_pnl_bps"] = np.diff([0.0] + cum).tolist()
+    return pd.DataFrame(cols)
+
+
 def _register_render_and_export_callbacks(dash_app: Any) -> None:
     """Register results rendering and HTML5 tearsheet download callbacks."""
     @dash_app.callback(
@@ -566,12 +583,7 @@ def _register_render_and_export_callbacks(dash_app: Any) -> None:
                 className="py-2 mb-2",
             )
             return no_update, warn
-        oos = res_data.get("oos_series") or {}
-        det_df = pd.DataFrame({
-            "actual_fixing": oos.get("actual", []),
-            "predicted_fixing": oos.get("predicted", []),
-            "net_pnl_bps": np.diff([0.0] + list(oos.get("cum_net_pnl_bps", []))).tolist() if oos.get("cum_net_pnl_bps") else [],
-        })
+        det_df = _build_tearsheet_detail_df(res_data.get("oos_series") or {})
         bundle = {
             "benchmark_id": selected,
             "summary": res_data.get("summary"),

@@ -465,6 +465,23 @@ def _make_fold_winner_entry(
     }
 
 
+def _normalize_candidate_configs(
+    benchmark_id: BenchmarkId,
+    candidate_configs: Optional[Sequence[BacktestConfig]],
+    cv_mode: str,
+    train_window: Optional[int],
+    cost_bps: Optional[float],
+) -> List[BacktestConfig]:
+    """Copy candidate configs applying caller cv_mode, train_window, and optional cost_bps."""
+    raw = list(candidate_configs) if candidate_configs is not None else build_default_search_grid(benchmark_id)
+    updates: Dict[str, Any] = {"cv_mode": cv_mode, "train_window": train_window}
+    if cost_bps is not None:
+        if float(cost_bps) < 0.0:
+            raise ValueError(f"cost_bps must be >= 0, got {cost_bps}")
+        updates["cost_bps"] = float(cost_bps)
+    return [cfg.model_copy(update=updates) for cfg in raw]
+
+
 def run_nested_walk_forward_optimization(
     df: pd.DataFrame,
     benchmark_id: BenchmarkId,
@@ -476,34 +493,33 @@ def run_nested_walk_forward_optimization(
     objective: str = "rmse",
     candidate_configs: Optional[Sequence[BacktestConfig]] = None,
     threshold_grid: Optional[Sequence[float]] = None,
+    cost_bps: Optional[float] = None,
     seed: int = 42,
 ) -> NestedWFResult:
     """Run leakage-free nested purged walk-forward optimization and multiple-testing audit."""
     if objective.lower() not in _VALID_OBJECTIVES:
         raise ValueError(f"Unsupported objective {objective!r}; expected one of {sorted(_VALID_OBJECTIVES)}")
     spec = BENCHMARK_SPECS[benchmark_id]
-    configs = list(candidate_configs) if candidate_configs is not None else build_default_search_grid(benchmark_id)
+    configs = _normalize_candidate_configs(benchmark_id, candidate_configs, cv_mode, train_window, cost_bps)
     if not configs:
         return _unavailable_nested_result(benchmark_id, 0, objective, "Empty candidate_configs grid.")
-    eff_purge, eff_cost_bps = int(spec.default_purge_gap), float(spec.default_spread_cost_bps)
+    eff_purge = int(spec.default_purge_gap)
+    eff_cost_bps = float(cost_bps if cost_bps is not None else spec.default_spread_cost_bps)
     pit_data, splits, embargo_n, err_msg = _prepare_nested_cv_inputs(
         df, benchmark_id, outer_splits, inner_splits, cv_mode, train_window, eff_purge
     )
     if err_msg is not None or pit_data is None or splits is None:
         return _unavailable_nested_result(benchmark_id, len(configs), objective, err_msg or "Unavailable.")
-
     bt, (X_pit, y_fix, p_fix) = FixingBacktester(), pit_data
     per_cand_records: List[List[Dict[str, Any]]] = [[] for _ in configs]
     winner_records, winner_fold_metrics, fold_winners, fold_configs = [], [], [], []
     for f_num, (tr_idx, te_idx) in enumerate(splits, start=1):
         pit_tr = (X_pit.iloc[tr_idx], y_fix.iloc[tr_idx], p_fix.iloc[tr_idx])
         best_idx, in_scores, tuned_thr = _eval_inner_fold_candidates(
-            bt, benchmark_id, configs, (inner_splits, eff_purge, cv_mode),
-            eff_cost_bps, pit_tr, objective, threshold_grid,
+            bt, benchmark_id, configs, (inner_splits, eff_purge, cv_mode), eff_cost_bps, pit_tr, objective, threshold_grid,
         )
         c_recs, w_recs, w_met, eff_cfg = _eval_outer_fold_all(
-            bt, f_num, (tr_idx, te_idx), benchmark_id, configs, best_idx, tuned_thr,
-            eff_purge, embargo_n, eff_cost_bps, pit_data,
+            bt, f_num, (tr_idx, te_idx), benchmark_id, configs, best_idx, tuned_thr, eff_purge, embargo_n, eff_cost_bps, pit_data,
         )
         for c_i, recs in enumerate(c_recs):
             per_cand_records[c_i].extend(recs)
@@ -515,6 +531,32 @@ def run_nested_walk_forward_optimization(
         benchmark_id, objective, configs, threshold_grid, eff_purge, eff_cost_bps,
         winner_records, winner_fold_metrics, fold_winners, fold_configs, per_cand_records, seed,
     )
+
+
+def select_forecast_sensitivity_axes(cfg: BacktestConfig) -> Tuple[str, str]:
+    """Select forecast-varying 2D sensitivity parameter axes for ``cfg``.
+
+    Note: when ``anchor_mode == 'fixed_prior'`` and ``model_family`` is ``'zero'`` or
+    ``'stacking_blend'``, returns ``('anchor_halflife', 'anchor_alpha')`` as a safe fallback.
+    """
+    if cfg.anchor_mode != "fixed_prior":
+        return ("anchor_halflife", "anchor_alpha")
+    if cfg.model_family in ("lgbm_monotonic", "lgbm_quantile"):
+        return ("reg_lambda", "min_child_samples")
+    if cfg.model_family in ("ridge_ecm", "huber", "elastic_net"):
+        return ("alpha", "anchor_alpha")
+    return ("anchor_halflife", "anchor_alpha")
+
+
+def build_fast_sensitivity_kwargs(
+    base_config: BacktestConfig, param_x: str, param_y: str
+) -> Dict[str, List[Any]]:
+    """Build compact 3-point perturbation grids ``[0, mid, -1]`` for fast 2D sensitivity."""
+    def _three_pts(param_name: str) -> List[Any]:
+        vals = _resolve_axis_values(base_config, param_name, None)
+        return [vals[0], vals[len(vals) // 2], vals[-1]] if len(vals) >= 3 else vals
+
+    return {"x_vals": _three_pts(param_x), "y_vals": _three_pts(param_y)}
 
 
 def _resolve_axis_values(
@@ -530,7 +572,14 @@ def _resolve_axis_values(
     if base_val is None:
         base_val = _MODEL_PARAM_DEFAULTS.get(param_name, 1.0)
     is_int = param_name in _INT_MODEL_PARAMS or (isinstance(base_val, int) and not isinstance(base_val, bool))
-    min_val = 1.0 if is_int else (1e-4 if param_name in {"anchor_halflife", "learning_rate"} else 0.0)
+    if param_name == "min_child_samples":
+        min_val = 5.0
+    elif is_int:
+        min_val = 1.0
+    elif param_name in {"anchor_halflife", "learning_rate", "reg_lambda", "alpha"}:
+        min_val = 1e-4
+    else:
+        min_val = 0.0
     return build_perturbation_grid(float(base_val), is_int=is_int, min_value=min_val)
 
 

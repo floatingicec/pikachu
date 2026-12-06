@@ -279,3 +279,69 @@ def test_tune_threshold_cip_implied_parity_and_invalid_objective(rates_panel_fac
     short_df = rates_panel_factory(BenchmarkId.HIBOR_ON, n_days=40, seed=7)
     with pytest.raises(ValueError, match="Unsupported objective"):
         run_nested_walk_forward_optimization(short_df, BenchmarkId.HIBOR_ON, objective="invalid_metric")
+
+
+def test_select_forecast_sensitivity_axes_and_fast_grid():
+    from src.pricing.rates.fixing_predictor import select_forecast_sensitivity_axes
+    from src.pricing.rates.fixing_predictor.optimizer import build_fast_sensitivity_kwargs
+
+    assert select_forecast_sensitivity_axes(
+        BacktestConfig(anchor_mode="ewls_ecm", model_family="ridge_ecm")
+    ) == ("anchor_halflife", "anchor_alpha")
+    assert select_forecast_sensitivity_axes(
+        BacktestConfig(anchor_mode="rls_tvp", model_family="huber")
+    ) == ("anchor_halflife", "anchor_alpha")
+    for fam in ("lgbm_monotonic", "lgbm_quantile"):
+        assert select_forecast_sensitivity_axes(
+            BacktestConfig(anchor_mode="fixed_prior", model_family=fam)
+        ) == ("reg_lambda", "min_child_samples")
+    for fam in ("ridge_ecm", "huber", "elastic_net"):
+        assert select_forecast_sensitivity_axes(
+            BacktestConfig(anchor_mode="fixed_prior", model_family=fam)
+        ) == ("alpha", "anchor_alpha")
+    for fam in ("zero", "stacking_blend"):
+        assert select_forecast_sensitivity_axes(
+            BacktestConfig(anchor_mode="fixed_prior", model_family=fam)
+        ) == ("anchor_halflife", "anchor_alpha")
+
+    cfg_edge_lgbm = BacktestConfig(
+        anchor_mode="fixed_prior",
+        model_family="lgbm_monotonic",
+        model_params={"reg_lambda": 0.0, "min_child_samples": 5},
+    )
+    kw_lgbm = build_fast_sensitivity_kwargs(cfg_edge_lgbm, "reg_lambda", "min_child_samples")
+    assert len(kw_lgbm["x_vals"]) == 3 and all(v > 0.0 for v in kw_lgbm["x_vals"])
+    assert len(kw_lgbm["y_vals"]) == 3 and all(isinstance(v, int) and v >= 5 for v in kw_lgbm["y_vals"])
+
+    cfg_edge_ridge = BacktestConfig(
+        anchor_mode="fixed_prior", model_family="ridge_ecm", model_params={"alpha": 0.0}
+    )
+    kw_ridge = build_fast_sensitivity_kwargs(cfg_edge_ridge, "alpha", "anchor_alpha")
+    assert len(kw_ridge["x_vals"]) == 3 and all(v > 0.0 for v in kw_ridge["x_vals"])
+    assert len(kw_ridge["y_vals"]) == 3
+
+
+def test_nested_wf_propagates_cv_mode_train_window_and_cost_bps(rates_panel_factory):
+    df = rates_panel_factory(BenchmarkId.HIBOR_ON, n_days=340, seed=11)
+    grid = [
+        BacktestConfig(anchor_mode="fixed_prior", model_family="zero"),
+        BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=90.0, model_family="ridge_ecm"),
+    ]
+    res = run_nested_walk_forward_optimization(
+        df,
+        BenchmarkId.HIBOR_ON,
+        outer_splits=3,
+        inner_splits=2,
+        cv_mode="rolling",
+        train_window=120,
+        cost_bps=2.5,
+        candidate_configs=grid,
+    )
+    assert res.data_status == DataStatus.VALID
+    assert res.recommended_config is not None
+    assert res.recommended_config.cv_mode == "rolling"
+    assert res.recommended_config.train_window == 120
+    assert res.recommended_config.cost_bps == pytest.approx(2.5)
+    assert res.oos_summary is not None
+    assert res.oos_summary.cv_mode == "rolling"
+    assert res.oos_summary.cost_bps_per_trade == pytest.approx(2.5)

@@ -370,3 +370,87 @@ def test_zero_mock_compliance_in_sources():
         src_text = (root / fname).read_text(encoding="utf-8")
         for forbidden in ("np.random", "RandomState", "np.sin", "_fixing_level_cache"):
             assert forbidden not in src_text, f"Forbidden token {forbidden!r} found in {fname}"
+
+
+def test_joint_forward_fill_preserves_30d_tenor_on_gap_row(tmp_path):
+    dao_obj = UnifiedFixingDAO(cache_dir=tmp_path)
+    idx = pd.bdate_range("2026-09-01", periods=5)
+    raw = pd.DataFrame(
+        {
+            "fixing": [3.50, 3.51, 3.52, 3.53, 3.54],
+            "policy_rate": [4.75] * 5,
+            "us_sofr": [4.82] * 5,
+            "spot_fx": [7.78] * 5,
+            "fwd_on": [float("nan"), float("nan"), float("nan"), -1.5, float("nan")],
+            "fwd_1m": [float("nan"), -35.0, float("nan"), float("nan"), float("nan")],
+        },
+        index=idx,
+    )
+    assigned = dao_obj._assign_forward_points(BenchmarkId.HIBOR_ON, raw)
+    assert pd.isna(assigned["fwd_tenor_days"].iloc[0])
+    assert assigned["fwd_tenor_days"].iloc[1] == 30.0
+    assert pd.isna(assigned["fwd_tenor_days"].iloc[2])
+    assert assigned["fwd_tenor_days"].iloc[3] == 1.0
+    assert pd.isna(assigned["fwd_tenor_days"].iloc[4])
+
+    norm = dao_obj._normalize_panel(BenchmarkId.HIBOR_ON, raw)
+    assert pd.isna(norm["fwd_points"].iloc[0])
+    assert list(norm["fwd_tenor_days"]) == [1.0, 30.0, 30.0, 1.0, 1.0]
+    assert list(norm["fwd_points"].iloc[1:]) == [-35.0, -35.0, -1.5, -1.5]
+
+    norm_1m = dao_obj._normalize_panel(BenchmarkId.HIBOR_1M, raw)
+    assert list(norm_1m["fwd_tenor_days"]) == [30.0] * 5
+
+
+def test_get_market_observation_non_leakage_calendar_and_result(tmp_path):
+    from src.data.access.types import DataResult, DataWarning
+    from src.strategies.turn_detector import last_joint_business_day_of_month
+
+    dao_obj = UnifiedFixingDAO(cache_dir=tmp_path)
+    me_oct = last_joint_business_day_of_month(2026, 10, pair="USDHKD")
+    dates = pd.bdate_range(end=me_oct, periods=15)
+    base_fix = [3.40 + 0.01 * (i % 4) for i in range(15)]
+    panel = pd.DataFrame(
+        {
+            "fixing": base_fix,
+            "policy_rate": [4.75] * 15,
+            "us_sofr": [4.82] * 15,
+            "spot_fx": [7.78] * 15,
+            "fwd_points": [-2.0] * 15,
+            "fwd_tenor_days": [1.0] * 15,
+            "liquidity_metric": [45.0] * 15,
+            "spread": [f - 4.75 for f in base_fix],
+        },
+        index=dates,
+    )
+    shocked = panel.copy()
+    shocked.iloc[-1, shocked.columns.get_loc("fixing")] = 55.0
+    shocked.iloc[-1, shocked.columns.get_loc("spread")] = 50.25
+    as_of = datetime.datetime.combine(me_oct, datetime.time(10, 0))
+
+    res_base = DataResult(data=panel, status=DataStatus.VALID, source="PARQUET_CACHE")
+    res_shock = DataResult(data=shocked, status=DataStatus.VALID, source="PARQUET_CACHE")
+    with patch.object(dao_obj, "load_historical_panel", return_value=res_base):
+        obs_base = dao_obj.get_market_observation(BenchmarkId.HIBOR_ON, as_of)
+        assert dao_obj.get_market_observation(
+            BenchmarkId.HIBOR_ON, datetime.datetime.combine(dates[0].date(), datetime.time(10, 0))
+        ) is None
+    with patch.object(dao_obj, "load_historical_panel", return_value=res_shock):
+        obs_shock = dao_obj.get_market_observation(BenchmarkId.HIBOR_ON, as_of)
+
+    assert obs_base is not None and obs_shock is not None
+    assert obs_base.prior_fixing == pytest.approx(base_fix[-2])
+    assert obs_shock.prior_fixing == pytest.approx(obs_base.prior_fixing)
+    assert obs_shock.realized_vol_5d == pytest.approx(obs_base.realized_vol_5d, abs=1e-12)
+    assert obs_shock.realized_vol_20d == pytest.approx(obs_base.realized_vol_20d, abs=1e-12)
+    assert obs_base.is_month_end is True
+    assert obs_base.days_to_month_end == 0
+
+    warn = DataWarning(code="PARTIAL_FEATURES", message="Missing columns: fwd_points", severity="warning")
+    deg_res = DataResult(data=panel, status=DataStatus.DEGRADED, source="PARQUET_CACHE", warnings=(warn,))
+    with patch.object(dao_obj, "load_historical_panel", return_value=deg_res):
+        obs_res = dao_obj.get_market_observation_result(BenchmarkId.HIBOR_ON, as_of)
+    assert obs_res.status == DataStatus.DEGRADED
+    assert obs_res.source == "PARQUET_CACHE"
+    assert obs_res.warnings == (warn,)
+    assert obs_res.data is not None and len(obs_res.data[1]) == 15

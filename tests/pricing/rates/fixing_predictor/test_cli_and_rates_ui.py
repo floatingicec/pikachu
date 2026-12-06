@@ -399,3 +399,68 @@ def test_cli_optimize_and_tearsheet_use_own_rec_cfg_for_randomized_wf(rates_pane
         )
         assert res_tear.exit_code == 0, res_tear.output
         assert "randomized_wf" in tearsheet_path.read_text(encoding="utf-8")
+
+
+def test_ui_job_uses_forecast_axes_cost_mult_and_guards_export_and_live_cb(rates_panel_factory) -> None:
+    import dash
+    from src.dash_app.components.fixing_predictor_view import (
+        register_fixing_predictor_callbacks,
+        run_fixing_optimization_job,
+    )
+
+    panel = rates_panel_factory(BenchmarkId.HIBOR_ON, n_days=320)
+    with patch(
+        "src.pricing.rates.fixing_predictor.dao.UnifiedFixingDAO.load_historical_panel",
+        return_value=_panel_result(panel),
+    ):
+        job_res = run_fixing_optimization_job(
+            {
+                "benchmark_id": "HIBOR_ON",
+                "cv_mode": "rolling",
+                "lookback_days": 320,
+                "cost_multiplier": 3.0,
+                "fast": True,
+            }
+        )
+    assert job_res["status"] == "OK"
+    assert job_res["sensitivity"]["param_y"] != "trade_threshold_bps"
+    assert job_res["summary"]["cost_bps_per_trade"] == pytest.approx(0.75 * 3.0)
+    assert job_res["summary"]["cv_mode"] == "rolling"
+    assert job_res["friction"]["base_cost_bps"] == pytest.approx(0.75 * 3.0)
+
+    test_app = dash.Dash(__name__, suppress_callback_exceptions=True)
+    register_fixing_predictor_callbacks(test_app)
+    export_cb = next(
+        cb["callback"].__wrapped__
+        for out_id, cb in test_app.callback_map.items()
+        if "fp-download-html.data" in out_id
+    )
+    mismatched = {
+        "status": "OK",
+        "benchmark_id": "HIBOR_ON",
+        "oos_series": {"actual": [3.0, 3.1], "predicted": [3.01, 3.09], "cum_net_pnl_bps": []},
+        "summary": {"rmse_bps": 1.0, "rmse_rw_bps": 1.5, "rmse_skill_vs_rw": 0.33},
+        "decision": {"overall_status": "PASS", "gates": {}},
+    }
+    dl_ok, _ = export_cb(1, "HIBOR_ON", mismatched)
+    assert isinstance(dl_ok, dict) and "<!DOCTYPE html>" in dl_ok["content"]
+
+    live_cb = next(
+        cb["callback"].__wrapped__
+        for out_id, cb in test_app.callback_map.items()
+        if "fp-live-kpis.children" in out_id
+    )
+    panel_live = panel.copy()
+    panel_live.index = pd.bdate_range(end=datetime.date.today(), periods=len(panel_live), name="date")
+    with (
+        patch(
+            "src.pricing.rates.fixing_predictor.dao.UnifiedFixingDAO.load_historical_panel",
+            return_value=_panel_result(panel_live),
+        ) as load_spy,
+    ):
+        kpis, wf_fig, badge, _ = live_cb(1, "HIBOR_ON")
+    assert load_spy.call_count == 1
+    assert isinstance(wf_fig, go.Figure) and len(wf_fig.data) == 1
+    expected_prior = float(panel_live.loc[panel_live.index < pd.Timestamp(datetime.date.today()), "fixing"].iloc[-1])
+    assert wf_fig.data[0].y[0] == pytest.approx(expected_prior)
+    assert kpis is not None and badge is not None

@@ -319,3 +319,32 @@ def test_export_fixing_html_tearsheet_and_xss_escaping(tmp_path, rates_panel_fac
     assert '<script>alert("xss")</script>' not in html_text
     assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in html_text
     assert '<img src=x' not in html_text
+
+
+def test_hardening_tz_strip_unavailable_boot_and_paired_svg_dropna(rates_panel_factory):
+    from src.pricing.rates.fixing_predictor.artifact_store import _render_actual_pred_svg
+    from src.pricing.rates.fixing_predictor.backtester import BacktestSummaryMetrics
+
+    df = rates_panel_factory(BenchmarkId.HIBOR_ON, n_days=160, seed=13)
+    cfg = BacktestConfig(model_family="ridge_ecm", n_splits=3, cost_bps=0.5)
+    _, detail = FixingBacktester().run_backtest_on_frame(df, BenchmarkId.HIBOR_ON, cfg)
+    detail_tz = detail.copy()
+    detail_tz.index = detail_tz.index.tz_localize("UTC")
+    stress = run_regime_and_scenario_stress(detail_tz, df, BenchmarkId.HIBOR_ON)
+    assert stress["data_status"] == DataStatus.VALID.value
+
+    wf = NestedWFResult(
+        benchmark_id=BenchmarkId.HIBOR_ON,
+        data_status=DataStatus.VALID,
+        n_oos_observations=150,
+        oos_summary=BacktestSummaryMetrics(benchmark_id=BenchmarkId.HIBOR_ON, n_observations=150, rmse_skill_vs_rw=0.1),
+        oos_skill_vs_rw=0.1,
+    )
+    unavail_boot = run_paired_loss_bootstrap([0.1] * 5, [0.2] * 5)
+    dec = evaluate_promotion_gates(wf, None, unavail_boot, None)
+    assert "boot_p_worse" not in dec.gates["rmse_skill"]["detail"]
+
+    misaligned = pd.DataFrame(
+        {"actual_fixing": [3.0, np.nan, 3.2], "predicted_fixing": [np.nan, 3.1, 3.25]}
+    )
+    assert "Insufficient points" in _render_actual_pred_svg(misaligned)

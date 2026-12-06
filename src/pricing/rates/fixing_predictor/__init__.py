@@ -63,6 +63,7 @@ from src.pricing.rates.fixing_predictor.optimizer import (
     build_default_search_grid,
     run_nested_walk_forward_optimization,
     run_parameter_sensitivity_2d,
+    select_forecast_sensitivity_axes,
 )
 from src.pricing.rates.fixing_predictor.robustness import (
     evaluate_promotion_gates,
@@ -120,6 +121,7 @@ __all__ = [
     "build_default_search_grid",
     "run_nested_walk_forward_optimization",
     "run_parameter_sensitivity_2d",
+    "select_forecast_sensitivity_axes",
     "run_paired_loss_bootstrap",
     "run_pnl_bootstrap",
     "run_multiple_randomized_backtests",

@@ -375,3 +375,79 @@ def test_load_calibrated_config_json_and_missing_noop(tmp_path):
     # Unpromoted SORA_ON entry must NOT override safe defaults
     assert predictor.anchors[BenchmarkId.SORA_ON].mode == "fixed_prior"
     assert predictor.model_versions[BenchmarkId.SORA_ON] == "uncalibrated"
+
+
+def test_predictor_pit_42col_autofit_degraded_propagation_and_unfitted_label(tmp_path, rates_panel_factory):
+    from src.data.access.types import DataResult, DataWarning
+    from src.pricing.rates.fixing_predictor.features import PIT_FEATURE_COLUMNS, build_pit_feature_matrix
+
+    cfg_path = tmp_path / "params.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "benchmarks": {
+                    "HIBOR_ON": {
+                        "promoted": True,
+                        "model_version": "v1-deadbee",
+                        "config": {
+                            "anchor_mode": "ewls_ecm",
+                            "anchor_halflife": 90.0,
+                            "anchor_alpha": 10.0,
+                            "model_family": "ridge_ecm",
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    end_d = datetime.date(2026, 10, 15)
+    panel = rates_panel_factory(BenchmarkId.HIBOR_ON, n_days=120, seed=31)
+    panel.index = pd.bdate_range(end=end_d, periods=len(panel), name="date")
+    panel["fwd_points"] = np.nan
+    warn = DataWarning(code="PARTIAL_FEATURES", message="Missing columns: fwd_points", severity="warning")
+    deg_res = DataResult(data=panel, status=DataStatus.DEGRADED, source="PARQUET_CACHE", warnings=(warn,))
+
+    dao = UnifiedFixingDAO(cache_dir=tmp_path)
+    as_of = datetime.datetime(2026, 10, 15, 10, 0)
+
+    # Unfitted auto_fit=False: propagates DEGRADED + source + warnings + honest heuristic tag
+    pred_unfit = RealTimeFixingPredictor(dao=dao, config_path=cfg_path)
+    with patch.object(dao, "load_historical_panel", return_value=deg_res):
+        r_unfit = pred_unfit.predict(BenchmarkId.HIBOR_ON, as_of, auto_fit=False)
+    assert r_unfit.data_status == DataStatus.DEGRADED
+    assert r_unfit.data_source == DataSourceType.PARQUET_CACHE
+    assert r_unfit.model_version == "v1-deadbee-unfitted-heuristic"
+    assert "Missing columns: fwd_points" in r_unfit.warnings
+    assert "Model unfitted; using calibrated heuristic prior" in r_unfit.warnings
+    assert r_unfit.microstructure_notes["prior_fixing"] == pytest.approx(float(panel["fixing"].iloc[-2]))
+
+    # Fitted auto_fit=True: uses exact 42-col PIT row, masks same-day fixing, restores promoted version
+    shocked = panel.copy()
+    shocked.iloc[-1, shocked.columns.get_loc("fixing")] += 25.0
+    deg_shock = DataResult(data=shocked, status=DataStatus.DEGRADED, source="PARQUET_CACHE", warnings=(warn,))
+
+    pred_fit = RealTimeFixingPredictor(dao=dao, config_path=cfg_path)
+    with patch.object(dao, "load_historical_panel", return_value=deg_res):
+        r_fit = pred_fit.predict(BenchmarkId.HIBOR_ON, as_of, auto_fit=True)
+    pred_shock = RealTimeFixingPredictor(dao=dao, config_path=cfg_path)
+    with patch.object(dao, "load_historical_panel", return_value=deg_shock):
+        r_shock = pred_shock.predict(BenchmarkId.HIBOR_ON, as_of, auto_fit=True)
+
+    assert pred_fit.residuals[BenchmarkId.HIBOR_ON]._is_fitted
+    assert r_fit.data_status == DataStatus.DEGRADED
+    assert r_fit.model_version == "v1-deadbee"
+    assert "Missing columns: fwd_points" in r_fit.warnings
+    assert "Model unfitted; using calibrated heuristic prior" not in r_fit.warnings
+    assert r_fit.predicted_fixing == pytest.approx(r_shock.predicted_fixing, abs=1e-12)
+
+    masked = panel.copy()
+    masked.loc[pd.Timestamp(end_d), "fixing"] = np.nan
+    X_pit, _, _ = build_pit_feature_matrix(masked, BenchmarkId.HIBOR_ON)
+    assert list(X_pit.columns) == PIT_FEATURE_COLUMNS
+    x_row = X_pit.loc[[pd.Timestamp(end_d)]]
+    exp_anc = float(pred_fit.anchors[BenchmarkId.HIBOR_ON].predict_batch(x_row)[0])
+    exp_res = float(pred_fit.residuals[BenchmarkId.HIBOR_ON].predict_batch(x_row)[0])
+    assert r_fit.anchor_rate == pytest.approx(exp_anc, abs=1e-4)
+    assert r_fit.ml_spread_adjustment == pytest.approx(exp_res, abs=1e-4)
