@@ -14,6 +14,8 @@ from src.pricing.rates.fixing_predictor.types import (
     TradePrint,
     BenchmarkSpec,
     BENCHMARK_SPECS,
+    GateStatus,
+    PromotionDecision,
     PredictionResult,
 )
 from src.pricing.rates.fixing_predictor.dao import UnifiedFixingDAO
@@ -38,6 +40,8 @@ __all__ = [
     "TradePrint",
     "BenchmarkSpec",
     "BENCHMARK_SPECS",
+    "GateStatus",
+    "PromotionDecision",
     "PredictionResult",
     "UnifiedFixingDAO",
     "FixingMarketDataAdapter",
