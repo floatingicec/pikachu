@@ -240,7 +240,7 @@ class TestEndToEndPipelineAndBacktester:
         dao_obj = UnifiedFixingDAO(cache_dir=tmp_path)
         end_d = datetime.date.today()
         for bm in BenchmarkId:
-            panel = rates_panel_factory(bm, n_days=60, seed=7)
+            panel = rates_panel_factory(bm, n_days=160, seed=7)
             panel.index = pd.bdate_range(end=end_d, periods=len(panel), name="date")
             dao_obj._write_parquet_cache(bm, panel)
         return dao_obj
@@ -260,7 +260,7 @@ class TestEndToEndPipelineAndBacktester:
         dao_obj = self._build_fixture_dao(tmp_path, rates_panel_factory)
         backtester = FixingBacktester(dao=dao_obj)
         end_d = datetime.date.today()
-        start_d = end_d - datetime.timedelta(days=35)
+        start_d = end_d - datetime.timedelta(days=150)
         with patch.object(dao_obj, "_read_canonical_sql", return_value=None):
             summary, df = backtester.run_backtest(BenchmarkId.HIBOR_ON, start_d, end_d)
         assert summary.n_observations >= 20

@@ -42,6 +42,7 @@ from src.pricing.rates.fixing_predictor.predictor import (
     load_calibrated_config,
 )
 from src.pricing.rates.fixing_predictor.backtester import (
+    BacktestConfig,
     FixingBacktester,
     BacktestSummaryMetrics,
 )
@@ -70,6 +71,7 @@ __all__ = [
     "BayesianIntradayFilter",
     "RealTimeFixingPredictor",
     "load_calibrated_config",
+    "BacktestConfig",
     "FixingBacktester",
     "BacktestSummaryMetrics",
 ]
