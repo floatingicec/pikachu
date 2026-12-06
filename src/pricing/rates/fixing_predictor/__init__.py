@@ -46,6 +46,24 @@ from src.pricing.rates.fixing_predictor.backtester import (
     FixingBacktester,
     BacktestSummaryMetrics,
 )
+from src.pricing.rates.fixing_predictor.statistics import (
+    christoffersen_independence_test,
+    clark_west_test,
+    cscv_loss_pbo,
+    diebold_mariano_hac,
+    hansen_spa_bootstrap,
+    kupiec_pof_test,
+    pinball_loss,
+    winkler_interval_score,
+)
+from src.pricing.rates.fixing_predictor.optimizer import (
+    DEFAULT_SEARCH_GRID,
+    DEFAULT_THRESHOLD_GRID,
+    NestedWFResult,
+    build_default_search_grid,
+    run_nested_walk_forward_optimization,
+    run_parameter_sensitivity_2d,
+)
 
 __all__ = [
     "BenchmarkId",
@@ -74,4 +92,18 @@ __all__ = [
     "BacktestConfig",
     "FixingBacktester",
     "BacktestSummaryMetrics",
+    "diebold_mariano_hac",
+    "clark_west_test",
+    "cscv_loss_pbo",
+    "hansen_spa_bootstrap",
+    "kupiec_pof_test",
+    "christoffersen_independence_test",
+    "winkler_interval_score",
+    "pinball_loss",
+    "DEFAULT_SEARCH_GRID",
+    "DEFAULT_THRESHOLD_GRID",
+    "NestedWFResult",
+    "build_default_search_grid",
+    "run_nested_walk_forward_optimization",
+    "run_parameter_sensitivity_2d",
 ]
