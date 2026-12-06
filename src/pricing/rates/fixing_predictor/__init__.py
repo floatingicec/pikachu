@@ -64,6 +64,20 @@ from src.pricing.rates.fixing_predictor.optimizer import (
     run_nested_walk_forward_optimization,
     run_parameter_sensitivity_2d,
 )
+from src.pricing.rates.fixing_predictor.robustness import (
+    evaluate_promotion_gates,
+    run_friction_stress_sweep,
+    run_multiple_randomized_backtests,
+    run_paired_loss_bootstrap,
+    run_pnl_bootstrap,
+    run_regime_and_scenario_stress,
+)
+from src.pricing.rates.fixing_predictor.artifact_store import (
+    DEFAULT_PARAMS_PATH,
+    export_fixing_html_tearsheet,
+    load_calibrated_params,
+    save_calibrated_params,
+)
 
 __all__ = [
     "BenchmarkId",
@@ -106,4 +120,14 @@ __all__ = [
     "build_default_search_grid",
     "run_nested_walk_forward_optimization",
     "run_parameter_sensitivity_2d",
+    "run_paired_loss_bootstrap",
+    "run_pnl_bootstrap",
+    "run_multiple_randomized_backtests",
+    "run_regime_and_scenario_stress",
+    "run_friction_stress_sweep",
+    "evaluate_promotion_gates",
+    "DEFAULT_PARAMS_PATH",
+    "save_calibrated_params",
+    "load_calibrated_params",
+    "export_fixing_html_tearsheet",
 ]
