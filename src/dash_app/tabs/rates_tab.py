@@ -29,6 +29,7 @@ from src.pricing.rates.rolldown_matrix import RolldownMatrixEngine
 from src.pricing.rates.em_rates_factor_model import EMRatesFactorModelEngine
 from src.pricing.rates.butterfly_engine import ButterflyEngine
 from src.pricing.rates.inr_liquidity_engine import INRLiquidityEngine
+from src.dash_app.components.fixing_predictor_view import render_fixing_predictor_tab
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,7 @@ def layout():
             dbc.Tab(label="Carry & Rolldown (Vrate)", tab_id="tab-rolldown"),
             dbc.Tab(label="EM Factor Model (Vrate)", tab_id="tab-em-factor"),
             dbc.Tab(label="Butterfly Curvature (Vrate)", tab_id="tab-butterflies"),
+            dbc.Tab(label="APAC Fixing Predictor", tab_id="tab-fixing-predictor"),
         ], id="rates-tabs", active_tab="tab-irs"),
 
         dcc.Loading(
@@ -98,6 +100,9 @@ def layout():
 def render_rates_content(active_tab):
     if active_tab is None:
         return html.Div()
+
+    if active_tab == "tab-fixing-predictor":
+        return render_fixing_predictor_tab()
     
     if active_tab == "tab-irs":
         # Dynamic Portfolio DV01 Ladder table from live market curves
