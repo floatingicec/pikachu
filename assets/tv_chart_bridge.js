@@ -154,8 +154,32 @@
       addLegendChip(el, 'SMA20', fmtNum(state.smaMap[tStr], prec), tokens.gold);
     }
 
+    if (state.extraLineMeta && state.extraLineMeta.length) {
+      for (var li = 0; li < state.extraLineMeta.length; li++) {
+        var lm = state.extraLineMeta[li];
+        var lv = lm.map[tStr];
+        if (lv != null) {
+          addLegendChip(el, lm.name, fmtNum(lv, prec), lm.color || tokens.gold);
+        }
+      }
+    }
+
     var meta = payload.barMeta && payload.barMeta[tStr];
     if (meta) {
+      if (meta.ret !== undefined && meta.ret !== null) {
+        var rNum = Number(meta.ret);
+        var rClr = rNum > 0 ? tokens.green : (rNum < 0 ? tokens.red : tokens.textMuted);
+        addLegendChip(el, '1D', (rNum > 0 ? '+' : '') + rNum.toFixed(2) + '%', rClr);
+      }
+      if (meta.dd !== undefined && meta.dd !== null) {
+        var dNum = Number(meta.dd);
+        addLegendChip(el, 'DD', dNum.toFixed(2) + '%', dNum < 0 ? tokens.red : tokens.textMuted);
+      }
+      if (meta.ewma_sig !== undefined && meta.ewma_sig !== null) {
+        var eNum = Number(meta.ewma_sig);
+        var eClr = eNum > 0 ? tokens.green : (eNum < 0 ? tokens.red : tokens.textMuted);
+        addLegendChip(el, 'Sig', (eNum > 0 ? '+' : '') + eNum.toFixed(2), eClr);
+      }
       if (meta.setup !== undefined && meta.setup !== null) {
         var sNum = Number(meta.setup);
         var sClr = sNum > 0 ? tokens.green : (sNum < 0 ? tokens.red : tokens.textMuted);
@@ -422,18 +446,30 @@
     buildMainSeries(state, tokens);
 
     // Optional explicit line overlays
+    state.extraLineMeta = [];
     if (payload.lines && payload.lines.length) {
       for (var j = 0; j < payload.lines.length; j++) {
         var ln = payload.lines[j];
+        var lnColor = ln.color || tokens.gold;
         var ls = chart.addLineSeries({
-          color: ln.color || tokens.gold,
+          color: lnColor,
           lineWidth: ln.lineWidth || 2,
           lineStyle: ln.lineStyle || 0,
           priceLineVisible: false,
-          lastValueVisible: true
+          lastValueVisible: false,
+          priceFormat: {
+            type: 'price',
+            precision: payload.precision != null ? payload.precision : 2,
+            minMove: payload.minMove != null ? payload.minMove : 0.01
+          }
         });
         ls.setData(ln.data);
         state.extraLines.push(ls);
+        var lMap = {};
+        for (var lp = 0; lp < ln.data.length; lp++) {
+          lMap[String(ln.data[lp].time)] = ln.data[lp].value;
+        }
+        state.extraLineMeta.push({ name: ln.name || 'Line', color: lnColor, map: lMap });
       }
     }
 

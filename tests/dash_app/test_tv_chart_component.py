@@ -111,3 +111,44 @@ def test_demark_and_equity_pilots_wire_tv_chart_and_preserve_syntax():
     ast.parse(eq_src)
     assert "id='eq-daily-tv-chart'" in eq_src
     assert "create_tv_chart" in eq_src
+
+
+def test_step2_tv_rollout_tabs_wire_cta_fx_carry_and_backtest():
+    cta_src = (ROOT / "src" / "dash_app" / "tabs" / "cta_analysis_tab.py").read_text(encoding="utf-8")
+    ast.parse(cta_src)
+    assert 'id="cta-tv-chart"' in cta_src
+    assert 'id="cta-tv-symbol"' in cta_src
+    assert "PerspectiveDataTable" in cta_src
+
+    fxc_src = (ROOT / "src" / "dash_app" / "tabs" / "fx_carry_tab.py").read_text(encoding="utf-8")
+    ast.parse(fxc_src)
+    assert 'id="fx-carry-tv-chart"' in fxc_src
+    assert 'Output("fx-carry-drawdown-container", "children")' in fxc_src
+
+    bt_src = (ROOT / "src" / "dash_app" / "tabs" / "backtest_tab.py").read_text(encoding="utf-8")
+    ast.parse(bt_src)
+    assert "id='bt-equity-tv-chart'" in bt_src
+    assert "_build_backtest_equity_tv_chart" in bt_src
+    assert "tab_id='bt-viz-tv'" in bt_src
+    assert "tab_id='bt-viz-plotly'" in bt_src
+
+    # Verify _build_backtest_equity_tv_chart handles a real dummy result with trades
+    from types import SimpleNamespace
+    from src.dash_app.tabs.backtest_tab import _build_backtest_equity_tv_chart
+
+    idx = pd.date_range("2026-01-01", periods=10, freq="B")
+    eq = pd.Series([100000, 101200, 100500, 102000, 103100, 102400, 104000, 103800, 105200, 106000], index=idx)
+    trades = pd.DataFrame([
+        {"Entry Date": idx[1].strftime("%Y-%m-%d"), "Direction": "LONG"},
+        {"Entry Date": idx[5].strftime("%Y-%m-%d"), "Direction": "SHORT"},
+    ])
+    comp = _build_backtest_equity_tv_chart(SimpleNamespace(equity_curve=eq, trades=trades), "USDKRW", "momentum", 100000.0)
+    assert comp is not None
+    payload = json.loads(getattr(comp, "data-tv-payload"))
+    assert len(payload["area"]) == 10
+    assert len(payload["histogram"]["data"]) == 10
+    assert len(payload["markers"]) == 2
+    assert len(payload["priceLines"]) == 2
+    assert "dd" in payload["barMeta"][idx[2].strftime("%Y-%m-%d")]
+    assert payload["barMeta"][idx[2].strftime("%Y-%m-%d")]["dd"] < 0
+

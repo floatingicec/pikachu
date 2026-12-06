@@ -1,5 +1,6 @@
 import dash
-from dash import html, dcc, dash_table, callback
+from dash import html, dcc, callback
+from src.dash_app.components.ag_grid import create_ag_grid
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
@@ -164,35 +165,37 @@ def _action_audit_table(audit: pd.DataFrame, status_filter: str = "All"):
                 ],
                 className="mb-2",
             ),
-            dash_table.DataTable(
+            create_ag_grid(
+                filtered,
                 id="tif-audit-table",
-                data=filtered.to_dict("records"),
-                columns=[
-                    {"name": col, "id": col, "presentation": "markdown"} if col == "Open" else {"name": col, "id": col}
-                    for col in visible_columns
-                ],
-                row_selectable="single",
-                selected_rows=[],
-                style_table={"overflowX": "auto"},
-                style_header={"backgroundColor": "#222222", "color": "white"},
-                style_cell={"backgroundColor": "#111111", "color": "white", "textAlign": "left"},
-                style_data_conditional=[
-                    {"if": {"column_id": "Action ID"}, "display": "none"},
-                    {"if": {"filter_query": '{Status} = "Validated"', "column_id": "Status"}, "color": "#00c853", "fontWeight": "bold"},
-                    {"if": {"filter_query": '{Status} = "Rejected"', "column_id": "Status"}, "color": "#ff5252", "fontWeight": "bold"},
-                    {"if": {"filter_query": '{Status} = "Monitoring"', "column_id": "Status"}, "color": "#40c4ff", "fontWeight": "bold"},
-                ],
+                title="Workflow Audit Log",
+                height=340,
                 page_size=8,
+                floating_filter=True,
+                quick_filter=True,
+                row_selection="single",
+                selected_rows=[],
+                action_link_cols=("Open",) if "Open" in visible_columns else (),
+                status_cols=("Status",) if "Status" in visible_columns else (),
+                col_overrides={"Action ID": {"hide": True}} if "Action ID" in filtered.columns else None,
+                csv_filename="trade_idea_funnel_audit.csv",
             ),
         ]
     )
 
 
 def apply_audit_status_update(n_clicks, selected_rows, table_data, status, status_filter="All", review_note=""):
-    if not n_clicks or not selected_rows or not table_data:
+    if not n_clicks or not selected_rows:
         return _action_audit_table(load_action_audit(limit=25), status_filter=status_filter) if HAS_DB else html.Div()
 
-    selected = table_data[selected_rows[0]]
+    first = selected_rows[0]
+    if isinstance(first, dict):
+        selected = first
+    elif table_data and isinstance(first, int) and 0 <= first < len(table_data):
+        selected = table_data[first]
+    else:
+        return _action_audit_table(load_action_audit(limit=25), status_filter=status_filter) if HAS_DB else html.Div()
+
     action_id = selected.get("Action ID")
     if action_id and HAS_DB:
         update_action_audit_status(action_id, status, review_note)
@@ -366,8 +369,8 @@ def update_funnel(n_clicks, asset_filter="All", priority_filter="All", min_z=0.0
     Output("tif-audit-status-msg", "children"),
     Output("tif-audit-container", "children"),
     Input("tif-audit-status-btn", "n_clicks"),
-    State("tif-audit-table", "selected_rows"),
-    State("tif-audit-table", "data"),
+    State("tif-audit-table", "selectedRows"),
+    State("tif-audit-table", "rowData"),
     State("tif-audit-status", "value"),
     State("tif-audit-filter", "value"),
     State("tif-audit-note", "value"),

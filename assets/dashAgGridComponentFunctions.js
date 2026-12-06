@@ -89,6 +89,11 @@
       upper.indexOf('OPERATIONAL') !== -1 ||
       upper.indexOf('SUCCESS') !== -1 ||
       upper.indexOf('TARGET_HIT') !== -1 ||
+      upper.indexOf('SYNCHRONIZED') !== -1 ||
+      upper.indexOf('VALIDATED') !== -1 ||
+      upper.indexOf('UP TO DATE') !== -1 ||
+      upper.indexOf('FRESH') !== -1 ||
+      upper === 'CURRENT' ||
       upper === 'OK' ||
       upper === 'INFO'
     ) {
@@ -106,13 +111,24 @@
       upper.indexOf('OUTFLOW') !== -1 ||
       upper.indexOf('MISSING') !== -1 ||
       upper.indexOf('STOPPED') !== -1 ||
+      upper.indexOf('REJECTED') !== -1 ||
       upper.indexOf('PAY') !== -1 ||
       upper.indexOf('SELL') !== -1
     ) {
       cls += ' is-short';
-    } else if (upper.indexOf('DEGRADED') !== -1 || upper.indexOf('WARN') !== -1 || upper.indexOf('STALE') !== -1) {
+    } else if (
+      upper.indexOf('DEGRADED') !== -1 ||
+      upper.indexOf('WARN') !== -1 ||
+      upper.indexOf('STALE') !== -1 ||
+      upper.indexOf('NEVER') !== -1 ||
+      upper.indexOf('REVIEWING') !== -1
+    ) {
       cls += ' is-warn';
-    } else if (upper === 'DEBUG') {
+    } else if (
+      upper === 'DEBUG' ||
+      upper.indexOf('MONITORING') !== -1 ||
+      upper.indexOf('STAGED') !== -1
+    ) {
       cls += ' is-info';
     }
     return React.createElement(

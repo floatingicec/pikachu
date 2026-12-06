@@ -1,7 +1,9 @@
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update, ctx
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
+from src.dash_app.components.tv_chart import build_line_records, create_tv_chart
 import dash_bootstrap_components as dbc
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import plotly.express as px
@@ -39,6 +41,85 @@ def update_cta_analysis(n_clicks, target_vol):
     return render_cta_analysis(n_clicks, target_vol, force_refresh=force_refresh)
 
 
+def _build_cta_trend_tv_chart(symbol: str):
+    if not symbol:
+        return html.Div()
+    try:
+        from src.risk.cta_momentum_engine import fetch_cta_prices
+        px_df = fetch_cta_prices([symbol], lookback_days=500)
+    except Exception as exc:
+        return dbc.Alert(f"Unable to load CTA price history for {symbol}: {exc}", color="warning", className="my-2")
+
+    if px_df is None or px_df.empty or "close_price" not in px_df.columns:
+        return dbc.Alert(f"No governed price history available for {symbol}.", color="warning", className="my-2")
+
+    work = px_df.copy()
+    if "symbol" in work.columns:
+        sub = work[work["symbol"].astype(str) == str(symbol)]
+        if not sub.empty:
+            work = sub
+    work["trade_date"] = pd.to_datetime(work["trade_date"], errors="coerce")
+    work["close_price"] = pd.to_numeric(work["close_price"], errors="coerce")
+    work = work.dropna(subset=["trade_date", "close_price"]).sort_values("trade_date").drop_duplicates("trade_date", keep="last")
+    if len(work) < 10:
+        return dbc.Alert(f"Insufficient price observations for {symbol} ({len(work)} bars).", color="warning", className="my-2")
+
+    close_s = work["close_price"].astype(float)
+    dates = work["trade_date"].dt.strftime("%Y-%m-%d").tolist()
+    ema21 = close_s.ewm(span=21, adjust=False).mean()
+    ema63 = close_s.ewm(span=63, adjust=False).mean()
+    ema126 = close_s.ewm(span=126, adjust=False).mean()
+
+    ret_vol = close_s.pct_change().rolling(21).std().replace(0.0, np.nan)
+    raw_spread = ((ema21 - ema63) / close_s.replace(0.0, np.nan)) / (ret_vol * np.sqrt(21.0))
+    sig_s = np.tanh(raw_spread.fillna(0.0).clip(-4.0, 4.0))
+
+    hist_data = []
+    bar_meta = {}
+    day_rets = close_s.pct_change().fillna(0.0) * 100.0
+    for d_str, sv, dr in zip(dates, sig_s.tolist(), day_rets.tolist()):
+        hist_data.append({
+            "time": d_str,
+            "value": round(float(sv), 3),
+            "color": "rgba(34, 197, 94, 0.45)" if sv >= 0 else "rgba(239, 68, 68, 0.45)",
+        })
+        bar_meta[d_str] = {"ret": round(float(dr), 2), "ewma_sig": round(float(sv), 2)}
+
+    line_overlays = [
+        {"name": "EMA21", "data": build_line_records(dates, ema21.tolist()), "color": "#22c55e", "lineWidth": 1},
+        {"name": "EMA63", "data": build_line_records(dates, ema63.tolist()), "color": "#f59e0b", "lineWidth": 1},
+    ]
+    if len(work) >= 90:
+        line_overlays.append(
+            {"name": "EMA126", "data": build_line_records(dates, ema126.tolist()), "color": "#a855f7", "lineWidth": 1, "lineStyle": 2}
+        )
+
+    return create_tv_chart(
+        id="cta-tv-chart",
+        title=f"{symbol} — Multi-Horizon EWMA Trend & Momentum Signal",
+        subtitle="EMA 21 / 63 / 126 + vol-scaled trend bar",
+        badge_text="TRADINGVIEW CANVAS",
+        height=410,
+        area_data=build_line_records(dates, close_s.tolist()),
+        default_mode="area",
+        line_series=line_overlays,
+        histogram={"name": "EWMA Trend", "data": hist_data, "topMargin": 0.78, "bottomMargin": 0.0, "priceScaleId": "cta_sig"},
+        bar_meta=bar_meta,
+        show_sma_toggle=False,
+        default_range="6M" if len(work) > 130 else "ALL",
+        png_filename=f"cta_trend_{str(symbol).replace(' ', '_')}.png",
+    )
+
+
+@callback(
+    Output("cta-tv-chart-container", "children"),
+    Input("cta-tv-symbol", "value"),
+    prevent_initial_call=True,
+)
+def update_cta_tv_chart(symbol):
+    return _build_cta_trend_tv_chart(symbol)
+
+
 def render_cta_analysis(n_clicks, target_vol, force_refresh: bool = False):
     target_vol = target_vol or 0.15
     try:
@@ -62,11 +143,11 @@ def render_cta_analysis(n_clicks, target_vol, force_refresh: bool = False):
     avg_conv = df["Signal(t)"].abs().mean()
     
     metrics = dbc.Row([
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("LONG POSITIONING", className="text-muted"), html.H4(f"{len(longs)} Assets")])), width=3),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("SHORT POSITIONING", className="text-muted"), html.H4(f"{len(shorts)} Assets")])), width=3),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("NEUTRAL/STALLED", className="text-muted"), html.H4(f"{len(neutrals)} Assets")])), width=3),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("AVG TREND CONVICTION", className="text-muted"), html.H4(f"{avg_conv:.2f}")])), width=3),
-    ], className="mb-4")
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("LONG POSITIONING", className="text-muted d-block"), html.H4(f"{len(longs)} Assets", className="mb-0")]), className="h-100"), md=3, xs=6),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("SHORT POSITIONING", className="text-muted d-block"), html.H4(f"{len(shorts)} Assets", className="mb-0")]), className="h-100"), md=3, xs=6),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("NEUTRAL/STALLED", className="text-muted d-block"), html.H4(f"{len(neutrals)} Assets", className="mb-0")]), className="h-100"), md=3, xs=6),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("AVG TREND CONVICTION", className="text-muted d-block"), html.H4(f"{avg_conv:.2f}", className="mb-0")]), className="h-100"), md=3, xs=6),
+    ], className="g-2 mb-4 align-items-stretch")
     
     flow_adv_num = pd.to_numeric(df["Expected Flow % ADV"], errors="coerce")
     pos_adv_num = pd.to_numeric(df["Position % ADV"], errors="coerce")
@@ -219,9 +300,29 @@ def render_cta_analysis(n_clicks, target_vol, force_refresh: bool = False):
         
         tabs_children.append(dbc.Tab(label=ac, children=[tab_content]))
 
+    avail_syms = [str(s) for s in df["Symbol"].dropna().tolist()]
+    default_sym = avail_syms[0] if avail_syms else ""
+    tv_drilldown = html.Div([
+        dbc.Row([
+            dbc.Col(html.H5("📉 Interactive Trend-Following Price & EWMA Inspector", className="mb-0"), md=8),
+            dbc.Col(
+                dcc.Dropdown(
+                    id="cta-tv-symbol",
+                    options=[{"label": s, "value": s} for s in avail_syms],
+                    value=default_sym,
+                    clearable=False,
+                ),
+                md=4,
+            ),
+        ], className="align-items-center g-2 mt-4 mb-2"),
+        dcc.Loading(html.Div(id="cta-tv-chart-container", children=_build_cta_trend_tv_chart(default_sym))),
+    ])
+
     return html.Div([
         as_of_badge,
         metrics,
+        tv_drilldown,
+        html.Div(className="mt-4"),
         setups,
         html.H5("📊 Replicated Positioning & Flow Matrix", className="mt-4"),
         table,

@@ -205,6 +205,8 @@ def create_ag_grid(
     pnl_cols: Sequence[str] = (),
     col_overrides: Mapping[str, Mapping[str, Any]] | None = None,
     column_defs: list[dict[str, Any]] | None = None,
+    row_selection: str | None = None,
+    selected_rows: Sequence[Mapping[str, Any]] | None = None,
     fit_columns: bool = True,
     show_toolbar: bool = True,
     extra_toolbar: Any = None,
@@ -244,6 +246,18 @@ def create_ag_grid(
     }
     if auto_height:
         grid_opts["domLayout"] = "autoHeight"
+    if row_selection in ("single", "multiple"):
+        is_multi = row_selection == "multiple"
+        grid_opts["rowSelection"] = {
+            "mode": "multiRow" if is_multi else "singleRow",
+            "checkboxes": True,
+            "enableClickSelection": True,
+            **({"headerCheckbox": True} if is_multi else {}),
+        }
+        grid_opts.setdefault(
+            "selectionColumnDef",
+            {"pinned": "left", "width": 46, "minWidth": 44, "maxWidth": 52, "resizable": False, "sortable": False},
+        )
     if dash_grid_options:
         grid_opts.update(dict(dash_grid_options))
 
@@ -253,6 +267,13 @@ def create_ag_grid(
 
     csv_name = csv_filename or f"{grid_id}.csv"
     col_size = "sizeToFit" if (fit_columns and 0 < len(cdefs) <= 9) else "autoSize"
+
+    dag_kwargs: dict[str, Any] = {}
+    if selected_rows is not None:
+        dag_kwargs["selectedRows"] = [
+            {str(k): _json_safe_value(v) for k, v in dict(r).items()}
+            for r in selected_rows
+        ]
 
     if HAS_AG_GRID and dag is not None:
         grid_component: Any = dag.AgGrid(
@@ -271,6 +292,7 @@ def create_ag_grid(
             csvExportParams={"fileName": csv_name},
             className=f"ag-theme-alpine stitch-ag-grid {class_name}".strip(),
             style=grid_style,
+            **dag_kwargs,
         )
     else:
         dt_columns = [

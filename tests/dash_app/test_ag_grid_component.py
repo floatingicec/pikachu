@@ -213,3 +213,60 @@ def test_wave2_rollout_tabs_have_zero_readonly_legacy_datatables_and_valid_synta
     js = (ROOT / "assets" / "dashAgGridComponentFunctions.js").read_text(encoding="utf-8")
     for kw in ("LOOSE", "TIGHT", "CONFIGURED", "OPERATIONAL"):
         assert kw in js
+
+
+def test_wave3_row_selectable_tabs_migrated_to_ag_grid_and_only_editable_remain():
+    import ast
+    import dash_ag_grid as dag
+
+    # Unit check row_selection single & multiple modes
+    wm = create_ag_grid([{"id": "A", "v": 1}], row_selection="multiple", selected_rows=[{"id": "A", "v": 1}])
+    gm = [c for c in wm.children if isinstance(c, dag.AgGrid)][0]
+    assert gm.dashGridOptions["rowSelection"]["mode"] == "multiRow"
+    assert gm.dashGridOptions["rowSelection"]["headerCheckbox"] is True
+    assert gm.selectedRows == [{"id": "A", "v": 1}]
+
+    ws = create_ag_grid([{"id": "B", "v": 2}], row_selection="single", selected_rows=[])
+    gs = [c for c in ws.children if isinstance(c, dag.AgGrid)][0]
+    assert gs.dashGridOptions["rowSelection"]["mode"] == "singleRow"
+    assert gs.dashGridOptions["rowSelection"]["checkboxes"] is True
+    assert gs.selectedRows == []
+
+    # Verify all 3 former selected_rows tabs have zero legacy DataTable calls & wire selectedRows
+    for fname, tid in (
+        ("curve_monitor_tab.py", "monitor-datatable"),
+        ("obsidian_tab.py", "obs-manifest-table"),
+        ("trade_idea_funnel_tab.py", "tif-audit-table"),
+    ):
+        src = (ROOT / "src" / "dash_app" / "tabs" / fname).read_text(encoding="utf-8")
+        ast.parse(src)
+        assert "dash_table.DataTable(" not in src, f"Legacy DataTable still present in {fname}"
+        assert f'"{tid}", "selectedRows"' in src
+        assert "selected_rows" not in src.replace("selected_rows=", "").replace("def _selected_curve_ids", "") or f'"{tid}", "selected_rows"' not in src
+        assert f'"{tid}", "selected_rows"' not in src
+
+    # Backwards compatibility of selection helpers for both dicts (AG Grid) and ints (legacy)
+    from src.dash_app.tabs.curve_monitor_tab import _selected_curve_ids, select_visible_curves
+    sample = [{"id": "USD-OIS", "curve_key": "USD-OIS"}, {"id": "SGD-OIS", "curve_key": "SGD-OIS"}]
+    assert _selected_curve_ids([sample[1]], sample) == {"SGD-OIS"}
+    assert _selected_curve_ids([0], sample) == {"USD-OIS"}
+    assert select_visible_curves(True, data=sample) == sample
+    assert select_visible_curves(False, data=sample) == []
+
+    # Repo-wide invariant: ONLY editable=True DataTables remain across src/dash_app/tabs/*.py
+    tabs_dir = ROOT / "src" / "dash_app" / "tabs"
+    remaining_non_editable = []
+    for p in sorted(tabs_dir.glob("*.py")):
+        src = p.read_text(encoding="utf-8", errors="replace")
+        if "DataTable(" not in src:
+            continue
+        tree = ast.parse(src, filename=str(p))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                fn = node.func.attr if isinstance(node.func, ast.Attribute) else (node.func.id if isinstance(node.func, ast.Name) else "")
+                if fn == "DataTable":
+                    kw = {k.arg: ast.unparse(k.value) for k in node.keywords if k.arg}
+                    if kw.get("editable") != "True":
+                        remaining_non_editable.append(f"{p.name}:{node.lineno}")
+    assert remaining_non_editable == [], f"Non-editable legacy DataTables remain: {remaining_non_editable}"
+

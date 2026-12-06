@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, date
 import time
 from src.dash_app.app import app
 from src.dash_app.components.ag_grid import create_ag_grid
+from src.dash_app.components.tv_chart import build_line_records, create_tv_chart
 from src.core.trade_ticket import extract_active_ticket
 from src.data import dao, unified_dao
 from src.analytics.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
@@ -36,6 +37,82 @@ from src.dash_app.components.backtest_robustness_panel import (
     render_walk_forward_view,
 )
 logger = logging.getLogger(__name__)
+
+def _build_backtest_equity_tv_chart(res, symbol: str, strat: str, initial_capital: float):
+    eq = getattr(res, 'equity_curve', None)
+    if eq is None or len(eq) < 2:
+        return None
+    eq_s = pd.Series(eq).dropna().astype(float)
+    if eq_s.empty:
+        return None
+    dates = pd.to_datetime(eq_s.index).strftime('%Y-%m-%d').tolist()
+    eq_vals = eq_s.tolist()
+    running_max = eq_s.cummax().replace(0.0, np.nan)
+    dd_pct = ((eq_s / running_max) - 1.0).fillna(0.0) * 100.0
+    day_ret = eq_s.pct_change().fillna(0.0) * 100.0
+
+    hist_rows = [
+        {'time': t, 'value': round(float(d), 3), 'color': 'rgba(239, 68, 68, 0.48)' if d < 0 else 'rgba(148, 163, 184, 0.14)'}
+        for t, d in zip(dates, dd_pct.tolist())
+    ]
+    bar_meta = {
+        t: {'dd': round(float(d), 2), 'ret': round(float(r), 2)}
+        for t, d, r in zip(dates, dd_pct.tolist(), day_ret.tolist())
+    }
+
+    markers = []
+    trades_df = getattr(res, 'trades', None)
+    if isinstance(trades_df, pd.DataFrame) and not trades_df.empty and len(trades_df) <= 80:
+        d_col = next((c for c in ('Entry Date', 'entry_date', 'Date', 'date') if c in trades_df.columns), None)
+        s_col = next((c for c in ('Direction', 'Side', 'side', 'direction') if c in trades_df.columns), None)
+        if d_col:
+            date_set = set(dates)
+            for _, trow in trades_df.iterrows():
+                try:
+                    ts = pd.to_datetime(trow[d_col]).strftime('%Y-%m-%d')
+                except Exception:
+                    continue
+                if ts not in date_set:
+                    continue
+                side = str(trow[s_col]).upper() if s_col else 'LONG'
+                is_long = 'LONG' in side or 'BUY' in side
+                markers.append({
+                    'time': ts,
+                    'position': 'belowBar' if is_long else 'aboveBar',
+                    'color': '#22c55e' if is_long else '#ef4444',
+                    'shape': 'arrowUp' if is_long else 'arrowDown',
+                    'text': 'L' if is_long else 'S',
+                    'size': 1,
+                })
+
+    init_cap = float(initial_capital or eq_vals[0])
+    peak_eq = float(max(eq_vals))
+    price_lines = [
+        {'price': init_cap, 'color': '#64748b', 'title': 'START', 'lineWidth': 1, 'lineStyle': 2},
+    ]
+    if peak_eq > init_cap * 1.001:
+        price_lines.append({'price': peak_eq, 'color': '#22c55e', 'title': 'HWM', 'lineWidth': 1, 'lineStyle': 2})
+
+    return create_tv_chart(
+        id='bt-equity-tv-chart',
+        title=f'{symbol} ({strat}) — Equity Curve & Underwater Drawdown',
+        subtitle=f'Start ${init_cap:,.0f} · Peak ${peak_eq:,.0f}',
+        badge_text='TRADINGVIEW CANVAS',
+        height=430,
+        area_data=build_line_records(dates, eq_vals),
+        default_mode='area',
+        histogram={'name': 'Drawdown %', 'data': hist_rows, 'topMargin': 0.76, 'bottomMargin': 0.0, 'priceScaleId': 'bt_dd'},
+        markers=markers,
+        price_lines=price_lines,
+        bar_meta=bar_meta,
+        precision=2,
+        min_move=0.01,
+        show_sma_toggle=True,
+        default_sma=True,
+        default_range='ALL',
+        png_filename=f'backtest_{str(symbol).replace(" ", "_")}_{strat}_equity.png',
+    )
+
 
 def _safe_data(res):
     if hasattr(res, 'data') and res.data is not None:
@@ -1724,9 +1801,23 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
                 margin=dict(l=48, r=24, t=92, b=36),
                 legend=dict(orientation='h', yanchor='bottom', y=1.08, xanchor='right', x=1),
             )
-            chart_div = dcc.Graph(figure=fig)
+            plotly_chart_div = dcc.Graph(figure=fig)
         else:
-            chart_div = dbc.Alert('Chart generation failed.', color='warning')
+            plotly_chart_div = dbc.Alert('Chart generation failed.', color='warning')
+
+        tv_eq = _build_backtest_equity_tv_chart(res, symbol=str(symbol), strat=str(strat), initial_capital=float(cap or 100000))
+        if tv_eq is not None:
+            chart_div = dbc.Tabs(
+                [
+                    dbc.Tab(html.Div(tv_eq, className='pt-2'), label='TradingView Equity Curve (Canvas)', tab_id='bt-viz-tv'),
+                    dbc.Tab(html.Div(plotly_chart_div, className='pt-2'), label='Plotly Multi-Panel Diagnostics', tab_id='bt-viz-plotly'),
+                ],
+                id='bt-viz-tabs',
+                active_tab='bt-viz-tv',
+                className='mb-3',
+            )
+        else:
+            chart_div = plotly_chart_div
             
         ledger_table = build_trade_ledger_table(res, symbol=symbol, initial_capital=float(cap or 100000))
         pnl_vector_view = build_pnl_vector_view(res)

@@ -8,6 +8,7 @@ import plotly.graph_objects as go
 
 from src.dash_app.app import app, cache
 from src.dash_app.components.ag_grid import create_ag_grid
+from src.dash_app.components.tv_chart import build_line_records, create_tv_chart
 from src.analytics.engines.fx_carry_engine import FXCarryEngine
 from src.dash_app.utils import apply_plotly_theme
 from src.data.access.types import DataUnavailableError
@@ -124,7 +125,7 @@ def layout():
         ], className="row mb-4"),
         
         html.Hr(),
-        dcc.Graph(id="fx-carry-drawdown-chart", figure=dd_fig, className="mb-4"),
+        html.Div(id="fx-carry-drawdown-container", children=dd_fig, className="mb-4"),
         
         html.Hr(),
         html.H4("FX Carry & 3M Forward Ladder / History"),
@@ -137,7 +138,7 @@ def layout():
         Output("fx-carry-kpi-container", "children"),
         Output("fx-carry-zscore-bar", "figure"),
         Output("fx-carry-zscore-ts", "figure"),
-        Output("fx-carry-drawdown-chart", "figure"),
+        Output("fx-carry-drawdown-container", "children"),
         Output("fx-carry-table-container", "children")
     ],
     [Input("fx-carry-refresh", "n_clicks"),
@@ -155,12 +156,12 @@ def update_fx_carry(n_clicks, load_trigger):
             [],
             go.Figure(),
             go.Figure(),
-            go.Figure(),
+            html.Div(),
             html.Div(),
         )
     
     if df.empty:
-        return dbc.Alert("No data available in daily_prices or fx_carry_analysis.", color="warning"), [], go.Figure(), go.Figure(), go.Figure(), html.Div()
+        return dbc.Alert("No data available in daily_prices or fx_carry_analysis.", color="warning"), [], go.Figure(), go.Figure(), html.Div(), html.Div()
     
     pts_as_of = str(df["pts_as_of"].max()) if "pts_as_of" in df.columns and df["pts_as_of"].notna().any() else str(df["analysis_date"].max().date())
     pnl = FXCarryEngine.compute_basket_pnl(df)
@@ -273,36 +274,40 @@ def update_fx_carry(n_clicks, load_trigger):
         )
         ts_fig.add_hline(y=0, line_dash="solid", line_color="#78909c")
 
-    # 4. Drawdown Chart
-    dd_fig = go.Figure()
-    pnl = FXCarryEngine.compute_basket_pnl(df)
-    if not pnl.empty:
-        dd_df = FXCarryEngine.compute_drawdowns(pnl)
-        dd_fig.add_trace(go.Scatter(
-            x=dd_df.index,
-            y=dd_df["cumulative_pnl"],
-            mode="lines",
-            name="Cumulative P&L",
-            line=dict(color="#4361ee", width=2),
-        ))
-        dd_fig.add_trace(go.Scatter(
-            x=dd_df.index,
-            y=dd_df["drawdown"],
-            mode="lines",
-            name="Drawdown",
-            line=dict(color="#ff1744", width=1),
-            fill="tozeroy",
-            fillcolor="rgba(255, 23, 68, 0.15)",
-        ))
-        apply_plotly_theme(dd_fig)
-        dd_fig.update_layout(
-            title="Carry Trade Cumulative Total Return & Drawdown (Lagged Long Top-3 / Short Bottom-3)",
-            yaxis_title="Cumulative Return / Drawdown (%)",
-            height=400,
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-            margin=dict(l=40, r=20, t=55, b=40),
-            plot_bgcolor='rgba(0,0,0,0)',
-            paper_bgcolor='rgba(0,0,0,0)'
+    # 4. Cumulative Total Return & Underwater Drawdown (TradingView Canvas)
+    dd_node = dbc.Alert("Basket P&L history unavailable for drawdown chart.", color="secondary")
+    if not pnl.empty and not dd_df.empty:
+        dd_dates = pd.to_datetime(dd_df.index).strftime("%Y-%m-%d").tolist()
+        cum_vals = [round(float(v), 3) if pd.notna(v) else None for v in dd_df["cumulative_pnl"]]
+        draw_vals = [round(float(v), 3) if pd.notna(v) else 0.0 for v in dd_df["drawdown"]]
+        hist_rows = [
+            {"time": t, "value": dv, "color": "rgba(239, 68, 68, 0.50)" if dv < 0 else "rgba(148, 163, 184, 0.14)"}
+            for t, dv in zip(dd_dates, draw_vals)
+        ]
+        bar_meta = {t: {"dd": round(dv, 2)} for t, dv in zip(dd_dates, draw_vals)}
+        peak_val = float(dd_df["cumulative_pnl"].max()) if dd_df["cumulative_pnl"].notna().any() else 0.0
+        dd_price_lines = [
+            {"price": 0.0, "color": "#64748b", "title": "ZERO", "lineWidth": 1, "lineStyle": 2},
+        ]
+        if peak_val > 0.05:
+            dd_price_lines.append({"price": peak_val, "color": "#22c55e", "title": "PEAK", "lineWidth": 1, "lineStyle": 2})
+        dd_node = create_tv_chart(
+            id="fx-carry-tv-chart",
+            title="Carry Basket Cumulative Total Return (%) & Underwater Drawdown",
+            subtitle="Lagged Long Top-3 / Short Bottom-3",
+            badge_text="TRADINGVIEW CANVAS",
+            height=410,
+            area_data=build_line_records(dd_dates, cum_vals),
+            default_mode="area",
+            histogram={"name": "Drawdown %", "data": hist_rows, "topMargin": 0.74, "bottomMargin": 0.0, "priceScaleId": "fx_dd"},
+            price_lines=dd_price_lines,
+            bar_meta=bar_meta,
+            precision=2,
+            min_move=0.01,
+            show_sma_toggle=True,
+            default_sma=False,
+            default_range="1Y" if len(dd_dates) > 260 else "ALL",
+            png_filename="fx_carry_cumulative_return_dd.png",
         )
 
     # 5. Latest Ladder + Recent History Data Table
@@ -320,4 +325,4 @@ def update_fx_carry(n_clicks, load_trigger):
         csv_filename="fx_carry_ladder.csv",
     )
     
-    return status_msg, kpi_cards, bar_fig, ts_fig, dd_fig, table
+    return status_msg, kpi_cards, bar_fig, ts_fig, dd_node, table
