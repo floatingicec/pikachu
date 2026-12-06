@@ -44,6 +44,7 @@ from src.pricing.rates.fixing_predictor.types import BENCHMARK_SPECS, BenchmarkI
 logger = logging.getLogger(__name__)
 
 DEFAULT_THRESHOLD_GRID: Tuple[float, ...] = (0.75, 1.5, 2.5, 4.0)
+_VALID_OBJECTIVES = frozenset({"rmse", "mae", "winkler_90", "sharpe", "pnl"})
 _INT_MODEL_PARAMS = {"max_depth", "min_child_samples", "n_estimators", "train_window", "n_splits", "purge_gap"}
 _MODEL_PARAM_DEFAULTS: Dict[str, float] = {
     "max_depth": 3,
@@ -168,19 +169,24 @@ def _score_records(records: List[Dict[str, Any]]) -> Dict[str, float]:
 def _select_objective_idx(scores: List[Dict[str, float]], objective: str) -> int:
     """Pick winning candidate index according to ``objective``."""
     obj = objective.lower()
+    if obj not in _VALID_OBJECTIVES:
+        raise ValueError(f"Unsupported objective {objective!r}; expected one of {sorted(_VALID_OBJECTIVES)}")
+    if obj == "rmse":
+        return int(np.argmin([s["rmse_bps"] for s in scores]))
     if obj == "mae":
         return int(np.argmin([s["mae_bps"] for s in scores]))
     if obj == "winkler_90":
         return int(np.argmin([s["winkler_90_bps"] for s in scores]))
     if obj == "sharpe":
         return int(np.argmax([s["sharpe_ratio"] for s in scores]))
-    if obj == "pnl":
-        return int(np.argmax([s["net_pnl_bps"] for s in scores]))
-    return int(np.argmin([s["rmse_bps"] for s in scores]))
+    return int(np.argmax([s["net_pnl_bps"] for s in scores]))
 
 
 def _tune_threshold_on_records(
-    records: List[Dict[str, Any]], threshold_grid: Sequence[float], cost_bps: float
+    records: List[Dict[str, Any]],
+    threshold_grid: Sequence[float],
+    cost_bps: float,
+    trade_benchmark: str = "prior_fixing",
 ) -> float:
     """Select trade threshold maximizing inner OOS Sharpe without altering forecasts."""
     best_thr = float(threshold_grid[0])
@@ -189,7 +195,10 @@ def _tune_threshold_on_records(
         pnls: List[float] = []
         for r in records:
             pos = 1 if r["signal_bps"] > thr else (-1 if r["signal_bps"] < -thr else 0)
-            gross = float(pos * (r["actual_fixing"] - r["prior_fixing"]) * 100.0) if pos != 0 else 0.0
+            cip_val = r.get("b2_cip")
+            use_cip = trade_benchmark == "cip_implied" and cip_val is not None and np.isfinite(float(cip_val))
+            ref_rate = float(cip_val) if use_cip else float(r["prior_fixing"])
+            gross = float(pos * (r["actual_fixing"] - ref_rate) * 100.0) if pos != 0 else 0.0
             pnls.append(gross - (float(cost_bps) if pos != 0 else 0.0))
         arr = np.asarray(pnls, dtype=np.float64)
         std_v = float(np.std(arr, ddof=1)) if len(arr) >= 2 else 0.0
@@ -246,7 +255,12 @@ def _eval_inner_fold_candidates(
         scores.append(_score_records(recs))
     best_idx = _select_objective_idx(scores, objective)
     tuned_thr = (
-        _tune_threshold_on_records(inner_records_by_cand[best_idx], threshold_grid, eff_cost_bps)
+        _tune_threshold_on_records(
+            inner_records_by_cand[best_idx],
+            threshold_grid,
+            eff_cost_bps,
+            configs[best_idx].trade_benchmark,
+        )
         if threshold_grid
         else None
     )
@@ -346,7 +360,7 @@ def _compute_inference_suite(
         "cw_vs_rw": clark_west_test(actual, pred, detail_df["b0_rw"].to_numpy(dtype=np.float64), horizon=horizon),
         "dm_vs_ar1": diebold_mariano_hac(err_model, err_ar1, horizon=horizon),
         "cw_vs_ar1": clark_west_test(actual, pred, detail_df["b3_ar1"].to_numpy(dtype=np.float64), horizon=horizon),
-        "spa_vs_rw": hansen_spa_bootstrap(loss_mat, err_rw ** 2, n_bootstrap=300, seed=seed),
+        "spa_vs_rw": hansen_spa_bootstrap(loss_mat, err_rw ** 2, n_bootstrap=300, horizon=horizon, seed=seed),
         "loss_pbo": cscv_loss_pbo(loss_mat),
         "sharpe_pbo": probability_of_backtest_overfitting(pnl_mat),
         "psr": probabilistic_sharpe_ratio(net_pnl),
@@ -371,15 +385,20 @@ def _assemble_nested_result(
     seed: int,
 ) -> NestedWFResult:
     """Compute all econometric inference tests, PBO/SPA/DSR, and package NestedWFResult."""
-    detail_df = pd.DataFrame(winner_records).set_index("date").sort_index()
+    order = np.argsort(pd.to_datetime([r["date"] for r in winner_records]).to_numpy(), kind="mergesort")
+    detail_df = pd.DataFrame(winner_records).iloc[order].set_index("date")
     rec_cfg = _pick_recommended_config(fold_winners, fold_configs)
     oos_summary = _aggregate_summary(
         benchmark_id, rec_cfg, eff_purge, eff_cost_bps, detail_df, winner_fold_metrics
     )
     n_trials = len(configs)
     total_trading_trials = n_trials * len(threshold_grid) if threshold_grid else n_trials
-    loss_mat = np.column_stack([np.array([r["error_bps"] ** 2 for r in recs], dtype=np.float64) for recs in per_cand_records])
-    pnl_mat = np.column_stack([np.array([r["net_pnl_bps"] for r in recs], dtype=np.float64) for recs in per_cand_records])
+    loss_mat = np.column_stack(
+        [np.array([r["error_bps"] ** 2 for r in recs], dtype=np.float64)[order] for recs in per_cand_records]
+    )
+    pnl_mat = np.column_stack(
+        [np.array([r["net_pnl_bps"] for r in recs], dtype=np.float64)[order] for recs in per_cand_records]
+    )
     inf = _compute_inference_suite(detail_df, loss_mat, pnl_mat, benchmark_id, total_trading_trials, seed)
     is_skill = float(np.mean([fw["inner_skill_vs_rw"] for fw in fold_winners]))
     oos_skill = float(oos_summary.rmse_skill_vs_rw)
@@ -460,6 +479,8 @@ def run_nested_walk_forward_optimization(
     seed: int = 42,
 ) -> NestedWFResult:
     """Run leakage-free nested purged walk-forward optimization and multiple-testing audit."""
+    if objective.lower() not in _VALID_OBJECTIVES:
+        raise ValueError(f"Unsupported objective {objective!r}; expected one of {sorted(_VALID_OBJECTIVES)}")
     spec = BENCHMARK_SPECS[benchmark_id]
     configs = list(candidate_configs) if candidate_configs is not None else build_default_search_grid(benchmark_id)
     if not configs:
@@ -502,7 +523,7 @@ def _resolve_axis_values(
     """Resolve sorted parameter grid values via custom list or ``build_perturbation_grid``."""
     if custom_vals is not None:
         return sorted(list(custom_vals))
-    if hasattr(base_config, param_name) and param_name != "model_params":
+    if param_name in BacktestConfig.model_fields and param_name != "model_params":
         base_val = getattr(base_config, param_name)
     else:
         base_val = base_config.model_params.get(param_name, _MODEL_PARAM_DEFAULTS.get(param_name, 1.0))
@@ -515,7 +536,7 @@ def _resolve_axis_values(
 
 def _with_updated_param(cfg: BacktestConfig, param_name: str, val: Any) -> BacktestConfig:
     """Return copy of ``cfg`` updating either a top-level field or nested ``model_params`` key."""
-    if hasattr(cfg, param_name) and param_name != "model_params":
+    if param_name in BacktestConfig.model_fields and param_name != "model_params":
         return cfg.model_copy(update={param_name: val})
     mp = dict(cfg.model_params)
     mp[param_name] = val

@@ -249,6 +249,7 @@ def hansen_spa_bootstrap(
     *,
     n_bootstrap: int = 500,
     block_size: Optional[int] = None,
+    horizon: int = 1,
     seed: int = 42,
 ) -> Dict[str, Any]:
     """Hansen (2005) consistent Superior Predictive Ability max-t stationary bootstrap."""
@@ -269,12 +270,15 @@ def hansen_spa_bootstrap(
 
     d_mat = b_loss[:, None] - l_mat
     d_bar = np.mean(d_mat, axis=0)
-    se_k = np.sqrt(np.maximum(np.var(d_mat, axis=0, ddof=1), 0.0) / float(t_len))
+    se_k = np.array(
+        [math.sqrt(max(_bartlett_hac_variance(d_mat[:, k], horizon)[1], 0.0) / float(t_len)) for k in range(n_trials)],
+        dtype=np.float64,
+    )
     t_vec = np.where(se_k > 1e-12, d_bar / np.maximum(se_k, 1e-12), 0.0)
-    t_obs = float(max(0.0, float(np.max(t_vec))))
-    best_idx = int(np.argmax(t_vec))
+    t_obs, best_idx = float(max(0.0, float(np.max(t_vec)))), int(np.argmax(t_vec))
+    auto_block = min(max(5, int(round(t_len ** (1.0 / 3.0)))), max(5, t_len // 4))
     eff_block = int(block_size) if block_size is not None else min(
-        max(5, int(round(t_len ** (1.0 / 3.0)))), max(5, t_len // 4)
+        max(auto_block, int(horizon)), max(5, t_len // 4)
     )
     thresh = se_k * math.sqrt(2.0 * math.log(math.log(max(t_len, 3))))
     d_centered = d_mat - np.where(d_bar >= -thresh, d_bar, 0.0)[None, :]

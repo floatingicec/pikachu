@@ -14,6 +14,7 @@ from src.pricing.rates.fixing_predictor.backtester import BacktestConfig
 from src.pricing.rates.fixing_predictor.optimizer import (
     DEFAULT_SEARCH_GRID,
     NestedWFResult,
+    _tune_threshold_on_records,
     build_default_search_grid,
     run_nested_walk_forward_optimization,
     run_parameter_sensitivity_2d,
@@ -244,3 +245,37 @@ def test_parameter_sensitivity_2d_top_level_and_nested_model_params(rates_panel_
     assert sens_nested["skill_matrix"].shape[1] >= 2
     assert "plateau_status" in sens_nested["skill_plateau"]
     assert "plateau_status" in sens_nested["sharpe_plateau"]
+
+
+def test_hansen_spa_horizon_22_hac_and_block_size():
+    rng = np.random.default_rng(12)
+    innov = rng.normal(0.0, 0.25, 320)
+    # Positively autocorrelated overlapping 22-day loss advantage
+    d_pos = np.convolve(innov, np.ones(12) / 12.0, mode="same") + 0.08
+    bench_loss = np.ones(320)
+    loss_mat = np.column_stack([bench_loss - d_pos, bench_loss + 0.05])
+    spa_h1 = hansen_spa_bootstrap(loss_mat, bench_loss, n_bootstrap=150, horizon=1, seed=12)
+    spa_h22 = hansen_spa_bootstrap(loss_mat, bench_loss, n_bootstrap=150, horizon=22, seed=12)
+    assert spa_h22["block_size"] == 22
+    assert spa_h22["spa_stat"] < spa_h1["spa_stat"]
+
+
+def test_tune_threshold_cip_implied_parity_and_invalid_objective(rates_panel_factory):
+    # Signal > 0.5 trades all bars (profitable vs b2_cip=4.00, losing vs prior_fixing=4.30)
+    records = [
+        {
+            "signal_bps": 2.5 if i % 2 == 0 else 1.0,
+            "actual_fixing": (4.20 if i % 2 == 0 else 4.25) + 0.01 * (i % 3),
+            "prior_fixing": 4.30,
+            "b2_cip": 4.00,
+        }
+        for i in range(20)
+    ]
+    thr_cip = _tune_threshold_on_records(records, [0.5, 3.0], cost_bps=0.5, trade_benchmark="cip_implied")
+    thr_prior = _tune_threshold_on_records(records, [0.5, 3.0], cost_bps=0.5, trade_benchmark="prior_fixing")
+    assert thr_cip == 0.5
+    assert thr_prior == 3.0
+
+    short_df = rates_panel_factory(BenchmarkId.HIBOR_ON, n_days=40, seed=7)
+    with pytest.raises(ValueError, match="Unsupported objective"):
+        run_nested_walk_forward_optimization(short_df, BenchmarkId.HIBOR_ON, objective="invalid_metric")
