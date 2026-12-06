@@ -127,6 +127,14 @@ class RealTimeFixingPredictor:
 
     def _seed_calibrator(self, b: BenchmarkId, X: pd.DataFrame, y: pd.Series) -> None:
         """Seed ACI calibrator strictly causally using trailing walk-forward OOS residuals."""
+        prev = self.calibrators[b]
+        self.calibrators[b] = AdaptiveConformalCalibrator(
+            levels=prev.levels,
+            window=prev.window,
+            gamma=prev.gamma,
+            min_samples=prev.min_samples,
+            fallback_scale_bps=prev.fallback_scale * 100.0,
+        )
         if len(X) < 45:
             return
         split = max(30, len(X) - 60)

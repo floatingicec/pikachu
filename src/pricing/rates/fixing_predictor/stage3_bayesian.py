@@ -299,24 +299,38 @@ class BayesianIntradayFilter:
     def _resolve_intervals(
         self,
         final_pred: float,
+        stage1_2_rate: float,
         sigma: float,
+        shrink: float,
         calibrator: Optional[AdaptiveConformalCalibrator],
         local_scale: Optional[float],
         is_turn: bool,
         quantiles: Optional[Dict[float, float]],
-        vwap_weight: float,
     ) -> Dict[float, Tuple[float, float]]:
         """Resolve 80/90/99 intervals via ACI/CQR calibrator or Gaussian fallback."""
         if calibrator is not None:
             raw_scale = (
                 max(float(local_scale), 1e-4)
                 if (local_scale is not None and np.isfinite(local_scale))
-                else sigma
+                else self.base_uncertainty
             )
-            eff_scale = max(raw_scale * float(np.sqrt(max(0.05, 1.0 - vwap_weight))), 1e-4)
-            return calibrator.predict_intervals(
-                final_pred, local_scale=eff_scale, is_turn=is_turn, quantiles=quantiles
+            eff_scale = max(raw_scale * shrink, 1e-4)
+            adj_quantiles: Optional[Dict[float, float]] = None
+            if quantiles is not None:
+                raw_center = quantiles.get(0.50, stage1_2_rate)
+                q_center = float(raw_center) if np.isfinite(raw_center) else float(stage1_2_rate)
+                adj_quantiles = {
+                    float(q): float(final_pred) + shrink * (float(v) - q_center)
+                    for q, v in quantiles.items()
+                    if np.isfinite(v)
+                }
+            bands = calibrator.predict_intervals(
+                final_pred, local_scale=eff_scale, is_turn=is_turn, quantiles=adj_quantiles
             )
+            return {
+                lvl: (min(lo, float(final_pred)), max(hi, float(final_pred)))
+                for lvl, (lo, hi) in bands.items()
+            }
         return {
             0.80: (final_pred - 1.2815516 * sigma, final_pred + 1.2815516 * sigma),
             0.90: (final_pred - 1.6448536 * sigma, final_pred + 1.6448536 * sigma),
@@ -329,14 +343,15 @@ class BayesianIntradayFilter:
         stage1_2_rate: float,
         trade_list: List[TradePrint],
         intraday_fx_update_bps: float,
-    ) -> Tuple[float, float, Optional[float], float, float]:
-        """Compute updated point forecast, sigma, vwap, weight, and cumulative volume."""
+    ) -> Tuple[float, float, float, Optional[float], float, float]:
+        """Compute updated point forecast, sigma, shrink factor, vwap, weight, and volume."""
         if self.spec.fixing_mechanism == FixingMechanism.PANEL_TRIMMED_MEAN:
             pub_m = _parse_hhmm_minutes(self.spec.publication_time_local)
             now_m = float(as_of.hour * 60 + as_of.minute) + float(as_of.second) / 60.0
             time_decay = min(1.0, max(0.0, pub_m - now_m) / 180.0)
-            sigma = max(self.base_uncertainty * (0.3 + 0.7 * time_decay), 1e-4)
-            return stage1_2_rate + float(intraday_fx_update_bps) / 100.0, sigma, None, 0.0, 0.0
+            shrink = 0.3 + 0.7 * time_decay
+            sigma = max(self.base_uncertainty * shrink, 1e-4)
+            return stage1_2_rate + float(intraday_fx_update_bps) / 100.0, sigma, shrink, None, 0.0, 0.0
         vwap, cum_vol = self.calculate_observed_vwap(trade_list)
         if vwap is not None and cum_vol > 0.0:
             w = self.compute_volume_weight(cum_vol, as_of=as_of)
@@ -344,8 +359,9 @@ class BayesianIntradayFilter:
         else:
             vwap, w, cum_vol = None, 0.0, 0.0
             final_pred = stage1_2_rate
-        sigma = max(self.base_uncertainty * float(np.sqrt(max(0.05, 1.0 - w))), 1e-4)
-        return final_pred, sigma, vwap, w, cum_vol
+        shrink = float(np.sqrt(max(0.05, 1.0 - w)))
+        sigma = max(self.base_uncertainty * shrink, 1e-4)
+        return final_pred, sigma, shrink, vwap, w, cum_vol
 
     def update_forecast(
         self,
@@ -367,11 +383,12 @@ class BayesianIntradayFilter:
         """Execute Bayesian/VWAP state update combining prior, intraday tape, and CIs."""
         del prior_rate  # Kept for signature compatibility; prior enters Stage 1 anchor.
         trade_list = trades or []
-        final_pred, sigma, vwap, w, cum_vol = self._blend_point_forecast(
-            as_of, float(anchor_rate) + float(ml_residual), trade_list, intraday_fx_update_bps
+        stage1_2_rate = float(anchor_rate) + float(ml_residual)
+        final_pred, sigma, shrink, vwap, w, cum_vol = self._blend_point_forecast(
+            as_of, stage1_2_rate, trade_list, intraday_fx_update_bps
         )
         bands = self._resolve_intervals(
-            final_pred, sigma, calibrator, local_scale, is_turn, quantiles, w
+            final_pred, stage1_2_rate, sigma, shrink, calibrator, local_scale, is_turn, quantiles
         )
         ci_80, ci_90, ci_99 = bands[0.80], bands[0.90], bands[0.99]
         return PredictionResult(

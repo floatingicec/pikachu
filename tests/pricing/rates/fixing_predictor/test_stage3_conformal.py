@@ -277,6 +277,53 @@ def test_predictor_train_models_uses_pit_features_and_seeds_calibrator(tmp_path,
     assert pred.ci_80_lower is not None and pred.ci_80_upper is not None
     assert pred.ci_99_lower <= pred.ci_90_lower <= pred.ci_80_lower <= pred.ci_80_upper <= pred.ci_90_upper <= pred.ci_99_upper
 
+    # Repeated train_models() calls must reset calibrator cleanly (idempotent)
+    score_len_1 = len(predictor.calibrators[BenchmarkId.SORA_ON]._scores)
+    with patch.object(dao, "_read_canonical_sql", return_value=None):
+        predictor.train_models(start_d, end_d)
+    assert len(predictor.calibrators[BenchmarkId.SORA_ON]._scores) == score_len_1
+
+
+def test_cqr_quantiles_recenter_and_shrink_with_vwap_and_fx_update():
+    cal = AdaptiveConformalCalibrator(levels=(0.80, 0.90, 0.99), window=100, gamma=0.02, min_samples=15)
+    for i in range(25):
+        q_seed = {0.05: 3.35, 0.10: 3.37, 0.50: 3.42, 0.90: 3.47, 0.95: 3.50}
+        cal.update(actual=3.42 + (0.02 if i % 2 == 0 else -0.02), point_pred=3.42, local_scale=0.03, quantiles=q_seed)
+
+    q_live = {0.05: 3.35, 0.10: 3.37, 0.50: 3.42, 0.90: 3.47, 0.95: 3.50}
+    ts = datetime.datetime(2026, 10, 15, 16, 0)
+
+    # SORA: strong VWAP shift (+48 bps above prior) with increasing volume narrows CIs while bracketing final_pred
+    sora_filter = BayesianIntradayFilter(BenchmarkId.SORA_ON)
+    low_vol_res = sora_filter.update_forecast(
+        as_of=ts, prior_rate=3.42, anchor_rate=3.40, ml_residual=0.02,
+        trades=[TradePrint(trade_id="V1", benchmark_id=BenchmarkId.SORA_ON, timestamp=ts, rate=3.90, volume=500_000_000.0)],
+        calibrator=cal, local_scale=0.03, quantiles=q_live,
+    )
+    high_vol_res = sora_filter.update_forecast(
+        as_of=ts, prior_rate=3.42, anchor_rate=3.40, ml_residual=0.02,
+        trades=[TradePrint(trade_id="V2", benchmark_id=BenchmarkId.SORA_ON, timestamp=ts, rate=3.90, volume=4_000_000_000.0)],
+        calibrator=cal, local_scale=0.03, quantiles=q_live,
+    )
+    for res in (low_vol_res, high_vol_res):
+        assert res.ci_99_lower <= res.ci_90_lower <= res.ci_80_lower <= res.predicted_fixing
+        assert res.predicted_fixing <= res.ci_80_upper <= res.ci_90_upper <= res.ci_99_upper
+    assert high_vol_res.vwap_weight > low_vol_res.vwap_weight
+    assert (high_vol_res.ci_90_upper - high_vol_res.ci_90_lower) < (low_vol_res.ci_90_upper - low_vol_res.ci_90_lower)
+    assert (high_vol_res.ci_80_upper - high_vol_res.ci_80_lower) < (low_vol_res.ci_80_upper - low_vol_res.ci_80_lower)
+
+    # HIBOR: intraday FX update (+35 bps) shifts and brackets predicted_fixing cleanly
+    hibor_filter = BayesianIntradayFilter(BenchmarkId.HIBOR_ON)
+    hibor_res = hibor_filter.update_forecast(
+        as_of=datetime.datetime(2026, 10, 15, 10, 45),
+        prior_rate=3.42, anchor_rate=3.40, ml_residual=0.02,
+        intraday_fx_update_bps=35.0,
+        calibrator=cal, local_scale=0.03, quantiles=q_live,
+    )
+    assert hibor_res.predicted_fixing == pytest.approx(3.77, abs=1e-4)
+    assert hibor_res.ci_99_lower <= hibor_res.ci_90_lower <= hibor_res.ci_80_lower <= hibor_res.predicted_fixing
+    assert hibor_res.predicted_fixing <= hibor_res.ci_80_upper <= hibor_res.ci_90_upper <= hibor_res.ci_99_upper
+
 
 def test_load_calibrated_config_json_and_missing_noop(tmp_path):
     missing_path = tmp_path / "does_not_exist.json"
