@@ -26,9 +26,13 @@ from src.pricing.rates.fixing_predictor.features import (
 )
 from src.pricing.rates.fixing_predictor.stage1_anchor import (
     EconometricAnchorModel,
+    compute_benchmark_baselines,
     compute_cip_implied_rate,
 )
-from src.pricing.rates.fixing_predictor.stage2_residual import MicrostructureResidualPredictor
+from src.pricing.rates.fixing_predictor.stage2_residual import (
+    CANDIDATE_FAMILIES,
+    MicrostructureResidualPredictor,
+)
 from src.pricing.rates.fixing_predictor.stage3_bayesian import BayesianIntradayFilter
 from src.pricing.rates.fixing_predictor.predictor import RealTimeFixingPredictor
 from src.pricing.rates.fixing_predictor.backtester import (
@@ -52,7 +56,9 @@ __all__ = [
     "PIT_FEATURE_COLUMNS",
     "build_pit_feature_matrix",
     "EconometricAnchorModel",
+    "compute_benchmark_baselines",
     "compute_cip_implied_rate",
+    "CANDIDATE_FAMILIES",
     "MicrostructureResidualPredictor",
     "BayesianIntradayFilter",
     "RealTimeFixingPredictor",
