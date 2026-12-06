@@ -19,12 +19,18 @@ try:
 except Exception:
     _EC_HARDCODED = {}
 
-TurnType = Literal["Month-End", "Quarter-End", "Year-End", "IMM", "Holiday", "Central-Bank"]
+TurnType = Literal[
+    "Month-End", "Quarter-End", "Year-End", "IMM",
+    "Tax-Fiscal", "Holiday", "Central-Bank", "Seasonality",
+]
 
 # Priority order — most specific wins when dates overlap
 # (e.g. the 3rd Wed of Dec is both "IMM" and "Year-End" → return "IMM")
 TURN_PRIORITY: list[str] = ["IMM", "Year-End", "Quarter-End", "Month-End", "Holiday"]
-EXTENDED_TURN_PRIORITY: list[str] = ["IMM", "Year-End", "Quarter-End", "Month-End", "Central-Bank", "Holiday"]
+EXTENDED_TURN_PRIORITY: list[str] = [
+    "IMM", "Year-End", "Quarter-End", "Month-End",
+    "Tax-Fiscal", "Central-Bank", "Holiday", "Seasonality",
+]
 
 # Per-type window sizes (in business days), per academic literature
 WINDOW_DAYS: dict[str, int] = {
@@ -32,7 +38,9 @@ WINDOW_DAYS: dict[str, int] = {
     "Quarter-End": 3,   # Borio et al. (2018) — BIS
     "Year-End":    5,   # Fei (2023)
     "IMM":         1,   # 3rd Wednesday of Mar/Jun/Sep/Dec
+    "Tax-Fiscal":  1,
     "Central-Bank": 1,
+    "Seasonality": 1,
 }
 
 # Asymmetric holiday window — pre-holiday dominates per Fabozzi et al. (1994)
@@ -325,7 +333,7 @@ HOLIDAYS_BY_REGION: dict[str, list[dt.date]] = {
         dt.date(2026, 2, 17), dt.date(2026, 2, 18), dt.date(2026, 2, 19),
         dt.date(2026, 2, 20), dt.date(2026, 4, 6), dt.date(2026, 5, 1),
         dt.date(2026, 5, 4), dt.date(2026, 5, 5), dt.date(2026, 6, 19),
-        dt.date(2026, 9, 24), dt.date(2026, 9, 25), dt.date(2026, 10, 1),
+        dt.date(2026, 9, 25), dt.date(2026, 10, 1),
         dt.date(2026, 10, 2), dt.date(2026, 10, 5), dt.date(2026, 10, 6),
         dt.date(2026, 10, 7),
         # 2027
@@ -487,15 +495,62 @@ CURRENCY_TO_REGION: dict[str, str] = {
 
 _DYNAMIC_REGION_HOLIDAYS_CACHE: dict[str, set[dt.date]] = {}
 
+_ASIAN_LOCAL_CURRENCIES: frozenset[str] = frozenset({
+    "CNH", "CNY", "JPY", "HKD", "SGD", "KRW", "TWD", "INR", "THB", "IDR", "MYR", "PHP",
+})
+
+# Supplemental regional bank holidays not covered cleanly by generic calendars (2024-2030)
+_ID_LEBARAN_DATES: tuple[dt.date, ...] = (
+    # 2024 Idul Fitri + Cuti Bersama (Apr 8-15)
+    dt.date(2024, 4, 8), dt.date(2024, 4, 9), dt.date(2024, 4, 10),
+    dt.date(2024, 4, 11), dt.date(2024, 4, 12), dt.date(2024, 4, 15),
+    # 2025 Idul Fitri + Cuti Bersama (Mar 31-Apr 4)
+    dt.date(2025, 3, 31), dt.date(2025, 4, 1), dt.date(2025, 4, 2),
+    dt.date(2025, 4, 3), dt.date(2025, 4, 4),
+    # 2026 Idul Fitri + Cuti Bersama (Mar 19-25)
+    dt.date(2026, 3, 19), dt.date(2026, 3, 20), dt.date(2026, 3, 23),
+    dt.date(2026, 3, 24), dt.date(2026, 3, 25),
+    # 2027 Idul Fitri + Cuti Bersama (Mar 8-12)
+    dt.date(2027, 3, 8), dt.date(2027, 3, 9), dt.date(2027, 3, 10),
+    dt.date(2027, 3, 11), dt.date(2027, 3, 12),
+    # 2028 Idul Fitri + Cuti Bersama (Feb 25-Mar 1)
+    dt.date(2028, 2, 25), dt.date(2028, 2, 28), dt.date(2028, 2, 29),
+    dt.date(2028, 3, 1),
+    # 2029 Idul Fitri + Cuti Bersama (Feb 13-16)
+    dt.date(2029, 2, 13), dt.date(2029, 2, 14), dt.date(2029, 2, 15),
+    dt.date(2029, 2, 16),
+    # 2030 Idul Fitri + Cuti Bersama (Feb 4-7)
+    dt.date(2030, 2, 4), dt.date(2030, 2, 5), dt.date(2030, 2, 6),
+    dt.date(2030, 2, 7),
+)
+
+_ID_LEBARAN_SET: frozenset[dt.date] = frozenset(_ID_LEBARAN_DATES)
+
+_SUPPLEMENTAL_ASIAN_HOLIDAYS: dict[str, tuple[dt.date, ...]] = {
+    "ID": _ID_LEBARAN_DATES,
+    "IN": (
+        # India Annual Bank Closing (Apr 1) + Diwali / Laxmi Puja bank holiday cluster
+        dt.date(2024, 4, 1), dt.date(2024, 11, 1),
+        dt.date(2025, 4, 1), dt.date(2025, 10, 20), dt.date(2025, 10, 21),
+        dt.date(2026, 4, 1), dt.date(2026, 11, 9), dt.date(2026, 11, 10),
+        dt.date(2027, 4, 1), dt.date(2027, 10, 28), dt.date(2027, 10, 29),
+        dt.date(2028, 4, 1), dt.date(2028, 10, 17), dt.date(2028, 10, 18),
+        dt.date(2029, 4, 1), dt.date(2029, 11, 5), dt.date(2029, 11, 6),
+        dt.date(2030, 4, 1), dt.date(2030, 10, 25), dt.date(2030, 10, 26),
+    ),
+}
+
 
 def _get_dynamic_region_holidays(region: str) -> set[dt.date]:
     """Return holiday dates for ``region`` across 2020..2030 using hardcoded, QuantLib, or holidays pkg."""
     if region in HOLIDAYS_BY_REGION:
-        return set(HOLIDAYS_BY_REGION[region])
+        hols = set(HOLIDAYS_BY_REGION[region])
+        hols.update(_SUPPLEMENTAL_ASIAN_HOLIDAYS.get(region, ()))
+        return hols
     if region in _DYNAMIC_REGION_HOLIDAYS_CACHE:
         return _DYNAMIC_REGION_HOLIDAYS_CACHE[region]
 
-    dates: set[dt.date] = set()
+    dates: set[dt.date] = set(_SUPPLEMENTAL_ASIAN_HOLIDAYS.get(region, ()))
     # 1. Try python-holidays library first (fast and broad ISO coverage)
     try:
         import holidays as py_holidays
@@ -681,11 +736,23 @@ def get_spot_lag(pair: str) -> int:
 
 def get_spot_date(trade_date: dt.date, pair: str) -> dt.date:
     """Compute the spot value date from ``trade_date`` following LSEG FxDatesAndRates rules."""
-    lag = get_spot_lag(pair)
-    spot = add_joint_business_days(trade_date, lag, pair=pair)
-    # Ensure USD settlement holiday is also respected on Spot date
-    us_hols = get_holidays_for_regions(["US"])
-    while not is_joint_business_day(spot, pair=pair) or spot in us_hols:
+    clean = _clean_pair_code(pair)
+    lag = get_spot_lag(clean)
+    us_hols = _get_dynamic_region_holidays("US")
+    if lag == 2 and len(clean) == 6 and ("USD" in (clean[:3], clean[3:6])):
+        other_ccy = clean[3:6] if clean[:3] == "USD" else clean[:3]
+        other_reg = CURRENCY_TO_REGION.get(other_ccy, "US")
+        other_hols = _get_dynamic_region_holidays(other_reg)
+        spot = trade_date
+        remaining = lag
+        while remaining > 0:
+            spot += dt.timedelta(days=1)
+            if not _is_weekend(spot) and spot not in other_hols:
+                remaining -= 1
+    else:
+        spot = add_joint_business_days(trade_date, lag, pair=clean)
+    # Ensure both pair legs and USD settlement holidays are respected on Spot date
+    while not is_joint_business_day(spot, pair=clean) or spot in us_hols:
         spot += dt.timedelta(days=1)
     return spot
 
@@ -917,6 +984,32 @@ def next_turn(
     return None, ""
 
 
+def _pair_asian_local_holidays(pair: str | None) -> tuple[str | None, set[dt.date]]:
+    """Return ``(asian_ccy, local_holidays)`` when ``pair`` involves a tracked Asian local currency."""
+    clean = _clean_pair_code(pair)
+    candidates: list[str] = []
+    if len(clean) >= 6:
+        candidates = [clean[3:6], clean[:3]]
+    elif len(clean) >= 3:
+        candidates = [clean[:3]]
+    for ccy in candidates:
+        if ccy in _ASIAN_LOCAL_CURRENCIES and ccy in CURRENCY_TO_REGION:
+            return ccy, _get_dynamic_region_holidays(CURRENCY_TO_REGION[ccy])
+    return None, set()
+
+
+def _interval_has_local_holiday(start: dt.date, end: dt.date, local_hols: set[dt.date]) -> bool:
+    """Return True if at least one calendar day strictly inside ``(start, end)`` is in ``local_hols``."""
+    if not local_hols or end <= start:
+        return False
+    cur = start + dt.timedelta(days=1)
+    while cur < end:
+        if cur in local_hols:
+            return True
+        cur += dt.timedelta(days=1)
+    return False
+
+
 def _resolve_turn_signature(
     turn_type: str,
     turn_start: dt.date,
@@ -926,6 +1019,8 @@ def _resolve_turn_signature(
     """Classify the market-specific signature of a turn for historical analog matching."""
     clean = _clean_pair_code(pair)
     accrual_days = (turn_end - turn_start).days
+    asian_ccy, local_hols = _pair_asian_local_holidays(clean)
+    has_local_hol = _interval_has_local_holiday(turn_start, turn_end, local_hols) if asian_ccy else False
 
     if turn_type == "Year-End":
         return "Year-End"
@@ -935,17 +1030,127 @@ def _resolve_turn_signature(
             return "JP-Fiscal-Year-End"
         if "JPY" in clean and turn_start.month == 9:
             return "JP-Fiscal-Half-Year"
+        if "INR" in clean and turn_start.month == 3:
+            return "IN-Fiscal-Year-End"
         if any(c in clean for c in ("CNH", "CNY")) and turn_start.month == 9 and accrual_days >= 5:
             return "CN-Golden-Week"
         q_idx = turn_start.month // 3
         return f"Quarter-End-Q{q_idx}"
 
     if turn_type == "Month-End":
-        if any(c in clean for c in ("CNH", "CNY", "KRW", "TWD", "HKD", "SGD")) and turn_start.month in (1, 2) and accrual_days >= 5:
+        if any(c in clean for c in ("CNH", "CNY")) and turn_start.month == 4 and accrual_days >= 4 and has_local_hol:
+            return "CN-Labor-Day"
+        if "THB" in clean and turn_start.month == 4 and accrual_days >= 4 and has_local_hol:
+            return "TH-Labor-Coronation"
+        if any(c in clean for c in ("CNH", "CNY")) and turn_start.month in (5, 6) and accrual_days >= 4 and has_local_hol:
+            return "CN-Dragon-Boat"
+        if any(c in clean for c in ("CNH", "CNY", "HKD", "KRW", "TWD", "SGD", "MYR", "IDR")) and turn_start.month in (1, 2) and accrual_days >= 5:
             return "Lunar-New-Year"
         return "Month-End"
 
     if turn_type == "Holiday":
+        # Check Indonesia Lebaran explicitly first (dates shift earlier across lunar calendar)
+        if asian_ccy == "IDR" and has_local_hol:
+            cur_d = turn_start + dt.timedelta(days=1)
+            while cur_d < turn_end:
+                if cur_d in _ID_LEBARAN_SET:
+                    return "ID-Lebaran"
+                cur_d += dt.timedelta(days=1)
+            if turn_start.month in (1, 2) and accrual_days >= 5:
+                return "Lunar-New-Year"
+            if turn_start.month in (3, 4) and accrual_days >= 5:
+                return "ID-Lebaran"
+            return "Holiday"
+
+        if asian_ccy in ("CNH", "CNY") and has_local_hol:
+            oct_1 = dt.date(turn_start.year, 10, 1)
+            if turn_start.month in (1, 2) and accrual_days >= 5:
+                return "Lunar-New-Year"
+            if turn_start.month == 4 and turn_start.day <= 12 and accrual_days >= 3:
+                return "CN-Qingming"
+            if ((turn_start.month == 4 and turn_start.day >= 26) or (turn_start.month == 5 and turn_start.day <= 6)) and accrual_days >= 4:
+                return "CN-Labor-Day"
+            if ((turn_start.month == 5 and turn_start.day >= 20) or turn_start.month == 6) and accrual_days >= 3:
+                return "CN-Dragon-Boat"
+            if (turn_start <= oct_1 < turn_end or turn_start.month == 10) and accrual_days >= 5:
+                return "CN-Golden-Week"
+            if turn_start.month == 9 and accrual_days >= 3:
+                return "CN-Mid-Autumn"
+            return "Holiday"
+
+        if asian_ccy == "JPY" and has_local_hol:
+            if ((turn_start.month == 4 and turn_start.day >= 27) or (turn_start.month == 5 and turn_start.day <= 5)) and accrual_days >= 5:
+                return "JP-Golden-Week"
+            if turn_start.month == 9 and 14 <= turn_start.day <= 25 and accrual_days >= 5:
+                return "JP-Silver-Week"
+            return "Holiday"
+
+        if asian_ccy == "HKD" and has_local_hol:
+            if turn_start.month in (1, 2) and accrual_days >= 5:
+                return "Lunar-New-Year"
+            if turn_start.month in (3, 4) and accrual_days >= 5:
+                return "HK-Easter-Ching-Ming"
+            if turn_start.month in (9, 10) and accrual_days >= 4:
+                return "HK-Mid-Autumn"
+            return "Holiday"
+
+        if asian_ccy == "SGD" and has_local_hol:
+            if turn_start.month in (1, 2) and accrual_days >= 5:
+                return "Lunar-New-Year"
+            if turn_start.month in (3, 4, 5, 6) and accrual_days >= 4:
+                return "SG-Hari-Raya"
+            if turn_start.month in (10, 11) and accrual_days >= 4:
+                return "SG-Deepavali"
+            return "Holiday"
+
+        if asian_ccy == "KRW" and has_local_hol:
+            if turn_start.month in (1, 2) and accrual_days >= 5:
+                return "Lunar-New-Year"
+            if (turn_start.month == 9 or (turn_start.month == 10 and turn_start.day <= 5)) and accrual_days >= 4:
+                return "KR-Chuseok"
+            if turn_start.month == 10 and accrual_days >= 4:
+                return "KR-Local-Holiday"
+            return "Holiday"
+
+        if asian_ccy == "TWD" and has_local_hol:
+            if turn_start.month in (1, 2) and accrual_days >= 5:
+                return "Lunar-New-Year"
+            if turn_start.month == 4 and accrual_days >= 4:
+                return "TW-Tomb-Sweeping"
+            if turn_start.month in (5, 6) and accrual_days >= 4:
+                return "TW-Dragon-Boat"
+            if turn_start.month in (9, 10) and accrual_days >= 4:
+                return "TW-Mid-Autumn"
+            return "Holiday"
+
+        if asian_ccy == "INR" and has_local_hol:
+            if turn_start.month in (10, 11) and accrual_days >= 4:
+                return "IN-Diwali"
+            if turn_start.month == 3 and accrual_days >= 4:
+                return "IN-Holi"
+            return "Holiday"
+
+        if asian_ccy == "THB" and has_local_hol:
+            if turn_start.month == 4 and 6 <= turn_start.day <= 18 and accrual_days >= 4:
+                return "TH-Songkran"
+            if ((turn_start.month == 4 and turn_start.day >= 27) or (turn_start.month == 5 and turn_start.day <= 6)) and accrual_days >= 4:
+                return "TH-Labor-Coronation"
+            return "Holiday"
+
+        if asian_ccy == "MYR" and has_local_hol:
+            if turn_start.month in (1, 2) and accrual_days >= 5:
+                return "Lunar-New-Year"
+            if turn_start.month in (3, 4, 5, 6) and accrual_days >= 4:
+                return "MY-Hari-Raya"
+            return "Holiday"
+
+        if asian_ccy == "PHP" and has_local_hol:
+            if turn_start.month in (3, 4) and accrual_days >= 4:
+                return "PH-Holy-Week"
+            if turn_start.month == 12 and 20 <= turn_start.day <= 27 and accrual_days >= 5:
+                return "PH-Christmas"
+            return "Holiday"
+
         oct_1 = dt.date(turn_start.year, 10, 1)
         if any(c in clean for c in ("CNH", "CNY")) and (turn_start <= oct_1 < turn_end or turn_start.month == 10) and accrual_days >= 5:
             return "CN-Golden-Week"
@@ -960,20 +1165,88 @@ def _resolve_turn_signature(
     return turn_type
 
 
+def get_tn_value_window(trade_date: dt.date, pair: str | None = None) -> tuple[dt.date, dt.date, int]:
+    """
+    Return exact FX Tomorrow/Next (T/N) value-date window ``(v_start, v_end, period_days)``.
+
+    Handles single-leg settlement holidays accurately (e.g. Good Friday in US when JP is open,
+    or China local holidays when USD/HK are open) so realized T/N spikes align cleanly with
+    market quotes without jumping over single-currency holidays.
+    """
+    clean = _clean_pair_code(pair) if pair else "USDJPY"
+    lag = get_spot_lag(clean)
+    if lag < 2:
+        v_start = trade_date
+        v_end = add_joint_business_days(trade_date, 1, pair=clean)
+        return v_start, v_end, max(1, (v_end - v_start).days)
+
+    raw_tom = _add_business_days(trade_date, 1)
+    if is_joint_business_day(raw_tom, pair=clean):
+        v_start = raw_tom
+        v_end = add_joint_business_days(v_start, 1, pair=clean)
+        return v_start, v_end, max(1, (v_end - v_start).days)
+
+    # Check if raw_tom is a single-leg holiday (at least one currency center is open)
+    if len(clean) == 6:
+        reg_b = CURRENCY_TO_REGION.get(clean[:3], "US")
+        reg_q = CURRENCY_TO_REGION.get(clean[3:6], "US")
+        hol_b = _get_dynamic_region_holidays(reg_b)
+        hol_q = _get_dynamic_region_holidays(reg_q)
+        is_single_leg = (raw_tom not in hol_b) or (raw_tom not in hol_q)
+    else:
+        is_single_leg = False
+
+    if is_single_leg:
+        v_start = raw_tom
+        v_end = add_joint_business_days(raw_tom, 1, pair=clean)
+    else:
+        v_start = add_joint_business_days(trade_date, 1, pair=clean)
+        v_end = add_joint_business_days(v_start, 1, pair=clean)
+    return v_start, v_end, max(1, (v_end - v_start).days)
+
+
+def _prior_or_same_joint_bday(d: dt.date, pair: str | None = None) -> dt.date:
+    """Roll ``d`` backward to the nearest joint business day on or before ``d``."""
+    cur = d
+    for _ in range(14):
+        if is_joint_business_day(cur, pair=pair):
+            return cur
+        cur -= dt.timedelta(days=1)
+    return d
+
+
+def _classify_turn_driver(turn_type: str, signature: str) -> str:
+    """Classify the structural economic driver of a turn (Regulatory, Tax-Fiscal, Holiday, Seasonality, etc.)."""
+    sig = str(signature or "")
+    if sig in ("JP-Fiscal-Year-End", "JP-Fiscal-Half-Year", "IN-Fiscal-Year-End") or turn_type in ("Year-End", "Quarter-End", "Month-End"):
+        return "Regulatory"
+    if turn_type == "Tax-Fiscal" or sig.startswith(("US-Corp-Tax", "CN-Tax-MLF", "IN-Advance-Tax")):
+        return "Tax-Fiscal"
+    if turn_type == "Seasonality" or sig.startswith(("JP-Gotobi", "CN-LPR", "Post-Month-End", "KR-Dividend", "TW-Dividend")):
+        return "Seasonality"
+    if turn_type == "Central-Bank":
+        return "Central-Bank"
+    if turn_type == "IMM":
+        return "Market-Structure"
+    if turn_type == "Holiday":
+        return "Holiday"
+    return "Other"
+
+
 def get_turns_in_interval(
     start_date: dt.date | str,
     end_date: dt.date | str,
     pair: str | None = None,
     types: list[str] | None = None,
+    turn_profile: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return all discrete turn boundary events occurring strictly within (start_date, end_date].
 
-    Computes exact market-specific joint settlement windows:
-    - ``turn_start`` (and ``turn_date``): Last good joint settlement date on or before the boundary.
-    - ``turn_end``: First good joint settlement date strictly after the boundary / holiday cluster.
-    - ``accrual_days``: ``(turn_end - turn_start).days`` (exact calendar nights across the turn).
-    - ``turn_days``: ``max(WINDOW_DAYS[turn_type], accrual_days)`` (effective turn window days).
-    - ``signature``: Market-specific signature (e.g. ``Year-End``, ``JP-Fiscal-Year-End``, ``CN-Golden-Week``, ``Lunar-New-Year``).
+    Parameters:
+    - ``turn_profile``:
+      - ``'core'``: structural regulatory turns (`Year-End`, `Quarter-End`), `Tax-Fiscal`, and major local `Holiday` turns.
+      - ``'seasonality'``: `'core'` + `Month-End` + non-holiday `Seasonality` turns (`JP-Gotobi`, `CN-LPR`, `Post-Month-End-Reset`, dividend dates).
+      - ``None`` / ``'full'``: default backward-compatible 5 categories (`IMM`, `Year-End`, `Quarter-End`, `Month-End`, `Holiday`).
     """
     if isinstance(start_date, str):
         start_date = dt.date.fromisoformat(start_date[:10])
@@ -983,7 +1256,16 @@ def get_turns_in_interval(
     if end_date <= start_date:
         return []
 
-    active = set(types) if types is not None else {"IMM", "Year-End", "Quarter-End", "Month-End", "Holiday"}
+    if types is not None:
+        active = set(types)
+    elif turn_profile == "core":
+        active = {"Year-End", "Quarter-End", "Tax-Fiscal", "Holiday"}
+    elif turn_profile == "seasonality":
+        active = {"Year-End", "Quarter-End", "Month-End", "Tax-Fiscal", "Holiday", "Seasonality"}
+    else:
+        active = {"IMM", "Year-End", "Quarter-End", "Month-End", "Holiday"}
+    clean_pair = _clean_pair_code(pair)
+    asian_ccy, local_hols = _pair_asian_local_holidays(pair)
     turns_by_start: dict[dt.date, dict[str, Any]] = {}
 
     # 1. Scan calendar days for Month-End / Quarter-End / Year-End (on pair's joint calendar), IMM, and optional Central-Bank
@@ -1026,35 +1308,93 @@ def get_turns_in_interval(
                     "accrual_days": accrual_days,
                     "turn_days": win_days,
                     "turn_type": best_type,
+                    "turn_driver": _classify_turn_driver(best_type, sig),
                     "signature": sig,
                     "description": f"{sig} ({best_type}) turn {t_start.isoformat()} -> {t_end.isoformat()} ({accrual_days}d)",
                 }
         cur += dt.timedelta(days=1)
 
-    # 2. Scan for standalone multi-day regional holiday clusters (Lunar New Year, Golden Week, Chuseok, etc.)
+    # 2. Scan for standalone multi-day regional holiday clusters (China & Asian local holidays)
     if "Holiday" in active:
+        min_gap = 3 if asian_ccy in ("CNH", "CNY") else (4 if asian_ccy else 5)
         cur_bday = start_date + dt.timedelta(days=1)
         while cur_bday <= end_date and not is_joint_business_day(cur_bday, pair=pair):
             cur_bday += dt.timedelta(days=1)
         while cur_bday <= end_date:
             next_bday = add_joint_business_days(cur_bday, 1, pair=pair)
             gap_days = (next_bday - cur_bday).days
-            # A gap of >= 5 calendar days (e.g. LNY, Golden Week, Chuseok) that is not already a month-end turn
-            if gap_days >= 5 and cur_bday not in turns_by_start:
-                sig = _resolve_turn_signature("Holiday", cur_bday, next_bday, pair)
-                if sig in ("Lunar-New-Year", "CN-Golden-Week", "KR-Chuseok") or types == ["Holiday"]:
-                    turns_by_start[cur_bday] = {
-                        "turn_date": cur_bday,
-                        "turn_start": cur_bday,
-                        "turn_end": next_bday,
-                        "boundary_date": cur_bday + dt.timedelta(days=1),
-                        "accrual_days": gap_days,
-                        "turn_days": gap_days,
-                        "turn_type": "Holiday",
-                        "signature": sig,
-                        "description": f"{sig} holiday turn {cur_bday.isoformat()} -> {next_bday.isoformat()} ({gap_days}d)",
-                    }
+            if gap_days >= min_gap and cur_bday not in turns_by_start:
+                has_local = _interval_has_local_holiday(cur_bday, next_bday, local_hols) if asian_ccy else True
+                if has_local:
+                    sig = _resolve_turn_signature("Holiday", cur_bday, next_bday, pair)
+                    if sig != "Holiday" or types == ["Holiday"]:
+                        turns_by_start[cur_bday] = {
+                            "turn_date": cur_bday,
+                            "turn_start": cur_bday,
+                            "turn_end": next_bday,
+                            "boundary_date": cur_bday + dt.timedelta(days=1),
+                            "accrual_days": gap_days,
+                            "turn_days": gap_days,
+                            "turn_type": "Holiday",
+                            "turn_driver": _classify_turn_driver("Holiday", sig),
+                            "signature": sig,
+                            "description": f"{sig} holiday turn {cur_bday.isoformat()} -> {next_bday.isoformat()} ({gap_days}d)",
+                        }
             cur_bday = next_bday
+
+    # 3. Non-holiday Tax-Fiscal & Seasonality recurring dates across months in (start_date, end_date]
+    def _register_calendar_turn(cand_raw: dt.date, ttype: str, sig_name: str, desc_prefix: str) -> None:
+        t_s = _prior_or_same_joint_bday(cand_raw, pair=pair)
+        if not (start_date < t_s <= end_date) or t_s in turns_by_start:
+            return
+        t_e = add_joint_business_days(t_s, 1, pair=pair)
+        acc_d = max(1, (t_e - t_s).days)
+        turns_by_start[t_s] = {
+            "turn_date": t_s,
+            "turn_start": t_s,
+            "turn_end": t_e,
+            "boundary_date": cand_raw,
+            "accrual_days": acc_d,
+            "turn_days": acc_d,
+            "turn_type": ttype,
+            "turn_driver": _classify_turn_driver(ttype, sig_name),
+            "signature": sig_name,
+            "description": f"{desc_prefix} ({t_s.isoformat()} -> {t_e.isoformat()})",
+        }
+
+    if active & {"Tax-Fiscal", "Seasonality"}:
+        y, m = start_date.year, start_date.month
+        end_ym = (end_date.year, end_date.month)
+        while (y, m) <= end_ym:
+            if "Tax-Fiscal" in active:
+                if (not clean_pair or "USD" in clean_pair) and m in (4, 6, 9, 12):
+                    _register_calendar_turn(dt.date(y, m, 15), "Tax-Fiscal", "US-Corp-Tax", "US Corporate Tax Remittance")
+                if any(c in clean_pair for c in ("CNH", "CNY")) and m in (1, 4, 7, 10):
+                    _register_calendar_turn(dt.date(y, m, 15), "Tax-Fiscal", "CN-Tax-MLF", "China Quarterly Tax & MLF")
+                if "INR" in clean_pair and m in (3, 6, 9, 12):
+                    _register_calendar_turn(dt.date(y, m, 15), "Tax-Fiscal", "IN-Advance-Tax", "India Advance Tax Installment")
+
+            if "Seasonality" in active:
+                if "JPY" in clean_pair:
+                    for gday in (5, 10, 15, 20, 25):
+                        _register_calendar_turn(dt.date(y, m, gday), "Seasonality", f"JP-Gotobi-{gday:02d}", f"Tokyo Gotobi Fix Day {gday}")
+                if any(c in clean_pair for c in ("CNH", "CNY")):
+                    _register_calendar_turn(dt.date(y, m, 20), "Seasonality", "CN-LPR-Liquidity", "China LPR Fixing & Mid-Month Liquidity")
+                if "KRW" in clean_pair and m == 4:
+                    _register_calendar_turn(dt.date(y, 4, 15), "Seasonality", "KR-Dividend-Season", "Korea Foreign Dividend Repatriation")
+                if "TWD" in clean_pair and m in (7, 8):
+                    _register_calendar_turn(dt.date(y, m, 15), "Seasonality", "TW-Dividend-Season", "Taiwan Cash Dividend Outflow")
+                if (not clean_pair or any(c in clean_pair for c in ("EUR", "GBP", "JPY", "USD"))):
+                    first_b = dt.date(y, m, 1)
+                    while not is_joint_business_day(first_b, pair=pair) and first_b.month == m:
+                        first_b += dt.timedelta(days=1)
+                    if first_b.month == m:
+                        _register_calendar_turn(first_b, "Seasonality", "Post-Month-End-Reset", "Post-Month-End Balance Sheet Reset")
+
+            if m == 12:
+                y, m = y + 1, 1
+            else:
+                m += 1
 
     return [turns_by_start[k] for k in sorted(turns_by_start.keys())]
 

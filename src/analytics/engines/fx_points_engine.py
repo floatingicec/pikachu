@@ -1,85 +1,33 @@
 import datetime as dt
 from datetime import datetime
 import logging
-from typing import Any, Literal
+from typing import Any
 
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from src.pricing.fx_forward_pricer import FXForwardPricer
-from src.pricing.turn_predictor import TurnPredictor
 from src.strategies.fwdscanner import ForwardScanner
-from src.strategies.turn_detector import get_spot_date, get_standard_pillar_dates
 
 logger = logging.getLogger(__name__)
 
-
-def _resolve_market_context(pair: str, spot: float | None = None) -> tuple[float, float, float, pd.DataFrame]:
-    """Fast-resolves spot, base_rate, quote_rate, and optional pillar DataFrame without blocking if offline."""
-    base_rate = 0.05
-    quote_rate = 0.03
-    df_fwd = pd.DataFrame()
-
-    try:
-        from src.data import bloomberg_wrapper as bw
-        if bw.is_terminal_available():
-            scanner = ForwardScanner(ccy_pair=pair)
-            df_fwd = scanner.run_analysis()
-            if spot is None and getattr(scanner, "spot", None):
-                spot = float(scanner.spot)
-    except Exception as e:
-        logger.debug(f"Live scanner unavailable for {pair}: {e}")
-
-    if spot is None:
-        try:
-            from src.analytics.engines.quantlib_dash_engine import get_latest_spot
-            s_val = get_latest_spot(pair)
-            if s_val is not None and s_val > 0:
-                spot = float(s_val)
-        except Exception:
-            pass
-
-    if spot is None or spot <= 0:
-        default_spots = {
-            "EURUSD": 1.0850,
-            "GBPUSD": 1.2750,
-            "AUDUSD": 0.6580,
-            "NZDUSD": 0.6020,
-            "USDJPY": 152.50,
-            "USDCNH": 7.2450,
-            "USDHKD": 7.8050,
-            "USDSGD": 1.3420,
-            "USDKRW": 1380.0,
-            "USDCAD": 1.3850,
-            "USDCHF": 0.8820,
-        }
-        spot = default_spots.get(pair.upper().strip()[:6], 1.0)
-
-    # Set realistic baseline yields by quote currency when live curve is absent
-    clean = pair.upper().strip()[:6]
-    quote_yields = {
-        "JPY": (0.0475, 0.0025),
-        "CHF": (0.0475, 0.0100),
-        "CNH": (0.0475, 0.0240),
-        "SGD": (0.0475, 0.0310),
-        "HKD": (0.0475, 0.0420),
-        "KRW": (0.0475, 0.0325),
-        "CAD": (0.0475, 0.0375),
-        "USD": (0.0325, 0.0475),
-    }
-    if len(clean) == 6 and clean[3:6] in quote_yields:
-        base_rate, quote_rate = quote_yields[clean[3:6]]
-
-    return float(spot), float(base_rate), float(quote_rate), df_fwd
-
-
 class FXPointsEngine:
     """
-    Engine to handle FX forward points, roll analysis, LSEG FWDS turn analysis, and funding monitor computations.
+    Engine to handle FX forward points, roll analysis, and funding monitor computations.
     Provides ready-to-render DataFrames and Plotly Figures for the platform.
     """
 
+    @classmethod
+    def pip_scale(cls, pair: str) -> float:
+        """Return the standard market convention divisor (10 ** FWD_SCALE) for forward points."""
+        return FXForwardPricer.pip_scale(pair)
+
+    @classmethod
+    def pip_value(cls, pair: str) -> float:
+        """Return the price value of 1 forward point (pip) = 1.0 / pip_scale(pair)."""
+        return FXForwardPricer.pip_value(pair)
+    
     def get_forward_scanner_analysis(
         self,
         pair: str,
@@ -95,23 +43,34 @@ class FXPointsEngine:
         df_fwd = scanner.run_analysis()
 
         if df_fwd.empty:
-            return {"success": False, "msg": "No data returned from ForwardScanner."}
+            return {'success': False, 'msg': 'No data returned from ForwardScanner.'}
 
         impl_col = (
-            f"{scanner.quote_ccy} Implied Yield (%)"
+            f'{scanner.quote_ccy} Implied Yield (%)'
             if scanner.imply_leg == "quote"
-            else f"{scanner.quote_ccy} Implied Yield (base leg) (%)"
+            else f'{scanner.quote_ccy} Implied Yield (base leg) (%)'
         )
-        base_col = f"{scanner.base_rate_name} Yield (%)"
-        quote_col = f"{scanner.quote_rate_name} (%)"
+        base_col = f'{scanner.base_rate_name} Yield (%)'
+        quote_col = f'{scanner.quote_rate_name} (%)'
 
-        # Apply scenario shocks
+        # Apply exact CIP scenario shocks (spot shocks scale forward-point carry inversely; rate shocks shift base yield)
         if shock_spot_pct != 0 or shock_rate_bps != 0:
             df_fwd = df_fwd.copy()
-            shock_factor = 1 + shock_spot_pct / 100.0
-            df_fwd["Carry Spread"] = df_fwd["Carry Spread"] * shock_factor + shock_rate_bps / 100.0
-            df_fwd[base_col] = df_fwd[base_col] + shock_rate_bps / 100.0
-            df_fwd[impl_col] = df_fwd[base_col] + df_fwd["Carry Spread"]
+            spot_orig = float(getattr(scanner, "spot", 0.0) or 0.0)
+            spot_factor = max(1.0 + shock_spot_pct / 100.0, 1e-6)
+            rate_shift_pct = shock_rate_bps / 100.0
+            df_fwd[base_col] = df_fwd[base_col] + rate_shift_pct
+            if spot_orig > 0.0 and "Points" in df_fwd.columns and "Days" in df_fwd.columns:
+                s_shocked = spot_orig * spot_factor
+                f_shocked = s_shocked + df_fwd["Points"] / float(scanner.pip_scale)
+                basis_days = 365.0 if str(scanner.quote_ccy).upper() in {"GBP", "HKD", "SGD", "KRW", "TWD", "INR", "AUD", "NZD", "ZAR", "CAD"} else 360.0
+                tau = df_fwd["Days"].astype(float).clip(lower=1.0) / basis_days
+                r_base_dec = df_fwd[base_col].astype(float) / 100.0
+                df_fwd[impl_col] = (((f_shocked / s_shocked) * (1.0 + r_base_dec * tau) - 1.0) / tau) * 100.0
+                df_fwd["Carry Spread"] = df_fwd[impl_col] - df_fwd[base_col]
+            else:
+                df_fwd["Carry Spread"] = df_fwd["Carry Spread"] / spot_factor - rate_shift_pct
+                df_fwd[impl_col] = df_fwd[base_col] + df_fwd["Carry Spread"]
 
         # Mark SN/TN/ON rows with *
         df_fwd = df_fwd.copy()
@@ -119,22 +78,12 @@ class FXPointsEngine:
 
         # Determine best carry
         best_carry = df_fwd["Carry Spread"].idxmax()
-        best_carry_val = df_fwd.loc[best_carry, "Carry Spread"]
+        best_carry_val = df_fwd.loc[best_carry, 'Carry Spread']
 
         # Select display columns
-        display_cols = [
-            "Days",
-            "Points",
-            impl_col,
-            base_col,
-            "Carry Spread",
-            "Z-Score (1Y)",
-            "Carry-to-Risk",
-            "Roll-Down P&L",
-            "Composite Signal",
-            "Signal Label",
-            "Forward Momentum 1M",
-        ]
+        display_cols = ["Days", "Points", impl_col, base_col, "Carry Spread",
+                        "Z-Score (1Y)", "Carry-to-Risk", "Roll-Down P&L", "Composite Signal", "Signal Label",
+                        "Forward Momentum 1M"]
         if quote_col in df_fwd.columns and df_fwd[quote_col].notna().any():
             display_cols.extend([quote_col, "Basis (%)", "Basis Z-Score"])
 
@@ -151,95 +100,52 @@ class FXPointsEngine:
 
         # Composite Signal Chart
         fig_comp = None
-        if "Composite Signal" in df_fwd.columns:
-            sig_colors = [
-                "#00c853" if v >= 3 else "#ff1744" if v <= -3 else "#ffa000" if abs(v) >= 1 else "#78909c"
-                for v in df_fwd["Composite Signal"]
-            ]
-            fig_comp = go.Figure(
-                data=[go.Bar(x=df_fwd.index, y=df_fwd["Composite Signal"], marker_color=sig_colors)]
-            )
+        if 'Composite Signal' in df_fwd.columns:
+            sig_colors = ["#00c853" if v >= 3 else "#ff1744" if v <= -3 else "#ffa000" if abs(v) >= 1 else "#78909c"
+                          for v in df_fwd['Composite Signal']]
+            fig_comp = go.Figure(data=[go.Bar(x=df_fwd.index, y=df_fwd['Composite Signal'], marker_color=sig_colors)])
             fig_comp.update_layout(
                 title=f"{pair} Forward Curve Attractiveness (Composite Z-Score)",
-                yaxis_title="Composite Score",
-                height=250,
-                template="plotly_white",
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
+                yaxis_title="Composite Score", height=250,
+                template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)"
             )
             fig_comp.add_hline(y=3, line_dash="dash", line_color="green", annotation_text="Strong Long")
             fig_comp.add_hline(y=-3, line_dash="dash", line_color="red", annotation_text="Strong Short")
 
         # Yield Chart
         fig_yld = make_subplots(specs=[[{"secondary_y": True}]])
-        fig_yld.add_trace(
-            go.Scatter(
-                x=df_fwd.index,
-                y=df_fwd[impl_col],
-                mode="lines+markers",
-                name=f"{scanner.quote_ccy} Implied Yield",
-                line=dict(color="#00d2ff", width=3),
-            ),
-            secondary_y=False,
-        )
-        fig_yld.add_trace(
-            go.Scatter(
-                x=df_fwd.index,
-                y=df_fwd[base_col],
-                mode="lines+markers",
-                name=scanner.base_rate_name,
-                line=dict(color="#ff9f1c", width=2, dash="dash"),
-            ),
-            secondary_y=False,
-        )
+        fig_yld.add_trace(go.Scatter(x=df_fwd.index, y=df_fwd[impl_col], mode="lines+markers", name=f"{scanner.quote_ccy} Implied Yield", line=dict(color="#00d2ff", width=3)), secondary_y=False)
+        fig_yld.add_trace(go.Scatter(x=df_fwd.index, y=df_fwd[base_col], mode="lines+markers", name=scanner.base_rate_name, line=dict(color="#ff9f1c", width=2, dash="dash")), secondary_y=False)
 
         if quote_col in df_fwd.columns and df_fwd[quote_col].notna().any():
-            fig_yld.add_trace(
-                go.Scatter(
-                    x=df_fwd.index,
-                    y=df_fwd[quote_col],
-                    mode="lines+markers",
-                    name=scanner.quote_rate_name,
-                    line=dict(color="#00c853", width=2, dash="dash"),
-                ),
-                secondary_y=False,
-            )
+            fig_yld.add_trace(go.Scatter(x=df_fwd.index, y=df_fwd[quote_col], mode="lines+markers", name=scanner.quote_rate_name, line=dict(color="#00c853", width=2, dash="dash")), secondary_y=False)
 
-        fig_yld.add_trace(
-            go.Bar(
-                x=df_fwd.index,
-                y=df_fwd["Carry Spread"],
-                name="Carry Spread",
-                marker_color="rgba(255, 159, 28, 0.3)",
-            ),
-            secondary_y=True,
-        )
+        fig_yld.add_trace(go.Bar(x=df_fwd.index, y=df_fwd["Carry Spread"], name="Carry Spread", marker_color="rgba(255, 159, 28, 0.3)"), secondary_y=True)
 
         fig_yld.update_layout(
             title=f"Yield Comparison: {scanner.quote_ccy} Implied vs {scanner.base_rate_name}",
-            height=400,
-            template="plotly_white",
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            height=400, template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
         )
         fig_yld.update_yaxes(title_text="Yield (%)", secondary_y=False)
         fig_yld.update_yaxes(title_text="Carry Spread (%)", secondary_y=True, showgrid=False)
 
         return {
-            "success": True,
-            "spot": scanner.spot,
-            "base_info": f"{scanner.base_ccy} ({scanner.base_rate_name})",
-            "quote_info": f"{scanner.quote_ccy} ({scanner.quote_rate_name})",
-            "best_carry": (best_carry, best_carry_val),
-            "df_styled": styled_df,
-            "curve_signal": scanner.curve_signal,
-            "curve_slope": getattr(scanner, "curve_slope", 0),
-            "slope_zscore": getattr(scanner, "slope_zscore", 0),
-            "fig_comp": fig_comp,
-            "fig_yld": fig_yld,
-            "turn_banner": scanner._build_turn_banner(),
-            "sn_caption": "SN/TN/ON rates are annualized - multiply by days/360 for period rate",
+            'success': True,
+            'spot': scanner.spot,
+            'pip_scale': scanner.pip_scale,
+            'pip_value': scanner.pip_value,
+            'base_info': f"{scanner.base_ccy} ({scanner.base_rate_name})",
+            'quote_info': f"{scanner.quote_ccy} ({scanner.quote_rate_name})",
+            'best_carry': (best_carry, best_carry_val),
+            'df_styled': styled_df,
+            'curve_signal': scanner.curve_signal,
+            'curve_slope': getattr(scanner, 'curve_slope', 0),
+            'slope_zscore': getattr(scanner, 'slope_zscore', 0),
+            'fig_comp': fig_comp,
+            'fig_yld': fig_yld,
+            'turn_banner': scanner._build_turn_banner(),
+            'sn_caption': "âš ï¸ SN/TN/ON rates are annualized â€” multiply by days/360 for period rate",
         }
 
     def get_funding_monitor(self, pair: str, roll_tenor: str, lookback_days: int) -> dict:
@@ -247,69 +153,67 @@ class FXPointsEngine:
         Runs the Funding Monitor and returns a styled DataFrame, Figure, and insights.
         """
         scanner = ForwardScanner(ccy_pair=pair)
-
+        
         all_tenors = ["1W", "2W", "1M", "3M", "6M", "12M"]
         rows = []
         for tenor in all_tenors:
-            df_t = scanner.compute_roll_monitor(
-                roll_tenor=roll_tenor, target_tenor=tenor, lookback_days=lookback_days
-            )
+            df_t = scanner.compute_roll_monitor(roll_tenor=roll_tenor, target_tenor=tenor, lookback_days=lookback_days)
             if df_t is not None and not df_t.empty:
-                df_c = df_t[df_t["Maturity Date"] <= datetime.now()]
+                if 'Is Complete' in df_t.columns:
+                    df_c = df_t[df_t['Is Complete']]
+                else:
+                    df_c = df_t[df_t['Maturity Date'] <= datetime.now()]
                 if not df_c.empty:
                     last = df_c.iloc[-1]
-                    rows.append(
-                        {
-                            "Tenor": tenor,
-                            "Days": int(last["Days"]),
-                            "N Roll Obs": int(last["N Roll Obs"]),
-                            "Quoted Pts": last["Quoted Pts"],
-                            "Realized Pts": last["Realized Pts"],
-                            "Diff (bps)": last["Diff (bps)"],
-                            "Roll Adv (pts)": last["Roll Adv (pts)"],
-                        }
-                    )
-
+                    rows.append({
+                        'Tenor': tenor,
+                        'Days': int(last['Days']),
+                        'N Roll Obs': int(last['N Roll Obs']),
+                        'Quoted Pts': last['Quoted Pts'],
+                        'Realized Pts': last['Realized Pts'],
+                        'Diff (bps)': last['Diff (bps)'],
+                        'Roll Adv (pts)': last['Roll Adv (pts)'],
+                    })
+                    
         if not rows:
-            return {"success": False, "msg": "No completed periods found. Try a longer lookback."}
-
-        df_fm = pd.DataFrame(rows).set_index("Tenor")
+            return {'success': False, 'msg': 'No completed periods found. Try a longer lookback.'}
+            
+        df_fm = pd.DataFrame(rows).set_index('Tenor')
         styled = df_fm.style
-        if "Diff (bps)" in df_fm.columns:
-            styled = styled.background_gradient(cmap="RdYlGn", subset=["Diff (bps)"])
-
+        if 'Diff (bps)' in df_fm.columns:
+            styled = styled.background_gradient(cmap="RdYlGn", subset=['Diff (bps)'])
+            
         fig_fm = go.Figure()
-        fig_fm.add_trace(
-            go.Bar(
-                x=df_fm.index,
-                y=df_fm["Diff (bps)"],
-                marker_color=["#00c853" if v > 0 else "#ff1744" for v in df_fm["Diff (bps)"]],
-            )
-        )
+        fig_fm.add_trace(go.Bar(
+            x=df_fm.index, 
+            y=df_fm['Diff (bps)'],
+            marker_color=["#00c853" if v > 0 else "#ff1744" for v in df_fm['Diff (bps)']]
+        ))
         fig_fm.update_layout(
-            title=f"{pair} Funding Monitor - Diff(bps) by Tenor (roll={roll_tenor})",
-            yaxis_title="Diff (bps)",
-            height=350,
+            title=f"{pair} Funding Monitor â€” Diff(bps) by Tenor (roll={roll_tenor})",
+            yaxis_title="Diff (bps)", height=350,
             template="plotly_white",
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
+            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         )
         fig_fm.add_hline(y=0, line_dash="dot", line_color="grey")
-
-        total_pos = (df_fm["Diff (bps)"] > 0).sum()
-        total_neg = (df_fm["Diff (bps)"] < 0).sum()
+        
+        # Insights
+        total_pos = (df_fm['Diff (bps)'] > 0).sum()
+        total_neg = (df_fm['Diff (bps)'] < 0).sum()
         if total_pos > total_neg:
             insight = f"Rolling {roll_tenor} is cheaper than locking in for {total_pos}/{len(df_fm)} tenors"
         else:
             insight = f"Locking in forward is cheaper than rolling {roll_tenor} for {total_neg}/{len(df_fm)} tenors"
-
+            
         return {
-            "success": True,
-            "spot": scanner.spot,
-            "quote_ccy": scanner.quote_ccy,
-            "df_styled": styled,
-            "fig": fig_fm,
-            "insight": insight,
+            'success': True,
+            'spot': scanner.spot,
+            'quote_ccy': scanner.quote_ccy,
+            'pip_scale': scanner.pip_scale,
+            'pip_value': scanner.pip_value,
+            'df_styled': styled,
+            'fig': fig_fm,
+            'insight': insight
         }
 
     def price_broken_date(
@@ -324,32 +228,44 @@ class FXPointsEngine:
         far_points: float | None = None,
         spot: float | None = None,
         turns: list[dict[str, Any]] | None = None,
-        turn_overrides: dict[str, Any] | list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """
         Prices an odd/broken date forward using canonical LSEG Adfin FWDS piecewise turn-adjusted interpolation.
+
+        Parameters:
+        - pair: FX currency pair (e.g. 'EURUSD', 'USDJPY')
+        - broken_date: Settlement / maturity date of the broken forward contract
+        - near_tenor / far_tenor: Optional standard tenor names (e.g. '1M', '2M')
+        - near_date / far_date: Pillar maturity dates
+        - near_points / far_points: Pillar forward points in pips
+        - spot: Current spot FX rate
+        - turns: Explicit list of turn dictionaries (or auto-detected via turn_detector if None)
         """
         if spot is None or near_points is None or far_points is None or near_date is None or far_date is None:
-            spot_res, _, _, df_fwd = _resolve_market_context(pair, spot=spot)
-            if spot is None:
-                spot = spot_res
-            if near_tenor and far_tenor and not df_fwd.empty:
-                clean_near = near_tenor.replace("*", "")
-                clean_far = far_tenor.replace("*", "")
-                matching_near = [idx for idx in df_fwd.index if idx.replace("*", "") == clean_near]
-                matching_far = [idx for idx in df_fwd.index if idx.replace("*", "") == clean_far]
-                if matching_near and matching_far:
-                    idx_n = matching_near[0]
-                    idx_f = matching_far[0]
-                    if near_points is None:
-                        near_points = float(df_fwd.loc[idx_n, "Points"])
-                    if far_points is None:
-                        far_points = float(df_fwd.loc[idx_f, "Points"])
-                    today = dt.date.today()
-                    if near_date is None:
-                        near_date = today + dt.timedelta(days=int(df_fwd.loc[idx_n, "Days"]))
-                    if far_date is None:
-                        far_date = today + dt.timedelta(days=int(df_fwd.loc[idx_f, "Days"]))
+            try:
+                scanner = ForwardScanner(ccy_pair=pair)
+                df_fwd = scanner.run_analysis()
+                if spot is None and getattr(scanner, "spot", None):
+                    spot = float(scanner.spot)
+                if near_tenor and far_tenor and df_fwd is not None and not df_fwd.empty:
+                    clean_near = near_tenor.replace("*", "")
+                    clean_far = far_tenor.replace("*", "")
+                    matching_near = [idx for idx in df_fwd.index if idx.replace("*", "") == clean_near]
+                    matching_far = [idx for idx in df_fwd.index if idx.replace("*", "") == clean_far]
+                    if matching_near and matching_far:
+                        idx_n = matching_near[0]
+                        idx_f = matching_far[0]
+                        if near_points is None:
+                            near_points = float(df_fwd.loc[idx_n, "Points"])
+                        if far_points is None:
+                            far_points = float(df_fwd.loc[idx_f, "Points"])
+                        today = dt.date.today()
+                        if near_date is None:
+                            near_date = today + dt.timedelta(days=int(df_fwd.loc[idx_n, "Days"]))
+                        if far_date is None:
+                            far_date = today + dt.timedelta(days=int(df_fwd.loc[idx_f, "Days"]))
+            except Exception as e:
+                logger.warning(f"Could not resolve market pillars from ForwardScanner for {pair}: {e}")
 
         if spot is None or near_points is None or far_points is None or near_date is None or far_date is None:
             return {
@@ -366,7 +282,6 @@ class FXPointsEngine:
             spot=spot,
             pair=pair,
             turns=turns,
-            turn_overrides=turn_overrides,
         )
 
         return {
@@ -382,6 +297,37 @@ class FXPointsEngine:
             **res,
         }
 
+    @staticmethod
+    def _resolve_benchmark_rates(
+        pair: str,
+        base_rate: float | None = None,
+        quote_rate: float | None = None,
+    ) -> tuple[float, float]:
+        """Resolve annualized decimal deposit/OIS benchmark yields via RatesCurveEngine."""
+        from src.analytics.engines.rates_curve_engine import RatesCurveEngine
+        from src.strategies.fwdscanner import _parse_pair
+
+        base_ccy, quote_ccy = _parse_pair(pair)
+        engine = RatesCurveEngine()
+
+        def _pick_rate(ccy: str, fallback: float) -> float:
+            try:
+                pillars, _ = engine.fetch_rates(
+                    ccy, include_live_bbg=True, allow_static_fallback=True, max_tenor_years=1.0
+                )
+                for key in ("3M", "1M", "1W", "6M", "1Y"):
+                    if key in pillars and pillars[key] is not None:
+                        return float(pillars[key]) / 100.0
+                if pillars:
+                    return float(next(iter(pillars.values()))) / 100.0
+            except Exception as exc:
+                logger.debug("Rate lookup failed for %s: %s", ccy, exc)
+            return fallback
+
+        b_rate = float(base_rate) if base_rate is not None else _pick_rate(base_ccy, 0.045)
+        q_rate = float(quote_rate) if quote_rate is not None else _pick_rate(quote_ccy, 0.030)
+        return b_rate, q_rate
+
     def get_front_end_meeting_analysis(
         self,
         pair: str,
@@ -390,19 +336,31 @@ class FXPointsEngine:
         quote_rate: float | None = None,
         meetings: list[dict[str, Any]] | None = None,
         days_lookahead: int = 90,
-        turns: list[dict[str, Any]] | None = None,
-        turn_overrides: dict[str, Any] | list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """
         Constructs the front-end OIS and forward points curve accounting for central bank
-        rate decisions and LSEG turn adjustments.
+        rate decisions, producing a non-smooth curve with step jumps in forward slopes
+        and 1W roll points around meeting dates.
         """
         if spot is None or base_rate is None or quote_rate is None:
-            s_val, b_val, q_val, _ = _resolve_market_context(pair, spot=spot)
-            spot = spot if spot is not None else s_val
-            base_rate = base_rate if base_rate is not None else b_val
-            quote_rate = quote_rate if quote_rate is not None else q_val
+            try:
+                if spot is None:
+                    scanner = ForwardScanner(ccy_pair=pair)
+                    scanner.run_analysis()
+                    if getattr(scanner, "spot", None):
+                        spot = float(scanner.spot)
+            except Exception as e:
+                logger.warning(f"Could not load live spot for {pair}: {e}")
+            base_rate, quote_rate = self._resolve_benchmark_rates(pair, base_rate, quote_rate)
+            if spot is None or spot <= 0:
+                from src.data.access.types import DataStatus
+                return {
+                    "success": False,
+                    "status": DataStatus.UNAVAILABLE.value,
+                    "msg": f"{DataStatus.UNAVAILABLE.value}: Live FX spot unavailable for {pair}.",
+                }
 
+        # Generate curve points
         curve_data = FXForwardPricer.front_end_ois_forward_curve(
             spot=spot,
             pair=pair,
@@ -410,12 +368,11 @@ class FXPointsEngine:
             base_rate=base_rate,
             quote_rate=quote_rate,
             meetings=meetings,
-            turns=turns,
-            turn_overrides=turn_overrides,
         )
 
         df_curve = pd.DataFrame(curve_data)
 
+        # Plot 1: Instantaneous forward slope (showing steps)
         fig_steps = go.Figure()
         fig_steps.add_trace(
             go.Scatter(
@@ -423,7 +380,7 @@ class FXPointsEngine:
                 y=df_curve["daily_slope"],
                 mode="lines",
                 name="Daily Forward Slope (pts/day)",
-                line=dict(color="#00d2ff", width=2.5, shape="hv"),
+                line=dict(color="#00d2ff", width=2.5, shape="hv"),  # Step-wise line shape
             )
         )
         fig_steps.add_trace(
@@ -436,6 +393,7 @@ class FXPointsEngine:
             )
         )
 
+        # Add vertical lines for meeting dates
         meeting_rows = df_curve[df_curve["is_meeting"]]
         for _, m_row in meeting_rows.iterrows():
             d_str = str(m_row["date"])
@@ -469,6 +427,7 @@ class FXPointsEngine:
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
         )
 
+        # Plot 2: Cumulative forward points: Stepped vs Naive Smooth
         if not df_curve.empty:
             start_pts = float(df_curve["forward_points"].iloc[0])
             end_pts = float(df_curve["forward_points"].iloc[-1])
@@ -534,6 +493,8 @@ class FXPointsEngine:
             "success": True,
             "pair": pair,
             "spot": spot,
+            "pip_scale": FXForwardPricer.pip_scale(pair),
+            "pip_value": FXForwardPricer.pip_value(pair),
             "df_curve": df_curve,
             "fig_steps": fig_steps,
             "fig_cumulative": fig_cumulative,
@@ -553,23 +514,40 @@ class FXPointsEngine:
         quote_rate: float | None = None,
         meetings: list[dict[str, Any]] | None = None,
         turns: list[dict[str, Any]] | None = None,
-        turn_overrides: dict[str, Any] | list[dict[str, Any]] | None = None,
-        schedule_mode: Literal["calendar", "value_dates"] = "calendar",
+        schedule_mode: str = "calendar",
     ) -> dict[str, Any]:
         """
         Generates a day-by-day FX forward points ladder with explicit flags and visual indicators
         for calendar turns (Year-End, Quarter-End, IMM, Holidays) and central bank meeting policy rate steps.
-        """
-        if (pillar_dates is None or pillar_points is None) and (
-            spot is None or base_rate is None or quote_rate is None
-        ):
-            s_val, b_val, q_val, _ = _resolve_market_context(pair, spot=spot)
-            spot = spot if spot is not None else s_val
-            base_rate = base_rate if base_rate is not None else b_val
-            quote_rate = quote_rate if quote_rate is not None else q_val
-        elif spot is None:
-            spot, _, _, _ = _resolve_market_context(pair, spot=spot)
 
+        Returns:
+            dict containing:
+            - df_ladder: Raw DataFrame with day-by-day points, outrights, slopes, and flags
+            - df_styled: Formatted HTML/Styler DataFrame with color badges
+            - fig_ladder: Interactive Plotly chart showing the points ladder with event annotations
+            - turns_count: Number of calendar turn days flagged
+            - meetings_count: Number of central bank meeting step days flagged
+        """
+        # Auto-resolve spot and benchmark rates if not supplied
+        if (pillar_dates is None or pillar_points is None) and spot is None:
+            try:
+                scanner = ForwardScanner(ccy_pair=pair)
+                scanner.run_analysis()
+                if getattr(scanner, "spot", None):
+                    spot = float(scanner.spot)
+            except Exception as e:
+                logger.warning(f"Could not resolve market spot for {pair}: {e}")
+        if spot is None or spot <= 0:
+            from src.data.access.types import DataStatus
+            return {
+                "success": False,
+                "status": DataStatus.UNAVAILABLE.value,
+                "msg": f"{DataStatus.UNAVAILABLE.value}: Live FX spot unavailable for {pair}.",
+            }
+        if base_rate is None or quote_rate is None:
+            base_rate, quote_rate = self._resolve_benchmark_rates(pair, base_rate, quote_rate)
+
+        # Call canonical ladder pricer
         ladder_records = FXForwardPricer.build_daily_points_ladder(
             spot=spot,
             pair=pair,
@@ -581,64 +559,51 @@ class FXPointsEngine:
             quote_rate=quote_rate,
             meetings=meetings,
             turns=turns,
-            turn_overrides=turn_overrides,
             schedule_mode=schedule_mode,
         )
 
         df_ladder = pd.DataFrame(ladder_records)
 
+        # Style DataFrame for Dash rendering
         styled_df = df_ladder.style
         if "daily_slope" in df_ladder.columns:
             styled_df = styled_df.background_gradient(cmap="Blues", subset=["daily_slope"])
         if "implied_carry_pct" in df_ladder.columns:
             styled_df = styled_df.background_gradient(cmap="RdYlGn", subset=["implied_carry_pct"])
 
+        # Format numeric display
         format_dict = {
             "forward_points": "{:.4f}",
-            "naive_points": "{:.4f}",
-            "turn_adjustment": "{:.4f}",
             "outright": "{:.5f}" if spot < 50 else "{:.3f}",
             "daily_slope": "{:.4f}",
-            "pts_per_day": "{:.4f}",
-            "smooth_pts_per_day": "{:.4f}",
-            "turn_pts_per_day": "{:.4f}",
             "implied_carry_pct": "{:.2f}%",
         }
         styled_df = styled_df.format({k: v for k, v in format_dict.items() if k in df_ladder.columns})
 
+        # Plotly ladder figure
         fig_ladder = make_subplots(specs=[[{"secondary_y": True}]])
         fig_ladder.add_trace(
             go.Scatter(
                 x=df_ladder["date"],
                 y=df_ladder["forward_points"],
                 mode="lines+markers",
-                name=f"{pair} Turn-Adjusted Points (pips)",
+                name=f"{pair} Forward Points (pips)",
                 line=dict(color="#00d2ff", width=2.5),
                 marker=dict(size=4),
             ),
             secondary_y=False,
         )
-        if "naive_points" in df_ladder.columns:
-            fig_ladder.add_trace(
-                go.Scatter(
-                    x=df_ladder["date"],
-                    y=df_ladder["naive_points"],
-                    mode="lines",
-                    name="Smooth Linear Points (ex-turn)",
-                    line=dict(color="#78909c", width=1.8, dash="dash"),
-                ),
-                secondary_y=False,
-            )
         fig_ladder.add_trace(
             go.Bar(
                 x=df_ladder["date"],
-                y=df_ladder["pts_per_day"] if "pts_per_day" in df_ladder.columns else df_ladder["daily_slope"],
-                name="Daily Carry (pts/day)",
-                marker_color="rgba(255, 159, 28, 0.45)",
+                y=df_ladder["daily_slope"],
+                name="Daily Slope (pts/day)",
+                marker_color="rgba(255, 159, 28, 0.4)",
             ),
             secondary_y=True,
         )
 
+        # Highlight meeting dates and turns
         meeting_days = df_ladder[df_ladder["is_meeting"]]
         turn_days = df_ladder[df_ladder["is_turn"]]
 
@@ -663,6 +628,7 @@ class FXPointsEngine:
             )
 
         for _, t_row in turn_days.iterrows():
+            # If not already marked by meeting
             if not t_row["is_meeting"]:
                 d_str = str(t_row["date"])
                 fig_ladder.add_shape(
@@ -672,26 +638,27 @@ class FXPointsEngine:
                     y0=0,
                     y1=1,
                     yref="paper",
-                    line=dict(dash="dot", color="#9c27b0", width=1.2),
+                    line=dict(dash="dot", color="#9c27b0", width=1.0),
                 )
 
         fig_ladder.update_layout(
-            title=dict(text=f"{pair} Day-by-Day FX Points Ladder ({schedule_mode} mode)", y=0.97, x=0.01, xanchor="left"),
+            title=f"{pair} Day-by-Day FX Points Ladder & Event Flags",
             xaxis_title="Settlement Date",
-            height=430,
-            margin=dict(t=85, b=55, l=55, r=55),
+            height=420,
             template="plotly_white",
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0, font=dict(size=10)),
+            legend=dict(orientation="h", yanchor="bottom", y=1.05, xanchor="right", x=1),
         )
         fig_ladder.update_yaxes(title_text="Forward Points (pips)", secondary_y=False)
-        fig_ladder.update_yaxes(title_text="Daily Carry (pts/day)", secondary_y=True, showgrid=False)
+        fig_ladder.update_yaxes(title_text="Daily Carry Slope (pts/day)", secondary_y=True, showgrid=False)
 
         return {
             "success": True,
             "pair": pair,
             "spot": spot,
+            "pip_scale": FXForwardPricer.pip_scale(pair),
+            "pip_value": FXForwardPricer.pip_value(pair),
             "df_ladder": df_ladder,
             "df_styled": styled_df,
             "fig_ladder": fig_ladder,
@@ -700,6 +667,25 @@ class FXPointsEngine:
             "events_flagged": int((df_ladder["is_turn"] | df_ladder["is_meeting"]).sum()),
         }
 
+    # ------------------------------------------------------------------
+    # Turn Curve Analyzer & Asia-Close Realized-Points Verification
+    # ------------------------------------------------------------------
+
+    _DEFAULT_ASIA_PAIRS: tuple[str, ...] = (
+        "USDJPY",
+        "USDCNH",
+        "USDCNY",
+        "USDSGD",
+        "USDHKD",
+        "USDKRW",
+        "USDTWD",
+        "USDINR",
+        "USDTHB",
+        "USDIDR",
+        "USDMYR",
+        "USDPHP",
+    )
+
     def get_turn_analysis(
         self,
         pair: str,
@@ -707,203 +693,932 @@ class FXPointsEngine:
         days_lookahead: int = 180,
         val_date: dt.date | str | None = None,
         broken_date: dt.date | str | None = None,
-        schedule_mode: Literal["calendar", "value_dates"] = "calendar",
+        schedule_mode: str = "calendar",
         turn_overrides: dict[str, Any] | list[dict[str, Any]] | None = None,
+        overrides_path: str | None = None,
+        turn_profile: str | None = None,
+        pillar_dates: list[dt.date | str] | None = None,
+        pillar_points: list[float] | None = None,
+        base_rate: float | None = None,
+        quote_rate: float | None = None,
     ) -> dict[str, Any]:
         """
-        Comprehensive LSEG Workspace FWDS Turn & Broken-Date Analysis:
-        - Resolves all market-specific turns in [val_date, val_date + days_lookahead] with historical analogs and overrides.
-        - Builds the daily points ladder (smooth vs turn-adjusted).
-        - Computes broken-date interpolation for `broken_date` (or defaults to the first upcoming turn's post-turn date).
-        - Produces interactive charts for the daily ladder and turn jump rate vs historical range.
+        Resolve forward curve pillars, market-specific turns, historical turn analogs,
+        daily turn-adjusted points ladder, and broken-date pricing for ``pair``.
         """
-        t0 = FXForwardPricer._to_date(val_date) if val_date is not None else dt.date.today()
-        t_end = t0 + dt.timedelta(days=int(days_lookahead))
-        spot_val, base_rate, quote_rate, _ = _resolve_market_context(pair, spot=spot)
+        from src.pricing.turn_predictor import TurnPredictor
+        from src.strategies.turn_detector import _clean_pair_code, get_standard_pillar_dates
 
-        resolved_turns = TurnPredictor.resolve_turns(
-            pair=pair,
-            start_date=t0,
-            end_date=t_end,
-            spot=spot_val,
-            turn_overrides=turn_overrides,
+        clean_pair = _clean_pair_code(pair or "USDJPY")
+        v_dt = FXForwardPricer._to_date(val_date) if val_date else dt.date.today()
+        end_dt = v_dt + dt.timedelta(days=max(1, int(days_lookahead)))
+
+        explicit_spot = float(spot) if (spot is not None and float(spot) > 0) else None
+        resolved_spot: float | None = explicit_spot
+        data_source = "explicit" if explicit_spot is not None else "fallback"
+        res_pillar_dates: list[dt.date] | None = (
+            [FXForwardPricer._to_date(d) for d in pillar_dates] if pillar_dates is not None else None
+        )
+        res_pillar_points: list[float] | None = (
+            [float(p) for p in pillar_points] if pillar_points is not None else None
         )
 
-        # Build Upcoming Turns DataFrame
-        turn_rows = []
-        analogs_rows = []
-        for tr in resolved_turns:
-            turn_rows.append(
-                {
-                    "Turn Start": str(tr.get("turn_start", tr.get("turn_date"))),
-                    "Turn End": str(tr.get("turn_end", tr.get("turn_date"))),
-                    "Signature": tr.get("signature", tr.get("turn_type")),
-                    "Turn Type": tr.get("turn_type", ""),
-                    "Accrual Nights": int(tr.get("accrual_days", tr.get("turn_days", 1))),
-                    "Turn Days": int(tr.get("turn_days", 1)),
-                    "Pred Rate (bps)": float(tr.get("predicted_rate_bps", tr.get("jump_rate_bps", 0.0))),
-                    "Band [Min, Max]": f"[{tr.get('min_bps', 0.0):.1f}, {tr.get('max_bps', 0.0):.1f}]",
-                    "Active Rate (bps)": float(tr.get("jump_rate_bps", 0.0)),
-                    "Jump (pts)": float(tr.get("jump_points", 0.0)),
-                    "Source": tr.get("source", "model_default"),
-                    "Note": tr.get("note", ""),
-                }
-            )
-            for an in tr.get("historical_analogs", []):
-                analogs_rows.append(
-                    {
-                        "Signature": an.get("signature", ""),
-                        "Trade Date": str(an.get("trade_date", "")),
-                        "Turn Start": str(an.get("turn_start", "")),
-                        "Turn End": str(an.get("turn_end", "")),
-                        "TN Points": float(an.get("raw_tn_points", 0.0)),
-                        "Baseline (pts/d)": float(an.get("baseline_daily_pts", 0.0)),
-                        "Jump (pts)": float(an.get("jump_points", 0.0)),
-                        "Jump Rate (bps)": float(an.get("jump_rate_bps", 0.0)),
-                    }
-                )
+        if resolved_spot is None:
+            try:
+                scanner = ForwardScanner(ccy_pair=clean_pair)
+                df_fwd = scanner.run_analysis()
+                if getattr(scanner, "spot", None):
+                    resolved_spot = float(scanner.spot)
+                data_source = getattr(scanner, "data_source", "unknown")
+                if res_pillar_dates is None and df_fwd is not None and not df_fwd.empty:
+                    tenors = [str(idx).replace("*", "") for idx in df_fwd.index]
+                    dt_map = get_standard_pillar_dates(v_dt, clean_pair, tenors=["Spot"] + tenors)
+                    by_date: dict[dt.date, float] = {}
+                    for idx_raw, t_clean in zip(df_fwd.index, tenors):
+                        if t_clean in dt_map and pd.notna(df_fwd.loc[idx_raw, "Points"]):
+                            by_date[dt_map[t_clean]] = float(df_fwd.loc[idx_raw, "Points"])
+                    if "Spot" in dt_map:
+                        by_date[dt_map["Spot"]] = 0.0
+                    if len(by_date) >= 2:
+                        sorted_items = sorted(by_date.items(), key=lambda kv: kv[0])
+                        res_pillar_dates = [k for k, _ in sorted_items]
+                        res_pillar_points = [v for _, v in sorted_items]
+            except Exception as exc:
+                logger.warning("Could not load ForwardScanner pillars for %s: %s", clean_pair, exc)
 
-        df_turns = pd.DataFrame(turn_rows)
-        df_analogs = pd.DataFrame(analogs_rows).drop_duplicates() if analogs_rows else pd.DataFrame()
+        if resolved_spot is None or resolved_spot <= 0:
+            from src.data.access.types import DataStatus
+            return {
+                "success": False,
+                "status": DataStatus.UNAVAILABLE.value,
+                "msg": f"{DataStatus.UNAVAILABLE.value}: Live FX spot unavailable for {clean_pair}.",
+            }
+        spot = resolved_spot
+        pillar_dates = res_pillar_dates
+        pillar_points = res_pillar_points
 
-        # Build synthetic or live standard pillar dates/points across lookahead window
-        std_pillars = get_standard_pillar_dates(t0, pair=pair)
-        spot_dt = std_pillars.get("Spot", get_spot_date(t0, pair=pair))
-        pillar_dates: list[dt.date] = [spot_dt]
-        pillar_points: list[float] = [0.0]
-
-        for t_label in ["1W", "2W", "1M", "2M", "3M", "6M", "9M", "1Y"]:
-            p_dt = std_pillars.get(t_label)
-            if p_dt and p_dt > pillar_dates[-1]:
-                days_from_spot = (p_dt - spot_dt).days
-                basis = FXForwardPricer.basis_divisor(pair)
-                outright_th = FXForwardPricer.cip_theoretical_forward(
-                    spot=spot_val,
-                    r_base=base_rate,
-                    r_quote=quote_rate,
-                    tenor_years=float(days_from_spot) / float(basis),
-                )
-                smooth_pts = FXForwardPricer.outright_to_points(
-                    spot=spot_val,
-                    outright=outright_th,
-                    pair=pair,
-                )
-                # Add cumulative turn jumps up to p_dt so pillar quotes reflect turn reality
-                turn_sum = sum(
-                    float(tr["jump_points"])
-                    for tr in resolved_turns
-                    if FXForwardPricer._to_date(tr["turn_start"]) >= spot_dt
-                    and FXForwardPricer._to_date(tr["turn_end"]) <= p_dt
-                )
-                pillar_dates.append(p_dt)
-                pillar_points.append(round(smooth_pts + turn_sum, 4))
-
-        ladder_res = self.get_daily_points_ladder(
-            pair=pair,
-            spot=spot_val,
-            days_lookahead=days_lookahead,
-            val_date=spot_dt,
+        resolved_turns = TurnPredictor.resolve_turns(
+            pair=clean_pair,
+            start_date=v_dt,
+            end_date=end_dt,
+            spot=spot,
+            turn_overrides=turn_overrides,
+            overrides_path=overrides_path,
+            turn_profile=turn_profile,
             pillar_dates=pillar_dates,
             pillar_points=pillar_points,
+        )
+        analogs = TurnPredictor.measure_historical_turns(clean_pair, ref_date=v_dt)
+
+        df_turns = pd.DataFrame(
+            [
+                {
+                    "Turn Date": str(t.get("turn_date", "")),
+                    "Turn Start": str(t.get("turn_start", "")),
+                    "Turn End": str(t.get("turn_end", "")),
+                    "Signature": t.get("signature", ""),
+                    "Turn Type": t.get("turn_type", ""),
+                    "Driver": t.get("turn_driver", ""),
+                    "Accrual Days": t.get("accrual_days", 1),
+                    "Turn Days": t.get("turn_days", 1),
+                    "Prior (bps)": t.get("prior_rate_bps", t.get("jump_rate_bps", 0.0)),
+                    "Jump (bps)": t.get("jump_rate_bps", 0.0),
+                    "Active Rate (bps)": t.get("jump_rate_bps", 0.0),
+                    "Rich/Cheap (bps)": t.get("rich_cheap_bps"),
+                    "Jump (pips)": t.get("jump_points", 0.0),
+                    "Source": t.get("source", ""),
+                    "Obs": t.get("n_obs", 0),
+                    "Note": t.get("note", ""),
+                }
+                for t in resolved_turns
+            ]
+        )
+
+        df_analogs = pd.DataFrame(analogs)
+
+        ladder_res = self.get_daily_points_ladder(
+            pair=clean_pair,
+            spot=spot,
+            days_lookahead=int(days_lookahead),
+            val_date=v_dt,
+            pillar_dates=pillar_dates,
+            pillar_points=pillar_points,
+            base_rate=base_rate,
+            quote_rate=quote_rate,
             turns=resolved_turns,
             schedule_mode=schedule_mode,
         )
+        df_ladder = ladder_res.get("df_ladder", pd.DataFrame())
+        fig_ladder = ladder_res.get("fig_ladder")
 
-        # Broken-date calculator around user broken_date or first major turn end
-        if broken_date is not None:
-            b_dt = FXForwardPricer._to_date(broken_date)
-        elif resolved_turns:
-            b_dt = FXForwardPricer._to_date(resolved_turns[0]["turn_end"])
-        else:
-            b_dt = spot_dt + dt.timedelta(days=20)
-
-        # Bracket b_dt within pillar_dates
-        near_idx = 0
-        for idx in range(len(pillar_dates) - 1):
-            if pillar_dates[idx] <= b_dt <= pillar_dates[idx + 1]:
-                near_idx = idx
-                break
-            elif b_dt > pillar_dates[idx + 1]:
-                near_idx = idx
-        far_idx = min(near_idx + 1, len(pillar_dates) - 1)
-
-        broken_res = FXForwardPricer.interpolate_broken_date_points(
-            broken_date=b_dt,
-            near_pillar_date=pillar_dates[near_idx],
-            far_pillar_date=pillar_dates[far_idx],
-            near_points=pillar_points[near_idx],
-            far_points=pillar_points[far_idx],
-            spot=spot_val,
-            pair=pair,
-            turns=resolved_turns,
+        # Broken-date comparison against resolved pillars
+        target_broken = (
+            FXForwardPricer._to_date(broken_date)
+            if broken_date
+            else (
+                FXForwardPricer._to_date(resolved_turns[0]["turn_end"])
+                if resolved_turns
+                else v_dt + dt.timedelta(days=30)
+            )
         )
-        broken_res["broken_date"] = str(b_dt)
-        broken_res["near_pillar_date"] = str(pillar_dates[near_idx])
-        broken_res["far_pillar_date"] = str(pillar_dates[far_idx])
-        broken_res["near_points"] = pillar_points[near_idx]
-        broken_res["far_points"] = pillar_points[far_idx]
-        broken_res["forward_points"] = broken_res.get("broken_points", 0.0)
-        broken_res["outright_forward"] = broken_res.get("broken_outright", spot_val)
-        broken_res["naive_linear_points"] = broken_res.get("naive_points", 0.0)
-        broken_res["turn_adjustment_points"] = broken_res.get("turn_adjustment", 0.0)
-        broken_res["smooth_daily_slope"] = broken_res.get("smooth_slope_daily", 0.0)
-        broken_res["turns_spanned"] = len(broken_res.get("turns_straddling", []))
+        spanned_turns: list[dict[str, Any]] = []
+        cum_turn_adj_pts = 0.0
+        for t in resolved_turns:
+            t_start = FXForwardPricer._to_date(t.get("turn_start") or t.get("turn_date"))
+            t_end = FXForwardPricer._to_date(t.get("turn_end") or t.get("turn_date"))
+            if t_end <= v_dt or t_start >= target_broken:
+                continue
+            spanned_turns.append(t)
+            total_span = max(1, (t_end - t_start).days)
+            overlap = max(0, (min(target_broken, t_end) - max(v_dt, t_start)).days)
+            frac = min(1.0, overlap / total_span) if t_end > t_start else (1.0 if target_broken >= t_end else 0.0)
+            jp = float(t.get("jump_points") or 0.0)
+            if jp == 0.0 and t.get("jump_rate_bps"):
+                basis = FXForwardPricer.currency_day_count_basis(clean_pair[-3:]) if hasattr(FXForwardPricer, "currency_day_count_basis") else 360.0
+                scale = FXForwardPricer.pip_scale(clean_pair)
+                acc_days = float(t.get("accrual_days") or t.get("turn_days") or total_span)
+                jp = spot * (float(t["jump_rate_bps"]) / 10000.0) * (acc_days / basis) * scale
+            cum_turn_adj_pts += jp * frac
 
-        # Plot Turn Jump Rates vs Historical Range
+        broken_res: dict[str, Any] = {}
+        if pillar_dates and pillar_points and len(pillar_dates) >= 2:
+            curve_pts = FXForwardPricer.turn_adjusted_forward_curve(
+                grid_dates=[target_broken],
+                pillar_dates=pillar_dates,
+                pillar_points=pillar_points,
+                spot=spot,
+                pair=clean_pair,
+                turns=resolved_turns,
+            )
+            if curve_pts:
+                broken_res = dict(curve_pts[0])
+                adj_val = float(broken_res.get("turn_adjustment", cum_turn_adj_pts))
+                turns_applied = broken_res.get("turns_applied")
+                spanned_cnt = len(turns_applied) if isinstance(turns_applied, list) else len(spanned_turns)
+                broken_res["broken_date"] = str(broken_res.get("broken_date", target_broken))
+                broken_res["turn_adjustment"] = adj_val
+                broken_res["turn_adjustment_points"] = adj_val
+                broken_res["turns_spanned"] = max(spanned_cnt, len(spanned_turns)) if abs(adj_val) > 0 else spanned_cnt
+                broken_res["mode"] = schedule_mode
+        elif not df_ladder.empty:
+            match_rows = df_ladder[df_ladder["date"] == target_broken]
+            if match_rows.empty:
+                match_rows = df_ladder.tail(1)
+            row_b = match_rows.iloc[0]
+            fwd_pts_b = float(row_b["forward_points"])
+            broken_res = {
+                "broken_date": str(row_b["date"]),
+                "broken_points": fwd_pts_b,
+                "broken_outright": float(row_b["outright"]),
+                "naive_points": fwd_pts_b - cum_turn_adj_pts,
+                "turn_adjustment": cum_turn_adj_pts,
+                "turn_adjustment_points": cum_turn_adj_pts,
+                "turns_spanned": len(spanned_turns),
+                "turns_applied": spanned_turns,
+                "mode": schedule_mode,
+            }
+
         fig_turns = go.Figure()
-        if resolved_turns:
-            labels = [f"{tr['signature']} ({tr['turn_start']})" for tr in resolved_turns]
-            active_bps = [float(tr["jump_rate_bps"]) for tr in resolved_turns]
-            pred_bps = [float(tr.get("predicted_rate_bps", tr["jump_rate_bps"])) for tr in resolved_turns]
-            err_plus = [max(0.0, float(tr.get("max_bps", b)) - b) for tr, b in zip(resolved_turns, pred_bps)]
-            err_minus = [max(0.0, b - float(tr.get("min_bps", b))) for tr, b in zip(resolved_turns, pred_bps)]
-
+        if not df_turns.empty:
+            colors = [
+                "#00c853" if float(v) >= 0 else "#ff1744"
+                for v in df_turns["Jump (bps)"]
+            ]
             fig_turns.add_trace(
                 go.Bar(
-                    x=labels,
-                    y=active_bps,
-                    name="Active Turn Rate (bps)",
-                    marker_color=["#00c853" if v >= 0 else "#ff1744" for v in active_bps],
-                )
-            )
-            fig_turns.add_trace(
-                go.Scatter(
-                    x=labels,
-                    y=pred_bps,
-                    mode="markers",
-                    name="Predicted Rate & Band (bps)",
-                    marker=dict(color="#00d2ff", size=10, symbol="diamond"),
-                    error_y=dict(
-                        type="data",
-                        symmetric=False,
-                        array=err_plus,
-                        arrayminus=err_minus,
-                        visible=True,
-                        color="#00d2ff",
-                    ),
+                    x=[f"{r['Turn Start']} ({r['Signature']})" for _, r in df_turns.iterrows()],
+                    y=df_turns["Jump (bps)"],
+                    marker_color=colors,
+                    text=[f"{float(v):+.1f} bps" for v in df_turns["Jump (bps)"]],
+                    textposition="outside",
                 )
             )
         fig_turns.update_layout(
-            title=dict(text=f"{pair} Upcoming Turn Jump Rates (bps) & Band", y=0.97, x=0.01, xanchor="left"),
-            yaxis_title="Annualized Jump Rate (bps)",
-            height=430,
-            margin=dict(t=85, b=95, l=55, r=25),
+            title=f"{clean_pair} Expected Calendar Turn Premiums (Annualized bps)",
+            xaxis_title="Turn Window",
+            yaxis_title="Turn Jump (bps)",
+            height=340,
             template="plotly_white",
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0, font=dict(size=10)),
         )
+        fig_turns.add_hline(y=0, line_dash="dot", line_color="grey")
 
         return {
             "success": True,
-            "pair": pair,
-            "spot": spot_val,
-            "val_date": str(spot_dt),
+            "pair": clean_pair,
+            "spot": spot,
+            "val_date": str(v_dt),
+            "data_source": data_source,
+            "schedule_mode": schedule_mode,
+            "turn_count": len(df_turns),
+            "analog_count": len(df_analogs),
             "df_turns": df_turns,
             "df_analogs": df_analogs,
-            "df_ladder": ladder_res["df_ladder"],
-            "fig_ladder": ladder_res["fig_ladder"],
+            "df_ladder": df_ladder,
+            "fig_ladder": fig_ladder,
             "fig_turns": fig_turns,
             "broken_res": broken_res,
-            "turns_resolved": resolved_turns,
+        }
+
+    @staticmethod
+    def _compute_realized_roll_windows(
+        pair: str,
+        target_series: pd.Series,
+        roll_series: pd.Series,
+        spot_val: float,
+        target_tenor: str,
+    ) -> tuple[pd.DataFrame, dt.date | None]:
+        """Compare quoted target-tenor points vs full-window compounded roll-tenor points."""
+        import re as _re
+        from pandas.tseries.offsets import BDay
+
+        s_tgt = pd.to_numeric(target_series, errors="coerce").dropna().sort_index()
+        s_roll = pd.to_numeric(roll_series, errors="coerce").dropna().sort_index()
+        if s_tgt.empty or s_roll.empty:
+            return pd.DataFrame(), None
+
+        tgt_df = s_tgt.to_frame(name="quoted_pts")
+        tgt_df.index = pd.to_datetime(tgt_df.index)
+        tgt_df["spot_date"] = pd.to_datetime((tgt_df.index + BDay(2)).date)
+
+        match = _re.match(r"(\d+)([WMY])", str(target_tenor).upper().strip())
+
+        def _add_t(d: pd.Timestamp) -> pd.Timestamp:
+            if not match:
+                return d + BDay(1)
+            val, unit = int(match.group(1)), match.group(2)
+            if unit == "W":
+                nd = d + pd.Timedelta(days=val * 7)
+            elif unit == "M":
+                nd = d + pd.DateOffset(months=val)
+            else:
+                nd = d + pd.DateOffset(years=val)
+            if nd.weekday() >= 5:
+                nd = nd + BDay(1)
+            return nd
+
+        tgt_df["period_end"] = pd.to_datetime(tgt_df["spot_date"].apply(_add_t).dt.date)
+        tgt_df["actual_days"] = (tgt_df["period_end"] - tgt_df["spot_date"]).dt.days
+        tgt_df = tgt_df[tgt_df["actual_days"] > 0]
+
+        roll_df = s_roll.to_frame(name="roll_pts")
+        roll_df.index = pd.to_datetime(roll_df.index)
+        roll_df["tom_date"] = pd.to_datetime((roll_df.index + BDay(1)).date)
+        roll_df = roll_df.sort_index().drop_duplicates(subset=["tom_date"], keep="first").sort_values("tom_date")
+        roll_df["cum_pts"] = roll_df["roll_pts"].cumsum()
+        roll_df["cum_rolls"] = 1
+        roll_df["cum_rolls"] = roll_df["cum_rolls"].cumsum()
+
+        spot_match = pd.merge_asof(
+            tgt_df[["spot_date"]].sort_values("spot_date"),
+            roll_df[["tom_date", "cum_pts", "cum_rolls"]],
+            left_on="spot_date",
+            right_on="tom_date",
+            direction="backward",
+            allow_exact_matches=False,
+        ).fillna(0)
+        end_match = pd.merge_asof(
+            tgt_df[["period_end"]].sort_values("period_end"),
+            roll_df[["tom_date", "cum_pts", "cum_rolls"]],
+            left_on="period_end",
+            right_on="tom_date",
+            direction="backward",
+            allow_exact_matches=False,
+        ).fillna(0)
+
+        tgt_df = tgt_df.reset_index()
+        tgt_df = tgt_df.rename(columns={tgt_df.columns[0]: "Entry Date"})
+        spot_match = spot_match.rename(columns={"cum_pts": "start_pts", "cum_rolls": "start_rolls"}).drop_duplicates("spot_date")
+        end_match = end_match.rename(columns={"cum_pts": "end_pts", "cum_rolls": "end_rolls"}).drop_duplicates("period_end")
+
+        tgt_df = tgt_df.merge(spot_match[["spot_date", "start_pts", "start_rolls"]], on="spot_date", how="left")
+        tgt_df = tgt_df.merge(end_match[["period_end", "end_pts", "end_rolls"]], on="period_end", how="left")
+
+        tgt_df["Realized Pts"] = tgt_df["end_pts"] - tgt_df["start_pts"]
+        tgt_df["N Roll Obs"] = tgt_df["end_rolls"] - tgt_df["start_rolls"]
+        tgt_df = tgt_df[tgt_df["N Roll Obs"] > 0].copy()
+        if tgt_df.empty:
+            return pd.DataFrame(), None
+
+        scale = FXForwardPricer.pip_scale(pair)
+        max_tom = roll_df["tom_date"].max()
+        expected_rolls = (tgt_df["actual_days"] * (5.0 / 7.0)).clip(lower=1.0)
+        coverage = tgt_df["N Roll Obs"] / expected_rolls
+        tgt_df["Roll Coverage (%)"] = (coverage * 100.0).clip(upper=150.0).round(1)
+        tgt_df["Is Complete"] = (tgt_df["period_end"] <= max_tom) & (coverage >= 0.65)
+        tgt_df["Quoted Pts"] = tgt_df["quoted_pts"]
+        tgt_df["Quoted Prem (%)"] = (tgt_df["Quoted Pts"] / scale / spot_val) * (360.0 / tgt_df["actual_days"]) * 100.0
+        tgt_df["Realized Prem (%)"] = (tgt_df["Realized Pts"] / scale / spot_val) * (360.0 / tgt_df["actual_days"]) * 100.0
+        tgt_df["Diff (bps)"] = (tgt_df["Realized Prem (%)"] - tgt_df["Quoted Prem (%)"]).round(4) * 100.0
+        tgt_df["Roll Adv (pts)"] = (tgt_df["Quoted Pts"] - tgt_df["Realized Pts"]).round(4)
+
+        out = tgt_df[[
+            "Entry Date", "spot_date", "period_end", "actual_days", "N Roll Obs",
+            "Roll Coverage (%)", "Is Complete", "Quoted Pts", "Quoted Prem (%)",
+            "Realized Pts", "Realized Prem (%)", "Diff (bps)", "Roll Adv (pts)",
+        ]].rename(columns={"spot_date": "Spot Date", "period_end": "Maturity Date", "actual_days": "Days"})
+        return out.set_index("Entry Date").sort_index(), max_tom.date()
+
+    @staticmethod
+    def _supplement_pillar_df_from_fx_forwards(
+        conn: Any,
+        clean_pair: str,
+        start_dt: dt.date,
+        end_dt: dt.date,
+        scale: float,
+        spot_s: pd.Series,
+        pillar_wide: pd.DataFrame,
+    ) -> tuple[pd.Series, pd.DataFrame]:
+        from sqlalchemy import text
+
+        fx_rows = conn.execute(
+            text(
+                "SELECT quote_date, tenor, fwd_points, outright FROM fx_forwards "
+                "WHERE pair = :pair AND quote_date BETWEEN :start_dt AND :end_dt ORDER BY quote_date ASC"
+            ),
+            {"pair": clean_pair, "start_dt": start_dt, "end_dt": end_dt},
+        ).fetchall()
+        if not fx_rows:
+            fx_rows = conn.execute(
+                text("SELECT quote_date, tenor, fwd_points, outright FROM fx_forwards WHERE pair = :pair ORDER BY quote_date DESC LIMIT 2000"),
+                {"pair": clean_pair},
+            ).fetchall()
+        if not fx_rows:
+            return spot_s, pillar_wide
+        df_fx = pd.DataFrame(fx_rows, columns=["quote_date", "tenor", "fwd_points", "outright"])
+        df_fx["fwd_points"] = pd.to_numeric(df_fx["fwd_points"], errors="coerce")
+        df_fx["outright"] = pd.to_numeric(df_fx["outright"], errors="coerce")
+        df_fx = df_fx.dropna(subset=["fwd_points", "outright"])
+        if df_fx.empty:
+            return spot_s, pillar_wide
+        df_fx["quote_date"] = pd.to_datetime(df_fx["quote_date"])
+        df_fx["pips"] = df_fx["fwd_points"] * scale
+        df_fx["spot_implied"] = df_fx["outright"] - df_fx["fwd_points"]
+        fx_wide = df_fx.pivot_table(index="quote_date", columns="tenor", values="pips", aggfunc="last").sort_index()
+        if spot_s.empty:
+            spot_s = df_fx.groupby("quote_date")["spot_implied"].median().sort_index()
+        for t in fx_wide.columns:
+            if t not in pillar_wide.columns or len(fx_wide[t].dropna()) > len(pillar_wide[t].dropna()):
+                pillar_wide[t] = fx_wide[t]
+        return spot_s, pillar_wide.sort_index()
+
+    @staticmethod
+    def _extract_series_from_wide(
+        wide_dp: pd.DataFrame, spot_sym: str, roll_syms: list[str],
+        tenors: tuple[str, ...], pillar_syms: dict[str, list[str]],
+    ) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
+        spot_s, tn_s, pillar_wide = pd.Series(dtype=float), pd.Series(dtype=float), pd.DataFrame()
+        if wide_dp.empty:
+            return spot_s, tn_s, pillar_wide
+        wide_dp = wide_dp.copy()
+        wide_dp.index = pd.to_datetime(wide_dp.index)
+        wide_dp = wide_dp.sort_index()
+        if spot_sym in wide_dp.columns:
+            spot_s = pd.to_numeric(wide_dp[spot_sym], errors="coerce").dropna()
+        tn_s = next((pd.to_numeric(wide_dp[r], errors="coerce").dropna() for r in roll_syms if r in wide_dp.columns and not wide_dp[r].dropna().empty), tn_s)
+        p_cols = {t: pd.to_numeric(wide_dp[c], errors="coerce").dropna() for t in tenors for c in pillar_syms[t] if c in wide_dp.columns and not wide_dp[c].dropna().empty}
+        if p_cols:
+            pillar_wide = pd.DataFrame(p_cols).sort_index()
+        return spot_s, tn_s, pillar_wide
+
+    def _load_pair_pillar_history(
+        self,
+        pair: str,
+        lookback_days: int = 365,
+        roll_tenor: str = "TN",
+    ) -> dict[str, Any]:
+        """Load historical spot, multi-tenor forward pillars, and optional short-tenor rolls via UnifiedDAO."""
+        from sqlalchemy import text
+        from src.data import dao
+        from src.strategies.fwdscanner import FWD_TICKER_PREFIX
+        from src.strategies.turn_detector import _clean_pair_code
+
+        clean_pair = _clean_pair_code(pair)
+        prefix = FWD_TICKER_PREFIX.get(clean_pair, clean_pair[3:6] if len(clean_pair) >= 6 else clean_pair)
+        end_dt = dt.date.today()
+        start_dt = end_dt - dt.timedelta(days=max(90, int(lookback_days) + 90))
+        scale = FXForwardPricer.pip_scale(clean_pair)
+        tenors = ("1W", "2W", "1M", "2M", "3M", "6M", "12M")
+        pillar_syms = {t: [f"{prefix}{t} Curncy", f"{prefix}+{t} Curncy"] for t in tenors}
+        roll_syms = [f"{prefix}{roll_tenor} Curncy", f"{prefix}+{roll_tenor} Curncy"]
+        spot_sym = f"{clean_pair} Curncy"
+        all_syms = sorted({spot_sym, *roll_syms, *(sym for cands in pillar_syms.values() for sym in cands)})
+        close_cut_source = "daily_close_proxy"
+        asia_close_warning: str | None = (
+            "Canonical DB stores generic daily close_price snapshots without an explicit "
+            "Asia-close session cut tag (BGNT/CMPT/TKY); metrics reflect daily close proxy."
+        )
+        spot_s, tn_s, pillar_wide = pd.Series(dtype=float), pd.Series(dtype=float), pd.DataFrame()
+        try:
+            res = dao.market.ensure_history(tuple(all_syms), start=start_dt, end=end_dt, fields=("close_price",), allow_ingest=True, fresh_as_of=end_dt)
+            wide_dp = res.data if getattr(res, "data", None) is not None else pd.DataFrame()
+            spot_s, tn_s, pillar_wide = self._extract_series_from_wide(wide_dp, spot_sym, roll_syms, tenors, pillar_syms)
+            if not {"1W", "1M", "3M"}.issubset(pillar_wide.columns):
+                eng = dao._get_components().query._canonical_store.engine
+                with eng.connect() as conn:
+                    try:
+                        asia_cut_cnt = conn.execute(text("SELECT COUNT(*) FROM daily_prices WHERE symbol REGEXP :pat AND symbol REGEXP '(BGNT|CMPT|TKY|T150)'"), {"pat": f"^({prefix}|{clean_pair})"}).scalar() or 0
+                        if int(asia_cut_cnt) > 0:
+                            close_cut_source, asia_close_warning = "explicit_asia_close", None
+                    except Exception:
+                        pass
+                    spot_s, pillar_wide = self._supplement_pillar_df_from_fx_forwards(conn, clean_pair, start_dt, end_dt, scale, spot_s, pillar_wide)
+        except Exception as exc:
+            logger.warning("Failed loading canonical pillar history for %s: %s", clean_pair, exc)
+        return {
+            "close_cut_source": close_cut_source, "asia_close_warning": asia_close_warning,
+            "spot_series": spot_s, "tn_series": tn_s, "pillar_df": pillar_wide,
+        }
+
+    def evaluate_asia_close_realized_points(
+        self,
+        pair: str,
+        lookback_days: int = 365,
+        target_tenor: str = "1M",
+        roll_tenor: str = "TN",
+        close_cut: str = "ASIA_CLOSE",
+        asia_close_tn_series: pd.Series | None = None,
+        asia_close_pillar_df: pd.DataFrame | None = None,
+        spot_series: pd.Series | None = None,
+        turn_profile: str | None = None,
+    ) -> dict[str, Any]:
+        """
+        Evaluate turn-adjusted FX forward curves against realized points for Asian currencies:
+          1. Out-of-sample turn-jump prediction accuracy vs. realized TN/ON/SN excess turn points.
+          2. Full-window realized rolled short-tenor points vs. quoted outright tenor points.
+          3. Leave-one-tenor-out mid-tenor curve interpolation error (turn-adjusted vs naive linear).
+        """
+        from src.pricing.turn_predictor import TurnPredictor
+        from src.strategies.turn_detector import (
+            _clean_pair_code,
+            get_standard_pillar_dates,
+            get_turns_in_interval,
+        )
+
+        clean_pair = _clean_pair_code(pair)
+        db_bundle = self._load_pair_pillar_history(
+            clean_pair, lookback_days=lookback_days, roll_tenor=roll_tenor
+        )
+
+        has_explicit_caller = asia_close_tn_series is not None or asia_close_pillar_df is not None
+        close_cut_source = "explicit_asia_close" if has_explicit_caller else db_bundle["close_cut_source"]
+        asia_close_warning = None if has_explicit_caller else db_bundle["asia_close_warning"]
+
+        spot_s = spot_series if spot_series is not None else db_bundle["spot_series"]
+        tn_s = asia_close_tn_series if asia_close_tn_series is not None else db_bundle["tn_series"]
+        pillar_df = asia_close_pillar_df if asia_close_pillar_df is not None else db_bundle["pillar_df"]
+
+        latest_spot = float(pd.to_numeric(spot_s, errors="coerce").dropna().iloc[-1]) if spot_s is not None and not spot_s.dropna().empty else 1.0
+
+        # ── Metric 1: Out-of-sample Turn-Jump Attribution ───────────────
+        turn_eval_rows: list[dict[str, Any]] = []
+        turn_mae_pts = None
+        turn_mae_bps = None
+        turn_hit_rate = None
+
+        if tn_s is not None and not tn_s.dropna().empty:
+            ref_end = pd.to_datetime(tn_s.index).max().date() + dt.timedelta(days=5)
+            all_analogs = TurnPredictor.measure_historical_turns(
+                pair=clean_pair,
+                hist_tn=tn_s,
+                hist_spot=spot_s,
+                lookback_years=max(2, int(lookback_days / 365) + 1),
+                ref_date=ref_end,
+            )
+            all_analogs_sorted = sorted(all_analogs, key=lambda x: x["turn_start"])
+            for idx_a, analog in enumerate(all_analogs_sorted):
+                prior_analogs = [
+                    a for a in all_analogs_sorted[:idx_a]
+                    if a["turn_start"] < analog["turn_start"]
+                ]
+                pred = TurnPredictor.predict_turn(
+                    pair=clean_pair,
+                    turn=analog,
+                    spot=float(analog.get("spot") or latest_spot),
+                    historical_turns=prior_analogs,
+                    ref_date=analog["turn_start"],
+                )
+                pred_pts = float(pred["jump_points"])
+                real_pts = float(analog["jump_points"])
+                pred_bps = float(pred["jump_rate_bps"])
+                real_bps = float(analog["jump_rate_bps"])
+                same_dir = (pred_bps == 0 and real_bps == 0) or (pred_bps * real_bps > 0)
+                turn_eval_rows.append({
+                    "turn_date": analog["turn_date"],
+                    "turn_start": analog["turn_start"],
+                    "turn_type": analog["turn_type"],
+                    "signature": analog["signature"],
+                    "pred_source": pred["source"],
+                    "prior_obs": pred["n_obs"],
+                    "predicted_pts": round(pred_pts, 4),
+                    "realized_pts": round(real_pts, 4),
+                    "error_pts": round(pred_pts - real_pts, 4),
+                    "abs_error_pts": round(abs(pred_pts - real_pts), 4),
+                    "predicted_bps": round(pred_bps, 2),
+                    "realized_bps": round(real_bps, 2),
+                    "error_bps": round(pred_bps - real_bps, 2),
+                    "abs_error_bps": round(abs(pred_bps - real_bps), 2),
+                    "direction_hit": bool(same_dir),
+                })
+            if turn_eval_rows:
+                df_te = pd.DataFrame(turn_eval_rows)
+                turn_mae_pts = round(float(df_te["abs_error_pts"].mean()), 4)
+                turn_mae_bps = round(float(df_te["abs_error_bps"].mean()), 2)
+                turn_hit_rate = round(float(df_te["direction_hit"].mean() * 100.0), 1)
+        turn_eval_df = pd.DataFrame(turn_eval_rows)
+
+        # ── Metric 2: Realized Roll Windows vs Quoted Outright ──────────
+        roll_df = pd.DataFrame()
+        last_roll_date = None
+        if tn_s is not None and not tn_s.dropna().empty and not pillar_df.empty and target_tenor in pillar_df.columns:
+            roll_df, last_roll_date = self._compute_realized_roll_windows(
+                pair=clean_pair,
+                target_series=pillar_df[target_tenor],
+                roll_series=tn_s,
+                spot_val=latest_spot,
+                target_tenor=target_tenor,
+            )
+            if not roll_df.empty:
+                roll_df = roll_df[roll_df["Is Complete"]].copy()
+                if not roll_df.empty:
+                    roll_df["straddles_turn"] = [
+                        bool(get_turns_in_interval(pd.Timestamp(sd).date(), pd.Timestamp(md).date(), pair=clean_pair, turn_profile=turn_profile))
+                        for sd, md in zip(roll_df["Spot Date"], roll_df["Maturity Date"])
+                    ]
+
+        roll_summary: dict[str, Any] = {
+            "n_complete_windows": int(len(roll_df)),
+            "last_roll_date": str(last_roll_date) if last_roll_date else None,
+            "mae_pts": None,
+            "mean_diff_bps": None,
+            "mean_roll_adv_pts": None,
+            "turn_window_mae_pts": None,
+            "non_turn_window_mae_pts": None,
+        }
+        if not roll_df.empty:
+            roll_summary["mae_pts"] = round(float((roll_df["Quoted Pts"] - roll_df["Realized Pts"]).abs().mean()), 4)
+            roll_summary["mean_diff_bps"] = round(float(roll_df["Diff (bps)"].mean()), 2)
+            roll_summary["mean_roll_adv_pts"] = round(float(roll_df["Roll Adv (pts)"].mean()), 4)
+            turn_sub = roll_df[roll_df["straddles_turn"]]
+            nonturn_sub = roll_df[~roll_df["straddles_turn"]]
+            if not turn_sub.empty:
+                roll_summary["turn_window_mae_pts"] = round(
+                    float((turn_sub["Quoted Pts"] - turn_sub["Realized Pts"]).abs().mean()), 4
+                )
+            if not nonturn_sub.empty:
+                roll_summary["non_turn_window_mae_pts"] = round(
+                    float((nonturn_sub["Quoted Pts"] - nonturn_sub["Realized Pts"]).abs().mean()), 4
+                )
+
+        # ── Metric 3: Leave-One-Tenor-Out Curve Evaluation ──────────────
+        curve_rows: list[dict[str, Any]] = []
+        triple = None
+        for cand_triple in (("1W", "1M", "3M"), ("1M", "2M", "3M"), ("1M", "3M", "6M"), ("3M", "6M", "12M")):
+            if all(t in pillar_df.columns for t in cand_triple):
+                sub = pillar_df[list(cand_triple)].dropna()
+                if not sub.empty:
+                    triple = cand_triple
+                    break
+
+        if triple is not None:
+            t_near, t_mid, t_far = triple
+            sub_df = pillar_df[[t_near, t_mid, t_far]].dropna().sort_index()
+            if len(sub_df) > 260:
+                sub_df = sub_df.tail(260)
+
+            prior_analog_pool: list[dict[str, Any]] = []
+            if tn_s is not None and not tn_s.dropna().empty:
+                prior_analog_pool = sorted(
+                    TurnPredictor.measure_historical_turns(
+                        pair=clean_pair,
+                        hist_tn=tn_s,
+                        hist_spot=spot_s,
+                        lookback_years=max(2, int(lookback_days / 365) + 1),
+                    ),
+                    key=lambda x: x["turn_start"],
+                )
+
+            for ts, row in sub_df.iterrows():
+                t_dt = pd.Timestamp(ts).date()
+                p_dates = get_standard_pillar_dates(t_dt, clean_pair, tenors=[t_near, t_mid, t_far])
+                d_near, d_mid, d_far = p_dates[t_near], p_dates[t_mid], p_dates[t_far]
+                if not (d_near < d_mid < d_far):
+                    continue
+
+                obs_spot = latest_spot
+                if spot_s is not None and not spot_s.empty:
+                    if ts in spot_s.index and pd.notna(spot_s.loc[ts]):
+                        obs_spot = float(spot_s.loc[ts])
+                    else:
+                        prior_s = spot_s.loc[:ts].dropna()
+                        if not prior_s.empty:
+                            obs_spot = float(prior_s.iloc[-1])
+
+                strictly_prior = [a for a in prior_analog_pool if a["turn_start"] < t_dt]
+                raw_turns_in = get_turns_in_interval(
+                    d_near, d_far, pair=clean_pair, turn_profile=turn_profile
+                )
+                turns_in = [
+                    TurnPredictor.predict_turn(
+                        pair=clean_pair,
+                        turn=tr,
+                        spot=obs_spot,
+                        historical_turns=strictly_prior,
+                        ref_date=t_dt,
+                    )
+                    for tr in raw_turns_in
+                ]
+
+                interp = FXForwardPricer.interpolate_broken_date_points(
+                    broken_date=d_mid,
+                    near_pillar_date=d_near,
+                    far_pillar_date=d_far,
+                    near_points=float(row[t_near]),
+                    far_points=float(row[t_far]),
+                    spot=obs_spot,
+                    pair=clean_pair,
+                    turns=turns_in,
+                )
+                actual_mid = float(row[t_mid])
+                turn_pred = float(interp["broken_points"])
+                naive_pred = float(interp["naive_points"])
+                curve_rows.append({
+                    "trade_date": t_dt,
+                    "bracket": f"{t_near}/{t_mid}/{t_far}",
+                    "actual_mid_pts": round(actual_mid, 4),
+                    "turn_adj_pts": round(turn_pred, 4),
+                    "naive_pts": round(naive_pred, 4),
+                    "turn_abs_err": round(abs(turn_pred - actual_mid), 4),
+                    "naive_abs_err": round(abs(naive_pred - actual_mid), 4),
+                    "turns_straddling": len(interp.get("turns_straddling", [])),
+                })
+
+        curve_eval_df = pd.DataFrame(curve_rows)
+        curve_summary: dict[str, Any] = {
+            "bracket": f"{triple[0]}/{triple[1]}/{triple[2]}" if triple else None,
+            "n_obs": int(len(curve_eval_df)),
+            "n_turn_windows": int((curve_eval_df["turns_straddling"] > 0).sum()) if not curve_eval_df.empty else 0,
+            "turn_adj_mae_pts": None,
+            "naive_mae_pts": None,
+            "turn_window_turn_adj_mae_pts": None,
+            "turn_window_naive_mae_pts": None,
+            "improvement_pts": None,
+        }
+        if not curve_eval_df.empty:
+            t_mae = float(curve_eval_df["turn_abs_err"].mean())
+            n_mae = float(curve_eval_df["naive_abs_err"].mean())
+            curve_summary["turn_adj_mae_pts"] = round(t_mae, 4)
+            curve_summary["naive_mae_pts"] = round(n_mae, 4)
+            curve_summary["improvement_pts"] = round(n_mae - t_mae, 4)
+            t_only = curve_eval_df[curve_eval_df["turns_straddling"] > 0]
+            if not t_only.empty:
+                curve_summary["turn_window_turn_adj_mae_pts"] = round(float(t_only["turn_abs_err"].mean()), 4)
+                curve_summary["turn_window_naive_mae_pts"] = round(float(t_only["naive_abs_err"].mean()), 4)
+
+        return {
+            "success": True,
+            "pair": clean_pair,
+            "close_cut": close_cut,
+            "close_cut_source": close_cut_source,
+            "asia_close_warning": asia_close_warning,
+            "spot": latest_spot,
+            "pip_scale": FXForwardPricer.pip_scale(clean_pair),
+            "turn_eval_df": turn_eval_df,
+            "turn_mae_pts": turn_mae_pts,
+            "turn_mae_bps": turn_mae_bps,
+            "turn_hit_rate": turn_hit_rate,
+            "n_turn_analogs_evaluated": len(turn_eval_df),
+            "roll_eval_df": roll_df,
+            "roll_summary": roll_summary,
+            "curve_eval_df": curve_eval_df,
+            "curve_summary": curve_summary,
+        }
+
+    def evaluate_asia_close_panel(
+        self,
+        pairs: list[str] | tuple[str, ...] | None = None,
+        lookback_days: int = 365,
+        target_tenor: str = "1M",
+        roll_tenor: str = "TN",
+        turn_profile: str | None = None,
+    ) -> pd.DataFrame:
+        """Run Asia-close realized-points evaluation across all Asian FX pairs and summarize in a table."""
+        target_pairs = list(pairs) if pairs is not None else list(self._DEFAULT_ASIA_PAIRS)
+        summary_rows: list[dict[str, Any]] = []
+        for pair in target_pairs:
+            res = self.evaluate_asia_close_realized_points(
+                pair=pair,
+                lookback_days=lookback_days,
+                target_tenor=target_tenor,
+                roll_tenor=roll_tenor,
+                turn_profile=turn_profile,
+            )
+            cs = res.get("curve_summary", {})
+            rs = res.get("roll_summary", {})
+            summary_rows.append({
+                "Pair": res["pair"],
+                "Spot": round(float(res["spot"]), 4),
+                "Pip Scale": res["pip_scale"],
+                "Cut Source": res["close_cut_source"],
+                "Turn Analogs": res["n_turn_analogs_evaluated"],
+                "Turn MAE (pts)": res["turn_mae_pts"],
+                "Turn MAE (bps)": res["turn_mae_bps"],
+                "Turn Hit (%)": res["turn_hit_rate"],
+                "Roll Windows": rs.get("n_complete_windows", 0),
+                "Roll Mean Diff (bps)": rs.get("mean_diff_bps"),
+                "Curve Bracket": cs.get("bracket"),
+                "Curve Obs": cs.get("n_obs", 0),
+                "Turn-Window Obs": cs.get("n_turn_windows", 0),
+                "Turn-Adj MAE (pts)": cs.get("turn_adj_mae_pts"),
+                "Naive MAE (pts)": cs.get("naive_mae_pts"),
+                "TurnWin Turn MAE": cs.get("turn_window_turn_adj_mae_pts"),
+                "TurnWin Naive MAE": cs.get("turn_window_naive_mae_pts"),
+                "Improvement (pts)": cs.get("improvement_pts"),
+            })
+        return pd.DataFrame(summary_rows)
+
+    def get_turn_validity_and_evolution(
+        self,
+        pair: str,
+        signature: str | None = None,
+        turn_date: dt.date | str | None = None,
+        lookback_years: int = 5,
+        turn_profile: str | None = "core",
+    ) -> dict[str, Any]:
+        """
+        Compute historical special-vs-neighboring-date turn validity statistics and
+        1M -> 1W -> daily -> S/N -> T/N -> O/N countdown evolution with Plotly charts.
+        """
+        from src.pricing.turn_predictor import TurnPredictor
+
+        val_res = TurnPredictor.validate_historical_turns(
+            pair=pair,
+            lookback_years=lookback_years,
+            turn_profile=turn_profile,
+        )
+        evo_res = TurnPredictor.track_turn_evolution(
+            pair=pair,
+            signature=signature,
+            turn_date=turn_date,
+            lookback_years=lookback_years,
+            turn_profile=turn_profile,
+        )
+        disc_res = TurnPredictor.discover_empirical_turns(
+            pair=pair,
+            lookback_years=lookback_years,
+        )
+
+        clean_pair = val_res["pair"]
+        tn_val_df = val_res["tn_validity_df"]
+        tenor_val_df = val_res["tenor_validity_df"]
+        daily_evo_df = evo_res["daily_evolution_df"]
+        checkpoints_df = evo_res["checkpoints_df"]
+        sig_evo_df = evo_res["signature_evolution_df"]
+
+        # Figure 1: Empirical Turn Validity by Signature
+        fig_validity = go.Figure()
+        plot_df = tn_val_df if not tn_val_df.empty else tenor_val_df
+        if not plot_df.empty:
+            status_color = {
+                "VALID_SIGNIFICANT": "#00c853",
+                "DIRECTIONAL": "#ffa000",
+                "WEAK_OR_NOISE": "#78909c",
+            }
+            colors = [status_color.get(str(s), "#78909c") for s in plot_df["validity_status"]]
+            x_labels = (
+                [f"{r['signature']} (N={r['n_obs']})" for _, r in plot_df.iterrows()]
+                if "horizon" not in plot_df.columns
+                else [f"{r['horizon']}:{r['signature']} (N={r['n_obs']})" for _, r in plot_df.iterrows()]
+            )
+            fig_validity.add_trace(
+                go.Bar(
+                    x=x_labels,
+                    y=plot_df["median_bps"],
+                    marker_color=colors,
+                    text=[
+                        f"{float(r['median_bps']):+.1f}bps (t={float(r['t_stat']):+.1f}, z={float(r['median_event_z']):+.1f})"
+                        for _, r in plot_df.iterrows()
+                    ],
+                    textposition="outside",
+                )
+            )
+        fig_validity.update_layout(
+            title=f"{clean_pair} Empirical Turn Validity (Special Date vs. Neighboring Baseline)",
+            xaxis_title="Turn Signature",
+            yaxis_title="Median Excess Jump (bps)",
+            height=360,
+            template="plotly_white",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+        )
+        fig_validity.add_hline(y=0, line_dash="dot", line_color="grey")
+
+        # Figure 2: Countdown Evolution (1M -> 1W -> Daily -> S/N -> Realized T/N) in pts (primary) & bps (secondary)
+        fig_evolution = make_subplots(specs=[[{"secondary_y": True}]])
+        if not sig_evo_df.empty:
+            plot_sig = signature
+            if not plot_sig:
+                # Choose most informative structural signature in data
+                for pref in ("Year-End", "CN-Golden-Week", "Lunar-New-Year", "JP-Fiscal-Half-Year", "Quarter-End-Q3"):
+                    if pref in set(sig_evo_df["signature"]):
+                        plot_sig = pref
+                        break
+                if not plot_sig:
+                    plot_sig = str(sig_evo_df["signature"].iloc[0])
+
+            sub_sig = sig_evo_df[sig_evo_df["signature"] == plot_sig].sort_values("bdays_to_turn")
+            act_sub = sub_sig[sub_sig["median_active_bps"].notna()] if "median_active_bps" in sub_sig.columns else pd.DataFrame()
+            m1_sub = sub_sig[sub_sig["median_1m_pts"].notna()] if "median_1m_pts" in sub_sig.columns else pd.DataFrame()
+            w1_sub = sub_sig[sub_sig["median_1w_pts"].notna()] if "median_1w_pts" in sub_sig.columns else pd.DataFrame()
+            sn_sub = sub_sig[sub_sig["median_sn_pts"].notna()] if "median_sn_pts" in sub_sig.columns else pd.DataFrame()
+            tn_sub = sub_sig[sub_sig["median_tn_pts"].notna()] if "median_tn_pts" in sub_sig.columns else pd.DataFrame()
+
+            if not m1_sub.empty:
+                fig_evolution.add_trace(
+                    go.Scatter(
+                        x=m1_sub["bdays_to_turn"],
+                        y=m1_sub["median_1m_pts"],
+                        mode="lines+markers",
+                        name="1M Implied Turn (pts)",
+                        line=dict(color="#00d2ff", width=2.2),
+                    ),
+                    secondary_y=False,
+                )
+            if not w1_sub.empty:
+                fig_evolution.add_trace(
+                    go.Scatter(
+                        x=w1_sub["bdays_to_turn"],
+                        y=w1_sub["median_1w_pts"],
+                        mode="lines+markers",
+                        name="1W Implied Turn (pts)",
+                        line=dict(color="#ffa000", width=2.5),
+                    ),
+                    secondary_y=False,
+                )
+            if not sn_sub.empty:
+                fig_evolution.add_trace(
+                    go.Scatter(
+                        x=sn_sub["bdays_to_turn"],
+                        y=sn_sub["median_sn_pts"],
+                        mode="markers",
+                        name="Realized S/N Turn (pts)",
+                        marker=dict(color="#ab47bc", size=10, symbol="triangle-up"),
+                    ),
+                    secondary_y=False,
+                )
+            if not tn_sub.empty:
+                fig_evolution.add_trace(
+                    go.Scatter(
+                        x=tn_sub["bdays_to_turn"],
+                        y=tn_sub["median_tn_pts"],
+                        mode="markers",
+                        name="Realized T/N Turn (pts)",
+                        marker=dict(color="#ff1744", size=11, symbol="diamond"),
+                    ),
+                    secondary_y=False,
+                )
+            if not act_sub.empty:
+                fig_evolution.add_trace(
+                    go.Scatter(
+                        x=act_sub["bdays_to_turn"],
+                        y=act_sub["median_active_bps"],
+                        mode="lines",
+                        name="Active Turn Rate (bps ann.)",
+                        line=dict(color="#78909c", width=1.6, dash="dash"),
+                    ),
+                    secondary_y=True,
+                )
+
+            fig_evolution.update_layout(
+                title=f"{clean_pair} {plot_sig} Pricing Evolution (1M → 1W → S/N → T/N)",
+                xaxis_title="Business Days to T/N Crossing (0 = Cash Turn Date)",
+                height=380,
+                template="plotly_white",
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+            )
+            fig_evolution.update_yaxes(title_text="Turn Price (pips / pts)", secondary_y=False)
+            fig_evolution.update_yaxes(title_text="Annualized Turn Rate (bps over accrual_days)", secondary_y=True, showgrid=False)
+            fig_evolution.add_vline(x=0, line_dash="dash", line_color="#ff1744")
+            fig_evolution.add_hline(y=0, line_dash="dot", line_color="grey")
+
+        return {
+            "success": True,
+            "pair": clean_pair,
+            "turn_profile": turn_profile,
+            "n_events": evo_res["n_events"],
+            "tn_validity_df": tn_val_df,
+            "tenor_validity_df": tenor_val_df,
+            "tn_events_df": val_res["tn_events_df"],
+            "daily_evolution_df": daily_evo_df,
+            "checkpoints_df": checkpoints_df,
+            "signature_evolution_df": sig_evo_df,
+            "eom_offset_df": disc_res["eom_offset_df"],
+            "dom_seasonality_df": disc_res["dom_seasonality_df"],
+            "discovered_turns_df": disc_res["discovered_turns_df"],
+            "top_anomalies_df": disc_res["top_anomalies_df"],
+            "fig_validity": fig_validity,
+            "fig_evolution": fig_evolution,
         }

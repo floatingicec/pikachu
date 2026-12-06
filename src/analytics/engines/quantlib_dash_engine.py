@@ -185,3 +185,201 @@ def clear_turn_override_backend(pair, key, mode='date', overrides_path=None):
         'msg': f"Removed turn override for {pair} [{mode}: {key}].",
         'overrides': payload,
     }
+
+
+def _build_barrier_sweep_figure(
+    spots: list[float],
+    values: list[float],
+    spot: float,
+    lower_barrier: float | None,
+    upper_barrier: float | None,
+    title: str,
+):
+    """Build a Plotly spot-sweep PV chart for DNT and barrier options."""
+    import plotly.graph_objects as go
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=spots,
+            y=values,
+            mode="lines",
+            name="Option PV",
+            line=dict(color="#38bdf8", width=2.5),
+        )
+    )
+    fig.add_vline(x=spot, line_dash="dash", line_color="#22c55e", annotation_text="Spot")
+    if lower_barrier is not None:
+        fig.add_vline(x=lower_barrier, line_dash="dot", line_color="#ef4444", annotation_text="Lower")
+    if upper_barrier is not None:
+        fig.add_vline(x=upper_barrier, line_dash="dot", line_color="#f59e0b", annotation_text="Upper")
+    fig.update_layout(
+        title=title,
+        xaxis_title="Spot Price",
+        yaxis_title="Unit PV",
+        template="plotly_dark",
+        height=340,
+        margin=dict(l=40, r=20, t=45, b=35),
+    )
+    return fig
+
+
+class QuantLibDashEngine:
+    """Dash-facing QuantLib exotic option pricing facade delegating to src.pricing.ql_opt."""
+
+    @staticmethod
+    def price_dnt_option(
+        spot: float,
+        lower_barrier: float,
+        upper_barrier: float,
+        rd: float,
+        rf: float,
+        vol: float,
+        notional: float = 10_000_000.0,
+        expiry=None,
+    ) -> dict:
+        """Price a Double No-Touch option via QuantLib and build spot-sweep figure."""
+        import numpy as np
+        from src.pricing.ql_opt import price_dnt_option as _ql_price_dnt
+
+        exp_dt = parse_dash_date(expiry, default_offset_days=90)
+        tau = max((exp_dt - dt.date.today()).days / 365.0, 1.0 / 365.0)
+        rd_dec = float(rd) / 100.0
+        rf_dec = float(rf) / 100.0
+        vol_dec = max(float(vol) / 100.0, 1e-4)
+        not_val = max(float(notional), 1.0)
+
+        res = _ql_price_dnt(
+            spot=float(spot),
+            lower_barrier=float(lower_barrier),
+            upper_barrier=float(upper_barrier),
+            rd=rd_dec,
+            rf=rf_dec,
+            vol=vol_dec,
+            tau=tau,
+            notional=not_val,
+        )
+        pv_usd = float(res.get("pv", res.get("price", 0.0) * not_val))
+        unit_price = float(res.get("unit_price", pv_usd / not_val if not_val else 0.0))
+
+        grid = np.linspace(float(lower_barrier) * 1.001, float(upper_barrier) * 0.999, 25)
+        sweep_vals = []
+        for s_val in grid:
+            try:
+                r_s = _ql_price_dnt(
+                    spot=float(s_val),
+                    lower_barrier=float(lower_barrier),
+                    upper_barrier=float(upper_barrier),
+                    rd=rd_dec,
+                    rf=rf_dec,
+                    vol=vol_dec,
+                    tau=tau,
+                    notional=1.0,
+                )
+                sweep_vals.append(float(r_s.get("price", r_s.get("pv", 0.0))))
+            except Exception:
+                sweep_vals.append(0.0)
+
+        fig = _build_barrier_sweep_figure(
+            [float(x) for x in grid],
+            sweep_vals,
+            float(spot),
+            float(lower_barrier),
+            float(upper_barrier),
+            "Double No-Touch (DNT) Spot Sensitivity",
+        )
+        return {
+            **res,
+            "price": unit_price,
+            "premium_pct": unit_price * 100.0,
+            "notional_usd": pv_usd,
+            "delta": float(res.get("delta", 0.0)),
+            "gamma": float(res.get("gamma", 0.0)),
+            "vega": float(res.get("vega", 0.0)),
+            "theta": float(res.get("theta", 0.0)),
+            "fig": fig,
+        }
+
+    @staticmethod
+    def price_barrier_option(
+        spot: float,
+        strike: float,
+        opt_type: str,
+        expiry,
+        vol: float,
+        rf: float,
+        div: float,
+        lower_barrier: float,
+        upper_barrier: float,
+        notional: float = 10_000_000.0,
+    ) -> dict:
+        """Price a single-barrier Up-and-Out Call or Down-and-Out Put via QuantLib."""
+        import numpy as np
+
+        exp_dt = parse_dash_date(expiry, default_offset_days=90)
+        val_dt = dt.date.today()
+        vol_dec = max(float(vol) / 100.0, 1e-4)
+        rf_dec = float(rf) / 100.0
+        div_dec = float(div) / 100.0
+        not_val = max(float(notional), 1.0)
+
+        is_uo_call = str(opt_type).strip().lower() == "uo_call"
+        q_opt_type = "call" if is_uo_call else "put"
+        barrier_val = float(upper_barrier if is_uo_call else lower_barrier)
+        barrier_type = "UpOut" if is_uo_call else "DownOut"
+
+        res = ql_opt.barrier_opt(
+            spot=float(spot),
+            strike=float(strike),
+            expiry=exp_dt,
+            val_date=val_dt,
+            option_type=q_opt_type,
+            rf_rate=rf_dec,
+            vol_structure=vol_dec,
+            barrier=barrier_val,
+            barrier_type=barrier_type,
+            div_yield=div_dec,
+        ) or {}
+        unit_price = float(res.get("price", 0.0))
+        notional_usd = (unit_price / float(spot)) * not_val if float(spot) > 0 else unit_price * not_val
+
+        lo = float(lower_barrier) * 0.98 if not is_uo_call else min(float(spot), float(strike)) * 0.90
+        hi = float(upper_barrier) * 1.02 if is_uo_call else max(float(spot), float(strike)) * 1.10
+        grid = np.linspace(lo, hi, 25)
+        sweep_vals = []
+        for s_val in grid:
+            try:
+                r_s = ql_opt.barrier_opt(
+                    spot=float(s_val),
+                    strike=float(strike),
+                    expiry=exp_dt,
+                    val_date=val_dt,
+                    option_type=q_opt_type,
+                    rf_rate=rf_dec,
+                    vol_structure=vol_dec,
+                    barrier=barrier_val,
+                    barrier_type=barrier_type,
+                    div_yield=div_dec,
+                ) or {}
+                sweep_vals.append(float(r_s.get("price", 0.0)))
+            except Exception:
+                sweep_vals.append(0.0)
+
+        fig = _build_barrier_sweep_figure(
+            [float(x) for x in grid],
+            sweep_vals,
+            float(spot),
+            None if is_uo_call else float(lower_barrier),
+            float(upper_barrier) if is_uo_call else None,
+            f"Barrier Option ({barrier_type} {q_opt_type.title()}) Spot Sensitivity",
+        )
+        return {
+            **res,
+            "price": unit_price,
+            "notional_usd": notional_usd,
+            "delta": float(res.get("delta", 0.0)),
+            "gamma": float(res.get("gamma", 0.0)),
+            "vega": float(res.get("vega", 0.0)),
+            "theta": float(res.get("theta", 0.0)),
+            "fig": fig,
+        }
