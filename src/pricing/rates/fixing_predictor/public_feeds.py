@@ -156,7 +156,7 @@ def fetch_hkma_daily_liquidity(
         payload = _get_json_payload(HKMA_LIQUIDITY_URL, params, None, timeout, "HKMA")
         if payload is None:
             break
-        recs = payload.get("result", {}).get("records", [])
+        recs = (payload.get("result") or {}).get("records", [])
         if not isinstance(recs, list) or not recs:
             break
         all_records.extend(recs)
@@ -203,7 +203,7 @@ def fetch_mas_sora_history(
         payload = _get_json_payload(MAS_SEARCH_URL, params, None, timeout, "MAS")
         if payload is None:
             break
-        recs = payload.get("result", {}).get("records", [])
+        recs = (payload.get("result") or {}).get("records", [])
         if not isinstance(recs, list) or not recs:
             break
         all_records.extend(recs)
@@ -256,7 +256,7 @@ def _extract_bot_detail(payload: Optional[Dict[str, Any]]) -> List[Mapping[str, 
     """Extract data_detail list from BOT gateway JSON response."""
     if not payload:
         return []
-    detail = payload.get("result", {}).get("data", {}).get("data_detail", [])
+    detail = ((payload.get("result") or {}).get("data") or {}).get("data_detail", [])
     return detail if isinstance(detail, list) else []
 
 

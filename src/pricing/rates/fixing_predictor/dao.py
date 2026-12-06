@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import math
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -140,6 +141,87 @@ def _parse_tenor_dict(raw_json: Any) -> Dict[str, float]:
         except (TypeError, ValueError):
             continue
     return out
+
+
+def _finite_float(series: pd.Series, key: str) -> Optional[float]:
+    """Extract a finite float from a row Series, returning None if absent or non-finite."""
+    if key not in series.index:
+        return None
+    val = series[key]
+    if pd.isna(val):
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _normalize_bbg_frame(raw: Any, tickers_map: Dict[str, str]) -> Optional[pd.DataFrame]:
+    """Normalize wide or long Bloomberg bdh output into a DatetimeIndex DataFrame."""
+    pdf = raw.to_pandas() if hasattr(raw, "to_pandas") else raw
+    if pdf is None or not isinstance(pdf, pd.DataFrame) or pdf.empty:
+        return None
+    if {"ticker", "value"}.issubset(pdf.columns):
+        d_col = "date" if "date" in pdf.columns else ("trade_date" if "trade_date" in pdf.columns else pdf.columns[0])
+        tmp = pdf.copy()
+        tmp[d_col] = pd.to_datetime(tmp[d_col], errors="coerce").dt.normalize()
+        tmp = tmp.dropna(subset=[d_col])
+        if tmp.empty:
+            return None
+        pdf = tmp.pivot(index=d_col, columns="ticker", values="value")
+    elif isinstance(pdf.columns, pd.MultiIndex):
+        lvl1 = set(map(str, pdf.columns.get_level_values(1)))
+        drop_lvl = 1 if ("PX_LAST" in lvl1 or not lvl1.intersection(tickers_map.values())) else 0
+        pdf = pdf.droplevel(drop_lvl, axis=1)
+    pdf = pdf.copy()
+    pdf.index = pd.to_datetime(pdf.index, errors="coerce").normalize()
+    pdf = pdf.loc[pdf.index.notna()]
+    if pdf.empty:
+        return None
+    pdf.index.name = "date"
+    rename_map = {"policy": "policy_rate", "sofr": "us_sofr", "spot": "spot_fx"}
+    rev = {t: rename_map.get(c, c) for c, t in tickers_map.items() if t}
+    return pdf.rename(columns=rev)
+
+
+def _build_observation(
+    benchmark_id: BenchmarkId,
+    as_of: datetime.datetime,
+    df: pd.DataFrame,
+    last: pd.Series,
+    req_vals: Tuple[float, float, float, float],
+) -> MarketObservation:
+    """Assemble MarketObservation from validated required scalars and NaN-guarded optionals."""
+    prior_fix, policy_rate, us_sofr, spot_fx = req_vals
+    end_d = as_of.date()
+    fwd_pts = _finite_float(last, "fwd_points")
+    dfwd = _finite_float(last, "delta_forward_points_intraday")
+    tenor_raw = _finite_float(last, "fwd_tenor_days")
+    default_tenor = 30 if benchmark_id == BenchmarkId.HIBOR_1M else 1
+    tenor_days = int(round(tenor_raw)) if (tenor_raw is not None and tenor_raw > 0) else default_tenor
+    liq = _finite_float(last, "liquidity_metric")
+    spread = df["spread"].dropna() if "spread" in df.columns else pd.Series(dtype=float)
+    vol5 = float(spread.tail(5).std()) if len(spread) >= 2 else 0.05
+    vol20 = float(spread.tail(20).std()) if len(spread) >= 2 else 0.05
+    return MarketObservation(
+        benchmark_id=benchmark_id,
+        timestamp=as_of,
+        policy_rate=policy_rate,
+        us_sofr=us_sofr,
+        prior_fixing=prior_fix,
+        spot_fx=spot_fx,
+        forward_points=0.0 if fwd_pts is None else fwd_pts,
+        forward_tenor_days=tenor_days,
+        delta_forward_points_intraday=0.0 if dfwd is None else dfwd,
+        liquidity_metric=0.0 if liq is None else liq,
+        day_of_week=end_d.weekday(),
+        is_month_end=bool(last.get("is_month_end", False)),
+        is_quarter_end=bool(last.get("is_quarter_end", False)),
+        days_to_month_end=max(0, 30 - end_d.day),
+        realized_vol_5d=vol5 if math.isfinite(vol5) else 0.05,
+        realized_vol_20d=vol20 if math.isfinite(vol20) else 0.05,
+    )
 
 
 class UnifiedFixingDAO:
@@ -307,7 +389,7 @@ class UnifiedFixingDAO:
         start_date: datetime.date,
         end_date: datetime.date,
     ) -> Optional[pd.DataFrame]:
-        """Fetch historical series via governed Bloomberg xbbg wrapper if terminal is open."""
+        """Fetch historical series via governed src.core.api_bloomberg.bdh."""
         if self._bbg_tested and not self._bbg_available:
             return None
         self._bbg_tested = True
@@ -315,20 +397,12 @@ class UnifiedFixingDAO:
         if not self._bbg_available:
             return None
         try:
-            from xbbg import blp
+            from src.core import api_bloomberg
 
             tkrs = BBG_TICKER_MAP[benchmark_id]
-            req = [t for t in tkrs.values() if t]
-            raw = blp.bdh(req, "PX_LAST", start_date.isoformat(), end_date.isoformat())
-            pdf = raw.to_pandas() if hasattr(raw, "to_pandas") else raw
-            if pdf is None or pdf.empty:
-                return None
-            if isinstance(pdf.columns, pd.MultiIndex):
-                pdf = pdf.droplevel(1, axis=1)
-            pdf.index = pd.to_datetime(pdf.index).normalize()
-            pdf.index.name = "date"
-            rev = {t: ("policy_rate" if c == "policy" else "us_sofr" if c == "sofr" else "spot_fx" if c == "spot" else c) for c, t in tkrs.items()}
-            return pdf.rename(columns=rev)
+            req = list(dict.fromkeys(t for t in tkrs.values() if t))
+            raw = api_bloomberg.bdh(req, "PX_LAST", start_date, end_date)
+            return _normalize_bbg_frame(raw, tkrs)
         except Exception as exc:
             logger.debug("Bloomberg bdh query failed for %s: %s", benchmark_id.value, exc)
             return None
@@ -395,7 +469,15 @@ class UnifiedFixingDAO:
         sql_df = self._read_canonical_sql(benchmark_id, start_date, end_date, allow_curve_proxy=allow_curve_proxy)
         pq_df = self._read_parquet_cache(benchmark_id, start_date, end_date)
         merged = _merge_frames(sql_df, pq_df)
-        source = DataSourceType.DAO_DATABASE.value if sql_df is not None else DataSourceType.PARQUET_CACHE.value
+        has_sql_fix = sql_df is not None and "fixing" in sql_df.columns and sql_df["fixing"].notna().any()
+        has_pq_fix = pq_df is not None and "fixing" in pq_df.columns and pq_df["fixing"].notna().any()
+        source = (
+            DataSourceType.DAO_DATABASE.value
+            if has_sql_fix
+            else DataSourceType.PARQUET_CACHE.value
+            if has_pq_fix
+            else DataSourceType.BLOOMBERG_XBBG.value
+        )
         valid_cnt = int(merged["fixing"].notna().sum()) if (merged is not None and "fixing" in merged.columns) else 0
         if valid_cnt < _MIN_PANEL_ROWS and policy != AccessPolicy.BACKTEST:
             bbg_df = self._fetch_bbg_history(benchmark_id, start_date, end_date)
@@ -527,34 +609,24 @@ class UnifiedFixingDAO:
     ) -> Optional[MarketObservation]:
         """Build point-in-time MarketObservation from real canonical/cached history, or None."""
         end_d = as_of.date()
-        start_d = end_d - datetime.timedelta(days=60)
-        res = self.load_historical_panel(benchmark_id, start_d, end_d, policy=AccessPolicy.ANALYSIS)
+        res = self.load_historical_panel(benchmark_id, end_d - datetime.timedelta(days=60), end_d, policy=AccessPolicy.ANALYSIS)
         if res.status == DataStatus.UNAVAILABLE or res.data is None or res.data.empty:
             logger.warning("Market observation unavailable for %s as of %s", benchmark_id.value, end_d)
             return None
         df = res.data.loc[res.data.index <= pd.Timestamp(end_d)]
-        if df.empty:
+        req_cols = ["fixing", "policy_rate", "us_sofr", "spot_fx"]
+        if df.empty or any(c not in df.columns for c in req_cols):
+            logger.warning("Market observation missing required columns for %s as of %s", benchmark_id.value, end_d)
             return None
-        last = df.iloc[-1]
-        prior_rows = df.loc[df.index < pd.Timestamp(end_d)]
-        prior_fix = float(prior_rows["fixing"].iloc[-1]) if not prior_rows.empty else float(last["fixing"])
-        spread = df["spread"].dropna() if "spread" in df.columns else pd.Series(dtype=float)
-        vol5 = float(spread.tail(5).std()) if len(spread) >= 2 else 0.05
-        vol20 = float(spread.tail(20).std()) if len(spread) >= 2 else 0.05
-        return MarketObservation(
-            benchmark_id=benchmark_id,
-            timestamp=as_of,
-            policy_rate=float(last.get("policy_rate", prior_fix)),
-            us_sofr=float(last.get("us_sofr", prior_fix)),
-            prior_fixing=prior_fix,
-            spot_fx=float(last.get("spot_fx", 1.0)),
-            forward_points=float(last.get("fwd_points", 0.0)),
-            forward_tenor_days=int(last.get("fwd_tenor_days", 30 if benchmark_id == BenchmarkId.HIBOR_1M else 1)),
-            liquidity_metric=float(last.get("liquidity_metric", 0.0)),
-            day_of_week=end_d.weekday(),
-            is_month_end=bool(last.get("is_month_end", False)),
-            is_quarter_end=bool(last.get("is_quarter_end", False)),
-            days_to_month_end=max(0, 30 - end_d.day),
-            realized_vol_5d=0.05 if pd.isna(vol5) else vol5,
-            realized_vol_20d=0.05 if pd.isna(vol20) else vol20,
-        )
+        valid_df = df.dropna(subset=req_cols)
+        if valid_df.empty:
+            logger.warning("Market observation has no finite required scalars for %s as of %s", benchmark_id.value, end_d)
+            return None
+        last = valid_df.iloc[-1]
+        prior_ser = df.loc[df.index < pd.Timestamp(end_d), "fixing"].dropna()
+        prior_fix = float(prior_ser.iloc[-1]) if not prior_ser.empty else _finite_float(last, "fixing")
+        policy_rate, us_sofr, spot_fx = _finite_float(last, "policy_rate"), _finite_float(last, "us_sofr"), _finite_float(last, "spot_fx")
+        if prior_fix is None or policy_rate is None or us_sofr is None or spot_fx is None:
+            logger.warning("Market observation has non-finite required scalar for %s as of %s", benchmark_id.value, end_d)
+            return None
+        return _build_observation(benchmark_id, as_of, df, last, (prior_fix, policy_rate, us_sofr, spot_fx))

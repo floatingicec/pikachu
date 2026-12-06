@@ -262,6 +262,108 @@ def test_dao_backfill_and_sqlite_canonical_merge(tmp_path):
     assert abs(loaded.data["spot_fx"].iloc[0] - 7.785) < 1e-6
 
 
+def test_fetch_bbg_history_uses_api_bloomberg_wide_and_long(tmp_path):
+    dao_obj = UnifiedFixingDAO(cache_dir=tmp_path)
+    dates = pd.bdate_range("2026-09-01", periods=5)
+    tkrs = BBG_TICKER_MAP[BenchmarkId.HIBOR_ON]
+
+    # Case 1: Wide MultiIndex DataFrame returned by api_bloomberg.bdh
+    cols = pd.MultiIndex.from_tuples([(t, "PX_LAST") for t in [tkrs["fixing"], tkrs["policy"], tkrs["sofr"], tkrs["spot"], tkrs["fwd_on"]]])
+    wide_df = pd.DataFrame(
+        [[3.5, 4.75, 4.82, 7.78, -1.5]] * 5,
+        index=dates,
+        columns=cols,
+    )
+    with (
+        patch("src.pricing.rates.fixing_predictor.dao._check_bbg_port", return_value=True),
+        patch("src.core.api_bloomberg.bdh", return_value=wide_df) as mock_bdh,
+    ):
+        res_wide = dao_obj._fetch_bbg_history(BenchmarkId.HIBOR_ON, dates[0].date(), dates[-1].date())
+    mock_bdh.assert_called_once()
+    assert res_wide is not None
+    assert res_wide.index.min() == dates[0]
+    assert "fixing" in res_wide.columns and "us_sofr" in res_wide.columns
+
+    # Case 2: Long-format DataFrame (date, ticker, field, value) must NOT corrupt index to 1970-01-01
+    long_rows = []
+    for dt in dates:
+        for t, v in [(tkrs["fixing"], 3.55), (tkrs["policy"], 4.75), (tkrs["sofr"], 4.82), (tkrs["spot"], 7.79)]:
+            long_rows.append({"date": dt.strftime("%Y-%m-%d"), "ticker": t, "field": "PX_LAST", "value": v})
+    long_df = pd.DataFrame(long_rows)
+    dao_obj._bbg_tested = False
+    with (
+        patch("src.pricing.rates.fixing_predictor.dao._check_bbg_port", return_value=True),
+        patch("src.core.api_bloomberg.bdh", return_value=long_df),
+    ):
+        res_long = dao_obj._fetch_bbg_history(BenchmarkId.HIBOR_ON, dates[0].date(), dates[-1].date())
+    assert res_long is not None
+    assert res_long.index.min() == dates[0]
+    assert abs(res_long["fixing"].iloc[0] - 3.55) < 1e-6
+
+
+def test_get_market_observation_degraded_nan_tenor_and_missing_sofr(tmp_path):
+    from src.data.access.types import DataResult, DataWarning
+
+    dao_obj = UnifiedFixingDAO(cache_dir=tmp_path)
+    dates = pd.bdate_range("2026-09-01", periods=12)
+    as_of = datetime.datetime.combine(dates[-1].date(), datetime.time(10, 0))
+
+    # Case 1: DEGRADED panel with NaN fwd_tenor_days and NaN optional fields
+    panel_nan_opt = pd.DataFrame(
+        {
+            "fixing": [3.50] * 12,
+            "policy_rate": [4.75] * 12,
+            "us_sofr": [4.82] * 12,
+            "spot_fx": [7.78] * 12,
+            "fwd_points": [float("nan")] * 12,
+            "fwd_tenor_days": [float("nan")] * 12,
+            "liquidity_metric": [float("nan")] * 12,
+            "spread": [-1.25] * 12,
+            "is_month_end": [False] * 12,
+            "is_quarter_end": [False] * 12,
+        },
+        index=dates,
+    )
+    degraded_res = DataResult(data=panel_nan_opt, status=DataStatus.DEGRADED, source="PARQUET_CACHE")
+    with patch.object(dao_obj, "load_historical_panel", return_value=degraded_res):
+        obs = dao_obj.get_market_observation(BenchmarkId.HIBOR_1M, as_of)
+    assert obs is not None
+    assert obs.forward_tenor_days == 30
+    assert obs.forward_points == 0.0
+    assert obs.liquidity_metric == 0.0
+
+    # Case 2: Missing / all-NaN us_sofr must return None rather than substituting local fixing
+    panel_no_sofr = panel_nan_opt.drop(columns=["us_sofr"])
+    no_sofr_res = DataResult(
+        data=panel_no_sofr,
+        status=DataStatus.DEGRADED,
+        missing=("us_sofr",),
+        warnings=(DataWarning(code="PARTIAL_FEATURES", message="Missing us_sofr", severity="warning"),),
+    )
+    with patch.object(dao_obj, "load_historical_panel", return_value=no_sofr_res):
+        assert dao_obj.get_market_observation(BenchmarkId.HIBOR_ON, as_of) is None
+
+
+def test_source_attribution_and_null_json_feeds(tmp_path):
+    dates = pd.bdate_range("2026-09-01", periods=15)
+    sql_fx_only = pd.DataFrame({"spot_fx": [7.78] * 15}, index=dates)
+    pq_with_fix = pd.DataFrame({"fixing": [3.50] * 15, "policy_rate": [4.75] * 15, "us_sofr": [4.82] * 15}, index=dates)
+    dao_obj = UnifiedFixingDAO(cache_dir=tmp_path)
+    with (
+        patch.object(dao_obj, "_read_canonical_sql", return_value=sql_fx_only),
+        patch.object(dao_obj, "_read_parquet_cache", return_value=pq_with_fix),
+    ):
+        res = dao_obj.load_historical_panel(BenchmarkId.HIBOR_ON, dates[0].date(), dates[-1].date())
+    assert res.source == "PARQUET_CACHE"
+
+    null_resp = MagicMock(status_code=200)
+    null_resp.json.return_value = {"result": None}
+    with patch("src.pricing.rates.fixing_predictor.public_feeds.requests.get", return_value=null_resp):
+        assert fetch_hkma_daily_liquidity(dates[0].date(), dates[-1].date()).empty
+        assert fetch_mas_sora_history(dates[0].date(), dates[-1].date()).empty
+        assert fetch_bot_thor_history(dates[0].date(), dates[-1].date(), api_key="k").empty
+
+
 def test_zero_mock_compliance_in_sources():
     root = Path(__file__).resolve().parents[4] / "src" / "pricing" / "rates" / "fixing_predictor"
     for fname in ("public_feeds.py", "dao.py", "dao_market_data.py"):
