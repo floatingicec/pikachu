@@ -1,4 +1,11 @@
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
+from src.dash_app.components.ag_grid import create_ag_grid
+from src.dash_app.components.fx_vol_backtest_panel import (
+    DEFAULT_FX_VOL_UNIVERSE,
+    build_fx_vol_backtest_panel,
+    register_fx_vol_backtest_callbacks,
+)
+from src.core.economic_calendar import ASIA_CB_EVENT_TYPES, KNOWN_EVENT_TYPES
 
 def _safe_data(res):
     import pandas as pd
@@ -122,7 +129,35 @@ def layout():
                 html.Label('Lookback (days)', className='fw-bold mb-1'),
                 dcc.Slider(id='fxv-lb', min=60, max=730, step=10, value=370, marks={i: str(i) for i in [60, 365, 730]})
             ], md=4)
-        ])])], className='mb-3', style={'position': 'relative', 'zIndex': 1050}), dbc.Card([dbc.CardHeader([dbc.Row([dbc.Col(html.Span('📅 Event Markers'), width='auto'), dbc.Col(dbc.Switch(id='fxv-ev-show', value=True, label='Show on charts'), width='auto')], align='center')]), dbc.Collapse(dbc.CardBody([dbc.Row([dbc.Col([html.Label('Event Types', className='fw-bold mb-1'), dbc.Checklist(id='fxv-ev-types', options=[{'label': f"{_EVENT_EMOJI.get(t, '')} {t}", 'value': t} for t in ALL_EVENT_TYPES], value=DEFAULT_EVENT_TYPES, inline=True, className='mb-2')], width=12)])]), id='fxv-ev-collapse', is_open=True)], className='mb-4'), dbc.Tabs([dbc.Tab(label='Vol Monitor', tab_id='tab-vol-mon'), dbc.Tab(label='RV Monitors', tab_id='tab-rv-mon'), dbc.Tab(label='Vol-Carry', tab_id='tab-vol-carry'), dbc.Tab(label='Vol Cone', tab_id='tab-vol-cone'), dbc.Tab(label='Correlation', tab_id='tab-correlation'), dbc.Tab(label='Options Scanners', tab_id='tab-options-scanners'), dbc.Tab(label='Visual Structuring', tab_id='tab-visual-structuring'), dbc.Tab(label='Macro Carry Model', tab_id='tab-macro-carry'), dbc.Tab(label='Microstructure', tab_id='tab-microstructure'), dbc.Tab(label='Crowded Trades', tab_id='tab-crowded-trades')], id='fxv-tabs', active_tab='tab-vol-mon'), html.Button(id='fxv-hidden-btn', style={'display': 'none'}), dcc.Loading(html.Div(id='fxv-tab-content', className='mt-4', children=None))])
+        ])])], className='mb-2', style={'position': 'relative', 'zIndex': 1050}), dbc.Card([dbc.CardBody([dbc.Row([dbc.Col([html.Span('EVENT MARKERS', className='stitch-metric-label me-2'), dbc.Switch(id='fxv-ev-show', value=True, label='Show', className='d-inline-flex align-items-center mb-0')], width='auto', className='d-flex align-items-center gap-2'), dbc.Col([dbc.Collapse(dcc.Dropdown(id='fxv-ev-types', options=[{'label': str(t), 'value': t} for t in list(dict.fromkeys(list(ALL_EVENT_TYPES) + [k for k in KNOWN_EVENT_TYPES if k != 'CUSTOM']))], value=DEFAULT_EVENT_TYPES, multi=True, placeholder='Select macro / CB event markers...'), id='fxv-ev-collapse', is_open=True)], className='flex-grow-1', style={'minWidth': '240px'}), dbc.Col([dbc.Button('G10 CBs', id='fxv-ev-preset-cb', size='sm', color='secondary', outline=True, className='me-1'), dbc.Button('Asia CBs', id='fxv-ev-preset-asia', size='sm', color='secondary', outline=True, className='me-1'), dbc.Button('US Data', id='fxv-ev-preset-us', size='sm', color='secondary', outline=True, className='me-1'), dbc.Button('Clear', id='fxv-ev-preset-clear', size='sm', color='secondary', outline=True)], width='auto', className='d-flex align-items-center')], align='center', className='g-2')], className='py-2 px-3')], className='mb-3', style={'position': 'relative', 'zIndex': 1040}), dcc.Store(id='fxv-bt-handoff-store', storage_type='session'), dbc.Tabs([dbc.Tab(label='Vol Monitor', tab_id='tab-vol-mon'), dbc.Tab(label='RV Monitors', tab_id='tab-rv-mon'), dbc.Tab(label='Vol-Carry', tab_id='tab-vol-carry'), dbc.Tab(label='Vol Cone', tab_id='tab-vol-cone'), dbc.Tab(label='Correlation', tab_id='tab-correlation'), dbc.Tab(label='Options Scanners', tab_id='tab-options-scanners'), dbc.Tab(label='Visual Structuring', tab_id='tab-visual-structuring'), dbc.Tab(label='Vol Backtest', tab_id='tab-vol-backtest'), dbc.Tab(label='Macro Carry Model', tab_id='tab-macro-carry'), dbc.Tab(label='Microstructure', tab_id='tab-microstructure'), dbc.Tab(label='Crowded Trades', tab_id='tab-crowded-trades')], id='fxv-tabs', active_tab='tab-vol-mon'), html.Button(id='fxv-hidden-btn', style={'display': 'none'}), dcc.Loading(html.Div(id='fxv-tab-content', className='mt-3', children=None))])
+
+
+@app.callback(
+    Output('fxv-ev-types', 'value'),
+    [
+        Input('fxv-ev-preset-cb', 'n_clicks'),
+        Input('fxv-ev-preset-asia', 'n_clicks'),
+        Input('fxv-ev-preset-us', 'n_clicks'),
+        Input('fxv-ev-preset-clear', 'n_clicks'),
+    ],
+    prevent_initial_call=True,
+)
+def apply_fxv_event_preset(cb_clicks, asia_clicks=None, us_clicks=None, clear_clicks=None):
+    ctx = dash.callback_context
+    if not ctx.triggered:
+        return dash.no_update
+    trig = ctx.triggered[0]['prop_id'].split('.')[0]
+    if trig == 'fxv-ev-preset-cb':
+        wanted = ['FOMC', 'ECB', 'BOJ', 'BOE', 'RBA', 'BOC', 'RBNZ']
+        return [t for t in wanted if t in ALL_EVENT_TYPES] or DEFAULT_EVENT_TYPES
+    if trig == 'fxv-ev-preset-asia':
+        return [t for t in ASIA_CB_EVENT_TYPES if t in KNOWN_EVENT_TYPES]
+    if trig == 'fxv-ev-preset-us':
+        wanted = ['FOMC', 'NFP', 'CPI', 'PPI', 'PCE']
+        return [t for t in wanted if t in ALL_EVENT_TYPES] or DEFAULT_EVENT_TYPES
+    if trig == 'fxv-ev-preset-clear':
+        return []
+    return dash.no_update
 
 @app.callback(
     Output('fxv-unis', 'value'),
@@ -171,7 +206,7 @@ def toggle_event_collapse(show):
     return bool(show)
 
 def _visual_structuring_layout():
-    return html.Div([html.H5('Visual Structuring'), html.P('Build sell-side style option visuals: payoff fan, probability bands, breakeven, multiples, and scenario tables.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Underlying'), dbc.Input(id='fxv-vs-underlying', value='QQQ.OQ')], width=2), dbc.Col([html.Label('Strategy'), dcc.Dropdown(id='fxv-vs-strategy', options=[{'label': x, 'value': x} for x in VISUAL_STRUCTURING_STRATEGIES], value='Call Spread', className='text-light')], width=3), dbc.Col([html.Label('Spot'), dbc.Input(id='fxv-vs-spot', type='number', value=695.33, step=0.01)], width=2), dbc.Col([html.Label('Forward'), dbc.Input(id='fxv-vs-forward', type='number', value=702.06, step=0.01)], width=2), dbc.Col([html.Label('Tenor Days'), dbc.Input(id='fxv-vs-tenor', type='number', value=92, min=1, step=1)], width=2)], className='g-2 mb-2'), dbc.Row([dbc.Col([html.Label('Lower / Strike'), dbc.Input(id='fxv-vs-lower', type='number', value=695.33, step=0.01)], width=2), dbc.Col([html.Label('Upper / Barrier'), dbc.Input(id='fxv-vs-upper', type='number', value=764.86, step=0.01)], width=2), dbc.Col([html.Label('Premium'), dbc.Input(id='fxv-vs-premium', type='number', value=28.97, min=0, step=0.01)], width=2), dbc.Col([html.Label('Implied Vol (%)'), dbc.Input(id='fxv-vs-vol', type='number', value=24.0, min=0.01, step=0.1)], width=2), dbc.Col([html.Label('Payout Multiplier'), dbc.Input(id='fxv-vs-payout', type='number', value=1.0, min=0, step=0.1)], width=2), dbc.Col([html.Label(' '), dbc.Button('Build Visual', id='fxv-vs-btn', color='primary', className='w-100')], width=2)], className='g-2 mb-3'), dbc.Row([dbc.Col([html.Label('Premium Source'), dcc.Dropdown(id='fxv-vs-premium-source', options=[{'label': x, 'value': x} for x in ['Manual', 'Model']], value='Manual', className='text-light')], width=3), dbc.Col([html.Label('Domestic Rate (%)'), dbc.Input(id='fxv-vs-r-dom', type='number', value=5.0, step=0.1)], width=3), dbc.Col([html.Label('Foreign / Dividend Rate (%)'), dbc.Input(id='fxv-vs-r-for', type='number', value=0.0, step=0.1)], width=3)], className='g-2 mb-3'), dcc.Loading(html.Div(id='fxv-vs-results'))])
+    return html.Div([html.H5('Visual Structuring'), html.P('Build sell-side style option visuals: payoff fan, probability bands, breakeven, multiples, and scenario tables.', className='text-muted'), dbc.Row([dbc.Col([html.Label('Underlying'), dbc.Input(id='fxv-vs-underlying', value='QQQ.OQ')], width=2), dbc.Col([html.Label('Strategy'), dcc.Dropdown(id='fxv-vs-strategy', options=[{'label': x, 'value': x} for x in VISUAL_STRUCTURING_STRATEGIES], value='Call Spread', className='text-light')], width=3), dbc.Col([html.Label('Spot'), dbc.Input(id='fxv-vs-spot', type='number', value=695.33, step=0.01)], width=2), dbc.Col([html.Label('Forward'), dbc.Input(id='fxv-vs-forward', type='number', value=702.06, step=0.01)], width=2), dbc.Col([html.Label('Tenor Days'), dbc.Input(id='fxv-vs-tenor', type='number', value=92, min=1, step=1)], width=2)], className='g-2 mb-2'), dbc.Row([dbc.Col([html.Label('Lower / Strike'), dbc.Input(id='fxv-vs-lower', type='number', value=695.33, step=0.01)], width=2), dbc.Col([html.Label('Upper / Barrier'), dbc.Input(id='fxv-vs-upper', type='number', value=764.86, step=0.01)], width=2), dbc.Col([html.Label('Premium'), dbc.Input(id='fxv-vs-premium', type='number', value=28.97, min=0, step=0.01)], width=2), dbc.Col([html.Label('Implied Vol (%)'), dbc.Input(id='fxv-vs-vol', type='number', value=24.0, min=0.01, step=0.1)], width=2), dbc.Col([html.Label('Payout Multiplier'), dbc.Input(id='fxv-vs-payout', type='number', value=1.0, min=0, step=0.1)], width=2), dbc.Col([html.Label(' '), dbc.Button('Build Visual', id='fxv-vs-btn', color='primary', className='w-100')], width=2)], className='g-2 mb-3'), dbc.Row([dbc.Col([html.Label('Premium Source'), dcc.Dropdown(id='fxv-vs-premium-source', options=[{'label': x, 'value': x} for x in ['Manual', 'Model']], value='Manual', className='text-light')], width=3), dbc.Col([html.Label('Domestic Rate (%)'), dbc.Input(id='fxv-vs-r-dom', type='number', value=5.0, step=0.1)], width=3), dbc.Col([html.Label('Foreign / Dividend Rate (%)'), dbc.Input(id='fxv-vs-r-for', type='number', value=0.0, step=0.1)], width=3), dbc.Col([html.Label(' '), dbc.Button('Send to Vol Backtest', id='fxv-vs-send-bt-btn', color='info', outline=True, className='w-100')], width=3)], className='g-2 mb-3'), dcc.Loading(html.Div(id='fxv-vs-results'))])
 
 def _build_default_vol_surface(pair: str = "EURUSD"):
     clean_pair = pair.replace(' Curncy', '').strip()
@@ -310,11 +345,23 @@ def _build_surface_greeks_panel(pair: str = "EURUSD"):
     Input('fxv-tabs', 'active_tab'),
     Input('fxv-pairs', 'value'),
     Input('fxv-lb', 'value'),
+    State('fxv-ev-types', 'value'),
+    State('fxv-bt-handoff-store', 'data'),
     prevent_initial_call=False
 )
-def render_tab_content(active_tab, pairs, lookback):
+def render_tab_content(active_tab, pairs, lookback, ev_types=None, handoff=None):
     if active_tab == 'tab-visual-structuring':
         return _visual_structuring_layout()
+    if active_tab == 'tab-vol-backtest':
+        bt_pairs = list(pairs) if pairs else list(initial_pairs or DEFAULT_FX_VOL_UNIVERSE[:8])
+        return build_fx_vol_backtest_panel(
+            prefix='fxvbt',
+            default_pair=bt_pairs[0] if bt_pairs else 'USDJPY',
+            default_events=ev_types or None,
+            initial_pairs=bt_pairs,
+            initial_lookback=int(lookback or 370),
+            prefill=handoff if isinstance(handoff, dict) else None,
+        )
     if pairs is None:
         pairs = initial_pairs
     elif len(pairs) == 0:
@@ -354,7 +401,16 @@ def render_tab_content(active_tab, pairs, lookback):
             ], className="mb-3"),
             dcc.Loading(html.Div(id="fxv-intervention-results", children=[
                 dcc.Graph(id="fxv-intervention-chart", figure=go.Figure().update_layout(template="plotly_dark", height=350)),
-                dash_table.DataTable(id="fxv-intervention-table", data=[], columns=[]),
+                create_ag_grid(
+                    [],
+                    id="fxv-intervention-table",
+                    title="FX Intervention & Risk-Reversal Diagnostics",
+                    auto_height=True,
+                    pagination=False,
+                    floating_filter=False,
+                    csv_filename="fx_intervention_diagnostics.csv",
+                    column_defs=[],
+                ),
             ])),
         ])
     elif active_tab == 'tab-rv-mon':
@@ -384,7 +440,7 @@ def render_tab_content(active_tab, pairs, lookback):
             init_opt = compute_options_scanners(1, pairs)
         except Exception:
             pass
-        return html.Div([html.H5('Options Scanners'), html.P('Generate pricing matrices for Vanilla, Digital, ERKO, RKO, and DNT options.', className='text-muted'), dbc.Button('Run Options Scanner', id='fxv-options-btn', color='primary', className='mb-3'), dcc.Loading(html.Div(children=init_opt, id='fxv-options-results'))])
+        return html.Div([html.H5('Options Scanners'), html.P('Generate pricing matrices for Vanilla, Digital, ERKO, RKO, and DNT options.', className='text-muted'), dbc.Button('Run Options Scanner', id='fxv-options-btn', color='primary', className='mb-3 me-2'), dbc.Button('Send to Vol Backtest', id='fxv-opt-send-bt-btn', color='info', outline=True, className='mb-3'), dcc.Loading(html.Div(children=init_opt, id='fxv-options-results'))])
     elif active_tab == 'tab-visual-structuring':
         return _visual_structuring_layout()
     elif active_tab == 'tab-macro-carry':
@@ -1026,8 +1082,8 @@ def compute_fx_intervention(n_clicks, pair, lookback):
 
 @app.callback(
     [
-        Output("fxv-intervention-table", "data"),
-        Output("fxv-intervention-table", "columns"),
+        Output("fxv-intervention-table", "rowData"),
+        Output("fxv-intervention-table", "columnDefs"),
         Output("fxv-intervention-chart", "figure"),
     ],
     Input("fxv-intervention-btn", "n_clicks"),
@@ -1039,5 +1095,82 @@ def _cb_fx_intervention(n_clicks, pair, lookback):
     if not n_clicks:
         return dash.no_update, dash.no_update, dash.no_update
     rows, cols, fig, alert = compute_fx_intervention(n_clicks, pair, lookback)
-    return rows, cols, fig
+    col_defs = [
+        {
+            "field": str(c.get("id", "")),
+            "headerName": str(c.get("name", c.get("id", ""))).upper(),
+            "sortable": True,
+            "resizable": True,
+            "filter": True,
+        }
+        for c in (cols or [])
+    ]
+    return rows, col_defs, fig
+
+
+def _map_tenor_days_to_code(days) -> str:
+    try:
+        d = int(days or 30)
+    except (TypeError, ValueError):
+        return '1M'
+    for bound, code in ((10, '1W'), (21, '2W'), (45, '1M'), (75, '2M'), (135, '3M')):
+        if d <= bound:
+            return code
+    return '6M'
+
+
+_VS_TO_BT_STRUCTURE = {
+    'Call Spread': 'Call Spread',
+    'Put Spread': 'Put Spread',
+    'Knockout Call': 'Up-Out Call',
+    'Knockout Put': 'Down-Out Put',
+    'DNT': 'DNT Barrier',
+    'Digital Call': 'Vanilla Call',
+    'Digital Put': 'Vanilla Put',
+}
+
+
+@app.callback(
+    [Output('fxv-bt-handoff-store', 'data', allow_duplicate=True), Output('fxv-tabs', 'active_tab', allow_duplicate=True)],
+    Input('fxv-vs-send-bt-btn', 'n_clicks'),
+    [State('fxv-vs-underlying', 'value'), State('fxv-vs-strategy', 'value'), State('fxv-vs-tenor', 'value'), State('fxv-pairs', 'value')],
+    prevent_initial_call=True,
+)
+def send_visual_structuring_to_backtest(n_clicks, underlying, strategy, tenor_days, pairs):
+    if not n_clicks:
+        return dash.no_update, dash.no_update
+    raw = str(underlying or '').replace(' Curncy', '').strip().upper()
+    pair = raw if raw in DEFAULT_FX_VOL_UNIVERSE else (str(pairs[0]).replace(' Curncy', '').strip().upper() if pairs else 'USDJPY')
+    payload = {
+        'pair': pair,
+        'structure': _VS_TO_BT_STRUCTURE.get(str(strategy or ''), 'ATM Straddle'),
+        'tenor': _map_tenor_days_to_code(tenor_days),
+        'direction': 'long',
+    }
+    return payload, 'tab-vol-backtest'
+
+
+@app.callback(
+    [Output('fxv-bt-handoff-store', 'data', allow_duplicate=True), Output('fxv-tabs', 'active_tab', allow_duplicate=True)],
+    Input('fxv-opt-send-bt-btn', 'n_clicks'),
+    State('fxv-pairs', 'value'),
+    prevent_initial_call=True,
+)
+def send_options_scanner_to_backtest(n_clicks, pairs):
+    if not n_clicks:
+        return dash.no_update, dash.no_update
+    pair = str(pairs[0]).replace(' Curncy', '').strip().upper() if pairs else 'USDJPY'
+    return {'pair': pair, 'structure': 'ATM Straddle', 'tenor': '1M', 'direction': 'long'}, 'tab-vol-backtest'
+
+
+register_fx_vol_backtest_callbacks(
+    app,
+    prefix='fxvbt',
+    pairs_source_id='fxv-pairs',
+    lookback_source_id='fxv-lb',
+    events_source_id='fxv-ev-types',
+    handoff_store_id='fxv-bt-handoff-store',
+    source_tab_name='fxvol',
+)
+
 

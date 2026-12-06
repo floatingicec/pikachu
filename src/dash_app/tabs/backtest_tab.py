@@ -1,7 +1,7 @@
 import logging
 import re
 import dash
-from dash import html, dcc, dash_table, callback_context, no_update
+from dash import html, dcc, callback_context, no_update
 from dash.dependencies import Input, Output, State, ALL
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
@@ -11,6 +11,7 @@ import numpy as np
 from datetime import datetime, timedelta, date
 import time
 from src.dash_app.app import app
+from src.dash_app.components.ag_grid import create_ag_grid
 from src.core.trade_ticket import extract_active_ticket
 from src.data import dao, unified_dao
 from src.analytics.engines.trade_idea_funnel_engine import TradeIdeaFunnelEngine
@@ -74,27 +75,18 @@ def build_trade_ledger_table(res, symbol="USD/KRW", initial_capital=100000.0):
         trades_df['Return (%)'] = pd.to_numeric(trades_df['Return (%)'], errors='coerce').map(
             lambda value: f"{value:+.2%}" if pd.notna(value) else ''
         )
-    columns = [{'name': c, 'id': c} for c in trades_df.columns]
-    return dash_table.DataTable(
-        data=trades_df.to_dict('records'),
-        columns=columns,
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
-        style_data_conditional=[
-            {
-                'if': {'filter_query': '{Return (%)} contains "+" or {Trade PnL ($)} contains "+"'},
-                'color': '#00e676',
-                'fontWeight': 'bold'
-            },
-            {
-                'if': {'filter_query': '{Return (%)} contains "-" or {Trade PnL ($)} contains "-"'},
-                'color': '#ff5252',
-                'fontWeight': 'bold'
-            }
-        ],
-        sort_action='native',
-        filter_action='native',
-        page_size=10
+    pnl_cols = tuple(c for c in ('Trade PnL ($)', 'Cumulative PnL ($)', 'Return (%)') if c in trades_df.columns)
+    status_cols = tuple(c for c in ('Direction', 'Side') if c in trades_df.columns)
+    return create_ag_grid(
+        trades_df,
+        title=f"Trade Ledger — {symbol}" if symbol else "Trade Ledger",
+        height=380,
+        page_size=10,
+        floating_filter=True,
+        quick_filter=True,
+        pnl_cols=pnl_cols,
+        status_cols=status_cols,
+        csv_filename="backtest_trade_ledger.csv",
     )
 
 
@@ -194,14 +186,15 @@ def build_pnl_vector_view(res):
     return html.Div([
         dbc.Alert(f'P&L vector status: {status}. Roll source: {source}.', color='info'),
         dcc.Graph(figure=fig),
-        dash_table.DataTable(
-            data=display.to_dict('records'),
-            columns=[{'name': column, 'id': column} for column in display.columns],
-            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'right', 'padding': '6px'},
+        create_ag_grid(
+            display,
+            title='Daily P&L Vector',
+            height=420,
             page_size=15,
-            sort_action='native',
-            filter_action='native',
+            floating_filter=True,
+            quick_filter=True,
+            pnl_cols=tuple(c for c in display.columns if any(k in str(c).lower() for k in ('pnl', 'ret', 'carry', 'roll'))),
+            csv_filename='backtest_pnl_vector.csv',
         ),
     ])
 
@@ -643,22 +636,20 @@ def _build_factor_attribution_card(factor_attr: dict):
         {'Factor': 'Factor Model R-Squared (R²)', 'Beta': f"{r2_val:.1%}" if avail else "N/A", 'T-Stat / P-Val': f"HAC OLS (N={n_obs})" if avail else "N/A", 'Threshold': 'R² < 0.20 (Macro Alpha)', 'Status': ('Pure Uncorrelated' if r2_val < 0.20 else 'Factor Exposed') if avail else 'Unavailable'},
     ]
 
-    factor_table = dash_table.DataTable(
-        data=table_data,
-        columns=[
-            {'name': 'Factor Dimension', 'id': 'Factor'},
-            {'name': 'Beta / Estimate', 'id': 'Beta'},
-            {'name': 'HAC T-Stat / P-Val', 'id': 'T-Stat / P-Val'},
-            {'name': 'Institutional Gate Threshold', 'id': 'Threshold'},
-            {'name': 'Status / Classification', 'id': 'Status'},
+    factor_table = create_ag_grid(
+        table_data,
+        title='Fama-French Multi-Factor Beta Attribution',
+        auto_height=True,
+        pagination=False,
+        floating_filter=False,
+        csv_filename='fama_french_attribution.csv',
+        column_defs=[
+            {'field': 'Factor', 'headerName': 'FACTOR DIMENSION', 'minWidth': 210, 'flex': 1.4},
+            {'field': 'Beta', 'headerName': 'BETA / ESTIMATE', 'type': 'rightAligned', 'cellClass': 'stitch-ag-num', 'headerClass': 'ag-right-aligned-header', 'cellRenderer': 'StitchPnlCell'},
+            {'field': 'T-Stat / P-Val', 'headerName': 'HAC T-STAT / P-VAL', 'type': 'rightAligned', 'cellClass': 'stitch-ag-num', 'headerClass': 'ag-right-aligned-header'},
+            {'field': 'Threshold', 'headerName': 'INSTITUTIONAL GATE THRESHOLD', 'minWidth': 160},
+            {'field': 'Status', 'headerName': 'STATUS / CLASSIFICATION', 'cellRenderer': 'StitchStatusPill', 'minWidth': 160},
         ],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '8px'},
-        style_data_conditional=[
-            {'if': {'column_id': 'Factor'}, 'textAlign': 'left', 'fontWeight': 'bold'},
-            {'if': {'filter_query': '{Status} contains "Institutional Neutral" or {Status} contains "Significant Alpha"'}, 'color': '#00e676', 'fontWeight': 'bold'},
-            {'if': {'filter_query': '{Status} contains "Market Sensitive" or {Status} contains "Negative Alpha" or {Status} contains "Insignificant"'}, 'color': '#ffbe0b'},
-        ]
     )
 
     return html.Div([
@@ -1001,7 +992,6 @@ _single_portfolio_backtest_layout = html.Div([
 ])
 
 def _build_backtest_layout():
-    from src.dash_app.components.strategy_matrix_panel import render_strategy_matrix_panel
     return html.Div([
         dbc.Tabs(
             id="bt-main-tabs",
@@ -1013,7 +1003,7 @@ def _build_backtest_layout():
                     tab_id="bt-tab-single",
                 ),
                 dbc.Tab(
-                    render_strategy_matrix_panel(),
+                    dcc.Loading(html.Div(id="bt-matrix-lazy-host", className="pt-2")),
                     label="Cross-Asset Matrix (1W–3M)",
                     tab_id="bt-tab-matrix",
                     id="bt-tab-matrix",
@@ -1027,6 +1017,18 @@ def _build_backtest_layout():
             ],
         ),
     ])
+
+
+@app.callback(
+    Output("bt-matrix-lazy-host", "children"),
+    Input("bt-main-tabs", "active_tab"),
+    State("bt-matrix-lazy-host", "children"),
+)
+def _lazy_mount_strategy_matrix(active_tab, existing_children):
+    if active_tab != "bt-tab-matrix" or existing_children:
+        return dash.no_update
+    from src.dash_app.components.strategy_matrix_panel import render_strategy_matrix_panel
+    return render_strategy_matrix_panel()
 
 layout = _build_backtest_layout()
 
@@ -1367,19 +1369,14 @@ def build_option_multi_leg_views(strat_inst):
 
     if not strat_inst.roll_ledger.empty:
         roll_df = strat_inst.roll_ledger.copy()
-        roll_cols = [{'name': c, 'id': c} for c in roll_df.columns]
-        roll_table = dash_table.DataTable(
-            data=roll_df.to_dict('records'),
-            columns=roll_cols,
-            style_header={'backgroundColor': '#1a2332', 'color': '#00d4ff', 'fontWeight': 'bold', 'fontSize': '11px'},
-            style_cell={'backgroundColor': '#0d131d', 'color': '#e2e8f0', 'textAlign': 'center', 'padding': '6px', 'fontSize': '12px'},
-            style_data_conditional=[
-                {'if': {'filter_query': '{Net Cycle PnL ($)} > 0 or {Return (%)} contains "+"' }, 'color': '#00e676', 'fontWeight': 'bold'},
-                {'if': {'filter_query': '{Net Cycle PnL ($)} < 0 or {Return (%)} contains "-"' }, 'color': '#ff5252', 'fontWeight': 'bold'},
-            ],
+        roll_table = create_ag_grid(
+            roll_df,
+            title='Option Straddle Roll Cycles',
+            height=340,
             page_size=8,
-            sort_action='native',
-            filter_action='native',
+            floating_filter=True,
+            pnl_cols=tuple(c for c in ('Net Cycle PnL ($)', 'Return (%)') if c in roll_df.columns),
+            csv_filename='straddle_roll_ledger.csv',
         )
         views.append(dbc.Card([
             dbc.CardHeader(html.H5('⚡ Option Straddle Roll Cycles & Multi-Leg Blotter', className='mb-0 text-info')),
@@ -1391,19 +1388,14 @@ def build_option_multi_leg_views(strat_inst):
 
     if hasattr(strat_inst, 'daily_position_ledger') and strat_inst.daily_position_ledger is not None and not strat_inst.daily_position_ledger.empty:
         daily_df = strat_inst.daily_position_ledger.copy()
-        daily_cols = [{'name': c, 'id': c} for c in daily_df.columns]
-        daily_table = dash_table.DataTable(
-            data=daily_df.to_dict('records'),
-            columns=daily_cols,
-            style_header={'backgroundColor': '#1e293b', 'color': '#ffd43b', 'fontWeight': 'bold', 'fontSize': '11px'},
-            style_cell={'backgroundColor': '#0f172a', 'color': '#e2e8f0', 'textAlign': 'center', 'padding': '5px', 'fontSize': '11px'},
-            style_data_conditional=[
-                {'if': {'filter_query': '{Total Daily PnL ($)} > 0'}, 'color': '#00e676'},
-                {'if': {'filter_query': '{Total Daily PnL ($)} < 0'}, 'color': '#ff5252'},
-            ],
+        daily_table = create_ag_grid(
+            daily_df,
+            title='Daily Option Delta & Hedge Position Log',
+            height=360,
             page_size=10,
-            sort_action='native',
-            filter_action='native',
+            floating_filter=True,
+            pnl_cols=tuple(c for c in ('Total Daily PnL ($)',) if c in daily_df.columns),
+            csv_filename='straddle_daily_position_ledger.csv',
         )
         views.append(dbc.Card([
             dbc.CardHeader(html.H5('📊 Daily Option Delta & Futures Hedge Position Log', className='mb-0 text-warning')),
@@ -1530,42 +1522,40 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
             })
             
         fig_compare.update_layout(
-            title="Comparative Cumulative Return (%) across Frequency Variants",
+            title=dict(text="Comparative Cumulative Return (%) across Frequency Variants", y=0.97, yanchor="top"),
             template="plotly_dark",
             plot_bgcolor="rgba(0,0,0,0)",
             paper_bgcolor="rgba(0,0,0,0)",
             xaxis_title="Date",
             yaxis_title="Return (%)",
-            height=450,
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            height=460,
+            margin=dict(l=48, r=24, t=88, b=40),
+            legend=dict(orientation="h", yanchor="bottom", y=1.06, xanchor="right", x=1)
         )
         
         fig_dd.update_layout(
-            title="Comparative Drawdowns (%) across Frequency Variants",
+            title=dict(text="Comparative Drawdowns (%) across Frequency Variants", y=0.96, yanchor="top"),
             template="plotly_dark",
             plot_bgcolor="rgba(0,0,0,0)",
             paper_bgcolor="rgba(0,0,0,0)",
             xaxis_title="Date",
             yaxis_title="Drawdown (%)",
-            height=320,
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            height=330,
+            margin=dict(l=48, r=24, t=80, b=40),
+            legend=dict(orientation="h", yanchor="bottom", y=1.06, xanchor="right", x=1)
         )
         
         score_df = pd.DataFrame(scorecard_rows)
-        score_table = dash_table.DataTable(
-            data=score_df.to_dict('records'),
-            columns=[{'name': c, 'id': c} for c in score_df.columns],
-            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '8px'},
-            style_data_conditional=[
-                {
-                    'if': {'column_id': 'Strategy / Variant'},
-                    'textAlign': 'left',
-                    'fontWeight': 'bold',
-                    'color': '#00d2ff'
-                }
-            ],
-            page_size=15
+        score_table = create_ag_grid(
+            score_df,
+            title='Strategy Comparison Scorecard',
+            auto_height=len(score_df) <= 12,
+            height=380,
+            page_size=15,
+            floating_filter=False,
+            pin_left=('Strategy / Variant',) if 'Strategy / Variant' in score_df.columns else (),
+            pnl_cols=tuple(c for c in score_df.columns if any(k in str(c).lower() for k in ('return', 'sharpe', 'pnl'))),
+            csv_filename='strategy_comparison_scorecard.csv',
         )
 
         best_lbl, best_res, _ = max(
@@ -1682,11 +1672,14 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
         ]
         attr_card = dbc.Card([
             dbc.CardHeader(html.H5('📊 4-Way Realized P&L Attribution Breakdown', className='mb-0 text-info')),
-            dbc.CardBody(dash_table.DataTable(
-                data=attr_rows,
-                columns=[{'name': c, 'id': c} for c in ('Component', 'P&L ($)', 'Share of |Net|')],
-                style_header={'backgroundColor': '#1e222d', 'color': 'white', 'fontWeight': 'bold'},
-                style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
+            dbc.CardBody(create_ag_grid(
+                attr_rows,
+                title='4-Way Realized P&L Attribution',
+                auto_height=True,
+                pagination=False,
+                floating_filter=False,
+                pnl_cols=('P&L ($)', 'Share of |Net|'),
+                csv_filename='pnl_attribution_4way.csv',
             )),
         ], className='mb-4 bg-dark border-info shadow-sm')
 
@@ -1703,27 +1696,34 @@ def run_backtest_or_comparison(single_clicks, compare_clicks, basket, symbol, st
         )
 
         metrics_row1 = dbc.Row([
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Total Return', className='card-subtitle text-muted'), html.H4(f'{pm.total_return:+.2%}')]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Ann. Return', className='card-subtitle text-muted'), html.H4(f'{pm.annualized_return:+.2%}')]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Gross Sharpe', className='card-subtitle text-muted'), html.H4(f'{gross_sharpe_val:.2f}')]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Sortino Ratio', className='card-subtitle text-muted'), html.H4(f'{sortino_val:.2f}')]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Slippage-Adjusted Net Sharpe', className='card-subtitle text-muted'), html.H4(f'{net_sharpe_val:.2f}', className='text-info')]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Max Drawdown', className='card-subtitle text-muted'), html.H4(f'{pm.max_drawdown:.2%}')])))
-        ], className='mb-4')
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Total Return', className='card-subtitle text-muted'), html.H4(f'{pm.total_return:+.2%}', className='mb-0')]), className='h-100')),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Ann. Return', className='card-subtitle text-muted'), html.H4(f'{pm.annualized_return:+.2%}', className='mb-0')]), className='h-100')),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Gross Sharpe', className='card-subtitle text-muted'), html.H4(f'{gross_sharpe_val:.2f}', className='mb-0')]), className='h-100')),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Sortino Ratio', className='card-subtitle text-muted'), html.H4(f'{sortino_val:.2f}', className='mb-0')]), className='h-100')),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Net Sharpe (Slip.)', className='card-subtitle text-muted', title='Slippage-Adjusted Net Sharpe'), html.H4(f'{net_sharpe_val:.2f}', className='text-info mb-0')]), className='h-100')),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Max Drawdown', className='card-subtitle text-muted'), html.H4(f'{pm.max_drawdown:.2%}', className='mb-0')]), className='h-100'))
+        ], className='g-2 mb-3 align-items-stretch')
         
         metrics_row2 = dbc.Row([
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Win Rate', className='card-subtitle text-muted'), html.H4(f'{pm.win_rate:.1%}')]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Max DD Duration', className='card-subtitle text-muted'), html.H4(f'{max_dd_dur} days')]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Annualized Turnover (%)', className='card-subtitle text-muted'), html.H4(f'{turnover_pct:.1f}%')]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Signal Rank IC', className='card-subtitle text-muted'), html.H4(f'{rank_ic:+.3f}')]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Estimated Strategy Capacity ($M)', className='card-subtitle text-muted'), html.H4(f'${capacity_m:.1f}M', className='text-success')]))),
-            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Status', className='card-subtitle text-muted'), html.H4('Success', className='text-success')])))
-        ], className='mb-4')
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Win Rate', className='card-subtitle text-muted'), html.H4(f'{pm.win_rate:.1%}', className='mb-0')]), className='h-100')),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Max DD Duration', className='card-subtitle text-muted'), html.H4(f'{max_dd_dur} days', className='mb-0')]), className='h-100')),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Ann. Turnover', className='card-subtitle text-muted', title='Annualized Turnover (%)'), html.H4(f'{turnover_pct:.1f}%', className='mb-0')]), className='h-100')),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Signal Rank IC', className='card-subtitle text-muted'), html.H4(f'{rank_ic:+.3f}', className='mb-0')]), className='h-100')),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Est. Capacity', className='card-subtitle text-muted', title='Estimated Strategy Capacity ($M)'), html.H4(f'${capacity_m:.1f}M', className='text-success mb-0')]), className='h-100')),
+            dbc.Col(dbc.Card(dbc.CardBody([html.H6('Status', className='card-subtitle text-muted'), html.H4('Success', className='text-success mb-0')]), className='h-100'))
+        ], className='g-2 mb-3 align-items-stretch')
         
         visualizer = BacktestVisualizer(res)
         fig = visualizer.create_interactive_chart(title=f'{symbol} - Performance')
         if fig:
-            fig.update_layout(template='plotly_dark', plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', height=500)
+            fig.update_layout(
+                template='plotly_dark',
+                plot_bgcolor='rgba(0,0,0,0)',
+                paper_bgcolor='rgba(0,0,0,0)',
+                height=520,
+                margin=dict(l=48, r=24, t=92, b=36),
+                legend=dict(orientation='h', yanchor='bottom', y=1.08, xanchor='right', x=1),
+            )
             chart_div = dcc.Graph(figure=fig)
         else:
             chart_div = dbc.Alert('Chart generation failed.', color='warning')
@@ -1919,11 +1919,11 @@ def render_portfolio_backtest_output(trades=None):
         fig_attr.add_trace(go.Bar(x=dates, y=vals, name=name, marker_color=color))
     fig_attr.update_layout(
         barmode='relative',
-        title=f'Multi-Asset Realized P&L Attribution ({len(active_trades)} Positions on Canonical History)',
+        title=dict(text=f'Multi-Asset Realized P&L Attribution ({len(active_trades)} Positions on Canonical History)', y=0.97, yanchor='top'),
         template='plotly_dark',
-        height=390,
-        margin=dict(l=40, r=20, t=70, b=35),
-        legend=dict(orientation='h', yanchor='bottom', y=1.02, xanchor='right', x=1),
+        height=400,
+        margin=dict(l=44, r=20, t=88, b=35),
+        legend=dict(orientation='h', yanchor='bottom', y=1.06, xanchor='right', x=1),
     )
 
     # Monthly portfolio return heatmap (%) from real realized daily P&L
@@ -1943,11 +1943,11 @@ def render_portfolio_backtest_output(trades=None):
     fig_heat.update_layout(title='Monthly Portfolio Return Heatmap (%)', template='plotly_dark', height=240, margin=dict(l=60, r=20, t=45, b=30))
 
     kpis = dbc.Row([
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small('TOTAL PNL ($)', className='text-muted'), html.H5(f'${tot_pnl:+,.0f}', id='pb-kpi-total-pnl')])), md=3),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small('ANN RETURN (%)', className='text-muted'), html.H5(f'{ann_ret:+.2f}%', id='pb-kpi-ann-ret')])), md=3),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small('SHARPE RATIO', className='text-muted'), html.H5(f'{sharpe:.2f}', id='pb-kpi-sharpe')])), md=3),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small('MAX DRAWDOWN', className='text-muted'), html.H5(f'{max_dd_pct:.2f}%', id='pb-kpi-max-dd')])), md=3),
-    ], className='g-2 mb-3')
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small('TOTAL PNL ($)', className='text-muted'), html.H5(f'${tot_pnl:+,.0f}', id='pb-kpi-total-pnl', className='mb-0')]), className='h-100'), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small('ANN RETURN (%)', className='text-muted'), html.H5(f'{ann_ret:+.2f}%', id='pb-kpi-ann-ret', className='mb-0')]), className='h-100'), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small('SHARPE RATIO', className='text-muted'), html.H5(f'{sharpe:.2f}', id='pb-kpi-sharpe', className='mb-0')]), className='h-100'), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small('MAX DRAWDOWN', className='text-muted'), html.H5(f'{max_dd_pct:.2f}%', id='pb-kpi-max-dd', className='mb-0')]), className='h-100'), md=3),
+    ], className='g-2 mb-3 align-items-stretch')
 
     return html.Div([
         kpis,
@@ -1978,13 +1978,15 @@ def render_dnt_backtest_output(pair='AUDNZD Curncy', tenor_days=30, monitor_mode
     res = bt.run()
     mdf = res['matrix_df']
 
-    table = dash_table.DataTable(
+    table = create_ag_grid(
+        mdf,
         id='dnt-matrix-datatable',
-        data=mdf.to_dict('records'),
-        columns=[{'name': c, 'id': c} for c in mdf.columns],
-        style_table={'overflowX': 'auto'},
-        style_header={'backgroundColor': '#222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
+        title=f'{pair} DNT Barrier Matrix',
+        auto_height=len(mdf) <= 12,
+        height=380,
+        pagination=False,
+        floating_filter=False,
+        csv_filename='dnt_barrier_matrix.csv',
     )
 
     ko_dict = res.get('ko_days_by_corridor', {})

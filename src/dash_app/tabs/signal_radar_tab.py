@@ -480,6 +480,11 @@ def render_live_signals(n_clicks=0, strat_filter='ALL', status_filter='ALL'):
             action_link = f"/trade-expression?asset={urllib.parse.quote_plus(str(target))}&direction=bearish&horizon=90"
             action_val = f"[Stage ⚡]({action_link})"
 
+        if isinstance(params, dict) and params:
+            param_summary = " · ".join(f"{k}={v}" for k, v in params.items())
+        else:
+            param_summary = "-"
+
         display_data.append({
             'Action': action_val,
             'Signal Name': name,
@@ -489,29 +494,38 @@ def render_live_signals(n_clicks=0, strat_filter='ALL', status_filter='ALL'):
             '21D Vol (%)': f"{ann_vol:.2f}%" if np.isfinite(ann_vol) else 'N/A',
             'Target Size (% NAV)': f"{size_pct:.2f}%",
             'Live Status': status,
-            'Parameters': json.dumps(params),
+            'Parameters': param_summary,
         })
 
     if not display_data:
         return dbc.Alert('No signals match the active Strategy/Status filters.', color='info', className='mt-2')
 
+    from src.dash_app.components.ag_grid import create_ag_grid
+
     df_display = pd.DataFrame(display_data)
-    cols = [
-        {'name': i, 'id': i, 'presentation': 'markdown'} if i == 'Action' else {'name': i, 'id': i}
-        for i in df_display.columns
-    ]
-    table = dash_table.DataTable(
+    table = create_ag_grid(
+        df_display,
         id='signals-blotter-table',
-        data=df_display.to_dict('records'),
-        columns=cols,
-        style_table={'overflowX': 'auto'},
-        style_cell={'textAlign': 'left', 'padding': '8px'},
-        style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white', 'fontWeight': 'bold'},
-        style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
-        style_data_conditional=[
-            {'if': {'filter_query': '{Live Status} contains "LONG"'}, 'color': '#00c853', 'fontWeight': 'bold'},
-            {'if': {'filter_query': '{Live Status} contains "SHORT"'}, 'color': '#ff5252', 'fontWeight': 'bold'},
-        ],
+        title='Active Strategy Signals',
+        auto_height=True,
+        pagination=False,
+        floating_filter=True,
+        quick_filter=True,
+        csv_filename='pikachu_signal_radar.csv',
+        pin_left=('Action', 'Signal Name'),
+        action_link_cols=('Action',),
+        status_cols=('Live Status',),
+        col_overrides={
+            'Signal Name': {'minWidth': 175},
+            'Strategy Type': {'minWidth': 160},
+            'Target Asset': {'minWidth': 135},
+            'Current Z-Score': {'minWidth': 122, 'type': 'rightAligned', 'cellClass': 'stitch-ag-num', 'headerClass': 'ag-right-aligned-header'},
+            '21D Vol (%)': {'minWidth': 106, 'type': 'rightAligned', 'cellClass': 'stitch-ag-num', 'headerClass': 'ag-right-aligned-header'},
+            'Target Size (% NAV)': {'minWidth': 132, 'type': 'rightAligned', 'cellClass': 'stitch-ag-num', 'headerClass': 'ag-right-aligned-header'},
+            'Live Status': {'minWidth': 145},
+            'Parameters': {'minWidth': 220, 'flex': 1},
+        },
+        fit_columns=True,
     )
     fig = go.Figure(go.Bar(x=chart_names, y=chart_z, marker_color=chart_colors))
     fig.add_hline(y=1.5, line_dash='dash', line_color='#ff5252')
@@ -527,20 +541,36 @@ def render_live_signals(n_clicks=0, strat_filter='ALL', status_filter='ALL'):
 
     heat_fig = go.Figure()
     if chart_names:
+        # Row-normalize independently to [-1, +1] so %, ratio, and sigma never distort one shared scale
+        # Mean-reversion polarity: negative Z => bullish/LONG (+green), positive Z => bearish/SHORT (-red)
+        max_z = max((abs(v) for v in chart_z), default=1.0) or 1.0
+        ratios = [round(z / 1.5, 2) for z in chart_z]
+        max_r = max((abs(v) for v in ratios), default=1.0) or 1.0
+        max_sz = max((abs(v) for v in heat_sizes), default=1.0) or 1.0
+        z_norm = [round(-v / max_z, 3) for v in chart_z]
+        r_norm = [round(-v / max_r, 3) for v in ratios]
+        sz_signed_norm = [
+            round((sz / max_sz) * (1.0 if z < 0 else (-1.0 if z > 0 else 0.0)), 3)
+            for sz, z in zip(heat_sizes, chart_z)
+        ]
         heat_fig = go.Figure(
             data=go.Heatmap(
-                z=[chart_z, [round(z / 1.5, 2) for z in chart_z], heat_sizes],
+                z=[z_norm, r_norm, sz_signed_norm],
                 x=chart_names,
                 y=['Z-Score (σ)', 'Threshold Ratio', 'Vol-Adj Size (%)'],
-                colorscale='RdYlGn_r',
+                colorscale='RdYlGn',
+                zmin=-1.0,
+                zmax=1.0,
                 zmid=0.0,
-                text=[[f"{v:+.2f}" for v in chart_z], [f"{v / 1.5:+.2f}x" for v in chart_z], [f"{v:.2f}%" for v in heat_sizes]],
+                colorbar=dict(title='Conviction', tickvals=[-1, 0, 1], ticktext=['Short', 'Flat', 'Long']),
+                text=[[f"{v:+.2f}σ" for v in chart_z], [f"{v:+.2f}x" for v in ratios], [f"{v:.2f}%" for v in heat_sizes]],
                 texttemplate='%{text}',
+                hovertemplate='%{x}<br>%{y}: %{text}<extra></extra>',
                 showscale=True,
             )
         )
     heat_fig.update_layout(
-        title='Signal Conviction & Vol-Targeted Sizing Heatmap',
+        title='Signal Conviction & Vol-Targeted Sizing (Row-Normalized)',
         template='plotly_dark',
         height=320,
         margin=dict(l=120, r=20, t=45, b=65),

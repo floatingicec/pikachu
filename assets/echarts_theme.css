@@ -1,0 +1,98 @@
+/* ==========================================================================
+ * Pikachu Command Center — Theme-Native Apache ECharts Styling
+ * Shares exact visual grammar with ag_grid_theme.css and tv_chart_theme.css.
+ * ========================================================================== */
+
+.stitch-ec-wrapper {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--card-radius, 8px);
+  box-shadow: var(--card-shadow, none);
+  overflow: hidden;
+  width: 100%;
+}
+
+.stitch-ec-gauge-card {
+  padding: 6px 8px 4px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.stitch-ec-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+  background-color: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.stitch-ec-toolbar-left,
+.stitch-ec-toolbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stitch-ec-title {
+  font-family: var(--font-heading);
+  font-size: var(--fs-body, 12.5px);
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+.stitch-ec-meta {
+  font-family: var(--font-data);
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.stitch-ec-badge {
+  font-family: var(--font-caption);
+  font-size: 9.5px;
+  font-weight: var(--fw-caption, 700);
+  letter-spacing: var(--ls-caption, 0.06em);
+  text-transform: uppercase;
+  color: var(--accent-green);
+  background-color: color-mix(in srgb, var(--accent-green) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-green) 38%, transparent);
+  border-radius: 3px;
+  padding: 1px 6px;
+}
+
+.stitch-ec-btn {
+  font-family: var(--font-button);
+  font-size: 10.5px;
+  font-weight: var(--fw-button, 600);
+  letter-spacing: var(--ls-button, 0.03em);
+  text-transform: var(--tt-button, uppercase);
+  color: var(--text-secondary);
+  background-color: var(--bg-tertiary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 3px 8px;
+  cursor: pointer;
+  line-height: 1.25;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.stitch-ec-btn:hover {
+  color: var(--accent-gold);
+  border-color: var(--border-accent);
+  background-color: var(--bg-card-hover);
+}
+
+.stitch-ec-canvas {
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--bg-card);
+}

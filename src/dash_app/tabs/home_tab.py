@@ -508,7 +508,7 @@ def layout():
             html.Div([
                 html.Div([
                     html.Span("ACTIVE STRATEGIES", className="stitch-metric-label"),
-                    DashIconify(icon="akar-icons:sliders", width=16, style={"color": "var(--text-muted)"}),
+                    DashIconify(icon="akar-icons:settings-vertical", width=16, style={"color": "var(--text-muted)"}),
                 ], style={"display": "flex", "justifyContent": "space-between", "alignItems": "center"}),
                 html.Div([
                     html.Span("12", className="stitch-metric-val"),

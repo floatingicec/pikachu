@@ -1,6 +1,7 @@
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
+from src.dash_app.components.ag_grid import create_ag_grid
 import dash_bootstrap_components as dbc
 import pandas as pd
 import numpy as np
@@ -207,7 +208,7 @@ def manage_basket_weights(basket_key, n_reset, n_norm, n_add, current_data, new_
     Output("basket-trajectory-graph", "figure"),
     Output("basket-forward-curve-graph", "figure"),
     Output("basket-components-ts-graph", "figure"),
-    Output("basket-forward-summary-table", "data"),
+    Output("basket-forward-summary-table", "rowData"),
     Output("basket-metrics-container", "children"),
     Input("basket-recalculate-btn", "n_clicks"),
     State("basket-horizon-radio", "value"),
@@ -848,23 +849,21 @@ def layout():
 
                         # Forward Term Structure & Implied Carry Table
                         html.H5("📊 Basket Forward Points & Implied Carry Yields", className="text-light mt-2"),
-                        dash_table.DataTable(
+                        create_ag_grid(
+                            [],
                             id="basket-forward-summary-table",
-                            columns=[
-                                {"name": "Basket", "id": "Basket"},
-                                {"name": "Tenor", "id": "Tenor"},
-                                {"name": "Forward Level", "id": "Forward Level", "type": "numeric", "format": {"specifier": ".4f"}},
-                                {"name": "Fwd Points (pips)", "id": "Fwd Points (pips)", "type": "numeric", "format": {"specifier": ".2f"}},
-                                {"name": "Implied Carry (% p.a.)", "id": "Implied Carry (% p.a.)", "type": "numeric", "format": {"specifier": "+.2f"}},
+                            title="Basket Forward Points & Implied Carry",
+                            auto_height=True,
+                            pagination=False,
+                            floating_filter=False,
+                            csv_filename="basket_forward_summary.csv",
+                            column_defs=[
+                                {"field": "Basket", "headerName": "BASKET", "pinned": "left", "minWidth": 100},
+                                {"field": "Tenor", "headerName": "TENOR", "minWidth": 90},
+                                {"field": "Forward Level", "headerName": "FORWARD LEVEL", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toFixed(4)"}},
+                                {"field": "Fwd Points (pips)", "headerName": "FWD POINTS (PIPS)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toFixed(2)"}},
+                                {"field": "Implied Carry (% p.a.)", "headerName": "IMPLIED CARRY (% P.A.)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "cellRenderer": "StitchPnlCell", "valueFormatter": {"function": "params.value == null ? '—' : (Number(params.value) >= 0 ? '+' : '') + Number(params.value).toFixed(2)"}},
                             ],
-                            style_table={'overflowX': 'auto'},
-                            style_cell={'textAlign': 'left', 'padding': '8px'},
-                            style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white', 'fontWeight': 'bold'},
-                            style_data={'backgroundColor': 'rgb(45, 45, 45)', 'color': 'white'},
-                            style_data_conditional=[
-                                {'if': {'filter_query': '{Implied Carry (% p.a.)} > 0', 'column_id': 'Implied Carry (% p.a.)'}, 'color': '#00e676'},
-                                {'if': {'filter_query': '{Implied Carry (% p.a.)} < 0', 'column_id': 'Implied Carry (% p.a.)'}, 'color': '#ff1744'},
-                            ]
                         ),
 
                         html.Hr(className="my-4 border-secondary"),

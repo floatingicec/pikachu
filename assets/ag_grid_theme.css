@@ -1,0 +1,362 @@
+/* ==========================================================================
+ * Pikachu Command Center — Theme-Native AG Grid Styling (Zero Shadow DOM)
+ * Automatically inherits all 10 themes via CSS custom properties defined in
+ * assets/obsidian_voltage_theme.css (dark & light schemes, 5 font slots).
+ * ========================================================================== */
+
+.stitch-ag-wrapper {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--card-radius, 8px);
+  box-shadow: var(--card-shadow, none);
+  overflow: hidden;
+  width: 100%;
+}
+
+.stitch-ag-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+  background-color: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.stitch-ag-toolbar-left,
+.stitch-ag-toolbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stitch-ag-title {
+  font-family: var(--font-heading);
+  font-size: var(--fs-body, 12.5px);
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+.stitch-ag-meta {
+  font-family: var(--font-data);
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.stitch-ag-badge {
+  font-family: var(--font-caption);
+  font-size: 9.5px;
+  font-weight: var(--fw-caption, 700);
+  letter-spacing: var(--ls-caption, 0.06em);
+  text-transform: uppercase;
+  color: var(--accent-gold);
+  background-color: var(--accent-soft-bg);
+  border: 1px solid var(--border-accent);
+  border-radius: 3px;
+  padding: 1px 6px;
+}
+
+.stitch-ag-search {
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 3px 8px;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  min-width: 160px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.stitch-ag-search::placeholder {
+  color: var(--text-muted);
+}
+
+.stitch-ag-search:focus {
+  border-color: var(--accent-gold);
+}
+
+.stitch-ag-btn {
+  font-family: var(--font-button);
+  font-size: 10.5px;
+  font-weight: var(--fw-button, 600);
+  letter-spacing: var(--ls-button, 0.03em);
+  text-transform: var(--tt-button, uppercase);
+  color: var(--text-secondary);
+  background-color: var(--bg-tertiary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 3px 9px;
+  cursor: pointer;
+  line-height: 1.25;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.stitch-ag-btn:hover {
+  color: var(--accent-gold);
+  border-color: var(--border-accent);
+  background-color: var(--bg-card-hover);
+}
+
+/* Map AG Grid Alpine v32 theme variables directly to Pikachu theme tokens */
+.ag-theme-alpine.stitch-ag-grid {
+  --ag-background-color: var(--bg-card);
+  --ag-foreground-color: var(--text-primary);
+  --ag-data-color: var(--text-primary);
+  --ag-secondary-foreground-color: var(--text-secondary);
+  --ag-disabled-foreground-color: var(--text-muted);
+  --ag-header-background-color: var(--bg-tertiary);
+  --ag-header-foreground-color: var(--accent-cyan);
+  --ag-header-cell-hover-background-color: var(--bg-card-hover);
+  --ag-header-cell-moving-background-color: var(--bg-card-hover);
+  --ag-odd-row-background-color: color-mix(in srgb, var(--bg-tertiary) 28%, var(--bg-card));
+  --ag-row-hover-color: var(--bg-card-hover);
+  --ag-selected-row-background-color: var(--accent-soft-bg);
+  --ag-range-selection-border-color: var(--accent-gold);
+  --ag-alpine-active-color: var(--accent-gold);
+  --ag-border-color: var(--border-subtle);
+  --ag-secondary-border-color: var(--border-subtle);
+  --ag-row-border-color: var(--border-subtle);
+  --ag-header-column-separator-color: var(--border-subtle);
+  --ag-header-column-separator-display: block;
+  --ag-header-column-separator-height: 55%;
+  --ag-header-column-resize-handle-color: var(--border-accent);
+  --ag-control-panel-background-color: var(--bg-secondary);
+  --ag-subheader-background-color: var(--bg-secondary);
+  --ag-chip-background-color: var(--bg-tertiary);
+  --ag-input-border-color: var(--border-subtle);
+  --ag-input-focus-border-color: var(--accent-gold);
+  --ag-input-focus-box-shadow: 0 0 0 1px var(--border-accent);
+  --ag-borders: none;
+  --ag-border-radius: 0px;
+  --ag-wrapper-border-radius: 0px;
+  --ag-font-family: var(--font-data);
+  --ag-font-size: var(--fs-table-cell, 12px);
+  --ag-cell-horizontal-padding: 10px;
+  --ag-grid-size: 5px;
+  --ag-popup-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+}
+
+[data-mantine-color-scheme="light"] .ag-theme-alpine.stitch-ag-grid {
+  --ag-popup-shadow: 0 8px 22px rgba(15, 23, 42, 0.14);
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-root-wrapper {
+  border: none !important;
+  background-color: var(--bg-card) !important;
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-header-cell-text {
+  font-family: var(--font-caption);
+  font-size: var(--fs-table-header, 11px);
+  font-weight: var(--fw-caption, 700);
+  letter-spacing: var(--ls-caption, 0.05em);
+  text-transform: var(--tt-caption, uppercase);
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-header-icon,
+.ag-theme-alpine.stitch-ag-grid .ag-icon {
+  color: var(--text-muted);
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-floating-filter-input input {
+  background-color: var(--bg-card) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-subtle) !important;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  height: 22px;
+  border-radius: 3px;
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-floating-filter-input input:focus {
+  border-color: var(--accent-gold) !important;
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-cell {
+  display: flex;
+  align-items: center;
+  line-height: 1.3;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-cell.ag-cell-wrap-text {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+  align-items: flex-start;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-cell-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-cell.ag-cell-wrap-text .ag-cell-value {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+}
+
+.ag-theme-alpine.stitch-ag-grid .stitch-ag-num {
+  justify-content: flex-end;
+  text-align: right;
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-theme-alpine.stitch-ag-grid .stitch-ag-center {
+  justify-content: center;
+  text-align: center;
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-center-header .ag-header-cell-label {
+  justify-content: center;
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-paging-panel {
+  height: 34px;
+  font-family: var(--font-caption);
+  font-size: 11px;
+  color: var(--text-secondary);
+  background-color: var(--bg-secondary);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-paging-panel .ag-picker-field-wrapper {
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  min-height: 22px;
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-paging-panel .ag-picker-field-display {
+  color: var(--text-primary);
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-menu,
+.ag-theme-alpine.stitch-ag-grid .ag-popup-child {
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.ag-theme-alpine.stitch-ag-grid .ag-pinned-left-header,
+.ag-theme-alpine.stitch-ag-grid .ag-pinned-left-cols-container {
+  border-right: 1px solid var(--border-subtle);
+}
+
+/* Custom React cell renderers */
+.stitch-ag-stage-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background-color: var(--accent-soft-bg);
+  border: 1px solid var(--border-accent);
+  color: var(--accent-gold) !important;
+  font-family: var(--font-button);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-decoration: none !important;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.stitch-ag-stage-btn:hover {
+  filter: brightness(1.12);
+}
+
+.stitch-ag-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-family: var(--font-caption);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-tertiary);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.stitch-ag-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: currentColor;
+  flex-shrink: 0;
+}
+
+.stitch-ag-status-pill.is-long {
+  color: var(--accent-green);
+  border-color: color-mix(in srgb, var(--accent-green) 42%, transparent);
+  background-color: color-mix(in srgb, var(--accent-green) 12%, transparent);
+}
+
+.stitch-ag-status-pill.is-short {
+  color: var(--accent-red);
+  border-color: color-mix(in srgb, var(--accent-red) 42%, transparent);
+  background-color: color-mix(in srgb, var(--accent-red) 12%, transparent);
+}
+
+.stitch-ag-status-pill.is-warn {
+  color: var(--accent-amber);
+  border-color: color-mix(in srgb, var(--accent-amber) 42%, transparent);
+  background-color: color-mix(in srgb, var(--accent-amber) 12%, transparent);
+}
+
+.stitch-ag-status-pill.is-info {
+  color: var(--accent-cyan);
+  border-color: color-mix(in srgb, var(--accent-cyan) 42%, transparent);
+  background-color: color-mix(in srgb, var(--accent-cyan) 12%, transparent);
+}
+
+.stitch-ag-empty {
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+/* Segmented AG Grid / Perspective engine switcher */
+.stitch-engine-toggle .form-check {
+  padding-left: 0;
+  margin: 0;
+}
+
+.stitch-engine-toggle .btn-check + .btn {
+  min-height: 24px;
+  padding: 2px 10px !important;
+  font-size: 10.5px !important;
+}
+
+.stitch-engine-toggle .btn-check:checked + .btn,
+.stitch-engine-toggle .btn.active {
+  background-color: var(--accent-soft-bg) !important;
+  border-color: var(--border-accent) !important;
+  color: var(--accent-gold) !important;
+  font-weight: 700 !important;
+}

@@ -11,11 +11,12 @@ import logging
 from typing import Any, Dict, List, Optional
 
 import dash
-from dash import html, dcc, dash_table, callback_context, ALL
+from dash import html, dcc, callback_context, ALL
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 
 from src.dash_app.app import app
+from src.dash_app.components.ag_grid import create_ag_grid
 from src.core.llm_profiles import (
     load_profiles,
     save_profiles,
@@ -408,16 +409,21 @@ def layout():
             dbc.CardBody([
                 html.H5("Environment API Key Status", className="fw-bold mb-2", style={"color": "#f8fafc"}),
                 html.P("These environment variables are read automatically when a profile does not provide a custom API key.", className="small mb-3", style={"color": "#cbd5e1"}),
-                dash_table.DataTable(
+                create_ag_grid(
+                    env_table_data,
                     id="llm-env-keys-table",
-                    data=env_table_data,
-                    columns=[{"name": c, "id": c} for c in ["Provider", "Env Variable", "Status", "Key Preview", "Documentation"]],
-                    style_table={"overflowX": "auto"},
-                    style_header={"backgroundColor": "#1e293b", "color": "#f8fafc", "fontWeight": "bold", "border": "1px solid #334155"},
-                    style_cell={"backgroundColor": "#0f172a", "color": "#e2e8f0", "textAlign": "left", "padding": "10px", "whiteSpace": "normal", "height": "auto", "border": "1px solid #1e293b"},
-                    style_data_conditional=[
-                        {"if": {"filter_query": '{Status} eq "Configured"', "column_id": "Status"}, "color": "#4ade80", "fontWeight": "bold"},
-                        {"if": {"filter_query": '{Status} eq "Missing"', "column_id": "Status"}, "color": "#f87171", "fontWeight": "bold"},
+                    title="Environment API Key Status",
+                    auto_height=True,
+                    pagination=False,
+                    floating_filter=False,
+                    status_cols=("Status",),
+                    csv_filename="llm_env_keys.csv",
+                    column_defs=[
+                        {"field": "Provider", "headerName": "PROVIDER", "pinned": "left", "minWidth": 130},
+                        {"field": "Env Variable", "headerName": "ENV VARIABLE", "minWidth": 180},
+                        {"field": "Status", "headerName": "STATUS", "cellRenderer": "StitchStatusPill", "minWidth": 130},
+                        {"field": "Key Preview", "headerName": "KEY PREVIEW", "minWidth": 140},
+                        {"field": "Documentation", "headerName": "DOCUMENTATION", "minWidth": 190, "flex": 1.3, "tooltipField": "Documentation"},
                     ],
                 ),
             ]),
@@ -884,16 +890,22 @@ def run_batch_probes(n_clicks):
             "Diagnostics / Output": res.get("response") if res.get("success") else res.get("error", "Failed"),
         })
 
-    return dash_table.DataTable(
+    return create_ag_grid(
+        results,
         id="llm-batch-probe-table",
-        data=results,
-        columns=[{"name": c, "id": c} for c in ["Profile", "Provider", "Model", "Status", "Latency (ms)", "Diagnostics / Output"]],
-        style_table={"overflowX": "auto"},
-        style_header={"backgroundColor": "#1e293b", "color": "#f8fafc", "fontWeight": "bold", "border": "1px solid #334155"},
-        style_cell={"backgroundColor": "#0f172a", "color": "#e2e8f0", "textAlign": "left", "padding": "10px", "whiteSpace": "normal", "height": "auto", "border": "1px solid #1e293b"},
-        style_data_conditional=[
-            {"if": {"filter_query": '{Status} eq "Operational"', "column_id": "Status"}, "color": "#4ade80", "fontWeight": "bold"},
-            {"if": {"filter_query": '{Status} eq "Failed"', "column_id": "Status"}, "color": "#f87171", "fontWeight": "bold"},
+        title="Batch Profile Health & Latency Probe",
+        auto_height=len(results) <= 12,
+        height=380,
+        pagination=False,
+        floating_filter=False,
+        csv_filename="llm_batch_probe.csv",
+        column_defs=[
+            {"field": "Profile", "headerName": "PROFILE", "pinned": "left", "minWidth": 150},
+            {"field": "Provider", "headerName": "PROVIDER", "minWidth": 110},
+            {"field": "Model", "headerName": "MODEL", "minWidth": 160},
+            {"field": "Status", "headerName": "STATUS", "cellRenderer": "StitchStatusPill", "minWidth": 135},
+            {"field": "Latency (ms)", "headerName": "LATENCY (MS)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter"},
+            {"field": "Diagnostics / Output", "headerName": "DIAGNOSTICS / OUTPUT", "minWidth": 220, "flex": 1.4, "wrapText": True, "autoHeight": True, "tooltipField": "Diagnostics / Output"},
         ],
     )
 

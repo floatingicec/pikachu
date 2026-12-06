@@ -1,0 +1,770 @@
+/* custom_theme.css — Theme-Tokenized Component Overrides
+ * Uses CSS variables defined by obsidian_voltage_theme.css so all 10 dark & light
+ * themes (stitch1, stitch2, emerald, copper, swiss, ft_paper, bloomberg, cyborg,
+ * slate, dawn) maintain consistent high-contrast surfaces and typography.
+ */
+
+body {
+    font-family: var(--font-ui, 'Inter', sans-serif) !important;
+}
+
+/* Institutional Flat Cards (no GPU blur lag, no vertical hover jump) */
+.card {
+    background-color: var(--bg-card, #141419) !important;
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08)) !important;
+    border-radius: var(--card-radius, 8px) !important;
+    box-shadow: var(--card-shadow, none) !important;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.card-header {
+    background-color: var(--bg-secondary, #18181b) !important;
+    border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08)) !important;
+    color: var(--text-primary, #f4f4f5) !important;
+    font-family: var(--font-heading, var(--font-ui, 'Inter', sans-serif));
+    font-weight: 600 !important;
+}
+
+.card-body {
+    color: var(--text-primary, #f4f4f5) !important;
+}
+
+/* Legacy DataTable Styling Overrides (theme-aware) */
+.dash-table-container .dash-spreadsheet-container .dash-spreadsheet-inner {
+    font-family: var(--font-data, 'JetBrains Mono', monospace) !important;
+}
+
+.dash-table-container .dash-spreadsheet-container .dash-spreadsheet-inner th {
+    background-color: var(--bg-tertiary, #1b1c23) !important;
+    color: var(--text-secondary, #cbd5e1) !important;
+    font-family: var(--font-caption, 'Inter', sans-serif) !important;
+    font-weight: var(--fw-caption, 600) !important;
+    text-transform: var(--tt-caption, uppercase);
+    font-size: var(--fs-table-header, 11px) !important;
+    letter-spacing: var(--ls-caption, 0.05em);
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08)) !important;
+}
+
+.dash-table-container .dash-spreadsheet-container .dash-spreadsheet-inner td {
+    background-color: var(--bg-card, #141419) !important;
+    color: var(--text-primary, #e2e8f0) !important;
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08)) !important;
+    font-size: var(--fs-table-cell, 12px) !important;
+    font-variant-numeric: tabular-nums;
+}
+
+.dash-table-container .dash-spreadsheet-container .dash-spreadsheet-inner tr:hover td {
+    background-color: var(--bg-card-hover, #1f1f26) !important;
+    color: var(--text-primary, #ffffff) !important;
+}
+
+/* ==========================================================================
+   Dash Dropdowns (Dash 4+ Radix Dropdown, Mantine Select & Legacy React-Select)
+   Fully Theme-Tokenized for Dark & Light Themes
+   ========================================================================== */
+
+:root,
+[data-theme],
+body[data-theme] {
+    --Dash-Fill-Inverse-Strong: var(--bg-secondary) !important;
+    --Dash-Fill-Inverse-strong: var(--bg-secondary) !important;
+    --Dash-Text-Primary: var(--text-primary) !important;
+    --Dash-Text-Strong: var(--text-primary) !important;
+    --Dash-Text-Weak: var(--text-secondary) !important;
+    --Dash-Text-Disabled: var(--text-muted) !important;
+    --Dash-Stroke-Strong: var(--border-subtle) !important;
+    --Dash-Stroke-Weak: var(--border-subtle) !important;
+    --Dash-Fill-Primary-Hover: var(--bg-card-hover) !important;
+    --Dash-Fill-Primary-Active: var(--accent-soft-bg) !important;
+    --Dash-Fill-Interactive-Strong: var(--accent-gold) !important;
+    --Dash-Fill-Interactive-Weak: var(--bg-tertiary) !important;
+    --Dash-Fill-Disabled: var(--bg-tertiary) !important;
+    --Dash-Shading-Strong: rgba(15, 23, 42, 0.25) !important;
+    --Dash-Shading-Weak: rgba(15, 23, 42, 0.10) !important;
+}
+
+/* Modern Dash 4+ (.dash-dropdown, .dash-dropdown-content, .dash-options-list) */
+.dash-dropdown {
+    background-color: var(--bg-secondary) !important;
+    border: 1px solid var(--border-subtle) !important;
+    border-radius: min(var(--card-radius, 8px), 6px) !important;
+    color: var(--text-primary) !important;
+    font-family: var(--font-ui) !important;
+    font-size: var(--fs-body) !important;
+}
+
+.dash-dropdown:hover,
+.dash-dropdown:focus,
+.dash-dropdown:focus-within {
+    border-color: var(--border-accent) !important;
+}
+
+.dash-dropdown-trigger {
+    background-color: var(--bg-secondary) !important;
+    color: var(--text-primary) !important;
+}
+
+.dash-dropdown-value,
+.dash-dropdown-value-item,
+.dash-dropdown-value-item span {
+    color: var(--text-primary) !important;
+    font-weight: 500 !important;
+}
+
+.dash-dropdown-placeholder {
+    color: var(--text-muted) !important;
+}
+
+.dash-dropdown-value-count {
+    background-color: var(--accent-soft-bg) !important;
+    color: var(--accent-gold) !important;
+    border: 1px solid var(--border-accent) !important;
+}
+
+.dash-dropdown-trigger-icon {
+    color: var(--text-muted) !important;
+    fill: var(--text-muted) !important;
+}
+
+.dash-dropdown-clear {
+    color: var(--text-muted) !important;
+}
+
+.dash-dropdown-clear:hover {
+    color: var(--accent-red) !important;
+}
+
+/* Popover Content & Options List */
+.dash-dropdown-content {
+    background-color: var(--bg-card) !important;
+    border: 1px solid var(--border-subtle) !important;
+    border-radius: var(--card-radius, 8px) !important;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32) !important;
+    color: var(--text-primary) !important;
+    z-index: 99999 !important;
+}
+
+[data-mantine-color-scheme="light"] .dash-dropdown-content,
+[data-mantine-color-scheme="light"] .Select-menu-outer,
+[data-mantine-color-scheme="light"] .DateRangePicker_picker,
+[data-mantine-color-scheme="light"] .mantine-Select-dropdown {
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14) !important;
+}
+
+.dash-dropdown-search-container {
+    background-color: var(--bg-tertiary) !important;
+    border: 1px solid var(--border-subtle) !important;
+}
+
+.dash-dropdown-search {
+    color: var(--text-primary) !important;
+}
+
+.dash-dropdown-search::placeholder {
+    color: var(--text-muted) !important;
+}
+
+.dash-dropdown-actions {
+    background-color: var(--bg-tertiary) !important;
+    border-color: var(--border-subtle) !important;
+}
+
+.dash-dropdown-action-button {
+    color: var(--accent-gold) !important;
+}
+
+.dash-dropdown-action-button:hover {
+    color: var(--text-primary) !important;
+}
+
+.dash-options-list {
+    background-color: var(--bg-card) !important;
+}
+
+.dash-options-list-option {
+    background-color: var(--bg-card) !important;
+    color: var(--text-primary) !important;
+    box-shadow: 0 -1px 0 0 var(--border-subtle) inset !important;
+    transition: background-color 0.12s ease, color 0.12s ease !important;
+}
+
+.dash-options-list-option .dash-options-list-option-text,
+.dash-options-list-option .dash-options-list-option-text span {
+    color: var(--text-primary) !important;
+    font-size: var(--fs-body, 12.5px) !important;
+}
+
+.dash-options-list-option:hover,
+.dash-options-list-option:focus-within {
+    background-color: var(--bg-card-hover) !important;
+}
+
+.dash-options-list-option:hover .dash-options-list-option-text,
+.dash-options-list-option:hover .dash-options-list-option-text span,
+.dash-options-list-option:focus-within .dash-options-list-option-text,
+.dash-options-list-option:focus-within .dash-options-list-option-text span {
+    color: var(--accent-gold) !important;
+    font-weight: 600 !important;
+}
+
+.dash-options-list-option.selected {
+    background-color: var(--accent-soft-bg) !important;
+}
+
+.dash-options-list-option.selected .dash-options-list-option-text,
+.dash-options-list-option.selected .dash-options-list-option-text span {
+    color: var(--accent-gold) !important;
+    font-weight: 600 !important;
+}
+
+/* Mantine Select Dropdowns (dmc.Select) */
+.mantine-Select-dropdown,
+.mantine-Select-popover,
+.mantine-Combobox-dropdown {
+    background-color: var(--bg-card) !important;
+    border: 1px solid var(--border-subtle) !important;
+    color: var(--text-primary) !important;
+    z-index: 99999 !important;
+}
+
+.mantine-Select-option,
+.mantine-Select-item,
+[data-combobox-option] {
+    background-color: transparent !important;
+    color: var(--text-primary) !important;
+}
+
+.mantine-Select-option:hover,
+.mantine-Select-option[data-hovered],
+[data-combobox-option]:hover {
+    background-color: var(--bg-card-hover) !important;
+    color: var(--accent-gold) !important;
+}
+
+[data-combobox-option][data-combobox-selected] {
+    background-color: var(--accent-soft-bg) !important;
+    color: var(--accent-gold) !important;
+    font-weight: 600;
+}
+
+/* Legacy Dash Dropdown (React-Select v1/v2) */
+.Select-control,
+.dash-dropdown .Select-control {
+    background-color: var(--bg-secondary) !important;
+    border: 1px solid var(--border-subtle) !important;
+    color: var(--text-primary) !important;
+    border-radius: min(var(--card-radius, 8px), 6px) !important;
+}
+
+.Select-control:hover {
+    border-color: var(--border-accent) !important;
+}
+
+.is-focused:not(.is-open) > .Select-control {
+    border-color: var(--accent-gold) !important;
+    box-shadow: 0 0 0 1px var(--border-accent) !important;
+}
+
+.Select-placeholder,
+.dash-dropdown .Select-placeholder {
+    color: var(--text-muted) !important;
+}
+
+.Select-value,
+.dash-dropdown .Select-value,
+.Select-value-label,
+.dash-dropdown .Select-value-label,
+.Select-input,
+.dash-dropdown .Select-input,
+.Select-input input,
+.dash-dropdown .Select-input input {
+    color: var(--text-primary) !important;
+    font-weight: 500 !important;
+}
+
+.Select--multi .Select-value {
+    background-color: var(--accent-soft-bg) !important;
+    border: 1px solid var(--border-accent) !important;
+    color: var(--text-primary) !important;
+    border-radius: 4px !important;
+}
+
+.Select--multi .Select-value-icon {
+    border-right: 1px solid var(--border-accent) !important;
+    color: var(--text-muted) !important;
+    cursor: pointer !important;
+}
+
+.Select--multi .Select-value-icon:hover {
+    background-color: rgba(239, 68, 68, 0.18) !important;
+    color: var(--accent-red) !important;
+}
+
+.Select-menu-outer {
+    background-color: var(--bg-card) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-subtle) !important;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35) !important;
+    z-index: 9999 !important;
+}
+
+.Select-option {
+    background-color: var(--bg-card) !important;
+    color: var(--text-primary) !important;
+    padding: 7px 12px !important;
+}
+
+.Select-option:hover,
+.Select-option.is-focused {
+    background-color: var(--bg-card-hover) !important;
+    color: var(--accent-gold) !important;
+}
+
+.Select-option.is-selected {
+    background-color: var(--accent-soft-bg) !important;
+    color: var(--accent-gold) !important;
+    font-weight: 600 !important;
+}
+
+.Select-arrow {
+    border-color: var(--text-muted) transparent transparent !important;
+}
+
+.Select-clear {
+    color: var(--text-muted) !important;
+}
+
+.Select-clear:hover {
+    color: var(--accent-red) !important;
+}
+
+/* Labels, Tabs & Form Controls */
+label,
+.form-label {
+    color: var(--text-secondary) !important;
+    font-weight: 500 !important;
+}
+
+.nav-tabs {
+    border-bottom-color: var(--border-subtle) !important;
+}
+
+.nav-tabs .nav-link {
+    color: var(--text-muted) !important;
+}
+
+.nav-tabs .nav-link:hover {
+    color: var(--text-primary) !important;
+    border-color: transparent !important;
+}
+
+.nav-tabs .nav-link.active {
+    color: var(--text-primary) !important;
+    background-color: transparent !important;
+    border-color: transparent transparent var(--accent-gold) transparent !important;
+    border-bottom-width: 2px !important;
+    font-weight: 600 !important;
+}
+
+.form-control,
+.form-select {
+    background-color: var(--bg-secondary) !important;
+    border: 1px solid var(--border-subtle) !important;
+    color: var(--text-primary) !important;
+    font-family: var(--font-ui) !important;
+    font-size: var(--fs-body) !important;
+}
+
+.form-control::placeholder {
+    color: var(--text-muted) !important;
+    opacity: 0.85;
+}
+
+.form-control:focus,
+.form-select:focus {
+    background-color: var(--bg-card) !important;
+    border-color: var(--accent-gold) !important;
+    color: var(--text-primary) !important;
+    box-shadow: 0 0 0 2px var(--accent-soft-bg) !important;
+}
+
+.input-group-text {
+    background-color: var(--bg-tertiary) !important;
+    border-color: var(--border-subtle) !important;
+    color: var(--text-secondary) !important;
+}
+
+/* Nav Pills */
+.nav-pills .nav-link {
+    color: var(--text-muted);
+    border-radius: min(var(--card-radius, 8px), 6px);
+    margin-bottom: 2px;
+    font-weight: 500;
+}
+
+.nav-pills .nav-link:hover {
+    background-color: var(--bg-card-hover);
+    color: var(--text-primary);
+}
+
+.nav-pills .nav-link.active {
+    background-color: var(--accent-soft-bg) !important;
+    color: var(--accent-gold) !important;
+    border-left: 3px solid var(--accent-gold);
+}
+
+/* Scrollbars (theme-aware) */
+::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+}
+
+::-webkit-scrollbar-track {
+    background: var(--bg-primary);
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--border-subtle);
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+}
+
+/* ==========================================================================
+   Plotly Graph: Prevent Expanding/Recursive Resize
+   ========================================================================== */
+.dash-graph {
+    display: block !important;
+    overflow: hidden !important;
+}
+
+.dash-graph .js-plotly-plot,
+.dash-graph .plot-container,
+.dash-graph .main-svg {
+    max-height: 100% !important;
+    max-width: 100% !important;
+}
+
+.dash-graph .js-plotly-plot {
+    height: inherit !important;
+    width: inherit !important;
+}
+
+/* ==========================================================================
+   Accessible Muted & Subtitle Text Across Dark and Light Themes
+   ========================================================================== */
+.card-subtitle,
+.card .text-muted,
+td.text-muted,
+span.text-muted,
+p.text-muted,
+small.text-muted,
+div.text-muted,
+.text-muted {
+    color: var(--text-muted) !important;
+}
+
+.text-secondary {
+    color: var(--text-secondary) !important;
+}
+
+/* ==========================================================================
+   Theme-Aware Global Loading Overlay
+   ========================================================================== */
+._dash-loading,
+.dash-loading-overlay,
+div[class*="loading-overlay"] {
+    background: color-mix(in srgb, var(--bg-primary) 78%, transparent) !important;
+    backdrop-filter: blur(3px) !important;
+    -webkit-backdrop-filter: blur(3px) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: center !important;
+    z-index: 9999 !important;
+}
+
+._dash-loading::after,
+.dash-loading-overlay::after {
+    content: "Pikachu Data Engine — Fetching & Computing Analytics...";
+    color: var(--accent-gold) !important;
+    font-family: var(--font-caption, 'Inter', sans-serif) !important;
+    font-size: 0.85rem !important;
+    font-weight: 600 !important;
+    margin-top: 12px !important;
+    letter-spacing: 0.04em !important;
+    animation: pulse-loading-text 1.5s infinite ease-in-out !important;
+}
+
+@keyframes pulse-loading-text {
+    0% { opacity: 0.55; }
+    50% { opacity: 1.0; }
+    100% { opacity: 0.55; }
+}
+
+/* ==========================================================================
+   Dash DatePickerRange (React-Dates) Theme-Tokenized Overrides
+   ========================================================================== */
+.DateRangePicker {
+    display: block !important;
+    width: 100% !important;
+    position: relative !important;
+    z-index: 1050 !important;
+}
+
+.DateRangePickerInput,
+.DateRangePickerInput__withBorder {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    background-color: var(--bg-secondary) !important;
+    border: 1px solid var(--border-subtle) !important;
+    border-radius: min(var(--card-radius, 8px), 6px) !important;
+    width: 100% !important;
+    height: 36px !important;
+    padding: 0 4px !important;
+    box-sizing: border-box !important;
+}
+
+.DateRangePickerInput:hover,
+.DateRangePickerInput__withBorder:hover {
+    border-color: var(--border-accent) !important;
+}
+
+.DateRangePickerInput__showClearDates {
+    padding-right: 0 !important;
+}
+
+.DateInput {
+    background: transparent !important;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    width: auto !important;
+    position: relative !important;
+    display: inline-block !important;
+}
+
+.DateInput_input {
+    background-color: transparent !important;
+    color: var(--text-primary) !important;
+    font-family: var(--font-data) !important;
+    font-size: var(--fs-body, 12.5px) !important;
+    font-weight: 500 !important;
+    border: none !important;
+    text-align: center !important;
+    padding: 6px 2px !important;
+    line-height: 1.4 !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+}
+
+.DateInput_input__focused {
+    border-bottom: 2px solid var(--accent-gold) !important;
+    outline: none !important;
+    background-color: var(--accent-soft-bg) !important;
+}
+
+.DateInput_input__disabled {
+    background-color: var(--bg-tertiary) !important;
+    color: var(--text-muted) !important;
+}
+
+.DateRangePickerInput_arrow {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    color: var(--text-muted) !important;
+    padding: 0 4px !important;
+    flex-shrink: 0 !important;
+}
+
+.DateRangePickerInput_arrow_svg {
+    fill: var(--text-muted) !important;
+    height: 14px !important;
+    width: 14px !important;
+}
+
+.DateRangePickerInput_clearDates {
+    background: transparent !important;
+    border: none !important;
+    color: var(--text-muted) !important;
+    padding: 0 4px !important;
+}
+
+.DateRangePickerInput_clearDates:hover {
+    background-color: rgba(239, 68, 68, 0.16) !important;
+    color: var(--accent-red) !important;
+    border-radius: 4px !important;
+}
+
+.DateRangePicker_picker,
+.DateRangePicker_picker__directionLeft,
+.DateRangePicker_picker__directionRight {
+    background-color: var(--bg-card) !important;
+    border: 1px solid var(--border-subtle) !important;
+    border-radius: var(--card-radius, 8px) !important;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35) !important;
+    z-index: 99999 !important;
+    position: absolute !important;
+    top: 40px !important;
+}
+
+.DayPicker,
+.DayPicker__horizontal,
+.DayPicker_transitionContainer,
+.CalendarMonthGrid,
+.CalendarMonthGrid__horizontal,
+.CalendarMonth {
+    background-color: var(--bg-card) !important;
+    color: var(--text-primary) !important;
+}
+
+.CalendarMonth_caption {
+    color: var(--text-primary) !important;
+    font-weight: 600 !important;
+    font-size: 0.92rem !important;
+    padding-top: 18px !important;
+    padding-bottom: 36px !important;
+}
+
+.DayPicker_weekHeader,
+.DayPicker_weekHeader_li small {
+    color: var(--text-muted) !important;
+    font-weight: 600 !important;
+}
+
+.CalendarDay__default {
+    background-color: var(--bg-secondary) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-subtle) !important;
+    font-weight: 500 !important;
+}
+
+.CalendarDay__default:hover {
+    background-color: var(--accent-gold) !important;
+    color: var(--text-on-accent) !important;
+    border-color: var(--accent-gold) !important;
+}
+
+.CalendarDay__selected,
+.CalendarDay__selected:active,
+.CalendarDay__selected:hover {
+    background-color: var(--accent-gold) !important;
+    color: var(--text-on-accent) !important;
+    border-color: var(--accent-gold) !important;
+    font-weight: 600 !important;
+}
+
+.CalendarDay__selected_span {
+    background-color: var(--accent-soft-bg) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-accent) !important;
+}
+
+.CalendarDay__selected_span:hover,
+.CalendarDay__hovered_span,
+.CalendarDay__hovered_span:hover {
+    background-color: var(--accent-gold) !important;
+    color: var(--text-on-accent) !important;
+    border: 1px solid var(--accent-gold) !important;
+}
+
+.CalendarDay__blocked_out_of_range,
+.CalendarDay__blocked_out_of_range:active,
+.CalendarDay__blocked_out_of_range:hover {
+    background-color: var(--bg-tertiary) !important;
+    color: var(--text-muted) !important;
+    opacity: 0.45;
+    border: 1px solid var(--border-subtle) !important;
+    cursor: default !important;
+}
+
+.DayPickerNavigation_button {
+    background-color: var(--bg-tertiary) !important;
+    border: 1px solid var(--border-subtle) !important;
+    color: var(--text-primary) !important;
+    border-radius: 4px !important;
+    padding: 6px 9px !important;
+}
+
+.DayPickerNavigation_button:hover {
+    background-color: var(--bg-card-hover) !important;
+    border-color: var(--border-accent) !important;
+}
+
+.DayPickerNavigation_svg__horizontal {
+    fill: var(--text-primary) !important;
+}
+
+.mantine-Popover-dropdown {
+    z-index: 99999 !important;
+}
+
+/* Recreate Blueprint theme-aware markdown typography */
+.recreate-md-viewer,
+.recreate-md-viewer p,
+.recreate-md-viewer li,
+.recreate-md-viewer td,
+.recreate-md-viewer th,
+.recreate-md-viewer blockquote,
+.recreate-md-viewer span {
+    color: var(--text-secondary) !important;
+}
+
+.recreate-md-viewer h1,
+.recreate-md-viewer h2,
+.recreate-md-viewer h3,
+.recreate-md-viewer h4,
+.recreate-md-viewer h5 {
+    color: var(--text-primary) !important;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 6px;
+    margin-top: 1.5rem;
+}
+
+.recreate-md-viewer strong,
+.recreate-md-viewer b {
+    color: var(--text-primary) !important;
+}
+
+.recreate-md-viewer a {
+    color: var(--accent-gold) !important;
+}
+
+.recreate-md-viewer pre,
+.recreate-md-viewer code {
+    background-color: var(--bg-tertiary) !important;
+    color: var(--text-primary) !important;
+    font-family: var(--font-data) !important;
+    border-radius: 4px;
+    padding: 2px 5px;
+}
+
+.recreate-md-viewer pre {
+    padding: 12px 16px;
+    border: 1px solid var(--border-subtle);
+    overflow-x: auto;
+}
+
+.recreate-md-viewer pre code {
+    padding: 0;
+}
+
+.recreate-md-viewer table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 1rem 0;
+}
+
+.recreate-md-viewer th,
+.recreate-md-viewer td {
+    border: 1px solid var(--border-subtle) !important;
+    padding: 8px 12px !important;
+}
+
+.recreate-md-viewer th {
+    background-color: var(--bg-tertiary) !important;
+    color: var(--text-primary) !important;
+}

@@ -12,8 +12,9 @@ import json
 import os
 import tempfile
 
-from dash import Input, Output, State, callback, callback_context, dash_table, dcc, html, no_update
+from dash import Input, Output, State, callback, callback_context, dcc, html, no_update
 import dash_bootstrap_components as dbc
+from src.dash_app.components.ag_grid import create_ag_grid
 
 from src.analytics.engines.pdf_to_markdown_engine import (
     DocumentConverter,
@@ -168,26 +169,25 @@ def layout():
     ], className="mb-3")
 
     real_rows = _load_recent_parsed_documents()
-    audit_table = dash_table.DataTable(
+    audit_table = create_ag_grid(
+        real_rows,
         id="pdf-audit-table",
-        data=real_rows,
-        columns=[
-            {"name": "Document Name", "id": "Document Name"},
-            {"name": "File Format", "id": "Format"},
-            {"name": "Pages / Chunks", "id": "Pages", "type": "numeric"},
-            {"name": "Extraction Engine", "id": "Parser Engine"},
-            {"name": "Audit Status", "id": "Status"},
-            {"name": "Exhibits / Tables", "id": "Extracted Tables", "type": "numeric"},
-            {"name": "Size / Chars", "id": "Character Count", "type": "numeric", "format": {"specifier": ",d"}},
-            {"name": "Ingestion Timestamp", "id": "Date Ingested"},
-        ],
-        style_table={"overflowX": "auto"},
-        style_header={"backgroundColor": "#1e293b", "color": "#f8fafc", "fontWeight": "bold", "border": "1px solid #334155"},
-        style_cell={"backgroundColor": "#0f172a", "color": "#e2e8f0", "textAlign": "left", "padding": "8px 10px", "whiteSpace": "normal", "height": "auto", "border": "1px solid #1e293b"},
-        style_data_conditional=[
-            {"if": {"filter_query": '{Status} eq "PARSED_SUCCESS"'}, "color": "#4ade80", "fontWeight": "bold"},
-        ],
+        title="Parsed Document Audit Trail",
+        height=380,
         page_size=10,
+        floating_filter=True,
+        quick_filter=True,
+        csv_filename="pdf_ingestion_audit.csv",
+        column_defs=[
+            {"field": "Document Name", "headerName": "DOCUMENT NAME", "pinned": "left", "minWidth": 200, "flex": 1.3, "tooltipField": "Document Name"},
+            {"field": "Format", "headerName": "FORMAT", "minWidth": 90},
+            {"field": "Pages", "headerName": "PAGES / CHUNKS", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter"},
+            {"field": "Parser Engine", "headerName": "EXTRACTION ENGINE", "minWidth": 130},
+            {"field": "Status", "headerName": "AUDIT STATUS", "cellRenderer": "StitchStatusPill", "minWidth": 145},
+            {"field": "Extracted Tables", "headerName": "EXHIBITS / TABLES", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter"},
+            {"field": "Character Count", "headerName": "SIZE / CHARS", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toLocaleString()"}},
+            {"field": "Date Ingested", "headerName": "INGESTION TIMESTAMP", "minWidth": 150},
+        ],
     )
 
     return dbc.Container([
@@ -355,7 +355,7 @@ def parse_document(contents, url_clicks, filename, ocr_lang, pdf_backend, url_va
 
 
 @callback(
-    Output("pdf-audit-table", "data"),
+    Output("pdf-audit-table", "rowData"),
     Input("pdf-session-history", "data"),
     prevent_initial_call=True,
 )

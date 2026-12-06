@@ -7,13 +7,14 @@ multi-provider tool calling, and central bank sentiment analytics.
 """
 
 import dash
-from dash import ALL, callback_context, dash_table, dcc, html, no_update
+from dash import ALL, callback_context, dcc, html, no_update
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import plotly.graph_objects as go
 import pandas as pd
 
 from src.dash_app.app import app
+from src.dash_app.components.ag_grid import create_ag_grid
 from src.strategies.central_bank_nlp import (
     get_central_bank_sentiment,
     get_rolling_sentiment_timeseries,
@@ -68,39 +69,24 @@ def _render_profiles_blotter(profiles):
         }
         for p in profiles
     ]
-    return dash_table.DataTable(
+    return create_ag_grid(
+        rows,
         id="llm-profiles-blotter",
-        data=rows,
-        columns=[
-            {"name": "Profile Name", "id": "Profile"},
-            {"name": "Provider", "id": "Provider"},
-            {"name": "Model Architecture", "id": "Model"},
-            {"name": "Fleet Role", "id": "Role"},
-            {"name": "Operational Status", "id": "Status"},
-            {"name": "Max Tokens", "id": "Max Tokens"},
-            {"name": "Function Tools", "id": "Tools Enabled"},
-        ],
+        title="LLM Profiles Fleet Blotter",
+        auto_height=len(rows) <= 10,
+        height=360,
         page_size=10,
-        style_table={"overflowX": "auto"},
-        style_header={
-            "backgroundColor": "#1e293b",
-            "color": "#f8fafc",
-            "fontWeight": "bold",
-            "border": "1px solid #334155",
-        },
-        style_cell={
-            "backgroundColor": "#0f172a",
-            "color": "#f8fafc",
-            "textAlign": "left",
-            "padding": "8px 10px",
-            "whiteSpace": "normal",
-            "height": "auto",
-            "border": "1px solid #1e293b",
-            "fontSize": "0.86rem",
-        },
-        style_data_conditional=[
-            {"if": {"filter_query": '{Role} contains "Default"'}, "color": "#4ade80", "fontWeight": "bold"},
-            {"if": {"filter_query": '{Role} contains "Backup"'}, "color": "#facc15", "fontWeight": "bold"},
+        floating_filter=False,
+        quick_filter=len(rows) > 8,
+        csv_filename="llm_profiles_blotter.csv",
+        column_defs=[
+            {"field": "Profile", "headerName": "PROFILE NAME", "pinned": "left", "minWidth": 150},
+            {"field": "Provider", "headerName": "PROVIDER", "minWidth": 110},
+            {"field": "Model", "headerName": "MODEL ARCHITECTURE", "minWidth": 180, "flex": 1.2, "tooltipField": "Model"},
+            {"field": "Role", "headerName": "FLEET ROLE", "minWidth": 115},
+            {"field": "Status", "headerName": "STATUS", "cellRenderer": "StitchStatusPill", "minWidth": 135},
+            {"field": "Max Tokens", "headerName": "MAX TOKENS", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header"},
+            {"field": "Tools Enabled", "headerName": "FUNCTION TOOLS", "minWidth": 120},
         ],
     )
 
@@ -327,15 +313,17 @@ def switch_llm_tab(active_tab):
         )
         events_table = dbc.Alert('No recent central-bank communications available.', color='warning')
         if events_df is not None and not events_df.empty:
-            events_table = dash_table.DataTable(
-                data=events_df.to_dict('records'),
-                columns=[
-                    {'name': i, 'id': i, 'type': 'numeric', 'format': {'specifier': '.4f'}} if events_df[i].dtype in ['float64', 'float32'] else {'name': i, 'id': i}
-                    for i in events_df.columns
-                ],
-                style_table={'overflowX': 'auto'},
-                style_header={'backgroundColor': '#1e293b', 'color': '#f8fafc', 'fontWeight': 'bold'},
-                style_cell={'backgroundColor': '#0f172a', 'color': '#e2e8f0', 'textAlign': 'left', 'padding': '8px'},
+            events_table = create_ag_grid(
+                events_df,
+                title='Recent Central Bank Communications',
+                auto_height=len(events_df) <= 12,
+                height=380,
+                page_size=15,
+                floating_filter=True,
+                quick_filter=True,
+                pnl_cols=tuple(c for c in events_df.columns if any(k in str(c).lower() for k in ('score', 'sentiment', 'hawk', 'delta'))),
+                status_cols=tuple(c for c in events_df.columns if any(k in str(c).lower() for k in ('stance', 'bias', 'tone', 'signal'))),
+                csv_filename='cb_nlp_communications.csv',
             )
             
         nlp_content = html.Div([

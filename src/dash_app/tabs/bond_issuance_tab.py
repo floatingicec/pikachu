@@ -7,12 +7,13 @@ def _safe_data(res):
     return pd.DataFrame()
 
 import dash
-from dash import html, dcc, dash_table, Input, Output, State, callback
+from dash import html, dcc, Input, Output, State, callback
 import dash_bootstrap_components as dbc
 import pandas as pd
 import plotly.graph_objects as go
 from datetime import date, timedelta
 from src.analytics.engines.bond_pricing_engine import BondPricingEngine
+from src.dash_app.components.ag_grid import create_ag_grid
 from src.data import dao, unified_dao
 
 
@@ -187,18 +188,15 @@ def fetch_calendar(cal_clicks=None):
         else:
             source_badge = 'Data Source: Unified DAO / bonds.issuance.calendar'
 
-        table = dash_table.DataTable(
+        table = create_ag_grid(
+            df,
             id='bond-calendar-table',
-            data=df.to_dict('records'),
-            columns=[{'name': str(col).replace('_', ' ').title(), 'id': str(col)} for col in df.columns],
+            title='Bond Issuance Calendar',
+            height=420,
             page_size=10,
-            page_action='native',
-            sort_action='native',
-            filter_action='native',
-            style_table={'overflowX': 'auto', 'maxHeight': '500px', 'overflowY': 'auto'},
-            style_cell={'textAlign': 'left', 'padding': '8px', 'fontFamily': 'sans-serif'},
-            style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white', 'fontWeight': 'bold'},
-            style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
+            floating_filter=True,
+            quick_filter=True,
+            csv_filename='bond_issuance_calendar.csv',
         )
 
         # -------------------------------------------------------------

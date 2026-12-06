@@ -1,6 +1,7 @@
 import dash
 from dash import html, dcc, dash_table
 from src.dash_app.components.perspective_grid import PerspectiveDataTable
+from src.dash_app.components.echarts_chart import build_echarts_gauge, build_echarts_multi_line
 from dash.dependencies import Input, Output, State
 import traceback
 import dash_bootstrap_components as dbc
@@ -20,9 +21,13 @@ def cached_fetch_fed_funds_futures():
     return MacroMonitorEngine.fetch_fed_funds_futures()
 
 @cache.memoize(timeout=300)
+def _cached_fetch_inflation_metrics():
+    return MacroMonitorEngine.fetch_inflation_metrics()
+
+
 def cached_get_inflation_data():
     try:
-        return MacroMonitorEngine.fetch_inflation_metrics()
+        return _cached_fetch_inflation_metrics()
     except Exception:
         return pd.DataFrame()
 
@@ -119,26 +124,36 @@ def _build_bridgewater_quadrant_widget():
     
     def _make_quad_card(q_num, title, growth_text, inf_text, favored, unfavored):
         is_active = (q_num == active_q)
-        border_style = "2px solid #00e676" if is_active else "1px solid #333333"
-        bg_color = "rgba(0, 230, 118, 0.12)" if is_active else "#181920"
-        
+        border_style = "2px solid var(--accent-green)" if is_active else "1px solid var(--border-subtle)"
+        bg_color = "color-mix(in srgb, var(--accent-green) 9%, var(--bg-card))" if is_active else "var(--bg-card)"
+        pill_style = {
+            "backgroundColor": "var(--bg-tertiary)",
+            "border": "1px solid var(--border-subtle)",
+            "color": "var(--text-primary)",
+            "fontFamily": "var(--font-caption)",
+            "fontSize": "10.5px",
+            "fontWeight": 600,
+            "padding": "3px 8px",
+            "borderRadius": "4px",
+        }
+
         return dbc.Card(dbc.CardBody([
             html.Div([
                 dbc.Badge(f"QUADRANT {q_num}", color="success" if is_active else "secondary", className="fw-bold me-2"),
                 dbc.Badge("★ ACTIVE ALL-WEATHER REGIME", color="success", className="float-end") if is_active else html.Span(),
             ], className="mb-2"),
-            html.H6(title, className="fw-bold text-light mb-2"),
+            html.H6(title, className="fw-bold mb-2", style={"color": "var(--text-primary)"}),
             html.Div([
-                html.Span(f"Growth: {growth_text}", className="badge bg-dark border border-secondary me-1 text-info"),
-                html.Span(f"Inflation: {inf_text}", className="badge bg-dark border border-secondary text-warning"),
+                html.Span(f"Growth: {growth_text}", className="me-1 d-inline-block", style={**pill_style, "borderColor": "color-mix(in srgb, var(--accent-cyan) 40%, var(--border-subtle))"}),
+                html.Span(f"Inflation: {inf_text}", className="d-inline-block", style={**pill_style, "borderColor": "color-mix(in srgb, var(--accent-amber) 40%, var(--border-subtle))"}),
             ], className="mb-2"),
             html.Div([
                 html.Small("Favored: ", className="text-muted fw-bold"),
-                html.Span(", ".join(favored), className="text-success small fw-semibold"),
+                html.Span(", ".join(favored), className="small fw-semibold", style={"color": "var(--accent-green)"}),
             ], className="mb-1"),
             html.Div([
                 html.Small("Unfavored: ", className="text-muted fw-bold"),
-                html.Span(", ".join(unfavored), className="text-danger small"),
+                html.Span(", ".join(unfavored), className="small fw-medium", style={"color": "var(--accent-red)"}),
             ]),
         ]), style={"border": border_style, "backgroundColor": bg_color, "height": "100%"})
 
@@ -227,57 +242,80 @@ def _build_real_yield_decomposition_widget():
 
     kpi_cards = dbc.Row([
         dbc.Col([
-            dbc.Card(dbc.CardBody([
-                html.Small("10Y NOMINAL YIELD (USGG10YR)", className="text-muted fw-bold d-block mb-1"),
-                html.H4(f"{nom:.2f}%", className="text-primary fw-bold mb-0"),
-                html.Small("Total sovereign cost of capital", className="text-muted small"),
-            ]), className="bg-dark border-secondary text-center")
+            html.Div([
+                build_echarts_gauge(
+                    float(nom),
+                    id="macro-gauge-nom10y",
+                    label="10Y NOMINAL (USGG10YR)",
+                    unit="%",
+                    min_val=0.0,
+                    max_val=max(7.0, float(np.ceil(float(nom))) + 1.0),
+                    decimals=2,
+                    zones=[(0.42, "$token:accent-cyan"), (0.72, "$token:accent-amber"), (1.0, "$token:accent-red")],
+                    height=185,
+                ),
+                html.Small("Total sovereign cost of capital", className="text-muted d-block text-center mt-1"),
+            ], className="h-100"),
         ], xs=12, md=4, className="mb-2"),
         dbc.Col([
-            dbc.Card(dbc.CardBody([
-                html.Small("10Y TIPS REAL YIELD", className="text-muted fw-bold d-block mb-1"),
-                html.H4(f"{real:.2f}%", className="text-success fw-bold mb-0"),
-                html.Small("Real risk-free benchmark", className="text-muted small"),
-            ]), className="bg-dark border-secondary text-center")
+            html.Div([
+                build_echarts_gauge(
+                    float(real),
+                    id="macro-gauge-real10y",
+                    label="10Y TIPS REAL YIELD",
+                    unit="%",
+                    min_val=-2.0,
+                    max_val=max(4.0, float(np.ceil(float(real))) + 1.0),
+                    decimals=2,
+                    zones=[(0.33, "$token:accent-green"), (0.70, "$token:accent-cyan"), (1.0, "$token:accent-red")],
+                    height=185,
+                ),
+                html.Small("Real risk-free benchmark", className="text-muted d-block text-center mt-1"),
+            ], className="h-100"),
         ], xs=12, md=4, className="mb-2"),
         dbc.Col([
-            dbc.Card(dbc.CardBody([
-                html.Small("10Y BREAKEVEN INFLATION", className="text-muted fw-bold d-block mb-1"),
-                html.H4(f"{be:.2f}%", className="text-warning fw-bold mb-0"),
-                html.Small("Market-implied 10Y CPI expectation", className="text-muted small"),
-            ]), className="bg-dark border-secondary text-center")
+            html.Div([
+                build_echarts_gauge(
+                    float(be),
+                    id="macro-gauge-be10y",
+                    label="10Y BREAKEVEN CPI",
+                    unit="%",
+                    min_val=0.0,
+                    max_val=max(4.5, float(np.ceil(float(be))) + 1.0),
+                    decimals=2,
+                    zones=[(0.45, "$token:accent-green"), (0.68, "$token:accent-amber"), (1.0, "$token:accent-red")],
+                    height=185,
+                ),
+                html.Small("Market-implied 10Y CPI expectation", className="text-muted d-block text-center mt-1"),
+            ], className="h-100"),
         ], xs=12, md=4, className="mb-2"),
-    ], className="g-2 mb-3")
+    ], className="g-2 mb-3 align-items-stretch")
 
-    fig = go.Figure()
     if hist_df is not None and not hist_df.empty:
-        fig.add_trace(go.Scatter(
-            x=hist_df.index, y=hist_df['nominal_10y'],
-            mode='lines', name='Nominal 10Y Yield',
-            line=dict(color='#4361ee', width=2.5)
-        ))
-        fig.add_trace(go.Scatter(
-            x=hist_df.index, y=hist_df['tips_real_10y'],
-            mode='lines', name='TIPS 10Y Real Yield',
-            line=dict(color='#00c853', width=2)
-        ))
-        fig.add_trace(go.Scatter(
-            x=hist_df.index, y=hist_df['breakeven_10y'],
-            mode='lines', name='10Y Breakeven Inflation',
-            line=dict(color='#ffb300', width=2, dash='dash')
-        ))
+        idx_labels = [
+            d.strftime("%Y-%m-%d") if hasattr(d, "strftime") else str(d)
+            for d in hist_df.index
+        ]
+        nom_series = [round(float(v), 3) if pd.notna(v) else None for v in hist_df["nominal_10y"]]
+        real_series = [round(float(v), 3) if pd.notna(v) else None for v in hist_df["tips_real_10y"]]
+        be_series = [round(float(v), 3) if pd.notna(v) else None for v in hist_df["breakeven_10y"]]
+    else:
+        idx_labels, nom_series, real_series, be_series = [], [], [], []
 
-    fig.update_layout(
+    decomp_chart = build_echarts_multi_line(
+        idx_labels,
+        [
+            {"name": "Nominal 10Y Yield", "data": nom_series, "color": "$token:accent-cyan", "width": 2.4},
+            {"name": "TIPS 10Y Real Yield", "data": real_series, "color": "$token:accent-green", "width": 2.0, "area_alpha": 0.14},
+            {"name": "10Y Breakeven Inflation", "data": be_series, "color": "$token:accent-amber", "width": 2.0, "dash": "dashed"},
+        ],
+        id="macro-real-yield-ec-chart",
         title="10Y Real vs Nominal Treasury Yield Decomposition (Fisher Identity)",
-        yaxis_title="Yield (%)",
-        xaxis_title="Date",
-        template="plotly_dark",
-        height=320,
-        margin=dict(l=20, r=20, t=40, b=30),
-        hovermode="x unified",
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+        y_unit="%",
+        y_title="Yield (%)",
+        height=355,
+        enable_zoom=True,
+        png_filename="macro_10y_real_yield_decomposition.png",
     )
 
     alert_badge = (
@@ -291,7 +329,7 @@ def _build_real_yield_decomposition_widget():
         html.P("Decomposes headline 10-year Treasury yields into TIPS real policy rate and 10-year breakeven inflation expectation.", className="text-muted small mb-3"),
         kpi_cards,
         alert_badge,
-        dcc.Graph(figure=fig, style={"height": "320px", "width": "100%", "minHeight": "0"}, className="mb-4"),
+        html.Div(decomp_chart, className="mb-4"),
         html.Hr(className="border-secondary"),
     ])
 
@@ -413,12 +451,12 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         if ff_df.empty:
             data_alerts.append(dbc.Alert("⚠️ Warning: Fed Funds Futures curve data unavailable.", color="warning", className="mb-2"))
         else:
-            data_alerts.append(dbc.Alert("✓ Fed Funds Futures curve retrieved through the Unified unified_dao.", color="success", className="mb-2"))
+            data_alerts.append(dbc.Alert("✓ Fed Funds Futures curve retrieved through the Unified DAO.", color="success", className="mb-2"))
 
         if inf_df.empty:
             data_alerts.append(dbc.Alert("⚠️ Warning: Inflation metrics unavailable.", color="warning", className="mb-2"))
         else:
-            data_alerts.append(dbc.Alert("✓ Inflation metrics loaded through the Unified unified_dao.", color="success", className="mb-2"))
+            data_alerts.append(dbc.Alert("✓ Inflation metrics loaded through the Unified DAO.", color="success", className="mb-2"))
 
         if current_phase is None:
             data_alerts.append(

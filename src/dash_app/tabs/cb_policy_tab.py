@@ -408,7 +408,7 @@ def _render_hawk_dove_classifier_view():
                         ], className="d-flex flex-wrap align-items-center mb-3"),
 
                         dbc.Button(
-                            [DashIconify(icon="akar-icons:cpu", className="me-2"), "Run 2-Tier Hawk/Dove Cascade"],
+                            [DashIconify(icon="akar-icons:computing", className="me-2"), "Run 2-Tier Hawk/Dove Cascade"],
                             id="hd-evaluate-btn",
                             color="primary",
                             className="w-100 fw-semibold",

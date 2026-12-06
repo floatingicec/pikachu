@@ -32,13 +32,15 @@ def _default_equity_breadth():
 from functools import lru_cache
 from typing import Any
 import dash
-from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
+from dash import html, dcc, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
 import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 import plotly.express as px
 from datetime import date, datetime, timedelta, timezone
+from src.dash_app.components.ag_grid import create_ag_grid
+from src.dash_app.components.tv_chart import build_line_records, create_tv_chart
 from src.data import dao, unified_dao
 from src.data.access.types import AccessPolicy, DataAccessError, DataUnavailableError
 
@@ -368,13 +370,16 @@ def _build_china_hk_governed_proxy_panel():
             height=340,
             margin=dict(l=30, r=20, t=45, b=30),
         )
-        tbl = dash_table.DataTable(
-            data=rows,
-            columns=[{'name': str(c), 'id': str(c)} for c in rows[0].keys()],
-            style_table={'overflowX': 'auto'},
-            style_header={'backgroundColor': '#222', 'color': 'white', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#111', 'color': 'white', 'textAlign': 'right', 'padding': '6px 10px'},
-            style_cell_conditional=[{'if': {'column_id': c}, 'textAlign': 'left'} for c in ('Ticker', 'Market Proxy', 'As Of')],
+        tbl = create_ag_grid(
+            rows,
+            title='China / HK Governed Market Liquidity Proxy',
+            auto_height=len(rows) <= 12,
+            height=340,
+            pagination=False,
+            floating_filter=False,
+            pin_left=('Ticker',) if 'Ticker' in rows[0] else (),
+            pnl_cols=tuple(c for c in rows[0].keys() if any(k in str(c).lower() for k in ('ret', 'chg', 'delta', 'rel', 'z'))),
+            csv_filename='china_hk_liquidity_proxy.csv',
         )
         return html.Div([
             dbc.Card([
@@ -401,13 +406,14 @@ def _render_equity_alt_data(view):
         display = frame.head(500).fillna('').astype(str)
         return html.Div([
             dbc.Alert(f'Data Source: Unified DAO / {dataset_id}', color='info'),
-            dash_table.DataTable(
-                data=display.to_dict('records'),
-                columns=[{'name': str(column), 'id': str(column)} for column in display.columns],
-                style_table={'overflowX': 'auto', 'maxHeight': '500px', 'overflowY': 'auto'},
-                style_cell={'textAlign': 'left'},
-                style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-                style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'}
+            create_ag_grid(
+                display,
+                title=f'Canonical Dataset — {dataset_id}',
+                height=460,
+                page_size=25,
+                floating_filter=True,
+                quick_filter=True,
+                csv_filename=f'{str(dataset_id).replace(".", "_")}.csv',
             )
         ])
     except (DataAccessError, DataUnavailableError):
@@ -676,12 +682,15 @@ def compute_decomp(n_clicks, ticker='SPX Index'):
             fig_attr.add_trace(go.Bar(x=ann_df['Year'], y=ann_df['Earnings / ERP Resid (%)'], name='Earnings / ERP Residual', marker_color='#ab47bc'))
             fig_attr.update_layout(barmode='relative', title=f'{target} Annual Macro Discount vs Implied Earnings / ERP Attribution (%)', template='plotly_dark', height=360, margin=dict(l=40, r=20, t=50, b=35))
 
-        ann_table = dash_table.DataTable(
-            data=ann_df.where(pd.notnull(ann_df), None).to_dict('records'),
-            columns=[{'name': str(c), 'id': str(c)} for c in ann_df.columns],
-            style_table={'overflowX': 'auto'},
-            style_header={'backgroundColor': '#222', 'color': 'white', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#111', 'color': 'white', 'textAlign': 'right', 'padding': '6px 10px'},
+        ann_table = create_ag_grid(
+            ann_df,
+            title=f'{target} Annual Risk & Return Attribution',
+            auto_height=len(ann_df) <= 14,
+            height=380,
+            pagination=False,
+            floating_filter=False,
+            pnl_cols=tuple(c for c in ann_df.columns if any(k in str(c).lower() for k in ('return', 'discount', 'inflation', 'resid', 'erp', 'excess'))),
+            csv_filename='equity_annual_attribution.csv',
         ) if not ann_df.empty else html.Div()
 
         decomp_component = None
@@ -694,7 +703,15 @@ def compute_decomp(n_clicks, ticker='SPX Index'):
             if sec_df is not None and (not sec_df.empty):
                 pie_fig = go.Figure(data=[go.Pie(labels=sec_df['Sector'], values=sec_df['Weight'], hole=0.3)])
                 pie_fig.update_layout(title=f'{target} Sector Weight Distribution', template='plotly_dark', height=360)
-                sec_table = dash_table.DataTable(data=sec_df.to_dict('records'), columns=[{'name': i, 'id': i} for i in sec_df.columns], style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222', 'color': 'white'}, style_cell={'backgroundColor': '#111', 'color': 'white'})
+                sec_table = create_ag_grid(
+                    sec_df,
+                    title='Sector Contribution',
+                    auto_height=len(sec_df) <= 12,
+                    height=320,
+                    pagination=False,
+                    floating_filter=False,
+                    csv_filename='equity_sector_decomposition.csv',
+                )
                 elements.append(dbc.Row([dbc.Col(dcc.Graph(figure=pie_fig), width=6), dbc.Col(html.Div([html.H6('Sector Contribution', className='mt-3 mb-2'), sec_table]), width=6)]))
             if fac_df is not None and (not fac_df.empty) and ('Factor' in fac_df.columns) and ('Z-Score' in fac_df.columns):
                 fac_fig = go.Figure(data=[go.Bar(x=fac_df['Factor'], y=fac_df['Z-Score'], marker_color='#ab47bc')])
@@ -769,7 +786,17 @@ def compute_flows(n_clicks):
             return dbc.Alert('ETF rotation is blocked: canonical sector history is insufficient. No substitute data was generated.', color='warning')
         df = res['df']
         fig = px.bar(df, x='Sector', y='1M Return (%)', color='Rotation Trend', title='Real 1M Sector ETF Momentum (pikachu_v2 Database)', template='plotly_dark')
-        table = dash_table.DataTable(data=df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df.columns], style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'}, style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'}, style_data_conditional=[{'if': {'filter_query': '{1M Return (%)} > 0', 'column_id': '1M Return (%'}, 'color': '#00c853'}, {'if': {'filter_query': '{1M Return (%)} < 0', 'column_id': '1M Return (%'}, 'color': '#ff5252'}])
+        table = create_ag_grid(
+            df,
+            title='Sector ETF Momentum & Rotation',
+            auto_height=len(df) <= 15,
+            height=380,
+            pagination=False,
+            floating_filter=True,
+            pnl_cols=tuple(c for c in df.columns if 'return' in str(c).lower() or 'chg' in str(c).lower()),
+            status_cols=('Rotation Trend',) if 'Rotation Trend' in df.columns else (),
+            csv_filename='sector_etf_rotation.csv',
+        )
         return html.Div([dcc.Graph(figure=fig), table])
     except Exception as e:
         return dbc.Alert(f'ETF rotation is blocked by unavailable or incomplete unified DAO inputs: {e}', color='warning')
@@ -785,7 +812,14 @@ def compute_em(n_clicks):
         df = pd.DataFrame({'symbol': symbols, 'trade_date': history.index[-1], 'close_price': [float(latest[symbol]) for symbol in symbols]})
         if df.empty:
             return dbc.Alert('EM screening is blocked: canonical equity history is empty. No substitute data was generated.', color='warning')
-        table = dash_table.DataTable(data=df.to_dict('records'), columns=[{'name': str(i), 'id': str(i)} for i in df.columns], style_table={'overflowX': 'auto'}, style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'}, style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center'})
+        table = create_ag_grid(
+            df,
+            title='Canonical EM Equity Inventory',
+            auto_height=True,
+            pagination=False,
+            floating_filter=False,
+            csv_filename='em_equity_inventory.csv',
+        )
         return html.Div([dbc.Alert('Canonical Emerging Market inventory from Unified DAO', color='success'), table])
     except Exception as e:
         return dbc.Alert(f'EM screening is blocked by unavailable or incomplete unified DAO inputs: {e}', color='warning')
@@ -814,9 +848,22 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
         hi_str = _format_price_by_ticker(clean_ticker, max_63d)
         lo_str = _format_price_by_ticker(clean_ticker, min_63d)
 
-        fig = go.Figure()
-        fig.add_trace(go.Scatter(x=chronological.index, y=chronological, mode='lines+markers', name='Close Price', line=dict(color='#00e5ff', width=2)))
-        fig.update_layout(title=f'{clean_ticker} Daily Trend (Last 3 Months)', template='plotly_dark', height=350, margin=dict(l=20, r=20, t=40, b=20))
+        tv_trend = create_tv_chart(
+            id='eq-daily-tv-chart',
+            title=f'{clean_ticker} Daily Price Action & Key 3M Levels',
+            badge_text='TRADINGVIEW CANVAS',
+            height=380,
+            area_data=build_line_records(series_all.index.tolist(), series_all.values.tolist()),
+            default_mode='area',
+            price_lines=[
+                {'price': max_63d, 'color': '#22c55e', 'title': '3M HIGH', 'lineWidth': 1, 'lineStyle': 2},
+                {'price': min_63d, 'color': '#ef4444', 'title': '3M LOW', 'lineWidth': 1, 'lineStyle': 2},
+            ],
+            show_sma_toggle=True,
+            default_sma=True,
+            default_range='3M' if len(series_all) > 65 else 'ALL',
+            png_filename=f'equity_{clean_ticker.replace(" ", "_")}_trend.png',
+        )
         report_md = (
             f"\n### Multi-Market Daily Intelligence Report: `{clean_ticker}`\n"
             f"* **Latest Close**: `{px_str}` | **1D Change**: `{day_chg_pct:+.2f}%`\n"
@@ -879,8 +926,8 @@ def generate_daily_stock_analysis(n_clicks, ticker, depth):
                 dbc.Col(dbc.Card(dbc.CardBody([html.H6('3M Realized Vol'), html.H3(f'{vol_63d:.1f}%')]), className='bg-dark border-secondary'), md=3)
             ], className='mb-3'),
             p72_badges,
-            dcc.Graph(figure=fig),
-            dbc.Card(dbc.CardBody(dcc.Markdown(report_md)), className='mt-3 bg-dark border-secondary')
+            tv_trend,
+            dbc.Card(dbc.CardBody(dcc.Markdown(report_md)), className='mt-3 border-secondary')
         ])
     except Exception as e:
         return dbc.Alert(f'Daily equity analysis is blocked by unavailable or incomplete unified DAO inputs: {e}', color='warning')
@@ -1143,51 +1190,27 @@ def _create_index_tracker_layout():
                     dbc.CardHeader("📋 Constituent Intelligence & Flow Breakdown"),
                     dbc.CardBody([
                         dcc.Loading(
-                            dash_table.DataTable(
+                            create_ag_grid(
+                                _default_constituent_rows(),
                                 id="eq-constituent-table",
-                                columns=[
-                                    {"name": "Symbol", "id": "symbol"},
-                                    {"name": "Name", "id": "name"},
-                                    {"name": "Sector", "id": "sector"},
-                                    {"name": "Tags", "id": "tags"},
-                                    {"name": "Weight %", "id": "weight_pct", "type": "numeric", "format": {"specifier": ".2f"}},
-                                    {"name": "Start Px", "id": "start_price", "type": "numeric", "format": {"specifier": ".2f"}},
-                                    {"name": "End Px", "id": "end_price", "type": "numeric", "format": {"specifier": ".2f"}},
-                                    {"name": "Return %", "id": "return_pct", "type": "numeric", "format": {"specifier": "+.2f"}},
-                                    {"name": "Point Contrib", "id": "point_contribution", "type": "numeric", "format": {"specifier": "+.2f"}},
-                                    {"name": "Vol Z-Score", "id": "vol_z_score", "type": "numeric", "format": {"specifier": ".2f"}},
-                                    {"name": "Surge", "id": "surge_flag"},
-                                ],
-                                data=_default_constituent_rows(),
-                                sort_action="native",
-                                filter_action="native",
-                                page_action="native",
+                                title="Index Constituents & Attribution",
+                                height=480,
                                 page_size=25,
-                                style_table={"overflowX": "auto", "minWidth": "100%"},
-                                style_header={"backgroundColor": "#212529", "color": "#ffffff", "fontWeight": "bold", "border": "1px solid #333333"},
-                                style_cell={"backgroundColor": "#181a1b", "color": "#e8e6e3", "fontSize": "12px", "padding": "8px 10px", "border": "1px solid #2a2e33"},
-                                style_data_conditional=[
-                                    {
-                                        "if": {"filter_query": "{return_pct} > 0", "column_id": "return_pct"},
-                                        "color": "#00e676",
-                                    },
-                                    {
-                                        "if": {"filter_query": "{return_pct} < 0", "column_id": "return_pct"},
-                                        "color": "#ff5252",
-                                    },
-                                    {
-                                        "if": {"filter_query": "{point_contribution} > 0", "column_id": "point_contribution"},
-                                        "color": "#00e676",
-                                    },
-                                    {
-                                        "if": {"filter_query": "{point_contribution} < 0", "column_id": "point_contribution"},
-                                        "color": "#ff5252",
-                                    },
-                                    {
-                                        "if": {"filter_query": '{surge_flag} contains "🔥"', "column_id": "surge_flag"},
-                                        "color": "#ffab00",
-                                        "fontWeight": "bold",
-                                    },
+                                floating_filter=True,
+                                quick_filter=True,
+                                csv_filename="equity_index_constituents.csv",
+                                column_defs=[
+                                    {"field": "symbol", "headerName": "SYMBOL", "pinned": "left", "minWidth": 115},
+                                    {"field": "name", "headerName": "NAME", "minWidth": 150, "tooltipField": "name"},
+                                    {"field": "sector", "headerName": "SECTOR", "minWidth": 120},
+                                    {"field": "tags", "headerName": "TAGS", "minWidth": 110, "tooltipField": "tags"},
+                                    {"field": "weight_pct", "headerName": "WEIGHT %", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toFixed(2)"}},
+                                    {"field": "start_price", "headerName": "START PX", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toFixed(2)"}},
+                                    {"field": "end_price", "headerName": "END PX", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toFixed(2)"}},
+                                    {"field": "return_pct", "headerName": "RETURN %", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "cellRenderer": "StitchPnlCell", "valueFormatter": {"function": "params.value == null ? '—' : (Number(params.value) >= 0 ? '+' : '') + Number(params.value).toFixed(2)"}},
+                                    {"field": "point_contribution", "headerName": "POINT CONTRIB", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "cellRenderer": "StitchPnlCell", "valueFormatter": {"function": "params.value == null ? '—' : (Number(params.value) >= 0 ? '+' : '') + Number(params.value).toFixed(2)"}},
+                                    {"field": "vol_z_score", "headerName": "VOL Z-SCORE", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter", "valueFormatter": {"function": "params.value == null ? '—' : Number(params.value).toFixed(2)"}},
+                                    {"field": "surge_flag", "headerName": "SURGE", "cellRenderer": "StitchStatusPill", "minWidth": 110},
                                 ],
                             )
                         ),
@@ -1851,7 +1874,7 @@ def update_what_if_simulator(index_code, shock0, shock1, shock2, shock3, shock4)
     Output("eq-waterfall-chart", "figure"),
     Output("eq-sector-treemap", "figure"),
     Output("eq-breadth-chart", "figure"),
-    Output("eq-constituent-table", "data"),
+    Output("eq-constituent-table", "rowData"),
     Input("eq-index-selector", "value"),
     Input("eq-index-date-range", "start_date"),
     Input("eq-index-date-range", "end_date"),

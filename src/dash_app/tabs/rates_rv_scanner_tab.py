@@ -1,6 +1,7 @@
 import dash
 from dash import html, dcc, dash_table, Input, Output, State, callback, no_update
 import dash_bootstrap_components as dbc
+from src.dash_app.components.ag_grid import create_ag_grid
 import pandas as pd
 import plotly.graph_objects as go
 import plotly.express as px
@@ -49,12 +50,12 @@ def _build_xccy_components(pair: str = "USDKRW"):
     status_label = str(matrix.get("data_status", "DEGRADED"))
     status_color = "success" if status_label == "LIVE" else "warning"
     summary_row = dbc.Row([
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("SPOT FX", className="text-muted"), html.H5(f"{matrix.get('spot_fx', 0):.4f}")])), md=2),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("DAY COUNT", className="text-muted"), html.H5(str(matrix.get("day_count", "Act/365")))])), md=2),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("BASIS SLOPE (9x12 - 0x3)", className="text-muted"), html.H5(f"{matrix.get('fwd_basis_slope_bps', 0):+.1f} bps")])), md=3),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("FLY CURVATURE", className="text-muted"), html.H5(f"{matrix.get('fly_curvature_bps', 0):+.1f} bps")])), md=3),
-        dbc.Col(dbc.Card(dbc.CardBody([html.Small("XCCY CURVE STATUS", className="text-muted"), dbc.Badge("LIVE DAO" if status_label == "LIVE" else "REFERENCE CURVES", color=status_color, className="mt-1")])), md=2),
-    ], className="g-2 mb-3")
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("SPOT FX", className="text-muted d-block"), html.H5(f"{matrix.get('spot_fx', 0):.4f}", className="mb-0")]), className="h-100"), md=2),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("DAY COUNT", className="text-muted d-block"), html.H5(str(matrix.get("day_count", "Act/365")), className="mb-0")]), className="h-100"), md=2),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("BASIS SLOPE (9x12 - 0x3)", className="text-muted d-block"), html.H5(f"{matrix.get('fwd_basis_slope_bps', 0):+.1f} bps", className="mb-0")]), className="h-100"), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("FLY CURVATURE", className="text-muted d-block"), html.H5(f"{matrix.get('fly_curvature_bps', 0):+.1f} bps", className="mb-0")]), className="h-100"), md=3),
+        dbc.Col(dbc.Card(dbc.CardBody([html.Small("XCCY CURVE STATUS", className="text-muted d-block"), dbc.Badge("LIVE DAO" if status_label == "LIVE" else "REFERENCE CURVES", color=status_color, className="mt-1")]), className="h-100"), md=2),
+    ], className="g-2 mb-3 align-items-stretch")
     return segments, curve_fig, spec_fig, summary_row
 
 def _parse_tenor_to_days(t):
@@ -159,33 +160,35 @@ def layout():
                 dbc.Button("🔄 Compute XCCY Basis Term Structure", id="rrv-xccy-btn", color="info", className="mt-4"),
             ], md=3),
         ], className="mb-3"),
-        html.Div(id="rrv-xccy-summary", children=_build_xccy_components("USDKRW")[3]),
-        dash_table.DataTable(
+        html.Div(id="rrv-xccy-summary", children=(_init_xccy := _build_xccy_components("USDKRW"))[3]),
+        create_ag_grid(
+            _init_xccy[0],
             id="rrv-xccy-table",
-            data=_build_xccy_components("USDKRW")[0],
-            columns=[
-                {"name": "Segment", "id": "segment"},
-                {"name": "Day Count", "id": "day_count"},
-                {"name": "Forward IRS (%)", "id": "forward_irs_pct"},
-                {"name": "USD SOFR Fwd (%)", "id": "usd_fwd_rate_pct"},
-                {"name": "FX Implied (%)", "id": "fx_implied_rate_pct"},
-                {"name": "Implied Basis (bps)", "id": "implied_basis_bps"},
-                {"name": "60D Z-Score", "id": "z_score_60d"},
-                {"name": "Signal", "id": "signal"},
+            title="Cross-Currency Basis Term Structure",
+            auto_height=True,
+            pagination=False,
+            floating_filter=False,
+            csv_filename="xccy_basis_term_structure.csv",
+            column_defs=[
+                {"field": "segment", "headerName": "SEGMENT", "pinned": "left", "minWidth": 95},
+                {"field": "day_count", "headerName": "DAY COUNT", "minWidth": 95},
+                {"field": "forward_irs_pct", "headerName": "FORWARD IRS (%)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header"},
+                {"field": "usd_fwd_rate_pct", "headerName": "USD SOFR FWD (%)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header"},
+                {"field": "fx_implied_rate_pct", "headerName": "FX IMPLIED (%)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header"},
+                {"field": "implied_basis_bps", "headerName": "IMPLIED BASIS (BPS)", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "cellRenderer": "StitchPnlCell"},
+                {"field": "z_score_60d", "headerName": "60D Z-SCORE", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "cellRenderer": "StitchPnlCell"},
+                {"field": "signal", "headerName": "SIGNAL", "cellRenderer": "StitchStatusPill", "minWidth": 130},
             ],
-            style_table={"overflowX": "auto"},
-            style_cell={"textAlign": "left", "backgroundColor": "rgb(50, 50, 50)", "color": "white"},
-            style_header={"backgroundColor": "rgb(30, 30, 30)", "color": "white", "fontWeight": "bold"},
         ),
         dbc.Row([
-            dbc.Col(dcc.Graph(id="rrv-xccy-curve-chart", figure=_build_xccy_components("USDKRW")[1]), md=6),
-            dbc.Col(dcc.Graph(id="rrv-xccy-spectrum-chart", figure=_build_xccy_components("USDKRW")[2]), md=6),
+            dbc.Col(dcc.Graph(id="rrv-xccy-curve-chart", figure=_init_xccy[1]), md=6),
+            dbc.Col(dcc.Graph(id="rrv-xccy-spectrum-chart", figure=_init_xccy[2]), md=6),
         ], className="mt-3"),
     ], fluid=True, className="mt-4")
 
 
 @callback(
-    Output("rrv-xccy-table", "data"),
+    Output("rrv-xccy-table", "rowData"),
     Output("rrv-xccy-curve-chart", "figure"),
     Output("rrv-xccy-spectrum-chart", "figure"),
     Output("rrv-xccy-summary", "children"),
@@ -270,22 +273,19 @@ def compute_rates_rv(n_clicks, weighting_scheme="Duration-Weighted", lookback=65
         if "bp" in c or "Z-Score" in c or "Live" in c:
             display_df[c] = display_df[c].round(4)
             
-    table = dash_table.DataTable(
-        data=display_df.to_dict('records'),
-        columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in display_df.columns
-        ],
-        style_table={'overflowX': 'auto', 'maxHeight': '500px', 'overflowY': 'auto'},
-        style_cell={'textAlign': 'left'},
-        style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-        style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
-        sort_action="native",
-        filter_action="native",
-        style_data_conditional=[
-            {'if': {'filter_query': '{Z-Score} > 1.5', 'column_id': 'Z-Score'}, 'color': '#ff1744', 'fontWeight': 'bold'},
-            {'if': {'filter_query': '{Z-Score} < -1.5', 'column_id': 'Z-Score'}, 'color': '#00c853', 'fontWeight': 'bold'}
-        ]
+    from src.dash_app.components.ag_grid import create_ag_grid
+    table = create_ag_grid(
+        display_df,
+        id="rrv-snapshot-ag",
+        title=f"{currency} Curve Dislocation Snapshot",
+        height=420,
+        auto_height=len(display_df) <= 14,
+        pagination=len(display_df) > 14,
+        floating_filter=True,
+        quick_filter=True,
+        csv_filename=f"rates_rv_{currency.lower()}_snapshot.csv",
+        pin_left=("Tenor",) if "Tenor" in display_df.columns else (),
+        pnl_cols=("Z-Score",) if "Z-Score" in display_df.columns else (),
     )
     
     # Scatter plot: Z-Score
@@ -323,20 +323,21 @@ def compute_rates_rv(n_clicks, weighting_scheme="Duration-Weighted", lookback=65
                 carry_df[c] = carry_df[c].round(4)
         carry_roll_table = html.Div([
             html.Br(),
-            html.H5("Carry and Roll-down (bps)"),
-            dash_table.DataTable(
-                data=carry_df.to_dict('records'),
-                columns=[
-                    {"name": f"{i} (bp)" if (("Carry" in i or "Roll" in i) and "bp" not in i.lower()) else i, "id": i}
+            create_ag_grid(
+                carry_df,
+                id="rrv-carry-roll-ag",
+                title="Carry and Roll-down (bps)",
+                auto_height=len(carry_df) <= 12,
+                height=340,
+                pagination=len(carry_df) > 12,
+                floating_filter=True,
+                csv_filename=f"rates_rv_{currency.lower()}_carry_roll.csv",
+                col_overrides={
+                    str(i): {"headerName": f"{i} (bp)"}
                     for i in carry_df.columns
-                ],
-                style_table={'overflowX': 'auto', 'maxHeight': '350px', 'overflowY': 'auto'},
-                style_cell={'textAlign': 'left'},
-                style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-                style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
-                sort_action="native",
-                filter_action="native"
-            )
+                    if ("Carry" in str(i) or "Roll" in str(i)) and "bp" not in str(i).lower()
+                },
+            ),
         ])
 
     # Actionable Candidates section
@@ -348,16 +349,17 @@ def compute_rates_rv(n_clicks, weighting_scheme="Duration-Weighted", lookback=65
                 cand_df[c] = cand_df[c].round(4)
         candidates_section = html.Div([
             html.Br(),
-            html.H5("Actionable Candidates (|Z| > 1.5)", className="text-warning"),
-            dash_table.DataTable(
-                data=cand_df.to_dict('records'),
-                columns=[{"name": i, "id": i} for i in cand_df.columns],
-                style_table={'overflowX': 'auto', 'maxHeight': '300px', 'overflowY': 'auto'},
-                style_cell={'textAlign': 'left'},
-                style_header={'backgroundColor': 'rgb(40, 20, 20)', 'color': 'white'},
-                style_data={'backgroundColor': 'rgb(60, 40, 40)', 'color': 'white'},
-                sort_action="native",
-                filter_action="native"
+            create_ag_grid(
+                cand_df,
+                id="rrv-candidates-ag",
+                title="Actionable Candidates (|Z| > 1.5)",
+                auto_height=len(cand_df) <= 10,
+                height=300,
+                pagination=len(cand_df) > 10,
+                floating_filter=True,
+                csv_filename=f"rates_rv_{currency.lower()}_candidates.csv",
+                pnl_cols=tuple(c for c in ("Z-Score",) if c in cand_df.columns),
+                status_cols=tuple(c for c in ("Signal", "Action", "Recommendation") if c in cand_df.columns),
             ),
             dbc.Alert(f"Found {len(cand_df)} actionable candidate(s). These candidates are active for the Trade Idea Funnel.", color="success", className="mt-2")
         ])
@@ -415,22 +417,18 @@ def compute_rates_rv(n_clicks, weighting_scheme="Duration-Weighted", lookback=65
             html.H5("🦋 Butterfly Curvature & DV01-Weighted Structure Studio", className="text-light"),
             html.P("Duration-neutral and regression-weighted butterfly structures with 3-month forward roll-down.", className="small text-muted mb-3"),
             dbc.Row(fly_cards, className="g-2 mb-3"),
-            dash_table.DataTable(
-                data=fly_df.to_dict('records'),
-                columns=[{"name": i, "id": i} for i in fly_df.columns],
-                style_table={'overflowX': 'auto', 'maxHeight': '300px', 'overflowY': 'auto'},
-                style_cell={'textAlign': 'left'},
-                style_header={'backgroundColor': 'rgb(30, 30, 30)', 'color': 'white'},
-                style_data={'backgroundColor': 'rgb(50, 50, 50)', 'color': 'white'},
-                sort_action="native",
-                filter_action="native",
-                style_data_conditional=[
-                    {'if': {'filter_query': '{Roll-Adj Z-Score} >= 1.5', 'column_id': 'Roll-Adj Z-Score'}, 'color': '#ff1744', 'fontWeight': 'bold'},
-                    {'if': {'filter_query': '{Roll-Adj Z-Score} <= -1.5', 'column_id': 'Roll-Adj Z-Score'}, 'color': '#00c853', 'fontWeight': 'bold'},
-                    {'if': {'filter_query': '{Roll-Adj Z} >= 1.5', 'column_id': 'Roll-Adj Z'}, 'color': '#ff1744', 'fontWeight': 'bold'},
-                    {'if': {'filter_query': '{Roll-Adj Z} <= -1.5', 'column_id': 'Roll-Adj Z'}, 'color': '#00c853', 'fontWeight': 'bold'}
-                ]
-            )
+            create_ag_grid(
+                fly_df,
+                id="rrv-fly-ag",
+                title="Butterfly Curvature Structures",
+                auto_height=len(fly_df) <= 10,
+                height=300,
+                pagination=len(fly_df) > 10,
+                floating_filter=True,
+                csv_filename=f"rates_rv_{currency.lower()}_butterflies.csv",
+                pnl_cols=tuple(c for c in ("Roll-Adj Z-Score", "Roll-Adj Z") if c in fly_df.columns),
+                status_cols=tuple(c for c in ("Recommendation",) if c in fly_df.columns),
+            ),
         ])
 
     # STIRT & Cross-Currency Basis Execution Cards (STIRT-XCCY-01/02/03)

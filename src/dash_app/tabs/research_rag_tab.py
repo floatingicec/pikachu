@@ -14,11 +14,12 @@ from typing import Dict, List, Optional
 import json
 
 import dash
-from dash import ALL, Input, Output, State, callback, callback_context, dash_table, dcc, html, no_update
+from dash import ALL, Input, Output, State, callback, callback_context, dcc, html, no_update
 import dash_bootstrap_components as dbc
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 import pandas as pd
+from src.dash_app.components.ag_grid import create_ag_grid
 
 from src.rag.pipeline import RAGPipeline
 from src.rag.retrieval.query_planner import QueryPlanner
@@ -316,28 +317,24 @@ def _render_live_coverage_table():
         }
         for d in sorted(docs, key=lambda item: str(item.get("publication_date", "")), reverse=True)
     ]
-    return dash_table.DataTable(
+    return create_ag_grid(
+        live_rows,
         id="rag-live-coverage-table",
-        data=live_rows,
-        columns=[
-            {"name": "Research House", "id": "Dealer"},
-            {"name": "Report Publication", "id": "Report Title"},
-            {"name": "Publication Date", "id": "Publication Date"},
-            {"name": "Region", "id": "Region"},
-            {"name": "Macro Domain", "id": "Macro Topic"},
-            {"name": "Semantic Chunks", "id": "Chunks", "type": "numeric"},
-            {"name": "Extracted Charts", "id": "Charts", "type": "numeric"},
-        ],
-        style_table={"overflowX": "auto"},
-        style_header={"backgroundColor": "#1e293b", "color": "#f8fafc", "fontWeight": "bold", "border": "1px solid #334155"},
-        style_cell={"backgroundColor": "#0f172a", "color": "#e2e8f0", "textAlign": "left", "padding": "8px 10px", "whiteSpace": "normal", "height": "auto", "border": "1px solid #1e293b"},
-        style_data_conditional=[
-            {"if": {"filter_query": '{Dealer} contains "Goldman"'}, "color": "#64b5f6", "fontWeight": "bold"},
-            {"if": {"filter_query": '{Dealer} contains "Morgan"'}, "color": "#4ade80", "fontWeight": "bold"},
-            {"if": {"filter_query": '{Dealer} contains "J.P." || {Dealer} contains "JPM"'}, "color": "#fbbf24", "fontWeight": "bold"},
-            {"if": {"filter_query": '{Dealer} contains "Citi"'}, "color": "#38bdf8", "fontWeight": "bold"},
-        ],
+        title="Indexed Sell-Side Research Coverage",
+        height=390,
         page_size=10,
+        floating_filter=True,
+        quick_filter=True,
+        csv_filename="rag_research_coverage.csv",
+        column_defs=[
+            {"field": "Dealer", "headerName": "RESEARCH HOUSE", "pinned": "left", "minWidth": 140},
+            {"field": "Report Title", "headerName": "REPORT PUBLICATION", "minWidth": 240, "flex": 1.6, "tooltipField": "Report Title", "wrapText": True, "autoHeight": True},
+            {"field": "Publication Date", "headerName": "PUB DATE", "minWidth": 110},
+            {"field": "Region", "headerName": "REGION", "minWidth": 100},
+            {"field": "Macro Topic", "headerName": "MACRO DOMAIN", "minWidth": 130},
+            {"field": "Chunks", "headerName": "CHUNKS", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter"},
+            {"field": "Charts", "headerName": "CHARTS", "type": "rightAligned", "cellClass": "stitch-ag-num", "headerClass": "ag-right-aligned-header", "filter": "agNumberColumnFilter"},
+        ],
     )
 
 
@@ -767,31 +764,17 @@ def _render_trade_blotter_view():
             html.P("Real-time mark-to-market performance of extracted sell-side trade ideas against curves loaded via src.data.dao.", className="small mb-3", style={"color": "#cbd5e1"}),
         ]),
 
-        dash_table.DataTable(
+        create_ag_grid(
+            df,
             id="rag-trade-blotter-table",
-            data=df.to_dict("records"),
-            columns=[{"name": i, "id": i} for i in df.columns],
-            style_table={"overflowX": "auto"},
-            style_cell={"padding": "10px", "fontSize": "13px", "textAlign": "left", "whiteSpace": "normal", "height": "auto"},
-            style_header={"backgroundColor": "#1e293b", "color": "#f8fafc", "fontWeight": "bold", "border": "1px solid #334155"},
-            style_data={"backgroundColor": "#0f172a", "color": "#e2e8f0", "border": "1px solid #334155"},
-            style_data_conditional=[
-                {
-                    "if": {"column_id": "Status", "filter_query": "{Status} eq 'TARGET_HIT'"},
-                    "color": "#10b981",
-                    "fontWeight": "bold",
-                },
-                {
-                    "if": {"column_id": "Status", "filter_query": "{Status} eq 'STOPPED_OUT'"},
-                    "color": "#ef4444",
-                    "fontWeight": "bold",
-                },
-                {
-                    "if": {"column_id": "Unrealized PnL", "filter_query": "{Unrealized PnL} contains '+'"},
-                    "color": "#10b981",
-                },
-            ],
+            title="Sell-Side Trade Ideas MTM Blotter",
+            height=460,
             page_size=15,
+            floating_filter=True,
+            quick_filter=True,
+            status_cols=("Status",) if "Status" in df.columns else (),
+            pnl_cols=tuple(c for c in ("Unrealized PnL",) if c in df.columns),
+            csv_filename="rag_trade_blotter.csv",
         ),
     ])
 

@@ -67,10 +67,12 @@ def layout():
                     )
                 ], width=6),
                 dbc.Col([
-                    dbc.Label("Action", className="small text-muted fw-bold d-block"),
-                    dbc.Button("Connect & Switch Server", id="db-switch-server-btn", color="warning", className="fw-semibold me-2"),
-                    dbc.Button("Manual Refresh", id="db-ping-btn", color="primary", size="sm", className="mb-0"),
-                ], width=6, className="d-flex align-items-end"),
+                    dbc.Label("Action", className="small text-muted fw-bold d-block mb-1"),
+                    html.Div([
+                        dbc.Button("Connect & Switch Server", id="db-switch-server-btn", color="warning", size="sm", className="fw-semibold"),
+                        dbc.Button("Manual Refresh", id="db-ping-btn", color="primary", size="sm"),
+                    ], className="d-flex align-items-center gap-2 flex-wrap"),
+                ], width=6),
             ], className="g-2 mb-2"),
             html.Div(id="db-switch-server-status", className="mt-2"),
         ]), className="mb-4 border-info shadow-sm"),
@@ -106,10 +108,12 @@ def layout():
                     ]),
                 ], md=4),
                 dbc.Col([
-                    dbc.Label("Basket Actions", className="small text-muted fw-bold d-block"),
-                    dbc.Button("💾 Save Basket", id="db-basket-save-btn", color="success", size="sm", className="me-2 fw-semibold"),
-                    dbc.Button("🗑️ Delete Basket", id="db-basket-delete-btn", color="danger", outline=True, size="sm"),
-                ], md=4, className="d-flex align-items-end"),
+                    dbc.Label("Basket Actions", className="small text-muted fw-bold d-block mb-1"),
+                    html.Div([
+                        dbc.Button("Save Basket", id="db-basket-save-btn", color="success", size="sm", className="fw-semibold"),
+                        dbc.Button("Delete Basket", id="db-basket-delete-btn", color="danger", outline=True, size="sm"),
+                    ], className="d-flex align-items-center gap-2"),
+                ], md=4),
             ], className="g-2 mb-3"),
 
             html.Div(id="db-basket-msg-container", className="mb-2"),
@@ -119,10 +123,10 @@ def layout():
                 dbc.Col([
                     dbc.InputGroup([
                         dbc.InputGroupText("Currency"),
-                        dbc.Input(id="db-basket-add-ccy", placeholder="e.g. EUR, THB, SGD", style={"maxWidth": "130px"}),
+                        dbc.Input(id="db-basket-add-ccy", placeholder="e.g. EUR, THB, SGD", style={"minWidth": "165px", "maxWidth": "210px"}, debounce=True),
                         dbc.InputGroupText("Weight %"),
-                        dbc.Input(id="db-basket-add-weight", type="number", value=10.0, step=0.1, style={"maxWidth": "100px"}),
-                        dbc.Button("➕ Add / Update", id="db-basket-add-btn", color="info", size="sm"),
+                        dbc.Input(id="db-basket-add-weight", type="number", value=10.0, step=0.1, style={"maxWidth": "96px"}, debounce=True),
+                        dbc.Button("+ Add / Update", id="db-basket-add-btn", color="info", size="sm"),
                     ]),
                 ], md=7),
                 dbc.Col([
@@ -150,11 +154,17 @@ def layout():
                 data=[],
                 editable=True,
                 row_deletable=True,
-                style_header={"backgroundColor": "#1e222d", "color": "#00bc8c", "fontWeight": "bold", "textAlign": "center"},
-                style_cell={"backgroundColor": "#2a2e39", "color": "#e0e0e0", "textAlign": "center", "padding": "6px 10px", "fontSize": "0.9rem"},
+                style_header={"fontWeight": "bold", "textAlign": "right", "padding": "6px 10px"},
+                style_cell={"textAlign": "right", "padding": "6px 10px", "fontVariantNumeric": "tabular-nums"},
+                style_header_conditional=[
+                    {"if": {"column_id": ["ccy", "pair", "pip_unit"]}, "textAlign": "left"},
+                ],
+                style_cell_conditional=[
+                    {"if": {"column_id": ["ccy", "pair", "pip_unit"]}, "textAlign": "left"},
+                ],
                 style_data_conditional=[
-                    {"if": {"column_id": "weight_pct"}, "backgroundColor": "#374151", "fontWeight": "bold", "color": "#38bdf8"},
-                    {"if": {"column_id": "6M"}, "color": "#facc15", "fontWeight": "bold"},
+                    {"if": {"column_id": "weight_pct"}, "fontWeight": "bold", "color": "var(--accent-cyan)"},
+                    {"if": {"column_id": "6M"}, "color": "var(--accent-gold)", "fontWeight": "bold"},
                 ],
             ),
 
@@ -164,6 +174,24 @@ def layout():
 
         dcc.Interval(id="db-poll-interval", interval=15000, n_intervals=0),
         dcc.Store(id="db-load-trigger", data=True),
+        html.Div([
+            html.Span("GRID ENGINE", className="stitch-metric-label me-2"),
+            dbc.RadioItems(
+                id="db-grid-engine",
+                options=[
+                    {"label": "AG Grid (Fast Blotter)", "value": "ag_grid"},
+                    {"label": "Perspective (Pivot)", "value": "perspective"},
+                ],
+                value="ag_grid",
+                inline=True,
+                persistence=True,
+                persistence_type="local",
+                inputClassName="btn-check",
+                labelClassName="btn btn-outline-secondary btn-sm",
+                labelCheckedClassName="active btn-primary",
+                className="btn-group btn-group-sm stitch-engine-toggle",
+            ),
+        ], className="d-flex align-items-center justify-content-end mb-2"),
         dcc.Loading(html.Div(id="db-ping-output")),
         dbc.Card(dbc.CardBody([
             html.H5("Read-only table browser", className="mb-3"),
@@ -224,8 +252,9 @@ def switch_database_server_callback(n_clicks, selected_host):
     Input("db-ping-btn", "n_clicks"),
     Input("db-poll-interval", "n_intervals"),
     Input("db-load-trigger", "data"),
+    Input("db-grid-engine", "value"),
 )
-def ping_database(n_clicks, n_intervals, load_trigger):
+def ping_database(n_clicks, n_intervals, load_trigger, grid_engine="ag_grid"):
     import os
     import pandas as pd
     from datetime import datetime, timezone
@@ -316,23 +345,37 @@ def ping_database(n_clicks, n_intervals, load_trigger):
     ], className="mb-4")
 
     clean_df = sanitize_display_df(frame)
-    table = PerspectiveDataTable(
-        data=clean_df.to_dict("records"),
-        columns=[{"name": str(c), "id": str(c)} for c in clean_df.columns],
-        style_table={"overflowX": "auto"}, page_size=20,
-        sort_action="native", filter_action="native",
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
-    )
+    if (grid_engine or "ag_grid") == "perspective":
+        table = PerspectiveDataTable(
+            data=clean_df.to_dict("records"),
+            columns=[{"name": str(c), "id": str(c)} for c in clean_df.columns],
+            style_table={"overflowX": "auto"}, page_size=20,
+            sort_action="native", filter_action="native",
+            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
+        )
+        section = [html.H5("Recent daily_prices Sample (Latest Records First)"), table]
+    else:
+        from src.dash_app.components.ag_grid import create_ag_grid
+        pin_cols = tuple(c for c in ("id", "symbol") if c in clean_df.columns)
+        table = create_ag_grid(
+            clean_df,
+            id="db-daily-prices-ag",
+            title="Recent daily_prices Sample (Latest Records First)",
+            height=410,
+            page_size=20,
+            floating_filter=True,
+            quick_filter=True,
+            csv_filename="daily_prices_sample.csv",
+            pin_left=pin_cols,
+            fit_columns=False,
+        )
+        section = [table]
 
     content = []
     if refresh_alert is not None:
         content.append(refresh_alert)
-    content.extend([
-        metrics,
-        html.H5("Recent daily_prices Sample (Latest Records First)"),
-        table,
-    ])
+    content.extend([metrics, *section])
     return html.Div(content)
 
 
@@ -342,9 +385,10 @@ def ping_database(n_clicks, n_intervals, load_trigger):
     Input("db-query-btn", "n_clicks"),
     State("db-table-selector", "value"),
     State("db-row-limit", "value"),
+    Input("db-grid-engine", "value"),
     prevent_initial_call=False,
 )
-def run_table_query(n_clicks, table, row_limit):
+def run_table_query(n_clicks, table, row_limit, grid_engine="ag_grid"):
     import pandas as pd
     from src.data import dao, unified_dao
     from src.data.access import TableBrowseRequest
@@ -382,14 +426,31 @@ def run_table_query(n_clicks, table, row_limit):
         return html.Div(), dbc.Alert(f"No records found in table '{table}'.", color="warning")
 
     clean_df = sanitize_display_df(frame)
-    return PerspectiveDataTable(
-        data=clean_df.to_dict("records"),
-        columns=[{"name": str(c), "id": str(c)} for c in clean_df.columns],
-        page_size=20, sort_action="native", filter_action="native",
-        style_table={"overflowX": "auto"},
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
-    ), dbc.Alert(f"Loaded {len(clean_df):,} rows from {table} (ordered by {order_by}).", color="success")
+    if (grid_engine or "ag_grid") == "perspective":
+        grid_el = PerspectiveDataTable(
+            data=clean_df.to_dict("records"),
+            columns=[{"name": str(c), "id": str(c)} for c in clean_df.columns],
+            page_size=20, sort_action="native", filter_action="native",
+            style_table={"overflowX": "auto"},
+            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
+            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
+        )
+    else:
+        from src.dash_app.components.ag_grid import create_ag_grid
+        pin_cols = tuple(c for c in ("id", "symbol", "pair", "ccy", "name", "signal_name") if c in clean_df.columns)[:2]
+        grid_el = create_ag_grid(
+            clean_df,
+            id="db-query-ag",
+            title=f"{table} ({order_by})",
+            height=430,
+            page_size=20,
+            floating_filter=True,
+            quick_filter=True,
+            csv_filename=f"{table}.csv",
+            pin_left=pin_cols,
+            fit_columns=len(clean_df.columns) <= 8,
+        )
+    return grid_el, dbc.Alert(f"Loaded {len(clean_df):,} rows from {table} (ordered by {order_by}).", color="success")
 
 
 @callback(

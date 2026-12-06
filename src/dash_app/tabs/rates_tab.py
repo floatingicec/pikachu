@@ -111,14 +111,23 @@ def render_rates_content(active_tab):
                 {"Tenor": "10Y", "Notional ($M)": 2.5, "DV01 ($/bp)": 2100.0, "Yield": "4.65%", "Risk Contribution": "24.0%"},
                 {"Tenor": "30Y", "Notional ($M)": 0.5, "DV01 ($/bp)": 560.0, "Yield": "5.21%", "Risk Contribution": "6.5%"},
             ]
-        dv01_table = dash_table.DataTable(
-            data=dv01_data,
-            columns=[{"name": i, "id": i} for i in dv01_data[0].keys()],
-            style_header={'backgroundColor': '#222', 'color': 'white', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#111', 'color': 'white', 'textAlign': 'left', 'padding': '6px'}
+        from src.dash_app.components.ag_grid import create_ag_grid
+        dv01_table = create_ag_grid(
+            dv01_data,
+            id="irs-dv01-grid",
+            title="Term Structure Risk Ladder",
+            auto_height=True,
+            pagination=False,
+            floating_filter=False,
+            quick_filter=False,
+            csv_filename="irs_dv01_ladder.csv",
+            fit_columns=True,
+            col_overrides={
+                "Tenor": {"minWidth": 82, "maxWidth": 130, "cellStyle": {"fontWeight": "700", "color": "var(--accent-gold)"}},
+            },
         )
         
-        dv01_fig = go.Figure()
+        from src.dash_app.components.echarts_chart import build_echarts_signed_bar
         tenors = [d.get("Tenor", "") for d in dv01_data]
         dv01_vals = []
         for d in dv01_data:
@@ -127,54 +136,63 @@ def render_rates_content(active_tab):
                 val = float(val.replace("$", "").replace(",", "").strip())
             dv01_vals.append(float(val))
 
-        dv01_fig.add_trace(go.Bar(
-            x=tenors,
-            y=dv01_vals,
-            marker_color="#00bcd4",
-            text=[f"${v:,.0f}/bp" for v in dv01_vals],
-            textposition="outside"
-        ))
-        dv01_fig.update_layout(
+        dv01_chart = build_echarts_signed_bar(
+            tenors,
+            dv01_vals,
+            id="irs-dv01-chart",
             title="Portfolio Term Structure DV01 Ladder ($/bp)",
-            xaxis_title="Tenor Pillar",
-            yaxis_title="DV01 ($/bp)",
-            template="plotly_dark",
-            plot_bgcolor="rgba(0,0,0,0)",
-            paper_bgcolor="rgba(0,0,0,0)",
-            height=320,
-            margin=dict(l=40, r=40, t=50, b=40)
+            y_title="DV01 ($/bp)",
+            unit=" $/bp",
+            decimals=0,
+            series_name="DV01 ($/bp)",
+            height=330,
+            png_filename="irs_dv01_ladder.png",
         )
         
         return html.Div([
-            html.H5("Vanilla IRS & Portfolio Risk Ladder"),
-            dbc.Row([
-                dbc.Col([
-                    html.Label("Notional ($M)"), dbc.Input(id="irs-notional", type="number", value=10, min=1, step=1),
-                    html.Label("Maturity (Years)", className="mt-2"), dbc.Input(
-                        id="irs-maturity", type="number", min=1, max=30,
-                        value=5, step=1,
-                    )
-                ], md=4),
-                dbc.Col([
-                    html.Label("Fixed Rate (%)"), dbc.Input(id="irs-rate", type="number", value=3.0, min=-2.0, max=10.0, step=0.1),
-                    html.Label("Currency", className="mt-2"), dcc.Dropdown(id="irs-currency", options=[{"label": x, "value": x} for x in ["USD", "EUR", "GBP", "SGD", "KRW", "INR", "JPY", "CNH", "HKD", "THB"]], value="USD", className="text-dark", clearable=False),
-                    html.Label("Direction", className="mt-2"), dcc.Dropdown(
-                        id="irs-pay-rec",
-                        options=[
-                            {"label": "Pay Fixed (Payer)", "value": "payer"},
-                            {"label": "Receive Fixed (Receiver)", "value": "receiver"},
-                        ],
-                        value="payer",
-                        clearable=False,
-                        className="text-dark",
-                    ),
-                ], md=4)
-            ]),
-            dbc.Button("Price Vanilla Swap", id="irs-price-btn", color="primary", className="mt-4"),
-            html.Div(id="irs-results", className="mt-3", children=[price_vanilla_swap(1, 10, 5, 3.0, "USD", "payer")]),
-            html.Hr(),
-            html.H5("Live Portfolio DV01 & Term Structure Risk Ladder"),
-            dcc.Graph(id="irs-dv01-chart", figure=dv01_fig),
+            dbc.Card(dbc.CardBody([
+                dbc.Row([
+                    dbc.Col([
+                        html.Label("Notional ($M)", className="small fw-semibold mb-1"),
+                        dbc.Input(id="irs-notional", type="number", value=10, min=1, step=1, size="sm", debounce=True),
+                    ], xs=6, md=2),
+                    dbc.Col([
+                        html.Label("Maturity (Yrs)", className="small fw-semibold mb-1"),
+                        dbc.Input(id="irs-maturity", type="number", min=1, max=30, value=5, step=1, size="sm", debounce=True),
+                    ], xs=6, md=1),
+                    dbc.Col([
+                        html.Label("Fixed Rate (%)", className="small fw-semibold mb-1"),
+                        dbc.Input(id="irs-rate", type="number", value=3.0, min=-2.0, max=10.0, step=0.1, size="sm", debounce=True),
+                    ], xs=6, md=2),
+                    dbc.Col([
+                        html.Label("Currency", className="small fw-semibold mb-1"),
+                        dcc.Dropdown(
+                            id="irs-currency",
+                            options=[{"label": x, "value": x} for x in ["USD", "EUR", "GBP", "SGD", "KRW", "INR", "JPY", "CNH", "HKD", "THB"]],
+                            value="USD",
+                            clearable=False,
+                        ),
+                    ], xs=6, md=2),
+                    dbc.Col([
+                        html.Label("Direction", className="small fw-semibold mb-1"),
+                        dcc.Dropdown(
+                            id="irs-pay-rec",
+                            options=[
+                                {"label": "Pay Fixed (Payer)", "value": "payer"},
+                                {"label": "Receive Fixed (Receiver)", "value": "receiver"},
+                            ],
+                            value="payer",
+                            clearable=False,
+                        ),
+                    ], xs=8, md=3),
+                    dbc.Col([
+                        dbc.Button("Price Vanilla Swap", id="irs-price-btn", color="primary", size="sm", className="w-100"),
+                    ], xs=4, md=2, className="d-flex align-items-end"),
+                ], className="g-2 align-items-end"),
+            ], className="py-2 px-3"), className="mb-3"),
+            html.Div(id="irs-results", className="mb-3", children=[price_vanilla_swap(1, 10, 5, 3.0, "USD", "payer")]),
+            html.H5("Live Portfolio DV01 & Term Structure Risk Ladder", className="mb-2"),
+            html.Div(dv01_chart, className="mb-3"),
             dv01_table
         ])
         
@@ -183,11 +201,17 @@ def render_rates_content(active_tab):
             swaption_pricer = _get_swaption_pricer()
             vol_df = swaption_pricer.vol_data.copy()
             vol_df = vol_df.reset_index().rename(columns={"index": "Expiry"})
-            vol_table = dash_table.DataTable(
-                data=vol_df.to_dict('records'),
-                columns=[{"name": i, "id": i} for i in vol_df.columns],
-                style_header={'backgroundColor': '#222', 'color': 'white', 'fontWeight': 'bold'},
-                style_cell={'backgroundColor': '#111', 'color': 'white', 'textAlign': 'center', 'padding': '6px'}
+            from src.dash_app.components.ag_grid import create_ag_grid
+            vol_table = create_ag_grid(
+                vol_df,
+                id="swpt-vol-grid",
+                title="Swaption Implied Volatility Surface",
+                auto_height=len(vol_df) <= 12,
+                height=340,
+                pagination=False,
+                floating_filter=False,
+                csv_filename="swaption_vol_matrix.csv",
+                pin_left=("Expiry",) if "Expiry" in vol_df.columns else (),
             )
         except Exception as exc:
             vol_table = dbc.Alert(
@@ -364,14 +388,19 @@ def render_rates_content(active_tab):
         except Exception as e:
             return dbc.Alert(f"Cycle Regime data unavailable from unified DAO: {e}", color="warning")
 
+        from src.dash_app.components.ag_grid import create_ag_grid
         return html.Div([
             html.H5("Macro Cycle Regime Clock & Yield Curve Regimes"),
             dbc.Alert(f"Current Global Market Macro Regime: {current_regime_str}", color="info"),
-            dash_table.DataTable(
-                data=regime_df.to_dict('records'),
-                columns=[{"name": i, "id": i} for i in regime_df.columns],
-                style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-                style_cell={'backgroundColor': '#111111', 'color': 'white', 'padding': '6px', 'textAlign': 'center'}
+            create_ag_grid(
+                regime_df,
+                id="rates-cycle-regime-grid",
+                title="Yield Curve Regime Summary",
+                auto_height=len(regime_df) <= 12,
+                height=340,
+                pagination=len(regime_df) > 12,
+                floating_filter=False,
+                csv_filename="rates_cycle_regimes.csv",
             ),
             dbc.Row([dbc.Col(dcc.Graph(figure=fig1), md=12)], className="mt-3"),
             html.Hr(),
@@ -404,28 +433,17 @@ def render_rates_content(active_tab):
 
         rank_df = rolldown_engine.rank_cross_market_opportunities(live_curves, forward_horizon="3M")
         
-        table_rolldown = dash_table.DataTable(
-            data=rank_df.to_dict('records'),
-            columns=[{"name": col, "id": col} for col in rank_df.columns],
-            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
-            style_data_conditional=[
-                {
-                    'if': {'filter_query': '{Action} contains "Receive"'},
-                    'backgroundColor': 'rgba(0, 200, 83, 0.2)',
-                    'color': '#00e676',
-                    'fontWeight': 'bold'
-                },
-                {
-                    'if': {'filter_query': '{Action} contains "Pay"'},
-                    'backgroundColor': 'rgba(255, 23, 68, 0.2)',
-                    'color': '#ff5252',
-                    'fontWeight': 'bold'
-                }
-            ],
-            sort_action="native",
-            filter_action="native",
-            page_size=12
+        from src.dash_app.components.ag_grid import create_ag_grid
+        table_rolldown = create_ag_grid(
+            rank_df,
+            id="rates-rolldown-grid",
+            title="Cross-Market Carry & Rolldown Ranking",
+            height=380,
+            page_size=12,
+            floating_filter=True,
+            quick_filter=True,
+            csv_filename="rates_carry_rolldown.csv",
+            status_cols=("Action",) if "Action" in rank_df.columns else (),
         )
         
         currencies = list(live_curves.keys())
@@ -588,28 +606,17 @@ def render_rates_content(active_tab):
                 })
                 
         fly_df = pd.DataFrame(fly_rows)
-        fly_table = dash_table.DataTable(
-            data=fly_df.to_dict('records'),
-            columns=[{"name": col, "id": col} for col in fly_df.columns],
-            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
-            style_data_conditional=[
-                {
-                    'if': {'filter_query': '{Trade Action} contains "Receive" or {Trade Action} contains "Buy"'},
-                    'backgroundColor': 'rgba(0, 200, 83, 0.2)',
-                    'color': '#00e676',
-                    'fontWeight': 'bold'
-                },
-                {
-                    'if': {'filter_query': '{Trade Action} contains "Pay" or {Trade Action} contains "Sell"'},
-                    'backgroundColor': 'rgba(255, 23, 68, 0.2)',
-                    'color': '#ff5252',
-                    'fontWeight': 'bold'
-                }
-            ],
-            sort_action="native",
-            filter_action="native",
-            page_size=12
+        from src.dash_app.components.ag_grid import create_ag_grid
+        fly_table = create_ag_grid(
+            fly_df,
+            id="rates-butterfly-grid",
+            title="Butterfly Curvature & Roll Ranking",
+            height=380,
+            page_size=12,
+            floating_filter=True,
+            quick_filter=True,
+            csv_filename="rates_butterfly_curvature.csv",
+            status_cols=("Trade Action",) if "Trade Action" in fly_df.columns else (),
         )
         
         return html.Div([
@@ -651,12 +658,26 @@ def price_vanilla_swap(n_clicks, notional, maturity, rate, currency, pay_rec="pa
         )
         curr_map = {"USD": "$", "EUR": "€", "JPY": "¥", "GBP": "£", "SGD": "S$"}
         sym = curr_map.get(currency, f"{currency} ")
-        return dbc.Alert([
-            html.Strong("Direction: "), f"{dir_label}", html.Br(),
-            html.Strong("Par Rate: "), f"{res['par_rate']*100:.3f}%", html.Br(),
-            html.Strong("NPV: "), f"{sym}{res['npv']:,.2f}", html.Br(),
-            html.Strong("Signed DV01: "), f"{sym}{res['dv01']:+,.2f}/bp"
-        ], color="success")
+        npv_color = "var(--accent-green)" if res['npv'] >= 0 else "var(--accent-red)"
+        dv01_color = "var(--accent-cyan)" if res['dv01'] >= 0 else "var(--accent-amber)"
+        return dbc.Row([
+            dbc.Col(html.Div([
+                html.Span("DIRECTION", className="stitch-metric-label"),
+                html.Div(dir_label, style={"fontFamily": "var(--font-heading)", "fontSize": "15px", "fontWeight": 700, "color": "var(--text-primary)", "marginTop": "2px"}),
+            ], className="stitch-kpi-card h-100"), xs=6, md=3),
+            dbc.Col(html.Div([
+                html.Span("PAR RATE", className="stitch-metric-label"),
+                html.Div(f"{res['par_rate']*100:.3f}%", style={"fontFamily": "var(--font-data)", "fontSize": "18px", "fontWeight": 700, "color": "var(--accent-gold)", "fontVariantNumeric": "tabular-nums", "marginTop": "2px"}),
+            ], className="stitch-kpi-card h-100"), xs=6, md=3),
+            dbc.Col(html.Div([
+                html.Span("NPV", className="stitch-metric-label"),
+                html.Div(f"{sym}{res['npv']:,.2f}", style={"fontFamily": "var(--font-data)", "fontSize": "18px", "fontWeight": 700, "color": npv_color, "fontVariantNumeric": "tabular-nums", "marginTop": "2px"}),
+            ], className="stitch-kpi-card h-100"), xs=6, md=3),
+            dbc.Col(html.Div([
+                html.Span("SIGNED DV01", className="stitch-metric-label"),
+                html.Div(f"{sym}{res['dv01']:+,.2f}/bp", style={"fontFamily": "var(--font-data)", "fontSize": "18px", "fontWeight": 700, "color": dv01_color, "fontVariantNumeric": "tabular-nums", "marginTop": "2px"}),
+            ], className="stitch-kpi-card h-100"), xs=6, md=3),
+        ], className="g-2 align-items-stretch")
     except Exception as e:
         return dbc.Alert(
             f"Swap pricing error: {e}",
@@ -739,14 +760,16 @@ def calc_asw(n_clicks, price, coupon, mat, swap):
             "Asset Swap Spread (ASW)": f"{asw:+.1f} bps",
             "Par ASW Premium": f"{asw / 100:.3f}%"
         }])
-        table = dash_table.DataTable(
-            data=table_df.to_dict('records'),
-            columns=[{"name": i, "id": i} for i in table_df.columns],
-            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#111111', 'color': 'white', 'padding': '8px', 'textAlign': 'center'},
-            style_data_conditional=[
-                {'if': {'column_id': 'Asset Swap Spread (ASW)'}, 'color': '#00e676', 'fontWeight': 'bold'}
-            ]
+        from src.dash_app.components.ag_grid import create_ag_grid
+        table = create_ag_grid(
+            table_df,
+            id="rates-asw-grid",
+            title="Asset Swap Spread Output",
+            auto_height=True,
+            pagination=False,
+            floating_filter=False,
+            csv_filename="rates_asw_spread.csv",
+            pnl_cols=("Asset Swap Spread (ASW)",),
         )
         return html.Div([
             dbc.Alert(f"Calculated ASW: {asw:.1f} bps", color="success", className="mb-3"),
@@ -812,41 +835,19 @@ def _render_taylor_tab():
                 "Output Gap": f"{row.get('output_gap', 0.0):+.2f}%",
             })
 
-    summary_table = dash_table.DataTable(
+    from src.dash_app.components.ag_grid import create_ag_grid
+    summary_table = create_ag_grid(
+        table_data,
         id="taylor-summary-table",
-        data=table_data,
-        columns=[
-            {"name": col, "id": col}
-            for col in [
-                "Economy", "Code", "Central Bank", "Current Policy Rate",
-                "Taylor Prescribed", "Gap (bps)", "Stance",
-                "Inflation", "Target", "Output Gap"
-            ]
-        ],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
-        style_data_conditional=[
-            {
-                'if': {'filter_query': '{Stance} contains "Restrictive"'},
-                'backgroundColor': 'rgba(255, 23, 68, 0.2)',
-                'color': '#ff5252',
-                'fontWeight': 'bold'
-            },
-            {
-                'if': {'filter_query': '{Stance} contains "Accommodative"'},
-                'backgroundColor': 'rgba(0, 200, 83, 0.2)',
-                'color': '#00e676',
-                'fontWeight': 'bold'
-            },
-            {
-                'if': {'filter_query': '{Stance} contains "Neutral"'},
-                'backgroundColor': 'rgba(255, 255, 255, 0.05)',
-                'color': '#b0bec5'
-            }
-        ],
-        sort_action="native",
-        filter_action="native",
-        page_size=15
+        title="Global Taylor Rule Policy Stance Matrix",
+        height=440,
+        page_size=15,
+        floating_filter=True,
+        quick_filter=True,
+        csv_filename="taylor_rule_summary.csv",
+        pin_left=("Economy", "Code"),
+        status_cols=("Stance",),
+        pnl_cols=("Gap (bps)", "Output Gap"),
     )
 
     return html.Div([
@@ -939,75 +940,45 @@ def update_taylor_output(n_clicks, variant, region, country):
                 "Output Gap": f"{row.get('output_gap', 0.0):+.2f}%",
             })
 
-    summary_table = dash_table.DataTable(
+    from src.dash_app.components.ag_grid import create_ag_grid
+    summary_table = create_ag_grid(
+        table_data,
         id="taylor-summary-table",
-        data=table_data,
-        columns=[
-            {"name": col, "id": col}
-            for col in [
-                "Economy", "Code", "Central Bank", "Current Policy Rate",
-                "Taylor Prescribed", "Gap (bps)", "Stance",
-                "Inflation", "Target", "Output Gap"
-            ]
-        ],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
-        style_data_conditional=[
-            {
-                'if': {'filter_query': '{Stance} contains "Restrictive"'},
-                'backgroundColor': 'rgba(255, 23, 68, 0.2)',
-                'color': '#ff5252',
-                'fontWeight': 'bold'
-            },
-            {
-                'if': {'filter_query': '{Stance} contains "Accommodative"'},
-                'backgroundColor': 'rgba(0, 200, 83, 0.2)',
-                'color': '#00e676',
-                'fontWeight': 'bold'
-            },
-            {
-                'if': {'filter_query': '{Stance} contains "Neutral"'},
-                'backgroundColor': 'rgba(255, 255, 255, 0.05)',
-                'color': '#b0bec5'
-            }
-        ],
-        sort_action="native",
-        filter_action="native",
-        page_size=15
+        title="Global Taylor Rule Policy Stance Matrix",
+        height=440,
+        page_size=15,
+        floating_filter=True,
+        quick_filter=True,
+        csv_filename="taylor_rule_summary.csv",
+        pin_left=("Economy", "Code"),
+        status_cols=("Stance",),
+        pnl_cols=("Gap (bps)", "Output Gap"),
     )
 
     deep_dive = _build_taylor_deep_dive(country, variant)
 
-    gap_fig = go.Figure()
+    from src.dash_app.components.echarts_chart import build_echarts_signed_bar
     if not summary_df.empty and "gap_bps" in summary_df.columns:
         sorted_df = summary_df.sort_values("gap_bps", ascending=True)
-        colors = ["#ff5252" if g > 0 else "#00e676" for g in sorted_df["gap_bps"]]
-        gap_fig.add_trace(go.Bar(
-            x=sorted_df["country"],
-            y=sorted_df["gap_bps"],
-            marker_color=colors,
-            text=[f"{g:+.0f} bps" for g in sorted_df["gap_bps"]],
-            textposition="outside",
-        ))
-        gap_fig.update_layout(
+        gap_node = build_echarts_signed_bar(
+            sorted_df["country"].tolist(),
+            sorted_df["gap_bps"].tolist(),
+            id="taylor-gap-ec-chart",
             title=f"Policy Rate Gap vs. Taylor Prescription (bps) — {variant.replace('_', ' ').title()} Rule",
-            xaxis_title="Economy",
-            yaxis_title="Gap = Actual - Prescribed (bps)",
-            template="plotly_dark",
-            height=300,
-            plot_bgcolor="rgba(0,0,0,0)",
-            paper_bgcolor="rgba(0,0,0,0)",
+            meta=f"{len(sorted_df)} economies",
+            y_title="Gap (bps)",
+            unit=" bps",
+            decimals=0,
+            invert_colors=True,
+            series_name="Gap = Actual - Prescribed (bps)",
+            height=330,
+            png_filename=f"taylor_gap_{variant}.png",
         )
-        gap_fig.add_hline(y=0, line_color="grey")
     else:
-        gap_fig.add_annotation(
-            text="Macro Data Unavailable or Stale",
-            xref="paper", yref="paper", showarrow=False, font_size=16
-        )
-        gap_fig.update_layout(template="plotly_dark", height=300)
+        gap_node = dbc.Alert("Macro Data Unavailable or Stale", color="warning", className="mb-0")
 
     return html.Div([
-        dbc.Row([dbc.Col(dcc.Graph(figure=gap_fig), md=12)], className="mb-3"),
+        dbc.Row([dbc.Col(gap_node, md=12)], className="mb-3"),
         html.H6("Cross-Country Policy Rate & Taylor Gap Summary"),
         summary_table,
         html.Hr(),
@@ -1090,11 +1061,17 @@ def _build_taylor_deep_dive(country_code: str, variant: str):
                 "Gap (bps)": f"{r_gap_bps:+.0f}",
                 "Stance": str(r.get("stance", "")).capitalize(),
             })
-    var_table = dash_table.DataTable(
-        data=var_rows,
-        columns=[{"name": c, "id": c} for c in ["Variant", "Prescribed Rate", "Gap (bps)", "Stance"]],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '5px'},
+    from src.dash_app.components.ag_grid import create_ag_grid
+    var_table = create_ag_grid(
+        var_rows,
+        id="taylor-variant-grid",
+        title="Rule Variants",
+        auto_height=True,
+        pagination=False,
+        floating_filter=False,
+        show_toolbar=False,
+        status_cols=("Stance",),
+        pnl_cols=("Gap (bps)",),
     )
 
     hist_fig = go.Figure()
@@ -1114,11 +1091,14 @@ def _build_taylor_deep_dive(country_code: str, variant: str):
         hist_div = dbc.Alert(f"No historical series available for {country_code}.", color="secondary")
 
     if not sens_df.empty:
-        sens_table = dash_table.DataTable(
-            data=sens_df.to_dict('records'),
-            columns=[{"name": str(c), "id": str(c)} for c in sens_df.columns],
-            style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'center', 'padding': '4px', 'fontSize': '12px'},
+        sens_table = create_ag_grid(
+            sens_df,
+            id="taylor-sensitivity-grid",
+            title="Inflation vs. Output Gap Sensitivity",
+            auto_height=True,
+            pagination=False,
+            floating_filter=False,
+            show_toolbar=False,
         )
         sensitivity_div = html.Div([
             html.H6("Sensitivity Matrix: Inflation Gap vs. Output Gap", className="mt-3 mb-2"),
@@ -1154,15 +1134,16 @@ def update_cb_probs_table(source):
             color="warning",
         )
         
-    prob_table = dash_table.DataTable(
-        data=probs.to_dict('records'),
-        columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} 
-            if probs[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in probs.columns
-        ],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'}, 
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'padding': '6px'}
+    from src.dash_app.components.ag_grid import create_ag_grid
+    prob_table = create_ag_grid(
+        probs,
+        id="rates-cb-probs-grid",
+        title="Meeting-Implied Rate Probabilities",
+        auto_height=len(probs) <= 12,
+        height=340,
+        pagination=len(probs) > 12,
+        floating_filter=False,
+        csv_filename="cb_meeting_probabilities.csv",
     )
     return prob_table
 
@@ -1196,11 +1177,16 @@ def _build_cb_meetings_table():
     if "event_date" in meetings.columns:
         meetings["event_date"] = pd.to_datetime(meetings["event_date"]).dt.strftime("%Y-%m-%d")
         
-    meetings_table = dash_table.DataTable(
-        data=meetings.to_dict('records'),
-        columns=[{"name": i, "id": i} for i in meetings.columns],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'padding': '6px'}
+    from src.dash_app.components.ag_grid import create_ag_grid
+    meetings_table = create_ag_grid(
+        meetings,
+        id="rates-cb-meetings-grid",
+        title="Upcoming Central Bank Meetings",
+        auto_height=len(meetings) <= 12,
+        height=340,
+        pagination=len(meetings) > 12,
+        floating_filter=True,
+        csv_filename="cb_meetings_calendar.csv",
     )
     return meetings_table
 

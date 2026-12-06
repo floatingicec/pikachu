@@ -68,27 +68,27 @@ def _render_blotter_table(mtm_df):
         if col in display_df.columns:
             display_df[col] = display_df[col].apply(lambda x: f"${x:,.2f}" if pd.notna(x) else "")
     
-    table = dash_table.DataTable(
-        data=display_df.to_dict('records'),
-        columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if display_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in display_df.columns
-        ],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left'},
-        style_data_conditional=[
-            {'if': {'filter_query': '{unrealized_pnl} contains "-"', 'column_id': 'unrealized_pnl'}, 'color': 'red'},
-            {'if': {'filter_query': '{unrealized_pnl} > 0', 'column_id': 'unrealized_pnl'}, 'color': 'green'},
-            {'if': {'filter_query': '{realized_pnl} contains "-"', 'column_id': 'realized_pnl'}, 'color': 'red'},
-            {'if': {'filter_query': '{realized_pnl} > 0', 'column_id': 'realized_pnl'}, 'color': 'green'}
-        ]
+    from src.dash_app.components.ag_grid import create_ag_grid
+    table = create_ag_grid(
+        display_df,
+        id="portfolio-holdings-ag",
+        title="Mark-to-Market Positions",
+        auto_height=len(display_df) <= 15,
+        height=420,
+        pagination=len(display_df) > 15,
+        page_size=20,
+        floating_filter=True,
+        quick_filter=True,
+        csv_filename="portfolio_holdings_mtm.csv",
+        pin_left=tuple(c for c in ("ticker", "symbol") if c in display_df.columns)[:1],
+        pnl_cols=tuple(c for c in ("unrealized_pnl", "realized_pnl") if c in display_df.columns),
     )
     
     metrics = dbc.Row([
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Market Value", className="card-subtitle"), html.H4(_fmt_money(mtm_df["market_value"].sum()), className="text-primary")]))),
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Unrealized PnL", className="card-subtitle"), html.H4(_fmt_money(mtm_df["unrealized_pnl"].sum()), className="text-success" if mtm_df["unrealized_pnl"].sum() >= 0 else "text-danger")]))),
-        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Realized PnL", className="card-subtitle"), html.H4(_fmt_money(mtm_df["realized_pnl"].sum()), className="text-success" if mtm_df["realized_pnl"].sum() >= 0 else "text-danger")])))
-    ], className="mb-4")
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Market Value", className="card-subtitle"), html.H4(_fmt_money(mtm_df["market_value"].sum()), className="text-primary mb-0")]), className="h-100")),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Unrealized PnL", className="card-subtitle"), html.H4(_fmt_money(mtm_df["unrealized_pnl"].sum()), className="text-success mb-0" if mtm_df["unrealized_pnl"].sum() >= 0 else "text-danger mb-0")]), className="h-100")),
+        dbc.Col(dbc.Card(dbc.CardBody([html.H6("Total Realized PnL", className="card-subtitle"), html.H4(_fmt_money(mtm_df["realized_pnl"].sum()), className="text-success mb-0" if mtm_df["realized_pnl"].sum() >= 0 else "text-danger mb-0")]), className="h-100"))
+    ], className="g-2 mb-3 align-items-stretch")
     
     return html.Div([missing_alert, metrics, table])
 
@@ -417,12 +417,17 @@ def render_portfolio_content(active_tab, portfolio_id, n_clicks, pathname=None):
             if "Volatility (ann)" in v_df.columns:
                 v_df["Volatility (ann)"] = v_df["Volatility (ann)"].apply(lambda x: f"{x:.2%}" if pd.notna(x) else "")
                 
-            var_table = dash_table.DataTable(
-                data=v_df.to_dict('records'), columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if v_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in v_df.columns
-        ],
-                style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
+            from src.dash_app.components.ag_grid import create_ag_grid
+            var_table = create_ag_grid(
+                v_df,
+                id="portfolio-var-ag",
+                title="Marginal VaR & Expected Shortfall",
+                auto_height=len(v_df) <= 12,
+                height=340,
+                pagination=len(v_df) > 12,
+                floating_filter=False,
+                csv_filename="portfolio_marginal_var.csv",
+                pin_left=("ticker",) if "ticker" in v_df.columns else (),
             )
         else:
             var_table = dbc.Alert("No VaR data — add positions with market data to enable.", color="info")
@@ -438,12 +443,17 @@ def render_portfolio_content(active_tab, portfolio_id, n_clicks, pathname=None):
             for col in ["Delta", "Theta_Drift", "Vega"]:
                 if col in g_df.columns: g_df[col] = g_df[col].apply(lambda x: f"${x:,.2f}" if pd.notna(x) else "")
             if "Beta" in g_df.columns: g_df["Beta"] = g_df["Beta"].apply(lambda x: f"{x:.3f}" if pd.notna(x) else "")
-            greeks_table = dash_table.DataTable(
-                data=g_df.to_dict('records'), columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if g_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in g_df.columns
-        ],
-                style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
+            from src.dash_app.components.ag_grid import create_ag_grid
+            greeks_table = create_ag_grid(
+                g_df,
+                id="portfolio-greeks-ag",
+                title="Position Sensitivities (Greeks)",
+                auto_height=len(g_df) <= 12,
+                height=340,
+                pagination=len(g_df) > 12,
+                floating_filter=False,
+                csv_filename="portfolio_greeks.csv",
+                pnl_cols=tuple(c for c in ("Delta", "Theta_Drift") if c in g_df.columns),
             )
             
         stress_div = html.Div([
@@ -487,12 +497,17 @@ def render_portfolio_content(active_tab, portfolio_id, n_clicks, pathname=None):
             t_df = trades_df.copy()
             if "quantity" in t_df.columns: t_df["quantity"] = t_df["quantity"].apply(lambda x: f"{x:,.2f}" if pd.notna(x) else "")
             if "price" in t_df.columns: t_df["price"] = t_df["price"].apply(lambda x: f"${x:,.4f}" if pd.notna(x) else "")
-            trades_table = dash_table.DataTable(
-                data=t_df.to_dict('records'), columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if t_df[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in t_df.columns
-        ],
-                style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
+            from src.dash_app.components.ag_grid import create_ag_grid
+            trades_table = create_ag_grid(
+                t_df,
+                id="portfolio-trades-ag",
+                title="Recent Trade Journal",
+                height=380,
+                page_size=20,
+                floating_filter=True,
+                quick_filter=True,
+                csv_filename="portfolio_trades_journal.csv",
+                status_cols=tuple(c for c in ("trade_type", "side", "type") if c in t_df.columns),
             )
             
         return html.Div([
@@ -551,16 +566,17 @@ def _render_opt_rebalance_table(rebal_df):
     r_df["target_weight"] = r_df["target_weight"].apply(lambda x: f"{x:.2f}%")
     r_df["current_weight"] = r_df["current_weight"].apply(lambda x: f"{x:.2f}%")
     r_df["estimated_value"] = r_df["estimated_value"].apply(lambda x: f"${x:,.2f}")
-    return dash_table.DataTable(
-        data=r_df.to_dict("records"),
-        columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}}
-            if r_df[i].dtype in ["float64", "float32"]
-            else {"name": i, "id": i}
-            for i in r_df.columns
-        ],
-        style_header={"backgroundColor": "#222222", "color": "white"},
-        style_cell={"backgroundColor": "#111111", "color": "white"},
+    from src.dash_app.components.ag_grid import create_ag_grid
+    return create_ag_grid(
+        r_df,
+        id="portfolio-rebalance-ag",
+        title="Optimized Rebalance Schedule",
+        auto_height=len(r_df) <= 15,
+        height=360,
+        pagination=len(r_df) > 15,
+        floating_filter=False,
+        csv_filename="portfolio_rebalance.csv",
+        status_cols=tuple(c for c in ("action", "side") if c in r_df.columns),
     )
 
 
@@ -767,12 +783,17 @@ def run_portfolio_stress_test(n_clicks, portfolio_id, scen_val):
         for col in ["Market Value", "Stressed PnL"]:
             df_stress[col] = df_stress[col].apply(lambda x: f"${x:,.2f}")
             
-        table = dash_table.DataTable(
-            data=df_stress.to_dict('records'), columns=[
-            {"name": i, "id": i, "type": "numeric", "format": {"specifier": ".4f"}} if df_stress[i].dtype in ['float64', 'float32'] else {"name": i, "id": i}
-            for i in df_stress.columns
-        ],
-            style_header={'backgroundColor': '#222222', 'color': 'white'}, style_cell={'backgroundColor': '#111111', 'color': 'white'}
+        from src.dash_app.components.ag_grid import create_ag_grid
+        table = create_ag_grid(
+            df_stress,
+            id="portfolio-stress-ag",
+            title="Scenario Stress Impact by Position",
+            auto_height=len(df_stress) <= 15,
+            height=360,
+            pagination=len(df_stress) > 15,
+            floating_filter=False,
+            csv_filename="portfolio_stress_test.csv",
+            pnl_cols=("Stressed PnL", "Applied Shock (%)"),
         )
         
         pct_change = (total_stress_pnl/total_mv)*100 if total_mv else 0

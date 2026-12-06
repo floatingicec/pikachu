@@ -296,6 +296,7 @@ def test_quantlib_turn_analyzer_returns_perspective_grids():
 
 
 def test_backtest_trade_ledger_uses_perspective_grid():
+    import dash_ag_grid as dag
     from dash import dash_table
 
     trades_df = pd.DataFrame(
@@ -311,9 +312,13 @@ def test_backtest_trade_ledger_uses_perspective_grid():
     )
     dummy_res = SimpleNamespace(trades=trades_df)
     comp = build_trade_ledger_table(dummy_res, symbol="USDJPY")
-    # Backtest tab renders formatted currency/return DataTable (keep Dec 6 UAT format intact)
-    assert isinstance(comp, (PerspectiveGridContainer, dash_table.DataTable))
-    assert len(comp.data) == 2
+    # Backtest tab renders formatted currency/return AG Grid wrapper (Wave 2 rollout)
+    ag_nodes = [c for c in (getattr(comp, "children", None) or []) if isinstance(c, dag.AgGrid)]
+    if ag_nodes:
+        assert len(ag_nodes[0].rowData) == 2
+    else:
+        assert isinstance(comp, (PerspectiveGridContainer, dash_table.DataTable))
+        assert len(comp.data) == 2
 
     # Also verify Perspective grid formatting directly for numeric trade blotter frames
     psp = create_perspective_grid(trades_df, table_id="backtest-trade-ledger-table", group_by=["Direction"])

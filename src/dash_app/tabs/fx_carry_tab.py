@@ -1,5 +1,5 @@
 import dash
-from dash import html, dcc, dash_table
+from dash import html, dcc
 from dash.dependencies import Input, Output, State
 import dash_bootstrap_components as dbc
 import pandas as pd
@@ -7,6 +7,7 @@ import numpy as np
 import plotly.graph_objects as go
 
 from src.dash_app.app import app, cache
+from src.dash_app.components.ag_grid import create_ag_grid
 from src.analytics.engines.fx_carry_engine import FXCarryEngine
 from src.dash_app.utils import apply_plotly_theme
 from src.data.access.types import DataUnavailableError
@@ -307,15 +308,16 @@ def update_fx_carry(n_clicks, load_trigger):
     # 5. Latest Ladder + Recent History Data Table
     display = df.sort_values(["analysis_date", "pair"], ascending=[False, True]).copy()
     display["analysis_date"] = pd.to_datetime(display["analysis_date"]).dt.strftime("%Y-%m-%d")
-    table = dash_table.DataTable(
-        data=display.head(100).to_dict("records"),
-        columns=[{"name": col, "id": col} for col in display.columns],
+    table = create_ag_grid(
+        display.head(100),
+        title="FX Carry Ladder & Recent History",
+        height=440,
         page_size=15,
-        sort_action="native",
-        filter_action="native",
-        style_table={"overflowX": "auto"},
-        style_header={"backgroundColor": "#1e222d", "color": "#00bc8c", "fontWeight": "bold"},
-        style_cell={"backgroundColor": "#14171f", "color": "#e2e8f0", "textAlign": "center", "padding": "6px"},
+        floating_filter=True,
+        quick_filter=True,
+        pin_left=("analysis_date", "pair") if {"analysis_date", "pair"}.issubset(display.columns) else (),
+        pnl_cols=tuple(c for c in display.columns if any(k in str(c).lower() for k in ("carry", "pnl", "ret", "z_score", "spread", "sharpe"))),
+        csv_filename="fx_carry_ladder.csv",
     )
     
     return status_msg, kpi_cards, bar_fig, ts_fig, dd_fig, table
