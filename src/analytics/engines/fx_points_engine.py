@@ -715,6 +715,7 @@ class FXPointsEngine:
 
         explicit_spot = float(spot) if (spot is not None and float(spot) > 0) else None
         resolved_spot: float | None = explicit_spot
+        quote_as_of_dt: dt.date | None = None
         data_source = "explicit" if explicit_spot is not None else "fallback"
         res_pillar_dates: list[dt.date] | None = (
             [FXForwardPricer._to_date(d) for d in pillar_dates] if pillar_dates is not None else None
@@ -729,10 +730,17 @@ class FXPointsEngine:
                 df_fwd = scanner.run_analysis()
                 if getattr(scanner, "spot", None):
                     resolved_spot = float(scanner.spot)
+                raw_as_of = getattr(scanner, "as_of_date", None)
+                if raw_as_of is not None:
+                    quote_as_of_dt = FXForwardPricer._to_date(raw_as_of)
                 data_source = getattr(scanner, "data_source", "unknown")
                 if res_pillar_dates is None and df_fwd is not None and not df_fwd.empty:
+                    use_quote_anchor = quote_as_of_dt is not None and (
+                        val_date is None or 0 <= (v_dt - quote_as_of_dt).days <= 7
+                    )
+                    pillar_ref_dt = quote_as_of_dt if use_quote_anchor else v_dt
                     tenors = [str(idx).replace("*", "") for idx in df_fwd.index]
-                    dt_map = get_standard_pillar_dates(v_dt, clean_pair, tenors=["Spot"] + tenors)
+                    dt_map = get_standard_pillar_dates(pillar_ref_dt, clean_pair, tenors=["Spot"] + tenors)
                     by_date: dict[dt.date, float] = {}
                     for idx_raw, t_clean in zip(df_fwd.index, tenors):
                         if t_clean in dt_map and pd.notna(df_fwd.loc[idx_raw, "Points"]):
@@ -757,6 +765,12 @@ class FXPointsEngine:
         pillar_dates = res_pillar_dates
         pillar_points = res_pillar_points
 
+        analog_ref_dt = (
+            quote_as_of_dt
+            if (quote_as_of_dt is not None and (val_date is None or 0 <= (v_dt - quote_as_of_dt).days <= 7))
+            else v_dt
+        )
+        analogs = TurnPredictor.measure_historical_turns(clean_pair, ref_date=analog_ref_dt)
         resolved_turns = TurnPredictor.resolve_turns(
             pair=clean_pair,
             start_date=v_dt,
@@ -767,8 +781,8 @@ class FXPointsEngine:
             turn_profile=turn_profile,
             pillar_dates=pillar_dates,
             pillar_points=pillar_points,
+            historical_turns=analogs,
         )
-        analogs = TurnPredictor.measure_historical_turns(clean_pair, ref_date=v_dt)
 
         df_turns = pd.DataFrame(
             [
@@ -909,6 +923,7 @@ class FXPointsEngine:
             "pair": clean_pair,
             "spot": spot,
             "val_date": str(v_dt),
+            "quote_as_of_date": str(quote_as_of_dt or v_dt),
             "data_source": data_source,
             "schedule_mode": schedule_mode,
             "turn_count": len(df_turns),
@@ -1115,8 +1130,7 @@ class FXPointsEngine:
             wide_dp = res.data if getattr(res, "data", None) is not None else pd.DataFrame()
             spot_s, tn_s, pillar_wide = self._extract_series_from_wide(wide_dp, spot_sym, roll_syms, tenors, pillar_syms)
             if not {"1W", "1M", "3M"}.issubset(pillar_wide.columns):
-                eng = dao._get_components().query._canonical_store.engine
-                with eng.connect() as conn:
+                with dao.canonical_connection() as conn:
                     try:
                         asia_cut_cnt = conn.execute(text("SELECT COUNT(*) FROM daily_prices WHERE symbol REGEXP :pat AND symbol REGEXP '(BGNT|CMPT|TKY|T150)'"), {"pat": f"^({prefix}|{clean_pair})"}).scalar() or 0
                         if int(asia_cut_cnt) > 0:

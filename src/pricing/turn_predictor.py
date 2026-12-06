@@ -691,8 +691,15 @@ class TurnPredictor:
         return brackets
 
     @staticmethod
-    def _bracket_ref_slope(brackets: list[dict[str, Any]], idx: int, max_ref_days: int) -> float | None:
+    def _bracket_ref_slope(
+        brackets: list[dict[str, Any]],
+        idx: int,
+        max_ref_days: int,
+        horizon_end: dt.date | None = None,
+    ) -> float | None:
         def _is_clean(bracket: dict[str, Any]) -> bool:
+            if horizon_end is not None and bracket["p_far"] > horizon_end:
+                return False
             return len(bracket["turns"]) == 0 and 3 <= bracket["delta_days"] <= max_ref_days
 
         before = next((brackets[j]["slope"] for j in range(idx - 1, -1, -1) if _is_clean(brackets[j])), None)
@@ -727,17 +734,19 @@ class TurnPredictor:
         day_count_basis: float | None = None,
         max_bracket_days: int = 45,
         max_ref_days: int = 65,
+        horizon_end: dt.date | str | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Strip live market-implied turn premiums from short-dated bracketing FX forward pillars."""
         clean = _clean_pair_code(pair)
         if spot <= 0 or not turns or not pillar_dates or not pillar_points or len(pillar_dates) != len(pillar_points) or len(pillar_dates) < 3:
             return {}
+        horizon_dt = cls._to_date(horizon_end) if horizon_end is not None else None
         stripped: dict[str, dict[str, Any]] = {}
         brackets = cls._build_pillar_brackets(pillar_dates, pillar_points, turns)
         for idx, br in enumerate(brackets):
             if not br["turns"] or br["delta_days"] > max_bracket_days:
                 continue
-            ref_slope = cls._bracket_ref_slope(brackets, idx, max_ref_days)
+            ref_slope = cls._bracket_ref_slope(brackets, idx, max_ref_days, horizon_end=horizon_dt)
             selected = cls._select_bracket_target(br["turns"]) if ref_slope is not None else None
             if selected is None or ref_slope is None:
                 continue
@@ -825,13 +834,19 @@ class TurnPredictor:
         overrides_path: str | Path | None = None, use_default_priors: bool = True,
         day_count_basis: float | None = None, turn_profile: str | None = None,
         pillar_dates: list[dt.date | str] | None = None, pillar_points: list[float] | None = None,
+        historical_turns: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """Resolve turns: call_override > config_date > config_signature > market_implied_live > historical_similar > model_default."""
         clean = _clean_pair_code(pair)
-        raw_turns = get_turns_in_interval(start_date, end_date, pair=clean, types=types, turn_profile=turn_profile)
+        end_dt = cls._to_date(end_date)
+        raw_turns = get_turns_in_interval(start_date, end_dt, pair=clean, types=types, turn_profile=turn_profile)
         if not raw_turns:
             return []
-        hist_analogs = cls.measure_historical_turns(clean, hist_tn=hist_tn, hist_spot=hist_spot, ref_date=cls._to_date(start_date))
+        hist_analogs = (
+            historical_turns
+            if historical_turns is not None
+            else cls.measure_historical_turns(clean, hist_tn=hist_tn, hist_spot=hist_spot, ref_date=cls._to_date(start_date))
+        )
         preds = [
             cls.predict_turn(
                 pair=clean, turn=t, spot=spot, historical_turns=hist_analogs,
@@ -839,7 +854,14 @@ class TurnPredictor:
             )
             for t in raw_turns
         ]
-        live_stripped = cls.strip_live_market_turns(clean, spot, preds, pillar_dates, pillar_points, day_count_basis=day_count_basis) if pillar_dates and pillar_points else {}
+        live_stripped = (
+            cls.strip_live_market_turns(
+                clean, spot, preds, pillar_dates, pillar_points,
+                day_count_basis=day_count_basis, horizon_end=end_dt,
+            )
+            if pillar_dates and pillar_points
+            else {}
+        )
         cfg = cls.load_overrides(overrides_path)
         call_by_date, call_by_sig = cls._normalize_call_overrides(turn_overrides)
         tiers = {"call_date": call_by_date, "call_sig": call_by_sig, "cfg_date": cfg.get("by_date", {}).get(clean, {}), "cfg_sig": cfg.get("by_signature", {}).get(clean, {})}
@@ -867,8 +889,7 @@ class TurnPredictor:
         from sqlalchemy import text
         from src.data import dao
 
-        eng = dao._get_components().query._canonical_store.engine
-        with eng.connect() as conn:
+        with dao.canonical_connection() as conn:
             fx_rows = conn.execute(
                 text(
                     "SELECT quote_date, tenor, fwd_points, outright FROM fx_forwards "

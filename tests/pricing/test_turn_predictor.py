@@ -218,3 +218,106 @@ def test_override_crud_and_precedence(tmp_path: Path):
     )
     assert resolved_after_rm[0]["source"] == "config_signature"
     assert math.isclose(resolved_after_rm[0]["jump_rate_bps"], -250.0, rel_tol=1e-6)
+
+
+def test_strip_live_market_turns_ignores_post_horizon_dirty_brackets(tmp_path: Path):
+    """Post-horizon brackets (p_far > end_date) must not be treated as turn-free reference slopes."""
+    # Pre-turn clean bracket: -1.30 pts/d (2026-12-22 -> 2026-12-29, 7d)
+    # Year-End bracket: 2026-12-29 -> 2027-01-08 (10d), carry -13.0 + turn jump -3.2 = -16.2 pts
+    # Post-horizon dirty bracket: 2027-01-08 -> 2027-02-08 (31d), extreme slope -3.0 pts/d (outside horizon_end)
+    pillar_dates = [
+        dt.date(2026, 12, 8),
+        dt.date(2026, 12, 22),
+        dt.date(2026, 12, 29),
+        dt.date(2027, 1, 8),
+        dt.date(2027, 2, 8),
+    ]
+    pillar_points = [0.0, -18.2, -27.3, -43.5, -136.5]
+    turns = get_turns_in_interval(dt.date(2026, 12, 7), dt.date(2027, 1, 15), pair="USDJPY")
+
+    stripped_guarded = TurnPredictor.strip_live_market_turns(
+        pair="USDJPY",
+        spot=155.0,
+        turns=turns,
+        pillar_dates=pillar_dates,
+        pillar_points=pillar_points,
+        horizon_end=dt.date(2027, 1, 15),
+    )
+    ye_turn = next(t for t in turns if t["signature"] == "Year-End")
+    ye_key = str(ye_turn["turn_start"])[:10]
+    assert math.isclose(stripped_guarded[ye_key]["baseline_slope"], -1.30, abs_tol=1e-3)
+    assert math.isclose(stripped_guarded[ye_key]["jump_points"], -3.20, abs_tol=1e-2)
+    assert stripped_guarded[ye_key]["jump_rate_bps"] < -100.0
+
+    # resolve_turns automatically passes horizon_end=end_date
+    empty_cfg = tmp_path / "empty_overrides.json"
+    empty_cfg.write_text('{"by_date": {}, "by_signature": {}}', encoding="utf-8")
+    resolved = TurnPredictor.resolve_turns(
+        pair="USDJPY",
+        start_date=dt.date(2026, 12, 7),
+        end_date=dt.date(2027, 1, 15),
+        spot=155.0,
+        pillar_dates=pillar_dates,
+        pillar_points=pillar_points,
+        historical_turns=[],
+        overrides_path=empty_cfg,
+    )
+    ye_row = next(t for t in resolved if t["signature"] == "Year-End")
+    assert ye_row["source"] == "market_implied_live"
+    assert math.isclose(ye_row["jump_points"], -3.20, abs_tol=1e-2)
+    assert ye_row["jump_rate_bps"] < -100.0
+
+
+def test_usdjpy_friday_quote_anchor_prevents_holiday_shift_sign_flip(monkeypatch, tmp_path: Path):
+    """Anchoring Fri 2026-12-04 quotes to as_of_date prevents Mon 2026-12-07's +3d JP holiday shift."""
+    from src.analytics.engines import fx_points_engine as fpe_mod
+
+    fri_df = pd.DataFrame(
+        {
+            "Days": [1, 7, 14, 21, 31, 62, 90, 121],
+            "Points": [-1.212, -9.260, -18.670, -27.670, -43.850, -84.380, -121.900, -164.000],
+        },
+        index=["SN", "1W", "2W", "3W", "1M", "2M", "3M", "4M"],
+    )
+
+    class _StubScanner:
+        def __init__(self, ccy_pair: str = "USDJPY"):
+            self.pair = ccy_pair
+            self.spot = 155.0
+            self.as_of_date = dt.date(2026, 12, 4)
+            self.data_source = "canonical_daily_prices"
+
+        def run_analysis(self):
+            return fri_df
+
+    monkeypatch.setattr(fpe_mod, "ForwardScanner", _StubScanner)
+
+    calls: list[dt.date | None] = []
+
+    def _stub_measure(cls, pair, hist_tn=None, hist_spot=None, lookback_years=5, ref_date=None, types=None):
+        calls.append(ref_date)
+        return []
+
+    monkeypatch.setattr(TurnPredictor, "measure_historical_turns", classmethod(_stub_measure))
+
+    empty_cfg = tmp_path / "empty_overrides.json"
+    empty_cfg.write_text('{"by_date": {}, "by_signature": {}}', encoding="utf-8")
+
+    res = fpe_mod.FXPointsEngine().get_turn_analysis(
+        pair="USDJPY",
+        days_lookahead=120,
+        val_date=dt.date(2026, 12, 7),
+        overrides_path=str(empty_cfg),
+    )
+    assert res["success"] is True
+    assert res["quote_as_of_date"] == "2026-12-04"
+    # Historical analogs must be fetched once (reused inside resolve_turns) anchored to quote date
+    assert calls == [dt.date(2026, 12, 4)]
+
+    df_t = res["df_turns"]
+    ye = df_t[df_t["Signature"] == "Year-End"].iloc[0]
+    jan_me = df_t[df_t["Turn Start"] == "2027-01-29"].iloc[0]
+    assert ye["Source"] == "market_implied_live"
+    assert float(ye["Jump (bps)"]) < -100.0
+    assert float(jan_me["Jump (bps)"]) > -100.0
+
