@@ -1,0 +1,50 @@
+{
+  "dataset_id": "free.cftc_cot",
+  "version": 1,
+  "canonical_fields": [
+    "report_type",
+    "contract_code",
+    "contract_name",
+    "asset_class",
+    "report_date",
+    "open_interest",
+    "noncomm_long",
+    "noncomm_short",
+    "noncomm_net",
+    "comm_long",
+    "comm_short",
+    "comm_net",
+    "unit",
+    "source"
+  ],
+  "required_fields": [
+    "report_type",
+    "contract_code",
+    "report_date",
+    "open_interest"
+  ],
+  "natural_key": [
+    "report_type",
+    "contract_code",
+    "report_date"
+  ],
+  "frequency": "weekly",
+  "freshness_target_seconds": 864000,
+  "maximum_usable_age_seconds": 2592000,
+  "minimum_coverage": 0.5,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "report_type": 0.0,
+    "contract_code": 0.0,
+    "report_date": 0.0,
+    "open_interest": 0.0,
+    "unit": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "cftc"
+  ],
+  "reconciliation_tolerance_bps": 5.0,
+  "timezone": "America/New_York",
+  "manual_override_allowed": true
+}

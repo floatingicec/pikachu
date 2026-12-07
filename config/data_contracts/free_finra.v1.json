@@ -1,0 +1,41 @@
+{
+  "dataset_id": "free.finra",
+  "version": 1,
+  "canonical_fields": [
+    "symbol",
+    "settlement_date",
+    "short_position",
+    "prev_short_position",
+    "avg_daily_volume",
+    "days_to_cover",
+    "change_pct",
+    "market_class",
+    "source"
+  ],
+  "required_fields": [
+    "symbol",
+    "settlement_date",
+    "short_position"
+  ],
+  "natural_key": [
+    "symbol",
+    "settlement_date"
+  ],
+  "frequency": "daily",
+  "freshness_target_seconds": 259200,
+  "maximum_usable_age_seconds": 2592000,
+  "minimum_coverage": 0.5,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "symbol": 0.0,
+    "settlement_date": 0.0,
+    "short_position": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "finra"
+  ],
+  "reconciliation_tolerance_bps": 10.0,
+  "timezone": "America/New_York",
+  "manual_override_allowed": true
+}

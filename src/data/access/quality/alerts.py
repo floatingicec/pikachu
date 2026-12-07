@@ -207,6 +207,26 @@ class AlertManager:
             issue_id.strip(), lambda issue: replace(issue, resolved_at=timestamp)
         )
 
+    def resolve_symbol_gaps(
+        self,
+        dataset_id: str,
+        symbols: tuple[str, ...] | list[str],
+        *,
+        resolved_at: datetime | None = None,
+    ) -> int:
+        """Mark open MISSING_EXPECTED_OBSERVATION issues resolved when symbols are healed."""
+        healed_set = {str(s).strip() for s in symbols if str(s).strip()}
+        if not healed_set:
+            return 0
+        timestamp = resolved_at if resolved_at is not None else self._clock()
+        _require_aware(timestamp, "resolved_at")
+        resolved_count = 0
+        for issue in self.report(dataset_id=dataset_id, include_resolved=False):
+            if issue.code == "MISSING_EXPECTED_OBSERVATION" and set(issue.symbols).issubset(healed_set):
+                self.resolve(issue.issue_id, resolved_at=timestamp)
+                resolved_count += 1
+        return resolved_count
+
 
 def _coalesce(existing: DataIssue, observed: DataIssue) -> DataIssue:
     return replace(

@@ -1,0 +1,41 @@
+{
+  "dataset_id": "free.us_treasury",
+  "version": 1,
+  "canonical_fields": [
+    "report_date",
+    "tenor",
+    "yield_pct",
+    "unit",
+    "raw_value",
+    "raw_unit",
+    "scale_factor",
+    "source"
+  ],
+  "required_fields": [
+    "report_date",
+    "tenor",
+    "yield_pct"
+  ],
+  "natural_key": [
+    "report_date",
+    "tenor"
+  ],
+  "frequency": "business_daily",
+  "freshness_target_seconds": 172800,
+  "maximum_usable_age_seconds": 604800,
+  "minimum_coverage": 0.8,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "report_date": 0.0,
+    "tenor": 0.0,
+    "yield_pct": 0.0,
+    "unit": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "us_treasury"
+  ],
+  "reconciliation_tolerance_bps": 2.0,
+  "timezone": "America/New_York",
+  "manual_override_allowed": true
+}

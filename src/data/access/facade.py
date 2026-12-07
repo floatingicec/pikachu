@@ -8,10 +8,10 @@ factory on the first data operation rather than when ``src.data`` is imported.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from threading import RLock
 from typing import TYPE_CHECKING, Callable, Mapping, Protocol, Sequence
-from .types import AccessPolicy, DataStatus, DataWarning
+from .types import AccessPolicy, DataResult, DataStatus, DataWarning
 
 
 if TYPE_CHECKING:
@@ -86,6 +86,8 @@ class UnifiedDAO:
         self.datasets = _DatasetNamespace(self)
         self.trading = _TradingNamespace(self)
         self.macro = _MacroNamespace(self)
+        self.free = _FreeSourcesNamespace(self)
+        self.units = _UnitsNamespace()
         try:
             from src.core.dao.registry import TickerRegistry
             self.registry = TickerRegistry()
@@ -106,6 +108,28 @@ class UnifiedDAO:
                 self._components = components
             return self._components
 
+    def canonical_connection(self):
+        """Return a managed read-oriented SQLAlchemy connection from the canonical store."""
+        return self._get_components().query._canonical_store.engine.connect()
+
+    def canonical_transaction(self):
+        """Return a managed transactional SQLAlchemy context for explicit admin writes."""
+        return self._get_components().query._canonical_store.engine.begin()
+
+    def query_rows(
+        self,
+        sql: str,
+        params: Mapping[str, object] | None = None,
+    ) -> list[Any]:
+        """Execute a strictly read-only parameterized SQL query against the canonical store."""
+        lead = sql.lstrip().split(None, 1)[0].upper() if sql and sql.strip() else ""
+        if lead not in {"SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN"}:
+            raise ValueError(f"query_rows only allows read-only statements, got {lead!r}")
+        from sqlalchemy import text as _sql_text
+
+        with self.canonical_connection() as conn:
+            return conn.execute(_sql_text(sql), dict(params or {})).fetchall()
+
     def reset_for_testing(self, factory: ComponentFactory | None = None) -> None:
         """Reset cached components for an isolated test without replacing this DAO.
 
@@ -119,6 +143,7 @@ class UnifiedDAO:
             if factory is not None:
                 self._factory = factory
             self._components = None
+            self.market._history_breaker.reset()
 
     def switch_database_server(self, host: str, port: int | None = None) -> str:
         """Dynamically switch the active database server host/port and rebuild DAO components.
@@ -169,10 +194,184 @@ class UnifiedDAO:
 class _MarketNamespace:
     """Market-data methods; later tasks extend this namespace rather than the DAO root."""
 
-    __slots__ = ("_dao",)
+    __slots__ = ("_dao", "_history_breaker")
 
     def __init__(self, dao: UnifiedDAO) -> None:
+        from .circuit_breaker import CircuitBreaker
+
         self._dao = dao
+        self._history_breaker = CircuitBreaker(failure_threshold=3, recovery_timeout=60)
+
+    def _remap_egress_columns(
+        self,
+        result: DataResult[pd.DataFrame],
+        raw_symbols: tuple[str, ...],
+        canonical_symbols: tuple[str, ...],
+    ) -> DataResult[pd.DataFrame]:
+        import pandas as pd
+        from dataclasses import replace
+        from .reference import resolve_canonical_symbol
+
+        if getattr(result, "data", None) is None or getattr(result.data, "empty", True) or raw_symbols == canonical_symbols:
+            return result
+        canonical_to_raw = {
+            resolve_canonical_symbol(r): r for r in reversed(raw_symbols) if r != resolve_canonical_symbol(r)
+        }
+        if not canonical_to_raw:
+            return result
+        df = result.data.copy()
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = pd.MultiIndex.from_arrays(
+                [[canonical_to_raw.get(c[0], c[0]) for c in df.columns], [c[1] for c in df.columns]],
+                names=df.columns.names,
+            )
+        else:
+            df = df.rename(columns=canonical_to_raw)
+        for raw in raw_symbols:
+            src = canonical_to_raw.get(resolve_canonical_symbol(raw), resolve_canonical_symbol(raw))
+            if isinstance(df.columns, pd.MultiIndex) and raw not in set(df.columns.levels[0]) and src in set(df.columns.levels[0]):
+                for subcol in df[src].columns:
+                    df[(raw, subcol)] = df[(src, subcol)]
+            elif not isinstance(df.columns, pd.MultiIndex) and raw not in df.columns and src in df.columns:
+                df[raw] = df[src]
+        return replace(result, data=df)
+
+    def availability(
+        self,
+        symbols: Sequence[str],
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        as_of: date | None = None,
+        dataset_id: str = "market.daily_prices",
+    ) -> dict[str, dict[str, object]]:
+        """Inspect canonical store symbol coverage and freshness before vendor ingestion."""
+        from .reference import resolve_canonical_symbol
+
+        raw_symbols = tuple(symbols)
+        canon_map = {raw: resolve_canonical_symbol(raw) for raw in raw_symbols}
+        query = self._dao._get_components().query
+        cov = query.symbol_availability(
+            tuple(canon_map.values()), start=start, end=end, as_of=as_of, dataset_id=dataset_id
+        )
+        return {raw: dict(cov.get(canon, {})) for raw, canon in canon_map.items()}
+
+    def ensure_history(
+        self,
+        symbols: Sequence[str],
+        *,
+        start: date,
+        end: date | None = None,
+        fields: Sequence[str] = ("close_price",),
+        allow_ingest: bool = True,
+        force_refresh: bool = False,
+        policy: AccessPolicy | None = None,
+        fresh_as_of: date | None = None,
+        data_context: object | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        """Check canonical DB first and trigger governed provider ingestion only for missing/stale symbols."""
+        from .context import get_current_context
+        from .reference import resolve_canonical_symbol
+        from .requests import HistoryRequest
+
+        ctx = data_context if data_context is not None else get_current_context()
+        end_dt = end or fresh_as_of or date.today()
+        eff_policy = policy
+        if ctx is not None:
+            if ctx.policy is AccessPolicy.BACKTEST:
+                eff_policy = AccessPolicy.BACKTEST
+                allow_ingest = False
+            elif eff_policy is None:
+                eff_policy = ctx.policy
+        raw_symbols = tuple(symbols)
+        canon_symbols = tuple(resolve_canonical_symbol(s) for s in raw_symbols)
+        req_kwargs: dict[str, object] = {"symbols": canon_symbols, "start": start, "end": end_dt, "fields": tuple(fields)}
+        if eff_policy is not None:
+            req_kwargs["policy"] = eff_policy
+        request = HistoryRequest(**req_kwargs)  # type: ignore[arg-type]
+        result = self._dao._get_components().query.ensure_history(
+            request, allow_ingest=allow_ingest, force_refresh=force_refresh, fresh_as_of=fresh_as_of or end_dt
+        )
+        return self._remap_egress_columns(result, raw_symbols, canon_symbols)
+
+    def _try_fast_latest_quotes(
+        self,
+        raw_symbols: tuple[str, ...],
+        *,
+        lookback_days: int,
+        ref_dt: date,
+    ) -> DataResult[dict[str, float]] | None:
+        from datetime import timezone
+        from .reference import resolve_canonical_symbol
+
+        if not raw_symbols:
+            return None
+        query = self._dao._get_components().query
+        store = getattr(query, "_canonical_store", None)
+        read_fn = getattr(store, "read_latest_quotes", None)
+        avail_fn = getattr(query, "symbol_availability", None)
+        if not callable(read_fn) or not callable(avail_fn):
+            return None
+        canon_map = {raw: resolve_canonical_symbol(raw) for raw in raw_symbols}
+        canon_syms = tuple(dict.fromkeys(canon_map.values()))
+        avail = avail_fn(canon_syms, start=ref_dt - timedelta(days=max(1, int(lookback_days))), end=ref_dt, as_of=ref_dt)
+        if not all(avail.get(c, {}).get("status") == "fresh" for c in canon_syms):
+            return None
+        latest = read_fn(canon_syms, lookback_days=lookback_days, as_of=ref_dt)
+        quotes = {raw: float(latest[canon]["value"]) for raw, canon in canon_map.items() if canon in latest}
+        if len(quotes) != len(raw_symbols):
+            return None
+        now = datetime.now(timezone.utc)
+        latest_dt = max(latest[c]["trade_date"] for c in canon_syms if c in latest)
+        return DataResult(
+            data=quotes, status=DataStatus.VALID, source="canonical_db",
+            as_of=datetime.combine(latest_dt, datetime.min.time(), tzinfo=timezone.utc),
+            retrieved_at=now, coverage=1.0, missing=(), warnings=(),
+            dataset_id="market.daily_prices",
+        )
+
+    def latest_quotes(
+        self,
+        symbols: Sequence[str],
+        *,
+        lookback_days: int = 30,
+        as_of: date | None = None,
+        allow_ingest: bool = True,
+        force_refresh: bool = False,
+        policy: AccessPolicy | None = None,
+    ) -> DataResult[dict[str, float]]:
+        """Return latest closing quotes via canonical-first availability check + delta ingestion."""
+        import pandas as pd
+        from .context import get_current_context
+
+        ref_dt = as_of or date.today()
+        ctx = get_current_context()
+        is_backtest = policy == AccessPolicy.BACKTEST or (ctx is not None and ctx.policy is AccessPolicy.BACKTEST)
+        raw_symbols = tuple(symbols)
+        if not force_refresh and not is_backtest:
+            fast = self._try_fast_latest_quotes(raw_symbols, lookback_days=lookback_days, ref_dt=ref_dt)
+            if fast is not None:
+                return fast
+        start_dt = ref_dt - timedelta(days=max(1, int(lookback_days)))
+        res = self.ensure_history(
+            raw_symbols, start=start_dt, end=ref_dt, fields=("close_price",),
+            allow_ingest=allow_ingest, force_refresh=force_refresh, policy=policy, fresh_as_of=ref_dt,
+        )
+        quotes: dict[str, float] = {}
+        df = res.data
+        if df is not None and not df.empty:
+            for sym in raw_symbols:
+                if sym in df.columns:
+                    s = pd.to_numeric(df[sym], errors="coerce").dropna()
+                    if not s.empty:
+                        quotes[sym] = float(s.iloc[-1])
+        return DataResult(
+            data=quotes, status=res.status if quotes else DataStatus.UNAVAILABLE,
+            source=res.source, as_of=res.as_of, retrieved_at=res.retrieved_at,
+            coverage=len(quotes) / max(1, len(raw_symbols)),
+            missing=tuple(s for s in raw_symbols if s not in quotes), warnings=res.warnings,
+            lineage=res.lineage, dataset_id=res.dataset_id, correlation_id=res.correlation_id,
+        )
 
     def history(
         self,
@@ -194,7 +393,6 @@ class _MarketNamespace:
         fields. Transparently normalizes shorthand aliases (e.g. 'USDJPY', 'USD/JPY', 'SPX')
         to canonical storage symbols, preserving requested alias names on egress.
         """
-        import pandas as pd
         from .context import get_current_context
         from .reference import resolve_canonical_symbol
         from .requests import HistoryRequest
@@ -244,53 +442,15 @@ class _MarketNamespace:
                 values["policy"] = policy
             request = HistoryRequest(**values)  # type: ignore[arg-type]
 
-        from src.data.access.circuit_breaker import circuit_breaker
-        @circuit_breaker(failure_threshold=3, recovery_timeout=60)
+        @self._history_breaker
         def _execute_history_query(req):
             return self._dao._get_components().query.history(req)
-        
+
         result = _execute_history_query(request)
         if data_context is not None and result.snapshot_id is not None:
             data_context.resolved_snapshots["market.daily_prices"] = result.snapshot_id
 
-        # Egress mapping: if caller queried with aliases (e.g. 'USDJPY', 'USD/JPY'),
-        # map DataFrame columns back so client code indexing by requested symbol works smoothly.
-        if getattr(result, 'data', None) is not None and not getattr(result.data, 'empty', True) and raw_symbols != canonical_symbols:
-            # Map canonical symbols to raw symbols requested. If multiple raw aliases resolve to the same canonical,
-            # duplicate or rename appropriately to satisfy caller lookups.
-            canonical_to_raw: dict[str, str] = {}
-            for raw in raw_symbols:
-                c_sym = resolve_canonical_symbol(raw)
-                if raw != c_sym and c_sym not in canonical_to_raw:
-                    canonical_to_raw[c_sym] = raw
-            if canonical_to_raw:
-                df = result.data.copy()
-                if isinstance(df.columns, pd.MultiIndex):
-                    level0 = [canonical_to_raw.get(col[0], col[0]) for col in df.columns]
-                    level1 = [col[1] for col in df.columns]
-                    df.columns = pd.MultiIndex.from_arrays([level0, level1], names=df.columns.names)
-                else:
-                    df = df.rename(columns=canonical_to_raw)
-                # If the caller queried multiple aliases that resolved to the same canonical symbol,
-                # duplicate columns so every requested raw symbol is accessible.
-                for raw in raw_symbols:
-                    c_sym = resolve_canonical_symbol(raw)
-                    if isinstance(df.columns, pd.MultiIndex):
-                        top_levels = set(df.columns.levels[0])
-                        if raw not in top_levels:
-                            source = canonical_to_raw.get(c_sym, c_sym)
-                            if source in top_levels:
-                                for subcol in df[source].columns:
-                                    df[(raw, subcol)] = df[(source, subcol)]
-                    else:
-                        if raw not in df.columns:
-                            source = canonical_to_raw.get(c_sym, c_sym)
-                            if source in df.columns:
-                                df[raw] = df[source]
-                from dataclasses import replace
-                result = replace(result, data=df)
-
-        return result
+        return self._remap_egress_columns(result, raw_symbols, canonical_symbols)
 
 
 class _AdminNamespace:
@@ -373,6 +533,22 @@ class _AdminNamespace:
     def edit(self, request: EditRequest) -> EditResult:
         """Apply an audited manual correction, producing a new published version."""
         return self._get_admin().edit(request)
+
+    def watchdog_status(self):
+        """Return live ProactiveDataWatchdog status and recent sweep audit history."""
+        return self._get_admin().watchdog_status()
+
+    def run_watchdog_sweep(self, tier: str = "tier1"):
+        """Trigger an immediate synchronous Tier 1 or Tier 2 watchdog gap-healing sweep."""
+        return self._get_admin().run_watchdog_sweep(tier=tier)
+
+    def start_watchdog(self) -> bool:
+        """Start the background proactive watchdog daemon if configured."""
+        return bool(self._get_admin().start_watchdog())
+
+    def stop_watchdog(self) -> None:
+        """Stop the background proactive watchdog daemon if running."""
+        self._get_admin().stop_watchdog()
 
 
 class _ReferenceNamespace:
@@ -464,8 +640,19 @@ class _DatasetNamespace:
                     is_stale = True
             # 2. Check as_of timestamp if freshness_seconds was not populated
             elif getattr(result, 'as_of', None) is not None:
-                as_of_naive = result.as_of.replace(tzinfo=None) if hasattr(result.as_of, 'replace') else result.as_of
-                age = (datetime.now() - as_of_naive).total_seconds() / 3600
+                as_of_val = result.as_of
+                if isinstance(as_of_val, datetime):
+                    as_of_utc = (
+                        as_of_val.replace(tzinfo=timezone.utc)
+                        if as_of_val.tzinfo is None or as_of_val.utcoffset() is None
+                        else as_of_val.astimezone(timezone.utc)
+                    )
+                    age = (datetime.now(timezone.utc) - as_of_utc).total_seconds() / 3600.0
+                elif isinstance(as_of_val, date):
+                    as_of_utc = datetime(as_of_val.year, as_of_val.month, as_of_val.day, tzinfo=timezone.utc)
+                    age = (datetime.now(timezone.utc) - as_of_utc).total_seconds() / 3600.0
+                else:
+                    age = 0.0
                 if age > max_age_hours:
                     is_stale = True
 
@@ -632,14 +819,508 @@ class _SeasonalityNamespace:
         return self.get_store()
 
 
+class _UnitsNamespace:
+    """Centralized DAO unit conversion and per-provider scaling registry accessor."""
+
+    __slots__ = ()
+
+    @staticmethod
+    def convert(value: float, from_unit: str, to_unit: str) -> float:
+        from .units import convert_value
+        return convert_value(value, from_unit, to_unit)
+
+    @staticmethod
+    def convert_frame(
+        frame: pd.DataFrame,
+        target_unit: str,
+        *,
+        value_col: str = "metric_value",
+        unit_col: str = "unit",
+        strict: bool = False,
+        round_decimals: int | None = 4,
+    ) -> pd.DataFrame:
+        from .units import convert_frame
+        return convert_frame(
+            frame,
+            target_unit,
+            value_col=value_col,
+            unit_col=unit_col,
+            strict=strict,
+            round_decimals=round_decimals,
+        )
+
+    @staticmethod
+    def resolve(
+        provider: str,
+        symbol: str,
+        field: str = "close_price",
+        *,
+        vendor_symbol: str | None = None,
+    ):
+        from .units import get_default_unit_registry
+        return get_default_unit_registry().resolve(
+            provider, symbol, field, vendor_symbol=vendor_symbol
+        )
+
+    @staticmethod
+    def list_rules(*, provider: str | None = None, non_identity_only: bool = False):
+        from .units import get_default_unit_registry
+        return get_default_unit_registry().list_rules(
+            provider=provider, non_identity_only=non_identity_only
+        )
+
+    @staticmethod
+    def register(rule) -> None:
+        from .units import get_default_unit_registry
+        get_default_unit_registry().register(rule)
+
+
+def _maybe_convert_result_unit(
+    result: DataResult[pd.DataFrame],
+    target_unit: str | None,
+) -> DataResult[pd.DataFrame]:
+    if not target_unit or result.data is None or result.data.empty:
+        return result
+    from dataclasses import replace as _dc_replace
+    from .units import convert_frame
+
+    converted = convert_frame(result.data, target_unit)
+    return _dc_replace(result, data=converted)
+
+
+class _ChinaMacroNamespace:
+    """Governed China property, state fiscal, and 31-province fiscal accessor."""
+
+    __slots__ = ("_dao",)
+
+    def __init__(self, dao: UnifiedDAO) -> None:
+        self._dao = dao
+
+    def property_history(
+        self,
+        *,
+        indicator_code: str | None = None,
+        category: str | None = None,
+        tier: str | None = None,
+        frequency: str | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 10_000,
+        target_unit: str | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        res = self._dao.datasets.load(
+            "macro.china.property.history",
+            filters={
+                "indicator_code": indicator_code,
+                "category": category,
+                "tier": tier,
+                "frequency": frequency,
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            },
+        )
+        return _maybe_convert_result_unit(res, target_unit)
+
+    def property_latest(
+        self,
+        *,
+        category: str | None = None,
+        frequency: str | None = None,
+        tier: str | None = None,
+        target_unit: str | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        res = self._dao.datasets.load(
+            "macro.china.property.latest",
+            filters={"category": category, "frequency": frequency, "tier": tier},
+        )
+        return _maybe_convert_result_unit(res, target_unit)
+
+    def fiscal_history(
+        self,
+        *,
+        indicator_code: str | None = None,
+        govt_level: str | None = None,
+        account_type: str | None = None,
+        period_type: str | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 10_000,
+        target_unit: str | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        res = self._dao.datasets.load(
+            "macro.china.fiscal.history",
+            filters={
+                "indicator_code": indicator_code,
+                "govt_level": govt_level,
+                "account_type": account_type,
+                "period_type": period_type,
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            },
+        )
+        return _maybe_convert_result_unit(res, target_unit)
+
+    def fiscal_latest(
+        self,
+        *,
+        govt_level: str | None = None,
+        account_type: str | None = None,
+        period_type: str | None = None,
+        target_unit: str | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        res = self._dao.datasets.load(
+            "macro.china.fiscal.latest",
+            filters={
+                "govt_level": govt_level,
+                "account_type": account_type,
+                "period_type": period_type,
+            },
+        )
+        return _maybe_convert_result_unit(res, target_unit)
+
+    def provincial_fiscal_history(
+        self,
+        *,
+        province_code: str | None = None,
+        region: str | None = None,
+        metric_code: str | None = None,
+        frequency: str | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 10_000,
+        target_unit: str | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        res = self._dao.datasets.load(
+            "macro.china.provincial_fiscal.history",
+            filters={
+                "province_code": province_code,
+                "region": region,
+                "metric_code": metric_code,
+                "frequency": frequency,
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            },
+        )
+        return _maybe_convert_result_unit(res, target_unit)
+
+    def provincial_fiscal_latest(
+        self,
+        *,
+        metric_code: str | None = None,
+        region: str | None = None,
+        frequency: str | None = None,
+        target_unit: str | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        res = self._dao.datasets.load(
+            "macro.china.provincial_fiscal.latest",
+            filters={"metric_code": metric_code, "region": region, "frequency": frequency},
+        )
+        return _maybe_convert_result_unit(res, target_unit)
+
+
 class _MacroNamespace:
     """Macro indicators and models namespace."""
 
-    __slots__ = ("taylor", "seasonality")
+    __slots__ = ("taylor", "seasonality", "china")
 
     def __init__(self, dao: UnifiedDAO) -> None:
         self.taylor = _TaylorNamespace(dao)
         self.seasonality = _SeasonalityNamespace(dao)
+        self.china = _ChinaMacroNamespace(dao)
+
+
+class _FreeSourcesNamespace:
+    """Governed free external data sources namespace (``unified_dao.free.*``)."""
+
+    __slots__ = ("_dao",)
+
+    def __init__(self, dao: UnifiedDAO) -> None:
+        self._dao = dao
+
+    def fred_history(
+        self,
+        *,
+        series_id: str | None = None,
+        category: str | None = None,
+        frequency: str | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 25_000,
+        target_unit: str | None = None,
+        max_age_hours: float = 120.0,
+    ) -> DataResult[pd.DataFrame]:
+        res = self._dao.datasets.load(
+            "free.fred.history",
+            filters={
+                "series_id": series_id,
+                "category": category,
+                "frequency": frequency,
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            },
+            max_age_hours=max_age_hours,
+        )
+        return _maybe_convert_result_unit(res, target_unit)
+
+    def fred_latest(
+        self,
+        *,
+        category: str | None = None,
+        frequency: str | None = None,
+        target_unit: str | None = None,
+        max_age_hours: float = 120.0,
+    ) -> DataResult[pd.DataFrame]:
+        res = self._dao.datasets.load(
+            "free.fred.latest",
+            filters={"category": category, "frequency": frequency},
+            max_age_hours=max_age_hours,
+        )
+        return _maybe_convert_result_unit(res, target_unit)
+
+    def ken_french_history(
+        self,
+        *,
+        portfolio_set: str | None = None,
+        factor_name: str | None = None,
+        frequency: str | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 25_000,
+        max_age_hours: float = 1440.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.ken_french.history",
+            filters={
+                "portfolio_set": portfolio_set,
+                "factor_name": factor_name,
+                "frequency": frequency,
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            },
+            max_age_hours=max_age_hours,
+        )
+
+    def ken_french_latest(
+        self,
+        *,
+        portfolio_set: str | None = None,
+        frequency: str | None = None,
+        max_age_hours: float = 1440.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.ken_french.latest",
+            filters={"portfolio_set": portfolio_set, "frequency": frequency},
+            max_age_hours=max_age_hours,
+        )
+
+    def sec_filings(
+        self,
+        *,
+        ticker: str | None = None,
+        form_type: str | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 5_000,
+        max_age_hours: float = 2160.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.sec_edgar.filings",
+            filters={
+                "ticker": ticker.upper() if ticker else None,
+                "form_type": form_type,
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            },
+            max_age_hours=max_age_hours,
+        )
+
+    def sec_facts(
+        self,
+        *,
+        ticker: str | None = None,
+        concept: str | None = None,
+        form_type: str | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 10_000,
+        max_age_hours: float = 2880.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.sec_edgar.facts",
+            filters={
+                "ticker": ticker.upper() if ticker else None,
+                "concept": concept,
+                "form_type": form_type,
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            },
+            max_age_hours=max_age_hours,
+        )
+
+    def shiller_history(
+        self,
+        *,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 5_000,
+        max_age_hours: float = 1440.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.shiller.history",
+            filters={"start_date": start_date, "end_date": end_date, "limit": limit},
+            max_age_hours=max_age_hours,
+        )
+
+    def shiller_latest(self, *, max_age_hours: float = 1440.0) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load("free.shiller.latest", max_age_hours=max_age_hours)
+
+    def us_treasury_history(
+        self,
+        *,
+        tenor: str | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 25_000,
+        max_age_hours: float = 120.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.us_treasury.history",
+            filters={
+                "tenor": tenor,
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            },
+            max_age_hours=max_age_hours,
+        )
+
+    def us_treasury_latest(self, *, max_age_hours: float = 120.0) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load("free.us_treasury.latest", max_age_hours=max_age_hours)
+
+    def kaggle_registry(
+        self,
+        *,
+        dataset_slug: str | None = None,
+        limit: int = 1_000,
+        max_age_hours: float = 8760.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.kaggle.registry",
+            filters={"dataset_slug": dataset_slug, "limit": limit},
+            max_age_hours=max_age_hours,
+        )
+
+    def crypto_history(
+        self,
+        *,
+        symbol: str | None = None,
+        exchange: str | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 25_000,
+        max_age_hours: float = 48.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.crypto.history",
+            filters={
+                "symbol": symbol.upper() if symbol else None,
+                "exchange": exchange,
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            },
+            max_age_hours=max_age_hours,
+        )
+
+    def crypto_latest(self, *, max_age_hours: float = 48.0) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load("free.crypto.latest", max_age_hours=max_age_hours)
+
+    def finra_short_interest(
+        self,
+        *,
+        symbol: str | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 10_000,
+        max_age_hours: float = 720.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.finra.short_interest",
+            filters={
+                "symbol": symbol.upper() if symbol else None,
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            },
+            max_age_hours=max_age_hours,
+        )
+
+    def finra_regsho(
+        self,
+        *,
+        symbol: str | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 10_000,
+        max_age_hours: float = 120.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.finra.regsho",
+            filters={
+                "symbol": symbol.upper() if symbol else None,
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            },
+            max_age_hours=max_age_hours,
+        )
+
+    def cftc_cot_history(
+        self,
+        *,
+        report_type: str | None = None,
+        contract_code: str | None = None,
+        asset_class: str | None = None,
+        start_date: date | str | None = None,
+        end_date: date | str | None = None,
+        limit: int = 25_000,
+        max_age_hours: float = 240.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.cftc_cot.history",
+            filters={
+                "report_type": report_type.upper() if report_type else None,
+                "contract_code": contract_code,
+                "asset_class": asset_class,
+                "start_date": start_date,
+                "end_date": end_date,
+                "limit": limit,
+            },
+            max_age_hours=max_age_hours,
+        )
+
+    def cftc_cot_latest(
+        self,
+        *,
+        report_type: str | None = None,
+        asset_class: str | None = None,
+        max_age_hours: float = 240.0,
+    ) -> DataResult[pd.DataFrame]:
+        return self._dao.datasets.load(
+            "free.cftc_cot.latest",
+            filters={
+                "report_type": report_type.upper() if report_type else None,
+                "asset_class": asset_class,
+            },
+            max_age_hours=max_age_hours,
+        )
 
 
 __all__ = ["DAOComponents", "DataAccessConfigurationError", "UnifiedDAO"]

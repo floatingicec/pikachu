@@ -29,6 +29,15 @@ from .types import (
     EditResult,
     RefreshJobResult,
 )
+from .units import (
+    UnitConversionRule,
+    UnitRegistry,
+    UnitShiftFinding,
+    convert_frame,
+    convert_value,
+    detect_unit_shift,
+    get_default_unit_registry,
+)
 
 __all__ = [
     "AccessPolicy",
@@ -60,4 +69,11 @@ __all__ = [
     "pivoted_to_long",
     "DataAccessContext",
     "snapshot_context",
+    "UnitConversionRule",
+    "UnitRegistry",
+    "UnitShiftFinding",
+    "convert_frame",
+    "convert_value",
+    "detect_unit_shift",
+    "get_default_unit_registry",
 ]

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+import logging
 
 try:
     from datetime import UTC
 except ImportError:
     UTC = timezone.utc
 import re
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 import pandas as pd
 from sqlalchemy import text
@@ -192,6 +193,30 @@ def _bound_in_clause(prefix: str, values: tuple[str, ...], parameters: dict[str,
     return ", ".join(names)
 
 
+_PUBLISH_LISTENERS: list[Any] = []
+_PUBLISH_LISTENERS_LOCK = __import__("threading").Lock()
+
+
+def register_publish_listener(callback: Any) -> None:
+    """Register a lightweight callback invoked with ``dataset_id`` after DB publish."""
+    if not callable(callback):
+        raise TypeError("publish listener must be callable")
+    with _PUBLISH_LISTENERS_LOCK:
+        if callback not in _PUBLISH_LISTENERS:
+            _PUBLISH_LISTENERS.append(callback)
+
+
+def notify_publish_listeners(dataset_id: str) -> None:
+    """Invoke registered post-publish hooks without letting listener failures abort DAO writes."""
+    with _PUBLISH_LISTENERS_LOCK:
+        listeners = tuple(_PUBLISH_LISTENERS)
+    for listener in listeners:
+        try:
+            listener(dataset_id)
+        except Exception as exc:
+            logging.getLogger(__name__).debug("publish listener failed for %s: %s", dataset_id, exc)
+
+
 class MariaDBMarketStore:
     """Publish complete market versions through a staging table and one transaction."""
 
@@ -222,6 +247,27 @@ class MariaDBMarketStore:
         self.dataset_id = dataset_id
         self._table_name = _quoted_identifier(table_name, "table_name")
         self._version_table = _quoted_identifier(version_table, "version_table")
+        self._source_col_cache: dict[str, bool] = {}
+
+    def _table_has_source_column(self, connection: Any, table_name: str) -> bool:
+        """Detect whether ``table_name`` includes a ``source`` column (cached per store)."""
+        key = table_name.split(".")[-1]
+        cached = self._source_col_cache.get(key)
+        if cached is not None:
+            return cached
+        dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
+        has_source = False
+        try:
+            if dialect == "sqlite":
+                rows = connection.execute(text(f"PRAGMA table_info({key})")).fetchall()
+                has_source = any(str(r[1]).lower() == "source" for r in rows)
+            else:
+                row = connection.execute(text(f"SHOW COLUMNS FROM {table_name} LIKE 'source'")).fetchone()
+                has_source = row is not None
+        except Exception:
+            has_source = False
+        self._source_col_cache[key] = has_source
+        return has_source
 
     def _resolve_table_name(self, dataset_id: str | None) -> str:
         name = self._table_name
@@ -237,15 +283,20 @@ class MariaDBMarketStore:
         if batch.dataset_id != self.dataset_id and batch.dataset_id not in self.DATASET_TABLE_MAP:
             raise DataStoreWriteError(f"store cannot publish dataset {batch.dataset_id!r}")
         table_name = self._resolve_table_name(batch.dataset_id)
-        columns = self._publication_columns(batch.dataset_id)
+        base_columns = self._publication_columns(batch.dataset_id)
         frame = _prepare_frame(batch.frame, _PRICE_COLUMNS)
         staging = _quoted_identifier(f"_uda_prices_{batch.version_id[:24]}", "staging table")
-        rows = _publication_rows(frame, batch)
 
         # Staging and atomic publication within a single connection
         # (TEMPORARY tables in MariaDB/MySQL are connection-scoped)
         try:
             with self.engine.begin() as connection:
+                dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
+                if dialect == "sqlite":
+                    self._ensure_sqlite_tables(connection, table_name)
+                include_source = self._table_has_source_column(connection, table_name)
+                columns = (*base_columns, "source") if include_source and "source" not in base_columns else base_columns
+                rows = _publication_rows(frame, batch, include_source=include_source)
                 self._create_staging_table(connection, staging, table_name=table_name, columns=columns)
                 self._insert_rows(connection, staging, rows)
                 self._insert_version(connection, batch)
@@ -278,6 +329,7 @@ class MariaDBMarketStore:
             if requested_field not in out_frame.columns and requested_field in ("value", "price", "net_position") and "close_price" in out_frame.columns:
                 out_frame[requested_field] = out_frame["close_price"]
 
+        notify_publish_listeners(batch.dataset_id)
         return _version_from_batch(batch, out_frame)
 
     def read_history(self, request: HistoryRequest) -> CanonicalVersion | None:
@@ -294,15 +346,31 @@ class MariaDBMarketStore:
                 dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
                 if dialect == "sqlite":
                     self._ensure_sqlite_tables(connection, target_table)
-                metadata = self._latest_published_metadata(connection, dataset_id=target_dataset_id)
+                metadata = self._latest_published_metadata(
+                    connection,
+                    dataset_id=target_dataset_id,
+                    version_id=request.snapshot_id,
+                    knowledge_cutoff=request.knowledge_cutoff,
+                )
                 if metadata is None:
                     return None
                 frame, is_manual_override = self._read_rows(
-                    connection, request, str(metadata["version_id"]), table_name=target_table
+                    connection,
+                    request,
+                    str(metadata["version_id"]),
+                    table_name=target_table,
+                    filter_version=bool(request.snapshot_id),
+                    knowledge_cutoff=request.knowledge_cutoff,
                 )
                 if frame.empty:
                     return None
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "read_history failed for dataset=%s symbols=%s: %s",
+                target_dataset_id,
+                request.symbols[:5],
+                exc,
+            )
             return None
 
         return _version_from_metadata(metadata, request, frame, is_manual_override)
@@ -325,6 +393,7 @@ class MariaDBMarketStore:
                     sett_price REAL,
                     volume REAL,
                     dataset_version TEXT,
+                    source TEXT,
                     provider_timestamp DATETIME,
                     available_at DATETIME,
                     ingested_at DATETIME,
@@ -418,6 +487,32 @@ class MariaDBMarketStore:
             values,
         )
 
+    def _build_copy_sql(
+        self,
+        target_table: str,
+        staging: str,
+        columns: tuple[str, ...],
+    ) -> str:
+        column_sql = ", ".join(columns)
+        base_sql = f"INSERT INTO {target_table} ({column_sql}) SELECT {column_sql} FROM {staging}"
+        dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
+        if dialect == "sqlite" or target_table.split(".")[-1] != "daily_prices":
+            return base_sql
+        coalesce_cols = {
+            "open_price", "high_price", "low_price",
+            "close_price", "sett_price", "volume", "provider_timestamp", "source",
+        }
+        replace_cols = {"dataset_version", "available_at", "ingested_at", "is_manual_override"}
+        updates: list[str] = []
+        for col in columns:
+            if col in coalesce_cols:
+                updates.append(f"{col} = COALESCE(VALUES({col}), {target_table}.{col})")
+            elif col in replace_cols:
+                updates.append(f"{col} = VALUES({col})")
+        if not updates:
+            return base_sql
+        return f"{base_sql} ON DUPLICATE KEY UPDATE {', '.join(updates)}"
+
     def _copy_staged_rows(
         self,
         connection: Any,
@@ -428,13 +523,8 @@ class MariaDBMarketStore:
     ) -> None:
         target_table = table_name or self._table_name
         publication_columns = columns or _ROW_COLUMNS
-        column_sql = ", ".join(publication_columns)
-        connection.execute(
-            text(
-                f"INSERT INTO {target_table} ({column_sql}) "
-                f"SELECT {column_sql} FROM {staging}"
-            )
-        )
+        sql = self._build_copy_sql(target_table, staging, publication_columns)
+        connection.execute(text(sql))
 
     def _publish_version(self, connection: Any, version_id: str) -> None:
         connection.execute(
@@ -442,52 +532,120 @@ class MariaDBMarketStore:
             {"version_id": version_id},
         )
 
-    def _latest_published_metadata(self, connection: Any, dataset_id: str | None = None) -> Mapping[str, object] | None:
+    def _latest_published_metadata(
+        self,
+        connection: Any,
+        dataset_id: str | None = None,
+        *,
+        version_id: str | None = None,
+        knowledge_cutoff: datetime | None = None,
+    ) -> Mapping[str, object] | None:
         target_id = dataset_id or self.dataset_id
+        clauses = ["dataset_id = :dataset_id", "(published = 1 OR published = TRUE)"]
+        params: dict[str, object] = {"dataset_id": target_id}
+        if version_id is not None:
+            clauses.append("version_id = :version_id")
+            params["version_id"] = version_id
+        if knowledge_cutoff is not None:
+            clauses.append("available_at <= :knowledge_cutoff")
+            params["knowledge_cutoff"] = _database_datetime(knowledge_cutoff)
+        where_sql = " AND ".join(clauses)
         result = connection.execute(
             text(
                 f"SELECT {', '.join(_VERSION_COLUMNS)} FROM {self._version_table} "
-                "WHERE dataset_id = :dataset_id AND (published = 1 OR published = TRUE) "
+                f"WHERE {where_sql} "
                 "ORDER BY available_at DESC, ingested_at DESC, version_id DESC LIMIT 1"
             ),
-            {"dataset_id": target_id},
+            params,
         )
         return result.mappings().one_or_none()
 
+    @staticmethod
+    def _build_read_rows_sql(
+        dialect: str,
+        target_table: str,
+        symbols: str,
+        fields: str,
+        *,
+        filter_version: bool = False,
+        filter_cutoff: bool = False,
+    ) -> str:
+        cols = ", ".join(f"dp.{c}" for c in _ROW_COLUMNS)
+        pit_dp: list[str] = []
+        pit_sub: list[str] = []
+        if filter_version:
+            pit_dp.append("AND dp.dataset_version = :version_id")
+            pit_sub.append("AND dataset_version = :version_id")
+        if filter_cutoff:
+            pit_dp.append(
+                "AND (dp.available_at <= :knowledge_cutoff "
+                "OR (dp.available_at IS NULL AND dp.trade_date <= :knowledge_cutoff_date))"
+            )
+            pit_sub.append(
+                "AND (available_at <= :knowledge_cutoff "
+                "OR (available_at IS NULL AND trade_date <= :knowledge_cutoff_date))"
+            )
+        dp_extra = (" " + " ".join(pit_dp)) if pit_dp else ""
+        sub_extra = (" " + " ".join(pit_sub)) if pit_sub else ""
+        if dialect != "sqlite" and target_table.split(".")[-1] == "daily_prices":
+            return (
+                f"SELECT {cols} FROM {target_table} dp "
+                f"WHERE dp.symbol IN ({symbols}) "
+                "AND dp.trade_date >= :start AND dp.trade_date <= :end "
+                f"AND (dp.field IN ({fields}) OR dp.field IN ('OHLC', 'value') OR dp.field LIKE 'OHLC%') "
+                "AND (dp.close_price IS NOT NULL OR dp.sett_price IS NOT NULL OR dp.open_price IS NOT NULL)"
+                f"{dp_extra} "
+                "ORDER BY dp.trade_date, dp.symbol, dp.id"
+            )
+        id_col = "rowid" if dialect == "sqlite" else "id"
+        return (
+            f"SELECT {cols} FROM {target_table} dp "
+            f"JOIN (SELECT MAX({id_col}) AS max_id FROM {target_table} "
+            f"WHERE symbol IN ({symbols}) AND trade_date >= :start AND trade_date <= :end "
+            f"AND (field IN ({fields}) OR field IN ('OHLC', 'value') OR field LIKE 'OHLC%') "
+            "AND (close_price IS NOT NULL OR sett_price IS NOT NULL OR open_price IS NOT NULL)"
+            f"{sub_extra} "
+            "GROUP BY symbol, trade_date, field) m "
+            f"ON dp.{id_col} = m.max_id ORDER BY dp.trade_date, dp.symbol, dp.{id_col}"
+        )
+
     def _read_rows(
-        self, connection: Any, request: HistoryRequest, version_id: str, table_name: str | None = None
+        self,
+        connection: Any,
+        request: HistoryRequest,
+        version_id: str,
+        table_name: str | None = None,
+        *,
+        filter_version: bool = False,
+        knowledge_cutoff: datetime | None = None,
     ) -> tuple[pd.DataFrame, bool]:
         raw_table = table_name or self._table_name
         dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
         if dialect == "sqlite" and "." in raw_table:
             raw_table = raw_table.split(".")[-1]
         target_table = _quoted_identifier(raw_table, "table_name")
+        eff_cutoff = knowledge_cutoff if knowledge_cutoff is not None else getattr(request, "knowledge_cutoff", None)
+        eff_filter_version = bool(filter_version or getattr(request, "snapshot_id", None))
+        eff_version_id = str(getattr(request, "snapshot_id", None) or version_id)
         parameters: dict[str, object] = {
-            "version_id": version_id,
+            "version_id": eff_version_id,
             "start": request.start,
             "end": request.end,
         }
+        if eff_cutoff is not None:
+            cutoff_db = _database_datetime(eff_cutoff)
+            parameters["knowledge_cutoff"] = cutoff_db
+            parameters["knowledge_cutoff_date"] = cutoff_db.date() if cutoff_db is not None else request.end
         symbols = _bound_in_clause("symbol", request.symbols, parameters)
         fields = _bound_in_clause("field", request.fields, parameters)
-        
-        # In SQLite, rowid is the primary key. In MariaDB, id is the auto-increment primary key.
-        id_col = "rowid" if dialect == "sqlite" else "id"
-        cols = ", ".join([f"dp.{c}" for c in _ROW_COLUMNS])
-        query = f"""
-            SELECT {cols}
-            FROM {target_table} dp
-            JOIN (
-                SELECT MAX({id_col}) AS max_id
-                FROM {target_table}
-                WHERE symbol IN ({symbols})
-                  AND trade_date >= :start
-                  AND trade_date <= :end
-                  AND (field IN ({fields}) OR field IN ('OHLC', 'value') OR field LIKE 'OHLC%')
-                  AND (close_price IS NOT NULL OR sett_price IS NOT NULL OR open_price IS NOT NULL)
-                GROUP BY symbol, trade_date, field
-            ) m ON dp.{id_col} = m.max_id
-            ORDER BY dp.trade_date, dp.symbol, dp.{id_col}
-        """
+        query = self._build_read_rows_sql(
+            dialect,
+            target_table,
+            symbols,
+            fields,
+            filter_version=eff_filter_version,
+            filter_cutoff=eff_cutoff is not None,
+        )
         result = connection.execute(text(query), parameters)
         rows = result.mappings().all()
 
@@ -513,15 +671,115 @@ class MariaDBMarketStore:
 
         return ret_frame, is_manual_override
 
+    def _prepare_coverage_table(self, connection: Any, dataset_id: str | None) -> str:
+        target_id = dataset_id or self.dataset_id
+        raw_table = self._resolve_table_name(target_id)
+        dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
+        if dialect == "sqlite":
+            self._ensure_sqlite_tables(connection, raw_table)
+            if "." in raw_table:
+                raw_table = raw_table.split(".")[-1]
+        return _quoted_identifier(raw_table, "table_name")
 
-def _publication_rows(frame: pd.DataFrame, batch: CanonicalBatch) -> list[dict[str, object]]:
-    metadata = {
+    def symbol_coverage(
+        self,
+        symbols: Sequence[str],
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        dataset_id: str | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Return lightweight per-symbol row counts and min/max trade dates in canonical DB."""
+        clean_syms = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+        out: dict[str, dict[str, Any]] = {
+            s: {"available": False, "row_count": 0, "min_date": None, "max_date": None}
+            for s in clean_syms
+        }
+        if not clean_syms:
+            return out
+        params: dict[str, object] = {}
+        bound = _bound_in_clause("sym", tuple(clean_syms), params)
+        date_filters = []
+        if start is not None:
+            params["start_dt"] = start
+            date_filters.append("AND trade_date >= :start_dt")
+        if end is not None:
+            params["end_dt"] = end
+            date_filters.append("AND trade_date <= :end_dt")
+        filter_sql = " ".join(date_filters)
+        try:
+            with self.engine.connect() as connection:
+                tbl = self._prepare_coverage_table(connection, dataset_id)
+                sql = (
+                    f"SELECT symbol, COUNT(*) AS row_count, MIN(trade_date) AS min_date, "
+                    f"MAX(trade_date) AS max_date FROM {tbl} WHERE symbol IN ({bound}) "
+                    f"AND (close_price IS NOT NULL OR sett_price IS NOT NULL) {filter_sql} "
+                    f"GROUP BY symbol"
+                )
+                for row in connection.execute(text(sql), params).mappings().all():
+                    sym = str(row["symbol"])
+                    mn = pd.Timestamp(row["min_date"]).date() if row["min_date"] is not None else None
+                    mx = pd.Timestamp(row["max_date"]).date() if row["max_date"] is not None else None
+                    cnt = int(row["row_count"] or 0)
+                    out[sym] = {"available": cnt > 0, "row_count": cnt, "min_date": mn, "max_date": mx}
+        except Exception as exc:
+            logging.getLogger(__name__).warning("symbol_coverage read failed: %s", exc)
+        return out
+
+    def read_latest_quotes(
+        self,
+        symbols: Sequence[str],
+        *,
+        lookback_days: int = 30,
+        as_of: date | None = None,
+        dataset_id: str | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Return the latest finite price and trade_date per symbol within lookback window."""
+        clean_syms = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+        if not clean_syms:
+            return {}
+        ref_dt = as_of or date.today()
+        params: dict[str, object] = {
+            "start_dt": ref_dt - timedelta(days=max(1, int(lookback_days))),
+            "end_dt": ref_dt,
+        }
+        bound = _bound_in_clause("sym", tuple(clean_syms), params)
+        dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
+        id_col = "rowid" if dialect == "sqlite" else "id"
+        out: dict[str, dict[str, Any]] = {}
+        try:
+            with self.engine.connect() as connection:
+                tbl = self._prepare_coverage_table(connection, dataset_id)
+                sql = (
+                    f"SELECT symbol, trade_date, COALESCE(close_price, sett_price) AS px "
+                    f"FROM {tbl} WHERE symbol IN ({bound}) "
+                    f"AND trade_date BETWEEN :start_dt AND :end_dt "
+                    f"ORDER BY trade_date ASC, {id_col} ASC"
+                )
+                for row in connection.execute(text(sql), params).mappings().all():
+                    val = pd.to_numeric(row["px"], errors="coerce")
+                    if pd.notna(val):
+                        out[str(row["symbol"])] = {
+                            "value": float(val),
+                            "trade_date": pd.Timestamp(row["trade_date"]).date(),
+                        }
+        except Exception as exc:
+            logging.getLogger(__name__).warning("read_latest_quotes failed: %s", exc)
+        return out
+
+
+def _publication_rows(
+    frame: pd.DataFrame, batch: CanonicalBatch, *, include_source: bool = False
+) -> list[dict[str, object]]:
+    metadata: dict[str, object] = {
         "dataset_version": batch.version_id,
         "provider_timestamp": _database_datetime(batch.provider_timestamp),
         "available_at": _database_datetime(batch.available_at),
         "ingested_at": _database_datetime(batch.ingested_at),
         "is_manual_override": batch.is_manual_override,
     }
+    if include_source:
+        metadata["source"] = batch.source
     rows: list[dict[str, object]] = []
     for record in frame.to_dict(orient="records"):
         rows.append({**{key: _database_value(value) for key, value in record.items()}, **metadata})
@@ -595,10 +853,15 @@ def _version_from_metadata(
 
 
 def _single_manual_override(values: pd.Series) -> bool:
+    """Return True if any row in the read window carries a manual override flag.
+
+    Validates every stored flag via ``_as_boolean`` without discarding multi-day
+    reads that span both edited and unedited observations.
+    """
     normalized = {value for value in values.map(_as_boolean)}
-    if len(normalized) != 1:
-        raise DataStoreReadError("published canonical version has inconsistent manual overrides")
-    return normalized.pop()
+    if not normalized:
+        return False
+    return True in normalized
 
 
 def _as_boolean(value: object) -> bool:
@@ -609,13 +872,63 @@ def _as_boolean(value: object) -> bool:
     raise DataStoreReadError("stored is_manual_override value is invalid")
 
 
+def _compute_weekly_cot_metrics(sub: pd.DataFrame, nl_sym: str, oi_sym: str) -> pd.DataFrame:
+    """Compute CFTC COT weekly metrics on distinct weekly releases using 1/52/156-week windows.
+
+    Deduplicates daily forward-filled prints so ``weekly_change`` is strictly a 1-release
+    (``diff(1)``) delta and ``zscore_1y`` / ``zscore_3y`` use 52-week / 156-week rolling windows
+    (never 252 / 756 rows over weekly data).
+    """
+    import numpy as np
+
+    clean = sub[[nl_sym, oi_sym]].dropna().sort_index()
+    if clean.empty:
+        return pd.DataFrame(
+            columns=["net_contracts", "total_oi", "net_pct_oi", "weekly_change", "zscore_1y", "zscore_3y"]
+        )
+
+    date_diffs = clean.index.to_series().diff().dt.days.dropna()
+    is_already_weekly = (not date_diffs.empty) and float(date_diffs.median()) >= 5.0
+    if is_already_weekly:
+        weekly = clean
+    else:
+        changed = clean[nl_sym].ne(clean[nl_sym].shift(1)) | clean[oi_sym].ne(clean[oi_sym].shift(1))
+        changed.iloc[0] = True
+        weekly = clean.loc[changed]
+
+    net_w = weekly[nl_sym].astype(float)
+    oi_w = weekly[oi_sym].astype(float)
+    pct_oi = (net_w / oi_w.replace(0.0, np.nan) * 100.0).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    wk_chg = net_w.diff(1).fillna(0.0)
+
+    ddof_val = 0 if len(net_w) < 12 else 1
+    m1y = net_w.rolling(52, min_periods=4).mean()
+    s1y = net_w.rolling(52, min_periods=4).std(ddof=ddof_val).replace(0.0, np.nan)
+    z1y = ((net_w - m1y) / s1y).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+
+    m3y = net_w.rolling(156, min_periods=4).mean()
+    s3y = net_w.rolling(156, min_periods=4).std(ddof=ddof_val).replace(0.0, np.nan)
+    z3y = ((net_w - m3y) / s3y).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+
+    return pd.DataFrame(
+        {
+            "net_contracts": net_w,
+            "total_oi": oi_w,
+            "net_pct_oi": pct_oi,
+            "weekly_change": wk_chg,
+            "zscore_1y": z1y,
+            "zscore_3y": z3y,
+        },
+        index=weekly.index,
+    )
+
+
 def _populate_cot_data(engine: Any) -> int:
     """Derive CFTC COT metrics from canonical daily_prices and upsert into cot_data."""
     dialect = getattr(getattr(engine, "dialect", None), "name", "")
     if dialect == "sqlite":
         return 0
     from src.risk.positioning_engine import COT_TICKERS
-    import numpy as np
 
     all_symbols = tuple(
         sym
@@ -624,7 +937,8 @@ def _populate_cot_data(engine: Any) -> int:
     )
     if not all_symbols:
         return 0
-    placeholders = ", ".join(repr(s) for s in all_symbols)
+    params: dict[str, object] = {}
+    placeholders = _bound_in_clause("cot_sym", all_symbols, params)
     sql = f"""
         SELECT symbol, trade_date, close_price
         FROM daily_prices
@@ -633,7 +947,7 @@ def _populate_cot_data(engine: Any) -> int:
         ORDER BY trade_date
     """
     with engine.connect() as conn:
-        df = pd.read_sql(text(sql), conn)
+        df = pd.read_sql(text(sql), conn, params=params)
     if df.empty:
         return 0
     pivot = df.pivot_table(index="trade_date", columns="symbol", values="close_price", aggfunc="last")
@@ -645,37 +959,21 @@ def _populate_cot_data(engine: Any) -> int:
         nl_sym, oi_sym = info["net_long"], info["oi"]
         if nl_sym not in pivot.columns or oi_sym not in pivot.columns:
             continue
-        sub = pivot[[nl_sym, oi_sym]].ffill().dropna()
-        if sub.empty:
+        metrics = _compute_weekly_cot_metrics(pivot[[nl_sym, oi_sym]], nl_sym, oi_sym)
+        if metrics.empty:
             continue
-        net_c = sub[nl_sym]
-        tot_oi = sub[oi_sym]
-        pct_oi = (net_c / tot_oi.replace(0, np.nan) * 100.0).replace([np.inf, -np.inf], np.nan)
-        wk_chg = net_c.diff(5).fillna(0.0)
-        m1y = net_c.rolling(252, min_periods=20).mean()
-        s1y = net_c.rolling(252, min_periods=20).std().replace(0, np.nan)
-        z1y = ((net_c - m1y) / s1y).replace([np.inf, -np.inf], np.nan).fillna(0.0)
-        m3y = net_c.rolling(756, min_periods=20).mean()
-        s3y = net_c.rolling(756, min_periods=20).std().replace(0, np.nan)
-        z3y = ((net_c - m3y) / s3y).replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
-        for dt_idx in sub.index:
+        for dt_idx, row in metrics.iterrows():
             r_date = dt_idx.date() if hasattr(dt_idx, "date") else dt_idx
-            nc_val = int(round(float(net_c.loc[dt_idx])))
-            oi_val = int(round(float(tot_oi.loc[dt_idx])))
-            pct_val = round(float(pct_oi.loc[dt_idx]), 4) if pd.notna(pct_oi.loc[dt_idx]) else 0.0
-            wc_val = int(round(float(wk_chg.loc[dt_idx])))
-            z1_val = round(float(z1y.loc[dt_idx]), 4)
-            z3_val = round(float(z3y.loc[dt_idx]), 4)
             out_rows.append({
                 "ccy": ccy,
                 "report_date": r_date,
-                "net_contracts": nc_val,
-                "total_oi": oi_val,
-                "net_pct_oi": pct_val,
-                "weekly_change": wc_val,
-                "zscore_1y": z1_val,
-                "zscore_3y": z3_val,
+                "net_contracts": int(round(float(row["net_contracts"]))),
+                "total_oi": int(round(float(row["total_oi"]))),
+                "net_pct_oi": round(float(row["net_pct_oi"]), 4) if pd.notna(row["net_pct_oi"]) else 0.0,
+                "weekly_change": int(round(float(row["weekly_change"]))),
+                "zscore_1y": round(float(row["zscore_1y"]), 4),
+                "zscore_3y": round(float(row["zscore_3y"]), 4),
             })
 
     if not out_rows:

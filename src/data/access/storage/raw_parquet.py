@@ -79,16 +79,29 @@ def frame_content_hash(frame: pd.DataFrame) -> str:
 class RawParquetStore:
     """Publish each provider response once at its deterministic audit location."""
 
-    _locks: ClassVar[dict[Path, threading.Lock]] = {}
-    _locks_guard: ClassVar[threading.Lock] = threading.Lock()
+    _LOCK_STRIPE_COUNT: ClassVar[int] = 256
+    _LOCK_STRIPES: ClassVar[tuple[threading.Lock, ...]] = tuple(
+        threading.Lock() for _ in range(256)
+    )
 
     def __init__(self, root: str | Path, *, dataset_id: str = "market.daily_prices") -> None:
+        self._validate_dataset_id(dataset_id)
+        self.root = Path(root).resolve()
+        self.dataset_id = dataset_id
+
+    @staticmethod
+    def _validate_dataset_id(dataset_id: str) -> str:
         if not isinstance(dataset_id, str) or not dataset_id or not all(
             _PATH_COMPONENT.fullmatch(part) for part in dataset_id.split(".")
         ):
             raise DataStoreConfigurationError("dataset_id must contain safe path components")
-        self.root = Path(root).resolve()
-        self.dataset_id = dataset_id
+        return dataset_id
+
+    def _effective_dataset_id(self, batch: ProviderBatch) -> str:
+        req_dataset = getattr(batch.request, "dataset_id", None)
+        if isinstance(req_dataset, str) and req_dataset.strip():
+            return self._validate_dataset_id(req_dataset.strip())
+        return self.dataset_id
 
     def write_batch(self, batch: ProviderBatch) -> RawWriteReceipt:
         """Atomically persist a provider batch or verify an identical prior publication."""
@@ -117,7 +130,7 @@ class RawParquetStore:
     def _target_path(self, batch: ProviderBatch) -> Path:
         provider = self._safe_component(batch.provider, "provider")
         request_id = self._safe_component(batch.request_id, "request_id")
-        dataset_path = Path(*self.dataset_id.split("."))
+        dataset_path = Path(*self._effective_dataset_id(batch).split("."))
         return self.root / provider / dataset_path / batch.received_at.date().isoformat() / f"{request_id}.parquet"
 
     def _safe_component(self, value: str, label: str) -> str:
@@ -137,8 +150,8 @@ class RawParquetStore:
 
     @classmethod
     def _lock_for(cls, target: Path) -> threading.Lock:
-        with cls._locks_guard:
-            return cls._locks.setdefault(target, threading.Lock())
+        # Fixed striped lock table prevents unbounded memory growth from per-file Locks.
+        return cls._LOCK_STRIPES[hash(target) % cls._LOCK_STRIPE_COUNT]
 
     def _existing_receipt(
         self, target: Path, batch: ProviderBatch, content_hash: str
@@ -156,7 +169,7 @@ class RawParquetStore:
             path=target,
             content_hash=content_hash,
             provider=batch.provider,
-            dataset_id=self.dataset_id,
+            dataset_id=self._effective_dataset_id(batch),
             request_id=batch.request_id,
             received_at=batch.received_at,
             row_count=len(batch.frame.index),

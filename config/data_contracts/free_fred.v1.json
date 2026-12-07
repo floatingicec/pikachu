@@ -1,0 +1,44 @@
+{
+  "dataset_id": "free.fred",
+  "version": 1,
+  "canonical_fields": [
+    "series_id",
+    "series_name",
+    "category",
+    "frequency",
+    "report_date",
+    "metric_value",
+    "unit",
+    "raw_value",
+    "raw_unit",
+    "scale_factor",
+    "source"
+  ],
+  "required_fields": [
+    "series_id",
+    "report_date",
+    "metric_value"
+  ],
+  "natural_key": [
+    "series_id",
+    "report_date"
+  ],
+  "frequency": "daily",
+  "freshness_target_seconds": 432000,
+  "maximum_usable_age_seconds": 2592000,
+  "minimum_coverage": 0.5,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "series_id": 0.0,
+    "report_date": 0.0,
+    "metric_value": 0.0,
+    "unit": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "fred"
+  ],
+  "reconciliation_tolerance_bps": 10.0,
+  "timezone": "America/New_York",
+  "manual_override_allowed": true
+}

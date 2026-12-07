@@ -4,8 +4,73 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Dict, Optional
+from functools import lru_cache
+from typing import Collection, Dict, Optional
 from zoneinfo import ZoneInfo
+
+
+_TZ_TO_CALENDAR: Dict[str, str] = {
+    "America/New_York": "US",
+    "Asia/Seoul": "KR",
+    "Asia/Tokyo": "JP",
+    "Europe/London": "UK",
+    "Europe/Berlin": "EU",
+    "Europe/Frankfurt": "EU",
+    "Asia/Hong_Kong": "HK",
+    "Asia/Singapore": "SG",
+    "Asia/Shanghai": "CN",
+}
+
+
+@lru_cache(maxsize=16)
+def _load_ql_calendar(calendar_name: str):
+    """Lazily resolve a QuantLib market holiday calendar when available."""
+    try:
+        import QuantLib as ql
+    except Exception:
+        return None
+    key = calendar_name.strip().upper()
+    try:
+        if key == "US":
+            return ql.UnitedStates(ql.UnitedStates.NYSE)
+        if key == "KR":
+            return ql.SouthKorea(ql.SouthKorea.KRX)
+        if key == "JP":
+            return ql.Japan()
+        if key == "UK":
+            return ql.UnitedKingdom(ql.UnitedKingdom.Exchange)
+        if key == "EU":
+            return ql.TARGET()
+        if key == "HK":
+            return ql.HongKong()
+        if key == "SG":
+            return ql.Singapore()
+        if key == "CN":
+            return ql.China()
+    except Exception:
+        return None
+    return None
+
+
+def _is_business_day(
+    cur: date,
+    *,
+    holidays: Optional[Collection[date]] = None,
+    calendar_name: Optional[str] = None,
+) -> bool:
+    if cur.weekday() >= 5:
+        return False
+    if holidays and cur in holidays:
+        return False
+    if calendar_name:
+        cal = _load_ql_calendar(calendar_name)
+        if cal is not None:
+            try:
+                import QuantLib as ql
+                return bool(cal.isBusinessDay(ql.Date(cur.day, cur.month, cur.year)))
+            except Exception:
+                pass
+    return True
 
 
 @dataclass(frozen=True)
@@ -13,18 +78,24 @@ class FeedSLAPolicy:
     """SLA policy contract defining expected release cadence and cutoffs for a feed."""
 
     dataset_id: str
-    frequency: str = "BUSINESS_DAILY"  # 'BUSINESS_DAILY', 'DAILY', 'MONTHLY'
+    frequency: str = "BUSINESS_DAILY"  # 'BUSINESS_DAILY', 'DAILY', 'WEEKLY', 'MONTHLY'
     tz_name: str = "UTC"
     cutoff_time: time = time(17, 0)
     grace_period_minutes: int = 30
     upstream_provider: str = "primary"
     timezone: Optional[str] = None
+    release_lag_days: Optional[int] = None
+    calendar: Optional[str] = None
+    holidays: tuple[date, ...] = ()
 
     def __post_init__(self) -> None:
         if self.timezone is not None and (self.tz_name == "UTC" or not self.tz_name):
             object.__setattr__(self, "tz_name", self.timezone)
         elif self.tz_name and self.timezone is None:
             object.__setattr__(self, "timezone", self.tz_name)
+
+        if self.calendar is None and self.tz_name in _TZ_TO_CALENDAR:
+            object.__setattr__(self, "calendar", _TZ_TO_CALENDAR[self.tz_name])
 
         if isinstance(self.cutoff_time, str):
             parts = self.cutoff_time.split(":")
@@ -70,6 +141,7 @@ _POLICIES: Dict[str, FeedSLAPolicy] = {
         tz_name="Asia/Seoul",
         cutoff_time=time(12, 0),
         grace_period_minutes=60,
+        release_lag_days=45,
     ),
     "bop.korea.nps_flows": FeedSLAPolicy(
         dataset_id="bop.korea.nps_flows",
@@ -77,13 +149,15 @@ _POLICIES: Dict[str, FeedSLAPolicy] = {
         tz_name="Asia/Seoul",
         cutoff_time=time(12, 0),
         grace_period_minutes=60,
+        release_lag_days=65,
     ),
     "trade.korea.customs_flash": FeedSLAPolicy(
         dataset_id="trade.korea.customs_flash",
-        frequency="BUSINESS_DAILY",
+        frequency="MONTHLY",
         tz_name="Asia/Seoul",
         cutoff_time=time(10, 0),
         grace_period_minutes=60,
+        release_lag_days=15,
     ),
     "market.daily_prices": FeedSLAPolicy(
         dataset_id="market.daily_prices",
@@ -91,6 +165,404 @@ _POLICIES: Dict[str, FeedSLAPolicy] = {
         tz_name="America/New_York",
         cutoff_time=time(16, 30),
         grace_period_minutes=45,
+    ),
+    "analytics.fx_carry.history": FeedSLAPolicy(
+        dataset_id="analytics.fx_carry.history",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(17, 0),
+        grace_period_minutes=60,
+    ),
+    "bonds.issuance.calendar": FeedSLAPolicy(
+        dataset_id="bonds.issuance.calendar",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(17, 0),
+        grace_period_minutes=60,
+    ),
+    "commodity.futures_curves": FeedSLAPolicy(
+        dataset_id="commodity.futures_curves",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(17, 0),
+        grace_period_minutes=60,
+    ),
+    "curves.ir_curves": FeedSLAPolicy(
+        dataset_id="curves.ir_curves",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(17, 0),
+        grace_period_minutes=60,
+    ),
+    "curves.snapshots": FeedSLAPolicy(
+        dataset_id="curves.snapshots",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(17, 0),
+        grace_period_minutes=60,
+    ),
+    "equity.seibro.outbound_flows": FeedSLAPolicy(
+        dataset_id="equity.seibro.outbound_flows",
+        frequency="BUSINESS_DAILY",
+        tz_name="Asia/Seoul",
+        cutoff_time=time(17, 0),
+        grace_period_minutes=30,
+    ),
+    "macro.cb_meeting_dates": FeedSLAPolicy(
+        dataset_id="macro.cb_meeting_dates",
+        frequency="BUSINESS_DAILY",
+        tz_name="UTC",
+        cutoff_time=time(17, 0),
+        grace_period_minutes=60,
+    ),
+    "macro.indicators": FeedSLAPolicy(
+        dataset_id="macro.indicators",
+        frequency="MONTHLY",
+        tz_name="America/New_York",
+        cutoff_time=time(12, 0),
+        grace_period_minutes=60,
+        release_lag_days=45,
+    ),
+    "macro.nps.flows": FeedSLAPolicy(
+        dataset_id="macro.nps.flows",
+        frequency="MONTHLY",
+        tz_name="Asia/Seoul",
+        cutoff_time=time(12, 0),
+        grace_period_minutes=60,
+        release_lag_days=65,
+    ),
+    "positioning.cot": FeedSLAPolicy(
+        dataset_id="positioning.cot",
+        frequency="WEEKLY",
+        tz_name="America/New_York",
+        cutoff_time=time(15, 30),
+        grace_period_minutes=90,
+        release_lag_days=10,
+    ),
+    "pricing.swaption_vol_cube": FeedSLAPolicy(
+        dataset_id="pricing.swaption_vol_cube",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(17, 0),
+        grace_period_minutes=60,
+    ),
+    "macro.china.property": FeedSLAPolicy(
+        dataset_id="macro.china.property",
+        frequency="BUSINESS_DAILY",
+        tz_name="Asia/Shanghai",
+        cutoff_time=time(20, 0),
+        grace_period_minutes=120,
+        release_lag_days=2,
+        upstream_provider="wind",
+    ),
+    "macro.china.property.history": FeedSLAPolicy(
+        dataset_id="macro.china.property.history",
+        frequency="BUSINESS_DAILY",
+        tz_name="Asia/Shanghai",
+        cutoff_time=time(20, 0),
+        grace_period_minutes=120,
+        release_lag_days=2,
+        upstream_provider="wind",
+    ),
+    "macro.china.property.latest": FeedSLAPolicy(
+        dataset_id="macro.china.property.latest",
+        frequency="BUSINESS_DAILY",
+        tz_name="Asia/Shanghai",
+        cutoff_time=time(20, 0),
+        grace_period_minutes=120,
+        release_lag_days=2,
+        upstream_provider="wind",
+    ),
+    "macro.china.fiscal": FeedSLAPolicy(
+        dataset_id="macro.china.fiscal",
+        frequency="MONTHLY",
+        tz_name="Asia/Shanghai",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=60,
+        release_lag_days=55,
+        upstream_provider="wind+bloomberg",
+    ),
+    "macro.china.fiscal.history": FeedSLAPolicy(
+        dataset_id="macro.china.fiscal.history",
+        frequency="MONTHLY",
+        tz_name="Asia/Shanghai",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=60,
+        release_lag_days=55,
+        upstream_provider="wind+bloomberg",
+    ),
+    "macro.china.fiscal.latest": FeedSLAPolicy(
+        dataset_id="macro.china.fiscal.latest",
+        frequency="MONTHLY",
+        tz_name="Asia/Shanghai",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=60,
+        release_lag_days=55,
+        upstream_provider="wind+bloomberg",
+    ),
+    "macro.china.provincial_fiscal": FeedSLAPolicy(
+        dataset_id="macro.china.provincial_fiscal",
+        frequency="MONTHLY",
+        tz_name="Asia/Shanghai",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=60,
+        release_lag_days=75,
+        upstream_provider="bloomberg",
+    ),
+    "macro.china.provincial_fiscal.history": FeedSLAPolicy(
+        dataset_id="macro.china.provincial_fiscal.history",
+        frequency="MONTHLY",
+        tz_name="Asia/Shanghai",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=60,
+        release_lag_days=75,
+        upstream_provider="bloomberg",
+    ),
+    "macro.china.provincial_fiscal.latest": FeedSLAPolicy(
+        dataset_id="macro.china.provincial_fiscal.latest",
+        frequency="MONTHLY",
+        tz_name="Asia/Shanghai",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=60,
+        release_lag_days=75,
+        upstream_provider="bloomberg",
+    ),
+    # ------------------------------------------------------------------
+    # Governed Free External Data Sources (9 sources + named query IDs)
+    # ------------------------------------------------------------------
+    "free.fred": FeedSLAPolicy(
+        dataset_id="free.fred",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=120,
+        release_lag_days=3,
+        upstream_provider="fred",
+    ),
+    "free.fred.history": FeedSLAPolicy(
+        dataset_id="free.fred.history",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=120,
+        release_lag_days=3,
+        upstream_provider="fred",
+    ),
+    "free.fred.latest": FeedSLAPolicy(
+        dataset_id="free.fred.latest",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=120,
+        release_lag_days=3,
+        upstream_provider="fred",
+    ),
+    "free.ken_french": FeedSLAPolicy(
+        dataset_id="free.ken_french",
+        frequency="MONTHLY",
+        tz_name="America/New_York",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=60,
+        release_lag_days=45,
+        upstream_provider="ken_french",
+    ),
+    "free.ken_french.history": FeedSLAPolicy(
+        dataset_id="free.ken_french.history",
+        frequency="MONTHLY",
+        tz_name="America/New_York",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=60,
+        release_lag_days=45,
+        upstream_provider="ken_french",
+    ),
+    "free.ken_french.latest": FeedSLAPolicy(
+        dataset_id="free.ken_french.latest",
+        frequency="MONTHLY",
+        tz_name="America/New_York",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=60,
+        release_lag_days=45,
+        upstream_provider="ken_french",
+    ),
+    "free.sec_edgar": FeedSLAPolicy(
+        dataset_id="free.sec_edgar",
+        frequency="MONTHLY",
+        tz_name="America/New_York",
+        cutoff_time=time(22, 0),
+        grace_period_minutes=60,
+        release_lag_days=95,
+        upstream_provider="sec_edgar",
+    ),
+    "free.sec_edgar.filings": FeedSLAPolicy(
+        dataset_id="free.sec_edgar.filings",
+        frequency="MONTHLY",
+        tz_name="America/New_York",
+        cutoff_time=time(22, 0),
+        grace_period_minutes=60,
+        release_lag_days=95,
+        upstream_provider="sec_edgar",
+    ),
+    "free.sec_edgar.facts": FeedSLAPolicy(
+        dataset_id="free.sec_edgar.facts",
+        frequency="MONTHLY",
+        tz_name="America/New_York",
+        cutoff_time=time(22, 0),
+        grace_period_minutes=60,
+        release_lag_days=95,
+        upstream_provider="sec_edgar",
+    ),
+    "free.shiller": FeedSLAPolicy(
+        dataset_id="free.shiller",
+        frequency="MONTHLY",
+        tz_name="America/New_York",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=60,
+        release_lag_days=60,
+        upstream_provider="shiller",
+    ),
+    "free.shiller.history": FeedSLAPolicy(
+        dataset_id="free.shiller.history",
+        frequency="MONTHLY",
+        tz_name="America/New_York",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=60,
+        release_lag_days=60,
+        upstream_provider="shiller",
+    ),
+    "free.shiller.latest": FeedSLAPolicy(
+        dataset_id="free.shiller.latest",
+        frequency="MONTHLY",
+        tz_name="America/New_York",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=60,
+        release_lag_days=60,
+        upstream_provider="shiller",
+    ),
+    "free.us_treasury": FeedSLAPolicy(
+        dataset_id="free.us_treasury",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=90,
+        release_lag_days=2,
+        upstream_provider="us_treasury",
+    ),
+    "free.us_treasury.history": FeedSLAPolicy(
+        dataset_id="free.us_treasury.history",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=90,
+        release_lag_days=2,
+        upstream_provider="us_treasury",
+    ),
+    "free.us_treasury.latest": FeedSLAPolicy(
+        dataset_id="free.us_treasury.latest",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(18, 0),
+        grace_period_minutes=90,
+        release_lag_days=2,
+        upstream_provider="us_treasury",
+    ),
+    "free.kaggle": FeedSLAPolicy(
+        dataset_id="free.kaggle",
+        frequency="MONTHLY",
+        tz_name="UTC",
+        cutoff_time=time(0, 0),
+        grace_period_minutes=60,
+        release_lag_days=365,
+        upstream_provider="kaggle",
+    ),
+    "free.kaggle.registry": FeedSLAPolicy(
+        dataset_id="free.kaggle.registry",
+        frequency="MONTHLY",
+        tz_name="UTC",
+        cutoff_time=time(0, 0),
+        grace_period_minutes=60,
+        release_lag_days=365,
+        upstream_provider="kaggle",
+    ),
+    "free.crypto": FeedSLAPolicy(
+        dataset_id="free.crypto",
+        frequency="DAILY",
+        tz_name="UTC",
+        cutoff_time=time(1, 0),
+        grace_period_minutes=60,
+        release_lag_days=1,
+        upstream_provider="binance+coinbase",
+    ),
+    "free.crypto.history": FeedSLAPolicy(
+        dataset_id="free.crypto.history",
+        frequency="DAILY",
+        tz_name="UTC",
+        cutoff_time=time(1, 0),
+        grace_period_minutes=60,
+        release_lag_days=1,
+        upstream_provider="binance+coinbase",
+    ),
+    "free.crypto.latest": FeedSLAPolicy(
+        dataset_id="free.crypto.latest",
+        frequency="DAILY",
+        tz_name="UTC",
+        cutoff_time=time(1, 0),
+        grace_period_minutes=60,
+        release_lag_days=1,
+        upstream_provider="binance+coinbase",
+    ),
+    "free.finra": FeedSLAPolicy(
+        dataset_id="free.finra",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(21, 0),
+        grace_period_minutes=120,
+        release_lag_days=3,
+        upstream_provider="finra",
+    ),
+    "free.finra.short_interest": FeedSLAPolicy(
+        dataset_id="free.finra.short_interest",
+        frequency="MONTHLY",
+        tz_name="America/New_York",
+        cutoff_time=time(21, 0),
+        grace_period_minutes=120,
+        release_lag_days=30,
+        upstream_provider="finra",
+    ),
+    "free.finra.regsho": FeedSLAPolicy(
+        dataset_id="free.finra.regsho",
+        frequency="BUSINESS_DAILY",
+        tz_name="America/New_York",
+        cutoff_time=time(21, 0),
+        grace_period_minutes=120,
+        release_lag_days=3,
+        upstream_provider="finra_regsho",
+    ),
+    "free.cftc_cot": FeedSLAPolicy(
+        dataset_id="free.cftc_cot",
+        frequency="WEEKLY",
+        tz_name="America/New_York",
+        cutoff_time=time(15, 30),
+        grace_period_minutes=90,
+        release_lag_days=10,
+        upstream_provider="cftc",
+    ),
+    "free.cftc_cot.history": FeedSLAPolicy(
+        dataset_id="free.cftc_cot.history",
+        frequency="WEEKLY",
+        tz_name="America/New_York",
+        cutoff_time=time(15, 30),
+        grace_period_minutes=90,
+        release_lag_days=10,
+        upstream_provider="cftc",
+    ),
+    "free.cftc_cot.latest": FeedSLAPolicy(
+        dataset_id="free.cftc_cot.latest",
+        frequency="WEEKLY",
+        tz_name="America/New_York",
+        cutoff_time=time(15, 30),
+        grace_period_minutes=90,
+        release_lag_days=10,
+        upstream_provider="cftc",
     ),
 }
 
@@ -100,10 +572,19 @@ def register_sla_policy(policy: FeedSLAPolicy) -> None:
     _POLICIES[policy.dataset_id] = policy
 
 
-def get_last_business_day(ref_date: date) -> date:
-    """Return the most recent business day (Mon-Fri) on or before ref_date."""
+def get_last_business_day(
+    ref_date: date,
+    *,
+    holidays: Optional[Collection[date]] = None,
+    calendar_name: Optional[str] = None,
+) -> date:
+    """Return the most recent non-weekend, non-holiday business day on or before ref_date."""
     cur = ref_date
-    while cur.weekday() >= 5:  # 5=Saturday, 6=Sunday
+    for _ in range(30):
+        if _is_business_day(cur, holidays=holidays, calendar_name=calendar_name):
+            return cur
+        cur -= timedelta(days=1)
+    while cur.weekday() >= 5:
         cur -= timedelta(days=1)
     return cur
 
@@ -156,16 +637,30 @@ def evaluate_freshness(
         cutoff_dt = datetime.combine(
             current_date, policy.cutoff_time, tzinfo=tz
         ) + timedelta(minutes=policy.grace_period_minutes)
+        cal_name = policy.calendar
+        hols = set(policy.holidays) if policy.holidays else None
+        is_today_bday = _is_business_day(current_date, holidays=hols, calendar_name=cal_name)
 
-        if current_date.weekday() >= 5:  # Weekend
-            expected_date = get_last_business_day(current_date)
+        if not is_today_bday:  # Weekend or exchange holiday
+            expected_date = get_last_business_day(
+                current_date - timedelta(days=1), holidays=hols, calendar_name=cal_name
+            )
         elif current_dt < cutoff_dt:
             # Prior to market cutoff + grace, expect previous business day's close
-            expected_date = get_last_business_day(current_date - timedelta(days=1))
+            expected_date = get_last_business_day(
+                current_date - timedelta(days=1), holidays=hols, calendar_name=cal_name
+            )
         else:
-            # Post cutoff + grace, expect today's close
+            # Post cutoff + grace on a trading day, expect today's close
             expected_date = current_date
 
+        if policy.release_lag_days and policy.release_lag_days > 0:
+            expected_date = get_last_business_day(
+                expected_date - timedelta(days=int(policy.release_lag_days)),
+                holidays=hols,
+                calendar_name=cal_name,
+            )
+
         if actual_date is None:
             return FreshnessEvaluation(
                 is_stale=True,
@@ -191,11 +686,46 @@ def evaluate_freshness(
                 sla_status="SLA_BREACH",
                 message=f"Data stale: as-of {actual_date}, expected {expected_date}.",
             )
+
+    elif policy.frequency == "WEEKLY":
+        # Weekly feeds (e.g. CFTC COT published Fridays for Tuesday positions) tolerate up to release_lag_days (default 10)
+        lag = int(policy.release_lag_days) if policy.release_lag_days is not None else 10
+        expected_date = current_date - timedelta(days=max(lag, 7))
+        if actual_date is None:
+            return FreshnessEvaluation(
+                is_stale=True,
+                expected_as_of=expected_date,
+                actual_as_of=None,
+                sla_status="SLA_BREACH",
+                message="No records found.",
+            )
+        if actual_date >= expected_date:
+            return FreshnessEvaluation(
+                is_stale=False,
+                expected_as_of=expected_date,
+                actual_as_of=actual_date,
+                sla_status="ON_TIME",
+                message=f"Weekly data current as-of {actual_date}.",
+            )
+        return FreshnessEvaluation(
+            is_stale=True,
+            expected_as_of=expected_date,
+            actual_as_of=actual_date,
+            sla_status="SLA_BREACH",
+            message=f"Weekly data stale: as-of {actual_date}, expected >= {expected_date}.",
+        )
 
     elif policy.frequency == "MONTHLY":
-        # Monthly feeds expect data through the previous calendar month
-        first_of_this_month = current_date.replace(day=1)
-        expected_date = first_of_this_month - timedelta(days=1)
+        # Monthly macro releases have structural publication lags (default 45 calendar days)
+        # and may stamp records on either month-start (YYYY-MM-01) or month-end (YYYY-MM-DD).
+        lag_days = int(policy.release_lag_days) if policy.release_lag_days is not None else 45
+        effective_ref = current_date - timedelta(days=max(0, lag_days))
+        first_of_ref_month = effective_ref.replace(day=1)
+        expected_date = (
+            first_of_ref_month - timedelta(days=1)
+            if lag_days == 0
+            else first_of_ref_month
+        )
         if actual_date is None:
             return FreshnessEvaluation(
                 is_stale=True,
@@ -204,13 +734,15 @@ def evaluate_freshness(
                 sla_status="SLA_BREACH",
                 message="No records found.",
             )
-        if actual_date >= expected_date:
+        actual_ym = (actual_date.year, actual_date.month)
+        expected_ym = (expected_date.year, expected_date.month)
+        if actual_ym >= expected_ym:
             return FreshnessEvaluation(
                 is_stale=False,
                 expected_as_of=expected_date,
                 actual_as_of=actual_date,
                 sla_status="ON_TIME",
-                message=f"Data current as-of {actual_date}.",
+                message=f"Data current as-of {actual_date} (release lag {lag_days}d).",
             )
         else:
             return FreshnessEvaluation(
@@ -218,7 +750,7 @@ def evaluate_freshness(
                 expected_as_of=expected_date,
                 actual_as_of=actual_date,
                 sla_status="SLA_BREACH",
-                message=f"Data stale: as-of {actual_date}, expected {expected_date}.",
+                message=f"Data stale: as-of {actual_date}, expected month >= {expected_date.strftime('%Y-%m')} (release lag {lag_days}d).",
             )
 
     # Fallback generic daily

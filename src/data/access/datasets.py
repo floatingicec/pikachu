@@ -524,6 +524,240 @@ _DATASET_QUERIES = {
         WHERE rn = 1
         ORDER BY metric_code, metric_value DESC
     """,
+    "free.fred.history": """
+        SELECT series_id, series_name, category, frequency, report_date,
+               metric_value, unit, raw_value, raw_unit, scale_factor,
+               source, dataset_version
+        FROM fred_series_data
+        WHERE (:series_id IS NULL OR series_id = :series_id)
+          AND (:category IS NULL OR category = :category)
+          AND (:frequency IS NULL OR frequency = :frequency)
+          AND (:start_date IS NULL OR report_date >= :start_date)
+          AND (:end_date IS NULL OR report_date <= :end_date)
+        ORDER BY report_date, series_id
+        LIMIT :limit
+    """,
+    "free.fred.latest": """
+        WITH ranked AS (
+            SELECT series_id, series_name, category, frequency, report_date,
+                   metric_value, unit, raw_value, raw_unit, scale_factor,
+                   source, dataset_version,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY series_id ORDER BY report_date DESC
+                   ) AS rn
+            FROM fred_series_data
+            WHERE (:category IS NULL OR category = :category)
+              AND (:frequency IS NULL OR frequency = :frequency)
+        )
+        SELECT series_id, series_name, category, frequency, report_date,
+               metric_value, unit, raw_value, raw_unit, scale_factor,
+               source, dataset_version
+        FROM ranked
+        WHERE rn = 1
+        ORDER BY category, series_id
+    """,
+    "free.ken_french.history": """
+        SELECT portfolio_set, factor_name, frequency, report_date,
+               metric_value, unit, source, dataset_version
+        FROM ken_french_factors
+        WHERE (:portfolio_set IS NULL OR portfolio_set = :portfolio_set)
+          AND (:factor_name IS NULL OR factor_name = :factor_name)
+          AND (:frequency IS NULL OR frequency = :frequency)
+          AND (:start_date IS NULL OR report_date >= :start_date)
+          AND (:end_date IS NULL OR report_date <= :end_date)
+        ORDER BY report_date, portfolio_set, factor_name
+        LIMIT :limit
+    """,
+    "free.ken_french.latest": """
+        WITH ranked AS (
+            SELECT portfolio_set, factor_name, frequency, report_date,
+                   metric_value, unit, source, dataset_version,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY portfolio_set, factor_name, frequency
+                       ORDER BY report_date DESC
+                   ) AS rn
+            FROM ken_french_factors
+            WHERE (:portfolio_set IS NULL OR portfolio_set = :portfolio_set)
+              AND (:frequency IS NULL OR frequency = :frequency)
+        )
+        SELECT portfolio_set, factor_name, frequency, report_date,
+               metric_value, unit, source, dataset_version
+        FROM ranked
+        WHERE rn = 1
+        ORDER BY portfolio_set, frequency, factor_name
+    """,
+    "free.sec_edgar.filings": """
+        SELECT cik, ticker, company_name, accession_number, form_type,
+               filing_date, report_date, primary_document, filing_url,
+               source, dataset_version
+        FROM sec_edgar_filings
+        WHERE (:ticker IS NULL OR ticker = :ticker)
+          AND (:form_type IS NULL OR form_type = :form_type)
+          AND (:start_date IS NULL OR filing_date >= :start_date)
+          AND (:end_date IS NULL OR filing_date <= :end_date)
+        ORDER BY filing_date DESC, ticker
+        LIMIT :limit
+    """,
+    "free.sec_edgar.facts": """
+        SELECT cik, ticker, concept, taxonomy, tag, unit, period_end,
+               period_start, fiscal_year, fiscal_period, form_type,
+               filed_date, accession_number, value, source, dataset_version
+        FROM sec_edgar_facts
+        WHERE (:ticker IS NULL OR ticker = :ticker)
+          AND (:concept IS NULL OR concept = :concept)
+          AND (:form_type IS NULL OR form_type = :form_type)
+          AND (:start_date IS NULL OR period_end >= :start_date)
+          AND (:end_date IS NULL OR period_end <= :end_date)
+        ORDER BY period_end DESC, ticker, concept
+        LIMIT :limit
+    """,
+    "free.shiller.history": """
+        SELECT report_date, sp500_price, dividend, earnings, cpi, gs10,
+               real_price, real_dividend, real_earnings, cape,
+               excess_cape_yield, source, dataset_version
+        FROM shiller_market_data
+        WHERE (:start_date IS NULL OR report_date >= :start_date)
+          AND (:end_date IS NULL OR report_date <= :end_date)
+        ORDER BY report_date
+        LIMIT :limit
+    """,
+    "free.shiller.latest": """
+        SELECT report_date, sp500_price, dividend, earnings, cpi, gs10,
+               real_price, real_dividend, real_earnings, cape,
+               excess_cape_yield, source, dataset_version
+        FROM shiller_market_data
+        ORDER BY report_date DESC
+        LIMIT 1
+    """,
+    "free.us_treasury.history": """
+        SELECT report_date, tenor, yield_pct, unit, raw_value, raw_unit,
+               scale_factor, source, dataset_version
+        FROM us_treasury_yield_curve
+        WHERE (:tenor IS NULL OR tenor = :tenor)
+          AND (:start_date IS NULL OR report_date >= :start_date)
+          AND (:end_date IS NULL OR report_date <= :end_date)
+        ORDER BY report_date, tenor
+        LIMIT :limit
+    """,
+    "free.us_treasury.latest": """
+        SELECT report_date, tenor, yield_pct, unit, source, dataset_version
+        FROM us_treasury_yield_curve
+        WHERE report_date = (SELECT MAX(report_date) FROM us_treasury_yield_curve)
+        ORDER BY tenor
+    """,
+    "free.kaggle.registry": """
+        SELECT dataset_slug, file_name, row_count, column_count,
+               columns_json, parquet_uri, content_hash, source,
+               dataset_version, ingested_at
+        FROM kaggle_dataset_registry
+        WHERE (:dataset_slug IS NULL OR dataset_slug = :dataset_slug)
+        ORDER BY ingested_at DESC, dataset_slug, file_name
+        LIMIT :limit
+    """,
+    "free.crypto.history": """
+        SELECT symbol, exchange, trade_date, open_price, high_price,
+               low_price, close_price, volume, quote_volume, unit,
+               source, dataset_version
+        FROM crypto_ohlcv
+        WHERE (:symbol IS NULL OR symbol = :symbol)
+          AND (:exchange IS NULL OR exchange = :exchange)
+          AND (:start_date IS NULL OR trade_date >= :start_date)
+          AND (:end_date IS NULL OR trade_date <= :end_date)
+        ORDER BY trade_date, symbol
+        LIMIT :limit
+    """,
+    "free.crypto.latest": """
+        WITH ranked AS (
+            SELECT symbol, exchange, trade_date, open_price, high_price,
+                   low_price, close_price, volume, quote_volume, unit,
+                   source, dataset_version,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY symbol ORDER BY trade_date DESC
+                   ) AS rn
+            FROM crypto_ohlcv
+        )
+        SELECT symbol, exchange, trade_date, open_price, high_price,
+               low_price, close_price, volume, quote_volume, unit,
+               source, dataset_version
+        FROM ranked
+        WHERE rn = 1
+        ORDER BY symbol
+    """,
+    "free.finra.short_interest": """
+        SELECT symbol, issue_name, settlement_date, short_position,
+               prev_short_position, avg_daily_volume, days_to_cover,
+               change_pct, market_class, source, dataset_version
+        FROM finra_short_interest
+        WHERE (:symbol IS NULL OR symbol = :symbol)
+          AND (:start_date IS NULL OR settlement_date >= :start_date)
+          AND (:end_date IS NULL OR settlement_date <= :end_date)
+        ORDER BY settlement_date DESC, symbol
+        LIMIT :limit
+    """,
+    "free.finra.regsho": """
+        SELECT symbol, trade_date, short_volume, short_exempt_volume,
+               total_volume, short_ratio, market, source, dataset_version
+        FROM finra_regsho_daily
+        WHERE (:symbol IS NULL OR symbol = :symbol)
+          AND (:start_date IS NULL OR trade_date >= :start_date)
+          AND (:end_date IS NULL OR trade_date <= :end_date)
+        ORDER BY trade_date DESC, symbol
+        LIMIT :limit
+    """,
+    "free.cftc_cot.history": """
+        SELECT report_type, contract_code, contract_name, asset_class,
+               report_date, open_interest,
+               noncomm_long, noncomm_short, noncomm_net,
+               comm_long, comm_short, comm_net,
+               asset_mgr_long, asset_mgr_short, asset_mgr_net,
+               lev_money_long, lev_money_short, lev_money_net,
+               dealer_long, dealer_short, dealer_net,
+               managed_money_long, managed_money_short, managed_money_net,
+               prod_merc_long, prod_merc_short, prod_merc_net,
+               unit, source, dataset_version
+        FROM cftc_cot_reports
+        WHERE (:report_type IS NULL OR report_type = :report_type)
+          AND (:contract_code IS NULL OR contract_code = :contract_code)
+          AND (:asset_class IS NULL OR asset_class = :asset_class)
+          AND (:start_date IS NULL OR report_date >= :start_date)
+          AND (:end_date IS NULL OR report_date <= :end_date)
+        ORDER BY report_date, report_type, contract_code
+        LIMIT :limit
+    """,
+    "free.cftc_cot.latest": """
+        WITH ranked AS (
+            SELECT report_type, contract_code, contract_name, asset_class,
+                   report_date, open_interest,
+                   noncomm_long, noncomm_short, noncomm_net,
+                   comm_long, comm_short, comm_net,
+                   asset_mgr_long, asset_mgr_short, asset_mgr_net,
+                   lev_money_long, lev_money_short, lev_money_net,
+                   dealer_long, dealer_short, dealer_net,
+                   managed_money_long, managed_money_short, managed_money_net,
+                   prod_merc_long, prod_merc_short, prod_merc_net,
+                   unit, source, dataset_version,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY report_type, contract_code
+                       ORDER BY report_date DESC
+                   ) AS rn
+            FROM cftc_cot_reports
+            WHERE (:report_type IS NULL OR report_type = :report_type)
+              AND (:asset_class IS NULL OR asset_class = :asset_class)
+        )
+        SELECT report_type, contract_code, contract_name, asset_class,
+               report_date, open_interest,
+               noncomm_long, noncomm_short, noncomm_net,
+               comm_long, comm_short, comm_net,
+               asset_mgr_long, asset_mgr_short, asset_mgr_net,
+               lev_money_long, lev_money_short, lev_money_net,
+               dealer_long, dealer_short, dealer_net,
+               managed_money_long, managed_money_short, managed_money_net,
+               prod_merc_long, prod_merc_short, prod_merc_net,
+               unit, source, dataset_version
+        FROM ranked
+        WHERE rn = 1
+        ORDER BY report_type, asset_class, contract_code
+    """,
 }
 
 
@@ -678,6 +912,72 @@ class SQLDatasetRepository:
             params["metric_code"] = request.filters.get("metric_code")
             params["region"] = request.filters.get("region")
             params["frequency"] = request.filters.get("frequency")
+        elif request.dataset_id == "free.fred.history":
+            params["series_id"] = request.filters.get("series_id")
+            params["category"] = request.filters.get("category")
+            params["frequency"] = request.filters.get("frequency")
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 25_000), max_limit=200_000)
+        elif request.dataset_id == "free.fred.latest":
+            params["category"] = request.filters.get("category")
+            params["frequency"] = request.filters.get("frequency")
+        elif request.dataset_id == "free.ken_french.history":
+            params["portfolio_set"] = request.filters.get("portfolio_set")
+            params["factor_name"] = request.filters.get("factor_name")
+            params["frequency"] = request.filters.get("frequency")
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 25_000), max_limit=200_000)
+        elif request.dataset_id == "free.ken_french.latest":
+            params["portfolio_set"] = request.filters.get("portfolio_set")
+            params["frequency"] = request.filters.get("frequency")
+        elif request.dataset_id == "free.sec_edgar.filings":
+            params["ticker"] = request.filters.get("ticker")
+            params["form_type"] = request.filters.get("form_type")
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 5_000), max_limit=50_000)
+        elif request.dataset_id == "free.sec_edgar.facts":
+            params["ticker"] = request.filters.get("ticker")
+            params["concept"] = request.filters.get("concept")
+            params["form_type"] = request.filters.get("form_type")
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 10_000), max_limit=100_000)
+        elif request.dataset_id == "free.shiller.history":
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 5_000), max_limit=50_000)
+        elif request.dataset_id == "free.us_treasury.history":
+            params["tenor"] = request.filters.get("tenor")
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 25_000), max_limit=200_000)
+        elif request.dataset_id == "free.kaggle.registry":
+            params["dataset_slug"] = request.filters.get("dataset_slug")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 1_000), max_limit=10_000)
+        elif request.dataset_id == "free.crypto.history":
+            params["symbol"] = request.filters.get("symbol")
+            params["exchange"] = request.filters.get("exchange")
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 25_000), max_limit=200_000)
+        elif request.dataset_id in {"free.finra.short_interest", "free.finra.regsho"}:
+            params["symbol"] = request.filters.get("symbol")
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 10_000), max_limit=100_000)
+        elif request.dataset_id == "free.cftc_cot.history":
+            params["report_type"] = request.filters.get("report_type")
+            params["contract_code"] = request.filters.get("contract_code")
+            params["asset_class"] = request.filters.get("asset_class")
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 25_000), max_limit=200_000)
+        elif request.dataset_id == "free.cftc_cot.latest":
+            params["report_type"] = request.filters.get("report_type")
+            params["asset_class"] = request.filters.get("asset_class")
         elif request.dataset_id in (
             "equity.korea.flows", "equity.korea.retail", "equity.korea.seibro",
             "bop.korea.current_account", "bop.korea.nps_flows",
@@ -845,7 +1145,23 @@ def _read_result(
     # Compute financial as_of and freshness_seconds if time-series data contains date/trade_date
     as_of = retrieved_at
     freshness_seconds = None
-    date_col = next((col for col in ("trade_date", "report_date", "date", "as_of_date", "val_date") if col in frame.columns), None)
+    date_col = next(
+        (
+            col
+            for col in (
+                "trade_date",
+                "filing_date",
+                "settlement_date",
+                "report_date",
+                "period_end",
+                "date",
+                "as_of_date",
+                "val_date",
+            )
+            if col in frame.columns
+        ),
+        None,
+    )
     if date_col:
         try:
             import pandas as _pd

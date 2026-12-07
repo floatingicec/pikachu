@@ -1,0 +1,46 @@
+{
+  "dataset_id": "free.ken_french",
+  "version": 1,
+  "canonical_fields": [
+    "portfolio_set",
+    "factor_name",
+    "frequency",
+    "report_date",
+    "metric_value",
+    "unit",
+    "source"
+  ],
+  "required_fields": [
+    "portfolio_set",
+    "factor_name",
+    "frequency",
+    "report_date",
+    "metric_value"
+  ],
+  "natural_key": [
+    "portfolio_set",
+    "factor_name",
+    "frequency",
+    "report_date"
+  ],
+  "frequency": "monthly",
+  "freshness_target_seconds": 3888000,
+  "maximum_usable_age_seconds": 7776000,
+  "minimum_coverage": 0.5,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "portfolio_set": 0.0,
+    "factor_name": 0.0,
+    "frequency": 0.0,
+    "report_date": 0.0,
+    "metric_value": 0.0,
+    "unit": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "ken_french"
+  ],
+  "reconciliation_tolerance_bps": 5.0,
+  "timezone": "America/New_York",
+  "manual_override_allowed": true
+}

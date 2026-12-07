@@ -1,0 +1,43 @@
+{
+  "dataset_id": "macro.china.property",
+  "version": 1,
+  "canonical_fields": [
+    "indicator_code",
+    "metric_name",
+    "category",
+    "tier",
+    "frequency",
+    "report_date",
+    "metric_value",
+    "unit",
+    "vendor_ticker",
+    "source"
+  ],
+  "required_fields": [
+    "indicator_code",
+    "report_date",
+    "metric_value"
+  ],
+  "natural_key": [
+    "indicator_code",
+    "report_date"
+  ],
+  "frequency": "daily",
+  "freshness_target_seconds": 172800,
+  "maximum_usable_age_seconds": 604800,
+  "minimum_coverage": 0.5,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "indicator_code": 0.0,
+    "report_date": 0.0,
+    "metric_value": 0.0,
+    "unit": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "wind"
+  ],
+  "reconciliation_tolerance_bps": 10.0,
+  "timezone": "Asia/Shanghai",
+  "manual_override_allowed": true
+}

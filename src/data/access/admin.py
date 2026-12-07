@@ -58,10 +58,35 @@ class AdminService:
         store: _StoreAdapter,
         alerts: _AlertAdapter,
         query: _QueryAdapter,
+        watchdog: object | None = None,
     ) -> None:
         self._store = store
         self._alerts = alerts
         self._query = query
+        self._watchdog = watchdog
+
+    def watchdog_status(self):
+        """Return live status and recent sweep history from ProactiveDataWatchdog."""
+        if self._watchdog is None:
+            return None
+        return self._watchdog.status()  # type: ignore[attr-defined]
+
+    def run_watchdog_sweep(self, tier: str = "tier1"):
+        """Trigger an immediate non-overlapping Tier 1 or Tier 2 watchdog sweep."""
+        if self._watchdog is None:
+            raise RuntimeError("ProactiveDataWatchdog is not configured on AdminService")
+        return self._watchdog.run_sweep(tier=tier)  # type: ignore[attr-defined]
+
+    def start_watchdog(self) -> bool:
+        """Start the background proactive watchdog daemon if configured."""
+        if self._watchdog is None:
+            return False
+        return bool(self._watchdog.start_daemon())  # type: ignore[attr-defined]
+
+    def stop_watchdog(self) -> None:
+        """Stop the background proactive watchdog daemon if running."""
+        if self._watchdog is not None:
+            self._watchdog.stop_daemon()  # type: ignore[attr-defined]
 
     def quality_report(self, dataset_id: str | None = None) -> ValidationReport:
         """Return the current quality report and active issues."""
@@ -276,6 +301,8 @@ class SQLAdminRepository:
                     "published_at": published_at,
                 },
             )
+        from .storage.mariadb import notify_publish_listeners
+        notify_publish_listeners("curves.snapshots")
         return DatasetPublishResult(
             dataset_id="curves.snapshots",
             natural_key={

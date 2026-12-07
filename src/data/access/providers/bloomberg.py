@@ -9,7 +9,7 @@ import socket
 from pathlib import Path
 import subprocess
 import threading
-from typing import Callable, Mapping, Protocol
+from typing import Callable, Mapping, Protocol, Sequence
 import uuid
 
 import pandas as pd
@@ -170,6 +170,51 @@ class BloombergHistoryClient(Protocol):
     ) -> object: ...
 
 
+def _records_to_canonical_bdh_frame(raw_rows: list[dict[str, object]]) -> pd.DataFrame:
+    """Convert raw xbbg/pdblp long-format BDH records into canonical history rows."""
+    observations: dict[tuple[object, object], dict[str, object]] = {}
+    for raw in raw_rows:
+        raw_field = str(raw.get("field", ""))
+        raw_val = raw.get("value")
+        ticker = str(raw.get("ticker", ""))
+        raw_date = str(raw.get("date", "")).split()[0].split("T")[0]
+        if not ticker or not raw_date:
+            continue
+        obs = observations.setdefault((ticker, raw_date), {})
+        obs[raw_field] = raw_val
+        if raw_field == "PX_LAST":
+            obs["close_price"] = raw_val
+            obs["value"] = raw_val
+            obs["net_position"] = raw_val
+        elif raw_field == "PX_OPEN":
+            obs["open_price"] = raw_val
+        elif raw_field == "PX_HIGH":
+            obs["high_price"] = raw_val
+        elif raw_field == "PX_LOW":
+            obs["low_price"] = raw_val
+        elif raw_field == "PX_VOLUME":
+            obs["volume"] = raw_val
+
+    rows: list[dict[str, object]] = []
+    for (symbol, trade_date), values in observations.items():
+        row: dict[str, object] = {
+            "symbol": symbol,
+            "trade_date": trade_date,
+            "open_price": values.get("open_price", values.get("PX_OPEN", pd.NA)),
+            "high_price": values.get("high_price", values.get("PX_HIGH", pd.NA)),
+            "low_price": values.get("low_price", values.get("PX_LOW", pd.NA)),
+            "close_price": values.get("close_price", values.get("PX_LAST", pd.NA)),
+            "volume": values.get("volume", values.get("PX_VOLUME", pd.NA)),
+            "value": values.get("value", values.get("PX_LAST", pd.NA)),
+            "net_position": values.get("net_position", values.get("PX_LAST", pd.NA)),
+        }
+        for k, v in values.items():
+            if k not in row:
+                row[k] = v
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
 class _LazyLegacyBloombergClient:
     """Run Bloomberg history in an installed Bloomberg-capable Python runtime.
 
@@ -189,6 +234,110 @@ class _LazyLegacyBloombergClient:
         "net_position": "PX_LAST",
     }
 
+    def _try_xbbg_inprocess(
+        self, tickers: list[str], vendor_fields: list[str], start: str, end: str
+    ) -> pd.DataFrame | None:
+        try:
+            from xbbg import blp
+            raw = blp.bdh(tickers=tickers, flds=vendor_fields, start_date=start, end_date=end)
+            if raw is None:
+                return None
+            df = raw.to_pandas() if hasattr(raw, "to_pandas") else pd.DataFrame(raw)
+            if df is None:
+                return None
+            if df.empty:
+                # Live in-process xbbg succeeded and Bloomberg legitimately returned 0 rows
+                # (e.g. weekend/holiday/pre-market delta window); do not re-query via subprocesses.
+                return pd.DataFrame()
+            df = df.copy()
+            df["date"] = df["date"].astype(str)
+            frame = _records_to_canonical_bdh_frame(df.to_dict("records"))
+            return frame if not frame.empty else pd.DataFrame()
+        except Exception:
+            return None
+
+    def _try_xbbg_subprocess(
+        self, tickers: list[str], vendor_fields: list[str], start: str, end: str
+    ) -> pd.DataFrame | None:
+        antig_py = r"C:\Users\carso\anaconda3\envs\antig\python.exe"
+        if not os.path.isfile(antig_py):
+            return None
+        script = (
+            f"import json\nfrom xbbg import blp\n"
+            f"raw = blp.bdh(tickers={tickers!r}, flds={vendor_fields!r}, start_date={start!r}, end_date={end!r})\n"
+            f"df = raw.to_pandas()\n"
+            f"if not df.empty:\n    df['date'] = df['date'].astype(str)\n"
+            f"    print(json.dumps(df.to_dict('records')))\n"
+        )
+        bridge_env = os.environ.copy()
+        bridge_env.pop("PYTHONPATH", None)
+        bridge_env.pop("PYTHONHOME", None)
+        try:
+            proc = subprocess.run(
+                [antig_py, "-c", script], capture_output=True, text=True, timeout=25,
+                env=bridge_env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            )
+            if proc.returncode == 0:
+                payload = proc.stdout.strip()
+                if not payload:
+                    return pd.DataFrame()
+                frame = _records_to_canonical_bdh_frame(json.loads(payload))
+                return frame if not frame.empty else pd.DataFrame()
+        except Exception:
+            return None
+        return None
+
+    def _legacy_pdblp_subprocess(
+        self, tickers: list[str], vendor_fields: list[str], start: str, end: str
+    ) -> pd.DataFrame:
+        runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
+        if not runtime:
+            candidate = Path.home() / "anaconda3_old" / "python.exe"
+            runtime = str(candidate) if candidate.is_file() else ""
+        if not runtime:
+            raise ProviderUnavailableError(
+                "No Bloomberg-capable Python runtime is configured. Set PIKACHU_BLOOMBERG_PYTHON."
+            )
+        payload = {"tickers": tickers, "fields": vendor_fields, "start": start, "end": end}
+        script = (
+            "import json, sys, pandas as pd, pdblp\np = json.load(sys.stdin)\n"
+            "c = pdblp.BCon(host='127.0.0.1', port=8194, timeout=10000)\ntry:\n    c.start()\n"
+            "    frames = []\n    for ticker in p['tickers']:\n        try:\n"
+            "            df = c.bdh([ticker], p['fields'], p['start'], p['end'], longdata=True)\n"
+            "            if df is not None and not df.empty: frames.append(df)\n"
+            "        except ValueError as err:\n"
+            "            raw = err.args[0] if err.args else None\n"
+            "            if isinstance(raw, list) and raw:\n"
+            "                frames.append(pd.DataFrame([{'date': str(i[0]), 'ticker': str(i[1]), "
+            "'field': str(i[2]), 'value': float(i[3])} for i in raw if len(i) == 4]))\n"
+            "    if not frames: raise RuntimeError('Bloomberg returned no history for requested symbols')\n"
+            "    f = pd.concat(frames, ignore_index=True); f['date'] = f['date'].astype(str)\n"
+            "    json.dump(f.to_dict('records'), sys.stdout)\nfinally:\n    c.stop()\n"
+        )
+        bridge_env = os.environ.copy()
+        for var in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
+            bridge_env.pop(var, None)
+        try:
+            done = subprocess.run(
+                [runtime, "-c", script], input=json.dumps(payload), text=True, capture_output=True,
+                timeout=30, check=False, env=bridge_env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ProviderUnavailableError(f"Bloomberg runtime failed: {exc}") from exc
+        if done.returncode != 0:
+            raise ProviderUnavailableError(
+                f"Bloomberg history request failed: {done.stderr.strip() or done.stdout.strip()}"
+            )
+        try:
+            raw_rows = json.loads(done.stdout)
+        except json.JSONDecodeError as exc:
+            raise ProviderResponseError("Bloomberg runtime returned malformed JSON") from exc
+        frame = _records_to_canonical_bdh_frame(raw_rows)
+        if frame.empty:
+            raise ProviderResponseError("Bloomberg response contained no observations")
+        return frame
+
     def bdh(
         self,
         tickers: list[str],
@@ -205,205 +354,23 @@ class _LazyLegacyBloombergClient:
             for field in fields
             if field not in {"symbol", "trade_date", "date", "ticker"}
         ])) or ["PX_LAST"]
-
-        # 0. Pre-flight health probe: check if Bloomberg port is listening
         if not _is_bloomberg_listening():
             raise ProviderUnavailableError("Bloomberg Desktop API is not listening on 127.0.0.1:8194")
-
-        # 1. Direct xbbg in antig Python environment
-        try:
-            antig_py = r"C:\Users\carso\anaconda3\envs\antig\python.exe"
-            if os.path.isfile(antig_py):
-                script = f"""
-import json, sys
-from xbbg import blp
-raw = blp.bdh(tickers={tickers!r}, flds={vendor_fields!r}, start_date={start!r}, end_date={end!r})
-df = raw.to_pandas()
-if not df.empty:
-    df['date'] = df['date'].astype(str)
-    print(json.dumps(df.to_dict('records')))
-"""
-                bridge_env = os.environ.copy()
-                bridge_env.pop("PYTHONPATH", None)
-                bridge_env.pop("PYTHONHOME", None)
-                proc = subprocess.run(
-                    [antig_py, "-c", script],
-                    capture_output=True,
-                    text=True,
-                    timeout=25,
-                    env=bridge_env,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-                )
-                if proc.returncode == 0 and proc.stdout.strip():
-                    raw_rows = json.loads(proc.stdout.strip())
-                    observations = {}
-                    for raw in raw_rows:
-                        raw_field = str(raw.get("field", ""))
-                        raw_val = raw.get("value")
-                        ticker = str(raw.get("ticker", ""))
-                        raw_date = str(raw.get("date", "")).split()[0].split("T")[0]
-                        key = (ticker, raw_date)
-                        obs = observations.setdefault(key, {})
-                        obs[raw_field] = raw_val
-                        if raw_field == "PX_LAST":
-                            obs["close_price"] = raw_val
-                            obs["value"] = raw_val
-                            obs["net_position"] = raw_val
-
-                        elif raw_field == "PX_VOLUME":
-                            obs["volume"] = raw_val
-                    
-                    rows = []
-                    for (symbol, trade_date), values in observations.items():
-                        rows.append({
-                            "symbol": symbol,
-                            "trade_date": trade_date,
-                            "open_price": values.get("open_price", pd.NA),
-                            "high_price": values.get("high_price", pd.NA),
-                            "low_price": values.get("low_price", pd.NA),
-                            "close_price": values.get("close_price", pd.NA),
-                            "volume": values.get("volume", 0),
-                            "value": values.get("value", pd.NA),
-                            "net_position": values.get("net_position", pd.NA),
-                        })
-                    if rows:
-                        return pd.DataFrame(rows)
-        except Exception:
-            pass
-
-        # 2. Legacy bridge fallback
-        if not _is_bloomberg_listening():
-            raise ProviderUnavailableError("Bloomberg Desktop API (bbcomm/B-Pipe) is not listening on 127.0.0.1:8194")
-        runtime = os.environ.get("PIKACHU_BLOOMBERG_PYTHON")
-        if not runtime:
-            candidate = Path.home() / "anaconda3_old" / "python.exe"
-            runtime = str(candidate) if candidate.is_file() else ""
-        if not runtime:
-            raise ProviderUnavailableError(
-                "No Bloomberg-capable Python runtime is configured. Set "
-                "PIKACHU_BLOOMBERG_PYTHON to a Python executable with pdblp/blpapi."
-            )
-
-        vendor_fields = list(dict.fromkeys([
-            self._FIELD_MAP.get(field, field)
-            for field in fields
-            if field not in {"symbol", "trade_date", "date", "ticker"}
-        ]))
-        if not vendor_fields:
-            vendor_fields = ["PX_LAST"]
-        payload = {
-            "tickers": tickers,
-            "fields": vendor_fields,
-            "start": start,
-            "end": end,
-        }
-        script = """
-import json, sys, pandas as pd
-import pdblp
-p = json.load(sys.stdin)
-c = pdblp.BCon(host='127.0.0.1', port=8194, timeout=10000)
-try:
-    c.start()
-    frames = []
-    for ticker in p['tickers']:
-        try:
-            df = c.bdh([ticker], p['fields'], p['start'], p['end'], longdata=True)
-            if df is not None and not df.empty:
-                frames.append(df)
-        except ValueError as val_err:
-            raw_data = val_err.args[0] if val_err.args else None
-            if isinstance(raw_data, list) and raw_data:
-                rows = []
-                for item in raw_data:
-                    if len(item) == 4:
-                        rows.append({'date': str(item[0]), 'ticker': str(item[1]), 'field': str(item[2]), 'value': float(item[3])})
-                if rows:
-                    frames.append(pd.DataFrame(rows))
-    if not frames:
-        raise RuntimeError('Bloomberg returned no history for requested symbols')
-    f = pd.concat(frames, ignore_index=True)
-    f['date'] = f['date'].astype(str)
-    json.dump(f.to_dict('records'), sys.stdout)
-finally:
-    c.stop()
-"""
-        try:
-            bridge_env = os.environ.copy()
-            # Do not leak the active virtual environment's interpreter paths
-            # into the independently installed Bloomberg runtime.
-            bridge_env.pop("PYTHONHOME", None)
-            bridge_env.pop("PYTHONPATH", None)
-            bridge_env.pop("VIRTUAL_ENV", None)
-            completed = subprocess.run(
-                [runtime, "-c", script], input=json.dumps(payload), text=True,
-                capture_output=True, timeout=30, check=False, env=bridge_env,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise ProviderUnavailableError(f"Bloomberg runtime failed: {exc}") from exc
-        if completed.returncode != 0:
-            raise ProviderUnavailableError(
-                f"Bloomberg history request failed: {completed.stderr.strip() or completed.stdout.strip()}"
-            )
-        try:
-            raw_rows = json.loads(completed.stdout)
-        except json.JSONDecodeError as exc:
-            raise ProviderResponseError("Bloomberg runtime returned malformed JSON") from exc
-
-        observations: dict[tuple[object, object], dict[str, object]] = {}
-        for raw in raw_rows:
-            raw_field = str(raw.get("field", ""))
-            raw_val = raw.get("value")
-            ticker = str(raw.get("ticker", ""))
-            raw_date = str(raw.get("date", "")).split()[0].split("T")[0]
-            key = (ticker, raw_date)
-            obs = observations.setdefault(key, {})
-            obs[raw_field] = raw_val
-            if raw_field == "PX_LAST":
-                obs["close_price"] = raw_val
-                obs["value"] = raw_val
-                obs["net_position"] = raw_val
-            elif raw_field == "PX_OPEN":
-                obs["open_price"] = raw_val
-            elif raw_field == "PX_HIGH":
-                obs["high_price"] = raw_val
-            elif raw_field == "PX_LOW":
-                obs["low_price"] = raw_val
-            elif raw_field == "PX_VOLUME":
-                obs["volume"] = raw_val
-
-        if not observations:
-            raise ProviderResponseError("Bloomberg response contained no observations")
-
-        # Emit raw tabular observations directly; DAO coordinator handles schema projection and key deduplication
-        rows: list[dict[str, object]] = []
-        for (symbol, trade_date), values in observations.items():
-            row = {
-                "symbol": symbol,
-                "trade_date": trade_date,
-                "open_price": values.get("open_price", values.get("PX_OPEN", pd.NA)),
-                "high_price": values.get("high_price", values.get("PX_HIGH", pd.NA)),
-                "low_price": values.get("low_price", values.get("PX_LOW", pd.NA)),
-                "close_price": values.get("close_price", values.get("PX_LAST", pd.NA)),
-                "volume": values.get("volume", values.get("PX_VOLUME", pd.NA)),
-                "value": values.get("value", values.get("PX_LAST", pd.NA)),
-                "net_position": values.get("net_position", values.get("PX_LAST", pd.NA)),
-            }
-            # Include any extra raw vendor fields verbatim
-            for k, v in values.items():
-                if k not in row:
-                    row[k] = v
-            rows.append(row)
-        return pd.DataFrame(rows)
+        for loader in (self._try_xbbg_inprocess, self._try_xbbg_subprocess):
+            frame = loader(tickers, vendor_fields, start, end)
+            if frame is not None:
+                return frame
+        return self._legacy_pdblp_subprocess(tickers, vendor_fields, start, end)
 
     def bulkref(self, ticker: str, field: str) -> pd.DataFrame:
         """Fetch one Bloomberg bulk reference field through xbbg or legacy bridge."""
         try:
             from xbbg import blp
             raw = blp.bds(tickers=ticker, flds=field)
-            df_xbbg = raw.to_pandas() if hasattr(raw, "to_pandas") else pd.DataFrame(raw)
-            if not df_xbbg.empty:
-                return df_xbbg
+            if raw is not None:
+                df_xbbg = raw.to_pandas() if hasattr(raw, "to_pandas") else pd.DataFrame(raw)
+                if isinstance(df_xbbg, pd.DataFrame):
+                    return df_xbbg
         except Exception:
             pass
 
@@ -556,6 +523,40 @@ class BloombergProvider:
                 f"bloomberg returned no tenor rates for {ticker.strip()}"
             )
         return rates
+
+    def fetch_curve_snapshots_batch(
+        self,
+        tickers: Sequence[str],
+        *,
+        field: str = "CURVE_TENOR_RATES",
+        chunk_size: int = 20,
+    ) -> dict[str, dict[str, float]]:
+        """Batch-fetch multiple YCSW curve snapshots via in-process xbbg ``bds``."""
+        clean = list(dict.fromkeys(str(t).strip() for t in tickers if str(t).strip()))
+        if not clean or not _is_bloomberg_listening():
+            return {}
+        try:
+            from xbbg import blp
+        except Exception:
+            return {}
+        results: dict[str, dict[str, float]] = {}
+        step = max(1, int(chunk_size))
+        for idx in range(0, len(clean), step):
+            chunk = clean[idx : idx + step]
+            try:
+                raw = blp.bds(tickers=chunk, flds=field)
+                df = raw.to_pandas() if hasattr(raw, "to_pandas") else (
+                    raw.to_native().to_pandas() if hasattr(raw, "to_native") else pd.DataFrame(raw)
+                )
+            except Exception:
+                continue
+            if not isinstance(df, pd.DataFrame) or df.empty or "ticker" not in df.columns:
+                continue
+            for tkr, grp in df.groupby("ticker"):
+                rates = parse_curve_snapshot_response(grp)
+                if rates:
+                    results[str(tkr).strip()] = rates
+        return results
 
     def fetch_tenors_snapshot(
         self,

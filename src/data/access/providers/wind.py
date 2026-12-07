@@ -85,9 +85,19 @@ class WindProvider:
             "SPX Index": "SPX.GI",
             "NKY Index": "N225.GI",
             "HSI Index": "HSI.HI",
+            "HSCEI Index": "HSCEI.HI",
+            "HSTECH Index": "HSTECH.HI",
             "SHCOMP Index": "000001.SH",
             "000300 Index": "000300.SH",
             "SHSZ300 Index": "000300.SH",
+            "510300 CH Equity": "510300.SH",
+            "510050 CH Equity": "510050.SH",
+            "510500 CH Equity": "510500.SH",
+            "159919 CH Equity": "159919.SZ",
+            ".SCSBA Index": "S0057526",
+            "CNRR007 Index": "M0066350",
+            "HKSCSH.WI": "M0017126",
+            "SHSCNC.WI": "S2707371",
             "KOSPI Index": "KS11.GI",
             "TWSE Index": "TWII.TW",
             "AS51 Index": "AS51.GI",
@@ -119,6 +129,12 @@ class WindProvider:
             "ILS Curncy": "USDILS.FX",
         }
         copied_map = dict(default_map)
+        try:
+            from ..china_macro_ingest import CHINA_WIND_EDB_SYMBOL_MAP
+            for _alias, _edb_code in CHINA_WIND_EDB_SYMBOL_MAP.items():
+                copied_map.setdefault(_alias, _edb_code)
+        except Exception:
+            pass
         if instrument_map is not None:
             copied_map.update(instrument_map)
             
@@ -165,7 +181,7 @@ class WindProvider:
 
         if "symbol" in response.columns:
             reverse_symbol_map = dict(zip(vendor_symbols, request.symbols))
-            response["symbol"] = response["symbol"].map(reverse_symbol_map)
+            response["symbol"] = response["symbol"].map(reverse_symbol_map).fillna(response["symbol"])
 
         return ProviderBatch(
             request_id=uuid.uuid4().hex,

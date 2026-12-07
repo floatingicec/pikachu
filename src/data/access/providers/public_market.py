@@ -4,6 +4,8 @@ import io
 import json
 import logging
 import subprocess
+import threading
+import time
 from typing import Mapping
 import urllib.parse
 import uuid
@@ -18,6 +20,47 @@ from src.data.access.providers.base import (
 )
 
 logger = logging.getLogger(__name__)
+
+# curl exit codes representing DNS, connect, timeout, TLS handshake/peer-cert, or network failures.
+# TLS verification stays strictly enabled (never pass -k/--insecure); instead fast-fail with a cooldown.
+_TRANSIENT_CURL_EXIT_CODES = frozenset({6, 7, 28, 35, 56, 60})
+_HOST_COOLDOWN_SECONDS = 300.0
+_HOST_COOLDOWN_LOCK = threading.Lock()
+_HOST_UNAVAILABLE_UNTIL: dict[str, float] = {}
+
+
+def _is_host_in_cooldown(host_key: str) -> bool:
+    now = time.monotonic()
+    with _HOST_COOLDOWN_LOCK:
+        until = _HOST_UNAVAILABLE_UNTIL.get(host_key, 0.0)
+        if until > now:
+            return True
+        if host_key in _HOST_UNAVAILABLE_UNTIL:
+            _HOST_UNAVAILABLE_UNTIL.pop(host_key, None)
+        return False
+
+
+def _mark_host_unavailable(host_key: str, reason: str, cooldown_seconds: float = _HOST_COOLDOWN_SECONDS) -> None:
+    now = time.monotonic()
+    should_warn = False
+    with _HOST_COOLDOWN_LOCK:
+        prev = _HOST_UNAVAILABLE_UNTIL.get(host_key, 0.0)
+        if prev <= now:
+            should_warn = True
+        _HOST_UNAVAILABLE_UNTIL[host_key] = now + max(1.0, float(cooldown_seconds))
+    if should_warn:
+        logger.warning(
+            'Public market host %s unavailable (%s); skipping requests for %.0fs.',
+            host_key,
+            reason,
+            cooldown_seconds,
+        )
+
+
+def _reset_host_cooldowns() -> None:
+    """Clear negative-cache cooldowns (primarily for tests)."""
+    with _HOST_COOLDOWN_LOCK:
+        _HOST_UNAVAILABLE_UNTIL.clear()
 
 FRED_TICKER_MAP = {
     'US10Y CURNCY': 'DGS10',
@@ -158,6 +201,9 @@ YAHOO_TICKER_MAP = {
 
 def _fetch_cftc_cot_series(contract_code: str, metric: str, start_str: str, end_str: str) -> pd.DataFrame:
     """Fetch weekly CFTC Commitment of Traders series from CFTC Socrata API and forward-fill to business days."""
+    if _is_host_in_cooldown('cftc'):
+        logger.debug('Skipping CFTC COT fetch %s/%s during host cooldown', contract_code, metric)
+        return pd.DataFrame()
     try:
         start_dt = pd.Timestamp(start_str)
         end_dt = pd.Timestamp(end_str)
@@ -174,10 +220,11 @@ def _fetch_cftc_cot_series(contract_code: str, metric: str, start_str: str, end_
             "&$limit=2000"
         )
         proc = subprocess.run(
-            ['curl.exe', '-s', '--max-time', '15', url],
+            ['curl.exe', '-sS', '--connect-timeout', '3', '--max-time', '6', url],
             capture_output=True,
             text=True,
             check=True,
+            timeout=8,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
         )
         if not proc.stdout:
@@ -215,19 +262,32 @@ def _fetch_cftc_cot_series(contract_code: str, metric: str, start_str: str, end_
             'date_str': [d.strftime('%Y-%m-%d') for d in aligned.index],
             'value': aligned.values.astype(float),
         })
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode in _TRANSIENT_CURL_EXIT_CODES:
+            _mark_host_unavailable('cftc', f'curl exit {exc.returncode}')
+        else:
+            logger.warning('Failed to fetch CFTC COT series %s/%s: %s', contract_code, metric, exc)
+        return pd.DataFrame()
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        _mark_host_unavailable('cftc', str(exc))
+        return pd.DataFrame()
     except Exception as exc:
         logger.warning('Failed to fetch CFTC COT series %s/%s: %s', contract_code, metric, exc)
         return pd.DataFrame()
 
 
 def _fetch_fred_csv(fred_id: str) -> pd.DataFrame:
+    if _is_host_in_cooldown('fred'):
+        logger.debug('Skipping FRED fetch %s during host cooldown', fred_id)
+        return pd.DataFrame()
     url = f'https://fred.stlouisfed.org/graph/fredgraph.csv?id={fred_id}'
     try:
         proc = subprocess.run(
-            ['curl.exe', '-s', '--max-time', '15', url],
+            ['curl.exe', '-sS', '--connect-timeout', '3', '--max-time', '6', url],
             capture_output=True,
             text=True,
             check=True,
+            timeout=8,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
         )
         content = proc.stdout
@@ -242,22 +302,38 @@ def _fetch_fred_csv(fred_id: str) -> pd.DataFrame:
         df['value'] = pd.to_numeric(df['value'], errors='coerce')
         df = df.dropna().reset_index(drop=True)
         return df
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode in _TRANSIENT_CURL_EXIT_CODES:
+            _mark_host_unavailable('fred', f'curl exit {exc.returncode}')
+        else:
+            logger.warning('Failed to fetch FRED series %s: %s', fred_id, exc)
+        return pd.DataFrame()
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        _mark_host_unavailable('fred', str(exc))
+        return pd.DataFrame()
     except Exception as exc:
         logger.warning('Failed to fetch FRED series %s: %s', fred_id, exc)
         return pd.DataFrame()
 
 def _fetch_yahoo_chart(symbol_yf: str, start: object = None, end: object = None) -> pd.DataFrame:
+    if _is_host_in_cooldown('yahoo'):
+        logger.debug('Skipping Yahoo chart fetch %s during host cooldown', symbol_yf)
+        return pd.DataFrame()
     symbol_enc = urllib.parse.quote(symbol_yf)
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol_enc}?interval=1d&range=3mo"
 
     try:
         proc = subprocess.run(
-            ['curl.exe', '-s', '-A', 'Mozilla/5.0', '--max-time', '3', url],
+            ['curl.exe', '-sS', '-A', 'Mozilla/5.0', '--connect-timeout', '2', '--max-time', '3', url],
             capture_output=True,
             text=True,
             check=False,
+            timeout=5,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
         )
+        if proc.returncode in _TRANSIENT_CURL_EXIT_CODES:
+            _mark_host_unavailable('yahoo', f'curl exit {proc.returncode}')
+            return pd.DataFrame()
         if not proc.stdout:
             return pd.DataFrame()
         data = json.loads(proc.stdout)
@@ -285,6 +361,9 @@ def _fetch_yahoo_chart(symbol_yf: str, start: object = None, end: object = None)
                     'volume': float(v or 1000.0),
                 })
         return pd.DataFrame(rows)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        _mark_host_unavailable('yahoo', str(exc))
+        return pd.DataFrame()
     except Exception as exc:
         logger.warning('Failed to fetch Yahoo chart for %s: %s', symbol_yf, exc)
         return pd.DataFrame()

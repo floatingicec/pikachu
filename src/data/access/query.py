@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from concurrent.futures import Executor, Future, ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from threading import Event, Lock, RLock
-from typing import Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 import uuid
 
 import pandas as pd
@@ -22,11 +22,22 @@ from .storage import (
     RawStore,
     SnapshotStore,
 )
-from .types import DataInvalidError, DataUnavailableError, DataStatus, DataLineage, DataResult, DataWarning, RefreshJobResult
+from .storage.snapshots import SnapshotConflictError
+from .types import AccessPolicy, DataStatus, DataLineage, DataResult, DataWarning, RefreshJobResult
+from .units import UnitRegistry, detect_frame_unit_shifts, get_default_unit_registry
 
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _last_business_day(ref: date) -> date:
+    """Return the most recent weekday <= ref."""
+    if ref.weekday() == 5:
+        return ref - timedelta(days=1)
+    if ref.weekday() == 6:
+        return ref - timedelta(days=2)
+    return ref
 
 
 @dataclass
@@ -53,6 +64,13 @@ class _Flight:
                 return False
             self._publication_claimed = True
             return True
+
+
+@dataclass
+class _EnsureFlight:
+    done: Event = field(default_factory=Event)
+    result: DataResult[pd.DataFrame] | None = None
+    error: Exception | None = None
 
 
 @dataclass
@@ -83,6 +101,7 @@ class QueryCoordinator:
         max_refresh_workers: int = 4,
         before_publish: Callable[[], None] | None = None,
         curve_snapshot_refresh: Callable[[RefreshRequest], RefreshJobResult] | None = None,
+        unit_registry: UnitRegistry | None = None,
     ) -> None:
         if not isinstance(registry, DatasetRegistry):
             raise TypeError("registry must be a DatasetRegistry")
@@ -113,8 +132,10 @@ class QueryCoordinator:
         self._wait_timeout = float(wait_timeout_seconds)
         self._before_publish = before_publish
         self._curve_snapshot_refresh = curve_snapshot_refresh
+        self._unit_registry = unit_registry
         self._lock = RLock()
         self._flights: dict[tuple[object, ...], _Flight] = {}
+        self._ensure_flights: dict[tuple[object, ...], _EnsureFlight] = {}
         self._breakers: dict[tuple[str, str], _Breaker] = {}
 
     def history(self, request: HistoryRequest) -> DataResult[pd.DataFrame]:
@@ -217,6 +238,398 @@ class QueryCoordinator:
                     if self._flights.get(key) is flight:
                         self._flights.pop(key, None)
 
+    def symbol_availability(
+        self,
+        symbols: Sequence[str],
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        as_of: date | None = None,
+        dataset_id: str = "market.daily_prices",
+    ) -> dict[str, dict[str, Any]]:
+        """Inspect canonical store coverage & recency per symbol before provider calls."""
+        clean_syms = list(dict.fromkeys(str(s).strip() for s in symbols if str(s).strip()))
+        target_end = _last_business_day(as_of or end or self._now().date())
+        req_end = end or target_end
+        cov_fn = getattr(self._canonical_store, "symbol_coverage", None)
+        cov = (
+            cov_fn(clean_syms, start=None, end=end, dataset_id=dataset_id)
+            if callable(cov_fn)
+            else {}
+        )
+        target_start: date | None = None
+        if start is not None:
+            cur_s = start
+            while cur_s.weekday() >= 5:
+                cur_s += timedelta(days=1)
+            target_start = cur_s
+
+        out: dict[str, dict[str, Any]] = {}
+        for sym in clean_syms:
+            info = cov.get(sym, {"available": False, "row_count": 0, "min_date": None, "max_date": None})
+            row_count = int(info.get("row_count", 0) or 0)
+            min_dt = info.get("min_date")
+            max_dt = info.get("max_date")
+            if row_count == 0 or max_dt is None:
+                status = "missing"
+                delta_start = start or (target_end - timedelta(days=30))
+                delta_end = req_end
+            else:
+                head_missing = bool(target_start is not None and (min_dt is None or min_dt > target_start))
+                tail_missing = bool(max_dt < target_end)
+                if not head_missing and not tail_missing:
+                    status = "fresh"
+                    delta_start = None
+                    delta_end = None
+                elif head_missing and tail_missing:
+                    status = "stale"
+                    delta_start = start
+                    delta_end = req_end
+                elif head_missing:
+                    status = "stale"
+                    delta_start = start
+                    delta_end = (min_dt - timedelta(days=1)) if min_dt is not None else req_end
+                else:
+                    status = "stale"
+                    next_dt = max_dt + timedelta(days=1)
+                    delta_start = max(start, next_dt) if start else next_dt
+                    delta_end = req_end
+            out[sym] = {
+                "available": row_count > 0,
+                "row_count": row_count,
+                "min_date": min_dt,
+                "max_date": max_dt,
+                "status": status,
+                "delta_start": delta_start,
+                "delta_end": delta_end,
+                "target_end": target_end,
+                "target_start": target_start,
+            }
+        return out
+
+    def ensure_history(
+        self,
+        request: HistoryRequest,
+        *,
+        allow_ingest: bool = True,
+        force_refresh: bool = False,
+        fresh_as_of: date | None = None,
+    ) -> DataResult[pd.DataFrame]:
+        """Serve canonical DB data first and ingest ONLY missing/stale symbols from providers."""
+        if not isinstance(request, HistoryRequest):
+            raise TypeError("request must be a HistoryRequest")
+        contract = self._registry.for_history(request)
+        if request.policy == AccessPolicy.BACKTEST or request.snapshot_id is not None or request.knowledge_cutoff is not None:
+            return self._snapshot_history(request, contract)
+        key = (
+            contract.dataset_id, tuple(request.symbols), request.start, request.end,
+            tuple(request.fields), allow_ingest, force_refresh, fresh_as_of,
+        )
+        with self._lock:
+            existing_flight = self._ensure_flights.get(key)
+            if existing_flight is None:
+                flight = _EnsureFlight()
+                self._ensure_flights[key] = flight
+                is_leader = True
+            else:
+                flight = existing_flight
+                is_leader = False
+        if not is_leader:
+            flight.done.wait(timeout=self._wait_timeout)
+            if flight.error is not None:
+                raise flight.error
+            if flight.result is not None:
+                return flight.result
+            return self._execute_ensure_history(request, contract, allow_ingest, force_refresh, fresh_as_of)
+        try:
+            flight.result = self._execute_ensure_history(
+                request, contract, allow_ingest, force_refresh, fresh_as_of
+            )
+            return flight.result
+        except Exception as exc:
+            flight.error = exc
+            raise
+        finally:
+            flight.done.set()
+            with self._lock:
+                if self._ensure_flights.get(key) is flight:
+                    self._ensure_flights.pop(key, None)
+
+    def _execute_ensure_history(
+        self,
+        request: HistoryRequest,
+        contract: DatasetContract,
+        allow_ingest: bool,
+        force_refresh: bool,
+        fresh_as_of: date | None,
+    ) -> DataResult[pd.DataFrame]:
+        correlation_id = uuid.uuid4().hex
+        now = self._now()
+        avail = self.symbol_availability(
+            request.symbols, start=request.start, end=request.end,
+            as_of=fresh_as_of or request.end, dataset_id=contract.dataset_id,
+        )
+        has_db_rows = any(avail[s]["available"] for s in request.symbols)
+        existing_ver = None if (force_refresh or not has_db_rows) else self._safe_read_canonical(request)
+        missing_syms = [s for s in request.symbols if force_refresh or avail[s]["status"] == "missing"]
+        stale_syms = [s for s in request.symbols if not force_refresh and avail[s]["status"] == "stale"]
+        ingested_frames: list[pd.DataFrame] = []
+        providers_used: list[str] = []
+        warnings: list[DataWarning] = []
+        if allow_ingest and (missing_syms or stale_syms):
+            self._ingest_missing_and_stale(
+                missing_syms, stale_syms, avail, request, contract, correlation_id,
+                ingested_frames, providers_used, warnings,
+                prior_frame=(existing_ver.frame if existing_ver is not None else None),
+            )
+        merged = self._merge_canonical_and_ingested(existing_ver, ingested_frames)
+        return self._build_ensure_result(
+            merged, request, avail, providers_used, warnings, existing_ver, now, correlation_id
+        )
+
+    @staticmethod
+    def _bucket_stale_symbols(
+        valid_stale: list[str],
+        avail: dict[str, dict[str, Any]],
+        request_start: date,
+    ) -> list[tuple[tuple[str, ...], date, date]]:
+        """Group stale symbols by gap width so long-gap outliers don't amplify short-gap fetches."""
+        buckets: dict[str, list[str]] = {"short": [], "medium": [], "long": []}
+        for sym in valid_stale:
+            gap_days = (avail[sym]["delta_end"] - avail[sym]["delta_start"]).days
+            if gap_days <= 7:
+                buckets["short"].append(sym)
+            elif gap_days <= 60:
+                buckets["medium"].append(sym)
+            else:
+                buckets["long"].append(sym)
+        grouped: list[tuple[tuple[str, ...], date, date]] = []
+        for syms in buckets.values():
+            if not syms:
+                continue
+            d_start = max(request_start, min(avail[s]["delta_start"] for s in syms))
+            d_end = max(avail[s]["delta_end"] for s in syms)
+            grouped.append((tuple(syms), d_start, d_end))
+        return grouped
+
+    def _safe_read_canonical(self, request: HistoryRequest) -> CanonicalVersion | None:
+        try:
+            return self._canonical_store.read_history(request)
+        except Exception:
+            return None
+
+    def _ingest_missing_and_stale(
+        self,
+        missing_syms: list[str],
+        stale_syms: list[str],
+        avail: dict[str, dict[str, Any]],
+        request: HistoryRequest,
+        contract: DatasetContract,
+        correlation_id: str,
+        ingested_frames: list[pd.DataFrame],
+        providers_used: list[str],
+        warnings: list[DataWarning],
+        prior_frame: pd.DataFrame | None = None,
+    ) -> None:
+        if missing_syms:
+            frame, prov, w_list = self._ingest_delta_batch(
+                tuple(missing_syms), request.start, request.end, request, contract, correlation_id,
+                prior_frame=prior_frame,
+            )
+            warnings.extend(w_list)
+            if frame is not None and not frame.empty:
+                ingested_frames.append(frame)
+                if prov and prov not in providers_used:
+                    providers_used.append(prov)
+        valid_stale = [s for s in stale_syms if avail[s]["delta_start"] is not None and avail[s]["delta_start"] <= avail[s]["delta_end"]]
+        for syms_batch, d_start, d_end in self._bucket_stale_symbols(valid_stale, avail, request.start):
+            frame, prov, w_list = self._ingest_delta_batch(
+                syms_batch, d_start, d_end, request, contract, correlation_id,
+                prior_frame=prior_frame,
+            )
+            warnings.extend(w_list)
+            if frame is not None and not frame.empty:
+                ingested_frames.append(frame)
+                if prov and prov not in providers_used:
+                    providers_used.append(prov)
+
+    def _ingest_delta_batch(
+        self,
+        symbols: tuple[str, ...],
+        start_dt: date,
+        end_dt: date,
+        base_request: HistoryRequest,
+        contract: DatasetContract,
+        correlation_id: str,
+        prior_frame: pd.DataFrame | None = None,
+    ) -> tuple[pd.DataFrame | None, str | None, list[DataWarning]]:
+        if not symbols or start_dt > end_dt:
+            return None, None, []
+        delta_req = replace(
+            base_request, symbols=symbols, start=start_dt, end=end_dt, fields=contract.canonical_fields
+        )
+        warnings: list[DataWarning] = []
+        started_at = self._now()
+        for pos, prov_name in enumerate(contract.provider_priority):
+            provider = self._providers.get(prov_name)
+            if provider is None or self._breaker_open(prov_name, "fetch_history", started_at, dataset_id=contract.dataset_id):
+                continue
+            if hasattr(provider, "health") and callable(provider.health):
+                try:
+                    if not getattr(provider.health(), "available", True):
+                        continue
+                except Exception:
+                    continue
+            try:
+                batch = provider.fetch_history(delta_req)
+            except Exception as exc:
+                self._breaker_failure(prov_name, "fetch_history", self._now(), dataset_id=contract.dataset_id)
+                code = "PRIMARY_REFRESH_FAILED" if pos == 0 else "PROVIDER_REFRESH_FAILED"
+                warnings.append(DataWarning(code=code, message=f"{prov_name}: {exc}", severity="warning"))
+                continue
+            self._breaker_success(prov_name, "fetch_history", dataset_id=contract.dataset_id)
+            canonical = _normalize_history(batch, contract, unit_registry=self._unit_registry)
+            if canonical.empty or "symbol" not in canonical.columns:
+                continue
+            if prior_frame is not None and not prior_frame.empty:
+                shift_hits = detect_frame_unit_shifts(prior_frame, canonical)
+                if shift_hits:
+                    bad_syms = {hit.series_key for hit in shift_hits}
+                    for hit in shift_hits:
+                        warnings.append(
+                            DataWarning(
+                                code="UNIT_SHIFT_SUSPECTED",
+                                message=f"{prov_name}: {hit.message}",
+                                severity="critical",
+                                details={
+                                    "provider": prov_name,
+                                    "symbol": hit.series_key,
+                                    "field": hit.field,
+                                    "ratio": hit.ratio,
+                                    "suspected_factor": hit.suspected_factor,
+                                },
+                            )
+                        )
+                        self._record_issue(
+                            contract, "UNIT_SHIFT_SUSPECTED", "critical",
+                            f"{prov_name}: {hit.message}", delta_req, correlation_id,
+                        )
+                    canonical = canonical.loc[~canonical["symbol"].astype(str).isin(bad_syms)].copy()
+                    if canonical.empty:
+                        continue
+            present_syms = tuple(sorted(set(canonical["symbol"].dropna().astype(str))))
+            if not present_syms:
+                continue
+            report = self._quality.validate(
+                canonical, contract, self._calendar(delta_req, contract),
+                requested_symbols=present_syms, correlation_id=correlation_id,
+            )
+            if report.status is DataStatus.INVALID:
+                warnings.extend(_issue_warnings(report))
+                continue
+            warnings.extend(self._try_publish_delta(batch, delta_req, canonical, report, contract, prov_name))
+            return canonical, prov_name, warnings
+        return None, None, warnings
+
+    def _try_publish_delta(
+        self,
+        batch: ProviderBatch,
+        delta_req: HistoryRequest,
+        canonical: pd.DataFrame,
+        report: ValidationReport,
+        contract: DatasetContract,
+        prov_name: str,
+    ) -> list[DataWarning]:
+        warnings: list[DataWarning] = []
+        try:
+            receipt = self._raw_store.write_batch(batch)
+            canonical_batch = CanonicalBatch(
+                request=delta_req, frame=canonical, source=batch.provider,
+                contract_version=contract.version, provider_timestamp=batch.provider_timestamp,
+                available_at=batch.provider_timestamp or batch.received_at, ingested_at=self._now(),
+                quality_status=report.status, coverage=report.coverage,
+                raw_uri=str(receipt.path), content_hash=receipt.content_hash,
+                dataset_id=contract.dataset_id,
+            )
+            self._canonical_store.publish_version(canonical_batch)
+        except Exception as exc:
+            warnings.append(
+                DataWarning(code="CANONICAL_PUBLISH_FAILED", message=f"{prov_name}: {exc}", severity="warning")
+            )
+        return warnings
+
+    @staticmethod
+    def _merge_canonical_and_ingested(
+        existing_ver: CanonicalVersion | None,
+        ingested_frames: list[pd.DataFrame],
+    ) -> pd.DataFrame:
+        parts: list[pd.DataFrame] = []
+        if existing_ver is not None and getattr(existing_ver, "frame", None) is not None and not existing_ver.frame.empty:
+            parts.append(existing_ver.frame)
+        parts.extend(f for f in ingested_frames if f is not None and not f.empty)
+        if not parts:
+            return pd.DataFrame()
+        if len(parts) == 1:
+            merged = parts[0].copy()
+        else:
+            all_cols = list(dict.fromkeys(col for frame in parts for col in frame.columns))
+            non_empty_parts = [
+                cleaned
+                for frame in parts
+                if not (cleaned := frame.dropna(axis=1, how="all")).empty
+            ]
+            if not non_empty_parts:
+                return pd.DataFrame(columns=all_cols)
+            merged = pd.concat(non_empty_parts, ignore_index=True).reindex(columns=all_cols)
+        if {"symbol", "trade_date"}.issubset(merged.columns):
+            merged["trade_date"] = pd.to_datetime(merged["trade_date"], errors="coerce")
+            merged = merged.dropna(subset=["symbol", "trade_date"])
+            merged = merged.drop_duplicates(subset=["symbol", "trade_date"], keep="last")
+        return merged
+
+    def _build_ensure_result(
+        self,
+        merged: pd.DataFrame,
+        request: HistoryRequest,
+        avail: dict[str, dict[str, Any]],
+        providers_used: list[str],
+        warnings: list[DataWarning],
+        existing_ver: CanonicalVersion | None,
+        now: datetime,
+        correlation_id: str,
+    ) -> DataResult[pd.DataFrame]:
+        wide = _public_history(merged, request) if not merged.empty else _public_history(pd.DataFrame(columns=("symbol", "trade_date")), request)
+        present_cols = {
+            (c[0] if isinstance(c, tuple) else c)
+            for c in wide.columns
+            if not wide[c].dropna().empty
+        }
+        missing = tuple(s for s in request.symbols if s not in present_cols)
+        coverage = len(present_cols & set(request.symbols)) / max(1, len(request.symbols))
+        has_db_hit = any(avail[s]["available"] for s in request.symbols if s in present_cols)
+        if not present_cols:
+            status = DataStatus.UNAVAILABLE
+            source = None
+        elif missing or any(w.severity in {"warning", "critical"} for w in warnings):
+            status = DataStatus.DEGRADED
+            source = self._format_hybrid_source(has_db_hit, providers_used)
+        else:
+            status = DataStatus.VALID
+            source = self._format_hybrid_source(has_db_hit, providers_used)
+        as_of = existing_ver.provider_timestamp or existing_ver.available_at if existing_ver is not None else now
+        return DataResult(
+            data=wide if present_cols else None, status=status, source=source, as_of=as_of,
+            retrieved_at=now, coverage=coverage, missing=missing, warnings=tuple(warnings),
+            dataset_id=request.dataset_id, correlation_id=correlation_id,
+        )
+
+    @staticmethod
+    def _format_hybrid_source(has_db_hit: bool, providers_used: list[str]) -> str:
+        if not providers_used:
+            return "canonical_db"
+        prov_str = "+".join(providers_used)
+        return f"canonical_db+{prov_str}" if has_db_hit else prov_str
+
     def refresh(self, request: RefreshRequest) -> RefreshJobResult:
         """Run a governed on-demand refresh and return an auditable job result."""
         if not isinstance(request, RefreshRequest):
@@ -234,7 +647,18 @@ class QueryCoordinator:
                     message="No governed curve snapshot refresh service is configured.",
                 )
             return self._curve_snapshot_refresh(request)
-        supported_datasets = {'market.daily_prices', 'macro.indicators', 'pricing.swaption_vol_cube', 'curves.ir_curves', 'bonds.issuance.calendar', 'commodity.futures_curves', 'positioning.cot', 'fx.carry_analysis', 'analytics.fx_carry.history', 'macro.cb_meeting_dates', 'equity.korea.flows', 'pikachu_v2.ir_curves', 'pikachu_v2.fx_forwards', 'pikachu_v2.daily_prices', 'pikachu_v2.fx_carry_analysis', 'macro_data.macro_scores'}
+        supported_datasets = {
+            'market.daily_prices', 'macro.indicators', 'pricing.swaption_vol_cube',
+            'curves.ir_curves', 'bonds.issuance.calendar', 'commodity.futures_curves',
+            'positioning.cot', 'fx.carry_analysis', 'analytics.fx_carry.history',
+            'macro.cb_meeting_dates', 'equity.korea.flows',
+            'macro.china.property', 'macro.china.fiscal', 'macro.china.provincial_fiscal',
+            'free.fred', 'free.ken_french', 'free.sec_edgar', 'free.shiller',
+            'free.us_treasury', 'free.kaggle', 'free.crypto', 'free.finra',
+            'free.cftc_cot',
+            'pikachu_v2.ir_curves', 'pikachu_v2.fx_forwards', 'pikachu_v2.daily_prices',
+            'pikachu_v2.fx_carry_analysis', 'macro_data.macro_scores',
+        }
         if request.dataset_id not in supported_datasets:
             return RefreshJobResult(
                 job_id=job_id,
@@ -246,10 +670,86 @@ class QueryCoordinator:
                     f"No refresh contract is registered for {request.dataset_id}."
                 ),
             )
+        if request.dataset_id in {
+            "macro.china.property",
+            "macro.china.fiscal",
+            "macro.china.provincial_fiscal",
+        }:
+            try:
+                from .china_macro_ingest import dispatch_china_macro_refresh
+
+                engine = getattr(self._canonical_store, "engine", None)
+                if engine is None:
+                    return RefreshJobResult(
+                        job_id=job_id,
+                        dataset_id=request.dataset_id,
+                        status="FAILED",
+                        started_at=started_at,
+                        completed_at=self._now(),
+                        message="Canonical SQL engine is not configured for China macro refresh.",
+                    )
+                return dispatch_china_macro_refresh(
+                    request.dataset_id,
+                    engine,
+                    symbols=request.symbols or None,
+                    raw_root=getattr(self._raw_store, "root", None),
+                )
+            except Exception as exc:
+                return RefreshJobResult(
+                    job_id=job_id,
+                    dataset_id=request.dataset_id,
+                    status="FAILED",
+                    started_at=started_at,
+                    completed_at=self._now(),
+                    message=f"Failed to refresh {request.dataset_id}: {exc}",
+                )
+        if request.dataset_id.startswith("free."):
+            try:
+                from .free_sources import dispatch_free_source_refresh
+
+                engine = getattr(self._canonical_store, "engine", None)
+                if engine is None:
+                    return RefreshJobResult(
+                        job_id=job_id,
+                        dataset_id=request.dataset_id,
+                        status="FAILED",
+                        started_at=started_at,
+                        completed_at=self._now(),
+                        message="Canonical SQL engine is not configured for free data source refresh.",
+                    )
+                return dispatch_free_source_refresh(
+                    request.dataset_id,
+                    engine,
+                    symbols=request.symbols or None,
+                    raw_root=getattr(self._raw_store, "root", None),
+                )
+            except Exception as exc:
+                return RefreshJobResult(
+                    job_id=job_id,
+                    dataset_id=request.dataset_id,
+                    status="FAILED",
+                    started_at=started_at,
+                    completed_at=self._now(),
+                    message=f"Failed to refresh {request.dataset_id}: {exc}",
+                )
         if request.dataset_id == "equity.korea.flows":
             try:
                 from src.data.korea_flows.sync import sync_korea_flows
                 sync_res = sync_korea_flows(force=request.force)
+                sync_status = str(sync_res.get("status", "SUCCESS")).upper()
+                if sync_status in {"UNAVAILABLE", "FAILED", "ERROR"}:
+                    return RefreshJobResult(
+                        job_id=job_id,
+                        dataset_id=request.dataset_id,
+                        status=sync_status,
+                        started_at=started_at,
+                        completed_at=self._now(),
+                        records_updated=0,
+                        message=str(
+                            sync_res.get("message")
+                            or f"Korea flows synchronization returned {sync_status}."
+                        ),
+                    )
                 return RefreshJobResult(
                     job_id=job_id,
                     dataset_id=request.dataset_id,
@@ -467,7 +967,31 @@ class QueryCoordinator:
                         prior_warnings=tuple(warnings), correlation_id=correlation_id,
                     )
                 receipt = self._raw_store.write_batch(batch)
-                canonical = _normalize_history(batch, contract)
+                canonical = _normalize_history(batch, contract, unit_registry=self._unit_registry)
+                if fallback is not None and getattr(fallback, "frame", None) is not None and not fallback.frame.empty:
+                    shift_hits = detect_frame_unit_shifts(fallback.frame, canonical)
+                    if shift_hits:
+                        for hit in shift_hits:
+                            w_msg = f"{provider_name}: {hit.message}"
+                            warnings.append(
+                                DataWarning(
+                                    code="UNIT_SHIFT_SUSPECTED",
+                                    message=w_msg,
+                                    severity="critical",
+                                    details={
+                                        "provider": provider_name,
+                                        "symbol": hit.series_key,
+                                        "field": hit.field,
+                                        "ratio": hit.ratio,
+                                        "suspected_factor": hit.suspected_factor,
+                                    },
+                                )
+                            )
+                            self._record_issue(
+                                contract, "UNIT_SHIFT_SUSPECTED", "critical",
+                                w_msg, request, correlation_id,
+                            )
+                        continue
                 report = self._quality.validate(
                     canonical,
                     contract,
@@ -633,8 +1157,24 @@ class QueryCoordinator:
                                  correlation_id,
                                  now,
                             )
-                        manifest = self._snapshot_store.create(canonical)
-                        request = replace(request, snapshot_id=manifest.snapshot_id)
+                        try:
+                            manifest = self._snapshot_store.create(canonical)
+                            request = replace(request, snapshot_id=manifest.snapshot_id)
+                        except SnapshotConflictError:
+                            report = self._validate_version(canonical, request, contract, correlation_id)
+                            if report.status is DataStatus.INVALID:
+                                return self._snapshot_failure(
+                                    request,
+                                    contract,
+                                    "SNAPSHOT_INVALID",
+                                    "canonical snapshot failed validation",
+                                    correlation_id,
+                                    now,
+                                )
+                            return _project_result(
+                                self._version_result(canonical, request, now, report),
+                                request,
+                            )
                 except Exception:
                     pass
         if request.snapshot_id is None:
@@ -954,8 +1494,14 @@ class QueryCoordinator:
         )
 
 
-def _normalize_history(batch: ProviderBatch, contract: DatasetContract) -> pd.DataFrame:
+def _normalize_history(
+    batch: ProviderBatch,
+    contract: DatasetContract,
+    *,
+    unit_registry: UnitRegistry | None = None,
+) -> pd.DataFrame:
     """DAO Coordinator: Unconditionally normalize any provider output into canonical contract schema."""
+    registry = unit_registry if unit_registry is not None else get_default_unit_registry()
     frame = batch.frame.copy(deep=True)
 
     # Path 1: Frame already contains tabular symbol & trade_date columns
@@ -998,7 +1544,14 @@ def _normalize_history(batch: ProviderBatch, contract: DatasetContract) -> pd.Da
         for c in cols:
             if c not in frame.columns:
                 frame[c] = pd.NA
-        return frame.loc[:, cols].copy()
+        out_p1 = frame.loc[:, cols].copy()
+        out_p1, _ = registry.normalize_frame(
+            out_p1,
+            provider=batch.provider,
+            symbol_map=batch.symbol_map,
+            value_columns=contract.canonical_fields,
+        )
+        return out_p1
 
     # Path 2: Frame is a wide matrix indexed by date
     dates = pd.to_datetime(frame.index, errors="coerce")
@@ -1023,11 +1576,19 @@ def _normalize_history(batch: ProviderBatch, contract: DatasetContract) -> pd.Da
                     row["price"] = next(iter(values.values()))
                 rows.append(row)
             else:
-                for field in fields:
-                    row = {"symbol": symbol, "trade_date": trade_date, "field": field}
+                # Consolidate multi-field wide OHLCV payloads into a single canonical row
+                # per (symbol, trade_date) instead of emitting N identical duplicate rows.
+                if len(fields) > 1 and set(fields).issubset(set(contract.canonical_fields)):
+                    row = {"symbol": symbol, "trade_date": trade_date, "field": "OHLC"}
                     row.update({name: pd.NA for name in contract.canonical_fields})
                     row.update(values)
                     rows.append(row)
+                else:
+                    for field in fields:
+                        row = {"symbol": symbol, "trade_date": trade_date, "field": field}
+                        row.update({name: pd.NA for name in contract.canonical_fields})
+                        row.update(values)
+                        rows.append(row)
 
     df_out = pd.DataFrame(rows)
     key_cols = [k for k in contract.natural_key if k in df_out.columns]
@@ -1037,7 +1598,14 @@ def _normalize_history(batch: ProviderBatch, contract: DatasetContract) -> pd.Da
     for col in target_cols:
         if col not in df_out.columns:
             df_out[col] = pd.NA
-    return df_out.loc[:, target_cols]
+    out_p2 = df_out.loc[:, target_cols]
+    out_p2, _ = registry.normalize_frame(
+        out_p2,
+        provider=batch.provider,
+        symbol_map=batch.symbol_map,
+        value_columns=contract.canonical_fields,
+    )
+    return out_p2
 
 
 def _provider_value(

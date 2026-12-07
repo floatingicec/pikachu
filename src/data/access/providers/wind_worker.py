@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import date
 import json
 import logging
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -15,6 +17,7 @@ from .base import ProviderResponseError, ProviderTimeoutError, ProviderUnavailab
 
 
 logger = logging.getLogger("wind_provider_worker")
+_EDB_CODE_RE = re.compile(r"^[MSG]\d{6,}$", re.IGNORECASE)
 
 
 class WindWorkerClient:
@@ -81,6 +84,19 @@ class WindWorkerClient:
             raise ProviderResponseError("wind worker returned a non-object response")
         return payload
 
+    def health(self) -> dict[str, object]:
+        """Probe live Wind Terminal connection inside the isolated worker subprocess."""
+        try:
+            today = date.today()
+            payload = self.call("health", "health", today, today, "")
+            ok = payload.get("available") is True and payload.get("ErrorCode") == 0
+            return {
+                "available": ok,
+                "reason": "connected" if ok else str(payload.get("error") or f"ErrorCode={payload.get('ErrorCode')}"),
+            }
+        except Exception as exc:
+            return {"available": False, "reason": str(exc)}
+
     def _fetch_direct_windpy(
         self,
         symbols: tuple[str, ...],
@@ -121,18 +137,21 @@ class WindWorkerClient:
             start_s = start.strftime("%Y-%m-%d") if hasattr(start, "strftime") else str(start)
             end_s = end.strftime("%Y-%m-%d") if hasattr(end, "strftime") else str(end)
             
+            canon_row_field = "OHLC" if len(fields) > 1 else (fields[0] if fields else "close_price")
             rows = []
             for symbol in symbols:
-                res = w.wsd(symbol, field_text, start_s, end_s, "")
-                if res is None or getattr(res, "ErrorCode", -1) != 0:
+                is_edb = bool(_EDB_CODE_RE.fullmatch(str(symbol).strip()))
+                res = w.edb(symbol, start_s, end_s) if is_edb else w.wsd(symbol, field_text, start_s, end_s, "")
+                ec = getattr(res, "ErrorCode", -1)
+                if res is None or type(ec) is not int or ec != 0:
                     continue
                 times = [str(t)[:10] for t in (res.Times or [])]
-                fields_list = list(res.Fields or [])
                 data = list(res.Data or [])
+                fields_list = ["CLOSE"] if is_edb else list(res.Fields or [])
                 for j, date_str in enumerate(times):
-                    obs = {"symbol": symbol, "trade_date": date_str}
+                    obs = {"symbol": symbol, "trade_date": date_str, "field": canon_row_field}
                     for i, wfield in enumerate(fields_list):
-                        canon = reverse_map.get(wfield, wfield.lower())
+                        canon = reverse_map.get(str(wfield).upper(), str(wfield).lower())
                         val = data[i][j] if i < len(data) and j < len(data[i]) else None
                         obs[canon] = val if val is not None and pd.notna(val) else pd.NA
                     for f in fields:
@@ -178,16 +197,18 @@ class WindWorkerClient:
             "VOLUME": "volume",
         }
 
+        canon_row_field = "OHLC" if len(fields) > 1 else (fields[0] if fields else "close_price")
         rows: list[dict[str, object]] = []
 
         for symbol in symbols:
-            payload = self.call("wsd", symbol, start, end, fields=field_text)
+            is_edb = bool(_EDB_CODE_RE.fullmatch(str(symbol).strip()))
+            payload = self.call("edb" if is_edb else "wsd", symbol, start, end, fields=field_text)
             if payload.get("ErrorCode") != 0 or "Times" not in payload or "Data" not in payload:
                 raise ProviderResponseError(
                     f"wind returned an unusable response for {symbol}"
                 )
             times = payload.get("Times") or []
-            fields_list = payload.get("Fields") or []
+            fields_list = ["CLOSE"] if is_edb else (payload.get("Fields") or [])
             data = payload.get("Data") or []
 
             if not times:
@@ -195,16 +216,19 @@ class WindWorkerClient:
 
             for j, t in enumerate(times):
                 date_str = str(t)[:10]
-                observation = {
+                observation: dict[str, object] = {
                     "symbol": symbol,
                     "trade_date": date_str,
+                    "field": canon_row_field,
                 }
                 for i, wfield in enumerate(fields_list):
-                    canonical_field = reverse_map.get(wfield, wfield.lower())
+                    canonical_field = reverse_map.get(str(wfield).upper(), str(wfield).lower())
                     val = data[i][j] if i < len(data) and j < len(data[i]) else None
                     observation[canonical_field] = val if val is not None and pd.notna(val) else pd.NA
-
                 for f in fields:
-                    rows.append({**observation, "field": f})
+                    if f not in observation:
+                        observation[f] = pd.NA
+
+                rows.append(observation)
                     
         return pd.DataFrame(rows)
