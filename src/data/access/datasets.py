@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Callable, Mapping, Protocol
 
 from sqlalchemy import text
@@ -419,6 +419,111 @@ _DATASET_QUERIES = {
         FROM kcs_customs_trade_flash
         ORDER BY report_date
     """,
+    "macro.china.property.history": """
+        SELECT indicator_code, metric_name, category, tier, frequency,
+               report_date, metric_value, unit, raw_value, raw_unit,
+               scale_factor, vendor_ticker, source, dataset_version
+        FROM china_property_data
+        WHERE (:indicator_code IS NULL OR indicator_code = :indicator_code)
+          AND (:category IS NULL OR category = :category)
+          AND (:tier IS NULL OR tier = :tier)
+          AND (:frequency IS NULL OR frequency = :frequency)
+          AND (:start_date IS NULL OR report_date >= :start_date)
+          AND (:end_date IS NULL OR report_date <= :end_date)
+        ORDER BY report_date, indicator_code
+        LIMIT :limit
+    """,
+    "macro.china.property.latest": """
+        WITH ranked AS (
+            SELECT indicator_code, metric_name, category, tier, frequency,
+                   report_date, metric_value, unit, raw_value, raw_unit,
+                   scale_factor, vendor_ticker, source, dataset_version,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY indicator_code ORDER BY report_date DESC
+                   ) AS rn
+            FROM china_property_data
+            WHERE (:category IS NULL OR category = :category)
+              AND (:frequency IS NULL OR frequency = :frequency)
+              AND (:tier IS NULL OR tier = :tier)
+        )
+        SELECT indicator_code, metric_name, category, tier, frequency,
+               report_date, metric_value, unit, raw_value, raw_unit,
+               scale_factor, vendor_ticker, source, dataset_version
+        FROM ranked
+        WHERE rn = 1
+        ORDER BY category, indicator_code
+    """,
+    "macro.china.fiscal.history": """
+        SELECT indicator_code, metric_name, govt_level, account_type, period_type,
+               report_date, metric_value, unit, raw_value, raw_unit,
+               scale_factor, vendor_ticker, source, dataset_version
+        FROM china_fiscal_data
+        WHERE (:indicator_code IS NULL OR indicator_code = :indicator_code)
+          AND (:govt_level IS NULL OR govt_level = :govt_level)
+          AND (:account_type IS NULL OR account_type = :account_type)
+          AND (:period_type IS NULL OR period_type = :period_type)
+          AND (:start_date IS NULL OR report_date >= :start_date)
+          AND (:end_date IS NULL OR report_date <= :end_date)
+        ORDER BY report_date, indicator_code
+        LIMIT :limit
+    """,
+    "macro.china.fiscal.latest": """
+        WITH ranked AS (
+            SELECT indicator_code, metric_name, govt_level, account_type, period_type,
+                   report_date, metric_value, unit, raw_value, raw_unit,
+                   scale_factor, vendor_ticker, source, dataset_version,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY indicator_code ORDER BY report_date DESC
+                   ) AS rn
+            FROM china_fiscal_data
+            WHERE (:govt_level IS NULL OR govt_level = :govt_level)
+              AND (:account_type IS NULL OR account_type = :account_type)
+              AND (:period_type IS NULL OR period_type = :period_type)
+        )
+        SELECT indicator_code, metric_name, govt_level, account_type, period_type,
+               report_date, metric_value, unit, raw_value, raw_unit,
+               scale_factor, vendor_ticker, source, dataset_version
+        FROM ranked
+        WHERE rn = 1
+        ORDER BY govt_level, account_type, indicator_code
+    """,
+    "macro.china.provincial_fiscal.history": """
+        SELECT province_code, province_name, region, metric_code, metric_name,
+               frequency, period_type, report_date, metric_value, unit,
+               raw_value, raw_unit, scale_factor, vendor_ticker, source,
+               dataset_version
+        FROM china_provincial_fiscal
+        WHERE (:province_code IS NULL OR province_code = :province_code)
+          AND (:region IS NULL OR region = :region)
+          AND (:metric_code IS NULL OR metric_code = :metric_code)
+          AND (:frequency IS NULL OR frequency = :frequency)
+          AND (:start_date IS NULL OR report_date >= :start_date)
+          AND (:end_date IS NULL OR report_date <= :end_date)
+        ORDER BY report_date, province_code, metric_code
+        LIMIT :limit
+    """,
+    "macro.china.provincial_fiscal.latest": """
+        WITH ranked AS (
+            SELECT province_code, province_name, region, metric_code, metric_name,
+                   frequency, period_type, report_date, metric_value, unit,
+                   raw_value, raw_unit, scale_factor, vendor_ticker, source,
+                   dataset_version,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY province_code, metric_code ORDER BY report_date DESC
+                   ) AS rn
+            FROM china_provincial_fiscal
+            WHERE (:metric_code IS NULL OR metric_code = :metric_code)
+              AND (:region IS NULL OR region = :region)
+              AND (:frequency IS NULL OR frequency = :frequency)
+        )
+        SELECT province_code, province_name, region, metric_code, metric_name,
+               frequency, period_type, report_date, metric_value, unit,
+               raw_value, raw_unit, scale_factor, vendor_ticker, source,
+               dataset_version
+        FROM ranked
+        WHERE rn = 1
+        ORDER BY metric_code, metric_value DESC
+    """,
 }
 
 
@@ -478,7 +583,7 @@ class SQLDatasetRepository:
             params["portfolio_id"] = _required_filter(request, "portfolio_id")
         elif request.dataset_id == "macro.indicators.history":
             params["country_code"] = _required_filter(request, "country_code")
-            params["start_date"] = _required_filter(request, "start_date")
+            params["start_date"] = request.filters.get("start_date") or date(2000, 1, 1)
         elif request.dataset_id == "rates.ois.history":
             params["ccy"] = _required_filter(request, "ccy")
             params["start_date"] = _required_filter(request, "start_date")
@@ -537,6 +642,42 @@ class SQLDatasetRepository:
             params["start_date"] = request.filters.get("start_date")
             params["end_date"] = request.filters.get("end_date")
             params["limit"] = _bounded_limit(request.filters.get("limit", 5_000))
+        elif request.dataset_id == "macro.china.property.history":
+            params["indicator_code"] = request.filters.get("indicator_code")
+            params["category"] = request.filters.get("category")
+            params["tier"] = request.filters.get("tier")
+            params["frequency"] = request.filters.get("frequency")
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 10_000), max_limit=100_000)
+        elif request.dataset_id == "macro.china.property.latest":
+            params["category"] = request.filters.get("category")
+            params["frequency"] = request.filters.get("frequency")
+            params["tier"] = request.filters.get("tier")
+        elif request.dataset_id == "macro.china.fiscal.history":
+            params["indicator_code"] = request.filters.get("indicator_code")
+            params["govt_level"] = request.filters.get("govt_level")
+            params["account_type"] = request.filters.get("account_type")
+            params["period_type"] = request.filters.get("period_type")
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 10_000), max_limit=50_000)
+        elif request.dataset_id == "macro.china.fiscal.latest":
+            params["govt_level"] = request.filters.get("govt_level")
+            params["account_type"] = request.filters.get("account_type")
+            params["period_type"] = request.filters.get("period_type")
+        elif request.dataset_id == "macro.china.provincial_fiscal.history":
+            params["province_code"] = request.filters.get("province_code")
+            params["region"] = request.filters.get("region")
+            params["metric_code"] = request.filters.get("metric_code")
+            params["frequency"] = request.filters.get("frequency")
+            params["start_date"] = request.filters.get("start_date")
+            params["end_date"] = request.filters.get("end_date")
+            params["limit"] = _bounded_limit(request.filters.get("limit", 10_000), max_limit=50_000)
+        elif request.dataset_id == "macro.china.provincial_fiscal.latest":
+            params["metric_code"] = request.filters.get("metric_code")
+            params["region"] = request.filters.get("region")
+            params["frequency"] = request.filters.get("frequency")
         elif request.dataset_id in (
             "equity.korea.flows", "equity.korea.retail", "equity.korea.seibro",
             "bop.korea.current_account", "bop.korea.nps_flows",
@@ -670,13 +811,13 @@ class DatasetService:
         return self._repository.publish_bfix_snapshot(request)
 
 
-def _bounded_limit(value: object) -> int:
+def _bounded_limit(value: object, *, max_limit: int = 10_000) -> int:
     try:
         numeric = int(value)
     except (TypeError, ValueError) as exc:
         raise ValueError("limit must be an integer") from exc
-    if not 1 <= numeric <= 10_000:
-        raise ValueError("limit must be between 1 and 10,000")
+    if not 1 <= numeric <= max_limit:
+        raise ValueError(f"limit must be between 1 and {max_limit:,}")
     return numeric
 
 
@@ -704,7 +845,7 @@ def _read_result(
     # Compute financial as_of and freshness_seconds if time-series data contains date/trade_date
     as_of = retrieved_at
     freshness_seconds = None
-    date_col = next((col for col in ("trade_date", "date", "as_of_date", "val_date") if col in frame.columns), None)
+    date_col = next((col for col in ("trade_date", "report_date", "date", "as_of_date", "val_date") if col in frame.columns), None)
     if date_col:
         try:
             import pandas as _pd

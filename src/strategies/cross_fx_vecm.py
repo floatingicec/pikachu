@@ -141,51 +141,68 @@ class CrossFXCointegration:
             **joh,
         }
 
+    def _is_window_cointegrated(self, y_win: np.ndarray, x_win: np.ndarray) -> bool:
+        """Evaluate Engle-Granger cointegration and OU half-life on a trailing window."""
+        if len(y_win) < 30 or np.std(x_win) <= 1e-12 or np.std(y_win) <= 1e-12:
+            return False
+        try:
+            _, eg_pvalue, _ = coint(y_win, x_win)
+            ols = sm.OLS(y_win, sm.add_constant(x_win)).fit()
+            resid = y_win - (float(ols.params[0]) + float(ols.params[1]) * x_win)
+            hl = estimate_ou_half_life(pd.Series(resid))
+            return bool(
+                float(eg_pvalue) <= self.pvalue_threshold
+                and self.min_half_life <= hl <= self.max_half_life
+            )
+        except Exception:
+            return False
+
     def generate_signal(
         self,
         df_prices: pd.DataFrame,
         leg1: str = "USDKRW",
         leg2: str = "USDTWD",
     ) -> pd.DataFrame:
-        """Generate no-lookahead rolling OLS/VECM z-score mean-reversion signals."""
+        """Generate strictly causal rolling OLS/VECM z-score mean-reversion signals."""
         spread = pd.Series(np.nan, index=df_prices.index, dtype=float)
         hedge_ratios = pd.Series(np.nan, index=df_prices.index, dtype=float)
-
+        is_coint = pd.Series(
+            not self.require_cointegration, index=df_prices.index, dtype=bool
+        )
         y_all = pd.to_numeric(df_prices[leg1], errors="coerce")
         x_all = pd.to_numeric(df_prices[leg2], errors="coerce")
+        last_coint = False
 
         for i in range(self.window, len(df_prices)):
             y_win = y_all.iloc[i - self.window : i].to_numpy(dtype=float)
             x_win = x_all.iloc[i - self.window : i].to_numpy(dtype=float)
             if np.isnan(y_win).any() or np.isnan(x_win).any() or np.std(x_win) <= 1e-12:
+                last_coint = False
                 continue
             model = sm.OLS(y_win, sm.add_constant(x_win)).fit()
             alpha_0, beta_1 = float(model.params[0]), float(model.params[1])
             hedge_ratios.iloc[i] = beta_1
             spread.iloc[i] = float(y_all.iloc[i]) - (alpha_0 + beta_1 * float(x_all.iloc[i]))
+            if self.require_cointegration:
+                if (i - self.window) % 5 == 0:
+                    last_coint = self._is_window_cointegrated(y_win, x_win)
+                is_coint.iloc[i] = last_coint
 
-        roll_mean = spread.rolling(self.window, min_periods=max(10, self.window // 3)).mean()
-        roll_std = spread.rolling(self.window, min_periods=max(10, self.window // 3)).std().replace(0.0, np.nan)
+        min_p = max(10, self.window // 3)
+        roll_mean = spread.rolling(self.window, min_periods=min_p).mean()
+        roll_std = spread.rolling(self.window, min_periods=min_p).std().replace(0.0, np.nan)
         spread_z = (spread - roll_mean) / roll_std
-
-        coint_ok = True
-        if self.require_cointegration:
-            diag = self.analyze_pair(df_prices, leg1=leg1, leg2=leg2)
-            coint_ok = bool(diag["is_cointegrated"])
-
+        raw_pos = np.select(
+            [spread_z > self.z_threshold, spread_z < -self.z_threshold],
+            [-1, 1],
+            default=0,
+        )
         signal = pd.DataFrame(index=df_prices.index)
         signal["spread"] = spread
         signal["spread_z"] = spread_z
         signal["hedge_ratio"] = hedge_ratios
-        signal["is_cointegrated"] = coint_ok
-        if coint_ok:
-            signal["target_position"] = np.select(
-                [spread_z > self.z_threshold, spread_z < -self.z_threshold],
-                [-1, 1],
-                default=0,
-            )
-        else:
-            signal["target_position"] = 0
+        signal["is_cointegrated"] = is_coint
+        signal["target_position"] = np.where(is_coint.to_numpy(dtype=bool), raw_pos, 0)
         return signal
 
 

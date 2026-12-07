@@ -24,7 +24,7 @@ warnings.filterwarnings('ignore')
 logging.basicConfig(level=logging.INFO, format='%(asctime)s | %(levelname)-8s | %(message)s')
 logger = logging.getLogger(__name__)
 
-WIND_AVAILABLE = False  # Set to False to bypass Wind EDB timeouts in environment without Wind terminal
+WIND_AVAILABLE = os.environ.get("PIKACHU_WIND_ENABLED", "1").strip().lower() not in {"0", "false", "no"}
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -77,13 +77,26 @@ def _insert_country(country_code: str, name: str, currency: str = None,
             logger.info("  Added country: %s (%s)", country_code, name)
 
 
-def upsert_table(df: pd.DataFrame, table: str, dtype: Optional[dict] = None):
-    """Write DataFrame to SQL (DELETE + INSERT in batches of 500)."""
+def upsert_table(
+    df: pd.DataFrame,
+    table: str,
+    dtype: Optional[dict] = None,
+    *,
+    scope_col: Optional[str] = None,
+):
+    """Write DataFrame to SQL (scoped DELETE when ``scope_col`` is given + batched INSERT)."""
     if df.empty:
         logger.warning("No data to write for %s", table)
         return
     with ENGINE.begin() as conn:
-        conn.execute(text(f"DELETE FROM {table}"))
+        if scope_col and scope_col in df.columns:
+            vals = sorted({str(v) for v in df[scope_col].dropna().unique()})
+            if vals:
+                ph = ", ".join(f":sv_{i}" for i in range(len(vals)))
+                params = {f"sv_{i}": v for i, v in enumerate(vals)}
+                conn.execute(text(f"DELETE FROM {table} WHERE {scope_col} IN ({ph})"), params)
+        else:
+            conn.execute(text(f"DELETE FROM {table}"))
         chunk_size = 500
         for i in range(0, len(df), chunk_size):
             chunk = df.iloc[i:i + chunk_size]
@@ -96,19 +109,21 @@ def query_daily_prices(tickers: list, field: str = 'close_price') -> pd.DataFram
     """Fetch multiple tickers from daily_prices, return pivot: date-indexed, columns=tickers."""
     if not tickers:
         return pd.DataFrame()
-    placeholders = ','.join([repr(t) for t in tickers])
-    sql = f"""
+    ph = ", ".join(f":t_{i}" for i in range(len(tickers)))
+    params = {f"t_{i}": str(t) for i, t in enumerate(tickers)}
+    sql = text(f"""
     SELECT trade_date, symbol, {field}
     FROM daily_prices
-    WHERE symbol IN ({placeholders})
+    WHERE symbol IN ({ph})
       AND {field} IS NOT NULL
-      AND field = 'OHLC'
-    ORDER BY trade_date
-    """
-    df = pd.read_sql(sql, ENGINE)
+      AND field IN ('close_price', 'OHLC', 'value')
+    ORDER BY trade_date, id
+    """)
+    with ENGINE.connect() as conn:
+        df = pd.read_sql(sql, conn, params=params)
     if df.empty:
         return pd.DataFrame()
-    pivot = df.pivot_table(index='trade_date', columns='symbol', values=field, aggfunc='first')
+    pivot = df.pivot_table(index='trade_date', columns='symbol', values=field, aggfunc='last')
     pivot.index = pd.to_datetime(pivot.index)
     return pivot.sort_index()
 
@@ -215,7 +230,7 @@ def populate_ir_curves():
     if not df.empty:
         df = df.drop_duplicates(subset=['ccy', 'curve_date', 'tenor'])
         df = df.sort_values(['ccy', 'tenor', 'curve_date']).reset_index(drop=True)
-        upsert_table(df, 'ir_curves')
+        upsert_table(df, 'ir_curves', scope_col='ccy')
     else:
         logger.warning("No ir_curves data at all")
     return df
@@ -267,7 +282,7 @@ def populate_ir_swaps():
     if not df.empty:
         df = df.drop_duplicates(subset=['ccy', 'tenor', 'quote_date'])
         df = df.sort_values(['ccy', 'tenor', 'quote_date']).reset_index(drop=True)
-        upsert_table(df, 'ir_swaps')
+        upsert_table(df, 'ir_swaps', scope_col='ccy')
     else:
         logger.warning("No ir_swaps data at all")
     return df
@@ -446,13 +461,10 @@ def populate_fx_carry():
                 detailed_fwd_pts = fwd_lookup.get((pair_name, quote_dt))
 
                 if detailed_fwd_pts is not None and detailed_fwd_pts != 0:
-                    # Derive carry_bps from detailed forward points
-                    # carry = (fwd_pts / spot) * 10000  (annualised to bps)
+                    # Derive carry_bps strictly from real forward points (no flat 5% synthetic fallback)
                     carry_bps = (detailed_fwd_pts / spot_val) * 10000
                 else:
-                    # Fallback to simple model: flat 5% annual
-                    simple_fwd = spot_val * (1 + 0.05 * td / 365)
-                    carry_bps = ((simple_fwd - spot_val) / spot_val) * 10000
+                    continue
 
                 # Simple model forward points (for basis computation)
                 simple_fwd_val = spot_val * (1 + 0.05 * td / 365)
@@ -525,13 +537,15 @@ def populate_macro_data():
     _insert_country('CN', 'China', currency='CNY', region='Asia')
     _insert_country('US', 'United States', currency='USD', region='North America')
 
+    from src.data.macro_data_fetcher import resolve_publication_lag_days
+
     wind_edb_cn = {
         'M0001385': ('CN_M2_YOY_PCT', 'M2 YoY%'),
         'M0000167': ('CN_IP_YOY_PCT', 'Industrial Production YoY%'),
         'M0000168': ('CN_RETAIL_YOY_PCT', 'Retail Sales YoY%'),
         'M0000166': ('CN_FAI_YTD_YOY_PCT', 'Fixed Asset Investment YTD YoY%'),
         'M5567158': ('CN_GDP_YOY_PCT', 'GDP YoY%'),
-        'M0001228': ('CN_CPI_EX_FOOD_YOY', 'CPI ex Food & Energy YoY'),
+        'M0001228': ('CN_PPI_RM_YOY', 'Industrial Purchasing Price (PPIRM YoY%)'),
     }
 
     now = datetime.now()
@@ -542,6 +556,7 @@ def populate_macro_data():
             df = fetch_via_wind_edb(ticker, days=365 * 5)
             if not df.empty:
                 series = df['value']
+                lag_days = resolve_publication_lag_days('WIND', indicator_code)
                 count = 0
                 for dt_idx in series.index:
                     raw_val = series.loc[dt_idx]
@@ -551,9 +566,14 @@ def populate_macro_data():
                     if abs(sf) > 100:
                         logger.debug("  %s: skipping outlier %.2f at %s", ticker, sf, dt_idx)
                         continue
+                    obs_d = dt_idx.date() if hasattr(dt_idx, 'date') else pd.to_datetime(dt_idx).date()
+                    rel_d = obs_d + timedelta(days=lag_days)
                     rows.append({
                         'country_code': 'CN',
-                        'report_date': dt_idx.date() if hasattr(dt_idx, 'date') else dt_idx,
+                        'report_date': obs_d,
+                        'observation_date': obs_d,
+                        'release_date': rel_d,
+                        'available_at': datetime.combine(rel_d, datetime.min.time()),
                         'angle': 'actual',
                         'indicator_code': indicator_code,
                         'metric_name': metric_name,
@@ -570,7 +590,7 @@ def populate_macro_data():
     if not df.empty:
         df = df.drop_duplicates(subset=['country_code', 'report_date', 'indicator_code', 'angle'])
         df = df.sort_values(['country_code', 'indicator_code', 'report_date']).reset_index(drop=True)
-        upsert_table(df, 'macro_data')
+        upsert_table(df, 'macro_data', scope_col='indicator_code')
     else:
         logger.warning("No macro_data from Wind EDB")
     return df

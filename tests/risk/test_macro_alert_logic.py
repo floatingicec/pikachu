@@ -12,10 +12,10 @@ def test_check_alert_thresholds():
     assert alert['is_alert'] is True
     assert "Extreme Contractionary" in alert['message']
 
-    # Test velocity (change > 0.5)
+    # Test velocity (change >= 0.5)
     alert = check_alert_thresholds(current_z=0.8, previous_z=0.2)
     assert alert['is_alert'] is True
-    assert "Rapid Velocity" in alert['message']
+    assert "1M Z velocity shock" in alert['message']
 
     # Test no alert
     alert = check_alert_thresholds(current_z=0.5, previous_z=0.4)
@@ -24,7 +24,7 @@ def test_check_alert_thresholds():
 def test_get_regime_playbook():
     playbook = get_regime_playbook(regime="Contractionary / Risk-Off", dominant_pillar="Volatility")
     assert "Long USD" in playbook
-    assert "Long Duration" in playbook
-    
+    assert "Long US 10Y Duration" in playbook
+
     playbook_exp = get_regime_playbook(regime="Expansionary / Risk-On", dominant_pillar="Chinese Macro")
-    assert "Long Base Metals" in playbook_exp
+    assert "Long Copper (HG1)" in playbook_exp

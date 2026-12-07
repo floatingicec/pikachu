@@ -171,13 +171,21 @@ def classify_regime(current_slope: float, prev_slope: float,
         return NORMAL
 
 
-def classify_cycle_phase(regime: str, s2s10: float, s2s10_percentile: float,
-                          y2_percentile: float) -> str:
-    """Classify macro cycle phase from yield curve shape and levels."""
+def classify_cycle_phase(
+    regime: str,
+    s2s10: float,
+    s2s10_percentile: float,
+    y2_percentile: float,
+    slope_chg: float = 0.0,
+    y2_chg: float = 0.0,
+) -> str:
+    """Classify macro cycle phase from yield curve shape, levels, and recent move."""
+    if regime == INVERTED and s2s10 < 0 and slope_chg > 0.05 and y2_chg <= 0.0:
+        # Bull-steepening from inversion = recession / contraction onset
+        return CYCLE_CONTRACTION
     if regime in (BEAR_FLATTENER, INVERTED) and y2_percentile > 0.7:
         return CYCLE_PEAK
     elif regime == BULL_STEEPER and s2s10 < 0:
-        # Steepening from inversion = recession/contraction
         return CYCLE_CONTRACTION
     elif regime == BULL_STEEPER and s2s10 > 0 and y2_percentile < 0.3:
         return CYCLE_TROUGH
@@ -236,8 +244,15 @@ def get_current_regime(ccy: str) -> Optional[CycleRegimeSnapshot]:
         latest['s2s10'], prev['s2s10'],
         latest['y2'], prev['y2'],
     )
+    slope_chg = float(latest['s2s10'] - prev['s2s10'])
+    y2_chg = float(latest['y2'] - prev['y2'])
     cycle_phase = classify_cycle_phase(
-        regime, latest['s2s10'], s2s10_pct, y2_pct,
+        regime,
+        latest['s2s10'],
+        s2s10_pct,
+        y2_pct,
+        slope_chg=slope_chg,
+        y2_chg=y2_chg,
     )
 
     return CycleRegimeSnapshot(

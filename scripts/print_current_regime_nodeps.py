@@ -114,9 +114,11 @@ def analyze():
         for code, d, val in rows:
             if val is None: continue
             ind_data.setdefault(code, []).append((d, float(val)))
-        indicators = ["CN_CPI_EX_FOOD_YOY", "CN_M2_YOY_PCT", "CN_IP_YOY_PCT",
-                      "CN_RETAIL_YOY_PCT", "CN_FAI_YTD_YOY_PCT", "CN_GDP_YOY_PCT"]
-        labels_map = {"CN_CPI_EX_FOOD_YOY": "CPI ex Food",
+        indicators = ["CN_CORE_CPI_YOY", "CN_PPI_RM_YOY", "CN_M2_YOY_PCT",
+                      "CN_IP_YOY_PCT", "CN_RETAIL_YOY_PCT",
+                      "CN_FAI_YTD_YOY_PCT", "CN_GDP_YOY_PCT"]
+        labels_map = {"CN_CORE_CPI_YOY": "Core CPI",
+                      "CN_PPI_RM_YOY": "PPIRM",
                       "CN_M2_YOY_PCT": "M2", "CN_IP_YOY_PCT": "IP",
                       "CN_RETAIL_YOY_PCT": "Retail", "CN_FAI_YTD_YOY_PCT": "FAI",
                       "CN_GDP_YOY_PCT": "GDP"}

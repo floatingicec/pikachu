@@ -82,16 +82,20 @@ def test_cycle_map_country_options_include_major_regions():
 
 
 def test_get_cycle_map_data_passes_country_context_to_builder(monkeypatch):
+    from src.analytics.engines import macro_monitor_engine as mme
+
     captured = {}
 
-    def fake_build(fci_df, regime_df, ff_df=None, country_code="US"):
+    def fake_build(fci_df, regime_df, ff_df=None, country_code="US", country_market_df=None):
         captured["country_code"] = country_code
         return {"summary": pd.DataFrame({"Cycle": ["Business Cycle"]}), "history": pd.DataFrame({"Business Cycle": [0.0]})}
 
+    MacroMonitorEngine._cached_cycle.clear()
     monkeypatch.setattr(MacroMonitorEngine, "get_fci_data", lambda lookback_days: pd.DataFrame({"FCI": [0.0]}))
     monkeypatch.setattr(MacroMonitorEngine, "get_regime_probabilities", lambda lookback_days: pd.DataFrame({"Dominant_Regime": ["Expansion"]}))
     monkeypatch.setattr(MacroMonitorEngine, "fetch_fed_funds_futures", lambda: pd.DataFrame())
-    monkeypatch.setattr(MacroMonitorEngine, "build_cycle_map", fake_build)
+    monkeypatch.setattr(mme, "_load_close_history", lambda *a, **k: pd.DataFrame())
+    monkeypatch.setattr(MacroMonitorEngine, "build_cycle_map", staticmethod(fake_build))
 
     MacroMonitorEngine.get_cycle_map_data(365, country_code="CN")
 
@@ -147,13 +151,23 @@ def test_macro_monitor_cycle_map_tab_renders_charts_and_table(monkeypatch):
     )
     history = pd.DataFrame({"Credit Cycle": [-0.8, -1.2]}, index=idx)
     monkeypatch.setattr(
-        macro_monitor_tab.MacroMonitorEngine,
-        "get_cycle_map_data",
+        macro_monitor_tab,
+        "cached_get_cycle_map_data",
         lambda lookback_days=365, country_code="US": {"summary": summary, "history": history},
     )
 
     content = macro_monitor_tab.render_macro_monitor_content("tab-cycle-map", "US")
-    tables = [child for child in content.children if isinstance(child, dash_table.DataTable)]
+    tables = []
+    stack = [content]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dash_table.DataTable):
+            tables.append(node)
+        children = getattr(node, "children", None)
+        if isinstance(children, (list, tuple)):
+            stack.extend(children)
+        elif children is not None and not isinstance(children, (str, bytes)):
+            stack.append(children)
 
     assert "Howard Marks-Style Cycle Map" in content.children[0].children
     assert len(tables) == 1

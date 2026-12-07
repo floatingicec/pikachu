@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
 
 import numpy as np
@@ -51,19 +51,51 @@ FRED_API_KEY = ""  # Set via env var FRED_API_KEY if available
 # =============================================================================
 
 WB_COUNTRY_CODES = {
+    # Asia (13, incl. JP)
     "CN": "CHN",  # China
     "KR": "KOR",  # South Korea
-    "US": "USA",  # United States
     "SG": "SGP",  # Singapore
     "TH": "THA",  # Thailand
+    "JP": "JPN",  # Japan
+    "AU": "AUS",  # Australia
+    "NZ": "NZL",  # New Zealand
+    "IN": "IND",  # India
+    "ID": "IDN",  # Indonesia
+    "MY": "MYS",  # Malaysia
+    "PH": "PHL",  # Philippines
+    "VN": "VNM",  # Vietnam
+    "TW": "TWN",  # Taiwan
+    # Other G7 (6)
+    "US": "USA",  # United States
+    "GB": "GBR",  # United Kingdom
+    "DE": "DEU",  # Germany
+    "FR": "FRA",  # France
+    "IT": "ITA",  # Italy
+    "CA": "CAN",  # Canada
 }
 
 IMF_COUNTRY_CODES = {
+    # Asia (13, incl. JP)
     "CN": "CHN",
     "KR": "KOR",
-    "US": "USA",
     "SG": "SGP",
     "TH": "THA",
+    "JP": "JPN",
+    "AU": "AUS",
+    "NZ": "NZL",
+    "IN": "IND",
+    "ID": "IDN",
+    "MY": "MYS",
+    "PH": "PHL",
+    "VN": "VNM",
+    "TW": "TWN",
+    # Other G7 (6)
+    "US": "USA",
+    "GB": "GBR",
+    "DE": "DEU",
+    "FR": "FRA",
+    "IT": "ITA",
+    "CA": "CAN",
 }
 
 
@@ -77,23 +109,21 @@ WB_INDICATORS = {
     "CA": {
         "CA_GDP": "BN.CAB.XOKA.GD.ZS",  # Current account balance (% of GDP)
         "RES_TOTAL": "FI.RES.TOTL.CD",  # Total reserves (includes gold)
-        "RES_M": "FI.RES.XGLD.CD",  # Total reserves minus gold
+        "RES_M": "FI.RES.TOTL.MO",  # Total reserves in months of imports
+        "RES_EX_GOLD": "FI.RES.XGLD.CD",  # Total reserves minus gold (current US$)
         "CA_BAL": "BN.CAB.XOKA.CD",  # Current account balance (BoP, current US$)
     },
-    # Inflation
+    # Inflation (strictly exact indicators — no CPI-for-PPI substitution)
     "CPI": {
         "CPI_Y": "FP.CPI.TOTL.ZG",  # Inflation, consumer prices (annual %)
-        "PPI_Y": "FP.CPI.TOTL.ZG",  # PPI (use CPI as proxy)
     },
     # Growth
     "GROWTH": {
         "NGDP_R_K": "NY.GDP.MKTP.KD.ZG",  # GDP growth (annual %)
         "IND_R_K": "NV.IND.TOTL.KD.ZG",  # Industry (including construction), growth (annual %)
     },
-    # Financial Condition
-    "FCI": {
-        "CS_BPS": "BM.KLT.DINV.CD.WD",  # FDI flows (proxy)
-    },
+    # Financial Condition (no World Bank credit-spread proxy; source via Bloomberg/FRED)
+    "FCI": {},
     # Government Finance Statistics
     "GFS": {
         "GGXWDG_NGDP": "GC.DOD.TOTL.GD.ZS",  # Central government debt, total (% of GDP)
@@ -106,104 +136,145 @@ WB_INDICATORS = {
     # Capital Account / Flows
     "KA": {
         "FDI_KA": "BX.KLT.DINV.CD.WD",  # Foreign direct investment, net inflows (BoP, current US$)
-        "PF_KA": "BX.KLT.DINV.WD.GD.ZS",  # FDI, net inflows (% of GDP)
+        "FDI_GDP": "BX.KLT.DINV.WD.GD.ZS",  # FDI, net inflows (% of GDP)
     },
 }
 
 
 # =============================================================================
-# FRED Indicator Mappings
-# Maps abbreviated indicator codes to FRED series IDs
+# Publication Lag Tracking (observation_date vs release_date / available_at)
 # =============================================================================
 
-FRED_INDICATORS = {
+DEFAULT_PUBLICATION_LAG_DAYS: Dict[str, int] = {
+    "WorldBank": 180,  # Annual WDI series typically published ~6 months post period-end
+    "IMF": 90,         # Quarterly/annual IMF SDMX releases
+    "FRED": 30,        # Default monthly macro release lag
+    "BBG": 1,          # Market data default; macro tickers overridden below
+}
+
+_MARKET_FAST_INDICATORS = frozenset({
+    "DGS10", "DGS2", "DFF", "DFII10", "SP500", "PC", "RREAL",
+    "EQUITY", "FX_RATE", "CHNGTEN10", "KORGTEN10", "SGPGTEN10", "THAGTEN",
+})
+
+
+def resolve_publication_lag_days(source: str, indicator: Optional[str] = None) -> int:
+    """Return conservative calendar-day publication lag between period observation and release."""
+    src = str(source or "").strip()
+    ind_u = str(indicator or "").strip().upper()
+    if src == "WorldBank":
+        return DEFAULT_PUBLICATION_LAG_DAYS["WorldBank"]
+    if src == "IMF":
+        return DEFAULT_PUBLICATION_LAG_DAYS["IMF"]
+    if ind_u in _MARKET_FAST_INDICATORS or ind_u.startswith("DGS"):
+        return 1
+    if "ICSA" in ind_u:
+        return 5
+    if any(tok in ind_u for tok in ("GDP", "CA_GDP", "CA_BAL", "GGX")):
+        return 45
+    if any(tok in ind_u for tok in ("CPI", "PPI", "PCE", "UNRATE", "UNEMPLOYMENT", "M2", "PMI", "RES_")):
+        return 30
+    return DEFAULT_PUBLICATION_LAG_DAYS.get(src, 30)
+
+
+def attach_publication_lag(
+    df: pd.DataFrame,
+    *,
+    source: str,
+    indicator: Optional[str] = None,
+    lag_days: Optional[int] = None,
+    date_col: str = "date",
+    release_date_col: Optional[str] = None,
+) -> pd.DataFrame:
+    """Attach explicit ``observation_date``, ``release_date``, ``available_at`` (UTC), and lag days."""
+    if df is None or df.empty or date_col not in df.columns:
+        return df
+    out = df.copy()
+    obs_ts = pd.to_datetime(out[date_col], errors="coerce")
+    eff_lag = int(lag_days) if lag_days is not None else resolve_publication_lag_days(source, indicator)
+    out["observation_date"] = obs_ts
+    inferred_rel = obs_ts + pd.to_timedelta(eff_lag, unit="D")
+    if release_date_col and release_date_col in out.columns:
+        explicit_rel = pd.to_datetime(out[release_date_col], errors="coerce")
+        rel_ts = explicit_rel.where(explicit_rel.notna() & (explicit_rel >= obs_ts), inferred_rel)
+    else:
+        rel_ts = inferred_rel
+    out["release_date"] = rel_ts
+    out["available_at"] = rel_ts.dt.tz_localize(timezone.utc) if rel_ts.dt.tz is None else rel_ts.dt.tz_convert(timezone.utc)
+    out["publication_lag_days"] = (rel_ts - obs_ts).dt.days
+    return out
+
+
+# =============================================================================
+# FRED Indicator Mappings (single unified canonical registry)
+# =============================================================================
+
+FRED_INDICATORS: Dict[str, Dict[str, str]] = {
     # United States (primary)
     "US": {
-        "DGS10": "DGS10",  # 10-Year Treasury Constant Maturity Rate
-        "DGS2": "DGS2",  # 2-Year Treasury Constant Maturity Rate
-        "CPI_Y": "CPIAUCSL",  # Consumer Price Index for All Urban Consumers
-        "NGDP_R_K": "GDPC1",  # Real Gross Domestic Product
-        "PC": "DFF",  # Effective Federal Funds Rate
-        "RREAL": "DFII10",  # Real 10-Year Interest Rate
+        "DGS10": "DGS10",       # 10-Year Treasury Constant Maturity Rate
+        "DGS2": "DGS2",         # 2-Year Treasury Constant Maturity Rate
+        "CPI_Y": "CPIAUCSL",    # Consumer Price Index for All Urban Consumers
+        "NGDP_R_K": "GDPC1",    # Real Gross Domestic Product
+        "PC": "DFF",            # Effective Federal Funds Rate
+        "RREAL": "DFII10",      # Real 10-Year Interest Rate
+        "M2": "M2SL",           # M2 Money Stock
+        "UNRATE": "UNRATE",     # Unemployment Rate
+        "ICSA": "ICSA",         # Initial Claims for Unemployment Insurance
+        "PCE": "PCEPI",         # Personal Consumption Expenditures Price Index
+        "SP500": "SP500",       # S&P 500
     },
     # China
     "CN": {
-        "DGS10": "CHNGTEN10",  # China 10-Year Government Bond Yield
+        "DGS10": "CHNGTEN10",        # China 10-Year Government Bond Yield
         "CPI_Y": "CHNCPIALLMINMEI",  # China Consumer Price Index YoY
         "NGDP_R_K": "CHNGDPDEFAULTQ",  # China GDP YoY
-        "PPI_Y": "CHNPPDMMINMEI",  # China Producer Price Index YoY
-        "PMI_M": "CHNPMIMEI",  # China Purchasing Managers Index Manufacturing
-        "RES_TOTAL": "CHNFAB",  # China Foreign Assets (proxy for reserves)
+        "PPI_Y": "CHNPPDMMINMEI",    # China Producer Price Index YoY
+        "PMI_M": "CHNPMIMEI",        # China Purchasing Managers Index Manufacturing
+        "RES_TOTAL": "CHNFAB",       # China Foreign Assets
     },
     # South Korea
     "KR": {
-        "DGS10": "KORGTEN10",  # South Korea 10-Year Government Bond Yield
-        "CPI_Y": "KORCPIALLMINMEI",  # South Korea Consumer Price Index YoY
-        "NGDP_R_K": "KORGDPEXPFRQMEI",  # South Korea GDP YoY
-        "PPI_Y": "KORPPIITMMEI",  # South Korea Producer Price Index YoY
+        "DGS10": "KORGTEN10",          # South Korea 10-Year Government Bond Yield
+        "CPI_Y": "KORCPIALLMINMEI",    # South Korea Consumer Price Index YoY
+        "NGDP_R_K": "KORGDPEXPFRQMEI", # South Korea GDP YoY
+        "PPI_Y": "KORPPIITMMEI",       # South Korea Producer Price Index YoY
     },
     # Singapore
     "SG": {
-        "DGS10": "SGPGTEN10",  # Singapore 10-Year Government Bond Yield
-        "CPI_Y": "SGPCPIYOY",  # Singapore Consumer Price Index YoY
-        "NGDP_R_K": "SGPGDPQOISMEI",  # Singapore GDP YoY
+        "DGS10": "SGPGTEN10",          # Singapore 10-Year Government Bond Yield
+        "CPI_Y": "SGPCPIYOY",          # Singapore Consumer Price Index YoY
+        "NGDP_R_K": "SGPGDPQOISMEI",   # Singapore GDP YoY
     },
     # Thailand
     "TH": {
-        "DGS10": "THAGTEN",  # Thailand 10-Year Government Bond Yield
-        "CPI_Y": "THACPIALLMINMEI",  # Thailand Consumer Price Index YoY
-        "NGDP_R_K": "THAGDPQOISMEI",  # Thailand GDP YoY
+        "DGS10": "THAGTEN",            # Thailand 10-Year Government Bond Yield
+        "CPI_Y": "THACPIALLMINMEI",    # Thailand Consumer Price Index YoY
+        "NGDP_R_K": "THAGDPQOISMEI",   # Thailand GDP YoY
     },
 }
 
-
-# =============================================================================
-# FRED Indicator Mappings
-# =============================================================================
-
-FRED_INDICATORS = {
-    # United States (primary)
-    "US": {
-        "dgs10": "DGS10",  # 10-Year Treasury Constant Maturity Rate
-        "dgs2": "DGS2",  # 2-Year Treasury Constant Maturity Rate
-        "cpi_annual": "CPIAUCSL",  # Consumer Price Index for All Urban Consumers
-        "gdp": "GDPC1",  # Real Gross Domestic Product
-        "fed_funds": "DFF",  # Effective Federal Funds Rate
-        "m2": "M2SL",  # M2 Money Stock
-        " unemployment": "UNRATE",  # Unemployment Rate
-        "icsa": "ICSA",  # Initial Claims for Unemployment Insurance
-        "pce": "PCEPI",  # Personal Consumption Expenditures Price Index
-        "s_p500": "SP500",  # S&P 500
-    },
-    # China
-    "CN": {
-        "cnb_10y": "CHNGTEN10",  # China 10-Year Government Bond Yield
-        "cnb_2y": "CHNGTWO10",  # China 2-Year Government Bond Yield
-        "cpi_yoy": "CHNCPIALLMINMEI",  # China Consumer Price Index YoY
-        "gdp_yoy": "CHNGDPDEFAULTQ",  # China GDP YoY
-        "ppi_yoy": "CHNPPDMMINMEI",  # China Producer Price Index YoY
-        "pmi_mfg": "CHNPMIMEI",  # China Purchasing Managers Index Manufacturing
-        "fx_reserves": "CHNFAB",  # China Foreign Assets
-    },
-    # South Korea
-    "KR": {
-        "krb_10y": "KORGTEN10",  # South Korea 10-Year Government Bond Yield
-        "cpi_yoy": "KORCPIALLMINMEI",  # South Korea Consumer Price Index YoY
-        "gdp_yoy": "KORGDPEXPFRQMEI",  # South Korea GDP YoY
-        "ppi_yoy": "KORPPIITMMEI",  # South Korea Producer Price Index YoY
-    },
-    # Singapore
-    "SG": {
-        "sgb_10y": "SGPGTEN10",  # Singapore 10-Year Government Bond Yield
-        "cpi_yoy": "SGPCPIYOY",  # Singapore Consumer Price Index YoY
-        "gdp_yoy": "SGPGDPQOISMEI",  # Singapore GDP YoY
-    },
-    # Thailand
-    "TH": {
-        "thb_10y": "THA GTEN",  # Thailand 10-Year Government Bond Yield
-        "cpi_yoy": "THACPIALLMINMEI",  # Thailand Consumer Price Index YoY
-        "gdp_yoy": "THAGDPQOISMEI",  # Thailand GDP YoY
-    },
+# Lowercase alias map preserving backward lookup without overwriting canonical FRED_INDICATORS
+FRED_INDICATOR_ALIASES: Dict[str, str] = {
+    "dgs10": "DGS10",
+    "dgs2": "DGS2",
+    "cpi_annual": "CPI_Y",
+    "cpi_yoy": "CPI_Y",
+    "gdp": "NGDP_R_K",
+    "gdp_yoy": "NGDP_R_K",
+    "fed_funds": "PC",
+    "m2": "M2",
+    "unemployment": "UNRATE",
+    "icsa": "ICSA",
+    "pce": "PCE",
+    "s_p500": "SP500",
+    "cnb_10y": "DGS10",
+    "krb_10y": "DGS10",
+    "sgb_10y": "DGS10",
+    "thb_10y": "DGS10",
+    "ppi_yoy": "PPI_Y",
+    "pmi_mfg": "PMI_M",
+    "fx_reserves": "RES_TOTAL",
 }
 
 
@@ -330,7 +401,7 @@ class BloombergFetcher(BaseFetcher):
                     df["country_code"] = country_code
                     df["indicator"] = indicator
                     df["source"] = "BBG"
-                    return df
+                    return attach_publication_lag(df, source="BBG", indicator=indicator)
             except Exception as e:
                 logger.debug(f"BBG bdh failed for {ticker}, trying bdp: {e}")
 
@@ -347,7 +418,7 @@ class BloombergFetcher(BaseFetcher):
                     "indicator": [indicator],
                     "source": ["BBG"],
                 })
-                return df
+                return attach_publication_lag(df, source="BBG", indicator=indicator)
         except Exception as e:
             logger.debug(f"BBG bdp failed for {ticker}: {e}")
 
@@ -460,14 +531,18 @@ class WorldBankFetcher(BaseFetcher):
             rows = []
             for record in records:
                 if record["value"] is not None:
+                    raw_d = str(record["date"]).strip()
+                    obs_dt = pd.to_datetime(f"{raw_d}-12-31") if len(raw_d) == 4 and raw_d.isdigit() else pd.to_datetime(raw_d)
                     rows.append({
                         "country_code": country_code,
-                        "date": pd.to_datetime(record["date"]),
+                        "date": obs_dt,
                         "value": float(record["value"]),
                         "indicator": indicator,
                     })
 
-            return pd.DataFrame(rows)
+            if not rows:
+                return pd.DataFrame()
+            return attach_publication_lag(pd.DataFrame(rows), source="WorldBank", indicator=indicator)
 
         except Exception as e:
             logger.error(f"WorldBank fetch error for {indicator}: {e}")
@@ -570,9 +645,18 @@ class FredFetcher(BaseFetcher):
                         "date": pd.to_datetime(obs["date"]),
                         "value": float(obs["value"]),
                         "series_id": series_id,
+                        "realtime_start": obs.get("realtime_start"),
                     })
 
-            return pd.DataFrame(rows)
+            if not rows:
+                return pd.DataFrame()
+            out_df = attach_publication_lag(
+                pd.DataFrame(rows),
+                source="FRED",
+                indicator=series_id,
+                release_date_col="realtime_start",
+            )
+            return out_df.drop(columns=["realtime_start"], errors="ignore")
 
         except Exception as e:
             logger.error(f"FRED fetch error for {series_id}: {e}")
@@ -645,7 +729,9 @@ class IMFFetcher(BaseFetcher):
                             "series": code,
                         })
 
-            return pd.DataFrame(rows)
+            if not rows:
+                return pd.DataFrame()
+            return attach_publication_lag(pd.DataFrame(rows), source="IMF", indicator=code)
 
         except Exception as e:
             logger.error(f"IMF fetch error for {code}: {e}")
@@ -771,10 +857,6 @@ class MacroDataCollector:
         elif "EQUITY" in ind_upper:
             return "FCI"
         return "GROWTH"
-
-        combined = pd.concat(all_rows, ignore_index=True)
-        combined = combined.rename(columns={"date": "report_date"})
-        return combined
 
     def _infer_angle_from_metric(self, metric_name: str) -> str:
         """Infer macro angle from abbreviated metric name.

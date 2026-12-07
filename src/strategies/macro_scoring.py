@@ -96,9 +96,18 @@ METRIC_DIRECTIONALITY: Dict[str, bool] = {
 
 SENTIMENT_THRESHOLDS = {
     "bullish": 60.0,   # score >= 60 → bullish
-    "neutral": 40.0,    # 40 <= score < 60 → neutral
-    "bearish": 0.0,    # score < 40 → bearish
+    "neutral": 40.0,   # 40 <= score < 60 → neutral
+    "bearish": 40.0,   # score < 40 → bearish
 }
+
+
+def _classify_sentiment(score: float) -> str:
+    """Classify a 0-100 macro score into bullish / neutral / bearish."""
+    if score >= SENTIMENT_THRESHOLDS["bullish"]:
+        return "bullish"
+    if score < SENTIMENT_THRESHOLDS["neutral"]:
+        return "bearish"
+    return "neutral"
 
 
 # =============================================================================
@@ -115,7 +124,7 @@ def z_score_normalize(series: pd.Series) -> pd.Series:
     mean = series.mean()
     std = series.std()
 
-    if std == 0:
+    if std == 0 or pd.isna(std):
         return pd.Series(0.0, index=series.index)
 
     return (series - mean) / std
@@ -166,22 +175,14 @@ def compute_metric_score(
     # Z-score normalize
     z_scores = z_score_normalize(values.dropna())
 
-    # For directionality, use most common or infer
+    # For directionality: None means context-dependent -> neutral 50.0
     if directionality is None:
-        # Default: higher is better
-        directionality = True
+        return 50.0, "neutral"
 
     # Compute score
-    latest_value = z_scores.iloc[-1]
-    score = z_to_score(latest_value, directionality)
-
-    # Determine sentiment
-    if score >= SENTIMENT_THRESHOLDS["bullish"]:
-        sentiment = "bullish"
-    elif score < SENTIMENT_THRESHOLDS["bearish"]:
-        sentiment = "bearish"
-    else:
-        sentiment = "neutral"
+    latest_value = float(z_scores.iloc[-1])
+    score = z_to_score(latest_value, bool(directionality))
+    sentiment = _classify_sentiment(score)
 
     return round(score, 2), sentiment
 
@@ -223,14 +224,101 @@ def compute_angle_score(
     confidence = min(1.0, len(metric_scores) / 5)  # 5+ metrics = full confidence
 
     # Sentiment
-    if avg_score >= SENTIMENT_THRESHOLDS["bullish"]:
-        sentiment = "bullish"
-    elif avg_score < SENTIMENT_THRESHOLDS["bearish"]:
-        sentiment = "bearish"
-    else:
-        sentiment = "neutral"
+    sentiment = _classify_sentiment(float(avg_score))
 
-    return round(avg_score, 2), sentiment, round(confidence, 2)
+    return round(float(avg_score), 2), sentiment, round(confidence, 2)
+
+
+def _collect_valid_frames(
+    data: Dict[str, pd.DataFrame],
+    countries: List[str],
+) -> List[pd.DataFrame]:
+    """Collect non-empty per-country frames with guaranteed country_code column."""
+    frames: List[pd.DataFrame] = []
+    for cc in countries:
+        df_cc = data.get(cc)
+        if df_cc is None or df_cc.empty:
+            continue
+        tmp = df_cc.copy()
+        if "country_code" not in tmp.columns:
+            tmp["country_code"] = cc
+        frames.append(tmp)
+    return frames
+
+
+def _score_peer_group(grp: pd.DataFrame, ind_code: str) -> List[Tuple[str, float]]:
+    """Compute cross-sectional directional 0-100 scores for one (angle, indicator)."""
+    direction = METRIC_DIRECTIONALITY.get(str(ind_code), True)
+    if len(grp) < 2 or direction is None:
+        return [(str(cc_val), 50.0) for cc_val in grp["country_code"]]
+    z_vals = z_score_normalize(grp.set_index("country_code")["_num_val"])
+    return [
+        (str(cc_val), z_to_score(float(zv), bool(direction)) if pd.notna(zv) else 50.0)
+        for cc_val, zv in z_vals.items()
+    ]
+
+
+def _build_peer_scores(
+    valid_frames: List[pd.DataFrame],
+) -> Dict[Tuple[str, str], List[float]]:
+    """Build cross-country latest-observation peer scores keyed by (country, angle)."""
+    panel = pd.concat(valid_frames, ignore_index=True)
+    val_col = "value" if "value" in panel.columns else "metric_value"
+    ind_col = (
+        "indicator_code"
+        if "indicator_code" in panel.columns
+        else ("indicator" if "indicator" in panel.columns else "metric_name")
+    )
+    date_col = (
+        "report_date"
+        if "report_date" in panel.columns
+        else ("date" if "date" in panel.columns else None)
+    )
+    if not {"angle", ind_col, val_col}.issubset(panel.columns):
+        return {}
+    if date_col is not None:
+        panel = panel.sort_values(date_col)
+    panel["_num_val"] = pd.to_numeric(panel[val_col], errors="coerce")
+    latest = (
+        panel.dropna(subset=["_num_val"])
+        .groupby(["country_code", "angle", ind_col], as_index=False)
+        .last()
+    )
+    peer_scores: Dict[Tuple[str, str], List[float]] = {}
+    for (angle, ind_code), grp in latest.groupby(["angle", ind_col]):
+        for cc_val, sc in _score_peer_group(grp, str(ind_code)):
+            peer_scores.setdefault((cc_val, str(angle)), []).append(sc)
+    return peer_scores
+
+
+def _build_angle_metrics(
+    country_code: str,
+    angle: str,
+    angle_df: pd.DataFrame,
+) -> List[dict]:
+    """Serialize angle rows into standardized metric dicts."""
+    val_col = "value" if "value" in angle_df.columns else "metric_value"
+    date_col = (
+        "report_date"
+        if "report_date" in angle_df.columns
+        else ("date" if "date" in angle_df.columns else None)
+    )
+    name_col = (
+        "metric_name"
+        if "metric_name" in angle_df.columns
+        else ("indicator" if "indicator" in angle_df.columns else "indicator_code")
+    )
+    return [
+        dict(
+            country_code=row.get("country_code", country_code),
+            angle=angle,
+            metric_name=row.get(name_col, ""),
+            value=row[val_col],
+            report_date=row[date_col] if date_col is not None else date.today(),
+            source=row.get("source", "unknown"),
+        )
+        for _, row in angle_df.iterrows()
+    ]
 
 
 # =============================================================================
@@ -255,34 +343,22 @@ class MacroScoringEngine:
         weights: Optional[Dict[str, float]] = None,
         countries: Optional[List[str]] = None,
     ) -> Dict[str, CountryScore]:
-        """
-        Compute scores for all countries.
-
-        Args:
-            data: Dict mapping country_code to DataFrame with raw macro data
-            weights: Optional override for default weights
-            countries: List of country codes to process
-
-        Returns:
-            Dict mapping country_code to CountryScore
-        """
-        if weights is None:
-            weights = DEFAULT_WEIGHTS.copy()
-
-        if countries is None:
-            countries = list(data.keys())
-
+        """Compute cross-country peer-normalized scores for all requested countries."""
+        eff_weights = DEFAULT_WEIGHTS.copy() if weights is None else weights
+        target_countries = list(data.keys()) if countries is None else countries
         self._scores = {}
 
-        for cc in countries:
+        valid_frames = _collect_valid_frames(data, target_countries)
+        peer_scores = _build_peer_scores(valid_frames) if len(valid_frames) >= 2 else None
+
+        for cc in target_countries:
             if cc not in data:
                 continue
+            self._scores[cc] = self._compute_country_score(
+                cc, data[cc], eff_weights, peer_scores=peer_scores
+            )
 
-            df = data[cc]
-            cs = self._compute_country_score(cc, df, weights)
-            self._scores[cc] = cs
-
-        self._compute_composite(weights)
+        self._compute_composite(eff_weights)
         return self._scores
 
     def _compute_country_score(
@@ -290,74 +366,57 @@ class MacroScoringEngine:
         country_code: str,
         df: pd.DataFrame,
         weights: Dict[str, float],
+        peer_scores: Optional[Dict[Tuple[str, str], List[float]]] = None,
     ) -> CountryScore:
-        """Compute per-angle scores for a country."""
+        """Compute per-angle scores using cross-sectional peer z-scores when available."""
         cs = CountryScore(
             country_code=country_code,
             report_date=date.today(),
             weights=weights,
         )
+        if df is None or df.empty or "angle" not in df.columns:
+            return cs
 
-        # Group by angle
         for angle, angle_df in df.groupby("angle"):
             if angle_df.empty:
                 continue
-
-            score, sentiment, confidence = compute_angle_score(angle_df, angle)
-
-            # Create metrics list
-            val_col = "value" if "value" in angle_df.columns else "metric_value"
-            date_col = "report_date" if "report_date" in angle_df.columns else "date"
-            name_col = "metric_name" if "metric_name" in angle_df.columns else "indicator"
-            metrics = [
-                dict(
-                    country_code=row["country_code"],
-                    angle=angle,
-                    metric_name=row[name_col],
-                    value=row[val_col],
-                    report_date=row[date_col],
-                    source=row.get("source", "unknown"),
-                )
-                for _, row in angle_df.iterrows()
-            ]
+            key = (str(country_code), str(angle))
+            if peer_scores is not None and key in peer_scores:
+                m_scores = peer_scores[key]
+                avg_sc = float(np.mean(m_scores)) if m_scores else 50.0
+                score = round(avg_sc, 2)
+                sentiment = _classify_sentiment(avg_sc)
+                confidence = round(min(1.0, len(m_scores) / 5.0), 2)
+            else:
+                score, sentiment, confidence = compute_angle_score(angle_df, angle)
 
             cs.scores[angle] = AngleScore(
                 angle=angle,
                 score=score,
                 confidence=confidence,
-                metrics=metrics,
+                metrics=_build_angle_metrics(country_code, str(angle), angle_df),
                 sentiment=sentiment,
             )
-
         return cs
 
     def _compute_composite(self, weights: Dict[str, float]):
-        """Compute weighted composite scores."""
-        for cc, cs in self._scores.items():
+        """Compute weighted composite scores and derive sentiment from weighted score."""
+        for cs in self._scores.values():
             total_weight = 0.0
             weighted_sum = 0.0
-
             for angle, weight in weights.items():
                 if angle in cs.scores:
-                    score = cs.scores[angle]
-                    weighted_sum += score.score * weight
+                    weighted_sum += cs.scores[angle].score * weight
                     total_weight += weight
 
-            if total_weight > 0:
-                cs.composite_score = weighted_sum / total_weight
-            else:
-                cs.composite_score = 50.0
-
-            # Overall sentiment based on scores
-            all_scores = [s.score for s in cs.scores.values()]
-            if all_scores:
-                avg = np.mean(all_scores)
-                if avg >= SENTIMENT_THRESHOLDS["bullish"]:
-                    cs.overall_sentiment = "bullish"
-                elif avg < SENTIMENT_THRESHOLDS["bearish"]:
-                    cs.overall_sentiment = "bearish"
-                else:
-                    cs.overall_sentiment = "neutral"
+            cs.composite_score = (
+                weighted_sum / total_weight if total_weight > 0 else 50.0
+            )
+            cs.overall_sentiment = (
+                _classify_sentiment(float(cs.composite_score))
+                if cs.scores
+                else "neutral"
+            )
 
     def get_scores_dataframe(self) -> pd.DataFrame:
         """Get all scores as a DataFrame."""
@@ -381,6 +440,8 @@ class MacroScoringEngine:
             rows.append(row)
 
         df = pd.DataFrame(rows)
+        if df.empty:
+            return df
         df = df.sort_values("composite_score", ascending=False)
         return df
 
@@ -400,6 +461,8 @@ class MacroScoringEngine:
                 })
 
         df = pd.DataFrame(rows)
+        if df.empty:
+            return df
         df = df.sort_values("score", ascending=False)
         df["rank"] = range(1, len(df) + 1)
         return df[["rank", "country_code", "country_name", "score", "sentiment", "confidence"]]
@@ -465,24 +528,85 @@ GS_FCI_WEIGHTS = {
 }
 
 
+def _extract_fci_components(
+    short_rate: Optional[float],
+    long_rate: Optional[float],
+    credit_spread: Optional[float],
+    equity_return: Optional[float],
+    fx_appreciation: Optional[float],
+    inflation: Optional[float],
+    policy_rate: Optional[float],
+) -> Dict[str, float]:
+    """Convert raw macro inputs to signed easing FCI component values (%)."""
+    components: Dict[str, float] = {}
+    if policy_rate is not None and inflation is not None:
+        components["real_short_rate"] = -(float(policy_rate) - float(inflation))
+    elif short_rate is not None and inflation is not None:
+        components["real_short_rate"] = -(float(short_rate) - float(inflation))
+
+    if long_rate is not None and inflation is not None:
+        components["real_long_rate"] = -(float(long_rate) - float(inflation))
+
+    if credit_spread is not None:
+        components["credit_spreads"] = -float(credit_spread) / 100.0
+    if equity_return is not None:
+        components["equity_return"] = float(equity_return)
+    if fx_appreciation is not None:
+        components["fx_rate"] = -float(fx_appreciation)
+    return components
+
+
 class GoldmanFCIModel:
     """
-    Goldman Sachs Financial Conditions Index model.
+    Goldman Sachs Financial Conditions Index model (easing-oriented 0-100 score).
 
     FCI = -0.20 * real_short_rate
           -0.20 * real_long_rate
           -0.25 * credit_spreads
           +0.25 * equity_return
-          +0.10 * fx_rate
+          -0.10 * fx_appreciation
 
-    Positive FCI change → easing financial conditions (bullish for risk assets)
-    Negative FCI change → tightening financial conditions (bearish for risk assets)
+    Polarity note:
+        * Score ``> 50`` → **easing** financial conditions (bullish for risk assets).
+        * Score ``< 50`` → **tightening** financial conditions (bearish for risk assets).
+        * This is the **opposite polarity** of ``MacroMonitorEngine.get_fci_data()``,
+          where positive values (``> 0``) indicate **tighter** financial conditions.
 
-    Components are normalized to z-scores before weighting.
+    Trade-weighted FX appreciation TIGHTENS financial conditions (negative sign).
+    Each component is normalized along its own time-series mean/std (NEVER across
+    heterogeneous components at a single timestamp).
     """
 
-    def __init__(self, weights: Optional[Dict[str, float]] = None):
+    DEFAULT_COMPONENT_SCALES: Dict[str, Tuple[float, float]] = {
+        "real_short_rate": (-1.0, 2.0),
+        "real_long_rate": (-1.5, 1.5),
+        "credit_spreads": (-1.5, 1.0),
+        "equity_return": (0.0, 15.0),
+        "fx_rate": (0.0, 5.0),
+    }
+
+    def __init__(
+        self,
+        weights: Optional[Dict[str, float]] = None,
+        history_stats: Optional[Dict[str, Tuple[float, float]]] = None,
+    ):
         self.weights = weights or GS_FCI_WEIGHTS.copy()
+        self.history_stats: Dict[str, Tuple[float, float]] = dict(history_stats or {})
+
+    def fit_history(self, history_df: pd.DataFrame) -> "GoldmanFCIModel":
+        """Estimate per-component time-series (mean, std) from a historical DataFrame."""
+        if history_df is None or history_df.empty:
+            return self
+        stats: Dict[str, Tuple[float, float]] = {}
+        for comp in GS_FCI_WEIGHTS:
+            if comp in history_df.columns:
+                ser = pd.to_numeric(history_df[comp], errors="coerce").dropna()
+                if len(ser) >= 2:
+                    sd = float(ser.std(ddof=1))
+                    if sd > 1e-12:
+                        stats[comp] = (float(ser.mean()), sd)
+        self.history_stats = stats
+        return self
 
     def compute_fci(
         self,
@@ -493,103 +617,109 @@ class GoldmanFCIModel:
         fx_appreciation: Optional[float] = None,
         inflation: Optional[float] = None,
         policy_rate: Optional[float] = None,
+        history_df: Optional[pd.DataFrame] = None,
     ) -> Tuple[float, Dict[str, float]]:
-        """
-        Compute FCI from raw inputs.
-
-        Args:
-            short_rate: 3-month interest rate (annualized)
-            long_rate: 10-year bond yield (annualized)
-            credit_spread: IG or HY credit spread (bps)
-            equity_return: Real equity return (%)
-            fx_appreciation: Trade-weighted FX appreciation (%)
-            inflation: CPI inflation (%)
-            policy_rate: Central bank policy rate (%)
-
-        Returns:
-            (fci_score, component_dict)
-        """
-        components = {}
-
-        # Real short rate = policy rate - inflation
-        if policy_rate is not None and inflation is not None:
-            real_short = policy_rate - inflation
-        elif short_rate is not None and inflation is not None:
-            real_short = short_rate - inflation
-        else:
-            real_short = 0.0
-
-        # Real long rate = 10Y yield - inflation
-        if long_rate is not None and inflation is not None:
-            real_long = long_rate - inflation
-        else:
-            real_long = 0.0
-
-        # Score real rates (lower is better for FCI)
-        if real_short != 0:
-            components["real_short_rate"] = -real_short
-        if real_long != 0:
-            components["real_long_rate"] = -real_long
-
-        # Credit spreads (lower is better)
-        if credit_spread is not None:
-            components["credit_spreads"] = -credit_spread / 100.0  # Convert bps to %
-
-        # Equity return (higher is better)
-        if equity_return is not None:
-            components["equity_return"] = equity_return
-
-        # FX appreciation (higher is better for currency)
-        if fx_appreciation is not None:
-            components["fx_rate"] = fx_appreciation
-
+        """Compute easing-oriented FCI (0-100) using per-component time-series z-scores."""
+        components = _extract_fci_components(
+            short_rate=short_rate,
+            long_rate=long_rate,
+            credit_spread=credit_spread,
+            equity_return=equity_return,
+            fx_appreciation=fx_appreciation,
+            inflation=inflation,
+            policy_rate=policy_rate,
+        )
         if not components:
             return 50.0, {}
 
-        # Normalize to z-scores
-        z_components = self._normalize_components(components)
-
-        # Compute weighted FCI
-        fci = 50.0  # Neutral baseline
-        for comp, z_score in z_components.items():
-            weight = self.weights.get(comp, 0.0)
-            fci += z_score * weight * 25  # Scale: ±2 z → ±25 pts
+        z_components = self._normalize_components(components, history_df=history_df)
+        active_weight = sum(self.weights.get(c, 0.0) for c in z_components)
+        fci = 50.0
+        if active_weight > 0.0:
+            weighted_z = (
+                sum(z_components[c] * self.weights.get(c, 0.0) for c in z_components)
+                / active_weight
+            )
+            fci += weighted_z * 25.0
 
         fci = max(0.0, min(100.0, fci))
-        return round(fci, 2), components
+        return round(float(fci), 2), components
 
-    def _normalize_components(self, components: Dict[str, float]) -> Dict[str, float]:
-        """Z-score normalize components."""
+    def _normalize_components(
+        self,
+        components: Dict[str, float],
+        history_df: Optional[pd.DataFrame] = None,
+    ) -> Dict[str, float]:
+        """Z-score normalize each component against its own time-series distribution."""
         if not components:
             return {}
-
-        values = np.array(list(components.values()))
-        mean = np.mean(values)
-        std = np.std(values)
-
-        if std == 0:
-            return {k: 0.0 for k in components}
-
-        z_scores = (values - mean) / std
-        return {k: z for k, z in zip(components.keys(), z_scores)}
+        stats = dict(self.history_stats)
+        if history_df is not None and not history_df.empty:
+            for comp in components:
+                if comp in history_df.columns:
+                    ser = pd.to_numeric(history_df[comp], errors="coerce").dropna()
+                    if len(ser) >= 2:
+                        sd = float(ser.std(ddof=1))
+                        if sd > 1e-12:
+                            stats[comp] = (float(ser.mean()), sd)
+        z_out: Dict[str, float] = {}
+        for comp, val in components.items():
+            mu, sd = stats.get(comp, self.DEFAULT_COMPONENT_SCALES.get(comp, (0.0, 1.0)))
+            z_out[comp] = float((val - mu) / sd) if sd > 1e-12 else 0.0
+        return z_out
 
     def get_fci_signal(self, fci_score: float, threshold: float = 5.0) -> str:
-        """
-        Get trading signal from FCI score.
-
-        Args:
-            fci_score: Current FCI score
-            threshold: Change threshold for signal
-
-        Returns:
-            "easing", "tightening", or "neutral"
-        """
+        """Get trading signal from easing-oriented FCI score."""
         if fci_score > 50 + threshold:
             return "easing"
-        elif fci_score < 50 - threshold:
+        if fci_score < 50 - threshold:
             return "tightening"
-        else:
-            return "neutral"
+        return "neutral"
+
+
+_FCI_EXACT_MAP: Dict[str, str] = {
+    "PC": "policy_rate",
+    "POLICY_RATE": "policy_rate",
+    "RATE_3M": "short_rate",
+    "YIELD_10Y": "long_rate",
+    "CPI_Y": "inflation",
+    "CPI_YOY": "inflation",
+    "CS_BPS": "credit_spread",
+    "CS_IG": "credit_spread",
+    "CS_HY": "credit_spread",
+    "EQUITY_RETURN": "equity_return",
+    "FX_EFFECTIVE": "fx_appreciation",
+}
+
+_FCI_PATTERN_MAP: Dict[str, str] = {
+    "POLICY_RATE": "policy_rate",
+    "RATE_3M": "short_rate",
+    "YIELD_10Y": "long_rate",
+    "CPI_YOY": "inflation",
+    "CPI_Y": "inflation",
+    "CS_IG": "credit_spread",
+    "CS_HY": "credit_spread",
+    "CS_BPS": "credit_spread",
+    "EQUITY_RETURN": "equity_return",
+    "FX_EFFECTIVE": "fx_appreciation",
+}
+
+
+def _map_fci_indicator_row(row: pd.Series) -> Optional[Tuple[str, float]]:
+    """Resolve an FCI input row supporting INDICATOR_CODES and descriptive names."""
+    raw_ind = row.get("indicator_code")
+    if raw_ind is None or pd.isna(raw_ind) or str(raw_ind).strip() == "":
+        raw_ind = row.get("indicator", "")
+    indicator = str(raw_ind).strip().upper()
+    value = row.get("value") if "value" in row.index else row.get("metric_value")
+    if not indicator or value is None or pd.isna(value):
+        return None
+    if indicator in _FCI_EXACT_MAP:
+        return (_FCI_EXACT_MAP[indicator], float(value))
+    for pattern, key in _FCI_PATTERN_MAP.items():
+        if pattern in indicator:
+            return (key, float(value))
+    return None
 
 
 def compute_fci_from_dataframe(
@@ -597,51 +727,16 @@ def compute_fci_from_dataframe(
     country_code: str,
     weights: Optional[Dict[str, float]] = None,
 ) -> Tuple[float, Dict[str, float]]:
-    """
-    Compute FCI from a country's macro DataFrame.
-
-    Looks for relevant indicators in the DataFrame.
-
-    Args:
-        df: DataFrame with columns: indicator, value
-        country_code: Country code
-        weights: Optional FCI weights override
-
-    Returns:
-        (fci_score, components)
-    """
+    """Compute FCI from a country's macro DataFrame (INDICATOR_CODES or descriptive)."""
     model = GoldmanFCIModel(weights)
+    if df is None or df.empty:
+        return model.compute_fci()
 
-    # Extract relevant values from DataFrame
-    indicator_map = {
-        "RATE_3M": "short_rate",
-        "YIELD_10Y": "long_rate",
-        "CPI_YOY": "inflation",
-        "RATE_3M": "policy_rate",
-        "CS_IG": "credit_spread",
-        "CS_HY": "credit_spread",
-        "EQUITY_RETURN": "equity_return",
-        "FX_EFFECTIVE": "fx_appreciation",
-    }
-
-    def _map_indicator(row):
-        indicator = str(row.get("indicator", "")).upper()
-        value = row.get("value")
-        if value is None or pd.isna(value):
-            return None
-        for pattern, key in indicator_map.items():
-            if pattern in indicator:
-                return (key, float(value))
-        return None
-
-    mapped = df.apply(_map_indicator, axis=1).dropna().tolist()
-    values = {}
-    for item in mapped:
-        if item is not None:
-            key, val = item
-            if key not in values:
-                values[key] = val
-
+    values: Dict[str, float] = {}
+    for _, row in df.iterrows():
+        item = _map_fci_indicator_row(row)
+        if item is not None and item[0] not in values:
+            values[item[0]] = item[1]
     return model.compute_fci(**values)
 
 

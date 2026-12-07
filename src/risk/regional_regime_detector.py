@@ -45,6 +45,50 @@ SECTOR_ETFS = {
     'XLB US Equity': 'Materials'
 }
 
+_REGION_PCA_ANCHORS: Dict[str, str] = {
+    "USA": "SPX Index",
+    "Korea": "SPX Index",
+    "China": "510300 CH Equity",
+}
+
+
+def _anchor_pc1_loadings(
+    loadings: np.ndarray,
+    cols: List[str],
+    region: str,
+) -> np.ndarray:
+    """Deterministically orient PC1 loadings positively toward the regional equity anchor."""
+    vec = np.asarray(loadings, dtype=float).copy()
+    anchor_sym = _REGION_PCA_ANCHORS.get(region)
+    if anchor_sym and anchor_sym in cols:
+        anchor_val = float(vec[cols.index(anchor_sym)])
+        if anchor_val < 0.0 or (abs(anchor_val) < 1e-8 and float(np.sum(vec)) < 0.0):
+            return -vec
+        return vec
+    if float(np.sum(vec)) < 0.0:
+        return -vec
+    return vec
+
+
+def _insufficient_regime_result(
+    region: str,
+    symbols: List[str],
+    df_prices: Optional[pd.DataFrame],
+) -> Dict[str, Any]:
+    """Return a structured insufficient-data regional regime dictionary."""
+    asset_count = len(df_prices.columns) if df_prices is not None and not df_prices.empty else 0
+    return {
+        "region": region,
+        "regime_label": "Data Insufficient",
+        "pc1_score": 0.0,
+        "explained_variance": 0.0,
+        "conviction": 0.0,
+        "asset_count": asset_count,
+        "has_sufficient_data": False,
+        "warning": f"Insufficient price data in daily_prices for {region} symbols: {symbols}",
+    }
+
+
 class RegionalRegimeDetector:
     def __init__(self, window: int = 63, *, data_access=dao):
         self.window = window
@@ -75,7 +119,7 @@ class RegionalRegimeDetector:
         return df
 
     def compute_region_regime(self, region: str) -> Dict[str, Any]:
-        """Compute PCA regime using real database prices."""
+        """Compute sign-anchored PCA regime using real database prices."""
         config = REGIONAL_UNIVERSES.get(region, REGIONAL_UNIVERSES["USA"])
         symbols = config["symbols"]
         invert_symbols = config["invert"]
@@ -85,36 +129,22 @@ class RegionalRegimeDetector:
         except Exception as e:
             logger.warning(f"Regional Regime DB fetch failed: {e}")
             df_prices = pd.DataFrame()
-        if (df_prices is None or df_prices.empty) or len(df_prices) < 20:
-            return {
-                "region": region,
-                "regime_label": "Data Insufficient",
-                "pc1_score": 0.0,
-                "explained_variance": 0.0,
-                "conviction": 0.0,
-                "asset_count": len(df_prices.columns) if not (df_prices is None or df_prices.empty) else 0,
-                "has_sufficient_data": False,
-                "warning": f"Insufficient price data in daily_prices for {region} symbols: {symbols}"
-            }
+        if df_prices is None or df_prices.empty or len(df_prices) < 20:
+            return _insufficient_regime_result(region, symbols, df_prices)
 
         returns_df = df_prices.pct_change().dropna(how="all").tail(self.window).fillna(0.0)
-
-        # Invert safe havens
         for col in invert_symbols:
             if col in returns_df.columns:
                 returns_df[col] = -returns_df[col]
 
         valid_cols = list(returns_df.columns)
-        scaler = StandardScaler()
-        scaled = scaler.fit_transform(returns_df.values)
-
+        scaled = StandardScaler().fit_transform(returns_df.values)
         pca = PCA(n_components=min(2, len(valid_cols)))
         pca.fit(scaled)
 
         pc1_var = float(pca.explained_variance_ratio_[0])
-        pc1_loadings = pca.components_[0]
-        pc1_proj = scaled @ pc1_loadings
-        pc1_val = float(pc1_proj[-1])
+        pc1_loadings = _anchor_pc1_loadings(pca.components_[0], valid_cols, region)
+        pc1_val = float((scaled @ pc1_loadings)[-1])
 
         aligned_ratio = float(np.mean(pc1_loadings > 0))
         label = "Risk-On" if (pc1_val > 0 and aligned_ratio >= 0.45) else "Risk-Off"
@@ -128,7 +158,7 @@ class RegionalRegimeDetector:
             "conviction": round(conviction * 100, 1),
             "asset_count": len(valid_cols),
             "has_sufficient_data": True,
-            "warning": None
+            "warning": None,
         }
 
     def compute_etf_rotations(self) -> Dict[str, Any]:
@@ -247,17 +277,6 @@ class RegionalRegimeDetector:
                 "Risk Review": "Rebalance if 1M factor spread reverses by more than 1.5%.",
                 "Priority": "High"
             })
-
-        ideas.append({
-            "Idea ID": "IDEA-CN-003",
-            "Theme": "USDCNH Volatility Dislocation",
-            "Target Asset": "USDCNH",
-            "Direction": "Relative Value",
-            "Expression": "Short 3M USDCNH Call RKO (Strike 6.7299 / Barrier 6.8780)",
-            "Rationale": "QuantLib Vanna-Volga engine prices RKO at 0.2053% premium based on 5-point smile quotes.",
-            "Risk Review": "Barrier breach above 6.8780 terminates option.",
-            "Priority": "Medium"
-        })
 
         return ideas
 

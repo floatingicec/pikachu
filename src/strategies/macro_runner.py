@@ -17,18 +17,362 @@ Usage:
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime
-from typing import Dict, List, Optional, Tuple
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import pandas as pd
+from sqlalchemy import bindparam, inspect, text
+from sqlalchemy.engine import Engine
 
+from src.core.db_pool import get_pooled_engine
 from src.data import dao, unified_dao
 from src.strategies.macro_framework import COUNTRY_INFO, DEFAULT_WEIGHTS
-from src.data.macro_data_fetcher import MacroDataCollector, fetch_macro_data
+from src.data.macro_data_fetcher import (
+    MacroDataCollector,
+    fetch_macro_data,
+    resolve_publication_lag_days,
+)
 from src.strategies.macro_scoring import MacroScoringEngine, compute_all_scores
-# Legacy macro_storage imports removed for unified DAO
 
 logger = logging.getLogger(__name__)
+
+_ANGLE_TO_SCORE_COLS: Dict[str, Tuple[str, Optional[str]]] = {
+    "CA": ("bop_score", "ca_score"),
+    "BOP": ("bop_score", "ca_score"),
+    "CPI": ("inflation_score", "cpi_score"),
+    "INFLATION": ("inflation_score", "cpi_score"),
+    "GROWTH": ("growth_score", None),
+    "FCI": ("financial_score", "fci_score"),
+    "FINANCIAL": ("financial_score", "fci_score"),
+    "MON": ("monetary_score", "mon_score"),
+    "MONETARY": ("monetary_score", "mon_score"),
+    "GFS": ("fiscal_score", "gfs_score"),
+    "FISCAL": ("fiscal_score", "gfs_score"),
+    "TOT": ("tot_score", None),
+    "KA": ("capital_flows_score", "ka_score"),
+    "CAPITAL_FLOWS": ("capital_flows_score", "ka_score"),
+    "WGI": ("political_score", "wgi_score"),
+    "POLITICAL": ("political_score", "wgi_score"),
+}
+
+_MACRO_SCORE_COLS: Tuple[str, ...] = (
+    "country_code", "report_date",
+    "bop_score", "inflation_score", "growth_score", "financial_score",
+    "monetary_score", "fiscal_score", "tot_score", "capital_flows_score",
+    "political_score", "ca_score", "cpi_score", "fci_score", "mon_score",
+    "gfs_score", "ka_score", "wgi_score",
+    "composite_score", "overall_sentiment", "created_at",
+)
+
+_MACRO_DATA_COLS: Tuple[str, ...] = (
+    "country_code", "report_date", "angle", "indicator_code",
+    "metric_name", "metric_value", "source",
+    "observation_date", "release_date", "available_at",
+)
+
+
+def _resolve_engine(engine: Optional[Engine] = None) -> Engine:
+    """Return explicit engine or pooled pikachu_v2 SQLAlchemy engine."""
+    return engine if engine is not None else get_pooled_engine("pikachu_v2")
+
+
+def _to_date(val: Any, fallback: Optional[date] = None) -> Optional[date]:
+    """Coerce date/datetime/Timestamp/ISO string to datetime.date."""
+    if val is None or (isinstance(val, float) and pd.isna(val)) or pd.isna(val):
+        return fallback
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    ts = pd.to_datetime(val, errors="coerce")
+    return fallback if pd.isna(ts) else ts.date()
+
+
+def _to_naive_datetime(val: Any, fallback_date: date) -> datetime:
+    """Coerce datetime/Timestamp/date to naive UTC datetime for SQL compatibility."""
+    if val is None or pd.isna(val):
+        return datetime.combine(fallback_date, datetime.min.time())
+    ts = pd.to_datetime(val, errors="coerce")
+    if pd.isna(ts):
+        return datetime.combine(fallback_date, datetime.min.time())
+    if ts.tzinfo is not None:
+        ts = ts.tz_convert("UTC").tz_localize(None)
+    return ts.to_pydatetime()
+
+
+_DDL_MACRO_DATA_TMPL = """
+    CREATE TABLE IF NOT EXISTS macro_data (
+        id {pk},
+        country_code VARCHAR(5) NOT NULL,
+        report_date DATE NOT NULL,
+        angle VARCHAR(10) NOT NULL,
+        indicator_code VARCHAR(30) NOT NULL,
+        metric_name VARCHAR(100) NULL,
+        metric_value DECIMAL(18,8) NULL,
+        source VARCHAR(20) NULL,
+        observation_date DATE NULL,
+        release_date DATE NULL,
+        available_at DATETIME NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (country_code, report_date, angle, indicator_code)
+    )
+"""
+
+_DDL_MACRO_SCORES_TMPL = """
+    CREATE TABLE IF NOT EXISTS macro_scores (
+        id {pk},
+        country_code VARCHAR(10) NOT NULL,
+        report_date DATE NOT NULL,
+        bop_score DECIMAL(8,4) NULL,
+        inflation_score DECIMAL(8,4) NULL,
+        growth_score DECIMAL(8,4) NULL,
+        financial_score DECIMAL(8,4) NULL,
+        monetary_score DECIMAL(8,4) NULL,
+        fiscal_score DECIMAL(8,4) NULL,
+        tot_score DECIMAL(8,4) NULL,
+        capital_flows_score DECIMAL(8,4) NULL,
+        political_score DECIMAL(8,4) NULL,
+        ca_score DECIMAL(8,4) NULL,
+        cpi_score DECIMAL(8,4) NULL,
+        fci_score DECIMAL(8,4) NULL,
+        mon_score DECIMAL(8,4) NULL,
+        gfs_score DECIMAL(8,4) NULL,
+        ka_score DECIMAL(8,4) NULL,
+        wgi_score DECIMAL(8,4) NULL,
+        composite_score DECIMAL(8,4) NULL,
+        overall_sentiment VARCHAR(20) NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+"""
+
+
+def init_macro_tables(engine: Optional[Engine] = None) -> None:
+    """Create macro_data and macro_scores tables if absent (SQLite or MariaDB)."""
+    eng = _resolve_engine(engine)
+    pk = (
+        "INTEGER PRIMARY KEY AUTOINCREMENT"
+        if eng.dialect.name == "sqlite"
+        else "BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY"
+    )
+    with eng.begin() as conn:
+        conn.execute(text(_DDL_MACRO_DATA_TMPL.format(pk=pk)))
+        conn.execute(text(_DDL_MACRO_SCORES_TMPL.format(pk=pk)))
+
+
+def init_all_schemas(engine: Optional[Engine] = None) -> None:
+    """Backward-compatible alias for init_macro_tables."""
+    init_macro_tables(engine=engine)
+
+
+def _ensure_table(eng: Engine, table_name: str) -> None:
+    """Initialize macro tables only when the target table does not yet exist."""
+    if not inspect(eng).has_table(table_name):
+        init_macro_tables(engine=eng)
+
+
+def _extract_macro_row(row: pd.Series, default_cc: str) -> Optional[Dict[str, Any]]:
+    """Normalize a single macro observation row with publication-lag metadata."""
+    raw_val = row.get("metric_value") if "metric_value" in row.index else row.get("value")
+    num_val = pd.to_numeric(raw_val, errors="coerce")
+    if pd.isna(num_val):
+        return None
+    rep_date = _to_date(
+        row.get("report_date") if "report_date" in row.index else row.get("date")
+    )
+    if rep_date is None:
+        return None
+    ind_code = str(
+        row.get("indicator_code")
+        or row.get("indicator")
+        or row.get("metric_name")
+        or ""
+    ).strip()
+    source = str(row.get("source") or "unknown").strip()
+    obs_date = _to_date(row.get("observation_date"), fallback=rep_date) or rep_date
+    lag_days = resolve_publication_lag_days(source, ind_code)
+    rel_date = _to_date(row.get("release_date"), fallback=obs_date + timedelta(days=lag_days))
+    rel_date = rel_date or (obs_date + timedelta(days=lag_days))
+    avail_at = _to_naive_datetime(row.get("available_at"), rel_date)
+    return {
+        "country_code": str(row.get("country_code") or default_cc).strip(),
+        "report_date": rep_date,
+        "angle": str(row.get("angle") or "").strip(),
+        "indicator_code": ind_code,
+        "metric_name": str(row.get("metric_name") or ind_code).strip(),
+        "metric_value": float(num_val),
+        "source": source,
+        "observation_date": obs_date,
+        "release_date": rel_date,
+        "available_at": avail_at,
+    }
+
+
+def _collect_macro_rows(
+    data: Union[Dict[str, pd.DataFrame], pd.DataFrame, None],
+) -> List[Dict[str, Any]]:
+    """Flatten country-keyed DataFrames or a single DataFrame into row dicts."""
+    if data is None:
+        return []
+    items = [("", data)] if isinstance(data, pd.DataFrame) else list(data.items())
+    rows: List[Dict[str, Any]] = []
+    for cc, frame in items:
+        if frame is None or frame.empty:
+            continue
+        for _, raw_row in frame.iterrows():
+            parsed = _extract_macro_row(raw_row, str(cc))
+            if parsed is not None:
+                rows.append(parsed)
+    return rows
+
+
+def save_macro_data(
+    data: Union[Dict[str, pd.DataFrame], pd.DataFrame, None],
+    engine: Optional[Engine] = None,
+) -> int:
+    """Upsert macro observations into macro_data with PIT lag timestamps."""
+    rows = _collect_macro_rows(data)
+    if not rows:
+        return 0
+    eng = _resolve_engine(engine)
+    _ensure_table(eng, "macro_data")
+    cols_csv = ", ".join(_MACRO_DATA_COLS)
+    vals_csv = ", ".join(f":{c}" for c in _MACRO_DATA_COLS)
+    update_cols = (
+        "metric_name", "metric_value", "source",
+        "observation_date", "release_date", "available_at",
+    )
+    if eng.dialect.name == "sqlite":
+        upd = ", ".join(f"{c} = excluded.{c}" for c in update_cols)
+        sql = (
+            f"INSERT INTO macro_data ({cols_csv}) VALUES ({vals_csv}) "
+            f"ON CONFLICT(country_code, report_date, angle, indicator_code) "
+            f"DO UPDATE SET {upd}"
+        )
+    else:
+        upd = ", ".join(f"{c} = VALUES({c})" for c in update_cols)
+        sql = (
+            f"INSERT INTO macro_data ({cols_csv}) VALUES ({vals_csv}) "
+            f"ON DUPLICATE KEY UPDATE {upd}"
+        )
+    with eng.begin() as conn:
+        conn.execute(text(sql), rows)
+    return len(rows)
+
+
+def _normalize_score_record(record: Any) -> Dict[str, Any]:
+    """Map CountryScore or dict to both descriptive and abbreviated score columns."""
+    raw = record.to_dict() if hasattr(record, "to_dict") else dict(record)
+    out: Dict[str, Any] = {col: None for col in _MACRO_SCORE_COLS}
+    out["country_code"] = str(raw["country_code"]).strip()
+    out["report_date"] = _to_date(raw.get("report_date"), fallback=date.today())
+    out["composite_score"] = (
+        float(raw["composite_score"]) if raw.get("composite_score") is not None else None
+    )
+    out["overall_sentiment"] = str(raw.get("overall_sentiment") or "neutral")
+    out["created_at"] = datetime.utcnow().replace(microsecond=0)
+
+    for col in _MACRO_SCORE_COLS:
+        if col.endswith("_score") and raw.get(col) is not None:
+            out[col] = float(raw[col])
+
+    angles_map = raw.get("angles") or {}
+    for angle_key, payload in angles_map.items():
+        val = payload.get("score") if isinstance(payload, dict) else payload
+        if val is None or pd.isna(val):
+            continue
+        mapping = _ANGLE_TO_SCORE_COLS.get(str(angle_key).strip().upper())
+        if mapping is None:
+            continue
+        desc_col, abbr_col = mapping
+        out[desc_col] = float(val)
+        if abbr_col is not None:
+            out[abbr_col] = float(val)
+    return out
+
+
+def save_macro_scores(
+    scores: Optional[Sequence[Any]],
+    engine: Optional[Engine] = None,
+) -> int:
+    """Persist country macro score snapshots idempotently per (country_code, report_date)."""
+    if not scores:
+        return 0
+    rows = [_normalize_score_record(rec) for rec in scores]
+    eng = _resolve_engine(engine)
+    _ensure_table(eng, "macro_scores")
+    cols_csv = ", ".join(_MACRO_SCORE_COLS)
+    vals_csv = ", ".join(f":{c}" for c in _MACRO_SCORE_COLS)
+    del_sql = text(
+        "DELETE FROM macro_scores "
+        "WHERE country_code = :country_code AND report_date = :report_date"
+    )
+    ins_sql = text(f"INSERT INTO macro_scores ({cols_csv}) VALUES ({vals_csv})")
+    keys = [
+        {"country_code": r["country_code"], "report_date": r["report_date"]}
+        for r in rows
+    ]
+    with eng.begin() as conn:
+        conn.execute(del_sql, keys)
+        conn.execute(ins_sql, rows)
+    return len(rows)
+
+
+def save_all(
+    data: Union[Dict[str, pd.DataFrame], pd.DataFrame, None] = None,
+    scores: Optional[Sequence[Any]] = None,
+    sync_to_maria: bool = False,
+    engine: Optional[Engine] = None,
+) -> Dict[str, int]:
+    """Persist raw macro_data and macro_scores via parameterized SQLAlchemy."""
+    _ = sync_to_maria  # Retained for backward compatibility; writes go straight to SQL.
+    eng = _resolve_engine(engine)
+    n_data = save_macro_data(data, engine=eng)
+    n_scores = save_macro_scores(scores, engine=eng)
+    return {"macro_data": n_data, "macro_scores": n_scores}
+
+
+def load_macro_data_sql(
+    countries: Optional[List[str]] = None,
+    angles: Optional[List[str]] = None,
+    engine: Optional[Engine] = None,
+) -> pd.DataFrame:
+    """Load macro_data observations using parameterized SQLAlchemy filters."""
+    eng = _resolve_engine(engine)
+    if not inspect(eng).has_table("macro_data"):
+        return pd.DataFrame()
+    existing = {c["name"] for c in inspect(eng).get_columns("macro_data")}
+    select_cols = [c for c in (*_MACRO_DATA_COLS, "created_at") if c in existing]
+    clauses: List[str] = []
+    params: Dict[str, Any] = {}
+    bind_params = []
+    if countries:
+        clauses.append("country_code IN :countries")
+        params["countries"] = list(countries)
+        bind_params.append(bindparam("countries", expanding=True))
+    if angles:
+        clauses.append("angle IN :angles")
+        params["angles"] = list(angles)
+        bind_params.append(bindparam("angles", expanding=True))
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    stmt = text(
+        f"SELECT {', '.join(select_cols)} FROM macro_data{where} "
+        "ORDER BY country_code, angle, indicator_code, report_date"
+    )
+    if bind_params:
+        stmt = stmt.bindparams(*bind_params)
+    with eng.connect() as conn:
+        result = conn.execute(stmt, params)
+        rows = result.fetchall()
+        return pd.DataFrame(rows, columns=list(result.keys()))
+
+
+def load_macro_data_duckdb(
+    countries: Optional[List[str]] = None,
+    angles: Optional[List[str]] = None,
+    engine: Optional[Engine] = None,
+) -> pd.DataFrame:
+    """Deprecated alias forwarding to load_macro_data_sql."""
+    return load_macro_data_sql(countries=countries, angles=angles, engine=engine)
 
 # Try to import ticker map
 try:
@@ -100,21 +444,19 @@ class MacroRunner:
     def save(
         self,
         sync_to_maria: bool = False,
+        engine: Optional[Engine] = None,
     ) -> Dict[str, int]:
-        """Save scores to DuckDB (and optionally MariaDB)."""
+        """Save raw observations and scores via parameterized SQLAlchemy."""
         if not self._scores:
             logger.warning("No scores to save — run compute_scores() first")
             return {}
 
-        # Convert scores to dicts
-        scores_list = [
-            cs.to_dict() for cs in self._scores.values()
-        ]
-
+        scores_list = [cs.to_dict() for cs in self._scores.values()]
         results = save_all(
             data=self._raw_data,
             scores=scores_list,
             sync_to_maria=sync_to_maria,
+            engine=engine,
         )
         logger.info(f"Saved: {results}")
         return results
@@ -239,15 +581,13 @@ def load_cached_scores(
 def load_cached_data(
     countries: Optional[List[str]] = None,
     angles: Optional[List[str]] = None,
+    engine: Optional[Engine] = None,
 ) -> Dict[str, pd.DataFrame]:
-    """
-    Load cached raw data from DuckDB.
-    """
-    df = load_macro_data_duckdb(countries=countries, angles=angles)
-    result = {}
-    for cc, group in df.groupby("country_code"):
-        result[cc] = group
-    return result
+    """Load cached raw macro_data observations via SQLAlchemy."""
+    df = load_macro_data_sql(countries=countries, angles=angles, engine=engine)
+    if df.empty or "country_code" not in df.columns:
+        return {}
+    return {str(cc): group.reset_index(drop=True) for cc, group in df.groupby("country_code")}
 
 
 # =============================================================================

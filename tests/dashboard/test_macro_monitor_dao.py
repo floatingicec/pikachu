@@ -51,15 +51,16 @@ def test_fed_funds_curve_uses_unified_dao_history():
     assert actual["Contract"].tolist() == symbols
     assert actual["Implied Rate"].iloc[0] == 5.0
     assert data_access.market.calls[0]["symbols"] == tuple(symbols)
-    assert data_access.market.calls[0]["policy"] is AccessPolicy.ANALYSIS
+    assert data_access.market.calls[0]["policy"] is AccessPolicy.BACKTEST
 
 
 def test_inflation_monitor_uses_unified_dao_history():
     symbols = (
-        "USCPI YoY Index",
-        "USCPCore YoY Index",
-        "AHE YOY% Index",
-        "ECCPEYOY Index",
+        "CPI YOY Index",
+        "PCE CMOM Index",
+        "USGGBE10 Index",
+        "USGGBE05 Index",
+        "USGGBE02 Index",
     )
     dates = pd.date_range("2026-05-01", periods=3, freq="MS")
     frame = pd.concat(
@@ -82,9 +83,20 @@ def test_inflation_monitor_uses_unified_dao_history():
         as_of=date(2026, 7, 28),
     )
 
-    assert set(actual.columns) == set(symbols)
+    assert set(actual.columns) == {
+        "CPI Headline (YoY %)",
+        "Core PCE (MoM %)",
+        "10Y Breakeven (%)",
+        "5Y Breakeven (%)",
+        "2Y Breakeven (%)",
+    }
     assert len(actual) == 3
-    assert data_access.market.calls[0]["symbols"] == symbols
+    requested_groups = [call["symbols"] for call in data_access.market.calls]
+    assert requested_groups == [
+        ("CPI YOY Index",),
+        ("PCE CMOM Index",),
+        ("USGGBE10 Index", "USGGBE05 Index", "USGGBE02 Index"),
+    ]
 
 
 def test_macro_market_inputs_return_empty_when_canonical_data_is_unavailable():
@@ -146,8 +158,16 @@ def test_fci_model_uses_canonical_market_proxies():
         "Equity_Contrib",
         "FX_Contrib",
     ]
+    expected_requested = (
+        "USGG2YR Index",
+        "USGG10YR Index",
+        "LF98OAS Index",
+        "HYG US Equity",
+        "SPX Index",
+        "DXY Curncy",
+    )
     assert 1 <= len(actual) <= 60
-    assert data_access.market.calls[0]["symbols"] == symbols
+    assert data_access.market.calls[0]["symbols"] == expected_requested
 
 
 def test_regime_model_uses_canonical_market_proxies():
@@ -195,7 +215,8 @@ def test_regime_model_uses_canonical_market_proxies():
     assert 1 <= len(actual) <= 60
     assert actual[probability_columns].sum(axis=1).round(8).eq(1.0).all()
     assert actual["Dominant_Regime"].notna().all()
-    assert data_access.market.calls[0]["symbols"] == symbols
+    assert actual.attrs.get("inflation_source") == "nominal_equity_proxy"
+    assert data_access.market.calls[0]["symbols"] == (*symbols, "USGGBE10 Index")
 
 
 def test_market_driver_attribution_uses_unified_dao(monkeypatch):

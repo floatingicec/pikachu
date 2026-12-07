@@ -15,9 +15,9 @@ Angles:
   8. Capital Flows                   — weight:  5%
   9. Political Risk                  — weight:  5%
 
-Countries:
-  Asia (13): CN, KR, SG, TH, JP, AU, NZ, IN, ID, MY, PH, VN, TW
-  G7 (7):    US, GB, DE, FR, IT, CA
+Countries (19):
+  Asia (13, incl. JP): CN, KR, SG, TH, JP, AU, NZ, IN, ID, MY, PH, VN, TW
+  Other G7 (6):        US, GB, DE, FR, IT, CA
 
 Author: Pikachu
 """
@@ -55,7 +55,7 @@ class CountryCode(Enum):
     PH = "PH"  # Philippines
     VN = "VN"  # Vietnam
     TW = "TW"  # Taiwan
-    # === G7 (7) ===
+    # === Other G7 (6, excl. JP in Asia) ===
     US = "US"  # United States
     GB = "GB"  # United Kingdom
     DE = "DE"  # Germany
@@ -170,7 +170,7 @@ COUNTRY_INFO: Dict[str, Dict] = {
         "world_bank_code": "TWN",
         "imf_code": "TWN",
     },
-    # === G7 (7) ===
+    # === Other G7 (6, excl. JP in Asia) ===
     "US": {
         "name": "United States",
         "currency": "USD",
@@ -417,6 +417,68 @@ class MacroFrameworkConfig:
     weights: Dict[str, float] = field(default_factory=lambda: DEFAULT_WEIGHTS.copy())
     lookback_days: int = 252
     min_confidence: float = 0.5
+    min_indicators_per_angle: int = 3
+
+
+def _classify_angle_sentiment(score: float) -> str:
+    """Classify a 0-100 macro score into bullish, bearish, or neutral."""
+    if score >= 60.0:
+        return "bullish"
+    if score < 40.0:
+        return "bearish"
+    return "neutral"
+
+
+def _score_indicator_series(grp: pd.DataFrame, ind_code: object) -> Optional[float]:
+    """Compute a single indicator's directional 0-100 time-series z-score."""
+    date_col = (
+        "report_date"
+        if "report_date" in grp.columns
+        else ("date" if "date" in grp.columns else None)
+    )
+    ordered = grp.sort_values(date_col) if date_col is not None else grp
+    g_vals = pd.to_numeric(ordered["value"], errors="coerce").dropna()
+    if g_vals.empty:
+        return None
+    meta = INDICATOR_CODES.get(str(ind_code))
+    direction = meta["direction"] if meta is not None else True
+    if direction is None:
+        return 50.0
+    g_std = g_vals.std()
+    if len(g_vals) < 2 or g_std == 0 or pd.isna(g_std):
+        return 50.0
+    z = float((g_vals.iloc[-1] - g_vals.mean()) / g_std)
+    if direction is False:
+        z = -z
+    raw = 50.0 + z * 25.0 if pd.notna(z) else 50.0
+    return max(0.0, min(100.0, raw))
+
+
+def _build_macro_metrics(df: pd.DataFrame, angle: str) -> List[MacroMetric]:
+    """Construct MacroMetric dataclass rows with resolved indicator_code."""
+    has_ind_code = "indicator_code" in df.columns
+    has_ind = "indicator" in df.columns
+    metrics: List[MacroMetric] = []
+    for i in range(len(df)):
+        row = df.iloc[i]
+        if has_ind_code and pd.notna(row["indicator_code"]):
+            resolved_code = row["indicator_code"]
+        elif has_ind and pd.notna(row["indicator"]):
+            resolved_code = row["indicator"]
+        else:
+            resolved_code = row.get("metric_name", "")
+        metrics.append(
+            MacroMetric(
+                country_code=row["country_code"],
+                angle=angle,
+                indicator_code=str(resolved_code),
+                metric_name=row["metric_name"],
+                value=row["value"],
+                report_date=row["report_date"],
+                source=row.get("source", "unknown"),
+            )
+        )
+    return metrics
 
 
 # =============================================================================
@@ -491,80 +553,65 @@ class MacroFramework:
         angle: str,
         df: pd.DataFrame,
     ) -> AngleScore:
-        """Compute score for a single angle using z-score normalization."""
-        values = df["value"].dropna()
+        """Compute score for a single angle using per-indicator directional z-scores."""
+        values = pd.to_numeric(df["value"], errors="coerce").dropna()
         if len(values) == 0:
             return AngleScore(angle=angle, score=50.0, confidence=0.0)
 
-        # Z-score normalization
-        mean = values.mean()
-        std = values.std()
+        ind_col = (
+            "indicator_code"
+            if "indicator_code" in df.columns
+            else ("indicator" if "indicator" in df.columns else None)
+        )
+        indicator_scores: List[float] = []
+        if ind_col is not None:
+            for ind_code, grp in df.groupby(ind_col):
+                ind_sc = _score_indicator_series(grp, ind_code)
+                if ind_sc is not None:
+                    indicator_scores.append(ind_sc)
 
-        if std == 0 or pd.isna(std):
-            raw_score = 50.0
+        if indicator_scores:
+            raw_score = float(np.mean(indicator_scores))
+            n_indicators = len(indicator_scores)
         else:
-            z = (values.iloc[-1] - mean) / std
-            raw_score = 50.0 + z * 25 if pd.notna(z) else 50.0
+            std = values.std()
+            if std == 0 or pd.isna(std):
+                raw_score = 50.0
+            else:
+                z = float((values.iloc[-1] - values.mean()) / std)
+                raw_score = 50.0 + z * 25.0 if pd.notna(z) else 50.0
+            n_indicators = len(values)
 
-        # Clamp to 0-100
-        score = max(0.0, min(100.0, raw_score))
-
-        # Determine sentiment
-        if score > 60:
-            sentiment = "bullish"
-        elif score < 40:
-            sentiment = "bearish"
-        else:
-            sentiment = "neutral"
-
-        # Confidence based on data availability
-        confidence = min(1.0, len(values) / self.config.min_confidence)
-
-        metrics = [
-            MacroMetric(
-                country_code=df.iloc[i]["country_code"],
-                angle=angle,
-                metric_name=df.iloc[i]["metric_name"],
-                value=df.iloc[i]["value"],
-                report_date=df.iloc[i]["report_date"],
-                source=df.iloc[i].get("source", "unknown"),
-            )
-            for i in range(len(df))
-        ]
-
+        score = max(0.0, min(100.0, float(raw_score)))
+        sentiment = _classify_angle_sentiment(score)
+        divisor = max(1, int(getattr(self.config, "min_indicators_per_angle", 3)))
+        confidence = min(1.0, n_indicators / float(divisor))
         return AngleScore(
             angle=angle,
             score=score,
             confidence=confidence,
-            metrics=metrics,
+            metrics=_build_macro_metrics(df, angle),
             sentiment=sentiment,
         )
 
     def _compute_composite_scores(self):
-        """Compute weighted composite scores for all countries."""
-        for cc, cs in self._scores.items():
+        """Compute weighted composite scores and sentiment for all countries."""
+        for cs in self._scores.values():
             total_weight = 0.0
             weighted_sum = 0.0
-
             for angle, weight in self.config.weights.items():
                 if angle in cs.scores:
-                    score = cs.scores[angle]
-                    weighted_sum += score.score * weight
+                    weighted_sum += cs.scores[angle].score * weight
                     total_weight += weight
 
-            if total_weight > 0:
-                cs.composite_score = weighted_sum / total_weight
-            else:
-                cs.composite_score = 50.0
-
-            # Overall sentiment
-            scores = [s.score for s in cs.scores.values()]
-            if scores:
-                avg = np.mean(scores)
-                if avg > 60:
-                    cs.overall_sentiment = "bullish"
-                elif avg < 40:
-                    cs.overall_sentiment = "bearish"
+            cs.composite_score = (
+                weighted_sum / total_weight if total_weight > 0 else 50.0
+            )
+            cs.overall_sentiment = (
+                _classify_angle_sentiment(float(cs.composite_score))
+                if cs.scores
+                else "neutral"
+            )
 
     def get_scores_dataframe(self) -> pd.DataFrame:
         """Return all scores as a DataFrame."""
@@ -674,14 +721,19 @@ if __name__ == "__main__":
     print(f"Angles: {[a.value for a in MacroAngle]}")
     print(f"Default weights sum: {sum(DEFAULT_WEIGHTS.values())}")
 
-    # Create sample data
+    # Create sample data with consistent 18-row length and canonical angle codes
+    sample_angles = ["CA", "CPI", "GROWTH", "FCI", "MON", "GFS", "TOT", "KA", "WGI"] * 2
+    sample_codes = [
+        "CA_GDP", "CPI_Y", "NGDP_R_K", "CS_BPS", "RREAL",
+        "GGXCLB_NGDP", "TT_PI", "FDI_KA", "WGI_PV",
+    ] * 2
     sample_data = {}
     for cc in ["CN", "KR", "US", "SG", "TH"]:
         sample_data[cc] = pd.DataFrame({
-            "country_code": [cc] * 10,
-            "angle": ["bop", "inflation", "growth", "financial", "monetary",
-                     "fiscal", "tot", "capital_flows", "political"] * 2,
-            "metric_name": ["ca_gdp", "cpi_yoy"] * 9,
+            "country_code": [cc] * 18,
+            "angle": sample_angles,
+            "indicator_code": sample_codes,
+            "metric_name": [INDICATOR_CODES[c]["name"] for c in sample_codes],
             "value": [50.0 + (i % 7) * 2.0 for i in range(18)],
             "report_date": [date.today()] * 18,
             "source": ["test"] * 18,

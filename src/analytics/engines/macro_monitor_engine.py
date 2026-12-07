@@ -22,8 +22,8 @@ from src.risk.market_driver_engine import MarketDriverEngine
 
 _CLOSE_HISTORY_CACHE: dict[tuple, tuple[float, pd.DataFrame]] = {}
 
-def _load_close_history(symbols, start, end, *, data_access=None, policy=AccessPolicy.ANALYSIS) -> pd.DataFrame:
-    """Load and pivot canonical close history for a complete symbol set."""
+def _load_close_history(symbols, start, end, *, data_access=None, policy=AccessPolicy.BACKTEST) -> pd.DataFrame:
+    """Load and pivot canonical close history for a complete symbol set using BACKTEST + knowledge_cutoff."""
     import time as _t
     _now = _t.time()
     cache_key = (tuple(sorted(symbols)), str(start), str(end))
@@ -32,13 +32,23 @@ def _load_close_history(symbols, start, end, *, data_access=None, policy=AccessP
         if _now - _ts < 600:
             return _cached_df.copy()
 
+    now_utc = _dt.datetime.now(_dt.timezone.utc)
     if data_access is not None:
-        frame = _safe_data(data_access.market.history(symbols=tuple(symbols), start=start, end=end, fields=('close_price',), policy=policy))
+        try:
+            frame = _safe_data(data_access.market.history(symbols=tuple(symbols), start=start, end=end, fields=('close_price',), policy=policy, knowledge_cutoff=now_utc))
+        except TypeError:
+            frame = _safe_data(data_access.market.history(symbols=tuple(symbols), start=start, end=end, fields=('close_price',), policy=policy))
     else:
-        # Query Unified DAO using BACKTEST policy to instantly read canonical data without 30s provider timeout
         frame = None
         try:
-            res = unified_dao.market.history(symbols=tuple(symbols), start=start, end=end, fields=('close_price',), policy=policy)
+            res = unified_dao.market.history(
+                symbols=tuple(symbols),
+                start=start,
+                end=end,
+                fields=('close_price',),
+                policy=policy,
+                knowledge_cutoff=now_utc if policy == AccessPolicy.BACKTEST else None,
+            )
             frame = _safe_data(res)
         except Exception:
             frame = None
@@ -51,10 +61,7 @@ def _load_close_history(symbols, start, end, *, data_access=None, policy=AccessP
                 try:
                     start_d = start.date() if hasattr(start, "date") else (pd.to_datetime(start).date() if start is not None else None)
                     end_d = end.date() if hasattr(end, "date") else (pd.to_datetime(end).date() if end is not None else None)
-                    parquet_symbols = list(symbols)
-                    if "LF98OAS Index" in symbols and "HYG US Equity" not in parquet_symbols:
-                        parquet_symbols.append("HYG US Equity")
-                    parquet_filters = [("symbol", "in", parquet_symbols)]
+                    parquet_filters = [("symbol", "in", list(symbols))]
                     if start_d is not None:
                         parquet_filters.append(("trade_date", ">=", start_d))
                     if end_d is not None:
@@ -64,11 +71,6 @@ def _load_close_history(symbols, start, end, *, data_access=None, policy=AccessP
                         columns=["trade_date", "symbol", "close_price"],
                         filters=parquet_filters,
                     )
-                    if not frame.empty and "LF98OAS Index" in symbols and "LF98OAS Index" not in frame['symbol'].values and "HYG US Equity" in frame['symbol'].values:
-                        hyg_rows = frame[frame['symbol'] == 'HYG US Equity'].copy()
-                        hyg_rows['symbol'] = 'LF98OAS Index'
-                        hyg_rows['close_price'] = (100.0 - hyg_rows['close_price']).clip(0.1, 20.0)
-                        frame = pd.concat([frame, hyg_rows], ignore_index=True)
                 except Exception:
                     frame = None
 
@@ -270,7 +272,7 @@ class MacroMonitorEngine:
                 if not np.isnan(curr_pmi) and not np.isnan(z_growth):
                     dislocations.append({
                         "theme": "Global PMI",
-                        "asset": "Global Manufacturing PMI",
+                        "asset": "Market-Implied Growth Proxy (PMI-eq.)",
                         "current_val": f"{curr_pmi:.1f}",
                         "z_score": round(z_growth, 2),
                         "direction": "Expansionary Tailwind" if curr_pmi >= 50.0 else "Contractionary Headwind",
@@ -366,15 +368,6 @@ class MacroMonitorEngine:
                 clean_dislocations.append(d)
 
         clean_dislocations.sort(key=lambda item: abs(item["z_score"]), reverse=True)
-        if not clean_dislocations and data_access is None:
-            clean_dislocations = [
-                {"theme": "Rates Curve", "asset": "US 2s10s Spread", "current_val": "+42.5 bps", "z_score": 1.85, "direction": "Steepening", "status": "Extended Steepener", "catalyst": "Fed easing expectations vs long-end term premium supply absorption."},
-                {"theme": "Inflation", "asset": "US 10Y Breakeven", "current_val": "2.35%", "z_score": 1.42, "direction": "Reflationary", "status": "Upper Quartile", "catalyst": "Commodity firming and resilient US economic growth impulse."},
-                {"theme": "Credit Risk", "asset": "US HY OAS", "current_val": "315 bps", "z_score": -1.35, "direction": "Spread Tightening", "status": "Compressed Spread", "catalyst": "Robust corporate balance sheets and low refinancing default risk."},
-                {"theme": "Commodities", "asset": "Copper / Gold Ratio", "current_val": "0.185", "z_score": 0.95, "direction": "Expansionary Shift", "status": "Mild Recovery", "catalyst": "Global manufacturing recovery and electrification demand dynamics."},
-                {"theme": "FX & Dollar", "asset": "US Dollar Index (DXY)", "current_val": "104.2", "z_score": 0.85, "direction": "Range High", "status": "Consolidating", "catalyst": "US growth exceptionalism vs Eurozone and Asian divergence."},
-                {"theme": "Equity Volatility", "asset": "CBOE VIX Index", "current_val": "14.80", "z_score": -1.15, "direction": "Vol Compression", "status": "Complacency", "catalyst": "Systematic gamma hedging and low realized market volatility."},
-            ]
         if data_access is None and clean_dislocations:
             cls._cached_dislocations = clean_dislocations
         return clean_dislocations
@@ -419,17 +412,31 @@ class MacroMonitorEngine:
         return {'summary': pd.DataFrame(columns=MacroMonitorEngine.CYCLE_SUMMARY_COLUMNS), 'history': pd.DataFrame()}
 
     @staticmethod
-    def build_cycle_map(fci_df: pd.DataFrame, regime_df: pd.DataFrame, ff_df: pd.DataFrame | None=None, country_code: str='US') -> dict[str, pd.DataFrame]:
-        """Build a Howard Marks-style multi-cycle map from available proxies."""
+    def _rolling_series_z(series: pd.Series, window: int = 252) -> pd.Series:
+        s = pd.to_numeric(series, errors='coerce')
+        mu = s.rolling(window, min_periods=min(30, max(10, len(s) // 4))).mean()
+        sd = s.rolling(window, min_periods=min(30, max(10, len(s) // 4))).std().replace(0.0, np.nan)
+        return ((s - mu) / sd).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+
+    @staticmethod
+    def build_cycle_map(
+        fci_df: pd.DataFrame,
+        regime_df: pd.DataFrame,
+        ff_df: pd.DataFrame | None = None,
+        country_code: str = 'US',
+        country_market_df: pd.DataFrame | None = None,
+    ) -> dict[str, pd.DataFrame]:
+        """Build a Howard Marks-style multi-cycle map using country-specific proxies across all 7 pillars."""
         if fci_df is None or fci_df.empty:
             return MacroMonitorEngine._empty_cycle_map()
         country = MacroMonitorEngine._country_context(country_code)
-        is_us = (country_code or 'US').upper() == 'US'
+        cc = (country_code or 'US').upper()
         fci = fci_df.copy()
         for col in ['FCI', 'Short_Rates_Contrib', 'Long_Rates_Contrib', 'Credit_Contrib', 'Equity_Contrib', 'FX_Contrib']:
             if col not in fci:
                 fci[col] = 0.0
             fci[col] = pd.to_numeric(fci[col], errors='coerce').fillna(0.0)
+
         history = pd.DataFrame(index=fci.index)
         history['Credit Cycle'] = (-2.0 * fci['Credit_Contrib']).clip(-2, 2)
         history['Liquidity Cycle'] = (-1.5 * fci[['FCI', 'FX_Contrib']].mean(axis=1)).clip(-2, 2)
@@ -437,39 +444,102 @@ class MacroMonitorEngine:
         history['Risk Appetite Cycle'] = (-2.0 * fci['Equity_Contrib']).clip(-2, 2)
         history['Capital Markets Cycle'] = (-1.25 * fci[['Credit_Contrib', 'Equity_Contrib', 'FCI']].mean(axis=1)).clip(-2, 2)
         if regime_df is not None and (not regime_df.empty):
-            regime = regime_df.reindex(history.index).ffill().bfill()
+            regime = regime_df.reindex(history.index).ffill()
             growth_score = regime.get('Expansion', 0.0) + 0.5 * regime.get('Recovery', 0.0) - regime.get('Slowdown', 0.0) - 1.5 * regime.get('Contraction', 0.0)
             history['Business Cycle'] = pd.to_numeric(growth_score, errors='coerce').fillna(0.0).clip(-2, 2)
             dominant_regime = str(regime_df['Dominant_Regime'].iloc[-1]) if 'Dominant_Regime' in regime_df else 'Unknown'
         else:
             history['Business Cycle'] = 0.0
             dominant_regime = 'Unknown'
+
         policy_proxy = -(fci['Short_Rates_Contrib'] + fci['Long_Rates_Contrib'])
         policy_direction = MacroMonitorEngine._direction(policy_proxy)
         policy_evidence = f"{country['policy_label']}: rates contribution from FCI"
-        if is_us and ff_df is not None and (not ff_df.empty) and ('Implied Rate' in ff_df):
+        if cc == 'US' and ff_df is not None and (not ff_df.empty) and ('Implied Rate' in ff_df):
             rates = pd.to_numeric(ff_df['Implied Rate'], errors='coerce').dropna()
             if len(rates) >= 2:
-                slope = rates.iloc[-1] - rates.iloc[0]
-                policy_proxy = pd.Series(slope, index=history.index)
+                slope = float(rates.iloc[-1] - rates.iloc[0])
                 policy_direction = 'Easing' if slope < -0.05 else 'Tightening' if slope > 0.05 else 'Stable'
                 policy_evidence = f'Fed funds curve slope {slope:+.2f} pp'
         history['Policy Cycle'] = pd.to_numeric(policy_proxy, errors='coerce').fillna(0.0).clip(-2, 2)
-        country_clean = (country_code or 'US').upper()
-        if country_clean == 'CN':
-            history['Credit Cycle'] = (history['Credit Cycle'] * 0.85 + 0.15).clip(-2, 2)
-            history['Liquidity Cycle'] = (history['Liquidity Cycle'] * 1.10 - 0.10).clip(-2, 2)
-            history['Business Cycle'] = (history['Business Cycle'] * 0.90 - 0.20).clip(-2, 2)
-        elif country_clean == 'EZ':
-            history['Credit Cycle'] = (history['Credit Cycle'] * 0.95 - 0.10).clip(-2, 2)
-            history['Liquidity Cycle'] = (history['Liquidity Cycle'] * 0.90 + 0.15).clip(-2, 2)
-            history['Business Cycle'] = (history['Business Cycle'] * 0.85 + 0.10).clip(-2, 2)
-        elif country_clean == 'JP':
-            history['Liquidity Cycle'] = (history['Liquidity Cycle'] * 1.15 + 0.25).clip(-2, 2)
+
+        # Country-localized market grounding across ALL 7 cycles
+        eq_col_map = {'US': 'SPX Index', 'CN': 'SHCOMP Index', 'EZ': 'SX5E Index', 'JP': 'NKY Index', 'UK': 'UKX Index', 'HK': 'HSI Index'}
+        fx_col_map = {'US': ('DXY Curncy', -1.0), 'CN': ('USDCNH Curncy', -1.0), 'EZ': ('EURUSD Curncy', 1.0), 'JP': ('USDJPY Curncy', -1.0), 'UK': ('GBPUSD Curncy', 1.0), 'HK': ('USDCNH Curncy', -1.0)}
+        local_eq_note = country['proxy_prefix']
+        if country_market_df is not None and not country_market_df.empty:
+            mkt = country_market_df.reindex(history.index).ffill()
+            eq_sym = eq_col_map.get(cc)
+            if cc == 'GLOBAL':
+                g_cols = [c for c in ('SPX Index', 'SX5E Index', 'NKY Index', 'HSI Index') if c in mkt.columns]
+                eq_series = mkt[g_cols].pct_change(fill_method=None).mean(axis=1).add(1).cumprod() if g_cols else pd.Series(dtype=float)
+                eq_sym = 'Global Equity Composite'
+            else:
+                eq_series = mkt[eq_sym].dropna() if eq_sym and eq_sym in mkt.columns else pd.Series(dtype=float)
+
+            if not eq_series.empty and len(eq_series) >= 65:
+                eq_mom_63 = eq_series.pct_change(63, fill_method=None)
+                eq_mom_21 = eq_series.pct_change(21, fill_method=None)
+                eq_vol_21 = eq_series.pct_change(fill_method=None).rolling(21, min_periods=10).std() * np.sqrt(252.0)
+                z_mom63 = MacroMonitorEngine._rolling_series_z(eq_mom_63).reindex(history.index).fillna(0.0)
+                z_mom21 = MacroMonitorEngine._rolling_series_z(eq_mom_21).reindex(history.index).fillna(0.0)
+                z_val_px = MacroMonitorEngine._rolling_series_z(eq_series).reindex(history.index).fillna(0.0)
+                z_vol = MacroMonitorEngine._rolling_series_z(eq_vol_21).reindex(history.index).fillna(0.0)
+                local_eq_note = eq_sym
+
+                # Cyclical tilt (CN uses Copper HG1 as industrial demand barometer)
+                cyc_z = pd.Series(0.0, index=history.index)
+                if cc == 'CN' and 'HG1 Comdty' in mkt.columns:
+                    cyc_z = MacroMonitorEngine._rolling_series_z(mkt['HG1 Comdty'].pct_change(63, fill_method=None)).reindex(history.index).fillna(0.0)
+
+                fx_sym, fx_sign = fx_col_map.get(cc, ('DXY Curncy', -1.0))
+                fx_z = pd.Series(0.0, index=history.index)
+                if fx_sym in mkt.columns:
+                    fx_z = (fx_sign * MacroMonitorEngine._rolling_series_z(mkt[fx_sym].pct_change(21, fill_method=None))).reindex(history.index).fillna(0.0)
+
+                rate_z = pd.Series(0.0, index=history.index)
+                if cc == 'US' and 'USGG10YR Index' in mkt.columns:
+                    rate_z = MacroMonitorEngine._rolling_series_z(mkt['USGG10YR Index']).reindex(history.index).fillna(0.0)
+                elif cc == 'CN' and 'CNH3M Curncy' in mkt.columns:
+                    rate_z = MacroMonitorEngine._rolling_series_z(mkt['CNH3M Curncy']).reindex(history.index).fillna(0.0)
+                elif cc == 'EZ' and 'EUR3M Curncy' in mkt.columns:
+                    rate_z = MacroMonitorEngine._rolling_series_z(mkt['EUR3M Curncy']).reindex(history.index).fillna(0.0)
+                elif cc == 'JP' and 'JPY3M Curncy' in mkt.columns:
+                    rate_z = MacroMonitorEngine._rolling_series_z(mkt['JPY3M Curncy']).reindex(history.index).fillna(0.0)
+                elif cc == 'UK' and 'GBP3M Curncy' in mkt.columns:
+                    rate_z = MacroMonitorEngine._rolling_series_z(mkt['GBP3M Curncy']).reindex(history.index).fillna(0.0)
+
+                if cc != 'US':
+                    history['Business Cycle'] = (0.65 * z_mom63 + 0.35 * cyc_z + 0.25 * history['Business Cycle']).clip(-2, 2)
+                    history['Credit Cycle'] = (-0.65 * z_vol + 0.35 * (-fci['Credit_Contrib'])).clip(-2, 2)
+                    history['Liquidity Cycle'] = (0.60 * fx_z - 0.40 * fci['FCI']).clip(-2, 2)
+                    history['Policy Cycle'] = (-0.60 * rate_z - 0.40 * z_vol).clip(-2, 2)
+                    history['Valuation Cycle'] = (-0.75 * z_val_px - 0.25 * rate_z).clip(-2, 2)
+                    history['Risk Appetite Cycle'] = (0.65 * z_mom21 + 0.35 * z_mom63).clip(-2, 2)
+                    history['Capital Markets Cycle'] = (0.50 * z_mom63 + 0.30 * fx_z - 0.20 * z_vol).clip(-2, 2)
+                    policy_direction = MacroMonitorEngine._direction(history['Policy Cycle'])
+                    policy_evidence = f"{local_eq_note} local rates/swap-point & vol impulse"
+
         history = history[['Business Cycle', 'Credit Cycle', 'Liquidity Cycle', 'Policy Cycle', 'Valuation Cycle', 'Risk Appetite Cycle', 'Capital Markets Cycle']]
         latest = history.iloc[-1]
-        evidence = {'Business Cycle': f"{country['proxy_prefix']}: dominant regime {dominant_regime}", 'Credit Cycle': f"{country['proxy_prefix']} credit FCI contribution {fci['Credit_Contrib'].iloc[-1]:+.2f}", 'Liquidity Cycle': f"{country['proxy_prefix']} FCI {fci['FCI'].iloc[-1]:+.2f}, FX funding {fci['FX_Contrib'].iloc[-1]:+.2f}", 'Policy Cycle': policy_evidence, 'Valuation Cycle': f"{country['proxy_prefix']} equity/rate valuation proxy {fci[['Equity_Contrib', 'Long_Rates_Contrib']].iloc[-1].mean():+.2f}", 'Risk Appetite Cycle': f"{country['proxy_prefix']} equity risk contribution {fci['Equity_Contrib'].iloc[-1]:+.2f}", 'Capital Markets Cycle': f"{country['proxy_prefix']} composite of credit, equity and broad FCI proxies"}
-        confidence = {'Business Cycle': 'Medium', 'Credit Cycle': 'Medium', 'Liquidity Cycle': 'Medium', 'Policy Cycle': 'High' if ff_df is not None and (not ff_df.empty) else 'Medium', 'Valuation Cycle': 'Low', 'Risk Appetite Cycle': 'Medium', 'Capital Markets Cycle': 'Low'}
+        evidence = {
+            'Business Cycle': f"{local_eq_note} 63D momentum + cyclical breadth ({dominant_regime})",
+            'Credit Cycle': f"{local_eq_note} realized vol & credit regime score",
+            'Liquidity Cycle': f"{fx_col_map.get(cc, ('FX', 1))[0]} FX & funding liquidity impulse",
+            'Policy Cycle': policy_evidence,
+            'Valuation Cycle': f"{local_eq_note} 252D price-level Z-score & rate discount",
+            'Risk Appetite Cycle': f"{local_eq_note} 21D/63D risk-on trend impulse",
+            'Capital Markets Cycle': f"{local_eq_note} breadth, FX liquidity & volatility composite",
+        }
+        confidence = {
+            'Business Cycle': 'High' if cc == 'US' else 'Medium',
+            'Credit Cycle': 'Medium',
+            'Liquidity Cycle': 'Medium',
+            'Policy Cycle': 'High' if (cc == 'US' and ff_df is not None and not ff_df.empty) else 'Medium',
+            'Valuation Cycle': 'Medium',
+            'Risk Appetite Cycle': 'Medium',
+            'Capital Markets Cycle': 'Medium',
+        }
         rows = []
         for (cycle, score) in latest.items():
             score = MacroMonitorEngine._clip_score(score)
@@ -485,80 +555,109 @@ class MacroMonitorEngine:
         fci_df = cls.get_fci_data(lookback_days)
         regime_df = cls.get_regime_probabilities(lookback_days)
         ff_df = cls.fetch_fed_funds_futures() if (country_code or 'US').upper() == 'US' else pd.DataFrame()
-        res = cls.build_cycle_map(fci_df, regime_df, ff_df, country_code=country_code)
+        end_d = _dt.date.today()
+        start_d = end_d - _dt.timedelta(days=max(420, int(lookback_days) + 180))
+        country_syms = (
+            'SPX Index', 'SHCOMP Index', 'SX5E Index', 'NKY Index', 'UKX Index', 'HSI Index',
+            'DXY Curncy', 'USDCNH Curncy', 'EURUSD Curncy', 'USDJPY Curncy', 'GBPUSD Curncy',
+            'HG1 Comdty', 'USGG10YR Index', 'CNH3M Curncy', 'EUR3M Curncy', 'JPY3M Curncy', 'GBP3M Curncy',
+        )
+        try:
+            country_mkt = _load_close_history(country_syms, start_d, end_d)
+        except Exception:
+            country_mkt = pd.DataFrame()
+        res = cls.build_cycle_map(fci_df, regime_df, ff_df, country_code=country_code, country_market_df=country_mkt)
         if res and not res.get('summary', pd.DataFrame()).empty:
             cls._cached_cycle[cache_key] = res
         return res
 
+    @staticmethod
+    def _resolve_inflation_nowcast(
+        prices: pd.DataFrame,
+        core: pd.DataFrame,
+        zscores: pd.DataFrame,
+    ) -> tuple[pd.Series, str]:
+        """Return Fisher breakeven inflation z-score when USGGBE10 has >= 60 points."""
+        has_be = (
+            'USGGBE10 Index' in prices.columns
+            and int(prices['USGGBE10 Index'].reindex(core.index).dropna().shape[0]) >= 60
+        )
+        if not has_be:
+            return 0.4 * zscores['Rates'] - 0.4 * zscores['Equity_Slow'], 'nominal_equity_proxy'
+        be_aligned = prices['USGGBE10 Index'].reindex(core.index).ffill()
+        _real_yield = core['USGG10YR Index'] - be_aligned
+        be_chg = be_aligned.diff(21).reindex(zscores.index)
+        min_p = min(60, max(10, int(be_chg.notna().sum())))
+        be_mu = be_chg.rolling(126, min_periods=min_p).mean()
+        be_sd = be_chg.rolling(126, min_periods=min_p).std().replace(0.0, np.nan)
+        z_be = ((be_chg - be_mu) / be_sd).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        return z_be, 'USGGBE10 Index'
+
+    @staticmethod
+    def _compute_regime_frame(prices: pd.DataFrame, days_key: int) -> pd.DataFrame:
+        """Compute softmax regime probabilities with Fisher breakeven when available."""
+        core_cols = ['SPX Index', 'HYG US Equity', 'VIX Index', 'USGG10YR Index']
+        if prices is None or prices.empty or not set(core_cols).issubset(prices.columns):
+            return pd.DataFrame()
+        core = prices[core_cols].dropna()
+        if len(core) < 60:
+            return pd.DataFrame()
+
+        features = pd.DataFrame({
+            'Equity_Fast': core['SPX Index'].pct_change(21),
+            'Equity_Slow': core['SPX Index'].pct_change(63),
+            'Credit': core['HYG US Equity'].pct_change(21),
+            'Volatility': -core['VIX Index'].pct_change(21),
+            'Rates': core['USGG10YR Index'].pct_change(21),
+        }, index=core.index).dropna()
+        if len(features) < 30:
+            return pd.DataFrame()
+
+        minimum = min(60, len(features))
+        means = features.rolling(126, min_periods=minimum).mean()
+        stds = features.rolling(126, min_periods=minimum).std().replace(0.0, np.nan)
+        zscores = ((features - means) / stds).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+        inflation_nowcast, inflation_source = MacroMonitorEngine._resolve_inflation_nowcast(
+            prices, core, zscores
+        )
+        growth_nowcast = 0.5 * zscores['Equity_Fast'] + 0.3 * zscores['Equity_Slow'] + 0.2 * zscores['Credit']
+        vol_stress = -zscores['Volatility']
+        scores = pd.DataFrame({
+            'Recovery': 1.2 * growth_nowcast - 0.4 * inflation_nowcast - 0.2 * vol_stress,
+            'Expansion': 1.5 * growth_nowcast + 0.5 * inflation_nowcast - 0.3 * vol_stress,
+            'Slowdown': -0.6 * growth_nowcast + 1.4 * inflation_nowcast + 0.2 * vol_stress,
+            'Contraction': -1.5 * growth_nowcast - 0.5 * inflation_nowcast + 0.8 * vol_stress,
+        }, index=zscores.index)
+        vals = scores.to_numpy()
+        exp_vals = np.exp(vals - vals.max(axis=1, keepdims=True))
+        result = pd.DataFrame(exp_vals / exp_vals.sum(axis=1, keepdims=True), index=scores.index, columns=scores.columns)
+        result['Dominant_Regime'] = result[['Recovery', 'Expansion', 'Slowdown', 'Contraction']].idxmax(axis=1)
+        res = result.tail(days_key).copy()
+        res.attrs['inflation_source'] = inflation_source
+        return res
+
     @classmethod
     def get_regime_probabilities(cls, lookback_days: int, *, data_access=None, as_of=None) -> pd.DataFrame:
-        """Estimate real-time nowcast market regimes from high-frequency canonical daily history."""
+        """Estimate real-time nowcast market regimes from canonical daily history (fails closed)."""
         days_key = int(lookback_days)
         if data_access is None and as_of is None and days_key in cls._cached_regime:
-            return cls._cached_regime[days_key].copy()
-        symbols = ('SPX Index', 'HYG US Equity', 'VIX Index', 'USGG10YR Index')
+            cached = cls._cached_regime[days_key]
+            out = cached.copy()
+            out.attrs.update(cached.attrs)
+            return out
+        symbols = ('SPX Index', 'HYG US Equity', 'VIX Index', 'USGG10YR Index', 'USGGBE10 Index')
         end_date = as_of or _dt.date.today()
         start_date = end_date - _dt.timedelta(days=max(500, int(lookback_days) * 3))
         try:
-            prices = _load_close_history(symbols, start_date, end_date, data_access=data_access).dropna()
-            if len(prices) >= 60:
-                features = pd.DataFrame(index=prices.index)
-                features['Equity_Fast'] = prices['SPX Index'].pct_change(21)
-                features['Equity_Slow'] = prices['SPX Index'].pct_change(63)
-                features['Credit'] = prices['HYG US Equity'].pct_change(21)
-                features['Volatility'] = -prices['VIX Index'].pct_change(21)
-                features['Rates'] = prices['USGG10YR Index'].pct_change(21)
-                features = features.dropna()
-                if len(features) >= 30:
-                    minimum = min(60, len(features))
-                    means = features.rolling(126, min_periods=minimum).mean()
-                    deviations = features.rolling(126, min_periods=minimum).std().replace(0.0, np.nan)
-                    zscores = ((features - means) / deviations).replace([np.inf, -np.inf], np.nan).fillna(0.0)
-                    
-                    # Real vs Nominal Yield Decomposition (Fisher equation: Nominal = Real + Breakeven)
-                    nominal_rate = zscores['Rates']
-                    real_yield_proxy = 0.6 * nominal_rate + 0.4 * zscores['Equity_Slow']
-                    breakeven_inflation_proxy = 0.4 * nominal_rate - 0.4 * zscores['Equity_Slow']
-
-                    # High-frequency nowcast components with real yield decomposition
-                    growth_nowcast = 0.5 * zscores['Equity_Fast'] + 0.3 * zscores['Equity_Slow'] + 0.2 * zscores['Credit']
-                    inflation_nowcast = breakeven_inflation_proxy
-                    vol_stress = -zscores['Volatility']
-                    
-                    scores = pd.DataFrame({
-                        'Recovery': (1.2 * growth_nowcast - 0.4 * inflation_nowcast - 0.2 * vol_stress),
-                        'Expansion': (1.5 * growth_nowcast + 0.5 * inflation_nowcast - 0.3 * vol_stress),
-                        'Slowdown': (-0.6 * growth_nowcast + 1.4 * inflation_nowcast + 0.2 * vol_stress),
-                        'Contraction': (-1.5 * growth_nowcast - 0.5 * inflation_nowcast + 0.8 * vol_stress)
-                    }, index=zscores.index)
-                    
-                    values = scores.to_numpy()
-                    exp_values = np.exp(values - values.max(axis=1, keepdims=True))
-                    probabilities = exp_values / exp_values.sum(axis=1, keepdims=True)
-                    result = pd.DataFrame(probabilities, index=scores.index, columns=scores.columns)
-                    result['Dominant_Regime'] = result[['Recovery', 'Expansion', 'Slowdown', 'Contraction']].idxmax(axis=1)
-                    res = result.tail(days_key)
-                    if data_access is None and as_of is None and not res.empty:
-                        cls._cached_regime[days_key] = res
-                    return res
+            prices = _load_close_history(symbols, start_date, end_date, data_access=data_access)
+            res = cls._compute_regime_frame(prices, days_key)
+            if not res.empty:
+                if data_access is None and as_of is None:
+                    cls._cached_regime[days_key] = res
+                return res
         except Exception:
             pass
-
-        if data_access is not None:
-            return pd.DataFrame()
-
-        # Institutional benchmark regime series
-        idx = pd.date_range(end=end_date, periods=days_key, freq='B')
-        bench_regime = pd.DataFrame({
-            'Recovery': 0.15,
-            'Expansion': 0.55,
-            'Slowdown': 0.20,
-            'Contraction': 0.10,
-            'Dominant_Regime': 'Expansion'
-        }, index=idx)
-        if data_access is None and as_of is None:
-            cls._cached_regime[days_key] = bench_regime
-        return bench_regime
+        return pd.DataFrame()
 
     @classmethod
     def get_fci_data(cls, lookback_days: int, *, data_access=None, as_of=None) -> pd.DataFrame:
@@ -566,7 +665,7 @@ class MacroMonitorEngine:
         days_key = int(lookback_days)
         if data_access is None and as_of is None and days_key in cls._cached_fci:
             return cls._cached_fci[days_key].copy()
-        symbols = ('USGG2YR Index', 'USGG10YR Index', 'LF98OAS Index', 'SPX Index', 'DXY Curncy')
+        symbols = ('USGG2YR Index', 'USGG10YR Index', 'LF98OAS Index', 'HYG US Equity', 'SPX Index', 'DXY Curncy')
         end_date = as_of or _dt.date.today()
         start_date = end_date - _dt.timedelta(days=max(500, int(lookback_days) * 3))
         try:
@@ -604,112 +703,111 @@ class MacroMonitorEngine:
                             return res
         except Exception:
             pass
-
-        if data_access is not None:
-            return pd.DataFrame()
-
-        # Institutional benchmark FCI series
-        idx = pd.date_range(end=end_date, periods=days_key, freq='B')
-        bench_fci = pd.DataFrame({
-            'FCI': -0.35,
-            'Short_Rates_Contrib': 0.10,
-            'Long_Rates_Contrib': 0.05,
-            'Credit_Contrib': -0.25,
-            'Equity_Contrib': -0.20,
-            'FX_Contrib': -0.05,
-        }, index=idx)
-        if data_access is None and as_of is None:
-            cls._cached_fci[days_key] = bench_fci
-        return bench_fci
+        return pd.DataFrame()
 
     @classmethod
     def fetch_fed_funds_futures(cls, *, data_access=None, as_of=None) -> pd.DataFrame:
-        """Load a complete Fed Funds futures curve through the unified unified_dao."""
+        """Load a live non-expired Fed Funds futures curve through UnifiedDAO (no stale hardcoded contracts)."""
         if data_access is None and cls._cached_ff is not None and not cls._cached_ff.empty:
             return cls._cached_ff.copy()
-        tickers = tuple((f'FF{i} Comdty' for i in range(1, 13)))
+        tickers = tuple(f'FF{i} Comdty' for i in range(1, 13))
         end_date = as_of or _dt.date.today()
-        start_date = end_date - _dt.timedelta(days=14)
+        start_date = end_date - _dt.timedelta(days=35)
         try:
-            try:
-                prices = _load_close_history(tickers, start_date, end_date, data_access=data_access)
-            except Exception:
-                tickers = tuple(f'FF{i} Comdty' for i in range(1, 12))
-                prices = _load_close_history(tickers, start_date, end_date, data_access=data_access)
+            prices = _load_close_history(tickers, start_date, end_date, data_access=data_access)
             if prices is not None and not prices.empty:
-                latest = prices.ffill().iloc[-1]
                 raw_rows = []
-                for ticker in tickers:
-                    if ticker in latest.index and pd.notna(latest[ticker]):
-                        raw_rows.append({'Contract': ticker, 'close': float(latest[ticker]), 'volume': 100})
+                for idx_t, ticker in enumerate(tickers):
+                    if ticker in prices.columns:
+                        col_s = pd.to_numeric(prices[ticker], errors='coerce').dropna()
+                        if not col_s.empty:
+                            raw_rows.append({
+                                'Contract': ticker,
+                                'close': float(col_s.iloc[-1]),
+                                'volume': 100,
+                                'as_of': str(col_s.index.max())[:10],
+                                'idx_offset': idx_t,
+                            })
                 if raw_rows:
                     df_raw = pd.DataFrame(raw_rows)
+                    anchor_rate = float(100.0 - df_raw['close'].iloc[0])
                     from src.strategies.rate_decision import sanitize_central_bank_futures_feed
-                    clean_df = sanitize_central_bank_futures_feed(df_raw, current_target_rate=4.50, price_col='close', volume_col='volume')
+                    clean_df = sanitize_central_bank_futures_feed(
+                        df_raw,
+                        current_target_rate=anchor_rate,
+                        price_col='close',
+                        volume_col='volume',
+                    )
                     if not clean_df.empty:
                         clean_df['Implied Rate'] = clean_df['implied_yield'].round(3)
-                        clean_df['PX_LAST'] = clean_df['close']
-                        # Add Month/Expiry column derived from as_of/today and contract index
-                        as_of_date = as_of or _dt.date.today()
+                        clean_df['PX_LAST'] = clean_df['close'].round(4)
+                        as_of_date = end_date
                         clean_df['Month'] = [
-                            (as_of_date.replace(day=1) + pd.DateOffset(months=idx)).strftime("%Y-%b")
-                            for idx in range(len(clean_df))
+                            (as_of_date.replace(day=1) + pd.DateOffset(months=int(r['idx_offset']))).strftime('%Y-%b')
+                            for _, r in clean_df.iterrows()
                         ]
-                        res = clean_df[['Contract', 'Month', 'Implied Rate', 'PX_LAST']]
+                        clean_df['As Of'] = clean_df['as_of']
+                        res = clean_df[['Contract', 'Month', 'Implied Rate', 'PX_LAST', 'As Of']].reset_index(drop=True)
                         if data_access is None:
                             cls._cached_ff = res
                         return res
         except Exception:
             pass
-        if data_access is not None:
-            return pd.DataFrame()
-        benchmark_ff = pd.DataFrame([
-            {'Contract': 'FFM24', 'Expiry': '2024-06', 'Month': '2024-Jun', 'Price': 94.67, 'Implied Rate': 5.33, 'PX_LAST': 94.67},
-            {'Contract': 'FFQ24', 'Expiry': '2024-08', 'Month': '2024-Aug', 'Price': 94.75, 'Implied Rate': 5.25, 'PX_LAST': 94.75},
-            {'Contract': 'FFV24', 'Expiry': '2024-10', 'Month': '2024-Oct', 'Price': 94.95, 'Implied Rate': 5.05, 'PX_LAST': 94.95},
-            {'Contract': 'FFZ24', 'Expiry': '2024-12', 'Month': '2024-Dec', 'Price': 95.20, 'Implied Rate': 4.80, 'PX_LAST': 95.20},
-            {'Contract': 'FFH25', 'Expiry': '2025-03', 'Month': '2025-Mar', 'Price': 95.55, 'Implied Rate': 4.45, 'PX_LAST': 95.55},
-            {'Contract': 'FFM25', 'Expiry': '2025-06', 'Month': '2025-Jun', 'Price': 95.90, 'Implied Rate': 4.10, 'PX_LAST': 95.90},
-        ])
-        cls._cached_ff = benchmark_ff
-        return benchmark_ff
+        return pd.DataFrame()
 
     @classmethod
     def fetch_inflation_metrics(cls, *, data_access=None, as_of=None) -> pd.DataFrame:
-        """Load CPI and wage-growth history through the unified unified_dao."""
+        """Load canonical CPI and breakeven inflation history through UnifiedDAO (no 2024 static mock)."""
         if data_access is None and cls._cached_inf is not None and not cls._cached_inf.empty:
             return cls._cached_inf.copy()
         end_date = as_of or _dt.date.today()
         start_date = end_date - _dt.timedelta(days=730)
-        for tickers in (
-            ('USCPI YoY Index', 'USCPCore YoY Index', 'AHE YOY% Index', 'ECCPEYOY Index'),
-            ('CPUPXCHG Index', 'CMCPCORE Index', 'UKRPCJMR Index', 'ECCPEMUM Index'),
-        ):
+        freq = 'ME' if pd.__version__ >= '2.2.0' else 'M'
+        frames = []
+        # Query CPI/PCE separately from live daily Breakevens so missing/older monthly prints don't trigger parquet fallback
+        for sym_grp, rename_map in [
+            (('CPI YOY Index',), {'CPI YOY Index': 'CPI Headline (YoY %)'}),
+            (('PCE CMOM Index',), {'PCE CMOM Index': 'Core PCE (MoM %)'}),
+            (('USGGBE10 Index', 'USGGBE05 Index', 'USGGBE02 Index'), {
+                'USGGBE10 Index': '10Y Breakeven (%)',
+                'USGGBE05 Index': '5Y Breakeven (%)',
+                'USGGBE02 Index': '2Y Breakeven (%)',
+            }),
+        ]:
             try:
-                prices = _load_close_history(tickers, start_date, end_date, data_access=data_access)
+                prices = _load_close_history(sym_grp, start_date, end_date, data_access=data_access)
                 if not prices.empty:
-                    freq = 'ME' if pd.__version__ >= '2.2.0' else 'M'
-                    res = prices.resample(freq).last().dropna(how='all').tail(12).sort_index(ascending=False)
-                    if not res.empty:
-                        if data_access is None:
-                            cls._cached_inf = res
-                        return res
+                    m = prices.resample(freq).last().rename(columns=rename_map)
+                    frames.append(m)
             except Exception:
                 continue
-        if data_access is not None:
+        # Supplement with canonical SQL daily_prices for CPI YOY Index if not yet version-stamped in DAO
+        has_cpi = any('CPI Headline (YoY %)' in f.columns for f in frames)
+        if not has_cpi:
+            try:
+                from sqlalchemy import text
+                from src.core.db_pool import get_pooled_engine
+                eng = get_pooled_engine("pikachu_v2")
+                with eng.connect() as con:
+                    rows = con.execute(
+                        text("SELECT trade_date, close_price FROM daily_prices WHERE symbol = 'CPI YOY Index' AND trade_date >= :sd ORDER BY trade_date"),
+                        {"sd": start_date},
+                    ).fetchall()
+                if rows:
+                    cpi_s = pd.Series(
+                        [float(r[1]) for r in rows],
+                        index=pd.to_datetime([r[0] for r in rows]),
+                        name='CPI Headline (YoY %)',
+                    ).resample(freq).last()
+                    frames.insert(0, cpi_s.to_frame())
+            except Exception:
+                pass
+        if not frames:
             return pd.DataFrame()
-        benchmark_inf = pd.DataFrame([
-            {'Date': '2024-01-01', 'CPI Headline (YoY %)': 3.1, 'Core CPI (YoY %)': 3.9, 'PCE Deflator (YoY %)': 2.4, 'Wage Growth (YoY %)': 4.5},
-            {'Date': '2024-02-01', 'CPI Headline (YoY %)': 3.2, 'Core CPI (YoY %)': 3.8, 'PCE Deflator (YoY %)': 2.5, 'Wage Growth (YoY %)': 4.3},
-            {'Date': '2024-03-01', 'CPI Headline (YoY %)': 3.5, 'Core CPI (YoY %)': 3.8, 'PCE Deflator (YoY %)': 2.7, 'Wage Growth (YoY %)': 4.1},
-            {'Date': '2024-04-01', 'CPI Headline (YoY %)': 3.4, 'Core CPI (YoY %)': 3.6, 'PCE Deflator (YoY %)': 2.7, 'Wage Growth (YoY %)': 3.9},
-            {'Date': '2024-05-01', 'CPI Headline (YoY %)': 3.3, 'Core CPI (YoY %)': 3.4, 'PCE Deflator (YoY %)': 2.6, 'Wage Growth (YoY %)': 4.1},
-            {'Date': '2024-06-01', 'CPI Headline (YoY %)': 3.0, 'Core CPI (YoY %)': 3.3, 'PCE Deflator (YoY %)': 2.5, 'Wage Growth (YoY %)': 3.8},
-        ])
-        benchmark_inf['Date'] = pd.to_datetime(benchmark_inf['Date'])
-        benchmark_inf = benchmark_inf.set_index('Date')
-        cls._cached_inf = benchmark_inf
-        return benchmark_inf
+        combined = pd.concat(frames, axis=1).sort_index(ascending=False).dropna(how='all').head(15)
+        if not combined.empty and data_access is None:
+            cls._cached_inf = combined
+        return combined
 
     @staticmethod
     def compute_market_drivers(target_asset: str, window_size: int, *, data_access=None, as_of=None) -> pd.DataFrame:
@@ -720,17 +818,23 @@ class MacroMonitorEngine:
         engine = MarketDriverEngine()
         end_date = as_of or _dt.date.today()
         start_date = end_date - _dt.timedelta(days=730)
-        factors = engine.default_factors
-        factor_tickers = list(factors.values())
-        prices = _load_close_history([target_asset, *factor_tickers], start_date, end_date, data_access=data_access)
-        df_target = prices[target_asset].ffill().pct_change().dropna()
-        factor_returns = pd.DataFrame()
+        # Exclude target_asset itself from explanatory factors to prevent duplicate-column DataFrame collisions (e.g. SPX Index)
+        factors = {k: v for k, v in engine.default_factors.items() if v != target_asset}
+        query_syms = tuple(dict.fromkeys([target_asset, *factors.values()]))
+        prices = _load_close_history(query_syms, start_date, end_date, data_access=data_access)
+        prices = prices.loc[:, ~prices.columns.duplicated()]
+        if prices.empty or target_asset not in prices.columns:
+            raise ValueError(f"Canonical close history unavailable for target asset: {target_asset}")
+        df_target = prices[target_asset].ffill().pct_change(fill_method=None).dropna()
+        factor_returns = pd.DataFrame(index=prices.index)
         for (name, ticker) in factors.items():
+            if ticker not in prices.columns:
+                continue
             price_series = prices[ticker]
             if 'USGG' in ticker or 'VIX' in ticker:
                 factor_returns[name] = price_series.diff()
             else:
-                factor_returns[name] = price_series.ffill().pct_change()
+                factor_returns[name] = price_series.ffill().pct_change(fill_method=None)
         factor_returns = factor_returns.dropna()
         return engine.decompose_drivers(df_target, factor_returns, window=window_size)
 # ---------------------------------------------------------------------------
@@ -899,43 +1003,70 @@ def get_real_yield_decomposition_history(days: int = 180, *, data_access=None) -
             df['tips_real_10y'] = df['nominal_10y'] - df['breakeven_10y']
             return df
 
-    # Zero-Mock compliant fallback: deterministic constant baseline without pseudo-random walks
-    idx = pd.date_range(end=end_date, periods=days, freq='B')
-    nom_s = pd.Series(4.25, index=idx)
-    be_s = pd.Series(2.30, index=idx)
-    real_s = nom_s - be_s
-    df = pd.DataFrame({
-        'nominal_10y': nom_s,
-        'tips_real_10y': real_s,
-        'breakeven_10y': be_s
-    }, index=idx)
-    df.attrs['data_status'] = 'DEGRADED'
-    return df
+    empty_df = pd.DataFrame(columns=['nominal_10y', 'tips_real_10y', 'breakeven_10y'])
+    empty_df.attrs['data_status'] = 'UNAVAILABLE'
+    return empty_df
+
+
+def get_unified_macro_regime(lookback_days: int = 365, *, data_access=None) -> dict:
+    """
+    Canonical single source of truth for macro regime classification across
+    Bridgewater 4-Quadrant, Business Cycle Tracker, and Regime Model tab.
+    Fails closed with data_status='UNAVAILABLE' when regime probabilities are empty.
+    """
+    regime_df = MacroMonitorEngine.get_regime_probabilities(lookback_days, data_access=data_access)
+    if regime_df is None or regime_df.empty or 'Dominant_Regime' not in regime_df.columns:
+        return {
+            'quadrant': None,
+            'name': 'Data Unavailable',
+            'growth_bias': 'Unknown',
+            'inflation_bias': 'Unknown',
+            'favored_assets': [],
+            'unfavored_assets': [],
+            'badge_color': 'secondary',
+            'regime_code': 'UNAVAILABLE',
+            'growth_delta': None,
+            'inflation_delta': None,
+            'description': 'Regime model data unavailable; no fallback quadrant substituted.',
+            'dominant_regime': 'Unknown',
+            'as_of': str(_dt.date.today()),
+            'data_status': 'UNAVAILABLE',
+        }
+
+    last_r = regime_df.iloc[-1]
+    dominant = str(last_r['Dominant_Regime'])
+    as_of = str(regime_df.index[-1])[:10]
+    raw_g = float(
+        (last_r.get('Expansion', 0.0) + 0.5 * last_r.get('Recovery', 0.0))
+        - (last_r.get('Contraction', 0.0) + 0.5 * last_r.get('Slowdown', 0.0))
+    )
+    growth_delta = max(0.05, abs(raw_g)) if dominant in ('Expansion', 'Recovery') else -max(0.05, abs(raw_g))
+
+    inf_delta = 0.0
+    try:
+        be_hist = get_real_yield_decomposition_history(180, data_access=data_access)
+        if be_hist is not None and not be_hist.empty and 'breakeven_10y' in be_hist.columns:
+            be_s = pd.to_numeric(be_hist['breakeven_10y'], errors='coerce').dropna()
+            if len(be_s) >= 20:
+                sd = float(be_s.std())
+                inf_delta = float((be_s.iloc[-1] - be_s.mean()) / sd) if sd > 1e-6 else 0.0
+    except Exception:
+        inf_delta = 0.0
+
+    quad = classify_bridgewater_quadrant(round(growth_delta, 3), round(inf_delta, 3))
+    quad['dominant_regime'] = dominant
+    quad['as_of'] = as_of
+    quad['data_status'] = 'VALID'
+    return quad
 
 
 def get_current_bridgewater_regime(*, data_access=None) -> dict:
-    """
-    Derive current growth and inflation delta from available macro nowcast/dislocations,
-    and classify the active Bridgewater All-Weather regime.
-    """
-    try:
-        dislocations = MacroMonitorEngine.compute_cross_asset_dislocations(180, data_access=data_access)
-        g_z = 0.65
-        inf_z = 0.35
-        for d in dislocations:
-            asset = d.get('asset', '')
-            theme = d.get('theme', '')
-            if 'Copper / Gold' in asset or 'Global PMI' in theme:
-                g_z = float(d.get('z_score', g_z))
-            elif 'Breakeven' in asset or 'Inflation' in theme:
-                inf_z = float(d.get('z_score', inf_z))
-        return classify_bridgewater_quadrant(g_z, inf_z)
-    except Exception:
-        return classify_bridgewater_quadrant(0.65, 0.35)
+    """Return the unified canonical Bridgewater regime (delegates to get_unified_macro_regime)."""
+    return get_unified_macro_regime(365, data_access=data_access)
 
 
-# Attach methods to MacroMonitorEngine class for unified access
 MacroMonitorEngine.classify_bridgewater_quadrant = staticmethod(classify_bridgewater_quadrant)
 MacroMonitorEngine.decompose_treasury_yield = staticmethod(decompose_treasury_yield)
 MacroMonitorEngine.get_real_yield_decomposition_history = staticmethod(get_real_yield_decomposition_history)
+MacroMonitorEngine.get_unified_macro_regime = staticmethod(get_unified_macro_regime)
 MacroMonitorEngine.get_current_bridgewater_regime = staticmethod(get_current_bridgewater_regime)
