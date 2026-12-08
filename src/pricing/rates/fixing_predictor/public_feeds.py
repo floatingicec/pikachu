@@ -37,7 +37,7 @@ def _to_float(val: Any) -> Optional[float]:
     if val is None:
         return None
     if isinstance(val, str):
-        stripped = val.strip()
+        stripped = val.strip().replace(",", "")
         if not stripped or stripped in {".", "N/A", "NA", "null", "-"}:
             return None
         val = stripped
@@ -361,6 +361,8 @@ def parse_mas_csv_text(csv_text: str) -> pd.DataFrame:
     date_col = _resolve_date_col(raw, hints)
     col_map: Dict[str, str] = {}
     for col in raw.columns:
+        if col == date_col:
+            continue
         norm = _norm_csv_col(col)
         if norm == "sora" or norm.startswith("sora "):
             col_map[col] = "sora"
@@ -393,26 +395,31 @@ def parse_thaibma_thor_csv(csv_text: str) -> pd.DataFrame:
     if raw.empty:
         return pd.DataFrame()
     date_col = _resolve_date_col(raw, hints)
-    col_map: Dict[str, tuple[str, bool]] = {}
+    col_map: Dict[str, tuple[str, str]] = {}
     for col in raw.columns:
+        if col == date_col:
+            continue
         norm = _norm_csv_col(col)
         if "thor" in norm or norm in {"fixing", "rate", "overnight rate", "avg rate"}:
-            col_map[col] = ("fixing", False)
+            col_map[col] = ("fixing", "raw")
         elif "vol" in norm or "turnover" in norm:
-            is_mn = "mn" in norm or "million" in norm
-            col_map[col] = ("liquidity_metric", is_mn)
+            unit = "bn" if ("bn" in norm or "billion" in norm) else ("mn" if ("mn" in norm or "million" in norm) else "auto")
+            col_map[col] = ("liquidity_metric", unit)
         elif "policy" in norm:
-            col_map[col] = ("policy_rate", False)
+            col_map[col] = ("policy_rate", "raw")
     rows: List[Dict[str, Any]] = []
     for _, rec in raw.iterrows():
         dt_val = rec.get(date_col)
         if pd.isna(dt_val) or not str(dt_val).strip():
             continue
         entry: Dict[str, Any] = {"date": dt_val}
-        for src_c, (dst_c, is_mn) in col_map.items():
+        for src_c, (dst_c, unit) in col_map.items():
             num = _to_float(rec.get(src_c))
             if num is not None:
-                entry[dst_c] = (num / 1000.0 if (is_mn or num > 1000.0) else num) if dst_c == "liquidity_metric" else num
+                if dst_c == "liquidity_metric":
+                    entry[dst_c] = num / 1000.0 if (unit == "mn" or (unit == "auto" and num > 1000.0)) else num
+                else:
+                    entry[dst_c] = num
         rows.append(entry)
     return _finalize_date_df(rows)
 
@@ -473,7 +480,8 @@ def load_manual_dropin_csv(
     except OSError as exc:
         logger.warning("Failed reading manual CSV %s: %s", csv_path, exc)
         return pd.DataFrame()
-    head_norm = _norm_csv_col("\n".join(csv_text.splitlines()[:5]))
+    non_empty = [ln for ln in csv_text.splitlines() if ln.strip()]
+    head_norm = _norm_csv_col("\n".join(non_empty[:15]))
     if "sora" in head_norm and "fixing" not in head_norm:
         df = parse_mas_csv_text(csv_text)
     elif "thor" in head_norm and "fixing" not in head_norm:

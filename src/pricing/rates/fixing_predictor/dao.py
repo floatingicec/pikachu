@@ -417,7 +417,7 @@ class UnifiedFixingDAO:
             return None
         if allow_curve_proxy:
             merged, _ = _apply_curve_proxy(benchmark_id, merged)
-        return merged.drop(columns=["_ois_on"], errors="ignore")
+        return merged
 
     def _read_governed_fred(
         self,
@@ -584,7 +584,7 @@ class UnifiedFixingDAO:
         out["is_month_end"] = out.index.is_month_end
         out["is_quarter_end"] = out.index.is_quarter_end
         out["benchmark_id"] = benchmark_id.value
-        return out
+        return out.drop(columns=["_ois_on"], errors="ignore")
 
     def _build_unavailable(self, benchmark_id: BenchmarkId, count: int) -> DataResult[pd.DataFrame]:
         """Construct explicit DataStatus.UNAVAILABLE result with actionable warning."""
@@ -628,11 +628,13 @@ class UnifiedFixingDAO:
         fred_df = self._read_governed_fred(start_date, end_date)
         merged = _merge_frames(_merge_frames(_merge_frames(sql_df, pq_df), manual_df), fred_df)
         source = self._resolve_panel_source(sql_df, pq_df, manual_df)
+        bbg_has_fix = False
         valid_cnt = int(merged["fixing"].notna().sum()) if (merged is not None and "fixing" in merged.columns) else 0
         if valid_cnt < _MIN_PANEL_ROWS and policy != AccessPolicy.BACKTEST:
             bbg_df = self._fetch_bbg_history(benchmark_id, start_date, end_date)
             if bbg_df is not None and not bbg_df.empty:
                 merged = _merge_frames(merged, bbg_df)
+                bbg_has_fix = "fixing" in bbg_df.columns and bool(bbg_df["fixing"].notna().any())
                 source = DataSourceType.BLOOMBERG_XBBG.value
         if allow_curve_proxy and merged is not None:
             merged, _ = _apply_curve_proxy(benchmark_id, merged)
@@ -643,6 +645,8 @@ class UnifiedFixingDAO:
             return self._build_unavailable(benchmark_id, len(panel))
         missing = tuple(c for c in ("policy_rate", "us_sofr", "spot_fx", "fwd_points") if c not in panel.columns or panel[c].isna().all())
         proxied = bool(panel.pop("_curve_proxied").fillna(False).any()) if "_curve_proxied" in panel.columns else False
+        if proxied and not bbg_has_fix:
+            source = DataSourceType.DAO_DATABASE.value
         status = DataStatus.DEGRADED if (missing or proxied) else DataStatus.VALID
         warnings: List[DataWarning] = []
         if missing:

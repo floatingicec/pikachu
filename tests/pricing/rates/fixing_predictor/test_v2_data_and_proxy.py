@@ -226,3 +226,33 @@ def test_backfill_merges_manual_csv_and_governed_fred(tmp_path):
     assert res.data["cnh_cnrr007"].iloc[0] == pytest.approx(1.82)
     assert res.data["usd_ois_1m"].iloc[0] == pytest.approx(4.30)
     assert (tmp_path / "sora_on.parquet").exists()
+
+
+def test_ois_on_only_proxy_path_degraded_dao_source(tmp_path):
+    from src.pricing.rates.fixing_predictor.dao import DataSourceType
+
+    idx = pd.bdate_range("2026-07-01", periods=30)
+    sql_df = pd.DataFrame({"_ois_on": [3.10] * 30, "spot_fx": [1.32] * 30}, index=idx)
+    dao_obj = UnifiedFixingDAO(cache_dir=tmp_path)
+    with (
+        patch.object(dao_obj, "_read_canonical_sql", return_value=sql_df),
+        patch.object(dao_obj, "_read_governed_fred", return_value=None),
+        patch.object(dao_obj, "_read_manual_csv", return_value=None),
+    ):
+        res = dao_obj.load_historical_panel(
+            BenchmarkId.HIBOR_ON, idx[0].date(), idx[-1].date(),
+            policy=AccessPolicy.BACKTEST, allow_curve_proxy=True,
+        )
+    assert res.status == DataStatus.DEGRADED and res.data is not None
+    assert res.source == DataSourceType.DAO_DATABASE.value
+    assert "_ois_on" not in res.data.columns
+    assert res.data["fixing"].iloc[0] == pytest.approx(3.10)
+
+
+def test_csv_value_date_header_and_quoted_thousands():
+    df = parse_mas_csv_text("SORA Value Date,SORA\n2026-10-01,2.4512\n")
+    assert len(df) == 1 and abs(df.loc["2026-10-01", "fixing"] - 2.4512) < 1e-6
+    thor = parse_thaibma_thor_csv('Trade Date,THOR (%),Volume (THB mn)\n2026-10-01,2.2410,"58,200"\n')
+    assert abs(thor.loc["2026-10-01", "liquidity_metric"] - 58.2) < 1e-6
+    thor_bn = parse_thaibma_thor_csv("Trade Date,THOR (%),Volume (THB bn)\n2026-10-01,2.2410,5200\n")
+    assert abs(thor_bn.loc["2026-10-01", "liquidity_metric"] - 5200.0) < 1e-6
