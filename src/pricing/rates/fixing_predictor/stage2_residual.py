@@ -336,7 +336,7 @@ class MicrostructureResidualPredictor(BaseEstimator, RegressorMixin):
             est = HuberRegressor(
                 epsilon=float(self.epsilon),
                 alpha=max(float(self.alpha), 1e-8),
-                max_iter=1000,
+                max_iter=5000,
                 tol=1e-4,
             )
             return est.fit(X_scaled, y_fit, sample_weight=weights)

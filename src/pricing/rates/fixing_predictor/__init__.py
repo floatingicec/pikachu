@@ -23,6 +23,7 @@ from src.pricing.rates.fixing_predictor.dao_market_data import FixingMarketDataA
 from src.pricing.rates.fixing_predictor.features import (
     PIT_FEATURE_COLUMNS,
     build_pit_feature_matrix,
+    compute_forward_calendar_window,
 )
 from src.pricing.rates.fixing_predictor.stage1_anchor import (
     EconometricAnchorModel,
@@ -95,6 +96,7 @@ __all__ = [
     "FixingMarketDataAdapter",
     "PIT_FEATURE_COLUMNS",
     "build_pit_feature_matrix",
+    "compute_forward_calendar_window",
     "EconometricAnchorModel",
     "compute_benchmark_baselines",
     "compute_cip_implied_rate",

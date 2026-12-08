@@ -245,20 +245,21 @@ def test_stage2_stacking_blend_uses_benchmark_purge_gap_for_hibor_1m(
     X, y, prior = build_pit_feature_matrix(df, BenchmarkId.HIBOR_1M)
     res_y = y - prior
 
-    # Large panel (n=220 >= 4 * (22 + 10) = 128) uses purge_gap=22
+    # HIBOR_1M default_purge_gap is 2 (1-day-ahead); term_horizon_days=22 is for multi-step eval
+    # Large panel (n=220 >= 4 * (2 + 10) = 48) uses purge_gap=2
     m_large = MicrostructureResidualPredictor(
         BenchmarkId.HIBOR_1M, model_family="stacking_blend", n_estimators=15
     )
     m_large.fit(X.iloc[:220], res_y.iloc[:220])
-    assert captured_gaps == [22]
+    assert captured_gaps == [2]
     assert sum(m_large.stacking_weights_.values()) == pytest.approx(1.0)
 
-    # Small panel (n=60 < 128) safely falls back to equal weights without calling CV
+    # Small panel (n=30 < 48) safely falls back to equal weights without calling CV
     m_small = MicrostructureResidualPredictor(
         BenchmarkId.HIBOR_1M, model_family="stacking_blend", n_estimators=15
     )
-    m_small.fit(X.iloc[:60], res_y.iloc[:60])
-    assert captured_gaps == [22]
+    m_small.fit(X.iloc[:30], res_y.iloc[:30])
+    assert captured_gaps == [2]
     assert all(w == pytest.approx(1.0 / 3.0) for w in m_small.stacking_weights_.values())
 
 

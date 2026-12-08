@@ -98,6 +98,7 @@ class BenchmarkSpec(BaseModel):
     base_day_count: int = 360
     quote_day_count: int = 365
     default_purge_gap: int = 2
+    term_horizon_days: int = 1
     publication_lag_days: int = 0
     default_spread_cost_bps: float = 0.75
     panel_size: Optional[int] = None
@@ -136,7 +137,8 @@ BENCHMARK_SPECS: Dict[BenchmarkId, BenchmarkSpec] = {
         fx_pair="USDHKD",
         base_day_count=360,
         quote_day_count=365,
-        default_purge_gap=22,
+        default_purge_gap=2,
+        term_horizon_days=22,
         publication_lag_days=0,
         default_spread_cost_bps=0.50,
         panel_size=20,

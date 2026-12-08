@@ -17,7 +17,8 @@ from src.pricing.rates.fixing_predictor.types import (
 
 def test_benchmark_specs_carry_exact_conventions():
     assert BENCHMARK_SPECS[BenchmarkId.HIBOR_ON].default_purge_gap == 2
-    assert BENCHMARK_SPECS[BenchmarkId.HIBOR_1M].default_purge_gap == 22
+    assert BENCHMARK_SPECS[BenchmarkId.HIBOR_1M].default_purge_gap == 2
+    assert BENCHMARK_SPECS[BenchmarkId.HIBOR_1M].term_horizon_days == 22
     assert BENCHMARK_SPECS[BenchmarkId.SORA_ON].publication_lag_days == 1
     assert BENCHMARK_SPECS[BenchmarkId.THOR_ON].fx_pair == "USDTHB"
     assert BENCHMARK_SPECS[BenchmarkId.HIBOR_ON].fx_pair == "USDHKD"

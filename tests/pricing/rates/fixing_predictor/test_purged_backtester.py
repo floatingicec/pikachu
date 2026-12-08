@@ -91,6 +91,7 @@ def test_hibor_1m_enforces_22_day_purge_gap_and_zero_future_leakage(cv_mode, rat
         n_splits=4,
         train_window=90,
         model_family="ridge_ecm",
+        purge_gap=22,  # multi-step (term_horizon_days) evaluation; default 1d-ahead gap is 2
     )
     bt = FixingBacktester()
     s1, d1 = bt.run_backtest_on_frame(df, BenchmarkId.HIBOR_1M, cfg)
@@ -213,7 +214,7 @@ def test_unavailable_when_history_too_short_or_dao_empty(tmp_path, rates_panel_f
     # Too short for 22d HIBOR_1M purge with 5 splits
     short_df = rates_panel_factory(BenchmarkId.HIBOR_1M, n_days=40, seed=9)
     s_short, d_short = bt.run_backtest_on_frame(
-        short_df, BenchmarkId.HIBOR_1M, BacktestConfig(n_splits=5)
+        short_df, BenchmarkId.HIBOR_1M, BacktestConfig(n_splits=5, purge_gap=22)
     )
     assert s_short.data_status == DataStatus.UNAVAILABLE
     assert s_short.purge_gap == 22

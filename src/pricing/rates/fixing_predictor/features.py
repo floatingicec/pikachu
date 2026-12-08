@@ -17,7 +17,7 @@ import calendar
 import datetime as dt
 import logging
 import math
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -98,6 +98,35 @@ PIT_FEATURE_COLUMNS: List[str] = [
     "mas_bill_issuance_pressure_pit",
     "corridor_spread_lag",
     "repo_vol_z20",
+    "hkma_opening_bal_shock",
+    "hkma_opening_bal_shock_pct",
+    "us_effr_sofr_spread_pit",
+    "fed_on_rrp_chg_5d",
+    "us_tga_chg_20d",
+    "cnh_cnrr007_pit",
+    "cnh_cnrr007_chg_1d",
+    "usd_ois_1m_sofr_slope",
+    "ois_3m_1m_slope",
+    "delta_ois_1m_pit",
+    "delta_ois_3m_pit",
+    "delta_cip_pit",
+    "har_rv_1d",
+    "har_rv_5d",
+    "har_rv_22d",
+    "fwd30_turn_count",
+    "fwd30_turn_prior_bps_sum",
+    "fwd30_turn_roll_delta_bps",
+    "fwd30_fomc_count",
+    "fwd30_fomc_roll_delta",
+    "is_any_turn",
+]
+
+FWD_WINDOW_COLUMNS: List[str] = [
+    "fwd30_turn_count",
+    "fwd30_turn_prior_bps_sum",
+    "fwd30_turn_roll_delta_bps",
+    "fwd30_fomc_count",
+    "fwd30_fomc_roll_delta",
 ]
 
 
@@ -236,10 +265,51 @@ def _compute_calendar_features(idx: pd.DatetimeIndex, benchmark_id: BenchmarkId)
     cols["day_of_week_sin"] = _DOW_SIN_LUT[dow]
     cols["day_of_week_cos"] = _DOW_COS_LUT[dow]
     cyc, win, settle = _compute_mas_reserve_features(dates, benchmark_id == BenchmarkId.SORA_ON)
+    cols["is_any_turn"] = np.maximum.reduce([
+        cols["is_month_end_bday"], cols["is_quarter_end_bday"],
+        cols["is_year_end_bday"], cols["is_holiday_turn"],
+    ])
     cols["reserve_maintenance_cycle_day"] = cyc
     cols["is_reserve_end_window"] = win
     cols["is_mas_bill_settlement"] = settle
     return pd.DataFrame(cols, index=idx)
+
+
+def compute_forward_calendar_window(
+    dates: pd.DatetimeIndex,
+    pair: str,
+    horizon_days: int = 30,
+) -> pd.DataFrame:
+    """Deterministic forward calendar window features (turns in [d, d+h], CB meetings in (d, d+h]).
+
+    Depends only on the calendar date, never on market data (zero leakage). Turns and CB
+    dates are fetched once over ``[min_d, max_d + h + 10d]`` and counted via cumulative sums.
+    """
+    idx = pd.DatetimeIndex(dates)
+    if len(idx) == 0:
+        return pd.DataFrame({c: pd.Series(dtype=float) for c in FWD_WINDOW_COLUMNS}, index=idx)
+    d64 = idx.normalize().values.astype("datetime64[D]")
+    lo, hi = d64.min().astype(dt.date), d64.max().astype(dt.date)
+    turns = get_turns_in_interval(
+        lo - dt.timedelta(days=1), hi + dt.timedelta(days=horizon_days + 10),
+        pair=pair, turn_profile="seasonality",
+    )
+    t_dates = np.array([np.datetime64(t["turn_date"], "D") for t in turns], dtype="datetime64[D]")
+    t_bps = np.array([abs(float(_default_prior_bps(pair, str(t["signature"]), str(t["turn_type"])))) for t in turns], dtype=float)
+    order = np.argsort(t_dates, kind="stable")
+    t_dates, t_bps = t_dates[order], t_bps[order]
+    csum = np.concatenate([[0.0], np.cumsum(t_bps)])
+    end = d64 + np.timedelta64(horizon_days, "D")
+    i0, i1 = np.searchsorted(t_dates, d64, side="left"), np.searchsorted(t_dates, end, side="right")
+    cb = np.array(sorted(get_cb_dates_for_pair(pair)), dtype="datetime64[D]")
+    c0, c1 = np.searchsorted(cb, d64, side="right"), np.searchsorted(cb, end, side="right")
+    out = pd.DataFrame(index=idx)
+    out["fwd30_turn_count"] = (i1 - i0).astype(float)
+    out["fwd30_turn_prior_bps_sum"] = (csum[i1] - csum[i0]) / float(horizon_days)
+    out["fwd30_turn_roll_delta_bps"] = out["fwd30_turn_prior_bps_sum"].diff().fillna(0.0)
+    out["fwd30_fomc_count"] = (c1 - c0).astype(float)
+    out["fwd30_fomc_roll_delta"] = out["fwd30_fomc_count"].diff().fillna(0.0)
+    return out
 
 
 def _compute_vectorized_cip(
@@ -309,12 +379,52 @@ def _compute_realized_vols(
     }
 
 
+def _compute_v2_lagged_features(
+    df: pd.DataFrame,
+    fixing: pd.Series,
+    cip_pit: pd.Series,
+    mkt_lag: int,
+    fix_lag: int,
+    shock_on: bool,
+) -> Dict[str, pd.Series]:
+    """HKMA opening-balance shock, USD/CNH spillovers, curve deltas and HAR-RV (all strictly lagged)."""
+    col = lambda name: _col_as_float(df, name)  # noqa: E731
+    lag = lambda s, k=0: s.shift(mkt_lag + k)  # noqa: E731
+    sofr, ois1, ois3 = col("us_sofr"), col("ois_1m"), col("ois_3m")
+    rrp, tga, cnh = col("fed_on_rrp"), col("us_tga"), col("cnh_cnrr007")
+    shock = pd.Series(0.0, index=df.index, dtype=float)
+    if shock_on:
+        # opening[T] is the pre-fix 08:30 HKT release; closing[T-1] is last close (never day T).
+        shock = col("opening_balance") - col("closing_balance").shift(1)
+    close_prev = col("closing_balance").shift(1)
+    abs_d = fixing.diff().abs().shift(fix_lag)
+    feats = {
+        "hkma_opening_bal_shock": shock,
+        "hkma_opening_bal_shock_pct": shock / np.maximum(close_prev.fillna(1.0), 1.0),
+        "us_effr_sofr_spread_pit": lag(col("us_effr") - sofr),
+        "fed_on_rrp_chg_5d": lag(rrp) - lag(rrp, 5),
+        "us_tga_chg_20d": lag(tga) - lag(tga, 20),
+        "cnh_cnrr007_pit": lag(cnh),
+        "cnh_cnrr007_chg_1d": lag(cnh) - lag(cnh, 1),
+        "usd_ois_1m_sofr_slope": lag(col("usd_ois_1m") - sofr),
+        "ois_3m_1m_slope": lag(ois3 - ois1),
+        "delta_ois_1m_pit": lag(ois1) - lag(ois1, 1),
+        "delta_ois_3m_pit": lag(ois3) - lag(ois3, 1),
+        "delta_cip_pit": cip_pit.diff(),
+        "har_rv_1d": abs_d,
+        "har_rv_5d": abs_d.rolling(5, min_periods=1).mean(),
+        "har_rv_22d": abs_d.rolling(22, min_periods=1).mean(),
+    }
+    return {k: v.fillna(0.0) for k, v in feats.items()}
+
+
 def _compute_core_lagged_features(
     df: pd.DataFrame,
     benchmark_id: BenchmarkId,
     mkt_lag: int,
     fix_lag: int,
     use_opening_balance: bool,
+    shock_on: bool = False,
 ) -> Tuple[pd.DataFrame, pd.Series, pd.Series]:
     """Assemble strictly lagged market, fixing, volatility, and CIP features."""
     fixing, policy = _col_as_float(df, "fixing"), _col_as_float(df, "policy_rate")
@@ -342,6 +452,7 @@ def _compute_core_lagged_features(
         "curve_slope_1m_on": ois_1m_pit - prior_fixing,
     }
     data.update(_compute_realized_vols(fixing, policy, fix_lag))
+    data.update(_compute_v2_lagged_features(df, fixing, cip_pit, mkt_lag, fix_lag, shock_on))
     data.update(_compute_benchmark_features(benchmark_id, df, spot_pit, liq, liq_pit, prior_fixing, policy_pit, mkt_lag))
     return pd.DataFrame(data, index=df.index), fixing, prior_fixing
 
@@ -352,10 +463,14 @@ def build_pit_feature_matrix(
     *,
     intraday_mode: bool = False,
     sora_pre_9am: bool = False,
-    use_opening_balance: bool = False,
+    use_opening_balance: Optional[bool] = None,
 ) -> Tuple[pd.DataFrame, pd.Series, pd.Series]:
     """
     Build strictly causal Point-In-Time (PIT) feature matrix, target fixing, and prior fixing.
+
+    ``use_opening_balance=None`` auto-enables the HKMA pre-fix opening-balance shock for
+    HIBOR benchmarks when ``opening_balance``/``closing_balance`` exist; ``False`` disables it.
+    Liquidity-level substitution with opening balance still requires an explicit ``True``.
 
     Returns ``(X_pit, y_fixing, prior_fixing)`` with initial warmup rows where
     ``prior_fixing`` is NaN dropped (never backfilled).
@@ -370,11 +485,15 @@ def build_pit_feature_matrix(
     mkt_lag = 0 if intraday_mode else 1
     fix_lag = 2 if (benchmark_id == BenchmarkId.SORA_ON and sora_pre_9am) else 1
 
+    is_hibor = benchmark_id in (BenchmarkId.HIBOR_ON, BenchmarkId.HIBOR_1M)
+    has_bal = {"opening_balance", "closing_balance"}.issubset(ordered.columns)
+    shock_on = bool(is_hibor and has_bal and (use_opening_balance is None or use_opening_balance))
     lagged_df, y_fixing, prior_fixing = _compute_core_lagged_features(
-        ordered, benchmark_id, mkt_lag, fix_lag, use_opening_balance
+        ordered, benchmark_id, mkt_lag, fix_lag, bool(use_opening_balance), shock_on
     )
     cal_df = _compute_calendar_features(ordered.index, benchmark_id)
-    combined = pd.concat([lagged_df, cal_df], axis=1)[PIT_FEATURE_COLUMNS]
+    fwd_df = compute_forward_calendar_window(ordered.index, BENCHMARK_SPECS[benchmark_id].fx_pair)
+    combined = pd.concat([lagged_df, cal_df, fwd_df], axis=1)[PIT_FEATURE_COLUMNS]
 
     valid_mask = prior_fixing.notna()
     X_pit = combined.loc[valid_mask].astype(float)
