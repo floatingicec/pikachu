@@ -5,11 +5,16 @@ from __future__ import annotations
 import datetime
 import io
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Sequence
 import os
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import pandas as pd
 import requests
+
+from src.core.config import PROJECT_ROOT
+from src.pricing.rates.fixing_predictor.types import BenchmarkId
 
 logger = logging.getLogger(__name__)
 
@@ -310,4 +315,172 @@ def fetch_bot_thor_history(
     rate_payload = _get_json_payload(BOT_THOR_URL, params, headers, timeout, "BOT_THOR")
     pol_payload = _get_json_payload(BOT_POLICY_URL, params, headers, timeout, "BOT_POLICY")
     df = parse_bot_records(_extract_bot_detail(rate_payload), _extract_bot_detail(pol_payload))
+    return _filter_date_range(df, start_date, end_date)
+
+
+def _norm_csv_col(col: Any) -> str:
+    """Normalize CSV column header into lowercase alphanumeric space-separated tokens."""
+    return re.sub(r"[^a-z0-9]+", " ", str(col).strip().lower()).strip()
+
+
+def _read_csv_with_header(csv_text: str, date_hints: Sequence[str]) -> pd.DataFrame:
+    """Read CSV text, skipping optional preamble lines above the table header."""
+    if not csv_text or "," not in csv_text:
+        return pd.DataFrame()
+    lines = [ln for ln in csv_text.splitlines() if ln.strip()]
+    start_idx = 0
+    for idx, line in enumerate(lines[:15]):
+        cells = {_norm_csv_col(c) for c in line.split(",")}
+        if cells.intersection(date_hints):
+            start_idx = idx
+            break
+    try:
+        raw = pd.read_csv(io.StringIO("\n".join(lines[start_idx:])))
+    except Exception as exc:
+        logger.warning("Failed parsing CSV export: %s", exc)
+        return pd.DataFrame()
+    return raw if not raw.empty and len(raw.columns) >= 2 else pd.DataFrame()
+
+
+def _resolve_date_col(raw: pd.DataFrame, hints: Sequence[str]) -> str:
+    """Select the first matching date column in raw CSV DataFrame."""
+    norm_map = {c: _norm_csv_col(c) for c in raw.columns}
+    for hint in hints:
+        for col, norm in norm_map.items():
+            if norm == hint:
+                return col
+    return raw.columns[0]
+
+
+def parse_mas_csv_text(csv_text: str) -> pd.DataFrame:
+    """Parse MAS Domestic Interest Rates CSV exports (SORA, Compounded SORA 1M/3M, MAS 4W Bill)."""
+    hints = ("end of day", "sora value date", "value date", "date", "trade date")
+    raw = _read_csv_with_header(csv_text, hints)
+    if raw.empty:
+        return pd.DataFrame()
+    date_col = _resolve_date_col(raw, hints)
+    col_map: Dict[str, str] = {}
+    for col in raw.columns:
+        norm = _norm_csv_col(col)
+        if norm == "sora" or norm.startswith("sora "):
+            col_map[col] = "sora"
+        elif ("1 month" in norm or "1m" in norm) and "sora" in norm:
+            col_map[col] = "comp_sora_1m"
+        elif ("3 month" in norm or "3m" in norm) and "sora" in norm:
+            col_map[col] = "comp_sora_3m"
+        elif ("mas" in norm and ("4w" in norm or "4 week" in norm)) or norm == "mas bill 4w":
+            col_map[col] = "mas_bill_4w"
+    rows: List[Dict[str, Any]] = []
+    for _, rec in raw.iterrows():
+        dt_val = rec.get(date_col)
+        if pd.isna(dt_val) or not str(dt_val).strip():
+            continue
+        entry: Dict[str, Any] = {"date": dt_val}
+        for src_c, dst_c in col_map.items():
+            num = _to_float(rec.get(src_c))
+            if num is not None:
+                entry[dst_c] = num
+        if "sora" in entry:
+            entry["fixing"] = entry["sora"]
+        rows.append(entry)
+    return _finalize_date_df(rows)
+
+
+def parse_thaibma_thor_csv(csv_text: str) -> pd.DataFrame:
+    """Parse ThaiBMA / BOT THOR daily CSV exports (Date, THOR, Volume, optional Policy Rate)."""
+    hints = ("trade date", "date", "period", "value date")
+    raw = _read_csv_with_header(csv_text, hints)
+    if raw.empty:
+        return pd.DataFrame()
+    date_col = _resolve_date_col(raw, hints)
+    col_map: Dict[str, tuple[str, bool]] = {}
+    for col in raw.columns:
+        norm = _norm_csv_col(col)
+        if "thor" in norm or norm in {"fixing", "rate", "overnight rate", "avg rate"}:
+            col_map[col] = ("fixing", False)
+        elif "vol" in norm or "turnover" in norm:
+            is_mn = "mn" in norm or "million" in norm
+            col_map[col] = ("liquidity_metric", is_mn)
+        elif "policy" in norm:
+            col_map[col] = ("policy_rate", False)
+    rows: List[Dict[str, Any]] = []
+    for _, rec in raw.iterrows():
+        dt_val = rec.get(date_col)
+        if pd.isna(dt_val) or not str(dt_val).strip():
+            continue
+        entry: Dict[str, Any] = {"date": dt_val}
+        for src_c, (dst_c, is_mn) in col_map.items():
+            num = _to_float(rec.get(src_c))
+            if num is not None:
+                entry[dst_c] = (num / 1000.0 if (is_mn or num > 1000.0) else num) if dst_c == "liquidity_metric" else num
+        rows.append(entry)
+    return _finalize_date_df(rows)
+
+
+def _parse_standard_fixing_csv(csv_text: str) -> pd.DataFrame:
+    """Parse standard manual drop-in CSV with date, fixing, and optional macro/liquidity columns."""
+    hints = ("date", "trade date", "end of day", "end of date", "period")
+    raw = _read_csv_with_header(csv_text, hints)
+    if raw.empty:
+        return pd.DataFrame()
+    date_col = _resolve_date_col(raw, hints)
+    aliases = {
+        "fixing": "fixing",
+        "rate": "fixing",
+        "sora": "fixing",
+        "thor": "fixing",
+        "hibor overnight": "fixing",
+        "hibor fixing 1m": "fixing",
+        "policy rate": "policy_rate",
+        "mas bill 4w": "policy_rate",
+        "liquidity metric": "liquidity_metric",
+        "us sofr": "us_sofr",
+        "spot fx": "spot_fx",
+        "fwd points": "fwd_points",
+        "closing balance": "closing_balance",
+        "opening balance": "opening_balance",
+    }
+    rows: List[Dict[str, Any]] = []
+    for _, rec in raw.iterrows():
+        dt_val = rec.get(date_col)
+        if pd.isna(dt_val) or not str(dt_val).strip():
+            continue
+        entry: Dict[str, Any] = {"date": dt_val}
+        for col in raw.columns:
+            if col == date_col:
+                continue
+            dst = aliases.get(_norm_csv_col(col), str(col).strip().lower().replace(" ", "_"))
+            num = _to_float(rec.get(col))
+            if num is not None and dst not in entry:
+                entry[dst] = num
+        rows.append(entry)
+    return _finalize_date_df(rows)
+
+
+def load_manual_dropin_csv(
+    benchmark_id: BenchmarkId,
+    start_date: datetime.date,
+    end_date: datetime.date,
+    manual_dir: Optional[Path] = None,
+) -> pd.DataFrame:
+    """Load manual CSV drop-in for a benchmark from data/manual/rates_fixing/<id>.csv."""
+    base_dir = Path(manual_dir) if manual_dir is not None else (PROJECT_ROOT / "data" / "manual" / "rates_fixing")
+    csv_path = base_dir / f"{benchmark_id.value.lower()}.csv"
+    if not csv_path.exists():
+        return pd.DataFrame()
+    try:
+        csv_text = csv_path.read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        logger.warning("Failed reading manual CSV %s: %s", csv_path, exc)
+        return pd.DataFrame()
+    head_norm = _norm_csv_col("\n".join(csv_text.splitlines()[:5]))
+    if "sora" in head_norm and "fixing" not in head_norm:
+        df = parse_mas_csv_text(csv_text)
+    elif "thor" in head_norm and "fixing" not in head_norm:
+        df = parse_thaibma_thor_csv(csv_text)
+    else:
+        df = _parse_standard_fixing_csv(csv_text)
+    if not df.empty and "mas_bill_4w" in df.columns and "policy_rate" not in df.columns:
+        df = df.copy()
+        df["policy_rate"] = df["mas_bill_4w"]
     return _filter_date_range(df, start_date, end_date)

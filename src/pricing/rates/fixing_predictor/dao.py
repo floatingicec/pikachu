@@ -31,6 +31,7 @@ from src.pricing.rates.fixing_predictor.public_feeds import (
     fetch_fred_rate_csv,
     fetch_hkma_daily_liquidity,
     fetch_mas_sora_history,
+    load_manual_dropin_csv,
 )
 from src.pricing.rates.fixing_predictor.types import (
     BENCHMARK_SPECS,
@@ -93,6 +94,12 @@ _MIN_PANEL_ROWS = 10
 _FFILL_COLS = (
     "policy_rate",
     "us_sofr",
+    "us_effr",
+    "fed_on_rrp",
+    "us_tga",
+    "cnh_cnrr007",
+    "usd_ois_1w",
+    "usd_ois_1m",
     "spot_fx",
     "fwd_points",
     "fwd_tenor_days",
@@ -104,6 +111,18 @@ _FFILL_COLS = (
     "ois_1m",
     "ois_3m",
 )
+_FRED_SERIES_MAP: Tuple[Tuple[str, str], ...] = (
+    ("SOFR", "us_sofr"),
+    ("DFF", "us_effr"),
+    ("RRPONTSYD", "fed_on_rrp"),
+    ("WTREGEN", "us_tga"),
+)
+_PROXY_CANDIDATES: Dict[BenchmarkId, Tuple[str, ...]] = {
+    BenchmarkId.SORA_ON: ("ois_1m", "_ois_on", "ois_1w"),
+    BenchmarkId.THOR_ON: ("ois_1w", "ois_1m", "_ois_on"),
+    BenchmarkId.HIBOR_1M: ("ois_1m",),
+    BenchmarkId.HIBOR_ON: ("_ois_on", "ois_1w", "ois_1m"),
+}
 
 
 def _check_bbg_port(host: str = "127.0.0.1", port: int = 8194) -> bool:
@@ -143,6 +162,66 @@ def _parse_tenor_dict(raw_json: Any) -> Dict[str, float]:
         except (TypeError, ValueError):
             continue
     return out
+
+
+def _extract_benchmark_curves(rows: Sequence[Any], curve_keys: Tuple[str, ...]) -> pd.DataFrame:
+    """Extract prioritized local OIS tenors (1W, 1M, 3M, ON) from curve_objects rows."""
+    prio = {k: len(curve_keys) - idx for idx, k in enumerate(curve_keys)}
+    parsed: List[Dict[str, Any]] = []
+    for ck, as_of_dt, raw_json in rows:
+        if ck not in prio:
+            continue
+        tenors = _parse_tenor_dict(raw_json)
+        if not tenors:
+            continue
+        parsed.append({
+            "date": as_of_dt,
+            "_prio": prio[ck],
+            "ois_1w": tenors.get("1W"),
+            "ois_1m": tenors.get("1M"),
+            "ois_3m": tenors.get("3M"),
+            "_ois_on": tenors.get("ON"),
+        })
+    if not parsed:
+        return pd.DataFrame()
+    df = pd.DataFrame(parsed)
+    df["date"] = pd.to_datetime(df["date"]).dt.normalize()
+    return df.sort_values(["date", "_prio"], ascending=[True, False]).groupby("date").first().drop(columns=["_prio"])
+
+
+def _extract_usd_ois_curves(rows: Sequence[Any]) -> pd.DataFrame:
+    """Extract USD-OIS 1W and 1M rates from curve_objects rows."""
+    parsed: List[Dict[str, Any]] = []
+    for ck, as_of_dt, raw_json in rows:
+        if ck != "USD-OIS":
+            continue
+        tenors = _parse_tenor_dict(raw_json)
+        if not tenors:
+            continue
+        parsed.append({"date": as_of_dt, "usd_ois_1w": tenors.get("1W"), "usd_ois_1m": tenors.get("1M")})
+    if not parsed:
+        return pd.DataFrame()
+    df = pd.DataFrame(parsed)
+    df["date"] = pd.to_datetime(df["date"]).dt.normalize()
+    return df.sort_values("date").drop_duplicates("date", keep="last").set_index("date")
+
+
+def _apply_curve_proxy(benchmark_id: BenchmarkId, df: pd.DataFrame) -> Tuple[pd.DataFrame, bool]:
+    """Populate missing fixing from front OIS pillar when research-only proxy is opted in."""
+    valid_cnt = int(df["fixing"].notna().sum()) if "fixing" in df.columns else 0
+    if valid_cnt >= _MIN_PANEL_ROWS:
+        return df, False
+    candidates = _PROXY_CANDIDATES.get(benchmark_id, ("ois_1m",))
+    chosen = next((c for c in candidates if c in df.columns and int(df[c].notna().sum()) >= _MIN_PANEL_ROWS), None)
+    if chosen is None:
+        chosen = next((c for c in candidates if c in df.columns and df[c].notna().any()), None)
+    if chosen is None:
+        return df, False
+    out = df.copy()
+    proxy_ser = pd.to_numeric(out[chosen], errors="coerce")
+    out["fixing"] = pd.to_numeric(out["fixing"], errors="coerce").combine_first(proxy_ser) if "fixing" in out.columns else proxy_ser
+    out["_curve_proxied"] = True
+    return out, True
 
 
 def _finite_float(series: pd.Series, key: str) -> Optional[float]:
@@ -264,7 +343,14 @@ class UnifiedFixingDAO:
         """Query canonical daily_prices using dialect-neutral SQL (MariaDB & SQLite)."""
         tkrs = BBG_TICKER_MAP[benchmark_id]
         rev_map = {tkr: col for col, tkr in tkrs.items() if tkr}
-        col_rename = {"fixing": "fixing", "policy": "policy_rate", "sofr": "us_sofr", "spot": "spot_fx"}
+        rev_map["CNRR007 Index"] = "cnh_cnrr007"
+        col_rename = {
+            "fixing": "fixing",
+            "policy": "policy_rate",
+            "sofr": "us_sofr",
+            "spot": "spot_fx",
+            "cnh_cnrr007": "cnh_cnrr007",
+        }
         stmt = text(
             "SELECT symbol, field, trade_date, COALESCE(close_price, sett_price) AS val "
             "FROM daily_prices WHERE symbol IN :symbols "
@@ -290,36 +376,22 @@ class UnifiedFixingDAO:
         start_date: datetime.date,
         end_date: datetime.date,
     ) -> pd.DataFrame:
-        """Query canonical curve_objects for front-end OIS tenors (1W, 1M, 3M)."""
+        """Query canonical curve_objects for front-end OIS tenors and USD-OIS (1W, 1M)."""
         curve_keys = _CURVE_KEY_MAP[benchmark_id]
+        all_keys = list(dict.fromkeys((*curve_keys, "USD-OIS")))
         stmt = text(
             "SELECT curve_key, as_of_date, tenor_rates FROM curve_objects "
             "WHERE curve_key IN :keys AND as_of_date >= :start_dt AND as_of_date <= :end_dt "
             "ORDER BY as_of_date ASC"
         ).bindparams(bindparam("keys", expanding=True))
         with data_dao.canonical_connection() as conn:
-            rows = conn.execute(stmt, {"keys": list(curve_keys), "start_dt": start_date, "end_dt": end_date}).fetchall()
+            rows = conn.execute(stmt, {"keys": all_keys, "start_dt": start_date, "end_dt": end_date}).fetchall()
         if not rows:
             return pd.DataFrame()
-        prio = {k: len(curve_keys) - idx for idx, k in enumerate(curve_keys)}
-        parsed: List[Dict[str, Any]] = []
-        for ck, as_of_dt, raw_json in rows:
-            tenors = _parse_tenor_dict(raw_json)
-            if not tenors:
-                continue
-            parsed.append({
-                "date": as_of_dt,
-                "_prio": prio.get(ck, 0),
-                "ois_1w": tenors.get("1W"),
-                "ois_1m": tenors.get("1M"),
-                "ois_3m": tenors.get("3M"),
-                "_ois_on": tenors.get("ON"),
-            })
-        if not parsed:
-            return pd.DataFrame()
-        df = pd.DataFrame(parsed)
-        df["date"] = pd.to_datetime(df["date"]).dt.normalize()
-        return df.sort_values(["date", "_prio"], ascending=[True, False]).groupby("date").first().drop(columns=["_prio"])
+        bm_df = _extract_benchmark_curves(rows, curve_keys)
+        usd_df = _extract_usd_ois_curves(rows)
+        merged = _merge_frames(bm_df, usd_df)
+        return merged if merged is not None else pd.DataFrame()
 
     def _read_canonical_sql(
         self,
@@ -343,12 +415,56 @@ class UnifiedFixingDAO:
         merged = _merge_frames(dp_df, crv_df)
         if merged is None:
             return None
-        if allow_curve_proxy and ("fixing" not in merged.columns or merged["fixing"].isna().all()):
-            proxy_col = "ois_1m" if benchmark_id == BenchmarkId.HIBOR_1M else "_ois_on"
-            if proxy_col in merged.columns and merged[proxy_col].notna().any():
-                merged["fixing"] = merged[proxy_col]
-                merged["_curve_proxied"] = True
+        if allow_curve_proxy:
+            merged, _ = _apply_curve_proxy(benchmark_id, merged)
         return merged.drop(columns=["_ois_on"], errors="ignore")
+
+    def _read_governed_fred(
+        self,
+        start_date: datetime.date,
+        end_date: datetime.date,
+    ) -> Optional[pd.DataFrame]:
+        """Query local fred_series_data via unified_dao.free.fred_history for USD liquidity."""
+        from src.data import unified_dao
+
+        cols: Dict[str, pd.Series] = {}
+        for sid, out_col in _FRED_SERIES_MAP:
+            try:
+                res = unified_dao.free.fred_history(series_id=sid, start_date=start_date, end_date=end_date)
+            except Exception as exc:
+                logger.debug("Governed FRED query failed for %s: %s", sid, exc)
+                continue
+            df = res.data if res is not None else None
+            if df is None or df.empty or "report_date" not in df.columns or "metric_value" not in df.columns:
+                continue
+            sub = df if "series_id" not in df.columns else df.loc[df["series_id"].astype(str) == sid]
+            if sub.empty:
+                continue
+            tmp = pd.DataFrame({
+                "date": pd.to_datetime(sub["report_date"], errors="coerce").dt.normalize(),
+                "val": pd.to_numeric(sub["metric_value"], errors="coerce"),
+            }).dropna()
+            if not tmp.empty:
+                cols[out_col] = tmp.sort_values("date").drop_duplicates("date", keep="last").set_index("date")["val"]
+        if not cols:
+            return None
+        out = pd.concat(cols, axis=1).sort_index()
+        out.index.name = "date"
+        return out
+
+    def _read_manual_csv(
+        self,
+        benchmark_id: BenchmarkId,
+        start_date: datetime.date,
+        end_date: datetime.date,
+    ) -> Optional[pd.DataFrame]:
+        """Load manual CSV drop-in if present in data/manual/rates_fixing/."""
+        try:
+            df = load_manual_dropin_csv(benchmark_id, start_date, end_date)
+        except Exception as exc:
+            logger.warning("Manual CSV load failed for %s: %s", benchmark_id.value, exc)
+            return None
+        return df if not df.empty else None
 
     def _read_parquet_cache(
         self,
@@ -481,6 +597,21 @@ class UnifiedFixingDAO:
             warnings=(DataWarning(code="FIXING_DATA_UNAVAILABLE", message=msg, severity="critical"),),
         )
 
+    def _resolve_panel_source(
+        self,
+        sql_df: Optional[pd.DataFrame],
+        pq_df: Optional[pd.DataFrame],
+        manual_df: Optional[pd.DataFrame],
+    ) -> str:
+        """Determine primary source attribution from non-empty fixing frames."""
+        if sql_df is not None and "fixing" in sql_df.columns and sql_df["fixing"].notna().any():
+            return DataSourceType.DAO_DATABASE.value
+        if pq_df is not None and "fixing" in pq_df.columns and pq_df["fixing"].notna().any():
+            return DataSourceType.PARQUET_CACHE.value
+        if manual_df is not None and "fixing" in manual_df.columns and manual_df["fixing"].notna().any():
+            return DataSourceType.PARQUET_CACHE.value
+        return DataSourceType.BLOOMBERG_XBBG.value
+
     def load_historical_panel(
         self,
         benchmark_id: BenchmarkId,
@@ -490,38 +621,35 @@ class UnifiedFixingDAO:
         policy: AccessPolicy = AccessPolicy.BACKTEST,
         allow_curve_proxy: bool = False,
     ) -> DataResult[pd.DataFrame]:
-        """Load historical panel via SQL -> Parquet -> governed Bloomberg (non-BACKTEST)."""
-        sql_df = self._read_canonical_sql(benchmark_id, start_date, end_date, allow_curve_proxy=allow_curve_proxy)
+        """Load historical panel via SQL -> Parquet -> Manual CSV -> FRED -> governed BBG."""
+        sql_df = self._read_canonical_sql(benchmark_id, start_date, end_date, allow_curve_proxy=False)
         pq_df = self._read_parquet_cache(benchmark_id, start_date, end_date)
-        merged = _merge_frames(sql_df, pq_df)
-        has_sql_fix = sql_df is not None and "fixing" in sql_df.columns and sql_df["fixing"].notna().any()
-        has_pq_fix = pq_df is not None and "fixing" in pq_df.columns and pq_df["fixing"].notna().any()
-        source = (
-            DataSourceType.DAO_DATABASE.value
-            if has_sql_fix
-            else DataSourceType.PARQUET_CACHE.value
-            if has_pq_fix
-            else DataSourceType.BLOOMBERG_XBBG.value
-        )
+        manual_df = self._read_manual_csv(benchmark_id, start_date, end_date)
+        fred_df = self._read_governed_fred(start_date, end_date)
+        merged = _merge_frames(_merge_frames(_merge_frames(sql_df, pq_df), manual_df), fred_df)
+        source = self._resolve_panel_source(sql_df, pq_df, manual_df)
         valid_cnt = int(merged["fixing"].notna().sum()) if (merged is not None and "fixing" in merged.columns) else 0
         if valid_cnt < _MIN_PANEL_ROWS and policy != AccessPolicy.BACKTEST:
             bbg_df = self._fetch_bbg_history(benchmark_id, start_date, end_date)
             if bbg_df is not None and not bbg_df.empty:
                 merged = _merge_frames(merged, bbg_df)
                 source = DataSourceType.BLOOMBERG_XBBG.value
+        if allow_curve_proxy and merged is not None:
+            merged, _ = _apply_curve_proxy(benchmark_id, merged)
         if merged is None or "fixing" not in merged.columns:
             return self._build_unavailable(benchmark_id, 0)
         panel = self._normalize_panel(benchmark_id, merged)
         if len(panel) < _MIN_PANEL_ROWS:
             return self._build_unavailable(benchmark_id, len(panel))
         missing = tuple(c for c in ("policy_rate", "us_sofr", "spot_fx", "fwd_points") if c not in panel.columns or panel[c].isna().all())
-        proxied = bool(panel.pop("_curve_proxied").any()) if "_curve_proxied" in panel.columns else False
+        proxied = bool(panel.pop("_curve_proxied").fillna(False).any()) if "_curve_proxied" in panel.columns else False
         status = DataStatus.DEGRADED if (missing or proxied) else DataStatus.VALID
         warnings: List[DataWarning] = []
         if missing:
             warnings.append(DataWarning(code="PARTIAL_FEATURES", message=f"Missing columns: {', '.join(missing)}", severity="warning"))
         if proxied:
-            warnings.append(DataWarning(code="CURVE_PROXIED_FIXING", message="Fixing proxied from OIS curve_objects", severity="warning"))
+            panel.attrs["is_curve_proxy"] = True
+            warnings.append(DataWarning(code="CURVE_PROXY_RESEARCH_ONLY", message="Fixing proxied from OIS front pillar (research-only).", severity="warning"))
         return DataResult(data=panel, status=status, source=source, coverage=1.0, missing=missing, warnings=tuple(warnings))
 
     def _fetch_public_benchmark_feed(
@@ -557,14 +685,16 @@ class UnifiedFixingDAO:
         *,
         include_bbg: bool = False,
     ) -> DataResult[pd.DataFrame]:
-        """Backfill public feeds + canonical SQL FX/OIS (+ optional BBG) to Parquet cache."""
+        """Backfill public feeds + manual CSV + governed FRED + canonical SQL (+ optional BBG)."""
         pub_df = self._fetch_public_benchmark_feed(benchmark_id, start_date, end_date)
+        manual_df = self._read_manual_csv(benchmark_id, start_date, end_date)
         sofr_df = fetch_fred_rate_csv("SOFR", start_date, end_date)
         if not sofr_df.empty and "sofr" in sofr_df.columns:
             sofr_df = sofr_df.rename(columns={"sofr": "us_sofr"})
+        fred_df = self._read_governed_fred(start_date, end_date)
         sql_df = self._read_canonical_sql(benchmark_id, start_date, end_date)
-        merged = _merge_frames(pub_df, sql_df)
-        merged = _merge_frames(merged, sofr_df)
+        merged = _merge_frames(_merge_frames(pub_df, manual_df), sql_df)
+        merged = _merge_frames(_merge_frames(merged, sofr_df), fred_df)
         if include_bbg:
             merged = _merge_frames(merged, self._fetch_bbg_history(benchmark_id, start_date, end_date))
         if merged is None or "fixing" not in merged.columns:
