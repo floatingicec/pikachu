@@ -178,6 +178,7 @@ def test_evaluate_promotion_gates_pass_caution_fail():
         cw_vs_rw={"cw_stat": 3.1, "p_value_one_sided": 0.002},
         loss_pbo={"pbo": 0.10, "n_combinations": 70, "gate_status": "PASS"},
         kupiec_90={"p_value": 0.85, "empirical_coverage": 0.90},
+        christoffersen_90={"p_value_ind": 0.50, "p_value_cc": 0.50},
         dsr={"dsr": 0.97, "n_obs": 180},
     )
     sens_pass = {"skill_plateau": {"plateau_score": 0.75, "plateau_status": "ROBUST_PLATEAU"}}

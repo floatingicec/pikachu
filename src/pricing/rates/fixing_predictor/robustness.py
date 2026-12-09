@@ -546,31 +546,93 @@ def _gate_entry(value: Any, threshold: str, status: GateStatus, detail: str) -> 
     return {"value": value, "threshold": threshold, "status": status.value, "detail": detail}
 
 
+def _finite_or_none(val: Any) -> Optional[float]:
+    """Convert scalar to finite float or None."""
+    if val is None:
+        return None
+    try:
+        out = float(val)
+    except (TypeError, ValueError):
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _build_data_integrity_gate(
+    wf_res: NestedWFResult, is_curve_proxy: Optional[bool]
+) -> Dict[str, Any]:
+    """Hard-fail promotion on curve-proxy or non-VALID data status."""
+    eff_proxy = (
+        bool(is_curve_proxy)
+        or bool(getattr(wf_res, "is_curve_proxy", False))
+        or bool(wf_res.oos_summary is not None and getattr(wf_res.oos_summary, "is_curve_proxy", False))
+    )
+    if eff_proxy:
+        return _gate_entry(
+            "CURVE_PROXY_RESEARCH_ONLY",
+            "VALID & non-proxy",
+            GateStatus.FAIL,
+            "CURVE_PROXY_RESEARCH_ONLY: proxy series blocked from promotion",
+        )
+    if wf_res.data_status != DataStatus.VALID:
+        return _gate_entry(
+            wf_res.data_status.value,
+            "VALID & non-proxy",
+            GateStatus.FAIL,
+            f"DataStatus={wf_res.data_status.value} (requires VALID)",
+        )
+    return _gate_entry(
+        wf_res.data_status.value,
+        "VALID & non-proxy",
+        GateStatus.PASS,
+        "DataStatus=VALID, authentic benchmark series",
+    )
+
+
+def _build_rmse_skill_gate(
+    wf_res: NestedWFResult, loss_boot: Optional[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """Evaluate tightened RMSE skill gate requiring bootstrap or SPA statistical support."""
+    skill = float(wf_res.oos_skill_vs_rw)
+    boot_valid = isinstance(loss_boot, dict) and loss_boot.get("data_status") == DataStatus.VALID.value
+    boot_p = _finite_or_none(loss_boot.get("prob_worse_than_bench")) if boot_valid else None
+    spa_d = wf_res.spa_vs_rw if isinstance(wf_res.spa_vs_rw, dict) else {}
+    spa_p = _finite_or_none(spa_d.get("p_value"))
+    if wf_res.data_status != DataStatus.VALID or not math.isfinite(skill) or skill <= 0.0:
+        st = GateStatus.FAIL
+    elif boot_p is None and spa_p is None:
+        st = GateStatus.PASS
+    elif (boot_p is not None and boot_p < 0.10) or (spa_p is not None and spa_p < 0.05):
+        st = GateStatus.PASS
+    else:
+        st = GateStatus.CAUTION
+    parts = [f"RMSE skill={skill:.4f}"]
+    if boot_p is not None:
+        parts.append(f"boot_p_worse={boot_p:.3f}")
+    if spa_p is not None:
+        parts.append(f"spa_p={spa_p:.3f}")
+    return _gate_entry(round(skill, 6), "> 0.0 & (boot_p<0.10 or SPA p<0.05)", st, ", ".join(parts))
+
+
 def _build_stat_gates(
     wf_res: NestedWFResult,
     sens_res: Optional[Dict[str, Any]],
     loss_boot: Optional[Dict[str, Any]],
     min_obs: int,
+    is_curve_proxy: Optional[bool] = None,
 ) -> Dict[str, Dict[str, Any]]:
-    """Evaluate sample size, RMSE skill, Clark-West, CSCV PBO, and plateau gates."""
+    """Evaluate data integrity, sample size, RMSE skill, Clark-West, CSCV PBO, and plateau gates."""
     n_obs = int(wf_res.n_oos_observations)
-    skill = float(wf_res.oos_skill_vs_rw)
-    boot_valid = isinstance(loss_boot, dict) and loss_boot.get("data_status") == DataStatus.VALID.value
-    boot_p = loss_boot.get("prob_worse_than_bench") if boot_valid else None
     cw, lp = wf_res.cw_vs_rw or {}, wf_res.loss_pbo or {}
     plat = (sens_res or {}).get("skill_plateau", {}) if isinstance(sens_res, dict) else {}
 
     gates: Dict[str, Dict[str, Any]] = {
+        "data_integrity": _build_data_integrity_gate(wf_res, is_curve_proxy),
         "sample_size": _gate_entry(
             n_obs, f">= {min_obs}",
             GateStatus.PASS if n_obs >= int(min_obs) else GateStatus.FAIL,
             f"OOS observations={n_obs}",
         ),
-        "rmse_skill": _gate_entry(
-            round(skill, 6), "> 0.0",
-            GateStatus.PASS if (wf_res.data_status == DataStatus.VALID and skill > 0.0) else GateStatus.FAIL,
-            f"RMSE skill={skill:.4f}" + (f", boot_p_worse={boot_p:.3f}" if boot_p is not None else ""),
-        ),
+        "rmse_skill": _build_rmse_skill_gate(wf_res, loss_boot),
     }
     if "p_value_one_sided" not in cw or n_obs < 3:
         gates["clark_west"] = _gate_entry(None, "< 0.05", GateStatus.UNAVAILABLE, "Missing CW test")
@@ -595,10 +657,20 @@ def _build_stat_gates(
     return gates
 
 
+def _build_christoffersen_gate(wf_res: NestedWFResult) -> Dict[str, Any]:
+    """Evaluate Christoffersen 90% CI independence gate catching clustered turn-day misses."""
+    chr_d = wf_res.christoffersen_90 if isinstance(wf_res.christoffersen_90, dict) else {}
+    chr_p = _finite_or_none(chr_d.get("p_value_ind"))
+    if chr_p is None or int(wf_res.n_oos_observations) < 3:
+        return _gate_entry(None, "> 0.05", GateStatus.UNAVAILABLE, "Christoffersen independence unavailable")
+    st = GateStatus.PASS if chr_p > 0.05 else (GateStatus.CAUTION if chr_p >= 0.01 else GateStatus.FAIL)
+    return _gate_entry(round(chr_p, 6), "> 0.05", st, f"Christoffersen ind p={chr_p:.4f}")
+
+
 def _build_coverage_and_random_gates(
     wf_res: NestedWFResult, rand_wf_res: Optional[Dict[str, Any]]
 ) -> Dict[str, Dict[str, Any]]:
-    """Evaluate 90% conformal interval coverage and optional randomized WF gates."""
+    """Evaluate 90% conformal interval coverage, Christoffersen independence, and randomized WF gates."""
     gates: Dict[str, Dict[str, Any]] = {}
     n_obs = int(wf_res.n_oos_observations)
     if wf_res.oos_summary is None or n_obs == 0:
@@ -612,6 +684,7 @@ def _build_coverage_and_random_gates(
         gates["ci90_coverage"] = _gate_entry(
             round(cov, 3), "84..96% & Kupiec p>0.05", st, f"cov90={cov:.1f}%, Kupiec p={kup_p:.3f}"
         )
+    gates["christoffersen_ind"] = _build_christoffersen_gate(wf_res)
 
     if rand_wf_res is not None:
         if rand_wf_res.get("data_status") != DataStatus.VALID.value or int(rand_wf_res.get("n_draws_valid", 0)) == 0:
@@ -633,6 +706,22 @@ def _build_trading_dsr_gate(wf_res: NestedWFResult) -> Dict[str, Any]:
     return _gate_entry(round(dsr_v, 6), ">= 0.95 (overlay)", st, f"DSR={dsr_v:.3f}")
 
 
+def _build_lead_lag_stability_gate(wf_res: NestedWFResult) -> Optional[Dict[str, Any]]:
+    """Build informational cross-fold lead-lag leader survival audit entry (never blocks)."""
+    stab = wf_res.lead_lag_stability if isinstance(wf_res.lead_lag_stability, dict) else {}
+    n_folds = int(stab.get("n_folds", 0) or 0)
+    if n_folds < 2:
+        return None
+    surv = [str(c) for c in (stab.get("surviving_leaders") or [])]
+    thr = float(stab.get("survival_threshold", 0.60))
+    detail = (
+        f"{len(surv)} surviving across {n_folds} folds: {', '.join(surv)}"
+        if surv
+        else f"0 surviving cross-market leaders across {n_folds} folds (local-only)"
+    )
+    return _gate_entry(len(surv), f">= {thr:.0%} fold survival (info)", GateStatus.PASS, detail)
+
+
 def evaluate_promotion_gates(
     wf_res: NestedWFResult,
     sens_res: Optional[Dict[str, Any]],
@@ -641,12 +730,16 @@ def evaluate_promotion_gates(
     *,
     rand_wf_res: Optional[Dict[str, Any]] = None,
     min_obs: int = 120,
+    is_curve_proxy: Optional[bool] = None,
 ) -> PromotionDecision:
-    """Evaluate all 8 institutional promotion gates; core forecast gates govern approval."""
-    gates = _build_stat_gates(wf_res, sens_res, loss_boot, min_obs)
+    """Evaluate institutional promotion gates; core forecast & integrity gates govern approval."""
+    gates = _build_stat_gates(wf_res, sens_res, loss_boot, min_obs, is_curve_proxy=is_curve_proxy)
     gates.update(_build_coverage_and_random_gates(wf_res, rand_wf_res))
     core_keys = list(gates.keys())
     gates["trading_dsr"] = _build_trading_dsr_gate(wf_res)
+    ll_gate = _build_lead_lag_stability_gate(wf_res)
+    if ll_gate is not None:
+        gates["lead_lag_stability"] = ll_gate
 
     worst = max((GateStatus(gates[k]["status"]) for k in core_keys), key=lambda s: _GATE_SEVERITY[s])
     approved = all(gates[k]["status"] == GateStatus.PASS.value for k in core_keys)

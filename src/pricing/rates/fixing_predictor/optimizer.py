@@ -28,9 +28,15 @@ from src.pricing.rates.fixing_predictor.backtester import (
     BacktestSummaryMetrics,
     FixingBacktester,
     _aggregate_summary,
+    _fit_stage1_stage2,
     _winkler_90_bps,
 )
 from src.pricing.rates.fixing_predictor.features import build_pit_feature_matrix
+from src.pricing.rates.fixing_predictor.lead_lag_screener import (
+    LeadLagScreenResult,
+    screen_cross_market_leaders,
+    summarize_fold_lead_lag_stability,
+)
 from src.pricing.rates.fixing_predictor.statistics import (
     christoffersen_independence_test,
     clark_west_test,
@@ -47,7 +53,7 @@ DEFAULT_THRESHOLD_GRID: Tuple[float, ...] = (0.75, 1.5, 2.5, 4.0)
 _VALID_OBJECTIVES = frozenset({"rmse", "mae", "winkler_90", "sharpe", "pnl"})
 _INT_MODEL_PARAMS = {"max_depth", "min_child_samples", "n_estimators", "train_window", "n_splits", "purge_gap"}
 _MODEL_PARAM_DEFAULTS: Dict[str, float] = {
-    "max_depth": 3,
+    "max_depth": 2,
     "min_child_samples": 20,
     "reg_lambda": 5.0,
     "n_estimators": 60,
@@ -57,7 +63,7 @@ _MODEL_PARAM_DEFAULTS: Dict[str, float] = {
 
 
 def build_default_search_grid(benchmark_id: BenchmarkId) -> List[BacktestConfig]:
-    """Build compact (~24-config) theoretically grounded search grid for a benchmark."""
+    """Build compact (~27-30 config) regularized v2 search grid for a benchmark."""
     spec = BENCHMARK_SPECS[benchmark_id]
     base_kw: Dict[str, Any] = {"purge_gap": spec.default_purge_gap, "cost_bps": spec.default_spread_cost_bps}
     grid: List[BacktestConfig] = [
@@ -68,21 +74,33 @@ def build_default_search_grid(benchmark_id: BenchmarkId) -> List[BacktestConfig]
         grid.append(BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=hl, model_family="zero", **base_kw))
     for hl in (60.0, 120.0, 252.0):
         grid.append(BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=hl, model_family="ridge_ecm", **base_kw))
-    for fam in ("huber", "elastic_net", "stacking_blend"):
+    for fam in ("huber", "elastic_net", "turn_regime_hybrid"):
         for hl in (60.0, 120.0):
             grid.append(BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=hl, model_family=fam, **base_kw))
+    grid.append(BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="stacking_blend", **base_kw))
     for hl in (60.0, 120.0):
         grid.append(BacktestConfig(anchor_mode="rls_tvp", anchor_halflife=hl, model_family="ridge_ecm", **base_kw))
     grid.append(BacktestConfig(anchor_mode="rls_tvp", anchor_halflife=120.0, model_family="huber", **base_kw))
-    for depth in (2, 3):
-        for min_child in (15, 30):
-            for reg_lam in (2.0, 10.0):
-                mp = {"max_depth": depth, "min_child_samples": min_child, "reg_lambda": reg_lam,
-                      "learning_rate": 0.04, "n_estimators": 60}
-                grid.append(BacktestConfig(
-                    anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="lgbm_monotonic",
-                    model_params=mp, **base_kw,
-                ))
+    for hl in (60.0, 120.0):
+        grid.append(BacktestConfig(anchor_mode="kalman_tvp", anchor_halflife=hl, model_family="ridge_ecm", **base_kw))
+    for fam in ("zero", "huber", "turn_regime_hybrid"):
+        grid.append(BacktestConfig(anchor_mode="kalman_tvp", anchor_halflife=120.0, model_family=fam, **base_kw))
+    if benchmark_id == BenchmarkId.HIBOR_1M:
+        for hl, fam in ((60.0, "ridge_ecm"), (120.0, "ridge_ecm"), (120.0, "huber")):
+            grid.append(BacktestConfig(anchor_mode="term_curve_ecm", anchor_halflife=hl, model_family=fam, **base_kw))
+    for min_child in (20, 35):
+        for reg_lam in (5.0, 15.0):
+            mp = {"max_depth": 2, "min_child_samples": min_child, "reg_lambda": reg_lam,
+                  "learning_rate": 0.04, "n_estimators": 60}
+            grid.append(BacktestConfig(
+                anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="lgbm_huber_shallow",
+                model_params=mp, **base_kw,
+            ))
+    mp_mono = {"max_depth": 2, "min_child_samples": 25, "reg_lambda": 10.0, "learning_rate": 0.04, "n_estimators": 60}
+    grid.append(BacktestConfig(
+        anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="lgbm_monotonic",
+        model_params=mp_mono, **base_kw,
+    ))
     return grid
 
 
@@ -96,6 +114,7 @@ class NestedWFResult(BaseModel):
 
     benchmark_id: BenchmarkId
     data_status: DataStatus = DataStatus.VALID
+    is_curve_proxy: bool = False
     warnings: List[str] = Field(default_factory=list)
     n_trials: int = 0
     total_trading_trials: int = 0
@@ -121,18 +140,25 @@ class NestedWFResult(BaseModel):
     winkler_90_bps: float = 0.0
     pinball_90_bps: float = 0.0
     param_stability: Dict[str, Any] = Field(default_factory=dict)
+    lead_lag_stability: Dict[str, Any] = Field(default_factory=dict)
     fold_winners: List[Dict[str, Any]] = Field(default_factory=list)
     candidate_leaderboard: pd.DataFrame = Field(default_factory=pd.DataFrame)
     recommended_config: Optional[BacktestConfig] = None
 
 
 def _unavailable_nested_result(
-    benchmark_id: BenchmarkId, n_trials: int, objective: str, msg: str
+    benchmark_id: BenchmarkId,
+    n_trials: int,
+    objective: str,
+    msg: str,
+    *,
+    is_curve_proxy: bool = False,
 ) -> NestedWFResult:
     """Build explicit UNAVAILABLE container when history is insufficient."""
     return NestedWFResult(
         benchmark_id=benchmark_id,
         data_status=DataStatus.UNAVAILABLE,
+        is_curve_proxy=bool(is_curve_proxy),
         warnings=[msg],
         n_trials=int(n_trials),
         total_trading_trials=int(n_trials),
@@ -383,13 +409,16 @@ def _assemble_nested_result(
     fold_configs: List[BacktestConfig],
     per_cand_records: List[List[Dict[str, Any]]],
     seed: int,
+    *,
+    is_curve_proxy: bool = False,
+    lead_lag_stability: Optional[Dict[str, Any]] = None,
 ) -> NestedWFResult:
     """Compute all econometric inference tests, PBO/SPA/DSR, and package NestedWFResult."""
     order = np.argsort(pd.to_datetime([r["date"] for r in winner_records]).to_numpy(), kind="mergesort")
     detail_df = pd.DataFrame(winner_records).iloc[order].set_index("date")
     rec_cfg = _pick_recommended_config(fold_winners, fold_configs)
     oos_summary = _aggregate_summary(
-        benchmark_id, rec_cfg, eff_purge, eff_cost_bps, detail_df, winner_fold_metrics
+        benchmark_id, rec_cfg, eff_purge, eff_cost_bps, detail_df, winner_fold_metrics, is_curve_proxy=is_curve_proxy
     )
     n_trials = len(configs)
     total_trading_trials = n_trials * len(threshold_grid) if threshold_grid else n_trials
@@ -404,15 +433,15 @@ def _assemble_nested_result(
     oos_skill = float(oos_summary.rmse_skill_vs_rw)
     retention = (oos_skill / is_skill) if is_skill > 1e-6 else (1.0 if oos_skill >= 0.0 else 0.0)
     return NestedWFResult(
-        benchmark_id=benchmark_id, data_status=DataStatus.VALID,
+        benchmark_id=benchmark_id, data_status=DataStatus.VALID, is_curve_proxy=bool(is_curve_proxy),
         n_trials=n_trials, total_trading_trials=total_trading_trials,
         n_outer_folds=len(fold_winners), n_oos_observations=len(detail_df),
         objective=objective, oos_summary=oos_summary, detail_df=detail_df,
         is_skill_vs_rw=is_skill, oos_skill_vs_rw=oos_skill, is_to_oos_retention=float(retention),
         winkler_90_bps=float(oos_summary.winkler_90_bps), pinball_90_bps=float(oos_summary.pinball_90_bps),
-        param_stability=_compute_param_stability(fold_winners), fold_winners=fold_winners,
-        candidate_leaderboard=_build_leaderboard(configs, per_cand_records), recommended_config=rec_cfg,
-        **inf,
+        param_stability=_compute_param_stability(fold_winners), lead_lag_stability=lead_lag_stability or {},
+        fold_winners=fold_winners, candidate_leaderboard=_build_leaderboard(configs, per_cand_records),
+        recommended_config=rec_cfg, **inf,
     )
 
 
@@ -471,48 +500,51 @@ def _normalize_candidate_configs(
     cv_mode: str,
     train_window: Optional[int],
     cost_bps: Optional[float],
+    lead_lag_screen: bool = False,
 ) -> List[BacktestConfig]:
-    """Copy candidate configs applying caller cv_mode, train_window, and optional cost_bps."""
+    """Copy candidate configs applying caller cv_mode, train_window, cost_bps, and lead_lag_screen."""
     raw = list(candidate_configs) if candidate_configs is not None else build_default_search_grid(benchmark_id)
     updates: Dict[str, Any] = {"cv_mode": cv_mode, "train_window": train_window}
     if cost_bps is not None:
         if float(cost_bps) < 0.0:
             raise ValueError(f"cost_bps must be >= 0, got {cost_bps}")
         updates["cost_bps"] = float(cost_bps)
+    if lead_lag_screen:
+        updates["lead_lag_screen"] = True
     return [cfg.model_copy(update=updates) for cfg in raw]
 
 
-def run_nested_walk_forward_optimization(
-    df: pd.DataFrame,
+def _collect_fold_lead_lag_screen(
     benchmark_id: BenchmarkId,
-    *,
-    outer_splits: int = 5,
-    inner_splits: int = 3,
-    cv_mode: str = "expanding",
-    train_window: Optional[int] = None,
-    objective: str = "rmse",
-    candidate_configs: Optional[Sequence[BacktestConfig]] = None,
-    threshold_grid: Optional[Sequence[float]] = None,
-    cost_bps: Optional[float] = None,
-    seed: int = 42,
-) -> NestedWFResult:
-    """Run leakage-free nested purged walk-forward optimization and multiple-testing audit."""
-    if objective.lower() not in _VALID_OBJECTIVES:
-        raise ValueError(f"Unsupported objective {objective!r}; expected one of {sorted(_VALID_OBJECTIVES)}")
-    spec = BENCHMARK_SPECS[benchmark_id]
-    configs = _normalize_candidate_configs(benchmark_id, candidate_configs, cv_mode, train_window, cost_bps)
-    if not configs:
-        return _unavailable_nested_result(benchmark_id, 0, objective, "Empty candidate_configs grid.")
-    eff_purge = int(spec.default_purge_gap)
-    eff_cost_bps = float(cost_bps if cost_bps is not None else spec.default_spread_cost_bps)
-    pit_data, splits, embargo_n, err_msg = _prepare_nested_cv_inputs(
-        df, benchmark_id, outer_splits, inner_splits, cv_mode, train_window, eff_purge
-    )
-    if err_msg is not None or pit_data is None or splits is None:
-        return _unavailable_nested_result(benchmark_id, len(configs), objective, err_msg or "Unavailable.")
+    eff_cfg: BacktestConfig,
+    X_tr: pd.DataFrame,
+    y_tr: pd.Series,
+) -> LeadLagScreenResult:
+    """Fit outer-fold winner strictly on train_idx with lead_lag_screen=True and return screen result."""
+    screen_cfg = eff_cfg.model_copy(update={"lead_lag_screen": True})
+    _, stage2 = _fit_stage1_stage2(benchmark_id, screen_cfg, X_tr, y_tr)
+    if stage2.last_screen_result_ is not None:
+        return stage2.last_screen_result_
+    fdr_alpha = float(eff_cfg.model_params.get("lead_lag_fdr_alpha", 0.10))
+    return screen_cross_market_leaders(X_tr, y_tr, fdr_alpha=fdr_alpha)
+
+
+def _run_outer_cv_folds(
+    benchmark_id: BenchmarkId,
+    configs: Sequence[BacktestConfig],
+    pit_data: Tuple[pd.DataFrame, pd.Series, pd.Series],
+    splits: List[Tuple[np.ndarray, np.ndarray]],
+    cv_params: Tuple[int, int, int, str, float],
+    objective: str,
+    threshold_grid: Optional[Sequence[float]],
+    lead_lag_screen: bool,
+) -> Tuple[List[List[Dict[str, Any]]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[BacktestConfig], List[LeadLagScreenResult]]:
+    """Execute inner+outer purged CV loop across all outer folds."""
+    inner_splits, eff_purge, embargo_n, cv_mode, eff_cost_bps = cv_params
     bt, (X_pit, y_fix, p_fix) = FixingBacktester(), pit_data
     per_cand_records: List[List[Dict[str, Any]]] = [[] for _ in configs]
     winner_records, winner_fold_metrics, fold_winners, fold_configs = [], [], [], []
+    fold_screens: List[LeadLagScreenResult] = []
     for f_num, (tr_idx, te_idx) in enumerate(splits, start=1):
         pit_tr = (X_pit.iloc[tr_idx], y_fix.iloc[tr_idx], p_fix.iloc[tr_idx])
         best_idx, in_scores, tuned_thr = _eval_inner_fold_candidates(
@@ -527,9 +559,58 @@ def run_nested_walk_forward_optimization(
         winner_fold_metrics.append(w_met)
         fold_configs.append(eff_cfg)
         fold_winners.append(_make_fold_winner_entry(f_num, best_idx, eff_cfg, in_scores, w_met))
+        if lead_lag_screen:
+            fold_screens.append(_collect_fold_lead_lag_screen(benchmark_id, eff_cfg, pit_tr[0], pit_tr[1]))
+    return per_cand_records, winner_records, winner_fold_metrics, fold_winners, fold_configs, fold_screens
+
+
+def run_nested_walk_forward_optimization(
+    df: pd.DataFrame,
+    benchmark_id: BenchmarkId,
+    *,
+    outer_splits: int = 5,
+    inner_splits: int = 3,
+    cv_mode: str = "expanding",
+    train_window: Optional[int] = None,
+    objective: str = "rmse",
+    candidate_configs: Optional[Sequence[BacktestConfig]] = None,
+    threshold_grid: Optional[Sequence[float]] = None,
+    cost_bps: Optional[float] = None,
+    lead_lag_screen: bool = False,
+    is_curve_proxy: bool = False,
+    seed: int = 42,
+) -> NestedWFResult:
+    """Run leakage-free nested purged walk-forward optimization and multiple-testing audit."""
+    if objective.lower() not in _VALID_OBJECTIVES:
+        raise ValueError(f"Unsupported objective {objective!r}; expected one of {sorted(_VALID_OBJECTIVES)}")
+    eff_proxy = bool(is_curve_proxy or (df is not None and bool(df.attrs.get("is_curve_proxy", False))))
+    spec = BENCHMARK_SPECS[benchmark_id]
+    configs = _normalize_candidate_configs(
+        benchmark_id, candidate_configs, cv_mode, train_window, cost_bps, lead_lag_screen=lead_lag_screen
+    )
+    if not configs:
+        return _unavailable_nested_result(benchmark_id, 0, objective, "Empty candidate_configs grid.", is_curve_proxy=eff_proxy)
+    eff_purge = int(spec.default_purge_gap)
+    eff_cost_bps = float(cost_bps if cost_bps is not None else spec.default_spread_cost_bps)
+    pit_data, splits, embargo_n, err_msg = _prepare_nested_cv_inputs(
+        df, benchmark_id, outer_splits, inner_splits, cv_mode, train_window, eff_purge
+    )
+    if err_msg is not None or pit_data is None or splits is None:
+        return _unavailable_nested_result(
+            benchmark_id, len(configs), objective, err_msg or "Unavailable.", is_curve_proxy=eff_proxy
+        )
+    per_cand_records, winner_records, winner_fold_metrics, fold_winners, fold_configs, fold_screens = _run_outer_cv_folds(
+        benchmark_id, configs, pit_data, splits,
+        (inner_splits, eff_purge, embargo_n, cv_mode, eff_cost_bps),
+        objective, threshold_grid, lead_lag_screen,
+    )
+    ll_stability = (
+        summarize_fold_lead_lag_stability(fold_screens, survival_threshold=0.60) if fold_screens else {}
+    )
     return _assemble_nested_result(
         benchmark_id, objective, configs, threshold_grid, eff_purge, eff_cost_bps,
         winner_records, winner_fold_metrics, fold_winners, fold_configs, per_cand_records, seed,
+        is_curve_proxy=eff_proxy, lead_lag_stability=ll_stability,
     )
 
 
@@ -541,9 +622,9 @@ def select_forecast_sensitivity_axes(cfg: BacktestConfig) -> Tuple[str, str]:
     """
     if cfg.anchor_mode != "fixed_prior":
         return ("anchor_halflife", "anchor_alpha")
-    if cfg.model_family in ("lgbm_monotonic", "lgbm_quantile"):
+    if cfg.model_family in ("lgbm_monotonic", "lgbm_quantile", "lgbm_huber_shallow"):
         return ("reg_lambda", "min_child_samples")
-    if cfg.model_family in ("ridge_ecm", "huber", "elastic_net"):
+    if cfg.model_family in ("ridge_ecm", "huber", "elastic_net", "turn_regime_hybrid"):
         return ("alpha", "anchor_alpha")
     return ("anchor_halflife", "anchor_alpha")
 

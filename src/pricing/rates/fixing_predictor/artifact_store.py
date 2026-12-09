@@ -102,6 +102,18 @@ def _read_json_root(target: Path) -> Dict[str, Any]:
         return {}
 
 
+def _resolve_is_curve_proxy(
+    decision: PromotionDecision,
+    metrics_snapshot: Dict[str, Any],
+    is_curve_proxy: Optional[bool],
+) -> bool:
+    """Determine whether benchmark entry derives from a curve-proxy series."""
+    di = (decision.gates or {}).get("data_integrity") or {}
+    gate_proxy = str(di.get("value", "")).upper() == "CURVE_PROXY_RESEARCH_ONLY"
+    snap_proxy = bool(isinstance(metrics_snapshot, dict) and metrics_snapshot.get("is_curve_proxy"))
+    return bool(is_curve_proxy) or snap_proxy or gate_proxy
+
+
 def _build_benchmark_entry(
     benchmark_id: BenchmarkId,
     config: BacktestConfig,
@@ -109,9 +121,13 @@ def _build_benchmark_entry(
     metrics_snapshot: Dict[str, Any],
     data_range: Optional[Dict[str, Any]],
     now_utc: str,
+    *,
+    is_curve_proxy: bool = False,
+    lead_lag_stability: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Build JSON-safe benchmark parameter and gate audit payload."""
     git_sha = _resolve_git_sha()
+    eff_promoted = False if is_curve_proxy else bool(decision.approved)
     return _to_json_safe({
         "benchmark_id": benchmark_id.value,
         "schema_version": _SCHEMA_VERSION,
@@ -119,11 +135,13 @@ def _build_benchmark_entry(
         "git_sha": git_sha,
         "model_version": f"v{_SCHEMA_VERSION}-{git_sha}",
         "data_range": data_range or {},
-        "promoted": bool(decision.approved),
+        "is_curve_proxy": bool(is_curve_proxy),
+        "promoted": eff_promoted,
         "overall_status": decision.overall_status.value,
         "config": config.model_dump(),
         "gates": decision.gates,
         "reasons": decision.reasons,
+        "lead_lag_stability": lead_lag_stability or {},
         "metrics": metrics_snapshot,
     })
 
@@ -135,6 +153,8 @@ def save_calibrated_params(
     metrics_snapshot: Dict[str, Any],
     *,
     data_range: Optional[Dict[str, Any]] = None,
+    lead_lag_stability: Optional[Dict[str, Any]] = None,
+    is_curve_proxy: Optional[bool] = None,
     path: Path = DEFAULT_PARAMS_PATH,
     force: bool = False,
 ) -> bool:
@@ -143,16 +163,24 @@ def save_calibrated_params(
     root = _read_json_root(target)
     benchmarks = dict(root.get("benchmarks", {})) if isinstance(root.get("benchmarks"), dict) else {}
     existing = benchmarks.get(benchmark_id.value)
-    if not force and isinstance(existing, dict) and existing.get("promoted") is True and not decision.approved:
+    eff_proxy = _resolve_is_curve_proxy(decision, metrics_snapshot, is_curve_proxy)
+    eff_promoted = (not eff_proxy) and bool(decision.approved)
+    if not force and isinstance(existing, dict) and existing.get("promoted") is True and not eff_promoted:
         logger.warning(
             "Preserving promoted %s config; refusing overwrite with non-promoted %s.",
             benchmark_id.value, decision.overall_status.value,
         )
         return False
 
+    eff_ll = (
+        lead_lag_stability
+        if lead_lag_stability is not None
+        else (metrics_snapshot.get("lead_lag_stability") if isinstance(metrics_snapshot, dict) else None)
+    )
     now_utc = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     benchmarks[benchmark_id.value] = _build_benchmark_entry(
-        benchmark_id, config, decision, metrics_snapshot, data_range, now_utc
+        benchmark_id, config, decision, metrics_snapshot, data_range, now_utc,
+        is_curve_proxy=eff_proxy, lead_lag_stability=eff_ll,
     )
     payload = _to_json_safe({"schema_version": _SCHEMA_VERSION, "updated_utc": now_utc, "benchmarks": benchmarks})
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -342,6 +370,72 @@ def _render_friction_html(friction: Optional[Dict[str, Any]]) -> str:
     )
 
 
+def _fmt_opt_float(val: Any, fmt: str = ".4f") -> str:
+    """Format optional numeric value cleanly for HTML table cells."""
+    if val is None:
+        return "-"
+    try:
+        num = float(val)
+        return format(num, fmt) if math.isfinite(num) else "-"
+    except (TypeError, ValueError):
+        return "-"
+
+
+def _render_lead_lag_html(lead_lag: Optional[Dict[str, Any]]) -> str:
+    """Render cross-fold LeadLag Surviving Leaders table with strict HTML escaping."""
+    if not isinstance(lead_lag, dict) or not lead_lag.get("n_folds"):
+        return ""
+    n_folds = int(lead_lag.get("n_folds", 0))
+    thr = float(lead_lag.get("survival_threshold", 0.60))
+    surv = [str(x) for x in (lead_lag.get("surviving_leaders") or [])]
+    leaders = lead_lag.get("leaders") or {}
+    meta = f"Folds: {n_folds} | Survival threshold: {thr:.0%} | Surviving: {len(surv)}"
+    if not isinstance(leaders, dict) or not leaders:
+        return (
+            "<section><h2>LeadLag Surviving Leaders</h2>"
+            f"<p class='meta'>{html.escape(meta)}</p>"
+            "<p class='meta'>No cross-market leaders recorded.</p></section>"
+        )
+    ordered = sorted(
+        leaders.items(),
+        key=lambda kv: (-float(kv[1].get("survival_rate", 0.0)), str(kv[0])),
+    )
+    rows = "".join(
+        "<tr>"
+        f"<td class='left'>{html.escape(str(info.get('column', col)))}</td>"
+        f"<td>{int(info.get('n_selected', 0))} / {int(info.get('n_folds', n_folds))}</td>"
+        f"<td>{float(info.get('survival_rate', 0.0)):.1%}</td>"
+        f"<td>{html.escape(_fmt_opt_float(info.get('median_granger_p')))}</td>"
+        f"<td>{html.escape(_fmt_opt_float(info.get('median_fdr_q')))}</td>"
+        f"<td>{_pill_html('PASS' if info.get('survives_threshold') else 'UNAVAILABLE')}</td>"
+        "</tr>"
+        for col, info in ordered
+        if isinstance(info, dict)
+    )
+    return (
+        "<section><h2>LeadLag Surviving Leaders</h2>"
+        f"<p class='meta'>{html.escape(meta)}</p>"
+        "<table><thead><tr><th class='left'>Leader</th><th>Selected</th><th>Survival</th>"
+        "<th>Med. Granger p</th><th>Med. FDR q</th><th>Status</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table></section>"
+    )
+
+
+def _is_bundle_proxy(report_bundle: Dict[str, Any], decision: Any) -> bool:
+    """Check whether tearsheet bundle represents a curve-proxy series."""
+    if report_bundle.get("is_curve_proxy"):
+        return True
+    summary = report_bundle.get("summary")
+    if summary is not None and (
+        getattr(summary, "is_curve_proxy", False)
+        or (isinstance(summary, dict) and summary.get("is_curve_proxy"))
+    ):
+        return True
+    gates = (decision.gates if isinstance(decision, PromotionDecision) else (decision or {}).get("gates")) or {}
+    di = gates.get("data_integrity") or {}
+    return str(di.get("value", "")).upper() == "CURVE_PROXY_RESEARCH_ONLY"
+
+
 def export_fixing_html_tearsheet(
     report_bundle: Dict[str, Any],
     output_path: Union[str, Path],
@@ -358,17 +452,27 @@ def export_fixing_html_tearsheet(
         if isinstance(decision, PromotionDecision)
         else str((decision or {}).get("overall_status", "UNAVAILABLE"))
     )
+    proxy_badge = (
+        " <span class='pill pill-fail'>CURVE_PROXY_RESEARCH_ONLY</span>"
+        if _is_bundle_proxy(report_bundle, decision)
+        else ""
+    )
     detail_df = report_bundle.get("detail_df")
     stress = report_bundle.get("stress") or {}
+    wf_res = report_bundle.get("wf_res")
+    lead_lag = report_bundle.get("lead_lag_stability") or (
+        getattr(wf_res, "lead_lag_stability", None) if wf_res is not None else None
+    )
     now_str = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
 
     doc = (
         "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
         f"<title>{html.escape(title)}</title><style>{_TEARSHEET_CSS}</style></head>"
-        f"<body><div class='wrap'><h1>{html.escape(title)} {_pill_html(overall)}</h1>"
+        f"<body><div class='wrap'><h1>{html.escape(title)} {_pill_html(overall)}{proxy_badge}</h1>"
         f"<div class='meta'>Benchmark: {html.escape(bench_str)} | Generated: {html.escape(now_str)}</div>"
         + _render_kpi_html(report_bundle.get("summary"))
         + _render_gates_html(decision)
+        + _render_lead_lag_html(lead_lag)
         + "<section><h2>Actual vs. Predicted Fixing</h2>" + _render_actual_pred_svg(detail_df) + "</section>"
         + "<section><h2>Cumulative Net PnL</h2>" + _render_cum_pnl_svg(detail_df) + "</section>"
         + _render_slice_table_html("Causal HMM Volatility Regimes", stress.get("hmm_regimes"))
