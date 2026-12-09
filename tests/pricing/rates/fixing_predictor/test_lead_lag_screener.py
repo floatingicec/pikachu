@@ -4,6 +4,7 @@ from src.pricing.rates.fixing_predictor.lead_lag_screener import (
     screen_cross_market_leaders,
     summarize_fold_lead_lag_stability,
 )
+from src.pricing.rates.fixing_predictor.types import LeadLagLeaderSummary
 
 
 def test_screener_selects_true_causal_leader_and_rejects_noise():
@@ -67,5 +68,89 @@ def test_stability_summary_survival_rate():
     sel = res.model_copy(update={"selected_columns": ["delta_fwd_points"]})
     stab = summarize_fold_lead_lag_stability([sel, sel, res], survival_threshold=0.60)
     leader = stab["leaders"]["delta_fwd_points"]
-    assert abs(leader["survival_rate"] - 2 / 3) < 1e-12
+    expected_keys = {
+        "column",
+        "n_folds",
+        "n_selected",
+        "survival_rate",
+        "median_granger_p",
+        "median_fdr_q",
+        "survives_threshold",
+    }
+    assert set(leader.keys()) == expected_keys
+    validated = LeadLagLeaderSummary(**leader)
+    assert validated.column == "delta_fwd_points"
+    assert validated.n_folds == 3 and validated.n_selected == 2
+    assert abs(validated.survival_rate - 2 / 3) < 1e-12
+    assert validated.survives_threshold is True
     assert stab["surviving_leaders"] == ["delta_fwd_points"]
+
+
+def test_screener_selects_cointegrated_leader_via_vecm():
+    rng = np.random.default_rng(2)
+    n = 260
+    idx = pd.bdate_range("2025-01-02", periods=n)
+    x = np.cumsum(rng.normal(0.0, 0.02, n)) + 4.0
+    y = np.zeros(n)
+    y[0] = x[0]
+    for t in range(1, n):
+        y[t] = y[t - 1] + 0.12 * (x[t - 1] - y[t - 1]) + rng.normal(0.0, 0.03)
+    y_ser = pd.Series(y, index=idx)
+    X = pd.DataFrame({
+        "prior_fixing": y_ser.shift(1),
+        "us_sofr_pit": pd.Series(x, index=idx),
+    }).dropna()
+    res = screen_cross_market_leaders(X, y_ser.loc[X.index], candidate_cols=["us_sofr_pit"])
+    rec = res.candidates[0]
+    assert "us_sofr_pit" in res.selected_columns
+    assert rec["fdr_q"] > res.fdr_alpha  # Granger alone was weak; VECM selected it
+    assert rec["vecm_p"] <= 0.05
+    assert rec["vecm_alpha_y"] < 0.0
+    assert rec["vecm_alpha_p"] <= 0.05
+    assert rec["vecm_fdr_q"] <= res.fdr_alpha
+
+
+def test_screener_rejects_reverse_causal_cointegrated_series():
+    rng = np.random.default_rng(77)
+    n = 260
+    idx = pd.bdate_range("2025-01-02", periods=n)
+    y = np.cumsum(rng.normal(0.0, 0.05, n)) + 4.0
+    y_ser = pd.Series(y, index=idx)
+    rev_ecm = np.zeros(n)
+    rev_ecm[0] = y[0]
+    for t in range(1, n):
+        rev_ecm[t] = rev_ecm[t - 1] + 0.12 * (y[t - 1] - rev_ecm[t - 1]) + rng.normal(0.0, 0.015)
+    X = pd.DataFrame({
+        "prior_fixing": y_ser.shift(1),
+        "us_sofr_pit": y_ser.shift(1),
+        "cnh_cnrr007_pit": pd.Series(rev_ecm, index=idx),
+    }).dropna()
+    res = screen_cross_market_leaders(
+        X, y_ser.loc[X.index], candidate_cols=["us_sofr_pit", "cnh_cnrr007_pit"]
+    )
+    assert "us_sofr_pit" not in res.selected_columns
+    assert "cnh_cnrr007_pit" not in res.selected_columns
+    by_col = {c["column"]: c for c in res.candidates}
+    assert by_col["cnh_cnrr007_pit"]["vecm_p"] <= 0.05
+    assert by_col["cnh_cnrr007_pit"]["selected"] is False
+
+
+def test_screener_bh_fdr_rejects_raw_significant_candidate_under_noise():
+    rng = np.random.default_rng(3)
+    n = 200
+    idx = pd.bdate_range("2025-01-02", periods=n)
+    dy = rng.normal(0.0, 1.0, n)
+    weak = rng.normal(0.0, 1.0, n)
+    dy[1:] = 0.18 * weak[:-1] + rng.normal(0.0, 1.0, n - 1)
+    y_ser = pd.Series(np.cumsum(dy), index=idx)
+    cols = ["delta_fwd_points"] + [f"noise_cand_{i}" for i in range(11)]
+    data = {"prior_fixing": y_ser.shift(1), "delta_fwd_points": pd.Series(weak, index=idx)}
+    for col in cols[1:]:
+        data[col] = pd.Series(rng.normal(0.0, 1.0, n), index=idx)
+    X = pd.DataFrame(data).dropna()
+    res = screen_cross_market_leaders(X, y_ser.loc[X.index], candidate_cols=cols, fdr_alpha=0.10)
+    by_col = {c["column"]: c for c in res.candidates}
+    assert by_col["delta_fwd_points"]["granger_p"] <= res.fdr_alpha
+    assert by_col["delta_fwd_points"]["fdr_q"] > res.fdr_alpha
+    assert by_col["delta_fwd_points"]["selected"] is False
+    assert "delta_fwd_points" not in res.selected_columns
