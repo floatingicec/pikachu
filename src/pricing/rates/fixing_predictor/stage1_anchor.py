@@ -1,10 +1,12 @@
 """
 Stage 1: Macro & Policy Econometric Anchor Model and Benchmark Baselines.
 
-Supports three anchor modes:
+Supports five anchor modes:
 - ``fixed_prior``: Calibrated monetary-framework equilibrium weights.
 - ``ewls_ecm``: Exponentially weighted Ridge error-correction model shrinking toward fixed prior.
 - ``rls_tvp``: Online Recursive Least Squares with exponential forgetting factor for regime adaptation.
+- ``kalman_tvp``: Discrete-time Kalman Filter state-space ECM with adaptive measurement noise.
+- ``term_curve_ecm``: Exponentially weighted Ridge term-curve ECM for OIS/CIP/turn-roll deltas.
 """
 
 from __future__ import annotations
@@ -25,7 +27,13 @@ from src.pricing.rates.fixing_predictor.types import (
 
 logger = logging.getLogger(__name__)
 
-VALID_ANCHOR_MODES: Tuple[str, ...] = ("fixed_prior", "ewls_ecm", "rls_tvp")
+VALID_ANCHOR_MODES: Tuple[str, ...] = (
+    "fixed_prior",
+    "ewls_ecm",
+    "rls_tvp",
+    "kalman_tvp",
+    "term_curve_ecm",
+)
 
 
 def compute_cip_implied_rate(
@@ -106,6 +114,38 @@ def _extract_ecm_design(X: pd.DataFrame, default_zero: bool = True) -> Tuple[np.
     return Z, prior
 
 
+def _extract_term_curve_design(X: pd.DataFrame, default_zero: bool = True) -> Tuple[np.ndarray, np.ndarray]:
+    """Build term-curve ECM matrix [1, d_ois1m, d_ois3m, d_cip, turn_roll/100, prior-ois1m]."""
+    prior = _extract_prior_array(X, default_zero=default_zero)
+    zeros = np.zeros(len(X), dtype=np.float64)
+    d_ois1 = _safe_rate_col(X, "delta_ois_1m_pit", zeros)
+    d_ois3 = _safe_rate_col(X, "delta_ois_3m_pit", zeros)
+    d_cip = _safe_rate_col(X, "delta_cip_pit", zeros)
+    turn_roll = _safe_rate_col(X, "fwd30_turn_roll_delta_bps", zeros) / 100.0
+    if "ois_1m_pit" in X.columns:
+        prior_minus_ois1 = prior - _safe_rate_col(X, "ois_1m_pit", prior)
+    elif "ois_1m" in X.columns:
+        prior_minus_ois1 = prior - _safe_rate_col(X, "ois_1m", prior)
+    elif "curve_slope_1m_on" in X.columns:
+        prior_minus_ois1 = -_safe_rate_col(X, "curve_slope_1m_on", zeros)
+    else:
+        prior_minus_ois1 = zeros
+    Z = np.column_stack([
+        np.ones(len(X), dtype=np.float64),
+        d_ois1,
+        d_ois3,
+        d_cip,
+        turn_roll,
+        prior_minus_ois1,
+    ])
+    return Z, prior
+
+
+def _clamp_sensitivity(val: float) -> float:
+    """Clamp live intraday pass-through sensitivity to finite [0.0, 1.0]."""
+    return float(np.clip(val, 0.0, 1.0)) if math.isfinite(val) else 0.0
+
+
 def _stabilize_cov(P: np.ndarray, max_cov: float) -> np.ndarray:
     """Symmetrize and clamp eigenvalues of RLS covariance matrix to prevent divergence."""
     sym = 0.5 * (P + P.T)
@@ -124,7 +164,7 @@ class EconometricAnchorModel:
     def __init__(
         self,
         benchmark_id: BenchmarkId,
-        mode: Literal["fixed_prior", "ewls_ecm", "rls_tvp"] = "fixed_prior",
+        mode: Literal["fixed_prior", "ewls_ecm", "rls_tvp", "kalman_tvp", "term_curve_ecm"] = "fixed_prior",
         halflife_days: float = 120.0,
         ridge_alpha: float = 10.0,
     ) -> None:
@@ -140,7 +180,9 @@ class EconometricAnchorModel:
         self.halflife_days = float(halflife_days)
         self.ridge_alpha = float(ridge_alpha)
         self._coefficients = self._default_coefficients(benchmark_id)
-        self._theta_: Optional[np.ndarray] = self._prior_theta()
+        self._theta_: Optional[np.ndarray] = self._default_theta()
+        self._kalman_P_: Optional[np.ndarray] = None
+        self._kalman_R_: Optional[float] = None
         self._is_fitted: bool = False
 
     @staticmethod
@@ -161,6 +203,12 @@ class EconometricAnchorModel:
             [0.0, -c["alpha_policy"], -c["delta_cip"], -c["beta_sofr"], 0.0],
             dtype=np.float64,
         )
+
+    def _default_theta(self) -> np.ndarray:
+        """Mode-specific prior parameter vector (zero shrinkage for term_curve_ecm)."""
+        if self.mode == "term_curve_ecm":
+            return np.zeros(6, dtype=np.float64)
+        return self._prior_theta()
 
     def _fit_ewls_ecm(
         self, Z: np.ndarray, delta_y: np.ndarray, theta_prior: np.ndarray
@@ -194,15 +242,52 @@ class EconometricAnchorModel:
             P = _stabilize_cov((P - np.outer(gain, Pz)) / beta, max_cov)
         return theta
 
+    def _fit_kalman_tvp(
+        self, Z: np.ndarray, delta_y: np.ndarray, theta_prior: np.ndarray
+    ) -> np.ndarray:
+        """Fit discrete-time Kalman Filter state-space ECM with EWMA measurement noise."""
+        d = Z.shape[1]
+        eye = np.eye(d, dtype=np.float64)
+        q_scale = 1e-4 / max(self.halflife_days / 60.0, 0.25)
+        Q = q_scale * eye
+        lam = max(self.ridge_alpha, 1e-6)
+        P = (1.0 / lam) * eye
+        max_cov = max(100.0, 10.0 / lam)
+        ewma_alpha = float(np.clip(1.0 - 0.5 ** (1.0 / max(self.halflife_days, 1.0)), 0.01, 0.25))
+        r_var = max(float(delta_y[0] ** 2), 1e-3)
+        theta = theta_prior.copy()
+        for z_t, dy_t in zip(Z, delta_y):
+            P_pred = _stabilize_cov(P + Q, max_cov)
+            Pz = P_pred @ z_t
+            innov_var = max(float(z_t @ Pz) + r_var, 1e-12)
+            gain = Pz / innov_var
+            err = float(dy_t) - float(z_t @ theta)
+            theta = theta + gain * err
+            I_kz = eye - np.outer(gain, z_t)
+            P = _stabilize_cov(I_kz @ P_pred @ I_kz.T + r_var * np.outer(gain, gain), max_cov)
+            post_err = float(dy_t) - float(z_t @ theta)
+            r_obs = post_err * post_err + max(float(z_t @ (P @ z_t)), 0.0)
+            r_var = max((1.0 - ewma_alpha) * r_var + ewma_alpha * r_obs, 1e-5)
+        self._kalman_P_ = P
+        self._kalman_R_ = float(r_var)
+        return theta
+
+    def _fit_term_curve_ecm(self, Z: np.ndarray, delta_y: np.ndarray) -> np.ndarray:
+        """Fit exponentially weighted Ridge term-curve ECM shrinking toward zero."""
+        return self._fit_ewls_ecm(Z, delta_y, np.zeros(Z.shape[1], dtype=np.float64))
+
     def fit(self, X_train: pd.DataFrame, y_train: pd.Series) -> EconometricAnchorModel:
         """Fit Stage 1 anchor parameters strictly on training window ``(X_train, y_train)``."""
-        theta_prior = self._prior_theta()
+        theta_prior = self._default_theta()
+        self._kalman_P_ = None
+        self._kalman_R_ = None
         if self.mode == "fixed_prior":
             self._theta_ = theta_prior
             self._is_fitted = True
             return self
 
-        Z, prior = _extract_ecm_design(X_train, default_zero=False)
+        extractor = _extract_term_curve_design if self.mode == "term_curve_ecm" else _extract_ecm_design
+        Z, prior = extractor(X_train, default_zero=False)
         y_arr = pd.to_numeric(y_train, errors="coerce").to_numpy(dtype=np.float64)
         valid = np.isfinite(y_arr) & np.isfinite(prior) & np.all(np.isfinite(Z), axis=1)
         if int(np.sum(valid)) < 2:
@@ -214,8 +299,12 @@ class EconometricAnchorModel:
         delta_y = y_arr[valid] - prior[valid]
         if self.mode == "ewls_ecm":
             self._theta_ = self._fit_ewls_ecm(Z_v, delta_y, theta_prior)
-        else:
+        elif self.mode == "rls_tvp":
             self._theta_ = self._fit_rls_tvp(Z_v, delta_y, theta_prior)
+        elif self.mode == "kalman_tvp":
+            self._theta_ = self._fit_kalman_tvp(Z_v, delta_y, theta_prior)
+        else:
+            self._theta_ = self._fit_term_curve_ecm(Z_v, delta_y)
         self._is_fitted = True
         return self
 
@@ -223,9 +312,31 @@ class EconometricAnchorModel:
         """Generate vectorized Stage 1 anchor forecasts for PIT feature DataFrame ``X``."""
         if len(X) == 0:
             return np.empty(0, dtype=np.float64)
-        Z, prior = _extract_ecm_design(X)
-        theta = self._theta_ if self._theta_ is not None else self._prior_theta()
+        extractor = _extract_term_curve_design if self.mode == "term_curve_ecm" else _extract_ecm_design
+        Z, prior = extractor(X)
+        theta = self._theta_ if self._theta_ is not None else self._default_theta()
         return (prior + Z @ theta).astype(np.float64)
+
+    def get_live_sensitivities(self) -> Dict[str, float]:
+        """
+        Return positive pass-through sensitivities ``{"cip_beta", "ois_beta"}`` in ``[0.0, 1.0]``.
+
+        Sign convention: a ``+10 bps`` rise in CIP or OIS moves the predicted fixing by
+        ``+beta * 10 bps`` (in ECM modes, ``d(y_hat)/d(r_cip) = -theta[2]`` and
+        ``d(y_hat)/d(r_sofr) = -theta[3]``; in ``term_curve_ecm``, ``theta[3]`` and
+        ``theta[1] + theta[2] - theta[5]``).
+        """
+        theta = self._theta_ if self._theta_ is not None else self._default_theta()
+        if self.mode == "term_curve_ecm":
+            raw_cip = float(theta[3]) if len(theta) > 3 else 0.0
+            raw_ois = float(theta[1] + theta[2] - theta[5]) if len(theta) > 5 else 0.0
+        else:
+            raw_cip = float(-theta[2]) if len(theta) > 2 else 0.0
+            raw_ois = float(-theta[3]) if len(theta) > 3 else 0.0
+        return {
+            "cip_beta": _clamp_sensitivity(raw_cip),
+            "ois_beta": _clamp_sensitivity(raw_ois),
+        }
 
     def compute_cip_implied_rate(
         self,
