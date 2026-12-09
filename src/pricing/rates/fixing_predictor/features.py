@@ -415,7 +415,9 @@ def _compute_v2_lagged_features(
         "har_rv_5d": abs_d.rolling(5, min_periods=1).mean(),
         "har_rv_22d": abs_d.rolling(22, min_periods=1).mean(),
     }
-    return {k: v.fillna(0.0) for k, v in feats.items()}
+    for k in ("hkma_opening_bal_shock", "hkma_opening_bal_shock_pct"):
+        feats[k] = feats[k].fillna(0.0)
+    return feats
 
 
 def _compute_core_lagged_features(

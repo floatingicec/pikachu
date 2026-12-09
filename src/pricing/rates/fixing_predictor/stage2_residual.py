@@ -24,7 +24,7 @@ from sklearn.linear_model import ElasticNet, HuberRegressor, Ridge
 from sklearn.preprocessing import StandardScaler
 
 from src.backtest.validation import PurgedWalkForwardCV
-from src.pricing.rates.fixing_predictor.features import PIT_FEATURE_COLUMNS
+from src.pricing.rates.fixing_predictor.features import PIT_FEATURE_COLUMNS, compute_forward_calendar_window
 from src.pricing.rates.fixing_predictor.stage1_anchor import compute_cip_implied_rate
 from src.pricing.rates.fixing_predictor.types import (
     BENCHMARK_SPECS,
@@ -137,6 +137,18 @@ def _obs_base_dict(obs: MarketObservation, cip_val: float, dow: float) -> Dict[s
     }
 
 
+def _obs_calendar_keys(obs: MarketObservation, feats: Dict[str, float]) -> Dict[str, float]:
+    """Deterministic date-derived v2 keys (is_any_turn + 30d forward turn/FOMC window)."""
+    ts = pd.Timestamp(obs.timestamp).normalize()
+    idx = pd.DatetimeIndex([ts - pd.offsets.BDay(1), ts])
+    win = compute_forward_calendar_window(idx, BENCHMARK_SPECS[obs.benchmark_id].fx_pair).iloc[-1]
+    out = {k: float(v) for k, v in win.items()}
+    out["is_any_turn"] = max(
+        feats["is_month_end_bday"], feats["is_quarter_end_bday"], feats["is_year_end_bday"],
+    )
+    return out
+
+
 def _obs_to_feature_dict(obs: MarketObservation) -> Dict[str, float]:
     """Map a single ``MarketObservation`` to both legacy and PIT feature keys."""
     spec = BENCHMARK_SPECS[obs.benchmark_id]
@@ -164,6 +176,7 @@ def _obs_to_feature_dict(obs: MarketObservation) -> Dict[str, float]:
         "is_reserve_end_window": 1.0 if obs.reserve_maintenance_cycle_day >= 9 else 0.0,
         "is_mas_bill_settlement": 1.0 if int(dow) == 3 else 0.0,
     })
+    feats.update(_obs_calendar_keys(obs, feats))
     return feats
 
 

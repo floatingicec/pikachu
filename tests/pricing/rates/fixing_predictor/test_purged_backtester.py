@@ -83,8 +83,16 @@ def test_backtester_supports_all_purged_cv_modes(cv_mode, rates_panel_factory):
     assert (detail["ci_90_upper"] <= detail["ci_99_upper"] + 1e-12).all()
 
 
+def test_hibor_1m_default_backtest_config_resolves_purge_gap_2(rates_panel_factory):
+    df = rates_panel_factory(BenchmarkId.HIBOR_1M, n_days=320, seed=22)
+    cfg = BacktestConfig(n_splits=4, train_window=90, model_family="ridge_ecm")
+    assert cfg.purge_gap is None
+    summary, _ = FixingBacktester().run_backtest_on_frame(df, BenchmarkId.HIBOR_1M, cfg)
+    assert summary.purge_gap == 2
+
+
 @pytest.mark.parametrize("cv_mode", ["expanding", "rolling"])
-def test_hibor_1m_enforces_22_day_purge_gap_and_zero_future_leakage(cv_mode, rates_panel_factory):
+def test_hibor_1m_explicit_purge_gap_22_and_zero_future_leakage(cv_mode, rates_panel_factory):
     df = rates_panel_factory(BenchmarkId.HIBOR_1M, n_days=360, seed=21)
     cfg = BacktestConfig(
         cv_mode=cv_mode,

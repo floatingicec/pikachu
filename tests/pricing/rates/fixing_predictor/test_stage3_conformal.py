@@ -377,7 +377,7 @@ def test_load_calibrated_config_json_and_missing_noop(tmp_path):
     assert predictor.model_versions[BenchmarkId.SORA_ON] == "uncalibrated"
 
 
-def test_predictor_pit_42col_autofit_degraded_propagation_and_unfitted_label(tmp_path, rates_panel_factory):
+def test_predictor_pit_row_autofit_degraded_propagation_and_unfitted_label(tmp_path, rates_panel_factory):
     from src.data.access.types import DataResult, DataWarning
     from src.pricing.rates.fixing_predictor.features import PIT_FEATURE_COLUMNS, build_pit_feature_matrix
 
@@ -423,7 +423,7 @@ def test_predictor_pit_42col_autofit_degraded_propagation_and_unfitted_label(tmp
     assert "Model unfitted; using calibrated heuristic prior" in r_unfit.warnings
     assert r_unfit.microstructure_notes["prior_fixing"] == pytest.approx(float(panel["fixing"].iloc[-2]))
 
-    # Fitted auto_fit=True: uses exact 42-col PIT row, masks same-day fixing, restores promoted version
+    # Fitted auto_fit=True: uses exact PIT row, masks same-day fixing, restores promoted version
     shocked = panel.copy()
     shocked.iloc[-1, shocked.columns.get_loc("fixing")] += 25.0
     deg_shock = DataResult(data=shocked, status=DataStatus.DEGRADED, source="PARQUET_CACHE", warnings=(warn,))

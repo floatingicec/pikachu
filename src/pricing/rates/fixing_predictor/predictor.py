@@ -142,7 +142,7 @@ def _obs_from_pit_row(
 def _anchor_meta_from_pit_row(
     anchor: EconometricAnchorModel, row: pd.Series, anchor_rate: float
 ) -> Dict[str, Any]:
-    """Build Stage 1 attribution metadata dictionary directly from a 42-col PIT row."""
+    """Build Stage 1 attribution metadata dictionary directly from a PIT row."""
     c = anchor._coefficients
     prior_fix = float(row["prior_fixing"])
     pol = _safe_row_float(row, "policy_rate_pit", prior_fix)
@@ -401,7 +401,7 @@ class RealTimeFixingPredictor:
     def _compute_stage1_stage2_pit(
         self, benchmark_id: BenchmarkId, as_of: datetime.datetime, x_row: pd.DataFrame
     ) -> Tuple[float, Dict[str, Any], float, Optional[Dict[float, float]]]:
-        """Evaluate Stage 1-2 directly on the exact 42-column PIT feature row (zero skew)."""
+        """Evaluate Stage 1-2 directly on the exact PIT feature row (zero skew)."""
         anchor = self.anchors[benchmark_id]
         res_model = self.residuals[benchmark_id]
         anchor_rate = float(anchor.predict_batch(x_row)[0])
@@ -465,7 +465,7 @@ class RealTimeFixingPredictor:
         *,
         auto_fit: bool,
     ) -> PredictionResult:
-        """Load historical panel, build exact 42-col PIT row, optionally auto-fit, and predict."""
+        """Load historical panel, build exact PIT row, optionally auto-fit, and predict."""
         start_d = as_of.date() - datetime.timedelta(days=540 if auto_fit else 150)
         res = self.dao.load_historical_panel(benchmark_id, start_d, as_of.date(), policy=AccessPolicy.ANALYSIS)
         source = _map_data_source(res.source)

@@ -4,7 +4,7 @@ for APAC Rates Fixing Predictor.
 
 Supports:
 - Purged expanding walk-forward, rolling walk-forward, and disjoint k-fold CV
-- Benchmark-specific overlapping-horizon purging (22d for HIBOR_1M, 2d for ON)
+- Benchmark-specific overlapping-horizon purging (default 2d for all benchmarks incl. HIBOR_1M; 22d only via explicit purge_gap)
 - Strictly causal Stage 1 anchor + Stage 2 residual fitting + Stage 3 ACI/CQR
 - Cost-netted PnL (``gross_pnl_bps - cost_paid_bps``), ``ddof=1`` Sharpe ratio,
   pinball/Winkler interval scoring, and B0-B3 benchmark comparisons
