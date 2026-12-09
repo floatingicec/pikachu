@@ -232,7 +232,7 @@ def test_hibor_intraday_fx_update_bps_without_fake_tape():
 
 def test_predictor_returns_unavailable_when_dao_observation_is_none(tmp_path):
     dao = UnifiedFixingDAO(cache_dir=tmp_path)
-    predictor = RealTimeFixingPredictor(dao=dao)
+    predictor = RealTimeFixingPredictor(dao=dao, config_path=tmp_path / "missing_params.json")
     as_of = datetime.datetime(2026, 10, 15, 10, 0)
     with patch.object(dao, "_read_canonical_sql", return_value=None), patch.object(
         dao, "get_market_observation", return_value=None
@@ -259,7 +259,7 @@ def test_predictor_train_models_uses_pit_features_and_seeds_calibrator(tmp_path,
         panel.index = pd.bdate_range(end=end_d, periods=len(panel), name="date")
         dao._write_parquet_cache(bm, panel)
 
-    predictor = RealTimeFixingPredictor(dao=dao)
+    predictor = RealTimeFixingPredictor(dao=dao, config_path=tmp_path / "missing_params.json")
     start_d = end_d - datetime.timedelta(days=200)
     with patch.object(dao, "_read_canonical_sql", return_value=None):
         imps = predictor.train_models(start_d, end_d)

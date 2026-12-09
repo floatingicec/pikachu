@@ -381,36 +381,71 @@ def _fmt_opt_float(val: Any, fmt: str = ".4f") -> str:
         return "-"
 
 
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    """Coerce scalar to finite float with default fallback."""
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    """Coerce scalar to int with default fallback."""
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        num = float(val)
+        return int(num) if math.isfinite(num) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_lead_lag_entries(leaders: Any) -> List[tuple[str, Dict[str, Any]]]:
+    """Normalize dict or list lead-lag leaders payload, skipping non-dict entries before sorting."""
+    entries: List[tuple[str, Dict[str, Any]]] = []
+    if isinstance(leaders, dict):
+        for col, info in leaders.items():
+            if isinstance(info, dict):
+                entries.append((str(info.get("column") or col), info))
+    elif isinstance(leaders, list):
+        for info in leaders:
+            if isinstance(info, dict):
+                entries.append((str(info.get("column", "")), info))
+    entries.sort(key=lambda kv: (-_safe_float(kv[1].get("survival_rate"), 0.0), kv[0]))
+    return entries
+
+
 def _render_lead_lag_html(lead_lag: Optional[Dict[str, Any]]) -> str:
     """Render cross-fold LeadLag Surviving Leaders table with strict HTML escaping."""
-    if not isinstance(lead_lag, dict) or not lead_lag.get("n_folds"):
+    if not isinstance(lead_lag, dict):
         return ""
-    n_folds = int(lead_lag.get("n_folds", 0))
-    thr = float(lead_lag.get("survival_threshold", 0.60))
-    surv = [str(x) for x in (lead_lag.get("surviving_leaders") or [])]
-    leaders = lead_lag.get("leaders") or {}
+    n_folds = _safe_int(lead_lag.get("n_folds"), 0)
+    if n_folds <= 0:
+        return ""
+    thr = _safe_float(lead_lag.get("survival_threshold"), 0.60)
+    raw_surv = lead_lag.get("surviving_leaders")
+    surv = [str(x) for x in raw_surv] if isinstance(raw_surv, (list, tuple)) else []
+    ordered = _normalize_lead_lag_entries(lead_lag.get("leaders"))
     meta = f"Folds: {n_folds} | Survival threshold: {thr:.0%} | Surviving: {len(surv)}"
-    if not isinstance(leaders, dict) or not leaders:
+    if not ordered:
         return (
             "<section><h2>LeadLag Surviving Leaders</h2>"
             f"<p class='meta'>{html.escape(meta)}</p>"
             "<p class='meta'>No cross-market leaders recorded.</p></section>"
         )
-    ordered = sorted(
-        leaders.items(),
-        key=lambda kv: (-float(kv[1].get("survival_rate", 0.0)), str(kv[0])),
-    )
     rows = "".join(
         "<tr>"
-        f"<td class='left'>{html.escape(str(info.get('column', col)))}</td>"
-        f"<td>{int(info.get('n_selected', 0))} / {int(info.get('n_folds', n_folds))}</td>"
-        f"<td>{float(info.get('survival_rate', 0.0)):.1%}</td>"
+        f"<td class='left'>{html.escape(col)}</td>"
+        f"<td>{_safe_int(info.get('n_selected'), 0)} / {_safe_int(info.get('n_folds'), n_folds)}</td>"
+        f"<td>{_safe_float(info.get('survival_rate'), 0.0):.1%}</td>"
         f"<td>{html.escape(_fmt_opt_float(info.get('median_granger_p')))}</td>"
         f"<td>{html.escape(_fmt_opt_float(info.get('median_fdr_q')))}</td>"
         f"<td>{_pill_html('PASS' if info.get('survives_threshold') else 'UNAVAILABLE')}</td>"
         "</tr>"
         for col, info in ordered
-        if isinstance(info, dict)
     )
     return (
         "<section><h2>LeadLag Surviving Leaders</h2>"

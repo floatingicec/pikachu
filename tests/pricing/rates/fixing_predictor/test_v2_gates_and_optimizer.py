@@ -12,6 +12,7 @@ from src.pricing.rates.fixing_predictor.artifact_store import (
 from src.pricing.rates.fixing_predictor.backtester import BacktestConfig, BacktestSummaryMetrics
 from src.pricing.rates.fixing_predictor.optimizer import (
     NestedWFResult,
+    _resolve_axis_values,
     build_default_search_grid,
     run_nested_walk_forward_optimization,
     select_forecast_sensitivity_axes,
@@ -182,7 +183,8 @@ def test_v2_search_grid_includes_kalman_shallow_huber_and_term_curve_ecm(rates_p
     assert len(shallow_cfgs) >= 4
     assert {c.model_params["max_depth"] for c in shallow_cfgs} == {2}
     assert {c.model_params["min_child_samples"] for c in shallow_cfgs} == {20, 35}
-    assert {c.model_params["reg_lambda"] for c in shallow_cfgs} == {5.0, 15.0}
+    assert {c.model_params["reg_lambda"] for c in shallow_cfgs} == {10.0, 20.0}
+    assert {c.model_params["learning_rate"] for c in shallow_cfgs} == {0.03}
 
     df = rates_panel_factory(BenchmarkId.HIBOR_ON, n_days=280, seed=4)
     grid = [
@@ -331,3 +333,100 @@ def test_html_tearsheet_renders_lead_lag_table_proxy_badge_and_escapes_xss(tmp_p
     assert "CURVE_PROXY_RESEARCH_ONLY" in html_text
     assert '<script>alert("ll")</script>' not in html_text
     assert "&lt;script&gt;alert(&quot;ll&quot;)&lt;/script&gt;" in html_text
+
+
+def test_non_proxy_degraded_partial_features_panel_fails_data_integrity_and_blocks_promotion(
+    rates_panel_factory,
+):
+    df = rates_panel_factory(BenchmarkId.HIBOR_ON, n_days=260, seed=13).drop(columns=["fwd_points"])
+    df.attrs["data_status"] = DataStatus.DEGRADED.value
+    df.attrs["is_curve_proxy"] = False
+    grid = [BacktestConfig(anchor_mode="ewls_ecm", model_family="ridge_ecm")]
+    wf_res = run_nested_walk_forward_optimization(
+        df,
+        BenchmarkId.HIBOR_ON,
+        outer_splits=3,
+        inner_splits=2,
+        candidate_configs=grid,
+    )
+    assert wf_res.data_status == DataStatus.DEGRADED
+    assert wf_res.is_curve_proxy is False
+    assert wf_res.oos_summary is not None
+    assert wf_res.oos_summary.data_status == DataStatus.DEGRADED
+
+    sens = {"skill_plateau": {"plateau_score": 0.90, "plateau_status": "ROBUST_PLATEAU"}}
+    boot = {"data_status": "VALID", "prob_worse_than_bench": 0.01}
+    dec = evaluate_promotion_gates(wf_res, sens, boot, {}, min_obs=10)
+    assert dec.gates["data_integrity"]["status"] == GateStatus.FAIL.value
+    assert dec.gates["data_integrity"]["value"] == DataStatus.DEGRADED.value
+    assert dec.approved is False
+
+
+def test_lgbm_huber_shallow_reg_lambda_sensitivity_grid_distinct_and_above_floor():
+    for mp in ({}, {"reg_lambda": 10.0}, {"reg_lambda": 20.0}):
+        cfg = BacktestConfig(
+            anchor_mode="fixed_prior",
+            model_family="lgbm_huber_shallow",
+            model_params=mp,
+        )
+        vals = _resolve_axis_values(cfg, "reg_lambda", None)
+        assert len(vals) == 5
+        assert len(set(vals)) == 5
+        assert all(v >= 8.0 for v in vals)
+
+
+def test_html_tearsheet_lead_lag_handles_malformed_and_list_payloads(tmp_path):
+    malformed_dict_ll = {
+        "n_folds": "5",
+        "survival_threshold": None,
+        "surviving_leaders": ["<img src=x onerror=alert(1)>"],
+        "leaders": {
+            "bad_none": None,
+            "bad_str": "corrupt",
+            "<img src=x onerror=alert(1)>": {
+                "column": "<img src=x onerror=alert(1)>",
+                "n_selected": None,
+                "n_folds": "bad",
+                "survival_rate": "not_a_number",
+                "median_granger_p": None,
+                "median_fdr_q": float("nan"),
+                "survives_threshold": True,
+            },
+        },
+    }
+    out_dict = tmp_path / "malformed_dict.html"
+    export_fixing_html_tearsheet(
+        {"benchmark_id": BenchmarkId.HIBOR_ON, "lead_lag_stability": malformed_dict_ll},
+        out_dict,
+    )
+    txt1 = out_dict.read_text(encoding="utf-8")
+    assert "LeadLag Surviving Leaders" in txt1
+    assert "<img src=x onerror=alert(1)>" not in txt1
+    assert "&lt;img src=x onerror=alert(1)&gt;" in txt1
+
+    list_ll = {
+        "n_folds": 4,
+        "survival_threshold": 0.60,
+        "surviving_leaders": ["us_sofr_pit"],
+        "leaders": [
+            None,
+            "junk",
+            {
+                "column": "us_sofr_pit",
+                "n_selected": 3,
+                "n_folds": 4,
+                "survival_rate": 0.75,
+                "median_granger_p": 0.012,
+                "median_fdr_q": 0.045,
+                "survives_threshold": True,
+            },
+        ],
+    }
+    out_list = tmp_path / "list_leaders.html"
+    export_fixing_html_tearsheet(
+        {"benchmark_id": BenchmarkId.HIBOR_ON, "lead_lag_stability": list_ll},
+        out_list,
+    )
+    txt2 = out_list.read_text(encoding="utf-8")
+    assert "us_sofr_pit" in txt2
+    assert "75.0%" in txt2

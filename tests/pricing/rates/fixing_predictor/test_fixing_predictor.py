@@ -247,7 +247,7 @@ class TestEndToEndPipelineAndBacktester:
 
     def test_composite_predictor(self, tmp_path, rates_panel_factory):
         dao_obj = self._build_fixture_dao(tmp_path, rates_panel_factory)
-        predictor = RealTimeFixingPredictor(dao=dao_obj)
+        predictor = RealTimeFixingPredictor(dao=dao_obj, config_path=tmp_path / "missing_params.json")
         with patch.object(dao_obj, "_read_canonical_sql", return_value=None):
             all_preds = predictor.predict_all()
         assert len(all_preds) == 4

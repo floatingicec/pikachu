@@ -256,3 +256,71 @@ def test_csv_value_date_header_and_quoted_thousands():
     assert abs(thor.loc["2026-10-01", "liquidity_metric"] - 58.2) < 1e-6
     thor_bn = parse_thaibma_thor_csv("Trade Date,THOR (%),Volume (THB bn)\n2026-10-01,2.2410,5200\n")
     assert abs(thor_bn.loc["2026-10-01", "liquidity_metric"] - 5200.0) < 1e-6
+
+
+def test_partial_sora_spot_stitches_ois_proxy_while_full_spot_stays_valid(tmp_path):
+    idx_180 = pd.bdate_range("2025-01-01", periods=180)
+    partial_spot = pd.DataFrame(
+        {
+            "fixing": [2.75 + 0.005 * i for i in range(40)],
+            "policy_rate": [2.90] * 40,
+            "us_sofr": [4.35] * 40,
+            "spot_fx": [1.33] * 40,
+            "fwd_points": [-1.2] * 40,
+        },
+        index=idx_180[-40:],
+    )
+    sql_curve = pd.DataFrame(
+        {
+            "ois_1m": [2.50 + 0.001 * i for i in range(180)],
+            "policy_rate": [2.90] * 180,
+            "us_sofr": [4.35] * 180,
+            "spot_fx": [1.33] * 180,
+            "fwd_on": [-1.2] * 180,
+        },
+        index=idx_180,
+    )
+    dao_obj = UnifiedFixingDAO(cache_dir=tmp_path)
+    dao_obj._write_parquet_cache(BenchmarkId.SORA_ON, partial_spot)
+    with (
+        patch.object(dao_obj, "_read_canonical_sql", return_value=sql_curve),
+        patch.object(dao_obj, "_read_governed_fred", return_value=None),
+        patch.object(dao_obj, "_read_manual_csv", return_value=None),
+    ):
+        stitched = dao_obj.load_historical_panel(
+            BenchmarkId.SORA_ON, idx_180[0].date(), idx_180[-1].date(), allow_curve_proxy=True
+        )
+    assert stitched.status == DataStatus.DEGRADED
+    assert stitched.data is not None and len(stitched.data) == 180
+    assert stitched.data.attrs.get("is_curve_proxy") is True
+    assert stitched.data.attrs.get("data_status") == DataStatus.DEGRADED.value
+    assert any(w.code == "CURVE_PROXY_RESEARCH_ONLY" for w in stitched.warnings)
+    # Real spot values on the last 40 dates are preserved verbatim
+    for dt_i, expected_fix in partial_spot["fixing"].items():
+        assert stitched.data.loc[dt_i, "fixing"] == pytest.approx(expected_fix)
+
+    # Full 150-row authentic spot series (>= 120 rows) must remain untouched VALID / non-proxy
+    full_spot = pd.DataFrame(
+        {
+            "fixing": [2.80 + 0.002 * i for i in range(150)],
+            "policy_rate": [2.90] * 150,
+            "us_sofr": [4.35] * 150,
+            "spot_fx": [1.33] * 150,
+            "fwd_points": [-1.2] * 150,
+        },
+        index=idx_180[-150:],
+    )
+    dao_full = UnifiedFixingDAO(cache_dir=tmp_path / "full")
+    dao_full._write_parquet_cache(BenchmarkId.SORA_ON, full_spot)
+    with (
+        patch.object(dao_full, "_read_canonical_sql", return_value=sql_curve),
+        patch.object(dao_full, "_read_governed_fred", return_value=None),
+        patch.object(dao_full, "_read_manual_csv", return_value=None),
+    ):
+        authentic = dao_full.load_historical_panel(
+            BenchmarkId.SORA_ON, idx_180[0].date(), idx_180[-1].date(), allow_curve_proxy=True
+        )
+    assert authentic.status == DataStatus.VALID
+    assert authentic.data is not None and len(authentic.data) == 150
+    assert authentic.data.attrs.get("is_curve_proxy") is False
+    assert authentic.data.attrs.get("data_status") == DataStatus.VALID.value

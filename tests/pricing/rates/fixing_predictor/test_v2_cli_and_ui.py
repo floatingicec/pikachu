@@ -122,6 +122,20 @@ def test_build_lead_lag_table_handles_dict_list_and_empty() -> None:
     assert ">= 60%" in rendered
     assert "N/A" in rendered
 
+    malformed_payload = {
+        "n_folds": 4,
+        "survival_threshold": "bad",
+        "leaders": [
+            {"column": "cnh_cnrr007", "survival_rate": "not_a_float", "survives_threshold": False},
+            {"column": "us_sofr_pit", "survival_rate": float("nan"), "survives_threshold": True},
+            {"column": "ois_1m_pit", "survival_rate": None, "survives_threshold": False},
+        ],
+    }
+    malformed_rendered = str(build_lead_lag_table(malformed_payload))
+    assert "cnh_cnrr007" in malformed_rendered
+    assert "us_sofr_pit" in malformed_rendered
+    assert "0%" in malformed_rendered
+
 
 def test_build_intraday_status_pill_live_capped_and_offline() -> None:
     offline_txt = str(build_intraday_status_pill(None))

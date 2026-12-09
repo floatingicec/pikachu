@@ -97,6 +97,26 @@ class BacktestSummaryMetrics(BaseModel):
     fold_metrics: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+def _resolve_panel_status(
+    df: Optional[pd.DataFrame],
+    panel_status: Optional[DataStatus],
+    is_proxy: bool,
+) -> DataStatus:
+    """Resolve effective DataStatus from explicit arg, df.attrs, or curve-proxy flag."""
+    resolved: Optional[DataStatus] = None
+    if panel_status is not None:
+        resolved = panel_status if isinstance(panel_status, DataStatus) else DataStatus(str(panel_status).upper())
+    elif df is not None and df.attrs.get("data_status") is not None:
+        raw = df.attrs.get("data_status")
+        try:
+            resolved = raw if isinstance(raw, DataStatus) else DataStatus(str(raw).upper())
+        except ValueError:
+            resolved = None
+    if resolved is None:
+        return DataStatus.DEGRADED if is_proxy else DataStatus.VALID
+    return DataStatus.DEGRADED if (is_proxy and resolved == DataStatus.VALID) else resolved
+
+
 def _unavailable_summary(
     benchmark_id: BenchmarkId,
     cfg: BacktestConfig,
@@ -357,7 +377,8 @@ def _compute_fold_metric(
 
 def _aggregate_summary(
     benchmark_id: BenchmarkId, cfg: BacktestConfig, eff_purge: int, eff_cost_bps: float,
-    res_df: pd.DataFrame, fold_metrics: List[Dict[str, Any]], *, is_curve_proxy: bool = False,
+    res_df: pd.DataFrame, fold_metrics: List[Dict[str, Any]],
+    *, is_curve_proxy: bool = False, data_status: DataStatus = DataStatus.VALID,
 ) -> BacktestSummaryMetrics:
     """Compute aggregate OOS accuracy, conformal, and net-PnL summary KPIs."""
     n = len(res_df)
@@ -376,7 +397,7 @@ def _aggregate_summary(
     n_trades = int((res_df["position"] != 0).sum())
     me_mask, qe_mask = res_df["is_month_end"].astype(bool), res_df["is_quarter_end"].astype(bool)
     return BacktestSummaryMetrics(
-        benchmark_id=benchmark_id, data_status=DataStatus.VALID, is_curve_proxy=bool(is_curve_proxy),
+        benchmark_id=benchmark_id, data_status=data_status, is_curve_proxy=bool(is_curve_proxy),
         cv_mode=cfg.cv_mode, purge_gap=eff_purge, embargo_pct=float(cfg.embargo_pct), n_observations=n,
         rmse_bps=rmse, rmse_rw_bps=rmse_rw,
         rmse_skill_vs_rw=float(1.0 - rmse / rmse_rw) if rmse_rw > 1e-12 else 0.0,
@@ -460,6 +481,8 @@ class FixingBacktester:
         df: pd.DataFrame,
         benchmark_id: BenchmarkId,
         config: Optional[BacktestConfig] = None,
+        *,
+        panel_status: Optional[DataStatus] = None,
     ) -> Tuple[BacktestSummaryMetrics, pd.DataFrame]:
         """Run purged walk-forward or k-fold backtest directly on a supplied panel."""
         cfg = config or BacktestConfig(trade_threshold_bps=self.trade_threshold_bps)
@@ -469,6 +492,7 @@ class FixingBacktester:
         if df is None or df.empty:
             return _unavailable_summary(benchmark_id, cfg, eff_purge, eff_cost_bps), pd.DataFrame()
         is_proxy = bool(df.attrs.get("is_curve_proxy", False))
+        eff_status = _resolve_panel_status(df, panel_status, is_proxy)
 
         X_pit, y_fixing, prior_fixing = build_pit_feature_matrix(df, benchmark_id)
         finite_y = y_fixing.notna() & np.isfinite(y_fixing.to_numpy(dtype=np.float64))
@@ -499,7 +523,8 @@ class FixingBacktester:
 
         res_df = pd.DataFrame(all_records).set_index("date").sort_index()
         return _aggregate_summary(
-            benchmark_id, cfg, eff_purge, eff_cost_bps, res_df, fold_metrics, is_curve_proxy=is_proxy
+            benchmark_id, cfg, eff_purge, eff_cost_bps, res_df, fold_metrics,
+            is_curve_proxy=is_proxy, data_status=eff_status,
         ), res_df
 
     def run_backtest(
@@ -523,4 +548,4 @@ class FixingBacktester:
         )
         if res.status == DataStatus.UNAVAILABLE or res.data is None or res.data.empty:
             return _unavailable_summary(benchmark_id, cfg, eff_purge, eff_cost_bps), pd.DataFrame()
-        return self.run_backtest_on_frame(res.data, benchmark_id, cfg)
+        return self.run_backtest_on_frame(res.data, benchmark_id, cfg, panel_status=res.status)

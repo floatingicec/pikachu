@@ -98,16 +98,26 @@ def _parse_iso_date(raw: Optional[str], default: datetime.date) -> datetime.date
 
 
 def _build_fast_grid(benchmark_id: BenchmarkId) -> List[BacktestConfig]:
-    """Build compact 6-configuration candidate grid for fast optimization runs."""
+    """Build compact 6-configuration v2 candidate grid for fast optimization runs."""
     spec = BENCHMARK_SPECS[benchmark_id]
     kw = {"purge_gap": spec.default_purge_gap, "cost_bps": spec.default_spread_cost_bps}
+    mp_shallow = {
+        "max_depth": 2,
+        "min_child_samples": 20,
+        "reg_lambda": 12.0,
+        "learning_rate": 0.03,
+        "n_estimators": 60,
+    }
     return [
         BacktestConfig(anchor_mode="fixed_prior", model_family="zero", **kw),
         BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=60.0, model_family="ridge_ecm", **kw),
         BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="ridge_ecm", **kw),
+        BacktestConfig(anchor_mode="kalman_tvp", anchor_halflife=120.0, model_family="ridge_ecm", **kw),
         BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="huber", **kw),
-        BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="elastic_net", **kw),
-        BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="lgbm_monotonic", **kw),
+        BacktestConfig(
+            anchor_mode="ewls_ecm", anchor_halflife=120.0,
+            model_family="lgbm_huber_shallow", model_params=mp_shallow, **kw,
+        ),
     ]
 
 
@@ -140,7 +150,7 @@ def _evaluate_robustness_bundle(
         wf_res, sens_res, loss_boot, stress_res, rand_wf_res=rand_wf, is_curve_proxy=is_curve_proxy,
     )
     return {
-        "status": DataStatus.VALID.value, "is_curve_proxy": bool(is_curve_proxy),
+        "status": wf_res.data_status.value, "is_curve_proxy": bool(is_curve_proxy),
         "wf_res": wf_res, "sens_res": sens_res,
         "loss_boot": loss_boot, "pnl_boot": pnl_boot, "stress_res": stress_res,
         "friction_res": friction_res, "rand_wf": rand_wf, "decision": decision, "rec_cfg": rec_cfg,
@@ -157,6 +167,7 @@ def _run_benchmark_audit(
     fast: bool = False,
     lead_lag_screen: bool = False,
     is_curve_proxy: bool = False,
+    panel_status: Optional[DataStatus] = None,
     warnings: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Run nested WF optimization, own-config randomized WF, and full audit for one benchmark."""
@@ -172,7 +183,7 @@ def _run_benchmark_audit(
     wf_res = run_nested_walk_forward_optimization(
         panel_df, b_id, outer_splits=outer_splits, inner_splits=inner_splits,
         cv_mode=cv_mode, candidate_configs=cands,
-        lead_lag_screen=lead_lag_screen, is_curve_proxy=is_curve_proxy,
+        lead_lag_screen=lead_lag_screen, is_curve_proxy=is_curve_proxy, panel_status=panel_status,
     )
     if wf_res.data_status == DataStatus.UNAVAILABLE or wf_res.oos_summary is None:
         decision = evaluate_promotion_gates(
@@ -185,9 +196,11 @@ def _run_benchmark_audit(
 def _build_tearsheet_bundle(b_id: BenchmarkId, bundle: Dict[str, Any]) -> Dict[str, Any]:
     """Package audit bundle for export_fixing_html_tearsheet."""
     wf = bundle.get("wf_res")
+    data_status = wf.data_status.value if wf is not None else str(bundle.get("status", DataStatus.UNAVAILABLE.value))
     return {
         "benchmark_id": b_id,
         "title": f"APAC Fixing Predictor Audit - {b_id.value}",
+        "data_status": data_status,
         "summary": wf.oos_summary if wf is not None else None,
         "detail_df": wf.detail_df if wf is not None else pd.DataFrame(),
         "decision": bundle["decision"],
@@ -290,7 +303,7 @@ def _echo_backtest_summary(summary: BacktestSummaryMetrics) -> None:
         click.echo(f"\nWARNING [{summary.benchmark_id.value}]: {_PROXY_BANNER}")
     rows = [
         ["Benchmark", f"{summary.benchmark_id.value} ({summary.cv_mode}, purge={summary.purge_gap})"],
-        ["Data Integrity", _PROXY_BANNER if summary.is_curve_proxy else "CANONICAL"],
+        ["Data Integrity", _PROXY_BANNER if summary.is_curve_proxy else ("CANONICAL" if summary.data_status == DataStatus.VALID else f"DEGRADED ({summary.data_status.value})")],
         ["Sample Size", f"{summary.n_observations} days (trades={summary.n_trades})"],
         ["RMSE", f"{summary.rmse_bps:.2f} bps"],
         ["MAE", f"{summary.mae_bps:.2f} bps"],
@@ -317,10 +330,11 @@ def _echo_optimize_bundle(b_id: BenchmarkId, bundle: Dict[str, Any]) -> None:
     decision: PromotionDecision = bundle["decision"]
     if bundle.get("is_curve_proxy"):
         click.echo(f"\nWARNING [{b_id.value}]: {_PROXY_BANNER}")
-    if bundle.get("status") != DataStatus.VALID.value:
+    wf_opt = bundle.get("wf_res")
+    if bundle.get("status") == DataStatus.UNAVAILABLE.value or wf_opt is None or wf_opt.oos_summary is None:
         click.echo(f"\n[{b_id.value}] Status: {decision.overall_status.value} — {'; '.join(decision.reasons)}")
         return
-    wf: NestedWFResult = bundle["wf_res"]
+    wf: NestedWFResult = wf_opt
     s = wf.oos_summary
     plat = bundle["sens_res"].get("skill_plateau", {})
     chr_p = (wf.christoffersen_90 or {}).get("p_value_ind")
@@ -496,12 +510,16 @@ def _maybe_promote_benchmark(
     """Persist calibrated benchmark config if --promote is set, canonical, and gates pass."""
     if not promote:
         return
-    if bundle.get("is_curve_proxy"):
+    wf_res = bundle.get("wf_res")
+    if bundle.get("is_curve_proxy") or (wf_res is not None and wf_res.is_curve_proxy):
         click.echo(f"  Promotion blocked ({b_id.value}): {_PROXY_BANNER}")
         return
+    if wf_res is None or wf_res.data_status != DataStatus.VALID:
+        st_lbl = wf_res.data_status.value if wf_res is not None else str(bundle.get("status", DataStatus.UNAVAILABLE.value))
+        click.echo(f"  Promotion blocked ({b_id.value}): DataStatus={st_lbl} (requires VALID)")
+        return
     decision: PromotionDecision = bundle["decision"]
-    if bundle.get("status") == DataStatus.VALID.value and (decision.approved or force):
-        wf_res = bundle["wf_res"]
+    if decision.approved or force:
         saved = save_calibrated_params(
             b_id, bundle["rec_cfg"], decision, _snapshot_metrics(wf_res, bundle["sens_res"]),
             data_range={"start": start_d.isoformat(), "end": end_d.isoformat()},
@@ -567,7 +585,8 @@ def optimize(
         bundle = _run_benchmark_audit(
             b_id, panel_df, cv_mode=cv_mode, outer_splits=outer_splits,
             inner_splits=inner_splits, fast=fast,
-            lead_lag_screen=lead_lag_screen, is_curve_proxy=is_proxy, warnings=warns,
+            lead_lag_screen=lead_lag_screen, is_curve_proxy=is_proxy,
+            panel_status=p_res.status, warnings=warns,
         )
         _echo_optimize_bundle(b_id, bundle)
         _maybe_promote_benchmark(b_id, bundle, start_d, end_d, promote, force)
@@ -595,7 +614,9 @@ def stress(benchmark: str, days: int, cost_bps: Optional[float]) -> None:
         click.echo(f"DataStatus.UNAVAILABLE for {b_id.value} stress test.")
         return
     cfg = BacktestConfig(cost_bps=cost_bps)
-    summary, detail_df = FixingBacktester().run_backtest_on_frame(panel_res.data, b_id, cfg)
+    summary, detail_df = FixingBacktester().run_backtest_on_frame(
+        panel_res.data, b_id, cfg, panel_status=panel_res.status
+    )
     if summary.data_status == DataStatus.UNAVAILABLE or detail_df.empty:
         click.echo(f"DataStatus.UNAVAILABLE for {b_id.value} backtest window.")
         return
@@ -624,7 +645,8 @@ def export_tearsheet(benchmark: str, out_path: str, days: int, fast: bool) -> No
     warns = [w.message for w in p_res.warnings]
     panel_df = p_res.data if p_res.status != DataStatus.UNAVAILABLE else None
     bundle = _run_benchmark_audit(
-        b_id, panel_df, cv_mode="expanding", outer_splits=5, inner_splits=3, fast=fast, warnings=warns
+        b_id, panel_df, cv_mode="expanding", outer_splits=5, inner_splits=3,
+        fast=fast, panel_status=p_res.status, warnings=warns,
     )
     dest = export_fixing_html_tearsheet(_build_tearsheet_bundle(b_id, bundle), Path(out_path))
     click.echo(f"Exported HTML5 tearsheet -> {dest}")

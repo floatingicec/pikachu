@@ -136,7 +136,7 @@ def test_predictor_include_intraday_live_updates_stage3_and_notes(tmp_path, rate
     panel.index = pd.bdate_range(end=end_d, periods=len(panel), name="date")
     dao = UnifiedFixingDAO(cache_dir=tmp_path)
     dao._write_parquet_cache(BenchmarkId.HIBOR_1M, panel)
-    predictor = RealTimeFixingPredictor(dao=dao)
+    predictor = RealTimeFixingPredictor(dao=dao, config_path=tmp_path / "missing_params.json")
     as_of = datetime.datetime(2026, 12, 8, 10, 0)
 
     with patch.object(dao, "_read_canonical_sql", return_value=None):
@@ -185,7 +185,7 @@ def test_backtester_propagates_is_curve_proxy_and_lead_lag_screen(tmp_path, rate
         ).screen_cross_market_leaders,
     ) as spy_screen:
         summary, detail = FixingBacktester().run_backtest_on_frame(df, BenchmarkId.HIBOR_ON, cfg)
-    assert summary.data_status == DataStatus.VALID
+    assert summary.data_status == DataStatus.DEGRADED
     assert summary.is_curve_proxy is True
     assert len(detail) > 50
     assert spy_screen.call_count >= 3
@@ -195,6 +195,7 @@ def test_backtester_propagates_is_curve_proxy_and_lead_lag_screen(tmp_path, rate
     res_obj = DataResult(data=df, status=DataStatus.DEGRADED, source="DAO_DATABASE")
     with patch.object(dao, "load_historical_panel", return_value=res_obj) as mock_load:
         s2, _ = bt.run_backtest(BenchmarkId.HIBOR_ON, df.index[0].date(), df.index[-1].date(), cfg)
+    assert s2.data_status == DataStatus.DEGRADED
     assert s2.is_curve_proxy is True
     assert mock_load.call_args.kwargs.get("allow_curve_proxy") is True
 

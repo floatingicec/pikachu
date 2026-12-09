@@ -188,11 +188,22 @@ def _fmt_opt_p(val: Any) -> str:
     return f"{fv:.4f}" if math.isfinite(fv) else "N/A"
 
 
+def _safe_rate(val: Any, default: float = 0.0) -> float:
+    """Coerce survival rate or threshold to finite float with default fallback."""
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        fv = float(val)
+    except (TypeError, ValueError):
+        return default
+    return fv if math.isfinite(fv) else default
+
+
 def _normalize_lead_lag_rows(lead_lag_stability: Optional[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], float]:
     """Normalize LeadLag leaders payload supporting both dict (column->info) and list[dict]."""
     if not isinstance(lead_lag_stability, dict):
         return [], 0.60
-    thr = float(lead_lag_stability.get("survival_threshold", 0.60) or 0.60)
+    thr = _safe_rate(lead_lag_stability.get("survival_threshold"), 0.60)
     raw = lead_lag_stability.get("leaders")
     if isinstance(raw, dict):
         rows = [{**({"column": k} if "column" not in v else {}), **v} for k, v in raw.items() if isinstance(v, dict)]
@@ -200,7 +211,7 @@ def _normalize_lead_lag_rows(lead_lag_stability: Optional[Dict[str, Any]]) -> Tu
         rows = [v for v in raw if isinstance(v, dict)]
     else:
         rows = []
-    rows.sort(key=lambda r: (not bool(r.get("survives_threshold")), -float(r.get("survival_rate", 0.0) or 0.0), str(r.get("column", ""))))
+    rows.sort(key=lambda r: (not bool(r.get("survives_threshold")), -_safe_rate(r.get("survival_rate"), 0.0), str(r.get("column", ""))))
     return rows, thr
 
 
@@ -213,7 +224,7 @@ def build_lead_lag_table(lead_lag_stability: Optional[Dict[str, Any]]) -> html.D
     body = []
     for r in rows_data:
         surv = bool(r.get("survives_threshold"))
-        rate = float(r.get("survival_rate", 0.0) or 0.0)
+        rate = _safe_rate(r.get("survival_rate"), 0.0)
         badge = dbc.Badge(f">= {thr:.0%}" if surv else f"< {thr:.0%}", color="success" if surv else "secondary")
         body.append(html.Tr([
             html.Td(str(r.get("column", ""))),
@@ -450,16 +461,26 @@ def _serialize_oos_series(wf_res: Any) -> Dict[str, Any]:
 
 
 def _compact_fast_grid(benchmark_id: BenchmarkId) -> List[BacktestConfig]:
-    """Return 6-config fast grid for interactive UI optimization."""
+    """Return 6-config v2 fast grid for interactive UI optimization."""
     spec = BENCHMARK_SPECS[benchmark_id]
     kw = {"purge_gap": spec.default_purge_gap, "cost_bps": spec.default_spread_cost_bps}
+    mp_shallow = {
+        "max_depth": 2,
+        "min_child_samples": 20,
+        "reg_lambda": 12.0,
+        "learning_rate": 0.03,
+        "n_estimators": 60,
+    }
     return [
         BacktestConfig(anchor_mode="fixed_prior", model_family="zero", **kw),
         BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=60.0, model_family="ridge_ecm", **kw),
         BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="ridge_ecm", **kw),
+        BacktestConfig(anchor_mode="kalman_tvp", anchor_halflife=120.0, model_family="ridge_ecm", **kw),
         BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="huber", **kw),
-        BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="elastic_net", **kw),
-        BacktestConfig(anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="lgbm_monotonic", **kw),
+        BacktestConfig(
+            anchor_mode="ewls_ecm", anchor_halflife=120.0,
+            model_family="lgbm_huber_shallow", model_params=mp_shallow, **kw,
+        ),
     ]
 
 
@@ -484,7 +505,7 @@ def _package_job_output(
     return _to_json_safe({
         "status": "OK",
         "benchmark_id": b_id.value,
-        "data_status": panel_res.status.value,
+        "data_status": wf_res.data_status.value,
         "is_curve_proxy": bool(is_curve_proxy),
         "source": str(panel_res.source),
         "warnings": [w.message for w in panel_res.warnings],
@@ -536,7 +557,7 @@ def run_fixing_optimization_job(payload: Dict[str, Any]) -> Dict[str, Any]:
     wf_res = run_nested_walk_forward_optimization(
         panel_res.data, b_id, outer_splits=3 if fast else 5, inner_splits=2 if fast else 3,
         cv_mode=cv_mode, candidate_configs=cands, cost_bps=eff_cost_bps,
-        lead_lag_screen=ll_screen, is_curve_proxy=is_proxy,
+        lead_lag_screen=ll_screen, is_curve_proxy=is_proxy, panel_status=panel_res.status,
     )
     if wf_res.data_status == DataStatus.UNAVAILABLE or wf_res.oos_summary is None:
         return _to_json_safe({"status": "UNAVAILABLE", "benchmark_id": b_id.value, "data_status": "UNAVAILABLE", "warnings": wf_res.warnings})

@@ -29,6 +29,7 @@ from src.pricing.rates.fixing_predictor.backtester import (
     FixingBacktester,
     _aggregate_summary,
     _fit_stage1_stage2,
+    _resolve_panel_status,
     _winkler_90_bps,
 )
 from src.pricing.rates.fixing_predictor.features import build_pit_feature_matrix
@@ -89,9 +90,9 @@ def build_default_search_grid(benchmark_id: BenchmarkId) -> List[BacktestConfig]
         for hl, fam in ((60.0, "ridge_ecm"), (120.0, "ridge_ecm"), (120.0, "huber")):
             grid.append(BacktestConfig(anchor_mode="term_curve_ecm", anchor_halflife=hl, model_family=fam, **base_kw))
     for min_child in (20, 35):
-        for reg_lam in (5.0, 15.0):
+        for reg_lam in (10.0, 20.0):
             mp = {"max_depth": 2, "min_child_samples": min_child, "reg_lambda": reg_lam,
-                  "learning_rate": 0.04, "n_estimators": 60}
+                  "learning_rate": 0.03, "n_estimators": 60}
             grid.append(BacktestConfig(
                 anchor_mode="ewls_ecm", anchor_halflife=120.0, model_family="lgbm_huber_shallow",
                 model_params=mp, **base_kw,
@@ -411,6 +412,7 @@ def _assemble_nested_result(
     seed: int,
     *,
     is_curve_proxy: bool = False,
+    data_status: DataStatus = DataStatus.VALID,
     lead_lag_stability: Optional[Dict[str, Any]] = None,
 ) -> NestedWFResult:
     """Compute all econometric inference tests, PBO/SPA/DSR, and package NestedWFResult."""
@@ -418,7 +420,8 @@ def _assemble_nested_result(
     detail_df = pd.DataFrame(winner_records).iloc[order].set_index("date")
     rec_cfg = _pick_recommended_config(fold_winners, fold_configs)
     oos_summary = _aggregate_summary(
-        benchmark_id, rec_cfg, eff_purge, eff_cost_bps, detail_df, winner_fold_metrics, is_curve_proxy=is_curve_proxy
+        benchmark_id, rec_cfg, eff_purge, eff_cost_bps, detail_df, winner_fold_metrics,
+        is_curve_proxy=is_curve_proxy, data_status=data_status,
     )
     n_trials = len(configs)
     total_trading_trials = n_trials * len(threshold_grid) if threshold_grid else n_trials
@@ -433,7 +436,7 @@ def _assemble_nested_result(
     oos_skill = float(oos_summary.rmse_skill_vs_rw)
     retention = (oos_skill / is_skill) if is_skill > 1e-6 else (1.0 if oos_skill >= 0.0 else 0.0)
     return NestedWFResult(
-        benchmark_id=benchmark_id, data_status=DataStatus.VALID, is_curve_proxy=bool(is_curve_proxy),
+        benchmark_id=benchmark_id, data_status=data_status, is_curve_proxy=bool(is_curve_proxy),
         n_trials=n_trials, total_trading_trials=total_trading_trials,
         n_outer_folds=len(fold_winners), n_oos_observations=len(detail_df),
         objective=objective, oos_summary=oos_summary, detail_df=detail_df,
@@ -578,12 +581,14 @@ def run_nested_walk_forward_optimization(
     cost_bps: Optional[float] = None,
     lead_lag_screen: bool = False,
     is_curve_proxy: bool = False,
+    panel_status: Optional[DataStatus] = None,
     seed: int = 42,
 ) -> NestedWFResult:
     """Run leakage-free nested purged walk-forward optimization and multiple-testing audit."""
     if objective.lower() not in _VALID_OBJECTIVES:
         raise ValueError(f"Unsupported objective {objective!r}; expected one of {sorted(_VALID_OBJECTIVES)}")
     eff_proxy = bool(is_curve_proxy or (df is not None and bool(df.attrs.get("is_curve_proxy", False))))
+    eff_status = _resolve_panel_status(df, panel_status, eff_proxy)
     spec = BENCHMARK_SPECS[benchmark_id]
     configs = _normalize_candidate_configs(
         benchmark_id, candidate_configs, cv_mode, train_window, cost_bps, lead_lag_screen=lead_lag_screen
@@ -604,13 +609,11 @@ def run_nested_walk_forward_optimization(
         (inner_splits, eff_purge, embargo_n, cv_mode, eff_cost_bps),
         objective, threshold_grid, lead_lag_screen,
     )
-    ll_stability = (
-        summarize_fold_lead_lag_stability(fold_screens, survival_threshold=0.60) if fold_screens else {}
-    )
+    ll_stability = summarize_fold_lead_lag_stability(fold_screens, survival_threshold=0.60) if fold_screens else {}
     return _assemble_nested_result(
         benchmark_id, objective, configs, threshold_grid, eff_purge, eff_cost_bps,
         winner_records, winner_fold_metrics, fold_winners, fold_configs, per_cand_records, seed,
-        is_curve_proxy=eff_proxy, lead_lag_stability=ll_stability,
+        is_curve_proxy=eff_proxy, data_status=eff_status, lead_lag_stability=ll_stability,
     )
 
 
@@ -653,6 +656,8 @@ def _resolve_axis_values(
     if base_val is None:
         base_val = _MODEL_PARAM_DEFAULTS.get(param_name, 1.0)
     is_int = param_name in _INT_MODEL_PARAMS or (isinstance(base_val, int) and not isinstance(base_val, bool))
+    if base_config.model_family == "lgbm_huber_shallow" and param_name == "reg_lambda":
+        return build_perturbation_grid(max(float(base_val), 12.0), is_int=False, min_value=8.0)
     if param_name == "min_child_samples":
         min_val = 5.0
     elif is_int:

@@ -91,6 +91,7 @@ _CURVE_KEY_MAP: Dict[BenchmarkId, Tuple[str, ...]] = {
 }
 
 _MIN_PANEL_ROWS = 10
+_PARTIAL_PROXY_MIN_ROWS = 120
 _FFILL_COLS = (
     "policy_rate",
     "us_sofr",
@@ -207,14 +208,18 @@ def _extract_usd_ois_curves(rows: Sequence[Any]) -> pd.DataFrame:
 
 
 def _apply_curve_proxy(benchmark_id: BenchmarkId, df: pd.DataFrame) -> Tuple[pd.DataFrame, bool]:
-    """Populate missing fixing from front OIS pillar when research-only proxy is opted in."""
+    """Populate missing or partial fixing history from front OIS pillar when proxy is opted in."""
     valid_cnt = int(df["fixing"].notna().sum()) if "fixing" in df.columns else 0
-    if valid_cnt >= _MIN_PANEL_ROWS:
+    if valid_cnt >= _PARTIAL_PROXY_MIN_ROWS:
         return df, False
     candidates = _PROXY_CANDIDATES.get(benchmark_id, ("ois_1m",))
-    chosen = next((c for c in candidates if c in df.columns and int(df[c].notna().sum()) >= _MIN_PANEL_ROWS), None)
-    if chosen is None:
-        chosen = next((c for c in candidates if c in df.columns and df[c].notna().any()), None)
+    if valid_cnt < _MIN_PANEL_ROWS:
+        chosen = next((c for c in candidates if c in df.columns and int(df[c].notna().sum()) >= _MIN_PANEL_ROWS), None)
+        if chosen is None:
+            chosen = next((c for c in candidates if c in df.columns and df[c].notna().any()), None)
+    else:
+        min_proxy_rows = max(_PARTIAL_PROXY_MIN_ROWS, 2 * valid_cnt)
+        chosen = next((c for c in candidates if c in df.columns and int(df[c].notna().sum()) >= min_proxy_rows), None)
     if chosen is None:
         return df, False
     out = df.copy()
@@ -648,11 +653,12 @@ class UnifiedFixingDAO:
         if proxied and not bbg_has_fix:
             source = DataSourceType.DAO_DATABASE.value
         status = DataStatus.DEGRADED if (missing or proxied) else DataStatus.VALID
+        panel.attrs["data_status"] = status.value
+        panel.attrs["is_curve_proxy"] = proxied
         warnings: List[DataWarning] = []
         if missing:
             warnings.append(DataWarning(code="PARTIAL_FEATURES", message=f"Missing columns: {', '.join(missing)}", severity="warning"))
         if proxied:
-            panel.attrs["is_curve_proxy"] = True
             warnings.append(DataWarning(code="CURVE_PROXY_RESEARCH_ONLY", message="Fixing proxied from OIS front pillar (research-only).", severity="warning"))
         return DataResult(data=panel, status=status, source=source, coverage=1.0, missing=missing, warnings=tuple(warnings))
 
