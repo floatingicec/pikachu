@@ -11,6 +11,7 @@ import datetime
 import logging
 import math
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -29,36 +30,46 @@ from src.pricing.rates.fixing_predictor.types import (
 
 logger = logging.getLogger(__name__)
 
+_SGT_TZ = ZoneInfo("Asia/Singapore")
+
 INTRADAY_TICKER_MAP: Dict[BenchmarkId, Dict[str, Any]] = {
     BenchmarkId.HIBOR_ON: {
         "spot": "USDHKD Curncy",
         "fwd": "HKDON Curncy",
-        "ois": "HIHD1W Curncy",
-        "us_ois": "USOSFRA Curncy",
+        "ois": "HDSO1Z Curncy",
+        "ois_tenor": "1W",
         "tenor_days": 1,
     },
     BenchmarkId.HIBOR_1M: {
         "spot": "USDHKD Curncy",
         "fwd": "HKD1M Curncy",
-        "ois": "HIHD1M Curncy",
-        "us_ois": "USOSFRA Curncy",
+        "ois": "HDSOAA Curncy",
+        "ois_tenor": "1M",
         "tenor_days": 30,
     },
     BenchmarkId.SORA_ON: {
         "spot": "USDSGD Curncy",
         "fwd": "SGDON Curncy",
         "ois": "SDSOAA Curncy",
-        "us_ois": "USOSFRA Curncy",
+        "ois_tenor": "1M",
         "tenor_days": 1,
     },
     BenchmarkId.THOR_ON: {
         "spot": "USDTHB Curncy",
         "fwd": "THBON Curncy",
-        "ois": "TBOS1W Curncy",
-        "us_ois": "USOSFRA Curncy",
+        "ois": "THBOS1Z Curncy",
+        "ois_tenor": "1W",
         "tenor_days": 1,
     },
 }
+
+
+def _to_naive_sgt(dt_val: datetime.datetime) -> datetime.datetime:
+    """Normalize datetime/Timestamp to naive Asia/Singapore wall clock for api_bloomberg.bdbars."""
+    py_dt = dt_val.to_pydatetime() if isinstance(dt_val, pd.Timestamp) else dt_val
+    if py_dt.tzinfo is not None:
+        return py_dt.astimezone(_SGT_TZ).replace(tzinfo=None)
+    return py_dt
 
 
 def _finite_float(val: Any) -> Optional[float]:
@@ -83,19 +94,19 @@ def _lookup_prior(prior_row: Mapping[str, Any], keys: Sequence[str]) -> Optional
 
 
 def _resolve_prior_ois(benchmark_id: BenchmarkId, prior_row: Mapping[str, Any]) -> Optional[float]:
-    """Resolve strictly lagged front-OIS reference level from ``prior_row``."""
-    keys = (
-        ("ois_1m_pit", "ois_1m", "ois_1w_pit", "ois_1w")
-        if benchmark_id == BenchmarkId.HIBOR_1M
-        else ("ois_1w_pit", "ois_1w", "ois_1m_pit", "ois_1m")
-    )
-    direct = _lookup_prior(prior_row, keys)
-    if direct is not None:
-        return direct
-    prior_fix = _lookup_prior(prior_row, ("prior_fixing",))
-    slope = _lookup_prior(prior_row, ("curve_slope_1m_on",))
-    if prior_fix is not None and slope is not None:
-        return prior_fix + slope
+    """Resolve strictly tenor-matched lagged front-OIS reference level (never cross-tenor)."""
+    ois_tenor = str(INTRADAY_TICKER_MAP[benchmark_id]["ois_tenor"]).upper()
+    if ois_tenor == "1M":
+        direct = _lookup_prior(prior_row, ("ois_1m_pit", "ois_1m"))
+        if direct is not None:
+            return direct
+        prior_fix = _lookup_prior(prior_row, ("prior_fixing",))
+        slope = _lookup_prior(prior_row, ("curve_slope_1m_on",))
+        if prior_fix is not None and slope is not None:
+            return prior_fix + slope
+        return None
+    if ois_tenor == "1W":
+        return _lookup_prior(prior_row, ("ois_1w_pit", "ois_1w"))
     return None
 
 
@@ -165,12 +176,13 @@ def _query_live_quotes(
     used_bdbars = False
     if use_bdbars_fallback:
         req_keys = ("spot", "fwd", "ois") if need_ois else ("spot", "fwd")
-        start_dt = as_of - datetime.timedelta(hours=4)
+        end_dt = _to_naive_sgt(as_of)
+        start_dt = end_dt - datetime.timedelta(hours=4)
         for k in req_keys:
             if quotes[k] is not None:
                 continue
             try:
-                bar_df = bbg_bdbars(cfg[k], start_dt, as_of, barsize=5)
+                bar_df = bbg_bdbars(cfg[k], start_dt, end_dt, barsize=5)
             except Exception as exc:
                 logger.debug("Bloomberg bdbars fallback failed for %s: %s", cfg[k], exc)
                 bar_df = None

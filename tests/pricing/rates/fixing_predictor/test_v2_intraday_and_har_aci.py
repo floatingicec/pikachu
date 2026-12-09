@@ -61,7 +61,7 @@ def test_intraday_bdbars_fallback_when_bdp_misses():
     bars_map = {
         "USDHKD Curncy": pd.DataFrame({"close": [7.80, 7.80, 7.80]}, index=bar_idx),
         "HKD1M Curncy": pd.DataFrame({"close": [-40.0, -35.0, -30.0]}, index=bar_idx),
-        "HIHD1M Curncy": pd.DataFrame({"close": [4.10, 4.12, 4.15]}, index=bar_idx),
+        "HDSOAA Curncy": pd.DataFrame({"close": [4.10, 4.12, 4.15]}, index=bar_idx),
     }
 
     def _fake_bdbars(ticker, date1, date2, barsize=5, timezone="Asia/Singapore"):
@@ -153,7 +153,7 @@ def test_predictor_include_intraday_live_updates_stage3_and_notes(tmp_path, rate
 
     mock_bdp = pd.DataFrame(
         {"PX_LAST": [7.80, 120.0, float(panel["ois_1m"].iloc[-2]) + 0.25]},
-        index=["USDHKD Curncy", "HKD1M Curncy", "HIHD1M Curncy"],
+        index=["USDHKD Curncy", "HKD1M Curncy", "HDSOAA Curncy"],
     )
     with patch.object(dao, "_read_canonical_sql", return_value=None), \
          patch("src.pricing.rates.fixing_predictor.intraday.bbg_healthcheck", return_value={"available": True}), \
@@ -197,3 +197,70 @@ def test_backtester_propagates_is_curve_proxy_and_lead_lag_screen(tmp_path, rate
         s2, _ = bt.run_backtest(BenchmarkId.HIBOR_ON, df.index[0].date(), df.index[-1].date(), cfg)
     assert s2.is_curve_proxy is True
     assert mock_load.call_args.kwargs.get("allow_curve_proxy") is True
+
+
+def test_intraday_strict_tenor_matched_ois_prevents_cross_tenor_bias():
+    # SORA_ON uses 1M SDSOAA Curncy -> must strictly use ois_1m_pit even when ois_1w_pit is present
+    sora_bdp = pd.DataFrame({"PX_LAST": [3.55]}, index=["SDSOAA Curncy"])
+    with patch("src.pricing.rates.fixing_predictor.intraday.bbg_healthcheck", return_value={"available": True}), \
+         patch("src.pricing.rates.fixing_predictor.intraday.bbg_bdp", return_value=sora_bdp):
+        sora_res = fetch_live_intraday_delta(
+            BenchmarkId.SORA_ON,
+            prior_row={"ois_1w_pit": 3.10, "ois_1m_pit": 3.45},
+            sensitivities={"cip_beta": 0.0, "ois_beta": 0.50},
+            as_of=datetime.datetime(2026, 12, 8, 10, 0),
+            use_bdbars_fallback=False,
+        )
+    assert sora_res.intraday_live is True
+    assert sora_res.ois_delta_bps == pytest.approx(10.0, abs=1e-6)
+    assert sora_res.applied_update_bps == pytest.approx(5.0, abs=1e-6)
+
+    # HIBOR_ON uses 1W HDSO1Z Curncy -> with ONLY ois_1m_pit (no ois_1w_pit), ois_delta_bps must be 0.0
+    hk_bdp = pd.DataFrame({"PX_LAST": [7.80, -1.0, 4.20]}, index=["USDHKD Curncy", "HKDON Curncy", "HDSO1Z Curncy"])
+    with patch("src.pricing.rates.fixing_predictor.intraday.bbg_healthcheck", return_value={"available": True}), \
+         patch("src.pricing.rates.fixing_predictor.intraday.bbg_bdp", return_value=hk_bdp):
+        hk_res = fetch_live_intraday_delta(
+            BenchmarkId.HIBOR_ON,
+            prior_row={
+                "spot_fx_pit": 7.80,
+                "fwd_points_pit": -1.0,
+                "us_sofr_pit": 4.35,
+                "ois_1m_pit": 3.80,
+            },
+            sensitivities={"cip_beta": 0.50, "ois_beta": 0.50},
+            as_of=datetime.datetime(2026, 12, 8, 10, 0),
+            use_bdbars_fallback=False,
+        )
+    assert hk_res.intraday_live is True
+    assert hk_res.ois_delta_bps == pytest.approx(0.0, abs=1e-12)
+
+
+def test_intraday_bdbars_normalizes_tz_aware_as_of_to_naive_sgt():
+    captured_calls = []
+    bar_idx = pd.date_range("2026-12-08 09:50", periods=2, freq="5min")
+    bars_map = {
+        "USDHKD Curncy": pd.DataFrame({"close": [7.80, 7.80]}, index=bar_idx),
+        "HKDON Curncy": pd.DataFrame({"close": [0.0, 2.0]}, index=bar_idx),
+    }
+
+    def _spy_bdbars(ticker, date1, date2, barsize=5, timezone="Asia/Singapore"):
+        captured_calls.append((ticker, date1, date2))
+        return bars_map.get(ticker, pd.DataFrame())
+
+    as_of_utc = datetime.datetime(2026, 12, 8, 2, 0, tzinfo=datetime.timezone.utc)
+    with patch("src.pricing.rates.fixing_predictor.intraday.bbg_healthcheck", return_value={"available": True}), \
+         patch("src.pricing.rates.fixing_predictor.intraday.bbg_bdp", return_value=None), \
+         patch("src.pricing.rates.fixing_predictor.intraday.bbg_bdbars", side_effect=_spy_bdbars):
+        res = fetch_live_intraday_delta(
+            BenchmarkId.HIBOR_ON,
+            prior_row={"spot_fx_pit": 7.80, "fwd_points_pit": -1.0, "us_sofr_pit": 4.35, "cip_implied_pit": 4.00},
+            sensitivities={"cip_beta": 0.25, "ois_beta": 0.0},
+            as_of=as_of_utc,
+        )
+    assert res.intraday_live is True and res.source == "BLOOMBERG_BDBARS"
+    assert len(captured_calls) == 2
+    for _, start_dt, end_dt in captured_calls:
+        assert start_dt.tzinfo is None and end_dt.tzinfo is None
+        assert end_dt == datetime.datetime(2026, 12, 8, 10, 0)
+        assert start_dt == datetime.datetime(2026, 12, 8, 6, 0)
+

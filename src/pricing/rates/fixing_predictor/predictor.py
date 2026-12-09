@@ -13,7 +13,7 @@ import json
 import logging
 import math
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -70,12 +70,19 @@ def _is_get_obs_overridden(dao: Any) -> bool:
     return getattr(type(dao), "get_market_observation", None) is not _UNPATCHED_GET_MARKET_OBS
 
 
-def _safe_row_opt_float(row: pd.Series, col: str) -> Optional[float]:
-    """Return finite float from PIT row ``col``, or None if absent/non-finite."""
-    if col not in row.index:
+def _safe_row_opt_float(row: Any, col: str) -> Optional[float]:
+    """Return finite float from PIT Series or Mapping ``col``, or None if absent/non-finite."""
+    if isinstance(row, pd.Series):
+        if col not in row.index:
+            return None
+        val = row[col]
+    elif isinstance(row, Mapping):
+        if col not in row:
+            return None
+        val = row[col]
+    else:
         return None
-    val = row[col]
-    if pd.isna(val):
+    if val is None or pd.isna(val):
         return None
     try:
         num = float(val)
@@ -84,8 +91,8 @@ def _safe_row_opt_float(row: pd.Series, col: str) -> Optional[float]:
     return num if math.isfinite(num) else None
 
 
-def _safe_row_float(row: pd.Series, col: str, default: float) -> float:
-    """Return finite float from PIT row ``col``, falling back to ``default``."""
+def _safe_row_float(row: Any, col: str, default: float) -> float:
+    """Return finite float from PIT Series or Mapping ``col``, falling back to ``default``."""
     val = _safe_row_opt_float(row, col)
     return default if val is None else val
 
@@ -452,11 +459,6 @@ class RealTimeFixingPredictor:
         feature_map: Any, live_res: Optional[IntradayUpdateResult]
     ) -> Dict[str, Any]:
         """Build intraday pass-through and forward 30-day calendar window notes."""
-        get_val = (
-            (lambda k: _safe_row_float(feature_map, k, 0.0))
-            if isinstance(feature_map, pd.Series)
-            else (lambda k: float(feature_map.get(k, 0.0)))
-        )
         return {
             "intraday_live": bool(live_res.intraday_live) if live_res is not None else False,
             "intraday_source": live_res.source if live_res is not None else "OFFLINE",
@@ -464,10 +466,10 @@ class RealTimeFixingPredictor:
             "intraday_cip_delta_bps": round(float(live_res.cip_delta_bps), 4) if live_res is not None else 0.0,
             "intraday_ois_delta_bps": round(float(live_res.ois_delta_bps), 4) if live_res is not None else 0.0,
             "intraday_was_capped": bool(live_res.was_capped) if live_res is not None else False,
-            "fwd30_turn_count": round(get_val("fwd30_turn_count"), 4),
-            "fwd30_turn_prior_bps_sum": round(get_val("fwd30_turn_prior_bps_sum"), 4),
-            "fwd30_turn_roll_delta_bps": round(get_val("fwd30_turn_roll_delta_bps"), 4),
-            "fwd30_fomc_count": round(get_val("fwd30_fomc_count"), 4),
+            "fwd30_turn_count": round(_safe_row_float(feature_map, "fwd30_turn_count", 0.0), 4),
+            "fwd30_turn_prior_bps_sum": round(_safe_row_float(feature_map, "fwd30_turn_prior_bps_sum", 0.0), 4),
+            "fwd30_turn_roll_delta_bps": round(_safe_row_float(feature_map, "fwd30_turn_roll_delta_bps", 0.0), 4),
+            "fwd30_fomc_count": round(_safe_row_float(feature_map, "fwd30_fomc_count", 0.0), 4),
         }
 
     def _predict_from_observation(
@@ -518,6 +520,7 @@ class RealTimeFixingPredictor:
             for src_col, dst_col in (("ois_1m", "ois_1m_pit"), ("ois_1w", "ois_1w_pit")):
                 if src_col in hist.columns:
                     ser = pd.to_numeric(hist[src_col], errors="coerce").dropna()
+                    ser = ser[np.isfinite(ser.to_numpy(dtype=np.float64))]
                     if not ser.empty:
                         prior_dict[dst_col] = float(ser.iloc[-1])
         return prior_dict
