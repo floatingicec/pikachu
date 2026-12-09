@@ -25,6 +25,7 @@ from src.pricing.rates.fixing_predictor.dao import (
     UnifiedFixingDAO,
 )
 from src.pricing.rates.fixing_predictor.features import build_pit_feature_matrix
+from src.pricing.rates.fixing_predictor.intraday import fetch_live_intraday_delta
 from src.pricing.rates.fixing_predictor.stage1_anchor import EconometricAnchorModel
 from src.pricing.rates.fixing_predictor.stage2_residual import (
     MicrostructureResidualPredictor,
@@ -33,10 +34,12 @@ from src.pricing.rates.fixing_predictor.stage2_residual import (
 from src.pricing.rates.fixing_predictor.stage3_bayesian import (
     AdaptiveConformalCalibrator,
     BayesianIntradayFilter,
+    compute_har_rv_scale,
 )
 from src.pricing.rates.fixing_predictor.types import (
     BenchmarkId,
     DataSourceType,
+    IntradayUpdateResult,
     MarketObservation,
     PredictionResult,
     TradePrint,
@@ -205,8 +208,10 @@ class RealTimeFixingPredictor:
         self,
         dao: Optional[UnifiedFixingDAO] = None,
         config_path: Optional[Path] = None,
+        lead_lag_screen: bool = False,
     ) -> None:
         self.dao = dao or UnifiedFixingDAO()
+        self.lead_lag_screen = bool(lead_lag_screen)
         self.calibrated_config: Dict[str, Any] = load_calibrated_config(config_path)
         self.anchors: Dict[BenchmarkId, EconometricAnchorModel] = {}
         self.residuals: Dict[BenchmarkId, MicrostructureResidualPredictor] = {}
@@ -226,9 +231,9 @@ class RealTimeFixingPredictor:
         anchor_hl = float(params.get("anchor_halflife", 120.0))
         anchor_alpha = float(params.get("anchor_alpha", 10.0))
         model_family = str(params.get("model_family", "lgbm_monotonic"))
-        model_params = params.get("model_params", {})
-        if not isinstance(model_params, dict):
-            model_params = {}
+        raw_mp = params.get("model_params", {})
+        model_params = dict(raw_mp) if isinstance(raw_mp, dict) else {}
+        model_params.setdefault("lead_lag_screen", bool(params.get("lead_lag_screen", self.lead_lag_screen)))
         vol_el = float(params.get("volume_elasticity", 0.85))
         base_unc_bps = float(params.get("base_uncertainty_bps", 8.5))
         aci_win = int(params.get("aci_window", 120))
@@ -271,6 +276,8 @@ class RealTimeFixingPredictor:
             ridge_alpha=self.anchors[b].ridge_alpha,
         )
         res_tmp = self.residuals[b]._spawn_child(self.residuals[b].model_family)
+        res_tmp.lead_lag_screen = self.residuals[b].lead_lag_screen
+        res_tmp.lead_lag_fdr_alpha = self.residuals[b].lead_lag_fdr_alpha
         anc_tmp.fit(X.iloc[:split], y.iloc[:split])
         anc_tr = anc_tmp.predict_batch(X.iloc[:split])
         res_tr = pd.Series(y.iloc[:split].to_numpy(dtype=np.float64) - anc_tr, index=X.iloc[:split].index)
@@ -284,12 +291,10 @@ class RealTimeFixingPredictor:
             if res_tmp.model_family == "lgbm_quantile"
             else None
         )
-        default_scale = self.bayesian_filters[b].base_uncertainty
         for i in range(len(X_tail)):
             row = X_tail.iloc[i]
             is_turn = bool(row.get("is_month_end_bday", 0.0) > 0.5 or row.get("is_quarter_end_bday", 0.0) > 0.5)
-            rv = float(row.get("realized_vol_20d", np.nan))
-            scale = max(rv, 1e-4) if (np.isfinite(rv) and rv > 0.0) else default_scale
+            scale = self._resolve_local_scale(b, row)
             q_row = {q: float(anc_oos[i] + arr[i]) for q, arr in q_oos.items()} if q_oos else None
             self.calibrators[b].update(
                 actual=float(y_tail[i]),
@@ -418,12 +423,52 @@ class RealTimeFixingPredictor:
         return anchor_rate, anchor_meta, ml_residual, quantiles
 
     def _resolve_local_scale(self, benchmark_id: BenchmarkId, row: pd.Series) -> float:
-        """Resolve strictly positive trailing volatility scale from a PIT row."""
+        """Resolve strictly positive causal HAR-RV (with RV fallback) scale from a PIT row."""
+        fallback = self.bayesian_filters[benchmark_id].base_uncertainty
         for col in ("realized_vol_20d", "realized_vol_5d"):
             val = _safe_row_opt_float(row, col)
             if val is not None and val > 0.0:
-                return max(val, 1e-4)
-        return self.bayesian_filters[benchmark_id].base_uncertainty
+                fallback = max(val, 1e-4)
+                break
+        return compute_har_rv_scale(row, fallback_scale=fallback)
+
+    def _resolve_intraday_live(
+        self,
+        benchmark_id: BenchmarkId,
+        as_of: datetime.datetime,
+        prior_row: Dict[str, Any],
+        include_intraday_live: bool,
+    ) -> Optional[IntradayUpdateResult]:
+        """Optionally fetch live Bloomberg CIP/OIS delta using Stage 1 sensitivities."""
+        if not include_intraday_live:
+            return None
+        sensitivities = self.anchors[benchmark_id].get_live_sensitivities()
+        return fetch_live_intraday_delta(
+            benchmark_id, prior_row=prior_row, sensitivities=sensitivities, as_of=as_of
+        )
+
+    @staticmethod
+    def _build_v2_notes(
+        feature_map: Any, live_res: Optional[IntradayUpdateResult]
+    ) -> Dict[str, Any]:
+        """Build intraday pass-through and forward 30-day calendar window notes."""
+        get_val = (
+            (lambda k: _safe_row_float(feature_map, k, 0.0))
+            if isinstance(feature_map, pd.Series)
+            else (lambda k: float(feature_map.get(k, 0.0)))
+        )
+        return {
+            "intraday_live": bool(live_res.intraday_live) if live_res is not None else False,
+            "intraday_source": live_res.source if live_res is not None else "OFFLINE",
+            "intraday_applied_bps": round(float(live_res.applied_update_bps), 4) if live_res is not None else 0.0,
+            "intraday_cip_delta_bps": round(float(live_res.cip_delta_bps), 4) if live_res is not None else 0.0,
+            "intraday_ois_delta_bps": round(float(live_res.ois_delta_bps), 4) if live_res is not None else 0.0,
+            "intraday_was_capped": bool(live_res.was_capped) if live_res is not None else False,
+            "fwd30_turn_count": round(get_val("fwd30_turn_count"), 4),
+            "fwd30_turn_prior_bps_sum": round(get_val("fwd30_turn_prior_bps_sum"), 4),
+            "fwd30_turn_roll_delta_bps": round(get_val("fwd30_turn_roll_delta_bps"), 4),
+            "fwd30_fomc_count": round(get_val("fwd30_fomc_count"), 4),
+        }
 
     def _predict_from_observation(
         self,
@@ -432,9 +477,14 @@ class RealTimeFixingPredictor:
         obs: MarketObservation,
         trades: Optional[List[TradePrint]],
         intraday_fx_update_bps: float,
+        *,
+        include_intraday_live: bool = False,
     ) -> PredictionResult:
         """Backward-compatible prediction path for caller-supplied MarketObservation."""
         anchor_rate, anchor_meta, ml_residual, quantiles = self._compute_stage1_stage2(benchmark_id, obs)
+        obs_feats = _obs_to_feature_dict(obs)
+        live_res = self._resolve_intraday_live(benchmark_id, as_of, obs_feats, include_intraday_live)
+        eff_bps = float(intraday_fx_update_bps) + (live_res.applied_update_bps if (live_res and live_res.intraday_live) else 0.0)
         trade_list = (
             trades
             if trades is not None
@@ -447,14 +497,30 @@ class RealTimeFixingPredictor:
         model_ver, warns = self._resolve_version_and_warnings(benchmark_id, [])
         result = self.bayesian_filters[benchmark_id].update_forecast(
             as_of=as_of, prior_rate=obs.prior_fixing, anchor_rate=anchor_rate, ml_residual=ml_residual,
-            trades=trade_list, intraday_fx_update_bps=intraday_fx_update_bps,
+            trades=trade_list, intraday_fx_update_bps=eff_bps,
             calibrator=self.calibrators[benchmark_id], local_scale=local_scale,
             is_turn=bool(obs.is_month_end or obs.is_quarter_end), quantiles=quantiles,
             data_status=DataStatus.VALID, data_source=DataSourceType.DAO_DATABASE,
             warnings=warns, model_version=model_ver,
         )
         result.microstructure_notes.update(anchor_meta)
+        result.microstructure_notes.update(self._build_v2_notes(obs_feats, live_res))
         return result
+
+    @staticmethod
+    def _build_prior_row_for_live(
+        row: pd.Series, panel_for_pit: pd.DataFrame, target_ts: pd.Timestamp
+    ) -> Dict[str, Any]:
+        """Build strictly lagged prior_row dict augmented with lagged OIS pillars if present."""
+        prior_dict = row.to_dict()
+        hist = panel_for_pit.loc[panel_for_pit.index < target_ts]
+        if not hist.empty:
+            for src_col, dst_col in (("ois_1m", "ois_1m_pit"), ("ois_1w", "ois_1w_pit")):
+                if src_col in hist.columns:
+                    ser = pd.to_numeric(hist[src_col], errors="coerce").dropna()
+                    if not ser.empty:
+                        prior_dict[dst_col] = float(ser.iloc[-1])
+        return prior_dict
 
     def _predict_from_panel(
         self,
@@ -464,12 +530,12 @@ class RealTimeFixingPredictor:
         intraday_fx_update_bps: float,
         *,
         auto_fit: bool,
+        include_intraday_live: bool = False,
     ) -> PredictionResult:
         """Load historical panel, build exact PIT row, optionally auto-fit, and predict."""
         start_d = as_of.date() - datetime.timedelta(days=540 if auto_fit else 150)
         res = self.dao.load_historical_panel(benchmark_id, start_d, as_of.date(), policy=AccessPolicy.ANALYSIS)
-        source = _map_data_source(res.source)
-        res_warns = [w.message for w in res.warnings]
+        source, res_warns = _map_data_source(res.source), [w.message for w in res.warnings]
         if res.status == DataStatus.UNAVAILABLE or res.data is None or res.data.empty:
             return self._unavailable_result(benchmark_id, as_of, data_source=source, warnings=res_warns)
         target_ts = pd.Timestamp(as_of.date())
@@ -483,25 +549,27 @@ class RealTimeFixingPredictor:
             hist_mask = (X_pit.index < target_ts) & y_pit.notna() & np.isfinite(y_pit.to_numpy(dtype=np.float64))
             if int(hist_mask.sum()) >= 30:
                 self._fit_benchmark_on_pit(benchmark_id, X_pit.loc[hist_mask], y_pit.loc[hist_mask])
-        x_row = X_pit.loc[[target_ts]]
+        x_row, prior_fix = X_pit.loc[[target_ts]], float(prior_pit.loc[target_ts])
         row = x_row.iloc[0]
-        prior_fix = float(prior_pit.loc[target_ts])
         anchor_rate, anchor_meta, ml_residual, quantiles = self._compute_stage1_stage2_pit(benchmark_id, as_of, x_row)
+        prior_live = self._build_prior_row_for_live(row, panel_for_pit, target_ts)
+        live_res = self._resolve_intraday_live(benchmark_id, as_of, prior_live, include_intraday_live)
+        eff_bps = float(intraday_fx_update_bps) + (live_res.applied_update_bps if (live_res and live_res.intraday_live) else 0.0)
         trade_list = (
-            trades
-            if trades is not None
+            trades if trades is not None
             else self.dao.get_intraday_trades(benchmark_id=benchmark_id, trade_date=as_of.date(), up_to_time=as_of.time())
         )
         is_turn = bool(_safe_row_float(row, "is_month_end_bday", 0.0) > 0.5 or _safe_row_float(row, "is_quarter_end_bday", 0.0) > 0.5)
         model_ver, warns = self._resolve_version_and_warnings(benchmark_id, res_warns)
         result = self.bayesian_filters[benchmark_id].update_forecast(
             as_of=as_of, prior_rate=prior_fix, anchor_rate=anchor_rate, ml_residual=ml_residual,
-            trades=trade_list, intraday_fx_update_bps=intraday_fx_update_bps,
+            trades=trade_list, intraday_fx_update_bps=eff_bps,
             calibrator=self.calibrators[benchmark_id], local_scale=self._resolve_local_scale(benchmark_id, row),
             is_turn=is_turn, quantiles=quantiles,
             data_status=res.status, data_source=source, warnings=warns, model_version=model_ver,
         )
         result.microstructure_notes.update(anchor_meta)
+        result.microstructure_notes.update(self._build_v2_notes(row, live_res))
         return result
 
     def predict(
@@ -513,21 +581,33 @@ class RealTimeFixingPredictor:
         intraday_fx_update_bps: float = 0.0,
         *,
         auto_fit: bool = False,
+        include_intraday_live: bool = False,
     ) -> PredictionResult:
         """Generate real-time fixing prediction for a single benchmark."""
         if observation is not None:
-            return self._predict_from_observation(benchmark_id, as_of, observation, trades, intraday_fx_update_bps)
+            return self._predict_from_observation(
+                benchmark_id, as_of, observation, trades, intraday_fx_update_bps,
+                include_intraday_live=include_intraday_live,
+            )
         if _is_get_obs_overridden(self.dao):
             obs = self.dao.get_market_observation(benchmark_id, as_of)
             if obs is None:
                 return self._unavailable_result(benchmark_id, as_of)
-            return self._predict_from_observation(benchmark_id, as_of, obs, trades, intraday_fx_update_bps)
-        return self._predict_from_panel(benchmark_id, as_of, trades, intraday_fx_update_bps, auto_fit=auto_fit)
+            return self._predict_from_observation(
+                benchmark_id, as_of, obs, trades, intraday_fx_update_bps,
+                include_intraday_live=include_intraday_live,
+            )
+        return self._predict_from_panel(
+            benchmark_id, as_of, trades, intraday_fx_update_bps,
+            auto_fit=auto_fit, include_intraday_live=include_intraday_live,
+        )
 
     def predict_all(
         self,
         as_of: Optional[datetime.datetime] = None,
+        *,
+        include_intraday_live: bool = False,
     ) -> Dict[BenchmarkId, PredictionResult]:
         """Generate forecasts for all APAC benchmarks simultaneously."""
         now = as_of or datetime.datetime.now()
-        return {b: self.predict(b, now) for b in BenchmarkId}
+        return {b: self.predict(b, now, include_intraday_live=include_intraday_live) for b in BenchmarkId}

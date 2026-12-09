@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import datetime
 import logging
+import math
 from collections import deque
 from statistics import NormalDist
-from typing import Deque, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
+import pandas as pd
 
 from src.data.access.types import DataStatus
 from src.pricing.rates.fixing_predictor.types import (
@@ -47,6 +49,48 @@ def _parse_hhmm_minutes(hhmm: str) -> float:
     """Convert HH:MM clock string to minutes since midnight."""
     parts = hhmm.split(":")
     return float(int(parts[0]) * 60 + int(parts[1]))
+
+
+_HAR_RV_WEIGHTS: Tuple[Tuple[str, float], ...] = (
+    ("har_rv_1d", 0.50),
+    ("har_rv_5d", 0.30),
+    ("har_rv_22d", 0.20),
+)
+
+
+def compute_har_rv_scale(row_or_frame: Any, *, fallback_scale: float = 0.05) -> float:
+    """Strictly causal HAR-RV blend (0.50*1d + 0.30*5d + 0.20*22d) with NaN re-normalization."""
+    fb = float(fallback_scale) if (fallback_scale is not None and math.isfinite(float(fallback_scale))) else 0.05
+    fb = max(fb, 1e-4)
+    if row_or_frame is None:
+        return fb
+    if isinstance(row_or_frame, pd.DataFrame):
+        if row_or_frame.empty:
+            return fb
+        row: Any = row_or_frame.iloc[-1]
+    else:
+        row = row_or_frame
+
+    num, w_sum = 0.0, 0.0
+    for col, weight in _HAR_RV_WEIGHTS:
+        if isinstance(row, pd.Series):
+            raw = row[col] if col in row.index else None
+        elif isinstance(row, Mapping):
+            raw = row.get(col)
+        else:
+            raw = getattr(row, col, None)
+        if raw is None or pd.isna(raw):
+            continue
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(val) and val >= 0.0:
+            num += weight * val
+            w_sum += weight
+    if w_sum <= 0.0:
+        return fb
+    return max(num / w_sum, 1e-4)
 
 
 def _lookup_quantile_pair(
@@ -352,13 +396,14 @@ class BayesianIntradayFilter:
             shrink = 0.3 + 0.7 * time_decay
             sigma = max(self.base_uncertainty * shrink, 1e-4)
             return stage1_2_rate + float(intraday_fx_update_bps) / 100.0, sigma, shrink, None, 0.0, 0.0
+        prior_adj = stage1_2_rate + float(intraday_fx_update_bps) / 100.0
         vwap, cum_vol = self.calculate_observed_vwap(trade_list)
         if vwap is not None and cum_vol > 0.0:
             w = self.compute_volume_weight(cum_vol, as_of=as_of)
-            final_pred = (1.0 - w) * stage1_2_rate + w * vwap
+            final_pred = (1.0 - w) * prior_adj + w * vwap
         else:
             vwap, w, cum_vol = None, 0.0, 0.0
-            final_pred = stage1_2_rate
+            final_pred = prior_adj
         shrink = float(np.sqrt(max(0.05, 1.0 - w)))
         sigma = max(self.base_uncertainty * shrink, 1e-4)
         return final_pred, sigma, shrink, vwap, w, cum_vol

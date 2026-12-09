@@ -233,3 +233,18 @@ class LeadLagLeaderSummary(BaseModel):
     median_granger_p: Optional[float] = None
     median_fdr_q: Optional[float] = None
     survives_threshold: bool = False
+
+
+class IntradayUpdateResult(BaseModel):
+    """Live intraday Bloomberg CIP/OIS delta update with outlier capping."""
+
+    benchmark_id: BenchmarkId
+    intraday_live: bool
+    source: str
+    as_of: datetime.datetime
+    cip_delta_bps: float = 0.0
+    ois_delta_bps: float = 0.0
+    raw_update_bps: float = 0.0
+    applied_update_bps: float = 0.0
+    was_capped: bool = False
+    note: str = ""

@@ -29,7 +29,10 @@ from src.pricing.rates.fixing_predictor.stage1_anchor import (
     compute_benchmark_baselines,
 )
 from src.pricing.rates.fixing_predictor.stage2_residual import MicrostructureResidualPredictor
-from src.pricing.rates.fixing_predictor.stage3_bayesian import AdaptiveConformalCalibrator
+from src.pricing.rates.fixing_predictor.stage3_bayesian import (
+    AdaptiveConformalCalibrator,
+    compute_har_rv_scale,
+)
 from src.pricing.rates.fixing_predictor.types import BENCHMARK_SPECS, BenchmarkId
 
 logger = logging.getLogger(__name__)
@@ -55,6 +58,8 @@ class BacktestConfig(BaseModel):
     cost_bps: Optional[float] = Field(default=None, ge=0.0)
     trade_benchmark: Literal["prior_fixing", "cip_implied"] = "prior_fixing"
     refit_every_bars: Optional[int] = Field(default=None, ge=1)
+    lead_lag_screen: bool = False
+    allow_curve_proxy: bool = False
 
 
 class BacktestSummaryMetrics(BaseModel):
@@ -62,6 +67,7 @@ class BacktestSummaryMetrics(BaseModel):
 
     benchmark_id: BenchmarkId
     data_status: DataStatus = DataStatus.VALID
+    is_curve_proxy: bool = False
     cv_mode: str = "expanding"
     purge_gap: int = 2
     embargo_pct: float = 0.02
@@ -92,12 +98,18 @@ class BacktestSummaryMetrics(BaseModel):
 
 
 def _unavailable_summary(
-    benchmark_id: BenchmarkId, cfg: BacktestConfig, eff_purge: int, eff_cost_bps: float
+    benchmark_id: BenchmarkId,
+    cfg: BacktestConfig,
+    eff_purge: int,
+    eff_cost_bps: float,
+    *,
+    is_curve_proxy: bool = False,
 ) -> BacktestSummaryMetrics:
     """Build explicit zeroed DataStatus.UNAVAILABLE summary without mocking data."""
     return BacktestSummaryMetrics(
         benchmark_id=benchmark_id,
         data_status=DataStatus.UNAVAILABLE,
+        is_curve_proxy=bool(is_curve_proxy),
         cv_mode=cfg.cv_mode,
         purge_gap=eff_purge,
         embargo_pct=float(cfg.embargo_pct),
@@ -137,12 +149,14 @@ def _assert_fold_purge(
 
 
 def _local_scale_from_row(row: pd.Series) -> float:
-    """Resolve strictly positive trailing volatility scale from a PIT feature row."""
+    """Resolve strictly positive causal HAR-RV (with RV fallback) volatility scale."""
+    fallback = _FALLBACK_SCALE
     for col in ("realized_vol_20d", "realized_vol_5d"):
         val = float(row.get(col, np.nan))
         if np.isfinite(val) and val > 0.0:
-            return max(val, 1e-4)
-    return _FALLBACK_SCALE
+            fallback = max(val, 1e-4)
+            break
+    return compute_har_rv_scale(row, fallback_scale=fallback)
 
 
 def _is_turn_row(row: pd.Series) -> bool:
@@ -166,10 +180,12 @@ def _fit_stage1_stage2(
     anc.fit(X_tr, y_tr)
     anc_tr = anc.predict_batch(X_tr)
     res_target = pd.Series(y_tr.to_numpy(dtype=np.float64) - anc_tr, index=X_tr.index, dtype=float)
+    mp = dict(cfg.model_params)
+    mp.setdefault("lead_lag_screen", cfg.lead_lag_screen)
     res = MicrostructureResidualPredictor(
         benchmark_id,
         model_family=cfg.model_family,
-        **cfg.model_params,
+        **mp,
     )
     res.fit(X_tr, res_target)
     return anc, res
@@ -340,36 +356,28 @@ def _compute_fold_metric(
 
 
 def _aggregate_summary(
-    benchmark_id: BenchmarkId,
-    cfg: BacktestConfig,
-    eff_purge: int,
-    eff_cost_bps: float,
-    res_df: pd.DataFrame,
-    fold_metrics: List[Dict[str, Any]],
+    benchmark_id: BenchmarkId, cfg: BacktestConfig, eff_purge: int, eff_cost_bps: float,
+    res_df: pd.DataFrame, fold_metrics: List[Dict[str, Any]], *, is_curve_proxy: bool = False,
 ) -> BacktestSummaryMetrics:
     """Compute aggregate OOS accuracy, conformal, and net-PnL summary KPIs."""
     n = len(res_df)
     err = res_df["error_bps"].to_numpy(dtype=np.float64)
     rw_err = res_df["rw_error_bps"].to_numpy(dtype=np.float64)
-    rmse = float(np.sqrt(np.mean(err ** 2)))
-    rmse_rw = float(np.sqrt(np.mean(rw_err ** 2)))
+    rmse, rmse_rw = float(np.sqrt(np.mean(err ** 2))), float(np.sqrt(np.mean(rw_err ** 2)))
     mae = float(np.mean(res_df["abs_error_bps"]))
     y_true = res_df["actual_fixing"].to_numpy(dtype=np.float64)
-    lo90 = res_df["ci_90_lower"].to_numpy(dtype=np.float64)
-    hi90 = res_df["ci_90_upper"].to_numpy(dtype=np.float64)
+    lo90, hi90 = res_df["ci_90_lower"].to_numpy(dtype=np.float64), res_df["ci_90_upper"].to_numpy(dtype=np.float64)
     net_arr = res_df["net_pnl_bps"].to_numpy(dtype=np.float64)
-    gross_pnl = float(res_df["gross_pnl_bps"].sum())
-    net_pnl = float(np.sum(net_arr))
+    gross_pnl, net_pnl = float(res_df["gross_pnl_bps"].sum()), float(np.sum(net_arr))
     std_pnl = float(np.std(net_arr, ddof=1)) if n >= 2 else 0.0
     sharpe = float((np.mean(net_arr) / std_pnl) * np.sqrt(252.0)) if std_pnl > 1e-12 else 0.0
     cum_pnl = np.cumsum(net_arr)
     peak = np.maximum(0.0, np.maximum.accumulate(cum_pnl))
     n_trades = int((res_df["position"] != 0).sum())
-    me_mask = res_df["is_month_end"].astype(bool)
-    qe_mask = res_df["is_quarter_end"].astype(bool)
+    me_mask, qe_mask = res_df["is_month_end"].astype(bool), res_df["is_quarter_end"].astype(bool)
     return BacktestSummaryMetrics(
-        benchmark_id=benchmark_id, data_status=DataStatus.VALID, cv_mode=cfg.cv_mode,
-        purge_gap=eff_purge, embargo_pct=float(cfg.embargo_pct), n_observations=n,
+        benchmark_id=benchmark_id, data_status=DataStatus.VALID, is_curve_proxy=bool(is_curve_proxy),
+        cv_mode=cfg.cv_mode, purge_gap=eff_purge, embargo_pct=float(cfg.embargo_pct), n_observations=n,
         rmse_bps=rmse, rmse_rw_bps=rmse_rw,
         rmse_skill_vs_rw=float(1.0 - rmse / rmse_rw) if rmse_rw > 1e-12 else 0.0,
         mae_bps=mae, mae_rw_bps=float(np.mean(np.abs(rw_err))),
@@ -460,6 +468,7 @@ class FixingBacktester:
         eff_cost_bps = float(cfg.cost_bps if cfg.cost_bps is not None else spec.default_spread_cost_bps)
         if df is None or df.empty:
             return _unavailable_summary(benchmark_id, cfg, eff_purge, eff_cost_bps), pd.DataFrame()
+        is_proxy = bool(df.attrs.get("is_curve_proxy", False))
 
         X_pit, y_fixing, prior_fixing = build_pit_feature_matrix(df, benchmark_id)
         finite_y = y_fixing.notna() & np.isfinite(y_fixing.to_numpy(dtype=np.float64))
@@ -472,10 +481,10 @@ class FixingBacktester:
             splits = splitter.split(len(X_pit))
         except ValueError as exc:
             logger.warning("Insufficient samples (%d) for %s purged CV: %s", len(X_pit), benchmark_id.value, exc)
-            return _unavailable_summary(benchmark_id, cfg, eff_purge, eff_cost_bps), pd.DataFrame()
+            return _unavailable_summary(benchmark_id, cfg, eff_purge, eff_cost_bps, is_curve_proxy=is_proxy), pd.DataFrame()
         if any(len(tr) < 3 or len(te) == 0 for tr, te in splits):
             logger.warning("Fold training window too short (<3 rows) for %s backtest.", benchmark_id.value)
-            return _unavailable_summary(benchmark_id, cfg, eff_purge, eff_cost_bps), pd.DataFrame()
+            return _unavailable_summary(benchmark_id, cfg, eff_purge, eff_cost_bps, is_curve_proxy=is_proxy), pd.DataFrame()
 
         embargo_n = splitter.embargo_size(len(X_pit))
         all_records: List[Dict[str, Any]] = []
@@ -489,7 +498,9 @@ class FixingBacktester:
             fold_metrics.append(f_met)
 
         res_df = pd.DataFrame(all_records).set_index("date").sort_index()
-        return _aggregate_summary(benchmark_id, cfg, eff_purge, eff_cost_bps, res_df, fold_metrics), res_df
+        return _aggregate_summary(
+            benchmark_id, cfg, eff_purge, eff_cost_bps, res_df, fold_metrics, is_curve_proxy=is_proxy
+        ), res_df
 
     def run_backtest(
         self,
@@ -504,7 +515,11 @@ class FixingBacktester:
         eff_purge = cfg.purge_gap if cfg.purge_gap is not None else spec.default_purge_gap
         eff_cost_bps = float(cfg.cost_bps if cfg.cost_bps is not None else spec.default_spread_cost_bps)
         res = self.dao.load_historical_panel(
-            benchmark_id, start_date, end_date, policy=AccessPolicy.BACKTEST
+            benchmark_id,
+            start_date,
+            end_date,
+            policy=AccessPolicy.BACKTEST,
+            allow_curve_proxy=cfg.allow_curve_proxy,
         )
         if res.status == DataStatus.UNAVAILABLE or res.data is None or res.data.empty:
             return _unavailable_summary(benchmark_id, cfg, eff_purge, eff_cost_bps), pd.DataFrame()

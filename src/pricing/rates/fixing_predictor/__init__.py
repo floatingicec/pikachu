@@ -17,8 +17,13 @@ from src.pricing.rates.fixing_predictor.types import (
     GateStatus,
     PromotionDecision,
     PredictionResult,
+    IntradayUpdateResult,
+    LeadLagLeaderSummary,
 )
-from src.pricing.rates.fixing_predictor.types import LeadLagLeaderSummary
+from src.pricing.rates.fixing_predictor.intraday import (
+    INTRADAY_TICKER_MAP,
+    fetch_live_intraday_delta,
+)
 from src.pricing.rates.fixing_predictor.lead_lag_screener import (
     CROSS_MARKET_CANDIDATE_COLS,
     LeadLagScreenResult,
@@ -44,6 +49,7 @@ from src.pricing.rates.fixing_predictor.stage2_residual import (
 from src.pricing.rates.fixing_predictor.stage3_bayesian import (
     AdaptiveConformalCalibrator,
     BayesianIntradayFilter,
+    compute_har_rv_scale,
 )
 from src.pricing.rates.fixing_predictor.predictor import (
     RealTimeFixingPredictor,
@@ -99,7 +105,10 @@ __all__ = [
     "GateStatus",
     "PromotionDecision",
     "PredictionResult",
+    "IntradayUpdateResult",
     "LeadLagLeaderSummary",
+    "INTRADAY_TICKER_MAP",
+    "fetch_live_intraday_delta",
     "CROSS_MARKET_CANDIDATE_COLS",
     "LeadLagScreenResult",
     "screen_cross_market_leaders",
@@ -116,6 +125,7 @@ __all__ = [
     "MicrostructureResidualPredictor",
     "AdaptiveConformalCalibrator",
     "BayesianIntradayFilter",
+    "compute_har_rv_scale",
     "RealTimeFixingPredictor",
     "load_calibrated_config",
     "BacktestConfig",
