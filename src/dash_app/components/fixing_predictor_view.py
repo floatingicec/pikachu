@@ -8,6 +8,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import logging
+import math
 import tempfile
 import uuid
 from pathlib import Path
@@ -45,6 +46,7 @@ from src.pricing.rates.fixing_predictor.robustness import (
 from src.pricing.rates.fixing_predictor.types import BENCHMARK_SPECS, BenchmarkId
 
 logger = logging.getLogger(__name__)
+_PROXY_BANNER = "DEGRADED / RESEARCH ONLY — PROMOTION BLOCKED"
 
 _REGISTERED_APP_IDS: set[int] = set()
 _JOB_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="fp-opt")
@@ -118,6 +120,109 @@ def build_data_status_badge(status: str, source: str = "", extra: str = "") -> d
     if extra:
         parts.append(extra)
     return dbc.Badge(" | ".join(parts), color=color, className="me-2 p-2")
+
+
+def build_proxy_warning_badge(is_active: bool) -> Any:
+    """Render bright research-only warning banner whenever curve proxy mode is active."""
+    if not is_active:
+        return html.Div()
+    return dbc.Alert(_PROXY_BANNER, color="warning", className="py-1 px-2 mb-2 fw-bold")
+
+
+def build_intraday_status_pill(live_payload: Optional[Dict[str, Any]]) -> dbc.Badge:
+    """Render live Bloomberg bdp pass-through pill (LIVE BDP vs PRE-FIX BASELINE)."""
+    notes = (
+        live_payload.get("microstructure_notes")
+        if isinstance(live_payload, dict) and isinstance(live_payload.get("microstructure_notes"), dict)
+        else (live_payload if isinstance(live_payload, dict) else {})
+    )
+    if bool(notes.get("intraday_live")):
+        bps = float(notes.get("intraday_applied_bps", 0.0) or 0.0)
+        capped = bool(notes.get("intraday_was_capped", False))
+        suffix = " CAP" if capped else ""
+        return dbc.Badge(
+            f"LIVE BDP ({bps:+.1f} bps{suffix})",
+            color="warning" if capped else "success",
+            className="me-2 p-2",
+        )
+    return dbc.Badge("PRE-FIX BASELINE (BBG OFFLINE)", color="secondary", className="me-2 p-2")
+
+
+def build_fwd30_window_strip(notes_or_payload: Optional[Dict[str, Any]]) -> html.Div:
+    """Render compact HIBOR_1M [T, T+30d] turn & FOMC roll window strip."""
+    notes = (
+        notes_or_payload.get("microstructure_notes")
+        if isinstance(notes_or_payload, dict) and isinstance(notes_or_payload.get("microstructure_notes"), dict)
+        else (notes_or_payload if isinstance(notes_or_payload, dict) else {})
+    )
+    keys = ("fwd30_turn_count", "fwd30_turn_prior_bps_sum", "fwd30_turn_roll_delta_bps", "fwd30_fomc_count")
+    if not any(k in notes for k in keys):
+        return html.Div(
+            dbc.Alert(
+                "30d Forward Window [T, T+30d]: Click 'Refresh Live Forecast' for turn & FOMC roll metrics.",
+                color="dark",
+                className="py-1 px-2 mb-2 small text-muted",
+            )
+        )
+    t_cnt = float(notes.get("fwd30_turn_count", 0.0) or 0.0)
+    p_sum = float(notes.get("fwd30_turn_prior_bps_sum", 0.0) or 0.0)
+    r_del = float(notes.get("fwd30_turn_roll_delta_bps", 0.0) or 0.0)
+    f_cnt = float(notes.get("fwd30_fomc_count", 0.0) or 0.0)
+    badges = [
+        dbc.Badge(f"Turns [T,T+30d]: {t_cnt:.0f}", color="info", className="me-2 p-2"),
+        dbc.Badge(f"Stripped Turn Sum: {p_sum:+.1f} bps", color="primary", className="me-2 p-2"),
+        dbc.Badge(f"1d Roll Delta: {r_del:+.1f} bps", color="warning" if abs(r_del) > 0.05 else "secondary", className="me-2 p-2"),
+        dbc.Badge(f"FOMC [T,T+30d]: {f_cnt:.0f}", color="dark", className="border border-secondary p-2"),
+    ]
+    return html.Div(badges, className="d-flex flex-wrap align-items-center mb-2")
+
+
+def _fmt_opt_p(val: Any) -> str:
+    """Format optional p-value or FDR q-value cleanly with N/A fallback."""
+    if val is None:
+        return "N/A"
+    try:
+        fv = float(val)
+    except (TypeError, ValueError):
+        return "N/A"
+    return f"{fv:.4f}" if math.isfinite(fv) else "N/A"
+
+
+def _normalize_lead_lag_rows(lead_lag_stability: Optional[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], float]:
+    """Normalize LeadLag leaders payload supporting both dict (column->info) and list[dict]."""
+    if not isinstance(lead_lag_stability, dict):
+        return [], 0.60
+    thr = float(lead_lag_stability.get("survival_threshold", 0.60) or 0.60)
+    raw = lead_lag_stability.get("leaders")
+    if isinstance(raw, dict):
+        rows = [{**({"column": k} if "column" not in v else {}), **v} for k, v in raw.items() if isinstance(v, dict)]
+    elif isinstance(raw, list):
+        rows = [v for v in raw if isinstance(v, dict)]
+    else:
+        rows = []
+    rows.sort(key=lambda r: (not bool(r.get("survives_threshold")), -float(r.get("survival_rate", 0.0) or 0.0), str(r.get("column", ""))))
+    return rows, thr
+
+
+def build_lead_lag_table(lead_lag_stability: Optional[Dict[str, Any]]) -> html.Div:
+    """Render fold-local LeadLagEngine surviving leaders table with >=60% badges."""
+    rows_data, thr = _normalize_lead_lag_rows(lead_lag_stability)
+    if not rows_data:
+        return html.Div(dbc.Alert("LeadLag fold screen inactive or no cross-market leaders evaluated.", color="secondary", className="py-2 mb-0"))
+    header = html.Thead(html.Tr([html.Th("Leader"), html.Th("Fold Survival"), html.Th("Median Granger p"), html.Th("Median FDR q"), html.Th("Threshold")]))
+    body = []
+    for r in rows_data:
+        surv = bool(r.get("survives_threshold"))
+        rate = float(r.get("survival_rate", 0.0) or 0.0)
+        badge = dbc.Badge(f">= {thr:.0%}" if surv else f"< {thr:.0%}", color="success" if surv else "secondary")
+        body.append(html.Tr([
+            html.Td(str(r.get("column", ""))),
+            html.Td(f"{rate:.0%}"),
+            html.Td(_fmt_opt_p(r.get("median_granger_p"))),
+            html.Td(_fmt_opt_p(r.get("median_fdr_q"))),
+            html.Td(badge),
+        ]))
+    return html.Div(dbc.Table([header, html.Tbody(body)], bordered=True, color="dark", hover=True, size="sm"))
 
 
 def build_live_kpi_cards(live_payload: Optional[Dict[str, Any]]) -> html.Div:
@@ -194,17 +299,21 @@ def _p_val_badge(p_val: Any) -> Tuple[str, str]:
     return f"{pv:.4f}", status
 
 
-def build_gate_badges(opt_payload: Optional[Dict[str, Any]]) -> html.Div:
-    """Render all 8 promotion gate badges plus DM/HLN and Hansen SPA p-value badges."""
-    if not opt_payload or opt_payload.get("status") != "OK":
-        return html.Div(dbc.Alert("Run Walk-Forward Optimization to populate anti-overfitting gates.", color="secondary"))
+def _gate_badge_items(opt_payload: Dict[str, Any]) -> List[Tuple[str, str, str]]:
+    """Build label/value/status tuples for all v2 promotion gates and diagnostic p-values."""
     s = opt_payload.get("summary") or {}
     gates = (opt_payload.get("decision") or {}).get("gates") or {}
     plat = (opt_payload.get("sensitivity") or {}).get("skill_plateau") or {}
     rand_wf = opt_payload.get("randomized_wf") or {}
     dm_txt, dm_st = _p_val_badge((s.get("dm_vs_rw") or {}).get("p_value_one_sided"))
     spa_txt, spa_st = _p_val_badge((s.get("spa_vs_rw") or {}).get("p_value"))
-    items = [
+    di_gate = gates.get("data_integrity") or {}
+    di_val = str(di_gate.get("value") or ("CURVE_PROXY_RESEARCH_ONLY" if opt_payload.get("is_curve_proxy") else "CANONICAL"))
+    di_st = str(di_gate.get("status") or ("FAIL" if opt_payload.get("is_curve_proxy") else "PASS"))
+    chr_gate = gates.get("christoffersen_ind") or {}
+    chr_raw = chr_gate.get("value") if chr_gate.get("value") is not None else (s.get("christoffersen_90") or {}).get("p_value_ind")
+    return [
+        ("Data Integrity", di_val, di_st),
         ("Sample Size", str((gates.get("sample_size") or {}).get("value", s.get("n_observations", 0))), (gates.get("sample_size") or {}).get("status", "UNAVAILABLE")),
         ("RMSE Skill", f"{float(s.get('rmse_skill_vs_rw', 0.0)):.2%}", (gates.get("rmse_skill") or {}).get("status", "UNAVAILABLE")),
         ("DM/HLN p", dm_txt, dm_st),
@@ -213,9 +322,16 @@ def build_gate_badges(opt_payload: Optional[Dict[str, Any]]) -> html.Div:
         ("CSCV Loss PBO", f"{float((s.get('loss_pbo') or {}).get('pbo', 1.0)):.3f}", (gates.get("cscv_loss_pbo") or {}).get("status", "UNAVAILABLE")),
         ("DSR", f"{float((s.get('dsr') or {}).get('dsr', 0.0)):.3f}", (gates.get("trading_dsr") or {}).get("status", "UNAVAILABLE")),
         ("Kupiec / Christ.", f"{float((s.get('kupiec_90') or {}).get('p_value', 0.0)):.3f} / {float((s.get('christoffersen_90') or {}).get('p_value', 0.0)):.3f}", (gates.get("ci90_coverage") or {}).get("status", "UNAVAILABLE")),
+        ("Christoffersen Ind", _fmt_opt_p(chr_raw), str(chr_gate.get("status", "UNAVAILABLE"))),
         ("Plateau Score", f"{float(plat.get('plateau_score', 0.0)):.3f}", (gates.get("plateau_stability") or {}).get("status", "UNAVAILABLE")),
         ("Randomized WF %", f"{float(rand_wf.get('pct_beats_rw', 0.0)):.1%}", (gates.get("randomized_wf") or {}).get("status", "UNAVAILABLE")),
     ]
+
+
+def build_gate_badges(opt_payload: Optional[Dict[str, Any]]) -> html.Div:
+    """Render all promotion gate badges including data_integrity and christoffersen_ind."""
+    if not opt_payload or opt_payload.get("status") != "OK":
+        return html.Div(dbc.Alert("Run Walk-Forward Optimization to populate anti-overfitting gates.", color="secondary"))
     color_map = {"PASS": "success", "CAUTION": "warning", "FAIL": "danger"}
     cols = [
         dbc.Col(dbc.Card(dbc.CardBody([
@@ -223,7 +339,7 @@ def build_gate_badges(opt_payload: Optional[Dict[str, Any]]) -> html.Div:
             html.Strong(val, className="d-block my-1"),
             dbc.Badge(st, color=color_map.get(st, "secondary")),
         ]), color="dark", outline=True), md=3)
-        for lbl, val, st in items
+        for lbl, val, st in _gate_badge_items(opt_payload)
     ]
     return dbc.Row(cols, className="g-2")
 
@@ -293,7 +409,7 @@ def _render_slice_html_table(title: str, slices: Optional[Dict[str, Dict[str, An
         ])
         for lbl, m in slices.items()
     ]
-    return html.Div([html.H6(title, className="text-info mt-2"), dbc.Table([header, html.Tbody(rows)], bordered=True, dark=True, hover=True, size="sm")])
+    return html.Div([html.H6(title, className="text-info mt-2"), dbc.Table([header, html.Tbody(rows)], bordered=True, color="dark", hover=True, size="sm")])
 
 
 def build_regime_tables(stress_payload: Optional[Dict[str, Any]], friction_payload: Optional[Dict[str, Any]]) -> html.Div:
@@ -347,12 +463,21 @@ def _compact_fast_grid(benchmark_id: BenchmarkId) -> List[BacktestConfig]:
     ]
 
 
+def _is_panel_proxy(panel_res: Any) -> bool:
+    """Detect whether loaded DataResult represents an OIS front-pillar curve proxy."""
+    if panel_res.data is not None and bool(panel_res.data.attrs.get("is_curve_proxy", False)):
+        return True
+    return any(getattr(w, "code", "") == "CURVE_PROXY_RESEARCH_ONLY" for w in (panel_res.warnings or ()))
+
+
 def _package_job_output(
     b_id: BenchmarkId,
     panel_res: Any,
     wf_res: Any,
     sens_res: Dict[str, Any],
     robust_parts: Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any], Any],
+    *,
+    is_curve_proxy: bool = False,
 ) -> Dict[str, Any]:
     """Assemble strictly JSON-serializable dictionary from optimization and robustness results."""
     loss_boot, pnl_boot, stress_res, friction_res, rand_wf, decision = robust_parts
@@ -360,9 +485,11 @@ def _package_job_output(
         "status": "OK",
         "benchmark_id": b_id.value,
         "data_status": panel_res.status.value,
+        "is_curve_proxy": bool(is_curve_proxy),
         "source": str(panel_res.source),
         "warnings": [w.message for w in panel_res.warnings],
         "oos_series": _serialize_oos_series(wf_res),
+        "lead_lag_stability": wf_res.lead_lag_stability or {},
         "summary": {
             **wf_res.oos_summary.model_dump(),
             "dm_vs_rw": wf_res.dm_vs_rw, "cw_vs_rw": wf_res.cw_vs_rw, "spa_vs_rw": wf_res.spa_vs_rw,
@@ -385,24 +512,31 @@ def _package_job_output(
 
 
 def run_fixing_optimization_job(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Top-level picklable worker executing nested WF optimization and robustness audit."""
+    """Top-level worker executing nested WF optimization and robustness audit."""
     b_id = BenchmarkId(str(payload.get("benchmark_id", "HIBOR_ON")))
     cv_mode = str(payload.get("cv_mode", "expanding"))
     lookback = max(120, int(payload.get("lookback_days", 750)))
     cost_mult = max(0.0, float(payload.get("cost_multiplier", 1.0)))
     fast = bool(payload.get("fast", False))
+    allow_proxy = bool(payload.get("allow_curve_proxy", False))
+    ll_screen = bool(payload.get("lead_lag_screen", False))
     end_d = dt.date.today()
-    panel_res = UnifiedFixingDAO().load_historical_panel(b_id, end_d - dt.timedelta(days=lookback), end_d, policy=AccessPolicy.BACKTEST)
+    panel_res = UnifiedFixingDAO().load_historical_panel(
+        b_id, end_d - dt.timedelta(days=lookback), end_d,
+        policy=AccessPolicy.BACKTEST, allow_curve_proxy=allow_proxy,
+    )
     if panel_res.status == DataStatus.UNAVAILABLE or panel_res.data is None or len(panel_res.data) < 40:
         warns = [w.message for w in panel_res.warnings] if panel_res.warnings else ["Insufficient history."]
         return _to_json_safe({"status": "UNAVAILABLE", "benchmark_id": b_id.value, "data_status": "UNAVAILABLE", "warnings": warns})
 
+    is_proxy = _is_panel_proxy(panel_res)
     spec = BENCHMARK_SPECS[b_id]
     eff_cost_bps = float(spec.default_spread_cost_bps) * cost_mult
     cands = _compact_fast_grid(b_id) if fast else None
     wf_res = run_nested_walk_forward_optimization(
         panel_res.data, b_id, outer_splits=3 if fast else 5, inner_splits=2 if fast else 3,
         cv_mode=cv_mode, candidate_configs=cands, cost_bps=eff_cost_bps,
+        lead_lag_screen=ll_screen, is_curve_proxy=is_proxy,
     )
     if wf_res.data_status == DataStatus.UNAVAILABLE or wf_res.oos_summary is None:
         return _to_json_safe({"status": "UNAVAILABLE", "benchmark_id": b_id.value, "data_status": "UNAVAILABLE", "warnings": wf_res.warnings})
@@ -419,25 +553,31 @@ def run_fixing_optimization_job(payload: Dict[str, Any]) -> Dict[str, Any]:
     sweep_base = max(eff_cost_bps, 1e-6) if cost_mult > 0 else float(spec.default_spread_cost_bps)
     friction_res = run_friction_stress_sweep(det, sweep_base, n_trials=wf_res.total_trading_trials)
     rand_wf = run_multiple_randomized_backtests({b_id: panel_res.data}, {b_id: rec_cfg}, n_draws=12 if fast else 40)
-    decision = evaluate_promotion_gates(wf_res, sens_res, loss_boot, stress_res, rand_wf_res=rand_wf)
-    return _package_job_output(b_id, panel_res, wf_res, sens_res, (loss_boot, pnl_boot, stress_res, friction_res, rand_wf, decision))
+    decision = evaluate_promotion_gates(wf_res, sens_res, loss_boot, stress_res, rand_wf_res=rand_wf, is_curve_proxy=is_proxy)
+    return _package_job_output(b_id, panel_res, wf_res, sens_res, (loss_boot, pnl_boot, stress_res, friction_res, rand_wf, decision), is_curve_proxy=is_proxy)
 
 
 def _build_control_bar() -> dbc.Card:
-    """Build top controls card with benchmark, CV mode, lookback, cost mult, and actions."""
+    """Build top controls card with benchmark, CV mode, lookback, cost mult, v2 switches, and actions."""
     b_opts = [{"label": f"{b.value} ({BENCHMARK_SPECS[b].currency})", "value": b.value} for b in BenchmarkId]
     cv_opts = [{"label": m.capitalize(), "value": m} for m in ("expanding", "rolling", "kfold")]
-    return dbc.Card(dbc.CardBody([dbc.Row([
-        dbc.Col([html.Label("Benchmark", className="small text-muted"), dcc.Dropdown(id="fp-benchmark-select", options=b_opts, value="HIBOR_ON", clearable=False, className="text-dark")], md=2),
-        dbc.Col([html.Label("CV Mode", className="small text-muted"), dcc.Dropdown(id="fp-cv-mode-select", options=cv_opts, value="expanding", clearable=False, className="text-dark")], md=2),
-        dbc.Col([html.Label("Lookback Days", className="small text-muted"), dbc.Input(id="fp-lookback-input", type="number", value=750, min=120, max=3000, step=30)], md=2),
-        dbc.Col([html.Label("Cost Multiplier", className="small text-muted"), dbc.Input(id="fp-cost-mult-input", type="number", value=1.0, min=0.0, max=5.0, step=0.5)], md=2),
-        dbc.Col([html.Label("Actions", className="small text-muted d-block"), dbc.ButtonGroup([
-            dbc.Button("Refresh Live Forecast", id="fp-refresh-live-btn", color="info", size="sm"),
-            dbc.Button("Run Walk-Forward Optimization", id="fp-run-opt-btn", color="primary", size="sm"),
-            dbc.Button("Export HTML5 Tearsheet", id="fp-export-html-btn", color="secondary", size="sm"),
-        ])], md=4),
-    ], className="g-2 align-items-end")]), color="dark", outline=True, className="mb-3")
+    return dbc.Card(dbc.CardBody([
+        dbc.Row([
+            dbc.Col([html.Label("Benchmark", className="small text-muted"), dcc.Dropdown(id="fp-benchmark-select", options=b_opts, value="HIBOR_ON", clearable=False, className="text-dark")], md=2),
+            dbc.Col([html.Label("CV Mode", className="small text-muted"), dcc.Dropdown(id="fp-cv-mode-select", options=cv_opts, value="expanding", clearable=False, className="text-dark")], md=2),
+            dbc.Col([html.Label("Lookback Days", className="small text-muted"), dbc.Input(id="fp-lookback-input", type="number", value=750, min=120, max=3000, step=30)], md=2),
+            dbc.Col([html.Label("Cost Multiplier", className="small text-muted"), dbc.Input(id="fp-cost-mult-input", type="number", value=1.0, min=0.0, max=5.0, step=0.5)], md=2),
+            dbc.Col([html.Label("Actions", className="small text-muted d-block"), dbc.ButtonGroup([
+                dbc.Button("Refresh Live Forecast", id="fp-refresh-live-btn", color="info", size="sm"),
+                dbc.Button("Run Walk-Forward Optimization", id="fp-run-opt-btn", color="primary", size="sm"),
+                dbc.Button("Export HTML5 Tearsheet", id="fp-export-html-btn", color="secondary", size="sm"),
+            ])], md=4),
+        ], className="g-2 align-items-end"),
+        dbc.Row([
+            dbc.Col(dbc.Switch(id="fp-lead-lag-toggle", label="LeadLag Fold Screen", value=True, className="text-info small"), md=3),
+            dbc.Col(dbc.Switch(id="fp-curve-proxy-toggle", label="Curve Proxy (Research Only)", value=False, className="text-warning small"), md=4),
+        ], className="g-2 mt-2"),
+    ]), color="dark", outline=True, className="mb-3")
 
 
 def _empty_fig_dict(title: str, height: int = 340) -> Dict[str, Any]:
@@ -462,20 +602,29 @@ def render_fixing_predictor_tab() -> html.Div:
         dcc.Store(id="fp-job-store", storage_type="session"),
         dcc.Interval(id="fp-job-poll", interval=1500, disabled=True),
         dcc.Download(id="fp-download-html"),
-        html.Div([build_data_status_badge("READY", "Zero-Mock PIT")], id="fp-data-status-badge", className="mb-2"),
+        html.Div([
+            build_data_status_badge("READY", "Zero-Mock PIT"),
+            html.Span(build_intraday_status_pill(None), id="fp-intraday-status-pill"),
+        ], id="fp-data-status-badge", className="mb-2"),
+        html.Div(id="fp-proxy-warning-banner"),
         html.Div(id="fp-status-alert"),
         _build_control_bar(),
-        html.Div(build_live_kpi_cards(None), id="fp-live-kpis"),
+        html.Div([
+            build_live_kpi_cards(None),
+            html.Div(build_fwd30_window_strip(None), id="fp-fwd30-window-strip"),
+        ], id="fp-live-kpis"),
         dbc.Row([dbc.Col(dcc.Graph(id="fp-waterfall-chart", figure=_empty_fig_dict("Microstructure Waterfall Attribution", 310)), md=5), dbc.Col(dcc.Graph(id="fp-oos-chart", figure=_empty_fig_dict("Walk-Forward OOS Forecast vs. Random Walk", 380)), md=7)], className="mb-3"),
         html.H6("Anti-Overfitting & Promotion Gates", className="text-info mb-2"),
         html.Div(build_gate_badges(None), id="fp-gates-container", className="mb-3"),
+        html.H6("Fold-Local Cross-Market LeadLag Surviving Leaders", className="text-info mb-2"),
+        html.Div(build_lead_lag_table(None), id="fp-lead-lag-table", className="mb-3"),
         dbc.Row([dbc.Col(dcc.Graph(id="fp-sensitivity-heatmap", figure=_empty_fig_dict("2D Parameter Plateau Sensitivity", 340)), md=6), dbc.Col(dcc.Graph(id="fp-bootstrap-hist", figure=_empty_fig_dict("Block Bootstrap RMSE Diff Distribution", 340)), md=6)], className="mb-3"),
         dbc.Row([dbc.Col(html.Div(build_regime_tables(None, None), id="fp-regime-tables"), md=6), dbc.Col(dcc.Graph(id="fp-friction-chart", figure=_empty_fig_dict("Execution Friction Curve (0x-5x)", 320)), md=6)]),
     ])
 
 
 def _register_live_callback(dash_app: Any) -> None:
-    """Register live forecast refresh callback."""
+    """Register live forecast refresh callback with intraday bdp pill and 30d window strip."""
     @dash_app.callback(
         [Output("fp-live-kpis", "children"), Output("fp-waterfall-chart", "figure"), Output("fp-data-status-badge", "children"), Output("fp-status-alert", "children")],
         [Input("fp-refresh-live-btn", "n_clicks"), Input("fp-benchmark-select", "value")],
@@ -486,29 +635,61 @@ def _register_live_callback(dash_app: Any) -> None:
         b_id = BenchmarkId(bench_val or "HIBOR_ON")
         now = dt.datetime.now()
         predictor = RealTimeFixingPredictor()
-        pred = predictor.predict(b_id, now, auto_fit=True)
+        pred = predictor.predict(b_id, now, auto_fit=True, include_intraday_live=True)
         payload = _to_json_safe(pred.model_dump())
         prior_raw = (payload.get("microstructure_notes") or {}).get("prior_fixing")
         payload["prior_fixing"] = float(prior_raw) if prior_raw is not None else float(payload.get("anchor_rate", 0.0))
         status_str = pred.data_status.value
-        badge = build_data_status_badge(status_str, pred.data_source.value, pred.model_version)
+        badges = [
+            build_data_status_badge(status_str, pred.data_source.value, pred.model_version),
+            html.Span(build_intraday_status_pill(payload), id="fp-intraday-status-pill"),
+        ]
+        kpis = html.Div([
+            build_live_kpi_cards(payload),
+            html.Div(build_fwd30_window_strip(payload), id="fp-fwd30-window-strip"),
+        ])
         alert = build_unavailable_alert(status_str, pred.warnings) if pred.data_status != DataStatus.VALID else html.Div()
-        return build_live_kpi_cards(payload), build_waterfall_figure(payload), badge, alert
+        return kpis, build_waterfall_figure(payload), badges, alert
 
 
-def _register_async_opt_callbacks(dash_app: Any) -> None:
-    """Register async job launch and polling callbacks."""
+def _register_proxy_toggle_callback(dash_app: Any) -> None:
+    """Register instant warning badge toggle for Research-Only Curve Proxy switch."""
+    @dash_app.callback(
+        Output("fp-proxy-warning-banner", "children"),
+        Input("fp-curve-proxy-toggle", "value"),
+        prevent_initial_call=True,
+    )
+    def _toggle_proxy_banner(allow_proxy: bool):
+        return build_proxy_warning_badge(bool(allow_proxy))
+
+
+def _register_launch_opt_callback(dash_app: Any) -> None:
+    """Register async optimization job launch callback."""
     @dash_app.callback(
         [Output("fp-job-store", "data"), Output("fp-job-poll", "disabled"), Output("fp-status-alert", "children", allow_duplicate=True)],
         Input("fp-run-opt-btn", "n_clicks"),
-        [State("fp-benchmark-select", "value"), State("fp-cv-mode-select", "value"), State("fp-lookback-input", "value"), State("fp-cost-mult-input", "value")],
+        [
+            State("fp-benchmark-select", "value"),
+            State("fp-cv-mode-select", "value"),
+            State("fp-lookback-input", "value"),
+            State("fp-cost-mult-input", "value"),
+            State("fp-curve-proxy-toggle", "value"),
+            State("fp-lead-lag-toggle", "value"),
+        ],
         prevent_initial_call=True,
     )
-    def _launch_opt_job(n_clicks: int, bench_val: str, cv_mode: str, lookback: int, cost_mult: float):
+    def _launch_opt_job(
+        n_clicks: int, bench_val: str, cv_mode: str, lookback: int,
+        cost_mult: float, allow_proxy: bool, ll_screen: bool,
+    ):
         if not n_clicks:
             return no_update, no_update, no_update
         job_id = str(uuid.uuid4())
-        req = {"benchmark_id": bench_val or "HIBOR_ON", "cv_mode": cv_mode or "expanding", "lookback_days": lookback or 750, "cost_multiplier": cost_mult if cost_mult is not None else 1.0, "fast": False}
+        req = {
+            "benchmark_id": bench_val or "HIBOR_ON", "cv_mode": cv_mode or "expanding",
+            "lookback_days": lookback or 750, "cost_multiplier": cost_mult if cost_mult is not None else 1.0,
+            "fast": False, "allow_curve_proxy": bool(allow_proxy), "lead_lag_screen": bool(ll_screen),
+        }
         _put_job_state(job_id, {"status": "RUNNING"})
 
         def _worker(jid: str, arg: Dict[str, Any]) -> None:
@@ -521,6 +702,9 @@ def _register_async_opt_callbacks(dash_app: Any) -> None:
         _JOB_POOL.submit(_worker, job_id, req)
         return {"job_id": job_id, "status": "RUNNING"}, False, dbc.Alert(f"Running walk-forward optimization ({req['benchmark_id']})...", color="info", className="py-2 mb-2")
 
+
+def _register_poll_opt_callback(dash_app: Any) -> None:
+    """Register async optimization job polling callback."""
     @dash_app.callback(
         [Output("fp-results-store", "data"), Output("fp-job-store", "data", allow_duplicate=True), Output("fp-job-poll", "disabled", allow_duplicate=True)],
         Input("fp-job-poll", "n_intervals"),
@@ -550,22 +734,35 @@ def _build_tearsheet_detail_df(oos: Dict[str, Any]) -> pd.DataFrame:
     return pd.DataFrame(cols)
 
 
-def _register_render_and_export_callbacks(dash_app: Any) -> None:
-    """Register results rendering and HTML5 tearsheet download callbacks."""
+def _register_render_results_callback(dash_app: Any) -> None:
+    """Register optimization results rendering callback."""
     @dash_app.callback(
-        [Output("fp-oos-chart", "figure"), Output("fp-gates-container", "children"), Output("fp-sensitivity-heatmap", "figure"), Output("fp-bootstrap-hist", "figure"), Output("fp-regime-tables", "children"), Output("fp-friction-chart", "figure"), Output("fp-status-alert", "children", allow_duplicate=True)],
+        [
+            Output("fp-oos-chart", "figure"), Output("fp-gates-container", "children"),
+            Output("fp-lead-lag-table", "children"), Output("fp-sensitivity-heatmap", "figure"),
+            Output("fp-bootstrap-hist", "figure"), Output("fp-regime-tables", "children"),
+            Output("fp-friction-chart", "figure"), Output("fp-status-alert", "children", allow_duplicate=True),
+        ],
         Input("fp-results-store", "data"),
         prevent_initial_call=True,
     )
     def _render_opt_results(res_data: Optional[Dict[str, Any]]):
         if not res_data:
-            return no_update, no_update, no_update, no_update, no_update, no_update, no_update
+            return (no_update,) * 8
         if res_data.get("status") != "OK":
             alert = build_unavailable_alert(str(res_data.get("data_status", "UNAVAILABLE")), res_data.get("warnings"))
-            return build_oos_walkforward_figure(None), build_gate_badges(None), build_sensitivity_heatmap_figure(None), build_bootstrap_histogram_figure(None), build_regime_tables(None, None), build_friction_curve_figure(None), alert
-        alert = html.Div() if res_data.get("data_status") == "VALID" else build_unavailable_alert(str(res_data.get("data_status")), res_data.get("warnings"))
-        return build_oos_walkforward_figure(res_data.get("oos_series")), build_gate_badges(res_data), build_sensitivity_heatmap_figure(res_data.get("sensitivity")), build_bootstrap_histogram_figure(res_data.get("loss_bootstrap")), build_regime_tables(res_data.get("stress"), res_data.get("friction")), build_friction_curve_figure(res_data.get("friction")), alert
+            return build_oos_walkforward_figure(None), build_gate_badges(None), build_lead_lag_table(None), build_sensitivity_heatmap_figure(None), build_bootstrap_histogram_figure(None), build_regime_tables(None, None), build_friction_curve_figure(None), alert
+        alerts = []
+        if res_data.get("is_curve_proxy"):
+            alerts.append(build_proxy_warning_badge(True))
+        if res_data.get("data_status") != "VALID":
+            alerts.append(build_unavailable_alert(str(res_data.get("data_status")), res_data.get("warnings")))
+        alert = html.Div(alerts) if alerts else html.Div()
+        return build_oos_walkforward_figure(res_data.get("oos_series")), build_gate_badges(res_data), build_lead_lag_table(res_data.get("lead_lag_stability")), build_sensitivity_heatmap_figure(res_data.get("sensitivity")), build_bootstrap_histogram_figure(res_data.get("loss_bootstrap")), build_regime_tables(res_data.get("stress"), res_data.get("friction")), build_friction_curve_figure(res_data.get("friction")), alert
 
+
+def _register_export_tearsheet_callback(dash_app: Any) -> None:
+    """Register HTML5 tearsheet download callback."""
     @dash_app.callback(
         [Output("fp-download-html", "data"), Output("fp-status-alert", "children", allow_duplicate=True)],
         Input("fp-export-html-btn", "n_clicks"),
@@ -589,6 +786,8 @@ def _register_render_and_export_callbacks(dash_app: Any) -> None:
             "summary": res_data.get("summary"),
             "detail_df": det_df,
             "decision": res_data.get("decision"),
+            "is_curve_proxy": bool(res_data.get("is_curve_proxy", False)),
+            "lead_lag_stability": res_data.get("lead_lag_stability") or {},
             "stress": res_data.get("stress") or {},
             "friction": res_data.get("friction") or {},
         }
@@ -604,8 +803,11 @@ def register_fixing_predictor_callbacks(dash_app: Any) -> None:
         return
     _REGISTERED_APP_IDS.add(app_key)
     _register_live_callback(dash_app)
-    _register_async_opt_callbacks(dash_app)
-    _register_render_and_export_callbacks(dash_app)
+    _register_proxy_toggle_callback(dash_app)
+    _register_launch_opt_callback(dash_app)
+    _register_poll_opt_callback(dash_app)
+    _register_render_results_callback(dash_app)
+    _register_export_tearsheet_callback(dash_app)
 
 
 try:

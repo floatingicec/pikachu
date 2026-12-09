@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -58,6 +59,17 @@ from src.pricing.rates.fixing_predictor.types import (
 )
 
 logger = logging.getLogger(__name__)
+_PROXY_BANNER = "DEGRADED / RESEARCH ONLY — PROMOTION BLOCKED"
+
+
+def _is_panel_curve_proxy(p_res: Any, panel_df: Optional[pd.DataFrame]) -> bool:
+    """Detect whether loaded panel derives from an OIS curve proxy."""
+    if panel_df is not None and bool(panel_df.attrs.get("is_curve_proxy", False)):
+        return True
+    for w in getattr(p_res, "warnings", ()) or ():
+        if getattr(w, "code", "") == "CURVE_PROXY_RESEARCH_ONLY" or "CURVE_PROXY" in str(getattr(w, "message", w)):
+            return True
+    return False
 
 
 def _format_ascii_table(headers: List[str], rows: List[List[str]]) -> str:
@@ -104,6 +116,8 @@ def _evaluate_robustness_bundle(
     panel_df: pd.DataFrame,
     wf_res: NestedWFResult,
     fast: bool,
+    *,
+    is_curve_proxy: bool = False,
 ) -> Dict[str, Any]:
     """Compute sensitivity, bootstraps, stress, friction, own-config rand WF & gates."""
     rec_cfg = wf_res.recommended_config or BacktestConfig()
@@ -123,10 +137,11 @@ def _evaluate_robustness_bundle(
         {b_id: panel_df}, {b_id: rec_cfg}, n_draws=12 if fast else 60
     )
     decision = evaluate_promotion_gates(
-        wf_res, sens_res, loss_boot, stress_res, rand_wf_res=rand_wf
+        wf_res, sens_res, loss_boot, stress_res, rand_wf_res=rand_wf, is_curve_proxy=is_curve_proxy,
     )
     return {
-        "status": DataStatus.VALID.value, "wf_res": wf_res, "sens_res": sens_res,
+        "status": DataStatus.VALID.value, "is_curve_proxy": bool(is_curve_proxy),
+        "wf_res": wf_res, "sens_res": sens_res,
         "loss_boot": loss_boot, "pnl_boot": pnl_boot, "stress_res": stress_res,
         "friction_res": friction_res, "rand_wf": rand_wf, "decision": decision, "rec_cfg": rec_cfg,
     }
@@ -140,6 +155,8 @@ def _run_benchmark_audit(
     outer_splits: int = 5,
     inner_splits: int = 3,
     fast: bool = False,
+    lead_lag_screen: bool = False,
+    is_curve_proxy: bool = False,
     warnings: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Run nested WF optimization, own-config randomized WF, and full audit for one benchmark."""
@@ -149,17 +166,20 @@ def _run_benchmark_audit(
             benchmark_id=b_id, approved=False, overall_status=GateStatus.UNAVAILABLE,
             gates={}, reasons=reasons,
         )
-        return {"status": DataStatus.UNAVAILABLE.value, "decision": decision}
+        return {"status": DataStatus.UNAVAILABLE.value, "is_curve_proxy": bool(is_curve_proxy), "decision": decision}
 
     cands = _build_fast_grid(b_id) if fast else None
     wf_res = run_nested_walk_forward_optimization(
         panel_df, b_id, outer_splits=outer_splits, inner_splits=inner_splits,
         cv_mode=cv_mode, candidate_configs=cands,
+        lead_lag_screen=lead_lag_screen, is_curve_proxy=is_curve_proxy,
     )
     if wf_res.data_status == DataStatus.UNAVAILABLE or wf_res.oos_summary is None:
-        decision = evaluate_promotion_gates(wf_res, None, None, None, rand_wf_res=None)
-        return {"status": DataStatus.UNAVAILABLE.value, "wf_res": wf_res, "decision": decision}
-    return _evaluate_robustness_bundle(b_id, panel_df, wf_res, fast)
+        decision = evaluate_promotion_gates(
+            wf_res, None, None, None, rand_wf_res=None, is_curve_proxy=is_curve_proxy
+        )
+        return {"status": DataStatus.UNAVAILABLE.value, "is_curve_proxy": bool(is_curve_proxy), "wf_res": wf_res, "decision": decision}
+    return _evaluate_robustness_bundle(b_id, panel_df, wf_res, fast, is_curve_proxy=is_curve_proxy)
 
 
 def _build_tearsheet_bundle(b_id: BenchmarkId, bundle: Dict[str, Any]) -> Dict[str, Any]:
@@ -171,6 +191,9 @@ def _build_tearsheet_bundle(b_id: BenchmarkId, bundle: Dict[str, Any]) -> Dict[s
         "summary": wf.oos_summary if wf is not None else None,
         "detail_df": wf.detail_df if wf is not None else pd.DataFrame(),
         "decision": bundle["decision"],
+        "wf_res": wf,
+        "is_curve_proxy": bool(bundle.get("is_curve_proxy", False)),
+        "lead_lag_stability": wf.lead_lag_stability if wf is not None else {},
         "stress": bundle.get("stress_res") or {},
         "friction": bundle.get("friction_res") or {},
     }
@@ -180,23 +203,38 @@ def _snapshot_metrics(wf_res: NestedWFResult, sens_res: Dict[str, Any]) -> Dict[
     """Extract compact JSON-safe metrics snapshot for artifact store persistence."""
     s = wf_res.oos_summary
     plat = (sens_res or {}).get("skill_plateau", {})
+    chr_p = (wf_res.christoffersen_90 or {}).get("p_value_ind")
+    chr_val = round(float(chr_p), 6) if (chr_p is not None and math.isfinite(float(chr_p))) else None
     return {
         "n_oos_observations": int(wf_res.n_oos_observations),
+        "is_curve_proxy": bool(wf_res.is_curve_proxy),
         "rmse_bps": round(float(s.rmse_bps), 4) if s else 0.0,
         "rmse_rw_bps": round(float(s.rmse_rw_bps), 4) if s else 0.0,
         "rmse_skill_vs_rw": round(float(wf_res.oos_skill_vs_rw), 6),
         "mae_bps": round(float(s.mae_bps), 4) if s else 0.0,
         "coverage_90_pct": round(float(s.coverage_90_pct), 2) if s else 0.0,
+        "christoffersen_p_ind": chr_val,
         "winkler_90_bps": round(float(wf_res.winkler_90_bps), 4),
         "cw_p_value": round(float((wf_res.cw_vs_rw or {}).get("p_value_one_sided", 1.0)), 6),
+        "spa_p_value": round(float((wf_res.spa_vs_rw or {}).get("p_value", 1.0)), 6),
         "cscv_loss_pbo": round(float((wf_res.loss_pbo or {}).get("pbo", 1.0)), 6),
         "plateau_score": round(float(plat.get("plateau_score", 0.0)), 4),
     }
 
 
+def _format_intraday_status(notes: Dict[str, Any]) -> str:
+    """Format concise live Bloomberg bdp pass-through status string."""
+    if bool(notes.get("intraday_live")):
+        bps = float(notes.get("intraday_applied_bps", 0.0))
+        cap = " CAP" if bool(notes.get("intraday_was_capped")) else ""
+        return f"LIVE ({bps:+.2f} bps{cap})"
+    return "OFFLINE (0.00 bps)"
+
+
 def _render_live_row(b_str: str, res: Dict[str, Any]) -> List[str]:
     """Format one row of the live prediction ASCII table."""
     spec = BENCHMARK_SPECS[BenchmarkId(b_str)]
+    notes = res.get("microstructure_notes") or {}
     status = str(res.get("data_status", "UNAVAILABLE"))
     if hasattr(res.get("data_status"), "value"):
         status = res["data_status"].value
@@ -211,6 +249,7 @@ def _render_live_row(b_str: str, res: Dict[str, Any]) -> List[str]:
         f"{res['predicted_fixing']:.4f}%",
         f"{res['anchor_rate']:.4f}%",
         f"{res['ml_spread_adjustment']*100:+.2f} bps",
+        _format_intraday_status(notes),
         f"{res['vwap_observed']:.4f}%" if res.get("vwap_observed") is not None else "N/A",
         f"{res['vwap_weight']*100:.1f}%",
         ci80,
@@ -222,22 +261,36 @@ def _render_live_row(b_str: str, res: Dict[str, Any]) -> List[str]:
 
 
 def _echo_live_waterfall(b_str: str, res: Dict[str, Any]) -> None:
-    """Print Stage 1-3 waterfall attribution summary for a valid live forecast."""
+    """Print Stage 1-3 waterfall, intraday bdp status, and HIBOR_1M 30d window summary."""
     notes = res.get("microstructure_notes") or {}
+    intraday_txt = _format_intraday_status(notes)
     click.echo(
         f"  [{b_str}] Waterfall: Anchor={res['anchor_rate']:.4f}% "
         f"(Policy={notes.get('policy_contribution', 0.0):.4f}%, "
         f"SOFR={notes.get('sofr_contribution', 0.0):.4f}%, "
         f"CIP={notes.get('cip_contribution', 0.0):.4f}%) "
         f"-> Stage2 ML={res['ml_spread_adjustment']*100:+.2f} bps "
+        f"-> Intraday={intraday_txt} "
         f"-> VWAP Wt={res['vwap_weight']*100:.1f}% -> Forecast={res['predicted_fixing']:.4f}%"
     )
+    t_cnt = float(notes.get("fwd30_turn_count", 0.0) or 0.0)
+    p_sum = float(notes.get("fwd30_turn_prior_bps_sum", 0.0) or 0.0)
+    r_del = float(notes.get("fwd30_turn_roll_delta_bps", 0.0) or 0.0)
+    f_cnt = float(notes.get("fwd30_fomc_count", 0.0) or 0.0)
+    if b_str == BenchmarkId.HIBOR_1M.value or any(abs(v) > 1e-9 for v in (t_cnt, p_sum, r_del, f_cnt)):
+        click.echo(
+            f"  [{b_str}] Fwd30d [T,T+30d]: turns={t_cnt:.0f}, "
+            f"turn_prior_sum={p_sum:+.2f} bps, roll_delta={r_del:+.2f} bps, fomc={f_cnt:.0f}"
+        )
 
 
 def _echo_backtest_summary(summary: BacktestSummaryMetrics) -> None:
     """Print structured backtest KPI summary table."""
+    if summary.is_curve_proxy:
+        click.echo(f"\nWARNING [{summary.benchmark_id.value}]: {_PROXY_BANNER}")
     rows = [
         ["Benchmark", f"{summary.benchmark_id.value} ({summary.cv_mode}, purge={summary.purge_gap})"],
+        ["Data Integrity", _PROXY_BANNER if summary.is_curve_proxy else "CANONICAL"],
         ["Sample Size", f"{summary.n_observations} days (trades={summary.n_trades})"],
         ["RMSE", f"{summary.rmse_bps:.2f} bps"],
         ["MAE", f"{summary.mae_bps:.2f} bps"],
@@ -262,20 +315,28 @@ def _echo_backtest_summary(summary: BacktestSummaryMetrics) -> None:
 def _echo_optimize_bundle(b_id: BenchmarkId, bundle: Dict[str, Any]) -> None:
     """Print OOS metrics and gate table for one optimized benchmark."""
     decision: PromotionDecision = bundle["decision"]
+    if bundle.get("is_curve_proxy"):
+        click.echo(f"\nWARNING [{b_id.value}]: {_PROXY_BANNER}")
     if bundle.get("status") != DataStatus.VALID.value:
         click.echo(f"\n[{b_id.value}] Status: {decision.overall_status.value} — {'; '.join(decision.reasons)}")
         return
     wf: NestedWFResult = bundle["wf_res"]
     s = wf.oos_summary
     plat = bundle["sens_res"].get("skill_plateau", {})
+    chr_p = (wf.christoffersen_90 or {}).get("p_value_ind")
+    chr_txt = f"{float(chr_p):.4f}" if (chr_p is not None and math.isfinite(float(chr_p))) else "N/A"
+    p_worse = float((bundle.get("loss_boot") or {}).get("prob_worse_than_bench", 1.0))
+    ll_surv = (wf.lead_lag_stability or {}).get("surviving_leaders") or []
+    ll_txt = ", ".join(str(x) for x in ll_surv) if ll_surv else ("None (local-only)" if (wf.lead_lag_stability or {}).get("n_folds") else "Off")
     kpi_rows = [
         ["OOS Obs / Folds", f"{wf.n_oos_observations} / {wf.n_outer_folds}"],
         ["OOS RMSE / RW RMSE", f"{s.rmse_bps:.2f} / {s.rmse_rw_bps:.2f} bps"],
         ["OOS MAE / Skill vs RW", f"{s.mae_bps:.2f} bps / {wf.oos_skill_vs_rw * 100:+.2f}%"],
-        ["IS->OOS Retention", f"{wf.is_to_oos_retention:.2f}"],
-        ["90% CI Cov / Winkler90", f"{s.coverage_90_pct:.1f}% / {wf.winkler_90_bps:.2f} bps"],
-        ["CW p-val / SPA p-val", f"{wf.cw_vs_rw.get('p_value_one_sided', 1.0):.4f} / {wf.spa_vs_rw.get('p_value', 1.0):.4f}"],
+        ["Boot P(Worse) / Retention", f"{p_worse:.3f} / {wf.is_to_oos_retention:.2f}"],
+        ["90% CI Cov / Christ. p_ind", f"{s.coverage_90_pct:.1f}% / {chr_txt}"],
+        ["Winkler90 / CW / SPA", f"{wf.winkler_90_bps:.2f} / {wf.cw_vs_rw.get('p_value_one_sided', 1.0):.4f} / {wf.spa_vs_rw.get('p_value', 1.0):.4f}"],
         ["CSCV Loss PBO / Plateau", f"{wf.loss_pbo.get('pbo', 1.0):.3f} / {plat.get('plateau_score', 0.0):.3f}"],
+        ["LeadLag Surviving", ll_txt],
         ["Rec. Config", f"{bundle['rec_cfg'].anchor_mode} + {bundle['rec_cfg'].model_family}"],
     ]
     click.echo(f"\n=== OPTIMIZATION AUDIT: {b_id.value} ({decision.overall_status.value}) ===")
@@ -337,7 +398,7 @@ def cli() -> None:
 @click.option("--end", default=None, help="End date (YYYY-MM-DD, defaults to today)")
 @click.option("--include-bbg", is_flag=True, help="Attempt optional Bloomberg xbbg merge")
 def backfill(benchmark: str, start: str, end: Optional[str], include_bbg: bool) -> None:
-    """Backfill public feeds and canonical SQL FX/OIS into local Parquet cache."""
+    """Backfill FRED (SOFR/DFF/RRPONTSYD/WTREGEN), CNRR007/USD-OIS, CSVs, HKMA/MAS/BOT (+ BBG)."""
     dao = UnifiedFixingDAO()
     start_d = _parse_iso_date(start, datetime.date(2020, 1, 1))
     end_d = _parse_iso_date(end, datetime.date.today())
@@ -354,15 +415,18 @@ def backfill(benchmark: str, start: str, end: Optional[str], include_bbg: bool) 
 @click.option("--benchmark", "-b", type=click.Choice([b.value for b in BenchmarkId] + ["ALL"]), default="ALL")
 @click.option("--json-out", is_flag=True, help="Output predictions in JSON format")
 def live(benchmark: str, json_out: bool) -> None:
-    """Generate real-time fixing predictions with DataStatus, conformal CIs, and waterfall."""
+    """Generate real-time fixing predictions with intraday bdp, DataStatus, CIs, and waterfall."""
     predictor = RealTimeFixingPredictor()
     now = datetime.datetime.now()
-    results = {b.value: predictor.predict(b, now, auto_fit=True).model_dump() for b in _resolve_benchmarks(benchmark)}
+    results = {
+        b.value: predictor.predict(b, now, auto_fit=True, include_intraday_live=True).model_dump()
+        for b in _resolve_benchmarks(benchmark)
+    }
     if json_out:
         click.echo(json.dumps(results, indent=2, default=str))
         return
     headers = [
-        "Benchmark", "Status", "Forecast", "Anchor", "ML Dev", "Obs VWAP",
+        "Benchmark", "Status", "Forecast", "Anchor", "ML Dev", "Intraday Live", "Obs VWAP",
         "VWAP Wt", "80% CI", "90% CI", "99% CI", "Sigma", "Publication",
     ]
     rows = [_render_live_row(b_str, res) for b_str, res in results.items()]
@@ -384,6 +448,8 @@ def live(benchmark: str, json_out: bool) -> None:
 @click.option("--model-family", default="ridge_ecm", help="Stage 2 residual model family")
 @click.option("--anchor-mode", default="ewls_ecm", help="Stage 1 anchor mode")
 @click.option("--threshold-bps", default=1.5, type=float, help="Trading execution threshold (bps)")
+@click.option("--allow-curve-proxy", is_flag=True, help="Allow OIS front-pillar proxy (DEGRADED / RESEARCH ONLY)")
+@click.option("--lead-lag-screen", is_flag=True, help="Enable fold-local Granger/VECM + BH-FDR leader screening")
 def backtest(
     benchmark: str,
     days: int,
@@ -393,6 +459,8 @@ def backtest(
     model_family: str,
     anchor_mode: str,
     threshold_bps: float,
+    allow_curve_proxy: bool,
+    lead_lag_screen: bool,
 ) -> None:
     """Run purged walk-forward or k-fold out-of-sample backtest."""
     b_id = BenchmarkId(benchmark)
@@ -405,6 +473,8 @@ def backtest(
         model_family=model_family,
         anchor_mode=anchor_mode,
         trade_threshold_bps=threshold_bps,
+        allow_curve_proxy=allow_curve_proxy,
+        lead_lag_screen=lead_lag_screen,
     )
     summary, _ = FixingBacktester(trade_threshold_bps=threshold_bps).run_backtest(
         b_id, start_d, end_d, config=cfg
@@ -423,14 +493,20 @@ def _maybe_promote_benchmark(
     promote: bool,
     force: bool,
 ) -> None:
-    """Persist calibrated benchmark config if --promote is set and gates pass (or --force)."""
+    """Persist calibrated benchmark config if --promote is set, canonical, and gates pass."""
     if not promote:
+        return
+    if bundle.get("is_curve_proxy"):
+        click.echo(f"  Promotion blocked ({b_id.value}): {_PROXY_BANNER}")
         return
     decision: PromotionDecision = bundle["decision"]
     if bundle.get("status") == DataStatus.VALID.value and (decision.approved or force):
+        wf_res = bundle["wf_res"]
         saved = save_calibrated_params(
-            b_id, bundle["rec_cfg"], decision, _snapshot_metrics(bundle["wf_res"], bundle["sens_res"]),
+            b_id, bundle["rec_cfg"], decision, _snapshot_metrics(wf_res, bundle["sens_res"]),
             data_range={"start": start_d.isoformat(), "end": end_d.isoformat()},
+            lead_lag_stability=wf_res.lead_lag_stability,
+            is_curve_proxy=False,
             path=DEFAULT_PARAMS_PATH, force=force,
         )
         click.echo(f"  Promotion write ({b_id.value}): saved={saved} -> {DEFAULT_PARAMS_PATH}")
@@ -468,9 +544,12 @@ def _echo_multi_portfolio_rand_wf(
 @click.option("--promote", is_flag=True, help="Persist passing benchmark configs to JSON artifact store")
 @click.option("--force", is_flag=True, help="Allow overwriting existing promoted config")
 @click.option("--out-dir", default=None, help="Optional directory to export HTML5 tearsheets per benchmark")
+@click.option("--allow-curve-proxy", is_flag=True, help="Allow OIS front-pillar proxy (DEGRADED / RESEARCH ONLY)")
+@click.option("--lead-lag-screen", is_flag=True, help="Enable fold-local Granger/VECM + BH-FDR leader screening")
 def optimize(
     benchmark: str, cv_mode: str, outer_splits: int, inner_splits: int,
     days: int, fast: bool, promote: bool, force: bool, out_dir: Optional[str],
+    allow_curve_proxy: bool, lead_lag_screen: bool,
 ) -> None:
     """Run nested walk-forward optimization, anti-overfitting audit, and promotion gates."""
     dao = UnifiedFixingDAO()
@@ -479,16 +558,20 @@ def optimize(
     elig_panels: Dict[BenchmarkId, pd.DataFrame] = {}
     elig_cfgs: Dict[BenchmarkId, BacktestConfig] = {}
     for b_id in _resolve_benchmarks(benchmark):
-        p_res = dao.load_historical_panel(b_id, start_d, end_d, policy=AccessPolicy.BACKTEST)
+        p_res = dao.load_historical_panel(
+            b_id, start_d, end_d, policy=AccessPolicy.BACKTEST, allow_curve_proxy=allow_curve_proxy,
+        )
         warns = [w.message for w in p_res.warnings]
         panel_df = p_res.data if p_res.status != DataStatus.UNAVAILABLE else None
+        is_proxy = _is_panel_curve_proxy(p_res, panel_df)
         bundle = _run_benchmark_audit(
             b_id, panel_df, cv_mode=cv_mode, outer_splits=outer_splits,
-            inner_splits=inner_splits, fast=fast, warnings=warns,
+            inner_splits=inner_splits, fast=fast,
+            lead_lag_screen=lead_lag_screen, is_curve_proxy=is_proxy, warnings=warns,
         )
         _echo_optimize_bundle(b_id, bundle)
         _maybe_promote_benchmark(b_id, bundle, start_d, end_d, promote, force)
-        if bundle.get("status") == DataStatus.VALID.value and panel_df is not None:
+        if bundle.get("status") == DataStatus.VALID.value and panel_df is not None and not is_proxy:
             elig_panels[b_id] = panel_df
             elig_cfgs[b_id] = bundle["rec_cfg"]
         if out_dir is not None:
