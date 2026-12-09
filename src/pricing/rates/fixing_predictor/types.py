@@ -221,3 +221,15 @@ class PredictionResult(BaseModel):
     warnings: List[str] = Field(default_factory=list, description="Operational or data-quality warnings")
     model_version: str = Field(default="uncalibrated", description="Calibrated model version identifier")
     microstructure_notes: Dict[str, Any] = Field(default_factory=dict)
+
+
+class LeadLagLeaderSummary(BaseModel):
+    """Cross-fold stability summary for one screened cross-market leader."""
+
+    column: str
+    n_folds: int
+    n_selected: int
+    survival_rate: float
+    median_granger_p: Optional[float] = None
+    median_fdr_q: Optional[float] = None
+    survives_threshold: bool = False

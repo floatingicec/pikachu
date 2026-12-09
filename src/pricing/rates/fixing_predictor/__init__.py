@@ -18,6 +18,13 @@ from src.pricing.rates.fixing_predictor.types import (
     PromotionDecision,
     PredictionResult,
 )
+from src.pricing.rates.fixing_predictor.types import LeadLagLeaderSummary
+from src.pricing.rates.fixing_predictor.lead_lag_screener import (
+    CROSS_MARKET_CANDIDATE_COLS,
+    LeadLagScreenResult,
+    screen_cross_market_leaders,
+    summarize_fold_lead_lag_stability,
+)
 from src.pricing.rates.fixing_predictor.dao import UnifiedFixingDAO
 from src.pricing.rates.fixing_predictor.dao_market_data import FixingMarketDataAdapter
 from src.pricing.rates.fixing_predictor.features import (
@@ -92,6 +99,11 @@ __all__ = [
     "GateStatus",
     "PromotionDecision",
     "PredictionResult",
+    "LeadLagLeaderSummary",
+    "CROSS_MARKET_CANDIDATE_COLS",
+    "LeadLagScreenResult",
+    "screen_cross_market_leaders",
+    "summarize_fold_lead_lag_stability",
     "UnifiedFixingDAO",
     "FixingMarketDataAdapter",
     "PIT_FEATURE_COLUMNS",
