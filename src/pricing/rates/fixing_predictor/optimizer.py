@@ -63,6 +63,29 @@ _MODEL_PARAM_DEFAULTS: Dict[str, float] = {
 }
 
 
+def _hibor_1m_term_configs(base_kw: Dict[str, Any]) -> List[BacktestConfig]:
+    """Build term-curve Stage 1 configs tailored to 1M HIBOR (avoiding ON mean-reversion bias)."""
+    cfgs: List[BacktestConfig] = [
+        BacktestConfig(anchor_mode="term_curve_ecm", anchor_halflife=hl, model_family=fam, **base_kw)
+        for hl, fam in ((60.0, "ridge_ecm"), (120.0, "ridge_ecm"), (120.0, "huber"))
+    ]
+    for a_alpha in (50.0, 200.0, 500.0):
+        cfgs.append(BacktestConfig(
+            anchor_mode="term_curve_ecm", anchor_halflife=180.0, anchor_alpha=a_alpha,
+            model_family="zero", **base_kw,
+        ))
+    for a_alpha, min_child in ((100.0, 35), (500.0, 20), (500.0, 35)):
+        mp = {
+            "max_depth": 2, "min_child_samples": min_child, "reg_lambda": 20.0,
+            "learning_rate": 0.03, "n_estimators": 60,
+        }
+        cfgs.append(BacktestConfig(
+            anchor_mode="term_curve_ecm", anchor_halflife=180.0, anchor_alpha=a_alpha,
+            model_family="lgbm_huber_shallow", model_params=mp, **base_kw,
+        ))
+    return cfgs
+
+
 def build_default_search_grid(benchmark_id: BenchmarkId) -> List[BacktestConfig]:
     """Build compact (~27-30 config) regularized v2 search grid for a benchmark."""
     spec = BENCHMARK_SPECS[benchmark_id]
@@ -87,8 +110,7 @@ def build_default_search_grid(benchmark_id: BenchmarkId) -> List[BacktestConfig]
     for fam in ("zero", "huber", "turn_regime_hybrid"):
         grid.append(BacktestConfig(anchor_mode="kalman_tvp", anchor_halflife=120.0, model_family=fam, **base_kw))
     if benchmark_id == BenchmarkId.HIBOR_1M:
-        for hl, fam in ((60.0, "ridge_ecm"), (120.0, "ridge_ecm"), (120.0, "huber")):
-            grid.append(BacktestConfig(anchor_mode="term_curve_ecm", anchor_halflife=hl, model_family=fam, **base_kw))
+        grid.extend(_hibor_1m_term_configs(base_kw))
     for min_child in (20, 35):
         for reg_lam in (10.0, 20.0):
             mp = {"max_depth": 2, "min_child_samples": min_child, "reg_lambda": reg_lam,

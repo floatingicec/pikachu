@@ -171,6 +171,8 @@ def test_noisy_positive_skill_and_clustered_ci_misses_do_not_promote():
 def test_v2_search_grid_includes_kalman_shallow_huber_and_term_curve_ecm(rates_panel_factory):
     g_1m = build_default_search_grid(BenchmarkId.HIBOR_1M)
     assert any(c.anchor_mode == "term_curve_ecm" for c in g_1m)
+    assert any(c.anchor_mode == "term_curve_ecm" and c.model_family == "lgbm_huber_shallow" for c in g_1m)
+    assert any(c.anchor_mode == "term_curve_ecm" and c.model_family == "zero" and c.anchor_alpha >= 50.0 for c in g_1m)
     assert any(c.anchor_mode == "kalman_tvp" for c in g_1m)
     assert any(c.model_family == "lgbm_huber_shallow" for c in g_1m)
     assert any(c.model_family == "turn_regime_hybrid" for c in g_1m)
