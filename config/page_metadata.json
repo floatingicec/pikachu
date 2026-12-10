@@ -1,0 +1,1678 @@
+{
+  "/database": {
+    "route": "/database",
+    "title": "Database Viewer",
+    "group_id": "data-hub",
+    "group_label": "DATA HUB",
+    "description": "Canonical Database Explorer & Storage Audit",
+    "sources": [
+      "pikachu_v2.* (All Canonical Tables)",
+      "MariaDB Market Store | SQLite"
+    ],
+    "calc_method": "Inspecting schema definitions & version manifests",
+    "steps": [
+      "1. Query database catalogs and information_schema via UnifiedDAO connection pool.",
+      "2. Profile table row counts, storage volume, index integrity, and recent partition timestamps.",
+      "3. Render interactive schema explorer, table schema metadata, and storage consumption diagnostics."
+    ],
+    "how_to_steps": [
+      "1. Query database catalogs and information_schema via UnifiedDAO connection pool.",
+      "2. Profile table row counts, storage volume, index integrity, and recent partition timestamps.",
+      "3. Render interactive schema explorer, table schema metadata, and storage consumption diagnostics."
+    ]
+  },
+  "/curve-hub": {
+    "route": "/curve-hub",
+    "title": "Curve Hub",
+    "group_id": "data-hub",
+    "group_label": "DATA HUB",
+    "description": "Curve Hub & Tenor Rate Ingestion",
+    "sources": [
+      "curves.ir_curves / curve_objects",
+      "Bloomberg Curves | MariaDB"
+    ],
+    "calc_method": "Constructing multi-currency zero & OIS curves",
+    "steps": [
+      "1. Ingest multi-currency deposit, OIS, FRA, and IRS tenor rates from Bloomberg and market store.",
+      "2. Bootstrap zero curves, discount factors, and forward rate projections using QuantLib piecewise splines.",
+      "3. Output multi-tenor term structure graphs, discount curve tables, and tenor spread analytics."
+    ],
+    "how_to_steps": [
+      "1. Ingest multi-currency deposit, OIS, FRA, and IRS tenor rates from Bloomberg and market store.",
+      "2. Bootstrap zero curves, discount factors, and forward rate projections using QuantLib piecewise splines.",
+      "3. Output multi-tenor term structure graphs, discount curve tables, and tenor spread analytics."
+    ]
+  },
+  "/curve-monitor": {
+    "route": "/curve-monitor",
+    "title": "Curve Cache Monitor",
+    "group_id": "data-hub",
+    "group_label": "DATA HUB",
+    "description": "Curve Cache Monitor & SLA Freshness",
+    "sources": [
+      "curves.snapshots / dataset_versions",
+      "Unified DAO QueryCoordinator"
+    ],
+    "calc_method": "Auditing curve monotonicity & arbitrage bounds",
+    "steps": [
+      "1. Stream real-time snapshot feeds across registered cross-currency and swap curves.",
+      "2. Check curve monotonicity, arbitrage bounds, SLA freshness timestamps, and smoothness metrics.",
+      "3. Display real-time SLA health badges, anomaly alert logs, and cross-tenor dispersion heatmaps."
+    ],
+    "how_to_steps": [
+      "1. Stream real-time snapshot feeds across registered cross-currency and swap curves.",
+      "2. Check curve monotonicity, arbitrage bounds, SLA freshness timestamps, and smoothness metrics.",
+      "3. Display real-time SLA health badges, anomaly alert logs, and cross-tenor dispersion heatmaps."
+    ]
+  },
+  "/variable-workshop": {
+    "route": "/variable-workshop",
+    "title": "Variable & Universe Workshop",
+    "group_id": "data-hub",
+    "group_label": "DATA HUB",
+    "description": "Construct, inspect, and validate custom multi-asset ticker universes, synthetic series transformations, and variable mappings.",
+    "sources": [
+      "Unified DAO Canonical Registry & Ticker Catalog",
+      "Local Parquet / MariaDB Time-Series Metadata"
+    ],
+    "calc_method": "Cross-asset universe validation, missingness diagnostics, and custom expression transformation checks.",
+    "steps": [
+      "Select candidate instruments and macro variables across FX, Rates, Equities, and Commodities.",
+      "Configure lookback horizons, normalization transforms, and universe filters.",
+      "Validate data completeness and export clean variable specifications to downstream workflows."
+    ],
+    "how_to_steps": [
+      "Select candidate instruments and macro variables across FX, Rates, Equities, and Commodities.",
+      "Configure lookback horizons, normalization transforms, and universe filters.",
+      "Validate data completeness and export clean variable specifications to downstream workflows."
+    ],
+    "live_badge": "UNIVERSE WORKBENCH · DAO",
+    "pills": [
+      [
+        "SOURCE",
+        "UNIFIED DAO REGISTRY"
+      ],
+      [
+        "SCOPE",
+        "TICKERS & FACTORS"
+      ],
+      [
+        "MODE",
+        "INTERACTIVE BUILDER"
+      ]
+    ]
+  },
+  "/data-ingestion": {
+    "route": "/data-ingestion",
+    "title": "Data Ingestion Pipeline",
+    "group_id": "data-hub",
+    "group_label": "DATA HUB",
+    "description": "Monitor and orchestrate canonical market data ingestion pipelines, table row counts, and freshness SLA checks.",
+    "sources": [
+      "Unified DAO Admin Storage & Daily Price Tables",
+      "External Collectors (FRED, AkShare, Yahoo, BQL)"
+    ],
+    "calc_method": "Live row-count auditing, table schema freshness checks, and Tier-1/Tier-2 ingestion scheduling.",
+    "steps": [
+      "Inspect canonical dataset row counts and latest observation timestamps per table.",
+      "Trigger targeted incremental collection or verify Tier-1 / Tier-2 watchdog status.",
+      "Audit ingestion latency and error logs before running downstream quantitative models."
+    ],
+    "how_to_steps": [
+      "Inspect canonical dataset row counts and latest observation timestamps per table.",
+      "Trigger targeted incremental collection or verify Tier-1 / Tier-2 watchdog status.",
+      "Audit ingestion latency and error logs before running downstream quantitative models."
+    ],
+    "live_badge": "INGESTION PIPELINE · DAO",
+    "pills": [
+      [
+        "SOURCE",
+        "BBG / FRED / AKSHARE / CRAWL4AI"
+      ],
+      [
+        "STORAGE",
+        "PARQUET + MARIADB"
+      ],
+      [
+        "STATUS",
+        "PIPELINE MONITOR"
+      ]
+    ]
+  },
+  "/equity": {
+    "route": "/equity",
+    "title": "Equities Monitor",
+    "group_id": "equities",
+    "group_label": "EQUITIES",
+    "description": "Equity Index Tracker & Attribution",
+    "sources": [
+      "market.daily_prices (Baskets/Constituents)",
+      "Bloomberg BDH Bridge | MariaDB"
+    ],
+    "calc_method": "Decomposing point delta (ΔI) & market breadth",
+    "steps": [
+      "1. Ingest daily price bars and index constituent returns across global equity benchmarks.",
+      "2. Calculate point deltas (ΔI), constituent percentage contributions, sector weights, and market breadth.",
+      "3. Render benchmark performance timeseries, sector breakdown heatmaps, and breadth distribution gauges."
+    ],
+    "how_to_steps": [
+      "1. Ingest daily price bars and index constituent returns across global equity benchmarks.",
+      "2. Calculate point deltas (ΔI), constituent percentage contributions, sector weights, and market breadth.",
+      "3. Render benchmark performance timeseries, sector breakdown heatmaps, and breadth distribution gauges."
+    ]
+  },
+  "/korea-flows": {
+    "route": "/korea-flows",
+    "title": "Korea Market Flows",
+    "group_id": "equities",
+    "group_label": "EQUITIES",
+    "description": "Korea Capital Flows & Macro Sentiment",
+    "sources": [
+      "equity.korea.flows / daily_prices",
+      "KRX Scraper | DuckDB | Bloomberg"
+    ],
+    "calc_method": "Ingesting foreign flows & KTB/KOSPI positioning",
+    "steps": [
+      "1. Pull Korea Exchange (KRX) investor category flow data (Foreign, Retail, Institutional) across KOSPI & KOSDAQ.",
+      "2. Aggregate rolling net cumulative buy/sell flows, compute Z-scores, and cross-reference spot USD/KRW.",
+      "3. Generate net institutional flow timeseries, investor type breakdown stacked bars, and rolling flow percentiles."
+    ],
+    "how_to_steps": [
+      "1. Pull Korea Exchange (KRX) investor category flow data (Foreign, Retail, Institutional) across KOSPI & KOSDAQ.",
+      "2. Aggregate rolling net cumulative buy/sell flows, compute Z-scores, and cross-reference spot USD/KRW.",
+      "3. Generate net institutional flow timeseries, investor type breakdown stacked bars, and rolling flow percentiles."
+    ]
+  },
+  "/rates": {
+    "route": "/rates",
+    "title": "Rates Analytics",
+    "group_id": "rates",
+    "group_label": "RATES",
+    "description": "Rates Analytics & Term Structure Fitting",
+    "sources": [
+      "curves.ir_curves / rates.ois.history",
+      "Bloomberg Provider | Public Sovereign Feeds"
+    ],
+    "calc_method": "Evaluating discount factors & par swap rates",
+    "steps": [
+      "1. Query G10 and EM sovereign benchmark yield curves and futures settlement prices.",
+      "2. Decompose curve shifts into Level, Slope, and Curvature components via Principal Component Analysis (PCA).",
+      "3. Display multi-country sovereign yield curves, 2Y/10Y spread timeseries, and PCA factor loadings."
+    ],
+    "how_to_steps": [
+      "1. Query G10 and EM sovereign benchmark yield curves and futures settlement prices.",
+      "2. Decompose curve shifts into Level, Slope, and Curvature components via Principal Component Analysis (PCA).",
+      "3. Display multi-country sovereign yield curves, 2Y/10Y spread timeseries, and PCA factor loadings."
+    ]
+  },
+  "/singapore-rates": {
+    "route": "/singapore-rates",
+    "title": "🇸🇬 Singapore Rates & SORA",
+    "group_id": "rates",
+    "group_label": "RATES",
+    "description": "Singapore Rates, SORA & S$NEER Basket Analytics",
+    "sources": [
+      "curves.snapshots / fx_forwards / daily_prices",
+      "Unified DAO | MAS Official Portal"
+    ],
+    "calc_method": "Evaluating forward sliced yields, XCCY basis & SGD liquidity gauge",
+    "steps": [
+      "1. Fetch MAS SORA fixings, SGS benchmark yields, and SGD IRS swap quotes from market storage.",
+      "2. Compute SORA compounded index, SORA-SGS basis, and SGD-USD cross-currency basis differentials.",
+      "3. Output SGS yield curve visualizer, SORA historical fixing trends, and swap basis monitoring tables."
+    ],
+    "how_to_steps": [
+      "1. Fetch MAS SORA fixings, SGS benchmark yields, and SGD IRS swap quotes from market storage.",
+      "2. Compute SORA compounded index, SORA-SGS basis, and SGD-USD cross-currency basis differentials.",
+      "3. Output SGS yield curve visualizer, SORA historical fixing trends, and swap basis monitoring tables."
+    ]
+  },
+  "/interbank-liquidity": {
+    "route": "/interbank-liquidity",
+    "title": "🏛️ Interbank Liquidity (SG & IN)",
+    "group_id": "rates",
+    "group_label": "RATES",
+    "description": "Track Singapore SORA/MAS liquidity operations alongside India RBI LAF/MIBOR corridor spreads and reserve adequacy.",
+    "sources": [
+      "MAS & ABS SORA Benchmarks",
+      "RBI LAF Liquidity Injections & CCIL MIBOR Fixings"
+    ],
+    "calc_method": "Policy corridor spread decomposition, overnight funding volatility, and structural liquidity deficit tracking.",
+    "steps": [
+      "Select Singapore or India interbank liquidity view and historical lookback window.",
+      "Inspect overnight fixing spreads against standing facility floors and ceilings.",
+      "Evaluate central bank repo/reverse-repo drain signals for short-end rates positioning."
+    ],
+    "how_to_steps": [
+      "Select Singapore or India interbank liquidity view and historical lookback window.",
+      "Inspect overnight fixing spreads against standing facility floors and ceilings.",
+      "Evaluate central bank repo/reverse-repo drain signals for short-end rates positioning."
+    ],
+    "live_badge": "APAC LIQUIDITY · SORA / MIBOR",
+    "pills": [
+      [
+        "SOURCE",
+        "MAS / RBI / CCIL FEEDS"
+      ],
+      [
+        "RATES",
+        "SG SORA & IN MIBOR"
+      ],
+      [
+        "MODEL",
+        "CORRIDOR SPREADS"
+      ]
+    ]
+  },
+  "/fxvol": {
+    "route": "/fxvol",
+    "title": "FX Volatility",
+    "group_id": "fx",
+    "group_label": "FX",
+    "description": "FX Volatility Surface & Smile Analytics",
+    "sources": [
+      "fx.vol_surfaces.history / 25D-10D Smiles",
+      "Bloomberg FX Vol Bridge | DAO"
+    ],
+    "calc_method": "Fitting cubic spline volatility smiles & term structure",
+    "steps": [
+      "1. Fetch multi-tenor OTC FX option volatility surfaces (ATM, 25D RR, 25D BF, 10D RR/BF) across currency pairs.",
+      "2. Construct Vanna-Volga smile interpolations, extract implied probability densities, and detect skew inversions.",
+      "3. Render dynamic 3D vol surface meshes, 25D risk-reversal smile charts, and intervention alert cards."
+    ],
+    "how_to_steps": [
+      "1. Fetch multi-tenor OTC FX option volatility surfaces (ATM, 25D RR, 25D BF, 10D RR/BF) across currency pairs.",
+      "2. Construct Vanna-Volga smile interpolations, extract implied probability densities, and detect skew inversions.",
+      "3. Render dynamic 3D vol surface meshes, 25D risk-reversal smile charts, and intervention alert cards."
+    ]
+  },
+  "/cfets": {
+    "route": "/cfets",
+    "title": "CFETS Model",
+    "group_id": "fx",
+    "group_label": "FX",
+    "description": "CFETS RMB Basket & Currency Fixings",
+    "sources": [
+      "fx.bfix.snapshot / CFETS.bfix_prices",
+      "CFETS Gateway | MariaDB"
+    ],
+    "calc_method": "Tracking CFETS RMB Index basket currency weights",
+    "steps": [
+      "1. Ingest CFETS CNY fixing quotes, onshore-offshore USD/CNY & USD/CNH basis, and Shibor fixing rates.",
+      "2. Calculate fixing deviation from counter-cyclical factor estimates and compute onshore-offshore CNH/CNY spread.",
+      "3. Display daily fixing deviation charts, historical spread bands, and CFETS basket currency weight monitors."
+    ],
+    "how_to_steps": [
+      "1. Ingest CFETS CNY fixing quotes, onshore-offshore USD/CNY & USD/CNH basis, and Shibor fixing rates.",
+      "2. Calculate fixing deviation from counter-cyclical factor estimates and compute onshore-offshore CNH/CNY spread.",
+      "3. Display daily fixing deviation charts, historical spread bands, and CFETS basket currency weight monitors."
+    ]
+  },
+  "/bfix": {
+    "route": "/bfix",
+    "title": "BFIX Prediction",
+    "group_id": "fx",
+    "group_label": "FX",
+    "description": "BFIX Fixing Prediction & Flow Engine",
+    "sources": [
+      "fx.bfix.snapshot / daily_prices",
+      "CFETS / Bloomberg | DAO"
+    ],
+    "calc_method": "Forecasting fixings order imbalance & execution drift",
+    "steps": [
+      "1. Ingest high-frequency Bloomberg BFIX fixing price records across fixing execution windows (14:00, 16:00 LDN).",
+      "2. Calculate intra-window execution slippage, VWAP deviations, volume surge ratios, and pre-fixing drift.",
+      "3. Render execution drift line charts, volume distribution profiles, and transaction cost analysis (TCA) metrics."
+    ],
+    "how_to_steps": [
+      "1. Ingest high-frequency Bloomberg BFIX fixing price records across fixing execution windows (14:00, 16:00 LDN).",
+      "2. Calculate intra-window execution slippage, VWAP deviations, volume surge ratios, and pre-fixing drift.",
+      "3. Render execution drift line charts, volume distribution profiles, and transaction cost analysis (TCA) metrics."
+    ]
+  },
+  "/macro-monitor": {
+    "route": "/macro-monitor",
+    "title": "Macro Monitor Board",
+    "group_id": "macro-context",
+    "group_label": "ANALYSIS: MACRO CONTEXT",
+    "description": "Macro Monitor & Economic Cycles",
+    "sources": [
+      "macro.indicators / macro_data",
+      "FRED API | BOK ECOS | Public Macro"
+    ],
+    "calc_method": "Tracking leading macro indicators & output gap",
+    "steps": [
+      "1. Aggregate global macroeconomic indicators (PMI, CPI, GDP, Employment) from official statistical bureaus.",
+      "2. Compute regional cycle indicators, standardized Z-score trends, and economic momentum diffusion indices.",
+      "3. Render multi-region macro heatmaps, economic phase dials, and indicator trend comparative graphs."
+    ],
+    "how_to_steps": [
+      "1. Aggregate global macroeconomic indicators (PMI, CPI, GDP, Employment) from official statistical bureaus.",
+      "2. Compute regional cycle indicators, standardized Z-score trends, and economic momentum diffusion indices.",
+      "3. Render multi-region macro heatmaps, economic phase dials, and indicator trend comparative graphs."
+    ]
+  },
+  "/macro-surprise": {
+    "route": "/macro-surprise",
+    "title": "Macro Surprise",
+    "group_id": "macro-context",
+    "group_label": "ANALYSIS: MACRO CONTEXT",
+    "description": "Measure realized macroeconomic surprises versus consensus across growth, labor, and inflation releases by region.",
+    "sources": [
+      "Point-in-Time Macroeconomic Release Calendar & Consensus",
+      "Regional Growth, Labor & CPI Surprise Series"
+    ],
+    "calc_method": "Exponentially weighted standardized surprise indices decomposing growth vs inflation shocks.",
+    "steps": [
+      "Choose target region or G10 composite comparison and observation horizon.",
+      "Examine cumulative surprise momentum and sector contributions (Labor, PMI, Prices).",
+      "Cross-reference surprise inflections with sovereign yield and FX factor moves."
+    ],
+    "how_to_steps": [
+      "Choose target region or G10 composite comparison and observation horizon.",
+      "Examine cumulative surprise momentum and sector contributions (Labor, PMI, Prices).",
+      "Cross-reference surprise inflections with sovereign yield and FX factor moves."
+    ],
+    "live_badge": "MACRO SURPRISE · PIT",
+    "pills": [
+      [
+        "SOURCE",
+        "ECONOMIC RELEASES / FRED"
+      ],
+      [
+        "INDEX",
+        "Z-SCORE SURPRISE"
+      ],
+      [
+        "REGIME",
+        "GROWTH VS INFLATION"
+      ]
+    ]
+  },
+  "/nfp-nowcast": {
+    "route": "/nfp-nowcast",
+    "title": "NFP Nowcast & Calibration",
+    "group_id": "macro-context",
+    "group_label": "ANALYSIS: MACRO CONTEXT",
+    "description": "Point-in-time US Nonfarm Payrolls nowcasting, sectoral bottom-up decomposition, and CSCV anti-overfitting walk-forward calibration.",
+    "pills": [
+      [
+        "SOURCE",
+        "FRED / BLS PIT"
+      ],
+      [
+        "MODEL",
+        "DUAL-TRACK + DFM"
+      ],
+      [
+        "VALIDATION",
+        "WALK-FORWARD CSCV"
+      ]
+    ],
+    "live_badge": "PIT MACRO · FRED CACHE",
+    "sources": [
+      "FRED Public Macro Feeds (PAYEMS, USGOOD, CES08, USGOVT, ICSA, ADPMNUSNERSA, T10YIE, JTSJOL, UNEMPLOY, BABATOTALSAUS, CPILFESL, PPIACO, CES0500000003)",
+      "Philly Fed Manufacturing Employment & BLS Reference Week Calendar"
+    ],
+    "calc_method": "Dual-track Ridge/ElasticNet shrinkage, 3-factor PCA Dynamic Factor Model, bottom-up 3-sector reconciliation, Diebold-Mariano tests, and CSCV Probability of Backtest Overfitting (PBO).",
+    "steps": [
+      "Select model architecture (Dual-Track Ensemble, Ridge Shrinkage, DFM, or Bottom-Up Sectoral) and training regime window (Post-COVID 2021+, 10Y Full Cycle, or Full History 2015+).",
+      "Align point-in-time macro features strictly prior to the BLS release date with local parquet caching or on-demand live FRED refresh.",
+      "Inspect upcoming BLS reference week, point nowcast with 80% calibrated CI, cross-model & cross-regime validation matrix, and live input PIT attributions."
+    ],
+    "how_to_steps": [
+      "Select model architecture (Dual-Track Ensemble, Ridge Shrinkage, DFM, or Bottom-Up Sectoral) and training regime window (Post-COVID 2021+, 10Y Full Cycle, or Full History 2015+).",
+      "Align point-in-time macro features strictly prior to the BLS release date with local parquet caching or on-demand live FRED refresh.",
+      "Inspect upcoming BLS reference week, point nowcast with 80% calibrated CI, cross-model & cross-regime validation matrix, and live input PIT attributions."
+    ]
+  },
+  "/cb-policy": {
+    "route": "/cb-policy",
+    "title": "CB Policy Tracker",
+    "group_id": "macro-context",
+    "group_label": "ANALYSIS: MACRO CONTEXT",
+    "description": "Central Bank Policy & Taylor Rule Tracker",
+    "sources": [
+      "macro.central_bank_policy.latest",
+      "FRED | Central Bank Official Feeds"
+    ],
+    "calc_method": "Scoring central bank stance & policy meeting dates",
+    "steps": [
+      "1. Ingest central bank policy rates, statement texts, and forward interest rate futures (Fed Funds, SOFR, Euribor).",
+      "2. Extract market-implied rate cut/hike probabilities per meeting and classify policy statement sentiment.",
+      "3. Render FOMC/ECB/BOJ meeting probability ladders, terminal rate trajectory charts, and hawkish/dovish radar dials."
+    ],
+    "how_to_steps": [
+      "1. Ingest central bank policy rates, statement texts, and forward interest rate futures (Fed Funds, SOFR, Euribor).",
+      "2. Extract market-implied rate cut/hike probabilities per meeting and classify policy statement sentiment.",
+      "3. Render FOMC/ECB/BOJ meeting probability ladders, terminal rate trajectory charts, and hawkish/dovish radar dials."
+    ]
+  },
+  "/macro-scoring": {
+    "route": "/macro-scoring",
+    "title": "9-Angle Macro Scoring",
+    "group_id": "macro-context",
+    "group_label": "ANALYSIS: MACRO CONTEXT",
+    "description": "9-Angle Macro Country Score Engine",
+    "sources": [
+      "macro_data.macro_scores / country_matrix",
+      "Macro Framework Engine | DAO"
+    ],
+    "calc_method": "Evaluating BOP, fiscal, monetary & political scores",
+    "steps": [
+      "1. Ingest multi-asset macro fundamentals, valuation ratios, carry metrics, and momentum indicators.",
+      "2. Normalize factors across cross-sectional asset universes using robust Winsorization and Z-score transforms.",
+      "3. Produce composite asset scorecards, conviction rankings, and multi-factor decile performance distributions."
+    ],
+    "how_to_steps": [
+      "1. Ingest multi-asset macro fundamentals, valuation ratios, carry metrics, and momentum indicators.",
+      "2. Normalize factors across cross-sectional asset universes using robust Winsorization and Z-score transforms.",
+      "3. Produce composite asset scorecards, conviction rankings, and multi-factor decile performance distributions."
+    ]
+  },
+  "/data-analysis": {
+    "route": "/data-analysis",
+    "title": "Data Analysis",
+    "group_id": "market-evidence",
+    "group_label": "ANALYSIS: MARKET EVIDENCE",
+    "description": "Interactive exploratory time-series workbench for distribution diagnostics, rolling correlations, and stationarity checks.",
+    "sources": [
+      "Unified DAO Historical Market & Macro Datasets",
+      "User-Selected Tickers & Custom Series"
+    ],
+    "calc_method": "Sample moments, ADF stationarity tests, rolling correlation matrices, and return quantile inspection.",
+    "steps": [
+      "Pick one or more assets or macro series and define the evaluation window.",
+      "Inspect summary statistics, histograms, drawdown paths, and rolling correlations.",
+      "Export clean summary tables or aligned return panels for model prototyping."
+    ],
+    "how_to_steps": [
+      "Pick one or more assets or macro series and define the evaluation window.",
+      "Inspect summary statistics, histograms, drawdown paths, and rolling correlations.",
+      "Export clean summary tables or aligned return panels for model prototyping."
+    ],
+    "live_badge": "EXPLORATORY QUANT · DAO",
+    "pills": [
+      [
+        "SOURCE",
+        "UNIFIED DAO SERIES"
+      ],
+      [
+        "TOOLS",
+        "STATS / CORRELATION"
+      ],
+      [
+        "EXPORT",
+        "CSV / CHART"
+      ]
+    ]
+  },
+  "/cross-asset": {
+    "route": "/cross-asset",
+    "title": "CFTC COT Positioning",
+    "group_id": "market-evidence",
+    "group_label": "ANALYSIS: MARKET EVIDENCE",
+    "description": "Cross-Asset Correlation & Risk Vectors",
+    "sources": [
+      "market.daily_prices / cot_data",
+      "CFTC Portal | Bloomberg | DAO"
+    ],
+    "calc_method": "Computing rolling cross-asset correlation matrices",
+    "steps": [
+      "1. Fetch daily adjusted returns across equities, fixed income, FX, and commodities universes.",
+      "2. Calculate rolling cross-asset correlation matrices, covariance eigen-spectra, and risk-on/risk-off indicators.",
+      "3. Render interactive correlation heatmaps, rolling beta charts, and cross-asset clustering dendrograms."
+    ],
+    "how_to_steps": [
+      "1. Fetch daily adjusted returns across equities, fixed income, FX, and commodities universes.",
+      "2. Calculate rolling cross-asset correlation matrices, covariance eigen-spectra, and risk-on/risk-off indicators.",
+      "3. Render interactive correlation heatmaps, rolling beta charts, and cross-asset clustering dendrograms."
+    ]
+  },
+  "/event-study": {
+    "route": "/event-study",
+    "title": "Event Study Analyzer",
+    "group_id": "market-evidence",
+    "group_label": "ANALYSIS: MARKET EVIDENCE",
+    "description": "Quantify cross-asset abnormal returns, yield changes, and volatility reactions around scheduled macro and policy events.",
+    "sources": [
+      "Unified DAO Historical Price & Yield Series",
+      "Macro Event Calendar (FOMC, NFP, CPI, Central Banks)"
+    ],
+    "calc_method": "Pre/post event window cumulative abnormal returns, interquartile response bands, and significance tests.",
+    "steps": [
+      "Select event category (or custom date list), target instruments, and pre/post window days.",
+      "Compare mean, median, and percentile asset paths around event t=0.",
+      "Inspect event-by-event realized reactions to identify asymmetric tail regimes."
+    ],
+    "how_to_steps": [
+      "Select event category (or custom date list), target instruments, and pre/post window days.",
+      "Compare mean, median, and percentile asset paths around event t=0.",
+      "Inspect event-by-event realized reactions to identify asymmetric tail regimes."
+    ],
+    "live_badge": "EVENT STUDY · WINDOWS",
+    "pills": [
+      [
+        "SOURCE",
+        "UNIFIED DAO MARKET"
+      ],
+      [
+        "EVENTS",
+        "FOMC / NFP / CPI / CUSTOM"
+      ],
+      [
+        "METRIC",
+        "CAR & VOL RESPONSE"
+      ]
+    ]
+  },
+  "/bond-issuance": {
+    "route": "/bond-issuance",
+    "title": "Bond Issuance Monitor",
+    "group_id": "market-evidence",
+    "group_label": "ANALYSIS: MARKET EVIDENCE",
+    "description": "Monitor sovereign bond auction calendars, bid-to-cover ratios, clearing tails, and primary dealer takedowns.",
+    "sources": [
+      "US Treasury Fiscal Data Auction Results API",
+      "Upcoming Issuance Schedule & Maturity Tenor Feeds"
+    ],
+    "calc_method": "Auction demand scoring via bid-to-cover z-scores, high-yield vs WI tail bps, and indirect bidder share.",
+    "steps": [
+      "Filter recent and upcoming Treasury auctions by security term (2Y, 5Y, 10Y, 30Y, TIPS).",
+      "Compare bid-to-cover and indirect participation against rolling historical averages.",
+      "Identify supply digestion stress ahead of refunding announcements."
+    ],
+    "how_to_steps": [
+      "Filter recent and upcoming Treasury auctions by security term (2Y, 5Y, 10Y, 30Y, TIPS).",
+      "Compare bid-to-cover and indirect participation against rolling historical averages.",
+      "Identify supply digestion stress ahead of refunding announcements."
+    ],
+    "live_badge": "TREASURY SUPPLY · AUCTIONS",
+    "pills": [
+      [
+        "SOURCE",
+        "US TREASURY FISCAL DATA"
+      ],
+      [
+        "METRICS",
+        "BTC / TAIL / DEALER%"
+      ],
+      [
+        "SCOPE",
+        "AUCTION CALENDAR"
+      ]
+    ]
+  },
+  "/seasonality": {
+    "route": "/seasonality",
+    "title": "Seasonality Scanner",
+    "group_id": "market-evidence",
+    "group_label": "ANALYSIS: MARKET EVIDENCE",
+    "description": "Analyze recurring calendar, monthly, and day-of-month return seasonality with hit-rate consistency checks.",
+    "sources": [
+      "Unified DAO Multi-Asset Historical Returns",
+      "Calendar Turn & Fiscal Flow Markers"
+    ],
+    "calc_method": "Out-of-sample win-rate aggregation, mean/median monthly returns, and bootstrap t-statistics.",
+    "steps": [
+      "Choose target asset or spread and specify multi-year lookback range.",
+      "Review monthly heatmap returns and positive hit-rate percentages.",
+      "Cross-check seasonal tailwinds against realized volatility and recent regime shifts."
+    ],
+    "how_to_steps": [
+      "Choose target asset or spread and specify multi-year lookback range.",
+      "Review monthly heatmap returns and positive hit-rate percentages.",
+      "Cross-check seasonal tailwinds against realized volatility and recent regime shifts."
+    ],
+    "live_badge": "CALENDAR PATTERNS · STATS",
+    "pills": [
+      [
+        "SOURCE",
+        "UNIFIED DAO HISTORY"
+      ],
+      [
+        "HORIZON",
+        "MONTHLY / DAY-OF-MONTH"
+      ],
+      [
+        "TEST",
+        "HIT-RATE & T-STAT"
+      ]
+    ]
+  },
+  "/vision-quant": {
+    "route": "/vision-quant",
+    "title": "Vision Quant Scorer",
+    "group_id": "market-evidence",
+    "group_label": "ANALYSIS: MARKET EVIDENCE",
+    "description": "Cross-sectional quantitative factor scoring workbench ranking value, momentum, quality, and carry signals.",
+    "sources": [
+      "Unified DAO Cross-Asset Price & Fundamental Store",
+      "Factor Exposure Library"
+    ],
+    "calc_method": "Winsorized cross-sectional z-scores, composite multi-factor weighting, and decile spread attribution.",
+    "steps": [
+      "Select asset universe, rebalancing frequency, and factor weighting mix.",
+      "Inspect composite rank deciles, factor IC decay, and top/bottom constituents.",
+      "Export ranked long/short basket candidates to Trade Idea Funnel or Backtester."
+    ],
+    "how_to_steps": [
+      "Select asset universe, rebalancing frequency, and factor weighting mix.",
+      "Inspect composite rank deciles, factor IC decay, and top/bottom constituents.",
+      "Export ranked long/short basket candidates to Trade Idea Funnel or Backtester."
+    ],
+    "live_badge": "MULTI-FACTOR · RANKING",
+    "pills": [
+      [
+        "SOURCE",
+        "UNIFIED DAO PANEL"
+      ],
+      [
+        "MODEL",
+        "CS FACTOR SCORING"
+      ],
+      [
+        "OUTPUT",
+        "ALPHA DECILES"
+      ]
+    ]
+  },
+  "/trade-scanner": {
+    "route": "/trade-scanner",
+    "title": "FX Trade Scanner",
+    "group_id": "idea-sourcing",
+    "group_label": "PLANNING: IDEA SOURCING",
+    "description": "FX Trade Idea Scanner & Directional Alerter",
+    "sources": [
+      "analytics.fx_signals.recent / daily_prices",
+      "DAO Trading Namespace | Signal Engine"
+    ],
+    "calc_method": "Scanning high-probability macro & carry setups",
+    "steps": [
+      "1. Ingest multi-asset price and volatility datasets across global macro, rates, and FX universes.",
+      "2. Evaluate quantitative technical and fundamental trade screening conditions (breakouts, mean-reversion, carry anomalies).",
+      "3. Render trade opportunity radar tables, signal strength rankings, and actionable risk/reward metric cards."
+    ],
+    "how_to_steps": [
+      "1. Ingest multi-asset price and volatility datasets across global macro, rates, and FX universes.",
+      "2. Evaluate quantitative technical and fundamental trade screening conditions (breakouts, mean-reversion, carry anomalies).",
+      "3. Render trade opportunity radar tables, signal strength rankings, and actionable risk/reward metric cards."
+    ]
+  },
+  "/signal-radar": {
+    "route": "/signal-radar",
+    "title": "Signal Radar",
+    "group_id": "idea-sourcing",
+    "group_label": "PLANNING: IDEA SOURCING",
+    "description": "Multi-Asset Signal Radar & Z-Score Heatmap",
+    "sources": [
+      "signals / fx_signal_log",
+      "Trading Namespace | Signal Bus"
+    ],
+    "calc_method": "Tracking live signal states & threshold alerts",
+    "steps": [
+      "1. Ingest live quantitative signal feeds across trend, carry, value, and sentiment alpha models.",
+      "2. Aggregate signals into an institutional conviction score, weighting by model regime efficacy and volatility.",
+      "3. Output radar visualization charts, asset conviction score matrices, and real-time signal change alerts."
+    ],
+    "how_to_steps": [
+      "1. Ingest live quantitative signal feeds across trend, carry, value, and sentiment alpha models.",
+      "2. Aggregate signals into an institutional conviction score, weighting by model regime efficacy and volatility.",
+      "3. Output radar visualization charts, asset conviction score matrices, and real-time signal change alerts."
+    ]
+  },
+  "/pretrade": {
+    "route": "/pretrade",
+    "title": "Event Playbook",
+    "group_id": "idea-sourcing",
+    "group_label": "PLANNING: IDEA SOURCING",
+    "description": "Build structured pre-event scenario playbooks mapping macro surprise buckets to expected cross-asset reactions.",
+    "sources": [
+      "Historical Surprise-Response Regression Store",
+      "Consensus Distributions & Option Implied Breakevens"
+    ],
+    "calc_method": "Conditional beta estimation across Hawkish/Dovish and Beat/Miss surprise buckets versus implied straddles.",
+    "steps": [
+      "Pick upcoming tier-1 event (NFP, CPI, FOMC, ECB, BOJ) and key market instruments.",
+      "Review historical conditional reactions across surprise standard-deviation buckets.",
+      "Compare modeled move magnitudes to option-implied event breakevens before execution."
+    ],
+    "how_to_steps": [
+      "Pick upcoming tier-1 event (NFP, CPI, FOMC, ECB, BOJ) and key market instruments.",
+      "Review historical conditional reactions across surprise standard-deviation buckets.",
+      "Compare modeled move magnitudes to option-implied event breakevens before execution."
+    ],
+    "live_badge": "EVENT PLAYBOOK · MATRIX",
+    "pills": [
+      [
+        "SOURCE",
+        "HISTORICAL RELEASES"
+      ],
+      [
+        "SCENARIOS",
+        "HAWK / DOVE / BEAT"
+      ],
+      [
+        "DESK",
+        "PRE-TRADE PREP"
+      ]
+    ]
+  },
+  "/funnel": {
+    "route": "/funnel",
+    "title": "Trade Idea Funnel",
+    "group_id": "trade-design",
+    "group_label": "PLANNING: TRADE DESIGN & RISK",
+    "description": "Screen, score, and promote systematic trade candidates from raw quantitative dislocations to conviction sizing.",
+    "sources": [
+      "Signal Radar Dislocation Screens",
+      "Carry, Roll-Down & Z-Score Factor Stores"
+    ],
+    "calc_method": "Multi-stage liquidity, carry-to-vol, and mean-reversion conviction scoring funnel.",
+    "steps": [
+      "Configure entry z-score, minimum carry-to-vol, and liquidity screening thresholds.",
+      "Inspect ranked candidate trades passing each progressive funnel gate.",
+      "Pass shortlisted candidates to Trade Expression Optimizer for structure selection."
+    ],
+    "how_to_steps": [
+      "Configure entry z-score, minimum carry-to-vol, and liquidity screening thresholds.",
+      "Inspect ranked candidate trades passing each progressive funnel gate.",
+      "Pass shortlisted candidates to Trade Expression Optimizer for structure selection."
+    ],
+    "live_badge": "IDEA PIPELINE · SCREENING",
+    "pills": [
+      [
+        "SOURCE",
+        "SIGNAL RADAR + RV"
+      ],
+      [
+        "FILTERS",
+        "CARRY / Z-SCORE / VOL"
+      ],
+      [
+        "STAGE",
+        "IDEA TO BLOTTER"
+      ]
+    ]
+  },
+  "/trade-expression": {
+    "route": "/trade-expression",
+    "title": "Trade Expression Optimizer",
+    "group_id": "trade-design",
+    "group_label": "PLANNING: TRADE DESIGN & RISK",
+    "description": "Compare cash, spread, butterfly, and vanilla/spread option structures to optimize convex payoff for a directional view.",
+    "sources": [
+      "Live Forward Curves & Implied Volatility Surfaces",
+      "Unified DAO Correlation & Carry Estimates"
+    ],
+    "calc_method": "Black-76 / Normal-model scenario PnL grids, greeks comparison, and Sharpe-adjusted breakeven scoring.",
+    "steps": [
+      "Define underlying asset, directional target, horizon, and conviction level.",
+      "Compare candidate structures (Spot, Call Spread, Risk Reversal, Fly) across stress paths.",
+      "Select the expression maximizing upside convexity per unit of carry or premium cost."
+    ],
+    "how_to_steps": [
+      "Define underlying asset, directional target, horizon, and conviction level.",
+      "Compare candidate structures (Spot, Call Spread, Risk Reversal, Fly) across stress paths.",
+      "Select the expression maximizing upside convexity per unit of carry or premium cost."
+    ],
+    "live_badge": "PAYOFF OPTIMIZER · OPTIONS",
+    "pills": [
+      [
+        "SOURCE",
+        "FX & RATES VOL SURFACES"
+      ],
+      [
+        "STRUCTURES",
+        "SPOT / SPREAD / FLY"
+      ],
+      [
+        "METRIC",
+        "RISK-REWARD SKEW"
+      ]
+    ]
+  },
+  "/quantlib": {
+    "route": "/quantlib",
+    "title": "QuantLib Pricer",
+    "group_id": "trade-design",
+    "group_label": "PLANNING: TRADE DESIGN & RISK",
+    "description": "Institutional derivatives pricing and curve bootstrapping engine built on QuantLib C++ bindings.",
+    "sources": [
+      "OIS, LIBOR/SOFR Swap & Deposit Curve Inputs",
+      "Swaption & Cap/Floor Implied Volatility Matrices"
+    ],
+    "calc_method": "Piecewise yield curve bootstrapping, Hull-White / Bachelier option pricing, and finite-difference DV01/convexity.",
+    "steps": [
+      "Choose instrument class (IRS, Cross-Currency Basis, Swaption, Bond) and valuation date.",
+      "Configure notional, strike, compounding convention, and discount curve.",
+      "Compute clean/dirty PV, par rate, DV01 ladder, and second-order greeks."
+    ],
+    "how_to_steps": [
+      "Choose instrument class (IRS, Cross-Currency Basis, Swaption, Bond) and valuation date.",
+      "Configure notional, strike, compounding convention, and discount curve.",
+      "Compute clean/dirty PV, par rate, DV01 ladder, and second-order greeks."
+    ],
+    "live_badge": "QUANTLIB · PRICER",
+    "pills": [
+      [
+        "SOURCE",
+        "OIS / IRS / VOL CUBES"
+      ],
+      [
+        "ENGINE",
+        "QUANTLIB C++ BINDINGS"
+      ],
+      [
+        "GREEKS",
+        "DV01 / GAMMA / VEGA"
+      ]
+    ]
+  },
+  "/scenario": {
+    "route": "/scenario",
+    "title": "Scenario Planner",
+    "group_id": "trade-design",
+    "group_label": "PLANNING: TRADE DESIGN & RISK",
+    "description": "Run historical crisis replays and custom parametric curve/FX/vol shocks across multi-asset portfolios.",
+    "sources": [
+      "Portfolio Positions & Factor Covariance Store",
+      "Historical Crisis Shocks (2008, 2020, 2022 Hiking)"
+    ],
+    "calc_method": "Full-revaluation factor stress propagation across parallel, steepener, equity, and credit shock vectors.",
+    "steps": [
+      "Select a historical stress regime or define custom parallel/slope/vol shock magnitudes.",
+      "Inspect asset-class and position-level PnL attribution under stressed correlations.",
+      "Export scenario loss tables to Risk Monitor limits review."
+    ],
+    "how_to_steps": [
+      "Select a historical stress regime or define custom parallel/slope/vol shock magnitudes.",
+      "Inspect asset-class and position-level PnL attribution under stressed correlations.",
+      "Export scenario loss tables to Risk Monitor limits review."
+    ],
+    "live_badge": "STRESS ENGINE · SHOCKS",
+    "pills": [
+      [
+        "SOURCE",
+        "UNIFIED DAO PORTFOLIO"
+      ],
+      [
+        "SHOCKS",
+        "HISTORICAL + PARAMETRIC"
+      ],
+      [
+        "RISK",
+        "PNL & VAR"
+      ]
+    ]
+  },
+  "/rates-rv": {
+    "route": "/rates-rv",
+    "title": "RiskV Pre-Trade Analytics",
+    "group_id": "trade-design",
+    "group_label": "PLANNING: TRADE DESIGN & RISK",
+    "description": "Rates Relative Value & Fly Scanner",
+    "sources": [
+      "curves.ir_curves (Sovereign Curves)",
+      "Bloomberg Provider | DAO"
+    ],
+    "calc_method": "Computing box/fly curvature & historical Z-scores",
+    "steps": [
+      "1. Fetch multi-tenor benchmark swap rates, cross-currency basis, and government bond yields across G10 and EM pairs.",
+      "2. Calculate cross-currency forward basis curves (0x3M, 3x6M, 6x9M, 9x12M), forward swap slope, and fly curvature.",
+      "3. Render butterfly curvature timeseries, cross-currency basis matrix heatmaps, and historical RV Z-score distribution tables."
+    ],
+    "how_to_steps": [
+      "1. Fetch multi-tenor benchmark swap rates, cross-currency basis, and government bond yields across G10 and EM pairs.",
+      "2. Calculate cross-currency forward basis curves (0x3M, 3x6M, 6x9M, 9x12M), forward swap slope, and fly curvature.",
+      "3. Render butterfly curvature timeseries, cross-currency basis matrix heatmaps, and historical RV Z-score distribution tables."
+    ]
+  },
+  "/monte-carlo": {
+    "route": "/monte-carlo",
+    "title": "Monte Carlo",
+    "group_id": "trade-design",
+    "group_label": "PLANNING: TRADE DESIGN & RISK",
+    "description": "Simulate correlated multi-asset terminal distributions and path-dependent drawdown cones via Monte Carlo.",
+    "sources": [
+      "Unified DAO Empirical Covariance & Drift Store",
+      "User Volatility & Horizon Overrides"
+    ],
+    "calc_method": "Correlated Cholesky path simulation supporting GBM/Ornstein-Uhlenbeck dynamics with VaR/CVaR tail quantiles.",
+    "steps": [
+      "Configure simulation path count, horizon steps, and asset weights or covariance regime.",
+      "Inspect simulated fan-chart percentiles and terminal return histogram.",
+      "Compare Monte Carlo 95%/99% CVaR estimates against parametric assumptions."
+    ],
+    "how_to_steps": [
+      "Configure simulation path count, horizon steps, and asset weights or covariance regime.",
+      "Inspect simulated fan-chart percentiles and terminal return histogram.",
+      "Compare Monte Carlo 95%/99% CVaR estimates against parametric assumptions."
+    ],
+    "live_badge": "STOCHASTIC SIM · MC",
+    "pills": [
+      [
+        "SOURCE",
+        "ESTIMATED DRIFT / COV"
+      ],
+      [
+        "PATHS",
+        "CHOLESKY GBM / OU"
+      ],
+      [
+        "RISK",
+        "CVAR & CONES"
+      ]
+    ]
+  },
+  "/backtest": {
+    "route": "/backtest",
+    "title": "Strategy Backtester",
+    "group_id": "validation",
+    "group_label": "PLANNING: VALIDATION",
+    "description": "Quantitative Backtesting & PnL Attribution",
+    "sources": [
+      "market.daily_prices (Point-in-Time)",
+      "Unified DAO Canonical Market Store"
+    ],
+    "calc_method": "Simulating execution & 4-way PnL vector decomposition",
+    "steps": [
+      "1. Ingest strategy signal parameters, historical asset OHLCV bars, transaction cost assumptions, and rebalancing frequency.",
+      "2. Run event-driven simulation loop: generate orders, execute at bar close/open with slippage, and track cash/positions.",
+      "3. Render cumulative strategy equity curve, drawdown underwater chart, monthly return table, and Sharpe/Sortino KPIs."
+    ],
+    "how_to_steps": [
+      "1. Ingest strategy signal parameters, historical asset OHLCV bars, transaction cost assumptions, and rebalancing frequency.",
+      "2. Run event-driven simulation loop: generate orders, execute at bar close/open with slippage, and track cash/positions.",
+      "3. Render cumulative strategy equity curve, drawdown underwater chart, monthly return table, and Sharpe/Sortino KPIs."
+    ]
+  },
+  "/commodity": {
+    "route": "/commodity",
+    "title": "Commodity Monitor",
+    "group_id": "commodities",
+    "group_label": "COMMODITIES",
+    "description": "Commodity Supply-Demand & Term Structure",
+    "sources": [
+      "commodity.futures_curves / inventory",
+      "Commodity Registry | Public Gateways"
+    ],
+    "calc_method": "Analyzing commodity curves & inventory drawdown",
+    "steps": [
+      "1. Fetch commodity futures forward curve prices (Crude Oil, Gold, Copper, Natural Gas, Agricultural).",
+      "2. Compute annualized roll yield, term structure slope (backwardation vs contango), and physical inventory levels.",
+      "3. Render commodity futures term structure curves, historical roll yield timeseries, and inventory cycle charts."
+    ],
+    "how_to_steps": [
+      "1. Fetch commodity futures forward curve prices (Crude Oil, Gold, Copper, Natural Gas, Agricultural).",
+      "2. Compute annualized roll yield, term structure slope (backwardation vs contango), and physical inventory levels.",
+      "3. Render commodity futures term structure curves, historical roll yield timeseries, and inventory cycle charts."
+    ]
+  },
+  "/tagents": {
+    "route": "/tagents",
+    "title": "T-Agents (Quant Mind)",
+    "group_id": "ai",
+    "group_label": "AI",
+    "description": "T-Agents Multi-Agent Quant Mind",
+    "sources": [
+      "research_runs / tagents_knowledge_base",
+      "LLM Orchestration Layer | DAO"
+    ],
+    "calc_method": "Synthesizing multi-agent quant insights & strategy audit",
+    "steps": [
+      "1. Ingest real-time market data stream, active trading strategy rules, and agent behavioral parameters.",
+      "2. Run autonomous multi-agent simulation loop to simulate order generation, risk appraisal, and market interaction.",
+      "3. Render multi-agent status telemetry, agent message exchange logs, and aggregate consensus decisions."
+    ],
+    "how_to_steps": [
+      "1. Ingest real-time market data stream, active trading strategy rules, and agent behavioral parameters.",
+      "2. Run autonomous multi-agent simulation loop to simulate order generation, risk appraisal, and market interaction.",
+      "3. Render multi-agent status telemetry, agent message exchange logs, and aggregate consensus decisions."
+    ]
+  },
+  "/ai-command": {
+    "route": "/ai-command",
+    "title": "AI Command Center",
+    "group_id": "ai",
+    "group_label": "AI",
+    "description": "AI Command Center & Task Dispatcher",
+    "sources": [
+      "research_artifacts / run_steps",
+      "OpenAI / Claude Inference Bus"
+    ],
+    "calc_method": "Managing subagent workflows & institutional QA",
+    "steps": [
+      "1. Capture analyst natural language input queries and resolve active page route and ticker context.",
+      "2. Dispatch query to LLM ReAct agent with institutional function calling tools (database queries, pricing engines).",
+      "3. Render agent reasoning chain, tool execution responses, formatted analytical tables, and interactive visualization charts."
+    ],
+    "how_to_steps": [
+      "1. Capture analyst natural language input queries and resolve active page route and ticker context.",
+      "2. Dispatch query to LLM ReAct agent with institutional function calling tools (database queries, pricing engines).",
+      "3. Render agent reasoning chain, tool execution responses, formatted analytical tables, and interactive visualization charts."
+    ]
+  },
+  "/llm-profiles": {
+    "route": "/llm-profiles",
+    "title": "LLM Profile Manager",
+    "group_id": "ai",
+    "group_label": "AI",
+    "description": "Manage active/backup LLM engine profiles, API gateways, local Ollama nodes, endpoint model discovery, and health probes.",
+    "sources": [
+      "config/llm_profiles.json (Profile Registry & Gateway Config)",
+      ".env Provider API Key Environment Status"
+    ],
+    "calc_method": "Role-based active/backup profile selection, secret redaction in DOM serialization, and endpoint latency diagnostics.",
+    "steps": [
+      "Filter saved profiles by provider or search term and inspect active vs backup gateway roles.",
+      "Edit or create profiles using preset templates, temperature/token limits, and fallback chains.",
+      "Run endpoint connectivity pings or batch diagnostics before activating a gateway."
+    ],
+    "how_to_steps": [
+      "Filter saved profiles by provider or search term and inspect active vs backup gateway roles.",
+      "Edit or create profiles using preset templates, temperature/token limits, and fallback chains.",
+      "Run endpoint connectivity pings or batch diagnostics before activating a gateway."
+    ],
+    "live_badge": "LLM PROFILES · GATEWAY MGR",
+    "pills": [
+      [
+        "SOURCE",
+        "CONFIG/LLM_PROFILES.JSON"
+      ],
+      [
+        "SECRETS",
+        "ENV + MASKED OVERRIDES"
+      ],
+      [
+        "SCOPE",
+        "MULTI-PROVIDER ROUTING"
+      ]
+    ]
+  },
+  "/llm": {
+    "route": "/llm",
+    "title": "LLM Macro Assistant",
+    "group_id": "ai",
+    "group_label": "AI",
+    "live_badge": "AI ASSISTANT · MULTI-MODEL",
+    "pills": [
+      [
+        "SOURCE",
+        "LLM PROFILES / DAO"
+      ],
+      [
+        "MODEL",
+        "MULTI-PROVIDER AGENT"
+      ],
+      [
+        "NLP",
+        "CENTRAL BANK SENTIMENT"
+      ]
+    ],
+    "description": "Multi-provider macro assistant with tool-calling profiles and governed central-bank hawk/dove NLP sentiment analytics.",
+    "sources": [
+      "Configured Engine Profiles (config/llm_profiles.json)",
+      "Unified DAO Central-Bank Communications Corpus"
+    ],
+    "calc_method": "Multi-provider agent orchestration (OpenAI, Anthropic, DeepSeek, Gemini, Ollama) paired with lexicon-scored hawk/dove CB communications.",
+    "steps": [
+      "Select an operational LLM engine profile or adjust provider, model, temperature, and base URL parameters.",
+      "Choose a macro starter prompt or enter a market inquiry to invoke quant tool calls and session-isolated analysis.",
+      "Switch to the Central Bank NLP tab to inspect governed Fed and ECB policy sentiment time series."
+    ],
+    "how_to_steps": [
+      "Select an operational LLM engine profile or adjust provider, model, temperature, and base URL parameters.",
+      "Choose a macro starter prompt or enter a market inquiry to invoke quant tool calls and session-isolated analysis.",
+      "Switch to the Central Bank NLP tab to inspect governed Fed and ECB policy sentiment time series."
+    ]
+  },
+  "/research-rag": {
+    "route": "/research-rag",
+    "title": "Research Portal RAG",
+    "group_id": "ai",
+    "group_label": "AI",
+    "live_badge": "RAG PIPELINE · VECTOR STORE",
+    "pills": [
+      [
+        "SOURCE",
+        "DEALER PDF SIDECARS"
+      ],
+      [
+        "RETRIEVAL",
+        "HYBRID BM25 + DENSE"
+      ],
+      [
+        "CATALOG",
+        "INSTITUTIONAL FEEDS"
+      ]
+    ],
+    "description": "4-stage institutional research retrieval engine with precomputed dealer sidecars, DAO trade blotters, and data feed routing.",
+    "sources": [
+      "Precomputed Sidecar Research Vault (data/processed/)",
+      "Hybrid BM25 + Vector Index & Institutional Data Catalog"
+    ],
+    "calc_method": "Plan-Retrieve-Rerank-Synthesize pipeline combining metadata scoping, reciprocal rank fusion, recency decay, and MMR diversification.",
+    "steps": [
+      "Enter a macro or markets query (or select a Quick Prompt) and scope by strategist, region, topic, or recency half-life.",
+      "Run 4-Stage RAG to synthesize dealer consensus with inline anchored citations and matched institutional data feeds.",
+      "Browse precomputed sidecar digests, cropped chart exhibits, live DAO-priced trade blotters, and harvester traces across tabs."
+    ],
+    "how_to_steps": [
+      "Enter a macro or markets query (or select a Quick Prompt) and scope by strategist, region, topic, or recency half-life.",
+      "Run 4-Stage RAG to synthesize dealer consensus with inline anchored citations and matched institutional data feeds.",
+      "Browse precomputed sidecar digests, cropped chart exhibits, live DAO-priced trade blotters, and harvester traces across tabs."
+    ]
+  },
+  "/ai-reference": {
+    "route": "/ai-reference",
+    "title": "Reference Library",
+    "group_id": "ai",
+    "group_label": "AI",
+    "live_badge": "STATIC REFERENCE · OFFLINE",
+    "pills": [
+      [
+        "SOURCE",
+        "STATIC CURATION"
+      ],
+      [
+        "CATALOG",
+        "15 GITHUB REPOS"
+      ],
+      [
+        "SCOPE",
+        "QUANT & AGENT PATTERNS"
+      ]
+    ],
+    "description": "Curated offline engineering index of open-source quant research, backtesting, data infrastructure, and agentic workflow repositories.",
+    "sources": [
+      "Curated Architecture & Open-Source Registry (ai_reference_library_tab.py)",
+      "Zero-Runtime External Dependency Static Catalog"
+    ],
+    "calc_method": "Deterministic static curation indexing borrowable architectural patterns and dashboard integration targets with zero external API calls.",
+    "steps": [
+      "Filter the 15 curated repositories by engineering category, adoption status, or keyword query.",
+      "Inspect direct repository links, workflow fit notes, and reusable architecture patterns in the dark reference table.",
+      "Expand individual Reference Notes cards below to review full integration rationale and launch repository links."
+    ],
+    "how_to_steps": [
+      "Filter the 15 curated repositories by engineering category, adoption status, or keyword query.",
+      "Inspect direct repository links, workflow fit notes, and reusable architecture patterns in the dark reference table.",
+      "Expand individual Reference Notes cards below to review full integration rationale and launch repository links."
+    ]
+  },
+  "/quantamental": {
+    "route": "/quantamental",
+    "title": "Quantamental Engine",
+    "group_id": "ai",
+    "group_label": "AI",
+    "description": "Combine fundamental earnings quality metrics with macroeconomic regime overlays for sector and equity allocation.",
+    "sources": [
+      "Company Fundamentals & Valuation Multiples",
+      "Macro Growth/Inflation Regime Classifications"
+    ],
+    "calc_method": "Top-down regime conditioning combined with bottom-up ROE, FCF yield, and revision momentum.",
+    "steps": [
+      "Select target market universe and inspect current macro regime backdrop.",
+      "Filter sectors or names by combined quality, valuation, and macro beta scores.",
+      "Review regime-conditional backtest performance and factor tilts."
+    ],
+    "how_to_steps": [
+      "Select target market universe and inspect current macro regime backdrop.",
+      "Filter sectors or names by combined quality, valuation, and macro beta scores.",
+      "Review regime-conditional backtest performance and factor tilts."
+    ],
+    "live_badge": "MACRO + EQUITY · FACTORS",
+    "pills": [
+      [
+        "SOURCE",
+        "UNIFIED DAO + FUNDAMENTALS"
+      ],
+      [
+        "MODEL",
+        "REGIME OVERLAY"
+      ],
+      [
+        "ALPHA",
+        "EARNINGS & QUALITY"
+      ]
+    ]
+  },
+  "/kronos": {
+    "route": "/kronos",
+    "title": "Kronos AI Forecast",
+    "group_id": "ai",
+    "group_label": "AI",
+    "description": "Autoregressive financial time-series foundation model generating probabilistic multi-horizon price and return paths.",
+    "sources": [
+      "Unified DAO Canonical Price & Volume History",
+      "Local Kronos Inference Pipeline"
+    ],
+    "calc_method": "Tokenized candlestick sequence forecasting yielding median paths, sample trajectories, and quantile corridors.",
+    "steps": [
+      "Choose ticker symbol, context history window, and forward forecast horizon.",
+      "Run probabilistic inference to generate sample paths and uncertainty bands.",
+      "Evaluate directional probability skew and compare against realized volatility."
+    ],
+    "how_to_steps": [
+      "Choose ticker symbol, context history window, and forward forecast horizon.",
+      "Run probabilistic inference to generate sample paths and uncertainty bands.",
+      "Evaluate directional probability skew and compare against realized volatility."
+    ],
+    "live_badge": "FOUNDATION TS · KRONOS",
+    "pills": [
+      [
+        "SOURCE",
+        "UNIFIED DAO OHLCV"
+      ],
+      [
+        "MODEL",
+        "KRONOS TS TRANSFORMER"
+      ],
+      [
+        "OUTPUT",
+        "PROBABILITY CONES"
+      ]
+    ]
+  },
+  "/obsidian": {
+    "route": "/obsidian",
+    "title": "Obsidian News Vault",
+    "group_id": "ai",
+    "group_label": "AI",
+    "live_badge": "VAULT SYNC · MARKDOWN",
+    "pills": [
+      [
+        "SOURCE",
+        "LOCAL MARKDOWN VAULT"
+      ],
+      [
+        "SYNC",
+        "RUN CARDS & BLOTTERS"
+      ],
+      [
+        "MODE",
+        "READ / EXPORT"
+      ]
+    ],
+    "description": "Bi-directional local Obsidian Markdown vault browser and exporter for AI run cards, active trade logs, and NLP signal notes.",
+    "sources": [
+      "Local Obsidian Markdown Vault (data/obsidian_vault/)",
+      "Unified DAO Market & Position Datasets"
+    ],
+    "calc_method": "Reads path-validated local Markdown notes with YAML frontmatter parsing and exports live DAO snapshots as timestamped .md artifacts.",
+    "steps": [
+      "Specify a local vault directory and filter indexed notes by filename or category keyword.",
+      "Select any row in the Synchronized Manifest Blotter to read parsed YAML metadata and rendered Markdown in the preview pane.",
+      "Select AI Run Cards, Active Trade Logs, or NLP Sentiment Summaries and click Run Export to Obsidian to write new Markdown notes."
+    ],
+    "how_to_steps": [
+      "Specify a local vault directory and filter indexed notes by filename or category keyword.",
+      "Select any row in the Synchronized Manifest Blotter to read parsed YAML metadata and rendered Markdown in the preview pane.",
+      "Select AI Run Cards, Active Trade Logs, or NLP Sentiment Summaries and click Run Export to Obsidian to write new Markdown notes."
+    ]
+  },
+  "/fx-carry": {
+    "route": "/fx-carry",
+    "title": "FX Carry Model",
+    "group_id": "other-engines",
+    "group_label": "OTHER ENGINES",
+    "description": "FX Carry Model & Rate Differential Matrix",
+    "sources": [
+      "analytics.fx_carry.history / fx_forwards",
+      "DAO Analytics Namespace | MariaDB"
+    ],
+    "calc_method": "Computing carry Z-scores vs forward implied basis",
+    "steps": [
+      "1. Ingest multi-currency FX spot rates, short-term deposit rates, and forward points across G10 and EM pairs.",
+      "2. Calculate implied forward carry, volatility-adjusted carry Sharpe ratios (Carry / Implied Vol), and carry drawdown risks.",
+      "3. Render FX carry attractiveness ranking tables, cumulative carry return curves, and carry-to-risk scatter plots."
+    ],
+    "how_to_steps": [
+      "1. Ingest multi-currency FX spot rates, short-term deposit rates, and forward points across G10 and EM pairs.",
+      "2. Calculate implied forward carry, volatility-adjusted carry Sharpe ratios (Carry / Implied Vol), and carry drawdown risks.",
+      "3. Render FX carry attractiveness ranking tables, cumulative carry return curves, and carry-to-risk scatter plots."
+    ]
+  },
+  "/demark": {
+    "route": "/demark",
+    "title": "DeMark",
+    "group_id": "other-engines",
+    "group_label": "OTHER ENGINES",
+    "description": "Detect trend exhaustion and reversal inflections using DeMark TD Sequential 9-bar setups and 13-bar countdowns.",
+    "sources": [
+      "Unified DAO Daily & Intraday OHLC Price Series",
+      "TDST Support/Resistance Level Tracker"
+    ],
+    "calc_method": "Deterministic TD Setup price-flip counting, qualifier checks, and deferred TD Countdown completion rules.",
+    "steps": [
+      "Select ticker and timeframe to scan active Setup (1-9) and Countdown (1-13) counts.",
+      "Inspect price chart markers and active TDST support/resistance invalidation levels.",
+      "Use exhaustion signals as tactical timing filters alongside fundamental views."
+    ],
+    "how_to_steps": [
+      "Select ticker and timeframe to scan active Setup (1-9) and Countdown (1-13) counts.",
+      "Inspect price chart markers and active TDST support/resistance invalidation levels.",
+      "Use exhaustion signals as tactical timing filters alongside fundamental views."
+    ],
+    "live_badge": "EXHAUSTION TIMING · TD9/13",
+    "pills": [
+      [
+        "SOURCE",
+        "UNIFIED DAO OHLC"
+      ],
+      [
+        "SIGNAL",
+        "TD SETUP & COUNTDOWN"
+      ],
+      [
+        "CHARTS",
+        "PRICE EXHAUSTION"
+      ]
+    ]
+  },
+  "/portfolio": {
+    "route": "/portfolio",
+    "title": "Portfolio Manager",
+    "group_id": "execution",
+    "group_label": "EXECUTION & PORTFOLIO",
+    "description": "Portfolio Risk Manager & VaR Stress Tester",
+    "sources": [
+      "portfolio_positions / risk_metrics",
+      "Trading & Risk Namespace | MariaDB"
+    ],
+    "calc_method": "Decomposing factor risk & stress-testing scenario shocks",
+    "steps": [
+      "1. Ingest multi-asset portfolio positions, cash balances, historical asset return covariance, and factor benchmarks.",
+      "2. Perform 4-way Taylor expansion PnL attribution (Spot, Carry, Curve Shift, Roll, Residual) and calculate dollar VaR.",
+      "3. Output portfolio composition pie charts, daily PnL attribution waterfall plots, and risk concentration matrices."
+    ],
+    "how_to_steps": [
+      "1. Ingest multi-asset portfolio positions, cash balances, historical asset return covariance, and factor benchmarks.",
+      "2. Perform 4-way Taylor expansion PnL attribution (Spot, Carry, Curve Shift, Roll, Residual) and calculate dollar VaR.",
+      "3. Output portfolio composition pie charts, daily PnL attribution waterfall plots, and risk concentration matrices."
+    ]
+  },
+  "/modelling": {
+    "route": "/modelling",
+    "title": "AI Profitability Modelling",
+    "group_id": "system",
+    "group_label": "SYSTEM & UTILITIES",
+    "description": "Evaluate AI infrastructure capex ROI, monetization adoption curves, and sensitivity-clamped terminal valuations.",
+    "sources": [
+      "AI Capex, GPU Depreciation & Cloud Revenue Parameters",
+      "Discount Rate & Terminal Spread Guardrails"
+    ],
+    "calc_method": "Multi-stage net present value model with 250 bps minimum effective (r - g) Gordon growth floor.",
+    "steps": [
+      "Adjust annual AI capex, hardware lifespan, monetization multiple, and WACC sliders.",
+      "Inspect cumulative net PV breakdown, adoption scenarios, and r vs g heatmaps.",
+      "Verify guardrail alerts when terminal growth approaches discount rate limits."
+    ],
+    "how_to_steps": [
+      "Adjust annual AI capex, hardware lifespan, monetization multiple, and WACC sliders.",
+      "Inspect cumulative net PV breakdown, adoption scenarios, and r vs g heatmaps.",
+      "Verify guardrail alerts when terminal growth approaches discount rate limits."
+    ],
+    "live_badge": "AI DCF VALUATION · CAPEX",
+    "pills": [
+      [
+        "SOURCE",
+        "HYPERSCALER CAPEX ASSUMP."
+      ],
+      [
+        "MODEL",
+        "CLAMPED GORDON DCF"
+      ],
+      [
+        "GUARD",
+        "250BPS FLOOR"
+      ]
+    ]
+  },
+  "/pdf-parser": {
+    "route": "/pdf-parser",
+    "title": "PDF Parser",
+    "group_id": "system",
+    "group_label": "SYSTEM & UTILITIES",
+    "live_badge": "DOC PARSER · LOCAL ENGINE",
+    "pills": [
+      [
+        "SOURCE",
+        "LOCAL UPLOAD / URL"
+      ],
+      [
+        "ENGINE",
+        "DOCLING / MARKITDOWN"
+      ],
+      [
+        "OUTPUT",
+        "STRUCTURED MARKDOWN"
+      ]
+    ],
+    "description": "Layout-aware PDF, Office document, and URL-to-Markdown converter powered by IBM Docling, PaddleOCR, and MarkItDown.",
+    "sources": [
+      "Local Uploaded Documents (PDF, Office, HTML, CSV, Images)",
+      "On-Demand URL Fetch via MarkItDown Engine"
+    ],
+    "calc_method": "Multi-backend document conversion combining IBM Docling TableFormer, optional PaddleOCR, and universal MarkItDown fallback.",
+    "steps": [
+      "Select OCR language (when PaddleOCR is enabled) and choose the preferred PDF extraction backend.",
+      "Drag and drop a local file up to 50 MB or enter a web/document URL to run Markdown extraction.",
+      "Inspect rendered Markdown, view raw source, or download the structured .md output."
+    ],
+    "how_to_steps": [
+      "Select OCR language (when PaddleOCR is enabled) and choose the preferred PDF extraction backend.",
+      "Drag and drop a local file up to 50 MB or enter a web/document URL to run Markdown extraction.",
+      "Inspect rendered Markdown, view raw source, or download the structured .md output."
+    ]
+  },
+  "/cta": {
+    "route": "/cta",
+    "title": "CTA Analysis",
+    "group_id": "system",
+    "group_label": "SYSTEM & UTILITIES",
+    "description": "CTA Trend-Following & Sizing Analytics",
+    "sources": [
+      "market.daily_prices / cta_momentum",
+      "Unified DAO | Market Store"
+    ],
+    "calc_method": "Tracking multi-horizon EWMA trend signals & expected flows",
+    "steps": [
+      "1. Ingest continuous futures settlement prices across equity, bond, FX, and commodity contracts.",
+      "2. Evaluate multi-timeframe trend-following signals (moving average crossovers, breakout channels, MACD) and volatility sizing.",
+      "3. Render CTA portfolio positioning heatmaps, contract net exposure bars, and strategy backtest performance curves."
+    ],
+    "how_to_steps": [
+      "1. Ingest continuous futures settlement prices across equity, bond, FX, and commodity contracts.",
+      "2. Evaluate multi-timeframe trend-following signals (moving average crossovers, breakout channels, MACD) and volatility sizing.",
+      "3. Render CTA portfolio positioning heatmaps, contract net exposure bars, and strategy backtest performance curves."
+    ]
+  },
+  "/vol-lab": {
+    "route": "/vol-lab",
+    "title": "Vol Lab",
+    "group_id": "system",
+    "group_label": "SYSTEM & UTILITIES",
+    "description": "Model realized and conditional volatility dynamics with EWMA, GARCH(1,1), HAR-RV, and variance risk premium diagnostics.",
+    "sources": [
+      "Unified DAO High-Frequency & Daily Returns",
+      "Implied vs Realized Variance Benchmarks"
+    ],
+    "calc_method": "MLE GARCH(1,1) conditional variance estimation, HAR-RV multi-horizon regression, and VRP z-scoring.",
+    "steps": [
+      "Select target asset, lookback window, and volatility estimator family.",
+      "Compare conditional volatility forecasts against implied vol across tenors.",
+      "Identify rich/cheap variance risk premium regimes for systematic vol strategies."
+    ],
+    "how_to_steps": [
+      "Select target asset, lookback window, and volatility estimator family.",
+      "Compare conditional volatility forecasts against implied vol across tenors.",
+      "Identify rich/cheap variance risk premium regimes for systematic vol strategies."
+    ],
+    "live_badge": "QUANT VOL LAB · GARCH / HAR",
+    "pills": [
+      [
+        "SOURCE",
+        "UNIFIED DAO RETURNS"
+      ],
+      [
+        "MODELS",
+        "EWMA / GARCH / HAR-RV"
+      ],
+      [
+        "SURFACE",
+        "VRP & TERM SLOPE"
+      ]
+    ]
+  },
+  "/page-editor": {
+    "route": "/page-editor",
+    "title": "Page Editor",
+    "group_id": "system",
+    "group_label": "SYSTEM & UTILITIES",
+    "live_badge": "METADATA EDITOR · LIVE SYNC",
+    "pills": [
+      [
+        "SOURCE",
+        "PAGE_METADATA.JSON"
+      ],
+      [
+        "SCOPE",
+        "ALL TERMINAL ROUTES"
+      ],
+      [
+        "MODE",
+        "LIVE DOC SYNC"
+      ]
+    ],
+    "description": "Live metadata and documentation editor for managing sources, methodologies, and workflow steps across all dashboard routes.",
+    "sources": [
+      "config/page_metadata.json (Canonical Page Documentation Store)",
+      "SIDEBAR_GROUPS Navigation & Route Registry"
+    ],
+    "calc_method": "Non-destructive JSON metadata persistence preserving route badges and pills with live banner preview rendering.",
+    "steps": [
+      "Filter by Sidebar Group or select an individual terminal route to load its current documentation metadata.",
+      "Edit title, summary description, sources, calculation bullets, and unnumbered workflow steps while checking the live preview.",
+      "Click Save Changes to merge updates safely into config/page_metadata.json without overwriting route pills or badges."
+    ],
+    "how_to_steps": [
+      "Filter by Sidebar Group or select an individual terminal route to load its current documentation metadata.",
+      "Edit title, summary description, sources, calculation bullets, and unnumbered workflow steps while checking the live preview.",
+      "Click Save Changes to merge updates safely into config/page_metadata.json without overwriting route pills or badges."
+    ]
+  },
+  "/strategy-matrix": {
+    "route": "/strategy-matrix",
+    "title": "Strategy Matrix (1W–3M)",
+    "group_id": "ideas-design",
+    "group_label": "IDEAS & DESIGN",
+    "live_badge": "MULTI-HORIZON · LIVE MATRIX",
+    "pills": [
+      ["HORIZONS", "1W / 1M / 3M"],
+      ["ASSETS", "FX / RATES / MACRO"],
+      ["ENGINE", "UNIFIED DAO"]
+    ],
+    "description": "Cross-asset multi-horizon strategy matrix ranking directional, carry, and relative-value trade setups across 1W–3M horizons.",
+    "sources": [
+      "UnifiedDAO Market & Curve Snapshots",
+      "Cross-Asset Strategy Matrix Panel Engine"
+    ],
+    "calc_method": "Standardized multi-horizon carry, momentum, and valuation z-scores aggregated into directional conviction buckets across 1W, 1M, and 3M horizons.",
+    "steps": [
+      "Select target asset class filters and horizon columns in the Strategy Matrix workbench.",
+      "Compare composite conviction scores, carry roll-down, and risk-adjusted rankings across horizons.",
+      "Drill into top-ranked setups to validate alignment before trade expression or backtesting."
+    ],
+    "how_to_steps": [
+      "Select target asset class filters and horizon columns in the Strategy Matrix workbench.",
+      "Compare composite conviction scores, carry roll-down, and risk-adjusted rankings across horizons.",
+      "Drill into top-ranked setups to validate alignment before trade expression or backtesting."
+    ]
+  },
+  "/rates-fx-signals": {
+    "route": "/rates-fx-signals",
+    "title": "Rates & FX Signals",
+    "group_id": "ideas-design",
+    "group_label": "IDEAS & DESIGN",
+    "live_badge": "CROSS-ASSET SIGNALS · LIVE",
+    "pills": [
+      ["FX", "G10 & ASIA 10 PAIRS"],
+      ["RATES", "6 OIS 5Y CURVES"],
+      ["FACTORS", "CARRY / MOM / Z-SCORE"]
+    ],
+    "description": "Quantitative scorecard combining 252-day momentum, front-end OIS carry differentials, and z-score signals across G10/Asia FX and 5Y OIS rates.",
+    "sources": [
+      "UnifiedDAO FX Spot & curve_objects (OIS 5Y / Front-End Policy Rates)",
+      "Rates & FX Cross-Asset Signal Engine"
+    ],
+    "calc_method": "Computes 252-day rolling z-scores for G10/Asia FX spot returns, front-end OIS carry differentials, and 5Y OIS rate shifts across USD, EUR, SGD, INR, CNH, and JPY curves.",
+    "steps": [
+      "Inspect the live Rates & FX signal scorecard ranked by composite carry and momentum z-score.",
+      "Filter by asset class or currency block to isolate extreme directional or mean-reversion signals.",
+      "Cross-check top currency and OIS signals against curve valuation and macro regime monitors."
+    ],
+    "how_to_steps": [
+      "Inspect the live Rates & FX signal scorecard ranked by composite carry and momentum z-score.",
+      "Filter by asset class or currency block to isolate extreme directional or mean-reversion signals.",
+      "Cross-check top currency and OIS signals against curve valuation and macro regime monitors."
+    ]
+  },
+  "/macro-alert": {
+    "route": "/macro-alert",
+    "title": "Macro Regime Alerts",
+    "group_id": "macro",
+    "group_label": "MACRO",
+    "live_badge": "THRESHOLD MONITOR · LIVE",
+    "pills": [
+      ["FEED", "SURPRISE COMPOSITE"],
+      ["PLAYBOOK", "REGIME RULES"],
+      ["CADENCE", "1M / 3M DELTA"]
+    ],
+    "description": "Automated macro surprise threshold alerting and regime-transition playbook monitor tracking composite z-score shifts across growth, inflation, and labor pillars.",
+    "sources": [
+      "MacroSurpriseMonitor Composite & Pillar Z-Scores",
+      "Macro Alert Threshold & Regime Playbook Engine"
+    ],
+    "calc_method": "Evaluates composite macro surprise z-scores and 1M/3M momentum deltas against Expansionary (>+0.5σ), Neutral, and Contractionary (<-0.5σ) alert thresholds.",
+    "steps": [
+      "Review current composite macro z-score, active regime classification, and dominant surprise pillar.",
+      "Inspect triggered threshold alerts and 1M/3M regime velocity changes across macro pillars.",
+      "Consult the active regime playbook recommendations for cross-asset risk and hedge sizing."
+    ],
+    "how_to_steps": [
+      "Review current composite macro z-score, active regime classification, and dominant surprise pillar.",
+      "Inspect triggered threshold alerts and 1M/3M regime velocity changes across macro pillars.",
+      "Consult the active regime playbook recommendations for cross-asset risk and hedge sizing."
+    ]
+  },
+  "/xva": {
+    "route": "/xva",
+    "title": "XVA & SA-CCR Capital",
+    "group_id": "portfolio",
+    "group_label": "PORTFOLIO",
+    "live_badge": "BASEL III · SA-CCR / FVA",
+    "pills": [
+      ["CAPITAL", "SA-CCR EAD"],
+      ["VALUATION", "BILATERAL XVA / FVA"],
+      ["PORTFOLIO", "DAO LOADABLE"]
+    ],
+    "description": "Basel III SA-CCR counterparty credit capital, FVA funding adjustments, and bilateral XVA exposure profiles for uncollateralised FX and derivatives books.",
+    "sources": [
+      "PortfolioEngine DAO Trade Portfolios",
+      "Basel III SA-CCR & Bilateral XVA Calculation Engine"
+    ],
+    "calc_method": "Computes SA-CCR EAD = α × (RC + PFE) with α = 1.4 and regulatory FX supervisory factors (4%), risk-weighted capital charges, FVA funding costs, and bilateral exposure profiles.",
+    "steps": [
+      "Select and load a DAO portfolio (or edit trade rows directly) in the SA-CCR / FVA calculators.",
+      "Evaluate EAD, replacement cost, potential future exposure, and Basel III risk-weighted capital charges.",
+      "Switch to the Bilateral XVA & Margin profile views to compare counterparty credit and funding costs."
+    ],
+    "how_to_steps": [
+      "Select and load a DAO portfolio (or edit trade rows directly) in the SA-CCR / FVA calculators.",
+      "Evaluate EAD, replacement cost, potential future exposure, and Basel III risk-weighted capital charges.",
+      "Switch to the Bilateral XVA & Margin profile views to compare counterparty credit and funding costs."
+    ]
+  }
+}

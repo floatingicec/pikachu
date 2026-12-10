@@ -1,0 +1,48 @@
+{
+  "dataset_id": "macro.china.provincial_fiscal",
+  "version": 1,
+  "canonical_fields": [
+    "province_code",
+    "province_name",
+    "region",
+    "metric_code",
+    "metric_name",
+    "frequency",
+    "period_type",
+    "report_date",
+    "metric_value",
+    "unit",
+    "vendor_ticker",
+    "source"
+  ],
+  "required_fields": [
+    "province_code",
+    "metric_code",
+    "report_date",
+    "metric_value"
+  ],
+  "natural_key": [
+    "province_code",
+    "metric_code",
+    "report_date"
+  ],
+  "frequency": "monthly",
+  "freshness_target_seconds": 2592000,
+  "maximum_usable_age_seconds": 7776000,
+  "minimum_coverage": 0.5,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "province_code": 0.0,
+    "metric_code": 0.0,
+    "report_date": 0.0,
+    "metric_value": 0.0,
+    "unit": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "bloomberg"
+  ],
+  "reconciliation_tolerance_bps": 10.0,
+  "timezone": "Asia/Shanghai",
+  "manual_override_allowed": true
+}

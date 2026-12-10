@@ -1,0 +1,115 @@
+{
+  "Asia Equities": [
+    "HSI Index",
+    "SHCOMP Index",
+    "KOSPI Index",
+    "TWSE Index",
+    "NKY Index",
+    "AS51 Index",
+    "SENSEX Index"
+  ],
+  "US Rates & Spreads": [
+    "USSW10 Curncy",
+    "USGG2YR Index",
+    "USGG10YR Index",
+    "USGGBE10 Index",
+    "MOVE Index"
+  ],
+  "Commodities": [
+    "XAU Curncy",
+    "XAG Curncy",
+    "CO1 Comdty",
+    "HG1 Comdty",
+    "CL1 Comdty",
+    "XPT Curncy",
+    "XPD Curncy"
+  ],
+  "DM Rates": [
+    "USGG2YR Index",
+    "USGG5YR Index",
+    "USGG10YR Index",
+    "USGG30YR Index"
+  ],
+  "CEEMEA Rates": [
+    "EURCZK Curncy",
+    "EURHUF Curncy",
+    "EURPLN Curncy",
+    "EURRON Curncy",
+    "USDCZK Curncy",
+    "USDHUF Curncy",
+    "USDPLN Curncy",
+    "USDRON Curncy"
+  ],
+  "Asia Rates": [
+    "HDSW2 Curncy",
+    "HDSW5 Curncy",
+    "HDSW10 Curncy",
+    "CCSWNI2 Curncy",
+    "CCSWNI5 Curncy",
+    "CCSWNI10 Curncy"
+  ],
+  "FX": [
+    "EURPLN Curncy",
+    "EURCZK Curncy",
+    "EURRON Curncy",
+    "EURHUF Curncy",
+    "EURAUD Curncy",
+    "AUDJPY Curncy",
+    "EURGBP Curncy"
+  ],
+  "Credit": [
+    "LF98OAS Index",
+    "HYG US Equity",
+    "LQD US Equity",
+    "SHYG US Equity"
+  ],
+  "China Macro": [
+    "CNH Curncy",
+    "CNH+12M Curncy",
+    ".SCSBA Index",
+    "CNRR007 Index",
+    "HI1 Index",
+    "USDCNH Curncy"
+  ],
+  "HK Rates": [
+    "HKDI3M Index",
+    "HIHD03M Index",
+    "HDDR1T Curncy",
+    "HKD+3M FMD Curncy",
+    "HKD+6M FMD Curncy",
+    "HKD+12M FMD Curncy"
+  ],
+  "Custom": [],
+  "Asian 1M NDFs": [
+    "KWN+1M Curncy",
+    "IRN+1M Curncy",
+    "IHN+1M Curncy",
+    "PPN+1M Curncy",
+    "MRN+1M Curncy"
+  ],
+  "Global Macro & Rates": [
+    "USDJPY Curncy",
+    "USGG5YR Index",
+    "CO1 Comdty",
+    "AUDUSD Curncy",
+    "USGG2YR Index",
+    "CL1 Comdty",
+    "USDPLN Curncy",
+    "USDHUF Curncy",
+    "HYG US Equity",
+    "XPD Curncy",
+    "XPT Curncy",
+    "LQD US Equity",
+    "GBPUSD Curncy",
+    "XAG Curncy",
+    "USGGBE10 Index",
+    "USDRON Curncy",
+    "USSW5 Curncy",
+    "XAU Curncy",
+    "EURNOK Curncy",
+    "USDCZK Curncy",
+    "EURUSD Curncy",
+    "USSW2 Curncy",
+    "USGG10YR Index"
+  ]
+}

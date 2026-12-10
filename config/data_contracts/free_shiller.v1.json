@@ -1,0 +1,41 @@
+{
+  "dataset_id": "free.shiller",
+  "version": 1,
+  "canonical_fields": [
+    "report_date",
+    "sp500_price",
+    "dividend",
+    "earnings",
+    "cpi",
+    "gs10",
+    "real_price",
+    "real_dividend",
+    "real_earnings",
+    "cape",
+    "excess_cape_yield",
+    "source"
+  ],
+  "required_fields": [
+    "report_date",
+    "sp500_price"
+  ],
+  "natural_key": [
+    "report_date"
+  ],
+  "frequency": "monthly",
+  "freshness_target_seconds": 3888000,
+  "maximum_usable_age_seconds": 7776000,
+  "minimum_coverage": 0.8,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "report_date": 0.0,
+    "sp500_price": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "shiller"
+  ],
+  "reconciliation_tolerance_bps": 10.0,
+  "timezone": "America/New_York",
+  "manual_override_allowed": true
+}

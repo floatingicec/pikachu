@@ -1,0 +1,46 @@
+{
+  "dataset_id": "free.sec_edgar",
+  "version": 1,
+  "canonical_fields": [
+    "cik",
+    "ticker",
+    "company_name",
+    "accession_number",
+    "form_type",
+    "filing_date",
+    "report_date",
+    "primary_document",
+    "filing_url",
+    "source"
+  ],
+  "required_fields": [
+    "cik",
+    "ticker",
+    "accession_number",
+    "form_type",
+    "filing_date"
+  ],
+  "natural_key": [
+    "cik",
+    "accession_number"
+  ],
+  "frequency": "daily",
+  "freshness_target_seconds": 432000,
+  "maximum_usable_age_seconds": 2592000,
+  "minimum_coverage": 0.5,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "cik": 0.0,
+    "ticker": 0.0,
+    "accession_number": 0.0,
+    "form_type": 0.0,
+    "filing_date": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "sec_edgar"
+  ],
+  "reconciliation_tolerance_bps": 10.0,
+  "timezone": "America/New_York",
+  "manual_override_allowed": true
+}

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "description": "Declarative per-provider unit normalization rules applied before DAO validation and canonical publication. China property, state fiscal, and 31-province fiscal catalogs are additionally registered automatically from src.data.access.china_macro_ingest; entries here extend or override them for any symbol.",
+  "canonical_defaults": {
+    "china_monetary": "rmb_100m",
+    "china_floor_area": "10k_sqm",
+    "rates_pct": "pct"
+  },
+  "rules": []
+}

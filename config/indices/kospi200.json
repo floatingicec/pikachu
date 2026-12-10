@@ -1,0 +1,338 @@
+{
+  "index_code": "KOSPI200",
+  "index_name": "KOSPI 200 Index",
+  "base_level": 350.0,
+  "currency": "KRW",
+  "constituents": [
+    {
+      "symbol": "005930 KS Equity",
+      "name": "Samsung Electronics Co Ltd",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Chaebol",
+        "Samsung",
+        "Large Cap"
+      ],
+      "weight_pct": 24.501
+    },
+    {
+      "symbol": "000660 KS Equity",
+      "name": "SK Hynix Inc",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "Semis",
+        "Chaebol",
+        "SK",
+        "Large Cap"
+      ],
+      "weight_pct": 8.5
+    },
+    {
+      "symbol": "373220 KS Equity",
+      "name": "LG Energy Solution Ltd",
+      "sector": "Industrials",
+      "category_tags": [
+        "EV",
+        "Battery",
+        "Chaebol",
+        "LG",
+        "Large Cap"
+      ],
+      "weight_pct": 4.2
+    },
+    {
+      "symbol": "207940 KS Equity",
+      "name": "Samsung Biologics Co Ltd",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Biotech",
+        "CDMO",
+        "Samsung"
+      ],
+      "weight_pct": 3.8
+    },
+    {
+      "symbol": "005380 KS Equity",
+      "name": "Hyundai Motor Co",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Auto",
+        "Chaebol",
+        "Hyundai",
+        "Large Cap"
+      ],
+      "weight_pct": 3.6
+    },
+    {
+      "symbol": "000270 KS Equity",
+      "name": "Kia Corp",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Auto",
+        "Chaebol",
+        "Hyundai"
+      ],
+      "weight_pct": 2.5
+    },
+    {
+      "symbol": "005490 KS Equity",
+      "name": "POSCO Holdings Inc",
+      "sector": "Materials",
+      "category_tags": [
+        "Steel",
+        "Battery Materials",
+        "Materials"
+      ],
+      "weight_pct": 2.4
+    },
+    {
+      "symbol": "068270 KS Equity",
+      "name": "Celltrion Inc",
+      "sector": "Healthcare",
+      "category_tags": [
+        "Healthcare",
+        "Biosimilars"
+      ],
+      "weight_pct": 2.2
+    },
+    {
+      "symbol": "035420 KS Equity",
+      "name": "NAVER Corp",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Internet",
+        "AI"
+      ],
+      "weight_pct": 2.0
+    },
+    {
+      "symbol": "105560 KS Equity",
+      "name": "KB Financial Group Inc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Banking",
+        "Large Cap"
+      ],
+      "weight_pct": 2.2
+    },
+    {
+      "symbol": "055550 KS Equity",
+      "name": "Shinhan Financial Group Co Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Banking"
+      ],
+      "weight_pct": 1.9
+    },
+    {
+      "symbol": "051910 KS Equity",
+      "name": "LG Chem Ltd",
+      "sector": "Materials",
+      "category_tags": [
+        "Chemicals",
+        "Battery",
+        "LG"
+      ],
+      "weight_pct": 1.8
+    },
+    {
+      "symbol": "035720 KS Equity",
+      "name": "Kakao Corp",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Tech",
+        "Internet",
+        "Platform"
+      ],
+      "weight_pct": 1.1
+    },
+    {
+      "symbol": "086520 KS Equity",
+      "name": "EcoPro BM Co Ltd",
+      "sector": "Materials",
+      "category_tags": [
+        "Battery",
+        "Cathode"
+      ],
+      "weight_pct": 1.0
+    },
+    {
+      "symbol": "028260 KS Equity",
+      "name": "Samsung C&T Corp",
+      "sector": "Industrials",
+      "category_tags": [
+        "Conglomerate",
+        "Samsung"
+      ],
+      "weight_pct": 1.2
+    },
+    {
+      "symbol": "012330 KS Equity",
+      "name": "Hyundai Mobis Co Ltd",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Auto Parts",
+        "Hyundai"
+      ],
+      "weight_pct": 1.2
+    },
+    {
+      "symbol": "066570 KS Equity",
+      "name": "LG Electronics Inc",
+      "sector": "Consumer Discretionary",
+      "category_tags": [
+        "Electronics",
+        "Home Appliances",
+        "LG"
+      ],
+      "weight_pct": 1.1
+    },
+    {
+      "symbol": "003550 KS Equity",
+      "name": "LG Corp",
+      "sector": "Industrials",
+      "category_tags": [
+        "Holding Company",
+        "LG"
+      ],
+      "weight_pct": 0.8
+    },
+    {
+      "symbol": "096770 KS Equity",
+      "name": "SK Innovation Co Ltd",
+      "sector": "Energy",
+      "category_tags": [
+        "Energy",
+        "Refining",
+        "Battery",
+        "SK"
+      ],
+      "weight_pct": 0.8
+    },
+    {
+      "symbol": "010130 KS Equity",
+      "name": "Korea Zinc Co Ltd",
+      "sector": "Materials",
+      "category_tags": [
+        "Materials",
+        "Smelting",
+        "Zinc"
+      ],
+      "weight_pct": 0.8
+    },
+    {
+      "symbol": "032830 KS Equity",
+      "name": "Samsung Life Insurance Co Ltd",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Insurance",
+        "Samsung"
+      ],
+      "weight_pct": 0.8
+    },
+    {
+      "symbol": "086790 KS Equity",
+      "name": "Hana Financial Group Inc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Banking"
+      ],
+      "weight_pct": 1.2
+    },
+    {
+      "symbol": "316140 KS Equity",
+      "name": "Woori Financial Group Inc",
+      "sector": "Financials",
+      "category_tags": [
+        "Financials",
+        "Banking"
+      ],
+      "weight_pct": 0.9
+    },
+    {
+      "symbol": "018260 KS Equity",
+      "name": "Samsung SDS Co Ltd",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "IT Services",
+        "Samsung"
+      ],
+      "weight_pct": 0.7
+    },
+    {
+      "symbol": "009150 KS Equity",
+      "name": "Samsung Electro-Mechanics Co Ltd",
+      "sector": "Information Technology",
+      "category_tags": [
+        "Tech",
+        "MLCC",
+        "Samsung"
+      ],
+      "weight_pct": 0.8
+    },
+    {
+      "symbol": "034730 KS Equity",
+      "name": "SK Inc",
+      "sector": "Industrials",
+      "category_tags": [
+        "Holding Company",
+        "SK"
+      ],
+      "weight_pct": 0.7
+    },
+    {
+      "symbol": "017670 KS Equity",
+      "name": "SK Telecom Co Ltd",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Telecom",
+        "SK",
+        "Dividend"
+      ],
+      "weight_pct": 0.7
+    },
+    {
+      "symbol": "030200 KS Equity",
+      "name": "KT Corp",
+      "sector": "Communication Services",
+      "category_tags": [
+        "Telecom",
+        "Dividend"
+      ],
+      "weight_pct": 0.5
+    },
+    {
+      "symbol": "015760 KS Equity",
+      "name": "Korea Electric Power Corp",
+      "sector": "Utilities",
+      "category_tags": [
+        "Utilities",
+        "SOE",
+        "Power"
+      ],
+      "weight_pct": 0.8
+    },
+    {
+      "symbol": "033780 KS Equity",
+      "name": "KT&G Corp",
+      "sector": "Consumer Staples",
+      "category_tags": [
+        "Consumer",
+        "Tobacco",
+        "Dividend"
+      ],
+      "weight_pct": 0.7
+    }
+  ],
+  "constituent_coverage_note": "Top 30 governed KOSPI 200 constituents (~65% index cap weight); synthetic filler entries removed per Zero-Mock policy."
+}

@@ -11,6 +11,7 @@ from src.dash_app.components.perspective_grid import create_perspective_grid
 from src.dash_app.utils import _load_universes, apply_plotly_theme
 from src.analytics.engines import quantlib_dash_engine as quantlib_service
 from src.analytics.engines.quantlib_dash_engine import QuantLibDashEngine
+from src.data.fx_bfix_windows import get_bfix_cut_dropdown_options
 
 DEFAULT_MANUAL_ROWS = [
     {"tenor": "ON", "rate_pct": 5.30, "instrument": "Deposit"},
@@ -535,6 +536,22 @@ def _create_cross_pair_layout():
     )
 
 
+def _bfix_ref_cut_badge(res: dict):
+    """Render a compact status badge showing the resolved T/N BFIX reference cut."""
+    label = res.get("ref_cut_label") or "BGN (NY EOD)"
+    src = str(res.get("close_cut_source") or "daily_close_proxy")
+    ts_ok = bool(res.get("timestamp_matched"))
+    disp = res.get("window_dispersion_pts")
+    is_bfix = src in ("explicit_bfix_cut", "explicit_bfix_window", "explicit_asia_close")
+    color = "success" if (is_bfix and ts_ok) else ("warning" if is_bfix else "secondary")
+    parts = [f"Ref Cut: {label}"]
+    if disp is not None and float(disp) > 0.0:
+        parts.append(f"Disp: {float(disp):.2f} pts")
+    if is_bfix:
+        parts.append("TS Matched" if ts_ok else "Unmatched Spot")
+    return dbc.Badge(" | ".join(parts), color=color, className="ms-2")
+
+
 def _create_roll_monitor_layout():
     return html.Div(
         [
@@ -546,19 +563,30 @@ def _create_roll_monitor_layout():
                             html.Label("Pair"),
                             dbc.Select(id="ql-roll-pair", options=[{"label": p, "value": p} for p in FX_FALLBACK], value="USDCNH"),
                         ],
-                        md=3,
+                        md=2,
                     ),
                     dbc.Col(
                         [
                             html.Label("Target Tenor"),
                             dbc.Select(id="ql-roll-target", options=[{"label": t, "value": t} for t in ["1W", "2W", "1M", "3M", "6M", "12M"]], value="1W"),
                         ],
-                        md=3,
+                        md=2,
                     ),
                     dbc.Col(
                         [
                             html.Label("Roll Tenor"),
                             dbc.Select(id="ql-roll-roll", options=[{"label": t, "value": t} for t in ["TN", "ON", "SN", "1W", "1M"]], value="TN"),
+                        ],
+                        md=2,
+                    ),
+                    dbc.Col(
+                        [
+                            html.Label("T/N Ref Cut (Time of Day)"),
+                            dbc.Select(
+                                id="ql-roll-bfix-cut",
+                                options=get_bfix_cut_dropdown_options(),
+                                value="BGN",
+                            ),
                         ],
                         md=3,
                     ),
@@ -607,10 +635,21 @@ def _create_turn_analyzer_layout():
                     ),
                     dbc.Col(
                         [
+                            html.Label("T/N Ref Cut (Time of Day)"),
+                            dbc.Select(
+                                id="ql-turn-bfix-cut",
+                                options=get_bfix_cut_dropdown_options(),
+                                value="ACTIVE_WINDOW",
+                            ),
+                        ],
+                        md=3,
+                    ),
+                    dbc.Col(
+                        [
                             html.Label("Lookahead (Days)"),
                             dbc.Input(id="ql-turn-lookahead", type="number", value=120, min=15, max=365, step=15),
                         ],
-                        md=2,
+                        md=1,
                     ),
                     dbc.Col(
                         [
@@ -624,7 +663,7 @@ def _create_turn_analyzer_layout():
                                 value="calendar",
                             ),
                         ],
-                        md=3,
+                        md=2,
                     ),
                     dbc.Col(
                         [
@@ -635,7 +674,7 @@ def _create_turn_analyzer_layout():
                                 display_format="YYYY-MM-DD",
                             ),
                         ],
-                        md=3,
+                        md=2,
                     ),
                     dbc.Col(
                         dbc.Button("Analyze Turns & Ladder", id="ql-turn-run-btn", color="primary", className="mt-4 w-100"),
@@ -1111,9 +1150,10 @@ def run_cross_pair_callback(n_clicks, pairs_text):
     State("ql-roll-target", "value"),
     State("ql-roll-roll", "value"),
     State("ql-roll-lookback", "value"),
+    State("ql-roll-bfix-cut", "value"),
     prevent_initial_call=True,
 )
-def run_roll_monitor(n_clicks, pair, target, roll, lookback):
+def run_roll_monitor(n_clicks, pair, target, roll, lookback, bfix_cut="BGN"):
     try:
         import importlib
         import src.strategies.fwdscanner as _fwd_mod
@@ -1122,12 +1162,17 @@ def run_roll_monitor(n_clicks, pair, target, roll, lookback):
         importlib.reload(_rme_mod)
         import src.analytics.engines.quantlib_dash_engine as _qe_mod
         importlib.reload(_qe_mod)
-        res = _qe_mod.run_roll_monitor_backend(pair, target, roll, lookback)
+        res = _qe_mod.run_roll_monitor_backend(pair, target, roll, lookback, bfix_cut=bfix_cut)
         if not res.get("success"):
             return dbc.Alert(res.get("msg", "Roll monitor failed."), color="warning"), no_update, no_update, no_update, no_update
         summary = dbc.Alert(
-            f"Spot: {res['spot']:.4f} | {res['quote_ccy']} | Target: {target} | Roll: {roll} | "
-            f"Obs: {len(res['df_complete'])} | Period: spot -> spot+{res['period_days']}d",
+            [
+                html.Span(
+                    f"Spot: {res['spot']:.4f} | {res['quote_ccy']} | Target: {target} | Roll: {roll} | "
+                    f"Obs: {len(res['df_complete'])} | Period: spot -> spot+{res['period_days']}d"
+                ),
+                _bfix_ref_cut_badge(res),
+            ],
             color="info",
         )
         last = res.get("last_metrics") or {}
@@ -1184,6 +1229,7 @@ def run_roll_monitor(n_clicks, pair, target, roll, lookback):
     State("ql-turn-override-key", "value"),
     State("ql-turn-override-bps", "value"),
     State("ql-turn-override-note", "value"),
+    Input("ql-turn-bfix-cut", "value"),
     prevent_initial_call=True,
 )
 def run_or_update_turn_analyzer(
@@ -1198,6 +1244,7 @@ def run_or_update_turn_analyzer(
     override_key,
     override_bps,
     override_note,
+    bfix_cut="BGN",
 ):
     try:
         try:
@@ -1229,15 +1276,25 @@ def run_or_update_turn_analyzer(
             lookahead_days=lookahead,
             schedule_mode=schedule_mode,
             broken_date=broken_date,
+            bfix_cut=bfix_cut,
         )
         if not res.get("success"):
             return dbc.Alert(res.get("msg", "Turn analysis failed."), color="danger"), no_update, no_update, no_update, no_update, no_update, no_update
 
+        cut_badge = _bfix_ref_cut_badge(res)
         if status_banner is None:
-            status_banner = dbc.Alert(
-                f"LSEG FWDS Turn & Broken-Date Analysis for {res['pair']} | Spot: {float(res['spot']):.4f} | Valuation Date: {res['val_date']}",
-                color="info",
-            )
+            status_items = [
+                html.Span(
+                    f"LSEG FWDS Turn & Broken-Date Analysis for {res['pair']} | "
+                    f"Spot: {float(res['spot']):.4f} | Valuation Date: {res['val_date']}"
+                ),
+                cut_badge,
+            ]
+            if res.get("bfix_warning"):
+                status_items.append(html.Div(html.Small(res["bfix_warning"], className="text-muted")))
+            status_banner = dbc.Alert(status_items, color="info")
+        else:
+            status_banner = html.Div([status_banner, html.Div(cut_badge, className="mt-1")])
 
         brk = res.get("broken_res") or {}
         near_p = brk.get("near_pillar_date", "")

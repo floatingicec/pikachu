@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import plotly.express as px
 
 def layout():
-    initial_content = render_cta_analysis(0, 0.15, force_refresh=False)
+    initial_content = dbc.Alert("Loading CTA EWMA positioning & expected flows...", color="secondary", className="py-2 small")
     return dbc.Container([
         html.H2("📐 CTA Analysis & Trend Positioning", className="mb-4 text-primary"),
         html.P("Proxy of systemic trend-following (CTA) positioning, sizing, and expected 2-week flows. Replicated using a multi-horizon EWMA signal engine [1M/3M/6M/12M] from SQL daily prices.", className="lead text-muted"),
@@ -34,7 +34,7 @@ def layout():
     Output("cta-output-container", "children"),
     Input("cta-refresh-btn", "n_clicks"),
     Input("cta-target-vol", "value"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def update_cta_analysis(n_clicks, target_vol):
     force_refresh = bool(ctx.triggered_id == "cta-refresh-btn")

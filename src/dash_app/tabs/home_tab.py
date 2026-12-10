@@ -459,7 +459,13 @@ def _render_snapshot_grid(rows=None, total_count=None, active_cat="ALL", search_
 
 
 def layout():
-    live_rows, as_of_str, refreshed_str = _fetch_live_snapshot_rows()
+    cached_rows = _SNAPSHOT_CACHE.get("rows")
+    if cached_rows is not None and (_time.monotonic() - float(_SNAPSHOT_CACHE.get("ts", 0.0))) < 55.0:
+        live_rows = list(cached_rows)
+        as_of_str = str(_SNAPSHOT_CACHE.get("as_of") or str(date.today()))
+        refreshed_str = str(_SNAPSHOT_CACHE.get("refreshed_at") or _dt.datetime.now().strftime("%H:%M:%S"))
+    else:
+        live_rows, as_of_str, refreshed_str = [], "Loading...", "syncing"
     regime_info = _fetch_live_regime_info()
     # 1. Top Breadcrumb, Title & Fast Actions
     hero_bar = html.Div([
@@ -707,7 +713,7 @@ def _select_home_category(n_all, n_eq, n_rates, n_fx, n_cmd):
     Input('home-refresh-btn', 'n_clicks'),
     Input('btn-sync-book', 'n_clicks'),
     Input('status-interval', 'n_intervals'),
-    prevent_initial_call=True,
+    prevent_initial_call=False,
 )
 def update_snapshot(active_cat='ALL', search_query='', n_ref=None, n_sync=None, n_int=None):
     ctx = dash.callback_context

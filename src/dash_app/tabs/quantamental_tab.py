@@ -150,7 +150,10 @@ def _create_vintage_layout():
         html.H5("Vintage Data & Nowcasting"),
         html.P("Canonical macro indicator releases paired with live equity momentum/volatility nowcasts.", className="text-muted"),
         dbc.Button("Reload Vintage Data", id="q-vintage-btn", color="primary", className="mb-3"),
-        dcc.Loading([html.Div(_build_vintage_comparison_view(), id="q-vintage-output")]),
+        dcc.Loading([html.Div(
+            dbc.Alert("Loading canonical macro vintage & momentum nowcast...", color="secondary", className="py-2 small"),
+            id="q-vintage-output",
+        )]),
     ])
 
 
@@ -196,7 +199,7 @@ def layout():
     ], fluid=True, className="mt-4")
 
 
-@callback(Output("q-vintage-output", "children"), Input("q-vintage-btn", "n_clicks"), prevent_initial_call=True)
+@callback(Output("q-vintage-output", "children"), Input("q-vintage-btn", "n_clicks"), prevent_initial_call=False)
 def compute_vintage(n_clicks):
     return _build_vintage_comparison_view()
 

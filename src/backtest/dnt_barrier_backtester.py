@@ -1,0 +1,638 @@
+"""AUD/NZD 1-Month Double No-Touch (DNT) Barrier Historical Backtest & Knockout Rate Matrix.
+
+Workflow 5.3:
+Given an OHLC (or Close) history for a currency pair (default AUDNZD Curncy),
+evaluates rolling N-day Double No-Touch (DNT) option corridors.
+Computes empirical survival rates, upper/lower knockout rates, average days to KO,
+QuantLib analytic double-barrier fair probabilities, and empirical edge.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import math
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import QuantLib as ql
+
+from src.data import dao, unified_dao
+from src.data.access.types import AccessPolicy, DataStatus
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_CORRIDORS: list[tuple[float, float]] = [
+    (-0.010, 0.010),
+    (-0.015, 0.015),
+    (-0.020, 0.020),
+    (-0.025, 0.025),
+    (-0.015, 0.020),
+    (-0.020, 0.015),
+]
+
+# Broadie-Glasserman-Kou (1997) discrete monitoring continuity constant: -zeta(1/2)/sqrt(2*pi)
+BGK_BETA: float = 0.5826
+
+
+def apply_bgk_barrier_shift(
+    lower_barrier: float,
+    upper_barrier: float,
+    vol: float,
+    dt_years: float = 1.0 / 252.0,
+) -> tuple[float, float]:
+    """Apply Broadie-Glasserman-Kou discrete monitoring barrier shift exp(±0.5826 * sigma * sqrt(dt))."""
+    if vol <= 0.0 or dt_years <= 0.0:
+        return float(lower_barrier), float(upper_barrier)
+    shift = BGK_BETA * float(vol) * math.sqrt(float(dt_years))
+    return float(lower_barrier) * math.exp(-shift), float(upper_barrier) * math.exp(shift)
+
+
+def _format_corridor_label(r_lower: float, r_upper: float) -> str:
+    """Format corridor bounds as percentage string (e.g. -1.5% / +1.5%)."""
+    return f"{r_lower * 100:+.1f}% / {r_upper * 100:+.1f}%"
+
+
+def _analytical_dnt_probability(
+    spot: float,
+    lower_barrier: float,
+    upper_barrier: float,
+    vol: float,
+    tenor_years: float,
+    r: float = 0.04,
+    q: float = 0.04,
+    n_terms: int = 80,
+    discounted: bool = True,
+    discrete_monitoring: bool = False,
+    dt_years: float = 1.0 / 252.0,
+) -> float:
+    """Exact Sturm-Liouville / Girsanov eigenfunction expansion for double-barrier survival.
+
+    Includes all eigenmodes n >= 1 (both odd and even modes required when drift mu != 0)
+    with exact Girsanov exponential transform alpha = mu / sigma^2.
+    When discounted=False, returns undiscounted Q(survive); when discounted=True,
+    returns e^{-rT} * Q(survive).
+    """
+    if discrete_monitoring:
+        lower_barrier, upper_barrier = apply_bgk_barrier_shift(
+            lower_barrier, upper_barrier, vol, dt_years=dt_years
+        )
+
+    if spot <= lower_barrier or spot >= upper_barrier or tenor_years <= 0 or vol <= 0:
+        return 0.0
+
+    H = math.log(upper_barrier / lower_barrier)
+    if H <= 0.0:
+        return 0.0
+
+    mu = (r - q) - 0.5 * (vol ** 2)
+    alpha = mu / (vol ** 2)
+    x0 = math.log(spot / lower_barrier)
+    s2T = (vol ** 2) * tenor_years
+
+    prob = 0.0
+    for n in range(1, n_terms + 1):
+        n_pi = n * math.pi
+        lambda_n = n_pi / H
+        denom = (n_pi ** 2) + ((alpha * H) ** 2)
+        coeff = (2.0 * n_pi) / denom
+        decay_exp = -0.5 * ((alpha ** 2) + (lambda_n ** 2)) * s2T
+
+        e1 = -alpha * x0 + decay_exp
+        e2 = alpha * (H - x0) + decay_exp
+        t1 = math.exp(e1) if e1 > -700.0 else 0.0
+        t2 = math.exp(e2) if e2 > -700.0 else 0.0
+        sign_n = -1.0 if (n % 2 == 1) else 1.0  # (-1)^n
+        prob += coeff * math.sin(lambda_n * x0) * (t1 - sign_n * t2)
+
+    prob = float(np.clip(prob, 0.0, 1.0))
+    if not discounted:
+        return prob
+
+    discount = math.exp(-r * tenor_years)
+    return float(np.clip(discount * prob, 0.0, 1.0))
+
+
+def compute_ql_dnt_fair_value(
+    spot: float,
+    lower_barrier: float,
+    upper_barrier: float,
+    vol: float,
+    tenor_years: float,
+    r: float = 0.04,
+    q: float = 0.04,
+    discrete_monitoring: bool = False,
+    dt_years: float = 1.0 / 252.0,
+) -> float:
+    """Compute Double No-Touch (DNT) discounted option NPV via QuantLib.
+
+    Uses AnalyticDoubleBarrierBinaryEngine with KnockOut Cash-or-Nothing payoff.
+    Applies Broadie-Glasserman-Kou discrete barrier continuity shift when discrete_monitoring=True.
+    Falls back gracefully to the exact Sturm-Liouville eigenfunction expansion if QuantLib fails.
+    """
+    eff_lower, eff_upper = (
+        apply_bgk_barrier_shift(lower_barrier, upper_barrier, vol, dt_years=dt_years)
+        if discrete_monitoring
+        else (float(lower_barrier), float(upper_barrier))
+    )
+    if spot <= eff_lower or spot >= eff_upper or tenor_years <= 0 or vol <= 0:
+        return 0.0
+
+    try:
+        today = ql.Date(1, 1, 2026)
+        ql.Settings.instance().evaluationDate = today
+        days_int = max(1, int(round(tenor_years * 365.0)))
+        expiry = today + ql.Period(days_int, ql.Days)
+
+        spot_handle = ql.QuoteHandle(ql.SimpleQuote(float(spot)))
+        rate_ts = ql.YieldTermStructureHandle(
+            ql.FlatForward(today, ql.QuoteHandle(ql.SimpleQuote(float(r))), ql.Actual365Fixed())
+        )
+        div_ts = ql.YieldTermStructureHandle(
+            ql.FlatForward(today, ql.QuoteHandle(ql.SimpleQuote(float(q))), ql.Actual365Fixed())
+        )
+        vol_ts = ql.BlackVolTermStructureHandle(
+            ql.BlackConstantVol(today, ql.NullCalendar(), ql.QuoteHandle(ql.SimpleQuote(float(vol))), ql.Actual365Fixed())
+        )
+
+        bs_process = ql.BlackScholesMertonProcess(spot_handle, div_ts, rate_ts, vol_ts)
+        payoff = ql.CashOrNothingPayoff(ql.Option.Call, 0.0, 1.0)
+        exercise = ql.EuropeanExercise(expiry)
+
+        barrier_type = ql.DoubleBarrier.KnockOut
+        opt = ql.DoubleBarrierOption(
+            barrier_type,
+            float(eff_lower),
+            float(eff_upper),
+            0.0,
+            payoff,
+            exercise,
+        )
+        engine = ql.AnalyticDoubleBarrierBinaryEngine(bs_process)
+        opt.setPricingEngine(engine)
+
+        npv = float(opt.NPV())
+        if math.isnan(npv) or npv < 0.0 or npv > 1.0:
+            return _analytical_dnt_probability(
+                spot, eff_lower, eff_upper, vol, days_int / 365.0, r, q, discounted=True
+            )
+        return npv
+    except Exception as exc:
+        logger.debug("QuantLib DNT pricing exception: %s. Using analytical series fallback.", exc)
+        return _analytical_dnt_probability(
+            spot, eff_lower, eff_upper, vol, tenor_years, r, q, discounted=True
+        )
+
+
+def compute_ql_dnt_survival_probability(
+    spot: float,
+    lower_barrier: float,
+    upper_barrier: float,
+    vol: float,
+    tenor_years: float,
+    r: float = 0.04,
+    q: float = 0.04,
+    discrete_monitoring: bool = False,
+    dt_years: float = 1.0 / 252.0,
+) -> float:
+    """Compute undiscounted risk-neutral survival probability Q(survive) = exp(r * T) * PV."""
+    if tenor_years <= 0 or vol <= 0:
+        return 0.0
+    days_int = max(1, int(round(tenor_years * 365.0)))
+    t_eff = days_int / 365.0
+    pv = compute_ql_dnt_fair_value(
+        spot=spot,
+        lower_barrier=lower_barrier,
+        upper_barrier=upper_barrier,
+        vol=vol,
+        tenor_years=t_eff,
+        r=r,
+        q=q,
+        discrete_monitoring=discrete_monitoring,
+        dt_years=dt_years,
+    )
+    return float(np.clip(pv * math.exp(float(r) * t_eff), 0.0, 1.0))
+
+
+class DNTBarrierBacktester:
+    """Historical Double No-Touch (DNT) Barrier Backtest & Knockout Matrix Engine.
+
+    Evaluates empirical barrier knockout behavior and calculates statistical edge
+    versus Black-Scholes / QuantLib theoretical double-barrier fair pricing.
+    """
+
+    def __init__(
+        self,
+        symbol: str = "AUDNZD Curncy",
+        tenor_days: int = 30,
+        monitoring_mode: str = "intraday_hl",
+        corridors: list[tuple[float, float]] | None = None,
+        data: pd.DataFrame | None = None,
+        data_access: Any = dao,
+        unified_access: Any = unified_dao,
+        vol_override: float | None = None,
+        r: float | None = None,
+        q: float | None = None,
+        vol_window: int = 63,
+    ):
+        self.symbol = symbol
+        self.tenor_days = int(tenor_days)
+        self.trading_tenor = max(5, int(round(self.tenor_days * (21.0 / 30.0))))
+        self.monitoring_mode = str(monitoring_mode).lower()  # 'intraday_hl' or 'close'
+        self.corridors = corridors or list(DEFAULT_CORRIDORS)
+        self.data_access = data_access
+        self.unified_access = unified_access
+        self.vol_override = vol_override
+        self.vol_window = max(10, int(vol_window))
+        self._has_intraday_hl = True
+        self.data_status: DataStatus = DataStatus.VALID
+        self.unavailable_reason: str | None = None
+
+        self.df: pd.DataFrame = self._prepare_data(data)
+        self.r, self.q = self._resolve_pair_carry_rates(r, q, explicit_data=(data is not None))
+
+    def _resolve_pair_carry_rates(
+        self,
+        r_explicit: float | None,
+        q_explicit: float | None,
+        explicit_data: bool = False,
+    ) -> tuple[float, float]:
+        """Resolve domestic (quote ccy) and foreign (base ccy) short rates for the FX pair."""
+        if r_explicit is not None and q_explicit is not None:
+            return float(r_explicit), float(q_explicit)
+
+        r_dom = float(r_explicit) if r_explicit is not None else None
+        r_for = float(q_explicit) if q_explicit is not None else None
+
+        clean = str(self.symbol or "").upper().replace("/", "").split()[0]
+        if len(clean) == 6 and clean.isalpha() and not explicit_data:
+            base_ccy, quote_ccy = clean[:3], clean[3:]
+            try:
+                from src.pricing.rates.live_curve_loader import fetch_currency_rate_pillars
+
+                if r_dom is None:
+                    pillars_d, _ = fetch_currency_rate_pillars(
+                        quote_ccy, include_live_bbg=False, allow_static_fallback=False, data_access=self.data_access
+                    )
+                    for k in ("1M", "3M", "ON", "6M", "1Y"):
+                        if k in pillars_d and np.isfinite(pillars_d[k]):
+                            r_dom = float(pillars_d[k]) / 100.0
+                            break
+                if r_for is None:
+                    pillars_f, _ = fetch_currency_rate_pillars(
+                        base_ccy, include_live_bbg=False, allow_static_fallback=False, data_access=self.data_access
+                    )
+                    for k in ("1M", "3M", "ON", "6M", "1Y"):
+                        if k in pillars_f and np.isfinite(pillars_f[k]):
+                            r_for = float(pillars_f[k]) / 100.0
+                            break
+            except Exception as exc:
+                logger.debug("Pair carry rate lookup failed for %s: %s", self.symbol, exc)
+
+        return (
+            r_dom if r_dom is not None else 0.0,
+            r_for if r_for is not None else 0.0,
+        )
+
+    def _prepare_data(self, explicit_df: pd.DataFrame | None) -> pd.DataFrame:
+        """Fetch or validate OHLC price DataFrame with fail-closed Zero-Mock semantics."""
+        if explicit_df is not None and not explicit_df.empty:
+            df = explicit_df.copy()
+            norm = self._normalize_columns(df)
+            if norm.empty:
+                self.data_status = DataStatus.UNAVAILABLE
+                self.unavailable_reason = f"Explicit input DataFrame for {self.symbol} contained no valid close prices."
+            return norm
+
+        try:
+            # Query unified DAO market history
+            start_dt = dt.date.today() - dt.timedelta(days=1200)
+            end_dt = dt.date.today()
+            res = self.unified_access.market.history(
+                symbols=(self.symbol,),
+                start=start_dt,
+                end=end_dt,
+                fields=("close_price", "high_price", "low_price", "open_price"),
+                policy=AccessPolicy.INTERACTIVE,
+            )
+            raw = res.require_usable()
+            if raw is not None and not raw.empty:
+                norm = self._normalize_columns(raw)
+                if not norm.empty:
+                    self.data_status = DataStatus.VALID
+                    return norm
+        except Exception as exc:
+            logger.warning(
+                "Unified DAO history query for %s failed: %s. Failing closed (%s).",
+                self.symbol,
+                exc,
+                DataStatus.UNAVAILABLE.value,
+            )
+            self.unavailable_reason = f"Unified DAO history unavailable for {self.symbol}: {exc}"
+        else:
+            self.unavailable_reason = f"Unified DAO returned empty history for {self.symbol}."
+
+        self.data_status = DataStatus.UNAVAILABLE
+        return pd.DataFrame(columns=["close", "high", "low", "open"])
+
+    def _normalize_columns(self, raw: pd.DataFrame) -> pd.DataFrame:
+        """Ensure DataFrame has 'close', 'high', 'low', 'open' numeric columns."""
+        df = pd.DataFrame(index=pd.to_datetime(raw.index))
+
+        # Check MultiIndex columns vs flat columns
+        if isinstance(raw.columns, pd.MultiIndex):
+            for col in ["close_price", "close", "price", "px_last"]:
+                for ticker in [self.symbol, raw.columns.levels[0][0] if len(raw.columns.levels[0]) else ""]:
+                    if (ticker, col) in raw.columns:
+                        df["close"] = raw[(ticker, col)]
+                        break
+                if "close" in df.columns:
+                    break
+            for col in ["high_price", "high"]:
+                for ticker in [self.symbol, raw.columns.levels[0][0] if len(raw.columns.levels[0]) else ""]:
+                    if (ticker, col) in raw.columns:
+                        df["high"] = raw[(ticker, col)]
+                        break
+            for col in ["low_price", "low"]:
+                for ticker in [self.symbol, raw.columns.levels[0][0] if len(raw.columns.levels[0]) else ""]:
+                    if (ticker, col) in raw.columns:
+                        df["low"] = raw[(ticker, col)]
+                        break
+        else:
+            col_map = {str(c).lower(): c for c in raw.columns}
+            for candidate in ["close_price", "close", "px_last", self.symbol.lower(), "price"]:
+                if candidate in col_map:
+                    df["close"] = raw[col_map[candidate]]
+                    break
+            if "close" not in df.columns and len(raw.columns) > 0:
+                df["close"] = raw.iloc[:, 0]
+
+            for candidate in ["high_price", "high"]:
+                if candidate in col_map:
+                    df["high"] = raw[col_map[candidate]]
+                    break
+            for candidate in ["low_price", "low"]:
+                if candidate in col_map:
+                    df["low"] = raw[col_map[candidate]]
+                    break
+            for candidate in ["open_price", "open"]:
+                if candidate in col_map:
+                    df["open"] = raw[col_map[candidate]]
+                    break
+
+        df["close"] = pd.to_numeric(df["close"], errors="coerce").ffill()
+        df = df.dropna(subset=["close"])
+        if df.empty:
+            return pd.DataFrame(columns=["close", "high", "low", "open"])
+
+        # Never synthesize artificial ±20 bps intraday excursions; preserve observed OHLC or fall back to close
+        self._has_intraday_hl = True
+        if "high" not in df.columns or df["high"].isna().all():
+            self._has_intraday_hl = False
+            df["high"] = df["close"]
+        else:
+            df["high"] = pd.to_numeric(df["high"], errors="coerce").fillna(df["close"])
+
+        if "low" not in df.columns or df["low"].isna().all():
+            self._has_intraday_hl = False
+            df["low"] = df["close"]
+        else:
+            df["low"] = pd.to_numeric(df["low"], errors="coerce").fillna(df["close"])
+
+        if "open" not in df.columns or df["open"].isna().all():
+            df["open"] = df["close"].shift(1).fillna(df["close"])
+        else:
+            df["open"] = pd.to_numeric(df["open"], errors="coerce").fillna(df["close"])
+
+        # Ensure high >= close and low <= close
+        df["high"] = np.maximum(df["high"], df["close"])
+        df["low"] = np.minimum(df["low"], df["close"])
+        return df.sort_index()
+
+    def calculate_causal_rolling_vol(self) -> pd.Series:
+        """Calculate strictly causal rolling annualized historical volatility (no look-ahead)."""
+        if self.df.empty:
+            return pd.Series(dtype=float)
+        if self.vol_override is not None and self.vol_override > 0:
+            return pd.Series(float(self.vol_override), index=self.df.index, dtype=float)
+        log_rets = np.log(self.df["close"] / self.df["close"].shift(1))
+        min_p = min(5, max(2, len(self.df) // 4))
+        rolling = log_rets.rolling(window=self.vol_window, min_periods=min_p).std() * math.sqrt(252.0)
+        return rolling.clip(lower=0.01)
+
+    def calculate_realized_vol(self) -> float:
+        """Calculate latest causal annualized historical volatility from log returns."""
+        if self.vol_override is not None and self.vol_override > 0:
+            return float(self.vol_override)
+        causal = self.calculate_causal_rolling_vol().dropna()
+        if not causal.empty:
+            return float(causal.iloc[-1])
+        if len(self.df) < 5:
+            return 0.055
+        log_rets = np.log(self.df["close"] / self.df["close"].shift(1)).dropna()
+        vol = float(log_rets.std() * math.sqrt(252.0))
+        return max(0.01, vol if not math.isnan(vol) else 0.055)
+
+    def run(self) -> dict[str, Any]:
+        """Execute rolling historical DNT backtest across all corridors.
+
+        Returns:
+            Dictionary containing:
+                - 'matrix_df': Summary DataFrame of survival/KO rates & QuantLib edge
+                - 'ko_days_by_corridor': Distribution of knockout days per corridor
+                - 'tunnel_data': Trajectory data for charting the tunnel corridor
+                - 'annualized_vol': Latest causal realized volatility used for implied pricing
+                - 'total_inceptions': Number of rolling test windows evaluated
+        """
+        if self.data_status == DataStatus.UNAVAILABLE or self.df.empty or len(self.df) <= self.trading_tenor:
+            reason = self.unavailable_reason or f"Insufficient historical observations for {self.symbol}."
+            return {
+                "data_status": DataStatus.UNAVAILABLE.value,
+                "status": DataStatus.UNAVAILABLE.value,
+                "warning": reason,
+                "matrix_df": pd.DataFrame(),
+                "ko_days_by_corridor": {},
+                "tunnel_data": {},
+                "annualized_vol": None,
+                "total_inceptions": 0,
+            }
+
+        causal_vols = self.calculate_causal_rolling_vol()
+        latest_vol = self.calculate_realized_vol()
+        tenor_years = self.tenor_days / 365.0
+        n_obs = len(self.df)
+        max_inception_idx = n_obs - self.trading_tenor
+        use_discrete_bgk = (self.monitoring_mode == "close") or (not self._has_intraday_hl)
+        constant_vol = self.vol_override is not None and self.vol_override > 0
+
+        matrix_rows = []
+        ko_days_dict: dict[str, list[int]] = {}
+        evaluated_inceptions = 0
+
+        for r_lower, r_upper in self.corridors:
+            label = _format_corridor_label(r_lower, r_upper)
+            ko_days_list: list[int] = []
+            ql_surv_probs: list[float] = []
+            survived_count = 0
+            upper_ko_count = 0
+            lower_ko_count = 0
+            total_paths = 0
+
+            const_surv_prob: float | None = None
+            if constant_vol:
+                ref_s = float(self.df["close"].iloc[-1])
+                const_surv_prob = compute_ql_dnt_survival_probability(
+                    spot=ref_s,
+                    lower_barrier=ref_s * (1.0 + r_lower),
+                    upper_barrier=ref_s * (1.0 + r_upper),
+                    vol=float(self.vol_override),
+                    tenor_years=tenor_years,
+                    r=self.r,
+                    q=self.q,
+                    discrete_monitoring=use_discrete_bgk,
+                )
+
+            for i in range(max_inception_idx):
+                vol_i = float(causal_vols.iloc[i]) if pd.notna(causal_vols.iloc[i]) else float("nan")
+                if not constant_vol and not math.isfinite(vol_i):
+                    # Skip warm-up bars where strictly causal vol is not yet defined (zero look-ahead)
+                    continue
+
+                s0 = float(self.df["close"].iloc[i])
+                lower_b = s0 * (1.0 + r_lower)
+                upper_b = s0 * (1.0 + r_upper)
+
+                window = self.df.iloc[i + 1 : i + 1 + self.trading_tenor]
+                outcome = "SURVIVED"
+                days_to_ko = self.trading_tenor
+
+                for step_idx, (_, row) in enumerate(window.iterrows(), start=1):
+                    if self.monitoring_mode == "close":
+                        breached_upper = row["close"] >= upper_b
+                        breached_lower = row["close"] <= lower_b
+                    else:  # 'intraday_hl'
+                        breached_upper = row["high"] >= upper_b
+                        breached_lower = row["low"] <= lower_b
+
+                    if breached_upper and breached_lower:
+                        # Tie-breaker using Open price distance
+                        op = row.get("open", row["close"])
+                        if abs(op - upper_b) < abs(op - lower_b):
+                            outcome = "UPPER_KO"
+                        else:
+                            outcome = "LOWER_KO"
+                        days_to_ko = step_idx
+                        break
+                    elif breached_upper:
+                        outcome = "UPPER_KO"
+                        days_to_ko = step_idx
+                        break
+                    elif breached_lower:
+                        outcome = "LOWER_KO"
+                        days_to_ko = step_idx
+                        break
+
+                total_paths += 1
+                if outcome == "SURVIVED":
+                    survived_count += 1
+                elif outcome == "UPPER_KO":
+                    upper_ko_count += 1
+                    ko_days_list.append(days_to_ko)
+                elif outcome == "LOWER_KO":
+                    lower_ko_count += 1
+                    ko_days_list.append(days_to_ko)
+
+                if const_surv_prob is not None:
+                    ql_surv_probs.append(const_surv_prob)
+                else:
+                    # Exact undiscounted Q(survive) using causal vol_i (agrees with QL to 1e-16)
+                    ql_surv_probs.append(
+                        _analytical_dnt_probability(
+                            spot=s0,
+                            lower_barrier=lower_b,
+                            upper_barrier=upper_b,
+                            vol=vol_i,
+                            tenor_years=tenor_years,
+                            r=self.r,
+                            q=self.q,
+                            discounted=False,
+                            discrete_monitoring=use_discrete_bgk,
+                        )
+                    )
+
+            evaluated_inceptions = max(evaluated_inceptions, total_paths)
+            survival_rate = (survived_count / total_paths * 100.0) if total_paths > 0 else 0.0
+            upper_ko_rate = (upper_ko_count / total_paths * 100.0) if total_paths > 0 else 0.0
+            lower_ko_rate = (lower_ko_count / total_paths * 100.0) if total_paths > 0 else 0.0
+
+            avg_ko_days = float(np.mean(ko_days_list)) if ko_days_list else float(self.trading_tenor)
+            median_ko_days = float(np.median(ko_days_list)) if ko_days_list else float(self.trading_tenor)
+
+            # Apples-to-apples undiscounted Q(survive) = exp(r_d * T) * PV
+            ql_fair = (float(np.mean(ql_surv_probs)) * 100.0) if ql_surv_probs else 0.0
+            edge = survival_rate - ql_fair
+            ko_days_dict[label] = ko_days_list
+
+            matrix_rows.append({
+                "corridor_label": label,
+                "lower_barrier_pct": f"{r_lower * 100:+.1f}%",
+                "upper_barrier_pct": f"{r_upper * 100:+.1f}%",
+                "total_windows": total_paths,
+                "survival_rate_pct": round(survival_rate, 2),
+                "upper_ko_rate_pct": round(upper_ko_rate, 2),
+                "lower_ko_rate_pct": round(lower_ko_rate, 2),
+                "avg_days_to_ko": round(avg_ko_days, 1),
+                "median_days_to_ko": round(median_ko_days, 1),
+                "ql_implied_fair_pct": round(ql_fair, 2),
+                "edge_pct": round(edge, 2),
+            })
+
+        matrix_df = pd.DataFrame(matrix_rows)
+
+        # Tunnel trajectory data for representative recent corridor (-1.5% / +1.5%)
+        tunnel_data = self._generate_tunnel_trajectory(corridor=(-0.015, 0.015))
+
+        return {
+            "data_status": self.data_status.value,
+            "status": self.data_status.value,
+            "matrix_df": matrix_df,
+            "ko_days_by_corridor": ko_days_dict,
+            "tunnel_data": tunnel_data,
+            "annualized_vol": round(latest_vol * 100.0, 2),
+            "total_inceptions": evaluated_inceptions,
+            "r_domestic": self.r,
+            "r_foreign": self.q,
+            "bgk_applied": use_discrete_bgk,
+        }
+
+    def _generate_tunnel_trajectory(self, corridor: tuple[float, float]) -> dict[str, Any]:
+        """Generate tunnel bands and spot history for the most recent window."""
+        recent_slice = self.df.tail(self.trading_tenor * 3)
+        if recent_slice.empty:
+            return {}
+
+        dates = [d.strftime("%Y-%m-%d") for d in recent_slice.index]
+        spot = recent_slice["close"].tolist()
+        s_anchor = spot[0]
+        lower_barrier = [round(s_anchor * (1.0 + corridor[0]), 4)] * len(dates)
+        upper_barrier = [round(s_anchor * (1.0 + corridor[1]), 4)] * len(dates)
+
+        # Determine status of recent trajectory
+        status = "SURVIVED"
+        for val in spot:
+            if val >= upper_barrier[0]:
+                status = "UPPER_KO"
+                break
+            elif val <= lower_barrier[0]:
+                status = "LOWER_KO"
+                break
+
+        return {
+            "dates": dates,
+            "spot": spot,
+            "lower_barrier": lower_barrier,
+            "upper_barrier": upper_barrier,
+            "status": status,
+            "corridor_label": _format_corridor_label(corridor[0], corridor[1]),
+        }

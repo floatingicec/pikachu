@@ -185,6 +185,103 @@ def infer_ag_column_defs(
     return col_defs
 
 
+_AG_COMPAT_PROPS: tuple[str, ...] = (
+    "rowData",
+    "columnDefs",
+    "selectedRows",
+    "dashGridOptions",
+    "filterModel",
+    "virtualRowData",
+    "cellClicked",
+    "cellValueChanged",
+    "getRowId",
+    "csvExportParams",
+    "exportDataAsCsv",
+)
+
+
+def _cdefs_to_datatable_columns(cdefs: Sequence[Mapping[str, Any]] | None) -> list[dict[str, str]]:
+    """Map AG Grid ``columnDefs`` dicts to ``dash_table.DataTable`` ``columns``."""
+    if not cdefs:
+        return []
+    return [
+        {
+            "name": str(c.get("headerName") or c.get("field") or ""),
+            "id": str(c.get("field") or ""),
+        }
+        for c in cdefs
+        if c.get("field")
+    ]
+
+
+class _FallbackAgGrid(dash_table.DataTable):
+    """Thin ``dash_table.DataTable`` subclass preserving AG Grid prop compatibility.
+
+    When optional ``dash-ag-grid`` is absent (``HAS_AG_GRID = False``), Dash still
+    validates callbacks targeting ``rowData``, ``columnDefs``, ``selectedRows``,
+    ``dashGridOptions``, and ``filterModel`` against ``_prop_names`` /
+    ``available_properties``. Serializes with ``type="DataTable"`` and
+    ``namespace="dash_table"`` so the React renderer hydrates cleanly.
+    """
+
+    _type = "DataTable"
+    _namespace = "dash_table"
+
+    def __init__(
+        self,
+        *args: Any,
+        rowData: Any = None,
+        columnDefs: Any = None,
+        selectedRows: Any = None,
+        dashGridOptions: Any = None,
+        filterModel: Any = None,
+        **kwargs: Any,
+    ) -> None:
+        if rowData is not None and "data" not in kwargs:
+            kwargs["data"] = rowData
+        if columnDefs is not None and "columns" not in kwargs:
+            kwargs["columns"] = _cdefs_to_datatable_columns(columnDefs)
+        super().__init__(*args, **kwargs)
+        self._prop_names = list(self._prop_names)
+        self.available_properties = list(self.available_properties)
+        for prop in _AG_COMPAT_PROPS:
+            if prop not in self._prop_names:
+                self._prop_names.append(prop)
+            if prop not in self.available_properties:
+                self.available_properties.append(prop)
+        object.__setattr__(self, "rowData", kwargs.get("data", []) if rowData is None else rowData)
+        object.__setattr__(self, "columnDefs", [] if columnDefs is None else columnDefs)
+        object.__setattr__(self, "selectedRows", [] if selectedRows is None else selectedRows)
+        if dashGridOptions is not None:
+            object.__setattr__(self, "dashGridOptions", dashGridOptions)
+        if filterModel is not None:
+            object.__setattr__(self, "filterModel", filterModel)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "rowData":
+            object.__setattr__(self, "rowData", value)
+            if value is not None:
+                super().__setattr__("data", value)
+            return
+        if name == "columnDefs":
+            object.__setattr__(self, "columnDefs", value)
+            if value is not None:
+                super().__setattr__("columns", _cdefs_to_datatable_columns(value))
+            return
+        if name in _AG_COMPAT_PROPS:
+            object.__setattr__(self, name, value)
+            return
+        super().__setattr__(name, value)
+
+    def to_plotly_json(self) -> dict[str, Any]:
+        payload = super().to_plotly_json()
+        props = payload.get("props")
+        if isinstance(props, dict):
+            for prop in _AG_COMPAT_PROPS:
+                props.pop(prop, None)
+        return payload
+
+
 def create_ag_grid(
     data: pd.DataFrame | Sequence[Mapping[str, Any]] | None,
     *,
@@ -295,22 +392,26 @@ def create_ag_grid(
             **dag_kwargs,
         )
     else:
-        dt_columns = [
-            {
-                "name": str(c.get("headerName") or c.get("field") or ""),
-                "id": str(c.get("field") or ""),
-            }
-            for c in cdefs
-            if c.get("field")
-        ]
+        dt_columns = _cdefs_to_datatable_columns(cdefs)
         dt_style_table: dict[str, Any] = {"overflowX": "auto", "width": "100%"}
         if not auto_height:
             dt_style_table["maxHeight"] = f"{int(height)}px"
             dt_style_table["overflowY"] = "auto"
-        grid_component = dash_table.DataTable(
+        dt_extra_kwargs: dict[str, Any] = {}
+        if row_selection in ("single", "multiple"):
+            dt_extra_kwargs["row_selectable"] = "multi" if row_selection == "multiple" else "single"
+        compat_selected = dag_kwargs.get("selectedRows")
+        if compat_selected is not None and row_data:
+            sel_indices = [idx for idx, row in enumerate(row_data) if row in compat_selected]
+            dt_extra_kwargs["selected_rows"] = sel_indices
+        grid_component = _FallbackAgGrid(
             id=grid_id,
             data=row_data,
             columns=dt_columns,
+            rowData=row_data,
+            columnDefs=cdefs,
+            selectedRows=compat_selected if compat_selected is not None else [],
+            dashGridOptions=grid_opts,
             sort_action="native",
             filter_action="native" if floating_filter else "none",
             page_action="native" if (pagination and not auto_height) else "none",
@@ -337,6 +438,7 @@ def create_ag_grid(
                 "overflow": "hidden",
                 "textOverflow": "ellipsis",
             },
+            **dt_extra_kwargs,
         )
 
     children: list[Any] = []

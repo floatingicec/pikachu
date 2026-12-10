@@ -105,6 +105,7 @@ def test_predict_turn_recency_weighted_and_band():
     target_turn = get_turns_in_interval(
         dt.date(2026, 12, 15), dt.date(2027, 1, 10), pair="USDJPY", types=["Year-End"]
     )[0]
+    # Pure recency-weighted estimate (prior_weight=0.0) leans closer to 2025 (-220 bps) than 2024 (-140 bps)
     pred = TurnPredictor.predict_turn(
         pair="USDJPY",
         turn=target_turn,
@@ -112,13 +113,24 @@ def test_predict_turn_recency_weighted_and_band():
         historical_turns=analogs,
         ref_date=dt.date(2026, 11, 1),
         half_life_years=2.0,
+        prior_weight=0.0,
     )
     assert pred["source"] == "historical_similar"
     assert pred["n_obs"] == 2
-    # Recency-weighted mean/median leans closer to 2025 (-220 bps) than 2024 (-140 bps)
     assert -225.0 <= pred["jump_rate_bps"] <= -180.0
     assert pred["min_bps"] <= pred["jump_rate_bps"] <= pred["max_bps"]
     assert pred["jump_points"] < 0.0
+
+    # Default Empirical-Bayes shrinkage (prior_weight=2.0) shrinks toward USDJPY Year-End prior (-145 bps)
+    pred_eb = TurnPredictor.predict_turn(
+        pair="USDJPY",
+        turn=target_turn,
+        spot=155.0,
+        historical_turns=analogs,
+        ref_date=dt.date(2026, 11, 1),
+        half_life_years=2.0,
+    )
+    assert pred["jump_rate_bps"] < pred_eb["jump_rate_bps"] < -145.0
 
 
 def test_override_crud_and_precedence(tmp_path: Path):

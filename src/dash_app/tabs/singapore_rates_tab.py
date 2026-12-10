@@ -1019,7 +1019,34 @@ def update_singapore_rates_tab(n_clicks, yield_mode, date_str, custom_weights):
     ))
     fig4.update_layout(margin=dict(l=40, r=20, t=20, b=30), yaxis_title="Net Drainage (SGD M)", template="plotly_white")
 
-    return kpi_cards, liquidity_banner, df.to_dict("records"), fig1, fig2, fig_comp, df_comp.to_dict("records"), fig3, fig4
+    return kpi_cards, liquidity_banner, _sg_json_safe_records(df), fig1, fig2, fig_comp, _sg_json_safe_records(df_comp), fig3, fig4
+
+
+def _sg_json_safe_records(frame: pd.DataFrame) -> list[dict]:
+    """Convert DataFrame to strict JSON-safe records (NaN/Inf -> None, never 0)."""
+    import math as _math
+    if frame is None or frame.empty:
+        return []
+    cols = list(frame.columns)
+    out: list[dict] = []
+    for row in frame.itertuples(index=False, name=None):
+        rec: dict = {}
+        for c, v in zip(cols, row):
+            if v is None:
+                rec[c] = None
+            elif isinstance(v, float):
+                rec[c] = v if _math.isfinite(v) else None
+            else:
+                try:
+                    if pd.isna(v):
+                        rec[c] = None
+                    else:
+                        sv = v.item() if hasattr(v, "item") else v
+                        rec[c] = None if (isinstance(sv, float) and not _math.isfinite(sv)) else sv
+                except (TypeError, ValueError):
+                    rec[c] = v
+        out.append(rec)
+    return out
 
 
 @app.callback(
@@ -1052,22 +1079,25 @@ def update_workbench_spread(n_clicks, curve_a, curve_b, chart_mode):
     tenors = df["tenor"].tolist()
 
     if chart_mode == "overlay":
-        fig.add_trace(go.Scatter(x=tenors, y=df["curve_a_rate"], mode="lines+markers", name=f"{curve_a} (%)", line=dict(color="#0d6efd", width=2.5)))
-        fig.add_trace(go.Scatter(x=tenors, y=df["curve_b_rate"], mode="lines+markers", name=f"{curve_b} (%)", line=dict(color="#fd7e14", width=2.5)))
+        y_a = [None if (v is None or pd.isna(v)) else float(v) for v in df["curve_a_rate"]]
+        y_b = [None if (v is None or pd.isna(v)) else float(v) for v in df["curve_b_rate"]]
+        fig.add_trace(go.Scatter(x=tenors, y=y_a, mode="lines+markers", name=f"{curve_a} (%)", line=dict(color="#0d6efd", width=2.5)))
+        fig.add_trace(go.Scatter(x=tenors, y=y_b, mode="lines+markers", name=f"{curve_b} (%)", line=dict(color="#fd7e14", width=2.5)))
         fig.update_layout(yaxis_title="Yield (%)", template="plotly_white", margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0))
     else:
         # Spread mode (B - A in bps)
+        spread_vals = [None if (v is None or pd.isna(v)) else float(v) for v in df["spread_bps"]]
         fig.add_trace(go.Bar(
             x=tenors,
-            y=df["spread_bps"],
+            y=spread_vals,
             name=f"Spread: {curve_b} - {curve_a} (bps)",
-            marker_color=["#198754" if (v or 0) >= 0 else "#dc3545" for v in df["spread_bps"]],
-            text=[f"{v:+.1f} bps" if v is not None else "" for v in df["spread_bps"]],
+            marker_color=["#198754" if (v is not None and v >= 0) else "#dc3545" for v in spread_vals],
+            text=[f"{v:+.1f} bps" if v is not None else "" for v in spread_vals],
             textposition="auto",
         ))
         fig.update_layout(yaxis_title="Spread (bps)", template="plotly_white", margin=dict(l=40, r=20, t=20, b=30), legend=dict(orientation="h", y=1.15, x=0))
 
-    return fig, df.to_dict("records")
+    return fig, _sg_json_safe_records(df)
 
 
 @app.callback(

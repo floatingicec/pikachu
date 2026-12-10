@@ -1,0 +1,92 @@
+{
+  "CFETS": {
+    "name": "🇨🇳 CFETS RMB Index (2026 Bloomberg CIX)",
+    "anchor_ccy": "CNY",
+    "base_value": 100.0,
+    "weights": {
+      "USD": 0.18306791,
+      "EUR": 0.178618846,
+      "KRW": 0.084557506,
+      "JPY": 0.081182352,
+      "AUD": 0.054093213,
+      "MYR": 0.051466544,
+      "RUB": 0.05040076,
+      "HKD": 0.040565282,
+      "THB": 0.03640688,
+      "SGD": 0.029977835,
+      "SAR": 0.028508432,
+      "MXN": 0.02782767,
+      "GBP": 0.027365948,
+      "AED": 0.026117158,
+      "CAD": 0.024332619,
+      "CHF": 0.01467956,
+      "ZAR": 0.013956757,
+      "PLN": 0.011876612,
+      "TRY": 0.011499902,
+      "NZD": 0.005432313,
+      "SEK": 0.005070452,
+      "HUF": 0.004648021,
+      "DKK": 0.004456066,
+      "NOK": 0.002792264,
+      "MOP": 0.001099096
+    }
+  },
+  "SGD": {
+    "name": "🇸🇬 Singapore Dollar (S$NEER)",
+    "anchor_ccy": "SGD",
+    "base_value": 100.0,
+    "weights": {
+      "CNY": 0.16,
+      "USD": 0.14,
+      "MYR": 0.13,
+      "EUR": 0.11,
+      "JPY": 0.085,
+      "IDR": 0.07,
+      "KRW": 0.06,
+      "TWD": 0.055,
+      "THB": 0.05,
+      "GBP": 0.045,
+      "AUD": 0.045,
+      "INR": 0.03,
+      "VND": 0.02
+    }
+  },
+  "THB": {
+    "name": "🇹🇭 Thai Baht (BOT NEER)",
+    "anchor_ccy": "THB",
+    "base_value": 100.0,
+    "weights": {
+      "CNY": 0.22,
+      "USD": 0.16,
+      "JPY": 0.14,
+      "EUR": 0.1,
+      "MYR": 0.065,
+      "SGD": 0.055,
+      "VND": 0.05,
+      "KRW": 0.045,
+      "AUD": 0.04,
+      "IDR": 0.035,
+      "TWD": 0.035,
+      "GBP": 0.03,
+      "INR": 0.025
+    }
+  },
+  "TWD": {
+    "name": "🇹🇼 Taiwan Dollar (CBC NEER)",
+    "anchor_ccy": "TWD",
+    "base_value": 100.0,
+    "weights": {
+      "CNY": 0.28,
+      "USD": 0.22,
+      "EUR": 0.11,
+      "JPY": 0.1,
+      "KRW": 0.07,
+      "SGD": 0.05,
+      "MYR": 0.04,
+      "VND": 0.04,
+      "THB": 0.035,
+      "AUD": 0.03,
+      "GBP": 0.025
+    }
+  }
+}

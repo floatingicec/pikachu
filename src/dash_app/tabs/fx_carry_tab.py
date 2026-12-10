@@ -106,7 +106,12 @@ def _build_initial_figures():
     return bar_fig, ts_fig, dd_fig
 
 def layout():
-    init_status, init_kpis, bar_fig, ts_fig, dd_fig, table_el = update_fx_carry(0, True)
+    init_status = dbc.Alert("Loading live FX carry & 3M forward ladder from Unified DAO...", color="secondary", className="py-2 small")
+    init_kpis = []
+    bar_fig = go.Figure()
+    ts_fig = go.Figure()
+    dd_fig = html.Div()
+    table_el = html.Div()
     return html.Div([
         html.H3("FX Carry Model"),
         html.P("CIP-implied 3M forward carry (bps p.a.), carry-to-vol efficiency, and lagged Long Top-3 / Short Bottom-3 realized drawdown", className="text-muted"),

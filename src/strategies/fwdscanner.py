@@ -27,8 +27,8 @@ FWD_TICKER_PREFIX = {
     "USDCNH": "CNH", "USDCNY": "CCN", "EURUSD": "EUR", "GBPUSD": "GBP", "USDJPY": "JPY",
     "AUDUSD": "AUD", "NZDUSD": "NZD", "USDSGD": "SGD", "USDKRW": "KWN",
     "USDHKD": "HKD", "USDCAD": "CAD", "USDCHF": "CHF", "USDEUR": "EUR",
-    "EURGBP": "EUR", "EURJPY": "EUR", "EURCHF": "EUR", "EURCNH": "EUR",
-    "GBPJPY": "GBP", "GBPCHF": "GBP",
+    "EURGBP": "EURGBP", "EURJPY": "EURJPY", "EURCHF": "EURCHF", "EURCNH": "EURCNH",
+    "GBPJPY": "GBPJPY", "GBPCHF": "GBPCHF",
     "USDINR": "IRN", "USDTWD": "NTN", "USDIDR": "IHN",
     "USDMYR": "MRN", "USDPHP": "PPN", "USDTHB": "THB",
 }
@@ -179,6 +179,7 @@ class ForwardScanner:
         self.as_of_date: dt.date | None = None
         self.data_source = "uninitialized"
         self._last_roll_date = None
+        self.last_roll_provenance: dict = {}
 
     def _scale(self) -> float:
         """Return the standard market convention divisor (10 ** FWD_SCALE) for forward points."""
@@ -385,10 +386,10 @@ class ForwardScanner:
                 mom_1m = 0.0
                 mom_3m = 0.0
                 if len(h_prem) >= 21:
-                    pct_chg = h_prem.pct_change(21).dropna()
+                    pct_chg = h_prem.pct_change(21, fill_method=None).replace([float("inf"), float("-inf")], float("nan")).dropna()
                     mom_1m = pct_chg.iloc[-1] if not pct_chg.empty else 0.0
                 if len(h_prem) >= 63:
-                    pct_chg = h_prem.pct_change(63).dropna()
+                    pct_chg = h_prem.pct_change(63, fill_method=None).replace([float("inf"), float("-inf")], float("nan")).dropna()
                     mom_3m = pct_chg.iloc[-1] if not pct_chg.empty else 0.0
             else:
                 mean_prem = fwd_prem
@@ -436,15 +437,48 @@ class ForwardScanner:
                     basis = imp_yld - quote_yield
 
                 if quote_data_ok and hist_quote is not None and not hist_quote.empty and len(hist_quote) > 20:
-                    hist_quote_vals = hist_quote.iloc[:, 0]
-                    hist_quote_const = hist_quote_vals.mean()
-
-                    if not hist_pts.empty and not hist_spot.empty:
-                        hist_yld_series = (hist_pts.iloc[:, 0] / self._scale() / hist_spot.iloc[:, 0]) * (360.0 / days) * 100.0
-                        hist_basis = hist_yld_series - hist_quote_const
-                        mean_basis = hist_basis.mean()
-                        std_basis = hist_basis.std()
-                        basis_zscore = (basis - mean_basis) / std_basis if std_basis != 0 else 0.0
+                    if (
+                        hasattr(hist_pts, "columns")
+                        and ticker in hist_pts.columns
+                        and hasattr(hist_spot, "columns")
+                        and self.spot_ticker in hist_spot.columns
+                    ):
+                        h_pts_t = pd.to_numeric(hist_pts[ticker], errors="coerce")
+                        h_spot_t = pd.to_numeric(hist_spot[self.spot_ticker], errors="coerce")
+                        h_quote_t = pd.to_numeric(hist_quote.iloc[:, 0], errors="coerce")
+                        aligned_b = pd.concat(
+                            {"pts": h_pts_t, "spot": h_spot_t, "quote": h_quote_t},
+                            axis=1,
+                        ).dropna()
+                        if len(aligned_b) >= 2:
+                            h_prem_t = (
+                                (aligned_b["pts"] / self._scale() / aligned_b["spot"])
+                                * (360.0 / days)
+                                * 100.0
+                            )
+                            hist_base_series = getattr(self, "_hist_base", None)
+                            if isinstance(hist_base_series, pd.Series) and not hist_base_series.empty:
+                                h_base_t = (
+                                    pd.to_numeric(hist_base_series, errors="coerce")
+                                    .reindex(aligned_b.index)
+                                    .ffill()
+                                    .fillna(base_zero)
+                                )
+                            else:
+                                h_base_t = base_zero
+                            if self.imply_leg == "quote":
+                                hist_imp_yld = h_base_t + h_prem_t
+                            else:
+                                hist_imp_yld = aligned_b["quote"] - h_prem_t
+                            hist_basis = (hist_imp_yld - aligned_b["quote"]).dropna()
+                            if len(hist_basis) >= 2:
+                                mean_basis = float(hist_basis.mean())
+                                std_basis = float(hist_basis.std())
+                                basis_zscore = (
+                                    float((basis - mean_basis) / std_basis)
+                                    if (std_basis > 1e-12 and not pd.isna(std_basis))
+                                    else 0.0
+                                )
 
             impl_col_name = self._implied_yield_col()
             results.append({
@@ -482,14 +516,19 @@ class ForwardScanner:
         df['Roll-Down P&L'] = 0.0
         sorted_tenors = [tt for tt in self.terms if tt in df.index]
         for i, t in enumerate(sorted_tenors):
-            carry_1m = 0.0
-            if '1M' in df.index:
-                carry_1m = df.loc['1M', 'Carry Spread'] / 12
-            roll = 0.0
+            days_t = float(df.loc[t, 'Days'])
             if i > 0:
                 prev_t = sorted_tenors[i - 1]
-                roll = (df.loc[t, 'Carry Spread'] - df.loc[prev_t, 'Carry Spread']) / 12
-            df.loc[t, 'Roll-Down P&L'] = (carry_1m + roll) * 100
+                prev_days = float(df.loc[prev_t, 'Days'])
+                delta_days = max(1.0, days_t - prev_days)
+                dt_years = delta_days / 365.0
+                carry_step = float(df.loc[t, 'Carry Spread']) * dt_years
+                roll_step = (float(df.loc[t, 'Carry Spread']) - float(df.loc[prev_t, 'Carry Spread'])) * dt_years
+            else:
+                dt_years = max(1.0, days_t) / 365.0
+                carry_step = float(df.loc[t, 'Carry Spread']) * dt_years
+                roll_step = 0.0
+            df.loc[t, 'Roll-Down P&L'] = (carry_step + roll_step) * 100.0
 
         # ── Composite Signal ────────────────────────────────────────
         scores = []
@@ -676,17 +715,30 @@ class ForwardScanner:
         plt.close()
 
     # ── Roll Monitor ─────────────────────────────────────────────────────────
-    def compute_roll_monitor(self, roll_tenor: str = "TN",
-                             target_tenor: str = "1W",
-                             lookback_days: int = 365) -> pd.DataFrame:
+    def compute_roll_monitor(
+        self,
+        roll_tenor: str = "TN",
+        target_tenor: str = "1W",
+        lookback_days: int = 365,
+        bfix_cut: str | None = None,
+        use_asia_tn_window: bool = False,
+        window_agg: str = "median",
+        strict_bfix: bool = False,
+    ) -> pd.DataFrame:
         """
         Compare quoted forward points vs realized by rolling short-dated tenors.
 
-        Determines the EXACT forward period for each observation using Bloomberg:
-          - Spot settlement:  USDCNH Curncy  SETTLE_DT  (T+2 adjusted for holidays)
-          - Forward maturity: CNH1W Curncy   SETTLE_DT  (spot + 1W adjusted)
+        Determines the forward period for each observation:
+          - Spot settlement:  T+2 adjusted for weekends
+          - Forward maturity: spot + target_tenor adjusted
         Then sums the roll_tenor quotes whose TOM settlement falls within that
         period, deduplicating by TOM date (earliest TN wins).
+
+        When ``bfix_cut`` (e.g. ``"T090"``, ``"T110"``, ``"ASIA_TN_WINDOW"``) or
+        ``use_asia_tn_window=True`` is specified, loads **timestamp-matched** Bloomberg
+        BFIX spot, roll_tenor, and target_tenor swap points via ``src.data.fx_bfix_windows``
+        (strictly excluding ``+`` NDF outright tickers) and attaches full provenance to
+        ``self.last_roll_provenance``, ``df.attrs["bfix_provenance"]``, and BFIX columns.
         """
         import re
         from pandas.tseries.offsets import BDay
@@ -700,45 +752,269 @@ class ForwardScanner:
         start_dt = end_dt - dt.timedelta(days=lookback_days + 90)
         end_str = end_dt.strftime("%Y%m%d")
         start_str = start_dt.strftime("%Y%m%d")
-        cand_target = [target_ticker, f"{self.fwd_prefix}+{target_tenor} Curncy"] if "+" not in target_ticker else [target_ticker]
-        cand_roll = [roll_ticker, f"{self.fwd_prefix}+{roll_tenor} Curncy"] if "+" not in roll_ticker else [roll_ticker]
-        all_roll_syms = tuple(dict.fromkeys([self.spot_ticker] + cand_target + cand_roll))
-        res_roll = dao.market.ensure_history(all_roll_syms, start=start_dt, end=end_dt, fields=("close_price",), allow_ingest=True)
-        df_hist = res_roll.data if getattr(res_roll, "data", None) is not None else pd.DataFrame()
-        if getattr(self, "_cached_spot", None) is not None:
-            self.spot = self._cached_spot
-        elif not df_hist.empty and self.spot_ticker in df_hist.columns and not df_hist[self.spot_ticker].dropna().empty:
-            self.spot = float(pd.to_numeric(df_hist[self.spot_ticker], errors="coerce").dropna().iloc[-1])
-            self._cached_spot = self.spot
+
+        cut_norm = str(bfix_cut).strip().upper() if (bfix_cut is not None and str(bfix_cut).strip() != "") else None
+        bfix_mode = bool(use_asia_tn_window) or (cut_norm is not None and cut_norm not in ("BGN", "DAILY_CLOSE", "GENERIC"))
+        spot_series: pd.Series | None = None
+        provenance: dict = {
+            "bfix_hub": None,
+            "local_window": None,
+            "bfix_cuts_requested": (),
+            "bfix_cuts_loaded": (),
+            "active_cut_used": None,
+            "timestamp_matched": True,
+            "window_dispersion_pts": None,
+            "target_dispersion_pts": None,
+            "close_cut_source": "daily_close_proxy",
+            "roll_is_onshore_basis": False,
+            "warning": None,
+            "data_status": "VALID",
+        }
+
+        def _empty_with_prov(reason: str) -> pd.DataFrame:
+            provenance["warning"] = reason
+            provenance["data_status"] = "UNAVAILABLE"
+            provenance["timestamp_matched"] = False
+            if bfix_mode and provenance["close_cut_source"] == "daily_close_proxy":
+                provenance["close_cut_source"] = "unavailable"
+            self.last_roll_provenance = dict(provenance)
+            empty_df = pd.DataFrame()
+            empty_df.attrs["bfix_provenance"] = dict(provenance)
+            empty_df.attrs["data_status"] = "UNAVAILABLE"
+            return empty_df
+
+        if bfix_mode:
+            from src.data.fx_bfix_windows import (
+                aggregate_bfix_window_series,
+                build_bfix_fwd_tickers,
+                build_bfix_spot_ticker,
+                get_bfix_hub_window,
+                is_explicit_bfix_cut,
+                resolve_bfix_cuts,
+            )
+
+            cut_arg = cut_norm or "ASIA_TN_WINDOW"
+            is_single_explicit = is_explicit_bfix_cut(cut_arg)
+            hub = None
+            try:
+                hub = get_bfix_hub_window(self.pair)
+                cuts = resolve_bfix_cuts(self.pair, close_cut=cut_arg)
+            except KeyError:
+                if is_single_explicit:
+                    cuts = (cut_arg,)
+                else:
+                    return _empty_with_prov(
+                        f"DataStatus.UNAVAILABLE: Pair {self.pair} has no registered Asia BFIX hub window."
+                    )
+
+            provenance["bfix_hub"] = hub.hub_name if hub is not None else None
+            provenance["local_window"] = hub.local_window if hub is not None else None
+            provenance["bfix_cuts_requested"] = tuple(cuts)
+            provenance["roll_is_onshore_basis"] = bool(hub.roll_is_onshore_basis) if hub is not None else False
+
+            spot_tkr_by_cut = {c: build_bfix_spot_ticker(self.pair, c) for c in cuts}
+            target_tkr_by_cut: dict[str, list[str]] = {}
+            roll_tkr_by_cut: dict[str, list[str]] = {}
+            query_syms: list[str] = list(spot_tkr_by_cut.values())
+
+            for c in cuts:
+                if hub is not None:
+                    t_tkrs = build_bfix_fwd_tickers(self.pair, target_tenor, c, include_outright=False)
+                    r_tkrs = build_bfix_fwd_tickers(self.pair, roll_tenor, c, include_outright=False)
+                else:
+                    t_tkrs = [f"{self.fwd_prefix}{target_tenor} {c} Curncy"]
+                    r_tkrs = [f"{self.fwd_prefix}{roll_tenor} {c} Curncy"]
+                if t_tkrs:
+                    target_tkr_by_cut[c] = t_tkrs
+                    query_syms.extend(t_tkrs)
+                if r_tkrs:
+                    roll_tkr_by_cut[c] = r_tkrs
+                    query_syms.extend(r_tkrs)
+
+            if not roll_tkr_by_cut and strict_bfix:
+                return _empty_with_prov(
+                    f"DataStatus.UNAVAILABLE: Bloomberg publishes no BFIX {roll_tenor} series for {self.pair}."
+                )
+
+            if not strict_bfix:
+                query_syms.extend([self.spot_ticker, target_ticker, roll_ticker])
+
+            res_roll = dao.market.ensure_history(
+                tuple(dict.fromkeys(query_syms)),
+                start=start_dt,
+                end=end_dt,
+                fields=("close_price",),
+                allow_ingest=True,
+            )
+            df_hist = res_roll.data if getattr(res_roll, "data", None) is not None else pd.DataFrame()
+
+            spot_map: dict[str, pd.Series] = {}
+            target_map: dict[str, pd.Series] = {}
+            roll_map: dict[str, pd.Series] = {}
+            if not df_hist.empty:
+                for c in cuts:
+                    stkr = spot_tkr_by_cut[c]
+                    if stkr in df_hist.columns:
+                        s_val = pd.to_numeric(df_hist[stkr], errors="coerce").dropna()
+                        if not s_val.empty:
+                            spot_map[c] = s_val
+                    for tt in target_tkr_by_cut.get(c, ()):
+                        if tt in df_hist.columns:
+                            t_val = pd.to_numeric(df_hist[tt], errors="coerce").dropna()
+                            if not t_val.empty:
+                                target_map[c] = t_val
+                                break
+                    for rt in roll_tkr_by_cut.get(c, ()):
+                        if rt in df_hist.columns:
+                            r_val = pd.to_numeric(df_hist[rt], errors="coerce").dropna()
+                            if not r_val.empty:
+                                roll_map[c] = r_val
+                                break
+
+            primary_cut = hub.primary_cut if hub is not None else None
+            common_cuts = [c for c in cuts if c in target_map and c in roll_map and c in spot_map]
+            warnings_list: list[str] = []
+            if hub is not None and hub.roll_is_onshore_basis:
+                warnings_list.append(
+                    f"{self.pair} pairs onshore {hub.roll_prefix}{roll_tenor} rolls against offshore NDF {hub.fwd_prefix}{target_tenor} points."
+                )
+
+            if common_cuts:
+                target_data, target_disp, active_cut = aggregate_bfix_window_series(
+                    {c: target_map[c] for c in common_cuts}, window_agg=window_agg, primary_cut=primary_cut
+                )
+                roll_data, roll_disp, _ = aggregate_bfix_window_series(
+                    {c: roll_map[c] for c in common_cuts}, window_agg=window_agg, primary_cut=primary_cut
+                )
+                spot_series, _, _ = aggregate_bfix_window_series(
+                    {c: spot_map[c] for c in common_cuts}, window_agg=window_agg, primary_cut=primary_cut
+                )
+                self.spot = float(spot_series.iloc[-1])
+                provenance["bfix_cuts_loaded"] = tuple(common_cuts)
+                provenance["active_cut_used"] = active_cut
+                provenance["timestamp_matched"] = True
+                provenance["window_dispersion_pts"] = round(float(roll_disp.median()), 4) if not roll_disp.empty else 0.0
+                provenance["target_dispersion_pts"] = round(float(target_disp.median()), 4) if not target_disp.empty else 0.0
+                provenance["close_cut_source"] = "explicit_bfix_cut" if is_single_explicit else "explicit_bfix_window"
+                provenance["data_status"] = "VALID"
+            else:
+                missing_legs = []
+                if not spot_map:
+                    missing_legs.append("spot")
+                if not roll_map:
+                    missing_legs.append(roll_tenor)
+                if not target_map:
+                    missing_legs.append(target_tenor)
+                if not missing_legs:
+                    missing_legs.append("overlapping_cut")
+                if strict_bfix:
+                    return _empty_with_prov(
+                        f"DataStatus.UNAVAILABLE: Strict BFIX timestamp match failed for {self.pair} "
+                        f"({cut_arg}); missing legs: {', '.join(missing_legs)}."
+                    )
+
+                # Non-strict fallback: explicitly flag timestamp_matched=False & warn
+                fb_notes: list[str] = []
+                if target_map:
+                    target_data, target_disp, t_cut = aggregate_bfix_window_series(
+                        target_map, window_agg=window_agg, primary_cut=primary_cut
+                    )
+                    provenance["target_dispersion_pts"] = round(float(target_disp.median()), 4) if not target_disp.empty else 0.0
+                    fb_notes.append(f"{target_tenor}=BFIX({t_cut})")
+                elif not df_hist.empty and target_ticker in df_hist.columns:
+                    target_data = pd.to_numeric(df_hist[target_ticker], errors="coerce").dropna().sort_index()
+                    fb_notes.append(f"{target_tenor}=generic")
+                else:
+                    return _empty_with_prov(f"No BFIX or generic historical data for {target_ticker}.")
+
+                if roll_map:
+                    roll_data, roll_disp, r_cut = aggregate_bfix_window_series(
+                        roll_map, window_agg=window_agg, primary_cut=primary_cut
+                    )
+                    provenance["window_dispersion_pts"] = round(float(roll_disp.median()), 4) if not roll_disp.empty else 0.0
+                    fb_notes.append(f"{roll_tenor}=BFIX({r_cut})")
+                elif not df_hist.empty and roll_ticker in df_hist.columns:
+                    roll_data = pd.to_numeric(df_hist[roll_ticker], errors="coerce").dropna().sort_index()
+                    fb_notes.append(f"{roll_tenor}=generic")
+                else:
+                    return _empty_with_prov(f"No BFIX or generic historical data for {roll_ticker}.")
+
+                if spot_map:
+                    spot_series, _, s_cut = aggregate_bfix_window_series(
+                        spot_map, window_agg=window_agg, primary_cut=primary_cut
+                    )
+                    self.spot = float(spot_series.iloc[-1])
+                    fb_notes.append(f"spot=BFIX({s_cut})")
+                elif not df_hist.empty and self.spot_ticker in df_hist.columns and not df_hist[self.spot_ticker].dropna().empty:
+                    spot_series = pd.to_numeric(df_hist[self.spot_ticker], errors="coerce").dropna().sort_index()
+                    self.spot = float(spot_series.iloc[-1])
+                    fb_notes.append("spot=generic")
+                else:
+                    return _empty_with_prov(
+                        f"DataStatus.UNAVAILABLE: Missing both BFIX and generic spot history for {self.pair}."
+                    )
+
+                used_bfix = bool(target_map or roll_map or spot_map)
+                all_loaded = tuple(dict.fromkeys([c for c in cuts if c in target_map or c in roll_map or c in spot_map]))
+                provenance["bfix_cuts_loaded"] = all_loaded
+                provenance["active_cut_used"] = None
+                provenance["timestamp_matched"] = False
+                provenance["close_cut_source"] = (
+                    ("explicit_bfix_cut" if is_single_explicit else "explicit_bfix_window")
+                    if used_bfix
+                    else "daily_close_proxy"
+                )
+                provenance["data_status"] = "DEGRADED"
+                warnings_list.append(
+                    f"Timestamp mismatch across legs ({', '.join(fb_notes)}); missing BFIX: {', '.join(missing_legs)}."
+                )
+
+            if warnings_list:
+                provenance["warning"] = " ".join(warnings_list)
+                logger.warning("Roll Monitor [%s]: %s", self.pair, provenance["warning"])
+
+            if target_data.empty or roll_data.empty:
+                return _empty_with_prov(f"Empty target/roll series for {self.pair} under {cut_arg}.")
         else:
-            self.spot = 1.0
+            cand_target = [target_ticker, f"{self.fwd_prefix}+{target_tenor} Curncy"] if "+" not in target_ticker else [target_ticker]
+            cand_roll = [roll_ticker, f"{self.fwd_prefix}+{roll_tenor} Curncy"] if "+" not in roll_ticker else [roll_ticker]
+            all_roll_syms = tuple(dict.fromkeys([self.spot_ticker] + cand_target + cand_roll))
+            res_roll = dao.market.ensure_history(all_roll_syms, start=start_dt, end=end_dt, fields=("close_price",), allow_ingest=True)
+            df_hist = res_roll.data if getattr(res_roll, "data", None) is not None else pd.DataFrame()
+            if getattr(self, "_cached_spot", None) is not None:
+                self.spot = self._cached_spot
+            elif not df_hist.empty and self.spot_ticker in df_hist.columns and not df_hist[self.spot_ticker].dropna().empty:
+                self.spot = float(pd.to_numeric(df_hist[self.spot_ticker], errors="coerce").dropna().iloc[-1])
+                self._cached_spot = self.spot
+            else:
+                self.spot = 1.0
 
-        def _pick_series(cands: list[str]) -> pd.DataFrame:
-            for c in cands:
-                if (c, start_str, end_str) in self._bdh_cache:
-                    cached = self._bdh_cache[(c, start_str, end_str)]
-                    if cached is not None and not cached.empty:
-                        return cached
-                if not df_hist.empty and c in df_hist.columns and not df_hist[c].dropna().empty:
-                    out = df_hist[[c]].dropna()
-                    self._bdh_cache[(c, start_str, end_str)] = out
-                    return out
-            return pd.DataFrame()
+            def _pick_series(cands: list[str]) -> pd.DataFrame:
+                for c in cands:
+                    if (c, start_str, end_str) in self._bdh_cache:
+                        cached = self._bdh_cache[(c, start_str, end_str)]
+                        if cached is not None and not cached.empty:
+                            return cached
+                    if not df_hist.empty and c in df_hist.columns and not df_hist[c].dropna().empty:
+                        out = df_hist[[c]].dropna()
+                        self._bdh_cache[(c, start_str, end_str)] = out
+                        return out
+                return pd.DataFrame()
 
-        hist_target = _pick_series(cand_target)
-        hist_roll = _pick_series(cand_roll)
+            hist_target = _pick_series(cand_target)
+            hist_roll = _pick_series(cand_roll)
 
-        if hist_target is None or hist_target.empty:
-            logger.warning(f"No historical data for {target_ticker}")
-            return pd.DataFrame()
-        if hist_roll is None or hist_roll.empty:
-            logger.warning(f"No historical data for {roll_ticker}")
-            return pd.DataFrame()
+            if hist_target is None or hist_target.empty:
+                logger.warning(f"No historical data for {target_ticker}")
+                return _empty_with_prov(f"No historical data for {target_ticker}")
+            if hist_roll is None or hist_roll.empty:
+                logger.warning(f"No historical data for {roll_ticker}")
+                return _empty_with_prov(f"No historical data for {roll_ticker}")
 
-        target_col = hist_target.columns[0]
-        roll_col  = hist_roll.columns[0]
-        target_data = hist_target[target_col].dropna().sort_index()
-        roll_data   = hist_roll[roll_col].dropna().sort_index()
+            target_col = hist_target.columns[0]
+            roll_col = hist_roll.columns[0]
+            target_data = hist_target[target_col].dropna().sort_index()
+            roll_data = hist_roll[roll_col].dropna().sort_index()
 
         target_df = target_data.to_frame(name='quoted_pts')
         target_df.index = pd.to_datetime(target_df.index)
@@ -816,9 +1092,20 @@ class ForwardScanner:
 
         target_df['Quoted Pts'] = target_df['quoted_pts']
         target_df['Realized Pts'] = target_df['realized_pts']
-        
-        target_df['Quoted Prem (%)'] = (target_df['Quoted Pts'] / self._scale() / self.spot) * (360.0 / target_df['actual_days']) * 100.0
-        target_df['Realized Prem (%)'] = (target_df['Realized Pts'] / self._scale() / self.spot) * (360.0 / target_df['actual_days']) * 100.0
+
+        if bfix_mode and spot_series is not None and not spot_series.empty:
+            sp_aligned = (
+                spot_series.reindex(pd.to_datetime(target_df['Entry Date']))
+                .ffill()
+                .bfill()
+                .to_numpy(dtype=float)
+            )
+            spot_denom = pd.Series(sp_aligned, index=target_df.index).replace(0.0, self.spot)
+        else:
+            spot_denom = self.spot
+
+        target_df['Quoted Prem (%)'] = (target_df['Quoted Pts'] / self._scale() / spot_denom) * (360.0 / target_df['actual_days']) * 100.0
+        target_df['Realized Prem (%)'] = (target_df['Realized Pts'] / self._scale() / spot_denom) * (360.0 / target_df['actual_days']) * 100.0
         target_df['Diff (bps)'] = (target_df['Realized Prem (%)'] - target_df['Quoted Prem (%)']) * 100
         target_df['Roll Adv (pts)'] = target_df['Quoted Pts'] - target_df['Realized Pts']
 
@@ -839,10 +1126,21 @@ class ForwardScanner:
             results[col] = results[col].round(4)
         results['Diff (bps)'] = results['Diff (bps)'].round(2)
 
+        if bfix_mode:
+            results['BFIX Cut'] = provenance['active_cut_used'] or 'MIXED_FALLBACK'
+            results['Timestamp Matched'] = bool(provenance['timestamp_matched'])
+            results['Window Dispersion (pts)'] = provenance['window_dispersion_pts']
+
+        self.last_roll_provenance = dict(provenance)
         if results.empty:
-            return pd.DataFrame()
+            empty_df = pd.DataFrame()
+            empty_df.attrs["bfix_provenance"] = dict(provenance)
+            empty_df.attrs["data_status"] = provenance["data_status"]
+            return empty_df
 
         df = results.set_index('Entry Date').sort_index()
+        df.attrs["bfix_provenance"] = dict(provenance)
+        df.attrs["data_status"] = provenance["data_status"]
         return df
 
 

@@ -1,0 +1,35 @@
+{
+  "dataset_id": "market.daily_prices",
+  "version": 1,
+  "canonical_fields": [
+    "open_price",
+    "high_price",
+    "low_price",
+    "close_price",
+    "volume"
+  ],
+  "required_fields": [
+    "close_price"
+  ],
+  "natural_key": [
+    "symbol",
+    "trade_date",
+    "field"
+  ],
+  "frequency": "business_daily",
+  "freshness_target_seconds": 93600,
+  "maximum_usable_age_seconds": 604800,
+  "minimum_coverage": 0.95,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "close_price": 0
+  },
+  "provider_priority": [
+    "bloomberg",
+    "wind",
+    "public_market"
+  ],
+  "reconciliation_tolerance_bps": 5,
+  "timezone": "UTC",
+  "manual_override_allowed": true
+}

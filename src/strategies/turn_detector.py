@@ -52,81 +52,86 @@ HOLIDAY_WINDOW_POST: int = 1
 # Extended through 2030. Additional currencies are populated via QuantLib / holidays.
 HOLIDAYS_BY_REGION: dict[str, list[dt.date]] = {
     "US": [
+        # US Fedwire FX settlement calendar (matches QuantLib UnitedStates.FederalReserve):
+        # Excludes NYSE equity Good Friday; includes Columbus Day & Veterans Day;
+        # follows Federal Reserve Saturday-open rule (Friday stays open when holiday is Saturday).
         # 2024
         dt.date(2024, 1, 1),   # New Year's Day
         dt.date(2024, 1, 15),  # MLK Day
         dt.date(2024, 2, 19),  # Presidents' Day
-        dt.date(2024, 3, 29),  # Good Friday
         dt.date(2024, 5, 27),  # Memorial Day
         dt.date(2024, 6, 19),  # Juneteenth
         dt.date(2024, 7, 4),   # Independence Day
         dt.date(2024, 9, 2),   # Labor Day
+        dt.date(2024, 10, 14), # Columbus Day
+        dt.date(2024, 11, 11), # Veterans Day
         dt.date(2024, 11, 28), # Thanksgiving
         dt.date(2024, 12, 25), # Christmas
         # 2025
         dt.date(2025, 1, 1),
         dt.date(2025, 1, 20),
         dt.date(2025, 2, 17),
-        dt.date(2025, 4, 18),
         dt.date(2025, 5, 26),
         dt.date(2025, 6, 19),
         dt.date(2025, 7, 4),
         dt.date(2025, 9, 1),
+        dt.date(2025, 10, 13),
+        dt.date(2025, 11, 11),
         dt.date(2025, 11, 27),
         dt.date(2025, 12, 25),
-        # 2026
+        # 2026 (July 4 = Sat -> Fedwire open Fri Jul 3)
         dt.date(2026, 1, 1),
         dt.date(2026, 1, 19),
         dt.date(2026, 2, 16),
-        dt.date(2026, 4, 3),
         dt.date(2026, 5, 25),
         dt.date(2026, 6, 19),
-        dt.date(2026, 7, 3),   # Observed Fri (July 4 = Sat)
         dt.date(2026, 9, 7),
+        dt.date(2026, 10, 12),
+        dt.date(2026, 11, 11),
         dt.date(2026, 11, 26),
         dt.date(2026, 12, 25),
-        # 2027
+        # 2027 (Jun 19, Dec 25 = Sat -> open Fri; Jul 4 = Sun -> closed Mon Jul 5)
         dt.date(2027, 1, 1),
         dt.date(2027, 1, 18),
         dt.date(2027, 2, 15),
-        dt.date(2027, 3, 26),
         dt.date(2027, 5, 31),
-        dt.date(2027, 6, 18),  # Observed Fri (June 19 = Sun)
-        dt.date(2027, 7, 5),   # Observed Mon (July 4 = Sun)
+        dt.date(2027, 7, 5),
         dt.date(2027, 9, 6),
+        dt.date(2027, 10, 11),
+        dt.date(2027, 11, 11),
         dt.date(2027, 11, 25),
-        dt.date(2027, 12, 24), # Observed Fri (Dec 25 = Sat)
-        # 2028
-        dt.date(2028, 1, 3),   # Observed Mon (Jan 1 = Sat)
+        # 2028 (Jan 1, Nov 11 = Sat -> open Fri)
         dt.date(2028, 1, 17),
         dt.date(2028, 2, 21),
-        dt.date(2028, 4, 14),
         dt.date(2028, 5, 29),
         dt.date(2028, 6, 19),
         dt.date(2028, 7, 4),
         dt.date(2028, 9, 4),
+        dt.date(2028, 10, 9),
         dt.date(2028, 11, 23),
         dt.date(2028, 12, 25),
-        # 2029
+        # 2029 (Nov 11 = Sun -> closed Mon Nov 12)
         dt.date(2029, 1, 1),
         dt.date(2029, 1, 15),
         dt.date(2029, 2, 19),
-        dt.date(2029, 3, 30),
         dt.date(2029, 5, 28),
         dt.date(2029, 6, 19),
         dt.date(2029, 7, 4),
         dt.date(2029, 9, 3),
+        dt.date(2029, 10, 8),
+        dt.date(2029, 11, 12),
         dt.date(2029, 11, 22),
         dt.date(2029, 12, 25),
         # 2030
         dt.date(2030, 1, 1),
         dt.date(2030, 1, 21),
         dt.date(2030, 2, 18),
-        dt.date(2030, 4, 19),
         dt.date(2030, 5, 27),
         dt.date(2030, 6, 19),
         dt.date(2030, 7, 4),
         dt.date(2030, 9, 2),
+        dt.date(2030, 10, 14),
+        dt.date(2030, 11, 11),
         dt.date(2030, 11, 28),
         dt.date(2030, 12, 25),
     ],
@@ -541,28 +546,19 @@ _SUPPLEMENTAL_ASIAN_HOLIDAYS: dict[str, tuple[dt.date, ...]] = {
 }
 
 
-def _get_dynamic_region_holidays(region: str) -> set[dt.date]:
-    """Return holiday dates for ``region`` across 2020..2030 using hardcoded, QuantLib, or holidays pkg."""
-    if region in HOLIDAYS_BY_REGION:
-        hols = set(HOLIDAYS_BY_REGION[region])
-        hols.update(_SUPPLEMENTAL_ASIAN_HOLIDAYS.get(region, ()))
-        return hols
-    if region in _DYNAMIC_REGION_HOLIDAYS_CACHE:
-        return _DYNAMIC_REGION_HOLIDAYS_CACHE[region]
-
-    dates: set[dt.date] = set(_SUPPLEMENTAL_ASIAN_HOLIDAYS.get(region, ()))
-    # 1. Try python-holidays library first (fast and broad ISO coverage)
-    try:
-        import holidays as py_holidays
-        country_cal = py_holidays.country_holidays(region, years=range(2020, 2031))
-        dates.update(country_cal.keys())
-    except Exception:
-        pass
-
-    # 2. Supplement with QuantLib settlement calendar where available
+def _load_ql_region_holidays(region: str, start_year: int, end_year: int) -> set[dt.date]:
+    """Return weekday settlement holidays from QuantLib for ``region`` across [start_year, end_year]."""
+    dates: set[dt.date] = set()
     try:
         import QuantLib as ql
-        ql_map = {
+        ql_map: dict[str, Callable[[], Any]] = {
+            "US": lambda: ql.UnitedStates(ql.UnitedStates.FederalReserve),
+            "EU": ql.TARGET,
+            "UK": lambda: ql.UnitedKingdom(ql.UnitedKingdom.Settlement),
+            "JP": ql.Japan,
+            "CN": lambda: ql.China(ql.China.IB),
+            "HK": ql.HongKong,
+            "SG": ql.Singapore,
             "KR": lambda: ql.SouthKorea(ql.SouthKorea.Settlement),
             "TW": ql.Taiwan,
             "IN": ql.India,
@@ -582,19 +578,43 @@ def _get_dynamic_region_holidays(region: str) -> set[dt.date]:
             "HU": ql.Hungary,
             "TH": ql.Thailand,
         }
-        if region in ql_map:
-            cal = ql_map[region]()
-            cur = dt.date(2020, 1, 1)
-            end = dt.date(2030, 12, 31)
-            while cur <= end:
-                if cur.weekday() < 5:
-                    qd = ql.Date(cur.day, cur.month, cur.year)
-                    if not cal.isBusinessDay(qd):
-                        dates.add(cur)
-                cur += dt.timedelta(days=1)
+        factory = ql_map.get(region)
+        if factory is None:
+            return dates
+        cal = factory()
+        cur = dt.date(start_year, 1, 1)
+        end = dt.date(end_year, 12, 31)
+        while cur <= end:
+            if cur.weekday() < 5 and not cal.isBusinessDay(ql.Date(cur.day, cur.month, cur.year)):
+                dates.add(cur)
+            cur += dt.timedelta(days=1)
     except Exception:
         pass
+    return dates
 
+
+def _get_dynamic_region_holidays(region: str) -> set[dt.date]:
+    """Return FX settlement holiday dates for ``region`` across 2018..2030."""
+    if region in _DYNAMIC_REGION_HOLIDAYS_CACHE:
+        return _DYNAMIC_REGION_HOLIDAYS_CACHE[region]
+
+    if region in HOLIDAYS_BY_REGION:
+        # Hardcoded 2024-2030 + QuantLib settlement backfill for 2018-2023.
+        # Do NOT call python-holidays for US (it falsely marks 2021-12-31 closed).
+        hols = set(HOLIDAYS_BY_REGION[region])
+        hols.update(_SUPPLEMENTAL_ASIAN_HOLIDAYS.get(region, ()))
+        hols.update(_load_ql_region_holidays(region, 2018, 2023))
+        _DYNAMIC_REGION_HOLIDAYS_CACHE[region] = hols
+        return hols
+
+    dates: set[dt.date] = set(_SUPPLEMENTAL_ASIAN_HOLIDAYS.get(region, ()))
+    try:
+        import holidays as py_holidays
+        country_cal = py_holidays.country_holidays(region, years=range(2018, 2031))
+        dates.update(country_cal.keys())
+    except Exception:
+        pass
+    dates.update(_load_ql_region_holidays(region, 2018, 2030))
     _DYNAMIC_REGION_HOLIDAYS_CACHE[region] = dates
     return dates
 
@@ -1203,6 +1223,32 @@ def get_tn_value_window(trade_date: dt.date, pair: str | None = None) -> tuple[d
         v_start = add_joint_business_days(trade_date, 1, pair=clean)
         v_end = add_joint_business_days(v_start, 1, pair=clean)
     return v_start, v_end, max(1, (v_end - v_start).days)
+
+
+def get_short_tenor_value_window(
+    trade_date: dt.date,
+    pair: str | None = None,
+    tenor: str = "TN",
+) -> tuple[dt.date, dt.date, int]:
+    """
+    Return exact FX short-tenor value-date window ``(v_start, v_end, period_days)``.
+
+    Supports ``ON`` (``T -> next joint bday``), ``TN`` (delegates to ``get_tn_value_window``),
+    and ``SN`` (``Spot -> next joint bday after Spot``), with optional slash aliases.
+    """
+    clean_tenor = str(tenor or "TN").upper().replace("/", "").strip()
+    clean_pair = _clean_pair_code(pair) if pair else "USDJPY"
+    if clean_tenor == "TN":
+        return get_tn_value_window(trade_date, pair=clean_pair)
+    if clean_tenor == "ON":
+        v_start = trade_date
+        v_end = add_joint_business_days(trade_date, 1, pair=clean_pair)
+        return v_start, v_end, max(1, (v_end - v_start).days)
+    if clean_tenor == "SN":
+        spot = get_spot_date(trade_date, clean_pair)
+        v_end = add_joint_business_days(spot, 1, pair=clean_pair)
+        return spot, v_end, max(1, (v_end - spot).days)
+    raise ValueError(f"Unsupported short tenor: {tenor!r}. Expected 'ON', 'TN', or 'SN'.")
 
 
 def _prior_or_same_joint_bday(d: dt.date, pair: str | None = None) -> dt.date:

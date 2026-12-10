@@ -796,6 +796,8 @@ def get_layout():
         dcc.Location(id="url", refresh=False),
         dcc.Store(id="global-state", storage_type="session"),
         dcc.Store(id="copilot-ui-action-bus", data=None),
+        dcc.Store(id="copilot-page-command", storage_type="memory", data=None),
+        dcc.Store(id="copilot-page-context", storage_type="memory", data=None),
         dcc.Store(id="sidebar-mode-store", storage_type="local", data="foldable"),
         dcc.Store(id="sidebar-pins-store", storage_type="local", data=DEFAULT_PINNED_ROUTES),
         dcc.Input(id="master-ticker", type="text", style={"display": "none"}, value="USDKRW"),

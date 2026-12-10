@@ -944,9 +944,26 @@ def get_page_doc(pathname):
                         data['route'] = norm_path
                         break
 
+    # 2c. Resolve consolidated legacy alias routes (e.g. /india-rates -> /interbank-liquidity)
+    if not data:
+        _consolidated_aliases = {
+            '/india-rates': '/interbank-liquidity',
+        }
+        target_canon = _consolidated_aliases.get(norm_path)
+        if target_canon:
+            if target_canon in meta:
+                data = dict(meta[target_canon])
+                data['route'] = norm_path
+            elif target_canon in DEFAULT_PAGE_REGISTRY:
+                data = dict(DEFAULT_PAGE_REGISTRY[target_canon])
+                data['route'] = norm_path
+
     # 3. Dynamic layout resolution fallback
     if not data:
         data = _resolve_dynamic_metadata(norm_path)
+
+    if not data.get('route'):
+        data['route'] = norm_path
 
     # Normalize aliases across schema versions
     if 'information_sources' not in data and 'sources' in data:
@@ -1114,6 +1131,10 @@ def render_page_doc_banner(pathname):
                 DashIconify(icon='akar-icons:arrow-cycle', width=12, className='me-1', style={'color': 'var(--accent-gold)'}),
                 html.Span('REFRESH'),
             ], id={'type': 'stitch-sync-btn', 'index': clean_path}, className='stitch-hdr-btn', title='Refresh Active Page Data', type='button', **{'data-banner-action': 'sync', 'data-route': pathname, 'data-page-title': title}),
+
+            html.Button([
+                html.Span('F9'),
+            ], id={'type': 'stitch-f9-btn', 'index': clean_path}, className='stitch-hdr-btn', title='Toggle Sidebar Layout (F9)', type='button', **{'data-banner-action': 'f9'}),
 
             # Methodology Toggle Button
             dbc.Button([

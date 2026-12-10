@@ -4,20 +4,37 @@ import math
 from src.pricing.fx_forward_pricer import FXForwardPricer
 
 def test_pip_scaling_conventions():
-    # JPY crosses: 100
+    # JPY crosses and 2-decimal pip currencies: 100
     assert FXForwardPricer.pip_scale("USDJPY") == 100.0
     assert FXForwardPricer.pip_scale("EURJPY") == 100.0
     assert FXForwardPricer.pip_scale("USD/JPY Curncy") == 100.0
+    assert FXForwardPricer.pip_scale("USDTHB") == 100.0
+    assert FXForwardPricer.pip_scale("USDINR") == 100.0
+    assert FXForwardPricer.pip_scale("USDHUF") == 100.0
 
-    # High nominal EM: 1.0
+    # 3-decimal pip currencies: 1000
+    assert FXForwardPricer.pip_scale("USDCZK") == 1000.0
+
+    # High nominal / full-unit NDFs: 1.0
     assert FXForwardPricer.pip_scale("USDKRW") == 1.0
     assert FXForwardPricer.pip_scale("USDIDR") == 1.0
     assert FXForwardPricer.pip_scale("USDTWD") == 1.0
+    assert FXForwardPricer.pip_scale("USDPHP") == 1.0
+    assert FXForwardPricer.pip_scale("USDVND") == 1.0
 
-    # Standard G10: 10000.0
+    # Standard 4-decimal G10 & EM: 10000.0
     assert FXForwardPricer.pip_scale("EURUSD") == 10000.0
     assert FXForwardPricer.pip_scale("GBPUSD") == 10000.0
     assert FXForwardPricer.pip_scale("USDCNH") == 10000.0
+    assert FXForwardPricer.pip_scale("USDSGD") == 10000.0
+    assert FXForwardPricer.pip_scale("USDTRY") == 10000.0
+
+    # Pip value inverse check
+    assert math.isclose(FXForwardPricer.pip_value("EURUSD"), 0.0001)
+    assert math.isclose(FXForwardPricer.pip_value("USDJPY"), 0.01)
+    assert math.isclose(FXForwardPricer.pip_value("USDTHB"), 0.01)
+    assert math.isclose(FXForwardPricer.pip_value("USDCZK"), 0.001)
+    assert math.isclose(FXForwardPricer.pip_value("USDKRW"), 1.0)
 
 def test_points_to_outright_and_back():
     spot = 1.0850
@@ -408,8 +425,6 @@ def test_fx_points_engine_get_daily_points_ladder():
     assert res["meetings_count"] >= 1
     assert res["df_styled"] is not None
     assert res["fig_ladder"] is not None
-
-
 
 def test_auto_detected_turns_produce_nonzero_adjustment():
     """Verify turns=None auto-predicts market-specific turns and produces non-zero turn adjustments."""

@@ -1125,8 +1125,8 @@ _VS_TO_BT_STRUCTURE = {
     'Knockout Call': 'Up-Out Call',
     'Knockout Put': 'Down-Out Put',
     'DNT': 'DNT Barrier',
-    'Digital Call': 'Vanilla Call',
-    'Digital Put': 'Vanilla Put',
+    'Digital Call': 'European Digital Call',
+    'Digital Put': 'European Digital Put',
 }
 
 

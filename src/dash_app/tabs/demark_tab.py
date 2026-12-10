@@ -44,7 +44,14 @@ def layout():
         ], className="align-items-end g-2 mb-3"),
         
         dcc.Loading([
-            html.Div(id="demark-output-container", children=_render_demark_view(pair=DeMarkEngine.PAIRS[0], timeframe="Daily", chart_engine="tv"))
+            html.Div(
+                id="demark-output-container",
+                children=dbc.Alert(
+                    f"Loading TD Sequential analysis for {DeMarkEngine.PAIRS[0]} (Daily)...",
+                    color="secondary",
+                    className="py-2 small",
+                ),
+            )
         ])
     ], fluid=True, className="mt-3")
 
@@ -330,9 +337,12 @@ def _render_demark_view(pair="EURUSD", df=None, timeframe="Daily", chart_engine=
     Input("demark-timeframe", "value"),
     Input("demark-chart-engine", "value"),
     Input("demark-refresh-btn", "n_clicks"),
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def compute_demark(pair, timeframe, chart_engine="tv", n_clicks=0):
+    from src.analytics.engines.demark_engine import DeMarkEngine
+    pair = pair or DeMarkEngine.PAIRS[0]
+    timeframe = timeframe or "Daily"
     from src.analytics.engines.demark_engine import DeMarkEngine
     pair = pair or (DeMarkEngine.PAIRS[0] if hasattr(DeMarkEngine, 'PAIRS') and DeMarkEngine.PAIRS else "EURUSD")
     timeframe = timeframe or "Daily"

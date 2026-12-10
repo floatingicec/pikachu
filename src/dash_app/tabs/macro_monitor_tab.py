@@ -13,6 +13,7 @@ import plotly.graph_objects as go
 
 from src.dash_app.app import app, background_callback_manager, cache
 from src.analytics.engines.macro_monitor_engine import MacroMonitorEngine
+from src.dash_app.components.lead_lag_view import render_lead_lag_tab
 from src.data import dao, unified_dao
 from src.dash_app.utils import apply_plotly_theme
 
@@ -189,8 +190,12 @@ def _build_bridgewater_quadrant_widget():
                 dbc.Col([
                     html.Div([
                         dbc.Badge(
-                            f"Active: Q{regime['quadrant']} {regime['name']}",
-                            color=badge_color,
+                            (
+                                "DataStatus.UNAVAILABLE"
+                                if regime.get("data_status") == "UNAVAILABLE" or regime.get("quadrant") is None
+                                else f"Active: Q{regime['quadrant']} {regime['name']}"
+                            ),
+                            color="secondary" if regime.get("data_status") == "UNAVAILABLE" else badge_color,
                             className="p-2 fs-6 fw-bold float-end"
                         )
                     ])
@@ -426,6 +431,8 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
         try:
             unified_reg = MacroMonitorEngine.get_unified_macro_regime(365)
             current_phase = unified_reg.get("dominant_regime")
+            if current_phase in (None, "Unknown") or unified_reg.get("data_status") == "UNAVAILABLE":
+                current_phase = None
         except Exception:
             unified_reg = {}
             current_phase = None
@@ -722,6 +729,9 @@ def render_macro_monitor_content(active_tab, cycle_country="US"):
             ]))
         ])
 
+    elif active_tab == "tab-lead-lag":
+        return render_lead_lag_tab()
+
 @app.callback(
     [Output("attribution-status", "children"), Output("attribution-chart", "figure"), Output("attribution-table", "children")],
     [Input("attribution-btn", "n_clicks")],
@@ -799,6 +809,7 @@ def _build_layout():
             dbc.Tab(label="Regime Model", tab_id="tab-regime-model"),
             dbc.Tab(label="FCI Model", tab_id="tab-fci-model"),
             dbc.Tab(label="🧠 Market Driver Attribution", tab_id="tab-attribution"),
+            dbc.Tab(label="📈 Lead-Lag Discovery", tab_id="tab-lead-lag"),
         ], id="macro-monitor-tabs", active_tab="tab-macro-data"),
 
         html.Div([

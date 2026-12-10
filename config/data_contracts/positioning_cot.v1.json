@@ -1,0 +1,17 @@
+{
+  "dataset_id": "positioning.cot",
+  "version": 1,
+  "canonical_fields": ["symbol", "trade_date", "net_position"],
+  "required_fields": ["symbol", "trade_date", "net_position"],
+  "natural_key": ["symbol", "trade_date"],
+  "frequency": "weekly",
+  "freshness_target_seconds": 604800,
+  "maximum_usable_age_seconds": 2592000,
+  "minimum_coverage": 0.0,
+  "duplicate_policy": "reject",
+  "null_limits": {"symbol": 0.0, "trade_date": 0.0, "net_position": 0.0},
+  "provider_priority": ["public_market", "bloomberg"],
+  "reconciliation_tolerance_bps": 1.0,
+  "timezone": "UTC",
+  "manual_override_allowed": true
+}

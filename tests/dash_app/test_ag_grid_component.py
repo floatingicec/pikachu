@@ -8,7 +8,9 @@ import decimal
 import json
 from pathlib import Path
 
-import dash_ag_grid as dag
+import pytest
+
+dag = pytest.importorskip("dash_ag_grid", reason="dash-ag-grid optional package not installed in this Python env")
 import numpy as np
 import pandas as pd
 import plotly.utils

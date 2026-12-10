@@ -1,0 +1,39 @@
+{
+  "dataset_id": "free.kaggle",
+  "version": 1,
+  "canonical_fields": [
+    "dataset_slug",
+    "file_name",
+    "row_count",
+    "column_count",
+    "parquet_uri",
+    "content_hash",
+    "source"
+  ],
+  "required_fields": [
+    "dataset_slug",
+    "file_name",
+    "parquet_uri"
+  ],
+  "natural_key": [
+    "dataset_slug",
+    "file_name"
+  ],
+  "frequency": "monthly",
+  "freshness_target_seconds": 2592000,
+  "maximum_usable_age_seconds": 31536000,
+  "minimum_coverage": 0.0,
+  "duplicate_policy": "reject",
+  "null_limits": {
+    "dataset_slug": 0.0,
+    "file_name": 0.0,
+    "parquet_uri": 0.0,
+    "source": 0.0
+  },
+  "provider_priority": [
+    "kaggle"
+  ],
+  "reconciliation_tolerance_bps": 10.0,
+  "timezone": "UTC",
+  "manual_override_allowed": true
+}

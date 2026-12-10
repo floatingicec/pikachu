@@ -72,16 +72,16 @@ def _fetch_policy_rates_map() -> dict[str, float]:
     }
     rates: dict[str, float] = {}
     try:
-        eng = unified_dao._get_components().query._canonical_store.engine
         keys = tuple(curve_ccy.keys())
-        placeholders = ",".join(f"'{k}'" for k in keys)
+        placeholders = ",".join(f":ck_{i}" for i in range(len(keys)))
+        key_params = {f"ck_{i}": k for i, k in enumerate(keys)}
         sql = (
             f"SELECT c.curve_key, c.tenor_rates FROM curve_objects c "
             f"INNER JOIN (SELECT curve_key, MAX(as_of_date) AS max_d FROM curve_objects WHERE curve_key IN ({placeholders}) GROUP BY curve_key) m "
             f"ON c.curve_key = m.curve_key AND c.as_of_date = m.max_d"
         )
-        with eng.connect() as conn:
-            for ck, raw_t in conn.execute(text(sql)).fetchall():
+        with unified_dao.canonical_connection() as conn:
+            for ck, raw_t in conn.execute(text(sql), key_params).fetchall():
                 td = json.loads(raw_t) if isinstance(raw_t, str) else raw_t
                 if not isinstance(td, dict):
                     continue
@@ -171,8 +171,7 @@ def build_live_rates_fx_scorecard(force_refresh: bool = False) -> tuple[pd.DataF
 
     # 2. Rates Universe from canonical curve_objects
     try:
-        eng = unified_dao._get_components().query._canonical_store.engine
-        with eng.connect() as conn:
+        with unified_dao.canonical_connection() as conn:
             for ck, tenor, r_label in _RATES_CURVES:
                 c_rows = conn.execute(
                     text("SELECT as_of_date, tenor_rates FROM curve_objects WHERE curve_key = :ck ORDER BY as_of_date DESC LIMIT 260"),

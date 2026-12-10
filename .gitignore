@@ -1,0 +1,53 @@
+# Secrets, credentials & local runtime state
+.env
+.pika.pid
+config/browser_state/*_auth.json
+
+# Python bytecode & test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Dash / Waitress runtime caches & generated outputs
+.dash_cache/
+.dash_background_cache/
+outputs/
+
+# Logs, editor temp files & scratch directories
+*.log
+*~RF*.TMP
+*.tmp
+*.bak
+*.old
+.superpowers/
+
+# Heavy local market data caches, raw artifacts & DuckDB databases
+src/data/cache_parquet/
+data/cache/
+data/cache_parquet/
+data/processed/
+data/copilot_sessions/
+data/raw/
+data/snapshots/
+data/db/*.duckdb*
+data/db/*.wal
+*.parquet
+*.duckdb*
+*.sqlite*
+
+# Local LLM profile credentials & session secrets
+config/.active_llm_profile.json
+config/llm_profiles.json
+
+# Heavy external reference documents & UI verification captures
+docs/05_reference/external/
+docs/03_methodologies/*.pdf
+docs/stitch/*.png
+docs/stitch/*.html
+
+# Embedded vendored git repository & ML weight binaries
+src/models/kronos/
+*.pt
+*.pth
+*.bin
+*.safetensors

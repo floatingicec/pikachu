@@ -111,26 +111,88 @@ def run_cross_pair_scan_backend(pairs_text):
         best_carry_value = float(df.loc[idx, 'Best Carry (%)'])
     return {'success': True, 'df': df, 'pairs_scanned': len(df), 'buy_count': buy_count, 'best_carry_pair': best_carry_pair, 'best_carry_value': best_carry_value}
 
-def run_roll_monitor_backend(pair, target, roll, lookback):
+def run_roll_monitor_backend(
+    pair,
+    target,
+    roll,
+    lookback,
+    bfix_cut=None,
+    use_asia_tn_window=False,
+    window_agg='median',
+    strict_bfix=False,
+):
     from src.analytics.engines.roll_monitor_engine import RollMonitorEngine
+    from src.data.fx_bfix_windows import format_bfix_ref_cut_label, resolve_ui_bfix_cut
+
+    eff_cut, eff_win_flag = resolve_ui_bfix_cut(pair or 'USDCNH', bfix_cut)
+    eff_win = bool(use_asia_tn_window or eff_win_flag)
     engine = RollMonitorEngine()
-    res = engine.get_single_roll_analysis(pair, target, roll, lookback)
+    res = engine.get_single_roll_analysis(
+        pair, target, roll, lookback,
+        bfix_cut=eff_cut, use_asia_tn_window=eff_win, window_agg=window_agg, strict_bfix=strict_bfix,
+    )
     if not res.get('success'):
         return {'success': False, 'msg': res.get('msg', 'Roll monitor failed.')}
-    multi = engine.get_multi_tenor_analysis(pair, roll, lookback)
-    return {'success': True, 'spot': res['spot'], 'quote_ccy': res['quote_ccy'], 'period_days': res['period_days'], 'df_complete': normalise_df(res.get('df_complete')), 'df_latest': normalise_df(res.get('df_latest')), 'last_metrics': res.get('last_metrics') or {}, 'multi': {'success': bool(multi.get('success')), 'df_multi': normalise_df(multi.get('df_multi'))}}
+    multi = engine.get_multi_tenor_analysis(
+        pair, roll, lookback,
+        bfix_cut=eff_cut, use_asia_tn_window=eff_win, window_agg=window_agg, strict_bfix=strict_bfix,
+    )
+    prov = dict(res.get('bfix_provenance') or {})
+    ref_cut_label = format_bfix_ref_cut_label(
+        prov,
+        requested_cut=eff_cut or (str(bfix_cut).strip().upper() if bfix_cut else None),
+        use_asia_tn_window=eff_win,
+        window_agg=window_agg,
+    )
+    return {
+        'success': True,
+        'spot': res['spot'],
+        'quote_ccy': res['quote_ccy'],
+        'period_days': res['period_days'],
+        'df_complete': normalise_df(res.get('df_complete')),
+        'df_latest': normalise_df(res.get('df_latest')),
+        'last_metrics': res.get('last_metrics') or {},
+        'ref_cut_label': ref_cut_label,
+        'tn_source_ticker': prov.get('roll_ticker_used'),
+        'active_cut_used': res.get('active_cut_used'),
+        'timestamp_matched': res.get('timestamp_matched'),
+        'window_dispersion_pts': res.get('window_dispersion_pts'),
+        'close_cut_source': res.get('close_cut_source', 'daily_close_proxy'),
+        'bfix_warning': res.get('bfix_warning'),
+        'bfix_provenance': prov,
+        'multi': {'success': bool(multi.get('success')), 'df_multi': normalise_df(multi.get('df_multi'))},
+    }
 
 
-def run_turn_analyzer_backend(pair, lookahead_days=180, schedule_mode='calendar', broken_date=None, turn_overrides=None):
+def run_turn_analyzer_backend(
+    pair,
+    lookahead_days=180,
+    schedule_mode='calendar',
+    broken_date=None,
+    turn_overrides=None,
+    bfix_cut=None,
+    use_asia_tn_window=False,
+    window_agg='median',
+    strict_bfix=False,
+):
     from src.analytics.engines.fx_points_engine import FXPointsEngine
+    from src.data.fx_bfix_windows import resolve_ui_bfix_cut
+
+    target_pair = pair or 'USDJPY'
+    eff_cut, eff_win_flag = resolve_ui_bfix_cut(target_pair, bfix_cut)
+    eff_win = bool(use_asia_tn_window or eff_win_flag)
     engine = FXPointsEngine()
     b_dt = parse_dash_date(broken_date, default_offset_days=30) if broken_date else None
     res = engine.get_turn_analysis(
-        pair=pair or 'USDJPY',
+        pair=target_pair,
         days_lookahead=int(lookahead_days or 180),
         broken_date=b_dt,
         schedule_mode=schedule_mode or 'calendar',
         turn_overrides=turn_overrides,
+        bfix_cut=eff_cut if eff_cut is not None else bfix_cut,
+        use_asia_tn_window=eff_win,
+        window_agg=window_agg,
+        strict_bfix=strict_bfix,
     )
     if not res.get('success'):
         return {'success': False, 'msg': res.get('msg', 'Turn analysis failed.')}
@@ -145,6 +207,18 @@ def run_turn_analyzer_backend(pair, lookahead_days=180, schedule_mode='calendar'
         'fig_ladder': res.get('fig_ladder'),
         'fig_turns': res.get('fig_turns'),
         'broken_res': res.get('broken_res') or {},
+        'ref_cut_label': res.get('ref_cut_label', 'BGN (NY EOD)'),
+        'tn_source_ticker': res.get('tn_source_ticker'),
+        'bfix_cut_used': res.get('bfix_cut_used'),
+        'active_cut_used': res.get('active_cut_used'),
+        'timestamp_matched': res.get('timestamp_matched'),
+        'window_dispersion_pts': res.get('window_dispersion_pts'),
+        'close_cut_source': res.get('close_cut_source', 'daily_close_proxy'),
+        'bfix_hub': res.get('bfix_hub'),
+        'local_window': res.get('local_window'),
+        'bfix_cuts_loaded': res.get('bfix_cuts_loaded', ()),
+        'bfix_warning': res.get('bfix_warning'),
+        'bfix_provenance': res.get('bfix_provenance') or {},
     }
 
 
@@ -232,9 +306,9 @@ class QuantLibDashEngine:
         spot: float,
         lower_barrier: float,
         upper_barrier: float,
-        rd: float,
-        rf: float,
-        vol: float,
+        rd: float = 4.5,
+        rf: float = 2.5,
+        vol: float = 6.5,
         notional: float = 10_000_000.0,
         expiry=None,
     ) -> dict:

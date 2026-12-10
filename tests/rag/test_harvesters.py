@@ -1,0 +1,1021 @@
+"""
+Unit and Integration Tests for Polymorphic Research Harvester Fleet.
+Tests BasePortalHarvester, JPMMHarvester, CitiVelocityHarvester, GSMarqueeHarvester,
+and the get_harvester factory with mock Playwright DOM fixtures and unauthenticated session guards.
+"""
+
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+import pytest
+
+from src.rag.ingestion.harvesters import (
+    BasePortalHarvester,
+    DiscoveredReport,
+    JPMMHarvester,
+    CitiVelocityHarvester,
+    GSMarqueeHarvester,
+    get_harvester,
+)
+from src.rag.ingestion.portal_auth import PortalAuthManager
+from src.rag.ingestion.rules_engine import HarvesterRulesEngine, PortalRuleConfig
+from src.rag.ingestion.manifest_store import ManifestStore
+from src.rag.audit.audit_logger import ExternalSourceAuditLogger
+
+
+class MockDownload:
+    """Simulates a Playwright Download object."""
+    def __init__(self, content: bytes = b"%PDF-1.5 Institutional Research Mock"):
+        self.content = content
+
+    def save_as(self, path: str):
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(self.content)
+
+
+class MockDownloadInfo:
+    """Simulates Playwright EventInfo for download event."""
+    def __init__(self, download: MockDownload = None):
+        self.value = download or MockDownload()
+
+
+class MockDownloadContext:
+    """Context manager simulating page.expect_download()."""
+    def __init__(self, download: MockDownload = None, should_raise: bool = False):
+        self.download_info = MockDownloadInfo(download)
+        self.should_raise = should_raise
+
+    def __enter__(self):
+        if self.should_raise:
+            raise TimeoutError("Download timed out waiting for event")
+        return self.download_info
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        pass
+
+
+class MockElementHandle:
+    """Simulates a Playwright ElementHandle for DOM scraping."""
+    def __init__(self, tag: str = "div", text: str = "", attrs: dict = None, children: dict = None):
+        self.tag = tag
+        self._text = text
+        self._attrs = attrs or {}
+        self._children = children or {}
+
+    def get_attribute(self, name: str):
+        return self._attrs.get(name)
+
+    def inner_text(self):
+        return self._text
+
+    def text_content(self):
+        return self._text
+
+    def query_selector(self, selector: str):
+        for sel_key, child in self._children.items():
+            if sel_key in selector or selector in sel_key:
+                return child
+        return None
+
+    def query_selector_all(self, selector: str):
+        results = []
+        for sel_key, child in self._children.items():
+            if sel_key in selector or selector in sel_key:
+                if isinstance(child, list):
+                    results.extend(child)
+                else:
+                    results.append(child)
+        return results
+
+
+def test_factory_resolution():
+    """Verifies get_harvester resolves canonical and alias names to concrete harvester classes."""
+    jpmm = get_harvester("jpmm")
+    assert isinstance(jpmm, JPMMHarvester)
+    assert jpmm.portal_id == "jpmm"
+    assert "J.P. Morgan" in jpmm.portal_name
+
+    citi1 = get_harvester("citi")
+    assert isinstance(citi1, CitiVelocityHarvester)
+    assert citi1.portal_id == "citi"
+
+    citi2 = get_harvester("citi_velocity")
+    assert isinstance(citi2, CitiVelocityHarvester)
+
+    gs1 = get_harvester("gs")
+    assert isinstance(gs1, GSMarqueeHarvester)
+    assert gs1.portal_id == "gs"
+
+    gs2 = get_harvester("gs_marquee")
+    assert isinstance(gs2, GSMarqueeHarvester)
+
+    with pytest.raises(ValueError, match="Unknown portal"):
+        get_harvester("non_existent_portal")
+
+
+def test_factory_custom_dependency_injection(tmp_path):
+    """Verifies factory passes injected dependencies down to harvester instance."""
+    mock_auth = MagicMock(spec=PortalAuthManager)
+    mock_rules = MagicMock(spec=HarvesterRulesEngine)
+    mock_manifest = MagicMock(spec=ManifestStore)
+    mock_audit = MagicMock(spec=ExternalSourceAuditLogger)
+    custom_out = tmp_path / "custom_jpmm"
+
+    harvester = get_harvester(
+        "jpmm",
+        auth_manager=mock_auth,
+        rules_engine=mock_rules,
+        manifest_store=mock_manifest,
+        audit_logger=mock_audit,
+        output_dir=custom_out,
+    )
+    assert harvester.auth_manager is mock_auth
+    assert harvester.rules_engine is mock_rules
+    assert harvester.manifest_store is mock_manifest
+    assert harvester.audit_logger is mock_audit
+    assert harvester.output_dir == custom_out
+
+
+def test_base_filter_and_deduplicate(tmp_path):
+    """Verifies base harvester deduplication against manifest store and filtering against rules engine."""
+    mock_manifest = MagicMock(spec=ManifestStore)
+    mock_rules = MagicMock(spec=HarvesterRulesEngine)
+
+    # Setup deduplication: report_2 is already downloaded
+    def mock_is_duplicate(portal, report_id, sha256=None):
+        return report_id == "rep_002"
+    mock_manifest.is_duplicate.side_effect = mock_is_duplicate
+
+    # Setup rules engine: rep_003 is rejected by rules
+    def mock_should_harvest(portal, title, authors, category, pub_date=None):
+        return title != "Unrelated Equity Note"
+    mock_rules.should_harvest.side_effect = mock_should_harvest
+
+    harvester = JPMMHarvester(
+        manifest_store=mock_manifest,
+        rules_engine=mock_rules,
+        output_dir=tmp_path / "jpmm"
+    )
+
+    r1 = DiscoveredReport(
+        portal="jpmm",
+        report_id="rep_001",
+        title="Global Data Watch: Resilient Growth",
+        authors=["Bruce Kasman"],
+        publication_date="2026-10-08",
+        category="Economic Research",
+        download_url_or_selector="https://jpmm.com/download/rep_001",
+    )
+    r2 = DiscoveredReport(
+        portal="jpmm",
+        report_id="rep_002",
+        title="US Weekly Prospects",
+        authors=["Michael Feroli"],
+        publication_date="2026-10-07",
+        category="US Fixed Income Strategy",
+        download_url_or_selector="https://jpmm.com/download/rep_002",
+    )
+    r3 = DiscoveredReport(
+        portal="jpmm",
+        report_id="rep_003",
+        title="Unrelated Equity Note",
+        authors=["Unknown"],
+        publication_date="2026-10-06",
+        category="Equity Research",
+        download_url_or_selector="https://jpmm.com/download/rep_003",
+    )
+    r4 = DiscoveredReport(
+        portal="jpmm",
+        report_id="rep_004",
+        title="FOMC Preview: Rate Trajectory",
+        authors=["Jay Barry"],
+        publication_date="2026-10-08",
+        category="US Fixed Income Strategy",
+        download_url_or_selector="https://jpmm.com/download/rep_004",
+    )
+
+    all_reports = [r1, r2, r3, r4]
+
+    # Without max_reports: r1 and r4 pass
+    filtered = harvester.filter_and_deduplicate(all_reports)
+    assert len(filtered) == 2
+    assert filtered[0].report_id == "rep_001"
+    assert filtered[1].report_id == "rep_004"
+
+    # With max_reports=1: only r1 is returned
+    capped = harvester.filter_and_deduplicate(all_reports, max_reports=1)
+    assert len(capped) == 1
+    assert capped[0].report_id == "rep_001"
+
+
+def test_jpmm_harvester_discovery_and_download(tmp_path):
+    """Verifies JPMM DOM report extraction, download path formatting, and PDF download capture."""
+    out_dir = tmp_path / "jpmm"
+    harvester = JPMMHarvester(output_dir=out_dir)
+
+    # Test download path formatting
+    rep = DiscoveredReport(
+        portal="jpmm",
+        report_id="5455782",
+        title="Global Data Watch: Growth & Inflation",
+        authors=["Bruce Kasman", "Joseph Lupton"],
+        publication_date="2026-10-08",
+        category="Economic Research",
+        download_url_or_selector="https://markets.jpmorgan.com/research/download/5455782",
+    )
+    dest_path = harvester.format_download_path(rep)
+    assert dest_path.name.startswith("jpmm_5455782_")
+    assert dest_path.name.endswith(".pdf")
+    assert "Global_Data_Watch" in dest_path.name
+
+    # Mock DOM element for discovery
+    title_node = MockElementHandle(text="Global Data Watch: Growth & Inflation")
+    author_node = MockElementHandle(text="Bruce Kasman, Joseph Lupton")
+    date_node = MockElementHandle(text="2026-10-08", attrs={"datetime": "2026-10-08"})
+    cat_node = MockElementHandle(text="Economic Research")
+    dl_node = MockElementHandle(attrs={"href": "https://markets.jpmorgan.com/research/download/5455782"})
+
+    card_node = MockElementHandle(
+        attrs={"data-report-id": "5455782"},
+        children={
+            ".title": title_node,
+            ".authors": author_node,
+            ".date": date_node,
+            ".category": cat_node,
+            "a.download": dl_node,
+        }
+    )
+
+    mock_page = MagicMock()
+    mock_page.query_selector_all.return_value = [card_node]
+    mock_page.evaluate.return_value = None
+
+    discovered = harvester.discover_reports(mock_page, limit=5)
+    assert len(discovered) == 1
+    d = discovered[0]
+    assert d.portal == "jpmm"
+    assert d.report_id == "5455782"
+    assert d.title == "Global Data Watch: Growth & Inflation"
+    assert "Bruce Kasman" in d.authors
+    assert d.category == "Economic Research"
+
+    # Mock download execution
+    mock_page.expect_download.return_value = MockDownloadContext()
+    downloaded_file = harvester.download_report(mock_page, d)
+    assert downloaded_file is not None
+    assert downloaded_file.exists()
+    assert downloaded_file.read_bytes().startswith(b"%PDF")
+
+
+def test_citi_velocity_harvester_discovery_and_download(tmp_path):
+    """Verifies Citi Velocity DOM report extraction and PDF capture."""
+    out_dir = tmp_path / "citi"
+    harvester = CitiVelocityHarvester(output_dir=out_dir)
+
+    rep = DiscoveredReport(
+        portal="citi",
+        report_id="cv_88921",
+        title="Daily Macro: S$NEER & MAS Policy",
+        authors=["Dirk Willer", "Kit Wei Zheng"],
+        publication_date="2026-10-08",
+        category="Emerging Markets Strategy",
+        download_url_or_selector="https://www.citivelocity.com/cv/research/download/88921",
+    )
+    dest_path = harvester.format_download_path(rep)
+    assert dest_path.name.startswith("citi_cv_88921_")
+    assert dest_path.name.endswith(".pdf")
+
+    title_node = MockElementHandle(text="Daily Macro: S$NEER & MAS Policy")
+    author_node = MockElementHandle(text="Dirk Willer; Kit Wei Zheng")
+    date_node = MockElementHandle(text="08-Oct-2026")
+    cat_node = MockElementHandle(text="Emerging Markets Strategy")
+    dl_node = MockElementHandle(attrs={"href": "https://www.citivelocity.com/cv/research/download/88921"})
+
+    card_node = MockElementHandle(
+        attrs={"data-doc-id": "cv_88921"},
+        children={
+            ".citi-title": title_node,
+            ".citi-byline": author_node,
+            ".citi-date": date_node,
+            ".citi-category": cat_node,
+            ".citi-download-link": dl_node,
+        }
+    )
+
+    mock_page = MagicMock()
+    mock_page.query_selector_all.return_value = [card_node]
+    mock_page.evaluate.return_value = None
+
+    discovered = harvester.discover_reports(mock_page, limit=10)
+    assert len(discovered) == 1
+    d = discovered[0]
+    assert d.portal == "citi"
+    assert d.report_id == "cv_88921"
+    assert d.title == "Daily Macro: S$NEER & MAS Policy"
+    assert "Dirk Willer" in d.authors
+    assert "Kit Wei Zheng" in d.authors
+
+    mock_page.expect_download.return_value = MockDownloadContext()
+    downloaded_file = harvester.download_report(mock_page, d)
+    assert downloaded_file is not None
+    assert downloaded_file.exists()
+
+
+def test_gs_marquee_harvester_discovery_and_download(tmp_path):
+    """Verifies GS Marquee DOM report extraction and PDF capture."""
+    out_dir = tmp_path / "gs"
+    harvester = GSMarqueeHarvester(output_dir=out_dir)
+
+    rep = DiscoveredReport(
+        portal="gs",
+        report_id="gs_44120",
+        title="Top of Mind: AI Capex Wave",
+        authors=["Jan Hatzius", "Dominic Wilson"],
+        publication_date="2026-10-08",
+        category="Global Economics",
+        download_url_or_selector="https://marquee.gs.com/content/research/articles/44120/pdf",
+    )
+    dest_path = harvester.format_download_path(rep)
+    assert dest_path.name.startswith("gs_gs_44120_")
+    assert dest_path.name.endswith(".pdf")
+
+    title_node = MockElementHandle(text="Top of Mind: AI Capex Wave")
+    author_node = MockElementHandle(text="Jan Hatzius & Dominic Wilson")
+    date_node = MockElementHandle(text="2026-10-08T08:00:00Z", attrs={"datetime": "2026-10-08T08:00:00Z"})
+    cat_node = MockElementHandle(text="Global Economics")
+    dl_node = MockElementHandle(attrs={"href": "https://marquee.gs.com/content/research/articles/44120/pdf"})
+
+    card_node = MockElementHandle(
+        attrs={"data-article-id": "gs_44120"},
+        children={
+            "h3.headline": title_node,
+            ".authors": author_node,
+            "time": date_node,
+            ".topic": cat_node,
+            "a[href*='pdf']": dl_node,
+        }
+    )
+
+    mock_page = MagicMock()
+    mock_page.query_selector_all.return_value = [card_node]
+    mock_page.evaluate.return_value = None
+
+    discovered = harvester.discover_reports(mock_page, limit=10)
+    assert len(discovered) == 1
+    d = discovered[0]
+    assert d.portal == "gs"
+    assert d.report_id == "gs_44120"
+    assert d.title == "Top of Mind: AI Capex Wave"
+    assert "Jan Hatzius" in d.authors
+    assert "Dominic Wilson" in d.authors
+
+    mock_page.expect_download.return_value = MockDownloadContext()
+    downloaded_file = harvester.download_report(mock_page, d)
+    assert downloaded_file is not None
+    assert downloaded_file.exists()
+
+
+def test_unauthenticated_error_handling_abstains(tmp_path):
+    """Verifies that harvester gracefully halts and logs an audit event when session is expired or unconfigured."""
+    mock_auth = MagicMock(spec=PortalAuthManager)
+    mock_auth.check_session_status.return_value = {
+        "status": "EXPIRED",
+        "cookie_count": 2,
+        "hours_remaining": 0.0,
+    }
+    mock_audit = MagicMock(spec=ExternalSourceAuditLogger)
+
+    harvester = JPMMHarvester(
+        auth_manager=mock_auth,
+        audit_logger=mock_audit,
+        output_dir=tmp_path / "jpmm",
+    )
+
+    # Calling harvest_new_reports should return [] without raising an exception
+    result = harvester.harvest_new_reports(max_reports=5)
+    assert result == []
+
+    # Verify audit event logged with ABSTAIN or FAILURE
+    assert mock_audit.log_event.called
+    call_kwargs = mock_audit.log_event.call_args.kwargs
+    assert call_kwargs["source_id"] == "jpmm"
+    assert call_kwargs["status"] in ("ABSTAIN", "FAILURE")
+    assert "EXPIRED" in call_kwargs["error_message"]
+
+
+def test_harvest_new_reports_end_to_end_mocked(tmp_path):
+    """Verifies harvest_new_reports workflow from discovery to deduplication, downloading, and manifest recording."""
+    mock_auth = MagicMock(spec=PortalAuthManager)
+    mock_auth.check_session_status.return_value = {
+        "status": "ACTIVE",
+        "cookie_count": 5,
+        "hours_remaining": 12.0,
+    }
+    mock_manifest = MagicMock(spec=ManifestStore)
+    mock_manifest.is_duplicate.return_value = False
+    mock_manifest.compute_sha256.return_value = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+    mock_rules = MagicMock(spec=HarvesterRulesEngine)
+    mock_rules.should_harvest.return_value = True
+
+    mock_audit = MagicMock(spec=ExternalSourceAuditLogger)
+
+    harvester = JPMMHarvester(
+        auth_manager=mock_auth,
+        rules_engine=mock_rules,
+        manifest_store=mock_manifest,
+        audit_logger=mock_audit,
+        output_dir=tmp_path / "jpmm",
+    )
+
+    # Mock page and DOM
+    card_node = MockElementHandle(
+        attrs={"data-report-id": "5455782"},
+        children={
+            ".title": MockElementHandle(text="Global Data Watch: Growth"),
+            ".authors": MockElementHandle(text="Bruce Kasman"),
+            ".date": MockElementHandle(text="2026-10-08"),
+            ".category": MockElementHandle(text="Economic Research"),
+            "a.download": MockElementHandle(attrs={"href": "https://markets.jpmorgan.com/download/5455782"}),
+        }
+    )
+    mock_page = MagicMock()
+    mock_page.url = "https://markets.jpmorgan.com/research/open/published"
+    mock_page.query_selector_all.return_value = [card_node]
+    mock_page.evaluate.return_value = None
+    mock_page.expect_download.return_value = MockDownloadContext()
+
+    downloaded_paths = harvester.harvest_new_reports(max_reports=5, page=mock_page)
+
+    assert len(downloaded_paths) == 1
+    assert downloaded_paths[0].exists()
+
+    # Verify manifest store recorded the download
+    assert mock_manifest.record_download.called
+    rec_kwargs = mock_manifest.record_download.call_args.kwargs
+    assert rec_kwargs["portal"] == "jpmm"
+    assert rec_kwargs["report_id"] == "5455782"
+    assert rec_kwargs["title"] == "Global Data Watch: Growth"
+
+    # Verify audit event recorded
+    assert mock_audit.log_event.called
+
+
+def test_download_failure_resilience(tmp_path):
+    """Verifies that download failures do not crash the harvest run and are logged to audit."""
+    mock_auth = MagicMock(spec=PortalAuthManager)
+    mock_auth.check_session_status.return_value = {"status": "ACTIVE"}
+    mock_manifest = MagicMock(spec=ManifestStore)
+    mock_manifest.is_duplicate.return_value = False
+    mock_rules = MagicMock(spec=HarvesterRulesEngine)
+    mock_rules.should_harvest.return_value = True
+    mock_audit = MagicMock(spec=ExternalSourceAuditLogger)
+
+    harvester = JPMMHarvester(
+        auth_manager=mock_auth,
+        rules_engine=mock_rules,
+        manifest_store=mock_manifest,
+        audit_logger=mock_audit,
+        output_dir=tmp_path / "jpmm",
+    )
+
+    card_node = MockElementHandle(
+        attrs={"data-report-id": "bad_download_999"},
+        children={
+            ".title": MockElementHandle(text="Faulty Note"),
+            ".authors": MockElementHandle(text="Strategist"),
+            ".date": MockElementHandle(text="2026-10-08"),
+            ".category": MockElementHandle(text="Economic Research"),
+            "a.download": MockElementHandle(attrs={"href": "https://markets.jpmorgan.com/fail"}),
+        }
+    )
+    mock_page = MagicMock()
+    mock_page.url = "https://markets.jpmorgan.com/research/open/published"
+    mock_page.query_selector_all.return_value = [card_node]
+    mock_page.evaluate.return_value = None
+    # Simulate download timeout
+    mock_page.expect_download.return_value = MockDownloadContext(should_raise=True)
+
+    downloaded = harvester.harvest_new_reports(max_reports=1, page=mock_page)
+    # Should not crash, returns empty list
+    assert downloaded == []
+    # Audit log recorded the failure
+    assert mock_audit.log_event.called
+
+
+def test_harvester_human_pacing_between_downloads(tmp_path, monkeypatch):
+    """Verifies that BasePortalHarvester applies human-like sleep and logs PACING_WAIT for multi-download batches."""
+    out_dir = tmp_path / "pacing_test"
+    rules_mock = MagicMock(spec=HarvesterRulesEngine)
+    portal_cfg = PortalRuleConfig(
+        enabled=True,
+        min_download_interval_sec=20.0,
+        max_download_interval_sec=60.0
+    )
+    rules_mock.get_portal_config.return_value = portal_cfg
+    rules_mock.should_harvest.return_value = True
+
+    audit_mock = MagicMock(spec=ExternalSourceAuditLogger)
+    manifest_mock = MagicMock(spec=ManifestStore)
+    manifest_mock.is_duplicate.return_value = False
+
+    harvester = JPMMHarvester(
+        rules_engine=rules_mock,
+        audit_logger=audit_mock,
+        manifest_store=manifest_mock,
+        output_dir=out_dir,
+    )
+
+    r1 = DiscoveredReport(portal="jpmm", report_id="101", title="Report One", download_url_or_selector="https://jpmm.com/101")
+    r2 = DiscoveredReport(portal="jpmm", report_id="102", title="Report Two", download_url_or_selector="https://jpmm.com/102")
+
+    sleep_calls = []
+    monkeypatch.setattr("time.sleep", lambda s: sleep_calls.append(s))
+
+    # Mock download_report to return a fake path
+    def fake_dl(page, r):
+        p = out_dir / f"{r.report_id}.pdf"
+        p.write_bytes(b"%PDF-1.4 test")
+        return p
+    monkeypatch.setattr(harvester, "download_report", fake_dl)
+    monkeypatch.setattr(harvester, "discover_reports", lambda page, limit: [r1, r2])
+
+    page_mock = MagicMock()
+    page_mock.url = "https://markets.jpmorgan.com/research/CFP?page=home"
+    monkeypatch.setattr(harvester, "navigate_to_research", lambda p: True)
+
+    downloaded = harvester.harvest_new_reports(page=page_mock, max_reports=2)
+    assert len(downloaded) == 2
+    # Verify sleep was called for the 2nd report with delay in [20, 60]
+    assert len(sleep_calls) == 1
+    assert 20.0 <= sleep_calls[0] <= 60.0
+
+    # Verify audit event logged for PACING_WAIT
+    pacing_events = [call for call in audit_mock.log_event.call_args_list if call.kwargs.get("action_type") == "PACING_WAIT"]
+    assert len(pacing_events) == 1
+    assert pacing_events[0].kwargs.get("status") == "SUCCESS"
+
+
+def test_gs_marquee_defaults_to_headed_and_discovers_aem_anchors(tmp_path):
+    """GSMarqueeHarvester sets prefer_headed=True (passing headless=False to Playwright) and parses live links."""
+    mock_auth = MagicMock(spec=PortalAuthManager)
+    mock_auth.check_session_status.return_value = {"status": "ACTIVE", "cookie_count": 5, "hours_remaining": 12.0}
+    mock_ctx = MagicMock()
+    mock_auth.get_authenticated_context.return_value = (mock_ctx, False)
+    mock_audit = MagicMock(spec=ExternalSourceAuditLogger)
+
+    harvester = GSMarqueeHarvester(auth_manager=mock_auth, audit_logger=mock_audit, output_dir=tmp_path / "gs")
+    assert harvester.prefer_headed is True
+
+    with patch("src.rag.ingestion.harvesters.base.sync_playwright") as mock_pw:
+        mock_pw.return_value.__enter__.return_value = MagicMock()
+        harvester.harvest_new_reports(max_reports=2, headless=True, page=None)
+
+    assert mock_auth.get_authenticated_context.called
+    assert mock_auth.get_authenticated_context.call_args.kwargs["headless"] is False
+
+    # Live Marquee link discovery via page.evaluate (plain fake page avoids unittest.mock skip guard)
+    class _FakePage:
+        def __init__(self):
+            self._calls = 0
+
+        def query_selector_all(self, _sel):
+            return []
+
+        def evaluate(self, _script):
+            self._calls += 1
+            if self._calls == 1:
+                return None
+            return [
+                {
+                    "href": "https://marquee.gs.com/content/research/en/reports/2026/12/04/b751d812-13af-4ce0-bd98-e1a2fcc6575c.html",
+                    "text": "Global FX Trader: More Burn Before the Turn",
+                },
+                {
+                    "href": "https://marquee.gs.com/content/research/en/reports/2025/03/04/709eaa51-5994-4de0-bf22-b8573179f4de.html",
+                    "text": "prior research",
+                },
+            ]
+
+    reps = harvester.discover_reports(_FakePage(), limit=10)
+    assert len(reps) == 1
+    assert reps[0].report_id == "b751d812-13a"
+    assert reps[0].publication_date == "2026-12-04"
+    assert reps[0].category == "Global FX"
+    assert reps[0].title == "Global FX Trader: More Burn Before the Turn"
+    assert reps[0].download_url_or_selector.endswith(".pdf")
+
+
+def test_gs_marquee_skips_blogs_strips_query_and_avoids_rate_substring_bug(tmp_path):
+    """GS live link discovery skips HTML blogs, normalizes query params to .pdf, and uses word boundaries."""
+    harvester = GSMarqueeHarvester(output_dir=tmp_path / "gs")
+
+    class _FakeGSPage:
+        def __init__(self):
+            self._calls = 0
+
+        def query_selector_all(self, _sel):
+            return []
+
+        def evaluate(self, _script):
+            self._calls += 1
+            if self._calls == 1:
+                return None
+            return [
+                {
+                    "href": "https://marquee.gs.com/content/research/en/blogs/2026/12/04/4d2ef850-184a-4525-b1f5-8d9ebb0c0c0e.html",
+                    "text": "Weekly FX Wrap Up",
+                },
+                {
+                    "href": "https://marquee.gs.com/content/research/en/reports/2026/12/06/135e6b80-5120-4c46-9761-341460d200b5.html?ref=home#top",
+                    "text": "Index Strategy: FTSE Global Equity Index Series Rebalancing Review",
+                },
+                {
+                    "href": "https://marquee.gs.com/content/research/en/reports/2026/12/04/aaaabbbb-cccc-4444-8888-111122223333.html",
+                    "text": "US Rates Watch: Treasury Supply Outlook",
+                },
+            ]
+
+    reps = harvester.discover_reports(_FakeGSPage(), limit=10)
+    assert [r.report_id for r in reps] == ["135e6b80-512", "aaaabbbb-ccc"]
+    assert reps[0].category == "Global Economics"
+    assert reps[0].download_url_or_selector == (
+        "https://marquee.gs.com/content/research/en/reports/2026/12/06/"
+        "135e6b80-5120-4c46-9761-341460d200b5.pdf"
+    )
+    assert reps[1].category == "US Interest Rates"
+
+
+def test_citi_navigate_polls_until_feed_arrives_and_category_word_boundary(tmp_path):
+    """Citi navigation waits adaptively for delayed MarketBuzz feed JSON and avoids 'strategy'->Rates bug."""
+    harvester = CitiVelocityHarvester(output_dir=tmp_path / "citi")
+
+    class _FakeResp:
+        url = "https://www.citivelocity.com/marketbuzz-content-service/content/feeds/query"
+        status = 200
+
+        def json(self):
+            return {
+                "rsItems": [
+                    {
+                        "id": "999001",
+                        "headline": "Japan Equity Strategy: Buyback Momentum",
+                        "authorName": "T. Analyst",
+                        "pubTimeInDate": "2026-12-06T12:00:00Z",
+                        "assetClasses": ["Equities"],
+                        "app": "CIR",
+                    }
+                ]
+            }
+
+    class _FakeCitiPage:
+        url = "https://www.citivelocity.com/cv2/go/Content"
+
+        def __init__(self):
+            self._handlers = []
+            self.elapsed_ms = 0
+
+        def on(self, event, fn):
+            if event == "response":
+                self._handlers.append(fn)
+
+        def goto(self, _url, **_kw):
+            pass
+
+        def query_selector(self, _sel):
+            return None
+
+        def query_selector_all(self, _sel):
+            return []
+
+        def evaluate(self, _script):
+            return None
+
+        def wait_for_timeout(self, ms):
+            self.elapsed_ms += ms
+            # Simulate cold feed arriving at 18s (after the old 15s fixed wait!)
+            if self.elapsed_ms >= 18000 and self._handlers:
+                for h in list(self._handlers):
+                    h(_FakeResp())
+                self._handlers.clear()
+
+    fp = _FakeCitiPage()
+    assert harvester.navigate_to_research(fp) is True
+    reps = harvester.discover_reports(fp, limit=10)
+    assert len(reps) == 1
+    assert reps[0].report_id == "999001"
+    assert reps[0].category == "Global Economics"
+
+
+def test_base_harvester_fetches_enough_candidates_past_duplicates(tmp_path):
+    """Small max_reports still discovers at least 25 candidates so duplicates at top don't starve harvest."""
+    mock_auth = MagicMock(spec=PortalAuthManager)
+    mock_auth.check_session_status.return_value = {"status": "ACTIVE"}
+    mock_manifest = MagicMock(spec=ManifestStore)
+    mock_manifest.is_duplicate.return_value = True
+    mock_rules = MagicMock(spec=HarvesterRulesEngine)
+    mock_rules.get_portal_config.return_value = PortalRuleConfig(enabled=True)
+    mock_audit = MagicMock(spec=ExternalSourceAuditLogger)
+
+    harvester = GSMarqueeHarvester(
+        auth_manager=mock_auth,
+        rules_engine=mock_rules,
+        manifest_store=mock_manifest,
+        audit_logger=mock_audit,
+        output_dir=tmp_path / "gs",
+    )
+    seen_limits = []
+    harvester.navigate_to_research = lambda _p: True
+    harvester.discover_reports = lambda _p, limit=20: (seen_limits.append(limit) or [])
+    harvester.harvest_new_reports(max_reports=2, page=MagicMock())
+    assert seen_limits and seen_limits[0] >= 25
+
+
+def test_citi_skips_spa_shell_when_rendition_url_missing(tmp_path):
+    """Citi must not print the 'Loading...' smartlink SPA shell when view.json returns no rendition URL."""
+    harvester = CitiVelocityHarvester(output_dir=tmp_path / "citi")
+    rep = DiscoveredReport(
+        portal="citi",
+        report_id="APIc4527ea0f1a311f18eb681b245ab3574",
+        title="one and done ?",
+        publication_date="2026-12-06",
+        category="Global Economics",
+        download_url_or_selector="https://www.citivelocity.com/cv2/smartlink/research/APIc4527ea0f1a311f18eb681b245ab3574?menuCode=Content",
+        extra_metadata={"app": "CIR"},
+    )
+
+    calls = []
+
+    class _FakeCtx:
+        def new_page(self):
+            calls.append("new_page")
+            raise RuntimeError("boom")
+
+    class _FakePage:
+        context = _FakeCtx()
+
+        def evaluate(self, _script, _arg=None):
+            return {}
+
+        def expect_download(self, **_kw):
+            calls.append("expect_download")
+            raise RuntimeError("boom")
+
+    assert harvester.download_report(_FakePage(), rep) is None
+    assert calls == []
+
+
+def test_bnp_db_ms_factory_auth_rules_cli_and_metadata(tmp_path):
+    """Verify BNP, Deutsche Bank, and Morgan Stanley are wired across factory, auth, rules, metadata, and CLI."""
+    from src.rag.ingestion.harvesters import (
+        BNPParibasHarvester,
+        DeutscheBankHarvester,
+        MorganStanleyHarvester,
+    )
+    from src.rag.ingestion.metadata_builder import MetadataBuilder
+    from src.rag.ingestion import auth as auth_cli
+    from src.rag.ingestion import harvest as harvest_cli
+
+    assert isinstance(get_harvester("bnp", output_dir=tmp_path / "bnp"), BNPParibasHarvester)
+    assert isinstance(get_harvester("markets360", output_dir=tmp_path / "bnp"), BNPParibasHarvester)
+    assert isinstance(get_harvester("bnp_paribas", output_dir=tmp_path / "bnp"), BNPParibasHarvester)
+    assert isinstance(get_harvester("db", output_dir=tmp_path / "db"), DeutscheBankHarvester)
+    assert isinstance(get_harvester("deutsche_bank", output_dir=tmp_path / "db"), DeutscheBankHarvester)
+    assert isinstance(get_harvester("dbresearch", output_dir=tmp_path / "db"), DeutscheBankHarvester)
+    assert isinstance(get_harvester("ms", output_dir=tmp_path / "ms"), MorganStanleyHarvester)
+    assert isinstance(get_harvester("morgan_stanley", output_dir=tmp_path / "ms"), MorganStanleyHarvester)
+    assert isinstance(get_harvester("matrix", output_dir=tmp_path / "ms"), MorganStanleyHarvester)
+
+    assert MetadataBuilder.resolve_source_override("bnp") == "BNP Paribas"
+    assert MetadataBuilder.resolve_source_override("db") == "Deutsche Bank"
+    assert MetadataBuilder.resolve_source_override("ms") == "Morgan Stanley"
+
+    engine = HarvesterRulesEngine()
+    enabled = set(engine.list_enabled_portals())
+    assert {"jpmm", "citi", "gs", "bnp", "db", "ms"}.issubset(enabled)
+    for pid in ("bnp", "db", "ms"):
+        cfg = engine.get_portal_config(pid)
+        assert cfg is not None
+        assert cfg.login_url.startswith("https://")
+        assert cfg.research_url.startswith("https://")
+        assert len(cfg.author_watchlist) >= 5
+        assert len(cfg.keyword_watchlist) >= 5
+
+    auth_mgr = PortalAuthManager(
+        browser_state_dir=tmp_path / "state",
+        audit_logger=ExternalSourceAuditLogger(jsonl_path=tmp_path / "a.jsonl", db_path=tmp_path / "a.duckdb"),
+    )
+    assert auth_mgr.is_authenticated_url("bnp", "https://markets360.bnpparibas.com/home")
+    assert not auth_mgr.is_authenticated_url("bnp", "https://ssologin.bnpparibas.com/login")
+    assert auth_mgr.is_authenticated_url("db", "https://research.db.com/Research/Document?id=12345")
+    assert not auth_mgr.is_authenticated_url("db", "https://login.db.com/sso")
+    assert auth_mgr.is_authenticated_url("ms", "https://ny.matrix.ms.com/eqr/research/webapp/rl/")
+    assert not auth_mgr.is_authenticated_url("ms", "https://ny.matrix.ms.com/login")
+
+    for pid in ("bnp", "db", "ms"):
+        imp = auth_mgr.import_session_cookies(pid, "SESSION_TOK=dummy_val_12345")
+        assert imp["success"] is True
+        assert imp["session_status"]["status"] == "ACTIVE"
+
+        assert auth_cli.build_parser().parse_args(["--portal", pid]).portal == pid
+        assert harvest_cli.build_parser().parse_args(["--portal", pid]).portal == pid
+
+
+def test_bnp_db_ms_discover_and_download_pdf_validation(tmp_path):
+    """Verify live link discovery, login-redirect blocking, and %PDF check on new web harvesters."""
+    from src.rag.ingestion.harvesters import (
+        BNPParibasHarvester,
+        DeutscheBankHarvester,
+        MorganStanleyHarvester,
+    )
+
+    class _FakeResp:
+        def __init__(self, status: int, body: bytes):
+            self.status = status
+            self._body = body
+
+        def body(self) -> bytes:
+            return self._body
+
+    class _FakeRequest:
+        def __init__(self, payload: bytes):
+            self._payload = payload
+
+        def get(self, _url, **_kw):
+            return _FakeResp(200, self._payload)
+
+    class _FakeContext:
+        def __init__(self, payload: bytes):
+            self.request = _FakeRequest(payload)
+
+    class _FakePage:
+        def __init__(self, url: str, links, payload: bytes):
+            self.url = url
+            self._links = links
+            self.context = _FakeContext(payload)
+
+        def goto(self, _url, **_kw):
+            return None
+
+        def query_selector_all(self, _sel):
+            return []
+
+        def evaluate(self, script, _arg=None):
+            if "document.querySelectorAll" in script:
+                return self._links
+            return None
+
+    bnp = BNPParibasHarvester(output_dir=tmp_path / "bnp")
+    assert bnp.navigate_to_research(_FakePage("https://ssologin.bnpparibas.com/auth", [], b"")) is False
+    bnp_page = _FakePage(
+        "https://markets360.bnpparibas.com/",
+        [
+            {"href": "https://markets360.bnpparibas.com/publications/2026/12/05/bnp-marfa-fx-note.pdf", "text": "MarFA Macro FX Outlook 2027"},
+            {"href": "https://markets360.bnpparibas.com/disclosures/legal.pdf", "text": "Legal Disclosures Notice"},
+        ],
+        b"%PDF-1.7 fake bnp content",
+    )
+    assert bnp.navigate_to_research(bnp_page) is True
+    reps = bnp.discover_reports(bnp_page, limit=10)
+    assert len(reps) == 1
+    assert reps[0].publication_date == "2026-12-05"
+    assert reps[0].category == "G10 FX Strategy"
+    saved = bnp.download_report(bnp_page, reps[0])
+    assert saved is not None and saved.read_bytes().startswith(b"%PDF")
+
+    db = DeutscheBankHarvester(output_dir=tmp_path / "db")
+    db_page = _FakePage(
+        "https://research.db.com/Research/",
+        [{"href": "https://research.db.com/Research/Document?id=DB99881", "text": "Early Morning Reid Rates Weekly"}],
+        b"%PDF-1.7 fake db content",
+    )
+    db_reps = db.discover_reports(db_page, limit=10)
+    assert len(db_reps) == 1
+    assert db_reps[0].category == "Rates Research"
+
+    ms = MorganStanleyHarvester(output_dir=tmp_path / "ms")
+    ms_page = _FakePage(
+        "https://ny.matrix.ms.com/",
+        [{"href": "https://ny.matrix.ms.com/eqr/article/webapp/ms123456.html", "text": "Global Macro Strategist Sunday Start"}],
+        b"<html>not a pdf</html>",
+    )
+    ms_reps = ms.discover_reports(ms_page, limit=10)
+    assert len(ms_reps) == 1
+    assert ms_reps[0].category == "Global Macro Strategy"
+
+
+def test_ms_matrix_json_feed_and_frontmatter_pdf_rendition(tmp_path):
+    """Verify MorganStanleyHarvester parses portal-content-service JSON, skips audio/video, and fetches pdfRenditionUrl."""
+    import base64
+    from src.rag.ingestion.harvesters import MorganStanleyHarvester
+
+    sample_uuid = "04a4023a-ecc2-11f1-8407-8603f2f33133"
+    fake_pdf = b"%PDF-1.7 Morgan Stanley Research Test PDF"
+    fake_feed = [
+        {
+            "sectionId": "Economics",
+            "sectionContentList": [
+                {
+                    "zone": "KEY_CONTENT",
+                    "cardList": [
+                        {
+                            "type": "REPORT",
+                            "subType": "REPORT",
+                            "reportCardDetail": {
+                                "id": sample_uuid,
+                                "hl": "Federal Reserve Monitor: December FOMC Preview",
+                                "pd": "2026-12-02T22:51:37.000Z",
+                                "dt": "application/pdf",
+                                "topic": "Federal Reserve Monitor",
+                                "reportUrl": f"/eqr/article/webapp/{sample_uuid}?ch=rp&sch=hgdek",
+                                "a": {"n": " Michael T Gapen"},
+                                "co": [{"n": " Michael T Gapen"}, {"n": " Matthew Hornbach"}],
+                            },
+                        },
+                        {
+                            "type": "REPORT",
+                            "subType": "REPORT",
+                            "reportCardDetail": {
+                                "id": "14ddeb16-ef06-11f1-8407-8603f2f33133",
+                                "hl": "Buy Risk, Sell GBP (Audio)",
+                                "pd": "2026-12-03T10:00:00.000Z",
+                                "dt": "application/pdf",
+                                "reportUrl": "/eqr/article/webapp/14ddeb16-ef06-11f1-8407-8603f2f33133?rt=audio",
+                            },
+                        },
+                    ],
+                }
+            ],
+        },
+        {
+            "sectionId": "TopVideoSeries",
+            "sectionContentList": [
+                {
+                    "zone": "MAIN",
+                    "cardList": [
+                        {
+                            "type": "REPORT",
+                            "subType": "REPORT",
+                            "reportCardDetail": {
+                                "id": "9d055bcc-e796-11f1-b968-d14bf99cc9f5",
+                                "hl": "Video Outlook",
+                                "pd": "2026-12-03T10:00:00.000Z",
+                                "reportUrl": "/eqr/article/webapp/9d055bcc-e796-11f1-b968-d14bf99cc9f5",
+                            },
+                        }
+                    ],
+                }
+            ],
+        },
+    ]
+
+    class _FakeMatrixPage:
+        url = "https://ny.matrix.ms.com/eqr/research/portal/home/global"
+
+        def query_selector_all(self, _sel):
+            return []
+
+        def evaluate(self, _script, arg=None):
+            if isinstance(arg, str):
+                if "content/Home" in arg:
+                    return fake_feed
+                if "content/auto/Home" in arg:
+                    return []
+                if f"frontmatter?uuid={sample_uuid}" in arg:
+                    return {
+                        "uuid": sample_uuid,
+                        "frontMatter": {
+                            "pdfRenditionUrl": f"/eqr/article/webapp/services/published/rendition/pdf/USRATES.pdf?uuid={sample_uuid}"
+                        },
+                    }
+                if "rendition/pdf/USRATES.pdf" in arg:
+                    return base64.b64encode(fake_pdf).decode("ascii")
+            return None
+
+    ms = MorganStanleyHarvester(output_dir=tmp_path / "ms")
+    page = _FakeMatrixPage()
+    reps = ms.discover_reports(page, limit=10)
+    assert len(reps) == 1
+    assert reps[0].report_id == sample_uuid[:12]
+    assert reps[0].publication_date == "2026-12-02"
+    assert reps[0].authors == ["Michael T Gapen", "Matthew Hornbach"]
+    assert reps[0].extra_metadata["uuid"] == sample_uuid
+
+    saved = ms.download_report(page, reps[0])
+    assert saved is not None and saved.read_bytes() == fake_pdf
+
+    # Missing pdfRenditionUrl returns None instead of downloading HTML SPA
+    no_pdf_rep = DiscoveredReport(
+        portal="ms",
+        report_id="missing12345",
+        title="HTML Only Note",
+        download_url_or_selector="https://ny.matrix.ms.com/eqr/article/webapp/11111111-1111-1111-1111-111111111111",
+    )
+    assert ms.download_report(page, no_pdf_rep) is None
+
+
+
+
+
+

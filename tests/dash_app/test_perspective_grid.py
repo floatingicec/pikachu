@@ -296,7 +296,10 @@ def test_quantlib_turn_analyzer_returns_perspective_grids():
 
 
 def test_backtest_trade_ledger_uses_perspective_grid():
-    import dash_ag_grid as dag
+    try:
+        import dash_ag_grid as dag
+    except ImportError:
+        dag = None
     from dash import dash_table
 
     trades_df = pd.DataFrame(
@@ -312,13 +315,25 @@ def test_backtest_trade_ledger_uses_perspective_grid():
     )
     dummy_res = SimpleNamespace(trades=trades_df)
     comp = build_trade_ledger_table(dummy_res, symbol="USDJPY")
-    # Backtest tab renders formatted currency/return AG Grid wrapper (Wave 2 rollout)
-    ag_nodes = [c for c in (getattr(comp, "children", None) or []) if isinstance(c, dag.AgGrid)]
+    # Backtest tab renders formatted currency/return AG Grid wrapper (or DataTable fallback when dash_ag_grid absent)
+    def _walk(node):
+        out = [node]
+        ch = getattr(node, "children", None)
+        if isinstance(ch, (list, tuple)):
+            for c in ch:
+                out.extend(_walk(c))
+        elif ch is not None and hasattr(ch, "children"):
+            out.extend(_walk(ch))
+        return out
+
+    nodes = _walk(comp)
+    ag_nodes = [c for c in nodes if dag is not None and isinstance(c, dag.AgGrid)]
+    dt_nodes = [c for c in nodes if isinstance(c, (PerspectiveGridContainer, dash_table.DataTable))]
     if ag_nodes:
         assert len(ag_nodes[0].rowData) == 2
     else:
-        assert isinstance(comp, (PerspectiveGridContainer, dash_table.DataTable))
-        assert len(comp.data) == 2
+        assert dt_nodes, f"Expected AG Grid or DataTable fallback inside {type(comp).__name__}"
+        assert len(dt_nodes[0].data) == 2
 
     # Also verify Perspective grid formatting directly for numeric trade blotter frames
     psp = create_perspective_grid(trades_df, table_id="backtest-trade-ledger-table", group_by=["Direction"])

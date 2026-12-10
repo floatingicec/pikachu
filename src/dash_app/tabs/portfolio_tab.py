@@ -259,12 +259,6 @@ def _render_opt_views_section(views_applied):
 def layout():
     port_opts, default_pid = _load_initial_portfolios()
     initial_blotter = pd.DataFrame()
-    if default_pid is not None:
-        try:
-            initial_blotter = engine.mark_to_market(default_pid)
-        except Exception as exc:
-            logger.warning("Initial mark_to_market failed: %s", exc)
-            initial_blotter = pd.DataFrame()
 
     return html.Div([
         html.H3("💼 Portfolio Manager"),
@@ -322,7 +316,7 @@ def populate_portfolios(_):
     Output("portfolio-tab-content", "children"),
     [Input("portfolio-tabs", "active_tab"), Input("portfolio-select", "value"), Input("portfolio-refresh-btn", "n_clicks")],
     [State("url", "pathname", allow_optional=True)],
-    prevent_initial_call=True
+    prevent_initial_call=False
 )
 def render_portfolio_content(active_tab, portfolio_id, n_clicks, pathname=None):
     if active_tab == "tab-opt":

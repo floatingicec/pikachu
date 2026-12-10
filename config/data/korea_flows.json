@@ -1,0 +1,25 @@
+{
+    "etf_tickers": {
+        "122630": {"name": "KODEX Leverage", "multiplier": 2, "market": "KOSPI", "bloomberg": "122630 KS"},
+        "252670": {"name": "KODEX 200 Futures Inverse 2X", "multiplier": -2, "market": "KOSPI", "bloomberg": "252670 KS"}
+    },
+    "bok_ecos_tables": {
+        "bop": "301Y001",
+        "fx_reserves": "731Y001",
+        "iip": "311Y001"
+    },
+    "kofia_freesis_endpoints": {
+        "margin_balance": "/ajax/endpoint/margin",
+        "customer_deposits": "/ajax/endpoint/deposits",
+        "fund_flows": "/ajax/endpoint/funds"
+    },
+    "release_schedule": {
+        "krx":    {"type": "same_day",  "available_after": "18:00"},
+        "kofia":  {"type": "t_plus_1",  "available_after": "09:00"},
+        "seibro": {"type": "t_plus_1",  "available_after": "09:00"},
+        "bok":    {"type": "monthly",   "lag_weeks": 6},
+        "fss":    {"type": "monthly",   "lag_weeks": 2},
+        "bbg":    {"type": "live",      "available_after": null},
+        "wind":   {"type": "same_day",  "available_after": "17:00"}
+    }
+}

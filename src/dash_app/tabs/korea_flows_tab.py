@@ -1,39 +1,64 @@
 # -*- coding: utf-8 -*-
-"""Korea Market Flows & Balance of Payments (BoP) Monitor Tab.
+"""Institutional Korea FX Flows & IMF BPM6 Balance of Payments Monitor Tab.
 
-Institutional Macro Flow & BoP Dissection Framework:
-1. Top KPI Summary Cards & Net BoP Marginal FX Flow Pressure Gauge.
-2. Accordion 1: BoP Summary & Net FX Flow Pressure (Waterfall & Flow Metrics).
-3. Accordion 2: Current Account: Exporter USD Supply (The Dominant Flow).
-4. Accordion 3: Institutional Outflows: General Government & NPS (Overseas Equity vs Debt).
-5. Accordion 4: Retail Outbound: Household Overseas Investments & SEIBRO Settlements.
-6. Accordion 5: Financial Account Inflows & Derivatives: Foreign KOSPI & FWD Hedge Demand.
-7. Accordion 6: Domestic Microstructure & ETF Hedging: KOFIA Margin & Dealer Swaps.
+Restructured into an institutional macro FX desk architecture:
+- Sticky Global Control Bar (Horizon, Aggregation, FX vs. BPM6 Sign Toggle, Interactive Pass-Through Sliders)
+- Compact Live Market Tape (USDKRW, 1M/3M NDF + swap points, KTB 10Y/3Y, KOSPI, KOSDAQ, FX Reserves)
+- 6 Institutional KPI Scorecards (Current Account, Basic Balance, Broad Basic Balance, Resident/Foreign PI, Spot FX Clearing)
+- 5 Focused Sub-Tabs (lazy-rendered from DuckDB in <150ms):
+  1. BoP Overview & Identity (Closed BPM6 waterfall, 12M rolling vs USDKRW, Spot Clearing model, 30-row BPM6 tree)
+  2. Current Account & Trade (Goods/Services/Income + Apr dividend highlight, FY25/26 + KCS flash, Basis Gap, TOT)
+  3. Capital & Financial Acct (Capital Acct, Sector Outflows, Foreign Inflows incl. KTB/MSB, FDI, Other Inv, NPS/HH)
+  4. Live T+1 Nowcast Bridge (Post-BoP Lag: KCS Flash, KOSPI+KOSDAQ daily, SEIBRO + tracking, Onshore FX Deposits)
+  5. Hedging, Reserves & IIP (Official Reserves 732Y001, External Debt 311Y004, Quarterly IIP 311Y001, FWD Matrix, Microstructure)
 """
 from __future__ import annotations
 
 import logging
 import os
 from datetime import date, timedelta
-from typing import Tuple, Optional, Any
+from typing import Any, Dict, List, Optional, Tuple
 
 import dash
 import dash_bootstrap_components as dbc
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from dash import Input, Output, State, callback, dash_table, dcc, html
-from plotly.subplots import make_subplots
+from dash import Input, Output, State, dash_table, dcc, html
 
+from src.dash_app.components.korea_flows_pit import (
+    build_as_of_options,
+    compute_dynamic_freshness_badges,
+    slice_as_of,
+)
+from src.dash_app.tabs.korea_flows_views import (
+    _badge,
+    _dark_layout,
+    _styled_table,
+    build_capital_financial_tab,
+    build_current_account_tab,
+    build_hedging_iip_tab,
+    build_live_nowcast_tab,
+    build_market_tape_and_kpis,
+    build_overview_tab,
+)
 from src.data import dao, unified_dao
-from src.data.access.types import DataResult
+from src.data.access import AccessPolicy
 from src.data.korea_flows.bop import (
     init_bop_tables,
+    load_bop_bpm6_pivot,
     load_bop_current_account,
-    load_nps_overseas_investment,
-    load_household_overseas_investment,
-    load_kospi_foreign_holdings,
+    load_customs_monthly_hist,
     load_customs_trade_flash,
+    load_fx_deposits,
+    load_fx_reserves,
+    load_household_overseas_investment,
+    load_iip_quarterly,
+    load_kosdaq_flows,
+    load_kospi_foreign_holdings,
+    load_nps_overseas_investment,
+    load_terms_of_trade,
+    load_usdkrw_monthly,
     sync_all_bop_data,
 )
 from src.data.korea_flows.chart import prepare_krx_flow_frame, prepare_seibro_flow_frame
@@ -46,46 +71,38 @@ from src.data.korea_flows.sync import sync_korea_flows
 logger = logging.getLogger(__name__)
 
 
-def segment_krx_foreign_flows(total_foreign_net_buy: pd.Series) -> pd.DataFrame:
-    """Segments foreign net buy flows into active hedge funds (fast money)
-    and passive index trackers (ETFs).
+# ---------------------------------------------------------------------------
+# Flow Segmentation & Data Loaders (Preserves Existing Contracts)
+# ---------------------------------------------------------------------------
 
-    - Fast Money (Active Hedge Funds): high-frequency residual component (momentum & tracking error)
-    - Passive Index Trackers (ETFs): low-frequency rolling trend component (30-day centered SMA)
-    - Ensures fast_money + passive == total_foreign_net_buy.
+def segment_krx_foreign_flows(total_foreign_net_buy: pd.Series, causal: bool = True) -> pd.DataFrame:
+    """Segment foreign net buy into active hedge funds (fast money) vs. passive ETF trend (30D SMA).
+
+    Defaults to ``causal=True`` (trailing window, zero look-ahead bias) for strict PIT compliance.
     """
     if total_foreign_net_buy is None or len(total_foreign_net_buy) == 0:
-        return pd.DataFrame(
-            columns=["Fast Money (Active Hedge Funds)", "Passive Index Trackers (ETFs)"]
-        )
-
+        return pd.DataFrame(columns=["Fast Money (Active Hedge Funds)", "Passive Index Trackers (ETFs)"])
     series = pd.to_numeric(total_foreign_net_buy, errors="coerce").fillna(0.0)
-    passive = series.rolling(window=30, center=True, min_periods=1).mean()
+    passive = series.rolling(window=30, center=not causal, min_periods=1).mean()
     fast_money = series - passive
-
     return pd.DataFrame(
-        {
-            "Fast Money (Active Hedge Funds)": fast_money,
-            "Passive Index Trackers (ETFs)": passive,
-        },
+        {"Fast Money (Active Hedge Funds)": fast_money, "Passive Index Trackers (ETFs)": passive},
         index=series.index,
     )
 
 
-def _safe_data(res):
-    if hasattr(res, 'data') and isinstance(res.data, pd.DataFrame):
+def _safe_data(res: Any) -> pd.DataFrame:
+    if hasattr(res, "data") and isinstance(res.data, pd.DataFrame):
         return res.data
-    if hasattr(res, 'require_usable'):
+    if hasattr(res, "require_usable"):
         try:
             return res.require_usable()
         except Exception:
             pass
-    if isinstance(res, pd.DataFrame):
-        return res
-    return pd.DataFrame()
+    return res if isinstance(res, pd.DataFrame) else pd.DataFrame()
 
 
-def _safe_flow_frame(result):
+def _safe_flow_frame(result: Any) -> pd.DataFrame:
     if hasattr(result, "require_usable"):
         result = result.require_usable()
     if hasattr(result, "data"):
@@ -94,54 +111,60 @@ def _safe_flow_frame(result):
 
 
 def _load_krx_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
-    """Load KRX flow data from the DAO, with local cache as fallback."""
-    from src.data.korea_flows.cache import read_data, upsert_data, is_stale
+    """Load daily KOSPI foreign net buy flows from DuckDB cache (BOK ECOS 802Y001/0030000), live ECOS, or DAO."""
+    from src.data.korea_flows.cache import read_data
 
-    active_dao = globals().get("dao", unified_dao)
-
-    # 1. Try DAO canonical dataset load
-    try:
-        result = active_dao.datasets.load(
-            "equity.korea.flows",
-            filters={"start_date": start_str, "end_date": end_str, "limit": 100},
-        )
-        frame = _safe_flow_frame(result)
-        if not frame.empty:
-            try:
-                upsert_data("krx", "investor_flows", frame)
-            except Exception:
-                pass
-            return frame
-    except Exception as exc:
-        logger.info("Canonical Korea flow dataset unavailable; using cache: %s", exc)
-
-    # 2. Check local DuckDB cache
     cached = pd.DataFrame()
     try:
         cached = read_data("krx", "investor_flows", start_str, end_str)
-        if not cached.empty and not is_stale("krx"):
+        if not cached.empty and "source" in cached.columns and len(cached) >= 5:
             return cached
     except Exception as exc:
         logger.info("KRX local cache read failed: %s", exc)
 
-    # 3. If stale or empty, trigger ingestion fetcher
+    if os.environ.get("PYTEST_CURRENT_TEST") is None:
+        try:
+            from src.data.korea_flows.bok_fetcher import fetch_kospi_foreign_net_buy_daily
+            ecos_df = fetch_kospi_foreign_net_buy_daily(start_str, end_str)
+            if isinstance(ecos_df, pd.DataFrame) and not ecos_df.empty:
+                return ecos_df
+        except Exception as exc:
+            logger.info("Live BOK ECOS 802Y001 foreign flow fetch skipped: %s", exc)
+
+    active_dao = globals().get("dao", unified_dao)
     try:
-        from src.data.korea_flows.krx_fetcher import fetch_investor_flows
-        fresh_df = fetch_investor_flows(start_str, end_str)
-        if not fresh_df.empty:
-            try:
-                upsert_data("krx", "investor_flows", fresh_df)
-            except Exception:
-                pass
-            return fresh_df
+        result = active_dao.datasets.load(
+            "equity.korea.flows",
+            filters={"start_date": start_str, "end_date": end_str, "limit": 200},
+        )
+        frame = _safe_flow_frame(result)
+        if not frame.empty:
+            return frame
     except Exception as exc:
-        logger.warning("KRX ingestion fetch failed: %s", exc)
+        logger.info("Canonical Korea flow dataset unavailable; using cache: %s", exc)
 
     return cached if not cached.empty else pd.DataFrame()
 
 
-def _load_retail_frame(start_str: str, end_str: str) -> tuple[pd.DataFrame, str]:
-    """Fetch retail data from Unified DAO, then local cache; avoid synchronous web scraping during UI callbacks."""
+def _load_retail_frame(start_str: str, end_str: str) -> Tuple[pd.DataFrame, str]:
+    """Load official KOFIA credit loan margin balance via BOK ECOS 901Y056/S23E cache or live API."""
+    try:
+        from src.data.korea_flows.cache import read_data
+        cached = read_data("kofia", "retail_flows", start_str, end_str)
+        if isinstance(cached, pd.DataFrame) and not cached.empty and "source" in cached.columns:
+            return cached, "BOK ECOS 901Y056/S23E — KOFIA 신용융자 잔고 (KRW Bn)"
+    except Exception as exc:
+        logger.info("KOFIA cache read failed: %s", exc)
+
+    if os.environ.get("PYTEST_CURRENT_TEST") is None:
+        try:
+            from src.data.korea_flows.kofia_fetcher import fetch_margin_balance_ecos
+            ecos_margin = fetch_margin_balance_ecos(start_str, end_str)
+            if isinstance(ecos_margin, pd.DataFrame) and not ecos_margin.empty:
+                return ecos_margin, "BOK ECOS 901Y056/S23E — KOFIA 신용융자 잔고 (KRW Bn)"
+        except Exception as exc:
+            logger.info("BOK ECOS KOFIA margin fetch failed: %s", exc)
+
     active_dao = globals().get("dao", unified_dao)
     try:
         res = active_dao.datasets.load(
@@ -154,41 +177,33 @@ def _load_retail_frame(start_str: str, end_str: str) -> tuple[pd.DataFrame, str]
     except Exception as exc:
         logger.info("DAO retail load failed: %s", exc)
 
-    try:
-        from src.data.korea_flows.cache import read_data
-
-        cached = read_data("kofia", "retail_flows", start_str, end_str)
-        if isinstance(cached, pd.DataFrame) and not cached.empty:
-            return cached, "KOFIA Cached Store (신용공여 잔고 추이)"
-    except Exception as exc:
-        logger.info("KOFIA cache read failed: %s", exc)
-
     if os.environ.get("ENABLE_PLAYWRIGHT_SCRAPING", "0") == "1" or os.environ.get("PYTEST_CURRENT_TEST") is not None:
         try:
             from src.data.korea_flows.kofia_fetcher import fetch_margin_balance_freesis
-
             margin = fetch_margin_balance_freesis(start_str, end_str)
             if isinstance(margin, pd.DataFrame) and not margin.empty:
                 return margin, "KOFIA FreeSIS web table (신용공여 잔고 추이)"
-
-            from src.data.korea_flows.kofia_fetcher import fetch_customer_deposits_ecos
-
-            deposits = fetch_customer_deposits_ecos(start_str, end_str)
-            if isinstance(deposits, pd.DataFrame) and not deposits.empty:
-                return deposits, "KOFIA FreeSIS web table (증시자금추이)"
         except Exception as exc:
             logger.warning("KOFIA fetch failed: %s", exc)
 
-    return pd.DataFrame(), "live scraping disabled in interactive UI (run ingestion script to populate cache)"
+    return pd.DataFrame(), "official BOK ECOS 901Y056/S23E feed unavailable"
 
 
 def _load_seibro_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
-    """Load signed SEIBRO outbound flow from Unified DAO, then cache/scrape."""
+    """Load signed KSD SEIBRO outbound settlement flow from DuckDB cache, DAO, or live XML servlet."""
+    try:
+        from src.data.korea_flows.cache import read_data
+        cached = read_data("seibro", "outbound_flows", start_str, end_str)
+        if isinstance(cached, pd.DataFrame) and not cached.empty:
+            return cached
+    except Exception as exc:
+        logger.info("SEIBRO local cache unavailable: %s", exc)
+
     active_dao = globals().get("dao", unified_dao)
     try:
         res = active_dao.datasets.load(
             "equity.korea.seibro",
-            filters={"start_date": start_str, "end_date": end_str, "limit": 100},
+            filters={"start_date": start_str, "end_date": end_str, "limit": 150},
         )
         frame = getattr(res, "data", None)
         if isinstance(frame, pd.DataFrame) and not frame.empty:
@@ -196,98 +211,391 @@ def _load_seibro_flow_frame(start_str: str, end_str: str) -> pd.DataFrame:
     except Exception as exc:
         logger.info("DAO SEIBRO load failed: %s", exc)
 
-    try:
-        from src.data.korea_flows.cache import read_data
-
-        frame = read_data("seibro", "outbound_flows", start_str, end_str)
-        if not frame.empty:
-            return frame
-    except Exception as exc:
-        logger.info("SEIBRO local cache unavailable; using API fallback: %s", exc)
-
-    if os.environ.get("ENABLE_PLAYWRIGHT_SCRAPING", "0") != "1" and os.environ.get("PYTEST_CURRENT_TEST") is None:
+    if os.environ.get("PYTEST_CURRENT_TEST") is not None and os.environ.get("ENABLE_PLAYWRIGHT_SCRAPING", "0") != "1":
         return pd.DataFrame()
 
-    from src.data.korea_flows.seibro_fetcher import fetch_outbound_flows
+    try:
+        from src.data.korea_flows.seibro_fetcher import _fetch_seibro_servlet, normalize_overseas_settlements
+        raw_s, net_err = _fetch_seibro_servlet(start_str, end_str)
+        if not net_err and isinstance(raw_s, pd.DataFrame) and not raw_s.empty:
+            return normalize_overseas_settlements(raw_s)
+    except Exception as exc:
+        logger.warning("SEIBRO servlet fallback failed: %s", exc)
+    return pd.DataFrame()
 
-    frame = fetch_outbound_flows(start_str, end_str)
-    if not frame.empty:
-        try:
-            from src.data.korea_flows.cache import upsert_data
 
-            upsert_data("seibro", "outbound_flows", frame)
-        except Exception as exc:
-            logger.warning("SEIBRO data loaded but could not be cached: %s", exc)
-    return frame
+def _fetch_live_market_tape(
+    usdkrw_m: Optional[pd.DataFrame] = None,
+) -> Tuple[List[Dict[str, Any]], Optional[float], Optional[float]]:
+    """Query canonical MariaDB daily_prices for live Korea FX, NDF, KTB & equity quotes (deduping dates)."""
+    tape_spec = (
+        ("USDKRW Curncy", "USD/KRW", ""),
+        ("KWN+1M Curncy", "1M NDF", ""),
+        ("KWN+3M Curncy", "3M NDF", ""),
+        ("GVSK10YR Index", "KTB 10Y", "%"),
+        ("GVSK3YR Index", "KTB 3Y", "%"),
+        ("KOSPI Index", "KOSPI", ""),
+        ("KOSDAQ Index", "KOSDAQ", ""),
+    )
+    end_dt = date.today()
+    start_dt = end_dt - timedelta(days=30)
+    quotes: List[Dict[str, Any]] = []
+    spot_vals: Dict[str, Optional[float]] = {}
+    df_all = pd.DataFrame()
+    try:
+        active_dao = globals().get("dao", unified_dao)
+        res = active_dao.market.history(
+            symbols=tuple(s[0] for s in tape_spec),
+            start=start_dt,
+            end=end_dt,
+            fields=("close_price",),
+            policy=AccessPolicy.BACKTEST,
+        )
+        df_all = _safe_data(res)
+    except Exception as exc:
+        logger.info("Market tape query failed: %s", exc)
+
+    for sym, lbl, suffix in tape_spec:
+        val, delta = _latest_market_value(df_all, sym)
+        spot_vals[sym] = val
+        quotes.append({"symbol": sym, "label": lbl, "value": val, "delta": delta, "suffix": suffix, "note": ""})
+
+    usdkrw = spot_vals.get("USDKRW Curncy")
+    if usdkrw is None and usdkrw_m is not None and not usdkrw_m.empty and "usdkrw" in usdkrw_m.columns:
+        vals = pd.to_numeric(usdkrw_m["usdkrw"], errors="coerce").dropna()
+        usdkrw = float(vals.iloc[-1]) if not vals.empty else None
+    kospi = spot_vals.get("KOSPI Index")
+    # Attach NDF implied forward points relative to spot
+    if spot_vals.get("USDKRW Curncy") is not None:
+        for q in quotes:
+            if q["symbol"] in ("KWN+1M Curncy", "KWN+3M Curncy") and q["value"] is not None:
+                pts = q["value"] - spot_vals["USDKRW Curncy"]
+                q["note"] = f"{pts:+.2f} pts"
+
+    return quotes, (float(usdkrw) if usdkrw is not None else None), (float(kospi) if kospi is not None else None)
+
+
+def _parse_as_of(as_of_val: Any) -> Optional[pd.Timestamp]:
+    """Convert dropdown value ('LATEST' or 'YYYY-MM-DD') to normalized Timestamp or None."""
+    if as_of_val is None:
+        return None
+    if isinstance(as_of_val, str) and as_of_val.strip().upper() in ("", "LATEST"):
+        return None
+    return pd.Timestamp(as_of_val).normalize()
+
+
+def _safe_load_df(loader: Any, *args: Any, **kwargs: Any) -> pd.DataFrame:
+    try:
+        res = loader(*args, **kwargs)
+        if isinstance(res, tuple):
+            res = res[0]
+        return res if isinstance(res, pd.DataFrame) else pd.DataFrame()
+    except Exception as exc:
+        logger.debug("Korea flows loader %s skipped: %s", getattr(loader, "__name__", loader), exc)
+        return pd.DataFrame()
+
+
+def _load_daily_proxies(as_of_dt: Optional[pd.Timestamp] = None) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Load daily KOSPI, KOSDAQ, and SEIBRO frames strictly sliced <= as_of_dt."""
+    end_dt = as_of_dt.date() if as_of_dt is not None else date.today()
+    start_krx = (end_dt - timedelta(days=130)).strftime("%Y-%m-%d")
+    end_str = end_dt.strftime("%Y-%m-%d")
+    raw_krx = _safe_load_df(_load_krx_flow_frame, start_krx, end_str)
+    krx_df = prepare_krx_flow_frame(raw_krx) if not raw_krx.empty else pd.DataFrame()
+    kdq_df = _safe_load_df(load_kosdaq_flows, start_krx, end_str)
+    raw_sei = _safe_load_df(_load_seibro_flow_frame, start_krx, end_str)
+    sei_df = prepare_seibro_flow_frame(raw_sei) if not raw_sei.empty else pd.DataFrame()
+    return slice_as_of(krx_df, as_of_dt), slice_as_of(kdq_df, as_of_dt), slice_as_of(sei_df, as_of_dt)
+
+
+def _load_pit_datasets(as_of_dt: Optional[pd.Timestamp] = None) -> Dict[str, pd.DataFrame]:
+    """Load and strictly PIT-slice all 11 Korea FX flow datasets."""
+    krx_df, kdq_df, sei_df = _load_daily_proxies(as_of_dt)
+    raw = {
+        "bpm6": _safe_load_df(load_bop_bpm6_pivot, force=False),
+        "customs_hist": _safe_load_df(load_customs_monthly_hist),
+        "customs_flash": _safe_load_df(load_customs_trade_flash, force=False),
+        "reserves": _safe_load_df(load_fx_reserves),
+        "fx_deposits": _safe_load_df(load_fx_deposits),
+        "iip": _safe_load_df(load_iip_quarterly),
+        "tot": _safe_load_df(load_terms_of_trade),
+        "usdkrw_m": _safe_load_df(load_usdkrw_monthly),
+        "krx_kospi": krx_df,
+        "krx_kosdaq": kdq_df,
+        "seibro": sei_df,
+    }
+    return {k: slice_as_of(v, as_of_dt) for k, v in raw.items()}
+
+
+def _resolve_usdkrw_for_cutoff(
+    usdkrw_m_sliced: pd.DataFrame,
+    as_of_dt: Optional[pd.Timestamp],
+    live_spot: Optional[float] = None,
+) -> Optional[float]:
+    """Return PIT-safe USD/KRW rate without leaking future spot or hardcoded constants."""
+    if as_of_dt is None and live_spot is not None and pd.notna(live_spot) and float(live_spot) > 0:
+        return float(live_spot)
+    if usdkrw_m_sliced is not None and not usdkrw_m_sliced.empty and "usdkrw" in usdkrw_m_sliced.columns:
+        vals = pd.to_numeric(usdkrw_m_sliced["usdkrw"], errors="coerce").dropna()
+        if not vals.empty and float(vals.iloc[-1]) > 0:
+            return float(vals.iloc[-1])
+    return None
+
+
+def _build_header_pit_state(
+    as_of_dt: Optional[pd.Timestamp] = None,
+) -> Tuple[List[Any], List[Dict[str, str]]]:
+    """Build dynamic freshness badge pills and reverse-chronological PIT cutoff options."""
+    try:
+        full_bpm6 = _safe_load_df(load_bop_bpm6_pivot, force=False)
+        krx_all, _, sei_all = _load_daily_proxies(None)
+        full_ds = {
+            "bpm6": full_bpm6,
+            "customs_hist": _safe_load_df(load_customs_monthly_hist),
+            "customs_flash": _safe_load_df(load_customs_trade_flash, force=False),
+            "reserves": _safe_load_df(load_fx_reserves),
+            "iip": _safe_load_df(load_iip_quarterly),
+            "krx_kospi": krx_all,
+            "seibro": sei_all,
+        }
+        badge_pairs = compute_dynamic_freshness_badges(full_ds, as_of=as_of_dt)
+        badges = [_badge(lbl, clr) for lbl, clr in badge_pairs]
+        live_dts: List[pd.Timestamp] = []
+        for k in ("customs_flash", "reserves", "krx_kospi", "seibro"):
+            df_k = full_ds[k]
+            if not df_k.empty:
+                col = next((c for c in ("report_date", "trade_date", "date") if c in df_k.columns), None)
+                if col is not None:
+                    mx = pd.to_datetime(df_k[col], errors="coerce").max()
+                    if pd.notna(mx):
+                        live_dts.append(pd.Timestamp(mx).normalize())
+        max_live = max(live_dts).date() if live_dts else date.today()
+        options = build_as_of_options(full_bpm6, max_live_date=max_live)
+        return badges, options
+    except Exception as exc:
+        logger.debug("Header PIT state fallback: %s", exc)
+        return (
+            [_badge("BoP: N/A", "secondary")],
+            [{"label": "Latest Live (All Released)", "value": "LATEST"}],
+        )
 
 
 # ---------------------------------------------------------------------------
-# Layout Definition (Organized Collapsible Accordions)
+# Institutional Layout (Sticky Controls + Market Tape + KPIs + 5 Sub-Tabs)
 # ---------------------------------------------------------------------------
+
+def _slider_block(label: str, sid: str, default: int, caption: str) -> dbc.Col:
+    return dbc.Col(
+        [
+            html.Div(
+                [
+                    html.Small(label, className="fw-semibold", style={"color": "#d6dce8", "fontSize": "11px"}),
+                    html.Small(id=f"{sid}-lbl", children=f"{default}%", style={"color": "#ffd43b", "fontFamily": "JetBrains Mono, Consolas, monospace", "fontSize": "11px", "fontWeight": "700"}),
+                ],
+                className="d-flex justify-content-between mb-1",
+            ),
+            dcc.Slider(
+                id=sid,
+                min=0,
+                max=100,
+                step=5,
+                value=default,
+                marks={0: "0%", 50: "50%", 100: "100%"},
+                tooltip={"placement": "bottom", "always_visible": False},
+            ),
+            html.Small(caption, style={"color": "#8d96a8", "fontSize": "10px"}),
+        ],
+        xs=12, md=6, lg=3,
+    )
+
 
 def layout():
-    return dbc.Container([
-        dbc.Row([
-            dbc.Col([
-                html.H2("Korea Market Flows & Balance of Payments (BoP) Monitor", className="mb-1 text-primary fw-bold"),
-                html.P(
-                    "Macro FX Supply-Demand Dissection: Exporter USD Dominance, NPS Counter-Flows, Household SEIBRO Outbound, and KOSPI Forward Hedge Tail Risk",
-                    className="lead text-muted mb-3",
+    init_badges, init_as_of_options = _build_header_pit_state(as_of_dt=None)
+    return dbc.Container(
+        [
+            # Header + Dynamic Freshness Pills + Refresh Button
+            dbc.Row(
+                [
+                    dbc.Col(
+                        [
+                            html.Div(
+                                [
+                                    html.H3("Korea FX Flows & Balance of Payments (IMF BPM6)", className="mb-0 fw-bold", style={"color": "#4dabf7", "letterSpacing": "-0.01em"}),
+                                    html.Span(
+                                        id="kr-freshness-badges",
+                                        children=init_badges,
+                                        className="ms-2 d-inline-flex flex-wrap gap-1 align-items-center",
+                                    ),
+                                ],
+                                className="d-flex flex-wrap align-items-center gap-2",
+                            ),
+                            html.Small(
+                                "Closed IMF BPM6 accounting identity (CA + KA − FA + E&O = 0) bridged to live T+1 market flows & interactive spot USD/KRW clearing assumptions.",
+                                style={"color": "#8d96a8", "fontSize": "12px"},
+                            ),
+                        ],
+                        lg=9,
+                    ),
+                    dbc.Col(
+                        html.Div(
+                            [
+                                dbc.Button("Pass-Through Model", id="kr-toggle-model-btn", color="secondary", outline=True, size="sm", className="me-2"),
+                                dbc.Button("Refresh Korea Flows", id="kr-refresh-btn", color="primary", size="sm"),
+                            ],
+                            className="d-flex justify-content-lg-end mt-2 mt-lg-0",
+                        ),
+                        lg=3,
+                    ),
+                ],
+                className="align-items-center mb-2",
+            ),
+
+            # Sticky Global Control Strip
+            dbc.Card(
+                dbc.CardBody(
+                    dbc.Row(
+                        [
+                            dbc.Col(
+                                [
+                                    html.Small("HORIZON", className="me-2 fw-bold", style={"color": "#8d96a8", "fontSize": "10px"}),
+                                    dbc.RadioItems(
+                                        id="kr-horizon",
+                                        options=[
+                                            {"label": "YTD", "value": "YTD"},
+                                            {"label": "1Y", "value": "1Y"},
+                                            {"label": "2Y", "value": "2Y"},
+                                            {"label": "3Y+", "value": "3Y"},
+                                        ],
+                                        value="2Y",
+                                        inline=True,
+                                        input_class_name="btn-check",
+                                        label_class_name="btn btn-outline-secondary btn-sm py-0 px-2",
+                                        label_checked_class_name="active btn-success text-dark fw-bold",
+                                        className="d-inline-flex gap-1",
+                                    ),
+                                ],
+                                xs="auto",
+                                className="d-flex align-items-center",
+                            ),
+                            dbc.Col(
+                                [
+                                    html.Small("AGGREGATION", className="me-2 fw-bold", style={"color": "#8d96a8", "fontSize": "10px"}),
+                                    dbc.RadioItems(
+                                        id="kr-agg",
+                                        options=[
+                                            {"label": "Monthly", "value": "M"},
+                                            {"label": "3M Sum", "value": "3M"},
+                                            {"label": "12M Rolling", "value": "12M"},
+                                            {"label": "3Y Z-Score", "value": "Z3Y"},
+                                        ],
+                                        value="M",
+                                        inline=True,
+                                        input_class_name="btn-check",
+                                        label_class_name="btn btn-outline-secondary btn-sm py-0 px-2",
+                                        label_checked_class_name="active btn-info text-dark fw-bold",
+                                        className="d-inline-flex gap-1",
+                                    ),
+                                ],
+                                xs="auto",
+                                className="d-flex align-items-center",
+                            ),
+                            dbc.Col(
+                                [
+                                    html.Small("SIGN CONVENTION", className="me-2 fw-bold", style={"color": "#8d96a8", "fontSize": "10px"}),
+                                    dbc.RadioItems(
+                                        id="kr-sign",
+                                        options=[
+                                            {"label": "FX Flow (+KRW)", "value": "fx"},
+                                            {"label": "BPM6 Raw", "value": "bpm6"},
+                                        ],
+                                        value="fx",
+                                        inline=True,
+                                        input_class_name="btn-check",
+                                        label_class_name="btn btn-outline-secondary btn-sm py-0 px-2",
+                                        label_checked_class_name="active btn-warning text-dark fw-bold",
+                                        className="d-inline-flex gap-1",
+                                    ),
+                                ],
+                                xs="auto",
+                                className="d-flex align-items-center",
+                            ),
+                            dbc.Col(
+                                [
+                                    html.Small("AS-OF (PIT)", className="me-2 fw-bold", style={"color": "#b197fc", "fontSize": "10px", "whiteSpace": "nowrap"}),
+                                    dcc.Dropdown(
+                                        id="kr-as-of",
+                                        options=init_as_of_options,
+                                        value="LATEST",
+                                        clearable=False,
+                                        searchable=False,
+                                        className="dash-bootstrap",
+                                        style={"minWidth": "230px", "fontSize": "11.5px", "backgroundColor": "#111520", "color": "#e6eaf2"},
+                                    ),
+                                ],
+                                xs="auto",
+                                className="d-flex align-items-center",
+                            ),
+                        ],
+                        className="g-2 align-items-center justify-content-between",
+                    ),
+                    className="py-2 px-3",
                 ),
-            ], md=9),
-            dbc.Col([
-                dbc.Button("Refresh Korea Flows", id="kr-refresh-btn", color="primary", size="md", className="w-100 mt-2 shadow-sm")
-            ], md=3, className="text-end"),
-        ], className="align-items-center mb-2"),
+                className="mb-2",
+                style={"backgroundColor": "#151a25", "border": "1px solid #262d3d", "borderRadius": "7px"},
+            ),
 
-        # Top KPI Scorecards Banner
-        dcc.Loading(type="circle", children=[html.Div(id="bop-kpi-banner-container", className="mb-3")]),
+            # Collapsible Interactive Pass-Through Assumptions Drawer
+            dbc.Collapse(
+                dbc.Card(
+                    dbc.CardBody(
+                        [
+                            html.Div(
+                                "Interactive Spot USD/KRW Pass-Through Parameters (updates KPI Spot Clearing card & Tab 1 Model Table)",
+                                className="mb-2 small fw-semibold",
+                                style={"color": "#b197fc"},
+                            ),
+                            dbc.Row(
+                                [
+                                    _slider_block("Exporter CA Conversion", "kr-conv-slider", 50, "Share of CA surplus sold into KRW spot vs. retained in USD"),
+                                    _slider_block("NPS FX-Swap Line Share", "kr-nps-swap-slider", 35, "Non-spot funded share via BOK–NPS FX swap facility"),
+                                    _slider_block("Res. Debt FX Hedge Ratio", "kr-res-hedge-slider", 70, "Life insurers/banks hedging foreign bond purchases"),
+                                    _slider_block("Fgn. Bond / KTB Hedge Ratio", "kr-fgn-hedge-slider", 85, "CRS / FX swap hedged share of foreign bond inflows"),
+                                ],
+                                className="g-3",
+                            ),
+                        ],
+                        className="py-2 px-3",
+                    ),
+                    className="mb-2",
+                    style={"backgroundColor": "#161b29", "border": "1px solid rgba(177,151,252,0.35)", "borderRadius": "7px"},
+                ),
+                id="kr-model-collapse",
+                is_open=False,
+            ),
 
-        # 6 Organized Collapsible Accordion Panels
-        dbc.Accordion([
-            # 1. BoP Summary & Net FX Pressure
-            dbc.AccordionItem([
-                html.Div("Net Balance of Payments FX flow decomposition comparing Exporter USD conversion supply against institutional and retail outbound USD demand.", className="text-muted mb-2"),
-                dcc.Loading(type="circle", children=[html.Div(id="bop-summary-container")]),
-            ], title="1. BoP Summary & Marginal FX Flow Imbalance (Supply vs. Demand)", item_id="item-bop-summary"),
+            # Top Market Tape + 6 KPI Scorecards
+            dcc.Loading(type="circle", children=[html.Div(id="bop-kpi-banner-container", className="mb-3")]),
 
-            # 2. Current Account: Exporter USD Supply
-            dbc.AccordionItem([
-                html.Div("The dominant flow: Semiconductor trade cycle generates ~USD 1bn/day (~USD 20bn/month) in export receivables for Samsung Electronics & SK Hynix.", className="text-muted mb-2"),
-                dbc.Alert("Data Source: Bank of Korea (BOK) Balance of Payments — Current Account Series", color="info", className="py-2 mb-3"),
-                dcc.Loading(type="circle", children=[html.Div(id="current-account-container")]),
-            ], title="2. Current Account: Exporter USD Supply (The Dominant Flow)", item_id="item-current-account"),
+            # 5 Focused Institutional Sub-Tabs
+            dbc.Tabs(
+                [
+                    dbc.Tab(label="1. BoP Overview & Identity", tab_id="tab-overview", label_style={"fontWeight": "600", "fontSize": "12.5px"}),
+                    dbc.Tab(label="2. Current Account & Trade", tab_id="tab-current-account", label_style={"fontWeight": "600", "fontSize": "12.5px"}),
+                    dbc.Tab(label="3. Capital & Financial Acct", tab_id="tab-capital-financial", label_style={"fontWeight": "600", "fontSize": "12.5px"}),
+                    dbc.Tab(label="4. Live T+1 Nowcast", tab_id="tab-live-nowcast", label_style={"fontWeight": "600", "fontSize": "12.5px"}),
+                    dbc.Tab(label="5. Hedging, Reserves & IIP", tab_id="tab-hedging-iip", label_style={"fontWeight": "600", "fontSize": "12.5px"}),
+                ],
+                id="korea-bop-tabs",
+                active_tab="tab-overview",
+                className="mb-3 nav-fill",
+            ),
 
-            # 3. Institutional Outflows: General Government & NPS
-            dbc.AccordionItem([
-                html.Div("National Pension Service (NPS) overseas asset accumulation serves as the primary price-sensitive counter-flow to exporter supply.", className="text-muted mb-2"),
-                dbc.Alert("Channel Dynamics: Funded via Spot USD purchases and BOK-NPS Foreign Exchange Swap Lines.", color="secondary", className="py-2 mb-3"),
-                dcc.Loading(type="circle", children=[html.Div(id="nps-flows-container")]),
-            ], title="3. Financial Account Outflows: General Government & NPS Overseas Assets", item_id="item-nps-flows"),
-
-            # 4. Retail Outbound: Household Overseas Investment
-            dbc.AccordionItem([
-                html.Div("Household overseas securities investment (SEIBRO settlement channel) represents deferred USD demand subject to USDKRW level sensitivity.", className="text-muted mb-2"),
-                dbc.Alert("Data Source: Bank of Korea Balance of Payments & SEIBRO Overseas Securities Settlement", color="info", className="py-2 mb-3"),
-                dcc.Loading(type="circle", children=[html.Div(id="household-flows-container")]),
-            ], title="4. Financial Account Outflows: Household / Retail Overseas Investment (Deferred Demand)", item_id="item-household-flows"),
-
-            # 5. Financial Account Inflows & Derivatives: Foreign KOSPI & Forward Hedges
-            dbc.AccordionItem([
-                html.Div("Foreign institutional cash equity holdings in KOSPI and simulated USD demand arising from dynamic portfolio forward hedging.", className="text-muted mb-2"),
-                dbc.Alert("Tail Risk Model: Evaluates USD forward buying pressure under KOSPI rallies (+10% to +40%) across 5% to 10% hedge ratios.", color="warning", className="py-2 mb-3"),
-                dcc.Loading(type="circle", children=[html.Div(id="fwd-hedge-matrix-container")]),
-            ], title="5. Financial Account Inflows & Derivatives: Foreign KOSPI & Forward Hedge Tail Risk", item_id="item-fwd-hedge"),
-
-            # 6. Domestic Microstructure & ETF Hedging
-            dbc.AccordionItem([
-                html.Div("Domestic retail margin leverage balances (KOFIA) and leveraged/inverse ETF implied dealer rebalancing flows.", className="text-muted mb-2"),
-                dcc.Loading(type="circle", children=[html.Div(id="microstructure-container")]),
-            ], title="6. Domestic Microstructure: KOFIA Margin & ETF Swap Hedging Channel", item_id="item-microstructure"),
-
-        ], id="korea-bop-accordion", active_item=["item-bop-summary", "item-current-account", "item-fwd-hedge"], start_collapsed=False, always_open=True),
-
-    ], fluid=True, className="mt-3")
+            # Active Tab Content Container
+            dcc.Loading(type="circle", children=[html.Div(id="korea-bop-tab-content", className="pb-4")]),
+        ],
+        fluid=True,
+        className="mt-2",
+    )
 
 
 from src.dash_app.app import app
@@ -298,7 +606,6 @@ from src.dash_app.app import app
 # ---------------------------------------------------------------------------
 
 def _is_force_refresh(n_clicks: Any, trigger_btn_id: str = "kr-refresh-btn") -> bool:
-    """Safely check if the callback was triggered by a force refresh button without throwing MissingCallbackContextException."""
     if not n_clicks:
         return False
     try:
@@ -309,577 +616,236 @@ def _is_force_refresh(n_clicks: Any, trigger_btn_id: str = "kr-refresh-btn") -> 
 
 
 @app.callback(
-    Output("bop-kpi-banner-container", "children"),
+    Output("kr-model-collapse", "is_open"),
+    Input("kr-toggle-model-btn", "n_clicks"),
+    State("kr-model-collapse", "is_open"),
+    prevent_initial_call=True,
+)
+def toggle_model_drawer(n_clicks, is_open):
+    return not bool(is_open)
+
+
+@app.callback(
+    Output("kr-conv-slider-lbl", "children"),
+    Output("kr-nps-swap-slider-lbl", "children"),
+    Output("kr-res-hedge-slider-lbl", "children"),
+    Output("kr-fgn-hedge-slider-lbl", "children"),
+    Input("kr-conv-slider", "value"),
+    Input("kr-nps-swap-slider", "value"),
+    Input("kr-res-hedge-slider", "value"),
+    Input("kr-fgn-hedge-slider", "value"),
+)
+def update_slider_labels(conv, nps_sw, res_h, fgn_h):
+    return f"{int(conv or 0)}%", f"{int(nps_sw or 0)}%", f"{int(res_h or 0)}%", f"{int(fgn_h or 0)}%"
+
+
+@app.callback(
+    Output("kr-freshness-badges", "children"),
+    Output("kr-as-of", "options"),
+    Input("kr-as-of", "value"),
     Input("kr-refresh-btn", "n_clicks"),
     prevent_initial_call=False,
 )
-def update_bop_kpi_banner(n_clicks):
-    force = _is_force_refresh(n_clicks)
-    if force:
+def update_pit_freshness_header(as_of_val="LATEST", n_clicks=None):
+    _ = n_clicks
+    return _build_header_pit_state(as_of_dt=_parse_as_of(as_of_val))
+
+
+def _safe_float_param(val: Any, default: float) -> float:
+    """Coerce callback slider/input values safely (handles None, '', non-finite)."""
+    if val is None or val == "":
+        return float(default)
+    try:
+        num = float(val)
+        return num if pd.notna(num) and np.isfinite(num) else float(default)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+@app.callback(
+    Output("bop-kpi-banner-container", "children"),
+    Input("kr-refresh-btn", "n_clicks"),
+    Input("kr-agg", "value"),
+    Input("kr-conv-slider", "value"),
+    Input("kr-nps-swap-slider", "value"),
+    Input("kr-res-hedge-slider", "value"),
+    Input("kr-fgn-hedge-slider", "value"),
+    Input("kr-as-of", "value"),
+    prevent_initial_call=False,
+)
+def update_bop_kpi_banner(
+    n_clicks,
+    agg_mode="M",
+    conv=50,
+    nps_swap=35,
+    res_hedge=70,
+    fgn_hedge=85,
+    as_of_val="LATEST",
+):
+    if _is_force_refresh(n_clicks):
         try:
             sync_korea_flows(force=True)
             sync_all_bop_data(force=True)
-        except Exception as e:
-            logger.warning("Force refresh failed in KPI banner: %s", e)
-
-    pressure = calculate_net_bop_flow_pressure()
-
-    cards = [
-        dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("Exporter USD Supply", className="text-muted text-uppercase fw-semibold"),
-            html.H4(f"+${pressure['exporter_usd_supply_monthly_bn']:.1f}B / mo", className="text-success fw-bold mb-0"),
-            html.Span("Semiconductor Cash Conversion", className="text-muted small"),
-        ])), xs=12, sm=6, lg=3),
-
-        dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("NPS Overseas Outflows", className="text-muted text-uppercase fw-semibold"),
-            html.H4(f"-${pressure['nps_demand_monthly_bn']:.1f}B / mo", className="text-warning fw-bold mb-0"),
-            html.Span(f"Equity: ${pressure['nps_equity_bn']:.1f}B | Debt: ${pressure['nps_debt_bn']:.1f}B", className="text-muted small"),
-        ])), xs=12, sm=6, lg=3),
-
-        dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("Retail Outbound Outflows", className="text-muted text-uppercase fw-semibold"),
-            html.H4(f"-${pressure['household_demand_monthly_bn']:.1f}B / mo", className="text-info fw-bold mb-0"),
-            html.Span(f"Household Foreign Securities", className="text-muted small"),
-        ])), xs=12, sm=6, lg=3),
-
-        dbc.Col(dbc.Card(dbc.CardBody([
-            html.Small("Net BoP Marginal Flow", className="text-muted text-uppercase fw-semibold"),
-            html.H4(f"+${pressure['net_bop_marginal_flow_bn']:.1f}B / mo", className="text-primary fw-bold mb-0"),
-            html.Span(pressure["krw_pressure_bias"], className="badge bg-success-subtle text-success border border-success small"),
-        ])), xs=12, sm=6, lg=3),
-    ]
-
-    return dbc.Row(cards, className="g-2")
-
-
-@app.callback(
-    Output("bop-summary-container", "children"),
-    Input("kr-refresh-btn", "n_clicks"),
-    prevent_initial_call=False,
-)
-def update_bop_summary(n_clicks):
-    pressure = calculate_net_bop_flow_pressure()
-
-    # Waterfall Chart comparing components
-    categories = ["Exporter Supply", "NPS Outflow", "Retail Outflow", "Net BoP Marginal Imbalance"]
-    values = [
-        pressure["exporter_usd_supply_monthly_bn"],
-        -pressure["nps_demand_monthly_bn"],
-        -pressure["household_demand_monthly_bn"],
-        pressure["net_bop_marginal_flow_bn"],
-    ]
-
-    fig = go.Figure(go.Waterfall(
-        name="BoP Flow Dynamics",
-        orientation="v",
-        measure=["relative", "relative", "relative", "total"],
-        x=categories,
-        textposition="outside",
-        text=[f"+${v:.1f}B" if v >= 0 else f"-${abs(v):.1f}B" for v in values],
-        y=values,
-        connector={"line": {"color": "rgba(255, 255, 255, 0.2)"}},
-        decreasing={"marker": {"color": "#fa5252"}},
-        increasing={"marker": {"color": "#40c057"}},
-        totals={"marker": {"color": "#228be6"}},
-    ))
-
-    fig.update_layout(
-        title="Monthly BoP Net FX Flow Pressure Waterfall (USD Billions)",
-        template="plotly_dark",
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=40, r=40, t=50, b=40),
-        yaxis_title="USD Billion / Month",
-    )
-
-    latest_ca = pressure.get("latest_ca_monthly_bn", pressure["exporter_usd_supply_monthly_bn"] * 2.0)
-    latest_period = pressure.get("latest_ca_period", "Latest")
-    conv_pct = int(round(pressure.get("conversion_ratio", 0.5) * 100))
-    summary_rows = [
-        {"Pillar": f"1. Exporter USD Supply ({conv_pct}% of ${latest_ca:.1f}B CA @ {latest_period})", "Monthly Volume": f"+${pressure['exporter_usd_supply_monthly_bn']:.1f}B", "Channel": "Samsung & SK Hynix Trade Receivables", "FX Impact": "Bullish KRW (Heavy USD Selling)"},
-        {"Pillar": "2. Financial Account: NPS Outflows", "Monthly Volume": f"-${pressure['nps_demand_monthly_bn']:.1f}B", "Channel": "Overseas Equity/Debt & BOK Swap Drawdown", "FX Impact": "Price-sensitive USD Demand Buffer"},
-        {"Pillar": "3. Financial Account: Household Outflows", "Monthly Volume": f"-${pressure['household_demand_monthly_bn']:.1f}B", "Channel": "Retail Overseas Securities (SEIBRO Tech)", "FX Impact": "Deferred USD Accumulation"},
-        {"Pillar": "Net Marginal BoP Balance", "Monthly Volume": f"+${pressure['net_bop_marginal_flow_bn']:.1f}B", "Channel": "Structural Flow Imbalance", "FX Impact": pressure["krw_pressure_bias"]},
-    ]
-
-    table = dash_table.DataTable(
-        data=summary_rows,
-        columns=[{"name": i, "id": i} for i in ["Pillar", "Monthly Volume", "Channel", "FX Impact"]],
-        style_header={'backgroundColor': '#1e222d', 'color': '#c1c2c5', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#14171f', 'color': 'white', 'textAlign': 'left', 'padding': '8px'},
-    )
-
-    return html.Div([
-        dbc.Row([
-            dbc.Col(dcc.Graph(figure=fig), lg=7),
-            dbc.Col([
-                html.H6("Institutional BoP Flow Ledger (Run-Rate Assessment)", className="text-muted fw-bold mb-2"),
-                table,
-                dbc.Alert(
-                    "Key Takeaway: Despite active retail and NPS overseas demand, exporter semiconductor supply overwhelmingly dominates marginal FX flow, exerting structural appreciation pressure on USDKRW.",
-                    color="primary",
-                    className="mt-3 py-2 small"
-                )
-            ], lg=5),
-        ], className="g-3 align-items-center")
-    ])
-
-
-@app.callback(
-    Output("current-account-container", "children"),
-    Input("kr-refresh-btn", "n_clicks"),
-    prevent_initial_call=False,
-)
-def update_current_account(n_clicks):
-    force = _is_force_refresh(n_clicks)
-    ca_df = load_bop_current_account(force=force)
-    if ca_df.empty:
-        return dbc.Alert("Current Account data unavailable.", color="warning")
-
-    # Query High-Frequency Korea Customs Exporter Flash (covers Oct & Nov before BOK BoP lag)
-    customs_df = load_customs_trade_flash(force=force)
-    if customs_df.empty:
-        try:
-            active_dao = globals().get("dao", unified_dao)
-            c_res = active_dao.datasets.load("trade.korea.customs_flash")
-            customs_df = getattr(c_res, "data", pd.DataFrame())
         except Exception as exc:
-            logger.info("Customs flash load failed: %s", exc)
+            logger.warning("Force refresh failed in KPI banner: %s", exc)
 
-    # Pivot / split FY2025 vs FY2026 for side-by-side comparison
-    df_25 = ca_df[ca_df["fiscal_year"] == 2025].copy()
-    df_26 = ca_df[ca_df["fiscal_year"] == 2026].copy()
+    as_of_dt = _parse_as_of(as_of_val)
+    usdkrw_m = slice_as_of(_safe_load_df(load_usdkrw_monthly), as_of_dt)
+    bpm6_piv = slice_as_of(load_bop_bpm6_pivot(force=False), as_of_dt)
+    reserves_df = slice_as_of(load_fx_reserves(), as_of_dt)
+    conv_val = _safe_float_param(conv, 50.0)
 
-    # Map FY2026 KCS Customs Flash trade balance for months not yet released by BOK BoP (~5w lag)
-    bok_months_26 = {int(str(p).split("/")[0]) for p in df_26["period"] if "/" in str(p)}
-    flash_by_month_26: dict[int, dict[str, Any]] = {}
-    if isinstance(customs_df, pd.DataFrame) and not customs_df.empty:
-        c_tmp = customs_df.copy()
-        c_tmp["_dt"] = pd.to_datetime(c_tmp["report_date"], errors="coerce")
-        c_tmp = c_tmp.dropna(subset=["_dt"]).sort_values("_dt")
-        for _, cr in c_tmp.iterrows():
-            dt_val = cr["_dt"]
-            if dt_val.year == 2026 and dt_val.month not in bok_months_26:
-                # Latest release in that month wins (M > 20D > 10D since sorted by report_date)
-                flash_by_month_26[dt_val.month] = {
-                    "period": f"{cr.get('period', '')} (KCS {cr.get('period_type', '')})",
-                    "period_type": str(cr.get("period_type", "")),
-                    "trade_balance_usd_mn": float(cr.get("trade_balance_usd_mn", 0.0)),
-                    "total_export_usd_mn": float(cr.get("total_export_usd_mn", 0.0)),
-                }
+    if as_of_dt is None:
+        quotes, _, _ = _fetch_live_market_tape(usdkrw_m=usdkrw_m)
+        legacy_pressure: Optional[Dict[str, Any]] = calculate_net_bop_flow_pressure(conversion_ratio=conv_val / 100.0)
+    else:
+        pit_fx = _resolve_usdkrw_for_cutoff(usdkrw_m, as_of_dt)
+        quotes = [{"symbol": "USDKRW Curncy", "label": f"USD/KRW (<= {as_of_dt.strftime('%Y-%m')})", "value": pit_fx, "delta": None, "suffix": "", "note": "PIT Close"}]
+        legacy_pressure = None
 
-    fig = go.Figure()
-    fig.add_trace(go.Bar(
-        x=[p.split("/")[0] + "M" for p in df_25["period"]],
-        y=df_25["ca_balance_usd_mn"],
-        name="FY2025 BOK Current Account",
-        marker_color="#868e96",
-    ))
-    fig.add_trace(go.Bar(
-        x=[p.split("/")[0] + "M" for p in df_26["period"]],
-        y=df_26["ca_balance_usd_mn"],
-        name="FY2026 BOK Current Account",
-        marker_color="#20c997",
-    ))
-    if flash_by_month_26:
-        flash_months_sorted = sorted(flash_by_month_26.keys())
-        fig.add_trace(go.Bar(
-            x=[f"{m}M" for m in flash_months_sorted],
-            y=[flash_by_month_26[m]["trade_balance_usd_mn"] for m in flash_months_sorted],
-            name="FY2026 KCS Customs Flash (Oct / Nov)",
-            marker_color="#ffd43b",
-            marker_pattern_shape="/",
-            customdata=[flash_by_month_26[m]["period"] for m in flash_months_sorted],
-            hovertemplate="<b>%{customdata}</b><br>Customs Trade Balance: $%{y:,.1f}M<extra></extra>",
-        ))
-
-    fig.update_layout(
-        title="Monthly Current Account Surplus: FY2025 vs. FY2026 + Oct/Nov KCS Flash (Mio USD)",
-        barmode="group",
-        template="plotly_dark",
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=40, r=40, t=50, b=40),
-        yaxis_title="Current Account / Trade Balance (Mio USD)",
+    return build_market_tape_and_kpis(
+        market_quotes=quotes,
+        bpm6_piv=bpm6_piv,
+        reserves_df=reserves_df,
+        legacy_pressure=legacy_pressure,
+        agg_mode=agg_mode or "M",
+        exporter_conv=conv_val,
+        nps_swap=_safe_float_param(nps_swap, 35.0),
+        res_hedge=_safe_float_param(res_hedge, 70.0),
+        fgn_hedge=_safe_float_param(fgn_hedge, 85.0),
     )
 
-    # Format side-by-side comparison table
-    merged_rows = []
-    tot_25 = df_25["ca_balance_usd_mn"].sum()
-    tot_26 = df_26["ca_balance_usd_mn"].sum()
-    n_months_26 = len(df_26)
-    ann_run_rate = (tot_26 / n_months_26 * 12) if n_months_26 > 0 else 0.0
-    yoy_total = f"{((tot_26 / tot_25) - 1.0) * 100:+.1f}%" if tot_25 > 0 else "--"
 
-    for i in range(12):
-        month_num = i + 1
-        month_label = f"M{month_num}"
-        val_25 = df_25["ca_balance_usd_mn"].iloc[i] if i < len(df_25) else None
-        p_25 = df_25["period"].iloc[i] if i < len(df_25) else ""
-        val_26 = df_26["ca_balance_usd_mn"].iloc[i] if i < len(df_26) else None
-        p_26 = df_26["period"].iloc[i] if i < len(df_26) else ""
-        is_flash = False
-        if val_26 is None and month_num in flash_by_month_26:
-            val_26 = flash_by_month_26[month_num]["trade_balance_usd_mn"]
-            p_26 = flash_by_month_26[month_num]["period"]
-            is_flash = True
+@app.callback(
+    Output("korea-bop-tab-content", "children"),
+    Input("korea-bop-tabs", "active_tab"),
+    Input("kr-horizon", "value"),
+    Input("kr-agg", "value"),
+    Input("kr-sign", "value"),
+    Input("kr-conv-slider", "value"),
+    Input("kr-nps-swap-slider", "value"),
+    Input("kr-res-hedge-slider", "value"),
+    Input("kr-fgn-hedge-slider", "value"),
+    Input("kr-refresh-btn", "n_clicks"),
+    Input("kr-as-of", "value"),
+    prevent_initial_call=False,
+)
+def render_active_bop_tab(
+    active_tab,
+    horizon,
+    agg_mode,
+    sign_mode,
+    conv,
+    nps_swap,
+    res_hedge,
+    fgn_hedge,
+    n_clicks,
+    as_of_val="LATEST",
+):
+    _ = n_clicks
+    hz = horizon or "2Y"
+    ag = agg_mode or "M"
+    sg = sign_mode or "fx"
+    conv_v = _safe_float_param(conv, 50.0)
+    nps_v = _safe_float_param(nps_swap, 35.0)
+    res_v = _safe_float_param(res_hedge, 70.0)
+    fgn_v = _safe_float_param(fgn_hedge, 85.0)
+    as_of_dt = _parse_as_of(as_of_val)
 
-        merged_rows.append({
-            "Month": month_label,
-            "Date FY25": p_25,
-            "FY2025 (Mio USD)": f"{val_25:,.1f}" if val_25 is not None else "--",
-            "Date FY26": p_26,
-            "FY2026 (Mio USD)": (f"{val_26:,.1f}*" if is_flash else f"{val_26:,.1f}") if val_26 is not None else "--",
-            "YoY Growth": f"{((val_26 / val_25) - 1.0)*100:+.1f}%" if (val_25 and val_26) else "--",
-        })
-
-    merged_rows.append({
-        "Month": "TOTAL",
-        "Date FY25": "Full Year",
-        "FY2025 (Mio USD)": f"{tot_25:,.1f}",
-        "Date FY26": f"BOK Actual ({n_months_26}M)",
-        "FY2026 (Mio USD)": f"{tot_26:,.1f}",
-        "YoY Growth": yoy_total,
-    })
-
-    table = dash_table.DataTable(
-        data=merged_rows,
-        columns=[{"name": k, "id": k} for k in ["Month", "Date FY25", "FY2025 (Mio USD)", "Date FY26", "FY2026 (Mio USD)", "YoY Growth"]],
-        style_header={'backgroundColor': '#1e222d', 'color': '#c1c2c5', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#14171f', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
-    )
-
-    customs_card = None
-    if isinstance(customs_df, pd.DataFrame) and not customs_df.empty:
-        c_rows = []
-        for _, cr in customs_df.tail(8).iloc[::-1].iterrows():
-            c_rows.append({
-                "Release": f"{cr.get('period', '')} ({cr.get('period_type', '')})",
-                "Total Export (Mio USD)": f"{cr.get('total_export_usd_mn', 0):,.1f}",
-                "Semiconductors (Mio USD)": f"{cr.get('semiconductor_usd_mn', 0):,.1f}",
-                "Trade Balance (Mio USD)": f"{cr.get('trade_balance_usd_mn', 0):+,.1f}",
-            })
-        c_table = dash_table.DataTable(
-            data=c_rows,
-            columns=[{"name": k, "id": k} for k in ["Release", "Total Export (Mio USD)", "Semiconductors (Mio USD)", "Trade Balance (Mio USD)"]],
-            style_header={'backgroundColor': '#1e222d', 'color': '#c1c2c5', 'fontWeight': 'bold'},
-            style_cell={'backgroundColor': '#14171f', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
-            style_data_conditional=[
-                {'if': {'filter_query': '{Trade Balance (Mio USD)} contains "+"'}, 'color': '#20c997', 'fontWeight': 'bold'},
-                {'if': {'filter_query': '{Trade Balance (Mio USD)} contains "-"'}, 'color': '#ff6b6b', 'fontWeight': 'bold'},
-            ]
+    if active_tab == "tab-current-account":
+        return html.Div(
+            id="current-account-container",
+            children=build_current_account_tab(
+                bpm6_piv=slice_as_of(load_bop_bpm6_pivot(), as_of_dt),
+                ca_df=slice_as_of(load_bop_current_account(), as_of_dt),
+                customs_flash_df=slice_as_of(load_customs_trade_flash(), as_of_dt),
+                customs_hist_df=slice_as_of(load_customs_monthly_hist(), as_of_dt),
+                tot_df=slice_as_of(load_terms_of_trade(), as_of_dt),
+                horizon=hz,
+                agg_mode=ag,
+            ),
         )
-        customs_card = html.Div([
-            html.Hr(className="border-secondary my-3"),
-            html.H6("Korea Customs Service (KCS) High-Frequency Exporter Flash (10D / 20D / Full Month)", className="text-muted fw-bold mb-2"),
-            dbc.Alert("⚡ Intra-month corporate trade receivables: 10-day & 20-day releases track gross exporter USD supply before monthly BOK Current Account settlement. (*M10/M11 above reflect official MOTIR/KCS customs trade flash prior to BOK BoP release.)", color="secondary", className="py-2 mb-2 small"),
-            c_table,
-        ])
 
-    return html.Div([
-        dbc.Row([
-            dbc.Col(dcc.Graph(figure=fig), lg=6),
-            dbc.Col([
-                html.H6("Current Account Monthly Matrix (Unit: Mio USD)", className="text-muted fw-bold mb-2"),
-                table,
-                html.Small(f"Annualized Run-Rate: USD {ann_run_rate:,.1f}M (Annualized from {n_months_26}M FY2026 actuals).", className="text-success mt-1 d-block fw-bold")
-            ], lg=6),
-        ], className="g-3 align-items-center"),
-        customs_card if customs_card is not None else html.Div(),
-    ])
-
-
-@app.callback(
-    Output("nps-flows-container", "children"),
-    Input("kr-refresh-btn", "n_clicks"),
-    prevent_initial_call=False,
-)
-def update_nps_flows(n_clicks):
-    force = _is_force_refresh(n_clicks)
-    nps_df = load_nps_overseas_investment(force=force)
-    if nps_df.empty:
-        return dbc.Alert("NPS overseas investment data unavailable.", color="warning")
-
-    df_26 = nps_df[nps_df["fiscal_year"] == 2026].copy()
-
-    fig = go.Figure()
-    fig.add_trace(go.Bar(
-        x=df_26["period"],
-        y=df_26["equity_usd_mn"],
-        name="General Government (Equity)",
-        marker_color="#4dabf7",
-    ))
-    fig.add_trace(go.Bar(
-        x=df_26["period"],
-        y=df_26["debt_usd_mn"],
-        name="General Government (Debt)",
-        marker_color="#ff922b",
-    ))
-
-    fig.update_layout(
-        title="NPS Overseas Asset Accumulation: Equity vs. Debt (FY2026 Mio USD)",
-        barmode="stack",
-        template="plotly_dark",
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=40, r=40, t=50, b=40),
-        yaxis_title="Mio USD",
-    )
-
-    table_data = []
-    for _, r in df_26.iterrows():
-        table_data.append({
-            "Period": r["period"],
-            "Equity (Mio USD)": f"{r['equity_usd_mn']:,.1f}",
-            "Debt (Mio USD)": f"{r['debt_usd_mn']:,.1f}",
-            "Total (Mio USD)": f"{r['total_usd_mn']:,.1f}",
-        })
-
-    tot_eq = df_26["equity_usd_mn"].sum()
-    tot_debt = df_26["debt_usd_mn"].sum()
-    n_nps_m = max(len(df_26), 1)
-    table_data.append({
-        "Period": f"TOTAL ({n_nps_m}M)",
-        "Equity (Mio USD)": f"{tot_eq:,.1f}",
-        "Debt (Mio USD)": f"{tot_debt:,.1f}",
-        "Total (Mio USD)": f"{tot_eq + tot_debt:,.1f}",
-    })
-    table_data.append({
-        "Period": "Annualized",
-        "Equity (Mio USD)": f"{tot_eq * 12 / n_nps_m:,.1f}",
-        "Debt (Mio USD)": f"{tot_debt * 12 / n_nps_m:,.1f}",
-        "Total (Mio USD)": f"{(tot_eq + tot_debt) * 12 / n_nps_m:,.1f}",
-    })
-
-    table = dash_table.DataTable(
-        data=table_data,
-        columns=[{"name": k, "id": k} for k in ["Period", "Equity (Mio USD)", "Debt (Mio USD)", "Total (Mio USD)"]],
-        style_header={'backgroundColor': '#1e222d', 'color': '#c1c2c5', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#14171f', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
-    )
-
-    return html.Div([
-        dbc.Row([
-            dbc.Col(dcc.Graph(figure=fig), lg=6),
-            dbc.Col([
-                html.H6("NPS Monthly Allocation Ledger", className="text-muted fw-bold mb-2"),
-                table,
-                dbc.Alert(
-                    "Funding Channel Note: Large portions of overseas exposure are funded via FX swaps (BOK-NPS swap lines) rather than spot purchases, muting immediate depreciation impact.",
-                    color="info",
-                    className="mt-3 py-2 small"
-                )
-            ], lg=6),
-        ], className="g-3 align-items-center")
-    ])
-
-
-@app.callback(
-    Output("household-flows-container", "children"),
-    Input("kr-refresh-btn", "n_clicks"),
-    prevent_initial_call=False,
-)
-def update_household_flows(n_clicks):
-    force = _is_force_refresh(n_clicks)
-    hh_df = load_household_overseas_investment(force=force)
-    if hh_df.empty:
-        return dbc.Alert("Household investment data unavailable.", color="warning")
-
-    df_26 = hh_df[hh_df["fiscal_year"] == 2026].copy()
-
-    fig = go.Figure()
-    fig.add_trace(go.Bar(
-        x=df_26["period"],
-        y=df_26["equity_usd_mn"],
-        name="Households (Equity)",
-        marker_color="#20c997",
-    ))
-    fig.add_trace(go.Bar(
-        x=df_26["period"],
-        y=df_26["debt_usd_mn"],
-        name="Households (Debt)",
-        marker_color="#f06595",
-    ))
-
-    fig.update_layout(
-        title="Household Overseas Investments: Equity vs. Debt (FY2026 Mio USD)",
-        barmode="relative",
-        template="plotly_dark",
-        plot_bgcolor="rgba(0,0,0,0)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=40, r=40, t=50, b=40),
-        yaxis_title="Mio USD",
-    )
-
-    table_data = []
-    for _, r in df_26.iterrows():
-        table_data.append({
-            "Period": r["period"],
-            "Households (Equity)": f"{r['equity_usd_mn']:,.1f}",
-            "Households (Debt)": f"{r['debt_usd_mn']:,.1f}",
-            "Total (Mio USD)": f"{r['total_usd_mn']:,.1f}",
-        })
-
-    tot_eq = df_26["equity_usd_mn"].sum()
-    tot_debt = df_26["debt_usd_mn"].sum()
-    n_hh_m = max(len(df_26), 1)
-    table_data.append({
-        "Period": f"TOTAL ({n_hh_m}M)",
-        "Households (Equity)": f"{tot_eq:,.1f}",
-        "Households (Debt)": f"{tot_debt:,.1f}",
-        "Total (Mio USD)": f"{tot_eq + tot_debt:,.1f}",
-    })
-    table_data.append({
-        "Period": "Annualized",
-        "Households (Equity)": f"{tot_eq * 12 / n_hh_m:,.1f}",
-        "Households (Debt)": f"{tot_debt * 12 / n_hh_m:,.1f}",
-        "Total (Mio USD)": f"{(tot_eq + tot_debt) * 12 / n_hh_m:,.1f}",
-    })
-
-    table = dash_table.DataTable(
-        data=table_data,
-        columns=[{"name": k, "id": k} for k in ["Period", "Households (Equity)", "Households (Debt)", "Total (Mio USD)"]],
-        style_header={'backgroundColor': '#1e222d', 'color': '#c1c2c5', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#14171f', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
-    )
-
-    # Also include the daily SEIBRO Overseas Securities Settlement chart
-    seibro_chart = update_outbound_flows(n_clicks)
-
-    return html.Div([
-        dbc.Row([
-            dbc.Col(dcc.Graph(figure=fig), lg=6),
-            dbc.Col([
-                html.H6("Household Overseas Investment Matrix", className="text-muted fw-bold mb-2"),
-                table,
-                dbc.Alert(
-                    "Deferred Demand Thesis: With retail domestic equity positions at marked-to-market recovery levels, retail USD demand is currently deferred rather than extinguished.",
-                    color="secondary",
-                    className="mt-3 py-2 small"
-                )
-            ], lg=6),
-        ], className="g-3 align-items-center mb-4"),
-        html.Hr(className="border-secondary my-3"),
-        html.H6("Daily SEIBRO Overseas Securities Settlement (Outbound Equities & Bonds)", className="text-muted fw-bold mb-2"),
-        seibro_chart,
-    ])
-
-
-@app.callback(
-    Output("fwd-hedge-matrix-container", "children"),
-    Input("kr-refresh-btn", "n_clicks"),
-    prevent_initial_call=False,
-)
-def update_fwd_hedge_matrix(n_clicks):
-    force = _is_force_refresh(n_clicks)
-    holdings_df = load_kospi_foreign_holdings(force=force)
-    base_kospi = 2580.0
-    try:
-        from datetime import date, timedelta
-        from src.data import unified_dao
-        from src.data.access import AccessPolicy
-        res_k = unified_dao.market.history(
-            symbols=("KOSPI Index",),
-            start=date.today() - timedelta(days=30),
-            end=date.today(),
-            fields=("close_price",),
-            policy=AccessPolicy.BACKTEST,
+    if active_tab == "tab-capital-financial":
+        return build_capital_financial_tab(
+            bpm6_piv=slice_as_of(load_bop_bpm6_pivot(), as_of_dt),
+            nps_df=slice_as_of(load_nps_overseas_investment(), as_of_dt),
+            hh_df=slice_as_of(load_household_overseas_investment(), as_of_dt),
+            horizon=hz,
+            agg_mode=ag,
+            sign_mode=sg,
         )
-        df_k = getattr(res_k, "data", None)
-        if df_k is not None and not df_k.empty:
-            s_k = pd.to_numeric(df_k.iloc[:, 0], errors="coerce").dropna()
-            if not s_k.empty and 1000.0 <= float(s_k.iloc[-1]) <= 10000.0:
-                base_kospi = float(s_k.iloc[-1])
-    except Exception:
-        pass
-    base_holdings = 2172.0
 
-    if not holdings_df.empty:
-        latest = holdings_df.iloc[-1]
-        base_holdings = float(latest["foreign_holdings_tn_krw"])
+    if active_tab == "tab-live-nowcast":
+        krx_df, kdq_df, sei_df = _load_daily_proxies(as_of_dt)
+        usdkrw_m = slice_as_of(load_usdkrw_monthly(), as_of_dt)
+        bpm6_s = slice_as_of(load_bop_bpm6_pivot(), as_of_dt)
+        bop_cutoff = bpm6_s.index.max() if not bpm6_s.empty else None
+        live_fx = _fetch_live_market_tape(usdkrw_m=usdkrw_m)[1] if as_of_dt is None else None
+        usdkrw = _resolve_usdkrw_for_cutoff(usdkrw_m, as_of_dt, live_fx)
+        return build_live_nowcast_tab(
+            customs_flash_df=slice_as_of(load_customs_trade_flash(), as_of_dt),
+            krx_kospi_df=krx_df,
+            krx_kosdaq_df=kdq_df,
+            seibro_df=sei_df,
+            hh_bop_df=slice_as_of(load_household_overseas_investment(), as_of_dt),
+            fx_dep_df=slice_as_of(load_fx_deposits(), as_of_dt),
+            usdkrw_m=usdkrw_m,
+            usdkrw_spot=usdkrw,
+            segment_fn=segment_krx_foreign_flows,
+            horizon=hz,
+            bop_cutoff_date=bop_cutoff,
+            as_of=as_of_dt,
+        )
 
-    fwd_matrix = calculate_fwd_hedge_demand_matrix(base_kospi=base_kospi, base_foreign_holding_tn_krw=base_holdings)
+    if active_tab == "tab-hedging-iip":
+        usdkrw_m = slice_as_of(load_usdkrw_monthly(), as_of_dt)
+        live_fx, live_kospi = _fetch_live_market_tape(usdkrw_m=usdkrw_m)[1:] if as_of_dt is None else (None, None)
+        usdkrw = _resolve_usdkrw_for_cutoff(usdkrw_m, as_of_dt, live_fx)
+        return build_hedging_iip_tab(
+            reserves_df=slice_as_of(load_fx_reserves(), as_of_dt),
+            iip_df=slice_as_of(load_iip_quarterly(), as_of_dt),
+            holdings_df=slice_as_of(load_kospi_foreign_holdings(), as_of_dt),
+            base_kospi=live_kospi,
+            usdkrw_spot=usdkrw,
+            microstructure_node=update_microstructure(None),
+            horizon=hz,
+        )
 
-    # 1. Historical holdings table
-    hist_rows = []
-    for _, r in holdings_df.tail(8).iterrows():
-        hist_rows.append({
-            "Date": r["period"],
-            "Market Cap (tn KRW)": f"{r['market_cap_tn_krw']:,.0f}",
-            "Foreign Net Buy (tn KRW)": f"{r['foreign_net_buy_tn_krw']:+,.1f}",
-            "Foreign Holdings (tn KRW)": f"{r['foreign_holdings_tn_krw']:,.0f}",
-            "Holding Ratio": f"{r['holding_ratio_pct']:.2f}%",
-        })
-
-    hist_table = dash_table.DataTable(
-        data=hist_rows,
-        columns=[{"name": k, "id": k} for k in ["Date", "Market Cap (tn KRW)", "Foreign Net Buy (tn KRW)", "Foreign Holdings (tn KRW)", "Holding Ratio"]],
-        style_table={"overflowX": "auto"},
-        style_header={'backgroundColor': '#1e222d', 'color': '#c1c2c5', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#14171f', 'color': 'white', 'textAlign': 'center', 'padding': '6px'},
-    )
-
-    # 2. Scenario matrix table
-    scenario_rows = []
-    for _, r in fwd_matrix.iterrows():
-        scenario_rows.append({
-            "KOSPI Rally Scenario": r["scenario_label"],
-            "Target KOSPI Index": f"{r['target_kospi_index']:,.2f}",
-            "5% Hedge Ratio (tn KRW)": f"{r['fwd_demand_5pct_tn_krw']:.1f}",
-            "7.5% Hedge Ratio (tn KRW)": f"{r['fwd_demand_7_5pct_tn_krw']:.1f}",
-            "10% Hedge Ratio (tn KRW)": f"{r['fwd_demand_10pct_tn_krw']:.1f}",
-        })
-
-    scenario_table = dash_table.DataTable(
-        data=scenario_rows,
-        columns=[{"name": k, "id": k} for k in ["KOSPI Rally Scenario", "Target KOSPI Index", "5% Hedge Ratio (tn KRW)", "7.5% Hedge Ratio (tn KRW)", "10% Hedge Ratio (tn KRW)"]],
-        style_table={"overflowX": "auto"},
-        style_header={'backgroundColor': '#1e222d', 'color': '#ffd43b', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#14171f', 'color': 'white', 'textAlign': 'center', 'padding': '8px'},
-    )
-
-    # Also include the daily KRX Foreign Net Buy/Sell bar chart
-    krx_chart = update_krx_flows(n_clicks)
-
-    return html.Div([
-        dbc.Alert(
-            f"Scenario Anchor — Base KOSPI Spot: {base_kospi:,.2f} | Foreign Holdings: {base_holdings:,.1f} tn KRW (Latest: {holdings_df['period'].iloc[-1] if not holdings_df.empty else 'N/A'})",
-            color="info",
-            className="py-2 mb-3 small",
+    # Default: Tab 1 — BoP Overview & Identity (+ PIT Availability & Flow Trend Panel)
+    pit_datasets = _load_pit_datasets(as_of_dt)
+    usdkrw_m = pit_datasets["usdkrw_m"]
+    live_fx = _fetch_live_market_tape(usdkrw_m=usdkrw_m)[1] if as_of_dt is None else None
+    usdkrw = _resolve_usdkrw_for_cutoff(usdkrw_m, as_of_dt, live_fx)
+    return html.Div(
+        id="bop-summary-container",
+        children=build_overview_tab(
+            bpm6_piv=pit_datasets["bpm6"],
+            usdkrw_m=usdkrw_m,
+            horizon=hz,
+            agg_mode=ag,
+            sign_mode=sg,
+            exporter_conv=conv_v,
+            nps_swap=nps_v,
+            res_hedge=res_v,
+            fgn_hedge=fgn_v,
+            pit_datasets=pit_datasets,
+            as_of=as_of_dt,
+            usdkrw_spot=usdkrw,
         ),
-        dbc.Row([
-            dbc.Col([
-                html.H6("KOSPI Foreign Ownership History (tn KRW)", className="text-muted fw-bold mb-2"),
-                hist_table,
-            ], lg=12, className="mb-3"),
-            dbc.Col([
-                html.H6("Dynamic Forward Hedge USD Demand Matrix (Scenario Grid)", className="text-warning fw-bold mb-2"),
-                scenario_table,
-                dbc.Alert(
-                    "Tail Risk Insight: A sharp KOSPI rally rebuilds foreign investors' KRW equity exposure, triggering forward/NDF hedging demand that caps KRW upside.",
-                    color="warning",
-                    className="mt-3 py-2 small"
-                )
-            ], lg=12),
-        ], className="g-3 mb-4"),
-        html.Hr(className="border-secondary my-3"),
-        html.H6("Daily KRX Foreign Net Inbound Cash Equity & Futures Flows", className="text-muted fw-bold mb-2"),
-        krx_chart,
-    ])
+    )
 
+
+# ---------------------------------------------------------------------------
+# Backward-Compatible Helpers (Preserves Pytest & External Call Contracts)
+# ---------------------------------------------------------------------------
 
 def _compute_etf_convexity_rebalance_bn(aum_bn: float, leverage: float, move_pct: float = 1.0) -> float:
     """Leveraged/Inverse ETF end-of-day dealer rebalance for a +1% index move: AUM * L * (L - 1) * dS/S."""
     return round(float(aum_bn) * float(leverage) * (float(leverage) - 1.0) * (float(move_pct) / 100.0), 1)
 
 
-@app.callback(
-    Output("microstructure-container", "children"),
-    Input("kr-refresh-btn", "n_clicks"),
-    prevent_initial_call=False,
-)
-def update_microstructure(n_clicks):
+def update_microstructure(n_clicks: Any = None):
     etf_universe = [
         ("KODEX 200 Futures Leverage", "122630 KS", 2450.0, 2.0),
         ("KODEX 200 Futures Inverse 2X", "252670 KS", 1820.0, -2.0),
@@ -893,36 +859,31 @@ def update_microstructure(n_clicks):
         etf_table_data.append({
             "ETF Name": name,
             "Ticker": ticker,
-            "AUM (KRW Bn)": aum,
+            "AUM (KRW Bn)": f"{aum:,.0f}",
             "Multiplier": f"{lev:+.1f}x",
             "Rebalance / +1% KOSPI Move": f"{reb_bn:+.1f} Bn KRW ({side})",
-            "Formula": "AUM × L × (L - 1) × +1%",
+            "Formula": "AUM × L × (L − 1) × +1%",
             "Status": "Governed Active",
         })
-    df_etf = pd.DataFrame(etf_table_data)
-    table = dash_table.DataTable(
-        data=df_etf.to_dict('records'),
-        columns=[{"name": i, "id": i} for i in df_etf.columns],
-        style_table={"overflowX": "auto"},
-        style_header={'backgroundColor': '#1e222d', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#14171f', 'color': 'white', 'textAlign': 'left', 'padding': '8px'}
+    table = _styled_table(
+        etf_table_data,
+        [{"name": k, "id": k} for k in etf_table_data[0].keys()],
+        left_cols=["ETF Name", "Ticker", "Formula", "Status"],
     )
-
     retail_margin_chart = update_retail_flows(n_clicks)
-
     return html.Div([
-        dbc.Alert("⚡ Leveraged (+2x) & Inverse (-2x) ETFs exhibit positive convexity in EOD dealer rebalancing: Rebalance = AUM × L × (L − 1) × ΔS/S (both buy futures on rallies).", color="info", className="mb-3"),
-        html.H6("Leveraged & Inverse ETF Dealer Hedging Matrix", className="text-muted fw-bold mb-2"),
+        dbc.Alert(
+            "Leveraged (+2x) & Inverse (−2x) ETFs exhibit positive convexity in EOD dealer rebalancing: Rebalance = AUM × L × (L − 1) × ΔS/S (both buy futures on rallies).",
+            color="info",
+            className="py-2 mb-3 small",
+        ),
+        html.Small("Leveraged & Inverse ETF Dealer Hedging Matrix", className="text-muted fw-bold d-block mb-1"),
         table,
         html.Hr(className="border-secondary my-3"),
-        html.H6("Domestic Retail Investor Margin Balance (KOFIA 신용공여 잔고)", className="text-muted fw-bold mb-2"),
+        html.Small("Domestic Retail Investor Margin Balance (KOFIA 신용융자 잔고)", className="text-muted fw-bold d-block mb-1"),
         retail_margin_chart,
     ])
 
-
-# ---------------------------------------------------------------------------
-# Backward-Compatible Legacy Callbacks & Helpers (Preserves Test Contracts)
-# ---------------------------------------------------------------------------
 
 def _prepare_retail_frame(frame: pd.DataFrame) -> pd.DataFrame:
     if frame.empty:
@@ -933,14 +894,17 @@ def _prepare_retail_frame(frame: pd.DataFrame) -> pd.DataFrame:
     if date_column is None or value_column is None:
         return pd.DataFrame()
     result["trade_date"] = pd.to_datetime(result[date_column], errors="coerce")
-    result["retail_value"] = pd.to_numeric(
-        result[value_column].astype(str).str.replace(",", "", regex=False),
-        errors="coerce",
-    )
+    vals = pd.to_numeric(result[value_column].astype(str).str.replace(",", "", regex=False), errors="coerce")
+    max_abs = float(vals.abs().max()) if vals.notna().any() else 0.0
+    if max_abs > 1e11:
+        vals = vals / 1_000_000_000.0
+    elif max_abs > 1e6:
+        vals = vals / 1_000.0
+    result["retail_value"] = vals
     return result.dropna(subset=["trade_date", "retail_value"]).sort_values("trade_date")
 
 
-def _latest_market_value(frame: pd.DataFrame, symbol: str):
+def _latest_market_value(frame: pd.DataFrame, symbol: str) -> Tuple[Optional[float], Optional[float]]:
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         return None, None
     values = None
@@ -962,29 +926,17 @@ def _latest_market_value(frame: pd.DataFrame, symbol: str):
                 break
     if values is None:
         return None, None
-    values = pd.to_numeric(values, errors="coerce").dropna()
-    if values.empty:
+    s = pd.to_numeric(values, errors="coerce").dropna()
+    if s.empty:
         return None, None
-    latest = float(values.iloc[-1])
-    previous = float(values.iloc[-2]) if len(values) > 1 else None
+    # Deduplicate same-date rows so 1D delta is always a true day-over-day move
+    try:
+        s = s.groupby(pd.to_datetime(s.index).normalize()).last().sort_index()
+    except Exception:
+        pass
+    latest = float(s.iloc[-1])
+    previous = float(s.iloc[-2]) if len(s) > 1 else None
     return latest, (latest - previous if previous is not None else None)
-
-
-def _snapshot_card(label: str, value: float | None, delta: float | None, kind: str):
-    if value is None:
-        return dbc.Card(dbc.CardBody([
-            html.Small(label, className="text-muted"),
-            html.H4("N/A"),
-            html.Span("No governed data available", className="text-warning"),
-        ]))
-    suffix = "%" if kind == "rate" else ""
-    delta_text = "Change unavailable" if delta is None else f"Δ {delta:+,.2f}{suffix}"
-    delta_class = "text-success" if delta is None or delta >= 0 else "text-danger"
-    return dbc.Card(dbc.CardBody([
-        html.Small(label, className="text-muted"),
-        html.H4(f"{value:,.2f}{suffix}"),
-        html.Span(delta_text, className=delta_class),
-    ]))
 
 
 MARKET_SNAPSHOT_SERIES = (
@@ -997,169 +949,79 @@ MARKET_SNAPSHOT_SERIES = (
 
 
 def _load_market_snapshot(force_refresh: bool = False) -> list:
-    end_dt = date.today()
-    start_dt = end_dt - timedelta(days=90)
-    cards = []
-    symbols = tuple(s[0] for s in MARKET_SNAPSHOT_SERIES)
-    df_all = pd.DataFrame()
-    try:
-        active_dao = globals().get("dao", unified_dao)
-        result = active_dao.market.history(
-            symbols=symbols,
-            start=start_dt,
-            end=end_dt,
-            fields=("close_price",),
-        )
-        df_all = _safe_data(result)
-    except Exception as exc:
-        logger.info("Market snapshot batch query failed: %s", exc)
-
-    summary_rows = []
-    for symbol, label, kind in MARKET_SNAPSHOT_SERIES:
-        value, delta = _latest_market_value(df_all, symbol)
-        cards.append(dbc.Col(_snapshot_card(label, value, delta, kind), xs=12, sm=6, lg=2))
-        suffix = "%" if kind == "rate" else ""
-        summary_rows.append({
-            "Asset": label,
-            "Symbol": symbol,
-            "Latest Value": f"{value:,.2f}{suffix}" if value is not None else "N/A",
-            "1D Net Change": f"{delta:+,.2f}{suffix}" if delta is not None else "N/A",
-            "Asset Class": "Equity Index" if kind == "index" else ("FX Spot/NDF" if kind == "fx" else "Sovereign Yield"),
-            "Status": "Active" if value is not None else "Unavailable"
-        })
-
-    summary_table = dash_table.DataTable(
-        data=summary_rows,
-        columns=[{"name": k, "id": k} for k in ["Asset", "Symbol", "Latest Value", "1D Net Change", "Asset Class", "Status"]],
-        style_header={'backgroundColor': '#222222', 'color': 'white', 'fontWeight': 'bold'},
-        style_cell={'backgroundColor': '#111111', 'color': 'white', 'textAlign': 'left', 'padding': '6px'},
-    )
-
+    quotes, _, _ = _fetch_live_market_tape()
     return [
-        dbc.Row(cards, className="g-2 mb-3"),
-        html.H6("Market Snapshot Term & Price Grid", className="mt-3 mb-2"),
-        summary_table,
+        html.Div(
+            f"{q['label']}: {q['value']:,.2f}{q['suffix']}" if q["value"] is not None else f"{q['label']}: N/A"
+        )
+        for q in quotes
     ]
 
 
-def update_retail_flows(n_clicks):
+def update_retail_flows(n_clicks: Any = None):
     end_dt = date.today()
-    start_dt = end_dt - timedelta(days=60)
+    start_dt = end_dt - timedelta(days=365)
     try:
-        ret = _load_retail_frame(start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d'))
-        if isinstance(ret, tuple) and len(ret) >= 2:
-            raw, source = ret[0], ret[1]
-        else:
-            raw, source = ret, "live source unavailable"
+        ret = _load_retail_frame(start_dt.strftime("%Y-%m-%d"), end_dt.strftime("%Y-%m-%d"))
+        raw, source = (ret[0], ret[1]) if (isinstance(ret, tuple) and len(ret) >= 2) else (ret, "live source unavailable")
         frame = _prepare_retail_frame(raw)
         if frame.empty:
-            return dbc.Alert(f'Retail positioning unavailable: {source}.', color='warning')
-
-        fig = go.Figure(go.Scatter(
-            x=frame["trade_date"],
-            y=frame["retail_value"],
-            mode="lines+markers",
-            name="Retail positioning",
-        ))
-        fig.update_layout(
-            title=f"Retail Positioning ({source})",
-            yaxis_title="Margin Balance (KRW Bn)",
-            template="plotly_dark",
+            return dbc.Alert(f"Retail positioning unavailable: {source}.", color="warning")
+        fig = go.Figure(
+            go.Scatter(
+                x=frame["trade_date"],
+                y=frame["retail_value"],
+                mode="lines+markers",
+                name="Credit Margin Balance",
+                line=dict(color="#4dabf7", width=2.4),
+                hovertemplate="%{x|%Y-%m-%d}<br>Margin Balance: %{y:,.1f} Bn KRW<extra></extra>",
+            )
         )
-        return dcc.Graph(figure=fig)
+        _dark_layout(fig, f"Retail Margin Balance ({source})", yaxis_title="Margin Balance (KRW Bn)", height=310, legend_h=False, top_margin=48)
+        return dcc.Graph(figure=fig, config={"displayModeBar": False})
     except Exception as exc:
         logger.exception("Failed to fetch retail flows: %s", exc)
         return dbc.Alert("Retail positioning unavailable: live provider request failed.", color="warning")
 
 
-def update_krx_flows(n_clicks):
+def update_krx_flows(n_clicks: Any = None):
     end_dt = date.today()
     start_dt = end_dt - timedelta(days=90)
     try:
-        raw_krx = _load_krx_flow_frame(start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d'))
+        raw_krx = _load_krx_flow_frame(start_dt.strftime("%Y-%m-%d"), end_dt.strftime("%Y-%m-%d"))
         if isinstance(raw_krx, tuple):
             raw_krx = raw_krx[0]
         if raw_krx.empty:
             return dcc.Graph(figure=go.Figure())
         krx_df = prepare_krx_flow_frame(raw_krx)
-        krx_df = krx_df[pd.to_datetime(krx_df['trade_date']) <= pd.Timestamp(end_dt)].copy()
+        krx_df = krx_df[pd.to_datetime(krx_df["trade_date"]) <= pd.Timestamp(end_dt)].copy()
         if krx_df.empty:
             return dcc.Graph(figure=go.Figure())
-
-        # Segment foreign net buy into active hedge funds (fast money) vs passive index trackers
-        flow_series = pd.Series(krx_df['flow_krw_bn'].values, index=krx_df['trade_date'])
-        segmented = segment_krx_foreign_flows(flow_series)
-        fast_money = segmented["Fast Money (Active Hedge Funds)"].values
-        passive = segmented["Passive Index Trackers (ETFs)"].values
-
-        colors = ['green' if value > 0 else 'red' for value in krx_df['flow_krw_bn']]
+        segmented = segment_krx_foreign_flows(pd.Series(krx_df["flow_krw_bn"].values, index=krx_df["trade_date"]))
         fig = go.Figure()
-        fig.add_trace(go.Bar(
-            x=krx_df['trade_date'],
-            y=krx_df['flow_krw_bn'],
-            customdata=krx_df[['flow_krw']].to_numpy(),
-            name='Total Foreign Net Flow',
-            marker_color=colors,
-            opacity=0.5,
-            hovertemplate=(
-                '%{x|%Y-%m-%d}<br>Total Net Flow: %{y:,.1f} bn KRW'
-                '<br>(%{customdata[0]:,.0f} KRW)<extra></extra>'
-            ),
-        ))
-        fig.add_trace(go.Scatter(
-            x=krx_df['trade_date'],
-            y=passive,
-            mode='lines',
-            name='Passive Index Trackers (ETFs)',
-            line=dict(color='#00e5ff', width=2.5),
-            hovertemplate='%{x|%Y-%m-%d}<br>Passive ETF Trend: %{y:,.1f} bn KRW<extra></extra>',
-        ))
-        fig.add_trace(go.Scatter(
-            x=krx_df['trade_date'],
-            y=fast_money,
-            mode='lines+markers',
-            name='Fast Money (Active Hedge Funds)',
-            line=dict(color='#e040fb', width=1.5, dash='dot'),
-            marker=dict(size=4, color='#e040fb'),
-            hovertemplate='%{x|%Y-%m-%d}<br>Fast Money (Active HF): %{y:,.1f} bn KRW<extra></extra>',
-        ))
-        fig.update_layout(
-            title="KRX Foreign Net Buy/Sell — Active vs Passive Segmentation",
-            yaxis_title='Foreign net flow (KRW bn)',
-            template='plotly_dark',
-            plot_bgcolor='rgba(0,0,0,0)',
-            paper_bgcolor='rgba(0,0,0,0)',
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-            margin=dict(l=40, r=40, t=75, b=40),
-        )
-        return dcc.Graph(figure=fig)
-    except Exception as e:
-        logger.error(f'Failed to fetch KRX flows from DAO: {e}')
-        return dbc.Alert(f"Error loading KRX flows: {e}", color="warning")
+        fig.add_trace(go.Bar(x=krx_df["trade_date"], y=krx_df["flow_krw_bn"], name="Total Foreign Net", marker_color=["#20c997" if v > 0 else "#fa5252" for v in krx_df["flow_krw_bn"]], opacity=0.55))
+        fig.add_trace(go.Scatter(x=krx_df["trade_date"], y=segmented["Passive Index Trackers (ETFs)"].values, mode="lines", name="Passive ETFs (30D)", line=dict(color="#22d3ee", width=2.4)))
+        fig.add_trace(go.Scatter(x=krx_df["trade_date"], y=segmented["Fast Money (Active Hedge Funds)"].values, mode="lines+markers", name="Fast Money (HF)", line=dict(color="#b197fc", width=1.4, dash="dot"), marker=dict(size=3)))
+        _dark_layout(fig, "KOSPI Foreign Net Buy/Sell — BOK ECOS 802Y001/0030000", yaxis_title="KRW Bn", height=350, legend_h=True)
+        return dcc.Graph(figure=fig, config={"displayModeBar": False})
+    except Exception as exc:
+        logger.error("Failed to fetch KRX flows: %s", exc)
+        return dbc.Alert(f"Error loading KRX flows: {exc}", color="warning")
 
 
-def update_outbound_flows(n_clicks):
+def update_outbound_flows(n_clicks: Any = None):
     end_dt = date.today()
     start_dt = end_dt - timedelta(days=60)
     try:
-        raw_seibro = _load_seibro_flow_frame(start_dt.strftime('%Y-%m-%d'), end_dt.strftime('%Y-%m-%d'))
+        raw_seibro = _load_seibro_flow_frame(start_dt.strftime("%Y-%m-%d"), end_dt.strftime("%Y-%m-%d"))
         if isinstance(raw_seibro, tuple):
             raw_seibro = raw_seibro[0]
         frame = prepare_seibro_flow_frame(raw_seibro)
         if frame.empty:
-            return dbc.Alert('SEIBRO outbound flow data unavailable.', color='warning')
-        fig = go.Figure(go.Bar(
-            x=frame['trade_date'],
-            y=frame['outbound_net_flow'],
-            name='Net outbound flow',
-        ))
-        fig.update_layout(
-            title="SEIBRO Overseas Securities Settlement",
-            yaxis_title='Net outbound flow (buy - sell; API units)',
-            template='plotly_dark',
-        )
-        return dcc.Graph(figure=fig)
+            return dbc.Alert("SEIBRO outbound flow data unavailable.", color="warning")
+        fig = go.Figure(go.Bar(x=frame["trade_date"], y=frame["outbound_net_flow"], name="Net outbound flow", marker_color="#4dabf7"))
+        _dark_layout(fig, "KSD SEIBRO Overseas Securities Settlement (Daily Net Buy − Sell)", yaxis_title="Mio USD", height=320, legend_h=False, top_margin=48)
+        return dcc.Graph(figure=fig, config={"displayModeBar": False})
     except Exception as exc:
-        logger.exception('Failed to fetch SEIBRO outbound flows: %s', exc)
-        return dbc.Alert('SEIBRO outbound flow data unavailable.', color='warning')
-
+        logger.exception("Failed to fetch SEIBRO outbound flows: %s", exc)
+        return dbc.Alert("SEIBRO outbound flow data unavailable.", color="warning")

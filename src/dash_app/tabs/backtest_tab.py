@@ -901,6 +901,7 @@ _build_strategy = create_strategy_with_adapters if HAS_BACKTEST else None
 
 _single_portfolio_backtest_layout = html.Div([
     dcc.Store(id='bt-store-state', storage_type='session'),
+    dcc.Store(id='bt-last-cmd-id', storage_type='memory', data=None),
     dcc.Store(id='bt-comparison-basket', storage_type='session', data=[]),
     dcc.Store(id='bt-tearsheet-store', storage_type='session'),
     dcc.Store(id='pb-trades-store', storage_type='session', data=DEFAULT_PB_TRADES),
@@ -1096,16 +1097,108 @@ def _build_backtest_layout():
     ])
 
 
+from src.dash_app.components.strategy_matrix_panel import render_strategy_matrix_panel as _render_strategy_matrix_panel
+
+
+@app.callback(
+    Output("bt-main-tabs", "active_tab"),
+    Input("copilot-page-command", "data"),
+    Input("url", "pathname"),
+)
+def apply_backtest_tab_command(command, pathname):
+    """Switch /backtest sub-tab when a typed Copilot page command targets /backtest."""
+    norm_path = str(pathname or "").strip().rstrip("/") or "/"
+    if norm_path != "/backtest" or not isinstance(command, dict):
+        return dash.no_update
+    if command.get("target_route") != "/backtest":
+        return dash.no_update
+    subtab = command.get("subtab")
+    if subtab in {"bt-tab-single", "bt-tab-matrix", "bt-tab-robustness"}:
+        return subtab
+    return dash.no_update
+
+
 @app.callback(
     Output("bt-matrix-lazy-host", "children"),
     Input("bt-main-tabs", "active_tab"),
     State("bt-matrix-lazy-host", "children"),
+    State("copilot-page-command", "data"),
 )
-def _lazy_mount_strategy_matrix(active_tab, existing_children):
+def _lazy_mount_strategy_matrix(active_tab, existing_children, page_command=None):
     if active_tab != "bt-tab-matrix" or existing_children:
         return dash.no_update
-    from src.dash_app.components.strategy_matrix_panel import render_strategy_matrix_panel
-    return render_strategy_matrix_panel()
+    return _render_strategy_matrix_panel(initial_command=page_command)
+
+
+@app.callback(
+    [
+        Output('bt-symbol', 'value', allow_duplicate=True),
+        Output('bt-start', 'value'),
+        Output('bt-end', 'value'),
+        Output('bt-strategy', 'value', allow_duplicate=True),
+        Output('bt-mode', 'value', allow_duplicate=True),
+        Output('bt-capital', 'value'),
+        Output('bt-comm', 'value'),
+        Output('bt-roll-mode', 'value'),
+        Output('bt-roll-value', 'value'),
+        Output('bt-run-btn', 'n_clicks'),
+        Output('bt-last-cmd-id', 'data'),
+    ],
+    [Input('copilot-page-command', 'data'), Input('url', 'pathname')],
+    [State('bt-last-cmd-id', 'data'), State('bt-run-btn', 'n_clicks')],
+    prevent_initial_call="initial_duplicate",
+)
+def apply_single_backtest_command(command, pathname, last_cmd_id, current_clicks):
+    """Hydrate Single Strategy /backtest controls from a typed Copilot command and optionally auto-run."""
+    norm_path = str(pathname or "").strip().rstrip("/") or "/"
+    if (
+        norm_path != "/backtest"
+        or not isinstance(command, dict)
+        or command.get("target_route") != "/backtest"
+        or command.get("subtab") != "bt-tab-single"
+    ):
+        return (dash.no_update,) * 11
+    cmd_id = command.get("command_id")
+    if cmd_id and cmd_id == last_cmd_id:
+        return (dash.no_update,) * 11
+
+    p = command.get("params") if isinstance(command.get("params"), dict) else {}
+    next_clicks = (int(current_clicks or 0) + 1) if command.get("auto_run", True) else dash.no_update
+    return (
+        p.get("symbol") if p.get("symbol") is not None else dash.no_update,
+        p.get("start_date") if p.get("start_date") is not None else dash.no_update,
+        p.get("end_date") if p.get("end_date") is not None else dash.no_update,
+        p.get("strategy") if p.get("strategy") is not None else dash.no_update,
+        p.get("mode") if p.get("mode") is not None else dash.no_update,
+        p.get("initial_capital") if p.get("initial_capital") is not None else dash.no_update,
+        p.get("commission_bps") if p.get("commission_bps") is not None else dash.no_update,
+        p.get("roll_mode") if p.get("roll_mode") is not None else dash.no_update,
+        p.get("roll_value_bps") if "roll_value_bps" in p else dash.no_update,
+        next_clicks,
+        cmd_id,
+    )
+
+
+@app.callback(
+    Output("copilot-page-context", "data", allow_duplicate=True),
+    Input("bt-tearsheet-store", "data"),
+    [State("bt-symbol", "value"), State("bt-strategy", "value"), State("bt-start", "value"), State("bt-end", "value")],
+    prevent_initial_call=True,
+)
+def _publish_single_backtest_context(tearsheet, symbol, strategy, start_d, end_d):
+    """Publish a compact read-only snapshot of the latest Single Backtest result to Copilot context."""
+    if not isinstance(tearsheet, dict):
+        return dash.no_update
+    metrics = tearsheet.get("metrics") if isinstance(tearsheet.get("metrics"), dict) else {}
+    sharpe = metrics.get("sharpe_ratio")
+    tot_ret = metrics.get("total_return")
+    summary = f"{strategy} on {symbol} ({start_d} to {end_d}) Sharpe={sharpe} TotalRet={tot_ret}"
+    return {
+        "route": "/backtest",
+        "subtab": "bt-tab-single",
+        "summary": summary,
+        "params": {"symbol": symbol, "strategy": strategy, "start_date": start_d, "end_date": end_d},
+    }
 
 layout = _build_backtest_layout()
 
@@ -1141,11 +1234,20 @@ def toggle_backtest_manual_roll_value(mode):
 @app.callback(
     Output('bt-dynamic-params', 'children'),
     Input('bt-strategy', 'value'),
-    Input('url', 'search')
+    Input('url', 'search'),
+    State('copilot-page-command', 'data'),
 )
-def render_params(strategy, search=None):
+def render_params(strategy, search=None, page_command=None):
     prefill = parse_backtest_prefill(search)
-    prefill_params = prefill.get('params', {}) if prefill.get('strategy') in {strategy, ''} else {}
+    prefill_params = dict(prefill.get('params', {})) if prefill.get('strategy') in {strategy, ''} else {}
+    if (
+        isinstance(page_command, dict)
+        and page_command.get("target_route") == "/backtest"
+        and page_command.get("subtab") == "bt-tab-single"
+    ):
+        cmd_p = page_command.get("params") or {}
+        if cmd_p.get("strategy") in {strategy, "", None} and isinstance(cmd_p.get("strategy_params"), dict):
+            prefill_params.update(cmd_p["strategy_params"])
 
     def param_value(name, default, display_scale=1.0):
         value = prefill_params.get(name, default)
@@ -1886,6 +1988,11 @@ _TEMPLATE_TO_STRATEGY = {
 }
 
 
+@app.callback(
+    Output('bt-strategy', 'value', allow_duplicate=True),
+    Input('bt-template', 'value'),
+    prevent_initial_call=True,
+)
 def update_strategy_from_template(template_key):
     """Map institutional baseline template selection to canonical strategy key."""
     if not template_key:
