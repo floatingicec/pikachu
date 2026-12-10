@@ -28,7 +28,7 @@ from src.pricing.rates.fixing_predictor.types import BenchmarkId
 
 def test_corrected_bloomberg_tickers():
     assert BBG_TICKER_MAP[BenchmarkId.THOR_ON]["fixing"] == "TTHORON Index"
-    assert BBG_TICKER_MAP[BenchmarkId.THOR_ON]["policy"] == "THRP1DAY Index"
+    assert BBG_TICKER_MAP[BenchmarkId.THOR_ON]["policy"] == "BTRR1DAY Index"
     assert BBG_TICKER_MAP[BenchmarkId.SORA_ON]["fixing"] == "SIBCSORA Index"
     assert BBG_TICKER_MAP[BenchmarkId.HIBOR_ON]["fwd_on"] == "HKDON Curncy"
     assert BBG_TICKER_MAP[BenchmarkId.HIBOR_1M]["fixing"] == "HIHD01M Index"

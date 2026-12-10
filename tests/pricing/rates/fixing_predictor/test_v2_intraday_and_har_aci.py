@@ -61,7 +61,7 @@ def test_intraday_bdbars_fallback_when_bdp_misses():
     bars_map = {
         "USDHKD Curncy": pd.DataFrame({"close": [7.80, 7.80, 7.80]}, index=bar_idx),
         "HKD1M Curncy": pd.DataFrame({"close": [-40.0, -35.0, -30.0]}, index=bar_idx),
-        "HDSOAA Curncy": pd.DataFrame({"close": [4.10, 4.12, 4.15]}, index=bar_idx),
+        "HDSOA Curncy": pd.DataFrame({"close": [4.10, 4.12, 4.15]}, index=bar_idx),
     }
 
     def _fake_bdbars(ticker, date1, date2, barsize=5, timezone="Asia/Singapore"):
@@ -153,7 +153,7 @@ def test_predictor_include_intraday_live_updates_stage3_and_notes(tmp_path, rate
 
     mock_bdp = pd.DataFrame(
         {"PX_LAST": [7.80, 120.0, float(panel["ois_1m"].iloc[-2]) + 0.25]},
-        index=["USDHKD Curncy", "HKD1M Curncy", "HDSOAA Curncy"],
+        index=["USDHKD Curncy", "HKD1M Curncy", "HDSOA Curncy"],
     )
     with patch.object(dao, "_read_canonical_sql", return_value=None), \
          patch("src.pricing.rates.fixing_predictor.intraday.bbg_healthcheck", return_value={"available": True}), \

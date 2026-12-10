@@ -43,7 +43,7 @@ INTRADAY_TICKER_MAP: Dict[BenchmarkId, Dict[str, Any]] = {
     BenchmarkId.HIBOR_1M: {
         "spot": "USDHKD Curncy",
         "fwd": "HKD1M Curncy",
-        "ois": "HDSOAA Curncy",
+        "ois": "HDSOA Curncy",
         "ois_tenor": "1M",
         "tenor_days": 30,
     },
@@ -57,7 +57,7 @@ INTRADAY_TICKER_MAP: Dict[BenchmarkId, Dict[str, Any]] = {
     BenchmarkId.THOR_ON: {
         "spot": "USDTHB Curncy",
         "fwd": "THBON Curncy",
-        "ois": "THBOS1Z Curncy",
+        "ois": "TBSWI1Z Curncy",
         "ois_tenor": "1W",
         "tenor_days": 1,
     },

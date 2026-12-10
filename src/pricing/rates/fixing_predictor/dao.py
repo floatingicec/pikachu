@@ -74,7 +74,7 @@ BBG_TICKER_MAP: Dict[BenchmarkId, Dict[str, str]] = {
     },
     BenchmarkId.THOR_ON: {
         "fixing": "TTHORON Index",
-        "policy": "THRP1DAY Index",
+        "policy": "BTRR1DAY Index",
         "sofr": "SOFRRATE Index",
         "spot": "USDTHB Curncy",
         "fwd_on": "THBON Curncy",
