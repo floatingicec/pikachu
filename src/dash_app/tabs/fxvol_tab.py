@@ -503,7 +503,9 @@ def compute_vol_mon(n_clicks, tenor, pairs, lookback, chart_pair, ev_show, ev_ty
         df = FxVolEngine.build_mon_dataframe(imp_df, hist_df, pairs, tenor)
         if df.empty:
             return dbc.Alert('Insufficient data for monitor table.', color='warning')
-        df['Z_val'] = df['252d Z-score'].fillna(df['70d Z-score'])
+        df['Z_val'] = pd.to_numeric(df['252d Z-score'], errors='coerce').fillna(
+            pd.to_numeric(df['70d Z-score'], errors='coerce')
+        )
         display_df = pd.DataFrame()
         display_df['Pair'] = df['Pair']
         display_df[f'Implied V{tenor}M'] = df[f'Implied V{tenor}M'].apply(lambda x: f'{x:.2f}%' if pd.notnull(x) else 'N/A')

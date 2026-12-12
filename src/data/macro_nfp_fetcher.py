@@ -213,7 +213,7 @@ def _save_series_cache(series: pd.Series, path: Path) -> None:
         logger.warning("Failed to write cache at %s: %s", path, exc)
 
 
-def _download_fred_csv(series_id: str, timeout_sec: int = 5) -> pd.Series:
+def _download_fred_csv(series_id: str, timeout_sec: int = 20) -> pd.Series:
     """Download genuine historical series directly from FRED CSV endpoint."""
     url = f"{FRED_CSV_BASE_URL}{series_id}"
     headers = {"User-Agent": "curl/8.4.0", "Accept": "*/*", "Connection": "close"}
@@ -245,7 +245,7 @@ def fetch_fred_series(series_id: str, use_cache: bool = True) -> pd.Series:
         if cached is not None and len(cached) > 0:
             return cached
 
-    series = _download_fred_csv(series_id, timeout_sec=5)
+    series = _download_fred_csv(series_id, timeout_sec=20)
     if not series.empty:
         _save_series_cache(series, cache_path)
         return series

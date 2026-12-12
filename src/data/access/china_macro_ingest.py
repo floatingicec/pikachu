@@ -26,7 +26,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from .providers.wind import run_serialized_wind_operation
-from .storage.mariadb import notify_publish_listeners
+from .storage.mariadb import _sqlite_bind_params, notify_publish_listeners
 from .storage.raw_parquet import frame_content_hash
 from .types import DataStatus, RefreshJobResult
 from .units import detect_unit_shift, infer_raw_unit
@@ -781,6 +781,22 @@ def _record_dataset_version(
     content_hash: str,
 ) -> None:
     try:
+        dialect = getattr(getattr(conn, "dialect", None), "name", "")
+        params: dict[str, object] = {
+            "version_id": version_id,
+            "dataset_id": dataset_id,
+            "contract_version": 1,
+            "source": source,
+            "provider_timestamp": available_at.replace(tzinfo=None),
+            "available_at": available_at.replace(tzinfo=None),
+            "ingested_at": ingested_at.replace(tzinfo=None),
+            "quality_status": quality_status.value,
+            "coverage": round(float(coverage), 6),
+            "raw_uri": raw_uri,
+            "content_hash": content_hash,
+        }
+        if dialect == "sqlite":
+            params = _sqlite_bind_params(params)
         conn.execute(
             text(
                 """
@@ -794,19 +810,7 @@ def _record_dataset_version(
                      :quality_status, :coverage, :raw_uri, :content_hash, 1)
                 """
             ),
-            {
-                "version_id": version_id,
-                "dataset_id": dataset_id,
-                "contract_version": 1,
-                "source": source,
-                "provider_timestamp": available_at.replace(tzinfo=None),
-                "available_at": available_at.replace(tzinfo=None),
-                "ingested_at": ingested_at.replace(tzinfo=None),
-                "quality_status": quality_status.value,
-                "coverage": round(float(coverage), 6),
-                "raw_uri": raw_uri,
-                "content_hash": content_hash,
-            },
+            params,
         )
     except Exception as exc:
         logger.warning("dataset_versions insert skipped/failed for %s: %s", dataset_id, exc)
@@ -836,7 +840,10 @@ def _upsert_rows(
         sql = f"INSERT INTO {table} ({col_list}) VALUES ({val_list}) ON DUPLICATE KEY UPDATE {updates}"
     stmt = text(sql)
     for i in range(0, len(rows), batch_size):
-        conn.execute(stmt, rows[i:i + batch_size])
+        chunk = rows[i:i + batch_size]
+        if dialect == "sqlite":
+            chunk = [_sqlite_bind_params(r) for r in chunk]
+        conn.execute(stmt, chunk)
     return len(rows)
 
 

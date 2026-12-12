@@ -20,7 +20,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from src.backtest.matrix.data_loader import load_matrix_market_bundle
+from src.backtest.matrix.data_loader import (
+    _collect_candidate_symbols,
+    load_matrix_market_bundle,
+)
 from src.backtest.matrix.fx_option_runner import run_fx_option_matrix
 from src.backtest.matrix.fx_spot_runner import run_fx_spot_matrix
 from src.backtest.matrix.metrics_adapter import slice_detail_by_regime
@@ -246,6 +249,100 @@ def _recompute_cross_matrix_dsr(
     return n_trials
 
 
+def _latest_detail_date(result: MatrixRunResult) -> dt.date | None:
+    """Return the latest observation date present across cached strategy details."""
+    latest: dt.date | None = None
+    for detail in result.details.values():
+        if not detail.dates:
+            continue
+        raw = str(detail.dates[-1])[:10]
+        try:
+            parsed = dt.date.fromisoformat(raw)
+        except ValueError:
+            continue
+        if latest is None or parsed > latest:
+            latest = parsed
+    return latest
+
+
+def _has_new_market_data_since(
+    dao_client: Any,
+    config: MatrixConfig,
+    after_date: dt.date,
+) -> bool:
+    """Return True if canonical DB has any matrix-relevant bar in (after_date, config.end_date].
+
+    Fails closed (returns True -> force recompute) whenever canonical DB access is
+    unavailable or mocked, so explicit tests and live data updates never receive stale snapshots.
+    """
+    if not hasattr(dao_client, "canonical_connection"):
+        return True
+    symbols = _collect_candidate_symbols(config)
+    if not symbols:
+        return True
+    try:
+        from sqlalchemy import bindparam, text
+
+        with dao_client.canonical_connection() as conn:
+            dp_query = text(
+                "SELECT 1 FROM daily_prices "
+                "WHERE trade_date > :after_dt AND trade_date <= :end_dt "
+                "AND symbol IN :syms LIMIT 1"
+            ).bindparams(bindparam("syms", expanding=True))
+            if (
+                conn.execute(
+                    dp_query,
+                    {
+                        "after_dt": after_date,
+                        "end_dt": config.end_date,
+                        "syms": list(symbols),
+                    },
+                ).first()
+                is not None
+            ):
+                return True
+
+            if "FX Spot" in config.asset_classes or "FX Options" in config.asset_classes:
+                try:
+                    fwd_query = text(
+                        "SELECT 1 FROM fx_forwards "
+                        "WHERE quote_date > :after_dt AND quote_date <= :end_dt LIMIT 1"
+                    )
+                    if (
+                        conn.execute(
+                            fwd_query,
+                            {"after_dt": after_date, "end_dt": config.end_date},
+                        ).first()
+                        is not None
+                    ):
+                        return True
+                except Exception:
+                    pass
+        return False
+    except Exception as exc:
+        logger.debug("Matrix cache freshness probe failed closed (%s); re-running matrix", exc)
+        return True
+
+
+def _is_rollover_cache_equivalent(
+    cached: MatrixRunResult,
+    config: MatrixConfig,
+    dao_client: Any,
+) -> bool:
+    """Return True iff only end_date rolled forward and DB has no newer market observations."""
+    if not cached.rows or cached.data_status == "UNAVAILABLE":
+        return False
+    if config.end_date <= cached.config.end_date:
+        return False
+    if replace(cached.config, end_date=config.end_date) != config:
+        return False
+    data_horizon = _latest_detail_date(cached)
+    if data_horizon is None:
+        return False
+    after_date = min(cached.config.end_date, data_horizon)
+    return not _has_new_market_data_since(dao_client, config, after_date)
+
+
 def run_strategy_matrix(
     config: MatrixConfig,
     *,
@@ -259,6 +356,16 @@ def run_strategy_matrix(
         if cached is not None:
             if cached.config == config:
                 return cached
+            if _is_rollover_cache_equivalent(cached, config, dao_client):
+                logger.info(
+                    "Cache key %r end_date rolled (%s -> %s) with no newer market bars; reusing snapshot",
+                    cache_key,
+                    cached.config.end_date,
+                    config.end_date,
+                )
+                promoted = replace(cached, config=config)
+                save_matrix_snapshot(promoted, cache_key=cache_key)
+                return promoted
             logger.info("Cache key %r has mismatched config; re-running matrix", cache_key)
 
     bundle = load_matrix_market_bundle(config, dao_client=dao_client)

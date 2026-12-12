@@ -830,6 +830,169 @@ def detect_frame_unit_shifts(
     return findings
 
 
+def _is_ratio_outlier(val: float, baseline: float, ratio_threshold: float) -> bool:
+    if baseline <= 0.0 or val <= 0.0:
+        return False
+    return (val / baseline) > ratio_threshold or (baseline / val) > ratio_threshold
+
+
+def find_positive_unit_outlier_positions(
+    ordered_values: Sequence[float],
+    *,
+    ratio_threshold: float = 20.0,
+    min_obs: int = 5,
+    min_abs_baseline: float = 1.0,
+    max_outlier_fraction: float = 0.25,
+) -> set[int]:
+    """Identify minority (>ratio_threshold) unit-shift outliers in a positive time-ordered series."""
+    n = len(ordered_values)
+    if n < min_obs or any((not math.isfinite(v) or v <= 0.0) for v in ordered_values):
+        return set()
+
+    global_med = _median(ordered_values)
+    if global_med < min_abs_baseline:
+        return set()
+
+    cand_pos = [i for i, v in enumerate(ordered_values) if _is_ratio_outlier(v, global_med, ratio_threshold)]
+    if not cand_pos or len(cand_pos) > max(1, int(max_outlier_fraction * n)):
+        return set()
+
+    cand_set = set(cand_pos)
+    clean_vals = [v for i, v in enumerate(ordered_values) if i not in cand_set]
+    if len(clean_vals) < max(3, min_obs - len(cand_pos)):
+        return set()
+
+    clean_med = _median(clean_vals)
+    if clean_med < min_abs_baseline:
+        return set()
+
+    quarantined: set[int] = set()
+    for pos in cand_pos:
+        val = ordered_values[pos]
+        if not _is_ratio_outlier(val, clean_med, ratio_threshold):
+            continue
+        left_nbrs = [ordered_values[j] for j in range(pos - 1, -1, -1) if j not in cand_set][:5]
+        right_nbrs = [ordered_values[j] for j in range(pos + 1, n) if j not in cand_set][:5]
+        nbrs = left_nbrs + right_nbrs
+        if not nbrs:
+            continue
+        nbr_med = _median(nbrs)
+        if nbr_med >= min_abs_baseline and _is_ratio_outlier(val, nbr_med, ratio_threshold):
+            quarantined.add(pos)
+    return quarantined
+
+
+def quarantine_frame_unit_outliers(
+    frame: pd.DataFrame | None,
+    *,
+    symbol_col: str = "symbol",
+    date_col: str = "trade_date",
+    source_col: str = "source",
+    price_fields: Sequence[str] = ("close_price", "value", "price", "sett_price"),
+    ratio_threshold: float = 20.0,
+    min_obs: int = 5,
+    min_abs_baseline: float = 1.0,
+    max_outlier_fraction: float = 0.25,
+) -> pd.DataFrame:
+    """Quarantine >20x unit-shifted rows on read (cross-source or isolated minority spikes).
+
+    Protects signed series (rates, spreads, COT net positions) and low-magnitude yields
+    below ``min_abs_baseline`` from false positives while deterministically dropping corrupted
+    rows such as USD/lb vs cents/lb commodity ingestions.
+    """
+    if frame is None or frame.empty:
+        return pd.DataFrame() if frame is None else frame
+    if symbol_col not in frame.columns or date_col not in frame.columns:
+        return frame
+
+    drop_indices: list[object] = []
+    sym_series = frame[symbol_col].astype(str)
+
+    for sym in sym_series.dropna().unique():
+        sub = frame.loc[sym_series == sym]
+        val_col = next((c for c in price_fields if c in sub.columns and sub[c].notna().any()), None)
+        if val_col is None:
+            continue
+
+        nums = pd.to_numeric(sub[val_col], errors="coerce")
+        finite_mask = nums.notna() & (nums.abs() < float("inf"))
+        sub_fin = sub.loc[finite_mask]
+        nums_fin = nums.loc[finite_mask]
+        if len(nums_fin) < min_obs or (nums_fin <= 0.0).any():
+            continue
+
+        sym_drops: set[object] = set()
+
+        # 1. Cross-source check when multiple providers coexist in the frame
+        if source_col in sub_fin.columns:
+            srcs = sub_fin[source_col].fillna("").astype(str).str.strip().str.lower()
+            non_empty = srcs[srcs != ""]
+            if non_empty.nunique() >= 2:
+                counts = non_empty.value_counts()
+                if "bloomberg" in counts.index and int(counts["bloomberg"]) >= 3:
+                    base_src = "bloomberg"
+                else:
+                    ordered_srcs = sorted(
+                        counts.index,
+                        key=lambda s: (-int(counts[s]), 1 if s == "public_market" else 0, s),
+                    )
+                    base_src = ordered_srcs[0]
+                base_med = _median([float(v) for v in nums_fin.loc[srcs == base_src]])
+                if base_med >= min_abs_baseline:
+                    for src_name in non_empty.unique():
+                        if src_name == base_src:
+                            continue
+                        src_mask = srcs == src_name
+                        src_med = _median([float(v) for v in nums_fin.loc[src_mask]])
+                        if _is_ratio_outlier(src_med, base_med, ratio_threshold):
+                            bad_idx = list(sub_fin.index[src_mask])
+                            sym_drops.update(bad_idx)
+                            logger.warning(
+                                "UNIT_SHIFT_QUARANTINED_ON_READ: dropped %d %s row(s) for %s "
+                                "(source=%s median=%.4g vs %s median=%.4g).",
+                                len(bad_idx),
+                                val_col,
+                                sym,
+                                src_name,
+                                src_med,
+                                base_src,
+                                base_med,
+                            )
+
+        # 2. Time-ordered positive minority (>20x global + local neighbor) check
+        rem = sub_fin.drop(index=list(sym_drops)) if sym_drops else sub_fin
+        if len(rem) >= min_obs:
+            rem_dates = pd.to_datetime(rem[date_col], errors="coerce")
+            order = rem_dates.argsort(kind="mergesort")
+            ordered_idx = list(rem.index[order])
+            ordered_vals = [float(nums_fin.loc[idx]) for idx in ordered_idx]
+            bad_pos = find_positive_unit_outlier_positions(
+                ordered_vals,
+                ratio_threshold=ratio_threshold,
+                min_obs=min_obs,
+                min_abs_baseline=min_abs_baseline,
+                max_outlier_fraction=max_outlier_fraction,
+            )
+            if bad_pos:
+                bad_idx = [ordered_idx[p] for p in sorted(bad_pos)]
+                sym_drops.update(bad_idx)
+                logger.warning(
+                    "UNIT_SHIFT_QUARANTINED_ON_READ: dropped %d outlier row(s) for %s.%s "
+                    "(dates=%s, values=%s).",
+                    len(bad_idx),
+                    sym,
+                    val_col,
+                    [str(rem_dates.loc[i])[:10] for i in bad_idx],
+                    [round(float(nums_fin.loc[i]), 6) for i in bad_idx],
+                )
+
+        drop_indices.extend(sym_drops)
+
+    if not drop_indices:
+        return frame
+    return frame.drop(index=drop_indices)
+
+
 __all__ = [
     "DEFAULT_PRICE_FIELDS",
     "UnitConversionRule",
@@ -841,6 +1004,8 @@ __all__ = [
     "convert_value",
     "detect_frame_unit_shifts",
     "detect_unit_shift",
+    "find_positive_unit_outlier_positions",
     "get_default_unit_registry",
     "infer_raw_unit",
+    "quarantine_frame_unit_outliers",
 ]

@@ -764,14 +764,45 @@ def test_korea_flows_tab_layout_and_pit_callbacks(monkeypatch: pytest.MonkeyPatc
 
 
 def test_live_duckdb_readonly_smoke(tmp_path: Path) -> None:
+    import gc
+    import time
+    from src.data.korea_flows import cache as kf_cache
     from src.data.korea_flows.cache import KOREA_FLOWS_DB
 
     if not KOREA_FLOWS_DB.exists():
         pytest.skip("korea_flows.duckdb not present in environment")
 
+    # Release any lingering in-process DuckDB handle opened by prior tests in the same pytest session
+    with kf_cache._duckdb_lock:
+        if kf_cache._shared_conn is not None:
+            try:
+                kf_cache._shared_conn.close()
+            except Exception:
+                pass
+            kf_cache._shared_conn = None
+    gc.collect()
+
     snap_db = tmp_path / "korea_flows_ro_smoke.duckdb"
-    shutil.copy2(KOREA_FLOWS_DB, snap_db)
-    con = duckdb.connect(str(snap_db), read_only=True)
+    copied = False
+    for attempt in range(5):
+        try:
+            shutil.copy2(KOREA_FLOWS_DB, snap_db)
+            copied = True
+            break
+        except PermissionError:
+            if attempt < 4:
+                time.sleep(0.15)
+
+    close_conn = True
+    if copied:
+        con = duckdb.connect(str(snap_db), read_only=True)
+    else:
+        # Windows file lock held by another reader; open strictly read-only without mutating canonical DB
+        try:
+            con = duckdb.connect(str(KOREA_FLOWS_DB), read_only=True)
+        except Exception:
+            con = kf_cache.get_duckdb_connection(read_only=True)
+            close_conn = False
     try:
         tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
 
@@ -799,7 +830,8 @@ def test_live_duckdb_readonly_smoke(tmp_path: Path) -> None:
             "seibro": _q("SELECT * FROM seibro_outbound_flows", "seibro_outbound_flows"),
         }
     finally:
-        con.close()
+        if close_conn:
+            con.close()
 
     opts = build_as_of_options(datasets["bpm6"], max_live_date="2026-12-04")
     assert opts[0]["value"] == "LATEST"

@@ -1,6 +1,6 @@
 import datetime
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -44,6 +44,115 @@ class FuturesCurvePricer:
                 return c0, CONTRACT_STEP_DAYS.get(c0, 30.4375)
         return "", 30.4375
 
+    _LOOKBACK_WINDOWS_DAYS: tuple[int, ...] = (14, 35)
+
+    def _query_strip_frame(
+        self,
+        symbols: Sequence[str],
+        start_d: datetime.date,
+        end_d: datetime.date,
+        now_utc: datetime.datetime,
+    ) -> tuple[Optional[pd.DataFrame], Optional[Exception]]:
+        """Query canonical history for a strip chunk, preserving any DAO error."""
+        if not symbols:
+            return None, None
+        try:
+            try:
+                res = self._dao.market.history(
+                    symbols=tuple(symbols),
+                    start=start_d,
+                    end=end_d,
+                    policy=AccessPolicy.BACKTEST,
+                    knowledge_cutoff=now_utc,
+                )
+                df_hist = res.data if getattr(res, "data", None) is not None else res.require_usable()
+            except TypeError:
+                df_hist = self._dao.market.history(
+                    symbols=tuple(symbols),
+                    start=start_d,
+                    end=end_d,
+                    policy=AccessPolicy.ANALYSIS,
+                ).require_usable()
+        except Exception as exc:
+            return None, exc
+
+        if df_hist is None or getattr(df_hist, "empty", True):
+            return None, None
+        return df_hist, None
+
+    def _fetch_strip_for_window(
+        self,
+        tickers: list[str],
+        start_d: datetime.date,
+        end_d: datetime.date,
+        now_utc: datetime.datetime,
+    ) -> tuple[Optional[pd.DataFrame], Optional[Exception]]:
+        """Fetch full 12-contract strip, salvaging active sub-strips if tail contracts are absent."""
+        df_full, err_full = self._query_strip_frame(tickers, start_d, end_d, now_utc)
+        if df_full is not None and not df_full.empty:
+            avail = [t for t in tickers if t in df_full.columns]
+            if len(avail) >= 2:
+                return df_full, None
+
+        # Partial-strip salvage: when back contracts (e.g. GC7..GC12) are absent from canonical DB,
+        # batch queries reject the entire 12-symbol request with MISSING_REQUIRED_SYMBOL.
+        # Probe the active front-6 strip first, then contiguous tail contracts or binary salvage.
+        parts: list[pd.DataFrame] = []
+        front_n = min(6, len(tickers))
+        df_front, _ = self._query_strip_frame(tickers[:front_n], start_d, end_d, now_utc)
+        if df_front is not None and not df_front.empty:
+            parts.append(df_front)
+            # Probe contiguous tail contracts (stop at first missing contract)
+            for sym in tickers[front_n:]:
+                df_tail, _ = self._query_strip_frame([sym], start_d, end_d, now_utc)
+                if df_tail is None or df_tail.empty:
+                    break
+                parts.append(df_tail)
+        else:
+            # Front-6 itself had a gap; probe front contracts individually (stop early if front-2 both absent)
+            for idx, sym in enumerate(tickers[:front_n]):
+                df_one, _ = self._query_strip_frame([sym], start_d, end_d, now_utc)
+                if df_one is not None and not df_one.empty:
+                    parts.append(df_one)
+                elif idx == 1 and not parts:
+                    break
+
+        if not parts:
+            return None, err_full
+        combined = pd.concat(parts, axis=1)
+        combined = combined.loc[:, ~combined.columns.duplicated()]
+        return combined, err_full
+
+    @staticmethod
+    def _extract_latest_strip_prices(
+        df_hist: pd.DataFrame,
+        tickers: list[str],
+    ) -> tuple[list[str], list[float], Any]:
+        """Extract latest synchronous positive cross-section (>= 2 contracts), avoiding mixed-date distortions."""
+        avail_tickers = [t for t in tickers if t in df_hist.columns]
+        if len(avail_tickers) < 2:
+            return [], [], None
+
+        numeric = df_hist.loc[:, avail_tickers].apply(pd.to_numeric, errors="coerce")
+        numeric = numeric.where(np.isfinite(numeric) & (numeric > 0.0))
+
+        # Prefer the latest observation date where >= 2 contracts have simultaneous valid quotes
+        # so roll yields are never distorted by mixing a fresh front contract with a stale back strip.
+        sync_rows = numeric.loc[numeric.notna().sum(axis=1) >= 2]
+        if not sync_rows.empty:
+            snap_ts = sync_rows.index[-1]
+            latest = sync_rows.iloc[-1].dropna()
+        else:
+            snap_ts = numeric.index[-1]
+            latest = numeric.ffill().iloc[-1].dropna()
+
+        valid_tickers = [
+            t for t in avail_tickers
+            if t in latest.index and np.isfinite(float(latest[t])) and float(latest[t]) > 0.0
+        ]
+        prices = [float(latest[t]) for t in valid_tickers]
+        return valid_tickers, prices, snap_ts
+
     def get_futures_curve(self, commodity: str, date: Optional[datetime.date] = None) -> pd.DataFrame:
         """
         Fetches a real futures curve from UnifiedDAO using BACKTEST + knowledge_cutoff.
@@ -70,44 +179,42 @@ class FuturesCurvePricer:
         tickers = [f"{base}{i} Comdty" for i in range(1, 13)]
         today = datetime.date.today()
         end_d = date or today
-        start_d = end_d - datetime.timedelta(days=14)
         now_utc = datetime.datetime.now(datetime.timezone.utc)
 
-        try:
-            res = self._dao.market.history(
-                symbols=tuple(tickers),
-                start=start_d,
-                end=end_d,
-                policy=AccessPolicy.BACKTEST,
-                knowledge_cutoff=now_utc,
-            )
-            df_hist = res.data if getattr(res, "data", None) is not None else res.require_usable()
-        except TypeError:
-            df_hist = self._dao.market.history(
-                symbols=tuple(tickers),
-                start=start_d,
-                end=end_d,
-                policy=AccessPolicy.ANALYSIS,
-            ).require_usable()
+        df_hist: Optional[pd.DataFrame] = None
+        valid_tickers: list[str] = []
+        prices: list[float] = []
+        snap_ts: Any = None
+        last_exc: Optional[Exception] = None
+
+        for lookback_days in self._LOOKBACK_WINDOWS_DAYS:
+            start_d = end_d - datetime.timedelta(days=lookback_days)
+            cand_df, cand_exc = self._fetch_strip_for_window(tickers, start_d, end_d, now_utc)
+            if cand_exc is not None:
+                last_exc = cand_exc
+            if cand_df is None or cand_df.empty:
+                continue
+            cand_tickers, cand_prices, cand_ts = self._extract_latest_strip_prices(cand_df, tickers)
+            if len(cand_tickers) >= 2:
+                df_hist = cand_df
+                valid_tickers = cand_tickers
+                prices = cand_prices
+                snap_ts = cand_ts
+                break
 
         if df_hist is None or df_hist.empty:
+            if last_exc is not None:
+                raise last_exc
             raise RuntimeError("Canonical futures strip is unavailable for " + base)
 
-        avail_tickers = [t for t in tickers if t in df_hist.columns]
-        if len(avail_tickers) < 2:
+        if len(valid_tickers) < 2:
             raise RuntimeError("Canonical futures strip has fewer than 2 active contracts: " + base)
 
-        latest = df_hist.loc[:, avail_tickers].apply(pd.to_numeric, errors="coerce").ffill().iloc[-1].dropna()
-        valid_tickers = [t for t in avail_tickers if t in latest.index and np.isfinite(float(latest[t])) and float(latest[t]) > 0]
-        if len(valid_tickers) < 2:
-            raise RuntimeError("Canonical futures strip contains invalid prices for " + base)
-
-        prices = [float(latest[t]) for t in valid_tickers]
         step_days = CONTRACT_STEP_DAYS.get(base.upper(), 30.4375)
         offsets = [int(t.split()[0][len(base):]) - 1 if t.split()[0][len(base):].isdigit() else idx for idx, t in enumerate(valid_tickers)]
         est_days = [round(o * step_days, 1) for o in offsets]
 
-        latest_date = df_hist.index[-1]
+        latest_date = snap_ts if snap_ts is not None else df_hist.index[-1]
         if hasattr(latest_date, "date"):
             asof_str = latest_date.date().isoformat()
         elif hasattr(latest_date, "strftime"):

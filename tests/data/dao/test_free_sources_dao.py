@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import io
 from pathlib import Path
 import zipfile
@@ -125,10 +125,15 @@ def test_fred_ingest_unit_shift_quarantine_and_fail_closed(tmp_path: Path) -> No
     assert res_fail.status == "UNAVAILABLE"
     assert res_fail.records_updated == 0
 
-    # Baseline ingest
+    # Baseline ingest (anchored to today so freshness SLA stays deterministic over time)
+    today = date.today()
+    d1 = today - timedelta(days=2)
+    d2 = today - timedelta(days=1)
+    d3 = today
+    w0 = today - timedelta(days=9)
     baseline = {
-        "DGS10": [(date(2026, 12, 3), 4.25), (date(2026, 12, 4), 4.28), (date(2026, 12, 7), 4.30)],
-        "WALCL": [(date(2026, 11, 26), 7_000_000.0), (date(2026, 12, 3), 7_010_000.0)],
+        "DGS10": [(d1, 4.25), (d2, 4.28), (d3, 4.30)],
+        "WALCL": [(w0, 7_000_000.0), (d1, 7_010_000.0)],
     }
     res_ok = refresh_fred(
         eng,
@@ -141,8 +146,8 @@ def test_fred_ingest_unit_shift_quarantine_and_fail_closed(tmp_path: Path) -> No
 
     # 100x unit-shift on WALCL (monetary usd_mn level) must be quarantined while DGS10 updates normally
     shifted = {
-        "DGS10": [(date(2026, 12, 4), 4.28), (date(2026, 12, 7), 4.32)],
-        "WALCL": [(date(2026, 12, 3), 70_100.0), (date(2026, 12, 7), 70_200.0)],
+        "DGS10": [(d2, 4.28), (d3, 4.32)],
+        "WALCL": [(d1, 70_100.0), (d3, 70_200.0)],
     }
     res_shift = refresh_fred(
         eng,
@@ -332,18 +337,27 @@ def test_shiller_date_and_ingest(tmp_path: Path, monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 
 def test_us_treasury_yield_curve_ingest(tmp_path: Path) -> None:
-    csv_2026 = (
-        "Date,1 Mo,1.5 Month,2 Mo,3 Mo,4 Mo,6 Mo,1 Yr,2 Yr,3 Yr,5 Yr,7 Yr,10 Yr,20 Yr,30 Yr\n"
-        "12/03/2026,4.55,4.52,4.50,4.45,4.40,4.35,4.20,4.10,4.08,4.12,4.18,4.25,4.52,4.48\n"
-        "12/02/2026,4.54,N/A,4.49,4.44,4.39,4.34,4.19,4.09,4.07,4.11,4.17,4.24,4.51,4.47\n"
-    )
+    today = date.today()
+    prev_day = today - timedelta(days=1)
+    hdr = "Date,1 Mo,1.5 Month,2 Mo,3 Mo,4 Mo,6 Mo,1 Yr,2 Yr,3 Yr,5 Yr,7 Yr,10 Yr,20 Yr,30 Yr"
+    row_today = f"{today.strftime('%m/%d/%Y')},4.55,4.52,4.50,4.45,4.40,4.35,4.20,4.10,4.08,4.12,4.18,4.25,4.52,4.48"
+    row_prev = f"{prev_day.strftime('%m/%d/%Y')},4.54,N/A,4.49,4.44,4.39,4.34,4.19,4.09,4.07,4.11,4.17,4.24,4.51,4.47"
+
+    def _year_csv(yr: int) -> str:
+        lines = [hdr]
+        if yr == today.year:
+            lines.append(row_today)
+        if yr == prev_day.year:
+            lines.append(row_prev)
+        return "\n".join(lines) + "\n"
+
     eng = _make_sqlite_engine(tmp_path)
     res = refresh_us_treasury(
         eng,
-        start_year=2026,
-        end_year=2026,
+        start_year=prev_day.year,
+        end_year=today.year,
         raw_root=tmp_path / "raw",
-        year_fetcher=lambda yr: csv_2026,
+        year_fetcher=_year_csv,
     )
     assert res.status == "SUCCESS"
     assert res.records_updated == 27  # 14 + 13 (1.5M N/A skipped)
@@ -468,11 +482,16 @@ def test_crypto_ingest_and_unit_shift_gate(tmp_path: Path) -> None:
 
 def test_finra_short_interest_and_regsho(tmp_path: Path) -> None:
     eng = _make_sqlite_engine(tmp_path)
+    today = date.today()
+    # RegSHO loop skips weekends (weekday >= 5); anchor to latest weekday <= today
+    reg_date = today - timedelta(days=max(0, today.weekday() - 4))
+    si_date = (reg_date - timedelta(days=7)).isoformat()
+    reg_ymd = reg_date.strftime("%Y%m%d")
     si_records = [
         {
             "symbolCode": "AAPL",
             "issueName": "Apple Inc. Common Stock",
-            "settlementDate": "2026-11-15",
+            "settlementDate": si_date,
             "currentShortPositionQuantity": 120_000_000,
             "previousShortPositionQuantity": 100_000_000,
             "averageDailyVolumeQuantity": 50_000_000,
@@ -482,18 +501,18 @@ def test_finra_short_interest_and_regsho(tmp_path: Path) -> None:
     ]
     regsho_txt = (
         "Date|Symbol|ShortVolume|ShortExemptVolume|TotalVolume|Market\n"
-        "20261204|AAPL|12000000|150000|24000000|B,Q,N\n"
-        "20261204|OTHER|500|0|1000|Q\n"
+        f"{reg_ymd}|AAPL|12000000|150000|24000000|B,Q,N\n"
+        f"{reg_ymd}|OTHER|500|0|1000|Q\n"
         "2\n"
     )
     res = refresh_finra(
         eng,
-        end=date(2026, 12, 4),
+        end=reg_date,
         regsho_lookback_days=2,
         symbols=("AAPL",),
         raw_root=tmp_path / "raw",
         short_interest_fetcher=lambda syms, s, e: si_records,
-        regsho_fetcher=lambda d: regsho_txt if d == date(2026, 12, 4) else None,
+        regsho_fetcher=lambda d: regsho_txt if d == reg_date else None,
     )
     assert res.status == "SUCCESS"
     assert res.records_updated == 2
@@ -514,12 +533,13 @@ def test_finra_short_interest_and_regsho(tmp_path: Path) -> None:
 
 def test_cftc_cot_all_three_report_types(tmp_path: Path) -> None:
     eng = _make_sqlite_engine(tmp_path)
+    cot_ts = (date.today() - timedelta(days=2)).strftime("%Y-%m-%dT00:00:00.000")
     fixtures = {
         "TFF": [
             {
                 "cftc_contract_market_code": "099741",
                 "market_and_exchange_names": "EURO FX - CHICAGO MERCANTILE EXCHANGE",
-                "report_date_as_yyyy_mm_dd": "2026-12-01T00:00:00.000",
+                "report_date_as_yyyy_mm_dd": cot_ts,
                 "open_interest_all": "700000",
                 "asset_mgr_positions_long": "420000",
                 "asset_mgr_positions_short": "210000",
@@ -533,7 +553,7 @@ def test_cftc_cot_all_three_report_types(tmp_path: Path) -> None:
             {
                 "cftc_contract_market_code": "088691",
                 "market_and_exchange_names": "GOLD - COMMODITY EXCHANGE INC.",
-                "report_date_as_yyyy_mm_dd": "2026-12-01T00:00:00.000",
+                "report_date_as_yyyy_mm_dd": cot_ts,
                 "open_interest_all": "520000",
                 "m_money_positions_long_all": "210000",
                 "m_money_positions_short_all": "50000",
@@ -545,7 +565,7 @@ def test_cftc_cot_all_three_report_types(tmp_path: Path) -> None:
             {
                 "cftc_contract_market_code": "099741",
                 "market_and_exchange_names": "EURO FX - CHICAGO MERCANTILE EXCHANGE",
-                "report_date_as_yyyy_mm_dd": "2026-12-01T00:00:00.000",
+                "report_date_as_yyyy_mm_dd": cot_ts,
                 "open_interest_all": "700000",
                 "noncomm_positions_long_all": "220000",
                 "noncomm_positions_short_all": "180000",

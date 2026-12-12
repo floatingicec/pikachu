@@ -248,8 +248,8 @@ class SMACrossover(Strategy):
         signals = pd.Series(0, index=self.data.index, name='signal')
         
         # Crossover detection
-        fast_above = pd.Series(fast > slow, index=self.data.index)
-        fast_above_prev = fast_above.shift(1).fillna(False)
+        fast_above = pd.Series(fast > slow, index=self.data.index, dtype=bool)
+        fast_above_prev = fast_above.shift(1, fill_value=False)
         
         # Buy signal: fast crosses above slow
         signals[fast_above & ~fast_above_prev] = SignalType.BUY.value
@@ -389,7 +389,7 @@ class BreakoutStrategy(Strategy):
         high = (self.data['high_price'] if 'high_price' in self.data.columns else close).values if hasattr(self.data, 'columns') else close
         
         # Calculate rolling high
-        rolling_high = pd.Series(high).rolling(lookback).max().shift(1)
+        rolling_high = pd.Series(high, index=self.data.index).rolling(lookback).max().shift(1)
         
         signals = pd.Series(0, index=self.data.index, name='signal')
         
@@ -397,7 +397,7 @@ class BreakoutStrategy(Strategy):
         signals[close > rolling_high] = SignalType.BUY.value
         
         # Sell on close below moving average
-        ma = pd.Series(close).rolling(lookback).mean()
+        ma = pd.Series(close, index=self.data.index).rolling(lookback).mean()
         signals[close < ma] = SignalType.SELL.value
         
         self.signals = signals

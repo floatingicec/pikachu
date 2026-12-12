@@ -67,19 +67,37 @@ def _quoted_identifier(value: str, label: str) -> str:
     return value
 
 
-def _database_datetime(value: datetime | None) -> datetime | None:
+def _sqlite_bind_value(value: object) -> object:
+    """Serialize date/datetime values to ISO strings for Python 3.12+ sqlite3 binds."""
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def _sqlite_bind_params(params: Mapping[str, object]) -> dict[str, object]:
+    """Return a copy of SQL bind parameters with date/datetime values formatted for SQLite."""
+    return {k: _sqlite_bind_value(v) for k, v in params.items()}
+
+
+def _database_datetime(value: datetime | None, *, sqlite_iso: bool = False) -> datetime | str | None:
     if value is None:
         return None
-    return value.astimezone(UTC).replace(tzinfo=None)
+    dt_val = value.astimezone(UTC).replace(tzinfo=None)
+    return dt_val.isoformat(sep=" ") if sqlite_iso else dt_val
 
 
-def _database_value(value: object) -> object | None:
+def _database_value(value: object, *, sqlite_iso: bool = False) -> object | None:
     if value is None or value is pd.NA:
         return None
     if isinstance(value, pd.Timestamp):
-        return value.date()
+        d_val = value.date()
+        return d_val.isoformat() if sqlite_iso else d_val
     if isinstance(value, float) and pd.isna(value):
         return None
+    if sqlite_iso and isinstance(value, (date, datetime)):
+        return _sqlite_bind_value(value)
     return value
 
 
@@ -296,10 +314,11 @@ class MariaDBMarketStore:
                     self._ensure_sqlite_tables(connection, table_name)
                 include_source = self._table_has_source_column(connection, table_name)
                 columns = (*base_columns, "source") if include_source and "source" not in base_columns else base_columns
-                rows = _publication_rows(frame, batch, include_source=include_source)
+                sqlite_iso = dialect == "sqlite"
+                rows = _publication_rows(frame, batch, include_source=include_source, sqlite_iso=sqlite_iso)
                 self._create_staging_table(connection, staging, table_name=table_name, columns=columns)
                 self._insert_rows(connection, staging, rows)
-                self._insert_version(connection, batch)
+                self._insert_version(connection, batch, sqlite_iso=sqlite_iso)
                 self._copy_staged_rows(connection, staging, table_name=table_name, columns=columns)
                 self._publish_version(connection, batch.version_id)
                 self._drop_staging_table(connection, staging)
@@ -478,8 +497,8 @@ class MariaDBMarketStore:
         statement = "DROP TABLE IF EXISTS" if dialect == "sqlite" else "DROP TEMPORARY TABLE"
         connection.execute(text(f"{statement} {staging}"))
 
-    def _insert_version(self, connection: Any, batch: CanonicalBatch) -> None:
-        values = _version_parameters(batch, published=False)
+    def _insert_version(self, connection: Any, batch: CanonicalBatch, *, sqlite_iso: bool = False) -> None:
+        values = _version_parameters(batch, published=False, sqlite_iso=sqlite_iso)
         columns = ", ".join(_VERSION_COLUMNS)
         placeholders = ", ".join(f":{column}" for column in _VERSION_COLUMNS)
         connection.execute(
@@ -548,7 +567,8 @@ class MariaDBMarketStore:
             params["version_id"] = version_id
         if knowledge_cutoff is not None:
             clauses.append("available_at <= :knowledge_cutoff")
-            params["knowledge_cutoff"] = _database_datetime(knowledge_cutoff)
+            dialect = getattr(getattr(connection, "dialect", None), "name", "")
+            params["knowledge_cutoff"] = _database_datetime(knowledge_cutoff, sqlite_iso=(dialect == "sqlite"))
         where_sql = " AND ".join(clauses)
         result = connection.execute(
             text(
@@ -646,6 +666,8 @@ class MariaDBMarketStore:
             filter_version=eff_filter_version,
             filter_cutoff=eff_cutoff is not None,
         )
+        if dialect == "sqlite":
+            parameters = _sqlite_bind_params(parameters)
         result = connection.execute(text(query), parameters)
         rows = result.mappings().all()
 
@@ -710,13 +732,15 @@ class MariaDBMarketStore:
         try:
             with self.engine.connect() as connection:
                 tbl = self._prepare_coverage_table(connection, dataset_id)
+                dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
                 sql = (
                     f"SELECT symbol, COUNT(*) AS row_count, MIN(trade_date) AS min_date, "
                     f"MAX(trade_date) AS max_date FROM {tbl} WHERE symbol IN ({bound}) "
                     f"AND (close_price IS NOT NULL OR sett_price IS NOT NULL) {filter_sql} "
                     f"GROUP BY symbol"
                 )
-                for row in connection.execute(text(sql), params).mappings().all():
+                exec_params = _sqlite_bind_params(params) if dialect == "sqlite" else params
+                for row in connection.execute(text(sql), exec_params).mappings().all():
                     sym = str(row["symbol"])
                     mn = pd.Timestamp(row["min_date"]).date() if row["min_date"] is not None else None
                     mx = pd.Timestamp(row["max_date"]).date() if row["max_date"] is not None else None
@@ -747,6 +771,7 @@ class MariaDBMarketStore:
         dialect = getattr(getattr(self.engine, "dialect", None), "name", "")
         id_col = "rowid" if dialect == "sqlite" else "id"
         out: dict[str, dict[str, Any]] = {}
+        series_by_sym: dict[str, list[tuple[date, float]]] = {}
         try:
             with self.engine.connect() as connection:
                 tbl = self._prepare_coverage_table(connection, dataset_id)
@@ -756,45 +781,59 @@ class MariaDBMarketStore:
                     f"AND trade_date BETWEEN :start_dt AND :end_dt "
                     f"ORDER BY trade_date ASC, {id_col} ASC"
                 )
-                for row in connection.execute(text(sql), params).mappings().all():
+                exec_params = _sqlite_bind_params(params) if dialect == "sqlite" else params
+                for row in connection.execute(text(sql), exec_params).mappings().all():
                     val = pd.to_numeric(row["px"], errors="coerce")
                     if pd.notna(val):
-                        out[str(row["symbol"])] = {
-                            "value": float(val),
-                            "trade_date": pd.Timestamp(row["trade_date"]).date(),
-                        }
+                        sym = str(row["symbol"])
+                        series_by_sym.setdefault(sym, []).append(
+                            (pd.Timestamp(row["trade_date"]).date(), float(val))
+                        )
+            from ..units import find_positive_unit_outlier_positions
+
+            for sym, pts in series_by_sym.items():
+                bad_pos = find_positive_unit_outlier_positions([v for _, v in pts])
+                clean_pts = [pt for idx, pt in enumerate(pts) if idx not in bad_pos]
+                if not clean_pts:
+                    clean_pts = pts
+                last_dt, last_val = clean_pts[-1]
+                out[sym] = {"value": last_val, "trade_date": last_dt}
         except Exception as exc:
             logging.getLogger(__name__).warning("read_latest_quotes failed: %s", exc)
         return out
 
 
 def _publication_rows(
-    frame: pd.DataFrame, batch: CanonicalBatch, *, include_source: bool = False
+    frame: pd.DataFrame,
+    batch: CanonicalBatch,
+    *,
+    include_source: bool = False,
+    sqlite_iso: bool = False,
 ) -> list[dict[str, object]]:
     metadata: dict[str, object] = {
         "dataset_version": batch.version_id,
-        "provider_timestamp": _database_datetime(batch.provider_timestamp),
-        "available_at": _database_datetime(batch.available_at),
-        "ingested_at": _database_datetime(batch.ingested_at),
+        "provider_timestamp": _database_datetime(batch.provider_timestamp, sqlite_iso=sqlite_iso),
+        "available_at": _database_datetime(batch.available_at, sqlite_iso=sqlite_iso),
+        "ingested_at": _database_datetime(batch.ingested_at, sqlite_iso=sqlite_iso),
         "is_manual_override": batch.is_manual_override,
     }
     if include_source:
         metadata["source"] = batch.source
     rows: list[dict[str, object]] = []
     for record in frame.to_dict(orient="records"):
-        rows.append({**{key: _database_value(value) for key, value in record.items()}, **metadata})
+        rows.append({**{key: _database_value(value, sqlite_iso=sqlite_iso) for key, value in record.items()}, **metadata})
     return rows
 
 
-def _version_parameters(batch: CanonicalBatch, *, published: bool) -> dict[str, object]:
+def _version_parameters(batch: CanonicalBatch, *, published: bool, sqlite_iso: bool = False) -> dict[str, object]:
     return {
         "version_id": batch.version_id,
         "dataset_id": batch.dataset_id,
         "contract_version": batch.contract_version,
         "source": batch.source,
-        "provider_timestamp": _database_datetime(batch.provider_timestamp),
-        "available_at": _database_datetime(batch.available_at),
-        "ingested_at": _database_datetime(batch.ingested_at),
+        "provider_timestamp": _database_datetime(batch.provider_timestamp, sqlite_iso=sqlite_iso),
+        "available_at": _database_datetime(batch.available_at, sqlite_iso=sqlite_iso),
+        "ingested_at": _database_datetime(batch.ingested_at, sqlite_iso=sqlite_iso),
         "quality_status": batch.quality_status.value,
         "coverage": batch.coverage,
         "raw_uri": batch.raw_uri,

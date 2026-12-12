@@ -24,7 +24,12 @@ from .storage import (
 )
 from .storage.snapshots import SnapshotConflictError
 from .types import AccessPolicy, DataStatus, DataLineage, DataResult, DataWarning, RefreshJobResult
-from .units import UnitRegistry, detect_frame_unit_shifts, get_default_unit_registry
+from .units import (
+    UnitRegistry,
+    detect_frame_unit_shifts,
+    get_default_unit_registry,
+    quarantine_frame_unit_outliers,
+)
 
 
 def _utc_now() -> datetime:
@@ -1634,6 +1639,12 @@ def _public_history(frame: pd.DataFrame, request: HistoryRequest) -> pd.DataFram
         
     mask = frame[sym_col].astype(str).isin(request.symbols)
     filtered = frame.loc[mask].copy()
+    if not filtered.empty:
+        filtered = quarantine_frame_unit_outliers(
+            filtered,
+            symbol_col=sym_col,
+            date_col=date_col,
+        )
     if filtered.empty:
         if len(request.fields) > 1:
             cols = pd.MultiIndex.from_product(

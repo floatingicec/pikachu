@@ -39,9 +39,23 @@ _IGNORED_UNIVERSE_EXACT: frozenset[str] = frozenset({
 })
 
 
+_T_PLUS_1_LAG_SYMBOLS: frozenset[str] = frozenset({
+    "IMSFSDFR INDEX",
+    "IMSFSDFA INDEX",
+    "IMSFRATE INDEX",
+    "MKTIWB INDEX",
+    "MKTINLIQ INDEX",
+})
+
+
 def _is_weekly_series(symbol: str) -> bool:
     """Return True for weekly CFTC IMM positioning series."""
     return str(symbol or "").upper().strip().startswith("IMM0")
+
+
+def _is_t_plus_1_lag_series(symbol: str) -> bool:
+    """Return True for RBI/CCIL operational series published with T+1 lag and local clearing skips."""
+    return str(symbol or "").upper().strip() in _T_PLUS_1_LAG_SYMBOLS
 
 
 def _is_non_daily_or_malformed_symbol(symbol: str) -> bool:
@@ -324,6 +338,12 @@ class ProactiveDataWatchdog:
             hols = holiday_fn(sym, start_date, end_date)
             expected_idx = weekdays.difference(hols)
             if expected_idx.empty:
+                continue
+            if _is_t_plus_1_lag_series(sym):
+                if len(expected_idx) >= 2:
+                    lag_cutoff = expected_idx[-min(4, len(expected_idx))].strftime("%Y-%m-%d")
+                    if not any(lag_cutoff <= d <= end_iso for d in obs):
+                        gaps[sym] = (expected_idx[-2].strftime("%Y-%m-%d"),)
                 continue
             expected_dates = {ts.strftime("%Y-%m-%d") for ts in expected_idx}
             missing = tuple(sorted(expected_dates - obs))

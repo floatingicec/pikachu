@@ -15,6 +15,7 @@ outputs/
 
 # Logs, editor temp files & scratch directories
 *.log
+data/logs/
 *~RF*.TMP
 *.tmp
 *.bak

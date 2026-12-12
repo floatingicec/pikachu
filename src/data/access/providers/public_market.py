@@ -198,6 +198,12 @@ YAHOO_TICKER_MAP = {
     '^NDX': '^NDX',
 }
 
+# Explicit multiplicative unit conversions so Yahoo quotes match canonical Bloomberg scale.
+YAHOO_UNIT_SCALE_MAP: dict[str, float] = {
+    # Yahoo HG=F quotes COMEX Copper in USD/lb (~5.50); Bloomberg HG1 Comdty quotes US cents/lb (~550.00).
+    'HG1 COMDTY': 100.0,
+}
+
 
 def _fetch_cftc_cot_series(contract_code: str, metric: str, start_str: str, end_str: str) -> pd.DataFrame:
     """Fetch weekly CFTC Commitment of Traders series from CFTC Socrata API and forward-fill to business days."""
@@ -453,15 +459,16 @@ class PublicMarketProvider:
                     if sub.empty:
                         # LEAK REMEDIATION: Return empty and allow coordinator to handle as UNAVAILABLE
                         return raw_sym, None, []
+                    unit_scale = YAHOO_UNIT_SCALE_MAP.get(clean_sym, 1.0)
                     sym_rows = []
                     for _, r in sub.iterrows():
-                        c_val = float(r['close'])
+                        c_val = float(r['close']) * unit_scale
                         sym_rows.append({
                             'symbol': raw_sym,
                             'trade_date': r['date_str'],
-                            'open_price': float(r['open']),
-                            'high_price': float(r['high']),
-                            'low_price': float(r['low']),
+                            'open_price': float(r['open']) * unit_scale,
+                            'high_price': float(r['high']) * unit_scale,
+                            'low_price': float(r['low']) * unit_scale,
                             'close_price': c_val,
                             'volume': float(r['volume']),
                             'value': c_val,
