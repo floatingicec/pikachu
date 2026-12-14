@@ -126,6 +126,36 @@ def _extract_symbol_frame(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
     return frame[[symbol]].rename(columns={symbol: OHLCVColumns.CLOSE})
 
 
+def _to_utc_timestamp(value: Union[str, datetime]) -> pd.Timestamp:
+    """Normalize a date/datetime-like input into a UTC-aware pandas Timestamp."""
+    ts = pd.to_datetime(value)
+    if ts.tzinfo is None:
+        return ts.tz_localize("UTC")
+    return ts.tz_convert("UTC")
+
+
+def _align_symbol_frame(
+    symbol: str,
+    reindexed: pd.DataFrame,
+    decision_clock: Optional[DecisionClock],
+    max_stale_days: int,
+) -> tuple[pd.DataFrame, int]:
+    """Apply causal cross-TZ lag (when configured) and bounded forward-fill."""
+    if decision_clock is not None:
+        spec = infer_market_close(symbol)
+        close_map = {str(col): spec for col in reindexed.columns}
+        aligned_sym, col_lags = align_cross_tz_panel(
+            reindexed,
+            decision_clock,
+            symbol_close_map=close_map,
+            max_stale_days=max_stale_days,
+        )
+        return aligned_sym, max(col_lags.values(), default=0)
+    if max_stale_days > 0:
+        return reindexed.ffill(limit=max_stale_days), 0
+    return reindexed, 0
+
+
 class BacktestData:
     """
     Data container for backtesting with multiple asset support
@@ -140,6 +170,7 @@ class BacktestData:
         *,
         data_access=dao,
         decision_clock: Optional[DecisionClock] = None,
+        max_stale_days: int = 3,
     ):
         """
         Initialize BacktestData
@@ -147,6 +178,8 @@ class BacktestData:
         Args:
             symbols: Single symbol or list of symbols to load
         """
+        if max_stale_days < 0:
+            raise ValueError(f"max_stale_days must be >= 0, got {max_stale_days}")
         self.symbols = _flatten_and_sanitize_symbols(symbols)
         self._dao = data_access
         self._unified_dao = data_access if hasattr(data_access, 'market') else unified_dao
@@ -154,6 +187,7 @@ class BacktestData:
         self._merged_data: Optional[pd.DataFrame] = None
         self.data_snapshot_ids: list[str] = []
         self.decision_clock: Optional[DecisionClock] = decision_clock
+        self.max_stale_days: int = max_stale_days
         
     @property
     def data(self) -> Dict[str, pd.DataFrame]:
@@ -218,8 +252,8 @@ class BacktestData:
             Self for chaining
         """
         if simulation_date is not None:
-            end = pd.to_datetime(end_date)
-            sim_date = pd.to_datetime(simulation_date)
+            end = _to_utc_timestamp(end_date)
+            sim_date = _to_utc_timestamp(simulation_date)
             if end > sim_date:
                 raise ValueError(
                     f"Look-ahead detected: Requested end_date {end} is after simulation_date {sim_date}"
@@ -435,30 +469,29 @@ class BacktestData:
         return df
     
     def _merge_data(self):
-        """Merge all asset data into single DataFrame with forward fill"""
+        """Merge all asset data with bounded ffill and optional cross-TZ alignment."""
         if not self._data:
             self._merged_data = pd.DataFrame()
             return
-            
-        # Get common date range
+
         all_dates = set()
         for df in self._data.values():
             all_dates.update(df.index)
-            
-        date_range = sorted(all_dates)
-        
-        # Create merged DataFrame
-        merged = pd.DataFrame(index=date_range)
-        
+
+        date_range = pd.DatetimeIndex(sorted(all_dates))
+        merged_cols: dict[str, pd.Series] = {}
+
         for symbol, df in self._data.items():
-            # Reindex to common dates
-            df_reindexed = df.reindex(date_range)
-            
-            # Add symbol suffix to columns
-            for col in df_reindexed.columns:
-                merged[f"{symbol}_{col}"] = df_reindexed[col].ffill()
-                
-        self._merged_data = merged
+            aligned_sym, _ = _align_symbol_frame(
+                symbol,
+                df.reindex(date_range),
+                self.decision_clock,
+                self.max_stale_days,
+            )
+            for col in aligned_sym.columns:
+                merged_cols[f"{symbol}_{col}"] = aligned_sym[col]
+
+        self._merged_data = pd.DataFrame(merged_cols, index=date_range)
         
     def get_symbol_data(self, symbol: str) -> pd.DataFrame:
         """Get data for specific symbol"""
@@ -571,7 +604,7 @@ class DataIterator:
         data: BacktestData,
         symbols: List[str] = None,
         *,
-        max_stale_days: int = 3,
+        max_stale_days: Optional[int] = None,
         decision_clock: Optional[DecisionClock] = None,
     ):
         """
@@ -580,14 +613,15 @@ class DataIterator:
         Args:
             data: BacktestData object
             symbols: Optional list of symbols to iterate (default: all)
-            max_stale_days: Maximum forward-fill gap in bars (default: 3)
+            max_stale_days: Maximum forward-fill gap in bars (default: data.max_stale_days or 3)
             decision_clock: Optional DecisionClock for cross-TZ alignment
         """
-        if max_stale_days < 0:
-            raise ValueError(f"max_stale_days must be >= 0, got {max_stale_days}")
+        eff_stale = getattr(data, "max_stale_days", 3) if max_stale_days is None else max_stale_days
+        if eff_stale < 0:
+            raise ValueError(f"max_stale_days must be >= 0, got {eff_stale}")
         self.data = data
         self.symbols = symbols or list(data.data.keys())
-        self.max_stale_days = max_stale_days
+        self.max_stale_days = eff_stale
         self.decision_clock = (
             decision_clock
             if decision_clock is not None
@@ -603,21 +637,14 @@ class DataIterator:
 
     def _align_symbol_frame(self, symbol: str, reindexed: pd.DataFrame) -> pd.DataFrame:
         """Apply causal cross-TZ lag (when configured) and bounded forward-fill."""
-        if self.decision_clock is not None:
-            spec = infer_market_close(symbol)
-            close_map = {str(col): spec for col in reindexed.columns}
-            aligned_sym, col_lags = align_cross_tz_panel(
-                reindexed,
-                self.decision_clock,
-                symbol_close_map=close_map,
-                max_stale_days=self.max_stale_days,
-            )
-            self.lag_report[symbol] = max(col_lags.values(), default=0)
-            return aligned_sym
-        self.lag_report[symbol] = 0
-        if self.max_stale_days > 0:
-            return reindexed.ffill(limit=self.max_stale_days)
-        return reindexed
+        aligned_sym, lag = _align_symbol_frame(
+            symbol,
+            reindexed,
+            self.decision_clock,
+            self.max_stale_days,
+        )
+        self.lag_report[symbol] = lag
+        return aligned_sym
 
     def _prepare_aligned_data(self):
         """Prepare aligned data across all symbols with bounded ffill."""

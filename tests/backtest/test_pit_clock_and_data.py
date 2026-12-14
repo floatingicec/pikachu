@@ -204,3 +204,94 @@ def test_backtest_data_dao_passes_pit_params_retains_ohlcv_and_snapshot_ids():
     assert calls[0]["knowledge_cutoff"] == datetime(2026, 7, 28, 23, 59, 59, tzinfo=timezone.utc)
     assert bt_default.data_snapshot_ids == ["snap_ohlcv_001"]
     assert ctx.snapshot_ids["market.daily_prices"] == "snap_ohlcv_001"
+
+
+def test_infer_market_close_exchange_code_precedence_and_underscored_tokens():
+    assert infer_market_close("SPY5 LN Equity") == MarketCloseSpec("Europe/London", 16, 0)
+    assert infer_market_close("EURN US Equity") == MarketCloseSpec("America/New_York", 17, 0)
+    assert infer_market_close("CNHI US Equity") == MarketCloseSpec("America/New_York", 17, 0)
+    assert infer_market_close("7203 JT Equity") == MarketCloseSpec("Asia/Tokyo", 15, 0)
+    assert infer_market_close("HK_HSI") == MarketCloseSpec("Asia/Hong_Kong", 16, 0)
+
+
+def test_backtest_data_merged_respects_bounded_ffill_and_decision_clock():
+    idx = pd.bdate_range("2025-01-06", periods=8)
+    hi_df = pd.DataFrame(
+        {"close_price": [np.nan, 100.0, np.nan, np.nan, np.nan, np.nan, 105.0, 106.0]},
+        index=idx,
+    )
+    spy_df = pd.DataFrame(
+        {"close_price": [500.0, 501.0, 502.0, 503.0, 504.0, 505.0, 506.0, 507.0]},
+        index=idx,
+    )
+    bt = BacktestData(decision_clock=CLOCK_ASIA_CLOSE, max_stale_days=2)
+    bt.load_from_dataframe(hi_df, symbol="HI1 Index")
+    bt.load_from_dataframe(spy_df, symbol="SPY US Equity")
+
+    merged = bt.merged
+    assert pd.isna(merged.iloc[0]["HI1 Index_close_price"])  # Never bfills
+    assert merged.iloc[3]["HI1 Index_close_price"] == 100.0   # Within max_stale_days=2
+    assert pd.isna(merged.iloc[4]["HI1 Index_close_price"])  # Exceeds max_stale_days=2
+    assert pd.isna(merged.iloc[0]["SPY US Equity_close_price"])  # Cross-TZ lag
+    assert merged.iloc[1]["SPY US Equity_close_price"] == 500.0
+
+
+def test_data_iterator_ohlcv_shifting_and_zero_stale_days():
+    idx = pd.bdate_range("2025-01-06", periods=4)
+    spy_ohlcv = pd.DataFrame(
+        {
+            "open_price": [10.0, 20.0, np.nan, 40.0],
+            "high_price": [11.0, 21.0, np.nan, 41.0],
+            "low_price": [9.0, 19.0, np.nan, 39.0],
+            "close_price": [10.5, 20.5, np.nan, 40.5],
+            "volume": [100.0, 200.0, np.nan, 400.0],
+        },
+        index=idx,
+    )
+    hi_df = pd.DataFrame({"close_price": [1000.0, np.nan, 1002.0, 1003.0]}, index=idx)
+    bt = BacktestData()
+    bt.load_from_dataframe(spy_ohlcv, symbol="SPY US Equity")
+    bt.load_from_dataframe(hi_df, symbol="HI1 Index")
+
+    iterator = DataIterator(bt, max_stale_days=0, decision_clock=CLOCK_ASIA_CLOSE)
+    bars = list(iterator)
+    assert iterator.lag_report == {"SPY US Equity": 1, "HI1 Index": 0}
+    # Row 0: SPY lagged -> absent; HI1 present
+    assert "SPY US Equity" not in bars[0][1]
+    assert bars[0][1]["HI1 Index"]["close_price"] == 1000.0
+    # Row 1: HI1 NaN stays NaN (max_stale_days=0 -> no ffill); SPY sees row 0 full OHLCV
+    assert "HI1 Index" not in bars[1][1]
+    assert bars[1][1]["SPY US Equity"]["open_price"] == 10.0
+    assert bars[1][1]["SPY US Equity"]["high_price"] == 11.0
+    assert bars[1][1]["SPY US Equity"]["low_price"] == 9.0
+    assert bars[1][1]["SPY US Equity"]["close_price"] == 10.5
+    assert bars[1][1]["SPY US Equity"]["volume"] == 100.0
+    # Row 3: SPY sees row 2 (NaN, not forward-filled when max_stale_days=0)
+    assert "SPY US Equity" not in bars[3][1]
+
+
+def test_load_from_sql_handles_tz_aware_simulation_date():
+    frame = pd.DataFrame(
+        {"SPY US Equity": [500.0, 501.0]},
+        index=pd.to_datetime(["2026-07-27", "2026-07-28"]),
+    )
+    fake = SimpleNamespace(
+        market=SimpleNamespace(
+            history=lambda **kwargs: SimpleNamespace(require_usable=lambda: frame)
+        )
+    )
+    bt = BacktestData(data_access=fake).load_from_sql(
+        ["SPY US Equity"],
+        "2026-07-27",
+        "2026-07-28",
+        simulation_date=datetime(2026, 7, 28, 17, 0, tzinfo=timezone.utc),
+    )
+    assert bt.get_symbol_data("SPY US Equity").iloc[-1]["close_price"] == 501.0
+
+    with pytest.raises(ValueError, match="Look-ahead detected"):
+        BacktestData(data_access=fake).load_from_sql(
+            ["SPY US Equity"],
+            "2026-07-27",
+            "2026-07-29",
+            simulation_date=datetime(2026, 7, 28, 17, 0, tzinfo=timezone.utc),
+        )

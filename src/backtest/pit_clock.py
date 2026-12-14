@@ -116,13 +116,19 @@ def infer_market_close(symbol: str) -> MarketCloseSpec:
     tokens = [tok for tok in _TOKEN_SPLIT.split(symbol.strip().upper()) if tok]
     if not tokens:
         return _NY_CLOSE
+    for token in tokens[1:]:
+        if token in _EXCHANGE_CODE_CLOSES:
+            return _EXCHANGE_CODE_CLOSES[token]
     head = tokens[0]
     for prefixes, spec in _PREFIX_CLOSE_RULES:
         if any(head.startswith(prefix) for prefix in prefixes):
             return spec
+    if head in _EXCHANGE_CODE_CLOSES:
+        return _EXCHANGE_CODE_CLOSES[head]
     for token in tokens[1:]:
-        if token in _EXCHANGE_CODE_CLOSES:
-            return _EXCHANGE_CODE_CLOSES[token]
+        for prefixes, spec in _PREFIX_CLOSE_RULES:
+            if any(token.startswith(prefix) for prefix in prefixes):
+                return spec
     return _NY_CLOSE
 
 
