@@ -1,218 +1,138 @@
-from datetime import datetime, timedelta
-import os
-from sqlalchemy import create_engine, VARCHAR, TIMESTAMP
-import pandas as pd
-pd.set_option('display.max_rows', None)
-import numpy as np
-import warnings
-warnings.filterwarnings('ignore')
-from itertools import groupby
-import exchange_calendars as tc
-import re
-from src.data.s_data_prep import s_data_prep as sdp
-from src.pricing.c_vari import c_vari
-from src.data.s_data_analysis import s_data_analysis as sda
-from src.data import dao, unified_dao
-from src.data.s_data_plot import s_data_plot as sdplot
-import seaborn as sns
-sns.set()
-import matplotlib.pyplot as plt
-import time as tm
-from src.core.cfg_base import (
-    Two_meeting_date,
-    Spring_Festival,
-    last_month_trading_day_df,
-    dates
-)
+"""Deprecated legacy intraday breakout prototype (quarantined; use src.backtest.engine)."""
+
+from __future__ import annotations
+
 import logging
+import warnings
+
+import numpy as np
+import pandas as pd
 
 logger = logging.getLogger(__name__)
-pd.set_option('display.max_rows', None)
-pd.set_option('display.max_columns', None)
-"导出到excel+leg"
 
-hsim=c_vari("HI1 Index",period='m')
-hsim.ref(update=True)
-
-df=hsim.df_raw.loc[:,['close_price']]
-# --- CONFIGURATION ---
 PIPS = 40
 PIP_SIZE_EURUSD = 1
 BREAKOUT_THRESHOLD = PIPS * PIP_SIZE_EURUSD
 
-# --- BACKTESTING CORE FUNCTION ---
-def run_backtest(df):
+
+def compute_causal_intraday_first_signal(df: pd.DataFrame) -> pd.Series:
+    """Causally latch each day's first non-zero breakout ``Signal`` forward only.
+
+    Bars prior to the first breakout on a calendar date remain ``0``, preventing
+    full-day backward leakage onto earlier morning bars of the same session.
     """
-    Implements the 40-pip breakout strategy and calculates performance.
+    if df is None or df.empty or "Signal" not in df.columns:
+        return pd.Series(dtype=int, index=getattr(df, "index", None))
 
-    Args:
-        df (pd.DataFrame): DataFrame containing 'Close' prices with a datetime index.
+    ordered = df.sort_index() if not df.index.is_monotonic_increasing else df
+    dates = ordered["Date"] if "Date" in ordered.columns else pd.Index(pd.DatetimeIndex(ordered.index).date)
+    sig_vals = pd.to_numeric(ordered["Signal"], errors="coerce").fillna(0).astype(int).to_numpy()
 
-    Returns:
-        tuple: (df with trade data, performance metrics)
-    """
-    logger.info(f"--- Strategy: {PIPS}-Pip Breakout from Previous Day Close ---")
-    logger.info(f"Total data points: {len(df)}")
+    out = np.zeros(len(sig_vals), dtype=int)
+    current_date = None
+    locked = 0
+    for pos, (bar_date, val) in enumerate(zip(dates, sig_vals)):
+        if bar_date != current_date:
+            current_date = bar_date
+            locked = 0
+        if locked == 0 and val != 0:
+            locked = int(val)
+        out[pos] = locked
 
-    # 1. CALCULATE PREVIOUS DAY'S CLOSE (PDC)
-    # ----------------------------------------------------------------------
-    # Resample the minute data to daily to get the closing price for each day.
-    daily_close = df['Close'].resample('D').last().dropna()
+    result = pd.Series(out, index=ordered.index, name="Position", dtype=int)
+    return result if ordered is df else result.reindex(df.index).astype(int)
 
-    # Shift the daily close by 1 day to get the Previous Day's Close (PDC).
+
+def _compute_causal_prev_close(df: pd.DataFrame) -> pd.Series:
+    """Map each intraday bar to strictly prior calendar day's closing price."""
+    daily_close = df["Close"].resample("D").last().dropna()
     prev_day_close_daily = daily_close.shift(1).dropna()
-
-    # Expand the daily PDC back to the minute-level index using forward fill (ffill).
-    # This ensures every minute candle has the correct PDC value for its trading day.
-    df['Prev_Close'] = prev_day_close_daily.resample('T').ffill()[df.index].ffill()
-
-    # Drop any rows where PDC is not available (likely the first trading day)
-    df.dropna(subset=['Prev_Close'], inplace=True)
-    logger.info(f"Data points after dropping initial NaNs: {len(df)}")
+    if prev_day_close_daily.empty:
+        return pd.Series(np.nan, index=df.index, dtype=float)
+    return prev_day_close_daily.reindex(df.index, method="ffill")
 
 
-    # 2. DETERMINE ENTRY LEVELS
-    # ----------------------------------------------------------------------
-    df['Long_Entry_Level'] = df['Prev_Close'] + BREAKOUT_THRESHOLD
-    df['Short_Entry_Level'] = df['Prev_Close'] - BREAKOUT_THRESHOLD
-
-
-    # 3. GENERATE RAW SIGNAL (1=Long Trigger, -1=Short Trigger, 0=None)
-    # ----------------------------------------------------------------------
-    df['Signal'] = 0
-    # Check if the price broke the Long Entry Level
-    df.loc[df['Close'] > df['Long_Entry_Level'], 'Signal'] = 1
-    # Check if the price broke the Short Entry Level
-    df.loc[df['Close'] < df['Short_Entry_Level'], 'Signal'] = -1
-
-
-    # 4. IMPLEMENT TRADE LOGIC (First Breakout of the Day)
-    # ----------------------------------------------------------------------
-    # We only want to trade on the *first* breakout of the day, then hold until EOD.
-    
-    # Identify the date for grouping
-    df['Date'] = df.index.date
-
-    # Function to find the very first minute where a signal was triggered for that day
-    def get_first_entry_time(series):
-        # Finds the index of the first non-zero signal (either 1 or -1)
-        first_signal_idx = series[series != 0].index.min()
-        
-        # If a signal was found, return the signal value, otherwise return 0
-        if first_signal_idx is not pd.NaT:
-            return series.loc[first_signal_idx]
-        return 0
-
-    # Calculate the entry signal for the whole day (applies the first non-zero signal)
-    first_daily_signal = df.groupby('Date')['Signal'].transform(get_first_entry_time)
-
-    # Use a forward fill (ffill) group-by to maintain the position after the first entry
-    df['Position'] = first_daily_signal.replace(0, np.nan).groupby(df['Date']).ffill().fillna(0).astype(int)
-
-    # Reset position to zero for the first row of each new day (ensures EOD exit)
-    # This simulates closing any active trade at the last minute of the previous day.
-    df['Position'] = df['Position'] * (df.index.to_series().diff().dt.days == 0).astype(int).replace(0, 1).cumsum().diff().fillna(1).mask(lambda x: x == 1, 0).replace(0, np.nan).ffill().fillna(0).astype(int)
-    # Corrected simple EOD exit (position should reset to 0 at the start of a new day)
-    df.loc[df.index.to_series().diff().dt.days > 0, 'Position'] = 0
-
-    # We need to re-apply the position logic after resetting at midnight.
-    df['Position'] = df.groupby(df['Date'])['Position'].apply(lambda x: x.replace(0, np.nan).ffill().fillna(0).astype(int))
-    
-    # 5. CALCULATE RETURNS
-    # ----------------------------------------------------------------------
-    # Calculate minute-by-minute percentage returns
-    df['Market_Returns'] = df['Close'].pct_change()
-
-    # Calculate strategy returns: (returns * previous minute's position)
-    # Position is lagged by 1 minute, as we trade *after* the close breaks the level.
-    df['Strategy_Returns'] = df['Position'].shift(1) * df['Market_Returns']
-    df['Cumulative_Returns'] = (1 + df['Strategy_Returns']).cumprod()
-
-
-    # 6. PERFORMANCE METRICS
-    # ----------------------------------------------------------------------
-    total_returns = df['Cumulative_Returns'].iloc[-1] - 1
-    num_days = (df.index.max() - df.index.min()).days
-    annualization_factor = 252 * 60 * 8 # Assuming 8 trading hours per day, 60 minutes, 252 days
-    
-    if num_days > 0:
-        annualized_returns = (1 + total_returns) ** (annualization_factor / len(df)) - 1
+def _compute_breakout_metrics(work: pd.DataFrame) -> dict[str, str | int]:
+    """Compute summary performance metrics from a backtested intraday DataFrame."""
+    total_returns = float(work["Cumulative_Returns"].iloc[-1] - 1.0)
+    num_days = (work.index.max() - work.index.min()).days
+    annualization_factor = 252 * 60 * 8
+    if num_days > 0 and len(work) > 0:
+        annualized_returns = (1.0 + total_returns) ** (annualization_factor / len(work)) - 1.0
     else:
         annualized_returns = np.nan
-
-    metrics = {
-        'Total Return': f"{total_returns * 100:.2f}%",
-        'Annualized Return': f"{annualized_returns * 100:.2f}%" if not np.isnan(annualized_returns) else "N/A",
-        'Number of Trades': (df['Position'].diff().abs() != 0).sum() // 2, # Approximation
-        'Final Position Value': f"{df['Cumulative_Returns'].iloc[-1]:.4f}",
-        'PDC Breakout Level': f"{BREAKOUT_THRESHOLD:.4f}"
+    return {
+        "Total Return": f"{total_returns * 100:.2f}%",
+        "Annualized Return": f"{annualized_returns * 100:.2f}%" if not np.isnan(annualized_returns) else "N/A",
+        "Number of Trades": int((work["Position"].diff().abs() != 0).sum() // 2),
+        "Final Position Value": f"{work['Cumulative_Returns'].iloc[-1]:.4f}",
+        "PDC Breakout Level": f"{BREAKOUT_THRESHOLD:.4f}",
     }
 
-    return df, metrics
+
+def run_backtest(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, str | int]]:
+    """Run causal 40-pip intraday breakout strategy from previous day close."""
+    work = df.copy().sort_index()
+    work["Prev_Close"] = _compute_causal_prev_close(work)
+    work.dropna(subset=["Prev_Close"], inplace=True)
+    if work.empty:
+        return work, {}
+
+    work["Long_Entry_Level"] = work["Prev_Close"] + BREAKOUT_THRESHOLD
+    work["Short_Entry_Level"] = work["Prev_Close"] - BREAKOUT_THRESHOLD
+    work["Signal"] = 0
+    work.loc[work["Close"] > work["Long_Entry_Level"], "Signal"] = 1
+    work.loc[work["Close"] < work["Short_Entry_Level"], "Signal"] = -1
+
+    work["Date"] = pd.DatetimeIndex(work.index).date
+    work["Position"] = compute_causal_intraday_first_signal(work)
+
+    work["Market_Returns"] = work["Close"].pct_change().fillna(0.0)
+    same_day = pd.Series(work["Date"], index=work.index).eq(
+        pd.Series(work["Date"], index=work.index).shift(1)
+    )
+    lagged_pos = work["Position"].shift(1).where(same_day, 0).fillna(0)
+    work["Strategy_Returns"] = lagged_pos * work["Market_Returns"]
+    work["Cumulative_Returns"] = (1.0 + work["Strategy_Returns"]).cumprod()
+    return work, _compute_breakout_metrics(work)
 
 
-# --- DATA LOADING AND SIMULATION ---
-def load_data():
-    """
-    Load actual data or generate synthetic data for demonstration.
-    """
-    # ------------------------------------------------------------------------------------
-    # TODO: REPLACE THIS SECTION WITH YOUR ACTUAL DATA LOADING LOGIC
-    # Your DataFrame MUST have a 'Close' column and a DateTimeIndex.
-    # e.g., df = pd.read_csv('your_eurusd_minute_data.csv', parse_dates=['timestamp'], index_col='timestamp')
-    # df = df.rename(columns={'Price': 'Close'})
-    # ------------------------------------------------------------------------------------
-
-    # --- SYNTHETIC DATA GENERATION (for demonstration purposes) ---
-    start_date = pd.to_datetime('2024-01-01 00:00:00')
-    end_date = pd.to_datetime('2024-01-05 23:59:00')
-    date_range = pd.date_range(start=start_date, end=end_date, freq='T')
-
+def load_data() -> pd.DataFrame:
+    """Generate synthetic demonstration minute bars for manual CLI testing."""
+    start_date = pd.to_datetime("2024-01-01 00:00:00")
+    end_date = pd.to_datetime("2024-01-05 23:59:00")
+    date_range = pd.date_range(start=start_date, end=end_date, freq="min")
     rng = np.random.default_rng(42)
-    base_price = 1.0800
-    minute_changes = rng.normal(0, 0.00005, len(date_range)).cumsum() + \
-                     np.sin(np.linspace(0, 50, len(date_range))) * 0.001
-
-    df = pd.DataFrame(base_price + minute_changes, index=date_range, columns=['Close'])
-    
-    # Add an artificial strong breakout signal on the 3rd day to ensure the strategy triggers
-    day_3_start = pd.to_datetime('2024-01-03 08:00:00')
-    day_3_end = pd.to_datetime('2024-01-03 10:00:00')
-    df.loc[day_3_start:day_3_end, 'Close'] += 0.0050 # +50 pips spike
-
-    logger.info(f"Loaded synthetic data from {df.index.min()} to {df.index.max()}")
+    minute_changes = (
+        rng.normal(0, 0.00005, len(date_range)).cumsum()
+        + np.sin(np.linspace(0, 50, len(date_range))) * 0.001
+    )
+    df = pd.DataFrame(1.0800 + minute_changes, index=date_range, columns=["Close"])
+    df.loc[pd.to_datetime("2024-01-03 08:00:00") : pd.to_datetime("2024-01-03 10:00:00"), "Close"] += 0.0050
+    logger.info("Loaded synthetic data from %s to %s", df.index.min(), df.index.max())
     return df
 
-# --- EXECUTION ---
-if __name__ == '__main__':
-    # Load the data
-    data = load_data()
 
-    # Run the backtest
-    backtested_data, performance = run_backtest(data)
+def main() -> None:
+    """Deprecated CLI entry point for legacy ``gptbt`` prototype."""
+    warnings.warn(
+        "src.backtest.gptbt is deprecated and quarantined; "
+        "use src.backtest.engine / BacktestData",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    from src.pricing.c_vari import c_vari
 
-    # Display results
-    print("\n--- PERFORMANCE SUMMARY ---")
+    hsim = c_vari("HI1 Index", period="m")
+    hsim.ref(update=True)
+    if hsim.df_raw is None or hsim.df_raw.empty or "close_price" not in hsim.df_raw.columns:
+        logger.warning("No HI1 Index intraday data returned; skipping legacy gptbt run.")
+        return
+    raw_df = hsim.df_raw.loc[:, ["close_price"]].rename(columns={"close_price": "Close"})
+    _, performance = run_backtest(raw_df)
     for key, value in performance.items():
-        print(f"{key:<20}: {value}")
+        logger.info("%s: %s", key, value)
 
-    # Display first few rows of the trade log for verification
-    print("\n--- TRADE LOG (First 10 Rows) ---")
-    print(backtested_data[['Close', 'Prev_Close', 'Long_Entry_Level', 'Short_Entry_Level', 'Signal', 'Position', 'Strategy_Returns']].head(10))
 
-    # Display a slice showing an active trade
-    print("\n--- EXAMPLE TRADE ACTIVATION (look for non-zero 'Position') ---")
-    # Find the first minute where a position was taken
-    trade_start_time = backtested_data[backtested_data['Position'] != 0].index.min()
-    
-    if trade_start_time:
-        # Show 5 minutes before and 10 minutes after the trade started
-        start_slice = trade_start_time - pd.Timedelta(minutes=5)
-        end_slice = trade_start_time + pd.Timedelta(minutes=10)
-        
-        print(backtested_data.loc[start_slice:end_slice, ['Close', 'Prev_Close', 'Long_Entry_Level', 'Short_Entry_Level', 'Position', 'Strategy_Returns']])
-    else:
-        print("No trade was triggered in the simulated dataset.")
-
-    # You can now analyze 'backtested_data' further or plot 'Cumulative_Returns'
-    # For example: backtested_data['Cumulative_Returns'].plot(title="Strategy Equity Curve")
+if __name__ == "__main__":
+    main()
