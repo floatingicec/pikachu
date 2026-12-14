@@ -401,3 +401,85 @@ def test_swaption_pricer_delegates_to_quantlib_uses_smile_and_has_no_default_gri
     )
     assert vr.status == ValuationStatus.UNAVAILABLE
     assert vr.is_valid() is False
+
+
+def test_swaption_pricer_bilinear_handles_all_nan_and_boundary_nan_smile_cols():
+    all_nan_cube = pd.DataFrame(
+        [
+            {"Expiry": "1Y", "Tenor": "5Y", "NormalVol_bps": 80.0, "RR_25_bps": float("nan"), "BF_25_bps": None},
+            {"Expiry": "2Y", "Tenor": "5Y", "NormalVol_bps": 84.0, "RR_25_bps": float("nan"), "BF_25_bps": None},
+            {"Expiry": "1Y", "Tenor": "10Y", "NormalVol_bps": 78.0, "RR_25_bps": float("nan"), "BF_25_bps": None},
+            {"Expiry": "2Y", "Tenor": "10Y", "NormalVol_bps": 82.0, "RR_25_bps": float("nan"), "BF_25_bps": None},
+        ]
+    )
+    pricer_all_nan = SwaptionPricer(vol_data=all_nan_cube)
+    vol_all_nan = pricer_all_nan.get_vol(1.5, 7.5, strike=0.045, fwd_rate=0.04, expiry_years=1.5)
+    assert vol_all_nan == pytest.approx(81.0, abs=1e-9)
+
+    priced = pricer_all_nan.price_swaption(
+        notional=10_000_000.0,
+        strike=0.045,
+        fwd_rate=0.04,
+        expiry_years=1.5,
+        tenor_years=7.5,
+        payer=True,
+        valuation_date=dt.date(2026, 6, 15),
+    )
+    assert priced["status"] == "OK"
+    assert priced["vol_bps"] == pytest.approx(81.0, abs=1e-9)
+    assert priced["premium"] > 0.0
+
+    # Boundary-NaN smile columns (entire 2Y boundary row is NaN for smile cols)
+    boundary_nan_cube = pd.DataFrame(
+        [
+            {"Expiry": "1Y", "Tenor": "5Y", "NormalVol_bps": 80.0, "RR_25_bps": -6.0, "BF_25_bps": 5.0},
+            {"Expiry": "2Y", "Tenor": "5Y", "NormalVol_bps": 84.0, "RR_25_bps": float("nan"), "BF_25_bps": float("nan")},
+            {"Expiry": "1Y", "Tenor": "10Y", "NormalVol_bps": 78.0, "RR_25_bps": -4.0, "BF_25_bps": 4.0},
+            {"Expiry": "2Y", "Tenor": "10Y", "NormalVol_bps": 82.0, "RR_25_bps": float("nan"), "BF_25_bps": float("nan")},
+        ]
+    )
+    pricer_bnd_nan = SwaptionPricer(vol_data=boundary_nan_cube)
+    vol_bnd_nan = pricer_bnd_nan.get_vol(1.5, 7.5, strike=0.045, fwd_rate=0.04, expiry_years=1.5)
+    assert vol_bnd_nan == pytest.approx(81.0, abs=1e-9)
+
+
+def test_swaption_engine_calibrates_flat_curve_atm_parity_and_validates_handles():
+    val_date = dt.date(2026, 6, 15)
+    for ccy, fwd in [("USD", 0.04), ("EUR", 0.025), ("GBP", 0.042), ("JPY", 0.0015)]:
+        base = {
+            "notional": 10_000_000.0,
+            "strike": fwd,
+            "fwd_rate": fwd,
+            "expiry_years": 1.0,
+            "tenor_years": 5.0,
+            "vol_bps": 85.0,
+            "currency": ccy,
+            "valuation_date": val_date,
+        }
+        ep = SwaptionPricingEngine()
+        ep.add_data_dict({**base, "payer": True})
+        rp = ep.price()
+
+        er = SwaptionPricingEngine()
+        er.add_data_dict({**base, "payer": False})
+        rr = er.price()
+
+        assert rp["premium"] == pytest.approx(rr["premium"], rel=1e-9)
+
+    for bad_key in ("discount_curve_handle", "forecast_curve_handle"):
+        bad_eng = SwaptionPricingEngine()
+        bad_eng.add_data_dict(
+            {
+                "notional": 10_000_000.0,
+                "strike": 0.04,
+                "fwd_rate": 0.04,
+                "expiry_years": 1.0,
+                "tenor_years": 5.0,
+                "vol_bps": 85.0,
+                "currency": "USD",
+                "valuation_date": val_date,
+                bad_key: "not_a_ql_handle",
+            }
+        )
+        with pytest.raises(TypeError, match="YieldTermStructureHandle"):
+            bad_eng.price()

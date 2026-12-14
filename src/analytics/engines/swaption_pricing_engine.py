@@ -51,6 +51,44 @@ def _build_flat_curve_handle(
     return ql.YieldTermStructureHandle(curve)
 
 
+def _calibrate_flat_curve_handle(
+    conv: CurveConvention,
+    calc_date: ql.Date,
+    expiry_years: float,
+    tenor_years: float,
+    fwd_dec: float,
+) -> ql.YieldTermStructureHandle:
+    """Calibrate a flat zero rate so the underlying swap's fairRate matches ``fwd_dec``."""
+    def _eval_err(rate: float) -> Tuple[ql.YieldTermStructureHandle, float]:
+        handle = _build_flat_curve_handle(calc_date, rate, conv)
+        swap, _ = _build_underlying_swap(
+            conv, calc_date, 1.0, fwd_dec, expiry_years, tenor_years, True, handle, fwd_dec
+        )
+        swap.setPricingEngine(ql.DiscountingSwapEngine(handle))
+        return handle, float(swap.fairRate()) - fwd_dec
+
+    r0 = fwd_dec
+    h0, f0 = _eval_err(r0)
+    if abs(f0) <= 1e-12:
+        return h0
+    r1 = r0 - f0
+    best_h, best_err = h0, abs(f0)
+    for _ in range(6):
+        h1, f1 = _eval_err(r1)
+        if abs(f1) < best_err:
+            best_h, best_err = h1, abs(f1)
+        if abs(f1) <= 1e-12:
+            return h1
+        denom = f1 - f0
+        if abs(denom) < 1e-15:
+            break
+        r_next = r1 - f1 * (r1 - r0) / denom
+        if not math.isfinite(r_next):
+            break
+        r0, f0, r1 = r1, f1, r_next
+    return best_h
+
+
 def _build_underlying_swap(
     conv: CurveConvention,
     calc_date: ql.Date,
@@ -167,15 +205,33 @@ class SwaptionPricingEngine(BaseQuantLibEngine):
         }
 
     def _resolve_curves(
-        self, calc_date: ql.Date, fwd_dec: float, conv: CurveConvention
+        self,
+        calc_date: ql.Date,
+        fwd_dec: float,
+        conv: CurveConvention,
+        expiry_years: float,
+        tenor_years: float,
     ) -> Tuple[ql.YieldTermStructureHandle, ql.YieldTermStructureHandle, bool]:
         ext_disc = self.get_data("discount_curve_handle", None)
         ext_fc = self.get_data("forecast_curve_handle", None)
-        has_disc = isinstance(ext_disc, ql.YieldTermStructureHandle)
-        has_fc = isinstance(ext_fc, ql.YieldTermStructureHandle)
-        flat = None if (has_disc and has_fc) else _build_flat_curve_handle(calc_date, fwd_dec, conv)
-        disc_curve = ext_disc if has_disc else flat
-        fc_curve = ext_fc if has_fc else flat
+        if ext_disc is not None and not isinstance(ext_disc, ql.YieldTermStructureHandle):
+            raise TypeError(
+                f"discount_curve_handle must be a ql.YieldTermStructureHandle, got {type(ext_disc).__name__}"
+            )
+        if ext_fc is not None and not isinstance(ext_fc, ql.YieldTermStructureHandle):
+            raise TypeError(
+                f"forecast_curve_handle must be a ql.YieldTermStructureHandle, got {type(ext_fc).__name__}"
+            )
+        if ext_disc is None and ext_fc is None:
+            flat = _calibrate_flat_curve_handle(conv, calc_date, expiry_years, tenor_years, fwd_dec)
+            return flat, flat, False
+        flat = (
+            None
+            if (ext_disc is not None and ext_fc is not None)
+            else _build_flat_curve_handle(calc_date, fwd_dec, conv)
+        )
+        disc_curve = ext_disc if ext_disc is not None else flat
+        fc_curve = ext_fc if ext_fc is not None else flat
         return disc_curve, fc_curve, (disc_curve != fc_curve)
 
     def price(self) -> Dict[str, Any]:
@@ -186,8 +242,10 @@ class SwaptionPricingEngine(BaseQuantLibEngine):
         day_counter = ql.Actual365Fixed()
 
         with ql_eval_date(spec["val_date"]) as calc_date:
-            disc_curve, fc_curve, is_dual = self._resolve_curves(calc_date, spec["fwd_dec"], conv)
             with _preserve_index_history(spec["idx_names"]):
+                disc_curve, fc_curve, is_dual = self._resolve_curves(
+                    calc_date, spec["fwd_dec"], conv, spec["expiry_years"], spec["tenor_years"]
+                )
                 swap, exercise_date = _build_underlying_swap(
                     conv, calc_date, spec["notional"], spec["strike_dec"],
                     spec["expiry_years"], spec["tenor_years"], spec["payer"],

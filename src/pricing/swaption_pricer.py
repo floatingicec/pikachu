@@ -115,7 +115,15 @@ def _bilinear_lookup(
         if required:
             raise LookupError(f"Missing required column '{col}' in swaption vol cube.")
         return 0.0
-    pivot = grid_df.pivot_table(index="_exp_yr", columns="_ten_yr", values=col, aggfunc="mean")
+    work = grid_df[["_exp_yr", "_ten_yr"]].copy()
+    work[col] = pd.to_numeric(grid_df[col], errors="coerce")
+    pivot = work.pivot_table(
+        index="_exp_yr", columns="_ten_yr", values=col, aggfunc="mean", dropna=False
+    )
+    if pivot.empty:
+        if required:
+            raise LookupError(f"Empty grid for '{col}' in swaption vol cube.")
+        return 0.0
     exp_vals = sorted(float(x) for x in pivot.index)
     ten_vals = sorted(float(x) for x in pivot.columns)
     e0, e1 = _find_axis_bounds(exp_vals, exp_yr, "expiry")
@@ -332,17 +340,34 @@ class SwaptionPricer:
 
     @staticmethod
     def _build_result_context(
-        params: Dict[str, Any],
+        notional: float,
+        strike: float,
+        fwd_rate: float,
+        expiry_years: float,
+        tenor_years: float,
+        payer: bool,
+        vol_bps: Optional[float],
+        rate_unit: str,
         ccy: str,
-        base_currency: str,
         val_date: Optional[dt.date],
+        discount_curve_handle: Any,
+        forecast_curve_handle: Any,
+        base_currency: str,
+        fx_rate_to_base: Optional[float],
     ) -> Tuple[str, Dict[str, Any]]:
+        params = {
+            "notional": notional, "strike": strike, "fwd_rate": fwd_rate,
+            "expiry_years": expiry_years, "tenor_years": tenor_years,
+            "payer": bool(payer), "vol_bps": vol_bps, "rate_unit": rate_unit,
+            "currency": ccy, "valuation_date": val_date,
+            "has_disc_handle": discount_curve_handle is not None,
+            "has_fc_handle": forecast_curve_handle is not None,
+            "base_currency": base_currency, "fx_rate_to_base": fx_rate_to_base,
+        }
         inputs_hash = compute_inputs_hash(params)
         common = {
-            "pricing_model": "SwaptionPricer",
-            "currency": ccy,
-            "base_currency": base_currency,
-            "valuation_date": val_date,
+            "pricing_model": "SwaptionPricer", "currency": ccy,
+            "base_currency": base_currency, "valuation_date": val_date,
             "inputs_hash": inputs_hash,
         }
         return inputs_hash, common
@@ -369,22 +394,14 @@ class SwaptionPricer:
         ccy = str(currency or "USD").strip().upper()
         val_date = valuation_date.date() if isinstance(valuation_date, dt.datetime) else valuation_date
         inputs_hash, common = self._build_result_context(
-            {
-                "notional": notional, "strike": strike, "fwd_rate": fwd_rate,
-                "expiry_years": expiry_years, "tenor_years": tenor_years,
-                "payer": bool(payer), "vol_bps": vol_bps, "rate_unit": rate_unit,
-                "currency": ccy, "valuation_date": val_date,
-                "has_disc_handle": discount_curve_handle is not None,
-                "has_fc_handle": forecast_curve_handle is not None,
-                "base_currency": base_currency, "fx_rate_to_base": fx_rate_to_base,
-            },
-            ccy, base_currency, val_date,
+            notional, strike, fwd_rate, expiry_years, tenor_years, payer, vol_bps,
+            rate_unit, ccy, val_date, discount_curve_handle, forecast_curve_handle,
+            base_currency, fx_rate_to_base,
         )
         try:
             raw = self.price_swaption(
                 notional, strike, fwd_rate, expiry_years, tenor_years, payer,
-                vol_bps, rate_unit, ccy, valuation_date,
-                discount_curve_handle, forecast_curve_handle,
+                vol_bps, rate_unit, ccy, valuation_date, discount_curve_handle, forecast_curve_handle,
             )
         except (LookupError, DataUnavailableError, EngineNotReadyError) as exc:
             return make_unavailable_result(str(exc), execution_time_ms=(time.perf_counter() - t0) * 1000.0, **common)
@@ -394,6 +411,4 @@ class SwaptionPricer:
         if raw.get("status") == "UNAVAILABLE":
             msg = str(raw.get("message") or "Swaption volatility unavailable.")
             return make_unavailable_result(msg, execution_time_ms=elapsed_ms, **common)
-        return self._build_ok_valuation(
-            raw, ccy, base_currency, fx_rate_to_base, val_date, inputs_hash, elapsed_ms
-        )
+        return self._build_ok_valuation(raw, ccy, base_currency, fx_rate_to_base, val_date, inputs_hash, elapsed_ms)
