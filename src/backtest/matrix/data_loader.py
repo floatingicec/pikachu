@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 from typing import Any, Sequence
 
@@ -171,20 +172,22 @@ def _select_best_vol_alias(
     candidates: Sequence[str],
     available_symbols: set[str],
     close_df: pd.DataFrame | None,
+    end_date: dt.date | dt.datetime | pd.Timestamp | None = None,
 ) -> str | None:
-    """Pick the deepest, freshest candidate in close_df (or first available if close_df is None)."""
+    """Pick the deepest, freshest candidate up to ``end_date`` (or first available if close_df is None)."""
     present = [(idx, c) for idx, c in enumerate(candidates) if c in available_symbols]
     if not present:
         return None
     if close_df is None:
         return present[0][1]
 
+    scoped_df = close_df.loc[close_df.index <= pd.Timestamp(end_date)] if end_date is not None else close_df
     best_key: tuple[int, Any, int] | None = None
     best_sym: str | None = None
     for pref_idx, sym in present:
-        if sym not in close_df.columns:
+        if sym not in scoped_df.columns:
             continue
-        ser = pd.to_numeric(close_df[sym], errors="coerce").dropna()
+        ser = pd.to_numeric(scoped_df[sym], errors="coerce").dropna()
         if ser.empty:
             continue
         key = (int(ser.shape[0]), ser.index.max(), -pref_idx)
@@ -198,18 +201,15 @@ def resolve_fx_vol_aliases(
     pair: str,
     available_symbols: set[str],
     close_df: pd.DataFrame | None = None,
+    end_date: dt.date | dt.datetime | pd.Timestamp | None = None,
 ) -> dict[str, str]:
-    """Map 'TENOR:QUOTE' keys to the best canonical Bloomberg ticker present in DB.
-
-    When ``close_df`` is provided, ranks aliases by non-null row count, then latest
-    non-null observation date, then full-pair prefix preference.
-    """
+    """Map 'TENOR:QUOTE' keys to the best canonical Bloomberg ticker present in DB up to ``end_date``."""
     resolved: dict[str, str] = {}
     prefixes = _fx_vol_prefixes(pair)
     for tenor in _VOL_TENORS:
         for quote_type in _VOL_QUOTE_TYPES:
             cands = _fx_vol_node_candidates(prefixes, tenor, quote_type)
-            chosen = _select_best_vol_alias(cands, available_symbols, close_df)
+            chosen = _select_best_vol_alias(cands, available_symbols, close_df, end_date=end_date)
             if chosen is not None:
                 resolved[f"{tenor}:{quote_type}"] = chosen
     return resolved
@@ -284,21 +284,31 @@ def _collect_candidate_symbols(config: MatrixConfig) -> list[str]:
 
 
 def _discover_available_symbols(dao_client: Any, candidates: Sequence[str]) -> set[str]:
-    """Query reference.instruments() for candidate symbols, supporting zero-arg stubs."""
+    """Query reference.instruments() (plus canonical daily_prices fallback) for candidate symbols."""
+    found: set[str] = set()
     ref = getattr(dao_client, "reference", None)
-    if ref is None or not hasattr(ref, "instruments"):
-        return set()
-    try:
-        res = ref.instruments(list(candidates))
-    except TypeError:
-        res = ref.instruments()
-    except Exception as exc:
-        logger.warning("DAO reference.instruments lookup failed: %s", exc)
-        return set()
-    frame = getattr(res, "data", None)
-    if frame is None or getattr(frame, "empty", True) or "symbol" not in frame.columns:
-        return set()
-    return set(frame["symbol"].dropna().astype(str).tolist())
+    if ref is not None and hasattr(ref, "instruments"):
+        try:
+            res = ref.instruments(list(candidates))
+        except TypeError:
+            res = ref.instruments()
+        except Exception as exc:
+            logger.warning("DAO reference.instruments lookup failed: %s", exc)
+            res = None
+        frame = getattr(res, "data", None)
+        if frame is not None and not getattr(frame, "empty", True) and "symbol" in frame.columns:
+            found.update(frame["symbol"].dropna().astype(str).tolist())
+
+    # If reference registry omitted symbols that exist in daily_prices, intersect directly
+    if len(found) < len(candidates) and hasattr(dao_client, "_get_components"):
+        try:
+            from sqlalchemy import text
+            with dao_client.canonical_connection() as conn:
+                db_syms = {r[0] for r in conn.execute(text("SELECT DISTINCT symbol FROM daily_prices")).fetchall()}
+            found.update(db_syms.intersection(set(candidates)))
+        except Exception:
+            pass
+    return found
 
 
 def _normalize_history_index(df: pd.DataFrame) -> pd.DataFrame:
@@ -311,6 +321,56 @@ def _normalize_history_index(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _config_knowledge_cutoff(config: MatrixConfig) -> dt.datetime:
+    """Return end-of-day UTC knowledge cutoff derived strictly from ``config.end_date``."""
+    end_d = config.end_date
+    return dt.datetime(end_d.year, end_d.month, end_d.day, 23, 59, 59, tzinfo=dt.timezone.utc)
+
+
+def _resilient_history_query(
+    dao_client: Any,
+    symbols: Sequence[str],
+    config: MatrixConfig,
+    fields: tuple[str, ...],
+) -> pd.DataFrame:
+    """Fetch BACKTEST + knowledge_cutoff history with chunk split salvage on partial missing symbols."""
+    clean_syms = list(dict.fromkeys(symbols))
+    if not clean_syms:
+        return pd.DataFrame()
+    cutoff_utc = _config_knowledge_cutoff(config)
+
+    def _fetch_chunk(chunk: Sequence[str]) -> pd.DataFrame:
+        try:
+            res = dao_client.market.history(
+                symbols=tuple(chunk),
+                start=config.start_date,
+                end=config.end_date,
+                fields=fields,
+                policy=AccessPolicy.BACKTEST,
+                knowledge_cutoff=cutoff_utc,
+            )
+            return _normalize_history_index(getattr(res, "data", None))
+        except Exception:
+            return pd.DataFrame()
+
+    raw = _fetch_chunk(clean_syms)
+    if not raw.empty or len(clean_syms) <= 1:
+        return raw
+
+    # Binary split salvage so missing symbols don't poison valid ones without N individual queries
+    def _salvage(chunk: list[str]) -> list[pd.DataFrame]:
+        df_c = _fetch_chunk(chunk)
+        if not df_c.empty:
+            return [df_c]
+        if len(chunk) <= 1:
+            return []
+        mid = len(chunk) // 2
+        return _salvage(chunk[:mid]) + _salvage(chunk[mid:])
+
+    parts = _salvage(clean_syms)
+    return pd.concat(parts, axis=1) if parts else pd.DataFrame()
+
+
 def _fetch_close_matrix(
     dao_client: Any,
     symbols: Sequence[str],
@@ -319,19 +379,8 @@ def _fetch_close_matrix(
     """Single-batch close_price query restricted strictly to existing DB symbols."""
     if not symbols:
         return pd.DataFrame()
-    try:
-        res = dao_client.market.history(
-            symbols=tuple(symbols),
-            start=config.start_date,
-            end=config.end_date,
-            fields=("close_price",),
-            policy=AccessPolicy.ANALYSIS,
-        )
-    except Exception as exc:
-        logger.warning("DAO close_price batch history failed: %s", exc)
-        return pd.DataFrame()
-    frame = _normalize_history_index(getattr(res, "data", None))
-    if isinstance(frame.columns, pd.MultiIndex):
+    frame = _resilient_history_query(dao_client, symbols, config, ("close_price",))
+    if not frame.empty and isinstance(frame.columns, pd.MultiIndex):
         frame = frame.xs("close_price", axis=1, level=1) if "close_price" in frame.columns.get_level_values(1) else frame
     return frame
 
@@ -344,18 +393,7 @@ def _fetch_spot_ohlc(
     """Batch-load close/high/low for existing FX spot tickers."""
     if not spot_symbols:
         return {}
-    try:
-        res = dao_client.market.history(
-            symbols=tuple(spot_symbols),
-            start=config.start_date,
-            end=config.end_date,
-            fields=("close_price", "high_price", "low_price"),
-            policy=AccessPolicy.ANALYSIS,
-        )
-    except Exception as exc:
-        logger.warning("DAO spot OHLC batch history failed: %s", exc)
-        return {}
-    raw = _normalize_history_index(getattr(res, "data", None))
+    raw = _resilient_history_query(dao_client, spot_symbols, config, ("close_price", "high_price", "low_price"))
     return _unpack_ohlc_frame(raw, spot_symbols)
 
 
@@ -382,13 +420,19 @@ def _load_fx_forwards_dataset_fallback(
     missing_pairs: Sequence[str],
     config: MatrixConfig,
 ) -> dict[str, dict[str, pd.Series]]:
-    """Fallback loader using governed fx_forwards.history_all dataset when daily_prices lacks forwards."""
+    """Fallback loader using governed fx_forwards.history_all dataset with BACKTEST cutoff."""
     if not missing_pairs or not hasattr(dao_client, "datasets"):
         return {}
+    cutoff_utc = _config_knowledge_cutoff(config)
     try:
         res = dao_client.datasets.load(
             "fx_forwards.history_all",
-            filters={"start_date": config.start_date.isoformat()},
+            filters={
+                "start_date": config.start_date.isoformat(),
+                "end_date": config.end_date.isoformat(),
+            },
+            policy=AccessPolicy.BACKTEST,
+            knowledge_cutoff=cutoff_utc,
         )
     except Exception:
         return {}
@@ -519,6 +563,7 @@ def _build_fx_dataset(
     close_df: pd.DataFrame,
     fwd_fallback: dict[str, dict[str, pd.Series]],
     usd_ois_dec: pd.Series,
+    end_date: dt.date | None = None,
 ) -> FXPairDataset:
     """Assemble one FXPairDataset with strict Zero-Mock UNAVAILABLE semantics."""
     pip_scale = get_fx_pip_scale(pair)
@@ -546,7 +591,7 @@ def _build_fx_dataset(
         resolved["fwd:source"] = "fx_forwards.history_all"
 
     carry_diff, rd, rf, carry_warn = _compute_implied_rates(pair, spot, fwd_points, pip_scale, usd_ois_dec)
-    vol_map = resolve_fx_vol_aliases(pair, available, close_df=close_df)
+    vol_map = resolve_fx_vol_aliases(pair, available, close_df=close_df, end_date=end_date)
     resolved.update({f"vol:{k}": v for k, v in vol_map.items()})
     vols, clamped_2w, used_2w = _assemble_fx_vols(vol_map, close_df, spot.index)
     provenance = _classify_smile_provenance(vols, used_2w)
@@ -659,7 +704,9 @@ def load_matrix_market_bundle(
     warnings_list: list[str] = []
     fx_map: dict[str, FXPairDataset] = {}
     for pair in config.fx_pairs:
-        ds = _build_fx_dataset(pair, available, spot_ohlc, close_df, fwd_fallback, usd_ois_dec)
+        ds = _build_fx_dataset(
+            pair, available, spot_ohlc, close_df, fwd_fallback, usd_ois_dec, end_date=config.end_date
+        )
         fx_map[pair] = ds
         warnings_list.extend(ds.warnings)
 

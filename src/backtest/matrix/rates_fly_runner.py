@@ -64,33 +64,41 @@ def _resolve_curve_name(curve_ds: RatesCurveDataset) -> str:
 
 
 def _extract_pillar_series(curve_ds: RatesCurveDataset) -> dict[str, pd.Series]:
-    """Normalize curve pillars into a tenor-keyed dictionary of numeric series."""
+    """Normalize curve pillars into a tenor-keyed dictionary of aligned numeric series."""
     pillars = getattr(curve_ds, "pillars", None)
     if pillars is None:
         return {}
-    res: dict[str, pd.Series] = {}
+    raw: dict[str, pd.Series] = {}
     if isinstance(pillars, pd.DataFrame):
         for col in pillars.columns:
             key = str(col).strip().upper()
             if not key.endswith("Y") and key.replace(".", "", 1).isdigit():
                 key = f"{float(key):g}Y"
-            res[key] = pd.to_numeric(pillars[col], errors="coerce").dropna()
-        return res
-    if isinstance(pillars, dict):
+            ser = pd.to_numeric(pillars[col], errors="coerce").dropna()
+            if not ser.empty:
+                raw[key] = ser
+    elif isinstance(pillars, dict):
         for k, v in pillars.items():
             key = f"{float(k):g}Y" if isinstance(k, (int, float)) else str(k).strip().upper()
             if isinstance(v, pd.Series):
-                res[key] = pd.to_numeric(v, errors="coerce").dropna()
-        return res
-    return {}
+                ser = pd.to_numeric(v, errors="coerce").dropna()
+                if not ser.empty:
+                    raw[key] = ser
+    if not raw:
+        return {}
+    # Align all pillars onto a shared causal timeline so positional t0/t1 indexing never mismatches.
+    df = pd.DataFrame(raw).sort_index().ffill().dropna(how="all")
+    if df.empty:
+        return {}
+    return {col: df[col] for col in df.columns}
 
 
-def _extract_funding_series(curve_ds: RatesCurveDataset, idx: pd.Index) -> pd.Series:
-    """Resolve funding rate series in percentage points aligned to index."""
-    fund = getattr(curve_ds, "funding_rate", None)
+def _extract_funding_series(curve_ds: RatesCurveDataset | pd.Series, idx: pd.Index) -> pd.Series:
+    """Resolve funding rate series in percentage points aligned causally (no backfill)."""
+    fund = curve_ds if isinstance(curve_ds, pd.Series) else getattr(curve_ds, "funding_rate", None)
     if fund is not None and isinstance(fund, pd.Series) and not fund.dropna().empty:
-        return pd.to_numeric(fund, errors="coerce").reindex(idx).ffill().bfill().fillna(0.0)
-    return pd.Series(0.0, index=idx, dtype=float)
+        return pd.to_numeric(fund, errors="coerce").reindex(idx).ffill(limit=5)
+    return pd.Series(np.nan, index=idx, dtype=float)
 
 
 def _interpolate_curve_rate(maturities: list[float], yields: list[float], target_mat: float) -> float:
@@ -108,11 +116,13 @@ def _calc_pillar_rolldown_carry(
     yields: list[float],
     fund_rate: float,
 ) -> tuple[float, float]:
-    """Return (rolldown_bps, carry_bps) for one pillar over dt_yrs."""
+    """Return (rolldown_bps, carry_bps) for one pillar over dt_yrs with causal NaN funding guard."""
+    if not math.isfinite(y_val):
+        return 0.0, 0.0
     rolled_t = max(0.0, t_mat - dt_yrs)
     rolled_y = _interpolate_curve_rate(maturities, yields, rolled_t)
     rolldown_bps = (y_val - rolled_y) * 100.0
-    carry_bps = (y_val - fund_rate) * dt_yrs * 100.0
+    carry_bps = (y_val - fund_rate) * dt_yrs * 100.0 if math.isfinite(fund_rate) else 0.0
     return rolldown_bps, carry_bps
 
 
@@ -283,107 +293,191 @@ def _calc_slope_cohort_trade(
     return rec, w1, mult * carry_roll
 
 
-def _accumulate_daily_pnl_fly(
-    daily_pnl: pd.Series,
-    t0: int,
-    t1: int,
-    w1: float,
-    w2: float,
-    carry_roll: float,
-    direction: str,
-    rates_tc_bps: float,
-    weight: float,
-    w1_ser: pd.Series,
-    b_ser: pd.Series,
-    w2_ser: pd.Series,
-) -> None:
-    """Accumulate daily MTM PnL for butterfly cohort trade."""
-    h_bars = t1 - t0
-    cr_day = carry_roll / h_bars
+def _calc_fly_weights_vec(
+    t_w1: float,
+    t_b: float,
+    t_w2: float,
+    y_w1: np.ndarray,
+    y_b: np.ndarray,
+    y_w2: np.ndarray,
+    mode: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Vectorized (w1, w2) weights for butterfly cohorts."""
+    if mode == "duration_neutral":
+        d_w1 = t_w1 / np.maximum(0.001, 1.0 + (y_w1 / 100.0))
+        d_b = t_b / np.maximum(0.001, 1.0 + (y_b / 100.0))
+        d_w2 = t_w2 / np.maximum(0.001, 1.0 + (y_w2 / 100.0))
+        denom = d_w2 - d_w1
+        valid = (np.abs(denom) > 1e-6) & (d_w2 > d_w1)
+        w2 = np.where(valid, (d_b - d_w1) / np.where(valid, denom, 1.0), 0.5)
+        return 1.0 - w2, w2
+    half = np.full_like(y_w1, 0.5, dtype=float)
+    return half, half.copy()
+
+
+def _calc_slope_weights_vec(
+    t1: float,
+    t2: float,
+    y1: np.ndarray,
+    y2: np.ndarray,
+    mode: str,
+) -> np.ndarray:
+    """Vectorized w1 weights for slope cohorts."""
+    if mode == "duration_neutral":
+        d1 = t1 / np.maximum(0.001, 1.0 + (y1 / 100.0))
+        d2 = t2 / np.maximum(0.001, 1.0 + (y2 / 100.0))
+        valid = d1 > 1e-4
+        return np.where(valid, d2 / np.where(valid, d1, 1.0), 1.0)
+    return np.ones_like(y1, dtype=float)
+
+
+def _rolldown_carry_batch(
+    t_mat: float,
+    dt_yrs: float,
+    y0_vec: np.ndarray,
+    fund0_vec: np.ndarray,
+    t_entry_list: np.ndarray,
+    curve_items: list[tuple[float, np.ndarray]],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Vectorized rolldown and carry (bps) at entry dates with finite funding guard."""
+    rolled_t = max(0.0, t_mat - dt_yrs)
+    rolled_y = np.empty_like(y0_vec)
+    for i, t_en in enumerate(t_entry_list):
+        mats_i: list[float] = []
+        vals_i: list[float] = []
+        fv = float(fund0_vec[i])
+        if math.isfinite(fv):
+            mats_i.append(0.0)
+            vals_i.append(fv)
+        for ten_yr, col_arr in curve_items:
+            yv = float(col_arr[t_en])
+            if math.isfinite(yv):
+                mats_i.append(ten_yr)
+                vals_i.append(yv)
+        rolled_y[i] = float(np.interp(rolled_t, mats_i, vals_i)) if mats_i else 0.0
+    carry = np.where(np.isfinite(fund0_vec) & np.isfinite(y0_vec), (y0_vec - fund0_vec) * dt_yrs * 100.0, 0.0)
+    return (y0_vec - rolled_y) * 100.0, carry
+
+
+def _compute_fly_daily_and_gross(
+    leg_arrs: list[np.ndarray], legs: tuple[str, ...], direction: str, h_bars: int,
+    t_entry_list: np.ndarray, t_exit_list: np.ndarray, fund0: np.ndarray,
+    curve_items: list[tuple[float, np.ndarray]], mode: str, tc_bps: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Compute butterfly daily PnL matrix, idx_mat, gross_arr, and signed carry+roll."""
+    w1_arr, b_arr, w2_arr = leg_arrs[0], leg_arrs[1], leg_arrs[2]
+    t_w1, t_b, t_w2 = TENOR_YEARS[legs[0]], TENOR_YEARS[legs[1]], TENOR_YEARS[legs[2]]
+    yw1_0, yb_0, yw2_0 = w1_arr[t_entry_list], b_arr[t_entry_list], w2_arr[t_entry_list]
+    yw1_1, yb_1, yw2_1 = w1_arr[t_exit_list], b_arr[t_exit_list], w2_arr[t_exit_list]
+    w1_v, w2_v = _calc_fly_weights_vec(t_w1, t_b, t_w2, yw1_0, yb_0, yw2_0, mode)
+    dt_yrs = h_bars / 252.0
+    rd_b, c_b = _rolldown_carry_batch(t_b, dt_yrs, yb_0, fund0, t_entry_list, curve_items)
+    rd_1, c_1 = _rolldown_carry_batch(t_w1, dt_yrs, yw1_0, fund0, t_entry_list, curve_items)
+    rd_2, c_2 = _rolldown_carry_batch(t_w2, dt_yrs, yw2_0, fund0, t_entry_list, curve_items)
+    cr_raw = (rd_b - (w1_v * rd_1 + w2_v * rd_2)) + (c_b - (w1_v * c_1 + w2_v * c_2))
+    ym_rec = -(yb_1 - yb_0) * 100.0 + w1_v * (yw1_1 - yw1_0) * 100.0 + w2_v * (yw2_1 - yw2_0) * 100.0
     mult = 1.0 if direction == "Receive Belly" else -1.0
-    for s in range(t0 + 1, t1 + 1):
-        ym_day = mult * (
-            -(float(b_ser.iloc[s]) - float(b_ser.iloc[s - 1])) * 100.0
-            + w1 * (float(w1_ser.iloc[s]) - float(w1_ser.iloc[s - 1])) * 100.0
-            + w2 * (float(w2_ser.iloc[s]) - float(w2_ser.iloc[s - 1])) * 100.0
-        )
-        tc_day = rates_tc_bps if s == t0 + 1 else 0.0
-        daily_pnl.iloc[s] += weight * (ym_day + cr_day - tc_day)
+    cr_signed = mult * cr_raw
+    gross_arr = mult * (ym_rec + cr_raw)
+
+    dw1 = np.diff(w1_arr, prepend=w1_arr[0]) * 100.0
+    db = np.diff(b_arr, prepend=b_arr[0]) * 100.0
+    dw2 = np.diff(w2_arr, prepend=w2_arr[0]) * 100.0
+    idx_mat = t_entry_list[:, None] + np.arange(1, h_bars + 1)[None, :]
+    ym_mat = mult * (-db[idx_mat] + w1_v[:, None] * dw1[idx_mat] + w2_v[:, None] * dw2[idx_mat])
+    day_mat = np.where(np.isfinite(ym_mat + (cr_signed / h_bars)[:, None]), ym_mat + (cr_signed / h_bars)[:, None], 0.0)
+    day_mat[:, 0] -= tc_bps
+    return day_mat, idx_mat, gross_arr, cr_signed
 
 
-def _accumulate_daily_pnl_slope(
-    daily_pnl: pd.Series,
-    t0: int,
-    t1: int,
-    w1: float,
-    carry_roll: float,
-    direction: str,
-    rates_tc_bps: float,
-    weight: float,
-    t1_ser: pd.Series,
-    t2_ser: pd.Series,
-) -> None:
-    """Accumulate daily MTM PnL for slope cohort trade."""
-    h_bars = t1 - t0
-    cr_day = carry_roll / h_bars
+def _compute_slope_daily_and_gross(
+    leg_arrs: list[np.ndarray], legs: tuple[str, ...], direction: str, h_bars: int,
+    t_entry_list: np.ndarray, t_exit_list: np.ndarray, fund0: np.ndarray,
+    curve_items: list[tuple[float, np.ndarray]], mode: str, tc_bps: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Compute slope daily PnL matrix, idx_mat, gross_arr, and signed carry+roll."""
+    t1_arr, t2_arr = leg_arrs[0], leg_arrs[1]
+    t_1, t_2 = TENOR_YEARS[legs[0]], TENOR_YEARS[legs[1]]
+    y1_0, y2_0 = t1_arr[t_entry_list], t2_arr[t_entry_list]
+    y1_1, y2_1 = t1_arr[t_exit_list], t2_arr[t_exit_list]
+    w1_v = _calc_slope_weights_vec(t_1, t_2, y1_0, y2_0, mode)
+    dt_yrs = h_bars / 252.0
+    rd_1, c_1 = _rolldown_carry_batch(t_1, dt_yrs, y1_0, fund0, t_entry_list, curve_items)
+    rd_2, c_2 = _rolldown_carry_batch(t_2, dt_yrs, y2_0, fund0, t_entry_list, curve_items)
+    cr_raw = -(rd_2 - w1_v * rd_1) - (c_2 - w1_v * c_1)
+    ym_steep = ((y2_1 - y2_0) - (y1_1 - y1_0)) * 100.0
     mult = 1.0 if direction == "Steepener" else -1.0
-    for s in range(t0 + 1, t1 + 1):
-        dy2 = float(t2_ser.iloc[s]) - float(t2_ser.iloc[s - 1])
-        dy1 = float(t1_ser.iloc[s]) - float(t1_ser.iloc[s - 1])
-        ym_day = mult * (dy2 - dy1) * 100.0
-        tc_day = rates_tc_bps if s == t0 + 1 else 0.0
-        daily_pnl.iloc[s] += weight * (ym_day + cr_day - tc_day)
+    cr_signed = mult * cr_raw
+    gross_arr = mult * (ym_steep + cr_raw)
+
+    dt1 = np.diff(t1_arr, prepend=t1_arr[0]) * 100.0
+    dt2 = np.diff(t2_arr, prepend=t2_arr[0]) * 100.0
+    idx_mat = t_entry_list[:, None] + np.arange(1, h_bars + 1)[None, :]
+    ym_mat = mult * (dt2[idx_mat] - dt1[idx_mat])
+    day_mat = np.where(np.isfinite(ym_mat + (cr_signed / h_bars)[:, None]), ym_mat + (cr_signed / h_bars)[:, None], 0.0)
+    day_mat[:, 0] -= tc_bps
+    return day_mat, idx_mat, gross_arr, cr_signed
+
+
+def _select_rates_cohorts(
+    n_obs: int, h_bars: int, lag: int, step: int, pos: float,
+    leg_arrs: list[np.ndarray], gate_arr: np.ndarray | None, config: MatrixConfig,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Select valid (t0_signal, t_entry, t_exit) index arrays respecting T+lag execution."""
+    t0_cand = np.arange(0, n_obs - h_bars - lag, step, dtype=int)
+    t_en_cand = t0_cand + lag
+    t_ex_cand = t_en_cand + h_bars
+    valid_mask = np.ones(len(t0_cand), dtype=bool)
+    for arr in leg_arrs:
+        valid_mask &= np.isfinite(arr[t_en_cand]) & np.isfinite(arr[t_ex_cand])
+    if config.entry_mode == "signal" and gate_arr is not None:
+        g_vals = gate_arr[t0_cand]
+        if pos > 0:
+            valid_mask &= np.isfinite(g_vals) & (g_vals > config.signal_threshold)
+        elif pos < 0:
+            valid_mask &= np.isfinite(g_vals) & (g_vals < -config.signal_threshold)
+        else:
+            valid_mask &= False
+    return t0_cand[valid_mask], t_en_cand[valid_mask], t_ex_cand[valid_mask]
 
 
 def _simulate_rates_structure(
-    is_fly: bool,
-    legs: tuple[str, ...],
-    direction: str,
-    h_bars: int,
-    pillar_map: dict[str, pd.Series],
-    funding: pd.Series,
-    regimes: pd.Series,
-    config: MatrixConfig,
-    gate_signal: pd.Series | None,
+    is_fly: bool, legs: tuple[str, ...], direction: str, h_bars: int,
+    pillar_map: dict[str, pd.Series], funding: pd.Series, regimes: pd.Series,
+    config: MatrixConfig, gate_signal: pd.Series | None,
 ) -> tuple[pd.Series, pd.DataFrame]:
-    """Simulate daily returns and trade ledger for a rates structure."""
+    """Simulate daily returns and trade ledger for a rates structure with T+lag entry."""
     idx = pillar_map[legs[0]].index
-    daily_pnl = pd.Series(0.0, index=idx, dtype=float)
-    trades: list[dict[str, Any]] = []
+    n_obs, lag = len(idx), int(getattr(config, "execution_lag_bars", 1))
+    daily_pnl_arr = np.zeros(n_obs, dtype=float)
+    if n_obs <= h_bars + lag:
+        return pd.Series(daily_pnl_arr, index=idx, dtype=float), pd.DataFrame()
+
+    leg_arrs = [pillar_map[k].to_numpy(dtype=float) for k in legs]
+    gate_arr = gate_signal.reindex(idx).to_numpy(dtype=float) if gate_signal is not None else None
     is_over = config.sampling_mode == "overlapping"
-    step = 1 if is_over else h_bars
-    weight = (1.0 / h_bars) if is_over else 1.0
     pos = 1.0 if direction in ("Receive Belly", "Steepener") else -1.0
+    t0_list, t_en_list, t_ex_list = _select_rates_cohorts(
+        n_obs, h_bars, lag, 1 if is_over else h_bars, pos, leg_arrs, gate_arr, config
+    )
+    if len(t0_list) == 0:
+        return pd.Series(daily_pnl_arr, index=idx, dtype=float), pd.DataFrame()
 
-    for t0 in range(0, len(idx) - h_bars, step):
-        if config.entry_mode == "signal" and gate_signal is not None:
-            if not _is_signal_allowed(pos, float(gate_signal.iloc[t0]), config.signal_threshold):
-                continue
-        t1 = t0 + h_bars
-        if is_fly:
-            rec, w1, w2, cr = _calc_fly_cohort_trade(
-                t0, t1, h_bars, pillar_map[legs[0]], pillar_map[legs[1]], pillar_map[legs[2]],
-                funding, pillar_map, (legs[0], legs[1], legs[2]), config.fly_weight_mode, direction, config.rates_tc_bps,
-            )
-            rec["entry_regime"] = str(regimes.iloc[t0])
-            trades.append(rec)
-            _accumulate_daily_pnl_fly(
-                daily_pnl, t0, t1, w1, w2, cr, direction, config.rates_tc_bps, weight,
-                pillar_map[legs[0]], pillar_map[legs[1]], pillar_map[legs[2]],
-            )
-        else:
-            rec, w1, cr = _calc_slope_cohort_trade(
-                t0, t1, h_bars, pillar_map[legs[0]], pillar_map[legs[1]],
-                funding, pillar_map, (legs[0], legs[1]), config.fly_weight_mode, direction, config.rates_tc_bps,
-            )
-            rec["entry_regime"] = str(regimes.iloc[t0])
-            trades.append(rec)
-            _accumulate_daily_pnl_slope(
-                daily_pnl, t0, t1, w1, cr, direction, config.rates_tc_bps, weight,
-                pillar_map[legs[0]], pillar_map[legs[1]],
-            )
+    curve_items = sorted(((TENOR_YEARS[t], s.to_numpy(dtype=float)) for t, s in pillar_map.items() if t in TENOR_YEARS), key=lambda x: x[0])
+    fund0, tc_bps = funding.to_numpy(dtype=float)[t_en_list], float(config.rates_tc_bps)
+    calc_fn = _compute_fly_daily_and_gross if is_fly else _compute_slope_daily_and_gross
+    day_mat, idx_mat, gross_arr, cr_signed = calc_fn(
+        leg_arrs, legs, direction, h_bars, t_en_list, t_ex_list, fund0, curve_items, config.fly_weight_mode, tc_bps
+    )
+    np.add.at(daily_pnl_arr, idx_mat, ((1.0 / h_bars) if is_over else 1.0) * day_mat)
 
-    return daily_pnl, pd.DataFrame(trades)
+    dates_str, reg_arr = idx.strftime("%Y-%m-%d").tolist(), regimes.astype(str).to_numpy()
+    trades = []
+    for i, t0 in enumerate(t0_list):
+        rec = _make_trade_record(dates_str[int(t_en_list[i])], dates_str[int(t_ex_list[i])], direction, float(gross_arr[i]), float(cr_signed[i]), tc_bps)
+        rec["entry_regime"] = str(reg_arr[int(t0)])
+        trades.append(rec)
+    return pd.Series(daily_pnl_arr, index=idx, dtype=float), pd.DataFrame(trades)
 
 
 def _build_unavailable_rates_row(
@@ -510,6 +604,28 @@ def _resolve_reference_pillar(pillar_map: dict[str, pd.Series]) -> pd.Series:
     return next(iter(pillar_map.values()))
 
 
+def _prepare_rates_context(
+    curve_ds: RatesCurveDataset, pillar_map: dict[str, pd.Series],
+    active_flies: list[tuple[str, str, str, str]], active_slopes: list[tuple[str, str, str]],
+    config: MatrixConfig, n_obs: int,
+) -> tuple[pd.Series | None, pd.Series | None, dict[tuple[str, str, str], pd.Series | None], dict[tuple[str, str], pd.Series | None]]:
+    """Precompute causal funding, HMM regimes, and gate signals for valid curves."""
+    min_req = min((max(20, HORIZON_SPECS[w][0]) for w in config.windows), default=20)
+    fly_sigs: dict[tuple[str, str, str], pd.Series | None] = {}
+    slope_sigs: dict[tuple[str, str], pd.Series | None] = {}
+    if curve_ds.data_status != "VALID" or n_obs < min_req or not pillar_map:
+        return None, None, fly_sigs, slope_sigs
+    ref_ser = _resolve_reference_pillar(pillar_map)
+    funding = _extract_funding_series(curve_ds, ref_ser.index)
+    body_vol = ref_ser.diff().fillna(0.0).rolling(20, min_periods=5).std().fillna(10.0)
+    regimes = compute_causal_hmm_regimes(body_vol, min_history=20, refit_step=63)
+    for _, w1_k, b_k, w2_k in active_flies:
+        fly_sigs[(w1_k, b_k, w2_k)] = _resolve_gate_signal(True, (w1_k, b_k, w2_k), pillar_map, config)
+    for _, t1_k, t2_k in active_slopes:
+        slope_sigs[(t1_k, t2_k)] = _resolve_gate_signal(False, (t1_k, t2_k), pillar_map, config)
+    return funding, regimes, fly_sigs, slope_sigs
+
+
 def run_rates_fly_matrix(
     curve_ds: RatesCurveDataset,
     config: MatrixConfig,
@@ -522,36 +638,28 @@ def run_rates_fly_matrix(
     pillar_map = _extract_pillar_series(curve_ds)
     active_flies = [f for f in FLY_STRUCTURES if all(p in pillar_map for p in (f[1], f[2], f[3]))]
     active_slopes = [s for s in SLOPE_STRUCTURES if all(p in pillar_map for p in (s[1], s[2]))]
+    n_obs = min((len(ser) for ser in pillar_map.values()), default=0)
+    hedge_mode = "DV01-Neutral" if config.fly_weight_mode == "duration_neutral" else "Equal 50/50"
+    funding, regimes, fly_sigs, slope_sigs = _prepare_rates_context(
+        curve_ds, pillar_map, active_flies, active_slopes, config, n_obs
+    )
 
     for window in config.windows:
         h_bars = HORIZON_SPECS[window][0]
-        n_obs = min((len(ser) for ser in pillar_map.values()), default=0)
-        hedge_mode = "DV01-Neutral" if config.fly_weight_mode == "duration_neutral" else "Equal 50/50"
-
-        if curve_ds.data_status != "VALID" or n_obs < max(20, h_bars):
+        if curve_ds.data_status != "VALID" or n_obs < max(20, h_bars) or regimes is None or funding is None:
             prov = curve_ds.data_provenance or f"Insufficient history (< {max(20, h_bars)} bars)"
             for r, dt in _emit_unavailable_rows(curve_name, active_flies, active_slopes, hedge_mode, window, config, prov):
                 rows.append(r)
                 details[r.row_id] = dt
             continue
-
-        ref_ser = _resolve_reference_pillar(pillar_map)
-        funding = _extract_funding_series(curve_ds, ref_ser.index)
-        body_vol = ref_ser.diff().fillna(0.0).rolling(20, min_periods=5).std().fillna(10.0)
-        regimes = compute_causal_hmm_regimes(body_vol, min_history=20)
-
         for f_name, w1_k, b_k, w2_k in active_flies:
-            sig = _resolve_gate_signal(True, (w1_k, b_k, w2_k), pillar_map, config)
             for d in ("Receive Belly", "Pay Belly"):
-                r, dt = _evaluate_single_rates_strat(True, f_name, (w1_k, b_k, w2_k), d, window, curve_name, curve_ds, pillar_map, funding, regimes, config, sig, n_trials)
+                r, dt = _evaluate_single_rates_strat(True, f_name, (w1_k, b_k, w2_k), d, window, curve_name, curve_ds, pillar_map, funding, regimes, config, fly_sigs.get((w1_k, b_k, w2_k)), n_trials)
                 rows.append(r)
                 details[r.row_id] = dt
-
         for s_name, t1_k, t2_k in active_slopes:
-            sig = _resolve_gate_signal(False, (t1_k, t2_k), pillar_map, config)
             for d in ("Steepener", "Flattener"):
-                r, dt = _evaluate_single_rates_strat(False, s_name, (t1_k, t2_k), d, window, curve_name, curve_ds, pillar_map, funding, regimes, config, sig, n_trials)
+                r, dt = _evaluate_single_rates_strat(False, s_name, (t1_k, t2_k), d, window, curve_name, curve_ds, pillar_map, funding, regimes, config, slope_sigs.get((t1_k, t2_k)), n_trials)
                 rows.append(r)
                 details[r.row_id] = dt
-
     return rows, details

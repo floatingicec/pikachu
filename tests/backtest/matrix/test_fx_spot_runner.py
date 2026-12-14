@@ -123,8 +123,8 @@ def test_fx_spot_runner_overlapping_sampling_mode():
 
     detail = details[long_row.row_id]
     ledger = detail.trade_ledger
-    # In overlapping mode with 30 bars and H=5, there are 30 - 5 = 25 daily cohorts
-    assert len(ledger) == 25
+    # In overlapping mode with 30 bars, H=5, and T+1 execution_lag_bars=1: 30 - 5 - 1 = 24 daily cohorts
+    assert len(ledger) == 24
     assert len(detail.daily_returns) == len(idx)
 
 

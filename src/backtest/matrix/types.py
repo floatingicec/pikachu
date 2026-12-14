@@ -116,6 +116,7 @@ class MatrixConfig:
     option_tc_vol_pts: float = 0.15
     rates_tc_bps: float = 0.5
     include_dnt: bool = True
+    execution_lag_bars: int = 1
 
     def __post_init__(self) -> None:
         self.asset_classes = tuple(str(a) for a in self.asset_classes)
@@ -125,6 +126,8 @@ class MatrixConfig:
         self.delta_grid = tuple(float(d) for d in self.delta_grid)
         self.pct_otm_grid = tuple(float(m) for m in self.pct_otm_grid)
         self.dnt_corridors = tuple(float(c) for c in self.dnt_corridors)
+        if not isinstance(self.execution_lag_bars, bool):
+            self.execution_lag_bars = int(self.execution_lag_bars)
         self._validate()
 
     def _validate(self) -> None:
@@ -148,6 +151,10 @@ class MatrixConfig:
             )
         if self.target_vol <= 0.0:
             raise ValueError("target_vol must be > 0")
+        if isinstance(self.execution_lag_bars, bool) or self.execution_lag_bars < 0:
+            raise ValueError(
+                f"Invalid execution_lag_bars={self.execution_lag_bars!r}; expected integer >= 0"
+            )
 
 
 @dataclass
