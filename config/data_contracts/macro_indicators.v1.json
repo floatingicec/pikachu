@@ -30,5 +30,9 @@
   "reconciliation_tolerance_bps": 1.0,
   "timezone": "UTC",
   "manual_override_allowed": true,
-  "dataset_id": "macro.indicators"
+  "dataset_id": "macro.indicators",
+  "vintage_mode": "lag_shifted_proxy",
+  "eop_lag_days": 20,
+  "release_time_local": "09:00",
+  "default_grading": 2
 }

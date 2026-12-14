@@ -31,5 +31,10 @@
   ],
   "reconciliation_tolerance_bps": 5,
   "timezone": "UTC",
-  "manual_override_allowed": true
+  "manual_override_allowed": true,
+  "vintage_mode": "market_close",
+  "eop_lag_days": 0,
+  "release_time_local": "17:00",
+  "default_grading": 1,
+  "max_ffill_days": 3
 }

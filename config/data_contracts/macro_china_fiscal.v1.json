@@ -40,5 +40,9 @@
   ],
   "reconciliation_tolerance_bps": 10.0,
   "timezone": "Asia/Shanghai",
-  "manual_override_allowed": true
+  "manual_override_allowed": true,
+  "vintage_mode": "lag_shifted_proxy",
+  "eop_lag_days": 20,
+  "release_time_local": "10:00",
+  "default_grading": 2
 }
