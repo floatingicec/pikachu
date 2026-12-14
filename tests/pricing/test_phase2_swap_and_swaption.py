@@ -179,3 +179,106 @@ def test_swap_pricer_result_fails_closed_when_market_rate_missing():
     assert vr_ok.present_value_base == pytest.approx(
         vr_ok.present_value / 7.80, rel=1e-12
     )
+
+    vr_eur_base = pricer.price_vanilla_swap_result(
+        notional=100_000_000.0,
+        fixed_rate=0.035,
+        maturity_years=5,
+        currency="HKD",
+        as_of_date=dt.date(2026, 6, 15),
+        par_rate=0.040,
+        payer=True,
+        base_currency="EUR",
+        fx_rate_to_base=1.0 / 8.50,
+    )
+    assert vr_eur_base.inputs_hash != vr_ok.inputs_hash
+
+
+def test_eur_ibor_swap_krd_and_index_manager_isolation():
+    val_date = dt.date(2026, 6, 15)
+    im = ql.IndexManager.instance()
+    idx_name = ql.Euribor6M().name()
+    im.clearHistory(idx_name)
+    sentinel_date = ql.Date(1, 6, 2026)
+    im.addFixing(sentinel_date, 0.025) if hasattr(im, "addFixing") else ql.Euribor6M().addFixing(sentinel_date, 0.025, True)
+
+    par_curve = {
+        "1Y": 0.025,
+        "2Y": 0.027,
+        "3Y": 0.029,
+        "5Y": 0.031,
+        "7Y": 0.033,
+        "10Y": 0.035,
+        "20Y": 0.037,
+        "30Y": 0.038,
+    }
+    eng = SwapPricingEngine()
+    eng.add_data_dict(
+        {
+            "notional": 10_000_000.0,
+            "fixed_rate": 0.031,
+            "discount_rate": 0.031,
+            "maturity_years": 5,
+            "currency": "EUR",
+            "valuation_date": val_date,
+            "par_curve": par_curve,
+            "payer": True,
+        }
+    )
+    res = eng.price()
+    krd = res["bucket_dv01"]
+    assert krd["5Y"] / res["dv01"] > 0.85
+    assert abs(krd["30Y"]) < res["dv01"] * 0.01
+    assert sum(krd.values()) == pytest.approx(res["dv01"], rel=0.05)
+
+    hist_after = im.getHistory(idx_name)
+    assert list(hist_after.dates()) == [sentinel_date]
+    assert list(hist_after.values()) == pytest.approx([0.025])
+    im.clearHistory(idx_name)
+
+
+def test_dual_curve_usd_ibor_swap_krd():
+    val_date = dt.date(2026, 6, 15)
+    eng = SwapPricingEngine()
+    eng.add_data_dict(
+        {
+            "notional": 10_000_000.0,
+            "fixed_rate": 0.045,
+            "discount_rate": 0.040,
+            "forecast_rate": 0.045,
+            "maturity_years": 5,
+            "currency": "USD",
+            "swap_type": "ibor",
+            "valuation_date": val_date,
+            "payer": True,
+        }
+    )
+    res = eng.price()
+    assert res["is_dual_curve"] is True
+    assert res["swap_type"] == "ibor"
+    krd = res["bucket_dv01"]
+    assert sum(krd.values()) == pytest.approx(res["dv01"], rel=0.08)
+    assert krd["5Y"] / res["dv01"] > 0.80
+    assert abs(krd["30Y"]) < res["dv01"] * 0.01
+
+
+def test_swap_pricer_accepts_sparse_par_curve_without_par_rate():
+    class _EmptyMarket:
+        def history(self, *args, **kwargs):
+            raise RuntimeError("No market feed")
+
+    class _EmptyDAO:
+        market = _EmptyMarket()
+
+    pricer = SwapPricer(data_access=_EmptyDAO())
+    res = pricer.price_vanilla_swap(
+        notional=10_000_000.0,
+        fixed_rate=0.041,
+        maturity_years=5,
+        currency="USD",
+        as_of_date=dt.date(2026, 6, 15),
+        par_curve={"2Y": 0.039, "10Y": 0.043},
+        payer=True,
+    )
+    assert 0.039 < res["par_rate"] < 0.043
+    assert res["dv01"] > 0.0

@@ -258,8 +258,8 @@ class SwapPricer:
     ) -> Optional[float]:
         if par_rate is not None:
             return normalize_rate(par_rate, rate_unit)
-        if norm_par_curve and f"{maturity_years}Y" in norm_par_curve:
-            return norm_par_curve[f"{maturity_years}Y"]
+        if norm_par_curve:
+            return norm_par_curve.get(f"{maturity_years}Y")
         if discount_curve_handle is None:
             return self.get_par_rate(maturity_years, ccy, as_of_date=as_of_date)
         return None
@@ -355,7 +355,9 @@ class SwapPricer:
         inputs_hash = compute_inputs_hash({
             "notional": notional, "fixed_rate": fixed_rate, "maturity_years": maturity_years,
             "currency": ccy, "as_of_date": val_date, "par_rate": par_rate,
-            "payer": bool(payer), "rate_unit": rate_unit, "swap_type": swap_type, "par_curve": par_curve,
+            "payer": bool(payer), "rate_unit": rate_unit, "swap_type": swap_type,
+            "par_curve": par_curve, "base_currency": base_currency,
+            "fx_rate_to_base": fx_rate_to_base,
         })
         common = {
             "pricing_model": "SwapPricer", "currency": ccy, "base_currency": base_currency,

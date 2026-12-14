@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import datetime as dt
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple, Union
 
 import pandas as pd
 import QuantLib as ql
@@ -135,6 +136,41 @@ def _build_ois_index(
         _resolve_day_counter(conv.ois_day_count),
         forecast_curve,
     )
+
+
+def _get_ibor_index_name(conv: CurveConvention) -> str:
+    if conv.currency == "EUR" and conv.ibor_tenor_months == 6:
+        return ql.Euribor6M().name()
+    return ql.IborIndex(
+        conv.ibor_index_name,
+        ql.Period(conv.ibor_tenor_months, ql.Months),
+        conv.settlement_days,
+        _resolve_currency(conv.currency),
+        _resolve_calendar(conv.calendar_name),
+        ql.ModifiedFollowing,
+        False,
+        _resolve_day_counter(conv.float_day_count),
+    ).name()
+
+
+@contextmanager
+def _preserve_index_history(index_names: Iterable[str]) -> Iterator[None]:
+    """Snapshot and restore QuantLib global IndexManager histories on exit."""
+    im = ql.IndexManager.instance()
+    snapshots: Dict[str, Optional[Tuple[List[ql.Date], List[float]]]] = {}
+    for name in dict.fromkeys(index_names):
+        if im.hasHistory(name):
+            hist = im.getHistory(name)
+            snapshots[name] = (list(hist.dates()), list(hist.values()))
+        else:
+            snapshots[name] = None
+    try:
+        yield
+    finally:
+        for name, snap in snapshots.items():
+            im.clearHistory(name)
+            if snap is not None and snap[0]:
+                im.setHistory(name, ql.RealTimeSeries(snap[0], snap[1]))
 
 
 def _build_ibor_index(
@@ -306,6 +342,26 @@ class SwapPricingEngine(BaseQuantLibEngine):
             missing = [f for f in missing if f != "discount_rate"]
         return missing
 
+    def _build_discount_curve(
+        self,
+        conv: CurveConvention,
+        disc_curve_type: str,
+        val_date: dt.date,
+        par_curve: Optional[Dict[str, float]],
+        disc_rate: Optional[float],
+    ) -> ql.YieldTermStructureHandle:
+        ext_disc = self.get_data("discount_curve_handle", None)
+        if isinstance(ext_disc, ql.YieldTermStructureHandle):
+            return ext_disc
+        if par_curve:
+            return bootstrap_curve_from_par_rates(
+                conv.currency, val_date, par_curve, curve_type=disc_curve_type, rate_unit="decimal"
+            )
+        flat_par = {f"{p}Y": float(disc_rate) for p in _KRD_PILLARS}
+        return bootstrap_curve_from_par_rates(
+            conv.currency, val_date, flat_par, curve_type=disc_curve_type, rate_unit="decimal"
+        )
+
     def _resolve_curves(
         self,
         conv: CurveConvention,
@@ -320,30 +376,26 @@ class SwapPricingEngine(BaseQuantLibEngine):
         Optional[float],
         bool,
     ]:
-        curve_type = "OIS_DISCOUNT" if swap_type == "ois" else "IBOR_FORECAST"
         par_curve = _normalize_par_curve(self.get_data("par_curve", None), rate_unit)
         disc_raw = self.get_data("discount_rate", None)
         disc_rate = normalize_rate(disc_raw, rate_unit) if disc_raw is not None else None
         fc_raw = self.get_data("forecast_rate", None)
-        fc_rate = normalize_rate(fc_raw, rate_unit) if fc_raw is not None else disc_rate
-
-        ext_disc = self.get_data("discount_curve_handle", None)
-        if isinstance(ext_disc, ql.YieldTermStructureHandle):
-            disc_curve = ext_disc
-        elif par_curve:
-            disc_curve = bootstrap_curve_from_par_rates(
-                conv.currency, val_date, par_curve, curve_type=curve_type, rate_unit="decimal"
-            )
-        else:
-            flat_par = {f"{p}Y": float(disc_rate) for p in _KRD_PILLARS}
-            disc_curve = bootstrap_curve_from_par_rates(
-                conv.currency, val_date, flat_par, curve_type=curve_type, rate_unit="decimal"
-            )
-
+        fc_rate = (
+            normalize_rate(fc_raw, rate_unit)
+            if fc_raw is not None
+            else (None if par_curve else disc_rate)
+        )
         ext_fc = self.get_data("forecast_curve_handle", None)
+        has_dual_rates = fc_rate is not None and disc_rate is not None and fc_rate != disc_rate
+        disc_curve_type = (
+            "OIS_DISCOUNT"
+            if (swap_type == "ois" or has_dual_rates or isinstance(ext_fc, ql.YieldTermStructureHandle))
+            else "IBOR_FORECAST"
+        )
+        disc_curve = self._build_discount_curve(conv, disc_curve_type, val_date, par_curve, disc_rate)
         if isinstance(ext_fc, ql.YieldTermStructureHandle):
             return disc_curve, ext_fc, par_curve, disc_rate, fc_rate, (ext_fc != disc_curve)
-        if fc_rate is not None and disc_rate is not None and fc_rate != disc_rate:
+        if has_dual_rates:
             fc_par = {f"{p}Y": float(fc_rate) for p in _KRD_PILLARS}
             fc_curve = bootstrap_curve_from_par_rates(
                 conv.currency, val_date, fc_par,
@@ -360,43 +412,64 @@ class SwapPricingEngine(BaseQuantLibEngine):
         calc_date: ql.Date,
         par_curve: Optional[Dict[str, float]],
         disc_rate: Optional[float],
+        fc_rate: Optional[float],
         disc_curve: ql.YieldTermStructureHandle,
+        fc_curve: ql.YieldTermStructureHandle,
+        is_dual_curve: bool,
     ) -> Dict[str, float]:
         if par_curve:
             return dict(par_curve)
+        if is_dual_curve:
+            if fc_rate is not None:
+                return {f"{p}Y": float(fc_rate) for p in _KRD_PILLARS}
+            return _extract_par_curve_from_handle(conv, swap_type, calc_date, fc_curve)
         if disc_rate is not None:
             return {f"{p}Y": float(disc_rate) for p in _KRD_PILLARS}
         return _extract_par_curve_from_handle(conv, swap_type, calc_date, disc_curve)
 
-    def _compute_pillar_krd(
-        self,
-        conv: CurveConvention,
-        swap_type: str,
-        val_date: dt.date,
-        calc_date: ql.Date,
-        notional: float,
-        fixed_rate: float,
-        maturity_years: int,
-        payer: bool,
-        spread: float,
-        par_curve: Optional[Dict[str, float]],
-        disc_rate: Optional[float],
+    @staticmethod
+    def _bootstrap_eval_npv(
+        spec: Dict[str, Any],
+        par_map: Dict[str, float],
+        curve_type: str,
+        disc_handle: Optional[ql.YieldTermStructureHandle],
         disc_curve: ql.YieldTermStructureHandle,
         is_dual_curve: bool,
+    ) -> float:
+        conv = spec["conv"]
+        curve = bootstrap_curve_from_par_rates(
+            conv.currency, spec["val_date"], par_map, curve_type=curve_type,
+            discount_handle=disc_handle, rate_unit="decimal",
+        )
+        with _preserve_index_history(spec["idx_names"]):
+            sw = _build_swap_instrument(
+                conv, spec["swap_type"], spec["calc_date"], spec["notional"],
+                spec["fixed_rate"], spec["maturity_years"], spec["payer"], spec["spread"],
+                disc_curve if is_dual_curve else curve, curve, None,
+            )
+            return float(sw.NPV())
+
+    def _compute_pillar_krd(
+        self,
+        spec: Dict[str, Any],
+        par_curve: Optional[Dict[str, float]],
+        disc_rate: Optional[float],
+        fc_rate: Optional[float],
+        disc_curve: ql.YieldTermStructureHandle,
+        fc_curve: ql.YieldTermStructureHandle,
+        is_dual_curve: bool,
     ) -> Dict[str, float]:
+        conv, swap_type = spec["conv"], spec["swap_type"]
         curve_type = "OIS_DISCOUNT" if swap_type == "ois" else "IBOR_FORECAST"
+        disc_handle = disc_curve if (is_dual_curve and swap_type == "ibor") else None
         base_par = self._resolve_krd_base_par(
-            conv, swap_type, calc_date, par_curve, disc_rate, disc_curve
+            conv, swap_type, spec["calc_date"], par_curve, disc_rate, fc_rate,
+            disc_curve, fc_curve, is_dual_curve,
         )
-        base_curve = bootstrap_curve_from_par_rates(
-            conv.currency, val_date, base_par, curve_type=curve_type, rate_unit="decimal"
+        npv_base = self._bootstrap_eval_npv(
+            spec, base_par, curve_type, disc_handle, disc_curve, is_dual_curve
         )
-        base_swap = _build_swap_instrument(
-            conv, swap_type, calc_date, notional, fixed_rate, maturity_years, payer, spread,
-            disc_curve if is_dual_curve else base_curve, base_curve, None,
-        )
-        npv_base = float(base_swap.NPV())
-        sign = 1.0 if payer else -1.0
+        sign = 1.0 if spec["payer"] else -1.0
         krd: Dict[str, float] = {}
         for p in _KRD_PILLARS:
             key = f"{p}Y"
@@ -405,57 +478,60 @@ class SwapPricingEngine(BaseQuantLibEngine):
                 continue
             bumped = dict(base_par)
             bumped[key] = float(bumped[key]) + 0.0001
-            bumped_curve = bootstrap_curve_from_par_rates(
-                conv.currency, val_date, bumped, curve_type=curve_type,
-                discount_handle=disc_curve if (is_dual_curve and swap_type == "ibor") else None,
-                rate_unit="decimal",
+            npv_up = self._bootstrap_eval_npv(
+                spec, bumped, curve_type, disc_handle, disc_curve, is_dual_curve
             )
-            sw_up = _build_swap_instrument(
-                conv, swap_type, calc_date, notional, fixed_rate, maturity_years, payer, spread,
-                disc_curve if is_dual_curve else bumped_curve, bumped_curve,
-                bumped[key] if swap_type == "ibor" else None,
-            )
-            krd[key] = (float(sw_up.NPV()) - npv_base) * sign
+            krd[key] = (npv_up - npv_base) * sign
         return krd
 
-    def price(self) -> Dict[str, Any]:
-        self._validate_ready()
+    def _build_swap_spec(self) -> Dict[str, Any]:
         rate_unit = str(self.get_data("rate_unit", "decimal") or "decimal")
         currency = str(self.get_data("currency", "USD")).strip().upper()
         swap_type = _resolve_swap_type(currency, self.get_data("swap_type", None))
-        notional = float(self.get_data("notional"))
-        fixed_rate = normalize_rate(self.get_data("fixed_rate"), rate_unit)
-        maturity_years = int(self.get_data("maturity_years"))
-        payer = bool(self.get_data("payer", True))
-        spread = float(self.get_data("floating_spread", 0.0))
-        val_date = _to_py_date(self.get_data("valuation_date", None))
         conv = get_curve_convention(currency)
+        idx_names = (_get_ibor_index_name(conv),) if swap_type == "ibor" else ()
+        return {
+            "rate_unit": rate_unit,
+            "currency": currency,
+            "swap_type": swap_type,
+            "conv": conv,
+            "notional": float(self.get_data("notional")),
+            "fixed_rate": normalize_rate(self.get_data("fixed_rate"), rate_unit),
+            "maturity_years": int(self.get_data("maturity_years")),
+            "payer": bool(self.get_data("payer", True)),
+            "spread": float(self.get_data("floating_spread", 0.0)),
+            "val_date": _to_py_date(self.get_data("valuation_date", None)),
+            "idx_names": idx_names,
+        }
 
-        with ql_eval_date(val_date) as calc_date:
+    def price(self) -> Dict[str, Any]:
+        self._validate_ready()
+        spec = self._build_swap_spec()
+        conv, swap_type = spec["conv"], spec["swap_type"]
+        with ql_eval_date(spec["val_date"]) as calc_date:
+            spec["calc_date"] = calc_date
             disc_curve, fc_curve, par_curve, disc_rate, fc_rate, is_dual = self._resolve_curves(
-                conv, swap_type, val_date, rate_unit
+                conv, swap_type, spec["val_date"], spec["rate_unit"]
             )
-            swap = _build_swap_instrument(
-                conv, swap_type, calc_date, notional, fixed_rate, maturity_years,
-                payer, spread, disc_curve, fc_curve, fc_rate,
-            )
-            npv = float(swap.NPV())
-            fair_rate = float(swap.fairRate())
-            fixed_bps = float(swap.fixedLegBPS())
-            floating_bps = float(swap.floatingLegBPS())
-            fair_spread = float(swap.fairSpread())
+            with _preserve_index_history(spec["idx_names"]):
+                swap = _build_swap_instrument(
+                    conv, swap_type, calc_date, spec["notional"], spec["fixed_rate"],
+                    spec["maturity_years"], spec["payer"], spec["spread"],
+                    disc_curve, fc_curve, fc_rate,
+                )
+                npv, fair_rate = float(swap.NPV()), float(swap.fairRate())
+                fixed_bps, floating_bps = float(swap.fixedLegBPS()), float(swap.floatingLegBPS())
+                fair_spread = float(swap.fairSpread())
             dv01 = abs(fixed_bps)
             bucket_dv01 = self._compute_pillar_krd(
-                conv, swap_type, val_date, calc_date, notional, fixed_rate,
-                maturity_years, payer, spread, par_curve, disc_rate,
-                disc_curve, is_dual,
+                spec, par_curve, disc_rate, fc_rate, disc_curve, fc_curve, is_dual
             )
 
         return {
-            "currency": currency,
-            "maturity": f"{maturity_years}Y",
-            "notional": notional,
-            "fixed_rate": fixed_rate,
+            "currency": spec["currency"],
+            "maturity": f"{spec['maturity_years']}Y",
+            "notional": spec["notional"],
+            "fixed_rate": spec["fixed_rate"],
             "par_rate": fair_rate,
             "npv": npv,
             "dv01": dv01,
